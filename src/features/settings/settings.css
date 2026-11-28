@@ -79,7 +79,7 @@
    viewport. The 60-item cap bounds the number of live view timelines. */
 @supports (animation-timeline: view()) {
   @keyframes vx-settings-group-enter {
-    from { opacity: .7; transform: translateY(6px); }
+    from { opacity: var(--opacity-decor-strong); transform: translateY(6px); }
     to { opacity: 1; transform: none; }
   }
   .vx-settings-group:nth-child(-n + 60) {
