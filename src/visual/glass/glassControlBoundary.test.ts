@@ -75,7 +75,7 @@ describe("light glass control boundary", () => {
     glass.walkDecls("--vx-lens-boundary", declaration => {
       setters.push(`${(declaration.parent as Rule).selector} => ${declaration.value}`);
     });
-    expect(setters).toEqual([".vx-glass-surface => rgb(237 233 224 / .22)", `${LIGHT_CONTROL} => var(--glass-control-boundary)`]);
+    expect(setters).toEqual([".vx-glass-surface => var(--glass-boundary)", `${LIGHT_CONTROL} => var(--glass-control-boundary)`]);
     // High contrast keeps the full --border-strong (--text-primary) edge it had,
     // and forced colors keep the system button border.
     expect(rules(tokens, '[data-high-contrast="true"]').some(values => values["--glass-control-boundary"] === "var(--border-strong)")).toBe(true);

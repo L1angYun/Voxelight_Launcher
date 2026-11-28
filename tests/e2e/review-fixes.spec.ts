@@ -184,7 +184,7 @@ test("R2-10 light lens selector has a readable left boundary against its adjacen
     const css = getComputedStyle(element);
     return { bounds: element.getBoundingClientRect().toJSON(), clip: (element as HTMLElement).style.clipPath,
       shadow: css.boxShadow, inline: element.getAttribute("style"), matchedRules,
-      secondary: css.getPropertyValue("--text-secondary"), raised: css.getPropertyValue("--shadow-raised"),
+      secondary: css.getPropertyValue("--text-secondary"), raised: css.getPropertyValue("--shadow-3"),
       variant: element.getAttribute("data-glass-variant"), backdrop: css.backdropFilter,
       dispersion: Number(css.getPropertyValue("--vx-lens-dispersion")),
       refraction: Number(css.getPropertyValue("--vx-lens-refraction")),

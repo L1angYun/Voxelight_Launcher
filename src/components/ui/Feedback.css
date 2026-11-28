@@ -6,7 +6,7 @@
   width: var(--icon-tile, 40px);
   height: var(--icon-tile, 40px);
   border-radius: var(--radius-sm);
-  background: var(--fill-hover, var(--surface-hover));
+  background: var(--fill-hover);
   color: var(--text-secondary);
 }
 .vx-icon-tile::before {
@@ -47,9 +47,9 @@
 }
 .vx-empty--inline h2 {
   color: var(--text-secondary);
-  font-size: var(--text-body, var(--text-md));
+  font-size: var(--text-body);
   font-weight: var(--weight-strong);
-  line-height: var(--leading-snug, 1.4);
+  line-height: var(--leading-snug);
 }
 }
 @layer overrides {

@@ -20,7 +20,7 @@
     padding: var(--space-6) var(--space-8);
     border: 2px dashed var(--accent-indicator);
     border-radius: var(--radius-lg);
-    background: var(--surface-solid);
+    background: var(--surface-overlay);
     color: var(--text-primary);
     text-align: center;
     box-shadow: var(--shadow-5);

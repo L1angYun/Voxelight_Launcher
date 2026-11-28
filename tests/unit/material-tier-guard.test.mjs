@@ -55,9 +55,18 @@ test("backdrop-filter is declared only by the glass system and the dialog scrim"
 test("content surface tokens are opaque in every theme", () => {
   const tokens = read(join(root, "src/design/tokens.css"));
   const offenders = [];
-  for (const m of tokens.matchAll(/(--(?:surface-panel|surface-card|surface-solid|selection-fill|bg-raised))\s*:\s*([^;]+);/g))
-    if (/transparent|rgba\([^)]*,\s*0?\.\d+\s*\)/.test(m[2])) offenders.push(`${m[1]}: ${m[2].trim()}`);
+  for (const m of tokens.matchAll(/(--(?:surface-panel|surface-card|surface-overlay|surface-sunken))\s*:\s*([^;]+);/g))
+    if (/transparent|rgba\([^)]*,\s*0?\.\d+\s*\)|rgb\([^)]*\/\s*0?\.\d+\s*\)/.test(m[2])) offenders.push(`${m[1]}: ${m[2].trim()}`);
   assert.deepEqual(offenders, []);
+});
+
+test("control and state fills remain translucent, so they cannot be treated as reading surfaces", () => {
+  const tokens = read(join(root, "src/design/tokens.css"));
+  for (const name of ["--surface-control", "--surface-control-hover", "--fill-hover", "--fill-selected", "--fill-pressed"]) {
+    const values = [...tokens.matchAll(new RegExp(`(${name})\\s*:\\s*([^;]+);`, "g"))].map(match => match[2].trim());
+    assert(values.length > 0, `${name} is defined`);
+    for (const value of values) assert.match(value, /rgba?\(|transparent|var\(--surface-overlay\)|^Canvas$/, `${name}: ${value}`);
+  }
 });
 
 test("feature styles never thin an opaque surface token into a translucent card", () => {
@@ -65,7 +74,7 @@ test("feature styles never thin an opaque surface token into a translucent card"
   const offenders = [];
   for (const { path, rel } of styles) {
     if (CHROME.has(rel) || rel.startsWith("src/visual/")) continue;
-    for (const m of read(path).matchAll(/background(?:-color)?\s*:\s*color-mix\(\s*in srgb\s*,\s*var\(--(surface-solid|surface-card|bg-raised|surface-panel)\)\s*\d+%\s*,\s*transparent\s*\)/g))
+    for (const m of read(path).matchAll(/background(?:-color)?\s*:\s*color-mix\(\s*in srgb\s*,\s*var\(--(surface-overlay|surface-card|surface-panel|surface-sunken)\)\s*\d+%\s*,\s*transparent\s*\)/g))
       offenders.push(`${rel}: ${m[0]}`);
   }
   assert.deepEqual(offenders, []);

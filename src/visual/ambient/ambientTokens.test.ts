@@ -88,7 +88,8 @@ describe("ambient light under reading pages", () => {
   it("veils the dark light below the window chrome on every page except Home, keeping the layer's own opacity", () => {
     const background = declaration(".vx-ambient::after", "background") ?? "";
     expect(background).toMatch(/^linear-gradient\(to bottom, transparent var\(--shell-height\b/);
-    expect(background).toContain("rgb(0 0 0 / var(--ambient-reading-veil");
+    expect(background).toContain("var(--ambient-reading-veil-color)");
+    expect(token("--ambient-reading-veil-color", "dark")).toContain("rgb(0 0 0 / var(--ambient-reading-veil");
     expect(declaration(".vx-ambient::after", "opacity")).toBe("0");
     expect(declaration(READING_PAGE, "opacity")).toBe("1");
     // Spec 2.11.2: the layer keeps --ambient-opacity on every page; only the veil differs.

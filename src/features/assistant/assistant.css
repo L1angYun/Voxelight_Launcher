@@ -456,7 +456,7 @@
 
 .vx-assistant-composer textarea {
   width: 100%;
-  min-height: 76px;
+  min-height: calc(var(--control-lg) + var(--space-4) + var(--space-1));
   max-height: 180px;
   resize: vertical;
   padding: var(--space-2) var(--space-3);

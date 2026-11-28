@@ -8,13 +8,13 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 10px 12px;
+  gap: var(--space-3);
+  padding: var(--space-3);
   border: 1px solid var(--danger);
   border-radius: var(--radius-sm);
-  background: var(--surface-solid);
+  background: var(--surface-overlay);
   color: var(--danger);
-  font-size: var(--text-sm);
+  font-size: var(--text-body);
 }
 .vx-character-canvas__error button { border: 0; background: transparent; color: inherit; text-decoration: underline; }
 }

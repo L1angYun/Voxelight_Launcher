@@ -33,7 +33,7 @@
 }
 .vx-settings-target-revealed {
   outline: 2px solid var(--accent-indicator); outline-offset: 3px;
-  animation: vx-settings-target-reveal 1.5s linear forwards;
+  animation: vx-settings-target-reveal var(--duration-highlight) linear forwards;
 }
 @keyframes vx-settings-target-reveal {
   0%, 65% { outline-color: var(--accent-indicator); }
@@ -101,7 +101,7 @@
   color: var(--text-secondary); font-size: var(--text-caption); line-height: var(--leading-snug); text-align: center;
 }
 .vx-settings-swatch:hover { border-color: var(--border-strong); background: var(--fill-hover); color: var(--text-primary); }
-.vx-settings-swatch[aria-checked="true"] { border-color: var(--accent-indicator); background: var(--accent-soft); color: var(--text-primary); }
+.vx-settings-swatch[aria-checked="true"] { border-color: var(--text-primary); background: var(--fill-selected); color: var(--text-primary); }
 .vx-settings-swatch__color { inline-size: 28px; block-size: 28px; border-radius: 50%; box-shadow: 0 0 0 1px var(--accent-border); }
 .vx-settings-swatch__name { overflow-wrap: anywhere; }
 .vx-settings-swatch--system, .vx-settings-swatch--custom {
@@ -110,7 +110,7 @@
 .vx-settings-system-accent { display: inline-flex; align-items: center; gap: var(--space-2); color: var(--text-secondary); font-size: var(--text-caption); font-weight: var(--weight-regular); }
 .vx-settings-system-accent::before { inline-size: 14px; block-size: 14px; border-radius: 50%; background: var(--system-accent); content: ""; }
 .vx-settings-accent__custom { display: grid; gap: var(--gap-related); max-inline-size: 320px; color: var(--text-primary); font: var(--type-label); }
-.vx-settings-accent__custom input[type="color"] { inline-size: 100%; block-size: 36px; padding: var(--space-1); border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); background: var(--surface-panel); }
+.vx-settings-accent__custom input[type="color"] { inline-size: 100%; block-size: var(--row-sm); padding: var(--space-1); border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); background: var(--surface-panel); }
 .vx-settings-java-results { display: grid; gap: var(--space-2); }
 .vx-settings-java-results button { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-3); border: 0; border-radius: var(--radius-sm); background: var(--surface-sunken); box-shadow: var(--edge-shade); color: var(--text-primary); text-align: left; }
 .vx-settings-java-results button:hover { background: var(--fill-hover); }
@@ -276,9 +276,9 @@
   align-items: center;
   gap: var(--space-3);
   padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
-  background: var(--surface-solid);
+  background: var(--surface-overlay);
 }
 .vx-game-folders__row[data-active] {
   border-color: var(--accent-border, var(--border-strong));
@@ -288,7 +288,7 @@
   align-items: center;
   gap: var(--space-2);
   color: var(--text-secondary);
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
   white-space: nowrap;
 }
 .vx-game-folders__fields {
@@ -298,7 +298,7 @@
 }
 .vx-game-folders__fields small {
   color: var(--text-tertiary);
-  font-size: var(--text-xs);
+  font-size: var(--text-caption);
   overflow-wrap: anywhere;
 }
 .vx-game-folders__actions {

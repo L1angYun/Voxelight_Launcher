@@ -219,7 +219,7 @@ async function toastMaterial(page: Page) {
     return {
       theme: root.dataset.theme, effects: root.dataset.effects, dpr: devicePixelRatio, renderer,
       reducedMotion: root.dataset.reducedMotion, reducedTransparency: root.dataset.reducedTransparency,
-      highContrast: root.dataset.highContrast, surfaceToken: getComputedStyle(root).getPropertyValue("--surface-solid").trim(),
+      highContrast: root.dataset.highContrast, surfaceToken: getComputedStyle(root).getPropertyValue("--surface-overlay").trim(),
       media: {
         reducedMotion: matchMedia("(prefers-reduced-motion: reduce)").matches,
         reducedTransparency: matchMedia("(prefers-reduced-transparency: reduce)").matches,

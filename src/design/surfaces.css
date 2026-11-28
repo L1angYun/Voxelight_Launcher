@@ -35,9 +35,9 @@
 .vx-toast--success .vx-toast__icon { color: var(--success); }
 .vx-toast--warning .vx-toast__icon { color: var(--warning); }
 .vx-toast--error .vx-toast__icon { color: var(--danger); }
-.vx-dialog { opacity: 0; transform: translateY(var(--overlay-offset)) scale(var(--overlay-scale)); transition: opacity var(--duration-exit) var(--ease-exit), transform var(--duration-exit) var(--ease-exit), display var(--duration-exit) allow-discrete, overlay var(--duration-exit) allow-discrete; }
+.vx-dialog { opacity: 0; transform: translateY(var(--overlay-offset)) scale(var(--overlay-scale)); transition: opacity var(--duration-exit) var(--ease-exit), transform var(--duration-exit) var(--ease-exit), display var(--duration-exit) var(--ease-exit) allow-discrete, overlay var(--duration-exit) var(--ease-exit) allow-discrete; }
 .vx-dialog[open] { opacity: 1; transform: none; transition-duration: var(--duration-normal); transition-timing-function: var(--ease-out); }
-.vx-dialog::backdrop { opacity: 0; transition: opacity var(--duration-exit) var(--ease-exit), display var(--duration-exit) allow-discrete, overlay var(--duration-exit) allow-discrete; }
+.vx-dialog::backdrop { opacity: 0; transition: opacity var(--duration-exit) var(--ease-exit), display var(--duration-exit) var(--ease-exit) allow-discrete, overlay var(--duration-exit) var(--ease-exit) allow-discrete; }
 .vx-dialog[open]::backdrop { opacity: 1; transition-duration: var(--duration-normal); transition-timing-function: var(--ease-out); }
 @starting-style {
   .vx-dialog[open] { opacity: 0; transform: translateY(var(--overlay-offset)) scale(var(--overlay-scale)); }

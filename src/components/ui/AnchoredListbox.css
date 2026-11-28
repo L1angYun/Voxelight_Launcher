@@ -8,25 +8,25 @@
   gap: var(--gap-related);
   width: 100%;
   min-width: 0;
-  min-height: var(--row-md, 44px);
+  min-height: var(--row-md);
   padding: var(--space-2) var(--inset-control, var(--space-3));
   border: 0;
   border-radius: inherit;
   background: transparent;
   color: var(--text-primary);
   font-family: var(--font-ui);
-  font-size: var(--text-body, var(--text-md));
+  font-size: var(--text-body);
   text-align: start;
 }
 .vx-select__button[data-has-icon="true"] {
   grid-template-columns: var(--icon-lg, 20px) minmax(0,1fr) var(--icon-md, 16px);
   padding-block: var(--space-1);
-  min-height: var(--control-two-line, 48px);
+  min-height: var(--control-two-line);
 }
 .vx-select__button:focus-visible { outline: none; }
 .vx-select--flat:has(.vx-select__button:focus-visible) .vx-select__surface {
   border-color: var(--accent-indicator);
-  box-shadow: var(--field-focus, 0 0 0 1px var(--accent-indicator));
+  box-shadow: var(--field-focus);
   outline: 2px solid transparent;
   outline-offset: var(--focus-ring-offset-inset, -2px);
 }
@@ -37,30 +37,30 @@
   border-radius: var(--radius-pill);
 }
 .vx-jelly-control > .vx-glass-surface .vx-select--embedded:has(.vx-select__button:focus-visible) { outline: none; }
-.vx-select__button:disabled { opacity: var(--opacity-disabled, .48); cursor: not-allowed; }
+.vx-select__button:disabled { opacity: var(--opacity-disabled); cursor: not-allowed; }
 .vx-select__button[aria-expanded="true"] .vx-select__chevron { transform: rotate(180deg); }
-.vx-select__text { display: grid; gap: var(--space-half, 2px); min-width: 0; }
+.vx-select__text { display: grid; gap: var(--space-half); min-width: 0; }
 .vx-select__value {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: var(--text-body, var(--text-md));
+  font-size: var(--text-body);
   font-weight: var(--weight-strong);
-  line-height: var(--leading-snug, 1.4);
+  line-height: var(--leading-snug);
 }
 .vx-select__metadata {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--text-secondary);
-  font-size: var(--text-caption, var(--text-xs));
-  line-height: var(--leading-snug, 1.4);
+  font-size: var(--text-caption);
+  line-height: var(--leading-snug);
   font-variant-numeric: tabular-nums;
 }
 .vx-select__chevron, .vx-select__button > svg { color: var(--text-secondary); }
 .vx-listbox-popover {
   inset: auto;
-  z-index: var(--z-popover, 60);
+  z-index: var(--z-popover);
   margin: 0;
   padding: 0;
   border: 0;
@@ -72,16 +72,16 @@
 }
 .vx-listbox-popover::backdrop { background: transparent; pointer-events: none; }
 .vx-listbox-surface.vx-glass-surface {
-  --vx-lens-shadow: var(--shadow-4, var(--shadow-glass));
-  --vx-listbox-option-radius: calc(var(--radius-xl, var(--vx-lens-radius-menu, 20px)) - var(--space-2));
+  --vx-lens-shadow: var(--shadow-4);
+  --vx-listbox-option-radius: calc(var(--radius-xl) - var(--space-2));
   padding: var(--space-2);
-  border-radius: var(--radius-xl, var(--vx-lens-radius-menu, 20px));
+  border-radius: var(--radius-xl);
   opacity: 1;
   transition: none;
 }
 /* Fade the filter owner itself; its positioning ancestor stays opaque. */
 .vx-listbox-popover[data-animate="true"] > .vx-listbox-surface { transition: opacity var(--duration-spring-enter) var(--ease-spring-enter); }
-.vx-listbox-popover[data-present="false"] > .vx-listbox-surface { opacity: 0; transition-duration: var(--duration-menu-exit); transition-timing-function: var(--ease-exit); }
+.vx-listbox-popover[data-present="false"] > .vx-listbox-surface { opacity: 0; transition-duration: var(--duration-exit); transition-timing-function: var(--ease-exit); }
 @starting-style {
 .vx-listbox-popover[data-animate="true"] > .vx-listbox-surface { opacity: 0; }
 }
@@ -92,7 +92,7 @@
   align-items: center;
   gap: var(--space-3);
   min-width: 0;
-  min-height: var(--row-md, 44px);
+  min-height: var(--row-md);
   padding: var(--space-2) var(--space-3);
   border-radius: var(--vx-listbox-option-radius);
   color: var(--text-primary);
@@ -101,32 +101,32 @@
 .vx-select__option .vx-select__value { white-space: normal; overflow-wrap: anywhere; }
 .vx-select__option[data-has-icon="true"] {
   grid-template-columns: var(--icon-lg, 20px) minmax(0,1fr) var(--icon-md, 16px);
-  min-height: var(--row-lg, 56px);
+  min-height: var(--row-lg);
 }
 .vx-select__option > svg { color: var(--text-secondary); }
-.vx-select__option[data-active="true"] { background: var(--fill-hover, var(--surface-hover)); }
-.vx-select__option[aria-selected="true"] { background: var(--fill-selected, var(--selection-fill)); font-weight: var(--weight-strong); }
-.vx-select__option[aria-selected="true"] > [data-selected-mark] { color: var(--accent-ink, var(--accent)); }
-.vx-select__option[aria-disabled="true"] { opacity: var(--opacity-disabled, .48); cursor: not-allowed; }
+.vx-select__option[data-active="true"] { background: var(--fill-hover); }
+.vx-select__option[aria-selected="true"] { background: var(--fill-selected); font-weight: var(--weight-strong); }
+.vx-select__option[aria-selected="true"] > [data-selected-mark] { color: var(--accent-ink); }
+.vx-select__option[aria-disabled="true"] { opacity: var(--opacity-disabled); cursor: not-allowed; }
 .vx-select__option[data-version-directory] { margin-top: var(--space-1); }
 .vx-select-flat-surface {
-  background: var(--surface-control, var(--bg-raised));
+  background: var(--surface-control);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-md);
 }
 .vx-select--flat .vx-select__surface {
   transform: none;
   border-radius: var(--radius-md);
-  background: var(--surface-control, var(--bg-raised));
+  background: var(--surface-control);
   border-color: var(--border-strong);
 }
 .vx-select--flat .vx-select__button {
-  min-height: var(--control-md, 38px);
-  padding: 0 var(--inset-control, var(--space-3));
-  font-size: var(--text-body, var(--text-sm));
+  min-height: var(--control-md);
+  padding: 0 var(--inset-control);
+  font-size: var(--text-body);
 }
 .vx-select--flat .vx-select__value {
-  font-size: var(--text-body, var(--text-sm));
+  font-size: var(--text-body);
   font-weight: var(--weight-regular);
 }
 }

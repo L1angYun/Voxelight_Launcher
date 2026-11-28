@@ -42,7 +42,7 @@ for (const theme of ["dark", "light"] as const) {
           const cover = document.createElement("div");
           cover.dataset.backgroundComparison = "";
           cover.setAttribute("aria-hidden", "true");
-          Object.assign(cover.style, { position: "absolute", inset: "0", zIndex: "0", background: "var(--bg-base)", pointerEvents: "none" });
+          Object.assign(cover.style, { position: "absolute", inset: "0", zIndex: "0", background: "var(--world-ink)", pointerEvents: "none" });
           host.append(cover);
         });
         await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
@@ -98,7 +98,7 @@ for (const theme of ["dark", "light"] as const) {
       const popover = page.locator(".vx-instance-picker__popover");
       const material = popover.locator(":scope > .vx-listbox-surface");
       await expect(material).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
-      const menuBlur = await material.evaluate(element => getComputedStyle(element).getPropertyValue("--vx-lens-menu-blur").trim());
+      const menuBlur = await material.evaluate(element => getComputedStyle(element).getPropertyValue("--glass-blur-frosted").trim());
       await expect(material).toHaveCSS("backdrop-filter", new RegExp(`blur\\(${menuBlur}\\).*vx-liquid-refraction`));
       await expect(material).toHaveCSS("opacity", "1");
       await expect(popover).toHaveAttribute("data-placement", "top");

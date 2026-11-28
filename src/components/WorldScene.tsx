@@ -31,7 +31,7 @@ function rgb(value: string, fallback: RGB): RGB {
 function palette(): WorldPalette {
   const root = document.documentElement, style = getComputedStyle(root);
   const light = root.dataset.theme === "light";
-  const base = rgb(style.getPropertyValue("--bg-base"), light ? [.953, .945, .922] : [.027, .031, .043]);
+  const base = rgb(style.getPropertyValue("--world-ink"), light ? [.953, .945, .922] : [.027, .031, .043]);
   return { light, ink: light ? base : [7 / 255, 8 / 255, 11 / 255], point: light ? rgb(style.getPropertyValue("--text-primary"), [.14, .145, .13]) : [236 / 255, 231 / 255, 218 / 255],
     accent: rgb(style.getPropertyValue("--accent"), [0, 120 / 255, 212 / 255]), haze: light ? base : [.25, .27, .32] };
 }

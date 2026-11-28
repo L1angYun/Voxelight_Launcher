@@ -131,10 +131,9 @@ async function materialMatrix(page: Page) {
         background, rgba: color, opacity: Number(css.opacity), effectiveOpacity, backdrop, webkitBackdrop, glass, owner: owner ?? null,
         opaqueAncestor: opaqueAncestor ? selector(opaqueAncestor) : null });
     }
-    // The opaque content surfaces of ui-language-spec §2.1/§5.3.2. The pre-R9
-    // --selection-fill and --bg-raised are now aliases of the translucent
-    // --fill-selected and --surface-control (§5.2), so they are not content surfaces.
-    const tokens = ["--surface-panel", "--surface-card", "--surface-overlay", "--surface-sunken", "--surface-solid"].map(resolveToken);
+    // The opaque content surfaces of ui-language-spec §2.1/§5.3.2. The
+    // translucent --fill-* and --surface-control tokens are exercised above.
+    const tokens = ["--surface-panel", "--surface-card", "--surface-overlay", "--surface-sunken"].map(resolveToken);
     return { theme: document.documentElement.dataset.theme, effects: document.documentElement.dataset.effects,
       rows, glassSurfaces, tokens, translucentControlTokens, violations };
   }, glassOwners);

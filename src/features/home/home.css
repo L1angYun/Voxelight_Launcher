@@ -55,24 +55,24 @@
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 3;
   overflow: hidden;
-  margin: 0 0 16px;
-  font-size: var(--text-2xl);
+  margin: 0 0 var(--space-4);
+  font-size: var(--text-heading);
   font-weight: var(--weight-strong);
-  line-height: 1.35;
-  letter-spacing: -.025em;
+  line-height: var(--leading-tight);
+  letter-spacing: var(--tracking-heading);
   overflow-wrap: anywhere;
 }
 .vx-home__meta {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 8px 16px;
+  gap: var(--space-2) var(--space-4);
   padding: 0;
   margin: 0;
   list-style: none;
   color: var(--text-secondary);
-  font-size: var(--text-xs);
-  line-height: 1.6;
+  font-size: var(--text-caption);
+  line-height: var(--leading-body);
   font-variant-numeric: tabular-nums;
 }
 .vx-home__meta > li { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
@@ -176,7 +176,7 @@
 
 .vx-launch-console { display: grid; gap: var(--space-3); min-width: 0; }
 .vx-launch-console__context { min-width: 0; }
-.vx-launch-console__instance { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.vx-launch-console__instance { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
 .vx-jelly-control { min-width: 0; }
 .vx-jelly-control > .vx-glass-surface { transform: var(--jelly-matrix, matrix(1, 0, 0, 1, 0, 0)); transform-origin: 50% 50%; }
 .vx-launch-console__selector-wrap { flex: 1; }
@@ -185,7 +185,7 @@
 .vx-launch-console__instance > .vx-button { flex: 0 0 auto; }
 .vx-launch-console__actions { display: flex; align-items: center; gap: var(--space-3); min-width: 0; }
 .vx-launch-console__launch-wrap { position: relative; flex: 1; height: 56px; border-radius: var(--radius-pill); color: var(--accent-foreground); transform: var(--jelly-matrix, matrix(1, 0, 0, 1, 0, 0)); transform-origin: 50% 50%; }
-.vx-launch-console__launch { width: 100%; height: 56px; border-radius: var(--radius-pill); background: var(--accent); transition: background var(--duration-fast); pointer-events: none; }
+.vx-launch-console__launch { width: 100%; height: 56px; border-radius: var(--radius-pill); background: var(--accent); transition: background var(--duration-fast) var(--ease-out); pointer-events: none; }
 .vx-launch-console__content { position: absolute; inset: 0; border-radius: inherit; }
 .vx-launch-console__content[inert] { pointer-events: none; }
 .vx-launch-console__launch-wrap .vx-button {
@@ -193,7 +193,7 @@
   background: transparent;
   color: var(--accent-foreground);
   box-shadow: none;
-  transition: background var(--duration-fast), border-color var(--duration-fast), color var(--duration-fast), transform var(--duration-fast) var(--ease-out), opacity var(--duration-fast) var(--ease-out);
+  transition: background var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out), transform var(--duration-fast) var(--ease-out), opacity var(--duration-fast) var(--ease-out);
 }
 .vx-launch-console__launch-wrap .vx-button__icon { color: inherit; }
 .vx-launch-console__launch-wrap .vx-button:hover:not(:disabled):not([aria-disabled="true"]) { background: transparent; color: var(--accent-foreground); }
@@ -278,7 +278,7 @@ to { opacity: 1; }
    photo covers the wordmark, and home-background.css keeps the identity shown
    at once over it; an animation would beat that rule, so it skips that case. */
 [data-world-intro="on"] .vx-app-body:not(:has(> .vx-app-background[data-visible="true"])) .vx-home__identity:not([data-picker-open="true"]) {
-  animation: vx-home-identity-arrive var(--duration-slow) var(--ease-out) 600ms both;
+  animation: vx-home-identity-arrive var(--duration-slow) var(--ease-out) var(--delay-home-identity) both;
 }
 @keyframes vx-home-identity-arrive {
 from { opacity: 0; }

@@ -425,7 +425,7 @@ describe("glyph styles", () => {
   ])("keeps the high-contrast %s darkest face at least 3:1 against the panel surface", (_theme, scope) => {
     const tokens = hexTokens(colorTokens(tokensCss, scope));
     const base = tokens["--text-primary"];
-    const surface = tokens["--surface-solid"];
+    const surface = tokens["--surface-overlay"];
     expect(base).toBeDefined();
     expect(surface).toBeDefined();
     const rightMix = faceMix(rule(gridCss, ".vx-instance-glyph"), "right");

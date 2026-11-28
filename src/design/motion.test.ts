@@ -78,8 +78,6 @@ describe("CSS ↔ TypeScript motion durations", () => {
       ["--duration-fast", MOTION.duration.content],
       ["--duration-normal", MOTION.duration.enter],
       ["--duration-slow", MOTION.duration.slow],
-      ["--duration-menu-enter", MOTION.duration.menuEnter],
-      ["--duration-menu-exit", MOTION.duration.menuExit],
     ] as const;
     for (const [token, seconds] of pairs)
       expect(resolve(token), token).toBe(Math.round(seconds * 1000));
@@ -88,6 +86,7 @@ describe("CSS ↔ TypeScript motion durations", () => {
   it("merges the menu enter/exit into the content and exit steps", () => {
     expect(MOTION.duration.menuEnter).toBe(MOTION.duration.content);
     expect(MOTION.duration.menuExit).toBe(MOTION.duration.exit);
+    expect(tokensCss).not.toMatch(/--duration-menu-(?:enter|exit)\s*:/);
   });
 });
 

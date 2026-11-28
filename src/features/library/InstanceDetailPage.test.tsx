@@ -84,6 +84,14 @@ describe("instance detail styles", () => {
     expect(rule(detailCss, ".vx-log-view")).toMatch(/font:\s*var\(--type-code\);/);
   });
 
+  it("keeps the manage-menu motion fixed and the switch selection neutral", () => {
+    expect(detailCss).toMatch(/\[data-motion-tier="none"\]\s+\.vx-detail-manage__menu\.vx-glass-surface\s*\{\s*transition-duration:\s*0s/);
+    expect(detailCss).toMatch(/@media \(prefers-reduced-motion: reduce\)[\s\S]*?\.vx-detail-manage__menu/);
+    const checked = rule(detailCss, '.vx-switch[aria-checked="true"] .vx-switch__track');
+    expect(checked).toMatch(/background:\s*var\(--text-primary\)/);
+    expect(checked).not.toMatch(/--accent/);
+  });
+
   it("styles section titles without overriding an inline empty state's quieter title", () => {
     expect(detailCss).not.toMatch(/\.vx-detail-section h2\s*[,{]/);
     expect(detailCss).toMatch(/\.vx-detail-section > h2, \.vx-detail-section > \.vx-section-heading > h2\s*\{[^}]*font:\s*var\(--type-section\);/);

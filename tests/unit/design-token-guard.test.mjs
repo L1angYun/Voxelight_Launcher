@@ -1,101 +1,136 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { inspectStylesheet, compareSpacingBudget, repeatedSelectorLists } from "../../scripts/check-design-tokens.mjs";
-test("design guard rejects independent pixel radii and literal pixel font sizes", () => {
-  const result = inspectStylesheet(".card { border-radius: 8px; font-size: 11px; padding: 8px 12px; }", "src/features/demo.css");
-  assert.equal(result.errors.length, 2); assert.equal(result.spacingPixels, 2);
+
+const inspect = (css, filename = "src/features/demo.css") => inspectStylesheet(css, filename);
+const has = (result, fragment) => result.errors.some(error => error.includes(fragment));
+
+test("R1 panel curves keep the full six–twelve–sixteen–twenty–pill scale", () => {
+  assert.deepEqual(inspect(":root { --radius-sm: 6px; --radius-md: 12px; --radius-lg: 16px; --radius-xl: 20px; --radius-pill: 999px; }", "src/design/tokens.css").errors, []);
+  for (const declaration of ["--radius-lg: 12px", "--radius-xl: 24px", "--radius-sm: 4px"])
+    assert(has(inspect(`:root { ${declaration}; }`, "src/design/tokens.css"), declaration.split(":")[0]), declaration);
 });
-test("design guard preserves declared curves and tokenized sizes without accepting arbitrary inherit", () => {
-  assert.equal(inspectStylesheet(".card { border-radius: var(--radius-md); font-size: var(--text-sm); } .circle { border-radius: 50%; }", "src/features/demo.css").errors.length, 0);
-  assert.equal(inspectStylesheet(".card { border-radius: inherit; }", "src/features/demo.css").errors.length, 1);
-  assert.equal(inspectStylesheet(".vx-select__button { border-radius: inherit; }", "src/components/ui/AnchoredListbox.css").errors.length, 0);
+
+test("R2 radii use tokens or the documented concentric formula", () => {
+  assert.deepEqual(inspect(".a { border-radius: var(--radius-lg); } .b { border-radius: 0; } .c { border-radius: 50%; } .d { border-radius: calc(var(--radius-xl) - var(--space-2)); } .e { border-radius: 0 0 var(--radius-lg) var(--radius-lg); }").errors, []);
+  assert(has(inspect(".card { border-radius: calc(var(--radius-lg) - 2px); }"), "radius must use a token"));
+  assert(has(inspect(".card { border-radius: inherit; }"), "radius must use a token"));
 });
-test("spacing budget is a ratchet and token definitions retain their literal values", () => {
-  assert.deepEqual(compareSpacingBudget(9, 10), []);
-  assert.equal(compareSpacingBudget(11, 10).length, 1);
-  assert.equal(inspectStylesheet(":root { --radius-md: 12px; --text-sm: 13px; }", "src/design/tokens.css").errors.length, 0);
+
+test("R3 font sizes use the five text steps; font shorthand delegates to type tokens", () => {
+  assert.deepEqual(inspect(".a { font-size: var(--text-caption); } .b { font-size: var(--text-heading); } .c { font: var(--type-body); } .d { font: inherit; }").errors, []);
+  for (const value of ["14px", "0.9rem", "90%", "var(--text-emblem-small)"])
+    assert(has(inspect(`.a { font-size: ${value}; }`), "font-size must use a text token"), value);
+  assert(has(inspect(".a { font: 600 14px/1.6 var(--font-ui); }"), "font shorthand must use a text token"));
+  assert(has(inspect(".a { font: var(--weight-regular) var(--text-body)/1.6 var(--font-ui); }"), "font shorthand must use a leading token"));
+  assert.deepEqual(inspect(".a { font: var(--weight-regular) var(--text-body)/var(--leading-body) var(--font-ui); }").errors, []);
 });
-test("split library styles cannot repeat a selector list in the same condition", () => {
+
+test("R4—R6 line height, tracking and weight are tokenised", () => {
+  assert.deepEqual(inspect(".a { line-height: var(--leading-body); letter-spacing: var(--tracking-caps); font-weight: var(--weight-strong); } .b { line-height: inherit; letter-spacing: 0; }").errors, []);
+  assert(has(inspect(".a { line-height: 1.6; }"), "line-height"));
+  assert(has(inspect(".a { letter-spacing: .02em; }"), "letter-spacing"));
+  assert(has(inspect(".a { font-weight: 600; }"), "font-weight"));
+  assert.deepEqual(inspect("@font-face { font-family: Demo; font-weight: 400; }", "src/design/fonts.css").errors, []);
+});
+
+test("R7 spacing is counted and off-scale literals are rejected", () => {
+  const scale = inspect(".a { padding: 8px 12px; }");
+  assert.equal(scale.spacingPixels, 2);
+  assert.deepEqual(scale.errors, []);
+  assert(has(inspect(".a { gap: 10px; }"), "spacing literal is outside"));
+  assert(has(inspect(".a { margin: 5px; }"), "spacing literal is outside"));
+  // The sr-only helper's conventional -1px offset is the single documented
+  // spacing exception and must not enter the baseline.
+  const visuallyHidden = inspect(".sr-only { margin: -1px; }", "src/design/global.css");
+  assert.deepEqual(visuallyHidden.errors, []);
+  assert.equal(visuallyHidden.spacingPixels, 0);
+});
+
+test("R8 control heights only use control, row or check tokens", () => {
+  assert.deepEqual(inspect(".vx-button { min-height: var(--control-md); } .vx-select__button { min-height: var(--row-md); } .vx-select__option { min-height: var(--row-lg); } .vx-floating-nav__item { min-height: var(--row-md); } .vx-selection > button { min-height: calc(var(--control-md) - var(--space-1) * 2); } input[type='checkbox'] { height: var(--check-size); } .vx-search input { block-size: 100%; }", "src/design/surfaces.css").errors, []);
+  for (const css of [
+    ".vx-button { height: 38px; }",
+    ".vx-floating-nav__item { min-height: 44px; }",
+    ".vx-select__option { min-height: var(--row-md, 44px); }",
+    "input[type='color'] { block-size: 36px; }",
+  ]) assert(has(inspect(css), "control height must use"), css);
+  assert.deepEqual(inspect(".card { height: 123px; }").errors, []);
+  const window = "@layer features { .vx-window-chrome__controls .vx-button { min-height: var(--control-sm); border-radius: var(--radius-window-control); } }";
+  assert.deepEqual(inspect(window, "src/app/shell.css").errors, []);
+  assert(has(inspect("@layer features { .vx-window-chrome__controls .vx-button { min-height: 34px; } }", "src/app/shell.css"), "button geometry"));
+});
+
+test("R9 colour literals live only in tokens.css with the documented exceptions", () => {
+  for (const value of ["#ffffff", "rgb(0 0 0 / .2)", "hsl(0 0% 0%)", "white"])
+    assert(has(inspect(`.a { color: ${value}; }`), "colour literal outside tokens.css"), value);
+  assert.deepEqual(inspect(":root { --text-primary: #efede9; }", "src/design/tokens.css").errors, []);
+  assert.deepEqual(inspect(".a { color: var(--text-primary); background: transparent; border-color: currentColor; }").errors, []);
+  assert(has(inspect(".a { --local-boundary: rgb(1 2 3 / .2); }"), "colour literal outside tokens.css"));
+  assert.deepEqual(inspect("@media (forced-colors: active) { .a { color: CanvasText; background: Canvas; border-color: ButtonBorder; } }").errors, []);
+  assert.deepEqual(inspect(".a { mask-image: linear-gradient(#000, transparent); }").errors, []);
+});
+
+test("R10 feature color-mix is limited to the documented vignette, ambient and identity palettes", () => {
+  assert(has(inspect("@layer features { .card { color: color-mix(in srgb, var(--text-primary) 50%, transparent); } }", "src/app/demo.css"), "color-mix"));
+  assert(has(inspect("@layer features { .card { --local-fill: color-mix(in srgb, var(--text-primary) 50%, transparent); } }", "src/app/demo.css"), "color-mix"));
+  assert.deepEqual(inspect("@layer features { .vx-home::before { background: linear-gradient(color-mix(in srgb, var(--world-ink) 50%, transparent), transparent); } }", "src/features/home/home.css").errors, []);
+  assert.deepEqual(inspect(".x { background: color-mix(in srgb, var(--world-ink) 40%, transparent); }", "src/app/home-background.css").errors, []);
+  assert.deepEqual(inspect(".vx-instance-identity::before { background: color-mix(in srgb, var(--ambient-color-0) 40%, transparent); }", "src/visual/ambient/ambient.css").errors, []);
+});
+
+test("R11 shadows are composed from shadow, edge and border tokens", () => {
+  for (const value of ["var(--shadow-3)", "none", "var(--edge-shade)", "inset 0 0 0 1px var(--border-subtle)", "inset 0 0 0 2px var(--warning)", "0 0 0 1px var(--accent-border)"])
+    assert.deepEqual(inspect(`.a { box-shadow: ${value}; }`).errors, [], value);
+  assert(has(inspect(".a { box-shadow: 0 2px 4px rgb(0 0 0 / .35); }"), "box-shadow must use"));
+  assert(has(inspect(".a { box-shadow: var(--shadow-3, 0 0 0 1px black); }"), "box-shadow must use"));
+});
+
+test("R12—R14 z-index, opacity and motion use their token families", () => {
+  assert.deepEqual(inspect(".a { z-index: var(--z-popover); } .b { z-index: 3; } .c { z-index: -1; }").errors, []);
+  assert(has(inspect(".a { z-index: 60; }"), "z-index"));
+  assert.deepEqual(inspect(".a { opacity: 0; } .b { opacity: 1; } .c { opacity: var(--opacity-disabled); } .d { opacity: var(--ambient-intensity); } .e { opacity: calc(var(--ambient-overlay-opacity) * var(--ambient-intensity)); }").errors, []);
+  assert(has(inspect(".a { opacity: .5; }"), "opacity"));
+  assert.deepEqual(inspect(".a { transition: opacity var(--duration-fast) var(--ease-out); } .b { animation: pulse var(--duration-fast) var(--ease-out); } .c { transition: opacity var(--section-duration) var(--ease-out); } .d { transition: none; } .e { transition-duration: 0s; }").errors, []);
+  assert(has(inspect(".a { transition: opacity 120ms var(--ease-out); }"), "transition"));
+  assert(has(inspect(".a { transition: opacity var(--duration-fast); }"), "transition must declare"));
+  assert(has(inspect(".a { animation: pulse 1.5s linear; }"), "animation duration"));
+  assert(has(inspect(".a { animation: pulse var(--duration-fast) ease-in-out; }"), "animation easing"));
+  assert(has(inspect(".a { transition-timing-function: ease-in-out; }"), "motion easing"));
+  assert(has(inspect(".a { animation-timing-function: cubic-bezier(.1, .2, .3, 1); }"), "motion easing"));
+  assert.deepEqual(inspect(".a { transition-timing-function: var(--ease-out), linear; }").errors, []);
+});
+
+test("R15 retired aliases cannot be referenced or defined", () => {
+  assert(has(inspect(".a { color: var(--text-sm); }"), "retired token"));
+  assert(has(inspect(".a { color: var(--surface-solid); }"), "retired token"));
+  assert(has(inspect(".a { --hairline: 1px solid red; }"), "retired token"));
+  assert.deepEqual(inspect(".a { color: var(--text-body); }").errors, []);
+});
+
+test("R16 selected states use neutral fills and only the accent-ink check mark", () => {
+  assert(has(inspect(".opt[aria-selected='true'] { color: var(--accent); }"), "R16"));
+  assert(has(inspect(".opt[aria-checked='true'] { background: var(--accent-indicator); }"), "R16"));
+  assert(has(inspect(".opt[data-selected='true'] { color: var(--accent-soft); }"), "R16"));
+  assert.deepEqual(inspect(".opt[aria-selected='true'] { background: var(--fill-selected); } .opt[aria-selected='true'] > [data-selected-mark] { color: var(--accent-ink); }").errors, []);
+});
+
+test("legacy guard coverage: pixel-encoded custom properties, quoted content and selector lists", () => {
+  const css = ":root { --space-13px: 13px; --radius-7: 7px; --text-29: 29px; } .row { padding: var(--space-13px); border-radius: var(--radius-7); font-size: var(--text-29); }";
+  const result = inspect(css, "src/features/demo.css");
+  for (const name of ["--space-13px", "--radius-7", "--text-29"])
+    assert(result.errors.some(error => error.includes(name) && error.includes("pixel-encoded")), name);
+  assert.deepEqual(inspect('.note::before { content: "--space-13px"; }').errors, []);
+  assert.deepEqual(inspect('.note::before { content: "var(--space-13px)"; }').errors, []);
+  assert(has(inspect(".row { gap: var(--gap, var(--space-13px)); }"), "--space-13px"));
+  assert.deepEqual(compareSpacingBudget(0, 0), []);
+  assert.equal(compareSpacingBudget(1, 0).length, 1);
   assert.equal(repeatedSelectorLists({ "grid.css": ".a,.b {color:red} .b,.a {color:blue}" }).length, 1);
   assert.equal(repeatedSelectorLists({ "grid.css": ".a {color:red}", "detail.css": ".a {color:blue}" }).length, 1);
   assert.equal(repeatedSelectorLists({ "grid.css": ".a {color:red} @media (forced-colors:active) {.a {color:CanvasText}}" }).length, 0);
 });
-test("split library guard detects overlapping selector lists without confusing distinct conditions", () => {
-  assert.equal(repeatedSelectorLists({ "grid.css": ".a,.b {color:red} .b,.c {color:blue}" }).length, 1);
-  assert.equal(repeatedSelectorLists({ "grid.css": "@layer features {.a,.b {color:red}} @layer overrides {.b,.c {color:blue}}" }).length, 0);
-});
 
-test("design guard rejects pixel-encoded custom property definitions and references", () => {
-  const css = ":root { --space-13px: 13px; --radius-7: 7px; --text-29: 29px; } .row { padding: var(--space-13px); border-radius: var(--radius-7); font-size: var(--text-29); }";
-  const result = inspectStylesheet(css, "src/features/demo.css");
-  for (const name of ["--space-13px", "--radius-7", "--text-29"])
-    assert(result.errors.some(error => error.includes(name) && error.includes("pixel-encoded")), name);
-  assert(inspectStylesheet(".row { gap: var(--custom-gap-13px); }", "src/features/demo.css")
-    .errors.some(error => error.includes("--custom-gap-13px")));
-});
-
-test("design guard keeps the real spacing scale and explicit semantic roles usable", () => {
-  const result = inspectStylesheet(":root { --space-1: 4px; --space-8: 64px; --text-emblem-small: 21px; --text-matrix-count: 15px; } .row { gap: var(--space-1); padding-inline-start: calc(var(--space-8) + var(--space-6)); font-size: var(--text-emblem-small); }", "src/design/tokens.css");
-  assert.deepEqual(result.errors, []);
-  assert.equal(result.spacingPixels, 0);
-  assert(inspectStylesheet(":root { --space-1: 13px; }", "src/design/tokens.css").errors.some(error => error.includes("--space-1")));
-});
-
-test("custom properties cannot encode their pixel value as a bare numeric suffix", () => {
-  const result = inspectStylesheet(
-    ":root { --font-18: 18px; --gap-13: 13px; --corner-7: 07.0PX; --layoutLevel24: 24px; }",
-    "src/design/tokens.css",
-  );
-  for (const name of ["--font-18", "--gap-13", "--corner-7", "--layoutLevel24"])
-    assert(result.errors.some(error => error.includes(name) && error.includes("pixel-encoded")), name);
-  assert.deepEqual(inspectStylesheet(
-    ":root { --component-level-2: 18px; --z-18: 18; --space-1: 4px; --radius-window-control: 8px; }",
-    "src/design/tokens.css",
-  ).errors, []);
-});
-
-test("feature styles cannot override button geometry through modifiers or selector groups", () => {
-  for (const property of ["height", "min-height", "block-size", "min-block-size", "border-radius", "border-top-left-radius"]) {
-    const result = inspectStylesheet(`@layer features { .page :is(.vx-button, .vx-button--md) { ${property}: var(--space-5); } }`, "src/features/demo.css");
-    assert(result.errors.some(error => error.includes("button geometry") && error.includes(property)), property);
-  }
-  assert(inspectStylesheet("@layer features { .vx-button { height: 32px; } }", "src/app/shell.css")
-    .errors.some(error => error.includes("button geometry")));
-});
-
-test("button geometry guard distinguishes real buttons from descendants and predicates", () => {
-  const css = ".vx-button > svg { height: 16px; } .vx-button__icon { min-height: 16px; } .row:has(.vx-button) { height: 40px; } .row:not(.vx-button) { height: 40px; } .vx-button::before { height: 2px; }";
-  assert.deepEqual(inspectStylesheet(css, "src/features/demo.css").errors, []);
-  assert.deepEqual(inspectStylesheet("@layer primitives { .vx-button--md { height: 38px; border-radius: var(--radius-pill); } }", "src/design/surfaces.css").errors, []);
-});
-
-test("R2-05 window-control exemption is limited to its documented selector and values", () => {
-  const selector = ".vx-window-chrome__controls .vx-button";
-  const accepted = `@layer features { ${selector} { min-height: 34px; border-radius: var(--radius-window-control); } }`;
-  assert.deepEqual(inspectStylesheet(accepted, "src/app/shell.css").errors, []);
-  for (const css of [
-    `@layer features { ${selector} { min-height: 40px; } }`,
-    `@layer features { ${selector} { border-radius: var(--radius-md); } }`,
-    `@layer features { ${selector}, .page .vx-button { min-height: 34px; } }`,
-  ]) assert(inspectStylesheet(css, "src/app/shell.css").errors.some(error => error.includes("button geometry")));
-  assert(inspectStylesheet(accepted, "src/features/demo.css").errors.some(error => error.includes("button geometry")));
-  assert.deepEqual(inspectStylesheet(":root { --radius-window-control: 8px; }", "src/design/tokens.css").errors, []);
-  assert(inspectStylesheet(":root { --radius-window-control: 9px; }", "src/design/tokens.css").errors.some(error => error.includes("--radius-window-control")));
-});
-
-test("panel and card curves only use the six or twelve pixel scale", () => {
-  for (const value of ["var(--radius-pill)", "var(--unknown-radius)", "0", "50%"]) {
-    const result = inspectStylesheet(`.page :is(.vx-panel, .vx-card) { border-radius: ${value}; }`, "src/features/demo.css");
-    assert(result.errors.some(error => error.includes("panel/card") && error.includes(value)), value);
-  }
-  assert.deepEqual(inspectStylesheet(".vx-panel { border-radius: var(--radius-lg); } .vx-card { border-radius: var(--radius-sm); } .vx-card .art { border-radius: var(--radius-pill); }", "src/features/demo.css").errors, []);
-  assert(inspectStylesheet(":root { --radius-md: 24px; }", "src/design/tokens.css").errors.some(error => error.includes("--radius-md")));
-  assert(inspectStylesheet(".vx-panel { border-bottom-right-radius: var(--radius-pill); }", "src/features/demo.css")
-    .errors.some(error => error.includes("panel/card")));
-});
-
-test("token detection reads actual var references rather than quoted content", () => {
-  assert.deepEqual(inspectStylesheet('.note::before { content: "--space-13px"; }', "src/features/demo.css").errors, []);
-  assert.deepEqual(inspectStylesheet('.note::before { content: "var(--space-13px)"; }', "src/features/demo.css").errors, []);
-  assert(inspectStylesheet(".row { gap: var(--gap, var(--space-13px)); }", "src/features/demo.css").errors.some(error => error.includes("--space-13px")));
+test("spacing and the real token file retain their scale values", () => {
+  assert.deepEqual(inspect(":root { --space-half: 2px; --space-1: 4px; --space-8: 64px; --radius-md: 12px; --text-body: 14px; }", "src/design/tokens.css").errors, []);
+  assert(has(inspect(":root { --space-1: 13px; }", "src/design/tokens.css"), "--space-1"));
 });

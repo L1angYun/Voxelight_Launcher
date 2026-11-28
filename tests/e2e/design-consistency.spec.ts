@@ -124,7 +124,7 @@ async function selectionAppearance(target: Locator) {
       const style = getComputedStyle(root, name);
       return { name, content: style.content, display: style.display, width: style.width, height: style.height, background: style.backgroundColor };
     });
-    return { classes: root.className, background: css.backgroundColor, selection: resolve("var(--selection-fill)"),
+    return { classes: root.className, background: css.backgroundColor, selection: resolve("var(--fill-selected)"),
       accentSoft: resolve("var(--accent-soft)"), bounds: bounds.toJSON(), mark: mark?.getBoundingClientRect().toJSON() ?? null,
       borderLeft: getComputedStyle(root).borderLeftWidth, shadow: getComputedStyle(root).boxShadow, pseudo };
   });
@@ -305,7 +305,7 @@ nativeTest("R2-04 current accounts and selected instances expose their state on 
   const current = await page.locator(accountSelector).evaluate(element => ({
     label: element.getAttribute("aria-label"), current: element.getAttribute("aria-current"),
     selectedFill: getComputedStyle(element.closest(".vx-account-row")!).backgroundColor,
-    token: getComputedStyle(document.documentElement).getPropertyValue("--selection-fill"),
+    token: getComputedStyle(document.documentElement).getPropertyValue("--fill-selected"),
   }));
   await page.screenshot({ path: info.outputPath("account-current-keyboard.png"), scale: "css" });
   await writeFile(info.outputPath("current-semantics.json"), JSON.stringify({ current, selectionCallsBefore: before, selectionCallsAfter: await countCalls() }, null, 2));
@@ -344,7 +344,7 @@ for (const theme of ["dark", "light"] as const) for (const mode of ["forced-colo
           return [...context.getImageData(0, 0, 1, 1).data];
         };
         const probe = document.createElement("span"); probe.style.display = "none";
-        probe.style.color = mode === "forced-colors" ? "Canvas" : "var(--surface-solid)"; document.body.append(probe);
+        probe.style.color = mode === "forced-colors" ? "Canvas" : "var(--surface-overlay)"; document.body.append(probe);
         const expected = rgba(getComputedStyle(probe).color); probe.remove();
         const read = (element: Element) => {
           const css = getComputedStyle(element);

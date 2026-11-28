@@ -6,7 +6,7 @@
   flex-shrink: 0;
   overflow: hidden;
   border-radius: var(--radius-sm);
-  background: var(--surface-solid);
+  background: var(--surface-overlay);
   color: var(--text-secondary);
 }
 

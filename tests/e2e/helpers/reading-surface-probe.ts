@@ -84,7 +84,7 @@ export async function captureReadingSurface(page: Page, selector: string, screen
 /** Explicit reading surfaces, not controls, icons or status badges. */
 export async function readLargeReadingFills(page: Page) {
   return page.evaluate(() => {
-    const tokens = ["--world-ink", "--bg-base", "--surface-panel", "--surface-card", "--selection-fill"];
+    const tokens = ["--world-ink", "--surface-sunken", "--surface-panel", "--surface-card", "--fill-selected"];
     const canvas = document.createElement("canvas"); canvas.width = canvas.height = 1;
     const context = canvas.getContext("2d")!;
     const rgba = (color: string) => { context.clearRect(0, 0, 1, 1); context.fillStyle = color; context.fillRect(0, 0, 1, 1); return [...context.getImageData(0, 0, 1, 1).data]; };

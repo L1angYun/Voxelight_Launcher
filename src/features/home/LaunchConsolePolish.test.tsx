@@ -19,6 +19,7 @@ vi.mock("../../visual/glass/GlassSystem", () => ({
 vi.mock("./InstancePicker", () => ({ InstancePicker: () => <button type="button">Instance picker</button> }));
 
 const homeSheet = parse(readFileSync("src/features/home/home.css", "utf8"));
+const tokenSheet = readFileSync("src/design/tokens.css", "utf8");
 
 /** Every declaration of rules whose selector list contains exactly `selector`. */
 function declarations(selector: string) {
@@ -118,7 +119,8 @@ describe("home identity during the world entrance", () => {
 
   it("fades the identity in 600ms into the entrance unless the picker hides it", () => {
     const intro = declarations(introSelector);
-    expect(intro.animation).toBe("vx-home-identity-arrive var(--duration-slow) var(--ease-out) 600ms both");
+    expect(intro.animation).toBe("vx-home-identity-arrive var(--duration-slow) var(--ease-out) var(--delay-home-identity) both");
+    expect(tokenSheet).toContain("--delay-home-identity: 600ms;");
     let keyframes = "";
     homeSheet.walkAtRules("keyframes", (rule) => { if (rule.params === "vx-home-identity-arrive") keyframes = rule.toString(); });
     expect(keyframes).toMatch(/from\s*\{\s*opacity:\s*0;?\s*\}/);

@@ -1,7 +1,7 @@
 @layer features {
 .vx-app-body {
   isolation: isolate;
-  background-color: var(--world-ink, #07080b);
+  background-color: var(--world-ink);
 }
 
 .vx-ambient {
@@ -10,12 +10,12 @@
   z-index: 0;
   overflow: hidden;
   pointer-events: none;
-  opacity: var(--ambient-opacity, .96);
+  opacity: var(--ambient-opacity);
   mix-blend-mode: screen;
 }
 
 [data-theme="light"] .vx-ambient {
-  opacity: var(--ambient-opacity, .96);
+  opacity: var(--ambient-opacity);
   mix-blend-mode: multiply;
 }
 
@@ -32,7 +32,7 @@
   pointer-events: none;
   opacity: 0;
   background: linear-gradient(to bottom, transparent var(--shell-height, 82px),
-    rgb(0 0 0 / var(--ambient-reading-veil, 0)) calc(var(--shell-height, 82px) + 2 * var(--space-8)));
+    var(--ambient-reading-veil-color) calc(var(--shell-height, 82px) + 2 * var(--space-8)));
   transition: opacity var(--duration-normal) var(--ease-out);
 }
 
@@ -52,7 +52,7 @@
   inset: -96px;
   pointer-events: none;
   filter: blur(var(--ambient-static-blur, 68px));
-  opacity: var(--ambient-intensity, .60);
+  opacity: var(--ambient-intensity);
   background:
     radial-gradient(ellipse 72% 62% at 22% 28%, color-mix(in srgb, var(--ambient-color-0) calc(var(--ambient-peak-0, .66) * 100%), transparent) 0%, color-mix(in srgb, var(--ambient-color-0) calc(var(--ambient-peak-0, .66) * 65%), transparent) 38%, transparent 76%),
     radial-gradient(ellipse 62% 54% at var(--ambient-anchor-1, 78% 24%), color-mix(in srgb, var(--ambient-color-1) calc(var(--ambient-peak-1, .54) * 100%), transparent) 0%, color-mix(in srgb, var(--ambient-color-1) calc(var(--ambient-peak-1, .54) * 65%), transparent) 38%, transparent 76%),
@@ -75,7 +75,7 @@
   z-index: 0;
   pointer-events: none;
   mix-blend-mode: screen;
-  opacity: calc(var(--ambient-overlay-opacity, .68) * var(--ambient-intensity, .60));
+  opacity: calc(var(--ambient-overlay-opacity) * var(--ambient-intensity));
   background:
     radial-gradient(ellipse 66% 58% at 24% 26%, color-mix(in srgb, var(--ambient-color-0) 44%, transparent), transparent 74%),
     radial-gradient(ellipse 56% 50% at 76% 72%, color-mix(in srgb, var(--ambient-color-1) 34%, transparent), transparent 74%);
