@@ -59,6 +59,19 @@
 .vx-discover-feedback--error { color: var(--danger); }
 .vx-project-grid { display: grid; gap: 0; }
 .vx-project-card { position: relative; display: grid; grid-template-columns: var(--icon-tile-lg) minmax(0, 1fr) auto; align-items: start; gap: var(--space-4); min-width: 0; padding: var(--space-5) var(--space-3); border-bottom: var(--rule-dotted); border-radius: 0; background: transparent; isolation: isolate; transition: background-color var(--duration-fast) var(--ease-out); }
+/* WP-FX4: result cards float 6 px into the reading plane as they enter the
+   viewport. The 60-item cap bounds the number of live view timelines. */
+@supports (animation-timeline: view()) {
+  @keyframes vx-discover-card-enter {
+    from { opacity: .7; transform: translateY(6px); }
+    to { opacity: 1; transform: none; }
+  }
+  .vx-project-grid > .vx-project-card:nth-child(-n + 60) {
+    animation: vx-discover-card-enter linear both;
+    animation-timeline: view();
+    animation-range: entry 0% entry 30%;
+  }
+}
 .vx-project-card__art { position: relative; display: grid; place-items: center; width: var(--icon-tile-lg); height: var(--icon-tile-lg); overflow: hidden; color: var(--text-secondary); border-radius: var(--radius-md); background: var(--surface-control); }
 .vx-project-card__art img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .vx-project-card__body { min-width: 0; }
@@ -120,6 +133,14 @@
 }
 }
 @layer overrides {
+/* WP-FX4 (Trap 3): scroll timelines ignore a global duration reset. */
+[data-reduced-motion="true"] .vx-project-card,
+[data-reduced-transparency="true"] .vx-project-card,
+[data-high-contrast="true"] .vx-project-card,
+[data-effects="lite"] .vx-project-card { animation: none; }
+@media (prefers-reduced-motion: reduce) {
+  .vx-project-card { animation: none; }
+}
 @media (forced-colors: active) {
 .vx-discover-search:has(input:focus-visible) { outline-color: Highlight; }
 }

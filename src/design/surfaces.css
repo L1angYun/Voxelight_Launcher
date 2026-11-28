@@ -11,6 +11,21 @@
 .vx-page-header h1:focus:not(:focus-visible) { outline: none; }
 .vx-page-header__text > p { max-width: var(--measure-prose); margin-top: var(--space-2); color: var(--text-secondary); font: var(--type-body); }
 .vx-page-header__actions { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--space-2); }
+/* WP-FX4: the reading-plane header leaves with the scroll. Only transform and
+   opacity animate, so the compositor carries it and layout never moves. The
+   library listing keeps its own drill-return reveal on the header. */
+@supports (animation-timeline: scroll()) {
+  @keyframes vx-page-header-leave {
+    from { opacity: 1; transform: none; }
+    to { opacity: 0; transform: translateY(calc(var(--space-4) * -1)) scale(.985); }
+  }
+  .vx-page-shell:not(.vx-library-page) > .vx-page-header {
+    animation: vx-page-header-leave linear both;
+    animation-timeline: scroll(nearest block);
+    animation-range: 0px calc(var(--space-8) * 2.5);
+    transform-origin: top left;
+  }
+}
 .vx-workspace { display: grid; grid-template-columns: var(--rail-w) minmax(0,1fr); align-items: start; gap: var(--space-5); min-width: 0; }
 .vx-panel { border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); background: var(--surface-panel); }
 .vx-card { border: 1px solid var(--border-subtle); border-radius: var(--radius-md); background: var(--surface-card); }
@@ -104,6 +119,15 @@
   }
 }
 @layer overrides {
+/* WP-FX4 (Trap 3): a global duration reset cannot stop a scroll timeline, so
+   every degraded tier removes the animation itself. */
+[data-reduced-motion="true"] .vx-page-shell:not(.vx-library-page) > .vx-page-header,
+[data-reduced-transparency="true"] .vx-page-shell:not(.vx-library-page) > .vx-page-header,
+[data-high-contrast="true"] .vx-page-shell:not(.vx-library-page) > .vx-page-header,
+[data-effects="lite"] .vx-page-shell:not(.vx-library-page) > .vx-page-header { animation: none; }
+@media (prefers-reduced-motion: reduce) {
+  .vx-page-shell:not(.vx-library-page) > .vx-page-header { animation: none; }
+}
 [data-reduced-motion="true"] .vx-dialog, [data-high-contrast="true"] .vx-dialog { transition-duration: 0s; transform: none; }
 [data-reduced-motion="true"] .vx-dialog::backdrop, [data-high-contrast="true"] .vx-dialog::backdrop { transition-duration: 0s; }
 [data-reduced-transparency="true"] .vx-panel, [data-high-contrast="true"] .vx-panel, [data-reduced-transparency="true"] .vx-toast-host .vx-toast, [data-high-contrast="true"] .vx-toast-host .vx-toast { background: var(--surface-overlay); backdrop-filter: none; }

@@ -113,6 +113,38 @@ input, textarea, [contenteditable="true"] { user-select: text; }
 .vx-window-chrome__controls { display: flex; align-items: center; justify-content: flex-end; gap: var(--space-half); padding-left: var(--space-1); }
 .vx-window-chrome__controls .vx-button { border-radius: var(--radius-window-control); color: var(--text-secondary); }
 .vx-app-main { position: absolute; inset: var(--shell-height) 0 0; z-index: 1; isolation: isolate; min-height: 0; overflow-x: hidden; overflow-y: auto; scrollbar-gutter: stable; scroll-padding-top: var(--space-4); }
+/* WP-FX4: a fine lattice hairline condenses under the floating chrome while
+   the reading plane moves beneath it. A sticky first child of the scroll
+   container keeps it in the scrollport without taking layout height. */
+.vx-app-main::before {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: block;
+  width: 100%;
+  height: var(--space-1);
+  margin-bottom: calc(var(--space-1) * -1);
+  pointer-events: none;
+  background-image:
+    radial-gradient(circle, var(--lattice-dot-color) 0 2px, transparent 2.5px),
+    radial-gradient(circle, var(--lattice-dot-color) 0 1px, transparent 1.5px);
+  background-size: var(--lattice-pitch) var(--space-1), var(--lattice-pitch-fine) var(--space-1);
+  mask-image: linear-gradient(90deg, transparent, rgb(0 0 0) var(--space-6), rgb(0 0 0) calc(100% - var(--space-6)), transparent);
+  opacity: 0;
+  content: "";
+}
+@supports (animation-timeline: scroll()) {
+  @keyframes vx-lattice-line-in {
+    from { opacity: 0; transform: scaleY(.55); }
+    to { opacity: var(--opacity-decor-strong); transform: scaleY(1); }
+  }
+  .vx-app-main::before {
+    animation: vx-lattice-line-in linear both;
+    animation-timeline: scroll(nearest block);
+    animation-range: 0px calc(var(--space-8) * 2.5);
+    transform-origin: top center;
+  }
+}
 .vx-page-stage { min-width: 0; min-height: calc(100dvh - var(--shell-height)); }
 .vx-page-stage[data-exiting="true"] { pointer-events: none; }
 .vx-launch-status[data-exiting="true"] { pointer-events: none; }
@@ -170,6 +202,15 @@ input, textarea, [contenteditable="true"] { user-select: text; }
 .vx-app-body:has(> .world-scene[data-world-material="solid"]) .vx-window-chrome__bar, [data-effects="lite"] .vx-window-chrome__bar { background: var(--surface-bar); }
 }
 @layer overrides {
+/* WP-FX4 (Trap 3): a global duration reset cannot stop a scroll timeline, so
+   every degraded tier removes the animation itself. */
+[data-reduced-motion="true"] .vx-app-main::before,
+[data-reduced-transparency="true"] .vx-app-main::before,
+[data-high-contrast="true"] .vx-app-main::before,
+[data-effects="lite"] .vx-app-main::before { animation: none; }
+@media (prefers-reduced-motion: reduce) {
+  .vx-app-main::before { animation: none; }
+}
 .vx-glass-provider[data-glass-mode="fallback"] .vx-window-chrome__bar {
   background: var(--surface-overlay);
   box-shadow: none;

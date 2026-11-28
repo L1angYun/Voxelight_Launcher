@@ -75,6 +75,19 @@
 .vx-settings-group > h3 { grid-column: 1; grid-row: 1; align-self: start; }
 .vx-settings-group > h3 + p { grid-row: 1; }
 .vx-settings-group > p { margin: 0; color: var(--text-secondary); font-size: var(--text-body); line-height: var(--leading-body); }
+/* WP-FX4: settings groups float 6 px into the reading plane as they enter the
+   viewport. The 60-item cap bounds the number of live view timelines. */
+@supports (animation-timeline: view()) {
+  @keyframes vx-settings-group-enter {
+    from { opacity: .7; transform: translateY(6px); }
+    to { opacity: 1; transform: none; }
+  }
+  .vx-settings-group:nth-child(-n + 60) {
+    animation: vx-settings-group-enter linear both;
+    animation-timeline: view();
+    animation-range: entry 0% entry 30%;
+  }
+}
 .vx-settings-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: var(--space-5); row-gap: var(--space-5); max-width: 820px; }
 .vx-settings-fields > label, .vx-settings-group > label, .vx-settings-group > .vx-settings-labelled { display: grid; gap: var(--gap-related); min-width: 0; color: var(--text-primary); font: var(--type-label); }
 .vx-settings-fields > label { align-content: start; }
@@ -305,5 +318,15 @@
   display: flex;
   align-items: center;
   gap: var(--space-1);
+}
+}
+@layer overrides {
+/* WP-FX4 (Trap 3): scroll timelines ignore a global duration reset. */
+[data-reduced-motion="true"] .vx-settings-group,
+[data-reduced-transparency="true"] .vx-settings-group,
+[data-high-contrast="true"] .vx-settings-group,
+[data-effects="lite"] .vx-settings-group { animation: none; }
+@media (prefers-reduced-motion: reduce) {
+  .vx-settings-group { animation: none; }
 }
 }

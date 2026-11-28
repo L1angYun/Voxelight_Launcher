@@ -85,6 +85,19 @@
   gap: var(--space-2);
   min-width: 0;
 }
+/* WP-FX4: the first 60 task cards float 6 px into the reading plane as they
+   enter the viewport. The cap bounds the number of live view timelines. */
+@supports (animation-timeline: view()) {
+  @keyframes vx-download-row-enter {
+    from { opacity: .7; transform: translateY(6px); }
+    to { opacity: 1; transform: none; }
+  }
+  .vx-task-list > .vx-task-row:nth-child(-n + 60) {
+    animation: vx-download-row-enter linear both;
+    animation-timeline: view();
+    animation-range: entry 0% entry 30%;
+  }
+}
 
 .vx-task-row {
   position: relative;
@@ -281,6 +294,14 @@
 .vx-task-section--history .vx-task-list { grid-template-columns: minmax(160px,1fr) auto minmax(70px,auto) auto auto; gap: 0 var(--space-3); }
 }
 @layer overrides {
+/* WP-FX4 (Trap 3): scroll timelines ignore a global duration reset. */
+[data-reduced-motion="true"] .vx-task-row,
+[data-reduced-transparency="true"] .vx-task-row,
+[data-high-contrast="true"] .vx-task-row,
+[data-effects="lite"] .vx-task-row { animation: none; }
+@media (prefers-reduced-motion: reduce) {
+  .vx-task-row { animation: none; }
+}
 [data-reduced-motion="true"] .vx-task-row__stage {
   transition: none;
 }
