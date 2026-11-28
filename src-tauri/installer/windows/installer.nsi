@@ -20,8 +20,7 @@ ManifestDPIAwareness PerMonitorV2
 {{/if}}
 
 !include MUI2.nsh
-!define MUI_BGCOLOR "F3F1EB"
-!define MUI_TEXTCOLOR "242522"
+; MUI_BGCOLOR / MUI_TEXTCOLOR come from VoxelightPages.nsh -> VoxelightPalette.nsh.
 !define MUI_HEADERIMAGE_RIGHT
 !include FileFunc.nsh
 !include x64.nsh
@@ -422,6 +421,7 @@ FunctionEnd
 
 ; 5. Choose install directory page
 !define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfPassive
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW VoxelightPageShow
 !define MUI_DIRECTORYPAGE_TEXT_TOP "$(locationDescription)"
 !insertmacro MUI_PAGE_DIRECTORY
 
@@ -439,6 +439,7 @@ Var AppStartMenuFolder
 !insertmacro MUI_PAGE_STARTMENU Application $AppStartMenuFolder
 
 ; 7. Installation page
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW VoxelightInstFilesShow
 !insertmacro MUI_PAGE_INSTFILES
 
 ; 8. Finish page
@@ -485,6 +486,7 @@ Function un.ConfirmShow ; Add add a `Delete app data` check box
   Pop $DeleteAppDataCheckbox
   SendMessage $HWNDPARENT ${WM_GETFONT} 0 0 $1
   SendMessage $DeleteAppDataCheckbox ${WM_SETFONT} $1 1
+  Call un.VoxelightPageShow
 FunctionEnd
 !define MUI_PAGE_CUSTOMFUNCTION_LEAVE un.ConfirmLeave
 Function un.ConfirmLeave
@@ -494,6 +496,7 @@ FunctionEnd
 !insertmacro MUI_UNPAGE_CONFIRM
 
 ; 2. Uninstalling Page
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW un.VoxelightInstFilesShow
 !insertmacro MUI_UNPAGE_INSTFILES
 
 ;Languages

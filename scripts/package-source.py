@@ -84,6 +84,7 @@ REQUIRED = ROOT_FILES | {f"src-tauri/{name}" for name in TAURI_FILES} | {
     "src-tauri/installer/windows/installer.nsi",
     "src-tauri/installer/windows/FileAssociation.nsh",
     "src-tauri/installer/windows/VoxelightPages.nsh",
+    "src-tauri/installer/windows/VoxelightPalette.nsh",
     "src-tauri/installer/windows/utils.nsh",
     "src-tauri/installer/windows/languages/English.nsh",
     "src-tauri/installer/windows/languages/SimpChinese.nsh",

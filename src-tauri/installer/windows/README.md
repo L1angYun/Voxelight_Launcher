@@ -21,7 +21,28 @@ The corresponding license texts are distributed with the application in
   resources; no separate license acceptance is implied.
 - Added native, keyboard-accessible shortcut options and localized page copy.
 - Replaced the stock welcome/finish composition with two native custom pages: task copy on the left, the launcher's own world on the right, and an explicit launch checkbox on completion.
-- The pages use the launcher's light-theme colors and accent, and the app icon. The artwork is a frame of the launcher's Massif world scene (the world canvas alone, rendered by the app upright), kept as `assets/source/massif-dark.png`; `scripts/generate-installer-assets.py` makes the bitmaps from it and the icons from `src-tauri/icons/icon.ico`. No reference-brand or third-party installer artwork is used. Native file-copy progress and error handling remain intact.
+- The pages use the launcher's light-theme colors, the Windows fallback accent
+  `#0078d4` and the app icon. Every page color now comes from
+  `VoxelightPalette.nsh` (light `#f3f1eb` page, `#202328` text, `#484c52`
+  secondary text); the retired brand green `#b4f17a` and its `538900`
+  indicator are gone. The artwork is a frame of the launcher's Massif world
+  scene (the world canvas alone, rendered by the app upright), kept as
+  `assets/source/massif-dark.png`; `scripts/generate-installer-assets.py`
+  makes the bitmaps from it and the icons from `src-tauri/icons/icon.ico`. No
+  reference-brand or third-party installer artwork is used. Native file-copy
+  progress and error handling remain intact.
+- Windows high-contrast mode takes priority over every light/dark preference.
+  `VoxelightGuiInit` and `un.VoxelightGuiInit` reset the MUI header to
+  `SYSCLR:8` / `SYSCLR:15`, clear the baked header image with
+  `STM_SETIMAGE 0`, and the custom pages skip the scene bitmap and accent line.
+  High contrast never calls `DwmSetWindowAttribute` or `SetWindowTheme`.
+- The classic dark skeleton is kept behind `VOXELIGHT_THEME_FOLLOW_SYSTEM`,
+  which defaults to `0` (fixed light pages). When enabled it uses the Windows 10
+  `AtLeastBuild 17763` + `AppsUseLightTheme` rule, the build 18986 title-bar
+  attribute (`20`, falling back to `19`), and basic colors on
+  `MUI_PAGE_INSTFILES` / `MUI_UNPAGE_*`. Enabling it is a separate, reviewed
+  change; the dormant palette and title-bar code are compile-checked here.
+- Removed the unused `VoxelightStyleStandardPage` function.
 - Preserved Tauri's template substitutions, WebView2 bootstrap, current-user
   registration, `/S`, `/D=...`, `/NS`, `/P`, `/UPDATE`, upgrade/reinstall and
   explicit-opt-in data deletion paths.
@@ -38,9 +59,23 @@ The corresponding license texts are distributed with the application in
   previous state after uninstalling, remove their temporary target folder, and
   report that the remembered location no longer points at that target.
 
-`VoxelightPages.nsh`, both files under `languages/`, and the assets under
-`assets/` are Voxelight additions. `installer.nsi`, `utils.nsh`, and
-`FileAssociation.nsh` contain upstream code and carry the upstream license
+- `scripts/check-installer.mjs` now runs in `npm run check` and enforces the
+  single-source palette, the deleted dead function, high-contrast handling and
+  the dormant dark skeleton. `scripts/package-source.py` ships the palette with
+  the source archive, and `scripts/generate-installer-assets.py` points at the
+  palette as the source of the page colours.
+- `installer.nsi` changes for this pass: the compile-time `MUI_BGCOLOR` /
+  `MUI_TEXTCOLOR` values moved to `VoxelightPages.nsh` so they can reference
+  `${VX_LIGHT_BG_BG}` / `${VX_LIGHT_TEXT_FG}`; `MUI_PAGE_CUSTOMFUNCTION_SHOW`
+  callbacks were added for the directory, install-files and uninstall-files
+  pages; and `un.ConfirmShow` now calls `un.VoxelightPageShow` for the dormant
+  dark skeleton. The custom-page `sidebar.bmp` comment in
+  `scripts/generate-installer-assets.py` was corrected (Tauri requires the file
+  but the full-window pages never display it).
+
+`VoxelightPages.nsh`, `VoxelightPalette.nsh`, both files under `languages/`, and
+the assets under `assets/` are Voxelight additions. `installer.nsi`, `utils.nsh`,
+and `FileAssociation.nsh` contain upstream code and carry the upstream license
 above; their Voxelight modifications are recorded here as required by Apache
 License 2.0 section 4(b).
 

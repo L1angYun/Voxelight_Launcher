@@ -4,9 +4,9 @@
 The scene is a frame of the launcher's Massif world in the dark theme: the
 world canvas alone, rendered by the app in a 700x1256 window so the camera
 frames it upright, kept at src-tauri/installer/windows/assets/source/massif-dark.png.
-The icons and the page-header mark are the app icon. The page colors in
-VoxelightPages.nsh and installer.nsi are the launcher's light-theme tokens.
-Run this after changing the source frame or the app icon.
+The icons and the page-header mark are the app icon. The page colours live in
+src-tauri/installer/windows/VoxelightPalette.nsh and match the launcher's
+light-theme tokens. Run this after changing the source frame or the app icon.
 """
 import shutil
 import sys
@@ -40,7 +40,8 @@ def save_assets(out: Path = ASSETS):
     # The art column of the welcome and finish pages shows at about 175x314
     # px at 100% scaling; twice that stays sharp at 200%.
     upright(scene, (350, 628)).save(out / "scene.bmp")
-    # The classic NSIS sidebar, used by the uninstaller's pages.
+    # Tauri's sidebarImage setting needs this file, but the custom full-window
+    # welcome/finish pages never display it; it is not an uninstaller sidebar.
     upright(scene, (164, 314)).save(out / "sidebar.bmp")
     header = Image.new("RGB", (150, 57), BACKGROUND)
     mark = app_icon(44)

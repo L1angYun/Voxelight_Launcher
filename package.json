@@ -14,7 +14,7 @@
     "tauri": "node scripts/tauri.mjs",
     "desktop:dev": "node scripts/tauri.mjs dev",
     "desktop:build": "node scripts/tauri.mjs build",
-    "check": "node scripts/check-i18n.mjs && node scripts/check-design-tokens.mjs && node scripts/generate-spring-easing.mjs --check && node scripts/version.mjs --check && node scripts/check-public-secrets.mjs",
+    "check": "node scripts/check-i18n.mjs && node scripts/check-design-tokens.mjs && node scripts/generate-spring-easing.mjs --check && node scripts/version.mjs --check && node scripts/check-public-secrets.mjs && node scripts/check-installer.mjs",
     "check:spring": "node scripts/generate-spring-easing.mjs --check",
     "generate:spring": "node scripts/generate-spring-easing.mjs --write",
     "version:check": "node scripts/version.mjs --check",

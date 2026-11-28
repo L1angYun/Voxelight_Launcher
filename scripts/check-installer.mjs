@@ -13,6 +13,7 @@ const nsis = config.bundle.windows.nsis;
 const requiredFiles = [
   "installer.nsi",
   "VoxelightPages.nsh",
+  "VoxelightPalette.nsh",
   "README.md",
   "languages/English.nsh",
   "languages/SimpChinese.nsh",
@@ -162,6 +163,56 @@ function functionSource(source, name) {
   return source.slice(start, end);
 }
 
+function macroSource(source, name) {
+  const marker = `!macro ${name}`;
+  const start = source.indexOf(marker);
+  assert(start >= 0, `Missing installer macro: ${name}`);
+  const bodyStart = start + marker.length;
+  const end = source.indexOf("!macroend", bodyStart);
+  assert(end > bodyStart, `Unterminated installer macro: ${name}`);
+  return source.slice(bodyStart, end);
+}
+
+function themeFrameKind(line) {
+  const match = /^\$\{If\}\s+\$VoxelightTheme\s+(=|<>)\s+\$\{(VX_THEME_(?:LIGHT|DARK|SYSTEM))\}$/.exec(line.trim());
+  if (!match) return null;
+  const [, operator, theme] = match;
+  if (theme === "VX_THEME_LIGHT" && operator === "=") return "light";
+  if (theme === "VX_THEME_DARK" && operator === "=") return "dark";
+  if (theme === "VX_THEME_SYSTEM" && operator === "=") return "system";
+  if (theme === "VX_THEME_SYSTEM" && operator === "<>") return "non-system";
+  return "unsafe";
+}
+
+// Walks the LogicLib theme conditionals in source order and records the nearest
+// enclosing $VoxelightTheme block for every line. Compile-time !if branches and
+// one-line ${IfThen} constructs are not theme blocks.
+function themeContexts(source) {
+  const lines = source.replace(/\r\n/g, "\n").split("\n");
+  const stack = [];
+  const contexts = [];
+  for (const [index, line] of lines.entries()) {
+    const trimmed = line.trim();
+    if (trimmed.startsWith("${EndIf}")) {
+      assert(stack.length > 0, `Unbalanced \${EndIf} in installer page source at line ${index + 1}`);
+      stack.pop();
+    } else if (trimmed.startsWith("${ElseIf}")) {
+      assert(stack.length > 0, `Unbalanced \${ElseIf} in installer page source at line ${index + 1}`);
+      const kind = themeFrameKind(trimmed.replace(/^\$\{ElseIf\}/, "${If}"));
+      stack[stack.length - 1] = kind ?? "other";
+    } else if (trimmed.startsWith("${Else}")) {
+      assert(stack.length > 0, `Unbalanced \${Else} in installer page source at line ${index + 1}`);
+      stack[stack.length - 1] = stack[stack.length - 1] === "other" ? "other" : "unsafe";
+    } else if (trimmed.startsWith("${If}") || trimmed.startsWith("${IfNot}")) {
+      stack.push(themeFrameKind(trimmed) ?? "other");
+    }
+    const enclosing = [...stack].reverse().find((kind) => kind !== "other");
+    contexts.push(enclosing ?? null);
+  }
+  assert.equal(stack.length, 0, "Unbalanced \${If} in installer page source");
+  return { lines, contexts };
+}
+
 const restorePreviousInstallLocation = functionSource(template, "RestorePreviousInstallLocation");
 assert(
   restorePreviousInstallLocation.includes('ReadRegStr $4 SHCTX "${MANUPRODUCTKEY}" ""'),
@@ -248,8 +299,289 @@ assert(
   "The NSIS branding text must not be kept",
 );
 assert(
-  functionSource(customPages, "un.VoxelightUnGuiInit").includes('"STR:Voxelight Launcher"'),
+  functionSource(customPages, "un.VoxelightGuiInit").includes('"STR:Voxelight Launcher"'),
   "The uninstaller branding line must read Voxelight Launcher",
+);
+
+// ---------------------------------------------------------------------------
+// Palette, high contrast and the dormant dark skeleton (R9 WP-12 / spec §6)
+// ---------------------------------------------------------------------------
+const palette = fs.readFileSync(path.join(installerRoot, "VoxelightPalette.nsh"), "utf8");
+function paletteDefine(name) {
+  const match = new RegExp(`^!define\\s+${name}\\s+(?:"([^"]+)"|(0x[0-9A-Fa-f]+))\\s*$`, "m").exec(palette);
+  assert(match, `Missing palette define: ${name}`);
+  return match[1] ?? match[2];
+}
+for (const [name, value] of [
+  ["VX_LIGHT_BG_BG", "F3F1EB"],
+  ["VX_LIGHT_TEXT_FG", "202328"],
+  ["VX_LIGHT_TEXT2_FG", "484C52"],
+  ["VX_ACCENT", "0078D4"],
+  ["VX_DARK_BG_BG", "141516"],
+  ["VX_DARK_TEXT_FG", "EEEDE9"],
+  ["VX_DARK_TEXT2_FG", "B3B2AF"],
+  ["VX_DARK_TEXT3_FG", "8F8F8B"],
+  ["VX_DARK_FIELD_BG", "1C1D1F"],
+  ["VX_DARK_TRACK_BG", "242527"],
+  ["VX_DARK_HAIRLINE_BG", "2E2E2E"],
+]) {
+  assert.equal(paletteDefine(name), value, `Palette ${name} drifted from the R9 spec`);
+}
+assert(
+  customPages.includes('!include "${__FILEDIR__}\\VoxelightPalette.nsh"'),
+  "VoxelightPages.nsh must include the palette through its own absolute directory",
+);
+assert(
+  /^!define MUI_BGCOLOR\s+"\$\{VX_LIGHT_BG_BG\}"$/m.test(customPages) &&
+    /^!define MUI_TEXTCOLOR\s+"\$\{VX_LIGHT_TEXT_FG\}"$/m.test(customPages),
+  "MUI's compile-time page colours must come from the palette with plain !define",
+);
+assert(
+  !/^!define\s+(?:\/ifndef\s+)?MUI_(?:BG|TEXT)COLOR\b/m.test(template),
+  "installer.nsi must not define MUI_BGCOLOR / MUI_TEXTCOLOR; the hooks file owns them",
+);
+
+// High contrast must reset every MUI header colour to native colours, clear the
+// baked header image, and leave DwmSetWindowAttribute to the dark branch.
+const frameBody = macroSource(customPages, "VoxelightApplyFrameBody");
+const darkBranchMarker = "${ElseIf} $VoxelightTheme = ${VX_THEME_DARK}";
+const darkBranchIndex = frameBody.indexOf(darkBranchMarker);
+assert(darkBranchIndex >= 0, "VoxelightApplyFrameBody must keep its dark ${ElseIf} branch");
+const systemBranch = frameBody.slice(0, darkBranchIndex);
+const darkBranch = frameBody.slice(darkBranchIndex + darkBranchMarker.length);
+assert(
+  /^\s*\$\{If\}\s+\$VoxelightTheme\s+=\s+\$\{VX_THEME_SYSTEM\}/.test(systemBranch),
+  "VoxelightApplyFrameBody must start with the high-contrast branch",
+);
+for (const target of ["$mui.Header.Text", "$mui.Header.SubText", "$mui.Header.Background", "$mui.Header.Image", "$mui.Branding.Text"]) {
+  const line = systemBranch
+    .split(/\r?\n/)
+    .map((candidate) => candidate.trim())
+    .find((candidate) => candidate.startsWith(`SetCtlColors ${target} `));
+  assert(line, `High contrast must reset ${target}`);
+  const colourArguments = line.slice(`SetCtlColors ${target} `.length).trim().split(/\s+/);
+  assert.equal(colourArguments.length, 2, `High contrast must reset ${target} with a text and a background colour`);
+  for (const colourArgument of colourArguments) {
+    assert(
+      /^(?:""|SYSCLR:\d+)$/.test(colourArgument),
+      `High contrast must reset ${target} with only SYSCLR: or "" colours, not ${colourArgument}`,
+    );
+  }
+}
+assert(
+  /(?:^|\n)\s*SendMessage\s+\$mui\.Header\.Image\s+\$\{STM_SETIMAGE\}\s+0\s+0\s*(?:\n|$)/.test(systemBranch),
+  "High contrast must clear the baked header image with STM_SETIMAGE 0 0",
+);
+assert(
+  !systemBranch.includes("DwmSetWindowAttribute"),
+  "High contrast must not call DwmSetWindowAttribute",
+);
+assert(
+  darkBranch.includes("DwmSetWindowAttribute"),
+  "The dark branch must keep DwmSetWindowAttribute",
+);
+
+// High contrast must not extract or display the baked artwork, and must not
+// draw the accent line on the custom pages.
+const guiInitTheme = themeContexts(guiInit);
+const sceneExtractionIndex = guiInitTheme.lines.findIndex((line) => line.includes("voxelight-scene.bmp"));
+assert(sceneExtractionIndex >= 0, "VoxelightGuiInit must extract the scene bitmap for non-high-contrast themes");
+assert.equal(
+  guiInitTheme.contexts[sceneExtractionIndex],
+  "non-system",
+  "High-contrast mode must not extract the baked scene bitmap",
+);
+for (const page of ["PageWelcome", "PageFinish"]) {
+  const body = functionSource(customPages, page);
+  const pageThemeContexts = themeContexts(body);
+  for (const [needle, message] of [
+    ["voxelight-scene.bmp", `${page} must not show the baked scene bitmap in high-contrast mode`],
+    ["${VX_ACCENT}", `${page} must not draw the accent line in high-contrast mode`],
+  ]) {
+    const index = pageThemeContexts.lines.findIndex((line) => line.includes(needle));
+    assert(index >= 0, `${page} is missing ${needle}`);
+    assert.equal(pageThemeContexts.contexts[index], "non-system", message);
+  }
+}
+
+const paletteSources = {
+  "VoxelightPages.nsh": customPages,
+  "VoxelightPalette.nsh": palette,
+  "installer.nsi": template,
+};
+const allowedSetCtlColorsArgument = /^(?:""|transparent|\/BRANDING|SYSCLR:\d+|\$\{VX_[A-Z0-9_]+\})$/;
+const colourMessages = new Set([
+  "PBM_SETBARCOLOR",
+  "PBM_SETBKCOLOR",
+  "LVM_SETBKCOLOR",
+  "LVM_SETTEXTCOLOR",
+  "LVM_SETTEXTBKCOLOR",
+]);
+for (const [name, source] of Object.entries(paletteSources)) {
+  assert(
+    !/(?:#?b4f17a|#?538900)/i.test(source),
+    `${name} must not use the retired brand green (#b4f17a / 538900)`,
+  );
+  if (name === "VoxelightPalette.nsh") continue;
+  for (const [index, line] of source.replace(/\r\n/g, "\n").split("\n").entries()) {
+    if (line.trimStart().startsWith(";")) continue;
+    if (line.includes("SetCtlColors")) {
+      const parts = line.replace(/;.*$/, "").trim().split(/\s+/);
+      assert.equal(parts[0], "SetCtlColors", `${name}:${index + 1} has a malformed SetCtlColors call`);
+      assert(parts.length >= 2, `${name}:${index + 1} SetCtlColors has no control handle`);
+      for (const argument of parts.slice(2)) {
+        assert(
+          allowedSetCtlColorsArgument.test(argument),
+          `${name}:${index + 1} SetCtlColors must use a palette colour ("" | transparent | /BRANDING | SYSCLR:n | \${VX_*}), not ${argument}`,
+        );
+      }
+    }
+    if (line.includes("SendMessage")) {
+      const usedMessages = [...line.matchAll(/\$\{([A-Z0-9_]+)\}/g)].map((match) => match[1]);
+      if (usedMessages.some((message) => colourMessages.has(message))) {
+        const withoutMacros = line.replace(/\$\{[^}]+\}/g, "");
+        assert(
+          !/(?:0x)?[0-9A-Fa-f]{6,8}/.test(withoutMacros),
+          `${name}:${index + 1} must not inline a COLORREF in a colour SendMessage`,
+        );
+      }
+    }
+  }
+}
+
+// Every SetCtlColors that paints a palette colour must be inside a light, dark
+// or explicitly non-system block. High contrast may only reach native colours.
+const pageTheme = themeContexts(customPages);
+for (const [index, line] of pageTheme.lines.entries()) {
+  if (!line.includes("SetCtlColors") || !line.includes("${VX_")) continue;
+  const context = pageTheme.contexts[index];
+  assert(
+    context === "light" || context === "dark" || context === "non-system",
+    `VoxelightPages.nsh:${index + 1} paints a \${VX_*} colour outside a light/dark (non-system) block`,
+  );
+}
+
+// The custom page checkboxes need their Windows theme disabled in dark mode,
+// or the themed control ignores SetCtlColors. High contrast must never do this.
+const paintControl = macroSource(customPages, "VoxelightPaintControl");
+assert(
+  paintControl.includes('UXTHEME::SetWindowTheme(p${HANDLE},w" ",w" ")'),
+  "Dark custom-page checkboxes must call SetWindowTheme in the dark branch",
+);
+for (const [index, line] of pageTheme.lines.entries()) {
+  if (!line.includes("SetWindowTheme")) continue;
+  assert.equal(
+    pageTheme.contexts[index],
+    "dark",
+    `VoxelightPages.nsh:${index + 1} may only call SetWindowTheme inside the dark branch`,
+  );
+}
+for (const control of ["VoxelightRun", "DesktopShortcutCheckboxHandle", "StartMenuShortcutCheckboxHandle"]) {
+  assert(
+    new RegExp(`!insertmacro VoxelightPaintControl \\$${control} CHECKBOX`).test(customPages),
+    `Custom-page checkbox ${control} must use the CHECKBOX paint role`,
+  );
+}
+
+// The install-files pages resolve their controls on the inner #32770 page.
+const instFilesInterfaceIndex = customPages.indexOf("!insertmacro MUI_INSTFILESPAGE_INTERFACE");
+const styleInstFilesStart = customPages.indexOf("!macro VoxelightStyleInstFilesBody");
+assert(instFilesInterfaceIndex >= 0, "MUI's install-files interface must be inserted for the custom SHOW functions");
+assert(
+  styleInstFilesStart > instFilesInterfaceIndex,
+  "MUI's install-files interface must be inserted before the custom SHOW functions use its variables",
+);
+const styleInstFiles = macroSource(customPages, "VoxelightStyleInstFilesBody");
+assert(
+  !/\bGetDlgItem\b/.test(styleInstFiles),
+  "The dark install-files styling must not look controls up on $HWNDPARENT",
+);
+assert(
+  styleInstFiles.includes("$mui.InstFilesPage.ProgressBar") &&
+    styleInstFiles.includes("$mui.InstFilesPage.Log"),
+  "The dark install-files styling must use MUI's $mui.InstFilesPage controls",
+);
+assert(
+  /SetCtlColors\s+\$mui\.InstFilesPage\s+\$\{VX_DARK_TEXT_FG\}\s+\$\{VX_DARK_BG_BG\}/.test(styleInstFiles),
+  "The dark install-files styling must paint the $mui.InstFilesPage dialog",
+);
+for (const [message, control] of [
+  ["PBM_SETBARCOLOR", "ProgressBar"],
+  ["PBM_SETBKCOLOR", "ProgressBar"],
+  ["LVM_SETBKCOLOR", "Log"],
+  ["LVM_SETTEXTCOLOR", "Log"],
+  ["LVM_SETTEXTBKCOLOR", "Log"],
+]) {
+  assert(
+    new RegExp(`SendMessage\\s+\\$mui\\.InstFilesPage\\.${control}\\s+\\$\\{${message}\\}`).test(styleInstFiles),
+    `The dark install-files styling must send ${message} to $mui.InstFilesPage.${control}`,
+  );
+}
+
+// A missing AppsUseLightTheme value means light, not dark.
+const resolveTheme = macroSource(customPages, "VoxelightResolveThemeBody");
+assert(
+  /\$\{If\}\s+\$\{AtLeastBuild\}\s+17763[\s\S]*?ClearErrors\s+ReadRegDWORD\s+\$0\s+HKCU\s+"\$\{VX_PERSONALIZE_KEY\}"\s+"AppsUseLightTheme"\s+\$\{IfNot\}\s+\$\{Errors\}\s+\$\{AndIf\}\s+\$0\s+=\s+0\s+StrCpy\s+\$VoxelightTheme\s+\$\{VX_THEME_DARK\}/.test(resolveTheme),
+  "A missing AppsUseLightTheme value must stay light: ClearErrors, IfNot Errors, then $0 = 0",
+);
+
+// Theme resolution must happen before the frame is applied in both GUI inits.
+for (const [name, resolveCall, applyCall] of [
+  ["VoxelightGuiInit", "Call VoxelightResolveTheme", "Call VoxelightApplyFrame"],
+  ["un.VoxelightGuiInit", "Call un.VoxelightResolveTheme", "Call un.VoxelightApplyFrame"],
+]) {
+  const body = functionSource(customPages, name);
+  const resolveIndex = body.indexOf(resolveCall);
+  const applyIndex = body.indexOf(applyCall);
+  assert(resolveIndex >= 0, `${name} must call ${resolveCall}`);
+  assert(applyIndex >= 0, `${name} must call ${applyCall}`);
+  assert(resolveIndex < applyIndex, `${name} must resolve the theme before applying the frame`);
+}
+
+assert(
+  !customPages.includes("VoxelightStyleStandardPage"),
+  "The unused VoxelightStyleStandardPage function must stay deleted",
+);
+assert(
+  customPages.includes("!define VOXELIGHT_THEME_FOLLOW_SYSTEM 0"),
+  "The dark skeleton must stay disabled by default",
+);
+assert(
+  customPages.includes("${IsHighContrastModeActive}"),
+  "The theme resolver must keep NSIS's high-contrast check",
+);
+for (const token of ["SYSCLR:8", "SYSCLR:15", "${STM_SETIMAGE}"]) {
+  assert(customPages.includes(token), `High-contrast handling is missing ${token}`);
+}
+const unGuiInitRegistration = "!define MUI_CUSTOMFUNCTION_UNGUIINIT un.VoxelightGuiInit";
+assert(
+  customPages.includes(unGuiInitRegistration),
+  "The uninstaller GUI init must be registered",
+);
+assert(
+  customPages.includes("${AtLeastBuild} 17763") &&
+    customPages.includes("AppsUseLightTheme") &&
+    customPages.includes("${AtLeastBuild} 18986") &&
+    customPages.includes("i 20, *i 1, i 4") &&
+    customPages.includes("i 19, *i 1, i 4"),
+  "The dormant dark skeleton must keep the Windows 10 theme/build rules",
+);
+assert(
+  template.includes("!define MUI_PAGE_CUSTOMFUNCTION_SHOW VoxelightInstFilesShow") &&
+    template.includes("!define MUI_PAGE_CUSTOMFUNCTION_SHOW un.VoxelightInstFilesShow") &&
+    template.includes("Call un.VoxelightPageShow"),
+  "The standard install/uninstall pages must keep their basic dark-skeleton colours",
+);
+
+const assetsScript = fs.readFileSync(path.join(root, "scripts", "generate-installer-assets.py"), "utf8");
+assert(
+  assetsScript.includes("VoxelightPalette.nsh"),
+  "scripts/generate-installer-assets.py must point at the palette",
+);
+assert(
+  !/used by the uninstaller's pages/i.test(assetsScript) &&
+    /never display it|never shows/i.test(assetsScript),
+  "The sidebar.bmp comment must describe Tauri's unused sidebarImage",
 );
 
 const english = fs.readFileSync(path.join(installerRoot, "languages", "English.nsh"), "utf8");
@@ -698,4 +1030,4 @@ assert(
   "Voxelight Setup build.rs must refuse a release build without the custom-protocol feature",
 );
 
-console.log("Installer source checks passed: NSIS template, Voxelight Setup passthrough, WebView2 fallback, loader hardening, private WebView2 profile, running-launcher guard, path checks, minimal capabilities, no network, no duplicated fonts, an embedded release Setup UI, and build integration.");
+console.log("Installer source checks passed: NSIS template, single-source palette, high-contrast header and branch split, install-files page handles, dark checkbox theming, dormant dark skeleton, Voxelight Setup passthrough, WebView2 fallback, loader hardening, private WebView2 profile, running-launcher guard, path checks, minimal capabilities, no network, no duplicated fonts, an embedded release Setup UI, and build integration.");

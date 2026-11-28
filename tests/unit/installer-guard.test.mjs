@@ -18,7 +18,7 @@ import test from "node:test";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const guard = join(root, "scripts", "check-installer.mjs");
-const installerFiles = ["installer.nsi", "VoxelightPages.nsh", "README.md"];
+const installerFiles = ["installer.nsi", "VoxelightPages.nsh", "VoxelightPalette.nsh", "README.md"];
 const installerAssets = [
   "sidebar.bmp",
   "header.bmp",
@@ -49,7 +49,7 @@ function makeFixture() {
       join(installerRoot, "assets", asset),
     );
   }
-  writeFileSync(join(fixture, "scripts", "generate-installer-assets.py"), "");
+  cpSync(join(root, "scripts", "generate-installer-assets.py"), join(fixture, "scripts", "generate-installer-assets.py"));
   for (const script of ["smoke-install.mjs", "verify-installer-ui.ps1", "build.ps1"]) {
     cpSync(join(root, "scripts", script), join(fixture, "scripts", script));
   }
@@ -110,6 +110,15 @@ function withFixture(run) {
   } finally {
     rmSync(fixture, { recursive: true, force: true });
   }
+}
+
+function expectGuardFailure(mutator, pattern) {
+  withFixture((fixture) => {
+    mutator(fixture);
+    const result = check(fixture);
+    assert.equal(result.status, 1, result.output);
+    assert.match(result.output, pattern);
+  });
 }
 
 const installer = "src-tauri/installer/windows/installer.nsi";
@@ -324,4 +333,244 @@ test("installer guard rejects a release Setup built without its embedded UI", ()
     assert.equal(result.status, 1);
     assert.match(result.output, /refuse a release build without the custom-protocol feature/);
   });
+});
+
+function mutateFunction(fixture, relative, name, transform) {
+  mutate(fixture, relative, (source) => {
+    const start = source.indexOf(`Function ${name}`);
+    assert.ok(start >= 0, `missing fixture function ${name}`);
+    const end = source.indexOf("FunctionEnd", start);
+    assert.ok(end > start, `unterminated fixture function ${name}`);
+    return `${source.slice(0, start)}${transform(source.slice(start, end))}${source.slice(end)}`;
+  });
+}
+
+function replaceOnce(source, needle, replacement) {
+  const index = source.indexOf(needle);
+  assert.ok(index >= 0, `missing fixture target: ${needle}`);
+  return `${source.slice(0, index)}${replacement}${source.slice(index + needle.length)}`;
+}
+
+function replaceOccurrence(source, needle, replacement, occurrence) {
+  let index = -1;
+  for (let found = 0; found < occurrence; found += 1) {
+    index = source.indexOf(needle, index + 1);
+    assert.ok(index >= 0, `missing fixture target ${occurrence}: ${needle}`);
+  }
+  return `${source.slice(0, index)}${replacement}${source.slice(index + needle.length)}`;
+}
+
+test("installer guard rejects install-files, registry and dark-checkbox regressions", () => {
+  expectGuardFailure((fixture) => {
+    mutate(fixture, pages, (source) => {
+      const marker = "!macro VoxelightStyleInstFilesBody";
+      const start = source.indexOf(marker);
+      assert.ok(start >= 0);
+      const condition = "${If} $VoxelightTheme = ${VX_THEME_DARK}";
+      const index = source.indexOf(condition, start);
+      assert.ok(index > start);
+      const at = index + condition.length;
+      return `${source.slice(0, at)}\n    GetDlgItem $0 $HWNDPARENT 1004${source.slice(at)}`;
+    });
+  }, /must not look controls up/);
+
+  expectGuardFailure((fixture) => {
+    mutate(fixture, pages, (source) =>
+      replaceOnce(source, "!insertmacro MUI_INSTFILESPAGE_INTERFACE\n", ""));
+  }, /install-files interface must be inserted/);
+
+  expectGuardFailure((fixture) => {
+    mutate(fixture, pages, (source) =>
+      replaceOnce(
+        source,
+        "SendMessage $mui.InstFilesPage.ProgressBar ${PBM_SETBARCOLOR}",
+        "SendMessage $0 ${PBM_SETBARCOLOR}",
+      ));
+  }, /must send PBM_SETBARCOLOR to \$mui\.InstFilesPage\.ProgressBar/);
+
+  expectGuardFailure((fixture) => {
+    mutate(fixture, pages, (source) =>
+      replaceOnce(
+        source,
+        "    SetCtlColors $mui.InstFilesPage ${VX_DARK_TEXT_FG} ${VX_DARK_BG_BG}\n",
+        "",
+      ));
+  }, /must paint the \$mui\.InstFilesPage dialog/);
+
+  expectGuardFailure((fixture) => {
+    mutate(fixture, pages, (source) =>
+      replaceOnce(source, "        ClearErrors\n        ReadRegDWORD", "        ReadRegDWORD"));
+  }, /missing AppsUseLightTheme/i);
+
+  expectGuardFailure((fixture) => {
+    mutate(fixture, pages, (source) =>
+      replaceOnce(
+        source,
+        "        ${IfNot} ${Errors}\n        ${AndIf} $0 = 0",
+        "        ${If} 1 = 1",
+      ));
+  }, /missing AppsUseLightTheme/i);
+
+  expectGuardFailure((fixture) => {
+    mutate(fixture, pages, (source) => {
+      const marker = "!macro VoxelightPaintControl HANDLE ROLE";
+      const start = source.indexOf(marker);
+      assert.ok(start >= 0);
+      const end = source.indexOf("!macroend", start);
+      assert.ok(end > start);
+      const body = source.slice(start, end);
+      return `${source.slice(0, start)}${replaceOnce(
+        body,
+        "${If} $VoxelightTheme = ${VX_THEME_LIGHT}",
+        "${If} $VoxelightTheme <> ${VX_THEME_DARK}",
+      )}${source.slice(end)}`;
+    });
+  }, /outside a light\/dark \(non-system\) block/);
+
+  expectGuardFailure((fixture) => {
+    mutate(fixture, pages, (source) =>
+      replaceOnce(
+        source,
+        "      System::Call 'UXTHEME::SetWindowTheme(p${HANDLE},w\" \",w\" \")'\n",
+        "",
+      ));
+  }, /must call SetWindowTheme in the dark branch/);
+
+  expectGuardFailure((fixture) => {
+    mutate(fixture, pages, (source) => {
+      const marker = "!macro VoxelightPaintControl HANDLE ROLE";
+      const start = source.indexOf(marker);
+      assert.ok(start >= 0);
+      const end = source.indexOf("!macroend", start);
+      assert.ok(end > start);
+      const needle = "${If} $VoxelightTheme = ${VX_THEME_LIGHT}";
+      const body = replaceOnce(
+        source.slice(start, end),
+        needle,
+        `${needle}\n    System::Call 'UXTHEME::SetWindowTheme(p\${HANDLE},w" ",w" ")'`,
+      );
+      return `${source.slice(0, start)}${body}${source.slice(end)}`;
+    });
+  }, /may only call SetWindowTheme inside the dark branch/);
+
+  expectGuardFailure((fixture) => {
+    mutate(fixture, pages, (source) =>
+      replaceOnce(
+        source,
+        "!insertmacro VoxelightPaintControl $VoxelightRun CHECKBOX",
+        "!insertmacro VoxelightPaintControl $VoxelightRun TEXT",
+      ));
+  }, /checkbox VoxelightRun must use the CHECKBOX paint role/);
+});
+
+test("installer guard rejects high-contrast branch and reset regressions", () => {
+  expectGuardFailure((fixture) => {
+    mutate(fixture, pages, (source) => {
+      const condition = "${If} $VoxelightTheme = ${VX_THEME_SYSTEM}";
+      const index = source.indexOf(condition);
+      assert.ok(index >= 0);
+      const at = index + condition.length;
+      return `${source.slice(0, at)}
+    System::Call 'dwmapi::DwmSetWindowAttribute(p $HWNDPARENT, i 20, *i 1, i 4) i .r0'${source.slice(at)}`;
+    });
+  }, /High contrast must not call DwmSetWindowAttribute/);
+
+  expectGuardFailure((fixture) => {
+    mutate(fixture, pages, (source) =>
+      source.replaceAll("DwmSetWindowAttribute", "DwmDisabled"));
+  }, /dark branch must keep DwmSetWindowAttribute/);
+
+  expectGuardFailure((fixture) => {
+    mutate(fixture, pages, (source) =>
+      replaceOnce(source, "    SetCtlColors $mui.Header.Text SYSCLR:8 SYSCLR:15\n", ""));
+  }, /High contrast must reset \$mui\.Header\.Text/);
+
+  expectGuardFailure((fixture) => {
+    mutate(fixture, pages, (source) =>
+      replaceOnce(
+        source,
+        'SetCtlColors $mui.Header.Background "" SYSCLR:15',
+        'SetCtlColors $mui.Header.Background "" ${VX_LIGHT_BG_BG}',
+      ));
+  }, /only SYSCLR: or "" colours/);
+
+  expectGuardFailure((fixture) => {
+    mutate(fixture, pages, (source) =>
+      replaceOnce(source, "    SendMessage $mui.Header.Image ${STM_SETIMAGE} 0 0\n", ""));
+  }, /STM_SETIMAGE 0 0/);
+
+  expectGuardFailure((fixture) => {
+    mutate(fixture, pages, (source) =>
+      replaceOnce(
+        source,
+        "  Call VoxelightResolveTheme\n  Call VoxelightApplyFrame\n",
+        "  Call VoxelightApplyFrame\n  Call VoxelightResolveTheme\n",
+      ));
+  }, /VoxelightGuiInit must resolve the theme before applying the frame/);
+
+  expectGuardFailure((fixture) => {
+    mutate(fixture, pages, (source) =>
+      replaceOnce(
+        source,
+        "  Call un.VoxelightResolveTheme\n  Call un.VoxelightApplyFrame\n",
+        "  Call un.VoxelightApplyFrame\n  Call un.VoxelightResolveTheme\n",
+      ));
+  }, /un\.VoxelightGuiInit must resolve the theme before applying the frame/);
+
+  expectGuardFailure((fixture) => {
+    mutateFunction(fixture, pages, "PageWelcome", (body) =>
+      replaceOnce(
+        body,
+        "${If} $VoxelightTheme <> ${VX_THEME_SYSTEM}",
+        "${If} 1 = 1",
+      ));
+  }, /PageWelcome must not show the baked scene bitmap in high-contrast mode/);
+
+  expectGuardFailure((fixture) => {
+    mutateFunction(fixture, pages, "PageWelcome", (body) =>
+      replaceOccurrence(
+        body,
+        "${If} $VoxelightTheme <> ${VX_THEME_SYSTEM}",
+        "${If} 1 = 1",
+        2,
+      ));
+  }, /PageWelcome must not draw the accent line in high-contrast mode/);
+
+  expectGuardFailure((fixture) => {
+    mutateFunction(fixture, pages, "VoxelightGuiInit", (body) =>
+      replaceOnce(
+        body,
+        "${If} $VoxelightTheme <> ${VX_THEME_SYSTEM}",
+        "${If} 1 = 1",
+      ));
+  }, /must not extract the baked scene bitmap/);
+});
+
+test("installer guard rejects inline colour and MUI colour-default regressions", () => {
+  expectGuardFailure((fixture) => {
+    mutate(fixture, pages, (source) => `${source}\nSetCtlColors $R1 0x63635D 0xF3F1EB\n`);
+  }, /SetCtlColors must use a palette colour/);
+
+  expectGuardFailure((fixture) => {
+    mutate(fixture, pages, (source) =>
+      `${source}\nSendMessage $0 \${PBM_SETBARCOLOR} 0 0x00D47800\n`);
+  }, /inline a COLORREF in a colour SendMessage/);
+
+  expectGuardFailure((fixture) => {
+    mutate(fixture, pages, (source) =>
+      replaceOnce(
+        source,
+        '!define MUI_BGCOLOR   "${VX_LIGHT_BG_BG}"',
+        '!define /ifndef MUI_BGCOLOR   "${VX_LIGHT_BG_BG}"',
+      ));
+  }, /plain !define/);
+
+  expectGuardFailure((fixture) => {
+    mutate(fixture, installer, (source) =>
+      replaceOnce(
+        source,
+        "!include MUI2.nsh\n",
+        '!include MUI2.nsh\n!define MUI_BGCOLOR "FFFFFF"\n',
+      ));
+  }, /installer\.nsi must not define MUI_BGCOLOR/);
 });
