@@ -1382,7 +1382,13 @@ fn copy_source_files(
     let mut completed_bytes = 0u64;
     for (index, record) in files.iter().enumerate() {
         instances::sync_checkpoint(state)?;
-        let from = safe_join(root, &record.relative).map_err(invalid_profile)?;
+        let from = safe_join(root, &record.relative).map_err(|error| {
+            if error == crate::instances::LINKS_REFUSED || error.contains("符号链接或目录联接") {
+                SOURCE_LINKS.to_owned()
+            } else {
+                invalid_profile(error)
+            }
+        })?;
         let to = safe_join(stage, &record.relative).map_err(invalid_profile)?;
         if let Some(parent) = to.parent() {
             fs::create_dir_all(parent).map_err(unavailable)?;
@@ -2502,6 +2508,8 @@ mod tests {
         let stage = root.join("stage");
         fs::create_dir_all(&stage).unwrap();
         let progress = ImportProgress::new(None, "test");
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let _runtime = runtime.enter();
         let error = copy_source_files(&state, &data, &stage, &inventory.files, inventory.bytes, &progress)
             .unwrap_err();
         assert_eq!(error, SOURCE_LINKS);
