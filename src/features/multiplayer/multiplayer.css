@@ -21,8 +21,10 @@
 .vx-multiplayer-notice { border-inline-start: 3px solid var(--success-border); background: var(--success-soft); }
 .vx-multiplayer-inline-notice { border-inline-start: 3px solid var(--warning-border); background: var(--warning-soft); }
 
-/* Import dialog: the form scrolls between the fixed title and the Import button. */
-.vx-import-dialog[open] { display: flex; flex-direction: column; }
+/* Import dialog: the form scrolls between the fixed title and the Import button.
+   The column flow stays on the base dialog so the exit transition keeps it too. */
+.vx-import-dialog { flex-direction: column; }
+.vx-import-dialog[open] { display: flex; }
 /* Room inside the scrolling body for the fields' focus rings. */
 .vx-import-dialog .vx-dialog__body { min-height: 0; padding: 0 var(--space-2) var(--space-2); margin-inline: calc(var(--space-2) * -1); margin-bottom: calc(var(--space-2) * -1); }
 .vx-import-dialog .vx-form-stack { gap: var(--space-4); }
@@ -60,7 +62,7 @@
   background: var(--surface-panel);
 }
 .vx-server-form label,
-.vx-managed-create label { display: grid; gap: var(--space-1); color: var(--text-secondary); font: var(--type-meta); }
+.vx-managed-create label { display: grid; gap: var(--space-1); color: var(--text-primary); font: var(--type-body); }
 .vx-server-form > .vx-action-row,
 .vx-managed-create > p,
 .vx-managed-create > .vx-action-row { grid-column: 1 / -1; justify-self: start; }
@@ -203,7 +205,15 @@
 .vx-server-population__cells > i[data-occupied='true'] { background: var(--text-primary); box-shadow: none; }
 
 .vx-managed-layout { display: grid; grid-template-columns: var(--rail-w) minmax(0, 1fr); gap: var(--space-4); align-items: start; }
-.vx-managed-list { display: grid; gap: var(--space-1); }
+.vx-managed-list {
+  display: grid;
+  gap: var(--space-1);
+  align-content: start;
+  padding: var(--space-2);
+  background: var(--surface-panel);
+  border: var(--rule);
+  border-radius: var(--radius-lg);
+}
 .vx-managed-list button {
   display: grid;
   gap: var(--space-1);
@@ -298,7 +308,7 @@
 .vx-managed-section__chevron { flex: none; color: var(--text-secondary); transition: rotate var(--duration-fast) var(--ease-out); }
 .vx-managed-section__chevron[data-open='true'] { rotate: 180deg; }
 .vx-managed-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3) var(--space-4); margin-bottom: var(--space-3); }
-.vx-managed-fields > label:not(.vx-managed-checkbox) { display: grid; gap: var(--space-1); color: var(--text-secondary); font: var(--type-meta); }
+.vx-managed-fields > label:not(.vx-managed-checkbox) { display: grid; gap: var(--space-1); color: var(--text-primary); font: var(--type-body); }
 .vx-managed-console { min-width: 0; }
 .vx-managed-log {
   height: 260px;
@@ -441,6 +451,11 @@
   .vx-server-population__cells > i[data-occupied='true'] {
     background: Highlight;
     border-color: Highlight;
+  }
+  .vx-server-addresses button[aria-current="true"],
+  .vx-managed-list button[aria-current="true"] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
   }
 }
 [data-reduced-motion='true'] .vx-server-addresses button,

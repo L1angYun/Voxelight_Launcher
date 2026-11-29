@@ -200,7 +200,7 @@ function TaskRow({
           </h3>
           <p className="vx-task-row__stage" data-status={task.status}>
             <StatusIcon status={task.status} />
-            {stage}
+            {task.status === "running" ? stage : status}
           </p>
         </div>
         <span className="sr-only">{status}</span>

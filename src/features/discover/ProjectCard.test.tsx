@@ -61,6 +61,21 @@ it("exposes current project on its focusable Details control and preserves its d
   expect(article.querySelector(":scope > .vx-lattice-frame")?.getAttribute("data-selected")).toBe("false");
 });
 
+it("lights the card frame only when the card itself is focused, not a child control", async () => {
+  await render(false);
+  const article = container.querySelector<HTMLElement>("article")!;
+  const details = container.querySelector<HTMLButtonElement>(".vx-project-card__details")!;
+  const frame = () => article.querySelector(":scope > .vx-lattice-frame")!;
+  expect(frame().getAttribute("data-focused")).toBe("false");
+  await act(async () => details.focus());
+  expect(document.activeElement).toBe(details);
+  expect(frame().getAttribute("data-focused")).toBe("false");
+  await act(async () => article.focus());
+  expect(frame().getAttribute("data-focused")).toBe("true");
+  await act(async () => details.focus());
+  expect(frame().getAttribute("data-focused")).toBe("false");
+});
+
 it("does not add a selected background or inherited bold weight to the project card", async () => {
   await render(false);
   const card = container.querySelector<HTMLElement>("article")!;

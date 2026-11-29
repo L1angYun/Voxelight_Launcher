@@ -72,6 +72,7 @@
 }
 .vx-listbox-popover::backdrop { background: transparent; pointer-events: none; }
 .vx-listbox-surface.vx-glass-surface {
+  --vx-glass-radius: var(--radius-xl);
   --vx-lens-shadow: var(--shadow-4);
   --vx-listbox-option-radius: calc(var(--radius-xl) - var(--space-2));
   padding: var(--space-2);
@@ -111,14 +112,14 @@
 .vx-select__option[data-version-directory] { margin-top: var(--space-1); }
 .vx-select-flat-surface {
   background: var(--surface-control);
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--border-control);
   border-radius: var(--radius-md);
 }
 .vx-select--flat .vx-select__surface {
   transform: none;
   border-radius: var(--radius-md);
   background: var(--surface-control);
-  border-color: var(--border-strong);
+  border-color: var(--border-control);
 }
 .vx-select--flat .vx-select__button {
   min-height: var(--control-md);

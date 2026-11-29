@@ -556,6 +556,53 @@ describe("multiplayer", () => {
     });
   });
 
+  it("confirms before switching servers when the settings draft is dirty", async () => {
+    const second: ManagedServer = {
+      ...managedFixture(),
+      id: "fixture-server-2",
+      name: "Second server",
+      settings: { ...managedFixture().settings, port: 25566, motd: "Second MOTD" },
+    };
+    const normal = commandMock.getMockImplementation()!;
+    commandMock.mockImplementation(async (name, args) =>
+      name === "list_managed_servers" ? [managed, second] : normal(name, args));
+    await render();
+    await click("Managed servers");
+    const rows = () => [...container.querySelectorAll<HTMLButtonElement>(".vx-managed-list button")];
+    expect(rows()).toHaveLength(2);
+    await click("Server settings");
+    await fill("Port", "25570");
+
+    confirmMock.mockResolvedValueOnce(false);
+    await act(async () => rows()[1].click());
+    expect(confirmMock).toHaveBeenCalledWith(expect.stringContaining("Save your changes"), {
+      title: "Unsaved changes",
+      confirmLabel: "Discard",
+      cancelLabel: "Stay",
+      tone: "danger",
+    });
+    expect(rows()[0].getAttribute("aria-current")).toBe("true");
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Port"]')?.value).toBe("25570");
+
+    await act(async () => rows()[1].click());
+    expect(confirmMock).toHaveBeenCalledTimes(2);
+    expect(rows()[1].getAttribute("aria-current")).toBe("true");
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Port"]')?.value).toBe("25566");
+    expect(commandMock).not.toHaveBeenCalledWith("update_managed_server", expect.anything());
+  });
+
+  it("switches servers without a prompt when the settings draft is clean", async () => {
+    const second: ManagedServer = { ...managedFixture(), id: "fixture-server-2", name: "Second server" };
+    const normal = commandMock.getMockImplementation()!;
+    commandMock.mockImplementation(async (name, args) =>
+      name === "list_managed_servers" ? [managed, second] : normal(name, args));
+    await render();
+    await click("Managed servers");
+    await act(async () => container.querySelectorAll<HTMLButtonElement>(".vx-managed-list button")[1].click());
+    expect(confirmMock).not.toHaveBeenCalled();
+    expect(container.querySelector(".vx-managed-list button[aria-current='true']")?.textContent).toContain("Second server");
+  });
+
   it("creates without accepting EULA or starting automatically", async () => {
     await render();
     await click("Managed servers");

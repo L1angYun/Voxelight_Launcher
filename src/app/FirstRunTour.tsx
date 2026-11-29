@@ -439,6 +439,7 @@ export function FirstRunTour({
           ))}
         </div>
 
+        <div className="vx-tour__scroll">
         <div className="vx-oobe__header">
           <h2 ref={headingRef} className="vx-tour__heading" tabIndex={-1}>{t(current.titleKey)}</h2>
           <p className="vx-tour__body" id={bodyId}>{t(current.bodyKey)}</p>
@@ -706,10 +707,10 @@ export function FirstRunTour({
                 <li>{t("shell:tour.oobe.lumen.asksFirst")}</li>
               </ul>
               <div className="vx-oobe__lumen-actions">
-                <Button variant="primary" loading={finishing} onClick={() => void finish(onSetUpLumen)}>
+                <Button variant="secondary" loading={finishing} onClick={() => void finish(onSetUpLumen)}>
                   {t("shell:tour.oobe.lumen.setUp")}
                 </Button>
-                <Button variant="secondary" disabled={finishing} onClick={later}>
+                <Button variant="ghost" disabled={finishing} onClick={later}>
                   {t("shell:tour.oobe.lumen.later")}
                 </Button>
               </div>
@@ -745,6 +746,7 @@ export function FirstRunTour({
             </div>
           </div>
         ) : null}
+        </div>
 
         <div className="vx-tour__actions">
           <Button variant="ghost" disabled={step === 0 || finishing} onClick={goBack}>

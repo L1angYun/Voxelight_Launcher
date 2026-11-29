@@ -228,6 +228,7 @@ export function AppearanceSettings({ config, onChange, onPersistedPatch, onError
                 onClick={() => chooseAccent("custom")}
                 onKeyDown={(event) => onAccentKeyDown(event, ACCENT_OPTION_IDS.length - 1)}
               >
+                <span className="vx-settings-swatch__color" style={{ background: pickerColor }} aria-hidden="true" />
                 <span className="vx-settings-swatch__name">{t("settings:accent.custom")}</span>
               </button>
             </div>

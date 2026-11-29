@@ -82,6 +82,13 @@ export function InstanceSettings({ instance, onChanged }: { instance: Instance; 
   const saved = formOf(instance);
   const dirty = (Object.keys(saved) as (keyof typeof saved)[]).some((key) => current[key] !== saved[key]);
   const discard = () => { loadForm(instance); setNotice(""); };
+  // A loader change reloads the instance, so unsaved field edits would be lost. Ask first.
+  const confirmDiscardEdits = async () => !dirty || confirm(t("common:leaveGuard.sectionDescription"), {
+    title: t("common:leaveGuard.title"),
+    confirmLabel: t("library:discardChanges"),
+    cancelLabel: t("common:leaveGuard.stay"),
+    tone: "danger",
+  });
   // An empty override shows what the instance inherits from the global settings.
   const inherited = (value: string | number | null | undefined) => value === undefined || value === null || value === "" || value === 0
     ? t("library:inheritsGlobal") : t("library:inheritsValue", { value });
@@ -178,6 +185,7 @@ export function InstanceSettings({ instance, onChanged }: { instance: Instance; 
     }), { tone: "danger" })) {
       return;
     }
+    if (!await confirmDiscardEdits()) return;
     void run("instance.loader", async () => {
       const path = await pickLauncherPath("optifineInstaller");
       if (!path) return;
@@ -199,6 +207,7 @@ export function InstanceSettings({ instance, onChanged }: { instance: Instance; 
     }), { tone: "danger" })) {
       return;
     }
+    if (!await confirmDiscardEdits()) return;
     void run("instance.loader", async () => {
       const result = await withBackupChoice((skipBackup) => command<Instance & { backupId?: string | null }>("change_instance_loader", {
         instanceId: instance.id,

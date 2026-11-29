@@ -114,6 +114,25 @@ describe("instance detail styles", () => {
     expect(bar).toMatch(/bottom:\s*0;/);
     expect(bar).toMatch(/justify-content:\s*flex-end;/);
   });
+
+  it("matches the manage menu glass radius to its rounded surface", () => {
+    const menu = rule(detailCss, ".vx-detail-manage__menu.vx-glass-surface");
+    expect(menu).toMatch(/--vx-glass-radius:\s*var\(--radius-xl\);/);
+    expect(menu).toMatch(/border-radius:\s*var\(--radius-xl\);/);
+  });
+
+  it("keeps the remove action neutral and the delete action destructive in the manage menu", () => {
+    const menuButton = rule(detailCss, ".vx-detail-manage__menu button");
+    expect(menuButton).toMatch(/color:\s*var\(--text-primary\);/);
+    expect(menuButton).not.toMatch(/var\(--danger\)/);
+    const destructive = rule(detailCss, ".vx-detail-manage__menu button.vx-destructive");
+    expect(destructive).toMatch(/color:\s*var\(--danger\);/);
+  });
+
+  it("sizes the detail tab row with the shared row token", () => {
+    const tab = rule(detailCss, ".vx-detail-selection > button");
+    expect(tab).toMatch(/min-height:\s*var\(--row-md\);/);
+  });
 });
 
 describe("library grid styles", () => {
@@ -138,5 +157,17 @@ describe("instance detail page", () => {
       .map((icon) => Number(icon.getAttribute("width")));
     expect(sizes.length).toBeGreaterThan(5);
     expect(sizes.every((size) => size === 16)).toBe(true);
+  });
+
+  it("gives permanent delete a danger tone and keeps moving to the recycle bin non-danger", async () => {
+    const i18n = createLauncherI18n("en-US", "en-US");
+    await i18n.initPromise;
+    await act(async () => root.render(createElement(I18nextProvider, { i18n },
+      createElement(InstanceDetailPage, { instance, onBack: vi.fn(), onChanged: vi.fn(async () => {}), onLaunch: vi.fn() }))));
+    const permanent = container.querySelector<HTMLButtonElement>("[data-delete-permanent]")!;
+    expect(permanent.dataset.tone).toBe("danger");
+    const recycle = container.querySelector<HTMLButtonElement>("[data-delete-recycle]")!;
+    expect(recycle.dataset.tone).toBe("default");
+    expect(recycle.dataset.variant).toBe("primary");
   });
 });

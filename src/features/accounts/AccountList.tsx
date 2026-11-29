@@ -6,6 +6,7 @@ import { normalizeError } from "../../lib/errors";
 import type { useAccountSkin } from "../../lib/accountSkin";
 import { PlayerAvatar } from "../../components/PlayerAvatar";
 import { Button, IconButton } from "../../components/ui/Button";
+import { useConfirm } from "../../components/ui/ConfirmDialog";
 import { EmptyState } from "../../components/ui/Feedback";
 import { accountErrorText } from "./utils";
 
@@ -30,6 +31,7 @@ export function AccountList({
   onAdd: () => void;
 }) {
   const { t } = useTranslation();
+  const confirm = useConfirm();
   const listId = useId();
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
@@ -69,6 +71,15 @@ export function AccountList({
     } finally {
       setBusy("");
     }
+  }
+
+  async function remove(account: Account) {
+    if (busy) return;
+    const confirmed = await confirm(
+      t("accounts:actions.remove", { name: account.username }),
+      { tone: "danger" },
+    );
+    if (confirmed) await perform(account, "remove");
   }
 
   return (
@@ -119,7 +130,7 @@ export function AccountList({
                     label={t("accounts:actions.remove", { name: account.username })}
                     icon={<Trash2 size={15} />}
                     disabled={Boolean(busy)}
-                    onClick={() => void perform(account, "remove")}
+                    onClick={() => void remove(account)}
                   />
                 </div>
               </li>

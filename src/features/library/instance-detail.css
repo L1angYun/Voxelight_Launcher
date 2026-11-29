@@ -1,17 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 @layer features {
-  .vx-toolbar {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--space-2);
-    min-width: 0;
-  }
+  .vx-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-width: 0; }
   .vx-detail-header { position: relative; z-index: 2; }
-  .vx-detail-header > .vx-button:first-child {
-    margin-top: 0;
-    flex: none;
-  }
+  .vx-detail-header > .vx-button:first-child { margin-top: 0; flex: none; }
   .vx-detail-header .vx-instance-identity__plane { opacity: var(--opacity-decor-strong); }
   .vx-detail-header__identity h1 {
     max-width: 34ch;
@@ -199,6 +190,7 @@
   }
   .vx-detail-manage__popover::backdrop { background: transparent; pointer-events: none; }
   .vx-detail-manage__menu.vx-glass-surface {
+    --vx-glass-radius: var(--radius-xl);
     width: 100%;
     max-height: inherit;
     overflow-y: auto;
@@ -219,11 +211,13 @@
     min-height: var(--row-sm);
     padding: var(--space-2) var(--space-3);
     border-radius: var(--radius-sm);
-    color: var(--danger);
+    color: var(--text-primary);
     text-align: left;
     font: var(--type-control);
   }
-  .vx-detail-manage__menu button:hover { background: var(--danger-soft); }
+  .vx-detail-manage__menu button:hover { background: var(--fill-hover); }
+  .vx-detail-manage__menu button.vx-destructive { color: var(--danger); }
+  .vx-detail-manage__menu button.vx-destructive:hover { background: var(--danger-soft); }
   .vx-detail-header__identity {
     flex: 1;
     min-width: 0;
@@ -357,15 +351,8 @@
     height: 40px;
   }
   .vx-detail-header .vx-instance-glyph { width: 32px; height: 32px; }
-  .vx-detail-selection {
-    display: flex;
-    flex-direction: column;
-    align-items: stretch;
-  }
-  .vx-detail-selection > button {
-    min-height: 42px;
-    padding: var(--space-3) var(--space-3);
-  }
+  .vx-detail-selection { display: flex; flex-direction: column; align-items: stretch; }
+  .vx-detail-selection > button { min-height: var(--row-md); padding: var(--space-3) var(--space-3); }
   @media (max-width: 1179px) {
     .vx-detail-workspace { padding: var(--space-5); }
     .vx-detail-savebar { margin-bottom: calc(-1 * var(--space-5)); }

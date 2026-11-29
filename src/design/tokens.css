@@ -19,11 +19,12 @@
   /* 文字：暖光 h≈85 */
   --text-primary: #efede9;
   --text-secondary: #b6b4b0;
-  --text-tertiary: #92908d;
+  --text-tertiary: #9b9995;
   --text-on-danger: #ffffff;
   /* 线 */
   --border-subtle: rgb(237 233 224 / .12);
   --border-strong: rgb(237 233 224 / .24);
+  --border-control: rgb(237 233 224 / .40);
   --rule: 1px solid var(--border-subtle);
   --rule-dotted: 1px dotted var(--border-strong);
   /* 遮罩 */
@@ -74,6 +75,8 @@
   --warning-soft: color-mix(in oklab, var(--warning) 14%, transparent);
   --danger-soft: color-mix(in oklab, var(--danger) 14%, transparent);
   --info-soft: color-mix(in oklab, var(--info) 14%, transparent);
+  --success-on-soft: var(--success);
+  --warning-on-soft: var(--warning);
   --success-border: color-mix(in oklab, var(--success) 45%, transparent);
   --warning-border: color-mix(in oklab, var(--warning) 45%, transparent);
   --danger-border: color-mix(in oklab, var(--danger) 45%, transparent);
@@ -236,9 +239,10 @@
   --fill-pressed: rgb(32 35 40 / .12);
   --text-primary: #202328;
   --text-secondary: #484c52;
-  --text-tertiary: #64686d;
+  --text-tertiary: #5c6065;
   --border-subtle: rgb(32 35 40 / .14);
   --border-strong: rgb(32 35 40 / .28);
+  --border-control: rgb(32 35 40 / .50);
   /* Owner requirement R2-10: the light glass control boundary keeps at least
      2.5:1 against the page behind it. --border-strong (28%) reaches only about
      1.6:1 there, so the boundary stays 65% --text-secondary (#484c52). */
@@ -275,6 +279,8 @@
   --warning-soft: color-mix(in oklab, var(--warning) 12%, transparent);
   --danger-soft: color-mix(in oklab, var(--danger) 12%, transparent);
   --info-soft: color-mix(in oklab, var(--info) 12%, transparent);
+  --success-on-soft: #1f5f3a;
+  --warning-on-soft: #7a5616;
   --danger-fill: #a03e46;
   --danger-fill-hover: #93323b;
   --shadow-1: 0 1px 2px rgb(50 45 36 / .10);
@@ -396,6 +402,7 @@
   --text-tertiary: #b9b7b4;
   --border-subtle: var(--text-secondary);
   --border-strong: var(--text-primary);
+  --border-control: var(--border-strong);
   --glass-control-boundary: var(--border-strong);
   --fill-selected: rgb(237 233 224 / .18);
   --success-soft: transparent;
@@ -424,7 +431,10 @@
     --text-tertiary: GrayText;
     --border-subtle: ButtonBorder;
     --border-strong: ButtonBorder;
+    --border-control: ButtonBorder;
     --glass-control-boundary: ButtonBorder;
+    --accent: Highlight;
+    --accent-foreground: HighlightText;
     --accent-indicator: Highlight;
     --accent-ink: LinkText;
   }

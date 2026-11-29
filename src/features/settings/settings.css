@@ -47,6 +47,29 @@
   align-content: start;
   padding: var(--space-6) var(--space-6) var(--space-7);
 }
+.vx-settings-content__inner { min-width: 0; }
+/* The header leaves with the scroll; the dirty draft keeps its status and actions in reach. */
+.vx-settings-sticky-save {
+  position: sticky;
+  bottom: var(--space-4);
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  margin-top: var(--space-5);
+  padding: var(--space-2) var(--space-3);
+  border: var(--rule);
+  border-radius: var(--radius-lg);
+  background: var(--surface-panel);
+  box-shadow: var(--shadow-3);
+}
+.vx-settings-sticky-save .vx-settings-dirty {
+  max-width: 52ch;
+  margin-inline-end: auto;
+  text-align: start;
+}
 .vx-settings-section { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 0; min-width: 0; }
 .vx-settings-section > header {
   display: grid; grid-template-columns: minmax(160px, .6fr) minmax(0, 1.8fr);
@@ -123,7 +146,15 @@
 .vx-settings-system-accent { display: inline-flex; align-items: center; gap: var(--space-2); color: var(--text-secondary); font-size: var(--text-caption); font-weight: var(--weight-regular); }
 .vx-settings-system-accent::before { inline-size: 14px; block-size: 14px; border-radius: 50%; background: var(--system-accent); content: ""; }
 .vx-settings-accent__custom { display: grid; gap: var(--gap-related); max-inline-size: 320px; color: var(--text-primary); font: var(--type-label); }
-.vx-settings-accent__custom input[type="color"] { inline-size: 100%; block-size: var(--row-sm); padding: var(--space-1); border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); background: var(--surface-panel); }
+.vx-settings-accent__custom input[type="color"] {
+  inline-size: 56px;
+  block-size: auto;
+  aspect-ratio: 3 / 2;
+  justify-self: start;
+  border-radius: var(--radius-md);
+  background: var(--surface-panel);
+  cursor: pointer;
+}
 .vx-settings-java-results { display: grid; gap: var(--space-2); }
 .vx-settings-java-results button { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-3); border: 0; border-radius: var(--radius-sm); background: var(--surface-sunken); box-shadow: var(--edge-shade); color: var(--text-primary); text-align: left; }
 .vx-settings-java-results button:hover { background: var(--fill-hover); }
@@ -328,5 +359,11 @@
 [data-effects="lite"] .vx-settings-group { animation: none; }
 @media (prefers-reduced-motion: reduce) {
   .vx-settings-group { animation: none; }
+}
+@media (forced-colors: active) {
+  .vx-settings-java-results button[aria-pressed="true"] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
 }
 }

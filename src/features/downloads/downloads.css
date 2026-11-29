@@ -99,6 +99,7 @@
   }
 }
 
+/* Opaque card fill: the page's dot grid must not read through the row text. */
 .vx-task-row {
   position: relative;
   display: grid;

@@ -1,7 +1,9 @@
 @layer features {
 /* The install action stays in view at the smallest window; the fields scroll above it,
    and the body keeps room for focus rings that its scroll box would otherwise clip. */
-.vx-create-dialog[open] { display: flex; flex-direction: column; }
+/* Column flow lives on the base class so the 140ms `display` exit keeps it after `[open]` is removed. */
+.vx-create-dialog { flex-direction: column; }
+.vx-create-dialog[open] { display: flex; }
 .vx-create-dialog .vx-dialog__body { display: grid; flex: 1 1 auto; min-block-size: 0; gap: var(--space-4); padding: 0 var(--space-2) var(--space-2); margin-inline: calc(var(--space-2) * -1); margin-block-end: calc(var(--space-2) * -1); }
 .vx-create-dialog .vx-dialog__body > .vx-selection { justify-self: start; }
 /* M4 keeps the approved single-field gap while composing the shared spacing scale. */
@@ -46,8 +48,8 @@
 .vx-create-version-option__name { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
 .vx-create-version-option__id { overflow: hidden; font: var(--type-control); font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
 .vx-create-version-option__badge { flex: none; padding: 0 var(--space-2); border-radius: var(--radius-sm); background: var(--fill-selected); color: var(--text-secondary); font: var(--type-caption-strong); }
-.vx-create-version-option__badge[data-tone="success"] { background: var(--success-soft); color: var(--success); }
-.vx-create-version-option__date { color: var(--text-tertiary); font: var(--type-meta); font-variant-numeric: tabular-nums; text-align: end; white-space: nowrap; }
+.vx-create-version-option__badge[data-tone="success"] { background: var(--success-soft); color: var(--success-on-soft, var(--success)); }
+.vx-create-version-option__date { color: var(--text-secondary); font: var(--type-meta); font-variant-numeric: tabular-nums; text-align: end; white-space: nowrap; }
 .vx-create-version-status { display: grid; place-items: center; padding: var(--space-4); text-align: center; }
 .vx-create-version-status > * { margin: 0; }
 .vx-create-loader-slot { display: grid; grid-template-rows: 0fr; margin-block-start: 0; transition: grid-template-rows var(--duration-normal) var(--ease-out), margin-block-start var(--duration-normal) var(--ease-out); }

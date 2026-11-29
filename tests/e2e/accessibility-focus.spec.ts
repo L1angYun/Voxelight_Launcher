@@ -379,12 +379,12 @@ nativeTest("R3-3 ruled focus sampling: the previously failing Close station reta
   const visited = await tabTo(page, close, { info, path: "close-site" });
   const station = visited.at(-1)!;
   expect(station.label).toBe("关闭");
-  // R9 ui-language-spec §2.6/§3.10: window controls are --control-sm (32px)
-  // IconButtons and the global ring is a 2px outline at --focus-ring-offset
-  // (2px), so the sampled edges sit 5/4px out.
-  expect(station.bounds).toMatchObject({ left: 1221, top: 25, right: 1253, bottom: 57 });
+  // R9 ui-language-spec §2.6/§3.10 + WP-11 token chrome spacing (--space-5 outer
+  // horizontal padding and --space-2 bar end padding): window controls remain
+  // --control-sm (32px) IconButtons with sampled focus edges 5/4px out.
+  expect(station.bounds).toMatchObject({ left: 1215, top: 25, right: 1247, bottom: 57 });
   expect(station.edges!.map(edge => edge.distance)).toEqual([5, 4, 5, 4]);
-  expect(station.edges![0].points.map(point => point.x)).toEqual(Array(32).fill(1216));
+  expect(station.edges![0].points.map(point => point.x)).toEqual(Array(32).fill(1210));
   for (const edge of station.edges!) {
     expect(edge.replacedPoints.every(point => point.haloAlpha! > 0)).toBe(true);
     expect(edge.unaffectedPoints.every(point => point.haloAlpha === 0)).toBe(true);

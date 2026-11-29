@@ -215,6 +215,9 @@ input, textarea, [contenteditable="true"] { user-select: text; }
   background: var(--surface-overlay);
   box-shadow: none;
 }
+[data-high-contrast="true"] .vx-window-chrome__bar {
+  border-color: var(--text-secondary);
+}
 
 [data-reduced-motion="true"] .vx-floating-nav__item,
 [data-effects="lite"] .vx-floating-nav__item { transition-property: color, background-color; }

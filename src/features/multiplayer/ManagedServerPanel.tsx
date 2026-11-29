@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { ExternalLink } from "../../components/ui/ExternalLink";
 import { ChevronDown, CircleStop, Play, Plus, RefreshCw, Server, Upload } from "lucide-react";
 import { Button } from "../../components/ui/Button";
+import { useConfirm } from "../../components/ui/ConfirmDialog";
 import { Select } from "../../components/ui/Select";
 import { EmptyState } from "../../components/ui/Feedback";
 import { LoadingStatus } from "../../components/ui/LoadingStatus";
@@ -11,8 +12,15 @@ import { formatDate } from "../../i18n/format";
 import { ImportServerDialog } from "./ImportServerDialog";
 import { defaultServerSettings, type ManagedServer, type ServerSettings, type useMultiplayer } from "./useMultiplayer";
 
+/** Settings are editable as one draft: a changed field means unsaved edits. */
+function sameSettings(left: ServerSettings, right: ServerSettings) {
+  const keys = Object.keys(defaultServerSettings) as (keyof ServerSettings)[];
+  return keys.every((key) => left[key] === right[key]);
+}
+
 export function ManagedServerPanel({ model }: { model: ReturnType<typeof useMultiplayer> }) {
   const { t, i18n } = useTranslation();
+  const confirm = useConfirm();
   const {
     managedServers,
     selectedManagedId,
@@ -46,6 +54,7 @@ export function ManagedServerPanel({ model }: { model: ReturnType<typeof useMult
   // An imported server whose JAR is gone cannot start; there is nothing to install.
   const jarMissing = current?.source === "imported" && !current.installed;
   const versions = manifest?.versions.map((version) => version.id) ?? [];
+  const dirty = current ? !sameSettings(settings, current.settings) : false;
 
   useEffect(() => {
     if (!versionId && manifest) setVersionId(manifest.latestRelease || manifest.versions[0]?.id || "");
@@ -57,6 +66,17 @@ export function ManagedServerPanel({ model }: { model: ReturnType<typeof useMult
   useEffect(() => {
     if (autoScroll) logEnd.current?.scrollIntoView?.({ block: "nearest" });
   }, [logs, autoScroll]);
+
+  async function chooseServer(server: ManagedServer) {
+    if (server.id === selectedManagedId) return;
+    if (dirty && !await confirm(t("common:leaveGuard.sectionDescription"), {
+      title: t("common:leaveGuard.title"),
+      confirmLabel: t("common:leaveGuard.discard"),
+      cancelLabel: t("common:leaveGuard.stay"),
+      tone: "danger",
+    })) return;
+    setSelectedManagedId(server.id);
+  }
 
   async function create() {
     const result = await createManaged(name, versionId);
@@ -113,7 +133,7 @@ export function ManagedServerPanel({ model }: { model: ReturnType<typeof useMult
       <div className="vx-managed-layout">
         <aside className="vx-managed-list" aria-label={t("multiplayer:managedList")}>
           {managedServers.length ? managedServers.map((server) => (
-            <button type="button" key={server.id} aria-current={selectedManagedId === server.id || undefined} onClick={() => setSelectedManagedId(server.id)}>
+            <button type="button" key={server.id} aria-current={selectedManagedId === server.id || undefined} onClick={() => void chooseServer(server)}>
               <strong>{server.name}</strong>
               <span className="vx-managed-list__meta">
                 {server.source === "imported" ? <><span>{importedLabel(server)}</span>{" "}<span>{server.versionId}</span></> : <span>{server.versionId}</span>}

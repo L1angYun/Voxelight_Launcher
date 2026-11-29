@@ -152,7 +152,7 @@ function InstanceManageMenu({ label, title, removeLabel, onRemove, deleteLabel, 
       }}>
       <GlassSurface variant="dialog" className="vx-detail-manage__menu">
         <button type="button" onClick={() => choose(onRemove)}>{removeLabel}</button>
-        {deleteLabel && onDelete ? <button type="button" className="vx-destructive" onClick={() => choose(onDelete)}>{deleteLabel}</button> : null}
+        {deleteLabel && onDelete ? <button type="button" className="vx-destructive" data-tone="danger" onClick={() => choose(onDelete)}>{deleteLabel}</button> : null}
       </GlassSurface>
     </div>, portalRoot) : null}
   </details>;
@@ -302,7 +302,7 @@ export function InstanceDetailPage({
           <Button variant="ghost" onClick={() => setDeleteOpen(false)}>{t("common:actions.cancel")}</Button>
           {dependants.length === 0 ? (
             <>
-              <Button variant="secondary" disabled={deleteBusy} data-delete-permanent
+              <Button variant="secondary" tone="danger" disabled={deleteBusy} data-delete-permanent
                 data-delete-permanent-fallback={recycleUnavailable || undefined}
                 {...(recycleUnavailable ? { "data-dialog-autofocus": true } : {})} onClick={() => destroy(true)}>
                 {t("library:deletePermanently")}

@@ -2,11 +2,11 @@
 .vx-assistant-dialog {
   width: min(var(--dialog-width-xl), calc(100vw - var(--space-6)));
   max-height: min(84vh, 740px);
+  flex-direction: column;
 }
 
 .vx-assistant-dialog[open] {
   display: flex;
-  flex-direction: column;
 }
 
 .vx-assistant-dialog .vx-dialog__body {
@@ -135,7 +135,7 @@
 }
 
 .vx-assistant-message__role {
-  color: var(--text-tertiary);
+  color: var(--text-secondary);
   font: var(--type-caption-strong);
 }
 

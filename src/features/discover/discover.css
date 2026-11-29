@@ -9,9 +9,11 @@
 .vx-discover-context dd { margin: 0; overflow-wrap: anywhere; text-align: right; font-variant-numeric: tabular-nums; }
 .vx-discover-destination > .vx-button { margin-top: var(--space-4); width: 100%; }
 .vx-dialog.vx-install-target { width: min(var(--dialog-width-lg), calc(100vw - var(--space-7))); }
+/* Column flow lives on the base class so the 140ms `display` exit keeps it after `[open]` is removed. */
+.vx-dialog:is(.vx-install-target, .vx-project-details) { flex-direction: column; }
+.vx-dialog:is(.vx-install-target, .vx-project-details)[open] { display: flex; }
 /* The body scrolls between the fixed title and the footer action, so the install action never
    scrolls away. Its inline room keeps the lattice frames and focus rings inside the clip box. */
-.vx-dialog:is(.vx-install-target, .vx-project-details)[open] { display: flex; flex-direction: column; }
 .vx-dialog:is(.vx-install-target, .vx-project-details) > .vx-dialog__body { min-height: 0; padding: 0 var(--space-2) var(--space-2); margin-inline: calc(var(--space-2) * -1); margin-bottom: calc(var(--space-2) * -1); }
 .vx-install-target__section + .vx-install-target__section { margin-top: var(--space-5); }
 .vx-install-target__section h3, .vx-install-target__section summary { margin: 0 0 var(--space-3); color: var(--text-secondary); font: var(--type-label); }
@@ -30,7 +32,7 @@
 .vx-install-target__row strong { font: var(--type-section); overflow-wrap: anywhere; }
 .vx-install-target__row span, .vx-install-target__row small { font: var(--type-meta); overflow-wrap: anywhere; }
 .vx-install-target__meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2); }
-.vx-install-target__meta > span:last-child { color: var(--text-tertiary); }
+.vx-install-target__meta > span:last-child { color: var(--text-secondary); }
 .vx-install-target__create { display: grid; gap: var(--space-4); margin-top: var(--space-4); }
 .vx-install-target__summary, .vx-install-target__warning { margin: var(--space-3) 0 0; color: var(--text-secondary); font: var(--type-body); overflow-wrap: anywhere; }
 .vx-discover-source { display: grid; gap: var(--space-2); color: var(--text-secondary); font: var(--type-label); }
@@ -42,7 +44,9 @@
 .vx-discover-search > svg { color: var(--text-secondary); flex: 0 0 auto; }
 .vx-discover-search input { flex: 1; width: 0; border: 0; background: transparent; padding-inline: 0; font: var(--type-control); min-height: var(--control-md); }
 .vx-discover-search:has(input:focus-visible) { outline: var(--focus-ring); outline-offset: var(--focus-ring-offset); }
-.vx-discover-search input:focus-visible { outline: none; }
+/* The container draws the single focus ring; the field must not add the global field shadow inside it. */
+.vx-discover-search input:focus { box-shadow: none; outline: none; }
+.vx-discover-search input:focus-visible { box-shadow: none; outline: none; }
 .vx-discover-search input::placeholder { color: var(--text-tertiary); font: var(--type-control); }
 .vx-discover-results-heading { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: var(--space-4); margin: var(--space-5) 0 var(--space-2); padding: 0 var(--space-1) var(--space-3); border-bottom: var(--rule); }
 .vx-discover-results-heading h2 { margin: 0; font: var(--type-section); }

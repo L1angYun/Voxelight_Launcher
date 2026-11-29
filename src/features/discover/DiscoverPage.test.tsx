@@ -1366,7 +1366,10 @@ describe("resource target installation", () => {
     });
     await render(); await installCard();
     await act(async () => dialogButton("创建并安装")?.click());
-    await act(async () => dialogButton("取消安装")?.click());
+    const cancel = dialogButton("取消安装")!;
+    expect(cancel.dataset.variant).toBe("ghost");
+    expect(cancel.dataset.tone).toBe("default");
+    await act(async () => cancel.click());
     expect(commandMock.mock.calls.filter(([name]) => name === "cancel_download_task")).toEqual([
       ["cancel_download_task", { taskId: "owned-next-install" }],
     ]);

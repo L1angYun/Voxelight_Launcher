@@ -634,6 +634,41 @@ describe("global settings", () => {
     expect(container.querySelector<HTMLInputElement>('input[aria-label="Game window width"]')!.value).toBe("1600");
   });
 
+  it("keeps the panel card mounted and offers a sticky save bar while the draft is dirty", async () => {
+    await render();
+    const panel = container.querySelector<HTMLElement>(".vx-settings-content.vx-panel");
+    expect(panel).not.toBeNull();
+    expect(panel?.querySelector(".vx-settings-content__inner")).not.toBeNull();
+    expect(container.querySelector(".vx-settings-sticky-save")).toBeNull();
+
+    await click("Game");
+    expect(container.querySelector(".vx-settings-content.vx-panel")).toBe(panel);
+    await fill("Game window width", "1600");
+
+    const bar = container.querySelector<HTMLElement>(".vx-settings-sticky-save")!;
+    expect(bar.textContent).toContain("You have unsaved changes.");
+    expect([...bar.querySelectorAll("button")].map((item) => item.textContent?.trim()))
+      .toEqual(["Reset changes", "Save settings"]);
+    await act(async () => bar.querySelectorAll<HTMLButtonElement>("button")[1].click());
+    expect(mockLauncher.saveConfig).toHaveBeenCalledWith(
+      expect.objectContaining({ screenWidth: 1600 }),
+      { preserveAppearance: true },
+    );
+    expect(container.querySelector(".vx-settings-sticky-save")).toBeNull();
+  });
+
+  it("shows the picked color on the custom accent swatch", async () => {
+    await render();
+    await click("Appearance");
+    await click("Custom");
+    await fill("Accent color", "#ff7fb5");
+    const custom = container.querySelector<HTMLElement>(".vx-settings-swatch--custom")!;
+    const color = custom.querySelector<HTMLElement>(".vx-settings-swatch__color")!;
+    expect(color.getAttribute("aria-hidden")).toBe("true");
+    expect(color.style.background).not.toBe("");
+    expect(custom.querySelector(".vx-settings-swatch__name")).not.toBeNull();
+  });
+
   it("shows system memory and refreshes it only on demand", async () => {
     const base = commandMock.getMockImplementation()!;
     let reads = 0;
@@ -1746,6 +1781,22 @@ describe("settings layout styles", () => {
     expect(rule(".vx-settings-about a")).toContain("text-decoration: underline;");
     expect(rule(".vx-status-pixel")).toContain("border-radius: 0;");
     expect(rule('.vx-mcp-status__badge[data-running="true"] .vx-status-pixel')).toContain("background: var(--success);");
+  });
+
+  it("keeps the dirty draft actions in a sticky bar and the panel card outside the section panel", () => {
+    const bar = rule(".vx-settings-sticky-save");
+    expect(bar).toContain("position: sticky;");
+    expect(bar).toContain("bottom:");
+    expect(bar).toContain("background: var(--surface-panel);");
+    expect(css()).toContain(".vx-settings-content__inner { min-width: 0; }");
+    expect(css()).toContain('.vx-settings-java-results button[aria-pressed="true"] { outline: 2px solid Highlight; outline-offset: -2px; }');
+  });
+
+  it("sizes the custom accent picker as a compact swatch", () => {
+    const picker = rule('.vx-settings-accent__custom input[type="color"]');
+    expect(picker).toContain("inline-size: 56px;");
+    expect(picker).toContain("aspect-ratio: 3 / 2;");
+    expect(picker).not.toContain("inline-size: 100%;");
   });
 });
 

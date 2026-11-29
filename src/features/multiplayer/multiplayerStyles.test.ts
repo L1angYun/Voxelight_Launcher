@@ -61,9 +61,31 @@ describe("multiplayer stylesheet", () => {
 
   it("sizes the managed list like every rail and only fills an item on hover or selection", () => {
     expect(declarations(".vx-managed-layout").get("grid-template-columns")).toBe("var(--rail-w) minmax(0, 1fr)");
+    const rail = declarations(".vx-managed-list");
+    expect(rail.get("background")).toBe("var(--surface-panel)");
+    expect(rail.get("border")).toBe("var(--rule)");
+    expect(rail.get("border-radius")).toBe("var(--radius-lg)");
     expect(declarations(".vx-managed-list button").get("background")).toBe("transparent");
     expect(declarations(".vx-managed-list button:hover").get("background")).toBe("var(--fill-hover)");
     expect(declarations(".vx-managed-list button[aria-current='true']").get("background")).toBe("var(--fill-selected)");
+  });
+
+  it("keeps managed and saved-server form labels on the body style", () => {
+    for (const selector of [".vx-server-form label", ".vx-managed-create label", ".vx-managed-fields > label:not(.vx-managed-checkbox)"]) {
+      const label = declarations(selector);
+      expect(label.get("font"), selector).toBe("var(--type-body)");
+      expect(label.get("color"), selector).toBe("var(--text-primary)");
+    }
+  });
+
+  it("keeps the import dialog in column flow while its display transitions closed", () => {
+    expect(declarations(".vx-import-dialog").get("flex-direction")).toBe("column");
+    expect(declarations(".vx-import-dialog[open]").get("display")).toBe("flex");
+    expect(declarations(".vx-import-dialog[open]").has("flex-direction")).toBe(false);
+  });
+
+  it("outlines the current saved-server and managed-server rows in forced colors", () => {
+    expect(css).toMatch(/@media \(forced-colors: active\) \{[\s\S]*\.vx-server-addresses button\[aria-current="true"\],\s*\.vx-managed-list button\[aria-current="true"\] \{\s*outline: 2px solid Highlight;\s*outline-offset: -2px;/);
   });
 
   it("draws status markers as pixels: filled, hollow or a diamond, never a dot", () => {

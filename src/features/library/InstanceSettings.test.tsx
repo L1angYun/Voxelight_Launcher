@@ -189,6 +189,82 @@ describe("InstanceSettings memory fields", () => {
     expect(container.textContent).toContain("Instance loader updated. A backup of the previous instance was saved first.");
   });
 
+  it("asks before a loader change discards unsaved settings edits", async () => {
+    confirmMock.mockResolvedValue(true);
+    commandMock.mockImplementation(async (name) => {
+      if (name === "get_resource_context") return { gameVersion: "1.20.1", loader: "forge" };
+      if (name === "list_loader_versions") return [{ id: "0.16.10", stable: true, recommended: true }];
+      if (name === "change_instance_loader") return { ...base, loader: "fabric", loaderVersion: "0.16.10" };
+      return null;
+    });
+
+    await render({ ...base, versionId: "1.20.1-forge-47.2.0", loader: "forge", loaderVersion: "47.2.0" });
+    await setInput("instance-name", "Renamed");
+    const fabricBtn = [...container.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent?.trim() === "Fabric")!;
+    await act(async () => fabricBtn.click());
+    const applyBtn = [...container.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent?.trim() === "Change loader")!;
+
+    // The loader confirmation comes first, then the unsaved-edits prompt.
+    confirmMock.mockReset();
+    confirmMock.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    await act(async () => applyBtn.click());
+    expect(confirmMock).toHaveBeenCalledTimes(2);
+    expect(confirmMock.mock.calls[1]?.[0]).toBe("Save your changes before switching to another section, or discard them.");
+    expect(confirmMock.mock.calls[1]?.[1]).toMatchObject({
+      title: "Unsaved changes", confirmLabel: "Discard changes", cancelLabel: "Stay", tone: "danger",
+    });
+    expect(commandMock.mock.calls.some(([name]) => name === "change_instance_loader")).toBe(false);
+    expect(container.textContent).not.toContain("Instance loader updated.");
+
+    confirmMock.mockReset();
+    confirmMock.mockResolvedValue(true);
+    await act(async () => applyBtn.click());
+    expect(confirmMock).toHaveBeenCalledTimes(2);
+    expect(commandMock).toHaveBeenCalledWith("change_instance_loader", {
+      instanceId: "fixture",
+      loader: "fabric",
+      loaderVersion: "0.16.10",
+      skipBackup: false,
+    });
+  });
+
+  it("asks before an OptiFine import discards unsaved settings edits", async () => {
+    const { pickLauncherPath } = await import("../../lib/nativePaths");
+    vi.mocked(pickLauncherPath).mockClear();
+    vi.mocked(pickLauncherPath).mockResolvedValue("C:\\SyntheticFixture\\OptiFine_1.20.1_HD_U_I6.jar");
+    confirmMock.mockResolvedValue(true);
+    commandMock.mockImplementation(async (name) => {
+      if (name === "get_resource_context") return { gameVersion: "1.20.1", loader: "vanilla" };
+      if (name === "install_optifine_installer") return { versionId: "1.20.1-OptiFine_HD_U_I6", loader: "optifine", loaderVersion: "HD_U_I6" };
+      return null;
+    });
+
+    await render({ ...base, versionId: "1.20.1", loader: "vanilla", loaderVersion: "" });
+    await setInput("instance-name", "Renamed");
+    const ofBtn = [...container.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent?.trim() === "OptiFine")!;
+    await act(async () => ofBtn.click());
+    const importBtn = [...container.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent?.trim() === "Import OptiFine installer JAR…")!;
+
+    confirmMock.mockReset();
+    confirmMock.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    await act(async () => importBtn.click());
+    expect(confirmMock).toHaveBeenCalledTimes(2);
+    expect(confirmMock.mock.calls[1]?.[0]).toBe("Save your changes before switching to another section, or discard them.");
+    expect(pickLauncherPath).not.toHaveBeenCalled();
+    expect(commandMock.mock.calls.some(([name]) => name === "install_optifine_installer")).toBe(false);
+
+    confirmMock.mockReset();
+    confirmMock.mockResolvedValue(true);
+    await act(async () => importBtn.click());
+    expect(confirmMock).toHaveBeenCalledTimes(2);
+    expect(pickLauncherPath).toHaveBeenCalledWith("optifineInstaller");
+    expect(commandMock).toHaveBeenCalledWith("install_optifine_installer", {
+      path: "C:\\SyntheticFixture\\OptiFine_1.20.1_HD_U_I6.jar",
+      instanceId: "fixture",
+      skipBackup: false,
+    });
+  });
+
   it("switches an instance back to Vanilla without requiring a loader version", async () => {
     confirmMock.mockResolvedValue(true);
     commandMock.mockImplementation(async (name) => {

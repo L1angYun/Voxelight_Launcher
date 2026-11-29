@@ -60,11 +60,20 @@ describe("install target dialog and details drawer", () => {
   const dialogs = ".vx-dialog:is(.vx-install-target, .vx-project-details)";
 
   it("keep the footer action in view by scrolling only the body", () => {
+    // Column flow is on the base class so it survives the display exit transition.
+    const base = declarations(dialogs);
+    expect(base["flex-direction"]).toBe("column");
     const open = declarations(`${dialogs}[open]`);
     expect(open.display).toBe("flex");
-    expect(open["flex-direction"]).toBe("column");
+    expect(open["flex-direction"]).toBeUndefined();
     const body = declarations(`${dialogs} > .vx-dialog__body`);
     expect(body["min-height"]).toBe("0");
+  });
+
+  it("draws the search focus ring on the container alone", () => {
+    const input = declarations(".vx-discover-search input:focus");
+    expect(input["box-shadow"]).toBe("none");
+    expect(input.outline).toBe("none");
   });
 
   it("give the scrolling body room for the lattice frames and focus rings it would clip", () => {

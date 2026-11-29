@@ -130,7 +130,7 @@ export function InstallTargetDialog({ flow, onClose, onInstall, onCreate, onCanc
   const ready = flow.status === "choose" && !unsupported;
   const footer = working ? <>
     {onDownloads ? <Button variant="ghost" onClick={() => { onClose(); onDownloads(); }}>{t("discover:installTarget.downloads")}</Button> : null}
-    <Button tone="danger" disabled={cancelling} onClick={() => void cancel()}>{t("discover:installTarget.cancel")}</Button>
+    <Button variant="ghost" disabled={cancelling} onClick={() => void cancel()}>{t("discover:installTarget.cancel")}</Button>
   </> : flow.status === "curseforge" ? <Button variant="primary" onClick={() => { onClose(); onCreateInstance(); }}>{t("discover:installTarget.newInstance")}</Button>
     : manual && flow.status === "choose" ? <ExternalLink url={manualUrl} variant="primary">{t("discover:installTarget.manual.open")}</ExternalLink>
     : ready && (row || suggestion) ? <Button variant="primary" disabled={!row && (!loaderReady || !name.trim() || name.trim().length > 80 || !gameVersion)}

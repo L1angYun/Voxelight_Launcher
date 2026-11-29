@@ -12,6 +12,7 @@ import { useDefaultSkin } from "../../lib/defaultSkin";
 import type { PlayerProfile } from "../../lib/playerProfile";
 import type { LauncherContextValue } from "../../app/controller/types";
 import { createLauncherI18n } from "../../i18n";
+import { ConfirmContext, type ConfirmFn } from "../../components/ui/ConfirmDialog";
 import { AccountsPage } from "./AccountsPage";
 
 const mocks = vi.hoisted(() => ({
@@ -21,6 +22,7 @@ const mocks = vi.hoisted(() => ({
 }));
 const commandMock = vi.mocked(command);
 const defaultSkinMock = vi.mocked(useDefaultSkin);
+const confirmMock = vi.fn<ConfirmFn>(async () => true);
 let mockLauncher: LauncherContextValue;
 let root: Root;
 let container: HTMLDivElement;
@@ -153,7 +155,8 @@ async function render(language: "en-US" | "zh-CN" = "en-US") {
   const i18n = createLauncherI18n(language, language);
   await i18n.initPromise;
   await act(async () => root.render(createElement(I18nextProvider, { i18n },
-    createElement(GlassProvider, { effects: "lite", reducedMotion: true }, createElement(AccountsPage)))));
+    createElement(ConfirmContext.Provider, { value: confirmMock },
+      createElement(GlassProvider, { effects: "lite", reducedMotion: true }, createElement(AccountsPage))))));
 }
 
 function button(label: string, scope: ParentNode = container): HTMLButtonElement {
@@ -198,6 +201,8 @@ beforeEach(() => {
   mocks.open.mockReset();
   mocks.openUrl.mockReset();
   commandMock.mockReset();
+  confirmMock.mockReset();
+  confirmMock.mockResolvedValue(true);
   commandMock.mockImplementation(async (name, args) => {
     if (name === "choose_launcher_path") {
       const picked = await mocks.open();
@@ -472,8 +477,18 @@ describe("accounts and appearance", () => {
     await click("Refresh CyanFixture session");
     expect(commandMock).toHaveBeenCalledWith("refresh_account", { accountId: microsoft.id });
     await click("Remove AmberFixture");
+    expect(confirmMock).toHaveBeenCalledWith("Remove AmberFixture", { tone: "danger" });
     expect(commandMock).toHaveBeenCalledWith("remove_account", { accountId: authlib.id });
     expect(mockLauncher.reload).toHaveBeenCalledTimes(3);
+  });
+
+  it("keeps the account when removing it is not confirmed", async () => {
+    confirmMock.mockResolvedValueOnce(false);
+    await render();
+    await click("Remove AmberFixture");
+    expect(confirmMock).toHaveBeenCalledWith("Remove AmberFixture", { tone: "danger" });
+    expect(commandMock).not.toHaveBeenCalledWith("remove_account", expect.anything());
+    expect(mockLauncher.reload).not.toHaveBeenCalled();
   });
 
   it("flags a row whose session refresh failed until a later refresh succeeds", async () => {
@@ -581,6 +596,14 @@ describe("accounts and appearance", () => {
     expect(hidden).not.toMatch(/display|visibility/);
     expect(css).not.toMatch(/\.vx-account-row__actions \{[^}]*display: none/);
     expect(css).toMatch(/\.vx-account-row \{[^}]*grid-template-columns: minmax\(0, 1fr\) auto;[^}]*min-height: var\(--row-lg\);/);
+  });
+
+  it("outlines the selected account row in forced colors and leaves field radii to the shared inputs", () => {
+    const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "accounts.css"), "utf8").replace(/\s+/g, " ");
+    expect(css).toContain('.vx-account-row[data-selected="true"] { outline: 2px solid Highlight; outline-offset: -2px; }');
+    expect(css).not.toMatch(/\.vx-appearance-controls input[^}]*border-radius/);
+    expect(css).not.toMatch(/\.vx-account-login__panel input[^}]*border-radius/);
+    expect(css).toContain(".vx-appearance-preview { overflow: hidden; }");
   });
 
   it("reloads the removed row and explains when credential cleanup must be retried", async () => {

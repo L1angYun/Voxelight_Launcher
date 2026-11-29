@@ -33,3 +33,14 @@ describe("single field focus ring", () => {
     expect(ring["outline-offset"]).toMatch(/^var\(--focus-ring-offset-inset(?:, -2px)?\)$/);
   });
 });
+
+describe("create dialog close layout", () => {
+  it("keeps column flow on the base class while only the open state enables flex", () => {
+    const file = "src/features/library/create-instance.css";
+    const base = focusRule(file, ".vx-create-dialog");
+    expect(base["flex-direction"]).toBe("column");
+    const open = focusRule(file, ".vx-create-dialog[open]");
+    expect(open.display).toBe("flex");
+    expect(open["flex-direction"]).toBeUndefined();
+  });
+});

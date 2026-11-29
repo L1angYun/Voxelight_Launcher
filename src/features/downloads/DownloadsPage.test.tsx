@@ -384,6 +384,14 @@ describe("download task center", () => {
     expect(container.querySelector(".vx-task-card")).toBeNull();
   });
 
+  it("shows a paused task's paused status instead of its stale downloading stage", async () => {
+    currentTasks = [task({ id: "paused", status: "paused", stage: "download" })];
+    await render();
+    const stage = article("paused").querySelector(".vx-task-row__stage")!;
+    expect(stage.textContent).toContain("Paused");
+    expect(stage.textContent).not.toContain("Downloading files");
+  });
+
   it("pauses, resumes and cancels the selected task while the next task starts", async () => {
     currentTasks = [
       task({ id: "active", target: "1.21.1" }),

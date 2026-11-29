@@ -78,12 +78,15 @@
 }
 }
 @layer overrides {
+:root:not([data-theme="light"]) .vx-glass-surface[data-glass-variant="control"] {
+  box-shadow: inset 0 0 0 1px var(--border-control);
+}
 [data-theme="light"] .vx-glass-surface[data-glass-variant="control"] {
   --vx-lens-boundary: var(--glass-control-boundary);
-  box-shadow: inset 0 0 0 1px var(--glass-control-boundary), var(--shadow-3);
+  box-shadow: inset 0 0 0 1px var(--glass-control-boundary), var(--shadow-1);
 }
 .vx-glass-provider[data-glass-mode="fallback"] .vx-glass-surface {
-  border-color: var(--border-subtle);
+  border-color: var(--border-control);
   background: var(--surface-overlay);
   -webkit-backdrop-filter: none;
   backdrop-filter: none;

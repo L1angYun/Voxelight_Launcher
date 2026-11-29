@@ -27,6 +27,15 @@ describe("downloads stylesheet", () => {
     expect(rowShadows).toEqual(["var(--shadow-1)"]);
   });
 
+  it("paints task rows on the opaque card fill so the background grid cannot bleed through", () => {
+    const backgrounds: string[] = [];
+    sheet.walkRules(rule => {
+      if (rule.selectors.length === 1 && rule.selectors[0] === ".vx-task-row")
+        rule.walkDecls("background", declaration => { backgrounds.push(declaration.value); });
+    });
+    expect(backgrounds).toEqual(["var(--surface-card)"]);
+  });
+
   it("gives the in-page error banner a soft fill with a 3px danger side bar", () => {
     const banner = new Map<string, string>();
     sheet.walkRules(rule => {

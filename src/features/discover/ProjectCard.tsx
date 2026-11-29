@@ -41,7 +41,7 @@ export function ProjectCard({ project, targetName, gameVersion, targetLoader, se
   const compatibilityText = cannotLoadMods ? t("discover:installTarget.reason.vanilla")
     : compatible ? t("discover:compatibleWith", { version: gameVersion }) : t("discover:noVersionFor", { version: gameVersion });
   return (
-    <article className={cn("vx-project-card", selected && "is-selected")} data-project-id={project.project_id} data-visual-owner="lattice" tabIndex={-1} aria-labelledby={titleId} onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)} onFocus={() => setFocused(true)} onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false); }} onClick={(event) => {
+    <article className={cn("vx-project-card", selected && "is-selected")} data-project-id={project.project_id} data-visual-owner="lattice" tabIndex={-1} aria-labelledby={titleId} onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)} onFocus={(event) => { if (event.target === event.currentTarget) setFocused(true); }} onBlur={(event) => { if (event.target === event.currentTarget) setFocused(false); }} onClick={(event) => {
       // The Details button's ::after stretches over the whole card. This
       // fallback keeps the card clickable without layout hit-testing too.
       if ((event.target as Element).closest("button, a, input, select, textarea, [role='button']")) return;

@@ -11,6 +11,7 @@ import { Button } from "../../components/ui/Button";
 import { PageHeader, PageShell } from "../../components/ui/PageShell";
 import { RailNav } from "../../components/ui/RailNav";
 import { SectionPanel } from "../../components/ui/SectionPanel";
+import { ICON } from "../../design/icons";
 import { GeneralSettings } from "./GeneralSettings";
 import { AppearanceSettings } from "./AppearanceSettings";
 import { GameSettings } from "./GameSettings";
@@ -452,21 +453,30 @@ export function SettingsPage({
           <RailNav className="vx-settings-nav" label={t("settings:sections")} value={section} onChange={setSection}
             options={settingsSectionRegistry.enabled({}).map((item) => {
               const Icon = sectionIcons[item.id as Section];
-              return { value: item.id as Section, icon: <Icon size={17} strokeWidth={1.6} aria-hidden="true" />, label: t(item.labelKey.replace(/^settings\./, ""), { ns: "settings" }) };
+              return { value: item.id as Section, icon: <Icon size={ICON.md} aria-hidden="true" />, label: t(item.labelKey.replace(/^settings\./, ""), { ns: "settings" }) };
             })} />
         </div>
-        <SectionPanel selectionKey={section} className="vx-settings-content vx-panel">
-          <LeaveGuardScope scope={sectionGuard}>
-            {section === "general" ? <GeneralSettings {...sectionProps} /> : null}
-            {section === "appearance" ? <AppearanceSettings {...sectionProps} /> : null}
-            {section === "game" ? <GameSettings {...sectionProps} /> : null}
-            {section === "java" ? <JavaSettings {...sectionProps} /> : null}
-            {section === "downloads" ? <DownloadSettings {...sectionProps} savedConfig={savedConfig.current} /> : null}
-            {section === "assistant" ? <AssistantSettings {...sectionProps} savedConfig={savedConfig.current} onOpenAssistant={onOpenAssistant} /> : null}
-            {section === "about" ? <AboutSettings {...sectionProps} focusUpdates={focusUpdates} onFocusHandled={focusHandled} /> : null}
-          </LeaveGuardScope>
-        </SectionPanel>
+        <div className="vx-settings-content vx-panel">
+          <SectionPanel selectionKey={section} className="vx-settings-content__inner">
+            <LeaveGuardScope scope={sectionGuard}>
+              {section === "general" ? <GeneralSettings {...sectionProps} /> : null}
+              {section === "appearance" ? <AppearanceSettings {...sectionProps} /> : null}
+              {section === "game" ? <GameSettings {...sectionProps} /> : null}
+              {section === "java" ? <JavaSettings {...sectionProps} /> : null}
+              {section === "downloads" ? <DownloadSettings {...sectionProps} savedConfig={savedConfig.current} /> : null}
+              {section === "assistant" ? <AssistantSettings {...sectionProps} savedConfig={savedConfig.current} onOpenAssistant={onOpenAssistant} /> : null}
+              {section === "about" ? <AboutSettings {...sectionProps} focusUpdates={focusUpdates} onFocusHandled={focusHandled} /> : null}
+            </LeaveGuardScope>
+          </SectionPanel>
+        </div>
       </div>
+      {dirty ? (
+        <div className="vx-settings-sticky-save">
+          <p className="vx-settings-dirty">{t("settings:unsaved")}</p>
+          <Button variant="ghost" icon={<RotateCcw size={15} />} disabled={saving} onClick={reset}>{t("settings:reset")}</Button>
+          <Button variant="primary" icon={<Save size={15} />} loading={saving} onClick={() => void save()}>{t("settings:save")}</Button>
+        </div>
+      ) : null}
     </PageShell>
   );
 }
