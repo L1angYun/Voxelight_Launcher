@@ -13,6 +13,7 @@ import {
   type ReactNode,
 } from "react";
 import { relativeRect, intersectRects, lensBoundaryPath, lensChromaticScales, type CurvatureGeometry } from "./geometry";
+import { advanceSpring, createSpring, glintTargetAngle, isMoving, snapSpring, type SpringState, type SpringTuning } from "./jelly";
 import { readGlassOptics } from "./optics";
 import { clearCurvatureMapCache, curvatureMapImage } from "./refractionImage";
 import { resetSurfaceOptics, syncSurfaceOptics } from "./liveOptics";
@@ -98,14 +99,37 @@ function LensReflection({ id, shape }: { id: string; shape: CurvatureGeometry })
       </linearGradient>
       <filter id={`${id}-soft`} x="-15%" y="-15%" width="130%" height="130%"><feGaussianBlur stdDeviation="2.2" /></filter>
     </defs>
-    <path data-vx-contour d={path} fill="none" stroke={`url(#${id}-light)`} strokeWidth="10"
-      opacity="0.26" filter={`url(#${id}-soft)`} />
-    <path data-vx-contour d={path} fill="none" stroke={`url(#${id}-light)`} strokeWidth="1.15" />
+    <path data-vx-contour data-vx-glint="soft" d={path} fill="none" stroke={`url(#${id}-light)`} strokeWidth="10"
+      filter={`url(#${id}-soft)`} />
+    <path data-vx-contour data-vx-glint="crisp" d={path} fill="none" stroke={`url(#${id}-light)`} strokeWidth="1.15" />
     {/* The surface clips at this contour. A centered 2px stroke leaves the
         requested 1px boundary inside the real, spring-driven silhouette. */}
     <path data-vx-contour data-vx-boundary d={path} fill="none"
       stroke="var(--vx-lens-boundary, transparent)" strokeWidth="2" />
   </svg>;
+}
+
+const GLINT_SPRING: SpringTuning = { stiffness: 220, damping: 24 };
+const GLINT_PRESS_BOOST = 1.3;
+
+interface GlintSpringEntry {
+  angle: SpringState;
+  boost: SpringState;
+}
+
+function applySurfaceGlint(element: HTMLElement, angleDeg: number, boost: number): void {
+  const svg = element.querySelector<SVGSVGElement>("svg.vx-lens-reflection");
+  if (!svg) return;
+  const nextGlint = boost.toFixed(3);
+  if (svg.style.getPropertyValue("--vx-lens-glint") !== nextGlint) {
+    svg.style.setProperty("--vx-lens-glint", nextGlint);
+  }
+  const gradient = svg.querySelector<SVGLinearGradientElement>("linearGradient[data-vx-reflection]");
+  if (!gradient) return;
+  const transform = `rotate(${angleDeg.toFixed(2)} 0.5 0.5)`;
+  if (gradient.getAttribute("gradientTransform") !== transform) {
+    gradient.setAttribute("gradientTransform", transform);
+  }
 }
 
 export function GlassProvider({
@@ -132,9 +156,76 @@ export function GlassProvider({
   preferencesRef.current = { reducedMotion, reducedTransparency, highContrast };
   const intersectingRef = useRef(true);
   const pointerRef = useRef({ x: -1, y: -1 });
+  const glintClientRef = useRef<{ x: number; y: number } | null>(null);
+  const glintFocusRef = useRef<HTMLElement | null>(null);
+  const glintPressedIdRef = useRef<string | null>(null);
+  const glintSpringsRef = useRef(new Map<string, GlintSpringEntry>());
+  const glintRafRef = useRef<number | null>(null);
+  const glintLastFrameRef = useRef<number | null>(null);
   const [nativeMode, setNativeMode] = useState<GlassMode>("full");
   const [surfaceCount, setSurfaceCount] = useState(0);
   const mode = reducedTransparency || highContrast ? "fallback" : nativeMode;
+  const glintActiveRef = useRef(false);
+  glintActiveRef.current = effects === "full" && mode === "full" && !reducedMotion && !reducedTransparency && !highContrast;
+
+  const resetAllGlints = useCallback(() => {
+    if (glintRafRef.current !== null) {
+      window.cancelAnimationFrame(glintRafRef.current);
+      glintRafRef.current = null;
+    }
+    glintLastFrameRef.current = null;
+    for (const entry of glintSpringsRef.current.values()) {
+      snapSpring(entry.angle, 0);
+      snapSpring(entry.boost, 1);
+    }
+    for (const surface of surfacesRef.current.values()) {
+      applySurfaceGlint(surface.element, 0, 1);
+    }
+  }, []);
+
+  const stepGlint = useCallback((now: number) => {
+    glintRafRef.current = null;
+    if (!glintActiveRef.current || document.hidden) {
+      resetAllGlints();
+      return;
+    }
+    const dt = glintLastFrameRef.current === null ? 1 / 60 : Math.min(0.08, Math.max(0, (now - glintLastFrameRef.current) / 1000));
+    glintLastFrameRef.current = now;
+    let source = glintClientRef.current;
+    if (!source && glintFocusRef.current?.isConnected) {
+      const rect = glintFocusRef.current.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        source = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+      }
+    }
+    let anyMoving = false;
+    for (const [id, surface] of surfacesRef.current) {
+      let entry = glintSpringsRef.current.get(id);
+      if (!entry) {
+        entry = { angle: createSpring(0), boost: createSpring(1) };
+        glintSpringsRef.current.set(id, entry);
+      }
+      entry.angle.goal = surface.active ? glintTargetAngle(source, surface.element.getBoundingClientRect()) : 0;
+      entry.boost.goal = surface.active && glintPressedIdRef.current === id ? GLINT_PRESS_BOOST : 1;
+      advanceSpring(entry.angle, dt, GLINT_SPRING);
+      advanceSpring(entry.boost, dt, GLINT_SPRING);
+      applySurfaceGlint(surface.element, entry.angle.position, entry.boost.position);
+      if (isMoving(entry.angle) || isMoving(entry.boost)) anyMoving = true;
+    }
+    for (const id of glintSpringsRef.current.keys()) {
+      if (!surfacesRef.current.has(id)) glintSpringsRef.current.delete(id);
+    }
+    if (anyMoving) {
+      glintRafRef.current = window.requestAnimationFrame(stepGlint);
+    } else {
+      glintLastFrameRef.current = null;
+    }
+  }, [resetAllGlints]);
+
+  const kickGlint = useCallback(() => {
+    if (!glintActiveRef.current || document.hidden || glintRafRef.current !== null || surfacesRef.current.size === 0) return;
+    glintRafRef.current = window.requestAnimationFrame(stepGlint);
+  }, [stepGlint]);
 
   const updateFrame = useCallback(() => {
     const preferences = preferencesRef.current;
@@ -220,6 +311,8 @@ export function GlassProvider({
 
   const unregister = useCallback((id: string) => {
     surfacesRef.current.delete(id);
+    glintSpringsRef.current.delete(id);
+    if (glintPressedIdRef.current === id) glintPressedIdRef.current = null;
     setSurfaceCount(surfacesRef.current.size);
     rendererRef.current?.remove(id);
   }, []);
@@ -256,16 +349,63 @@ export function GlassProvider({
             syncPause();
           });
     intersectionObserver?.observe(root);
-    const onVisibility = () => { syncPause(); if (!document.hidden) syncPositions(); };
+    const onVisibility = () => {
+      syncPause();
+      if (document.hidden) resetAllGlints();
+      else {
+        syncPositions();
+        kickGlint();
+      }
+    };
     const onPointer = (event: PointerEvent) => {
       const bounds = root.getBoundingClientRect();
       pointerRef.current = { x: (event.clientX - bounds.left) / Math.max(1, bounds.width), y: 1 - (event.clientY - bounds.top) / Math.max(1, bounds.height) };
+      glintClientRef.current = { x: event.clientX, y: event.clientY };
+      kickGlint();
       updateFrame();
     };
-    const onPointerLeave = () => { pointerRef.current = { x: -1, y: -1 }; updateFrame(); };
+    const onPointerLeave = () => {
+      pointerRef.current = { x: -1, y: -1 };
+      glintClientRef.current = null;
+      glintPressedIdRef.current = null;
+      kickGlint();
+      updateFrame();
+    };
+    const onPointerDown = (event: PointerEvent) => {
+      if (!(event.target instanceof Node)) return;
+      for (const [id, surface] of surfacesRef.current) {
+        if (surface.element.contains(event.target)) {
+          glintPressedIdRef.current = id;
+          kickGlint();
+          return;
+        }
+      }
+    };
+    const onPointerRelease = () => {
+      if (glintPressedIdRef.current !== null) {
+        glintPressedIdRef.current = null;
+        kickGlint();
+      }
+    };
+    const onFocusIn = (event: FocusEvent) => {
+      if (!(event.target instanceof HTMLElement)) return;
+      glintFocusRef.current = event.target;
+      kickGlint();
+    };
+    const onFocusOut = (event: FocusEvent) => {
+      if (!event.relatedTarget || !(event.relatedTarget instanceof Node) || !root.contains(event.relatedTarget)) {
+        glintFocusRef.current = null;
+        kickGlint();
+      }
+    };
     document.addEventListener("visibilitychange", onVisibility);
     root.addEventListener("pointermove", onPointer, { passive: true });
     root.addEventListener("pointerleave", onPointerLeave);
+    root.addEventListener("pointerdown", onPointerDown, { passive: true });
+    window.addEventListener("pointerup", onPointerRelease);
+    window.addEventListener("pointercancel", onPointerRelease);
+    root.addEventListener("focusin", onFocusIn);
+    root.addEventListener("focusout", onFocusOut);
     root.addEventListener("scroll", syncPositions, { capture: true, passive: true });
     const themeObserver = new MutationObserver(() => {
       syncAllTints();
@@ -290,11 +430,17 @@ export function GlassProvider({
     });
     poseObserver.observe(root, { subtree: true, attributes: true, attributeFilter: ["style"] });
     return () => {
+      resetAllGlints();
       resizeObserver?.disconnect();
       intersectionObserver?.disconnect();
       document.removeEventListener("visibilitychange", onVisibility);
       root.removeEventListener("pointermove", onPointer);
       root.removeEventListener("pointerleave", onPointerLeave);
+      root.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("pointerup", onPointerRelease);
+      window.removeEventListener("pointercancel", onPointerRelease);
+      root.removeEventListener("focusin", onFocusIn);
+      root.removeEventListener("focusout", onFocusOut);
       root.removeEventListener("scroll", syncPositions, true);
       themeObserver.disconnect();
       unsubscribeAmbient();
@@ -314,7 +460,9 @@ export function GlassProvider({
     syncPause();
     syncAllTints();
     updateFrame();
-  }, [effects, highContrast, reducedMotion, reducedTransparency, syncAllTints, syncPause, updateFrame]);
+    if (!glintActiveRef.current) resetAllGlints();
+    else kickGlint();
+  }, [effects, highContrast, kickGlint, mode, reducedMotion, reducedTransparency, resetAllGlints, syncAllTints, syncPause, updateFrame]);
 
   useEffect(() => {
     syncAllTints();

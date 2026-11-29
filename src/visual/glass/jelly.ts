@@ -143,3 +143,31 @@ export class Spring {
 export function jellyMatrix(stretch: number, angle: number, lift = 1): StretchMatrix {
   return stretchMatrix(stretch, angle, lift);
 }
+
+const GLINT_BASE_ANGLE_RAD = Math.atan2(-1.16, -0.76);
+
+/** Specular glint rotation toward an active pointer or focus point within radiusPx, clamped to ±maxDeg. */
+export function glintTargetAngle(
+  source: { x: number; y: number } | null,
+  rect: { left: number; top: number; width: number; height: number },
+  radiusPx = 240,
+  maxDeg = 60,
+): number {
+  if (!source || rect.width <= 0 || rect.height <= 0 || radiusPx <= 0 || maxDeg <= 0) return 0;
+  const edgeX = Math.max(rect.left - source.x, 0, source.x - (rect.left + rect.width));
+  const edgeY = Math.max(rect.top - source.y, 0, source.y - (rect.top + rect.height));
+  const edgeDist = Math.hypot(edgeX, edgeY);
+  if (edgeDist >= radiusPx) return 0;
+  const centerX = rect.left + rect.width / 2;
+  const centerY = rect.top + rect.height / 2;
+  const dx = source.x - centerX;
+  const dy = source.y - centerY;
+  if (Math.hypot(dx, dy) < 1e-3) return 0;
+  const t = 1 - edgeDist / radiusPx;
+  const falloff = t * t * (3 - 2 * t);
+  const deltaRad = Math.atan2(
+    Math.sin(Math.atan2(dy, dx) - GLINT_BASE_ANGLE_RAD),
+    Math.cos(Math.atan2(dy, dx) - GLINT_BASE_ANGLE_RAD),
+  );
+  return clamp(((deltaRad * 180) / Math.PI) * falloff, -maxDeg, maxDeg);
+}

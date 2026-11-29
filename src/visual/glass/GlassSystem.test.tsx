@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createGlassRenderer, createGlassScheduler, resolveGlassMode } from "./renderer";
 import { GlassProvider, GlassSurface } from "./GlassSystem";
+import { glintTargetAngle } from "./jelly";
 
 const renderer = {
   mode: "fallback" as const,
@@ -450,5 +451,112 @@ describe("glass provider surfaces", () => {
       ambient.setActiveAmbientController(null);
       ctrl.dispose();
     }
+  });
+
+  it("rotates specular lens glint smoothly for pointer and focus within 240px and clamps to ±60° without looping poseObserver", async () => {
+    vi.mocked(createGlassRenderer).mockReturnValue({ ...renderer, mode: "full" });
+    const rect = { x: 100, y: 100, left: 100, top: 100, right: 300, bottom: 160, width: 200, height: 60, toJSON() {} };
+    expect(glintTargetAngle(null, rect)).toBe(0);
+    expect(glintTargetAngle({ x: 560, y: 130 }, rect)).toBe(0);
+    const rightAngle = glintTargetAngle({ x: 310, y: 130 }, rect);
+    expect(rightAngle).not.toBe(0);
+    expect(Math.abs(rightAngle)).toBeLessThanOrEqual(60);
+
+    const rafQueue = new Map<number, (time: number) => void>();
+    let rafId = 0;
+    vi.stubGlobal("requestAnimationFrame", (cb: (time: number) => void) => {
+      const id = ++rafId;
+      rafQueue.set(id, cb);
+      return id;
+    });
+    vi.stubGlobal("cancelAnimationFrame", (id: number) => { rafQueue.delete(id); });
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(rect);
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+      createImageData: (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) }),
+      putImageData() {},
+    } as never);
+    vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockReturnValue("data:image/png;base64,curvature");
+
+    await act(async () => {
+      root.render(
+        createElement(
+          GlassProvider,
+          null,
+          createElement(GlassSurface, { id: "glint-target" }, createElement("button", { type: "button" }, "Focus me")),
+        ),
+      );
+    });
+    const provider = container.querySelector<HTMLElement>(".vx-glass-provider")!;
+    const surface = container.querySelector<HTMLElement>(".vx-glass-surface")!;
+    const svg = surface.querySelector<SVGSVGElement>("svg.vx-lens-reflection")!;
+    const gradient = svg.querySelector<SVGLinearGradientElement>("linearGradient[data-vx-reflection]")!;
+    const button = surface.querySelector("button")!;
+
+    renderer.update.mockClear();
+    await act(async () => {
+      provider.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: 310, clientY: 130 }));
+    });
+    expect(rafQueue.size).toBe(1);
+    let now = 0;
+    for (let step = 0; step < 8 && rafQueue.size > 0; step += 1) {
+      const [id, cb] = [...rafQueue][0];
+      rafQueue.delete(id);
+      now += 16;
+      await act(async () => cb(now));
+    }
+    expect(gradient.getAttribute("gradientTransform")).toMatch(/^rotate\(-?\d+\.\d{2} 0\.5 0\.5\)$/);
+    expect(gradient.getAttribute("gradientTransform")).not.toBe("rotate(0.00 0.5 0.5)");
+    expect(surface.style.getPropertyValue("--vx-lens-glint")).toBe("");
+    expect(renderer.update).toHaveBeenCalledTimes(1);
+
+    // Clear pointer and verify keyboard focus drives glint & pointerdown/up drives press boost.
+    await act(async () => {
+      provider.dispatchEvent(new MouseEvent("pointerleave"));
+      button.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+      surface.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+    });
+    for (let step = 0; step < 6 && rafQueue.size > 0; step += 1) {
+      const [id, cb] = [...rafQueue][0];
+      rafQueue.delete(id);
+      now += 16;
+      await act(async () => cb(now));
+    }
+    expect(Number(svg.style.getPropertyValue("--vx-lens-glint"))).toBeGreaterThan(1.05);
+
+    await act(async () => {
+      window.dispatchEvent(new MouseEvent("pointerup"));
+      provider.dispatchEvent(new FocusEvent("focusout", { bubbles: true, relatedTarget: document.body }));
+    });
+    for (let step = 0; step < 90 && rafQueue.size > 0; step += 1) {
+      const [id, cb] = [...rafQueue][0];
+      rafQueue.delete(id);
+      now += 16;
+      await act(async () => cb(now));
+    }
+    expect(rafQueue.size).toBe(0);
+    expect(svg.style.getPropertyValue("--vx-lens-glint")).toBe("1.000");
+    expect(gradient.getAttribute("gradientTransform")).toBe("rotate(0.00 0.5 0.5)");
+  });
+
+  it.each([
+    { reducedMotion: true },
+    { effects: "lite" as const },
+    { highContrast: true },
+  ])("does not animate lens glint in degraded modes: %o", async (prefs) => {
+    vi.mocked(createGlassRenderer).mockReturnValue({ ...renderer, mode: "full" });
+    const requestFrame = vi.fn(() => 1);
+    vi.stubGlobal("requestAnimationFrame", requestFrame);
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
+      x: 100, y: 100, left: 100, top: 100, right: 300, bottom: 160, width: 200, height: 60, toJSON() {},
+    });
+    await act(async () => {
+      root.render(createElement(GlassProvider, prefs, createElement(GlassSurface, { id: "degraded" }, "Launch")));
+    });
+    requestFrame.mockClear();
+    const provider = container.querySelector<HTMLElement>(".vx-glass-provider")!;
+    await act(async () => {
+      provider.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: 280, clientY: 130 }));
+    });
+    expect(requestFrame).not.toHaveBeenCalled();
   });
 });
