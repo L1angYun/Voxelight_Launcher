@@ -34,6 +34,7 @@ export function AppearanceSettings({ config, onChange, onPersistedPatch, onError
     paused: worldPaused,
   });
   const systemCurrentId = useId();
+  const themeOriginRef = useRef<{ x: number; y: number } | undefined>(undefined);
   const accentButtons = useRef(new Map<string, HTMLButtonElement>());
   const systemSelected = config.accentSource !== "custom";
   const selectedPreset = config.accentSource === "custom"
@@ -111,12 +112,23 @@ export function AppearanceSettings({ config, onChange, onPersistedPatch, onError
       </header>
       <section className="vx-settings-group">
         <div className="vx-settings-fields">
-          <label data-settings-target="appearance-theme">
+          <label
+            data-settings-target="appearance-theme"
+            onPointerDown={(event) => {
+              themeOriginRef.current = { x: event.clientX, y: event.clientY };
+            }}
+          >
             {t("settings:fields.theme")}
             <Select
               aria-label={t("settings:fields.theme")}
               value={config.theme}
-              onChange={(v) => onChange({ ...config, theme: v as Config["theme"] })}
+              onChange={(v) => {
+                const origin = themeOriginRef.current;
+                themeOriginRef.current = undefined;
+                const apply = () => onChange({ ...config, theme: v as Config["theme"] });
+                if (appearance.transitionTheme) appearance.transitionTheme(apply, origin);
+                else apply();
+              }}
               options={[
                 { value: "system", label: t("settings:theme.system") },
                 { value: "dark", label: t("settings:theme.dark") },

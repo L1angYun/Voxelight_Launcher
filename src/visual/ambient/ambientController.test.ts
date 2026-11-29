@@ -751,4 +751,55 @@ describe("AmbientLayer and AmbientOverlay", () => {
     act(() => root.render(layer(false)));
     expect(callbacks.size).toBe(1);
   });
+
+  it("blends same-theme palette changes over 240 ms and snaps on theme flip or reducedMotion", () => {
+    let nextRafId = 0;
+    vi.stubGlobal("requestAnimationFrame", () => ++nextRafId);
+    vi.stubGlobal("cancelAnimationFrame", vi.fn());
+    const gradientColors: string[] = [];
+    const mockCtx = createMockCanvasContext();
+    mockCtx.createRadialGradient.mockImplementation(() => ({
+      addColorStop: vi.fn((offset: number, color: string) => {
+        if (offset === 0) gradientColors.push(color);
+      }),
+    }));
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(
+      mockCtx as unknown as CanvasRenderingContext2D,
+    );
+    const canvas = document.createElement("canvas");
+    const startPalette: AmbientPalette = ["#000000", "#000000", "#000000", "#000000"];
+    const endPalette: AmbientPalette = ["#f0f0f0", "#f0f0f0", "#f0f0f0", "#f0f0f0"];
+    const ctrl = createAmbientController({
+      enabled: true,
+      theme: "dark",
+      palette: startPalette,
+      intensity: 0.6,
+    });
+    try {
+      ctrl.attachCanvas(canvas);
+      ctrl.start();
+      ctrl.drawAt(1000);
+
+      gradientColors.length = 0;
+      ctrl.updateConfig({ palette: endPalette });
+      ctrl.drawAt(1120);
+      expect(gradientColors[0]).toContain("rgba(120, 120, 120");
+
+      gradientColors.length = 0;
+      ctrl.drawAt(1240);
+      expect(gradientColors[0]).toContain("rgba(240, 240, 240");
+
+      gradientColors.length = 0;
+      ctrl.updateConfig({ theme: "light", palette: startPalette });
+      ctrl.drawAt(1300);
+      expect(gradientColors[0]).toContain("rgba(0, 0, 0");
+
+      gradientColors.length = 0;
+      ctrl.updateConfig({ reducedMotion: true, palette: endPalette });
+      ctrl.drawAt(1360);
+      expect(gradientColors[0]).toContain("rgba(240, 240, 240");
+    } finally {
+      ctrl.dispose();
+    }
+  });
 });

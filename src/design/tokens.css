@@ -1,4 +1,9 @@
 @layer tokens, base, primitives, features, overrides;
+@property --accent {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #0078d4;
+}
 @layer tokens {
 :root {
   color-scheme: dark;
@@ -203,6 +208,7 @@
   --duration-fast: 140ms;
   --duration-normal: 180ms;
   --duration-slow: 240ms;
+  --duration-theme-wave: 360ms;
   --duration-highlight: 1500ms;
   --delay-home-identity: 600ms;
   --duration-morph: 160ms;
@@ -438,5 +444,47 @@
     --accent-indicator: Highlight;
     --accent-ink: LinkText;
   }
+}
+[data-effects="lite"],
+[data-reduced-transparency="true"],
+[data-reduced-motion="true"],
+[data-high-contrast="true"],
+[data-motion-tier="none"] {
+  --duration-theme-wave: 0s;
+}
+:root {
+  transition: --accent var(--duration-slow) var(--ease-out);
+}
+:root[data-reduced-motion="true"],
+:root[data-high-contrast="true"],
+:root[data-effects="lite"],
+:root[data-motion-tier="none"] {
+  transition: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --duration-theme-wave: 0s;
+    transition: none;
+  }
+}
+@keyframes vx-theme-voxel-wave {
+  from { clip-path: circle(0 at var(--vx-theme-wave-x, 50%) var(--vx-theme-wave-y, 50%)); }
+  to { clip-path: circle(var(--vx-theme-wave-r, 150vmax) at var(--vx-theme-wave-x, 50%) var(--vx-theme-wave-y, 50%)); }
+}
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+::view-transition-new(root) {
+  animation: vx-theme-voxel-wave var(--duration-theme-wave) steps(10, end);
+}
+[data-reduced-motion="true"]::view-transition-new(root),
+[data-high-contrast="true"]::view-transition-new(root),
+[data-effects="lite"]::view-transition-new(root) {
+  animation: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-new(root) { animation: none; }
 }
 }

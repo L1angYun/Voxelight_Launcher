@@ -169,4 +169,112 @@ describe("appearance and accessibility preferences", () => {
     expect(current.reducedTransparency).toBe(true);
     expect(document.documentElement.dataset.theme).toBe("light");
   });
+
+  it("runs a quantized 8px View Transition wave on manual theme switch in full mode and cleans CSS vars", async () => {
+    const startViewTransition = vi.fn((cb: () => void) => {
+      cb();
+      return {
+        finished: Promise.resolve(),
+        ready: Promise.resolve(),
+        updateCallbackDone: Promise.resolve(),
+        skipTransition: vi.fn(),
+      };
+    });
+    const orig = Object.getOwnPropertyDescriptor(document, "startViewTransition");
+    Object.defineProperty(document, "startViewTransition", { value: startViewTransition, configurable: true });
+    try {
+      render(
+        { ...defaults, theme: "dark", effects: "full" },
+        { accentColor: "#2563eb", animationsEnabled: true, advancedEffectsEnabled: true, locale: "zh-CN" },
+      );
+      const apply = vi.fn();
+      let setX = "";
+      let setY = "";
+      let setR = "";
+      await act(async () => {
+        current.transitionTheme(apply, { x: 123, y: 45 });
+        setX = document.documentElement.style.getPropertyValue("--vx-theme-wave-x");
+        setY = document.documentElement.style.getPropertyValue("--vx-theme-wave-y");
+        setR = document.documentElement.style.getPropertyValue("--vx-theme-wave-r");
+        await Promise.resolve();
+      });
+      expect(startViewTransition).toHaveBeenCalledTimes(1);
+      expect(apply).toHaveBeenCalledTimes(1);
+      expect(setX).toBe("120px");
+      expect(setY).toBe("48px");
+      expect(Number.parseInt(setR, 10) % 8).toBe(0);
+      expect(document.documentElement.style.getPropertyValue("--vx-theme-wave-x")).toBe("");
+      expect(document.documentElement.style.getPropertyValue("--vx-theme-wave-y")).toBe("");
+      expect(document.documentElement.style.getPropertyValue("--vx-theme-wave-r")).toBe("");
+    } finally {
+      if (orig) {
+        Object.defineProperty(document, "startViewTransition", orig);
+      } else {
+        delete (document as { startViewTransition?: unknown }).startViewTransition;
+      }
+    }
+  });
+
+  it("skips View Transition wave in lite, reducedMotion, reducedTransparency, highContrast, and automatic OS theme switches", () => {
+    const startViewTransition = vi.fn(() => {
+      throw new Error("startViewTransition should not be called");
+    });
+    const orig = Object.getOwnPropertyDescriptor(document, "startViewTransition");
+    Object.defineProperty(document, "startViewTransition", { value: startViewTransition, configurable: true });
+    try {
+      const cases = [
+        {
+          config: { ...defaults, theme: "dark" as const, effects: "lite" as const },
+          system: { accentColor: "#2563eb", animationsEnabled: true, advancedEffectsEnabled: true, locale: "zh-CN" },
+          forcedColors: false,
+        },
+        {
+          config: { ...defaults, theme: "dark" as const, effects: "full" as const },
+          system: { accentColor: "#2563eb", animationsEnabled: false, advancedEffectsEnabled: true, locale: "zh-CN" },
+          forcedColors: false,
+        },
+        {
+          config: { ...defaults, theme: "dark" as const, effects: "full" as const },
+          system: { accentColor: "#2563eb", animationsEnabled: true, advancedEffectsEnabled: false, locale: "zh-CN" },
+          forcedColors: false,
+        },
+        {
+          config: { ...defaults, theme: "dark" as const, effects: "full" as const },
+          system: { accentColor: "#2563eb", animationsEnabled: true, advancedEffectsEnabled: true, locale: "zh-CN" },
+          forcedColors: true,
+        },
+      ];
+      for (const tc of cases) {
+        render(tc.config, tc.system);
+        act(() => {
+          mediaMatches["(forced-colors: active)"] = tc.forcedColors;
+          mediaListeners.get("(forced-colors: active)")?.forEach((listener) => listener());
+        });
+        const apply = vi.fn();
+        act(() => {
+          current.transitionTheme(apply, { x: 100, y: 100 });
+        });
+        expect(apply).toHaveBeenCalledTimes(1);
+        expect(startViewTransition).not.toHaveBeenCalled();
+      }
+      act(() => {
+        mediaMatches["(forced-colors: active)"] = false;
+        mediaListeners.get("(forced-colors: active)")?.forEach((listener) => listener());
+      });
+      render(
+        { ...defaults, theme: "system", effects: "full" },
+        { accentColor: "#2563eb", animationsEnabled: true, advancedEffectsEnabled: true, locale: "zh-CN" },
+      );
+      expect(current.resolvedTheme).toBe("light");
+      setSystemLight(false);
+      expect(current.resolvedTheme).toBe("dark");
+      expect(startViewTransition).not.toHaveBeenCalled();
+    } finally {
+      if (orig) {
+        Object.defineProperty(document, "startViewTransition", orig);
+      } else {
+        delete (document as { startViewTransition?: unknown }).startViewTransition;
+      }
+    }
+  });
 });

@@ -839,4 +839,41 @@ describe("WebGL renderer boundary", () => {
     renderer!.dispose();
     expect(boundary.live.size).toBe(0);
   });
+
+  it("blends same-theme palette accents over 0.24 s in animated mode and snaps on static tier or zero dt", () => {
+    const t = mount({ float: true }); const r = t.renderer!;
+    try {
+      r.setPalette({ light: false, ink: [0, 0, 0], point: [1, 1, 1], accent: [0, 0, 0], haze: [.2, .2, .2] });
+      r.draw(frame(), .016);
+      expect(t.vectors.get("uAccent")).toEqual([0, 0, 0]);
+
+      r.setPalette({ light: false, ink: [0, 0, 0], point: [1, 1, 1], accent: [1, .5, 0], haze: [.2, .2, .2] });
+      r.draw(frame(), .04);
+      r.draw(frame(), .04);
+      r.draw(frame(), .04);
+      const mid = t.vectors.get("uAccent")!;
+      expect(mid[0]).toBeCloseTo(.5, 5);
+      expect(mid[1]).toBeCloseTo(.25, 5);
+      expect(mid[2]).toBeCloseTo(0, 5);
+
+      r.draw(frame(), .04);
+      r.draw(frame(), .04);
+      r.draw(frame(), .04);
+      const done = t.vectors.get("uAccent")!;
+      expect(done[0]).toBeCloseTo(1, 5);
+      expect(done[1]).toBeCloseTo(.5, 5);
+
+      // Zero dt snaps immediately to the target palette.
+      r.setPalette({ light: false, ink: [0, 0, 0], point: [1, 1, 1], accent: [.2, .4, .8], haze: [.2, .2, .2] });
+      r.draw(frame(), 0);
+      expect(t.vectors.get("uAccent")![0]).toBeCloseTo(.2, 5);
+
+      // Static tier snaps immediately even with positive dt.
+      r.setTier({ ...fullTier, kind: "static" });
+      r.setPalette({ light: false, ink: [0, 0, 0], point: [1, 1, 1], accent: [.9, .1, .3], haze: [.2, .2, .2] });
+      r.draw(frame(), .016);
+      expect(t.vectors.get("uAccent")![0]).toBeCloseTo(.9, 5);
+    } finally { r.dispose(); }
+    expect(t.live.size).toBe(0);
+  });
 });

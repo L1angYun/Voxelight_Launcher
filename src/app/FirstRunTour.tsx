@@ -165,6 +165,7 @@ export function FirstRunTour({
     setStep(Math.min(step + 1, oobeSteps.length - 1));
   }
 
+  const themeOriginRef = useRef<{ x: number; y: number } | undefined>(undefined);
   function previewAppearance<K extends keyof AppearancePatch>(key: K, value: NonNullable<AppearancePatch[K]>) {
     if (Object.is(draftRef.current[key], value)) return;
     const next = { ...draftRef.current, [key]: value };
@@ -480,13 +481,24 @@ export function FirstRunTour({
               />
             </div>
 
-            <div className="vx-oobe__field">
+            <div
+              className="vx-oobe__field"
+              onPointerDown={(event) => {
+                themeOriginRef.current = { x: event.clientX, y: event.clientY };
+              }}
+            >
               <span className="vx-oobe__label">{t("settings:fields.theme")}</span>
               <Segmented
                 semantic="toggle"
                 label={t("settings:fields.theme")}
                 value={draft.theme}
-                onChange={(value) => previewAppearance("theme", value as Config["theme"])}
+                onChange={(value) => {
+                  const origin = themeOriginRef.current;
+                  themeOriginRef.current = undefined;
+                  const apply = () => previewAppearance("theme", value as Config["theme"]);
+                  if (appearance.transitionTheme) appearance.transitionTheme(apply, origin);
+                  else apply();
+                }}
                 options={[
                   { value: "system", label: t("settings:theme.system") },
                   { value: "dark", label: t("settings:theme.dark") },

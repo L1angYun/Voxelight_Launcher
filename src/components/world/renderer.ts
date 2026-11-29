@@ -125,7 +125,12 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
   if (!context) return null;
   const gl = context;
   const capabilities: { webgl2: true; floatTargets: boolean } = { webgl2: true, floatTargets: false };
+  const PALETTE_BLEND_SECONDS = 0.24;
   let palette = DEFAULT_PALETTE, tier = { ...DEFAULT_TIER };
+  let renderedPalette: WorldPalette = DEFAULT_PALETTE;
+  let fromPalette: WorldPalette | null = null;
+  let paletteBlend = 1;
+  let hasDrawnPalette = false;
   let core: CoreResources | null = null, field: FieldResources | null = null, surface: SurfaceResources | null = null;
   let bloom: BloomResources | null = null;
   let particles: ParticleResources | null = null, actualMaterial: WorldMaterial = "solid";
@@ -484,8 +489,9 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
     const speed = Math.hypot(...velocity);
     if (speed > 60) { velocity[0] *= 60 / speed; velocity[1] *= 60 / speed; }
     lastHit = hit;
+    const active = renderedPalette;
     const hazeMix = frame.profile * .8 + (1 - frame.profile * .8) * lat;
-    const haze: RGB = palette.light ? palette.haze : palette.haze.map((value, index) => value + (palette.ink[index] - value) * hazeMix) as unknown as RGB;
+    const haze: RGB = active.light ? active.haze : active.haze.map((value, index) => value + (active.ink[index] - value) * hazeMix) as unknown as RGB;
     const from = f.targets[f.read], to = f.targets[1 - f.read];
 
     fullscreen(c.terrain, to.framebuffer, f.grid, f.grid);
@@ -501,9 +507,9 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
 
     fullscreen(c.sky, s.drawFramebuffer, s.width, s.height);
     gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-    vector3(c.sky, "uHaze", haze); vector3(c.sky, "uInk", palette.ink); vector3(c.sky, "uPoint", palette.point);
+    vector3(c.sky, "uHaze", haze); vector3(c.sky, "uInk", active.ink); vector3(c.sky, "uPoint", active.point);
     scalar(c.sky, "uHorizon", frame.horizon); scalar(c.sky, "uDots", lat * frame.runDim); scalar(c.sky, "uDotPx", 22 * (s.width / cssWidth));
-    scalar(c.sky, "uCanvasH", s.height); scalar(c.sky, "uLight", Number(palette.light));
+    scalar(c.sky, "uCanvasH", s.height); scalar(c.sky, "uLight", Number(active.light));
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.enable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK); gl.frontFace(gl.CCW);
     gl.bindVertexArray(c.cubes); gl.useProgram(c.voxel.program);
@@ -511,13 +517,13 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
     scalar(c.voxel, "uN", f.grid); scalar(c.voxel, "uSpan", SPAN); crystalUniforms(c.voxel, frame, lat, origin, band);
     scalar(c.voxel, "uFront", frame.front); scalar(c.voxel, "uCharge", frame.charge);
     vector2(c.voxel, "uOffset", OFFSET);
-    vector3(c.voxel, "uEye", frame.eye); vector3(c.voxel, "uAccent", palette.accent); vector3(c.voxel, "uSun", SUN);
-    vector3(c.voxel, "uHaze", haze); vector3(c.voxel, "uInk", palette.ink); vector3(c.voxel, "uPoint", palette.point);
-    vector3(c.voxel, "uAmbient", palette.ambient ?? palette.haze);
-    vector3(c.voxel, "uWarm", palette.warm ?? DEFAULT_WARM);
-    vector3(c.voxel, "uCold", palette.cold ?? DEFAULT_COLD);
+    vector3(c.voxel, "uEye", frame.eye); vector3(c.voxel, "uAccent", active.accent); vector3(c.voxel, "uSun", SUN);
+    vector3(c.voxel, "uHaze", haze); vector3(c.voxel, "uInk", active.ink); vector3(c.voxel, "uPoint", active.point);
+    vector3(c.voxel, "uAmbient", active.ambient ?? active.haze);
+    vector3(c.voxel, "uWarm", active.warm ?? DEFAULT_WARM);
+    vector3(c.voxel, "uCold", active.cold ?? DEFAULT_COLD);
     scalar(c.voxel, "uExposure", frame.exposure); scalar(c.voxel, "uFogD", frame.fogD); scalar(c.voxel, "uDim", frame.dim * (1 - .7 * lat));
-    scalar(c.voxel, "uLight", Number(palette.light));
+    scalar(c.voxel, "uLight", Number(active.light));
     scalar(c.voxel, "uPaperInk", frame.paperInk);
     gl.drawArraysInstanced(gl.TRIANGLES, 0, 30, f.grid * f.grid);
 
@@ -527,7 +533,7 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
       // Paper points are straight-alpha ink over a premultiplied, partly transparent
       // sky: blend colour by source alpha but alpha with ONE, so the page under the
       // canvas is covered exactly as much as the ink is opaque.
-      if (palette.light) gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      if (active.light) gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
       else gl.blendFunc(gl.ONE, gl.ONE);
       gl.useProgram(points.program);
       bind(points, "uPos", state.position); bind(points, "uVel", state.velocity, 1); bind(points, "uField", to.texture, 2);
@@ -537,9 +543,9 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
       scalar(points, "uDpr", s.width / cssWidth); scalar(points, "uFogD", frame.fogD); scalar(points, "uRunDim", frame.runDim);
       vector2(points, "uCssSize", [cssWidth, cssHeight]);
       scalar(points, "uPointGain", frame.pointGain); scalar(points, "uHome", frame.home);
-      vector3(points, "uPoint", palette.point); vector3(points, "uAccent", palette.accent);
-      vector3(points, "uAmbient", palette.ambient ?? palette.haze);
-      scalar(points, "uLight", Number(palette.light));
+      vector3(points, "uPoint", active.point); vector3(points, "uAccent", active.accent);
+      vector3(points, "uAmbient", active.ambient ?? active.haze);
+      scalar(points, "uLight", Number(active.light));
       scalar(points, "uPaperInk", frame.paperInk); scalar(points, "uFront", frame.ring);
       crystalUniforms(points, frame, lat, origin, band); gl.drawArrays(gl.POINTS, 0, p.side * p.side);
       pointsSubmitted = true;
@@ -550,7 +556,7 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
       gl.bindFramebuffer(gl.READ_FRAMEBUFFER, s.drawFramebuffer); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, s.scene.framebuffer);
       gl.blitFramebuffer(0, 0, s.width, s.height, 0, 0, s.width, s.height, gl.COLOR_BUFFER_BIT, gl.NEAREST);
     }
-    const bloomAmount = palette.light ? 0 : frame.bloom;
+    const bloomAmount = active.light ? 0 : frame.bloom;
     let activeBloom: BloomResources | null = null;
     if (bloomAmount > 0) {
       activeBloom = ensureBloom(s.width, s.height);
@@ -568,7 +574,7 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
     fullscreen(c.composite, null, s.width, s.height);
     gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
     bind(c.composite, "uTex", s.scene.texture); bind(c.composite, "uBloom", activeBloom ? activeBloom.targets[0].texture : s.scene.texture, 1);
-    scalar(c.composite, "uAmt", bloomAmount); scalar(c.composite, "uFlash", animated && !palette.light ? frame.flash : 0);
+    scalar(c.composite, "uAmt", bloomAmount); scalar(c.composite, "uFlash", animated && !active.light ? frame.flash : 0);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.activeTexture(gl.TEXTURE0); gl.bindVertexArray(null);
     return pointsSubmitted;
@@ -590,7 +596,18 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
       if (!particleMaterialAllowed()) clearInteraction();
       if (!lost && !terminal && !disposed) try { replaceTargets(); } catch { fail(); }
     },
-    setPalette(next) { palette = next; paletteDirty = true; },
+    setPalette(next) {
+      if (hasDrawnPalette && tier.kind === "animated" && next.light === palette.light) {
+        fromPalette = renderedPalette;
+        paletteBlend = 0;
+      } else {
+        fromPalette = null;
+        paletteBlend = 1;
+        renderedPalette = next;
+      }
+      palette = next;
+      paletteDirty = true;
+    },
     setAnchor(ndc) { anchor = [...ndc]; },
     setPointer(ndc) { pointer = ndc ? [...ndc] : null; pointerMovedAt = performance.now(); },
     press(ndc) {
@@ -625,6 +642,34 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
           if (query) gl.beginQuery(timer.TIME_ELAPSED_EXT, query);
         }
         const dt = pendingSimulationDt; pendingSimulationDt = 0;
+        hasDrawnPalette = true;
+        if (fromPalette && tier.kind === "animated" && dt > 0) {
+          paletteBlend = Math.min(1, paletteBlend + dt / PALETTE_BLEND_SECONDS);
+          if (paletteBlend >= 1) {
+            fromPalette = null;
+            renderedPalette = palette;
+          } else {
+            const mixRgb = (a: RGB, b: RGB, t: number): RGB => [
+              a[0] + (b[0] - a[0]) * t,
+              a[1] + (b[1] - a[1]) * t,
+              a[2] + (b[2] - a[2]) * t,
+            ];
+            renderedPalette = {
+              ink: mixRgb(fromPalette.ink, palette.ink, paletteBlend),
+              point: mixRgb(fromPalette.point, palette.point, paletteBlend),
+              accent: mixRgb(fromPalette.accent, palette.accent, paletteBlend),
+              haze: mixRgb(fromPalette.haze, palette.haze, paletteBlend),
+              ambient: mixRgb(fromPalette.ambient ?? fromPalette.haze, palette.ambient ?? palette.haze, paletteBlend),
+              warm: mixRgb(fromPalette.warm ?? DEFAULT_WARM, palette.warm ?? DEFAULT_WARM, paletteBlend),
+              cold: mixRgb(fromPalette.cold ?? DEFAULT_COLD, palette.cold ?? DEFAULT_COLD, paletteBlend),
+              light: palette.light,
+            };
+          }
+        } else {
+          fromPalette = null;
+          paletteBlend = 1;
+          renderedPalette = palette;
+        }
         pointsSubmitted = drawPasses(frame, dt);
         if (query && timer) { gl.endQuery(timer.TIME_ELAPSED_EXT); pendingQueries.push(query); query = null; }
         frameFence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
