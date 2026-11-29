@@ -32,7 +32,8 @@
       "server-import": "服务端导入",
       "server-start": "准备服务端",
       "default-skin": "角色预览",
-      "instance-create": "创建实例"
+      "instance-create": "创建实例",
+      "launcher-import": "从其他启动器导入"
     },
     "stage": {
       "queued": "等待队列",
@@ -56,7 +57,8 @@
       "interrupted": "已中断",
       "unknown": "未知阶段",
       "server-jar": "校验服务端 JAR",
-      "error": "失败"
+      "error": "失败",
+      "launcher-copy": "正在复制其他启动器的实例"
     }
   },
   "status": {

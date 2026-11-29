@@ -437,5 +437,71 @@
     "invalidMainClass": "版本設定的主類別格式無效。請重新安裝此版本。",
     "loaderDamaged": "載入器設定已損壞。請在啟動器中重新安裝同一載入器。",
     "metadataInvalid": "無法讀取或驗證版本設定。請重新安裝此版本。"
+  },
+  "launcherSources": {
+    "title": "從其他啟動器帶入實例",
+    "description": "選擇一個 .minecraft 遊戲資料夾就地使用，或選擇 Prism Launcher、MultiMC、Modrinth App、CurseForge 應用程式中的實例資料夾，複製匯入為新實例。",
+    "fromAnotherLauncher": "從其他啟動器匯入…",
+    "chooseFolder": "選擇資料夾…",
+    "scanning": "正在尋找遊戲資料夾和其他啟動器…",
+    "inspecting": "正在讀取所選資料夾…",
+    "noneFound": "常見位置沒有找到其他啟動器的資料夾。請手動選擇一個資料夾。",
+    "addFolder": "新增遊戲資料夾",
+    "importCopy": "複製匯入",
+    "dismiss": "不再提示 {{name}}",
+    "detectedRuntime": "Minecraft {{version}}，{{loader}}",
+    "instanceName": "實例名稱",
+    "usedInPlace": "新增不會複製或移動任何檔案。",
+    "copyExplain": "只會複製 mods、config、資源包、光影包、存檔、options.txt 和 servers.dat。其他啟動器中的實例不會被改動。",
+    "confirmImport": "要把 {{launcher}} 中的「{{name}}」匯入為新的獨立實例嗎？來源實例只會被讀取，不會發生任何變化。",
+    "confirmImportTitle": "匯入此實例？",
+    "imported": "已匯入「{{name}}」",
+    "minecraftVersionLabel": "Minecraft 版本",
+    "minecraftVersionPlaceholder": "例如 1.21.1",
+    "loaderLabel": "載入器",
+    "loaderVersionLabel": "載入器版本",
+    "loaderVersionPlaceholder": "其他啟動器中顯示的載入器版本",
+    "emptyTitle": "把現有實例帶過來",
+    "emptyDescription": "Voxelight 可以就地使用其他啟動器的 .minecraft 資料夾，也可以從 Prism Launcher、MultiMC、Modrinth App 或 CurseForge 應用程式複製實例。",
+    "kinds": {
+      "gameFolder": "Minecraft 遊戲資料夾",
+      "prism": "Prism Launcher 實例",
+      "multiMc": "MultiMC 實例",
+      "modrinth": "Modrinth App 設定",
+      "curseforge": "CurseForge 應用程式實例",
+      "other": "其他啟動器實例"
+    },
+    "origins": {
+      "official": "官方啟動器",
+      "tlauncher": "TLauncher",
+      "hmcl": "HMCL",
+      "hmclConfig": "HMCL 設定中指定的位置",
+      "prism": "Prism Launcher",
+      "modrinth": "Modrinth App",
+      "curseforge": "CurseForge 應用程式",
+      "other": "其他啟動器"
+    },
+    "warnings": {
+      "linksSkipped": "已略過來源實例中的連結，其目標未被複製。",
+      "unsupportedComponents": "其他啟動器中的部分載入器元件無法辨識，啟動後請檢查實例。",
+      "other": "匯入完成，但有一則警告。"
+    },
+    "importReview": "匯入…",
+    "chooseLoader": "選擇載入器",
+    "manualFieldsExplain": "其他啟動器沒有儲存載入器資訊。請依照該啟動器顯示的內容填寫 Minecraft 版本、載入器與載入器版本。",
+    "emptyFolderExplain": "此資料夾為空。Voxelight 會在這裡安裝新版本。",
+    "missingVersionsExplain": "這裡沒有找到已安裝的版本。如果這是某個實例的 .minecraft 資料夾，請改為選擇它上層的實例資料夾。",
+    "alreadyListed": "此資料夾已在遊戲資料夾清單中。",
+    "activeFolder": "這是目前使用中的遊戲資料夾。",
+    "confirmImportManual": "要把「{{name}}」以 Minecraft {{version}}（{{loader}}）匯入嗎？來源實例只會被讀取，不會發生任何變化。",
+    "versionFolders_other": "找到 {{count}} 個版本資料夾",
+    "gameFolderExplain_other": "找到 {{count}} 個版本資料夾。此資料夾將就地使用，檔案仍留在原處。",
+    "importedFiles_other": "已複製 {{count}} 個檔案（{{size}}）。",
+    "launcherNames": {
+      "prism": "Prism Launcher",
+      "multiMc": "MultiMC",
+      "modrinth": "Modrinth App",
+      "curseforge": "CurseForge"
+    }
   }
 }

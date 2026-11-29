@@ -437,5 +437,71 @@
     "invalidMainClass": "バージョン設定のメインクラスが無効です。このバージョンを再インストールしてください。",
     "loaderDamaged": "ローダー設定が破損しています。ランチャーで同じローダーを再インストールしてください。",
     "metadataInvalid": "バージョン設定を読み取れないか検証できません。このバージョンを再インストールしてください。"
+  },
+  "launcherSources": {
+    "title": "他のランチャーのインスタンスを引き継ぐ",
+    "description": ".minecraft ゲームフォルダーをそのまま使うか、Prism Launcher、MultiMC、Modrinth App、CurseForge アプリのインスタンスフォルダーを選んでコピーとしてインポートします。",
+    "fromAnotherLauncher": "他のランチャーから…",
+    "chooseFolder": "フォルダーを選択…",
+    "scanning": "ゲームフォルダーと他のランチャーを探しています…",
+    "inspecting": "選択したフォルダーを読み込んでいます…",
+    "noneFound": "通常の場所に他のランチャーのフォルダーは見つかりませんでした。フォルダーを選択してください。",
+    "addFolder": "ゲームフォルダーを追加",
+    "importCopy": "コピーとしてインポート",
+    "dismiss": "{{name}} を表示しない",
+    "detectedRuntime": "Minecraft {{version}}、{{loader}}",
+    "instanceName": "インスタンス名",
+    "usedInPlace": "追加してもファイルはコピーも移動もされません。",
+    "copyExplain": "コピーするのは mods、config、リソースパック、シェーダーパック、セーブ、options.txt、servers.dat だけです。他のランチャーのインスタンスは変更されません。",
+    "confirmImport": "{{launcher}} の「{{name}}」を新しい独立したインスタンスとしてインポートしますか？元のインスタンスは読み取るだけで変更されません。",
+    "confirmImportTitle": "このインスタンスをインポートしますか？",
+    "imported": "「{{name}}」をインポートしました",
+    "minecraftVersionLabel": "Minecraft バージョン",
+    "minecraftVersionPlaceholder": "例: 1.21.1",
+    "loaderLabel": "ローダー",
+    "loaderVersionLabel": "ローダーのバージョン",
+    "loaderVersionPlaceholder": "他のランチャーに表示されているローダーのバージョン",
+    "emptyTitle": "既存のインスタンスを引き継ぐ",
+    "emptyDescription": "Voxelight は他のランチャーの .minecraft フォルダーをそのまま使うことも、Prism Launcher、MultiMC、Modrinth App、CurseForge アプリからインスタンスをコピーすることもできます。",
+    "kinds": {
+      "gameFolder": "Minecraft ゲームフォルダー",
+      "prism": "Prism Launcher のインスタンス",
+      "multiMc": "MultiMC のインスタンス",
+      "modrinth": "Modrinth App のプロファイル",
+      "curseforge": "CurseForge アプリのインスタンス",
+      "other": "他のランチャーのインスタンス"
+    },
+    "origins": {
+      "official": "公式ランチャー",
+      "tlauncher": "TLauncher",
+      "hmcl": "HMCL",
+      "hmclConfig": "HMCL の設定で指定された場所",
+      "prism": "Prism Launcher",
+      "modrinth": "Modrinth App",
+      "curseforge": "CurseForge アプリ",
+      "other": "他のランチャー"
+    },
+    "warnings": {
+      "linksSkipped": "元のインスタンス内のリンクはスキップされ、リンク先はコピーされませんでした。",
+      "unsupportedComponents": "他のランチャーのローダーコンポーネントの一部を認識できませんでした。起動後にインスタンスを確認してください。",
+      "other": "インポートは警告付きで完了しました。"
+    },
+    "importReview": "インポート…",
+    "chooseLoader": "ローダーを選択",
+    "manualFieldsExplain": "他のランチャーにローダー情報が保存されていません。そのランチャーに表示されている Minecraft バージョン、ローダー、ローダーのバージョンを入力してください。",
+    "emptyFolderExplain": "このフォルダーは空です。Voxelight はここに新しいバージョンをインストールします。",
+    "missingVersionsExplain": "インストール済みのバージョンが見つかりません。インスタンスの .minecraft フォルダーを選んだ場合は、1 つ上のインスタンスフォルダーを選んでください。",
+    "alreadyListed": "このフォルダーはすでにゲームフォルダー一覧にあります。",
+    "activeFolder": "これは現在使用中のゲームフォルダーです。",
+    "confirmImportManual": "「{{name}}」を Minecraft {{version}}（{{loader}}）としてインポートしますか？元のインスタンスは読み取るだけで変更されません。",
+    "versionFolders_other": "バージョンフォルダー数: {{count}}",
+    "gameFolderExplain_other": "バージョンフォルダー数: {{count}}。このフォルダーはそのまま使われ、ファイルは元の場所に残ります。",
+    "importedFiles_other": "{{count}} 個のファイル（{{size}}）をコピーしました。",
+    "launcherNames": {
+      "prism": "Prism Launcher",
+      "multiMc": "MultiMC",
+      "modrinth": "Modrinth App",
+      "curseforge": "CurseForge"
+    }
   }
 }

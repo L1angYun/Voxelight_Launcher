@@ -813,7 +813,7 @@ fn has_entry(path: &Path, name: &str) -> Result<bool, String> {
     Ok(found)
 }
 
-fn dependencies(
+pub(crate) fn dependencies(
     values: &BTreeMap<String, String>,
 ) -> Result<(String, Option<(String, String)>), String> {
     let minecraft = values
@@ -858,7 +858,7 @@ pub(crate) fn set_import_install(
     IMPORT_INSTALL.with(|slot| *slot.borrow_mut() = Some(Box::new(install)));
 }
 
-async fn install_dependencies(
+pub(crate) async fn install_dependencies(
     state: &LauncherState,
     app: Option<&AppHandle>,
     values: &BTreeMap<String, String>,
@@ -1441,21 +1441,21 @@ fn write_import_lock(
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct MultiMcPack {
+pub(crate) struct MultiMcPack {
     #[serde(default)]
-    format_version: u32,
+    pub(crate) format_version: u32,
     #[serde(default)]
-    components: Vec<MultiMcComponent>,
+    pub(crate) components: Vec<MultiMcComponent>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct MultiMcComponent {
-    uid: String,
+pub(crate) struct MultiMcComponent {
+    pub(crate) uid: String,
     #[serde(default)]
-    version: String,
+    pub(crate) version: String,
     #[serde(default)]
-    disabled: bool,
+    pub(crate) disabled: bool,
 }
 
 #[derive(Deserialize)]
@@ -1578,7 +1578,7 @@ fn fallback_pack_name(archive: &Path, prefix: &str) -> String {
         .to_owned()
 }
 
-fn multimc_dependencies(pack: &MultiMcPack) -> Result<(BTreeMap<String, String>, Vec<String>), String> {
+pub(crate) fn multimc_dependencies(pack: &MultiMcPack) -> Result<(BTreeMap<String, String>, Vec<String>), String> {
     if pack.format_version != 1 {
         return Err("不支持此 MultiMC / Prism 整合包格式版本".into());
     }
@@ -1851,7 +1851,7 @@ pub(crate) const KEPT_STAGE_MARKER: &str = ".voxelight-kept";
 
 /// Keep a finished stage the final rename could not publish, and return where
 /// it now is.
-fn keep_unpublished_stage(stage: &Path) -> PathBuf {
+pub(crate) fn keep_unpublished_stage(stage: &Path) -> PathBuf {
     let name = stage
         .file_name()
         .map(|name| name.to_string_lossy().trim_start_matches('.').to_owned())

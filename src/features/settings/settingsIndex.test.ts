@@ -63,6 +63,18 @@ describe("settings search index", () => {
     }
   });
 
+  it("finds the launcher import group through settings search", async () => {
+    const english = await translator("en-US");
+    for (const query of ["HMCL", "Prism", "other launcher", "Found on this PC"]) {
+      expect(
+        searchSettings(query, english.t).some((result) => result.entry.target === "launcher-sources"),
+        query,
+      ).toBe(true);
+    }
+    const chinese = await translator("zh-CN");
+    expect(searchSettings("HMCL", chinese.t).some((result) => result.entry.target === "launcher-sources")).toBe(true);
+  });
+
   it("matches labels case-insensitively and ignores surrounding spaces", async () => {
     const { t } = await translator("en-US");
     expect(searchSettings("  mEmOrY ", t).map((result) => result.entry.target))

@@ -1,5 +1,6 @@
 #![recursion_limit = "512"]
 mod appearance;
+mod adopt;
 mod assistant;
 mod auth;
 mod auth_commands;
@@ -298,6 +299,10 @@ pub fn run() {
             commands::set_instance_isolation,
             commands::set_active_game_folder,
             commands::open_game_folder,
+            adopt::list_launcher_sources,
+            adopt::inspect_launcher_source,
+            adopt::import_launcher_instance,
+            adopt::dismiss_launcher_suggestion,
             commands::remove_instance,
             commands::add_offline_account,
             commands::select_account,

@@ -88,7 +88,8 @@
       "modelName": "Model name",
       "permissionTier": "Tool permissions",
       "proactiveWake": "Proactive wake crash diagnostics",
-      "factoryReset": "Factory reset initial state"
+      "factoryReset": "Factory reset initial state",
+      "importLauncher": "import, other launcher, HMCL, PCL, Prism, MultiMC, Modrinth, CurseForge"
     }
   },
   "generalDescription": "Service credentials and portable launcher presets.",
@@ -219,11 +220,17 @@
     "folderLabel": "Folder label",
     "openFolder": "Open {{name}}",
     "removeFolder": "Remove {{name}} from the list",
-    "addFolder": "Add game folder",
+    "addFolder": "Add folder…",
     "lastFolder": "The last game folder cannot be removed",
     "lastFolderHint": "Removing a folder from the list never deletes its files. The last game folder cannot be removed.",
     "sharedFilesHint": "Libraries and assets are shared inside each game folder. With isolation, saves, mods and configs stay in the instance folder.",
-    "isolationDescription": "Keep saves, mods, and settings separate for each game version."
+    "isolationDescription": "Keep saves, mods, and settings separate for each game version.",
+    "foundOnPc": "Found on this PC",
+    "foundOnPcDescription": "Game folders and instances detected from other launchers. Adding a .minecraft folder uses it in place; importing an instance copies it into this game folder.",
+    "scanningSources": "Looking for game folders and other launchers…",
+    "noSourcesFound": "No other launcher's folders were found in the usual places.",
+    "addFolderHint": "Add a .minecraft folder to use it in place, or an instance folder from another launcher to import a copy.",
+    "rescanSources": "Scan again"
   },
   "javaDescription": "Choose the shared runtime and launch defaults for new instances.",
   "java": {
@@ -325,7 +332,8 @@
     "mcpStarted": "Local MCP server started on 127.0.0.1:{{port}}.",
     "mcpStopped": "Local MCP server stopped.",
     "mcpTokenRotated": "MCP access token rotated. Update connected clients with the new token.",
-    "mcpConfigCopied": "MCP client configuration copied to clipboard."
+    "mcpConfigCopied": "MCP client configuration copied to clipboard.",
+    "launcherImported": "Instance imported from another launcher."
   },
   "assistant": {
     "description": "Configure Lumen with your own AI API key, or expose launcher tools over a localhost-only MCP server. Until configured, Lumen stays completely hidden everywhere else.",

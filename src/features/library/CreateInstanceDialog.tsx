@@ -27,6 +27,7 @@ export function CreateInstanceDialog({
   initialPackPath = null,
   project,
   source,
+  onImportFromLauncher,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -35,6 +36,8 @@ export function CreateInstanceDialog({
   initialPackPath?: string | null;
   project?: ResourceProject;
   source?: ResourceSource;
+  /** Open the "from another launcher" picker from the Import tab. */
+  onImportFromLauncher?: () => void;
 }) {
   const { t, i18n } = useTranslation();
   const modeId = useId();
@@ -426,6 +429,13 @@ export function CreateInstanceDialog({
           <Field label={t("library:instanceNameOptional")} htmlFor={`${modeId}-create-instance-name`}><input id={`${modeId}-create-instance-name`} maxLength={80} value={instanceName} onChange={(event) => setInstanceName(event.target.value)} placeholder={t("library:instanceNamePlaceholder")} /></Field>
           <Field label={t("library:curseforgeKeyOptional")} htmlFor={`${modeId}-create-curseforge-key`}><input id={`${modeId}-create-curseforge-key`} type="password" autoComplete="off" value={curseforgeKey} onChange={(event) => setCurseforgeKey(event.target.value)} /></Field>
           <p className="vx-muted">{t("library:importHint")}</p>
+          {onImportFromLauncher ? (
+            <div className="vx-action-row">
+              <Button type="button" variant="secondary" onClick={onImportFromLauncher}>
+                {t("library:launcherSources.fromAnotherLauncher")}
+              </Button>
+            </div>
+          ) : null}
         </div>
       ) : null}
       {mode === "modpack" && project ? (

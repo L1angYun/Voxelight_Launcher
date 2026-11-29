@@ -47,6 +47,7 @@ const keyword = {
   audio: "settings:search.keywords.audio",
   wallpaper: "settings:search.keywords.wallpaper",
   gameFolder: "settings:search.keywords.gameFolder",
+  importLauncher: "settings:search.keywords.importLauncher",
   instanceIsolation: "settings:search.keywords.instanceIsolation",
   resolution: "settings:search.keywords.resolution",
   javaPath: "settings:search.keywords.javaPath",
@@ -102,6 +103,7 @@ export const settingsIndex: readonly SettingsEntry[] = [
   { section: "appearance", labelKey: "settings:background.choose", keywords: [keyword.wallpaper], target: "appearance-background" },
 
   { section: "game", labelKey: "settings:fields.gameDirectory", keywords: [keyword.gameFolder], target: "game-directory" },
+  { section: "game", labelKey: "settings:game.foundOnPc", keywords: [keyword.importLauncher], target: "launcher-sources" },
   { section: "game", labelKey: "settings:fields.versionIsolation", keywords: [keyword.instanceIsolation], target: "game-version-isolation" },
   { section: "game", labelKey: "settings:fields.screenWidth", keywords: [keyword.resolution], target: "game-window-width" },
   { section: "game", labelKey: "settings:fields.screenHeight", keywords: [keyword.resolution], target: "game-window-height" },

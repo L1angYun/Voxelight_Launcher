@@ -1,0 +1,168 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
+@layer features {
+  .vx-launcher-sources {
+    display: grid;
+    gap: var(--space-2);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .vx-launcher-source {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    gap: var(--space-3);
+    padding: var(--space-2) var(--space-3);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    background: var(--surface-card);
+  }
+  .vx-launcher-source__icon {
+    display: grid;
+    place-items: center;
+    color: var(--text-secondary);
+  }
+  .vx-launcher-source__body {
+    display: grid;
+    gap: var(--space-1);
+    min-width: 0;
+  }
+  .vx-launcher-source__body strong,
+  .vx-launcher-source__body small {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .vx-launcher-source__body strong {
+    color: var(--text-primary);
+    font: var(--type-body-strong);
+  }
+  .vx-launcher-source__body small {
+    color: var(--text-tertiary);
+    font-size: var(--text-caption);
+  }
+  .vx-launcher-source__meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    color: var(--text-secondary);
+    font: var(--type-meta);
+  }
+  .vx-launcher-source__origin {
+    color: var(--text-tertiary);
+  }
+  .vx-launcher-source__actions {
+    display: flex;
+    align-items: center;
+    gap: var(--space-1);
+  }
+  .vx-launcher-source-detail {
+    display: grid;
+    gap: var(--space-3);
+  }
+  .vx-launcher-source-detail header {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-3);
+  }
+  .vx-launcher-source-detail header h3 {
+    margin: 0;
+    font: var(--type-body-strong);
+  }
+  .vx-launcher-source-detail header p {
+    margin: 0;
+    color: var(--text-tertiary);
+    overflow-wrap: anywhere;
+  }
+  .vx-launcher-source-detail > p {
+    margin: 0;
+    color: var(--text-secondary);
+    font: var(--type-body);
+  }
+  .vx-launcher-source__warning {
+    color: var(--text-primary);
+  }
+  .vx-launcher-source-warnings {
+    display: grid;
+    gap: var(--space-1);
+    margin: 0;
+    padding-inline-start: var(--space-5);
+    color: var(--text-secondary);
+    font: var(--type-body);
+  }
+  .vx-launcher-source-fields {
+    display: grid;
+    gap: var(--space-3);
+  }
+  .vx-launcher-source-browser,
+  .vx-launcher-source-result {
+    display: grid;
+    gap: var(--space-3);
+  }
+  .vx-launcher-source-result h3 {
+    margin: 0;
+    font: var(--type-body-strong);
+  }
+  .vx-launcher-source-result p,
+  .vx-launcher-source-result ul {
+    margin: 0;
+    color: var(--text-secondary);
+  }
+  .vx-launcher-source-result ul {
+    padding-inline-start: var(--space-5);
+  }
+  .vx-launcher-empty {
+    position: relative;
+    display: grid;
+    gap: var(--space-4);
+    margin-block: var(--space-5);
+    padding: var(--space-5);
+    border: var(--rule-dotted);
+    border-radius: var(--radius-lg);
+    background: var(--surface-panel);
+  }
+  .vx-launcher-empty header {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-3);
+  }
+  .vx-launcher-empty header svg {
+    flex: none;
+    color: var(--text-secondary);
+  }
+  .vx-launcher-empty h2 {
+    margin: 0;
+    font: var(--type-body-strong);
+  }
+  .vx-launcher-empty header p {
+    margin: var(--space-1) 0 0;
+    color: var(--text-secondary);
+    font: var(--type-body);
+  }
+  .vx-launcher-empty__action {
+    display: flex;
+    justify-content: flex-start;
+  }
+  .vx-launcher-sources-group {
+    display: grid;
+    gap: var(--space-3);
+  }
+  .vx-launcher-sources-group__heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+  }
+  .vx-launcher-sources-group__heading h3 {
+    margin: 0;
+  }
+  @media (max-width: 720px) {
+    .vx-launcher-source {
+      grid-template-columns: auto minmax(0, 1fr);
+    }
+    .vx-launcher-source__actions {
+      grid-column: 1 / -1;
+      justify-self: end;
+    }
+  }
+}

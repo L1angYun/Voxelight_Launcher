@@ -87,7 +87,8 @@
       "modelName": "모델 이름",
       "permissionTier": "도구 권한",
       "proactiveWake": "충돌 시 자동 진단 호출",
-      "factoryReset": "초기 상태 복원"
+      "factoryReset": "초기 상태 복원",
+      "importLauncher": "가져오기, 다른 런처, HMCL, PCL, Prism, MultiMC, Modrinth, CurseForge"
     }
   },
   "generalDescription": "서비스 자격 증명과 이동 가능한 런처 프리셋을 관리합니다.",
@@ -218,11 +219,17 @@
     "folderLabel": "폴더 레이블",
     "openFolder": "{{name}} 열기",
     "removeFolder": "목록에서 {{name}} 제거",
-    "addFolder": "게임 폴더 추가",
+    "addFolder": "폴더 추가…",
     "lastFolder": "마지막 게임 폴더는 제거할 수 없습니다",
     "lastFolderHint": "목록에서 폴더를 제거해도 파일은 삭제되지 않습니다. 마지막 게임 폴더는 제거할 수 없습니다.",
     "sharedFilesHint": "라이브러리와 에셋은 각 게임 폴더 안에서 공유됩니다. 격리를 사용하면 저장 파일, 모드 및 설정이 인스턴스 폴더에 유지됩니다.",
-    "isolationDescription": "게임 버전별로 월드, 모드 및 설정을 분리해 보관합니다."
+    "isolationDescription": "게임 버전별로 월드, 모드 및 설정을 분리해 보관합니다.",
+    "foundOnPc": "이 PC에서 찾음",
+    "foundOnPcDescription": "다른 런처에서 감지한 게임 폴더와 인스턴스입니다. .minecraft 폴더는 그대로 사용되고, 인스턴스는 현재 게임 폴더로 복사됩니다.",
+    "scanningSources": "게임 폴더와 다른 런처를 찾는 중…",
+    "noSourcesFound": "일반적인 위치에서 다른 런처의 폴더를 찾지 못했습니다.",
+    "addFolderHint": ".minecraft 폴더를 추가하면 그대로 사용하고, 다른 런처의 인스턴스 폴더를 추가하면 복사본으로 가져옵니다.",
+    "rescanSources": "다시 검색"
   },
   "javaDescription": "새 인스턴스에 적용할 공용 런타임과 실행 기본값을 선택합니다.",
   "java": {
@@ -322,7 +329,8 @@
     "mcpStarted": "로컬 MCP 서버가 127.0.0.1:{{port}}에서 시작되었습니다.",
     "mcpStopped": "로컬 MCP 서버가 중지되었습니다.",
     "mcpTokenRotated": "MCP 액세스 토큰이 교체되었습니다. 연결된 클라이언트의 토큰을 업데이트하세요.",
-    "mcpConfigCopied": "MCP 클라이언트 구성 JSON이 클립보드에 복사되었습니다."
+    "mcpConfigCopied": "MCP 클라이언트 구성 JSON이 클립보드에 복사되었습니다.",
+    "launcherImported": "다른 런처에서 인스턴스를 가져왔습니다."
   },
   "assistant": {
     "description": "본인의 AI API 키로 Lumen을 구성하거나 localhost 전용 MCP 서버를 통해 런처 도구를 노출합니다. 구성하기 전까지 Lumen은 다른 모든 곳에서 완전히 숨겨집니다.",

@@ -16,6 +16,7 @@ import { useViewState } from "../../app/viewState";
 import { useOverture } from "../../visual/overture/OvertureProvider";
 import { command, type Config } from "../../lib/launcher";
 import { gameFolderChoices, instancesInGameFolder, sameGameFolderPath } from "../../lib/gameFolders";
+import type { LauncherImportResult, LauncherSource } from "../../lib/launcherSources";
 import { Button } from "../../components/ui/Button";
 import { EmptyState } from "../../components/ui/Feedback";
 import { Select } from "../../components/ui/Select";
@@ -26,6 +27,7 @@ import { Dialog } from "../../components/ui/Dialog";
 import { InstanceCard } from "./InstanceCard";
 import { InstanceDetailPage } from "./InstanceDetailPage";
 import { CreateInstanceDialog } from "./CreateInstanceDialog";
+import { LauncherImportDialog, LauncherSourcesEmpty } from "./LauncherSources";
 import { LibraryLaunchStatus } from "./LibraryLaunchStatus";
 import { LatticeFrame } from "../../visual/lattice/LatticeFrame";
 import { InstanceIdentity, InstanceIdentityProvider } from "./InstanceIdentity";
@@ -62,6 +64,7 @@ export function LibraryPage({ navResetTick = 0 }: { navResetTick?: number }) {
     gamePid,
     cancelPreparation,
     run,
+    saveConfig,
   } = useLauncher();
   const { play } = useOverture();
   const [query, setQuery] = useViewState("library.query", "");
@@ -71,6 +74,9 @@ export function LibraryPage({ navResetTick = 0 }: { navResetTick?: number }) {
   const [selectedId, setSelectedId] = useState<string>();
   const [createOpen, setCreateOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
+  const [launcherOpen, setLauncherOpen] = useState(false);
+  const [launcherSource, setLauncherSource] = useState<LauncherSource | null>(null);
+  const [pendingImport, setPendingImport] = useState<LauncherImportResult | null>(null);
   const [hiddenOpen, setHiddenOpen] = useState(false);
   const [hiddenInstances, setHiddenInstances] = useState<Instance[]>([]);
   const [hiddenError, setHiddenError] = useState("");
@@ -206,6 +212,50 @@ export function LibraryPage({ navResetTick = 0 }: { navResetTick?: number }) {
     });
   }
 
+  async function addGameFolder(source: LauncherSource, activate = false) {
+    if (sameGameFolderPath(source.path, config.gameDirectory)) return;
+    await run("folder.add", async () => {
+      const current = config.gameFolders.length
+        ? config.gameFolders
+        : [{ path: config.gameDirectory, label: "", active: true }];
+      if (current.some((folder) => sameGameFolderPath(folder.path, source.path))) return;
+      await saveConfig(
+        { ...config, gameFolders: [...current, { path: source.path, label: "", active: false }] },
+        { preserveAppearance: true },
+      );
+      if (activate) {
+        // From the empty Library the current folder has no instances. Make the
+        // folder the user just added active so its instances appear instead of
+        // leaving the same empty state on screen.
+        await command<Config>("set_active_game_folder", { path: source.path });
+      }
+      await reload();
+    });
+  }
+
+  async function imported(result: LauncherImportResult) {
+    await reload();
+    selectInstance(result.instance.id);
+    play({ id: `instance-imported-${result.instance.id}`, kind: "instance-installed" });
+    if (result.warnings.length === 0) {
+      setLauncherOpen(false);
+      openDetail(result.instance.id);
+      return;
+    }
+    // Keep the result view open: it is the only place the skipped links or
+    // unsupported loader components are explained.
+    setPendingImport(result);
+  }
+
+  function closeLauncher(open: boolean) {
+    setLauncherOpen(open);
+    if (open) return;
+    const result = pendingImport;
+    setPendingImport(null);
+    setLauncherSource(null);
+    if (result) openDetail(result.instance.id);
+  }
+
   const launchStatus = (
     <LibraryLaunchStatus
       preparing={preparing}
@@ -296,9 +346,19 @@ export function LibraryPage({ navResetTick = 0 }: { navResetTick?: number }) {
       </div>
       <SectionPanel selectionKey={view}>
       {!hasInstances ? (
-        <div className="vx-instance-sheet vx-instance-sheet--create">
-          <CreateInstanceTile onCreate={() => setCreateOpen(true)} />
-        </div>
+        <>
+          <div className="vx-instance-sheet vx-instance-sheet--create">
+            <CreateInstanceTile onCreate={() => setCreateOpen(true)} />
+          </div>
+          <LauncherSourcesEmpty
+            onAddGameFolder={(source) => addGameFolder(source, true)}
+            onOpenDialog={(source) => {
+              setLauncherSource(source ?? null);
+              setPendingImport(null);
+              setLauncherOpen(true);
+            }}
+          />
+        </>
       ) : instances.length ? (
         <div className={`vx-instance-sheet vx-instance-sheet--${view}`}>
           {instances.slice(0, visibleLimit).map((instance) => (
@@ -363,6 +423,26 @@ export function LibraryPage({ navResetTick = 0 }: { navResetTick?: number }) {
         onOpenChange={setImportOpen}
         onInstalled={installed}
         initialMode="import"
+        onImportFromLauncher={() => {
+          setImportOpen(false);
+          setLauncherSource(null);
+          setPendingImport(null);
+          setLauncherOpen(true);
+        }}
+      />
+      <LauncherImportDialog
+        open={launcherOpen}
+        onOpenChange={closeLauncher}
+        initialSource={launcherSource}
+        autoPick={!launcherSource}
+        configuredFolders={
+          config.gameFolders.length
+            ? config.gameFolders.map((folder) => folder.path)
+            : [config.gameDirectory]
+        }
+        activeFolder={config.gameDirectory}
+        onAddGameFolder={addGameFolder}
+        onImported={imported}
       />
     </PageShell>
   );

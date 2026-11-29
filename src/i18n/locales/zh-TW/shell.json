@@ -289,7 +289,23 @@
     "instance.recycleUnavailable": "此資料夾無法移至資源回收筒：{{reason}}。未刪除任何內容。如確認要永久刪除，請使用另行確認的永久刪除操作。",
     "instance.launchBlocked": "此實例無法啟動。{{reason}}",
     "gameFolder.nested": "遊戲資料夾不能位於另一個已設定的遊戲資料夾內。請選擇獨立的資料夾。",
-    "gameFolder.dataDirectory": "啟動器自身的資料目錄不能作為遊戲資料夾。請選擇其他資料夾。"
+    "gameFolder.dataDirectory": "啟動器自身的資料目錄不能作為遊戲資料夾。請選擇其他資料夾。",
+    "launcherSource.notFound": "所選資料夾不存在或無法讀取。",
+    "launcherSource.unsupported": "此資料夾不是 Minecraft 遊戲資料夾，也不是受支援啟動器的實例。",
+    "launcherSource.insideData": "此資料夾位於 Voxelight 自己的資料目錄中，不能作為匯入來源。",
+    "launcherSource.requiresVersion": "其他啟動器沒有儲存 Minecraft 版本，請在匯入前填寫。",
+    "launcherSource.requiresLoader": "其他啟動器沒有儲存載入器或其版本，請選擇載入器並填寫版本後再匯入。",
+    "launcherSource.changed": "複製期間來源實例中的檔案發生了變化。匯入已停止，來源實例未被修改。",
+    "launcherSource.links": "來源實例在遊戲資料位置包含連結，已拒絕跟隨該連結。",
+    "launcherSource.notAnInstance": "此資料夾是遊戲資料夾，不是可匯入的實例。",
+    "launcherSource.tooMany": "實例包含的檔案或資料夾過多，無法安全複製。",
+    "launcherSource.noSpace": "可用空間不足：複製大約需要 {{needed}} MB，目前可用 {{available}} MB。",
+    "launcherSource.tooLarge": "實例過大，無法安全複製（約 {{size}} MB）。",
+    "launcherSource.invalidProfile": "無法讀取其他啟動器的設定：{{reason}}",
+    "launcherSource.unavailable": "無法讀取來源實例中的檔案：{{reason}}",
+    "launcherSource.dismissFailed": "無法隱藏此建議：{{reason}}",
+    "launcherSource.keptStage": "無法提交匯入，完整的暫存副本保留在 {{path}}：{{reason}}",
+    "launcherSource.keptFiles": "實例檔案已複製，但無法登記實例。檔案保留在 {{path}}：{{reason}}"
   },
   "errorReasons": {
     "recycle": {

@@ -289,7 +289,23 @@
     "instance.recycleUnavailable": "このフォルダーはごみ箱へ移動できません：{{reason}}。何も削除されていません。完全に削除する場合は、別途確認が必要な完全削除を使用してください。",
     "instance.launchBlocked": "このインスタンスは起動できません。{{reason}}",
     "gameFolder.nested": "ゲームフォルダーを別の設定済みゲームフォルダーの中に置くことはできません。独立したフォルダーを選んでください。",
-    "gameFolder.dataDirectory": "ランチャー自身のデータディレクトリはゲームフォルダーにできません。別のフォルダーを選んでください。"
+    "gameFolder.dataDirectory": "ランチャー自身のデータディレクトリはゲームフォルダーにできません。別のフォルダーを選んでください。",
+    "launcherSource.notFound": "選択したフォルダーが存在しないか、読み取れません。",
+    "launcherSource.unsupported": "このフォルダーは Minecraft のゲームフォルダーでも、対応ランチャーのインスタンスでもありません。",
+    "launcherSource.insideData": "このフォルダーは Voxelight 自身のデータフォルダー内にあるため、取り込み元には使えません。",
+    "launcherSource.requiresVersion": "他のランチャーに Minecraft のバージョンが保存されていません。インポート前に入力してください。",
+    "launcherSource.requiresLoader": "他のランチャーにローダーまたはそのバージョンが保存されていません。ローダーを選び、バージョンを入力してからインポートしてください。",
+    "launcherSource.changed": "コピー中に取り込み元のファイルが変更されました。インポートを中止し、元のインスタンスは変更していません。",
+    "launcherSource.links": "取り込み元のゲームデータ位置にリンクがあるため、リンク先をたどりませんでした。",
+    "launcherSource.notAnInstance": "このフォルダーはゲームフォルダーであり、インポートできるインスタンスではありません。",
+    "launcherSource.tooMany": "インスタンスのファイルまたはフォルダーが多すぎるため、安全にコピーできません。",
+    "launcherSource.noSpace": "コピーに必要な空き容量が足りません。約 {{needed}} MB 必要で、{{available}} MB 利用できます。",
+    "launcherSource.tooLarge": "インスタンスが大きすぎるため、安全にコピーできません（約 {{size}} MB）。",
+    "launcherSource.invalidProfile": "他のランチャーのプロファイルを読み取れません: {{reason}}",
+    "launcherSource.unavailable": "取り込み元インスタンスのファイルを読み取れません: {{reason}}",
+    "launcherSource.dismissFailed": "この候補を非表示にできません: {{reason}}",
+    "launcherSource.keptStage": "インポートを公開できませんでした。完全なステージングコピーを {{path}} に保持しました: {{reason}}",
+    "launcherSource.keptFiles": "インスタンスのファイルはコピーしましたが、インスタンスを登録できませんでした。{{path}} に保持しました: {{reason}}"
   },
   "errorReasons": {
     "recycle": {

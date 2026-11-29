@@ -437,5 +437,71 @@
     "invalidMainClass": "버전 프로필의 기본 클래스가 올바르지 않습니다. 이 버전을 다시 설치하세요.",
     "loaderDamaged": "로더 프로필이 손상되었습니다. 실행기에서 같은 로더를 다시 설치하세요.",
     "metadataInvalid": "버전 프로필을 읽거나 확인할 수 없습니다. 이 버전을 다시 설치하세요."
+  },
+  "launcherSources": {
+    "title": "다른 런처의 인스턴스 가져오기",
+    "description": ".minecraft 게임 폴더를 그대로 사용하거나 Prism Launcher, MultiMC, Modrinth App, CurseForge 앱의 인스턴스 폴더를 선택해 복사본으로 가져옵니다.",
+    "fromAnotherLauncher": "다른 런처에서 가져오기…",
+    "chooseFolder": "폴더 선택…",
+    "scanning": "게임 폴더와 다른 런처를 찾는 중…",
+    "inspecting": "선택한 폴더를 읽는 중…",
+    "noneFound": "일반적인 위치에서 다른 런처의 폴더를 찾지 못했습니다. 폴더를 직접 선택하세요.",
+    "addFolder": "게임 폴더 추가",
+    "importCopy": "복사본으로 가져오기",
+    "dismiss": "{{name}} 숨기기",
+    "detectedRuntime": "Minecraft {{version}}, {{loader}}",
+    "instanceName": "인스턴스 이름",
+    "usedInPlace": "추가해도 파일을 복사하거나 이동하지 않습니다.",
+    "copyExplain": "mods, config, 리소스 팩, 셰이더 팩, 저장 세계, options.txt, servers.dat만 복사합니다. 다른 런처의 인스턴스는 변경되지 않습니다.",
+    "confirmImport": "{{launcher}}의 \"{{name}}\"을(를) 새 독립 인스턴스로 가져올까요? 원본 인스턴스는 읽기만 하며 변경되지 않습니다.",
+    "confirmImportTitle": "이 인스턴스를 가져올까요?",
+    "imported": "\"{{name}}\"을(를) 가져왔습니다",
+    "minecraftVersionLabel": "Minecraft 버전",
+    "minecraftVersionPlaceholder": "예: 1.21.1",
+    "loaderLabel": "로더",
+    "loaderVersionLabel": "로더 버전",
+    "loaderVersionPlaceholder": "다른 런처에 표시된 로더 버전",
+    "emptyTitle": "기존 인스턴스 가져오기",
+    "emptyDescription": "Voxelight는 다른 런처의 .minecraft 폴더를 그대로 사용하거나 Prism Launcher, MultiMC, Modrinth App, CurseForge 앱에서 인스턴스를 복사할 수 있습니다.",
+    "kinds": {
+      "gameFolder": "Minecraft 게임 폴더",
+      "prism": "Prism Launcher 인스턴스",
+      "multiMc": "MultiMC 인스턴스",
+      "modrinth": "Modrinth App 프로필",
+      "curseforge": "CurseForge 앱 인스턴스",
+      "other": "다른 런처 인스턴스"
+    },
+    "origins": {
+      "official": "공식 런처",
+      "tlauncher": "TLauncher",
+      "hmcl": "HMCL",
+      "hmclConfig": "HMCL 설정에 지정된 위치",
+      "prism": "Prism Launcher",
+      "modrinth": "Modrinth App",
+      "curseforge": "CurseForge 앱",
+      "other": "다른 런처"
+    },
+    "warnings": {
+      "linksSkipped": "원본 인스턴스 안의 링크는 건너뛰었으며 링크 대상은 복사되지 않았습니다.",
+      "unsupportedComponents": "다른 런처의 일부 로더 구성 요소를 인식하지 못했습니다. 실행 후 인스턴스를 확인하세요.",
+      "other": "가져오기가 경고와 함께 완료되었습니다."
+    },
+    "importReview": "가져오기…",
+    "chooseLoader": "로더 선택",
+    "manualFieldsExplain": "다른 런처에 로더 정보가 저장되어 있지 않습니다. 해당 런처에 표시된 Minecraft 버전, 로더, 로더 버전을 입력하세요.",
+    "emptyFolderExplain": "이 폴더는 비어 있습니다. Voxelight가 여기에 새 버전을 설치합니다.",
+    "missingVersionsExplain": "설치된 버전을 찾지 못했습니다. 인스턴스의 .minecraft 폴더를 선택했다면 한 단계 위의 인스턴스 폴더를 선택하세요.",
+    "alreadyListed": "이 폴더는 이미 게임 폴더 목록에 있습니다.",
+    "activeFolder": "현재 사용 중인 게임 폴더입니다.",
+    "confirmImportManual": "\"{{name}}\"을(를) Minecraft {{version}}({{loader}})로 가져올까요? 원본 인스턴스는 읽기만 하며 변경되지 않습니다.",
+    "versionFolders_other": "버전 폴더 수: {{count}}",
+    "gameFolderExplain_other": "버전 폴더 수: {{count}}. 이 폴더는 그대로 사용되며 파일은 원래 위치에 남습니다.",
+    "importedFiles_other": "파일 {{count}}개({{size}})를 복사했습니다.",
+    "launcherNames": {
+      "prism": "Prism Launcher",
+      "multiMc": "MultiMC",
+      "modrinth": "Modrinth App",
+      "curseforge": "CurseForge"
+    }
   }
 }

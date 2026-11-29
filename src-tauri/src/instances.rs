@@ -2699,7 +2699,7 @@ pub(crate) fn backup_space_shortfall(reason: &str) -> Option<(u64, u64)> {
 /// (an existing folder), or `None` when it cannot be read. The archive write
 /// then still fails safely and removes its partial file.
 #[cfg(windows)]
-fn available_space(directory: &Path) -> Option<u64> {
+pub(crate) fn available_space(directory: &Path) -> Option<u64> {
     use std::os::windows::ffi::OsStrExt;
     #[link(name = "Kernel32")]
     unsafe extern "system" {
@@ -2733,7 +2733,7 @@ fn available_space(directory: &Path) -> Option<u64> {
 }
 
 #[cfg(not(windows))]
-fn available_space(_directory: &Path) -> Option<u64> {
+pub(crate) fn available_space(_directory: &Path) -> Option<u64> {
     None
 }
 

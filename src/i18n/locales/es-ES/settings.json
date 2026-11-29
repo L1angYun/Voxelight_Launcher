@@ -88,7 +88,8 @@
       "modelName": "Nombre del modelo",
       "permissionTier": "Permisos de herramientas",
       "proactiveWake": "Activación proactiva diagnóstico de fallos",
-      "factoryReset": "Restablecer estado inicial de fábrica"
+      "factoryReset": "Restablecer estado inicial de fábrica",
+      "importLauncher": "importar, otro iniciador, HMCL, PCL, Prism, MultiMC, Modrinth, CurseForge"
     }
   },
   "generalDescription": "Credenciales de servicios y preajustes portables del iniciador.",
@@ -219,11 +220,17 @@
     "folderLabel": "Etiqueta de la carpeta",
     "openFolder": "Abrir {{name}}",
     "removeFolder": "Quitar {{name}} de la lista",
-    "addFolder": "Añadir carpeta del juego",
+    "addFolder": "Añadir carpeta…",
     "lastFolder": "La última carpeta del juego no se puede quitar",
     "lastFolderHint": "Quitar una carpeta de la lista nunca elimina sus archivos. La última carpeta del juego no se puede quitar.",
     "sharedFilesHint": "Las bibliotecas y los recursos se comparten dentro de cada carpeta del juego. Con el aislamiento, las partidas guardadas, los mods y las configuraciones se quedan en la carpeta de la instancia.",
-    "isolationDescription": "Mantén mundos, mods y ajustes separados para cada versión del juego."
+    "isolationDescription": "Mantén mundos, mods y ajustes separados para cada versión del juego.",
+    "foundOnPc": "Encontrado en este equipo",
+    "foundOnPcDescription": "Carpetas de juego e instancias detectadas de otros iniciadores. Una carpeta .minecraft se usa tal cual; una instancia se copia a la carpeta de juego actual.",
+    "scanningSources": "Buscando carpetas de juego y otros iniciadores…",
+    "noSourcesFound": "No se encontraron carpetas de otros iniciadores en las ubicaciones habituales.",
+    "addFolderHint": "Añade una carpeta .minecraft para usarla tal cual o una carpeta de instancia de otro iniciador para importar una copia.",
+    "rescanSources": "Volver a buscar"
   },
   "javaDescription": "Elige el entorno de ejecución compartido y los valores predeterminados para nuevas instancias.",
   "java": {
@@ -325,7 +332,8 @@
     "mcpStarted": "Servidor MCP local iniciado en 127.0.0.1:{{port}}.",
     "mcpStopped": "Servidor MCP local detenido.",
     "mcpTokenRotated": "Token de acceso de MCP rotado. Actualiza los clientes conectados con el nuevo token.",
-    "mcpConfigCopied": "Configuración de cliente MCP copiada al portapapeles."
+    "mcpConfigCopied": "Configuración de cliente MCP copiada al portapapeles.",
+    "launcherImported": "Instancia importada desde otro iniciador."
   },
   "assistant": {
     "description": "Configura Lumen con tu propia clave de API de IA o expón las herramientas del iniciador mediante un servidor MCP solo en localhost. Mientras no se configure, Lumen permanece completamente oculto en el resto de la app.",

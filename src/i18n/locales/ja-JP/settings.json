@@ -87,7 +87,8 @@
       "modelName": "モデル名",
       "permissionTier": "ツール権限",
       "proactiveWake": "クラッシュ時自動起動診断",
-      "factoryReset": "初期状態にリセット"
+      "factoryReset": "初期状態にリセット",
+      "importLauncher": "インポート、他のランチャー、HMCL、PCL、Prism、MultiMC、Modrinth、CurseForge"
     }
   },
   "generalDescription": "サービス認証情報と移行可能なランチャープリセットを管理します。",
@@ -218,11 +219,17 @@
     "folderLabel": "フォルダーのラベル",
     "openFolder": "{{name}} を開く",
     "removeFolder": "{{name}} をリストから削除",
-    "addFolder": "ゲームフォルダーを追加",
+    "addFolder": "フォルダーを追加…",
     "lastFolder": "最後のゲームフォルダーは削除できません",
     "lastFolderHint": "リストからフォルダーを削除してもファイルは削除されません。最後のゲームフォルダーは削除できません。",
     "sharedFilesHint": "ライブラリとアセットは各ゲームフォルダー内で共有されます。分離を有効にすると、セーブデータ、MOD、設定はインスタンスフォルダーに保持されます。",
-    "isolationDescription": "ゲームバージョンごとにセーブデータ、MOD、設定を分けて保存します。"
+    "isolationDescription": "ゲームバージョンごとにセーブデータ、MOD、設定を分けて保存します。",
+    "foundOnPc": "この PC で見つかりました",
+    "foundOnPcDescription": "他のランチャーから検出したゲームフォルダーとインスタンスです。.minecraft フォルダーはそのまま使われ、インスタンスはこのゲームフォルダーへコピーされます。",
+    "scanningSources": "ゲームフォルダーと他のランチャーを探しています…",
+    "noSourcesFound": "通常の場所に他のランチャーのフォルダーは見つかりませんでした。",
+    "addFolderHint": ".minecraft フォルダーを追加するとそのまま使われ、他のランチャーのインスタンスフォルダーを追加するとコピーとしてインポートされます。",
+    "rescanSources": "再スキャン"
   },
   "javaDescription": "新しいインスタンスで使用する共有ランタイムと起動の既定値を設定します。",
   "java": {
@@ -322,7 +329,8 @@
     "mcpStarted": "ローカル MCP サーバーを 127.0.0.1:{{port}} で起動しました。",
     "mcpStopped": "ローカル MCP サーバーを停止しました。",
     "mcpTokenRotated": "MCP アクセストークンを更新しました。接続中のクライアントでも新しいトークンへ更新してください。",
-    "mcpConfigCopied": "MCP クライアント設定をクリップボードにコピーしました。"
+    "mcpConfigCopied": "MCP クライアント設定をクリップボードにコピーしました。",
+    "launcherImported": "他のランチャーからインスタンスをインポートしました。"
   },
   "assistant": {
     "description": "ご自身の AI API キーで Lumen を設定するか、ローカルホスト限定の MCP サーバーとしてランチャーツールを公開します。設定するまで Lumen は他の画面には一切表示されません。",

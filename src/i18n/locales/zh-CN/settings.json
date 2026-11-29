@@ -87,7 +87,8 @@
       "modelName": "模型名称",
       "permissionTier": "工具权限",
       "proactiveWake": "崩溃主动唤醒诊断",
-      "factoryReset": "恢复出厂初始状态"
+      "factoryReset": "恢复出厂初始状态",
+      "importLauncher": "导入、其他启动器、HMCL、PCL、Prism、MultiMC、Modrinth、CurseForge"
     }
   },
   "generalDescription": "服务接入与可迁移的启动器预设。",
@@ -218,11 +219,17 @@
     "folderLabel": "文件夹标签",
     "openFolder": "打开 {{name}}",
     "removeFolder": "从列表移除 {{name}}",
-    "addFolder": "添加游戏文件夹",
+    "addFolder": "添加文件夹…",
     "lastFolder": "无法移除最后一个游戏文件夹",
     "lastFolderHint": "从列表移除文件夹不会删除其文件。最后一个游戏文件夹无法移除。",
     "sharedFilesHint": "运行库和资源在每个游戏文件夹内共享。启用隔离后，存档、模组和配置会保留在实例文件夹中。",
-    "isolationDescription": "为每个游戏版本保存独立的存档、模组和设置。"
+    "isolationDescription": "为每个游戏版本保存独立的存档、模组和设置。",
+    "foundOnPc": "在此电脑上找到",
+    "foundOnPcDescription": "从其他启动器检测到的游戏文件夹和实例。添加 .minecraft 文件夹会就地使用；导入实例会复制到当前游戏文件夹。",
+    "scanningSources": "正在查找游戏文件夹和其他启动器…",
+    "noSourcesFound": "常见位置没有找到其他启动器的文件夹。",
+    "addFolderHint": "添加 .minecraft 文件夹会就地使用；添加其他启动器的实例文件夹会复制导入。",
+    "rescanSources": "重新扫描"
   },
   "javaDescription": "设置新实例共享的运行环境与启动默认值。",
   "java": {
@@ -322,7 +329,8 @@
     "mcpStarted": "本地 MCP 服务已在 127.0.0.1:{{port}} 启动。",
     "mcpStopped": "本地 MCP 服务已停止。",
     "mcpTokenRotated": "MCP 访问令牌已轮换，请更新已连接客户端中的令牌。",
-    "mcpConfigCopied": "MCP 客户端配置 JSON 已复制到剪贴板。"
+    "mcpConfigCopied": "MCP 客户端配置 JSON 已复制到剪贴板。",
+    "launcherImported": "已从其他启动器导入实例。"
   },
   "assistant": {
     "description": "使用你自己的 AI API Key 配置 Lumen，或通过仅限本机的 MCP 服务开放启动器工具。在完成配置之前，Lumen 不会出现在启动器的任何其他位置。",

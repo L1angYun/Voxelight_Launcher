@@ -32,7 +32,8 @@
       "server-import": "サーバーのインポート",
       "server-start": "サーバー準備",
       "default-skin": "キャラクタープレビュー",
-      "instance-create": "インスタンスの作成"
+      "instance-create": "インスタンスの作成",
+      "launcher-import": "他のランチャーからのインポート"
     },
     "stage": {
       "queued": "待機中",
@@ -56,7 +57,8 @@
       "interrupted": "中断",
       "unknown": "不明なステージ",
       "server-jar": "サーバー JAR を検証中",
-      "error": "失敗"
+      "error": "失敗",
+      "launcher-copy": "他のランチャーのインスタンスをコピー中"
     }
   },
   "status": {

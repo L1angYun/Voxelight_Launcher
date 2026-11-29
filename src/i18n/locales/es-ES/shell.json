@@ -289,7 +289,23 @@
     "instance.recycleUnavailable": "Esta carpeta no se puede mover a la Papelera de reciclaje: {{reason}}. No se eliminó nada. Usa la eliminación permanente, que se confirma por separado, si quieres borrar la carpeta.",
     "instance.launchBlocked": "Esta instancia no se puede iniciar. {{reason}}",
     "gameFolder.nested": "Una carpeta de juego no puede estar dentro de otra carpeta de juego configurada. Elige una carpeta independiente.",
-    "gameFolder.dataDirectory": "El directorio de datos del launcher no puede usarse como carpeta de juego. Elige otra carpeta."
+    "gameFolder.dataDirectory": "El directorio de datos del launcher no puede usarse como carpeta de juego. Elige otra carpeta.",
+    "launcherSource.notFound": "La carpeta seleccionada no existe o no se puede leer.",
+    "launcherSource.unsupported": "Esta carpeta no es una carpeta de juego de Minecraft ni una instancia de un iniciador compatible.",
+    "launcherSource.insideData": "Esta carpeta está dentro de la carpeta de datos de Voxelight y no puede usarse como origen.",
+    "launcherSource.requiresVersion": "El otro iniciador no guardó la versión de Minecraft. Escríbela antes de importar.",
+    "launcherSource.requiresLoader": "El otro iniciador no guardó el cargador ni su versión. Elige el cargador y escribe su versión antes de importar.",
+    "launcherSource.changed": "Los archivos de la instancia de origen cambiaron durante la copia. La importación se detuvo y el origen no se modificó.",
+    "launcherSource.links": "La instancia de origen contiene un enlace donde deberían estar los datos del juego, así que no se siguió.",
+    "launcherSource.notAnInstance": "Esta carpeta es una carpeta de juego, no una instancia que se pueda importar.",
+    "launcherSource.tooMany": "La instancia tiene demasiados archivos o carpetas para copiarla de forma segura.",
+    "launcherSource.noSpace": "No hay espacio libre suficiente para la copia: se necesitan {{needed}} MB y hay {{available}} MB disponibles.",
+    "launcherSource.tooLarge": "La instancia es demasiado grande para copiarla de forma segura (unos {{size}} MB).",
+    "launcherSource.invalidProfile": "No se puede leer el perfil del otro iniciador: {{reason}}",
+    "launcherSource.unavailable": "No se pudo leer un archivo de la instancia de origen: {{reason}}",
+    "launcherSource.dismissFailed": "No se pudo ocultar la sugerencia: {{reason}}",
+    "launcherSource.keptStage": "No se pudo publicar la importación. La copia temporal completa se conservó en {{path}}: {{reason}}",
+    "launcherSource.keptFiles": "Los archivos de la instancia se copiaron, pero la instancia no se pudo registrar. Se conservaron en {{path}}: {{reason}}"
   },
   "errorReasons": {
     "recycle": {

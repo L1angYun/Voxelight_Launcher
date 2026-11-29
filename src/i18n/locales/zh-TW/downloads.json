@@ -32,7 +32,8 @@
       "server-import": "伺服器匯入",
       "server-start": "準備伺服器",
       "default-skin": "角色預覽",
-      "instance-create": "建立實例"
+      "instance-create": "建立實例",
+      "launcher-import": "從其他啟動器匯入"
     },
     "stage": {
       "queued": "等待佇列",
@@ -56,7 +57,8 @@
       "interrupted": "已中斷",
       "unknown": "未知階段",
       "server-jar": "驗證伺服器 JAR",
-      "error": "失敗"
+      "error": "失敗",
+      "launcher-copy": "正在複製其他啟動器的實例"
     }
   },
   "status": {

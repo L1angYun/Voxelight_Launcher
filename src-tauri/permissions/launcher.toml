@@ -119,6 +119,10 @@ commands.allow = [
   "import_local_resources",
   "plan_modrinth_export",
   "export_modrinth_modpack",
+  "list_launcher_sources",
+  "inspect_launcher_source",
+  "import_launcher_instance",
+  "dismiss_launcher_suggestion",
 ]
 
 [[permission]]

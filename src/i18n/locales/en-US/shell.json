@@ -289,7 +289,23 @@
     "instance.recycleUnavailable": "This folder cannot be moved to the Recycle Bin: {{reason}}. Nothing was deleted. Use the separately confirmed permanent delete if you want to remove the folder.",
     "instance.launchBlocked": "This instance cannot be launched. {{reason}}",
     "gameFolder.nested": "A game folder cannot be inside another configured game folder. Choose a separate folder.",
-    "gameFolder.dataDirectory": "The launcher's own data directory cannot be used as a game folder. Choose another folder."
+    "gameFolder.dataDirectory": "The launcher's own data directory cannot be used as a game folder. Choose another folder.",
+    "launcherSource.notFound": "The selected folder does not exist or cannot be read.",
+    "launcherSource.unsupported": "This folder is not a Minecraft game folder or an instance of a supported launcher.",
+    "launcherSource.insideData": "This folder is inside Voxelight's own data folder, so it cannot be used as a source.",
+    "launcherSource.requiresVersion": "The other launcher did not store the Minecraft version. Enter it before importing.",
+    "launcherSource.requiresLoader": "The other launcher did not store the loader or its version. Choose the loader and enter its version before importing.",
+    "launcherSource.changed": "Files in the source instance changed during the copy. The import was stopped and the source was not modified.",
+    "launcherSource.links": "The source instance contains a link where game data should be, so it was not followed.",
+    "launcherSource.notAnInstance": "This folder is a game folder, not an instance that can be imported.",
+    "launcherSource.tooMany": "The instance has too many files or folders to copy safely.",
+    "launcherSource.noSpace": "There is not enough free space for the copy: {{needed}} MB are needed and {{available}} MB are available.",
+    "launcherSource.tooLarge": "The instance is too large to copy safely (about {{size}} MB).",
+    "launcherSource.invalidProfile": "The other launcher's profile cannot be read: {{reason}}",
+    "launcherSource.unavailable": "A file in the source instance could not be read: {{reason}}",
+    "launcherSource.dismissFailed": "The suggestion could not be hidden: {{reason}}",
+    "launcherSource.keptStage": "The import could not be published. The complete staged copy was kept at {{path}}: {{reason}}",
+    "launcherSource.keptFiles": "The instance files were copied but the instance could not be registered. They were kept at {{path}}: {{reason}}"
   },
   "errorReasons": {
     "recycle": {

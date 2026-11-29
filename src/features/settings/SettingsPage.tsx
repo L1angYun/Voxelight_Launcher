@@ -401,6 +401,7 @@ export function SettingsPage({
     onPersistedPatch,
     onError,
     onNotice,
+    onReload: reload,
   };
 
   return (

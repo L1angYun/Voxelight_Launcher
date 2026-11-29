@@ -10,13 +10,13 @@ use tokio::sync::oneshot;
 pub enum PathUse {
     GameDirectory, Java, InstanceIcon, Skin, Background, PresetRead, PresetWrite,
     LocalResources, Datapack, WorldRead, WorldWrite, PackRead, PackWrite, InstanceArchive, Diagnostics,
-    ServerJar, ServerFolder, OptifineInstaller,
+    ServerJar, ServerFolder, OptifineInstaller, LauncherSource,
 }
 
 impl PathUse {
     fn extensions(self) -> &'static [&'static str] {
         match self {
-            Self::GameDirectory | Self::ServerFolder => &[],
+            Self::GameDirectory | Self::ServerFolder | Self::LauncherSource => &[],
             #[cfg(windows)] Self::Java => &["exe"],
             #[cfg(not(windows))] Self::Java => &[],
             Self::InstanceIcon => &["png", "jpg", "jpeg", "webp", "ico"],
@@ -42,7 +42,7 @@ impl PathUse {
 
     fn title(self) -> &'static str {
         match self {
-            Self::GameDirectory => "选择游戏数据目录 / Choose game data directory",
+            Self::GameDirectory => "选择游戏文件夹或其他启动器的实例文件夹 / Choose a game folder or another launcher's instance folder",
             Self::Java => "选择 Java 可执行文件 / Choose Java executable",
             Self::InstanceIcon => "选择实例图标 / Choose instance icon",
             Self::Skin => "选择 Minecraft 皮肤 / Choose Minecraft skin",
@@ -60,11 +60,22 @@ impl PathUse {
             Self::ServerJar => "选择服务端 JAR / Choose server JAR",
             Self::ServerFolder => "选择服务端文件夹 / Choose server folder",
             Self::OptifineInstaller => "选择 OptiFine 安装器 JAR / Choose OptiFine installer JAR",
+            Self::LauncherSource => "选择游戏文件夹或其他启动器的实例文件夹 / Choose a game folder or another launcher's instance folder",
         }
     }
 
     fn resolve(self, value: &Path) -> Result<PathBuf, String> {
         if self == Self::GameDirectory { return Self::game_directory(value); }
+        if self == Self::LauncherSource {
+            // Another launcher's instance folder is any ordinary directory. It is
+            // only ever read, so the picker resolves links the same way the
+            // configured game folder does and never writes to it.
+            let directory = Self::game_directory(value)?;
+            if !directory.is_dir() {
+                return Err("所选路径不是文件夹".into());
+            }
+            return Ok(directory);
+        }
         let path = checked_absolute(value)?;
         let allowed = self.extensions();
         if !allowed.is_empty() && !path.extension().and_then(|ext| ext.to_str())
@@ -261,14 +272,30 @@ impl PathGrants {
         self.peek_at(purpose, value, window.label(), Instant::now())
     }
 
+    /// Approve paths this launcher itself discovered and showed to the user,
+    /// so adding one to the folder list (or importing it) needs no second
+    /// native picker. Such a grant is only minted for the exact paths the scan
+    /// returned; the ordinary save/import checks still validate the path.
+    pub(crate) fn grant_discovered(&self, purpose: PathUse, paths: &[PathBuf], window: &WebviewWindow) -> AppResult<()> {
+        self.insert_all(purpose, paths, window.label(), Instant::now())
+    }
+
     /// Gives back a choice that an action used up but did not complete, so the
     /// user can try again without choosing it again.
     pub(crate) fn restore(&self, purpose: PathUse, path: PathBuf, window: &WebviewWindow) {
-        let _ = self.insert_all(purpose, &[path], window.label(), Instant::now());
+        self.restore_labeled(purpose, path, window.label());
+    }
+
+    pub(crate) fn restore_labeled(&self, purpose: PathUse, path: PathBuf, window: &str) {
+        let _ = self.insert_all(purpose, &[path], window, Instant::now());
     }
 
     pub(crate) fn consume(&self, purpose: PathUse, value: &str, window: &WebviewWindow) -> AppResult<PathBuf> {
-        let paths = self.consume_all(purpose, &[value], window.label(), Instant::now())?;
+        self.consume_labeled(purpose, value, window.label())
+    }
+
+    pub(crate) fn consume_labeled(&self, purpose: PathUse, value: &str, window: &str) -> AppResult<PathBuf> {
+        let paths = self.consume_all(purpose, &[value], window, Instant::now())?;
         Ok(paths.into_iter().next().expect("single approved path"))
     }
 

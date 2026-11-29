@@ -1,17 +1,31 @@
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { pickLauncherPath } from "../../lib/nativePaths";
-import { Folder, FolderOpen, Plus, Trash2 } from "lucide-react";
+import { Folder, FolderOpen, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { Button } from "../../components/ui/Button";
+import { LoadingStatus } from "../../components/ui/LoadingStatus";
+import { ICON } from "../../design/icons";
 import { command, type GameFolder } from "../../lib/launcher";
 import { sameGameFolderPath } from "../../lib/gameFolders";
+import type { LauncherSource } from "../../lib/launcherSources";
+import { errorText } from "../library/utils";
+import { LauncherImportDialog, LauncherSuggestionList, useLauncherSuggestions } from "../library/LauncherSources";
 import type { SettingsSectionProps } from "./types";
 
-export function GameSettings({ config, onChange, onError }: SettingsSectionProps) {
+export function GameSettings({ config, onChange, onError, onNotice, onReload }: SettingsSectionProps) {
   const { t } = useTranslation();
   const folders: GameFolder[] =
     config.gameFolders.length > 0
       ? config.gameFolders
       : [{ path: config.gameDirectory, label: "", active: true }];
+  const suggestions = useLauncherSuggestions(true);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const [initialSource, setInitialSource] = useState<LauncherSource | null>(null);
+  // A configured folder is no longer a suggestion, even while the settings
+  // draft has not been saved yet.
+  const visibleSuggestions = suggestions.items.filter(
+    (item) => !folders.some((folder) => sameGameFolderPath(folder.path, item.source.path)),
+  );
 
   function apply(next: GameFolder[], activePath?: string) {
     const active =
@@ -29,15 +43,9 @@ export function GameSettings({ config, onChange, onError }: SettingsSectionProps
     });
   }
 
-  async function addFolder() {
-    try {
-      const path = await pickLauncherPath("gameDirectory");
-      if (typeof path !== "string") return;
-      if (folders.some((folder) => sameGameFolderPath(folder.path, path))) return;
-      apply([...folders, { path, label: "", active: false }]);
-    } catch (cause) {
-      onError(cause);
-    }
+  function addSource(source: LauncherSource) {
+    if (folders.some((folder) => sameGameFolderPath(folder.path, source.path))) return;
+    apply([...folders, { path: source.path, label: "", active: false }]);
   }
 
   async function openFolder(path: string) {
@@ -111,10 +119,49 @@ export function GameSettings({ config, onChange, onError }: SettingsSectionProps
               </li>
             ))}
           </ul>
-          <Button variant="secondary" icon={<Plus size={15} />} onClick={() => void addFolder()}>
-            {t("settings:game.addFolder")}
-          </Button>
           <p className="vx-muted">{t("settings:game.lastFolderHint")}</p>
+          <div className="vx-action-row">
+            <Button
+              variant="secondary"
+              icon={<Plus size={ICON.sm} />}
+              onClick={() => {
+                setInitialSource(null);
+                setDialogOpen(true);
+              }}
+            >
+              {t("settings:game.addFolder")}
+            </Button>
+          </div>
+          <p className="vx-muted">{t("settings:game.addFolderHint")}</p>
+        </div>
+        <div data-settings-target="launcher-sources" className="vx-launcher-sources-group">
+          <div className="vx-launcher-sources-group__heading">
+            <h3 ref={headingRef} tabIndex={-1}>{t("settings:game.foundOnPc")}</h3>
+            <Button variant="ghost" size="sm" icon={<RefreshCw size={ICON.sm} />} onClick={() => void suggestions.refresh()}>
+              {t("settings:game.rescanSources")}
+            </Button>
+          </div>
+          <p className="vx-muted">{t("settings:game.foundOnPcDescription")}</p>
+          <LoadingStatus active={suggestions.loading}>{t("settings:game.scanningSources")}</LoadingStatus>
+          {suggestions.error ? (
+            <p className="vx-settings-error" role="alert">
+              {errorText(suggestions.error.code, t, suggestions.error.params)}
+            </p>
+          ) : null}
+          {visibleSuggestions.length ? (
+            <LauncherSuggestionList
+              suggestions={visibleSuggestions}
+              onAdd={addSource}
+              onImport={(source) => {
+                setInitialSource(source);
+                setDialogOpen(true);
+              }}
+              onDismiss={(path) => void suggestions.dismiss(path)}
+              fallbackFocus={headingRef}
+            />
+          ) : !suggestions.loading ? (
+            <p className="vx-muted">{t("settings:game.noSourcesFound")}</p>
+          ) : null}
         </div>
         <label className="vx-settings-check" data-settings-target="game-version-isolation">
           <input type="checkbox" aria-label={t("settings:fields.versionIsolation")} checked={config.versionIsolation} onChange={(event) => onChange({ ...config, versionIsolation: event.target.checked })} />
@@ -132,6 +179,19 @@ export function GameSettings({ config, onChange, onError }: SettingsSectionProps
         </div>
         <p className="vx-muted"><Folder size={14} aria-hidden="true" /> {t("settings:game.sharedFilesHint")}</p>
       </section>
+      <LauncherImportDialog
+        open={dialogOpen}
+        onOpenChange={setDialogOpen}
+        autoPick={!initialSource}
+        initialSource={initialSource}
+        configuredFolders={folders.map((folder) => folder.path)}
+        activeFolder={config.gameDirectory}
+        onAddGameFolder={addSource}
+        onImported={async () => {
+          await onReload?.();
+          onNotice("launcherImported");
+        }}
+      />
     </div>
   );
 }

@@ -87,7 +87,8 @@
       "modelName": "模型名稱",
       "permissionTier": "工具權限",
       "proactiveWake": "崩潰主動喚醒診斷",
-      "factoryReset": "還原初始狀態 重設出廠設定"
+      "factoryReset": "還原初始狀態 重設出廠設定",
+      "importLauncher": "匯入、其他啟動器、HMCL、PCL、Prism、MultiMC、Modrinth、CurseForge"
     }
   },
   "generalDescription": "服務認證資訊與可攜式啟動器設定組。",
@@ -218,11 +219,17 @@
     "folderLabel": "資料夾標籤",
     "openFolder": "開啟 {{name}}",
     "removeFolder": "從清單移除 {{name}}",
-    "addFolder": "新增遊戲資料夾",
+    "addFolder": "新增資料夾…",
     "lastFolder": "無法移除最後一個遊戲資料夾",
     "lastFolderHint": "從清單移除資料夾不會刪除其檔案。最後一個遊戲資料夾無法移除。",
     "sharedFilesHint": "函式庫與資源會在各遊戲資料夾內共用。啟用隔離後，存檔、模組與設定會保留在實例資料夾中。",
-    "isolationDescription": "為每個遊戲版本儲存獨立的存檔、模組與設定。"
+    "isolationDescription": "為每個遊戲版本儲存獨立的存檔、模組與設定。",
+    "foundOnPc": "在此電腦上找到",
+    "foundOnPcDescription": "從其他啟動器偵測到的遊戲資料夾和實例。新增 .minecraft 資料夾會就地使用；匯入實例會複製到目前的遊戲資料夾。",
+    "scanningSources": "正在尋找遊戲資料夾和其他啟動器…",
+    "noSourcesFound": "常見位置沒有找到其他啟動器的資料夾。",
+    "addFolderHint": "新增 .minecraft 資料夾會就地使用；新增其他啟動器的實例資料夾會複製匯入。",
+    "rescanSources": "重新掃描"
   },
   "javaDescription": "設定新實例共用的執行環境與啟動預設值。",
   "java": {
@@ -322,7 +329,8 @@
     "mcpStarted": "本機 MCP 服務已在 127.0.0.1:{{port}} 啟動。",
     "mcpStopped": "本機 MCP 服務已停止。",
     "mcpTokenRotated": "MCP 存取權杖已輪替，請更新已連線用戶端中的權杖。",
-    "mcpConfigCopied": "MCP 用戶端設定 JSON 已複製至剪貼簿。"
+    "mcpConfigCopied": "MCP 用戶端設定 JSON 已複製至剪貼簿。",
+    "launcherImported": "已從其他啟動器匯入實例。"
   },
   "assistant": {
     "description": "使用你自己的 AI API Key 設定 Lumen，或透過僅限本機的 MCP 服務開放啟動器工具。在完成設定之前，Lumen 不會出現在啟動器的任何其他位置。",

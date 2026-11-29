@@ -437,5 +437,71 @@
     "invalidMainClass": "版本配置的主类格式无效。请重新安装此版本。",
     "loaderDamaged": "加载器配置已损坏。请在启动器中重新安装同一加载器。",
     "metadataInvalid": "无法读取或校验版本配置。请重新安装此版本。"
+  },
+  "launcherSources": {
+    "title": "从其他启动器带入实例",
+    "description": "选择一个 .minecraft 游戏文件夹就地使用，或选择 Prism Launcher、MultiMC、Modrinth App、CurseForge 应用中的实例文件夹，复制导入为新实例。",
+    "fromAnotherLauncher": "从其他启动器导入…",
+    "chooseFolder": "选择文件夹…",
+    "scanning": "正在查找游戏文件夹和其他启动器…",
+    "inspecting": "正在读取所选文件夹…",
+    "noneFound": "常见位置没有找到其他启动器的文件夹。请手动选择一个文件夹。",
+    "addFolder": "添加游戏文件夹",
+    "importCopy": "复制导入",
+    "dismiss": "不再提示 {{name}}",
+    "detectedRuntime": "Minecraft {{version}}，{{loader}}",
+    "instanceName": "实例名称",
+    "usedInPlace": "添加不会复制或移动任何文件。",
+    "copyExplain": "只会复制 mods、config、资源包、光影包、存档、options.txt 和 servers.dat。其他启动器中的实例不会被改动。",
+    "confirmImport": "要把 {{launcher}} 中的“{{name}}”导入为新的独立实例吗？源实例只会被读取，不会发生任何变化。",
+    "confirmImportTitle": "导入此实例？",
+    "imported": "已导入“{{name}}”",
+    "minecraftVersionLabel": "Minecraft 版本",
+    "minecraftVersionPlaceholder": "例如 1.21.1",
+    "loaderLabel": "加载器",
+    "loaderVersionLabel": "加载器版本",
+    "loaderVersionPlaceholder": "其他启动器中显示的加载器版本",
+    "emptyTitle": "把已有实例带过来",
+    "emptyDescription": "Voxelight 可以就地使用其他启动器的 .minecraft 文件夹，也可以从 Prism Launcher、MultiMC、Modrinth App 或 CurseForge 应用复制实例。",
+    "kinds": {
+      "gameFolder": "Minecraft 游戏文件夹",
+      "prism": "Prism Launcher 实例",
+      "multiMc": "MultiMC 实例",
+      "modrinth": "Modrinth App 配置",
+      "curseforge": "CurseForge 应用实例",
+      "other": "其他启动器实例"
+    },
+    "origins": {
+      "official": "官方启动器",
+      "tlauncher": "TLauncher",
+      "hmcl": "HMCL",
+      "hmclConfig": "HMCL 设置中指定的位置",
+      "prism": "Prism Launcher",
+      "modrinth": "Modrinth App",
+      "curseforge": "CurseForge 应用",
+      "other": "其他启动器"
+    },
+    "warnings": {
+      "linksSkipped": "已跳过源实例中的链接，其目标未被复制。",
+      "unsupportedComponents": "其他启动器中的部分加载器组件无法识别，启动后请检查实例。",
+      "other": "导入完成，但有一条警告。"
+    },
+    "importReview": "导入…",
+    "chooseLoader": "选择加载器",
+    "manualFieldsExplain": "其他启动器没有保存加载器信息。请按照该启动器显示的内容填写 Minecraft 版本、加载器和加载器版本。",
+    "emptyFolderExplain": "此文件夹为空。Voxelight 会在这里安装新版本。",
+    "missingVersionsExplain": "这里没有找到已安装的版本。如果这是某个实例的 .minecraft 文件夹，请改为选择它上层的实例文件夹。",
+    "alreadyListed": "此文件夹已在游戏文件夹列表中。",
+    "activeFolder": "这是当前活动的游戏文件夹。",
+    "confirmImportManual": "要把“{{name}}”作为 Minecraft {{version}}（{{loader}}）导入吗？源实例只会被读取，不会发生任何变化。",
+    "versionFolders_other": "找到 {{count}} 个版本文件夹",
+    "gameFolderExplain_other": "找到 {{count}} 个版本文件夹。此文件夹将就地使用，文件仍留在原处。",
+    "importedFiles_other": "已复制 {{count}} 个文件（{{size}}）。",
+    "launcherNames": {
+      "prism": "Prism Launcher",
+      "multiMc": "MultiMC",
+      "modrinth": "Modrinth App",
+      "curseforge": "CurseForge"
+    }
   }
 }

@@ -32,7 +32,8 @@
       "server-import": "Импорт сервера",
       "server-start": "Подготовка сервера",
       "default-skin": "Предпросмотр персонажа",
-      "instance-create": "Создание экземпляра"
+      "instance-create": "Создание экземпляра",
+      "launcher-import": "Импорт из другого лаунчера"
     },
     "stage": {
       "queued": "В очереди",
@@ -56,7 +57,8 @@
       "interrupted": "Прервано",
       "unknown": "Неизвестный этап",
       "server-jar": "Проверка JAR сервера",
-      "error": "Ошибка"
+      "error": "Ошибка",
+      "launcher-copy": "Копирование экземпляра другого лаунчера"
     }
   },
   "status": {

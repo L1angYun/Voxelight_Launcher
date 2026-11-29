@@ -79,6 +79,15 @@ pub(crate) const GAME_FOLDER_INVALID_PATH: &str = "invalidPath";
 pub(crate) const GAME_FOLDER_OPEN_FAILED: &str = "openFailed";
 pub(crate) const GAME_FOLDER_NESTED: &str = "gameFolder.nested";
 pub(crate) const GAME_FOLDER_DATA_DIRECTORY: &str = "gameFolder.dataDirectory";
+/// Bringing instances over from another launcher. Each code names a reason the
+/// import dialog can explain before anything is copied.
+pub(crate) const LAUNCHER_SOURCE_NO_SPACE: &str = "launcherSource.noSpace";
+pub(crate) const LAUNCHER_SOURCE_TOO_LARGE: &str = "launcherSource.tooLarge";
+pub(crate) const LAUNCHER_SOURCE_INVALID_PROFILE: &str = "launcherSource.invalidProfile";
+pub(crate) const LAUNCHER_SOURCE_UNAVAILABLE: &str = "launcherSource.unavailable";
+pub(crate) const LAUNCHER_SOURCE_DISMISS_FAILED: &str = "launcherSource.dismissFailed";
+pub(crate) const LAUNCHER_SOURCE_KEPT_STAGE: &str = "launcherSource.keptStage";
+pub(crate) const LAUNCHER_SOURCE_KEPT_FILES: &str = "launcherSource.keptFiles";
 pub(crate) const INSTANCE_SHARED_ROOT: &str = "instance.sharedRootRequired";
 pub(crate) const INSTANCE_DELETE_CONFIRM_REQUIRED: &str = "instance.deleteConfirmRequired";
 /// Followed by the names of the instances that inherit from the folder, one
@@ -132,6 +141,11 @@ impl From<&str> for AppError {
     }
 }
 
+fn megabytes(value: &str) -> u64 {
+    let bytes = value.trim().parse::<u64>().unwrap_or(0);
+    bytes.saturating_add(1024 * 1024 - 1) / (1024 * 1024)
+}
+
 pub fn expected(detail: impl Into<String>) -> AppError {
     let detail = detail.into();
     if crate::network::Error::is_code(&detail) {
@@ -159,6 +173,61 @@ pub fn expected(detail: impl Into<String>) -> AppError {
             | INSTANCE_ISOLATION_COPY_ONLY
     ) {
         return AppError::new(detail);
+    }
+    if matches!(
+        detail.as_str(),
+        crate::adopt::SOURCE_NOT_FOUND
+            | crate::adopt::SOURCE_UNSUPPORTED
+            | crate::adopt::SOURCE_INSIDE_DATA
+            | crate::adopt::SOURCE_REQUIRES_VERSION
+            | crate::adopt::SOURCE_REQUIRES_LOADER_VERSION
+            | crate::adopt::SOURCE_CHANGED
+            | crate::adopt::SOURCE_LINKS
+            | crate::adopt::SOURCE_NOT_INSTANCE
+            | crate::adopt::SOURCE_TOO_MANY
+    ) {
+        return AppError::new(detail);
+    }
+    if let Some(rest) = detail.strip_prefix(crate::adopt::SOURCE_NO_SPACE_PREFIX) {
+        let (needed, available) = rest.split_once('\t').unwrap_or((rest, "0"));
+        return AppError::new(LAUNCHER_SOURCE_NO_SPACE)
+            .with_param("needed", megabytes(needed))
+            .with_param("available", megabytes(available))
+            .with_detail(detail);
+    }
+    if let Some(size) = detail.strip_prefix(crate::adopt::SOURCE_TOO_LARGE_PREFIX) {
+        return AppError::new(LAUNCHER_SOURCE_TOO_LARGE)
+            .with_param("size", megabytes(size))
+            .with_detail(detail);
+    }
+    if let Some(reason) = detail.strip_prefix(crate::adopt::SOURCE_INVALID_PROFILE_PREFIX) {
+        return AppError::new(LAUNCHER_SOURCE_INVALID_PROFILE)
+            .with_param("reason", reason.trim())
+            .with_detail(detail);
+    }
+    if let Some(reason) = detail.strip_prefix(crate::adopt::SOURCE_UNAVAILABLE_PREFIX) {
+        return AppError::new(LAUNCHER_SOURCE_UNAVAILABLE)
+            .with_param("reason", reason.trim())
+            .with_detail(detail);
+    }
+    if let Some(rest) = detail.strip_prefix(crate::adopt::SOURCE_DISMISS_FAILED_PREFIX) {
+        return AppError::new(LAUNCHER_SOURCE_DISMISS_FAILED)
+            .with_param("reason", rest.trim())
+            .with_detail(detail);
+    }
+    if let Some(rest) = detail.strip_prefix(crate::adopt::SOURCE_KEPT_STAGE_PREFIX) {
+        let (path, reason) = rest.split_once(crate::adopt::SOURCE_KEPT_SEPARATOR).unwrap_or((rest, ""));
+        return AppError::new(LAUNCHER_SOURCE_KEPT_STAGE)
+            .with_param("path", path.trim())
+            .with_param("reason", reason.trim())
+            .with_detail(detail);
+    }
+    if let Some(rest) = detail.strip_prefix(crate::adopt::SOURCE_KEPT_FILES_PREFIX) {
+        let (path, reason) = rest.split_once(crate::adopt::SOURCE_KEPT_SEPARATOR).unwrap_or((rest, ""));
+        return AppError::new(LAUNCHER_SOURCE_KEPT_FILES)
+            .with_param("path", path.trim())
+            .with_param("reason", reason.trim())
+            .with_detail(detail);
     }
     if let Some(names) = detail.strip_prefix(INSTANCE_DELETE_DEPENDANTS_PREFIX) {
         let names: Vec<&str> = names.lines().filter(|name| !name.trim().is_empty()).collect();
@@ -1099,5 +1168,53 @@ mod tests {
 
         let artifact = expected(format!("{LOADER_ARTIFACT_MISSING_PREFIX}client-srg.jar；请重新安装对应加载器"));
         assert_eq!(artifact.code, "version.loaderArtifactMissing");
+    }
+
+    #[test]
+    fn r10_other_launcher_sources_have_translatable_codes() {
+        use crate::adopt::{
+            SOURCE_CHANGED, SOURCE_DISMISS_FAILED_PREFIX, SOURCE_INSIDE_DATA, SOURCE_INVALID_PROFILE_PREFIX,
+            SOURCE_KEPT_FILES_PREFIX, SOURCE_KEPT_SEPARATOR, SOURCE_KEPT_STAGE_PREFIX, SOURCE_LINKS,
+            SOURCE_NO_SPACE_PREFIX, SOURCE_NOT_FOUND, SOURCE_NOT_INSTANCE, SOURCE_REQUIRES_LOADER_VERSION,
+            SOURCE_REQUIRES_VERSION, SOURCE_TOO_LARGE_PREFIX, SOURCE_TOO_MANY, SOURCE_UNAVAILABLE_PREFIX,
+            SOURCE_UNSUPPORTED,
+        };
+        for (detail, code) in [
+            (SOURCE_NOT_FOUND, "launcherSource.notFound"),
+            (SOURCE_UNSUPPORTED, "launcherSource.unsupported"),
+            (SOURCE_INSIDE_DATA, "launcherSource.insideData"),
+            (SOURCE_REQUIRES_VERSION, "launcherSource.requiresVersion"),
+            (SOURCE_REQUIRES_LOADER_VERSION, "launcherSource.requiresLoader"),
+            (SOURCE_CHANGED, "launcherSource.changed"),
+            (SOURCE_LINKS, "launcherSource.links"),
+            (SOURCE_NOT_INSTANCE, "launcherSource.notAnInstance"),
+            (SOURCE_TOO_MANY, "launcherSource.tooMany"),
+        ] {
+            assert_eq!(expected(detail).code, code, "{detail}");
+        }
+        let no_space = expected(format!("{SOURCE_NO_SPACE_PREFIX}{}\t{}", 300 * 1024 * 1024, 100 * 1024 * 1024));
+        assert_eq!(no_space.code, LAUNCHER_SOURCE_NO_SPACE);
+        assert_eq!(no_space.params["needed"], 300);
+        assert_eq!(no_space.params["available"], 100);
+        let large = expected(format!("{SOURCE_TOO_LARGE_PREFIX}{}", 40 * 1024 * 1024));
+        assert_eq!(large.code, LAUNCHER_SOURCE_TOO_LARGE);
+        assert_eq!(large.params["size"], 40);
+        let profile = expected(format!("{SOURCE_INVALID_PROFILE_PREFIX}missing net.minecraft"));
+        assert_eq!(profile.code, LAUNCHER_SOURCE_INVALID_PROFILE);
+        assert_eq!(profile.params["reason"], "missing net.minecraft");
+        let unavailable = expected(format!("{SOURCE_UNAVAILABLE_PREFIX}Access is denied."));
+        assert_eq!(unavailable.code, LAUNCHER_SOURCE_UNAVAILABLE);
+        let dismiss = expected(format!("{SOURCE_DISMISS_FAILED_PREFIX}Access is denied."));
+        assert_eq!(dismiss.code, LAUNCHER_SOURCE_DISMISS_FAILED);
+        let stage = expected(format!(
+            "{SOURCE_KEPT_STAGE_PREFIX} C:\\stage{SOURCE_KEPT_SEPARATOR}occupied"
+        ));
+        assert_eq!(stage.code, LAUNCHER_SOURCE_KEPT_STAGE);
+        assert_eq!(stage.params["path"], "C:\\stage");
+        let files = expected(format!(
+            "{SOURCE_KEPT_FILES_PREFIX} C:\\kept{SOURCE_KEPT_SEPARATOR}state changed"
+        ));
+        assert_eq!(files.code, LAUNCHER_SOURCE_KEPT_FILES);
+        assert_eq!(files.params["path"], "C:\\kept");
     }
 }

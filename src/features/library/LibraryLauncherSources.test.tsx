@@ -1,0 +1,242 @@
+// @vitest-environment jsdom
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { I18nextProvider } from "react-i18next";
+import { createLauncherI18n } from "../../i18n";
+import { command, defaults, type Bootstrap } from "../../lib/launcher";
+import type { LauncherSuggestion } from "../../lib/launcherSources";
+import type { LauncherContextValue } from "../../app/controller/types";
+import { resetViewState } from "../../app/viewState";
+import { ConfirmContext, type ConfirmFn } from "../../components/ui/ConfirmDialog";
+import { LibraryPage } from "./LibraryPage";
+
+const commandMock = vi.mocked(command);
+const saveConfig = vi.fn(async (next) => next);
+const confirmMock = vi.fn<ConfirmFn>(async () => true);
+let mockLauncher: LauncherContextValue;
+let root: Root;
+let container: HTMLDivElement;
+
+vi.mock("../../lib/launcher", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../lib/launcher")>()),
+  command: vi.fn(),
+  desktop: true,
+}));
+vi.mock("../../app/controller/LauncherProvider", () => ({
+  useLauncher: () => mockLauncher,
+}));
+vi.mock("../../app/AppearanceProvider", () => ({
+  useAppearance: () => ({ effects: "lite", reducedMotion: true, reducedTransparency: false, highContrast: false }),
+}));
+vi.mock("../../visual/glass/GlassSystem", () => ({
+  GlassSurface: ({ children, className }: { children: React.ReactNode; className?: string }) => createElement("div", { className }, children),
+}));
+vi.mock("../../visual/overture/OvertureProvider", () => ({
+  useOverture: () => ({ current: null, playing: false, reducedMotion: false, soundEnabled: false, play: vi.fn(), dismiss: vi.fn() }),
+}));
+
+const official: LauncherSuggestion = {
+  origin: "official",
+  source: {
+    path: "E:\\AppData\\.minecraft",
+    kind: "gameFolder",
+    label: ".minecraft",
+    gameDataPath: "E:\\AppData\\.minecraft",
+    gameVersion: null,
+    loader: null,
+    loaderVersion: null,
+    versionCount: 3,
+    empty: false,
+    requiresVersion: false,
+    importable: false,
+    warnings: [],
+  },
+};
+
+const prism: LauncherSuggestion = {
+  origin: "prism",
+  source: {
+    path: "E:\\AppData\\PrismLauncher\\instances\\Adopted",
+    kind: "prism",
+    label: "Adopted",
+    gameDataPath: "E:\\AppData\\PrismLauncher\\instances\\Adopted\\.minecraft",
+    gameVersion: "1.21.1",
+    loader: "fabric",
+    loaderVersion: "0.16.9",
+    versionCount: 0,
+    empty: false,
+    requiresVersion: false,
+    importable: true,
+    warnings: [],
+  },
+};
+
+const importedInstance = {
+  id: "imported",
+  name: "Adopted",
+  versionId: "Adopted",
+  gameDirectory: "E:\\Game\\versions\\Adopted",
+  createdAt: "2026-11-27T08:00:00Z",
+  category: "整合包",
+  notes: "",
+  totalPlayTime: 0,
+  loader: "fabric",
+  loaderVersion: "0.16.9",
+  kind: "version" as const,
+  gameFolder: "E:\\Game",
+  isolated: true,
+};
+
+function fixture(): LauncherContextValue {
+  const config = { ...defaults, gameDirectory: "E:\\Game", gameFolders: [{ path: "E:\\Game", label: "", active: true }] };
+  const data: Bootstrap = { config, accounts: [], instances: [], installedVersions: [], capabilities: {} };
+  return {
+    bootstrapped: true,
+    data,
+    config,
+    manifest: null,
+    activeAccount: undefined,
+    accountAppearance: { profile: null, setProfile: vi.fn(), skinUrl: undefined, model: "auto", capeUrl: undefined, hasAccountSkin: false, loading: false, error: "", refresh: vi.fn() },
+    selectedInstance: undefined,
+    selectedVersion: undefined,
+    selectedVersionId: "",
+    selectedRunningGame: undefined,
+    running: [],
+    preparing: false,
+    progress: null,
+    resourceProgress: null,
+    logs: [],
+    busy: "",
+    notice: null,
+    gamePid: undefined,
+    reload: vi.fn(async () => {}),
+    saveConfig,
+    setTourCompleted: vi.fn(async (completed) => ({ ...defaults, tourCompleted: completed })),
+    setConfig: vi.fn(),
+    selectInstance: vi.fn(),
+    selectVersion: vi.fn(),
+    launch: vi.fn(async () => {}),
+    launchMultiplayer: vi.fn(async () => {}),
+    stop: vi.fn(async () => {}),
+    cancelPreparation: vi.fn(async () => {}),
+    run: vi.fn(async (_key, action) => action()),
+    dismissNotice: vi.fn(),
+  };
+}
+
+async function render() {
+  const i18n = createLauncherI18n("en-US", "en-US");
+  await i18n.initPromise;
+  await act(async () => root.render(createElement(I18nextProvider, { i18n },
+    createElement(ConfirmContext.Provider, { value: confirmMock }, createElement(LibraryPage)))));
+}
+
+async function settle() {
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+}
+
+function button(label: string): HTMLButtonElement {
+  const found = Array.from(container.querySelectorAll<HTMLButtonElement>("button"))
+    .find((candidate) => candidate.textContent?.trim() === label || candidate.getAttribute("aria-label") === label);
+  if (!found) throw new Error(`Missing button: ${label}`);
+  return found;
+}
+
+beforeEach(() => {
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  resetViewState();
+  mockLauncher = fixture();
+  root = createRoot(container = document.createElement("div"));
+  document.body.append(container);
+  saveConfig.mockClear();
+  commandMock.mockReset();
+  commandMock.mockImplementation(async (name) => {
+    if (name === "list_launcher_sources") return [official];
+    if (name === "dismiss_launcher_suggestion") return undefined;
+    if (name === "list_hidden_instances") return [];
+    if (name === "choose_launcher_path") return null;
+    if (name === "set_active_game_folder") return mockLauncher.config;
+    if (name === "import_launcher_instance") {
+      return { instance: importedInstance, copiedFiles: 1, copiedBytes: 2048, warnings: ["linksSkipped"] };
+    }
+    throw new Error(`unexpected command ${name}`);
+  });
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  container.remove();
+});
+
+describe("the empty library", () => {
+  it("lists game folders found on this PC and adds one by using it in place and activating it", async () => {
+    let scans = 0;
+    commandMock.mockImplementation(async (name) => {
+      if (name === "list_launcher_sources") {
+        scans += 1;
+        return scans === 1 ? [official] : [];
+      }
+      if (name === "set_active_game_folder") return { ...mockLauncher.config, gameDirectory: official.source.path };
+      if (name === "list_hidden_instances") return [];
+      if (name === "choose_launcher_path") return null;
+      throw new Error(`unexpected command ${name}`);
+    });
+    await render();
+    await settle();
+    expect(container.textContent).toContain("Bring your instances with you");
+    expect(container.textContent).toContain("Version folders found: 3");
+    expect(container.textContent).toContain("Minecraft game folder");
+    expect(container.textContent).not.toContain("·");
+    await act(async () => button("Add game folder").click());
+    await settle();
+    expect(saveConfig).toHaveBeenCalledWith(expect.objectContaining({
+      gameFolders: expect.arrayContaining([
+        expect.objectContaining({ path: official.source.path, active: false }),
+      ]),
+    }), { preserveAppearance: true });
+    // From the empty Library the added folder becomes active so its instances
+    // replace the empty state, and the list is rescanned so the row disappears.
+    expect(commandMock).toHaveBeenCalledWith("set_active_game_folder", { path: official.source.path });
+    expect(scans).toBeGreaterThanOrEqual(2);
+    expect(container.textContent).not.toContain("Add game folder");
+  });
+
+  it("keeps the result view open when an import has warnings", async () => {
+    commandMock.mockImplementation(async (name) => {
+      if (name === "list_launcher_sources") return [prism];
+      if (name === "list_hidden_instances") return [];
+      if (name === "choose_launcher_path") return null;
+      if (name === "import_launcher_instance") {
+        return { instance: importedInstance, copiedFiles: 1, copiedBytes: 2048, warnings: ["linksSkipped"] };
+      }
+      throw new Error(`unexpected command ${name}`);
+    });
+    await render();
+    await settle();
+    await act(async () => button("Import…").click());
+    await settle();
+    await act(async () => button("Import as a copy").click());
+    await settle();
+    expect(container.textContent).toContain("“Adopted” was imported");
+    expect(container.textContent).toContain("Links inside the source instance were skipped");
+    expect(container.textContent).toContain("Copied 1 file (2 KiB).");
+    const dialog = container.querySelector<HTMLDialogElement>("dialog.vx-launcher-import-dialog")!;
+    const close = dialog.querySelector<HTMLButtonElement>(".vx-dialog__footer button")!;
+    await act(async () => close.click());
+    await settle();
+    expect(dialog.hasAttribute("open")).toBe(false);
+  });
+
+  it("opens the same picker from the empty state", async () => {
+    await render();
+    await settle();
+    await act(async () => button("From another launcher…").click());
+    await settle();
+    expect(container.textContent).toContain("Bring over another launcher's instances");
+  });
+});

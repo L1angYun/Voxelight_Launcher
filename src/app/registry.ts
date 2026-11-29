@@ -98,6 +98,7 @@ export const downloadKindRegistry = createRegistry([
   { id: "server-start", labelKey: "tasks.kind.server-start" },
   { id: "default-skin", labelKey: "tasks.kind.default-skin" },
   { id: "instance-create", labelKey: "tasks.kind.instance-create" },
+  { id: "launcher-import", labelKey: "tasks.kind.launcher-import" },
   { id: "unknown", labelKey: "tasks.kind.unknown" },
 ] as const);
 
@@ -116,6 +117,7 @@ export const downloadStageRegistry = createRegistry([
   { id: "resource-plan", labelKey: "tasks.stage.resource-plan" },
   { id: "resource-download", labelKey: "tasks.stage.resource-download" },
   { id: "resource-commit", labelKey: "tasks.stage.resource-commit" },
+  { id: "launcher-copy", labelKey: "tasks.stage.launcher-copy" },
   { id: "complete", labelKey: "tasks.stage.complete" },
   { id: "paused", labelKey: "tasks.stage.paused" },
   { id: "failed", labelKey: "tasks.stage.failed" },

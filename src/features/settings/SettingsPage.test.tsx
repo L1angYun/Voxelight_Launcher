@@ -291,6 +291,20 @@ beforeEach(() => {
       return typeof picked === "string" ? [picked] : picked;
     }
     if (name === "get_service_status") return { curseforgeConfigured: false };
+    if (name === "list_launcher_sources") return [];
+    if (name === "inspect_launcher_source") return {
+      path: args?.path,
+      kind: "gameFolder",
+      label: "ChangedFixture",
+      gameDataPath: args?.path,
+      gameVersion: null,
+      loader: null,
+      loaderVersion: null,
+      versionCount: 2,
+      requiresVersion: false,
+      importable: false,
+      warnings: [],
+    };
     if (name === "set_service_secret") return Boolean(args?.secret);
     if (name === "get_assistant_status") return {
       apiKeyConfigured: false,
@@ -546,6 +560,7 @@ describe("global settings", () => {
     mocks.open.mockResolvedValue("C:\\ChangedFixture");
     await render();
     await click("Game");
+    await click("Add folder…");
     await click("Add game folder");
     await act(async () => container.querySelector<HTMLInputElement>('input[aria-label="Version isolation"]')!.click());
     await fill("Game window width", "1600");
