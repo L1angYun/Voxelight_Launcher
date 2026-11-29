@@ -280,10 +280,13 @@ async function keyboardReach(page: Page, selector: string) {
 nativeTest("R2-04 current accounts and selected instances expose their state on keyboard targets", async ({ page }, info) => {
   await page.setViewportSize({ width: 1440, height: 930 });
   await prepare(page, "light", false);
+  const secondRecent = page.locator('.vx-recent-card[data-instance-id="fixture-world-002"]');
+  await secondRecent.click();
+  await expect(page.locator(".vx-home__console-name")).toHaveText("合成测试世界 002");
   const recent = page.locator('.vx-recent-card[data-instance-id="fixture-world"]');
   await recent.click();
-  await expect(recent).toHaveAttribute("aria-current", "true");
-  await expect(recent).not.toHaveAttribute("aria-pressed", /.+/);
+  await expect(page.locator(".vx-home__console-name")).toHaveText("合成测试世界");
+  await expect(secondRecent).not.toHaveAttribute("aria-pressed", /.+/);
   await navigate(page, "library");
   const card = '.vx-instance-card[data-instance-id="fixture-world"] .vx-instance-card__select';
   await keyboardReach(page, card);

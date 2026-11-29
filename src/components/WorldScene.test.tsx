@@ -18,7 +18,7 @@ const media = new Map<string, { matches: boolean; listeners: Set<() => void> }>(
 const inputs = { phase: "idle" as const, fraction: null, page: "home" as const, scene: "horizon" as const, material: "lattice" as const };
 function renderer() {
   return { capabilities: { webgl2: true as const, floatTargets: true }, material: "solid" as const,
-    melt: 0, press: vi.fn(), release: vi.fn(), shock: vi.fn(),
+    melt: 0, frontMax: 165, press: vi.fn(), release: vi.fn(), shock: vi.fn(),
     resize: vi.fn(), setTier: vi.fn(), setPalette: vi.fn(), setAnchor: vi.fn(), setPointer: vi.fn(),
     draw: vi.fn((_frame: any, _dt: number): WorldDrawMetrics => ({ cpuMs: 2, gpuMs: null, submitted: true, pointsSubmitted: true })),
     pollFrameComplete: vi.fn(() => true), dispose: vi.fn() };
@@ -491,4 +491,73 @@ it("disables pointer picking and hover highlight on non-home pages and restores 
   await render({ page: "home", paused: false });
   await pointer("pointermove", blank, { clientX: 520, clientY: 360 });
   expect(fake.setPointer).toHaveBeenLastCalledWith(expect.any(Array));
+});
+
+it("keeps the Home canvas data-world-reveal='hidden' until an anchored frame is submitted", async () => {
+  await render({ reducedMotion: true, page: "home" });
+  expect(scene().dataset.worldReveal).toBe("hidden");
+
+  const anchor = document.createElement("div");
+  anchor.dataset.worldAnchor = "";
+  anchor.getBoundingClientRect = () => new DOMRect(600, 400, 4, 4);
+  document.body.append(anchor);
+  try {
+    await act(async () => window.dispatchEvent(new Event("vx:world-anchor")));
+    expect(scene().dataset.worldReveal).toBe("shown");
+  } finally {
+    anchor.remove();
+  }
+});
+
+it("gates world hover to blank world outside [data-no-world-hover] zones and clears on blur or pointerout", async () => {
+  await render({ page: "home" });
+  const noHover = document.createElement("div");
+  noHover.setAttribute("data-no-world-hover", "");
+  const consoleBox = document.createElement("div");
+  consoleBox.className = "vx-home__stage";
+  consoleBox.setAttribute("data-no-world-hover", "");
+  const toastBox = document.createElement("div");
+  toastBox.className = "vx-toast-host";
+  toastBox.setAttribute("data-no-world-hover", "");
+  const recentBox = document.createElement("div");
+  recentBox.className = "vx-home__recent";
+  recentBox.setAttribute("data-no-world-hover", "");
+  const charCol = document.createElement("div");
+  charCol.className = "vx-home__char-col";
+  charCol.setAttribute("data-no-world-hover", "");
+  noHover.append(consoleBox, toastBox, recentBox, charCol);
+  document.body.append(noHover);
+
+  try {
+    for (const el of [consoleBox, toastBox, recentBox, charCol]) {
+      fake.setPointer.mockClear();
+      await act(async () => el.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: 300, clientY: 300, pointerType: "mouse" })));
+      expect(fake.setPointer).toHaveBeenLastCalledWith(null);
+    }
+
+    fake.setPointer.mockClear();
+    await act(async () => target().dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: 900, clientY: 250, pointerType: "mouse" })));
+    expect(fake.setPointer).toHaveBeenLastCalledWith(expect.any(Array));
+
+    fake.setPointer.mockClear();
+    await act(async () => window.dispatchEvent(new MouseEvent("pointerout", { bubbles: true, relatedTarget: null })));
+    expect(fake.setPointer).toHaveBeenCalledWith(null);
+
+    await act(async () => target().dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: 900, clientY: 250, pointerType: "mouse" })));
+    fake.setPointer.mockClear();
+    await act(async () => window.dispatchEvent(new FocusEvent("blur")));
+    expect(fake.setPointer).toHaveBeenCalledWith(null);
+
+    // Suppress hover for 1000 ms after returning from preparing/running to idle.
+    await render({ page: "home", phase: "preparing", fraction: .2 });
+    await render({ page: "home", phase: "idle", fraction: null });
+    fake.setPointer.mockClear();
+    await act(async () => target().dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: 900, clientY: 250, pointerType: "mouse" })));
+    expect(fake.setPointer).toHaveBeenLastCalledWith(null);
+    now += 1050;
+    await act(async () => target().dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: 900, clientY: 250, pointerType: "mouse" })));
+    expect(fake.setPointer).toHaveBeenLastCalledWith(expect.any(Array));
+  } finally {
+    noHover.remove();
+  }
 });

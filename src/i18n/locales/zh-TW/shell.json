@@ -110,11 +110,14 @@
   "notifications": {
     "auth.required": "先選擇一個角色，再啟動遊戲。",
     "instance.required": "先選擇或建立一個實例。",
-    "game.launched": "遊戲已啟動。",
-    "game.stopped": "遊戲已結束。",
+    "game.launched": "遊戲已啟動",
+    "game.launchedNamed": "{{name}} 已啟動",
+    "game.stopped": "遊戲已結束",
     "game.stopRequested": "已請求結束遊戲，處理程序仍在結束中。",
     "game.notRunning": "找不到符合目前選擇的執行中遊戲。",
-    "game.exited": "遊戲已結束（結束碼 {{code}}）。",
+    "game.exited": "遊戲已結束（結束碼 {{code}}）",
+    "game.exitedNamed": "{{name}} 已結束",
+    "game.crashed": "{{name}} 異常結束（結束碼 {{code}}）",
     "preparation.cancelRequested": "已請求取消準備任務。",
     "versions.unavailable": "無法取得版本清單，請檢查網路後重試。",
     "instance.installed": "實例已安裝完成。"

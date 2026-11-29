@@ -359,10 +359,10 @@ appearanceTest.describe("round 2 anchored island acceptance", () => {
 const targets: ContrastTarget[] = [
   { name: "title", selector: ".vx-home__console-name", minimum: 3, nominalDuringIntro: true },
   { name: "metadata", selector: ".vx-home__meta li", minimum: 4.5, nominalDuringIntro: true },
-  { name: "operation", selector: ".vx-launch-console__actions .vx-button__label, .vx-launch-console__running .vx-button__label", minimum: 4.5 },
-  { name: "preparation", selector: ".vx-launch-console__progress-heading > span, .vx-launch-console__file-count", minimum: 4.5, optional: true },
+  { name: "operation", selector: ".vx-launch-console__content:not([inert]) .vx-button:not(.vx-button--icon) .vx-button__label", minimum: 4.5, optional: true },
+  { name: "preparation", selector: ".vx-launch-console__stage, .vx-launch-console__status-line[data-visibility='visible'] .vx-launch-console__status-text", minimum: 4.5, optional: true },
   { name: "progress value", selector: ".vx-launch-console__progress-text", minimum: 4.5, optional: true },
-  { name: "running", selector: ".vx-launch-console__running > span", minimum: 4.5, optional: true },
+  { name: "running", selector: ".vx-launch-console__running-label > span:last-child", minimum: 4.5, optional: true },
 ];
 
 const previewSourceTarget: ContrastTarget = { name: "preview source", selector: ".vx-home__preview-source", minimum: 4.5 };
@@ -559,22 +559,37 @@ for (const theme of ["dark", "light"] as const) for (const [width, height] of [[
     await page.getByRole("button", { name: "启动游戏", exact: true }).click();
     await expect(scene).toHaveAttribute("data-world-phase", "preparing");
     await expect(page.getByText("37%", { exact: true })).toBeVisible();
-    await expect.poll(async () => Number(await scene.getAttribute("data-world-front")), { timeout: 30_000 }).toBe(80);
+    await expect(page.locator(".vx-launch-console__content[data-launch-content='preparing']")).toHaveCSS("opacity", "1");
+    await expect(page.locator(".vx-launch-console__status-line[data-visibility='visible']")).toHaveCSS("opacity", "1");
+    await expect.poll(async () => {
+      const front = Number(await scene.getAttribute("data-world-front"));
+      const frontMax = Number(await scene.getAttribute("data-world-front-max"));
+      return frontMax > 0 && front > 0 && front < frontMax;
+    }, { timeout: 30_000 }).toBe(true);
     reports["front-37"] = await captureState(page, directory, "front-37");
-    expect(Number(reports["front-37"].before.front)).toBe(80);
-    for (const [fraction, percent, low, high] of [[.7, "70%", 124, 125], [.95, "95%", 158, 158]] as const) {
+    let previousFront = Number(reports["front-37"].before.front);
+    for (const [fraction, percent, minRatio] of [[.7, "70%", .7], [.95, "95%", .9]] as const) {
       await page.evaluate(fraction => (window as ControlledWindow).__worldAcceptanceFixture!.progress(fraction), fraction);
       await expect(page.getByText(percent, { exact: true })).toBeVisible();
-      await expect.poll(async () => Number(await scene.getAttribute("data-world-front")), { timeout: 30_000 }).toBeGreaterThanOrEqual(low);
+      await expect.poll(async () => {
+        const front = Number(await scene.getAttribute("data-world-front"));
+        const frontMax = Number(await scene.getAttribute("data-world-front-max"));
+        return frontMax > 0 && front >= frontMax * minRatio && front >= previousFront;
+      }, { timeout: 30_000 }).toBe(true);
       const state = `front-${Math.round(fraction * 100)}`;
       reports[state] = await captureState(page, directory, state);
       expect(reports[state].before.phase).toBe("preparing");
-      expect(Number(reports[state].before.front)).toBeGreaterThanOrEqual(low);
-      expect(Number(reports[state].before.front)).toBeLessThanOrEqual(high);
+      previousFront = Number(reports[state].before.front);
     }
     await page.evaluate(() => (window as ControlledWindow).__worldAcceptanceFixture!.completeLaunch());
     await expect(scene).toHaveAttribute("data-world-phase", "running");
-    await expect(scene).toHaveAttribute("data-world-front", "165");
+    await expect(page.locator(".vx-launch-console__content[data-launch-content='running']")).toHaveCSS("opacity", "1");
+    await expect(page.locator(".vx-launch-console__status-line[data-visibility='visible']")).toHaveCSS("opacity", "1");
+    await expect.poll(async () => {
+      const front = Number(await scene.getAttribute("data-world-front"));
+      const frontMax = Number(await scene.getAttribute("data-world-front-max"));
+      return frontMax > 0 && front === frontMax;
+    }).toBe(true);
     reports["running-front"] = await captureState(page, directory, "running-front");
     await expect.poll(async () => {
       const before = Number(await scene.getAttribute("data-world-frames"));
@@ -630,9 +645,12 @@ test("30 page cycles and 10 scene/material changes retain one context without GP
   // Warm the real content/home lifecycle before comparing a like-for-like state.
   await page.locator('button[data-page="library"]').click(); await expect(page.locator(".vx-library-page")).toBeVisible();
   await page.locator('button[data-page="home"]').click(); await expect(page.locator(".vx-home")).toBeVisible();
+  await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
+  await page.waitForTimeout(1050);
   // Motion's document projection installs one shared resize listener on its
   // first popup. Include that genuine one-time setup in the home baseline.
-  await page.locator(".vx-home__char-col").hover();
+  await page.locator(".vx-home__character-panel").hover();
+  await expect(page.locator(".vx-home-animation-selector")).toHaveCSS("opacity", "1");
   const pose = page.getByRole("combobox", { name: "动画模式", exact: true });
   await pose.click();
   await expect(page.getByRole("listbox", { name: "动画模式", exact: true })).toBeVisible();

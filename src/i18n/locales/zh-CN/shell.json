@@ -110,11 +110,14 @@
   "notifications": {
     "auth.required": "先选择一个角色，再启动游戏。",
     "instance.required": "先选择或创建一个实例。",
-    "game.launched": "游戏已启动。",
-    "game.stopped": "游戏已结束。",
+    "game.launched": "游戏已启动",
+    "game.launchedNamed": "{{name}} 已启动",
+    "game.stopped": "游戏已结束",
     "game.stopRequested": "结束游戏请求已执行，进程仍在退出。",
     "game.notRunning": "没有找到当前选择对应的运行游戏。",
-    "game.exited": "游戏已退出（退出码 {{code}}）。",
+    "game.exited": "游戏已退出（退出码 {{code}}）",
+    "game.exitedNamed": "{{name}} 已退出",
+    "game.crashed": "{{name}} 异常退出（退出码 {{code}}）",
     "preparation.cancelRequested": "已请求取消准备任务。",
     "versions.unavailable": "无法获取版本列表，请检查网络后重试。",
     "instance.installed": "实例已安装完成。"

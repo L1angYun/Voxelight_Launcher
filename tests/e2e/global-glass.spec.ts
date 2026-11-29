@@ -68,6 +68,7 @@ for (const theme of ["dark", "light"] as const) {
 test("the selected navigation slider refracts the real backdrop outside the entire bar", async ({ page }) => {
   await installLauncherFixture(page);
   await page.goto("/");
+  await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
   const bar = page.locator(".vx-window-chrome__bar");
   await expect(bar).not.toHaveClass(/vx-glass-surface/);
   await expect(bar).toHaveCSS("backdrop-filter", "none");
@@ -118,7 +119,7 @@ for (const theme of ["dark", "light"] as const) {
       await expect(menu.getByRole("option")).toHaveCount(2);
       await expect(menu.locator('[role="option"]:not([data-instance-id])')).toHaveCount(0);
       await menu.locator('[data-instance-id="fixture-world-002"]').click();
-      await expect(trigger).toContainText("合成测试世界 002");
+      await expect(trigger).toContainText("切换实例");
       await expect(page.locator(".vx-home__console-name")).toHaveText("合成测试世界 002");
       await trigger.press("ArrowUp");
       await trigger.press("Home");
@@ -137,7 +138,8 @@ test("picker keyboard exploration, cancellation, Tab and outside click keep focu
   await trigger.press("j");
   await expect(page.locator('[role="option"][data-instance-id="short-instance"]')).toHaveAttribute("data-active", "true");
   await trigger.press("Escape");
-  await expect(trigger).toContainText("Christopher");
+  await expect(trigger).toContainText("Switch instance");
+  await expect(page.locator(".vx-home__console-name")).toContainText("Christopher");
   await expect(trigger).toBeFocused();
   await trigger.press("j");
   await trigger.press("Enter");
@@ -145,11 +147,11 @@ test("picker keyboard exploration, cancellation, Tab and outside click keep focu
   // Return to the first instance so the End/Tab commit below is observable.
   await trigger.press("Home");
   await trigger.press("Enter");
-  await expect(trigger).toContainText("Christopher");
+  await expect(page.locator(".vx-home__console-name")).toContainText("Christopher");
   await trigger.press("End");
   await expect(page.locator('[role="option"][data-instance-id="short-instance"]')).toHaveAttribute("data-active", "true");
   await trigger.press("Tab");
-  await expect(trigger).toContainText("Jo");
+  await expect(trigger).toContainText("Switch instance");
   await expect(page.locator(".vx-home__console-name")).toHaveText("Jo");
   await expect(page.getByRole("button", { name: "Open folder", exact: true })).toBeFocused();
   await trigger.click();
@@ -187,7 +189,8 @@ test("picker long instance collections scroll within the menu and expose the las
   await expect(last).toBeInViewport({ ratio: 1 });
   await page.screenshot({ path: resolve(evidence, "picker-long-collection-1050.png") });
   await trigger.press("Enter");
-  await expect(trigger).toContainText("世界 59");
+  await expect(trigger).toContainText("切换实例");
+  await expect(page.locator(".vx-home__console-name")).toContainText("世界 59");
 });
 
 test("one world canvas serves full and lite modes while real data points remain independent", async ({ page }) => {
@@ -213,9 +216,9 @@ test("one world canvas serves full and lite modes while real data points remain 
       await expect(current.locator(".vx-global-scene")).toHaveAttribute("data-world-tier", "css");
       await expect(current.locator(".vx-global-scene")).toHaveAttribute("data-world-frames", "0");
     }
-    await expect(current.locator(".vx-recent-card .vx-lattice-frame")).toHaveCount(2);
+    await expect(current.locator(".vx-recent-card .vx-lattice-frame")).toHaveCount(1);
     await expect(current.locator(".vx-lattice-frame__dot")).toHaveCount(0);
-    await expect(current.locator('.vx-recent-card[aria-current="true"] .vx-lattice-frame[data-selected="true"]')).toBeVisible();
+    await expect(current.locator('.vx-recent-card[aria-current="true"]')).toHaveCount(0);
     await current.locator('button[data-page="downloads"]').click();
     const progress = current.locator('[data-task-id="point-regression"] canvas.vx-lattice-progress');
     await expect(progress).toBeVisible();

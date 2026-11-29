@@ -18,6 +18,7 @@ const read = (path) => readFileSync(path, "utf8");
 const GLASS_OWNERS = new Set([
   "src/app/FloatingNav.tsx:vx-floating-nav__indicator",
   "src/features/home/LaunchConsole.tsx:vx-launch-console__selector",
+  "src/features/home/LaunchConsole.tsx:vx-launch-console__folder",
   "src/components/ui/AnchoredListbox.tsx:{className}",
   "src/features/library/InstanceDetailPage.tsx:vx-detail-manage__menu",
 ]);

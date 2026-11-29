@@ -226,8 +226,15 @@ export function mountCursorHalo(container: HTMLElement): CursorHalo | null {
     return control instanceof HTMLElement &&
       Boolean(control.closest("[aria-disabled='true']") || control.matches(":disabled"));
   };
+  const pointerOverProtectedSurface = () => {
+    const surface = pointerElement?.closest(".vx-launch-console:not([data-state='idle']) .vx-launch-console__actions");
+    if (!surface) return false;
+    const control = pointerElement?.closest(CONTROLS_ANY);
+    return !(control instanceof HTMLElement && surface.contains(control));
+  };
   const pointerOverLens = () => Boolean(pointerElement?.closest("[data-visual-owner='lens']"))
-    || pointerOverUnavailable();
+    || pointerOverUnavailable()
+    || pointerOverProtectedSurface();
 
   function updateOpacity(now: number) {
     const progress = Math.max(0, Math.min(1, (now - fadeStartedAt) / MOTION.cursor.lensFadeMs));
@@ -364,6 +371,10 @@ export function mountCursorHalo(container: HTMLElement): CursorHalo | null {
     if (target && (!target.isConnected || !usable(target, keyboardElement ? "keyboard" : "pointer"))) {
       setTarget(null);
       keyboardElement = null;
+    }
+    if (pointerElement && !pointerElement.isConnected && inside && typeof document.elementFromPoint === "function") {
+      pointerElement = document.elementFromPoint(px, py);
+      syncOpacity();
     }
     if (!inside && !target) {
       clear();

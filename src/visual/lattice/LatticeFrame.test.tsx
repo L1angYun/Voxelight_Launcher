@@ -98,7 +98,7 @@ const project: ResourceProject = {
 const recipes = [
   ["instance", (selected: boolean) => createElement(InstanceCard, { instance, selected, onOpen: vi.fn(), onLaunch: vi.fn() })],
   ["project", (selected: boolean) => createElement(ProjectCard, { project, selected, targetName: "Alpha", onOpen: vi.fn(), onInstall: vi.fn() })],
-  ["recent instance", (selected: boolean) => createElement(RecentInstances, { instances: [instance, { ...instance, id: "beta", name: "Beta" }], selectedId: selected ? "alpha" : undefined, onSelect: vi.fn() })],
+  ["standalone card", (selected: boolean) => createElement("article", { "data-visual-owner": "lattice" }, createElement(LatticeFrame, { selected, signature: "alpha" }))],
 ] as const;
 
 describe("persistent card selection", () => {
@@ -111,5 +111,17 @@ describe("persistent card selection", () => {
     expect(surface.querySelector("svg[data-selected-mark]")).toBeNull();
     await renderCard(card(false));
     expect(getComputedStyle(container.querySelector(".vx-lattice-frame")!).opacity).toBe("0");
+  });
+
+  it("keeps recent instance cards unselected and excludes the active instance", async () => {
+    await renderCard(createElement(RecentInstances, {
+      instances: [instance, { ...instance, id: "beta", name: "Beta" }],
+      selectedId: "alpha",
+      onSelect: vi.fn(),
+    }));
+    const cards = container.querySelectorAll<HTMLElement>(".vx-recent-card[data-visual-owner='lattice']");
+    expect(cards).toHaveLength(1);
+    expect(cards[0].dataset.instanceId).toBe("beta");
+    expect(cards[0].querySelector<HTMLElement>(":scope > .vx-lattice-frame")?.dataset.selected).toBe("false");
   });
 });

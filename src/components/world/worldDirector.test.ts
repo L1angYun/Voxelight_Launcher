@@ -131,8 +131,8 @@ describe("crystal world director", () => {
     const time = timeline({ ...initial, phase: "preparing", fraction: 1 }); time.advance(3);
     time.director.setInputs(initial);
     const before = time.director.step(0, time.now);
-    const after = time.wake(.05, 2500);
-    expect(after.cry).toBe(0); expect(after.front).toBe(0);
+    const after = time.wake(.05, 1100);
+    expect(after.cry).toBe(0); expect(after.thaw).toBe(0); expect(after.front).toBe(0);
     expect(after.simTime - before.simTime).toBeLessThanOrEqual(.050001);
   });
   it("tracks real preparation progress even when GPU frames arrive slowly", () => {
@@ -190,17 +190,39 @@ describe("crystal world director", () => {
     expect(full.ring).toBe(0);
   });
 
-  it("retreats after cancel or failure and restores the idle state", () => {
+  it("retreats via outward thaw after cancel or failure, using proportional duration with a 300 ms minimum", () => {
     for (const prepared of [.8, 1]) {
       const time = timeline();
+      time.director.setFrontMax(200);
       time.director.setInputs({ ...initial, phase: "preparing", fraction: prepared });
       time.advance(3);
       time.director.setInputs(initial);
-      const retreat = time.advance(.2);
-      expect(retreat.cry).toBeLessThan(prepared * 165);
-      expect(retreat.ring).toBe(0);
-      expect(time.advance(3)).toMatchObject({ cry: 0, front: 0, settled: false });
+      const first = time.director.step(.016, time.now);
+      expect(first.thaw).toBeGreaterThanOrEqual(9);
+      const mid = time.advance(.4);
+      expect(mid.thaw).toBeGreaterThan(first.thaw);
+      expect(mid.ring).toBe(0);
+      const done = time.advance(.7);
+      expect(done).toMatchObject({ cry: 0, thaw: 0, front: 0, settled: false });
     }
+    // Small radius still respects the 300 ms minimum thaw duration.
+    const mini = timeline();
+    mini.director.setFrontMax(200);
+    mini.director.setInputs({ ...initial, phase: "preparing", fraction: 0 });
+    mini.advance(.2);
+    mini.director.setInputs(initial);
+    expect(mini.advance(.15).thaw).toBeGreaterThan(9);
+    expect(mini.advance(.05).cry).toBeGreaterThan(0);
+    expect(mini.advance(.15)).toMatchObject({ cry: 0, thaw: 0, front: 0 });
+  });
+
+  it("tracks dynamic R_vis via setFrontMax for both preparation progress and running fill", () => {
+    const time = timeline();
+    time.director.setFrontMax(230);
+    time.director.setInputs({ ...initial, phase: "preparing", fraction: .5 });
+    expect(time.advance(3).front).toBeCloseTo(130, 0);
+    time.director.setInputs({ ...initial, phase: "running" });
+    expect(time.advance(.6)).toMatchObject({ front: 230, frontMax: 230 });
   });
 
   it("clears previous progress even when a new launch begins before retreat finishes", () => {
@@ -266,65 +288,45 @@ describe("crystal world director", () => {
     expect(time.advance(.51).active).toBe(false);
   });
 
-  it("uses real milliseconds for intro stages and completes by the 2.5-second deadline", () => {
+  it("applies the 3% dolly at world start and settles within 1500 ms without changing morph or composition", () => {
     const time = timeline();
-    time.director.beginIntro();
-    expect(time.advance(.5)).toMatchObject({ introActive: true, active: true });
-    expect(time.frame.morph).toMatchObject({ dur: .9, toWord: true, fromWord: false, transit: 10 });
-    expect(time.advance(.6).morph.toWord).toBe(true);
-    expect(time.advance(.3).morph).toMatchObject({ dur: 1.1, toWord: false, fromWord: true, transit: 16 });
-    expect(time.advance(1.1).introActive).toBe(false);
+    const restEye = [...time.frame.eye];
+    const restAt = [...time.frame.at];
+    const morphBefore = { ...time.frame.morph };
+    time.director.setCameraOffset({ dolly: .03 }, "snap");
+    const snapped = time.director.step(0, time.now);
+    for (let i = 0; i < 3; i++) {
+      expect(snapped.eye[i]).toBeCloseTo(restAt[i] + (restEye[i] - restAt[i]) * 1.03, 5);
+    }
+    expect(snapped.morph).toEqual(morphBefore);
+
+    time.director.setCameraOffset({ dolly: 0 }, "spring");
+    const moving = time.advance(.1);
+    expect(moving.active).toBe(true);
+    expect(moving.morph).toEqual(morphBefore);
+    const settled = time.advance(1.4);
+    for (let i = 0; i < 3; i++) {
+      expect(settled.eye[i]).toBeCloseTo(restEye[i], 3);
+    }
+    expect(settled.active).toBe(false);
+    expect(settled.morph).toEqual(morphBefore);
   });
 
-  it("publishes real phase time for readable intro motion independently of capped simulation", () => {
-    const time = timeline(); time.director.beginIntro();
-    expect(time.wake(.05, 900).introTime).toBeCloseTo(.9);
-    const release = time.wake(.05, 500);
-    expect(release.morph.fromWord).toBe(true);
-    expect(release.introTime).toBeCloseTo(0);
-    expect(time.wake(.05, 400).introTime).toBeCloseTo(.4);
-    expect(time.frame.simTime).toBeCloseTo(.15);
-    expect(time.wake(.05, 700)).toMatchObject({ introActive: false, introTime: 0 });
+  it("ignores camera offsets on snap() for the static tier", () => {
+    const time = timeline();
+    const restEye = [...time.frame.eye];
+    time.director.setCameraOffset({ dolly: .03 }, "snap");
+    const snappedStatic = time.director.snap();
+    expect(snappedStatic.eye).toEqual(restEye);
+    expect(snappedStatic.active).toBe(false);
   });
 
-  it("never stretches the intro deadline on low FPS or a sleep gap", () => {
+  it("keeps the wall-clock timeline independent of low-FPS frame caps", () => {
     const time = timeline();
-    time.director.beginIntro();
-    expect(time.director.step(0, 0).introActive).toBe(true);
     const beforeSleep = time.director.step(.016, 16).simTime;
     const after = time.director.step(30, 30000);
     expect(after.simTime - beforeSleep).toBeLessThanOrEqual(.05 + 1e-9);
     expect(after.introActive).toBe(false);
-    const slow = timeline();
-    slow.director.beginIntro();
-    expect(slow.advance(2.5, 6).introActive).toBe(false);
-  });
-
-  it("ends intro immediately on a press, launch, or leaving home", () => {
-    for (const next of [null, { ...initial, phase: "preparing", fraction: 0 }, { ...initial, page: "content" }] as Array<WorldInputs | null>) {
-      const time = timeline();
-      time.director.beginIntro();
-      time.advance(.2);
-      if (next) time.director.setInputs(next);
-      else time.director.endIntro();
-      expect(time.advance(.01).introActive).toBe(false);
-    }
-  });
-
-  it("does not restart an active intro when begin is called twice", () => {
-    const time = timeline();
-    time.director.beginIntro();
-    time.advance(1);
-    time.director.beginIntro();
-    expect(time.advance(1.5).introActive).toBe(false);
-  });
-
-  it("ignores intro requests outside an idle home lattice scene", () => {
-    for (const override of [{ page: "content" }, { phase: "preparing" }, { phase: "running" }, { material: "solid" }] as Array<Partial<WorldInputs>>) {
-      const time = timeline({ ...initial, ...override });
-      time.director.beginIntro();
-      expect(time.advance(.1).introActive).toBe(false);
-    }
   });
 
   it("keeps the camera and avoids replaying intro or assemble bursts during in-place appearance preview changes", () => {
@@ -379,10 +381,10 @@ describe("crystal world director", () => {
     expect(reversed.morph.transit).toBe(0);
   });
 
-  it("ends an active intro immediately when a scene preview option changes", () => {
+  it("keeps beginIntro and replayIntro as clean no-ops when scene preview options change", () => {
     const time = timeline();
     time.director.beginIntro();
-    expect(time.advance(.3).introActive).toBe(true);
+    expect(time.advance(.3).introActive).toBe(false);
     time.director.setInputs({ ...initial, scene: "massif" });
     expect(time.advance(.016)).toMatchObject({ introActive: false, morph: { transit: 0, toWord: false, fromWord: false } });
     time.director.setInputs({ ...initial, scene: "horizon" });
@@ -399,45 +401,17 @@ describe("crystal world director", () => {
     expect(time.wake(1 / 60, 1).simTime).toBeGreaterThan(before);
   });
 
-  it("replays the standard intro on demand from the current camera without resetting it and returns to the settled state", () => {
-    // Home (massif + lattice): finish initial settled state, replay from current camera,
-    // verify clean restart mid-replay and exact return to settled state.
+  it("keeps camera and settled state intact across dolly offset and replay no-ops", () => {
     const home = timeline({ ...initial, scene: "massif" });
-    home.director.beginIntro();
-    home.advance(10);
+    home.advance(1);
     const settledHome = home.frame;
-    expect(settledHome.introActive).toBe(false);
     const cameraBefore = { eye: [...settledHome.eye], at: [...settledHome.at], fov: settledHome.fov };
 
-    home.director.replayIntro();
-    const start = home.director.step(0, home.now);
-    expect(start.introActive).toBe(true);
-    expect(start.introTime).toBe(0);
-    expect(start.morph).toMatchObject({ dur: .9, toWord: true, fromWord: false, transit: 10 });
-    expect(start.eye).toEqual(cameraBefore.eye);
-    expect(start.at).toEqual(cameraBefore.at);
-    expect(start.fov).toBe(cameraBefore.fov);
-
-    // Restart cleanly mid-replay (in stage 2) without resetting camera.
-    const stage2 = home.advance(1.6);
-    expect(stage2.introActive).toBe(true);
-    expect(stage2.morph.fromWord).toBe(true);
-    home.director.replayIntro();
-    const restarted = home.director.step(0, home.now);
-    expect(restarted.introActive).toBe(true);
-    expect(restarted.introTime).toBe(0);
-    expect(restarted.morph).toMatchObject({ dur: .9, toWord: true, fromWord: false, transit: 10 });
-    expect(restarted.eye).toEqual(cameraBefore.eye);
-    expect(restarted.at).toEqual(cameraBefore.at);
-
-    // Finishes by 2.5 s and eases back cleanly to the exact settled state.
-    expect(home.advance(2.4).introActive).toBe(true);
-    const ended = home.advance(.11);
-    expect(ended.introActive).toBe(false);
-    expect(ended.introTime).toBe(0);
-    expect(ended.morph).toMatchObject({ toWord: false, fromWord: false, transit: 0 });
-    const resettled = home.advance(8);
-    expect(resettled.eye).toEqual(cameraBefore.eye);
+    home.director.setCameraOffset({ dolly: .03 }, "snap");
+    expect(home.director.step(0, home.now).eye).not.toEqual(cameraBefore.eye);
+    home.director.setCameraOffset({ dolly: 0 }, "spring");
+    const resettled = home.advance(2);
+    for (let i = 0; i < 3; i++) expect(resettled.eye[i]).toBeCloseTo(cameraBefore.eye[i], 3);
     expect(resettled.at).toEqual(cameraBefore.at);
     expect(resettled.fov).toBe(cameraBefore.fov);
     expect(resettled.island).toBeCloseTo(settledHome.island, 4);
@@ -445,33 +419,5 @@ describe("crystal world director", () => {
     expect(resettled.bloom).toBeCloseTo(settledHome.bloom, 6);
     expect(resettled.profile).toBeCloseTo(settledHome.profile, 6);
     expect(resettled.lat).toBeCloseTo(settledHome.lat, 6);
-
-    // Content page (Settings > Appearance): replays from the elevated content camera
-    // without raising a home island, and returns immediately to the exact settled state.
-    const content = timeline({ ...initial, page: "content", scene: "massif" });
-    const settledContent = content.frame;
-    content.director.replayIntro();
-    const midContent = content.advance(1.0);
-    expect(midContent.introActive).toBe(true);
-    expect(midContent.eye).toEqual(settledContent.eye);
-    expect(midContent.at).toEqual(settledContent.at);
-    expect(midContent.island).toBe(settledContent.island);
-    const doneContent = content.advance(1.51);
-    expect(doneContent.introActive).toBe(false);
-    expect(doneContent.eye).toEqual(settledContent.eye);
-    expect(doneContent.at).toEqual(settledContent.at);
-    expect(doneContent.island).toBe(settledContent.island);
-    expect(doneContent.paperInk).toBe(settledContent.paperInk);
-    expect(doneContent.exposure).toBe(settledContent.exposure);
-    expect(doneContent.bloom).toBe(settledContent.bloom);
-    expect(doneContent.morph).toMatchObject({ toWord: false, fromWord: false, transit: 0 });
-  });
-
-  it("ignores replay requests when material is solid or launch is active", () => {
-    for (const override of [{ material: "solid" }, { phase: "preparing" }, { phase: "running" }] as Array<Partial<WorldInputs>>) {
-      const time = timeline({ ...initial, ...override });
-      time.director.replayIntro();
-      expect(time.advance(.1).introActive).toBe(false);
-    }
   });
 });

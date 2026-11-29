@@ -2,6 +2,7 @@ import {
   createContext,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useState,
   type ReactNode,
@@ -53,6 +54,7 @@ export interface AppearanceContextValue {
   highContrast: boolean;
   systemAppearance: SystemAppearance;
   systemLocale: string;
+  resolved: boolean;
 }
 
 const AppearanceContext = createContext<AppearanceContextValue | null>(null);
@@ -81,10 +83,12 @@ function useMedia(query: string): boolean {
 export function AppearanceProvider({
   config,
   systemAppearance = defaultSystemAppearance,
+  resolved = true,
   children,
 }: {
   config: Config;
   systemAppearance?: SystemAppearance;
+  resolved?: boolean;
   children?: ReactNode;
 }) {
   const systemLight = useMedia("(prefers-color-scheme: light)");
@@ -119,9 +123,10 @@ export function AppearanceProvider({
     highContrast,
     systemAppearance,
     systemLocale: systemAppearance.locale,
+    resolved,
   };
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const root = document.documentElement;
     root.dataset.theme = resolvedTheme;
     root.dataset.effects = config.effects;
@@ -146,4 +151,8 @@ export function useAppearance(): AppearanceContextValue {
   const value = useContext(AppearanceContext);
   if (!value) throw new Error("useAppearance must be used inside AppearanceProvider");
   return value;
+}
+
+export function useOptionalAppearance(): AppearanceContextValue | null {
+  return useContext(AppearanceContext);
 }

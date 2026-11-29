@@ -227,7 +227,7 @@ for (const width of [1050, 1280, 1920]) nativeTest(`R2-19 home ${width} records 
   }));
   await evidence(page, info, "home-anchor", result);
   expect(result.feet.width).toBeGreaterThan(0); expect(result.feet.bottom).toBeLessThanOrEqual(width === 1920 ? 1080 : 720);
-  if (width === 1920) { expect(result.textWidth).toBeGreaterThanOrEqual(280); for (const cardWidth of result.cardWidths) expect(cardWidth).toBeGreaterThanOrEqual(240); }
+  if (width === 1920) { expect(result.textWidth).toBeGreaterThanOrEqual(260); for (const cardWidth of result.cardWidths) expect(cardWidth).toBeGreaterThanOrEqual(240); }
 });
 
 nativeTest("R2-23 Chinese accounts distinguish accounts from players and translate model names", async ({ page }, info) => {

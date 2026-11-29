@@ -92,9 +92,21 @@ export function useLauncherController(): LauncherContextValue {
   const [lastLaunched, setLastLaunched] = useState<LaunchResult>();
   const recentlyExitedGames = useRef<string[]>([]);
   const stoppingGames = useRef(new Set<string>());
+  const requestedStopGames = useRef(new Set<string>());
+  const runningGameNames = useRef(new Map<string, string>());
   const gamePid = lastLaunched?.pid;
   const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const operationCount = useRef(0);
+
+  const resolveGameName = useCallback((gameId?: string, instanceId?: string, versionId?: string) => {
+    const inst = instanceId ? instancesRef.current.find((candidate) => candidate.id === instanceId) : undefined;
+    if (inst?.name) return inst.name;
+    if (gameId) {
+      const remembered = runningGameNames.current.get(gameId);
+      if (remembered) return remembered;
+    }
+    return versionId || "";
+  }, []);
 
   const activeAccount = data.accounts.find((account) => account.isSelected);
   const selectedInstanceId = selection.instanceId;
@@ -276,10 +288,12 @@ export function useLauncherController(): LauncherContextValue {
     });
     if (result) {
       if (!recentlyExitedGames.current.includes(result.gameId)) setLastLaunched(result);
-      showNotice("game.launched");
+      const name = resolveGameName(result.gameId, instanceId, versionId);
+      if (name) runningGameNames.current.set(result.gameId, name);
+      showNotice(name ? "game.launchedNamed" : "game.launched", "success", name ? { name } : undefined);
       await reload();
     }
-  }, [reload, run, showNotice]);
+  }, [reload, resolveGameName, run, showNotice]);
 
   const launch = useCallback(async (instanceId?: string) => {
     const targetId = instanceId ?? selectedInstanceId;
@@ -315,6 +329,7 @@ export function useLauncherController(): LauncherContextValue {
         return command<GameStopResult>("stop_game", { gameId, force: true });
       });
       if (result?.status === "stopped") {
+        requestedStopGames.current.add(gameId);
         setRunningGames(games => games.filter(game => game.gameId !== gameId));
         setLastLaunched(game => game?.gameId === gameId ? undefined : game);
         showNotice("game.stopped");
@@ -379,7 +394,13 @@ export function useLauncherController(): LauncherContextValue {
       .then(setRunningGames)
       .catch(() => {});
     const disposers = [
-      events<RunningGame[]>("launcher://games", setRunningGames),
+      events<RunningGame[]>("launcher://games", (games) => {
+        for (const game of games) {
+          const name = resolveGameName(game.gameId, game.instanceId ?? undefined, game.versionId);
+          if (name) runningGameNames.current.set(game.gameId, name);
+        }
+        setRunningGames(games);
+      }),
       events<Progress>("launcher://progress", (event) => {
         if (!active) return;
         if (event.operation === "resource") setResourceProgress(event);
@@ -394,7 +415,23 @@ export function useLauncherController(): LauncherContextValue {
       events<{ gameId: string; pid: number; code: number | null }>("launcher://game-exit", (result) => {
         recentlyExitedGames.current = [...recentlyExitedGames.current.slice(-31), result.gameId];
         setLastLaunched(game => game?.gameId === result.gameId ? undefined : game);
-        showNotice("game.exited", "info", { code: result.code ?? "—" });
+        const requestedStop = requestedStopGames.current.delete(result.gameId);
+        const name = resolveGameName(result.gameId);
+        runningGameNames.current.delete(result.gameId);
+        const crashed = result.code !== null && result.code !== 0 && !requestedStop;
+        if (crashed) {
+          showNotice(
+            name ? "game.crashed" : "game.exited",
+            "warning",
+            { ...(name ? { name } : {}), code: result.code, requestedStop: false },
+          );
+          return;
+        }
+        showNotice(
+          name ? "game.exitedNamed" : "game.exited",
+          "info",
+          { ...(name ? { name } : {}), code: result.code ?? "—", requestedStop },
+        );
       }),
     ];
     return () => {
@@ -403,7 +440,7 @@ export function useLauncherController(): LauncherContextValue {
       for (const promise of disposers) void promise.then((dispose) => dispose());
       if (noticeTimer.current) clearTimeout(noticeTimer.current);
     };
-  }, [reload, showNotice]);
+  }, [reload, resolveGameName, showNotice]);
 
   return {
     bootstrapped,

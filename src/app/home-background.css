@@ -66,11 +66,6 @@
 .vx-app-body:has(> .vx-app-background[data-visible="true"]) .vx-window-chrome__bar {
   background: var(--surface-bar);
 }
-/* A custom image covers the world wordmark, so the world intro must not leave
-   Home without its identity until the intro deadline. */
-:root[data-world-intro="on"] .vx-app-body:has(> .vx-app-background[data-visible="true"]) .vx-home__identity:not([data-picker-open="true"]) {
-  opacity: 1;
-}
 @keyframes vx-home-background-fade-in {
   from { opacity: 0; }
   to { opacity: 1; }

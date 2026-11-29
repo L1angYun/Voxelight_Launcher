@@ -620,4 +620,29 @@ describe("launcher controller", () => {
     expect(listeners.size).toBe(0);
     root = createRoot(container);
   });
+
+  it("emits named launch, requested-stop exit, and unexpected crash notice params and kinds", async () => {
+    const normal = commandMock.getMockImplementation()!;
+    commandMock.mockImplementation(async (name, args) => {
+      if (name === "reserve_launch_task") return "launch-task-notice";
+      if (name === "launch_game") return { gameId: "notice-game", pid: 77, startedAt: "2026-10-26T00:00:00Z" };
+      if (name === "stop_game") return { status: "stopped" };
+      return normal(name, args);
+    });
+    await render();
+    await act(async () => current.launch());
+    expect(current.notice).toMatchObject({ kind: "success", code: "game.launchedNamed", params: { name: "合成测试世界" } });
+
+    act(() => listeners.get("launcher://game-exit")?.({ gameId: "notice-game", pid: 77, code: 0 }));
+    expect(current.notice).toMatchObject({ kind: "info", code: "game.exitedNamed", params: { name: "合成测试世界", code: 0, requestedStop: false } });
+
+    act(() => listeners.get("launcher://games")?.([{ gameId: "crash-game", pid: 88, versionId: "1.21.1", instanceId: "fixture-world", gameDirectory: "C:\\SyntheticFixture\\world" }]));
+    act(() => listeners.get("launcher://game-exit")?.({ gameId: "crash-game", pid: 88, code: 1 }));
+    expect(current.notice).toMatchObject({ kind: "warning", code: "game.crashed", params: { name: "合成测试世界", code: 1, requestedStop: false } });
+
+    act(() => listeners.get("launcher://games")?.([{ gameId: "stop-game", pid: 99, versionId: "1.21.1", instanceId: "fixture-world", gameDirectory: "C:\\SyntheticFixture\\world" }]));
+    await act(async () => current.stop());
+    act(() => listeners.get("launcher://game-exit")?.({ gameId: "stop-game", pid: 99, code: 1 }));
+    expect(current.notice).toMatchObject({ kind: "info", code: "game.exitedNamed", params: { name: "合成测试世界", code: 1, requestedStop: true } });
+  });
 });

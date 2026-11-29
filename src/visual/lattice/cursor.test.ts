@@ -945,4 +945,51 @@ describe("Lattice cursor halo", () => {
     expect(circles).toHaveLength(31);
     expect(document.querySelector("canvas")!.getAttribute("data-halo-state")).toBe("pointer");
   });
+
+  it("refreshes a detached pointer element and suppresses the orbit halo over non-button preparing console regions", () => {
+    const root = document.createElement("div");
+    root.className = "vx-launch-console";
+    root.dataset.state = "idle";
+    const actions = document.createElement("div");
+    actions.className = "vx-launch-console__actions";
+    const launchBtn = document.createElement("button");
+    box(launchBtn, 100, 500, 294, 56);
+    actions.append(launchBtn);
+    root.append(actions);
+    document.body.append(root);
+
+    let underPointer: Element = launchBtn;
+    const elementFromPoint = vi.fn(() => underPointer);
+    Object.defineProperty(document, "elementFromPoint", { configurable: true, value: elementFromPoint });
+    try {
+      halo = mountCursorHalo(document.body);
+      pointer(launchBtn, 170, 528);
+      settle();
+      expect(document.querySelector("canvas")!.getAttribute("data-halo-state")).toBe("target");
+
+      root.dataset.state = "preparing";
+      launchBtn.remove();
+      const preparing = document.createElement("div");
+      preparing.className = "vx-launch-console__preparing";
+      const cancelBtn = document.createElement("button");
+      box(cancelBtn, 360, 512, 32, 32);
+      preparing.append(cancelBtn);
+      actions.append(preparing);
+      underPointer = actions;
+
+      // A click/press schedules tick without another pointermove; halo refreshes via elementFromPoint and hides.
+      const pressEv = new MouseEvent("pointerdown", { bubbles: true, clientX: 170, clientY: 528 });
+      Object.assign(pressEv, { pointerType: "mouse" });
+      actions.dispatchEvent(pressEv);
+      settle(2000);
+      expect(elementFromPoint).toHaveBeenCalledWith(170, 528);
+      expect(document.querySelector("canvas")!.getAttribute("data-halo-state")).toBe("lens");
+
+      pointer(cancelBtn, 376, 528);
+      settle(4000);
+      expect(document.querySelector("canvas")!.getAttribute("data-halo-state")).toBe("target");
+    } finally {
+      Reflect.deleteProperty(document, "elementFromPoint");
+    }
+  });
 });

@@ -34,6 +34,8 @@ export async function installLauncherFixture(
     worldMaterial?: WorldMaterial;
     stress?: boolean;
     launchDelay?: number;
+    launchProgress?: number[];
+    launchStartingMs?: number;
     manualLaunchCompletion?: boolean;
     settingsOperationLocked?: boolean;
     /** Defaults to true so the first-run tour never covers unrelated specs. */
@@ -420,7 +422,19 @@ export async function installLauncherFixture(
       };
     };
     Object.assign(window, {
-      __appearanceFixtures: { skins, calls, releaseSettingsOperation: () => { settingsOperationLocked = false; } },
+      __appearanceFixtures: {
+        skins,
+        calls,
+        releaseSettingsOperation: () => { settingsOperationLocked = false; },
+        exitGame: (code = 0) => {
+          const games = [...runningGames.values()];
+          runningGames.clear();
+          emit("launcher://games", []);
+          for (const game of games) {
+            emit("launcher://game-exit", { gameId: game.gameId, pid: game.pid, code });
+          }
+        },
+      },
       isTauri: true,
       __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener: () => {} },
       __TAURI_INTERNALS__: {
@@ -432,6 +446,9 @@ export async function installLauncherFixture(
         convertFileSrc: (path: string) => path,
         invoke: async (name: string, args?: Record<string, unknown>) => {
           calls.push({ name, args });
+          if (name === "plugin:window|show" || name === "plugin:window|set_focus") {
+            return null;
+          }
           if (name === "plugin:event|listen") {
             const event = String(args?.event), handler = Number(args?.handler);
             if (!callbacks.has(handler)) throw new Error("Unregistered fixture callback");
@@ -1091,17 +1108,72 @@ export async function installLauncherFixture(
             }
             launchReservations.delete(taskId);
             const task = downloadTasks.find(item => item.id === taskId)!;
-            task.status = "running"; task.stage = "assets"; task.completed = 37; task.total = 100;
-            publishTasks();
-            emit("launcher://progress", { taskId, operation: "launch", versionId: reservation.versionId, stage: task.stage,
-              completed: task.completed, total: task.total, bytesCompleted: 0, bytesTotal: 0, message: task.message });
+            const progressTimers: ReturnType<typeof setTimeout>[] = [];
+            const delayMs = options.launchDelay ?? 1600;
+            const progressFractions = options.launchProgress;
+            if (progressFractions && progressFractions.length > 0) {
+              const firstFraction = Math.max(0, Math.min(1, progressFractions[0]!));
+              const bytesTotal = 446_000_000;
+              task.status = "running";
+              task.stage = firstFraction >= 1 ? "complete" : "download";
+              task.completed = Math.round(firstFraction * 100);
+              task.total = 100;
+              task.bytesCompleted = Math.round(bytesTotal * firstFraction);
+              task.bytesTotal = bytesTotal;
+              publishTasks();
+              emit("launcher://progress", {
+                taskId,
+                operation: "launch",
+                versionId: reservation.versionId,
+                stage: task.stage,
+                completed: task.completed,
+                total: task.total,
+                bytesCompleted: task.bytesCompleted,
+                bytesTotal,
+                message: task.message,
+              });
+              const rest = progressFractions.slice(1);
+              rest.forEach((rawFraction, idx) => {
+                const atMs = Math.round(((idx + 1) / Math.max(1, rest.length)) * delayMs);
+                progressTimers.push(setTimeout(() => {
+                  if (cancelledTasks.has(taskId)) return;
+                  const fraction = Math.max(0, Math.min(1, rawFraction));
+                  task.stage = fraction >= 1 ? "complete" : "download";
+                  task.completed = Math.round(fraction * 100);
+                  task.total = 100;
+                  task.bytesCompleted = Math.round(bytesTotal * fraction);
+                  task.bytesTotal = bytesTotal;
+                  publishTasks();
+                  emit("launcher://progress", {
+                    taskId,
+                    operation: "launch",
+                    versionId: reservation.versionId,
+                    stage: task.stage,
+                    completed: task.completed,
+                    total: task.total,
+                    bytesCompleted: task.bytesCompleted,
+                    bytesTotal,
+                    message: task.message,
+                  });
+                }, atMs));
+              });
+            } else {
+              task.status = "running"; task.stage = "assets"; task.completed = 37; task.total = 100;
+              publishTasks();
+              emit("launcher://progress", { taskId, operation: "launch", versionId: reservation.versionId, stage: task.stage,
+                completed: task.completed, total: task.total, bytesCompleted: 0, bytesTotal: 0, message: task.message });
+            }
+            const startingMs = Math.max(0, options.launchStartingMs ?? 0);
             // Retain the original timer even after cancel to ensure its late resolve has no launch effect.
-            const work = manualLaunchCompletion ?? new Promise<void>(resolve => setTimeout(resolve, options.launchDelay ?? 1600));
+            const work = manualLaunchCompletion ?? new Promise<void>(resolve => setTimeout(resolve, delayMs + startingMs));
             const cancellation = new Promise<never>((_resolve, reject) => {
               cancelLaunches.set(taskId, () => reject({ code: "download.cancelled", params: {} }));
             });
             try { await Promise.race([work, cancellation]); }
-            finally { cancelLaunches.delete(taskId); }
+            finally {
+              for (const timer of progressTimers) clearTimeout(timer);
+              cancelLaunches.delete(taskId);
+            }
             task.status = "completed"; task.stage = "complete"; task.completed = task.total;
             publishTasks();
             const gameId = `fixture-game-${taskId}`;

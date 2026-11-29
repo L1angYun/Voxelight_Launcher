@@ -111,10 +111,13 @@
     "auth.required": "Choose a player before launching.",
     "instance.required": "Choose or create an instance first.",
     "game.launched": "Game launched.",
+    "game.launchedNamed": "{{name}} started",
     "game.stopped": "Game stopped.",
     "game.stopRequested": "Stop requested. The process is still exiting.",
     "game.notRunning": "No running game matches the current selection.",
     "game.exited": "Game exited (code {{code}}).",
+    "game.exitedNamed": "{{name}} closed",
+    "game.crashed": "{{name}} quit unexpectedly (exit code {{code}})",
     "preparation.cancelRequested": "Preparation cancellation requested.",
     "versions.unavailable": "Version list unavailable. Check your connection and retry.",
     "instance.installed": "Instance installed."

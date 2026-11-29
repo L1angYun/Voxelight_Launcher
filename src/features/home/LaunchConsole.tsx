@@ -1,32 +1,63 @@
 import { FolderOpen, LoaderCircle, Play, Square, X } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
-import { AnimatePresence, motion, useIsPresent } from "motion/react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import type { Instance, Progress } from "../../lib/launcher";
+import type { Instance, Progress, RunningGame } from "../../lib/launcher";
 import { Button, IconButton } from "../../components/ui/Button";
 import { GlassSurface } from "../../visual/glass/GlassSystem";
-import { LatticeProgress } from "../../visual/lattice/LatticeProgress";
 import { useAppearance } from "../../app/AppearanceProvider";
 import { useJellyControl } from "./useJellyControl";
 import { InstancePicker } from "./InstancePicker";
-import { MOTION, motionDuration, type MotionTier } from "../../design/motion";
+import { MOTION } from "../../design/motion";
 import { useMotionTier } from "../../design/useMotionTier";
 import { instanceIssueBlocksLaunch } from "../../lib/gameFolders";
+import {
+  deriveConsolePhase,
+  formatElapsed,
+  formatLastPlayed,
+  formatLaunchStatusMetric,
+  readProgressSnapshot,
+  type ConsolePhase,
+} from "./launchConsoleHelpers";
 
-function ConsoleContent({ children, tier }: { children: ReactNode; tier: MotionTier }) {
-  const present = useIsPresent();
-  return <motion.div className="vx-launch-console__content" inert={!present} aria-hidden={!present || undefined}
-    initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-    transition={{ duration: motionDuration(tier, "content"), ease: MOTION.ease }}>
-    {children}
-  </motion.div>;
+export {
+  deriveConsolePhase,
+  formatElapsed,
+  formatLastPlayed,
+  formatLaunchStatusMetric,
+  type ConsolePhase,
+};
+
+interface ContentLayer {
+  id: number;
+  phase: ConsolePhase;
+}
+
+const PROGRESS_THROTTLE_MS = 100;
+const DOTS_STEP_PX = 6;
+
+function cubicCss(values: readonly [number, number, number, number]): string {
+  return `cubic-bezier(${values.join(", ")})`;
 }
 
 export function LaunchConsole({
-  instance, instances, onSelectInstance, pickerOpen, onPickerOpenChange, onLaunch, onStop, onCancel, onOpenFolder, busy, preparing, running, progress,
+  instance,
+  instances,
+  runningGame,
+  onSelectInstance,
+  pickerOpen,
+  onPickerOpenChange,
+  onLaunch,
+  onStop,
+  onCancel,
+  onOpenFolder,
+  busy,
+  preparing,
+  running,
+  progress,
 }: {
   instance?: Instance;
   instances: Instance[];
+  runningGame?: RunningGame;
   onSelectInstance: (id?: string) => void;
   pickerOpen: boolean;
   onPickerOpenChange: (open: boolean) => void;
@@ -40,20 +71,174 @@ export function LaunchConsole({
   progress: Progress | null;
 }) {
   const { t, i18n } = useTranslation();
+  const locale = i18n.resolvedLanguage ?? i18n.language;
   const { effects, reducedMotion, reducedTransparency, highContrast } = useAppearance();
   const { tier } = useMotionTier();
   const staticMotion = reducedMotion || reducedTransparency || highContrast || effects === "lite";
   const selectorJelly = useJellyControl<HTMLDivElement>(staticMotion);
   const launchJelly = useJellyControl<HTMLDivElement>(staticMotion);
-  const state = preparing ? "preparing" : running ? "running" : "idle";
+  const consolePhase = deriveConsolePhase({ preparing, running, progress });
+  const surfaceKind = (phase: ConsolePhase) => (phase === "idle" ? "idle" : phase === "running" ? "running" : "preparing");
   const blockedReason = instanceIssueBlocksLaunch(instance?.issue) ? instance!.issue! : null;
   const blockedText = blockedReason ? t(`library:instanceIssue.${blockedReason}`) : "";
+
   const actionsRef = useRef<HTMLDivElement>(null);
+  const dotsRef = useRef<HTMLDivElement>(null);
+  const dotsFillRef = useRef<HTMLDivElement>(null);
+  const ignitionRef = useRef<HTMLDivElement>(null);
   const ownsFocus = useRef(false);
   const cancelAvailableAt = useRef(Infinity);
   const [cancelReady, setCancelReady] = useState(false);
   const stopInFlight = useRef(false);
   const [stopping, setStopping] = useState(false);
+
+  // Swap choreography state: never keep two visible [data-launch-content] layers at once.
+  const layerSeqRef = useRef(1);
+  const [surfacePhase, setSurfacePhase] = useState<ConsolePhase>(consolePhase);
+  const [activeLayer, setActiveLayer] = useState<ContentLayer>({ id: 1, phase: consolePhase });
+  const [activeVisibility, setActiveVisibility] = useState<"visible" | "hidden">("visible");
+  const [exitingLayer, setExitingLayer] = useState<ContentLayer | null>(null);
+  const [ignitionActive, setIgnitionActive] = useState(false);
+  const [statusPhase, setStatusPhase] = useState<ConsolePhase>(consolePhase);
+  const [statusVisible, setStatusVisible] = useState(true);
+  const lastPhaseRef = useRef<ConsolePhase>(consolePhase);
+  const swapTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
+
+  function clearSwapTimers() {
+    while (swapTimersRef.current.length > 0) {
+      clearTimeout(swapTimersRef.current.pop()!);
+    }
+  }
+
+  useEffect(() => clearSwapTimers, []);
+
+  useLayoutEffect(() => {
+    const prev = lastPhaseRef.current;
+    if (prev === consolePhase) return;
+    lastPhaseRef.current = consolePhase;
+    clearSwapTimers();
+
+    if (tier !== "full") {
+      setExitingLayer(null);
+      setSurfacePhase(consolePhase);
+      setActiveLayer({ id: ++layerSeqRef.current, phase: consolePhase });
+      setActiveVisibility("visible");
+      setIgnitionActive(false);
+      setStatusPhase(consolePhase);
+      setStatusVisible(true);
+      return;
+    }
+
+    const useIgnition = prev === "idle" && (consolePhase === "preparing" || consolePhase === "starting");
+    const contentDelay = useIgnition ? MOTION.launch.igniteMs : MOTION.launch.inAtMs;
+    const prevLayer = activeLayer;
+
+    // Step 1 (t0): start old exit + mount new content hidden (`opacity: 0`).
+    setExitingLayer(prevLayer);
+    setActiveLayer({ id: ++layerSeqRef.current, phase: consolePhase });
+    setActiveVisibility("hidden");
+    setStatusVisible(false);
+    setIgnitionActive(useIgnition);
+    if (useIgnition) setSurfacePhase(consolePhase);
+
+    // Step 2 (t0 + 80ms): unmount exited old content; morph surface if standard transition.
+    swapTimersRef.current.push(
+      setTimeout(() => {
+        setExitingLayer((current) => (current?.id === prevLayer.id ? null : current));
+        if (!useIgnition) setSurfacePhase(consolePhase);
+        setStatusPhase(consolePhase);
+      }, MOTION.launch.outMs),
+    );
+
+    // Step 3 (t0 + 200ms or 280ms for FX6): reveal new content over 140ms.
+    swapTimersRef.current.push(
+      setTimeout(() => {
+        setActiveVisibility("visible");
+        setStatusVisible(true);
+        setIgnitionActive(false);
+      }, contentDelay),
+    );
+  }, [consolePhase, tier]);
+
+  // FX6 ignition WAAPI overlay animation (idle -> preparing in Full tier only).
+  useEffect(() => {
+    const node = ignitionRef.current;
+    if (!ignitionActive || !node || tier !== "full" || typeof node.animate !== "function") return;
+    const anim = node.animate(
+      [{ transform: "translateX(0%)" }, { transform: "translateX(100%)" }],
+      { duration: MOTION.launch.igniteMs, easing: `steps(${MOTION.launch.igniteSteps}, end)`, fill: "forwards" },
+    );
+    return () => {
+      try { anim.cancel(); } catch { /* ignore */ }
+    };
+  }, [ignitionActive, tier]);
+
+  // Starting phase: one gentle accent pulse on the filled dots (Full tier only).
+  useEffect(() => {
+    const node = dotsFillRef.current;
+    if (consolePhase !== "starting" || tier !== "full" || !node || typeof node.animate !== "function") return;
+    const anim = node.animate(
+      [{ opacity: 1 }, { opacity: 0.55 }, { opacity: 1 }],
+      { duration: MOTION.launch.startingPulseMs, easing: cubicCss(MOTION.easeInOut), iterations: 1 },
+    );
+    return () => {
+      try { anim.cancel(); } catch { /* ignore */ }
+    };
+  }, [consolePhase, tier]);
+
+  // Progress snapshot + <= 10 Hz throttling for `--launch-progress` and whole-dot columns.
+  const snapshot = readProgressSnapshot(progress);
+  const rawProgress = consolePhase === "starting" ? 1 : snapshot.knownTotal && snapshot.percent !== null ? snapshot.percent : 0;
+  const [throttledProgress, setThrottledProgress] = useState(rawProgress);
+  const lastProgressEmitRef = useRef(0);
+  useEffect(() => {
+    if (!preparing) {
+      setThrottledProgress(0);
+      lastProgressEmitRef.current = 0;
+      return;
+    }
+    if (rawProgress <= 0 || rawProgress >= 1) {
+      setThrottledProgress(rawProgress);
+      lastProgressEmitRef.current = performance.now();
+      return;
+    }
+    const now = performance.now();
+    const elapsed = now - lastProgressEmitRef.current;
+    if (lastProgressEmitRef.current === 0 || elapsed >= PROGRESS_THROTTLE_MS) {
+      lastProgressEmitRef.current = now;
+      setThrottledProgress(rawProgress);
+      return;
+    }
+    const timer = setTimeout(() => {
+      lastProgressEmitRef.current = performance.now();
+      setThrottledProgress(rawProgress);
+    }, PROGRESS_THROTTLE_MS - elapsed);
+    return () => clearTimeout(timer);
+  }, [preparing, rawProgress]);
+
+  const [stripWidth, setStripWidth] = useState(204);
+  useEffect(() => {
+    const node = dotsRef.current;
+    if (!node) return;
+    const measure = () => {
+      const next = node.getBoundingClientRect().width;
+      if (next > 0) setStripWidth(next);
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+  const dotColumns = Math.max(1, Math.floor(stripWidth / DOTS_STEP_PX));
+  const filledColumns = consolePhase === "starting"
+    ? dotColumns
+    : snapshot.knownTotal
+      ? Math.floor(throttledProgress * dotColumns)
+      : 0;
+  const dotFillRatio = filledColumns / dotColumns;
+  const fillScale = consolePhase === "starting" ? 1 : snapshot.knownTotal ? throttledProgress : 0;
+
   async function requestStop() {
     if (stopInFlight.current) return;
     stopInFlight.current = true;
@@ -61,6 +246,7 @@ export function LaunchConsole({
     try { await onStop(); }
     finally { stopInFlight.current = false; setStopping(false); }
   }
+
   useLayoutEffect(() => {
     setCancelReady(false);
     cancelAvailableAt.current = Infinity;
@@ -75,49 +261,172 @@ export function LaunchConsole({
     timer = setTimeout(unlock, MOTION.delay.cancelGuardMs);
     return () => { clearTimeout(timer); cancelAvailableAt.current = Infinity; };
   }, [preparing]);
+
+  // Focus handoff follows action role ("idle" -> "preparing" -> "running" -> "idle").
+  const focusKey = consolePhase === "running" ? "running" : preparing ? "preparing" : "idle";
   useLayoutEffect(() => {
     if (!ownsFocus.current || !actionsRef.current) return;
     const active = document.activeElement;
-    // A pending operation can finish after the user has moved to another control.
     if (active && active !== document.body && !actionsRef.current.contains(active)) {
       ownsFocus.current = false; return;
     }
-    const next = actionsRef.current.querySelector<HTMLButtonElement>(`[data-launch-action="${state}"]`);
+    const next = actionsRef.current.querySelector<HTMLButtonElement>(`[data-launch-action="${focusKey}"]`);
     if (next && !next.closest("[inert]")) next.focus({ preventScroll: true });
-  }, [state]);
+  }, [focusKey, activeLayer.id]);
+
   const activate = (event: MouseEvent<HTMLButtonElement>, blocked: boolean, action: () => Promise<void>) => {
     if (blocked || event.currentTarget.closest("[inert]")) return;
     ownsFocus.current = Boolean(actionsRef.current?.contains(document.activeElement));
     void action();
   };
-  const useBytes = Boolean(progress && progress.bytesTotal > 0);
-  const completed = (useBytes ? progress?.bytesCompleted : progress?.completed) ?? 0;
-  const total = (useBytes ? progress?.bytesTotal : progress?.total) ?? 0;
-  const percent = total > 0 ? Math.max(0, Math.min(1, completed / total)) : null;
-  const number = new Intl.NumberFormat(i18n.resolvedLanguage);
-  const progressText = percent !== null
-    ? new Intl.NumberFormat(i18n.resolvedLanguage, { style: "percent", maximumFractionDigits: 0 }).format(percent)
-    : t("home:totalUnknown");
-  // Doto only draws ASCII figures; a word such as "total unknown" uses the UI face.
-  const matrixProgress = percent !== null && /^[\x20-\x7e\u00a0\u202f]+$/.test(progressText);
+
+  const number = new Intl.NumberFormat(locale);
+  const progressText = snapshot.percent !== null
+    ? new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 0 }).format(snapshot.percent)
+    : "";
   const stageKey = progress?.stage ?? "queued";
-  const stage = i18n.exists(`home:stages.${stageKey}`) ? t(`home:stages.${stageKey}`) : t("home:preparing");
+  const stage = consolePhase === "starting"
+    ? t("home:stages.starting")
+    : i18n.exists(`home:stages.${stageKey}`)
+      ? t(`home:stages.${stageKey}`)
+      : t("home:preparing");
+
+  // Screen-reader milestone announcements (preserved unchanged).
   const [announcement, setAnnouncement] = useState("");
   const lastAnnouncement = useRef<{ stage: string; bucket: number; language?: string } | null>(null);
-  const bucket = percent === null ? -1 : Math.floor(percent * 4) * 25;
+  const bucket = snapshot.percent === null ? -1 : Math.floor(snapshot.percent * 4) * 25;
   useEffect(() => {
     if (!preparing) { lastAnnouncement.current = null; setAnnouncement(""); return; }
     const previous = lastAnnouncement.current;
-    if (previous?.stage === stageKey && previous.language === i18n.resolvedLanguage && bucket <= previous.bucket) return;
-    lastAnnouncement.current = { stage: stageKey, bucket, language: i18n.resolvedLanguage };
-    setAnnouncement(bucket > 0 ? t("home:progressMilestone", { stage,
-      percent: new Intl.NumberFormat(i18n.resolvedLanguage, { style: "percent", maximumFractionDigits: 0 }).format(bucket / 100) }) : stage);
-  }, [preparing, stageKey, stage, bucket, t, i18n.resolvedLanguage]);
+    if (previous?.stage === stageKey && previous.language === locale && bucket <= previous.bucket) return;
+    lastAnnouncement.current = { stage: stageKey, bucket, language: locale };
+    setAnnouncement(bucket > 0 ? t("home:progressMilestone", {
+      stage,
+      percent: new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 0 }).format(bucket / 100),
+    }) : stage);
+  }, [preparing, stageKey, stage, bucket, t, locale]);
+
+  // 1 Hz running timer anchored on RunningGame.startedAt or local fallback when running began.
+  const runningOriginRef = useRef<number | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    if (!running) {
+      runningOriginRef.current = null;
+      return;
+    }
+    const parsedStart = runningGame?.startedAt ? Date.parse(runningGame.startedAt) : NaN;
+    const origin = Number.isFinite(parsedStart) ? parsedStart : (runningOriginRef.current ?? Date.now());
+    runningOriginRef.current = origin;
+    setNowMs(Date.now());
+    const interval = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(interval);
+  }, [running, runningGame?.startedAt]);
+
+  // Keep status line updated smoothly when metric or running clock ticks.
+  const preparingMetric = formatLaunchStatusMetric(progress, locale, t);
+  const statusForPhase = (phase: ConsolePhase): { text: string; role: "alert" | "status" | null; wrap: boolean } => {
+    if (phase === "preparing" || phase === "starting") {
+      return { text: preparingMetric, role: null, wrap: false };
+    }
+    if (phase === "running") {
+      const origin = runningOriginRef.current ?? nowMs;
+      return { text: t("home:runningFor", { elapsed: formatElapsed(nowMs - origin) }), role: null, wrap: false };
+    }
+    if (blockedReason) return { text: blockedText, role: "alert", wrap: true };
+    if (busy) return { text: t(`shell:operations.${busy}`, { defaultValue: t("common:status.loading") }), role: "status", wrap: true };
+    const relative = formatLastPlayed(instance?.lastPlayed, locale, nowMs);
+    return { text: relative ? t("home:lastPlayed", { time: relative }) : "", role: null, wrap: false };
+  };
+  const liveStatus = statusForPhase(statusPhase);
+  const ariaValueText = statusForPhase(consolePhase).text;
+
+  const renderLayer = (phase: ConsolePhase): ReactNode => {
+    if (phase === "preparing" || phase === "starting") {
+      const isStarting = phase === "starting";
+      return (
+        <div className="vx-launch-console__preparing">
+          <LoaderCircle className="spin vx-launch-console__spinner" size={16} aria-hidden="true" />
+          <span className="vx-launch-console__stage">{isStarting ? t("home:stages.starting") : stage}</span>
+          {!isStarting && snapshot.knownTotal ? (
+            <strong className="vx-launch-console__progress-text" data-matrix="true">{progressText}</strong>
+          ) : null}
+          <IconButton
+            size="sm"
+            variant="ghost"
+            label={t("home:cancelPreparation")}
+            icon={<X size={16} />}
+            aria-disabled={!cancelReady}
+            data-launch-action="preparing"
+            onClick={(event) => activate(event, !cancelReady || performance.now() < cancelAvailableAt.current, onCancel)}
+          />
+        </div>
+      );
+    }
+    if (phase === "running") {
+      return (
+        <div className="vx-launch-console__running" role="status">
+          <span className="vx-launch-console__running-label">
+            <span className="vx-launch-console__status-dot" aria-hidden="true" />
+            <span>{t("home:running")}</span>
+          </span>
+          <Button
+            variant="secondary"
+            tone="danger"
+            size="sm"
+            icon={<Square size={14} />}
+            aria-disabled={busy === "game.stop" || stopping}
+            data-launch-action="running"
+            onClick={(event) => activate(event, busy === "game.stop" || stopping, requestStop)}
+          >
+            {t("home:stop")}
+          </Button>
+        </div>
+      );
+    }
+    return (
+      <Button
+        variant="primary"
+        size="lg"
+        aria-disabled={Boolean(busy) || Boolean(blockedReason)}
+        data-launch-primary
+        data-launch-action="idle"
+        icon={<Play size={19} fill="currentColor" />}
+        onClick={(event) => activate(event, Boolean(busy) || Boolean(blockedReason), onLaunch)}
+      >
+        {t("common:actions.launch")}
+      </Button>
+    );
+  };
+
+  const renderedLayers = exitingLayer && exitingLayer.id !== activeLayer.id
+    ? [
+        { layer: exitingLayer, exiting: true },
+        { layer: activeLayer, exiting: false },
+      ].sort((a, b) => a.layer.id - b.layer.id)
+    : [{ layer: activeLayer, exiting: false }];
+
+  const wrapStyle = {
+    "--launch-progress": String(consolePhase === "starting" ? 1 : snapshot.knownTotal ? throttledProgress : 0),
+    "--launch-dot-fill": String(dotFillRatio),
+  } as CSSProperties;
+
+  const surfaceState = consolePhase === "idle" ? "idle" : consolePhase === "running" ? "running" : "track";
+
   return (
-    <div className="vx-launch-console" data-state={state} data-picker-open={pickerOpen}>
+    <div className="vx-launch-console" data-state={consolePhase} data-surface={surfaceKind(surfacePhase)} data-picker-open={pickerOpen}>
       <span className="sr-only" role="status" aria-atomic="true" data-launch-announcement>{announcement}</span>
-      <motion.div className="vx-launch-console__context" layout={tier === "full" ? "position" : false}
-        layoutDependency={state} transition={{ duration: motionDuration(tier, "content"), ease: MOTION.ease }}>
+      {preparing ? (
+        <div
+          className="sr-only"
+          role="progressbar"
+          aria-label={t("home:progress")}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={snapshot.percent === null ? undefined : Math.round(snapshot.percent * 100)}
+          aria-valuetext={ariaValueText}
+        />
+      ) : null}
+      <div className="vx-launch-console__context">
         <div className="vx-launch-console__instance">
           <div ref={selectorJelly.ref} className="vx-jelly-control vx-launch-console__selector-wrap" {...selectorJelly.handlers}>
             <GlassSurface variant="control" className="vx-launch-console__selector">
@@ -125,52 +434,64 @@ export function LaunchConsole({
                 onSelectInstance={onSelectInstance} onOpenChange={onPickerOpenChange} />
             </GlassSurface>
           </div>
-          <IconButton size="sm" label={t("home:openFolder")} icon={<FolderOpen size={14} />} onClick={onOpenFolder} />
-        </div>
-      </motion.div>
-      {preparing ? (
-        <motion.div className="vx-launch-console__status"
-          initial={{ opacity: 0 }} animate={{ opacity: 1 }}
-          transition={{ duration: motionDuration(tier, "content"), ease: MOTION.ease }}>
-          <div className="vx-launch-console__progress-heading">
-            <span><LoaderCircle className="spin" size={14} aria-hidden="true" />{stage}</span>
-            <strong className="vx-launch-console__progress-text" data-matrix={matrixProgress}>{progressText}</strong>
-          </div>
-          <LatticeProgress completed={completed} total={total} status={percent === null ? "unknown" : percent >= 1 ? "done" : "active"}
-            label={t("home:progress")} unit={useBytes ? "bytes" : "items"} />
-          <span className="vx-launch-console__file-count">{progress && progress.total > 0 ? t("home:files", {
-            completed: number.format(progress.completed), total: number.format(progress.total),
-          }) : t("home:filesUnknown", { completed: number.format(progress?.completed ?? 0) })}</span>
-        </motion.div>
-      ) : null}
-      <div ref={actionsRef} className="vx-launch-console__actions"
-        onFocusCapture={() => { ownsFocus.current = true; }}
-        onBlurCapture={event => {
-          if (event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget)) ownsFocus.current = false;
-        }}>
-        <div ref={launchJelly.ref} className="vx-jelly-control vx-launch-console__launch-wrap" data-no-world-interaction
-          data-blocked={state === "idle" && Boolean(busy) ? "true" : undefined} {...launchJelly.handlers}>
-          <div className="vx-launch-console__launch" aria-hidden="true" />
-            <AnimatePresence initial={false}>
-              <ConsoleContent key={state} tier={tier}>
-                {preparing ? <Button variant="ghost" size="lg" icon={<X size={16} />} aria-disabled={!cancelReady} data-launch-action="preparing"
-                  onClick={event => activate(event, !cancelReady || performance.now() < cancelAvailableAt.current, onCancel)}>
-                  {t("home:cancelPreparation")}
-                </Button> : running ? <div className="vx-launch-console__running" role="status">
-                  <span>{t("home:running")}</span>
-                  <Button variant="ghost" size="sm" icon={<Square size={15} />} aria-disabled={busy === "game.stop" || stopping} data-launch-action="running"
-                    onClick={event => activate(event, busy === "game.stop" || stopping, requestStop)}>{t("home:stop")}</Button>
-                </div> : <Button variant="primary" size="lg" aria-disabled={Boolean(busy) || Boolean(blockedReason)} data-launch-primary data-launch-action="idle"
-                  title={blockedText || undefined}
-                  icon={<Play size={19} fill="currentColor" />} onClick={event => activate(event, Boolean(busy) || Boolean(blockedReason), onLaunch)}>
-                  {t("common:actions.launch")}
-                </Button>}
-              </ConsoleContent>
-            </AnimatePresence>
+          <GlassSurface variant="control" className="vx-launch-console__folder">
+            <IconButton size="md" label={t("home:openFolder")} icon={<FolderOpen size={16} />} onClick={onOpenFolder} />
+          </GlassSurface>
         </div>
       </div>
-      {blockedReason && !preparing && !running ? <p className="vx-launch-console__busy" role="alert">{blockedText}</p> : null}
-      {busy && !preparing && !running ? <p className="vx-launch-console__busy" role="status">{t(`shell:operations.${busy}`, { defaultValue: t("common:status.loading") })}</p> : null}
+      <div
+        ref={actionsRef}
+        className="vx-launch-console__actions"
+        onFocusCapture={() => { ownsFocus.current = true; }}
+        onBlurCapture={(event) => {
+          if (event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget)) ownsFocus.current = false;
+        }}
+      >
+        <div
+          ref={launchJelly.ref}
+          className="vx-jelly-control vx-launch-console__launch-wrap"
+          data-no-world-interaction
+          data-blocked={consolePhase === "idle" && (Boolean(busy) || Boolean(blockedReason)) ? "true" : undefined}
+          style={wrapStyle}
+          {...launchJelly.handlers}
+        >
+          <div className="vx-launch-console__launch" data-surface-state={surfaceState} aria-hidden="true">
+            <div
+              className="vx-launch-console__fill"
+              data-visible={preparing && (consolePhase === "starting" || snapshot.knownTotal) ? "true" : "false"}
+              style={{ transform: `scaleX(${fillScale})` }}
+            />
+            <div ref={dotsRef} className="vx-launch-console__dots" data-visible={preparing ? "true" : "false"}>
+              <div className="vx-launch-console__dots-track" />
+              <div ref={dotsFillRef} className="vx-launch-console__dots-fill" />
+            </div>
+          </div>
+          {ignitionActive ? <div ref={ignitionRef} className="vx-launch-console__ignition" aria-hidden="true" /> : null}
+          {renderedLayers.map(({ layer, exiting }) => (
+            <div
+              key={layer.id}
+              className="vx-launch-console__content"
+              data-launch-content={layer.phase}
+              data-visibility={exiting ? "exiting" : activeVisibility}
+              inert={exiting || undefined}
+              aria-hidden={exiting || undefined}
+            >
+              {renderLayer(layer.phase)}
+            </div>
+          ))}
+        </div>
+      </div>
+      <div
+        className="vx-launch-console__status-line"
+        data-visibility={statusVisible && liveStatus.text ? "visible" : "hidden"}
+        data-wrap={liveStatus.wrap ? "true" : undefined}
+      >
+        {liveStatus.role ? (
+          <p className="vx-launch-console__busy vx-launch-console__status-text" role={liveStatus.role}>{liveStatus.text}</p>
+        ) : (
+          <span className="vx-launch-console__status-text">{liveStatus.text}</span>
+        )}
+      </div>
     </div>
   );
 }

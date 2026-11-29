@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useLauncher } from "../../app/controller/LauncherProvider";
+import { useIntroStage } from "../../components/world/introStage";
 import { useToast } from "../../components/ui/ToastProvider";
 import { command, desktop, events, type Config } from "../../lib/launcher";
 import { LauncherError, normalizeError } from "../../lib/errors";
@@ -293,12 +294,13 @@ function followedStatus(phase: UpdateState["download"]): UpdateStatus {
 export function UpdateNoticeBridge({ onReview }: { onReview: () => void }) {
   const { t } = useTranslation();
   const { notice: launcherNotice, preparing, running } = useLauncher();
+  const { stage: introStage } = useIntroStage();
   const { notice, dismissNotice } = useLauncherUpdates();
   const { notify, dismiss } = useToast();
   const review = useRef(onReview);
   review.current = onReview;
   // HSR shows it only while no session runs (StartupUpdateNotice Visible()).
-  const waiting = Boolean(launcherNotice) || preparing || running.length > 0;
+  const waiting = introStage !== "off" || Boolean(launcherNotice) || preparing || running.length > 0;
   useEffect(() => {
     if (!notice) {
       dismiss("launcher-update");

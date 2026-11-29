@@ -1,7 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { motion } from "motion/react";
 import { Plus, Upload, UserRound } from "lucide-react";
 import { command } from "../../lib/launcher";
 import { useDefaultSkin } from "../../lib/defaultSkin";
@@ -14,11 +13,13 @@ import { CreateInstanceDialog } from "../library/CreateInstanceDialog";
 import { LaunchConsole } from "./LaunchConsole";
 import { RecentInstances } from "./RecentInstances";
 import { HomeAnimationSelector } from "./HomeAnimationSelector";
-import { MOTION, motionDuration } from "../../design/motion";
+import { MOTION } from "../../design/motion";
 import { useMotionTier } from "../../design/useMotionTier";
+import { useIntroStage } from "../../components/world/introStage";
+import { instanceSummary } from "./instanceSummary";
 import "./home.css";
 
-export function HomePage({ returning = false }: { returning?: boolean }) {
+export function HomePage({ returning = false, onCommitted }: { returning?: boolean; onCommitted?: () => void }) {
   const { t } = useTranslation();
   const {
     data,
@@ -40,6 +41,11 @@ export function HomePage({ returning = false }: { returning?: boolean }) {
   } = useLauncher();
   const { effects } = useAppearance();
   const { tier, sceneStatic: staticScene } = useMotionTier();
+  const intro = useIntroStage();
+  const introHidden = intro.mode === "cold" && (intro.stage === "pending" || intro.stage === "word" || intro.stage === "world");
+  useLayoutEffect(() => {
+    onCommitted?.();
+  }, [onCommitted]);
   const { play } = useOverture();
   const [createOpen, setCreateOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
@@ -49,18 +55,72 @@ export function HomePage({ returning = false }: { returning?: boolean }) {
   const [charAreaHovered, setCharAreaHovered] = useState(false);
   const [headPointer, setHeadPointer] = useState<{ x: number; y: number } | null>(null);
   const characterAreaRef = useRef<HTMLDivElement>(null);
+  const characterPanelRef = useRef<HTMLElement>(null);
+  const animControlsRef = useRef<HTMLDivElement>(null);
   const layoutRef = useRef<HTMLDivElement>(null);
+  const pillHoveredRef = useRef(false);
+  const pillSuppressUntilRef = useRef(performance.now() + 1000);
+  const pillShowTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pillHideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const clearPillTimers = () => {
+    if (pillShowTimerRef.current !== null) { clearTimeout(pillShowTimerRef.current); pillShowTimerRef.current = null; }
+    if (pillHideTimerRef.current !== null) { clearTimeout(pillHideTimerRef.current); pillHideTimerRef.current = null; }
+  };
+  const suppressPillFor = (ms = 1000) => {
+    clearPillTimers();
+    pillHoveredRef.current = false;
+    setCharAreaHovered(false);
+    pillSuppressUntilRef.current = Math.max(pillSuppressUntilRef.current, performance.now() + ms);
+  };
+  useEffect(() => () => clearPillTimers(), []);
   const running = Boolean(selectedRunningGame || gamePid);
-  const selectedLaunchPhase = preparing ? "preparing" : running ? "running" : "idle";
+  const runningInstanceIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const game of runningGames) {
+      if (game.instanceId) ids.add(game.instanceId);
+      else if (game.versionId) {
+        for (const inst of data.instances) {
+          if (inst.versionId === game.versionId) ids.add(inst.id);
+        }
+      }
+    }
+    return ids;
+  }, [runningGames, data.instances]);
   const anyRunning = running || runningGames.length > 0;
   const launchPhase = anyRunning ? "running" : preparing ? "preparing" : "idle";
   const previousLaunchPhase = useRef(launchPhase);
+  const previousIntroStage = useRef(intro.stage);
   const [characterResting, setCharacterResting] = useState(anyRunning);
+
+  useEffect(() => {
+    if (intro.stage !== "off") {
+      clearPillTimers();
+      pillHoveredRef.current = false;
+      setCharAreaHovered(false);
+    } else if (previousIntroStage.current !== "off") {
+      suppressPillFor(1000);
+    }
+    previousIntroStage.current = intro.stage;
+  }, [intro.stage]);
+
+  useEffect(() => {
+    const onFocus = () => suppressPillFor(1000);
+    const onVisibility = () => { if (!document.hidden) suppressPillFor(1000); };
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, []);
 
   useEffect(() => {
     if (previousLaunchPhase.current === "preparing" && launchPhase === "running") {
       const pid = gamePid ?? selectedRunningGame?.pid ?? runningGames[0]?.pid;
       if (pid) play({ id: `game-launched-${pid}`, kind: "game-launched" });
+    }
+    if (previousLaunchPhase.current !== "idle" && launchPhase === "idle") {
+      suppressPillFor(1000);
     }
     previousLaunchPhase.current = launchPhase;
   }, [gamePid, selectedRunningGame, runningGames, launchPhase, play]);
@@ -144,6 +204,40 @@ export function HomePage({ returning = false }: { returning?: boolean }) {
     preparing || launchRequested ? "walk" :
     manualAnimation ?? "idle";
 
+  function onPillZonePointerMove() {
+    if (intro.stage !== "off" || anyRunning || preparing || staticScene) return;
+    if (performance.now() < pillSuppressUntilRef.current) return;
+    pillHoveredRef.current = true;
+    if (pillHideTimerRef.current !== null) {
+      clearTimeout(pillHideTimerRef.current);
+      pillHideTimerRef.current = null;
+    }
+    if (!charAreaHovered && pillShowTimerRef.current === null) {
+      pillShowTimerRef.current = setTimeout(() => {
+        pillShowTimerRef.current = null;
+        if (pillHoveredRef.current) setCharAreaHovered(true);
+      }, 120);
+    }
+  }
+
+  function onPillZonePointerLeave(e: ReactPointerEvent<HTMLElement>) {
+    const related = e.relatedTarget;
+    if (related instanceof Node && (characterPanelRef.current?.contains(related) || animControlsRef.current?.contains(related))) {
+      return;
+    }
+    pillHoveredRef.current = false;
+    if (pillShowTimerRef.current !== null) {
+      clearTimeout(pillShowTimerRef.current);
+      pillShowTimerRef.current = null;
+    }
+    if (pillHideTimerRef.current === null) {
+      pillHideTimerRef.current = setTimeout(() => {
+        pillHideTimerRef.current = null;
+        if (!pillHoveredRef.current) setCharAreaHovered(false);
+      }, 400);
+    }
+  }
+
   function onCharPointerMove(e: ReactPointerEvent<HTMLDivElement>) {
     if (staticScene || characterResting) return;
     const rect = characterAreaRef.current?.getBoundingClientRect();
@@ -201,6 +295,10 @@ export function HomePage({ returning = false }: { returning?: boolean }) {
   ) : undefined;
 
   const stageTitle = currentInstance?.name ?? (versionLabel || t("home:title"));
+  const metaTokens = useMemo(
+    () => (currentInstance ? [...instanceSummary(currentInstance, t), javaLabel] : []),
+    [currentInstance, javaLabel, t],
+  );
   const stageState = running
     ? "running"
     : preparing
@@ -219,24 +317,24 @@ export function HomePage({ returning = false }: { returning?: boolean }) {
       data-state={stageState}
     >
       <div className="vx-home__layout" ref={layoutRef}>
-        <section className="vx-home__stage" aria-labelledby="home-instance-title">
-          <motion.div className="vx-home__identity" data-picker-open={pickerOpen}
-            layout={tier === "full" ? "position" : false} layoutDependency={selectedLaunchPhase}
-            transition={{ duration: motionDuration(tier, "content"), ease: MOTION.ease }}>
+        <section className="vx-home__stage" aria-labelledby="home-instance-title" data-no-world-hover>
+          <div className="vx-home__identity" data-picker-open={pickerOpen}
+            inert={introHidden || undefined}>
             <h1 id="home-instance-title" className="vx-home__console-name" title={stageTitle}>
               {currentInstance ? stageTitle : t("home:noInstance")}
             </h1>
-            {currentInstance && versionLabel ? (
+            {currentInstance && metaTokens.length > 0 ? (
               <ul className="vx-home__meta" aria-label={`${t("home:instance")} ${stageTitle}`}>
-                <li>{javaLabel}</li>
+                {metaTokens.map((token, index) => <li key={`${index}:${token}`}>{token}</li>)}
               </ul>
             ) : null}
-          </motion.div>
-          <div className="vx-home__console-wrap">
+          </div>
+          <div className="vx-home__console-wrap" inert={introHidden || undefined}>
             {currentInstance ? (
               <LaunchConsole
                 instance={currentInstance}
                 instances={data.instances}
+                runningGame={selectedRunningGame}
                 onSelectInstance={chooseInstance}
                 pickerOpen={pickerOpen}
                 onPickerOpenChange={setPickerOpen}
@@ -270,12 +368,14 @@ export function HomePage({ returning = false }: { returning?: boolean }) {
         <div
           className="vx-home__char-col"
           ref={characterAreaRef}
-          onPointerEnter={() => setCharAreaHovered(true)}
-          onPointerLeave={() => { setCharAreaHovered(false); setHeadPointer(null); }}
+          data-no-world-hover
+          onPointerLeave={() => { setHeadPointer(null); }}
           onPointerMove={onCharPointerMove}
         >
-          <section className="vx-home__character-panel" aria-label={previewLabel}
-            data-character-reveal={returning && tier !== "none" && !previewUnavailable ? "on" : "off"}>
+          <section ref={characterPanelRef} className="vx-home__character-panel" aria-label={previewLabel}
+            data-character-reveal={returning && tier !== "none" && !previewUnavailable ? "on" : "off"}
+            onPointerMove={onPillZonePointerMove}
+            onPointerLeave={onPillZonePointerLeave}>
             <div className="vx-home__character-orbit" aria-hidden="true">
               <span className="vx-home__character-floor" />
             </div>
@@ -301,15 +401,16 @@ export function HomePage({ returning = false }: { returning?: boolean }) {
           </p> : null}
         </div>
 
-        {data.instances.length > 1 ? <div className="vx-home__recent">
+        {data.instances.length > 1 ? <div className="vx-home__recent" data-no-world-hover inert={introHidden || undefined}>
           <RecentInstances
             instances={data.instances}
             selectedId={currentInstance?.id}
+            runningIds={runningInstanceIds}
             onSelect={chooseInstance}
           />
         </div> : null}
-        <div className="vx-home__animation-controls"
-          onPointerEnter={() => setCharAreaHovered(true)} onPointerLeave={() => setCharAreaHovered(false)}>
+        <div ref={animControlsRef} className="vx-home__animation-controls" data-no-world-hover
+          onPointerMove={onPillZonePointerMove} onPointerLeave={onPillZonePointerLeave}>
           <HomeAnimationSelector value={currentAnimation === "none" ? "idle" : currentAnimation}
             onChange={setManualAnimation} visible={charAreaHovered} disabled={anyRunning || preparing || staticScene} />
         </div>

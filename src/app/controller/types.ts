@@ -14,7 +14,7 @@ import type { LauncherError } from "../../lib/errors";
 import type { useAccountSkin } from "../../lib/accountSkin";
 
 export interface LauncherNotice {
-  kind: "info" | "error";
+  kind: "info" | "success" | "warning" | "error";
   code: string;
   params?: Record<string, unknown>;
   error?: LauncherError;

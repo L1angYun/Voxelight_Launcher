@@ -59,7 +59,12 @@ it("keeps a running launch pill's bare area out of the actual world's press and 
       <div data-testid="blank-world" />
     </I18nextProvider>));
   }
+  vi.useFakeTimers();
   await render(false);
+  await act(async () => {
+    vi.advanceTimersByTime(2000);
+  });
+  vi.useRealTimers();
   await tap(container.querySelector('[data-testid="blank-world"]')!);
   expect(renderer.press).toHaveBeenCalledTimes(1);
   expect(renderer.shock).toHaveBeenCalledTimes(1);

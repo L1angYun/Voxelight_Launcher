@@ -43,6 +43,7 @@ vi.mock("../../app/controller/LauncherProvider", () => ({
 }));
 vi.mock("../../app/AppearanceProvider", () => ({
   useAppearance: () => ({ effects, reducedMotion, reducedTransparency, highContrast }),
+  useOptionalAppearance: () => ({ effects, reducedMotion, reducedTransparency, highContrast }),
 }));
 vi.mock("../../visual/character/CharacterCanvas", () => ({
   CharacterCanvas: (props: unknown) => {

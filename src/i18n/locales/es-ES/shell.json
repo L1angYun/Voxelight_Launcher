@@ -111,10 +111,13 @@
     "auth.required": "Elige un jugador antes de iniciar.",
     "instance.required": "Elige o crea una instancia primero.",
     "game.launched": "Juego iniciado.",
+    "game.launchedNamed": "{{name}} iniciado",
     "game.stopped": "Juego detenido.",
     "game.stopRequested": "Detención solicitada. El proceso aún se está cerrando.",
     "game.notRunning": "Ningún juego en ejecución coincide con la selección actual.",
     "game.exited": "El juego se cerró (código {{code}}).",
+    "game.exitedNamed": "{{name}} cerrado",
+    "game.crashed": "{{name}} se cerró inesperadamente (código {{code}})",
     "preparation.cancelRequested": "Se solicitó cancelar la preparación.",
     "versions.unavailable": "Lista de versiones no disponible. Comprueba tu conexión y reintenta.",
     "instance.installed": "Instancia instalada."

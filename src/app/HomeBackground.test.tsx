@@ -719,11 +719,9 @@ describe("home-background styles", () => {
     expect(chrome.background?.[0]).toContain("--surface-bar");
   });
 
-  it("keeps Home's identity visible over a shown image during the world intro", () => {
-    const identity = declarationsFor(
-      ':root[data-world-intro="on"] .vx-app-body:has(> .vx-app-background[data-visible="true"]) .vx-home__identity:not([data-picker-open="true"])',
-    );
-    expect(identity.opacity).toEqual(["1"]);
+  it("leaves custom-photo Home out of world-intro staging", () => {
+    const css = readFileSync("src/app/home-background.css", "utf8");
+    expect(css).not.toContain('data-world-intro="on"');
   });
 
   it("removes the photo in forced colors", () => {

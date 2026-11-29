@@ -14,6 +14,7 @@
       {
         "label": "main",
         "create": false,
+        "visible": false,
         "title": "Voxelight Launcher",
         "width": 1440,
         "height": 930,

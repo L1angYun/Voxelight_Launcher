@@ -512,6 +512,7 @@ export function FloatingNav({
         ref={navRef}
         className="vx-floating-nav"
         data-visual-owner="lens"
+        data-no-world-hover
         data-motion-settled="false"
         data-hover-other={dragPage === undefined && hoveredPage !== undefined && hoveredPage !== page ? "true" : "false"}
         data-dragging="false"

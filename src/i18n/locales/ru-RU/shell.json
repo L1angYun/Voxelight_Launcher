@@ -111,10 +111,13 @@
     "auth.required": "Выберите игрока перед запуском.",
     "instance.required": "Сначала выберите или создайте экземпляр.",
     "game.launched": "Игра запущена.",
+    "game.launchedNamed": "{{name}} запущен",
     "game.stopped": "Игра остановлена.",
     "game.stopRequested": "Остановка запрошена. Процесс всё ещё завершается.",
     "game.notRunning": "Нет запущенной игры, соответствующей текущему выбору.",
     "game.exited": "Игра завершилась (код {{code}}).",
+    "game.exitedNamed": "{{name}} завершил работу",
+    "game.crashed": "{{name}} завершился с ошибкой (код {{code}})",
     "preparation.cancelRequested": "Запрошена отмена подготовки.",
     "versions.unavailable": "Список версий недоступен. Проверьте подключение и повторите попытку.",
     "instance.installed": "Экземпляр установлен."

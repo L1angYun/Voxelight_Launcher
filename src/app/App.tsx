@@ -12,12 +12,14 @@ import { AccountsPage } from "../features/accounts/AccountsPage";
 import { MultiplayerPage } from "../features/multiplayer/MultiplayerPage";
 import { SettingsPage } from "../features/settings/SettingsPage";
 import { WorldScene } from "../components/WorldScene";
+import { useIntroStage, predictColdIntroEligible } from "../components/world/introStage";
 import { AppBackground } from "./HomeBackground";
 import { AmbientLayer, AmbientOverlay } from "../visual/ambient/AmbientLayer";
 import { resolveAmbientPalette } from "../design/ambient";
 import { deriveWorldState } from "../components/world/deriveWorldState";
 import { useLauncher } from "./controller/LauncherProvider";
 import { useAppearance } from "./AppearanceProvider";
+import { revealLauncherWindow } from "../lib/window";
 import { ToastProvider, useToast } from "../components/ui/ToastProvider";
 import { ConfirmProvider } from "../components/ui/ConfirmDialog";
 import { LauncherUpdateProvider, UpdateNoticeBridge } from "../features/updates/LauncherUpdates";
@@ -37,19 +39,25 @@ import { CreateInstanceDialog } from "../features/library/CreateInstanceDialog";
 import { AssistantDialog } from "../features/assistant/AssistantDialog";
 import { LumenProvider, useLumen } from "../features/assistant/LumenContext";
 import { localizedErrorParams } from "../lib/errorReasons";
+import { noticeVisible } from "./noticePolicy";
 import "./shell.css";
 
 const implementedPages = new Set<NavigationPage>(["home", "library", "discover", "multiplayer", "downloads", "accounts", "settings"]);
 
-function LauncherNoticeBridge() {
+function LauncherNoticeBridge({ introActive, page }: { introActive: boolean; page: NavigationPage }) {
   const { notice, dismissNotice } = useLauncher();
   const { t, i18n } = useTranslation();
   const { notify, dismiss } = useToast();
   useEffect(() => {
     if (!notice) { dismiss("launcher"); return; }
+    if (!noticeVisible(notice.code, notice.params, page)) {
+      dismissNotice();
+      return;
+    }
+    if (notice.kind !== "error" && introActive) return;
     const key = [`shell:notifications.${notice.code}`, `shell:errors.${notice.code}`, `settings:errors.${notice.code}`].find(key => i18n.exists(key));
     notify({ id: "launcher", message: key ? t(key, localizedErrorParams(notice.code, notice.params, t)) : t("common:errors.internalUnexpected"), kind: notice.kind, onDismiss: dismissNotice });
-  }, [notice, dismissNotice, t, i18n, notify, dismiss]);
+  }, [notice, introActive, page, dismissNotice, t, i18n, notify, dismiss]);
   return null;
 }
 
@@ -89,7 +97,43 @@ function AppShellContent() {
   const { bootstrapped, bootstrapFailed, data, reload, run, selectInstance, selectVersion, activeAccount, accountAppearance, config, preparing, progress, running, gamePid } = useLauncher();
   const lumen = useLumen();
   const world = useMemo(() => deriveWorldState({ preparing, progress, running, gamePid }), [preparing, progress, running, gamePid]);
-  const { resolvedTheme, accentColor, effects, reducedMotion, highContrast } = useAppearance();
+  const { resolvedTheme, accentColor, effects, reducedMotion, highContrast, resolved: appearanceResolved = true } = useAppearance();
+  const { stage: introStage } = useIntroStage();
+  const [homeCommitted, setHomeCommitted] = useState(false);
+  const [homeAnchorFrame, setHomeAnchorFrame] = useState(false);
+  const [worldWaitExpired, setWorldWaitExpired] = useState(false);
+  const shellReady = appearanceResolved && (bootstrapped || Boolean(bootstrapFailed));
+  const introExpected = bootstrapped && predictColdIntroEligible({
+    page: page === "home" ? "home" : "content",
+    phase: world.phase,
+    effects,
+    material: config.worldMaterial,
+    reducedMotion,
+    highContrast,
+    customBackgroundShown,
+  });
+  const worldExpectedWithoutIntro = page === "home" && bootstrapped && !introExpected && effects === "full" && !reducedMotion && !highContrast && !customBackgroundShown;
+
+  useEffect(() => {
+    if (!bootstrapped && !bootstrapFailed) return;
+    const timer = setTimeout(() => { void revealLauncherWindow(); }, 1500);
+    return () => clearTimeout(timer);
+  }, [bootstrapped, bootstrapFailed]);
+
+  useEffect(() => {
+    if (!shellReady || !worldExpectedWithoutIntro || homeAnchorFrame || worldWaitExpired) return;
+    const timer = setTimeout(() => setWorldWaitExpired(true), 400);
+    return () => clearTimeout(timer);
+  }, [shellReady, worldExpectedWithoutIntro, homeAnchorFrame, worldWaitExpired]);
+
+  useEffect(() => {
+    if (!shellReady) return;
+    if (bootstrapped && page === "home") {
+      if (!homeCommitted) return;
+      if (worldExpectedWithoutIntro && !homeAnchorFrame && !worldWaitExpired) return;
+    }
+    void revealLauncherWindow();
+  }, [shellReady, bootstrapped, page, homeCommitted, worldExpectedWithoutIntro, homeAnchorFrame, worldWaitExpired]);
   const ambientTheme = resolvedTheme === "light" ? "light" : "dark";
   const ambientPalette = useMemo(
     () => resolveAmbientPalette({ accentSource: config.accentSource, accentColor: accentColor ?? config.accentColor, theme: ambientTheme }),
@@ -148,12 +192,12 @@ function AppShellContent() {
         page={page}
         onModpack={(path) => setDroppedPackPath(path)}
       />
-      <LauncherNoticeBridge />
-      <UpdateNoticeBridge onReview={() => {
+      {shellReady ? <LauncherNoticeBridge introActive={introStage !== "off"} page={page} /> : null}
+      {shellReady ? <UpdateNoticeBridge onReview={() => {
         setUpdateReview(current => ({ tick: (current?.tick ?? 0) + 1, visit: page === "settings" ? visit : visit + 1 }));
         navigate("settings");
-      }} />
-      <a className="vx-skip-link" href="#main-content">{t("shell:a11y.skipToContent")}</a>
+      }} /> : null}
+      {shellReady ? <a className="vx-skip-link" href="#main-content">{t("shell:a11y.skipToContent")}</a> : null}
       <div className="vx-app-body" data-current-page={page}>
         <AmbientLayer
           palette={ambientPalette}
@@ -175,7 +219,7 @@ function AppShellContent() {
           highContrast={highContrast}
         />
         {/* Global WorldScene background — runs on all pages for glass refraction */}
-        {bootstrapped ? <WorldScene
+        {shellReady && bootstrapped ? <WorldScene
           className="vx-global-scene"
           phase={world.phase}
           fraction={world.fraction}
@@ -185,33 +229,34 @@ function AppShellContent() {
           effects={effects}
           reducedMotion={reducedMotion || highContrast}
           paused={customBackgroundShown}
+          ambientTint={ambientPalette[0]}
+          homeCommitted={homeCommitted}
+          onHomeAnchorFrame={() => setHomeAnchorFrame(true)}
         /> : <div className="world-scene vx-global-scene" aria-hidden="true" data-world-tier="css"
           data-world-bootstrap="pending" data-world-frames="0" data-world-material="solid" data-world-phase={world.phase}
           data-world-front="0" data-motion="reduced" data-paused="true" />}
-        <FloatingNav
+        {shellReady ? <FloatingNav
           page={page}
           onNavigate={navigate}
           implemented={implementedPages}
           activeTaskCount={downloadTasks.activeCount}
           accountName={activeAccount?.username}
           accountSkinUrl={accountAppearance.skinUrl}
-        />
-        <main ref={mainRef} id="main-content" className="vx-app-main" data-current-page={page} tabIndex={-1}>
+        /> : null}
+        {shellReady ? <main ref={mainRef} id="main-content" className="vx-app-main" data-current-page={page} tabIndex={-1}>
           {data.storage?.recovery ? <StorageRecoveryNotice storage={data.storage} /> : null}
           {bootstrapFailed ? <div className="vx-bootstrap-error vx-panel" role="alert"><p>{t("common:errors.bootstrapFailed")}</p>
             <Button onClick={() => void run("bootstrap", reload)}>{t("common:actions.retry")}</Button></div> : null}
           <AnimatePresence mode="wait" initial={false} custom={direction}
             onExitComplete={() => mainRef.current?.scrollTo({ top: 0, behavior: "auto" })}>
-          {!bootstrapped && !bootstrapFailed ? <motion.div key="boot" className="vx-bootstrap-state" exit={{ opacity: 0 }} transition={{ duration: 0 }}>
-            <LoadingStatus active>{t("common:status.loading")}</LoadingStatus>
-          </motion.div> : <PageStage key={visit} page={page} direction={direction} firstHome={page === "home" && !hasLeftHome.current}>
+          <PageStage key={visit} page={page} direction={direction} firstHome={page === "home" && !hasLeftHome.current}>
           <PageErrorBoundary
             page={page}
             title={t("common:errors.internalUnexpected")}
             description={t("common:errors.missing")}
             retryLabel={t("common:actions.retry")}
           >
-            {page === "home" ? <HomePage returning={hasLeftHome.current} /> : null}
+            {page === "home" ? <HomePage returning={hasLeftHome.current} onCommitted={() => setHomeCommitted(true)} /> : null}
             {page === "library" ? <LibraryPage navResetTick={navResetTick} /> : null}
             {page === "discover" ? <DiscoverPage onDownloads={() => navigate("downloads", 1)} /> : null}
             {page === "multiplayer" ? <MultiplayerPage /> : null}
@@ -225,29 +270,33 @@ function AppShellContent() {
               />
             ) : null}
           </PageErrorBoundary>
-          </PageStage>}
+          </PageStage>
           </AnimatePresence>
-        </main>
+        </main> : <div className="vx-bootstrap-state" aria-hidden="true"><LoadingStatus active>{""}</LoadingStatus></div>}
       </div>
-      <ShortcutHelp
-        open={shortcuts.helpOpen}
-        onOpenChange={shortcuts.setHelpOpen}
-        onShowTour={() => setTourRequested(true)}
-        implemented={implementedPages}
-        canShowTour={bootstrapped}
-        showAssistant={lumen.configured}
-      />
-      <FirstRunTour
-        reopen={tourRequested}
-        onDismissed={() => setTourRequested(false)}
-        onSetUpLumen={() => {
-          setAssistantSettingsFocus(current => ({
-            tick: (current?.tick ?? 0) + 1,
-            visit: page === "settings" ? visit : visit + 1,
-          }));
-          navigate("settings");
-        }}
-      />
+      {shellReady ? (
+        <>
+          <ShortcutHelp
+            open={shortcuts.helpOpen}
+            onOpenChange={shortcuts.setHelpOpen}
+            onShowTour={() => setTourRequested(true)}
+            implemented={implementedPages}
+            canShowTour={bootstrapped}
+            showAssistant={lumen.configured}
+          />
+          <FirstRunTour
+            reopen={tourRequested}
+            onDismissed={() => setTourRequested(false)}
+            onSetUpLumen={() => {
+              setAssistantSettingsFocus(current => ({
+                tick: (current?.tick ?? 0) + 1,
+                visit: page === "settings" ? visit : visit + 1,
+              }));
+              navigate("settings");
+            }}
+          />
+        </>
+      ) : null}
       {lumen.configured ? (
         <AssistantDialog
           open={lumen.open}

@@ -40,7 +40,7 @@ async function sampleHomeClick(page: Page, trigger: string, duration = 750): Pro
         const selector = document.querySelector(".vx-launch-console__context");
         const stage = document.querySelector('[data-page-stage="home"]');
         const title = identity?.querySelector("h1");
-        const status = document.querySelector(".vx-launch-console__status");
+        const status = document.querySelector(".vx-launch-console__status-line");
         const cancel = [...document.querySelectorAll<HTMLButtonElement>(".vx-launch-console__launch-wrap button")].find(button => button.textContent?.includes("取消准备"));
         rows.push({ at: performance.now() - start, identityY: identity?.getBoundingClientRect().y ?? null,
           selectorY: selector?.getBoundingClientRect().y ?? null, stageOpacity: stage ? Number(getComputedStyle(stage).opacity) : null,
@@ -62,17 +62,16 @@ async function sampleHomeClick(page: Page, trigger: string, duration = 750): Pro
   return page.evaluate(() => (window as unknown as { __reviewHomeTrace: Promise<HomeSample[]> }).__reviewHomeTrace);
 }
 
-test("review B: launch title and selector move together while status and cancel appear smoothly", async ({ page }, info) => {
+test("review B: launch title and selector stay anchored while status and cancel appear smoothly", async ({ page }, info) => {
   await prepareHome(page);
   const rows = await sampleHomeClick(page, "button[data-launch-primary]");
   await writeFile(info.outputPath("launch-motion.json"), JSON.stringify(rows, null, 2));
   const first = rows[0], last = rows.at(-1)!;
-  expect(Math.abs(last.identityY! - first.identityY!)).toBeGreaterThan(50);
-  const lower = Math.min(first.identityY!, last.identityY!), upper = Math.max(first.identityY!, last.identityY!);
-  expect.soft(rows.some(row => row.identityY! > lower + 1 && row.identityY! < upper - 1), "title must have actual intermediate positions").toBe(true);
+  expect(Math.abs(last.identityY! - first.identityY!)).toBeLessThan(1);
+  expect(Math.abs(last.selectorY! - first.selectorY!)).toBeLessThan(1);
   const drift = rows.filter(row => row.identityY !== null && row.selectorY !== null)
     .map(row => Math.abs((row.identityY! - first.identityY!) - (row.selectorY! - first.selectorY!)));
-  expect.soft(Math.max(...drift), "title and selector must share their layout movement").toBeLessThan(2);
+  expect.soft(Math.max(...drift), "title and selector must remain locked in position").toBeLessThan(2);
   expect.soft(rows.some(row => row.statusOpacity !== null && row.statusOpacity > .01 && row.statusOpacity < .99), "status has an opacity intermediate").toBe(true);
   expect(rows.some(row => row.cancelDisabled === true)).toBe(true);
   expect(rows.some(row => row.cancelDisabled === false)).toBe(true);
@@ -259,12 +258,13 @@ for (const theme of ["dark", "light"] as const) for (const section of ["home", "
   });
 }
 
-test("review B: home metadata contains supplemental Java information without repeating the picker", async ({ page }) => {
+test("review B: home metadata contains instance summary and Java information without repeating the trigger", async ({ page }) => {
   await prepareHome(page);
   const metadata = page.locator(".vx-home__meta");
   await expect(metadata).toContainText("Java 21");
-  await expect(metadata).not.toContainText("1.21.1");
-  await expect(metadata).not.toContainText("原版");
+  await expect(metadata).toContainText("1.21.1");
+  await expect(metadata).toContainText("原版");
+  await expect(page.locator("#home-instance")).toContainText("切换实例");
   await expect(page.getByRole("heading", { name: "合成测试世界", exact: true })).toBeVisible();
 });
 

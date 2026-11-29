@@ -1,14 +1,23 @@
 // SPDX-License-Identifier: GPL-3.0-only
+import { MOTION } from "../../design/motion";
 import { groundHit, makeCamera, type Camera, type Vec3 } from "./camera";
 import type { Tier } from "./qualityTier";
 import type { WorldMaterial } from "./types";
 import type { WorldFrame } from "./worldDirector";
-import { buildWordTargets } from "./wordmark";
 import { BLUR_FRAGMENT, COMPOSITE_FRAGMENT, FULLSCREEN_VERTEX, SKY_FRAGMENT, TERRAIN_FRAGMENT,
   THRESHOLD_FRAGMENT, VOXEL_FRAGMENT, VOXEL_VERTEX, SIMULATION_FRAGMENT, POINT_VERTEX, POINT_FRAGMENT } from "./shaders";
 
 export type RGB = readonly [number, number, number];
-export interface WorldPalette { ink: RGB; point: RGB; accent: RGB; haze: RGB; light: boolean }
+export interface WorldPalette {
+  ink: RGB;
+  point: RGB;
+  accent: RGB;
+  haze: RGB;
+  ambient?: RGB;
+  warm?: RGB;
+  cold?: RGB;
+  light: boolean;
+}
 export interface WorldDrawMetrics {
   cpuMs: number; gpuMs: number | null;
   /** A complete scene was submitted; a busy GPU leaves this false. */
@@ -20,6 +29,7 @@ export interface WorldRenderer {
   readonly capabilities: { webgl2: true; floatTargets: boolean };
   readonly material: WorldMaterial;
   readonly melt: number;
+  readonly frontMax: number;
   resize(cssWidth: number, cssHeight: number, dpr: number): void;
   setTier(tier: Tier): void;
   setPalette(palette: WorldPalette): void;
@@ -54,8 +64,8 @@ class ResourceScope {
 interface FieldResources { scope: ResourceScope; targets: [Target, Target]; read: number; grid: number }
 interface ParticleTarget { position: WebGLTexture; velocity: WebGLTexture; framebuffer: WebGLFramebuffer }
 interface ParticleResources {
-  scope: ResourceScope; targets: [ParticleTarget, ParticleTarget]; word: WebGLTexture;
-  simulation: Program; points: Program; side: number; read: number; initialized: boolean; wordKey: string;
+  scope: ResourceScope; targets: [ParticleTarget, ParticleTarget];
+  simulation: Program; points: Program; side: number; read: number; initialized: boolean;
 }
 interface SurfaceResources {
   scope: ResourceScope; scene: Target;
@@ -75,11 +85,25 @@ const OFFSET: [number, number] = [0, -46];
 const SUN_LENGTH = Math.hypot(.72, .4, .16);
 const SUN: RGB = [.72 / SUN_LENGTH, .4 / SUN_LENGTH, .16 / SUN_LENGTH];
 const SUN_XZ_LENGTH = Math.hypot(SUN[0], SUN[2]);
+const DEFAULT_WARM: RGB = [154 / 255, 113 / 255, 83 / 255];
+const DEFAULT_COLD: RGB = [96 / 255, 110 / 255, 155 / 255];
 const DEFAULT_PALETTE: WorldPalette = {
   ink: [7 / 255, 8 / 255, 11 / 255], point: [236 / 255, 231 / 255, 218 / 255],
-  accent: [0, 120 / 255, 212 / 255], haze: [.25, .27, .32], light: false,
+  accent: [0, 120 / 255, 212 / 255], haze: [.25, .27, .32],
+  ambient: [.25, .27, .32], warm: DEFAULT_WARM, cold: DEFAULT_COLD, light: false,
 };
 const DEFAULT_TIER: Tier = { kind: "animated", particleSide: 256, grid: 160, dprCap: 1.5, forceSolid: false };
+
+function computeVisibleRadius(origin: readonly [number, number]): number {
+  const half = SPAN / 2;
+  const xs = [OFFSET[0] - half, OFFSET[0] + half];
+  const zs = [OFFSET[1] - half, OFFSET[1] + half];
+  let maxDist = 0;
+  for (const x of xs) {
+    for (const z of zs) maxDist = Math.max(maxDist, Math.hypot(x - origin[0], z - origin[1]));
+  }
+  return maxDist + 2;
+}
 
 function cubeVertices(): Float32Array {
   const faces: [Vec3, Vec3[]][] = [
@@ -109,6 +133,7 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
   let cssWidth = 2, cssHeight = 2, requestedDpr = 1;
   let anchor: [number, number] = [.62, -.66], pointer: [number, number] | null = null;
   let islandOrigin: [number, number] | null = null;
+  let lastFrontMax = computeVisibleRadius([16, 6]);
   let pointerStrength = 0, pointerMovedAt = -Infinity, terrainTime = 0;
   let lastHit: [number, number] | null = null, holding = false, holdTime = 0, meltAmount = 0;
   let meltAt: [number, number] = [99999, 99999], shockAt: [number, number] = [99999, 99999];
@@ -221,9 +246,8 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
         return { position, velocity, framebuffer };
       };
       const targets: [ParticleTarget, ParticleTarget] = [pair(), pair()];
-      const word = ownTexture(scope); textureStorage(word, side, side, true, gl.NEAREST);
       if (gl.getError() !== gl.NO_ERROR) throw new Error("World float texture allocation failed");
-      return { scope, targets, word, simulation, points, side, read: 0, initialized: false, wordKey: "" };
+      return { scope, targets, simulation, points, side, read: 0, initialized: false };
     } catch (error) { scope.dispose(); throw error; }
     finally { gl.bindFramebuffer(gl.FRAMEBUFFER, null); }
   }
@@ -389,33 +413,22 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
     }
     return value;
   }
-  function crystalUniforms(p: Program, frame: WorldFrame, lat: number, origin: [number, number]) {
-    scalar(p, "uLat", lat); scalar(p, "uCry", frame.cry); scalar(p, "uIsland", frame.island);
-    scalar(p, "uMelt", meltAmount); scalar(p, "uMask", frame.mask);
+  function crystalUniforms(p: Program, frame: WorldFrame, lat: number, origin: [number, number], band: number) {
+    scalar(p, "uLat", lat); scalar(p, "uCry", frame.cry); scalar(p, "uThaw", frame.thaw); scalar(p, "uBand", band);
+    scalar(p, "uIsland", frame.island); scalar(p, "uMelt", meltAmount); scalar(p, "uMask", frame.mask);
     vector2(p, "uOrigin", origin); vector2(p, "uMeltAt", meltAt);
   }
-  function simulate(frame: WorldFrame, dt: number, terrain: WebGLTexture, camera: Camera, aspect: number,
+  function simulate(frame: WorldFrame, dt: number, terrain: WebGLTexture,
     hit: [number, number] | null, velocity: [number, number], origin: [number, number]) {
     const p = particles!, sim = p.simulation;
-    if (frame.introActive) {
-      const key = [aspect, ...frame.eye, ...frame.at, frame.fov].join(",");
-      if (p.wordKey !== key) {
-        gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, p.word);
-        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, p.side, p.side, gl.RGBA, gl.FLOAT, buildWordTargets(camera, aspect, p.side, Math.random, [.28, .62]));
-        p.wordKey = key;
-      }
-    }
     const pass = (initialize: boolean) => {
       const from = p.targets[p.read], to = p.targets[1 - p.read];
       fullscreen(sim, to.framebuffer, p.side, p.side);
       bind(sim, "uPos", from.position); bind(sim, "uVel", from.velocity, 1);
-      bind(sim, "uField", terrain, 2); bind(sim, "uWord", p.word, 3);
+      bind(sim, "uField", terrain, 2);
       scalar(sim, "uN", field!.grid); scalar(sim, "uS", p.side); scalar(sim, "uSpan", SPAN);
       scalar(sim, "uInitialize", Number(initialize)); scalar(sim, "uTime", frame.simTime); scalar(sim, "uDt", initialize ? 0 : Math.min(dt, 1 / 30));
-      scalar(sim, "uIntroActive", Number(frame.introActive));
-      scalar(sim, "uIntroTime", frame.introTime);
       scalar(sim, "uMorphStart", frame.morph.start); scalar(sim, "uMorphDur", frame.morph.dur);
-      scalar(sim, "uToWord", Number(frame.morph.toWord)); scalar(sim, "uFromWord", Number(frame.morph.fromWord));
       scalar(sim, "uTransit", frame.morph.transit); scalar(sim, "uMeltP", meltAmount); scalar(sim, "uPtrOn", pointerStrength);
       scalar(sim, "uShockT", shockTime); scalar(sim, "uRing", frame.ring);
       vector2(sim, "uOffset", OFFSET); vector2(sim, "uPtr", hit ?? [99999, 99999]); vector2(sim, "uPtrVel", velocity);
@@ -436,10 +449,17 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
     if (frame.page === "home" || islandOrigin === null)
       islandOrigin = groundHit(camera, aspect, anchor[0], anchor[1]) ?? [16, 6];
     const origin = islandOrigin;
+    lastFrontMax = computeVisibleRadius(origin);
+    const band = (SPAN / f.grid) * MOTION.world.bandCells;
     const pointerInteractive = animated && frame.page === "home";
     const hit = pointerInteractive && pointer ? groundHit(camera, aspect, pointer[0], pointer[1]) : null;
-    const pointerGoal = hit && performance.now() - pointerMovedAt < 260 ? 1 : 0;
-    pointerStrength = pointerInteractive ? pointerStrength + (pointerGoal - pointerStrength) * (1 - Math.exp(-dt * 8)) : 0;
+    if (!pointerInteractive) {
+      pointerStrength = 0;
+    } else if (hit) {
+      pointerStrength = Math.min(1, pointerStrength + dt / .12);
+    } else {
+      pointerStrength = Math.max(0, pointerStrength - dt / .20);
+    }
     if (!animated) clearInteraction(true);
     else if (!pointerInteractive) clearPointerInteraction(true);
     let lat = particleMaterialAllowed() && frame.lat > LATTICE_EPSILON ? Math.min(1, frame.lat) : 0;
@@ -471,28 +491,31 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
     fullscreen(c.terrain, to.framebuffer, f.grid, f.grid);
     bind(c.terrain, "uPrev", from.texture);
     scalar(c.terrain, "uT", terrainTime); scalar(c.terrain, "uProfile", frame.profile);
-    scalar(c.terrain, "uFront", animated ? frame.ring : 0); scalar(c.terrain, "uPtrOn", pointerStrength);
+    scalar(c.terrain, "uFront", animated ? frame.ring : 0); scalar(c.terrain, "uBand", band); scalar(c.terrain, "uPtrOn", pointerStrength);
     scalar(c.terrain, "uDecay", pointerInteractive ? Math.pow(.16, dt) : 0); scalar(c.terrain, "uN", f.grid); scalar(c.terrain, "uSpan", SPAN);
     vector2(c.terrain, "uPtr", hit ?? [99999, 99999]); vector2(c.terrain, "uOrigin", origin as [number, number]);
     vector2(c.terrain, "uOffset", OFFSET); vector2(c.terrain, "uSunXZ", [SUN[0] / SUN_XZ_LENGTH, SUN[2] / SUN_XZ_LENGTH]);
     gl.drawArrays(gl.TRIANGLES, 0, 3); f.read = 1 - f.read;
 
-    if (lat > 0) simulate(frame, dt, to.texture, camera, aspect, hit, velocity, origin);
+    if (lat > 0) simulate(frame, dt, to.texture, hit, velocity, origin);
 
     fullscreen(c.sky, s.drawFramebuffer, s.width, s.height);
     gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     vector3(c.sky, "uHaze", haze); vector3(c.sky, "uInk", palette.ink); vector3(c.sky, "uPoint", palette.point);
-    scalar(c.sky, "uHorizon", frame.horizon); scalar(c.sky, "uDots", lat * frame.runDim); scalar(c.sky, "uDotPx", Math.max(1, Math.round(s.width / 62)));
-    scalar(c.sky, "uLight", Number(palette.light));
+    scalar(c.sky, "uHorizon", frame.horizon); scalar(c.sky, "uDots", lat * frame.runDim); scalar(c.sky, "uDotPx", 22 * (s.width / cssWidth));
+    scalar(c.sky, "uCanvasH", s.height); scalar(c.sky, "uLight", Number(palette.light));
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.enable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK); gl.frontFace(gl.CCW);
     gl.bindVertexArray(c.cubes); gl.useProgram(c.voxel.program);
     bind(c.voxel, "uField", to.texture); gl.uniformMatrix4fv(uniform(c.voxel, "uVP"), false, camera.viewProj);
-    scalar(c.voxel, "uN", f.grid); scalar(c.voxel, "uSpan", SPAN); crystalUniforms(c.voxel, frame, lat, origin);
+    scalar(c.voxel, "uN", f.grid); scalar(c.voxel, "uSpan", SPAN); crystalUniforms(c.voxel, frame, lat, origin, band);
     scalar(c.voxel, "uFront", frame.front); scalar(c.voxel, "uCharge", frame.charge);
     vector2(c.voxel, "uOffset", OFFSET);
     vector3(c.voxel, "uEye", frame.eye); vector3(c.voxel, "uAccent", palette.accent); vector3(c.voxel, "uSun", SUN);
-    vector3(c.voxel, "uHaze", haze); vector3(c.voxel, "uPoint", palette.point);
+    vector3(c.voxel, "uHaze", haze); vector3(c.voxel, "uInk", palette.ink); vector3(c.voxel, "uPoint", palette.point);
+    vector3(c.voxel, "uAmbient", palette.ambient ?? palette.haze);
+    vector3(c.voxel, "uWarm", palette.warm ?? DEFAULT_WARM);
+    vector3(c.voxel, "uCold", palette.cold ?? DEFAULT_COLD);
     scalar(c.voxel, "uExposure", frame.exposure); scalar(c.voxel, "uFogD", frame.fogD); scalar(c.voxel, "uDim", frame.dim * (1 - .7 * lat));
     scalar(c.voxel, "uLight", Number(palette.light));
     scalar(c.voxel, "uPaperInk", frame.paperInk);
@@ -512,10 +535,13 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
       vector3(points, "uEye", frame.eye); vector2(points, "uOffset", OFFSET);
       scalar(points, "uN", f.grid); scalar(points, "uS", p.side); scalar(points, "uSpan", SPAN);
       scalar(points, "uDpr", s.width / cssWidth); scalar(points, "uFogD", frame.fogD); scalar(points, "uRunDim", frame.runDim);
+      vector2(points, "uCssSize", [cssWidth, cssHeight]);
       scalar(points, "uPointGain", frame.pointGain); scalar(points, "uHome", frame.home);
-      vector3(points, "uPoint", palette.point); vector3(points, "uAccent", palette.accent); scalar(points, "uLight", Number(palette.light));
+      vector3(points, "uPoint", palette.point); vector3(points, "uAccent", palette.accent);
+      vector3(points, "uAmbient", palette.ambient ?? palette.haze);
+      scalar(points, "uLight", Number(palette.light));
       scalar(points, "uPaperInk", frame.paperInk); scalar(points, "uFront", frame.ring);
-      crystalUniforms(points, frame, lat, origin); gl.drawArrays(gl.POINTS, 0, p.side * p.side);
+      crystalUniforms(points, frame, lat, origin, band); gl.drawArrays(gl.POINTS, 0, p.side * p.side);
       pointsSubmitted = true;
       gl.disable(gl.BLEND); gl.depthMask(true);
     }
@@ -551,6 +577,7 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
     capabilities,
     get material(): WorldMaterial { return lastSubmittedMaterial; },
     get melt() { return meltAmount; },
+    get frontMax() { return lastFrontMax; },
     resize(width, height, dpr) {
       cssWidth = Number.isFinite(width) && width > 0 ? width : 2;
       cssHeight = Number.isFinite(height) && height > 0 ? height : 2;

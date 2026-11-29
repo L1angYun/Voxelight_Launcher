@@ -17,6 +17,7 @@ const pageIds = ["home", "library", "discover", "multiplayer", "downloads", "acc
 const glassOwners = [
   ".vx-floating-nav__indicator",
   ".vx-launch-console__selector",
+  ".vx-launch-console__folder",
   ".vx-home-animation-selector .vx-select__surface",
   ".vx-listbox-popover > .vx-listbox-surface",
   ".vx-detail-manage__popover > .vx-detail-manage__menu",
@@ -248,7 +249,7 @@ for (const theme of ["dark", "light"] as const) for (const effects of ["full", "
     await expect(manageMenu).toHaveCount(0);
 
     await navigate(page, "home");
-    await page.locator(".vx-launch-console__instance > .vx-button--icon").click();
+    await page.locator(".vx-launch-console__folder > .vx-button--icon").click();
     const toast = page.locator(".vx-toast-host .vx-toast");
     await expect(toast).toHaveCSS("opacity", "1");
     states.push({ state: "toast", matrix: await sample(page, info, "toast") });

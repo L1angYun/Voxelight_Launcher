@@ -21,6 +21,10 @@ export interface AnchoredListboxProps extends AriaAttributes {
   material?: "flat" | "glass";
   /** Show the chosen option's metadata under its label in the closed control (the menu always shows it). */
   showSelectedMetadata?: boolean;
+  /** Fixed one-line label for the closed trigger, overriding the selected option's label. */
+  triggerLabel?: string;
+  /** Custom leading icon for the closed trigger, overriding the selected option's icon. */
+  triggerIcon?: ReactNode;
 }
 interface Placement { left: number; top: number; width: number; maxHeight: number; anchorX: number; side: "top" | "bottom" }
 
@@ -58,6 +62,7 @@ function SelectSurface({ glass, variant, className, children }: { glass: boolean
 
 export function AnchoredListbox({ value, onChange, onOpenChange, options, disabled = false, required, id, className,
   triggerClassName, popupClassName, embedded = false, minimumMenuWidth = 280, material = "flat", showSelectedMetadata = true,
+  triggerLabel, triggerIcon,
   "aria-label": label, "aria-describedby": describedBy, ...aria }: AnchoredListboxProps) {
   const { effects, reducedMotion, reducedTransparency, highContrast } = useAppearance();
   const staticMotion = effects !== "full" || reducedMotion || reducedTransparency || highContrast;
@@ -67,6 +72,10 @@ export function AnchoredListbox({ value, onChange, onOpenChange, options, disabl
   const listId = `${buttonId}-listbox`;
   const valueId = `${buttonId}-value`;
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const triggerValueRef = useRef<HTMLSpanElement>(null);
+  const triggerMetaRef = useRef<HTMLSpanElement>(null);
+  const [valueTruncated, setValueTruncated] = useState(false);
+  const [metaTruncated, setMetaTruncated] = useState(false);
   const popupRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
   const openRef = useRef(false);
@@ -92,6 +101,26 @@ export function AnchoredListbox({ value, onChange, onOpenChange, options, disabl
   const unavailable = disabled || enabled.length === 0;
   const selectedIndex = options.findIndex((option) => option.value === value);
   const selected = options[selectedIndex];
+  const triggerLabelText = triggerLabel ?? selected?.label ?? value;
+  const triggerIconNode = triggerIcon ?? selected?.icon;
+  const triggerMetaText = triggerLabel ? undefined : (showSelectedMetadata ? selected?.metadata : undefined);
+  useLayoutEffect(() => {
+    const measure = () => {
+      const valueEl = triggerValueRef.current;
+      const metaEl = triggerMetaRef.current;
+      setValueTruncated(Boolean(valueEl && valueEl.scrollWidth > valueEl.clientWidth));
+      setMetaTruncated(Boolean(metaEl && metaEl.scrollWidth > metaEl.clientWidth));
+    };
+    measure();
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
+    if (triggerValueRef.current) observer?.observe(triggerValueRef.current);
+    if (triggerMetaRef.current) observer?.observe(triggerMetaRef.current);
+    window.addEventListener("resize", measure);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, [triggerLabelText, triggerMetaText]);
   const active = enabled.includes(activeIndex) ? activeIndex : enabled.find((index) => index >= activeIndex) ?? enabled.at(-1) ?? -1;
   const animatePopup = pointerInput && !staticMotion;
   const rowHeight = options.some((option) => option.metadata) ? 56 : 44;
@@ -186,15 +215,15 @@ export function AnchoredListbox({ value, onChange, onOpenChange, options, disabl
     if (!openRef.current) openAt(selectedIndex);
   }
   const button = <button {...aria} ref={triggerRef} id={buttonId} type="button" role="combobox"
-    className={cn("vx-select__button", triggerClassName)} data-has-icon={Boolean(selected?.icon)}
+    className={cn("vx-select__button", triggerClassName)} data-has-icon={Boolean(triggerIconNode)}
     aria-label={label} aria-describedby={[valueId, describedBy].filter(Boolean).join(" ")} aria-haspopup="listbox"
     aria-expanded={open} aria-controls={open ? listId : undefined} aria-activedescendant={open && active >= 0 ? `${listId}-${active}` : undefined}
     aria-required={required || aria["aria-required"]} disabled={unavailable}
     onClick={(event) => openRef.current ? close(event.detail > 0) : openAt(selectedIndex, event.detail > 0)} onKeyDown={onKeyDown}
     onBlur={(event) => { if (openRef.current && !popupRef.current?.contains(event.relatedTarget as Node | null)) close(); }}>
-    {selected?.icon}<span className="vx-select__text" id={valueId}>
-      <span className="vx-select__value" title={selected?.label ?? value}>{selected?.label ?? value}</span>
-      {showSelectedMetadata && selected?.metadata ? <span className="vx-select__metadata" title={selected.metadata}>{selected.metadata}</span> : null}
+    {triggerIconNode}<span className="vx-select__text" id={valueId}>
+      <span ref={triggerValueRef} className="vx-select__value" title={valueTruncated ? triggerLabelText : undefined}>{triggerLabelText}</span>
+      {triggerMetaText ? <span ref={triggerMetaRef} className="vx-select__metadata" title={metaTruncated ? triggerMetaText : undefined}>{triggerMetaText}</span> : null}
     </span><ChevronDown className="vx-select__chevron" size={16} aria-hidden="true" />
   </button>;
   return <div className={cn("vx-select", `vx-select--${material}`, embedded && "vx-select--embedded", className)} ref={embedded ? undefined : jelly.ref} {...(embedded ? {} : jelly.handlers)}>

@@ -85,7 +85,7 @@ export function ToastProvider({ children }: { children?: ReactNode }) {
     return () => document.removeEventListener(layerEvent, update);
   }, []);
   return <ToastContext.Provider value={{ notify, dismiss }}>{children}<div ref={root} className="vx-toast-root" />
-    {host ? createPortal(<div className="vx-toast-host"><AnimatePresence mode="popLayout" anchorX="right" anchorY="bottom">
+    {host ? createPortal(<div className="vx-toast-host" data-no-world-hover><AnimatePresence mode="popLayout" anchorX="right" anchorY="bottom">
       {toast ? <Notification key={`${host.id}:${toast.id}`} toast={toast} tier={tier} dismiss={dismiss}
         dismissLabel={t("common:a11y.dismissNotification")} /> : null}
     </AnimatePresence></div>, host.element) : null}

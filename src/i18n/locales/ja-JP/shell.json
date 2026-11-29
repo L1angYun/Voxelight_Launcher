@@ -110,11 +110,14 @@
   "notifications": {
     "auth.required": "起動前にプレイヤーを選択してください。",
     "instance.required": "先にインスタンスを選択または作成してください。",
-    "game.launched": "ゲームを起動しました。",
-    "game.stopped": "ゲームを停止しました。",
+    "game.launched": "ゲームを起動しました",
+    "game.launchedNamed": "{{name}} を起動しました",
+    "game.stopped": "ゲームを停止しました",
     "game.stopRequested": "停止をリクエストしました。プロセスは終了処理中です。",
     "game.notRunning": "現在の選択に一致する実行中のゲームはありません。",
-    "game.exited": "ゲームが終了しました（終了コード {{code}}）。",
+    "game.exited": "ゲームが終了しました（終了コード {{code}}）",
+    "game.exitedNamed": "{{name}} が終了しました",
+    "game.crashed": "{{name}} が異常終了しました（終了コード {{code}}）",
     "preparation.cancelRequested": "準備のキャンセルをリクエストしました。",
     "versions.unavailable": "バージョン一覧を取得できません。ネットワーク接続を確認して再試行してください。",
     "instance.installed": "インスタンスをインストールしました。"

@@ -2,26 +2,60 @@
 import type { Vec3 } from "./camera";
 import { LIST_CAM, WORLD_PRESETS } from "./presets";
 import type { WorldMaterial, WorldPage, WorldPhase, WorldSceneId } from "./types";
-import { createSpring, advanceSpring, snapSpring } from "../../visual/glass/jelly";
+import { createSpring, advanceSpring, isMoving, snapSpring } from "../../visual/glass/jelly";
 import { MOTION } from "../../design/motion";
 
 export const FRONT_MAX = 165;
 const FRONT_START = MOTION.world.frontStart;
-const progressRadius = (fraction: number) => FRONT_START + Math.max(0, Math.min(1, fraction)) * (FRONT_MAX - FRONT_START);
+const progressRadius = (fraction: number, frontMax: number) =>
+  FRONT_START + Math.max(0, Math.min(1, fraction)) * Math.max(0, frontMax - FRONT_START);
+
+function cubicBezierY(t: number, x1: number, y1: number, x2: number, y2: number): number {
+  const clamped = Math.max(0, Math.min(1, t));
+  if (clamped === 0 || clamped === 1) return clamped;
+  const cx = 3 * x1;
+  const bx = 3 * (x2 - x1) - cx;
+  const ax = 1 - cx - bx;
+  const cy = 3 * y1;
+  const by = 3 * (y2 - y1) - cy;
+  const ay = 1 - cy - by;
+  const sampleX = (u: number) => ((ax * u + bx) * u + cx) * u;
+  const sampleDX = (u: number) => (3 * ax * u + 2 * bx) * u + cx;
+  let u = clamped;
+  for (let i = 0; i < 6; i++) {
+    const err = sampleX(u) - clamped;
+    if (Math.abs(err) < 1e-6) break;
+    const dx = sampleDX(u);
+    if (Math.abs(dx) < 1e-6) break;
+    u -= err / dx;
+  }
+  u = Math.max(0, Math.min(1, u));
+  return ((ay * u + by) * u + cy) * u;
+}
+
+function easeInOut(t: number): number {
+  const [x1, y1, x2, y2] = MOTION.easeInOut;
+  return cubicBezierY(t, x1, y1, x2, y2);
+}
+
 export interface WorldInputs {
   phase: WorldPhase; fraction: number | null; page: WorldPage; scene: WorldSceneId; material: WorldMaterial;
+}
+export interface CameraOffset {
+  dolly?: number;
 }
 export interface WorldFrame {
   page: WorldPage; flash: number; paperInk: number; pointGain: number; home: number;
   eye: Vec3; at: Vec3; fov: number; profile: number; mask: number; lat: number; island: number;
   exposure: number; fogD: number; bloom: number; horizon: number; runDim: number; dim: number;
-  front: number; cry: number; charge: number; timeScale: number; simTime: number; ring: number;
+  front: number; frontMax: number; cry: number; thaw: number; charge: number; timeScale: number; simTime: number; ring: number;
   morph: { start: number; dur: number; toWord: boolean; fromWord: boolean; transit: number };
-  /** Real seconds since the current intro gather/return stage began. */
   introTime: number; introActive: boolean; settled: boolean; active: boolean;
 }
 export interface WorldDirector {
   setInputs(inputs: WorldInputs): void;
+  setFrontMax(rVis: number): void;
+  setCameraOffset(offset: CameraOffset, mode: "snap" | "spring"): void;
   /** Resolve a static policy immediately, without advancing simulation time. */
   snap(): WorldFrame;
   beginIntro(): void;
@@ -48,41 +82,81 @@ const approach = (value: number, target: number, amount: number) => Math.abs(val
 
 export function createWorldDirector(initial: WorldInputs): WorldDirector {
   let inputs = { ...initial };
+  let frontMax = FRONT_MAX;
   const initialValues = sceneValues(inputs);
   const cameraEye: Vec3 = [...initialValues.eye], cameraAt: Vec3 = [...initialValues.at];
   const eyeSprings = cameraEye.map(value => createSpring(value));
   const atSprings = cameraAt.map(value => createSpring(value));
-  const frame: WorldFrame = { ...initialValues, page: inputs.page, flash: 0, front: inputs.phase === "preparing" ? FRONT_START : 0, cry: 0, charge: 0, timeScale: 1, simTime: 0, ring: 0,
-    morph: { start: -1, dur: .001, toWord: false, fromWord: false, transit: 0 }, introTime: 0, introActive: false, settled: false, active: false };
+  const frame: WorldFrame = {
+    ...initialValues,
+    page: inputs.page,
+    flash: 0,
+    front: inputs.phase === "preparing" ? FRONT_START : 0,
+    frontMax,
+    cry: 0,
+    thaw: 0,
+    charge: 0,
+    timeScale: 1,
+    simTime: 0,
+    ring: 0,
+    morph: { start: -1, dur: .001, toWord: false, fromWord: false, transit: 0 },
+    introTime: 0,
+    introActive: false,
+    settled: false,
+    active: false,
+  };
   let clock: number | null = null;
   let preparationTarget = inputs.phase === "preparing" ? FRONT_START : 0;
   let runningAt: number | null = null;
   let flashAt: number | null = null, flashPending = false;
   let runningFrom = 0;
-  let retreatAt: number | null = null, retreatFrom = 0;
+  let retreatAt: number | null = null, retreatFrom = 0, retreatStart = 0;
   let push = 0;
   let lastInteraction = -Infinity;
   let compositionAt = -Infinity;
   let pendingComposition = false;
-  let introAt: number | null = null;
-  let introStage = 0;
-  let introPlayed = false;
-  let introOnPage: WorldPage | null = null;
+  let cameraDolly = 0;
+
+  function applyDolly(eye: Vec3, at: Vec3, dolly: number): Vec3 {
+    if (!dolly) return [...eye] as Vec3;
+    return [0, 1, 2].map(index => at[index] + (eye[index] - at[index]) * (1 + dolly)) as Vec3;
+  }
 
   function endIntro() {
-    if (!frame.introActive) return;
-    frame.introActive = false; frame.introTime = 0;
-    introAt = null;
-    introStage = 0;
-    introOnPage = null;
-    frame.morph = { start: frame.simTime - 2, dur: .001, toWord: false, fromWord: false, transit: 0 };
+    frame.introActive = false;
+    frame.introTime = 0;
   }
 
   function snapshot(): WorldFrame { return { ...frame, eye: [...frame.eye], at: [...frame.at], morph: { ...frame.morph } }; }
 
   return {
+    setFrontMax(rVis: number) {
+      if (!Number.isFinite(rVis) || rVis < FRONT_START) return;
+      frontMax = rVis;
+      frame.frontMax = frontMax;
+      if (inputs.phase === "running" && frame.settled) {
+        frame.front = frontMax;
+        frame.cry = frontMax;
+      }
+    },
+    setCameraOffset(offset, mode) {
+      cameraDolly = offset.dolly ?? 0;
+      const target = sceneValues(inputs);
+      const goalEye = applyDolly(target.eye, target.at, cameraDolly);
+      for (let index = 0; index < 3; index++) {
+        eyeSprings[index].goal = goalEye[index];
+        if (mode === "snap") {
+          snapSpring(eyeSprings[index], goalEye[index]);
+          cameraEye[index] = goalEye[index];
+        }
+      }
+      if (mode === "snap") {
+        frame.eye = cameraEye.map((value, index) => value + (cameraAt[index] - value) * push * .09 * (index === 1 ? .4 : 1)) as Vec3;
+      }
+    },
     snap() {
       endIntro();
+      cameraDolly = 0;
       flashAt = null; flashPending = false; frame.flash = 0;
       const target = sceneValues(inputs);
       if (inputs.phase === "running") { target.exposure = .3; target.bloom = .1; target.runDim = .3; }
@@ -95,10 +169,12 @@ export function createWorldDirector(initial: WorldInputs): WorldDirector {
       frame.eye = cameraEye.map((value, index) => value + (cameraAt[index] - value) * push * .09 * (index === 1 ? .4 : 1)) as Vec3;
       frame.at = [...cameraAt];
       if (inputs.phase === "preparing") {
-        if (inputs.fraction !== null && Number.isFinite(inputs.fraction)) preparationTarget = Math.max(preparationTarget, progressRadius(inputs.fraction));
+        if (inputs.fraction !== null && Number.isFinite(inputs.fraction)) preparationTarget = Math.max(preparationTarget, progressRadius(inputs.fraction, frontMax));
         frame.front = preparationTarget; frame.cry = preparationTarget;
-      } else { frame.front = inputs.phase === "running" ? FRONT_MAX : 0; frame.cry = frame.front; }
-      if (inputs.phase === "idle") { retreatAt = clock; retreatFrom = 0; }
+      } else { frame.front = inputs.phase === "running" ? frontMax : 0; frame.cry = frame.front; }
+      frame.thaw = 0;
+      if (inputs.phase === "idle") { retreatAt = clock; retreatFrom = 0; retreatStart = 0; }
+      frame.frontMax = frontMax;
       frame.ring = inputs.phase === "preparing" ? frame.front : 0;
       frame.charge = inputs.phase === "preparing" ? 1 : 0;
       frame.timeScale = inputs.phase === "running" ? .12 : 1;
@@ -110,26 +186,33 @@ export function createWorldDirector(initial: WorldInputs): WorldDirector {
       const pageChanged = inputs.page !== next.page;
       const appearanceChanged = inputs.scene !== next.scene || inputs.material !== next.material;
       const compositionChanged = pageChanged || appearanceChanged;
-      if (next.phase === "idle" && inputs.phase !== "idle") { retreatAt = null; retreatFrom = frame.cry; }
-      else if (next.phase !== "idle") { retreatAt = null; retreatFrom = 0; }
+      if (next.phase === "idle" && inputs.phase !== "idle") {
+        retreatAt = null;
+        retreatFrom = frame.cry;
+        retreatStart = Math.max(0, Math.min(retreatFrom, frame.island));
+        frame.thaw = retreatFrom > 0 ? retreatStart : 0;
+      } else if (next.phase !== "idle") {
+        retreatAt = null;
+        retreatFrom = 0;
+        retreatStart = 0;
+        frame.thaw = 0;
+      }
       if (next.phase === "preparing" && inputs.phase !== "preparing") {
         preparationTarget = FRONT_START;
         frame.front = FRONT_START;
         frame.cry = FRONT_START;
+        frame.thaw = 0;
         frame.charge = 0;
       } else if (next.phase !== "preparing") preparationTarget = 0;
       if (next.phase === "running" && inputs.phase !== "running") {
         runningAt = clock;
         runningFrom = frame.front;
+        frame.thaw = 0;
         if (inputs.phase === "preparing" && next.page === "home") {
           flashAt = clock; flashPending = clock === null;
         }
       } else if (next.phase !== "running") runningAt = null;
       if (next.phase !== "running" || next.page !== "home") { flashAt = null; flashPending = false; frame.flash = 0; }
-      if (next.phase !== "idle" || (introOnPage !== null && next.page !== introOnPage) || next.material !== "lattice" || next.scene !== inputs.scene) {
-        endIntro();
-        if (appearanceChanged) introPlayed = true;
-      }
       if (compositionChanged) {
         // Page transitions release the field with a sweep; in-place appearance
         // changes morph parameters smoothly without replaying an assemble burst.
@@ -142,24 +225,8 @@ export function createWorldDirector(initial: WorldInputs): WorldDirector {
       inputs = { ...next };
       frame.page = inputs.page;
     },
-    beginIntro() {
-      if (introPlayed || inputs.phase !== "idle" || inputs.page !== "home" || inputs.material !== "lattice") return;
-      introPlayed = true;
-      introOnPage = inputs.page;
-      introAt = clock;
-      introStage = 1;
-      frame.introActive = true; frame.introTime = 0;
-      frame.morph = { start: frame.simTime, dur: .9, toWord: true, fromWord: false, transit: 10 };
-    },
-    replayIntro() {
-      if (inputs.phase !== "idle" || inputs.material !== "lattice") return;
-      introPlayed = true;
-      introOnPage = inputs.page;
-      introAt = clock;
-      introStage = 1;
-      frame.introActive = true; frame.introTime = 0;
-      frame.morph = { start: frame.simTime, dur: .9, toWord: true, fromWord: false, transit: 10 };
-    },
+    beginIntro() {},
+    replayIntro() {},
     endIntro,
     noteInteraction(now) {
       if (inputs.phase !== "running" && Number.isFinite(now)) lastInteraction = Math.max(clock ?? now, now);
@@ -174,25 +241,15 @@ export function createWorldDirector(initial: WorldInputs): WorldDirector {
       frame.flash = flashElapsed < MOTION.overture.maxMs - 1e-6
         ? MOTION.overture.flashStrength * Math.exp(-flashElapsed / MOTION.overture.decayMs) : 0;
       if (pendingComposition) { compositionAt = clock; pendingComposition = false; }
-      if (frame.introActive) {
-        introAt ??= clock;
-        const elapsed = clock - introAt;
-        if (elapsed >= 2500 - 1e-6) endIntro();
-        else if (elapsed >= 1400 - 1e-6 && introStage === 1) {
-          introStage = 2;
-          frame.morph = { start: frame.simTime, dur: 1.1, toWord: false, fromWord: true, transit: 16 };
-        }
-        if (frame.introActive) frame.introTime = Math.max(0, (elapsed - (introStage === 2 ? 1400 : 0)) / 1000);
-      }
       const target = sceneValues(inputs);
-      if (frame.introActive && inputs.page === "home") target.island = 0;
       if (inputs.phase === "running") { target.exposure = .3; target.bloom = .1; target.runDim = .3; }
       // Material and exposure follow wall time; only particle physics and the
       // camera integrator retain the stall cap below.
       const amount = 1 - Math.exp(-statusDt * 2.4);
       for (const key of scalarKeys) frame[key] = approach(frame[key], target[key], amount);
+      const goalEye = applyDolly(target.eye, target.at, cameraDolly);
       for (let index = 0; index < 3; index++) {
-        eyeSprings[index].goal = target.eye[index]; atSprings[index].goal = target.at[index];
+        eyeSprings[index].goal = goalEye[index]; atSprings[index].goal = target.at[index];
         advanceSpring(eyeSprings[index], dt, MOTION.camera); advanceSpring(atSprings[index], dt, MOTION.camera);
         cameraEye[index] = eyeSprings[index].position; cameraAt[index] = atSprings[index].position;
       }
@@ -201,30 +258,51 @@ export function createWorldDirector(initial: WorldInputs): WorldDirector {
       frame.at = [...cameraAt];
       frame.timeScale = inputs.phase === "running" ? .12 : 1;
       frame.simTime += dt;
+      frame.frontMax = frontMax;
       if (inputs.phase === "preparing") {
         const fraction = inputs.fraction;
         const reached = fraction !== null && Number.isFinite(fraction)
-          ? progressRadius(fraction) : Math.min(progressRadius(.15), preparationTarget + (FRONT_MAX - FRONT_START) * .02 * statusDt);
+          ? progressRadius(fraction, frontMax)
+          : Math.min(progressRadius(.15, frontMax), preparationTarget + (frontMax - FRONT_START) * .02 * statusDt);
         preparationTarget = Math.max(preparationTarget, reached);
         frame.front = approach(frame.front, preparationTarget, 1 - Math.exp(-statusDt * 2.4));
         frame.cry = Math.max(frame.cry, frame.front);
+        frame.thaw = 0;
       } else if (inputs.phase === "running") {
         runningAt ??= clock;
         const elapsed = clock - runningAt;
         const fraction = elapsed >= 600 - 1e-6 ? 1 : Math.max(0, elapsed / 600);
-        frame.front = runningFrom + (FRONT_MAX - runningFrom) * fraction;
+        frame.front = runningFrom + (frontMax - runningFrom) * fraction;
         frame.cry = Math.max(frame.cry, frame.front);
+        frame.thaw = 0;
       } else {
-        retreatAt ??= clock;
-        frame.cry = Math.max(0, retreatFrom - (clock - retreatAt) / 1000 * 75);
-        if (frame.cry === 0) frame.front = 0;
+        if (retreatFrom > 0) {
+          retreatAt ??= clock;
+          const duration = Math.max(MOTION.world.thawMinMs, MOTION.world.thawMs * (retreatFrom / Math.max(1, frontMax)));
+          const p = (clock - retreatAt) >= duration - 1e-6 ? 1 : Math.max(0, (clock - retreatAt) / duration);
+          if (p >= 1) {
+            retreatFrom = 0;
+            frame.cry = 0;
+            frame.thaw = 0;
+            frame.front = 0;
+          } else {
+            frame.cry = retreatFrom;
+            frame.thaw = retreatStart + (retreatFrom - retreatStart) * easeInOut(p);
+          }
+        } else {
+          frame.cry = 0;
+          frame.thaw = 0;
+          frame.front = 0;
+        }
       }
       frame.charge = inputs.phase === "preparing" ? Math.min(1, frame.charge + dt * 2)
         : Math.max(0, frame.charge - dt * (inputs.phase === "running" ? .5 : 1.2));
       frame.ring = inputs.phase === "preparing" ? frame.front : 0;
-      frame.settled = inputs.phase === "running" && frame.front === FRONT_MAX &&
+      frame.settled = inputs.phase === "running" && frame.front === frontMax &&
         Math.abs(frame.exposure - .3) < .001 && Math.abs(frame.bloom - .1) < .001 && Math.abs(frame.runDim - .3) < .001 && frame.charge === 0 && frame.flash === 0;
-      frame.active = inputs.phase === "running" ? !frame.settled : frame.introActive || inputs.phase === "preparing" ||
+      frame.active = inputs.phase === "running" ? !frame.settled :
+        frame.cry > 0 ||
+        eyeSprings.some(isMoving) || atSprings.some(isMoving) ||
         clock - compositionAt < 2000 || clock - lastInteraction < 1000;
       return snapshot();
     },

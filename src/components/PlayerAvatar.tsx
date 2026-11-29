@@ -2,6 +2,9 @@
 import { useEffect, useState } from "react";
 import { UserRound } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { useOptionalAppearance } from "../app/AppearanceProvider";
+import { resolveMotionTier } from "../design/motion";
+import { cn } from "../lib/utils";
 import "./PlayerAvatar.css";
 
 interface PlayerAvatarProps {
@@ -22,6 +25,8 @@ export function PlayerAvatar({
   const [loadedUrl, setLoadedUrl] = useState<string>();
   const [textureHeight, setTextureHeight] = useState("800%");
   const { t } = useTranslation();
+  const appearance = useOptionalAppearance();
+  const tier = appearance ? resolveMotionTier(appearance).tier : "none";
 
   useEffect(() => {
     setLoadedUrl(undefined);
@@ -58,8 +63,9 @@ export function PlayerAvatar({
 
   return (
     <span
-      className={`player-avatar${className ? ` ${className}` : ""}`}
+      className={cn("player-avatar", !url && "player-avatar--placeholder", className)}
       style={{ width: size, height: size }}
+      data-motion-tier={tier}
       role="img"
       aria-label={label}
     >
@@ -74,7 +80,7 @@ export function PlayerAvatar({
           }}
         />
       ) : (
-        <UserRound size={Math.max(16, Math.round(size * 0.52))} aria-hidden />
+        <UserRound size={Math.max(16, Math.round(size * 0.52))} aria-hidden="true" />
       )}
     </span>
   );

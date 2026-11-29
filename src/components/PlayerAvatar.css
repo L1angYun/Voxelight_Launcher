@@ -6,8 +6,8 @@
   flex-shrink: 0;
   overflow: hidden;
   border-radius: var(--radius-sm);
-  background: var(--surface-overlay);
-  color: var(--text-secondary);
+  background: var(--fill-selected);
+  color: var(--text-tertiary);
 }
 
 .player-avatar-head {
@@ -18,5 +18,19 @@
   background-position: 71.4286% 14.2857%, 14.2857% 14.2857%;
   background-size: 800% 800%;
   image-rendering: pixelated;
+}
+
+.player-avatar[data-motion-tier="full"] .player-avatar-head {
+  animation: vx-player-avatar-in var(--duration-fast) var(--ease-out);
+}
+
+@keyframes vx-player-avatar-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+}
+@layer overrides {
+@media (prefers-reduced-motion: reduce) {
+  .player-avatar .player-avatar-head { animation: none; }
 }
 }

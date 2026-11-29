@@ -9,3 +9,9 @@ export function isBlankPress(target: EventTarget | null): boolean {
   }
   return true;
 }
+
+/** Background world hover additionally excludes designated UI zones (`data-no-world-hover`). */
+export function isBlankHover(target: EventTarget | null): boolean {
+  if (!isBlankPress(target) || !(target instanceof Element)) return false;
+  return !target.closest("[data-no-world-hover]");
+}

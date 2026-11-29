@@ -182,6 +182,14 @@ pub fn run() {
                 let window = builder
                     .build()
                     .map_err(|error| format!("创建主窗口失败：{error}"))?;
+                let safety_window = window.clone();
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_millis(3000)).await;
+                    if matches!(safety_window.is_visible(), Ok(false)) {
+                        let _ = safety_window.show();
+                        let _ = safety_window.set_focus();
+                    }
+                });
                 let handle = app.handle().clone();
                 let label = window.label().to_string();
                 let target = window.clone();

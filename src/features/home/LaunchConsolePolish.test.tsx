@@ -7,7 +7,7 @@ import { parse, type Rule } from "postcss";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createLauncherI18n } from "../../i18n";
 import type { Instance, Progress } from "../../lib/launcher";
-import { LaunchConsole } from "./LaunchConsole";
+import { deriveConsolePhase, formatElapsed, formatLaunchStatusMetric, LaunchConsole } from "./LaunchConsole";
 import { RecentInstances } from "./RecentInstances";
 
 vi.mock("../../app/AppearanceProvider", () => ({ useAppearance: () => ({
@@ -65,21 +65,58 @@ async function renderConsole(locale: "zh-CN" | "en-US" | "ru-RU", props: { busy?
 }
 
 describe("launch console progress figure", () => {
-  it.each(["zh-CN", "en-US", "ru-RU"] as const)("keeps Doto for the %s percent figure and drops it for the unknown-total word", async (locale) => {
+  it.each(["zh-CN", "en-US", "ru-RU"] as const)("keeps Doto for the %s percent figure and hides the pill percentage for unknown totals", async (locale) => {
     await renderConsole(locale, { preparing: true, progress: progress(37, 100) });
-    const figure = () => container.querySelector<HTMLElement>(".vx-launch-console__progress-text")!;
-    expect(figure().textContent).toMatch(/37/);
-    expect(figure().dataset.matrix).toBe("true");
+    const figure = () => container.querySelector<HTMLElement>(".vx-launch-console__progress-text");
+    expect(figure()?.textContent).toMatch(/37/);
+    expect(figure()?.dataset.matrix).toBe("true");
+    expect(container.querySelector(".vx-launch-console__status-text")?.textContent).toMatch(/37\s*\/\s*100/);
 
     await renderConsole(locale, { preparing: true, progress: progress(5, 0) });
-    expect(figure().textContent).not.toMatch(/\d/);
-    expect(figure().dataset.matrix).toBe("false");
+    expect(figure()).toBeNull();
+    expect(container.querySelector(".vx-launch-console__status-text")?.textContent).toMatch(/5/);
   });
 
-  it("styles the word fallback in the UI face and keeps the matrix face for figures", () => {
+  it("styles the progress figure in the matrix face", () => {
     expect(declarations(".vx-launch-console__progress-text").font).toBe("var(--type-matrix)");
-    const fallback = declarations('.vx-launch-console__progress-text[data-matrix="false"]');
-    expect(fallback.font).toBe("var(--type-body-strong)");
+  });
+
+  it("derives starting at 100% or complete, picks one matching metric, and formats elapsed times", async () => {
+    const i18n = createLauncherI18n("zh-CN", "zh-CN");
+    await i18n.initPromise;
+    expect(deriveConsolePhase({ preparing: false, running: false, progress: null })).toBe("idle");
+    expect(deriveConsolePhase({ preparing: true, running: false, progress: progress(3, 10) })).toBe("preparing");
+    expect(deriveConsolePhase({ preparing: true, running: false, progress: progress(10, 10) })).toBe("starting");
+    expect(deriveConsolePhase({ preparing: true, running: false, progress: { ...progress(2, 10), stage: "complete" } })).toBe("starting");
+    expect(deriveConsolePhase({ preparing: false, running: true, progress: progress(10, 10) })).toBe("running");
+
+    expect(formatLaunchStatusMetric({ ...progress(5, 10), bytesCompleted: 512, bytesTotal: 1024 }, "en-US", i18n.t)).toBe("512 B / 1 KiB");
+    expect(formatLaunchStatusMetric(progress(5, 10), "zh-CN", i18n.t)).toBe("5 / 10 个文件");
+    expect(formatLaunchStatusMetric(progress(5, 0), "zh-CN", i18n.t)).toBe("已检查 5 个文件");
+
+    expect(formatElapsed(0)).toBe("0:00");
+    expect(formatElapsed(65_000)).toBe("1:05");
+    expect(formatElapsed(3_665_000)).toBe("1:01:05");
+  });
+
+  it("sequences state swaps with fake timers so old content exits before new content enters", async () => {
+    vi.useFakeTimers();
+    await renderConsole("zh-CN", { running: true });
+    const wrap = () => container.querySelector<HTMLElement>(".vx-launch-console__launch-wrap")!;
+    expect(wrap().querySelector('[data-launch-content="running"]')?.getAttribute("data-visibility")).toBe("visible");
+
+    await renderConsole("zh-CN", {});
+    const exiting = wrap().querySelector('[data-launch-content="running"]');
+    const entering = wrap().querySelector('[data-launch-content="idle"]');
+    expect(exiting?.getAttribute("data-visibility")).toBe("exiting");
+    expect(entering?.getAttribute("data-visibility")).toBe("hidden");
+
+    await act(async () => vi.advanceTimersByTime(80));
+    expect(wrap().querySelector('[data-launch-content="running"]')).toBeNull();
+    expect(wrap().querySelector('[data-launch-content="idle"]')?.getAttribute("data-visibility")).toBe("hidden");
+
+    await act(async () => vi.advanceTimersByTime(120));
+    expect(wrap().querySelector('[data-launch-content="idle"]')?.getAttribute("data-visibility")).toBe("visible");
   });
 });
 
@@ -106,7 +143,7 @@ describe("blocked launch action", () => {
     const surface = declarations('.vx-launch-console__launch-wrap[data-blocked="true"] > .vx-launch-console__launch');
     expect(surface.background).toBe("var(--fill-selected)");
     expect(surface["box-shadow"]).toContain("var(--border-subtle)");
-    const label = declarations('.vx-launch-console__launch-wrap[data-blocked="true"] .vx-button');
+    const label = declarations('.vx-launch-console__launch-wrap[data-blocked="true"] .vx-button[data-launch-primary]');
     expect(label.color).toBe("var(--text-secondary)");
     expect(label.opacity).toBeUndefined();
     // The short cancel guard still only changes the pointer on the accent fill.
@@ -115,49 +152,42 @@ describe("blocked launch action", () => {
 });
 
 describe("home identity during the world entrance", () => {
-  const introSelector = '[data-world-intro="on"] .vx-app-body:not(:has(> .vx-app-background[data-visible="true"])) .vx-home__identity:not([data-picker-open="true"])';
+  const coldHiddenSelector = ':root[data-world-intro-mode="cold"]:is([data-world-intro-stage="pending"], [data-world-intro-stage="word"], [data-world-intro-stage="world"]) :is(.vx-home__identity, .vx-home__console-wrap, .vx-home__recent)';
+  const coldConsoleSelector = ':root[data-world-intro-mode="cold"][data-world-intro-stage="console"] :is(.vx-home__identity:not([data-picker-open="true"]), .vx-home__console-wrap)';
 
-  it("fades the identity in 600ms into the entrance unless the picker hides it", () => {
-    const intro = declarations(introSelector);
-    expect(intro.animation).toBe("vx-home-identity-arrive var(--duration-slow) var(--ease-out) var(--delay-home-identity) both");
-    expect(tokenSheet).toContain("--delay-home-identity: 600ms;");
-    let keyframes = "";
-    homeSheet.walkAtRules("keyframes", (rule) => { if (rule.params === "vx-home-identity-arrive") keyframes = rule.toString(); });
-    expect(keyframes).toMatch(/from\s*\{\s*opacity:\s*0;?\s*\}/);
-    expect(keyframes).toMatch(/to\s*\{\s*opacity:\s*1;?\s*\}/);
+  it("hides the identity, console, and recents until console stage and springs them in cleanly", () => {
+    const hidden = declarations(coldHiddenSelector);
+    expect(hidden.opacity).toBe("0");
+    expect(hidden.visibility).toBe("hidden");
+    const arrived = declarations(coldConsoleSelector);
+    expect(arrived.opacity).toBe("1");
+    expect(arrived.visibility).toBe("visible");
+    expect(arrived["transition-duration"]).toContain("var(--duration-spring-enter)");
+    expect(tokenSheet).toContain("--lattice-dot:");
   });
 
-  it("leaves the identity shown at once over a custom photo, where no animation may start it at opacity 0", () => {
-    // Every home.css rule that animates the identity during the entrance.
-    const animated: string[] = [];
-    homeSheet.walkRules((rule: Rule) => {
-      if (!rule.nodes.some((node) => node.type === "decl" && node.prop === "animation")) return;
-      animated.push(...rule.selectors.filter((selector) => selector.includes(".vx-home__identity")));
-    });
-    expect(animated).toContain(introSelector);
-
+  it("keeps custom-photo Home out of world-intro staging", () => {
     document.documentElement.dataset.worldIntro = "on";
     container.innerHTML = '<div class="vx-app-body"><div class="vx-app-background" data-visible="true"></div>'
       + '<main><section class="vx-home"><div class="vx-home__identity"></div></section></main></div>';
     try {
       const identity = container.querySelector(".vx-home__identity")!;
-      for (const selector of animated) expect(identity.matches(selector), `${selector} over a photo`).toBe(false);
-      container.querySelector(".vx-app-background")!.setAttribute("data-visible", "false");
-      expect(animated.some((selector) => identity.matches(selector)), "the world entrance without a photo").toBe(true);
+      expect(identity.matches(coldHiddenSelector)).toBe(false);
     } finally {
       delete document.documentElement.dataset.worldIntro;
     }
   });
 
-  it("draws the character floor from the selected-state fill rather than an ad hoc mix", () => {
+  it("draws the character floor from the selected-state fill and restricts color-mix scrim to Lite", () => {
     const floor = declarations(".vx-home__character-floor");
     expect(floor.background).toBe("radial-gradient(ellipse, var(--fill-selected), transparent 70%)");
-    // R10 allows color-mix in the features layer only for the vignette scrim.
+    // R10 allows color-mix in the features layer only for the Lite-only vignette scrim.
     homeSheet.walkDecls((declaration) => {
       if (!declaration.value.includes("color-mix(")) return;
       const selector = (declaration.parent as Rule).selector;
       expect(selector, `color-mix in ${selector}`).toBe(".vx-home::before");
     });
+    expect(declarations('.vx-home:not([data-effects="lite"])::before').content).toBe("none");
   });
 
   // The instance title and metadata rules belong to the instance-model change,
@@ -166,11 +196,15 @@ describe("home identity during the world entrance", () => {
     const css = readFileSync("src/features/home/home.css", "utf8");
     for (const alias of ["--bg-base", "--bg-raised", "--hairline", "--surface-hover", "--text-sm", "--text-md", "--text-xl"])
       expect(css, alias).not.toContain(`var(${alias}`);
+    expect(tokenSheet).toContain("--text-display: 40px;");
+    expect(declarations(".vx-home__console-name").font).toBe("var(--type-display)");
+    expect(declarations(".vx-recent-card").height).toBe("var(--row-lg)");
+    expect(declarations(".vx-launch-console__folder").width).toBe("var(--control-two-line)");
   });
 });
 
 describe("recent instances", () => {
-  it("draws the instance cube at the xl icon size without a custom stroke", async () => {
+  it("excludes the selected instance and renders InstanceGlyph inside the compact card", async () => {
     const i18n = createLauncherI18n("zh-CN", "zh-CN");
     await i18n.initPromise;
     const base = { versionId: "1.21.1", gameDirectory: "C:\\Fixture", createdAt: "2026-10-25T08:00:00Z", category: "", iconPath: null,
@@ -180,8 +214,9 @@ describe("recent instances", () => {
     await act(async () => root.render(<I18nextProvider i18n={i18n}>
       <RecentInstances instances={instances} selectedId="a" onSelect={() => {}} />
     </I18nextProvider>));
-    const icon = container.querySelector(".vx-recent-card__icon")!;
-    expect(icon.getAttribute("width")).toBe("24");
-    expect(icon.getAttribute("stroke-width")).toBe("2");
+    expect(container.querySelector('[data-instance-id="a"]')).toBeNull();
+    expect(container.querySelector('[data-instance-id="b"]')).not.toBeNull();
+    const icon = container.querySelector(".vx-recent-card__icon .vx-instance-glyph");
+    expect(icon).not.toBeNull();
   });
 });

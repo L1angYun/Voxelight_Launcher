@@ -108,30 +108,30 @@ test("completion: scrolled content stays below the floating navigation at minimu
   expect(heading!.y).toBeGreaterThanOrEqual(navigation!.y + navigation!.height);
 });
 
-test("completion: the first home intro frame leaves launch and navigation visible", async ({ page }, info) => {
+test("completion: the first home intro frame leaves navigation visible and reveals launch by completion", async ({ page }, info) => {
   await page.addInitScript(() => {
-    const probe = window as unknown as { __firstHomeVisibility?: { launch: boolean; navigation: boolean[]; stageOpacity?: string } };
+    const probe = window as unknown as { __firstHomeVisibility?: { navigation: boolean[]; stageOpacity?: string; stage?: string } };
     const observer = new MutationObserver(() => {
       if (probe.__firstHomeVisibility || document.documentElement?.dataset.worldIntro !== "on") return;
-      const launch = document.querySelector<HTMLElement>("button[data-launch-primary]");
       const navigation = [...document.querySelectorAll<HTMLElement>(".vx-floating-nav button[data-page]")];
-      if (!launch || navigation.length < 7) return;
+      if (navigation.length < 7) return;
       const stage = document.querySelector('[data-page-stage="home"]');
       probe.__firstHomeVisibility = {
-        launch: launch.checkVisibility({ opacityProperty: true, visibilityProperty: true }),
         navigation: navigation.map((item) => item.checkVisibility({ opacityProperty: true, visibilityProperty: true })),
         stageOpacity: stage ? getComputedStyle(stage).opacity : undefined,
+        stage: document.documentElement?.dataset.worldIntroStage,
       };
       observer.disconnect();
     });
-    observer.observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-world-intro", "style", "class"] });
+    observer.observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-world-intro", "data-world-intro-stage", "style", "class"] });
   });
   await prepare(page);
   await expect.poll(() => page.evaluate(() => (window as unknown as { __firstHomeVisibility?: unknown }).__firstHomeVisibility)).toBeTruthy();
-  const measured = await page.evaluate(() => (window as unknown as { __firstHomeVisibility: { launch: boolean; navigation: boolean[]; stageOpacity?: string } }).__firstHomeVisibility);
+  const measured = await page.evaluate(() => (window as unknown as { __firstHomeVisibility: { navigation: boolean[]; stageOpacity?: string; stage?: string } }).__firstHomeVisibility);
   await writeFile(info.outputPath("first-home-visibility.json"), JSON.stringify(measured, null, 2));
-  expect(measured.launch).toBe(true);
   expect(measured.navigation.every(Boolean)).toBe(true);
+  await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
+  await expect(page.locator("button[data-launch-primary]")).toBeVisible();
 });
 
 test("completion: library launch failure has one global toast that follows a native dialog", async ({ page }) => {

@@ -39,6 +39,12 @@ vi.mock("../../app/AppearanceProvider", () => ({
     reducedTransparency: mockReducedTransparency,
     highContrast: mockHighContrast,
   }),
+  useOptionalAppearance: () => ({
+    effects: mockEffects,
+    reducedMotion: mockReducedMotion,
+    reducedTransparency: mockReducedTransparency,
+    highContrast: mockHighContrast,
+  }),
 }));
 vi.mock("../../visual/overture/OvertureProvider", () => ({
   useOverture: () => ({
@@ -354,16 +360,18 @@ describe("HomePage", () => {
     expect(mockLauncher.launch).toHaveBeenCalledTimes(1);
   });
 
-  it("keeps only supplemental Java metadata while retaining the selected instance's accessible name", async () => {
+  it("surfaces deduced instance summary tokens and Java metadata while keeping the one-line picker", async () => {
     mockLauncher.data.instances[0].loader = "fabric";
     await render();
     const metadata = container.querySelector(".vx-home__meta")!;
-    expect([...metadata.querySelectorAll("li")].map((item) => item.textContent)).toEqual(["Java 21"]);
+    expect([...metadata.querySelectorAll("li")].map((item) => item.textContent)).toEqual(["1.21.1", "Fabric", "Java 21"]);
     expect(metadata.getAttribute("aria-label")).toContain("合成测试世界");
-    const picker = container.querySelector('[role="combobox"][aria-label="当前实例"]')!;
-    expect(picker.textContent).toContain("合成测试世界");
-    expect(picker.textContent).toContain("1.21.1");
-    expect(picker.textContent).toContain("fabric");
+    const picker = container.querySelector<HTMLButtonElement>('[role="combobox"][aria-label="当前实例"]')!;
+    expect(picker.textContent).toContain("切换实例");
+    await act(async () => picker.click());
+    const listbox = document.querySelector('[role="listbox"]')!;
+    expect(listbox.textContent).toContain("合成测试世界");
+    expect(listbox.textContent).toContain("1.21.1、Fabric");
   });
 
   it.each(["Escape", "outside", "selection", "trigger"])("hides the identity only while its picker is open and restores it after %s", async (dismissal) => {
@@ -579,23 +587,38 @@ describe("HomePage", () => {
     } finally { outside.remove(); }
   });
 
-  it("keeps the same solid accent action surface throughout preparation and running", async () => {
+  it("keeps the same 56 px action surface across idle, preparing, starting, and running with state-specific fills", async () => {
     await render();
-    const surface = container.querySelector(".vx-launch-console__launch");
+    const surface = container.querySelector<HTMLElement>(".vx-launch-console__launch");
     expect(surface).not.toBeNull();
     expect(surface!.classList.contains("vx-glass-surface")).toBe(false);
     expect(surface!.closest("[data-visual-owner='lens']")).toBeNull();
+    expect(surface!.dataset.surfaceState).toBe("idle");
     const content = container.querySelector(".vx-launch-console__launch-wrap")!;
     expect(surface!.contains(content.querySelector("button"))).toBe(false);
     expect(getComputedStyle(surface!).height).toBe("56px");
+
     mockLauncher.preparing = true;
+    mockLauncher.progress = {
+      taskId: "launch-fixture", operation: "launch", versionId: "1.21.1", stage: "assets",
+      completed: 4, total: 10, bytesCompleted: 0, bytesTotal: 0, message: "",
+    };
     await render();
     expect(container.querySelector(".vx-launch-console__launch")).toBe(surface);
+    expect(surface!.dataset.surfaceState).toBe("track");
     expect(content.textContent).toContain("取消准备");
     expect(surface!.contains(content.querySelector("button"))).toBe(false);
+
+    mockLauncher.progress = { ...mockLauncher.progress, completed: 10, total: 10 };
+    await render();
+    expect(container.querySelector(".vx-launch-console__launch")).toBe(surface);
+    expect(surface!.dataset.surfaceState).toBe("track");
+    expect(content.textContent).toContain("正在启动游戏");
+
     mockLauncher.preparing = false; mockLauncher.busy = ""; mockLauncher.gamePid = 42;
     await render();
     expect(container.querySelector(".vx-launch-console__launch")).toBe(surface);
+    expect(surface!.dataset.surfaceState).toBe("running");
     expect(content.textContent).toContain("停止");
     expect(surface!.contains(content.querySelector("button"))).toBe(false);
   });
@@ -669,21 +692,19 @@ describe("HomePage", () => {
     expect(container.querySelector('[role="progressbar"]')).toBeNull();
   });
 
-  it("keeps instance selection in the launch console and mounts recent instances", async () => {
+  it("keeps instance selection in the launch console and excludes the current instance from recent instances", async () => {
     mockLauncher.data.instances = [
       ...mockLauncher.data.instances,
       { ...mockLauncher.data.instances[0], id: "fixture-second", name: "第二个测试世界" },
     ];
     await render();
     expect(container.querySelector(".vx-recent")).not.toBeNull();
-    expect(container.querySelectorAll(".vx-recent-card")).toHaveLength(2);
+    expect(container.querySelectorAll(".vx-recent-card")).toHaveLength(1);
+    expect(container.querySelector('.vx-recent-card[data-instance-id="fixture-world"]')).toBeNull();
     const recent = container.querySelector(".vx-home__recent")!, controls = container.querySelector(".vx-home__animation-controls")!;
     expect(recent.compareDocumentPosition(controls) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(controls.hasAttribute("role")).toBe(false);
     expect(controls.hasAttribute("aria-label")).toBe(false);
-    const current = container.querySelector('.vx-recent-card[data-instance-id="fixture-world"]')!;
-    expect(current.getAttribute("aria-current")).toBe("true");
-    expect(current.hasAttribute("aria-pressed")).toBe(false);
     expect(container.querySelectorAll('[role="combobox"][aria-label="当前实例"]')).toHaveLength(1);
     await chooseHomeInstance("fixture-second");
     expect(mockLauncher.selectInstance).toHaveBeenCalledWith("fixture-second");
@@ -776,5 +797,65 @@ describe("HomePage", () => {
     const retry = Array.from(container.querySelectorAll("button")).find((button) => button.textContent?.includes("重试账号外观"))!;
     await act(async () => retry.click());
     expect(mockLauncher.accountAppearance.refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the console group inert during cold intro pending/word/world and interactive from console/skip/off/replay", async () => {
+    const { publishIntroStage } = await import("../../components/world/introStage");
+    mockLauncher.data.instances = [
+      ...mockLauncher.data.instances,
+      { ...mockLauncher.data.instances[0], id: "fixture-second", name: "第二个测试世界" },
+    ];
+    try {
+      for (const stage of ["pending", "word", "world"] as const) {
+        await act(async () => publishIntroStage(stage, "cold"));
+        await render();
+        expect(container.querySelector(".vx-home__identity")?.hasAttribute("inert")).toBe(true);
+        expect(container.querySelector(".vx-home__console-wrap")?.hasAttribute("inert")).toBe(true);
+        expect(container.querySelector(".vx-home__recent")?.hasAttribute("inert")).toBe(true);
+      }
+      for (const [stage, mode] of [["console", "cold"], ["skip", "cold"], ["off", null], ["word", "replay"]] as const) {
+        await act(async () => publishIntroStage(stage, mode));
+        await render();
+        expect(container.querySelector(".vx-home__identity")?.hasAttribute("inert")).toBe(false);
+        expect(container.querySelector(".vx-home__console-wrap")?.hasAttribute("inert")).toBe(false);
+        expect(container.querySelector(".vx-home__recent")?.hasAttribute("inert")).toBe(false);
+      }
+    } finally {
+      await act(async () => publishIntroStage("off", null));
+    }
+  });
+
+  it("reveals the animation pill only after 120 ms dwell inside the character panel and hides after 400 ms", async () => {
+    vi.useFakeTimers();
+    await render();
+    const pill = () => container.querySelector<HTMLElement>(".vx-home-animation-selector")!;
+    const charCol = () => container.querySelector<HTMLElement>(".vx-home__char-col")!;
+    const panel = () => container.querySelector<HTMLElement>(".vx-home__character-panel")!;
+
+    expect(pill().dataset.visible).toBe("false");
+
+    // Hovering empty column outside panel never reveals the pill; neither does moving within 1000 ms of mount.
+    await act(async () => charCol().dispatchEvent(new MouseEvent("pointermove", { bubbles: true })));
+    await act(async () => vi.advanceTimersByTime(500));
+    expect(pill().dataset.visible).toBe("false");
+
+    await act(async () => panel().dispatchEvent(new MouseEvent("pointermove", { bubbles: true })));
+    await act(async () => vi.advanceTimersByTime(200));
+    expect(pill().dataset.visible).toBe("false");
+
+    // After 1000 ms post-mount suppression expires, 120 ms dwell reveals the pill.
+    await act(async () => vi.advanceTimersByTime(400));
+    await act(async () => panel().dispatchEvent(new MouseEvent("pointermove", { bubbles: true })));
+    await act(async () => vi.advanceTimersByTime(119));
+    expect(pill().dataset.visible).toBe("false");
+    await act(async () => vi.advanceTimersByTime(1));
+    expect(pill().dataset.visible).toBe("true");
+
+    // Leaving holds for 400 ms before hiding.
+    await act(async () => panel().dispatchEvent(new MouseEvent("pointerout", { bubbles: true, relatedTarget: document.body })));
+    await act(async () => vi.advanceTimersByTime(399));
+    expect(pill().dataset.visible).toBe("true");
+    await act(async () => vi.advanceTimersByTime(1));
+    expect(pill().dataset.visible).toBe("false");
   });
 });

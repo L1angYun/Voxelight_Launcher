@@ -56,7 +56,12 @@ function initializeIntroObserver(options: { key: string; css: string; targets: C
           const metadata = collect(options.targets);
           // State is read from the current document in this RAF, never inferred
           // from the eventual arrival time of a MutationObserver notification.
-          if (metadata.before.intro === "on") store.observations.push(metadata);
+          if (
+            metadata.before.intro === "on" &&
+            metadata.regions.every(region => region.nominalOnly || (region.paintVisible && region.paintOpacity === 1))
+          ) {
+            store.observations.push(metadata);
+          }
         } catch (error) {
           if (store.metadataErrors.length < 8) store.metadataErrors.push(String(error));
         }
@@ -128,6 +133,13 @@ export async function prepareIntroContrast(page: Page, targets: ContrastTarget[]
           const before = observations.filter(item => item.epochMs <= timestamp).at(-1);
           const next = observations.find(item => item.epochMs >= timestamp);
           if (!before || !next || before === next || before.before.intro !== "on" || next.before.intro !== "on") continue;
+          const nominalSliding = before.regions.some((region, regionIndex) => {
+            const afterRegion = next.regions[regionIndex];
+            if (!region.nominalOnly || !afterRegion || region.bounds.length !== afterRegion.bounds.length) return false;
+            return (["x", "y", "width", "height"] as const).some(key =>
+              Math.abs(region.elementBounds[key] - afterRegion.elementBounds[key]) > .05);
+          });
+          if (nominalSliding) { fadingFrames++; continue; }
           validateContrastLayout(before, next);
           // Targets that are only nominal during the entrance (the Home title and
           // metadata) fade in part way through it. A frame taken while that fade

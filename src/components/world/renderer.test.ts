@@ -20,7 +20,7 @@ function glBoundary(options: { float?: boolean; floatComplete?: boolean; timer?:
   const linkedSources = new Map<Handle, { vertex: string; fragment: string }>();
   const voxelDraws: VoxelDraw[] = [];
   let currentProgram: Handle | null = null;
-  const vectors = new Map<string, [number, number]>();
+  const vectors = new Map<string, number[]>();
   const textureSizes = new Map<Handle, number[]>(), framebufferTextures = new Map<Handle, Map<number, Handle>>();
   const boundTextures = new Map<number, Handle>();
   const attached = new Map<Handle, Set<Handle>>(), errors: string[] = [];
@@ -81,6 +81,7 @@ function glBoundary(options: { float?: boolean; floatComplete?: boolean; timer?:
       programUniforms.get(location.program)!.set(location.name, value);
     },
     uniform2f: (location: { name: string }, x: number, y: number) => vectors.set(location.name, [x, y]),
+    uniform3fv: (location: { name: string }, value: Iterable<number>) => vectors.set(location.name, Array.from(value)),
     activeTexture: (unit: number) => { textureUnit = unit - constant("TEXTURE0"); },
     bindTexture: (_target: number, texture: Handle) => { boundTexture = texture; boundTextures.set(textureUnit, texture); },
     bindFramebuffer: (_target: number, framebuffer: Handle | null) => { boundFramebuffer = framebuffer; },
@@ -117,7 +118,7 @@ function glBoundary(options: { float?: boolean; floatComplete?: boolean; timer?:
   for (const name of ["compileShader", "texParameteri", "texSubImage2D",
     "drawBuffers", "bindRenderbuffer", "renderbufferStorageMultisample", "renderbufferStorage", "framebufferRenderbuffer",
     "bindBuffer", "bufferData", "bindVertexArray", "enableVertexAttribArray", "vertexAttribPointer", "uniform1i",
-    "uniform3fv", "uniformMatrix4fv", "viewport", "clearColor", "clear", "enable", "disable",
+    "uniformMatrix4fv", "viewport", "clearColor", "clear", "enable", "disable",
     "depthMask", "cullFace", "frontFace", "blitFramebuffer", "beginQuery", "endQuery"]) methods[name] = noOp;
   function constant(name: string) { if (!constants.has(name)) constants.set(name, enumSequence++); return constants.get(name)!; }
   const gl = new Proxy(methods, { get: (target, name: string) => /^[A-Z][A-Z_0-9]+$/.test(name) ? constant(name) : target[name] }) as unknown as WebGL2RenderingContext;
@@ -476,7 +477,7 @@ describe("WebGL renderer boundary", () => {
     r.draw({ ...frame(), lat: 0 }, .016);
     const baselineTextures = [...t.live].filter(handle => handle.kind === "texture").length;
     r.draw(frame(), .016);
-    expect([...t.live].filter(handle => handle.kind === "texture")).toHaveLength(baselineTextures + 5);
+    expect([...t.live].filter(handle => handle.kind === "texture")).toHaveLength(baselineTextures + 4);
     r.draw({ ...frame(), lat: .1 }, .016);
     expect(r.material).toBe("lattice");
     expect(t.uniforms.get("uLat")).toBe(.1);
@@ -492,20 +493,48 @@ describe("WebGL renderer boundary", () => {
     r.dispose(); expect(t.live.size).toBe(0);
   });
 
-  it("sends an immediate intro end to the existing simulation even with zero delta", () => {
+  it("sends uThaw, uBand, and light solid ambient/warm/cold palette uniforms", () => {
     const t = mount({ float: true }); const r = t.renderer!;
-    r.draw({ ...frame(), introActive: true, introTime: 1.2,
-      morph: { start: -9, dur: .001, toWord: true, fromWord: false, transit: 0 } }, .016);
-    expect(t.uniforms.get("uIntroActive")).toBe(1);
-    expect(t.uniforms.get("uIntroTime")).toBe(1.2);
-    const count = t.live.size;
-    r.draw({ ...frame(), introActive: false,
-      morph: { start: 0, dur: .001, toWord: false, fromWord: false, transit: 0 } }, 0);
-    expect(t.uniforms.get("uIntroActive")).toBe(0);
-    expect(t.uniforms.get("uDt")).toBe(0);
-    expect(t.uniforms.get("uInitialize")).toBe(0);
-    expect(t.pointCounts).toEqual([65536, 65536]);
-    expect(t.live.size).toBe(count);
+    r.setPalette({
+      light: true,
+      ink: [.953, .945, .922],
+      point: [.125, .137, .157],
+      accent: [0, .47, .83],
+      haze: [.953, .945, .922],
+      ambient: [.92, .81, .78],
+      warm: [.604, .443, .325],
+      cold: [.376, .431, .608],
+    });
+    r.draw({ ...frame(), cry: 90, thaw: 24 }, .016);
+    expect(t.uniforms.get("uThaw")).toBe(24);
+    expect(t.uniforms.get("uBand")).toBeCloseTo(1.5, 6);
+    expect(t.vectors.get("uAmbient")).toEqual([.92, .81, .78]);
+    expect(t.vectors.get("uWarm")).toEqual([.604, .443, .325]);
+    expect(t.vectors.get("uCold")).toEqual([.376, .431, .608]);
+    expect(r.frontMax).toBeGreaterThan(120);
+    expect(r.frontMax).toBeLessThan(260);
+    r.dispose(); expect(t.live.size).toBe(0);
+  });
+
+  it("allocates no word texture and never submits intro word uniforms", () => {
+    const t = mount({ float: true }); const r = t.renderer!;
+    r.draw({ ...frame(), lat: 0 }, .016);
+    const baselineTextures = [...t.live].filter(handle => handle.kind === "texture").length;
+    r.draw(frame(), .016);
+    expect([...t.live].filter(handle => handle.kind === "texture")).toHaveLength(baselineTextures + 4);
+    expect(t.uniforms.get("uIntroActive") ?? 0).toBe(0);
+    expect(t.uniforms.get("uWord")).toBeUndefined();
+    expect(t.pointCounts).toEqual([65536]);
+    r.dispose(); expect(t.live.size).toBe(0);
+  });
+
+  it("aligns sky dots to the 22 px CSS lattice with top-left canvas phase", () => {
+    const t = mount({ float: true }); const r = t.renderer!;
+    r.resize(1440, 930, 1.5);
+    r.draw(frame(), .016);
+    const scale = t.canvas.width / 1440;
+    expect(t.uniforms.get("uDotPx")).toBeCloseTo(22 * scale, 6);
+    expect(t.uniforms.get("uCanvasH")).toBe(t.canvas.height);
     r.dispose(); expect(t.live.size).toBe(0);
   });
 
@@ -779,6 +808,23 @@ describe("WebGL renderer boundary", () => {
       expect(t.uniforms.get("uShockT")).toBe(4.25);
       expect(r.melt).toBe(0);
       expect(t.uniforms.get("uMeltP")).toBe(0);
+    } finally { r.dispose(); }
+    expect(t.live.size).toBe(0);
+  });
+
+  it("ramps pointer hover strength up over 120 ms and decays over 200 ms on clear", () => {
+    const t = mount({ float: true }); const r = t.renderer!;
+    try {
+      r.setPointer([.2, -.4]);
+      r.draw(frame(), .03); r.draw(frame(), .03);
+      expect(t.uniforms.get("uPtrOn")).toBeCloseTo(.5, 5);
+      r.draw(frame(), .03); r.draw(frame(), .03);
+      expect(t.uniforms.get("uPtrOn")).toBeCloseTo(1, 5);
+      r.setPointer(null);
+      r.draw(frame(), .05); r.draw(frame(), .05);
+      expect(t.uniforms.get("uPtrOn")).toBeCloseTo(.5, 5);
+      r.draw(frame(), .05); r.draw(frame(), .05);
+      expect(t.uniforms.get("uPtrOn")).toBe(0);
     } finally { r.dispose(); }
     expect(t.live.size).toBe(0);
   });

@@ -91,7 +91,13 @@ export function collectTextContrastMetadata(targets: ContrastTarget[]): TextCont
     before: { theme: document.documentElement.dataset.theme, intro: document.documentElement.dataset.worldIntro, phase: scene.dataset.worldPhase,
       front: scene.dataset.worldFront, frames: scene.dataset.worldFrames, tier: scene.dataset.worldTier,
       material: scene.dataset.worldMaterial, now, epochMs },
-    scrim: getComputedStyle(document.querySelector(".vx-home")!, "::before").backgroundImage,
+    scrim: (() => {
+      const scrimBg = getComputedStyle(document.querySelector(".vx-home")!, "::before").backgroundImage;
+      if (scrimBg && scrimBg !== "none") return scrimBg;
+      const canvas = document.querySelector<HTMLElement>(".world-scene__canvas");
+      const mask = canvas ? (getComputedStyle(canvas).maskImage || getComputedStyle(canvas).webkitMaskImage) : "";
+      return mask || "none";
+    })(),
     viewport: { width: innerWidth, height: innerHeight }, epochMs,
   };
 }

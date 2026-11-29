@@ -31,7 +31,7 @@ precision highp float;
 in vec2 vUv;
 out vec4 o;
 uniform sampler2D uPrev;
-uniform float uT, uProfile, uFront, uPtrOn, uDecay, uN, uSpan;
+uniform float uT, uProfile, uFront, uBand, uPtrOn, uDecay, uN, uSpan;
 uniform vec2 uPtr, uOrigin, uOffset, uSunXZ;
 ${NOISE}
 float H(vec2 p) {
@@ -56,8 +56,8 @@ void main() {
   float pulse = exp(-pow(length(p - uPtr) / 4.5, 2.)) * uPtrOn;
   h += pulse * 1.5;
   float d0 = length(p - uOrigin);
-  float ring = uFront > 0. ? exp(-pow((d0 - uFront) / 3.2, 2.)) : 0.;
-  h += ring * 3.2;
+  float ringBand = max(uBand, .5);
+  if (uFront > 0.) h += exp(-pow((d0 - uFront) / ringBand, 2.)) * (1. - smoothstep(ringBand * 1.5, ringBand * 2., abs(d0 - uFront))) * 3.2;
   float id = hash(floor(p) + .5);
   float ember = id > .994 ? pow(max(0., sin(uT * .3 + id * 900.)), 60.) * .5 : 0.;
   // Subtract two quantization steps so heat cannot stick after RGBA8 rounding.
@@ -70,7 +70,7 @@ void main() {
 
 // Shared by the voxel and point passes so both materials use the same boundary.
 export const CRYSTAL_GLSL = `
-uniform float uLat, uCry, uIsland, uMelt, uMask;
+uniform float uLat, uCry, uThaw, uBand, uIsland, uMelt, uMask;
 uniform vec2 uOrigin, uMeltAt;
 float maskM(vec2 c) {
   float q = 1. - (length((c - vec2(24., -16.)) * vec2(1., .8)) - 14.) / 64.;
@@ -79,7 +79,8 @@ float maskM(vec2 c) {
 float crystal(vec2 c, float heat, float m) {
   float d = length(c - uOrigin);
   float island = 1. - smoothstep(uIsland, uIsland + 10., d);
-  float front = uCry > 0. ? 1. - smoothstep(uCry - 16., uCry, d) : 0.;
+  float b = max(uBand, .1);
+  float front = uCry > 0. ? (1. - smoothstep(uCry - b, uCry, d)) * smoothstep(uThaw - b, uThaw, d) : 0.;
   float trail = smoothstep(.56, .7, heat) * .8;
   float core = uMask * m * m;
   float melt = uMelt * exp(-pow(length(c - uMeltAt) / 9., 2.));
@@ -90,9 +91,9 @@ export const SIMULATION_FRAGMENT = `#version 300 es
 precision highp float;
 layout(location=0) out vec4 oP;
 layout(location=1) out vec4 oV;
-uniform sampler2D uPos, uVel, uField, uWord;
-uniform float uN, uS, uSpan, uTime, uDt, uInitialize, uIntroActive, uIntroTime;
-uniform float uMorphStart, uMorphDur, uToWord, uFromWord, uTransit, uMeltP, uPtrOn, uShockT, uRing;
+uniform sampler2D uPos, uVel, uField;
+uniform float uN, uS, uSpan, uTime, uDt, uInitialize;
+uniform float uMorphStart, uMorphDur, uTransit, uMeltP, uPtrOn, uShockT, uRing;
 uniform vec2 uOffset, uPtr, uPtrVel, uMeltAtP, uShockAt, uOriginP;
 float rnd(vec2 p) {
   p = fract(p * vec2(443.897, 441.423)); p += dot(p, p.yx + 19.19);
@@ -112,42 +113,17 @@ void main() {
   vec3 terrain = vec3(site.x, h + .62, site.y);
   // New tiers start on the current GPU terrain, never in a random scatter.
   if (uInitialize > .5) { oP = vec4(terrain, 0.); oV = vec4(0.); return; }
-  vec4 P = texelFetch(uPos, id, 0), V = texelFetch(uVel, id, 0), W = texelFetch(uWord, id, 0);
-  // A skip or deadline is immediate, including a zero-delta frame. Ordinary
-  // particles have no word weight and retain their current motion.
-  if (uIntroActive < .5 && P.w > 0.) { oP = vec4(terrain, 0.); oV = vec4(0.); return; }
+  vec4 P = texelFetch(uPos, id, 0), V = texelFetch(uVel, id, 0);
   float seed = rnd(uv), seed2 = rnd(uv + .37);
-  // The 2.5-second entrance has its own bounded motion, driven by real phase
-  // time. Ordinary particles keep the spring/ABC simulation below unchanged.
-  if (uIntroActive > .5 && W.w > .5) {
-    float order = seed * .45 + uv.x * .55;
-    if (uToWord > .5) {
-      float t = clamp((uIntroTime - order * .2) / .6, 0., 1.);
-      float eased = t * t * (3. - 2. * t);
-      float rate = t > 0. && t < 1. ? 6. * t * (1. - t) / .6 : 0.;
-      vec3 cloud = W.xyz + vec3((seed - .5) * 10., (seed2 - .5) * 8., (rnd(uv + .73) - .5) * 4.);
-      oP = vec4(mix(cloud, W.xyz, eased), .05 + .95 * eased);
-      oV = vec4((W.xyz - cloud) * rate, 0.); return;
-    }
-    if (uFromWord > .5) {
-      float t = clamp((uIntroTime - order * .15) / .75, 0., 1.);
-      float eased = t * t * (3. - 2. * t);
-      float rate = t > 0. && t < 1. ? 6. * t * (1. - t) / .75 : 0.;
-      oP = vec4(mix(W.xyz, terrain, eased), 1. - eased);
-      oV = vec4((terrain - W.xyz) * rate, 0.); return;
-    }
-  }
   float releaseAt = uMorphStart + (seed * .45 + uv.x * .55) * uMorphDur;
   float since = uTime - releaseAt;
   bool after = since >= 0.;
-  bool word = uIntroActive > .5 && W.w > .5 && (uToWord > .5 ? after : (uFromWord > .5 && !after));
-  vec3 goal = word ? W.xyz : terrain;
   float k = after ? 38. * smoothstep(.05, .75, since) : 38.;
   float flow = after ? uTransit * (1. - smoothstep(0., 1., since)) : 0.;
   float dm = length(P.xz - uMeltAtP);
   float hf = uMeltP * exp(-dm * dm / 81.);
   k *= 1. - .97 * hf; flow += hf * 42.;
-  vec3 acc = (goal - P.xyz) * k;
+  vec3 acc = (terrain - P.xyz) * k;
   acc += abc(P.xyz * .16 + vec3(seed, seed2, seed + seed2) * 6.2831, uTime) * flow;
   acc += vec3(-(P.z - uMeltAtP.y), 0., P.x - uMeltAtP.x) * hf * 3.;
   acc.y += hf * 14.;
@@ -168,7 +144,7 @@ void main() {
   }
   vec3 velocity = (V.xyz + acc * uDt) * exp(-6.5 * uDt);
   P.xyz += velocity * uDt;
-  P.w += ((word ? 1. : 0.) - P.w) * min(1., uDt * (word ? 3. : 6.));
+  P.w = 0.;
   oP = P; oV = vec4(velocity, hf);
 }`;
 
@@ -176,40 +152,91 @@ export const POINT_VERTEX = `#version 300 es
 uniform sampler2D uPos, uVel, uField;
 uniform mat4 uVP;
 uniform vec3 uEye;
-uniform vec2 uOffset;
+uniform vec2 uOffset, uCssSize;
 uniform float uN, uS, uSpan, uDpr, uFogD, uRunDim, uFront, uPointGain, uHome, uLight;
 ${CRYSTAL_GLSL}
 out float vAlpha, vHot;
+float decH(vec4 fx) { return (fx.r * 255. * 256. + fx.g * 255.) / 65535. * 40.; }
 void main() {
   ivec2 id = ivec2(gl_VertexID % int(uS), gl_VertexID / int(uS));
   vec4 P = texelFetch(uPos, id, 0), V = texelFetch(uVel, id, 0);
   vec2 uv = (vec2(id) + .5) / uS, c = (uv - .5) * uSpan + uOffset;
-  vec4 f = texelFetch(uField, clamp(ivec2(uv * uN), ivec2(0), ivec2(int(uN) - 1)), 0);
-  float h = (f.r * 255. * 256. + f.g * 255.) / 65535. * 40.;
+  ivec2 ci = clamp(ivec2(uv * uN), ivec2(0), ivec2(int(uN) - 1));
+  vec4 f = texelFetch(uField, ci, 0);
+  float h = decH(f);
   float cr = crystal(c, f.a, maskM(c)), speed = length(V.xyz), dist = length(P.xyz - uEye);
   float ridge = uLight * uHome * (1. - uMask) * (1. - P.w) * smoothstep(6., 18., h) * smoothstep(80., 130., dist);
   float fog = exp(-pow(dist / (uFogD * 1.12), 3.));
   float flying = smoothstep(.6, 3.5, length(P.xz - c));
-  float alpha = (.42 + 1.47 * f.b * (.55 + .45 * smoothstep(3., 20., h))) * (1. + .5 * uHome * smoothstep(10., 26., h)) * (1. - smoothstep(.35, .9, cr));
-  alpha = min(max(alpha, flying * .55) * fog * uRunDim * uPointGain, .85);
-  vAlpha = mix(alpha, .95, P.w) * uLat;
-  vHot = clamp((speed - 7.) * .035 + V.w * 1.2, 0., 1.);
-  if (uFront > 0.) vHot = max(vHot, exp(-pow((length(c - uOrigin) - uFront) / 3.2, 2.)));
-  gl_Position = uVP * vec4(P.xyz, 1.);
-  gl_PointSize = uDpr * (1.15 + P.w * .9 + min(speed, 30.) * .035) * clamp(58. / max(dist, .001), mix(.72, 1.05, uHome), 2.7) * (1. + .45 * uHome * smoothstep(8., 26., h)) * (1. + 0.75 * ridge);
+  // Dark branch expression (must remain unchanged for dark-theme fidelity).
+  float darkAlpha = (.42 + 1.47 * f.b * (.55 + .45 * smoothstep(3., 20., h))) * (1. + .5 * uHome * smoothstep(10., 26., h)) * (1. - smoothstep(.35, .9, cr));
+  darkAlpha = min(max(darkAlpha, flying * .55) * fog * uRunDim * uPointGain, .85);
+  float darkHot = clamp((speed - 7.) * .035 + V.w * 1.2, 0., 1.);
+  float d0 = length(c - uOrigin);
+  if (uFront > 0.) {
+    float bandW = max(uBand, .5);
+    float bandMask = (1. - smoothstep(bandW * 1.5, bandW * 2., abs(d0 - uFront))) * smoothstep(uThaw - bandW, uThaw, d0);
+    darkHot = max(darkHot, exp(-pow((d0 - uFront) / bandW, 2.)) * bandMask);
+  }
+  vec4 clipPos = uVP * vec4(P.xyz, 1.);
+  float darkSize = uDpr * (1.15 + P.w * .9 + min(speed, 30.) * .035) * clamp(58. / max(dist, .001), mix(.72, 1.05, uHome), 2.7) * (1. + .45 * uHome * smoothstep(8., 26., h)) * (1. + 0.75 * ridge);
+  if (uLight > .5) {
+    // Light theme: crisp device-pixel-snapped round dots, clamped trails, terrace crests, and moire fade.
+    ivec2 maxCi = ivec2(int(uN) - 1);
+    float hR = decH(texelFetch(uField, min(ci + ivec2(1, 0), maxCi), 0));
+    float hL = decH(texelFetch(uField, max(ci - ivec2(1, 0), ivec2(0)), 0));
+    float hU = decH(texelFetch(uField, min(ci + ivec2(0, 1), maxCi), 0));
+    float hD = decH(texelFetch(uField, max(ci - ivec2(0, 1), ivec2(0)), 0));
+    float hMin = min(min(hR, hL), min(hU, hD));
+    float hMax = max(max(hR, hL), max(hU, hD));
+    float crest = (1. - P.w) * (1. - flying) * smoothstep(.25, .75, h - hMin) * (1. - smoothstep(.1, .5, hMax - h));
+    float pitchW = uSpan / max(uS, 1.);
+    vec2 viewHalf = max(uCssSize, vec2(2.)) * .5;
+    vec2 ndc0 = clipPos.xy / max(clipPos.w, .001);
+    vec4 pxN = uVP * vec4(P.xyz + vec3(pitchW, 0., 0.), 1.);
+    vec4 pzN = uVP * vec4(P.xyz + vec3(0., 0., pitchW), 1.);
+    float sX = length((pxN.xy / max(pxN.w, .001) - ndc0) * viewHalf);
+    float sZ = length((pzN.xy / max(pzN.w, .001) - ndc0) * viewHalf);
+    float spacingFade = smoothstep(3., 4., min(sX, sZ));
+    float distT = clamp((dist - 25.) / 95., 0., 1.);
+    float targetCss = mix(1.5, 1., distT) * (1. + .4 * crest);
+    float snappedPx = max(1., floor(targetCss * uDpr + .5));
+    float lightAlpha = mix(.55, .12, 1. - fog) * (1. + .4 * crest) * spacingFade * (1. - smoothstep(.35, .9, cr)) * uRunDim * uPointGain;
+    vAlpha = clamp(lightAlpha, 0., .85) * uLat;
+    vHot = clamp(V.w * .45, 0., 1.);
+    if (uFront > 0.) {
+      float bandW = max(uBand, .5);
+      float bandMask = (1. - smoothstep(bandW * 1.5, bandW * 2., abs(d0 - uFront))) * smoothstep(uThaw - bandW, uThaw, d0);
+      vHot = max(vHot, exp(-pow((d0 - uFront) / bandW, 2.)) * bandMask);
+    }
+    vec2 devSize = max(uCssSize * uDpr, vec2(2.));
+    if (clipPos.w > 0.) {
+      vec2 snappedNdc = (floor((ndc0 * .5 + .5) * devSize + .5) / devSize) * 2. - 1.;
+      clipPos.xy = snappedNdc * clipPos.w;
+    }
+    gl_Position = clipPos;
+    gl_PointSize = snappedPx;
+  } else {
+    vAlpha = mix(darkAlpha, .95, P.w) * uLat;
+    vHot = darkHot;
+    gl_Position = clipPos;
+    gl_PointSize = darkSize;
+  }
 }`;
 
 export const POINT_FRAGMENT = `#version 300 es
 precision highp float;
 in float vAlpha, vHot;
 out vec4 o;
-uniform vec3 uAccent, uPoint;
+uniform vec3 uAccent, uPoint, uAmbient;
 uniform float uLight, uPaperInk;
 void main() {
-  float d = 1. - smoothstep(.3, .5, length(gl_PointCoord - .5));
+  float r = length(gl_PointCoord - .5);
+  float d = uLight > .5 ? (1. - smoothstep(.38, .5, r)) : (1. - smoothstep(.3, .5, r));
   float alpha = d * vAlpha * mix(1., uPaperInk, uLight);
   if (alpha < .004) discard;
-  vec3 color = mix(uPoint, uAccent, vHot);
+  vec3 lightInk = mix(uPoint, uAmbient, .35);
+  vec3 color = mix(mix(uPoint, lightInk, uLight), uAccent, vHot);
   o = uLight > .5 ? vec4(color, alpha) : vec4(color * alpha * (1. + vHot), alpha);
 }`;
 
@@ -240,8 +267,10 @@ void main() {
   float isl = 1. - smoothstep(uIsland, uIsland + 10., d);
   vIsland = isl;
   vLit = max(vLit, mix(1.25, 1.1, uLight) * uLat * isl);
-  vChg = uCharge * (1. - smoothstep(uFront - 30., uFront, d));
-  if (uFront > 0.) vHeat = max(vHeat, uCharge * exp(-pow((d - uFront) / 2.4, 2.)));
+  float bandW = max(uBand, .5);
+  float inBand = (1. - smoothstep(bandW * 1.5, bandW * 2., abs(d - uFront))) * smoothstep(uThaw - bandW, uThaw, d);
+  vChg = uCharge * inBand;
+  if (uFront > 0.) vHeat = max(vHeat, uCharge * exp(-pow((d - uFront) / bandW, 2.)) * inBand);
   gl_Position = uVP * vec4(p, 1.);
 }`;
 
@@ -250,7 +279,7 @@ precision highp float;
 in vec3 vN, vW, vL;
 in float vH, vM, vHeat, vLit, vChg, vIsland, vCr;
 out vec4 o;
-uniform vec3 uEye, uAccent, uSun, uHaze, uPoint;
+uniform vec3 uEye, uAccent, uSun, uHaze, uInk, uPoint, uAmbient, uWarm, uCold;
 uniform float uExposure, uFogD, uDim, uLight, uLat, uPaperInk;
 void main() {
   float diff = max(dot(vN, uSun), 0.) * vLit;
@@ -266,13 +295,23 @@ void main() {
   col = mix(sh, col, uLight);
   col = mix(col, col * .55 + uAccent * .3 * (.25 + vLit), vChg * .55);
   col = mix(col, uAccent * (1. + vHeat * 1.2), clamp(vHeat * 1.05, 0., 1.) * uDim);
-  // On paper, retain diffuse relief without dark fog or emitted light.
-  vec3 paper = mix(uHaze, uPoint, (.12 + .54 * (1. - diff)) * uPaperInk) * mix(1., mix(.75, 1., uExposure), uPaperInk);
+  // On paper, use crisp warm-paper top, warm sunlit sides, cool shaded sides,
+  // a 70% lightness floor, and ambient-tinted fog instead of multiplicative dimming.
+  vec3 paperTop = mix(uInk, uPoint, .03 * uPaperInk);
+  vec3 sunlitSide = mix(uInk, uWarm, .15 * uPaperInk);
+  vec3 shadedSide = mix(uInk, uCold, .12 * uPaperInk);
+  float sideLight = smoothstep(0., .75, clamp(dot(vN, uSun), 0., 1.) * vLit);
+  vec3 paper = mix(mix(shadedSide, sunlitSide, sideLight), paperTop, step(.5, vN.y));
   paper = mix(paper, uAccent, clamp(vHeat * .55 + vChg * .2, 0., .65) * uPaperInk);
+  vec3 fogCol = mix(uInk, uAmbient, .30);
+  float dimMix = clamp((1. - uExposure) / .7, 0., 1.) * .45;
+  paper = mix(paper, fogCol, dimMix);
+  paper = max(paper, vec3(185. / 255., 178. / 255., 173. / 255.));
   col = mix(col, paper, uLight);
-  float fog = (1. - exp(-pow(length(vW - uEye) / uFogD, 2.4))) * .96;
+  vec3 hazeOut = mix(uHaze, fogCol, uLight);
+  float fog = (1. - exp(-pow(length(vW - uEye) / uFogD, 2.4))) * mix(.96, .88, uLight);
   float vis = max(smoothstep(.03, .12, vCr), 1. - uLat);
-  o = vec4(mix(uHaze, mix(col, uHaze, fog), vis), 1.);
+  o = vec4(mix(hazeOut, mix(col, hazeOut, fog), vis), 1.);
 }`;
 
 export const SKY_FRAGMENT = `#version 300 es
@@ -280,13 +319,13 @@ precision highp float;
 in vec2 vUv;
 out vec4 o;
 uniform vec3 uHaze, uInk, uPoint;
-uniform float uHorizon, uDots, uDotPx, uLight;
+uniform float uHorizon, uDots, uDotPx, uCanvasH, uLight;
 void main() {
   float t = smoothstep(0., .5, vUv.y - uHorizon);
   float fogT = pow(t, .55);
   vec3 c = mix(uHaze, uInk, fogT);
   float a = mix(mix(.38, .28, uLight), .06, fogT);
-  vec2 g = fract(gl_FragCoord.xy / uDotPx) - .5;
+  vec2 g = fract(vec2(gl_FragCoord.x, uCanvasH - gl_FragCoord.y) / uDotPx) - .5;
   float d = (1. - smoothstep(.07, .13, length(g))) * .2 * uDots * smoothstep(0., .2, vUv.y - .38);
   vec3 premul = c * a;
   float outA = clamp(a + d * (1. - a), 0., 1.);

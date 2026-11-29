@@ -76,14 +76,15 @@ afterEach(() => {
 });
 
 describe("InstancePicker", () => {
-  it("renders real names and loader metadata, marks the selection, and chooses a visible option", async () => {
+  it("renders a one-line trigger and real names with formatted loader metadata inside the list", async () => {
     const long = "A very long custom instance name ".repeat(8);
     await render([instance("alpha", long, "fabric"), choices[2]]);
     expect(container.querySelector("select")).toBeNull();
-    expect(trigger().textContent).toContain(long);
+    expect(trigger().textContent).toBe("Switch instance");
+    expect(trigger().querySelector(".vx-instance-glyph")).not.toBeNull();
     await act(async () => trigger().click());
     const selected = listbox()!.querySelector('[role="option"][aria-selected="true"]')!;
-    expect(selected.textContent).toContain("1.21.1, fabric 0.16.5");
+    expect(selected.textContent).toContain("1.21.1, Fabric");
     expect(selected.querySelector("svg[data-selected-mark]")).not.toBeNull();
     expect(selected.querySelector<HTMLElement>("[title]")!.title).toBe(long);
     await act(async () => listbox()!.querySelector<HTMLElement>('[data-instance-id="beta"]')!.click());

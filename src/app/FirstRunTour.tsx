@@ -6,6 +6,7 @@ import { Button } from "../components/ui/Button";
 import { Segmented } from "../components/ui/Segmented";
 import { Select } from "../components/ui/Select";
 import { useWorldAvailability, useWorldPaused } from "../components/world/worldAvailability";
+import { useIntroStage } from "../components/world/introStage";
 import { canReplayWorldIntro, requestWorldIntroReplay } from "../components/world/worldReplay";
 import { LOCALE_LABELS, SUPPORTED_LOCALES } from "../i18n";
 import { useMotionTier } from "../design/useMotionTier";
@@ -60,6 +61,7 @@ export function FirstRunTour({
   const appearance = useAppearance();
   const availability = useWorldAvailability();
   const worldPaused = useWorldPaused();
+  const { stage: introStage } = useIntroStage();
   const [step, setStep] = useState(0);
   const [dismissed, setDismissed] = useState(false);
   const [draft, setDraft] = useState<Config>(config);
@@ -84,7 +86,7 @@ export function FirstRunTour({
   const otherPatchRef = useRef<Partial<Config>>({});
   const prevTourCompleted = useRef(config.tourCompleted);
   const bodyId = useId();
-  const visible = bootstrapped && !dismissed && (reopen || !config.tourCompleted);
+  const visible = bootstrapped && introStage === "off" && !dismissed && (reopen || !config.tourCompleted);
   const current = oobeSteps[step];
   const last = step === oobeSteps.length - 1;
   const isLumen = current.id === "lumen";
