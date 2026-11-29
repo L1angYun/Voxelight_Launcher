@@ -4,6 +4,7 @@ import { pickLauncherPath } from "../../lib/nativePaths";
 import { Image, RotateCcw, X } from "lucide-react";
 import { DEFAULT_ACCENT } from "../../design/accent";
 import { ACCENT_PRESETS } from "../../design/accentPresets";
+import { computeSwatchTones } from "../../design/swatchTones";
 import { command, type Config } from "../../lib/launcher";
 import { useAppearance } from "../../app/AppearanceProvider";
 import { Button } from "../../components/ui/Button";
@@ -35,6 +36,7 @@ export function AppearanceSettings({ config, onChange, onPersistedPatch, onError
   });
   const systemCurrentId = useId();
   const themeOriginRef = useRef<{ x: number; y: number } | undefined>(undefined);
+  const accentOriginRef = useRef<{ x: number; y: number } | undefined>(undefined);
   const accentButtons = useRef(new Map<string, HTMLButtonElement>());
   const systemSelected = config.accentSource !== "custom";
   const selectedPreset = config.accentSource === "custom"
@@ -45,17 +47,26 @@ export function AppearanceSettings({ config, onChange, onPersistedPatch, onError
   const systemAccent = appearance.accentColor || DEFAULT_ACCENT;
 
   function chooseAccent(id: string) {
-    if (id === "system") {
-      onChange({ ...config, accentSource: "system" });
-      return;
+    const applyAccent = () => {
+      if (id === "system") {
+        onChange({ ...config, accentSource: "system" });
+        return;
+      }
+      if (id === "custom") {
+        const matchingPreset = ACCENT_PRESETS.some((preset) => preset.hex === pickerColor.toLowerCase());
+        onChange({ ...config, accentSource: "custom", accentColor: matchingPreset ? DEFAULT_ACCENT : pickerColor });
+        return;
+      }
+      const preset = ACCENT_PRESETS.find((candidate) => candidate.id === id);
+      if (preset) onChange({ ...config, accentSource: "custom", accentColor: preset.hex });
+    };
+    const origin = accentOriginRef.current;
+    accentOriginRef.current = undefined;
+    if (appearance.transitionTheme && origin) {
+      appearance.transitionTheme(applyAccent, origin);
+    } else {
+      applyAccent();
     }
-    if (id === "custom") {
-      const matchingPreset = ACCENT_PRESETS.some((preset) => preset.hex === pickerColor.toLowerCase());
-      onChange({ ...config, accentSource: "custom", accentColor: matchingPreset ? DEFAULT_ACCENT : pickerColor });
-      return;
-    }
-    const preset = ACCENT_PRESETS.find((candidate) => candidate.id === id);
-    if (preset) onChange({ ...config, accentSource: "custom", accentColor: preset.hex });
   }
 
   function onAccentKeyDown(event: KeyboardEvent<HTMLButtonElement>, index: number) {
@@ -188,7 +199,14 @@ export function AppearanceSettings({ config, onChange, onPersistedPatch, onError
           </label>
           <div className="vx-settings-accent" data-settings-target="appearance-accent-source">
             <span className="vx-settings-accent__label">{t("settings:fields.accentSource")}</span>
-            <div className="vx-settings-swatches" role="radiogroup" aria-label={t("settings:fields.accentSource")}>
+            <div
+              className="vx-settings-swatches"
+              role="radiogroup"
+              aria-label={t("settings:fields.accentSource")}
+              onPointerDown={(event) => {
+                accentOriginRef.current = { x: event.clientX, y: event.clientY };
+              }}
+            >
               <button
                 ref={(node) => { if (node) accentButtons.current.set("system", node); else accentButtons.current.delete("system"); }}
                 type="button"
@@ -210,6 +228,7 @@ export function AppearanceSettings({ config, onChange, onPersistedPatch, onError
               </button>
               {ACCENT_PRESETS.map((preset, index) => {
                 const name = t(preset.nameKey);
+                const tones = computeSwatchTones(preset.hex, appearance.resolvedTheme);
                 return (
                   <button
                     key={preset.id}
@@ -224,7 +243,11 @@ export function AppearanceSettings({ config, onChange, onPersistedPatch, onError
                     onClick={() => chooseAccent(preset.id)}
                     onKeyDown={(event) => onAccentKeyDown(event, index + 1)}
                   >
-                    <span className="vx-settings-swatch__color" style={{ background: preset.hex }} aria-hidden="true" />
+                    <span className="vx-settings-swatch__color" aria-hidden="true">
+                      <span className="vx-settings-swatch__band" style={{ background: tones.highlight }} />
+                      <span className="vx-settings-swatch__band" style={{ background: tones.base }} />
+                      <span className="vx-settings-swatch__band" style={{ background: tones.ground }} />
+                    </span>
                     <span className="vx-settings-swatch__name">{name}</span>
                   </button>
                 );

@@ -5,7 +5,6 @@ import { ICON } from "../../design/icons";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import {
-  Activity,
   ChevronRight,
   Clock3,
   Folder,
@@ -14,6 +13,8 @@ import {
 } from "lucide-react";
 import type { Instance } from "../../lib/launcher";
 import { Button } from "../../components/ui/Button";
+import { CornerBrackets } from "../../components/ui/CornerBrackets";
+import { StatusWeave } from "../../components/ui/StatusWeave";
 import { LatticeFrame } from "../../visual/lattice/LatticeFrame";
 import { cn } from "../../lib/utils";
 import { formatDate } from "../../i18n/format";
@@ -72,6 +73,7 @@ export function InstanceCard({
       onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false); }}
     >
       <LatticeFrame hovered={hovered} focused={focused} selected={selected} signature={instance.id} />
+      <CornerBrackets />
       <button
         type="button"
         className="vx-instance-card__select"
@@ -119,12 +121,13 @@ export function InstanceCard({
       <div className="vx-instance-card__footer">
         {running ? (
           <span className="vx-instance-card__state">
-            <Activity size={ICON.xs} aria-hidden="true" />
+            <StatusWeave status="running" />
             {t("library:running")}
           </span>
         ) : null}
         {blocked ? (
           <span className="vx-instance-card__issue" role="status" title={issueText}>
+            <StatusWeave status="error" />
             {t("library:launchBlocked")}
           </span>
         ) : null}

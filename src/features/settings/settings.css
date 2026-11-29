@@ -135,13 +135,22 @@
   min-width: 0; padding: var(--space-2); border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md); background: var(--surface-panel);
   color: var(--text-secondary); font-size: var(--text-caption); line-height: var(--leading-snug); text-align: center;
+  transition: border-color var(--duration-fast) var(--ease-out), background-color var(--duration-fast) var(--ease-out);
 }
 .vx-settings-swatch:hover { border-color: var(--border-strong); background: var(--fill-hover); color: var(--text-primary); }
 .vx-settings-swatch[aria-checked="true"] { border-color: var(--text-primary); background: var(--fill-selected); color: var(--text-primary); }
-.vx-settings-swatch__color { inline-size: 28px; block-size: 28px; border-radius: 50%; box-shadow: 0 0 0 1px var(--accent-border); }
+.vx-settings-swatch__color {
+  inline-size: 100%; block-size: 24px; border-radius: var(--radius-sm);
+  overflow: hidden; display: grid; grid-template-columns: 1fr 2fr 1fr;
+  box-shadow: 0 0 0 1px var(--accent-border);
+}
+.vx-settings-swatch__band { display: block; block-size: 100%; }
 .vx-settings-swatch__name { overflow-wrap: anywhere; }
 .vx-settings-swatch--system, .vx-settings-swatch--custom {
   grid-column: 1 / -1; justify-items: start; padding: var(--space-2) var(--space-3); text-align: start;
+}
+.vx-settings-swatch--custom .vx-settings-swatch__color {
+  inline-size: 20px; block-size: 20px; border-radius: 50%; display: block;
 }
 .vx-settings-system-accent { display: inline-flex; align-items: center; gap: var(--space-2); color: var(--text-secondary); font-size: var(--text-caption); font-weight: var(--weight-regular); }
 .vx-settings-system-accent::before { inline-size: 14px; block-size: 14px; border-radius: 50%; background: var(--system-accent); content: ""; }

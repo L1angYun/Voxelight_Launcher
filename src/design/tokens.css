@@ -42,6 +42,7 @@
   --ambient-intensity: .60;
   --ambient-static-blur: 68px;
   --ambient-overlay-opacity: .68;
+  --ambient-grain-opacity: .022;
   --ambient-peak-0: .66;
   --ambient-peak-1: .54;
   --ambient-peak-2: .46;
@@ -318,6 +319,7 @@
   --ambient-intensity: .60;
   --ambient-static-blur: 72px;
   --ambient-overlay-opacity: .55;
+  --ambient-grain-opacity: .02;
   --background-blur-px: 8;
   --background-dim: .35;
   --background-drift-duration: 90s;

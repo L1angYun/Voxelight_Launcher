@@ -1,0 +1,77 @@
+@layer primitives {
+.vx-status-weave {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  inline-size: 12px;
+  block-size: 12px;
+  box-sizing: border-box;
+  border: 1px solid transparent;
+}
+
+.vx-status-weave[data-weave-status="ready"],
+.vx-status-weave[data-weave-status="running"] {
+  color: var(--success);
+}
+
+.vx-status-weave[data-weave-status="downloading"] {
+  color: var(--accent-ink);
+}
+
+.vx-status-weave[data-weave-status="paused"] {
+  color: var(--text-secondary);
+}
+
+.vx-status-weave[data-weave-status="error"] {
+  color: var(--danger);
+}
+
+.vx-status-weave svg {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+}
+}
+
+@layer overrides {
+[data-high-contrast="true"] .vx-status-weave {
+  border-color: currentColor;
+}
+
+[data-high-contrast="true"] .vx-status-weave[data-weave-status="ready"],
+[data-high-contrast="true"] .vx-status-weave[data-weave-status="running"] {
+  border-style: solid;
+}
+
+[data-high-contrast="true"] .vx-status-weave[data-weave-status="paused"] {
+  border-style: dotted;
+}
+
+[data-high-contrast="true"] .vx-status-weave[data-weave-status="downloading"] {
+  border-style: dashed;
+}
+
+[data-high-contrast="true"] .vx-status-weave[data-weave-status="error"] {
+  border-style: double;
+}
+
+@media (forced-colors: active) {
+  .vx-status-weave {
+    border-color: currentColor;
+  }
+  .vx-status-weave[data-weave-status="ready"],
+  .vx-status-weave[data-weave-status="running"] {
+    border-style: solid;
+  }
+  .vx-status-weave[data-weave-status="paused"] {
+    border-style: dotted;
+  }
+  .vx-status-weave[data-weave-status="downloading"] {
+    border-style: dashed;
+  }
+  .vx-status-weave[data-weave-status="error"] {
+    border-style: double;
+  }
+}
+}

@@ -1,0 +1,94 @@
+@layer primitives {
+.vx-corner-brackets {
+  position: absolute;
+  inset: var(--space-1);
+  pointer-events: none;
+  opacity: 0;
+  color: var(--border-control);
+  transition:
+    opacity var(--duration-fast) var(--ease-out),
+    inset var(--duration-fast) var(--ease-out);
+}
+
+.vx-corner-brackets__corner {
+  position: absolute;
+  inline-size: 4px;
+  block-size: 4px;
+  box-sizing: border-box;
+}
+
+.vx-corner-brackets__corner--tl {
+  top: 0;
+  left: 0;
+  border-top: 1px solid currentColor;
+  border-left: 1px solid currentColor;
+}
+
+.vx-corner-brackets__corner--tr {
+  top: 0;
+  right: 0;
+  border-top: 1px solid currentColor;
+  border-right: 1px solid currentColor;
+}
+
+.vx-corner-brackets__corner--bl {
+  bottom: 0;
+  left: 0;
+  border-bottom: 1px solid currentColor;
+  border-left: 1px solid currentColor;
+}
+
+.vx-corner-brackets__corner--br {
+  bottom: 0;
+  right: 0;
+  border-bottom: 1px solid currentColor;
+  border-right: 1px solid currentColor;
+}
+
+:is(:hover, :focus-within) > .vx-corner-brackets {
+  opacity: 1;
+  inset: calc(var(--space-1) + var(--space-half));
+}
+
+@media (hover: none), (pointer: coarse) {
+  .vx-corner-brackets {
+    opacity: 1;
+    inset: var(--space-1);
+  }
+}
+}
+
+@layer overrides {
+[data-effects="lite"] .vx-corner-brackets,
+[data-reduced-motion="true"] .vx-corner-brackets {
+  transition: none;
+}
+
+[data-effects="lite"] :is(:hover, :focus-within) > .vx-corner-brackets,
+[data-reduced-motion="true"] :is(:hover, :focus-within) > .vx-corner-brackets {
+  inset: var(--space-1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vx-corner-brackets {
+    transition: none;
+  }
+  :is(:hover, :focus-within) > .vx-corner-brackets {
+    inset: var(--space-1);
+  }
+}
+
+[data-high-contrast="true"] .vx-corner-brackets {
+  opacity: 1;
+  inset: var(--space-1);
+  color: var(--text-secondary);
+}
+
+@media (forced-colors: active) {
+  .vx-corner-brackets {
+    opacity: 1;
+    inset: var(--space-1);
+    color: ButtonBorder;
+  }
+}
+}

@@ -1,11 +1,6 @@
 import { useId } from "react";
 import { useTranslation } from "react-i18next";
 import {
-  AlertCircle,
-  Ban,
-  CheckCircle2,
-  Clock3,
-  Download,
   Pause,
   Play,
   RotateCcw,
@@ -17,6 +12,7 @@ import {
   type Registry,
 } from "../../app/registry";
 import { Button } from "../../components/ui/Button";
+import { StatusWeave, type StatusWeaveKind } from "../../components/ui/StatusWeave";
 import { ICON } from "../../design/icons";
 import { LatticeProgress } from "../../visual/lattice/LatticeProgress";
 import type { LatticeStatus } from "../../visual/lattice/model";
@@ -39,18 +35,15 @@ function latticeStatus(status: string): LatticeStatus {
   return "active";
 }
 
+function weaveStatus(status: string): StatusWeaveKind {
+  if (status === "completed") return "ready";
+  if (status === "failed" || status === "interrupted") return "error";
+  if (status === "queued" || status === "paused" || status === "cancelled") return "paused";
+  return "downloading";
+}
+
 function StatusIcon({ status }: { status: string }) {
-  const Icon =
-    status === "completed"
-      ? CheckCircle2
-      : status === "failed" || status === "interrupted"
-        ? AlertCircle
-        : status === "cancelled"
-          ? Ban
-          : status === "queued" || status === "paused"
-            ? Clock3
-            : Download;
-  return <Icon size={ICON.sm} aria-hidden="true" />;
+  return <StatusWeave status={weaveStatus(status)} />;
 }
 
 const actionIcons = {
