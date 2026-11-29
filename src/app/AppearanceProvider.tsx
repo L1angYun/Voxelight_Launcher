@@ -8,9 +8,9 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { flushSync } from "react-dom";
 import type { Config, EffectsLevel, SystemAppearance } from "../lib/launcher";
 import { buildAccentScale, DEFAULT_ACCENT, type AccentScale } from "../design/accent";
+import { runThemeWaveTransition } from "../design/themeTransition";
 
 export const defaultSystemAppearance: SystemAppearance = {
   accentColor: DEFAULT_ACCENT,
@@ -117,38 +117,11 @@ export function AppearanceProvider({
   );
   const transitionTheme = useCallback(
     (apply: () => void, origin?: { x: number; y: number }) => {
-      const canAnimate =
-        config.effects === "full" &&
-        !reducedMotion &&
-        !highContrast &&
-        !reducedTransparency &&
-        typeof document !== "undefined" &&
-        typeof document.startViewTransition === "function";
-      if (!canAnimate) {
-        apply();
-        return;
-      }
-      const root = document.documentElement;
-      const vw = Math.max(1, window.innerWidth || 1280);
-      const vh = Math.max(1, window.innerHeight || 720);
-      const rawX = origin && Number.isFinite(origin.x) ? origin.x : vw / 2;
-      const rawY = origin && Number.isFinite(origin.y) ? origin.y : vh / 2;
-      const x = Math.round(rawX / 8) * 8;
-      const y = Math.round(rawY / 8) * 8;
-      const maxRadius = Math.ceil(Math.hypot(Math.max(x, vw - x), Math.max(y, vh - y)) / 8) * 8;
-      root.style.setProperty("--vx-theme-wave-x", `${x}px`);
-      root.style.setProperty("--vx-theme-wave-y", `${y}px`);
-      root.style.setProperty("--vx-theme-wave-r", `${maxRadius}px`);
-      const vt = document.startViewTransition(() => {
-        flushSync(apply);
+      runThemeWaveTransition({
+        apply,
+        origin,
+        enabled: config.effects === "full" && !reducedMotion && !highContrast && !reducedTransparency,
       });
-      void Promise.resolve(vt?.finished)
-        .catch(() => {})
-        .finally(() => {
-          root.style.removeProperty("--vx-theme-wave-x");
-          root.style.removeProperty("--vx-theme-wave-y");
-          root.style.removeProperty("--vx-theme-wave-r");
-        });
     },
     [config.effects, highContrast, reducedMotion, reducedTransparency],
   );

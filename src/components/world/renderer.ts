@@ -2,22 +2,12 @@
 import { MOTION } from "../../design/motion";
 import { groundHit, makeCamera, type Camera, type Vec3 } from "./camera";
 import type { Tier } from "./qualityTier";
-import type { WorldMaterial } from "./types";
+import type { WorldMaterial, RGB, WorldPalette } from "./types";
+export type { RGB, WorldPalette } from "./types";
+import { createWorldPaletteBlender } from "./paletteBlend";
 import type { WorldFrame } from "./worldDirector";
 import { BLUR_FRAGMENT, COMPOSITE_FRAGMENT, FULLSCREEN_VERTEX, SKY_FRAGMENT, TERRAIN_FRAGMENT,
   THRESHOLD_FRAGMENT, VOXEL_FRAGMENT, VOXEL_VERTEX, SIMULATION_FRAGMENT, POINT_VERTEX, POINT_FRAGMENT } from "./shaders";
-
-export type RGB = readonly [number, number, number];
-export interface WorldPalette {
-  ink: RGB;
-  point: RGB;
-  accent: RGB;
-  haze: RGB;
-  ambient?: RGB;
-  warm?: RGB;
-  cold?: RGB;
-  light: boolean;
-}
 export interface WorldDrawMetrics {
   cpuMs: number; gpuMs: number | null;
   /** A complete scene was submitted; a busy GPU leaves this false. */
@@ -125,11 +115,8 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
   if (!context) return null;
   const gl = context;
   const capabilities: { webgl2: true; floatTargets: boolean } = { webgl2: true, floatTargets: false };
-  const PALETTE_BLEND_SECONDS = 0.24;
+  const paletteBlender = createWorldPaletteBlender(DEFAULT_PALETTE, DEFAULT_WARM, DEFAULT_COLD);
   let palette = DEFAULT_PALETTE, tier = { ...DEFAULT_TIER };
-  let renderedPalette: WorldPalette = DEFAULT_PALETTE;
-  let fromPalette: WorldPalette | null = null;
-  let paletteBlend = 1;
   let hasDrawnPalette = false;
   let core: CoreResources | null = null, field: FieldResources | null = null, surface: SurfaceResources | null = null;
   let bloom: BloomResources | null = null;
@@ -489,7 +476,7 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
     const speed = Math.hypot(...velocity);
     if (speed > 60) { velocity[0] *= 60 / speed; velocity[1] *= 60 / speed; }
     lastHit = hit;
-    const active = renderedPalette;
+    const active = paletteBlender.current();
     const hazeMix = frame.profile * .8 + (1 - frame.profile * .8) * lat;
     const haze: RGB = active.light ? active.haze : active.haze.map((value, index) => value + (active.ink[index] - value) * hazeMix) as unknown as RGB;
     const from = f.targets[f.read], to = f.targets[1 - f.read];
@@ -597,14 +584,7 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
       if (!lost && !terminal && !disposed) try { replaceTargets(); } catch { fail(); }
     },
     setPalette(next) {
-      if (hasDrawnPalette && tier.kind === "animated" && next.light === palette.light) {
-        fromPalette = renderedPalette;
-        paletteBlend = 0;
-      } else {
-        fromPalette = null;
-        paletteBlend = 1;
-        renderedPalette = next;
-      }
+      paletteBlender.setTarget(next, hasDrawnPalette && tier.kind === "animated");
       palette = next;
       paletteDirty = true;
     },
@@ -643,33 +623,7 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
         }
         const dt = pendingSimulationDt; pendingSimulationDt = 0;
         hasDrawnPalette = true;
-        if (fromPalette && tier.kind === "animated" && dt > 0) {
-          paletteBlend = Math.min(1, paletteBlend + dt / PALETTE_BLEND_SECONDS);
-          if (paletteBlend >= 1) {
-            fromPalette = null;
-            renderedPalette = palette;
-          } else {
-            const mixRgb = (a: RGB, b: RGB, t: number): RGB => [
-              a[0] + (b[0] - a[0]) * t,
-              a[1] + (b[1] - a[1]) * t,
-              a[2] + (b[2] - a[2]) * t,
-            ];
-            renderedPalette = {
-              ink: mixRgb(fromPalette.ink, palette.ink, paletteBlend),
-              point: mixRgb(fromPalette.point, palette.point, paletteBlend),
-              accent: mixRgb(fromPalette.accent, palette.accent, paletteBlend),
-              haze: mixRgb(fromPalette.haze, palette.haze, paletteBlend),
-              ambient: mixRgb(fromPalette.ambient ?? fromPalette.haze, palette.ambient ?? palette.haze, paletteBlend),
-              warm: mixRgb(fromPalette.warm ?? DEFAULT_WARM, palette.warm ?? DEFAULT_WARM, paletteBlend),
-              cold: mixRgb(fromPalette.cold ?? DEFAULT_COLD, palette.cold ?? DEFAULT_COLD, paletteBlend),
-              light: palette.light,
-            };
-          }
-        } else {
-          fromPalette = null;
-          paletteBlend = 1;
-          renderedPalette = palette;
-        }
+        paletteBlender.advance(dt, tier.kind === "animated");
         pointsSubmitted = drawPasses(frame, dt);
         if (query && timer) { gl.endQuery(timer.TIME_ELAPSED_EXT); pendingQueries.push(query); query = null; }
         frameFence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);

@@ -1,4 +1,5 @@
 import type { AmbientPalette } from "../../design/ambientPresets";
+import { createAmbientPaletteBlender, parseHexRgb } from "./paletteBlend";
 
 export const DRIFT_PERIODS_S = [38, 33, 29, 24] as const;
 export const DRIFT_PHASES = [0, 1.7, 3.4, 5.1] as const;
@@ -97,38 +98,9 @@ const DEFAULT_INTENSITY = 0.6;
 const SPRITE_SIZE = 256;
 const SLOW_FRAME_THRESHOLD_MS = 2;
 const SLOW_FRAME_CONSECUTIVE_LIMIT = 5;
-const PALETTE_BLEND_MS = 240;
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
-}
-
-function parseHexRgb(hex: string): readonly [number, number, number] {
-  const clean = /^#[0-9a-f]{6}$/i.test(hex.trim()) ? hex.trim() : "#0078d4";
-  return [
-    Number.parseInt(clean.slice(1, 3), 16),
-    Number.parseInt(clean.slice(3, 5), 16),
-    Number.parseInt(clean.slice(5, 7), 16),
-  ];
-}
-
-function blendHex(fromHex: string, toHex: string, t: number): string {
-  const a = parseHexRgb(fromHex);
-  const b = parseHexRgb(toHex);
-  const channel = (i: number) =>
-    Math.round(clamp(a[i] + (b[i] - a[i]) * t, 0, 255))
-      .toString(16)
-      .padStart(2, "0");
-  return `#${channel(0)}${channel(1)}${channel(2)}`;
-}
-
-function blendAmbientPalette(from: AmbientPalette, to: AmbientPalette, t: number): AmbientPalette {
-  return [
-    blendHex(from[0], to[0], t),
-    blendHex(from[1], to[1], t),
-    blendHex(from[2], to[2], t),
-    blendHex(from[3], to[3], t),
-  ];
 }
 
 function relativeLuminance(hex: string): number {
@@ -292,23 +264,10 @@ export function createAmbientController(initialOptions: AmbientControllerConfig 
   let paused = false;
   let disposed = false;
   let rafId: number | null = null;
-  let fromPalette: AmbientPalette | null = null;
-  let toPalette: AmbientPalette | null = null;
-  let paletteBlendStartMs: number | null = null;
+  const paletteBlender = createAmbientPaletteBlender();
 
   function activePaletteAt(nowMs: number): AmbientPalette {
-    if (!fromPalette || !toPalette || paletteBlendStartMs === null) {
-      return config.palette;
-    }
-    const elapsed = Math.max(0, nowMs - paletteBlendStartMs);
-    const t = clamp(elapsed / PALETTE_BLEND_MS, 0, 1);
-    if (t >= 1) {
-      fromPalette = null;
-      toPalette = null;
-      paletteBlendStartMs = null;
-      return config.palette;
-    }
-    return blendAmbientPalette(fromPalette, toPalette, t);
+    return paletteBlender.sample(nowMs, config.palette);
   }
 
   function ensureSprites(palette: AmbientPalette = config.palette) {
@@ -476,7 +435,6 @@ export function createAmbientController(initialOptions: AmbientControllerConfig 
     updateConfig(nextConfig) {
       const previousTheme = config.theme;
       const previousPalette = config.palette;
-      const currentAnimatedPalette = lastDrawAt !== null ? activePaletteAt(lastDrawAt) : previousPalette;
       config = {
         ...config,
         ...nextConfig,
@@ -487,13 +445,9 @@ export function createAmbientController(initialOptions: AmbientControllerConfig 
         Boolean(nextConfig.palette) && config.palette.join("|") !== previousPalette.join("|");
       const sameTheme = !nextConfig.theme || nextConfig.theme === previousTheme;
       if (paletteChanged && sameTheme && canRunLoop() && lastDrawAt !== null) {
-        fromPalette = currentAnimatedPalette;
-        toPalette = config.palette;
-        paletteBlendStartMs = lastDrawAt;
+        paletteBlender.transitionTo(config.palette, lastDrawAt, previousPalette);
       } else if (paletteChanged || !sameTheme || !canRunLoop()) {
-        fromPalette = null;
-        toPalette = null;
-        paletteBlendStartMs = null;
+        paletteBlender.snap();
       }
       ensureSprites(lastDrawAt !== null ? activePaletteAt(lastDrawAt) : config.palette);
       if (!config.enabled || config.highContrast) {
