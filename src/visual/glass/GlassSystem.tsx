@@ -460,9 +460,12 @@ export function GlassProvider({
     syncPause();
     syncAllTints();
     updateFrame();
+  }, [effects, highContrast, reducedMotion, reducedTransparency, syncAllTints, syncPause, updateFrame]);
+
+  useEffect(() => {
     if (!glintActiveRef.current) resetAllGlints();
     else kickGlint();
-  }, [effects, highContrast, kickGlint, mode, reducedMotion, reducedTransparency, resetAllGlints, syncAllTints, syncPause, updateFrame]);
+  }, [effects, highContrast, kickGlint, mode, reducedMotion, reducedTransparency, resetAllGlints]);
 
   useEffect(() => {
     syncAllTints();

@@ -77,6 +77,9 @@
   font: var(--type-body);
   font-variant-numeric: tabular-nums;
 }
+:root:not([data-theme="light"]) .vx-home__meta {
+  color: var(--text-primary);
+}
 .vx-home__meta > li { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
 .vx-home__console-wrap { min-width: 0; width: var(--home-rail); }
 .vx-home__stage:has(.vx-home__empty) { gap: var(--space-4); }

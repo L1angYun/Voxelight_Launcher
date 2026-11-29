@@ -408,11 +408,12 @@ export function SettingsPage({
   return (
     <PageShell className="vx-settings-page">
       <PageHeader title={t("settings:title")} description={t("settings:subtitle")} actions={
-        <div className="vx-action-row vx-settings-save">
-          {dirty ? <span className="vx-settings-dirty" role="status">{t("settings:unsaved")}</span> : null}
-          <Button variant="ghost" icon={<RotateCcw size={15} />} disabled={!dirty || saving} onClick={reset}>{t("settings:reset")}</Button>
-          <Button variant="primary" icon={<Save size={15} />} loading={saving} disabled={!dirty} onClick={() => void save()}>{t("settings:save")}</Button>
-        </div>
+        dirty ? null : (
+          <div className="vx-action-row vx-settings-save">
+            <Button variant="ghost" icon={<RotateCcw size={15} />} disabled={!dirty || saving} onClick={reset}>{t("settings:reset")}</Button>
+            <Button variant="primary" icon={<Save size={15} />} loading={saving} disabled={!dirty} onClick={() => void save()}>{t("settings:save")}</Button>
+          </div>
+        )
       } />
       {actionError ? <p className="vx-settings-error" role="alert">{errorText(actionError)}</p> : null}
       {actionNotice ? <p className="vx-settings-notice" role="status">{t(`settings:notice.${actionNotice.code}`, actionNotice.params)}</p> : null}
@@ -472,7 +473,7 @@ export function SettingsPage({
       </div>
       {dirty ? (
         <div className="vx-settings-sticky-save">
-          <p className="vx-settings-dirty">{t("settings:unsaved")}</p>
+          <p className="vx-settings-dirty" role="status">{t("settings:unsaved")}</p>
           <Button variant="ghost" icon={<RotateCcw size={15} />} disabled={saving} onClick={reset}>{t("settings:reset")}</Button>
           <Button variant="primary" icon={<Save size={15} />} loading={saving} onClick={() => void save()}>{t("settings:save")}</Button>
         </div>

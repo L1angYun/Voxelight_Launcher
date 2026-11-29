@@ -1427,9 +1427,27 @@ export async function installLauncherFixture(
               provider: config.assistantProvider,
             };
           }
+          if (name === "inspect_launcher_source") {
+            const path = String(args?.path ?? "");
+            const label = path.split(/[\\/]/).filter(Boolean).pop() ?? path;
+            return {
+              path,
+              kind: "gameFolder",
+              label,
+              gameDataPath: path,
+              gameVersion: null,
+              loader: null,
+              loaderVersion: null,
+              versionCount: 1,
+              empty: false,
+              requiresVersion: false,
+              importable: true,
+              warnings: [],
+            };
+          }
           // These concrete query fixtures deliberately represent empty records.
           if ([
-            "list_modpack_versions", "list_resource_update_history",
+            "list_launcher_sources", "list_modpack_versions", "list_resource_update_history",
             "list_screenshots", "list_servers", "list_worlds", "list_world_datapacks", "read_managed_server_logs",
           ].includes(name)) return [];
           throw new Error(`Unhandled launcher fixture IPC: ${name}`);

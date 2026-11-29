@@ -94,7 +94,8 @@ test("game, Java and download drafts survive section switches and save together"
   await mockSettings(page);
   await openSettings(page);
   await page.locator(".vx-settings-nav").getByRole("button", { name: "游戏", exact: true }).click();
-  await page.getByRole("button", { name: "添加游戏文件夹", exact: true }).click();
+  await page.getByRole("button", { name: "添加文件夹…", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "添加游戏文件夹", exact: true }).click();
   await page.getByRole("radio", { name: "使用 C:\\ChangedFixture", exact: true }).click();
   await page.getByRole("checkbox", { name: "版本隔离", exact: true }).uncheck();
   await page.getByRole("spinbutton", { name: "游戏窗口宽度", exact: true }).fill("1600");

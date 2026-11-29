@@ -320,7 +320,7 @@ test("runtime accent changes keep real lattice pixels updating without a context
     expect(changedPixels(before, after)).toBeGreaterThan(100);
     expect(Number(await scene.getAttribute("data-world-frames"))).toBeGreaterThan(frames);
   });
-  expect(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--accent").trim())).toBe("#ff2b83");
+  expect(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--accent").trim())).toMatch(/^(#ff2b83|rgb\(255,\s*43,\s*131\))$/i);
   expect(await canvas.evaluate((node, previous) => (node as HTMLCanvasElement).getContext("webgl2") === previous, originalContext)).toBe(true);
   await expect(scene).toHaveAttribute("data-world-tier", "animated");
   expect(errors).toEqual([]);
@@ -335,6 +335,7 @@ test("holding and dragging the home title preserves native text selection", asyn
   const scene = page.locator(".vx-global-scene");
   await expect(scene).toHaveAttribute("data-world-material", "lattice");
   await expect(scene).toHaveCSS("pointer-events", "none");
+  await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
   const title = page.locator(".vx-home__console-name");
   await expect(title).toHaveText("合成测试世界");
   const text = await title.innerText();
