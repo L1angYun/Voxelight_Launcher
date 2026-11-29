@@ -52,11 +52,11 @@
 .vx-toast--error .vx-toast__icon { color: var(--danger); }
 .vx-dialog { opacity: 0; transform: translateY(var(--overlay-offset)) scale(var(--overlay-scale)); transition: opacity var(--duration-exit) var(--ease-exit), transform var(--duration-exit) var(--ease-exit), display var(--duration-exit) var(--ease-exit) allow-discrete, overlay var(--duration-exit) var(--ease-exit) allow-discrete; }
 .vx-dialog[open] { opacity: 1; transform: none; transition-duration: var(--duration-normal); transition-timing-function: var(--ease-out); }
-.vx-dialog::backdrop { opacity: 0; transition: opacity var(--duration-exit) var(--ease-exit), display var(--duration-exit) var(--ease-exit) allow-discrete, overlay var(--duration-exit) var(--ease-exit) allow-discrete; }
-.vx-dialog[open]::backdrop { opacity: 1; transition-duration: var(--duration-normal); transition-timing-function: var(--ease-out); }
+.vx-dialog::backdrop { opacity: 0; backdrop-filter: blur(0); transition: opacity var(--duration-exit) var(--ease-exit), backdrop-filter var(--duration-exit) var(--ease-exit), display var(--duration-exit) var(--ease-exit) allow-discrete, overlay var(--duration-exit) var(--ease-exit) allow-discrete; }
+.vx-dialog[open]::backdrop { opacity: 1; backdrop-filter: blur(12px); transition-duration: var(--duration-normal); transition-timing-function: var(--ease-out); }
 @starting-style {
   .vx-dialog[open] { opacity: 0; transform: translateY(var(--overlay-offset)) scale(var(--overlay-scale)); }
-  .vx-dialog[open]::backdrop { opacity: 0; }
+  .vx-dialog[open]::backdrop { opacity: 0; backdrop-filter: blur(0); }
 }
 [data-effects="lite"] .vx-dialog { transform: none; }
 .vx-bootstrap-state { min-height: calc(100dvh - var(--shell-height)); display: grid; align-content: center; justify-items: start; padding: var(--space-7); gap: var(--space-4); }
@@ -129,12 +129,19 @@
   .vx-page-shell:not(.vx-library-page) > .vx-page-header { animation: none; }
 }
 [data-reduced-motion="true"] .vx-dialog, [data-high-contrast="true"] .vx-dialog { transition-duration: 0s; transform: none; }
-[data-reduced-motion="true"] .vx-dialog::backdrop, [data-high-contrast="true"] .vx-dialog::backdrop { transition-duration: 0s; }
+[data-reduced-motion="true"] .vx-dialog::backdrop,
+[data-reduced-motion="true"] .vx-dialog[open]::backdrop,
+[data-high-contrast="true"] .vx-dialog::backdrop,
+[data-high-contrast="true"] .vx-dialog[open]::backdrop { transition-duration: 0s; }
 [data-reduced-transparency="true"] .vx-panel, [data-high-contrast="true"] .vx-panel, [data-reduced-transparency="true"] .vx-toast-host .vx-toast, [data-high-contrast="true"] .vx-toast-host .vx-toast { background: var(--surface-overlay); backdrop-filter: none; }
 [data-reduced-transparency="true"] .vx-dialog::backdrop,
-[data-high-contrast="true"] .vx-dialog::backdrop { background: var(--scrim-strong); backdrop-filter: none; }
-[data-effects="lite"] .vx-dialog::backdrop { backdrop-filter: none; }
+[data-reduced-transparency="true"] .vx-dialog[open]::backdrop,
+[data-high-contrast="true"] .vx-dialog::backdrop,
+[data-high-contrast="true"] .vx-dialog[open]::backdrop { background: var(--scrim-strong); backdrop-filter: none; }
+[data-effects="lite"] .vx-dialog::backdrop,
+[data-effects="lite"] .vx-dialog[open]::backdrop { backdrop-filter: none; }
 @media (prefers-reduced-transparency: reduce) {
-  .vx-dialog::backdrop { background: var(--scrim-strong); backdrop-filter: none; }
+  .vx-dialog::backdrop,
+  .vx-dialog[open]::backdrop { background: var(--scrim-strong); backdrop-filter: none; }
 }
 }
