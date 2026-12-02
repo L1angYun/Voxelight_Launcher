@@ -8,6 +8,7 @@ import { normalizeError } from "../../lib/errors";
 import { RefreshCw } from "lucide-react";
 import { Button, IconButton } from "../../components/ui/Button";
 import { EmptyState } from "../../components/ui/Feedback";
+import { LogMinimap } from "../../components/ui/LogMinimap";
 import { Segmented } from "../../components/ui/Segmented";
 import { errorText, noticeText } from "./utils";
 import type { Diagnosis, GameLog } from "./types";
@@ -28,6 +29,9 @@ export function InstanceLogs({ versionId, instanceId }: { versionId: string; ins
   const [logError, setLogError] = useState("");
   const [search, setSearch] = useState("");
   const [level, setLevel] = useState<LogLevelFilter>("all");
+  const [scrollState, setScrollState] = useState({ top: 0, span: 1 });
+  const linesRef = useRef<HTMLDivElement>(null);
+  const scrollFrame = useRef<number | null>(null);
   const logRequest = useRef(0);
 
   const kind = result?.kind ?? "unknown";
@@ -91,6 +95,47 @@ export function InstanceLogs({ versionId, instanceId }: { versionId: string; ins
   const visibleLines = level === "all"
     ? searchedLines
     : searchedLines.filter((line) => line.level === level);
+  const visibleLevels = useMemo(
+    () => visibleLines.map((line) => line.level),
+    [visibleLines],
+  );
+
+  const syncScrollState = useCallback(() => {
+    const node = linesRef.current;
+    if (!node) return;
+    const maxScroll = Math.max(0, node.scrollHeight - node.clientHeight);
+    const span = node.scrollHeight > 0 ? Math.min(1, node.clientHeight / node.scrollHeight) : 1;
+    const top = maxScroll > 0 ? node.scrollTop / maxScroll : 0;
+    setScrollState((current) =>
+      Math.abs(current.top - top) < 0.005 && Math.abs(current.span - span) < 0.005
+        ? current
+        : { top, span },
+    );
+  }, []);
+
+  useEffect(() => {
+    syncScrollState();
+  }, [syncScrollState, visibleLines.length]);
+
+  useEffect(() => () => {
+    if (scrollFrame.current !== null) window.cancelAnimationFrame(scrollFrame.current);
+  }, []);
+
+  function onLogsScroll() {
+    if (scrollFrame.current !== null) return;
+    scrollFrame.current = window.requestAnimationFrame(() => {
+      scrollFrame.current = null;
+      syncScrollState();
+    });
+  }
+
+  function jumpToFraction(fraction: number) {
+    const node = linesRef.current;
+    if (!node) return;
+    const maxScroll = Math.max(0, node.scrollHeight - node.clientHeight);
+    node.scrollTop = Math.min(1, Math.max(0, fraction)) * maxScroll;
+    syncScrollState();
+  }
 
   async function analyze() {
     setBusy(true);
@@ -159,15 +204,31 @@ export function InstanceLogs({ versionId, instanceId }: { versionId: string; ins
             <p className="vx-game-log__path vx-path">{t("library:gameLogPath", { path: gameLog.path })}</p>
             {gameLog.truncated ? <p className="vx-inline-notice">{t("library:gameLogTruncated", { count: gameLog.lines.length })}</p> : null}
             {visibleLines.length ? (
-              <div className="vx-game-log__lines" role="log" aria-label={t("library:gameLog")}>
-                {visibleLines.map((line, index) => (
-                  <div className="vx-game-log__line" data-level={line.level} key={`${line.time ?? ""}-${index}`}>
-                    <span className="vx-game-log__time">{line.time ?? ""}</span>
-                    <span className="vx-game-log__level" data-level={line.level}>{t(`library:gameLogLevel.${line.level}`)}</span>
-                    {line.thread ? <span className="vx-game-log__thread">{line.thread}</span> : null}
-                    <span className="vx-game-log__message">{line.message}</span>
-                  </div>
-                ))}
+              <div className="vx-game-log__viewport">
+                <div
+                  ref={linesRef}
+                  className="vx-game-log__lines"
+                  role="log"
+                  aria-label={t("library:gameLog")}
+                  onScroll={onLogsScroll}
+                >
+                  {visibleLines.map((line, index) => (
+                    <div className="vx-game-log__line" data-level={line.level} key={`${line.time ?? ""}-${index}`}>
+                      <span className="vx-game-log__time">{line.time ?? ""}</span>
+                      <span className="vx-game-log__level" data-level={line.level}>{t(`library:gameLogLevel.${line.level}`)}</span>
+                      {line.thread ? <span className="vx-game-log__thread">{line.thread}</span> : null}
+                      <span className="vx-game-log__message">{line.message}</span>
+                    </div>
+                  ))}
+                </div>
+                {visibleLines.length >= 12 ? (
+                  <LogMinimap
+                    levels={visibleLevels}
+                    scrollFraction={scrollState.top}
+                    viewportFraction={scrollState.span}
+                    onJump={jumpToFraction}
+                  />
+                ) : null}
               </div>
             ) : gameLog.lines.length ? (
               <p className="vx-game-log__no-match">{t("library:gameLogNoMatch")}</p>

@@ -14,6 +14,15 @@
     overflow-wrap: anywhere;
   }
   /* The log reads from a sunken well, like the launcher log below it. */
+  .vx-game-log__viewport {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: stretch;
+    gap: var(--space-2);
+  }
+  .vx-game-log__viewport:not(:has(> .vx-log-minimap)) {
+    grid-template-columns: minmax(0, 1fr);
+  }
   .vx-game-log__lines {
     display: grid;
     max-height: 420px;

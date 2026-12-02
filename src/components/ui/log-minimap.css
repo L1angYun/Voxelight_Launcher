@@ -1,0 +1,85 @@
+@layer primitives {
+.vx-log-minimap {
+  position: relative;
+  inline-size: 16px;
+  min-block-size: 0;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  background: var(--surface-sunken);
+  box-shadow: var(--edge-shade);
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+}
+
+.vx-log-minimap__track {
+  display: grid;
+  block-size: 100%;
+  align-content: stretch;
+  gap: 0;
+  padding: var(--space-half);
+}
+
+.vx-log-minimap__cell {
+  min-block-size: 2px;
+  border-radius: 0;
+  background: var(--border-subtle);
+  opacity: var(--opacity-decor-faint);
+}
+
+.vx-log-minimap__cell[data-severity="info"] {
+  background: var(--info);
+  opacity: var(--opacity-decor);
+}
+
+.vx-log-minimap__cell[data-severity="warn"] {
+  background: var(--warning);
+  opacity: 1;
+}
+
+.vx-log-minimap__cell[data-severity="error"] {
+  background: var(--danger);
+  opacity: 1;
+}
+
+.vx-log-minimap__viewport {
+  position: absolute;
+  inset-inline: 0;
+  top: var(--vx-minimap-top, 0%);
+  height: var(--vx-minimap-height, 25%);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--fill-hover);
+  pointer-events: none;
+  transition: top var(--duration-fast) var(--ease-out);
+}
+}
+
+@layer overrides {
+[data-effects="lite"] .vx-log-minimap__viewport,
+[data-reduced-motion="true"] .vx-log-minimap__viewport,
+[data-motion-tier="none"] .vx-log-minimap__viewport {
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vx-log-minimap__viewport {
+    transition: none;
+  }
+}
+
+[data-high-contrast="true"] .vx-log-minimap {
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+
+@media (forced-colors: active) {
+  .vx-log-minimap {
+    border: 1px solid ButtonBorder;
+    box-shadow: none;
+  }
+
+  .vx-log-minimap__viewport {
+    border-color: CanvasText;
+  }
+}
+}

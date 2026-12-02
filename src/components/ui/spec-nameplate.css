@@ -1,0 +1,67 @@
+@layer primitives {
+.vx-spec-plate {
+  font-variant-numeric: tabular-nums;
+}
+
+.vx-spec-plate dt {
+  color: var(--text-tertiary);
+  font: var(--type-meta);
+}
+
+.vx-spec-plate dd {
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.vx-spec-plate dd:not(:has(button, input, select, a)) {
+  font: var(--type-code);
+}
+
+.vx-spec-plate > div {
+  padding-block: var(--space-1);
+  border-bottom: var(--rule-dotted);
+}
+
+.vx-spec-plate > div:last-child {
+  border-bottom: 0;
+}
+
+.vx-spec-plate > dt,
+.vx-spec-plate > dd {
+  padding-block: var(--space-1);
+  border-bottom: var(--rule-dotted);
+}
+
+.vx-spec-plate > dt:last-of-type,
+.vx-spec-plate > dd:last-of-type {
+  border-bottom: 0;
+}
+}
+
+@layer overrides {
+[data-high-contrast="true"] .vx-spec-plate > div,
+[data-high-contrast="true"] .vx-spec-plate > dt,
+[data-high-contrast="true"] .vx-spec-plate > dd {
+  border-bottom: 1px solid var(--border-strong);
+}
+
+[data-high-contrast="true"] .vx-spec-plate > div:last-child,
+[data-high-contrast="true"] .vx-spec-plate > dt:last-of-type,
+[data-high-contrast="true"] .vx-spec-plate > dd:last-of-type {
+  border-bottom: 0;
+}
+
+@media (forced-colors: active) {
+  .vx-spec-plate > div,
+  .vx-spec-plate > dt,
+  .vx-spec-plate > dd {
+    border-bottom: 1px solid CanvasText;
+  }
+
+  .vx-spec-plate > div:last-child,
+  .vx-spec-plate > dt:last-of-type,
+  .vx-spec-plate > dd:last-of-type {
+    border-bottom: 0;
+  }
+}
+}

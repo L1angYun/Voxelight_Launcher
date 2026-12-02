@@ -14,6 +14,7 @@ import { ModpackUpdate } from "./ModpackUpdate";
 import { errorText, loaderText, noticeText, sizeText } from "./utils";
 import { formatDate } from "../../i18n/format";
 import { Segmented } from "../../components/ui/Segmented";
+import "../../components/ui/spec-nameplate.css";
 
 interface SharePreview {
   downloadReferences: string[];
@@ -222,7 +223,7 @@ export function InstanceOverview({
         {instance.issue ? (
           <p className="vx-inline-notice" role="alert">{t(`library:instanceIssue.${instance.issue}`)}</p>
         ) : null}
-        <dl className="vx-facts">
+        <dl className="vx-facts vx-spec-plate">
           <div>
             <dt>{t("library:version")}</dt>
             <dd>{instance.versionId}</dd>
