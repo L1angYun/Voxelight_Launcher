@@ -1,0 +1,58 @@
+@layer visual {
+.vx-completion-flight-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: var(--z-toast);
+  overflow: hidden;
+}
+
+.vx-completion-flight {
+  position: fixed;
+  left: var(--flight-x);
+  top: var(--flight-y);
+  display: grid;
+  place-items: center;
+  color: var(--accent-ink);
+  transform: translate(-50%, -50%);
+  will-change: transform, opacity;
+  animation: vx-completion-flight-arc calc(var(--duration-slow) + var(--duration-normal)) var(--ease-out) forwards;
+}
+
+@keyframes vx-completion-flight-arc {
+  0% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+  45% {
+    opacity: 1;
+    transform: translate(
+      calc(-50% + var(--flight-dx) * .5),
+      calc(-50% + var(--flight-dy) * .5 + var(--flight-arc))
+    ) scale(.9);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(
+      calc(-50% + var(--flight-dx)),
+      calc(-50% + var(--flight-dy))
+    ) scale(.5);
+  }
+}
+}
+
+@layer overrides {
+:root[data-effects="lite"] .vx-completion-flight,
+:root[data-reduced-motion="true"] .vx-completion-flight,
+:root[data-high-contrast="true"] .vx-completion-flight {
+  display: none;
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce), (forced-colors: active) {
+.vx-completion-flight {
+  display: none;
+  animation: none;
+}
+}
+}
