@@ -12,8 +12,11 @@ import {
   type Registry,
 } from "../../app/registry";
 import { Button } from "../../components/ui/Button";
+import { MatrixDigits } from "../../components/ui/MatrixDigits";
+import { RateOscilloscope } from "../../components/ui/RateOscilloscope";
 import { StatusWeave, type StatusWeaveKind } from "../../components/ui/StatusWeave";
 import { ICON } from "../../design/icons";
+import { useMotionTier } from "../../design/useMotionTier";
 import { LatticeProgress } from "../../visual/lattice/LatticeProgress";
 import type { LatticeStatus } from "../../visual/lattice/model";
 import { formatBytes, formatDate, formatNumber } from "../../i18n/format";
@@ -70,6 +73,7 @@ function TaskRow({
   busyTaskId,
   onAction,
   animated,
+  fullMotion,
   compact,
 }: {
   task: DownloadTask;
@@ -77,6 +81,7 @@ function TaskRow({
   busyTaskId: string | null;
   onAction: (task: DownloadTask, action: DownloadTaskAction) => void;
   animated: boolean;
+  fullMotion: boolean;
   compact: boolean;
 }) {
   const { t, i18n } = useTranslation();
@@ -230,9 +235,12 @@ function TaskRow({
           </div>
           {percent !== null ? (
             <strong className="vx-task-row__percent">
-              {t("downloads:progress.percent", {
-                percent: formatNumber(percent, i18n.language),
-              })}
+              <MatrixDigits
+                text={t("downloads:progress.percent", {
+                  percent: formatNumber(percent, i18n.language),
+                })}
+                animated={animated && fullMotion && task.status === "running"}
+              />
             </strong>
           ) : null}
         </div>
@@ -249,11 +257,14 @@ function TaskRow({
           Number.isFinite(rate) &&
           rate > 0 &&
           task.status === "running" ? (
-            <span className="vx-task-row__rate">
-              {t("downloads:progress.rate", {
-                rate: formatBytes(rate, i18n.language),
-              })}
-            </span>
+            <>
+              <span className="vx-task-row__rate">
+                {t("downloads:progress.rate", {
+                  rate: formatBytes(rate, i18n.language),
+                })}
+              </span>
+              <RateOscilloscope rate={rate} animated={animated && fullMotion} />
+            </>
           ) : null}
         </div>
       </div>
@@ -300,6 +311,7 @@ export function TaskList({
   animateFirst?: boolean;
   compact?: boolean;
 }) {
+  const fullMotion = useMotionTier().tier === "full";
   return (
     <div className="vx-task-list">
       {tasks.map((task, index) => (
@@ -310,6 +322,7 @@ export function TaskList({
           busyTaskId={busyTaskId}
           onAction={onAction}
           animated={animateFirst && index === 0}
+          fullMotion={fullMotion}
           compact={compact}
         />
       ))}

@@ -1,0 +1,47 @@
+@layer primitives {
+.vx-rate-scope {
+  display: block;
+  flex: none;
+  color: var(--text-tertiary);
+}
+
+.vx-rate-scope__dot {
+  fill: currentColor;
+  opacity: var(--opacity-decor-faint);
+  transition: opacity var(--duration-fast) var(--ease-out);
+}
+
+.vx-rate-scope__dot[data-lit="true"] {
+  fill: var(--accent-indicator);
+  opacity: 1;
+}
+
+.vx-rate-scope__dot[data-peak="true"] {
+  fill: var(--text-primary);
+  opacity: 1;
+}
+}
+
+@layer overrides {
+[data-effects="lite"] .vx-rate-scope__dot,
+[data-reduced-motion="true"] .vx-rate-scope__dot,
+[data-motion-tier="none"] .vx-rate-scope__dot {
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vx-rate-scope__dot {
+    transition: none;
+  }
+}
+
+[data-high-contrast="true"] .vx-rate-scope {
+  display: none;
+}
+
+@media (forced-colors: active) {
+  .vx-rate-scope {
+    display: none;
+  }
+}
+}
