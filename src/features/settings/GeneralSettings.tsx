@@ -7,7 +7,7 @@ import { normalizeError } from "../../lib/errors";
 import { useLeaveGuard, useSharedSave } from "../../app/leaveGuard";
 import { Button } from "../../components/ui/Button";
 import { Dialog } from "../../components/ui/Dialog";
-import { useLumen } from "../assistant/LumenContext";
+import { useLumen } from "../../app/controller/LumenProvider";
 import type { SettingsSectionProps } from "./types";
 
 export function GeneralSettings({ config, onChange, onPersisted, onError, onNotice }: SettingsSectionProps) {

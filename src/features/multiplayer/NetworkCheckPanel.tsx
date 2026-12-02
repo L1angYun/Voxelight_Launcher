@@ -5,7 +5,7 @@ import { Button } from "../../components/ui/Button";
 import { EmptyState } from "../../components/ui/Feedback";
 import { ICON } from "../../design/icons";
 import { formatDate } from "../../i18n/format";
-import { LumenHelpButton } from "../assistant/LumenHelpButton";
+import { LumenHelpButton } from "../../components/LumenHelpButton";
 import type { useMultiplayer } from "./useMultiplayer";
 
 function formatDirectAddress(ip: string, port: number, ipv6: boolean): string {

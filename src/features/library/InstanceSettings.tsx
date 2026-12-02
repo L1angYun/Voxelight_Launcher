@@ -8,7 +8,7 @@ import { Button } from "../../components/ui/Button";
 import { useConfirm } from "../../components/ui/ConfirmDialog";
 import { Field } from "../../components/ui/Field";
 import { Segmented } from "../../components/ui/Segmented";
-import { MemoryOverviewHint } from "../settings/MemoryOverviewHint";
+import { MemoryOverviewHint } from "../../components/MemoryOverviewHint";
 import { Select } from "../../components/ui/Select";
 import { OptifineManualHint } from "./OptifineManualHint";
 import type { Loader, LoaderResult, LoaderVersion } from "./types";

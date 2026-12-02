@@ -6,7 +6,7 @@ import { normalizeError, type LauncherError } from "../../lib/errors";
 import { Button } from "../../components/ui/Button";
 import { Dialog } from "../../components/ui/Dialog";
 import { StepTrajectory, type StepTrajectoryStatus } from "../../components/ui/StepTrajectory";
-import { useLumen, type LumenWakeRequest } from "./LumenContext";
+import { useLumen, type LumenWakeRequest } from "../../app/controller/LumenProvider";
 import { localizedErrorParams } from "../../lib/errorReasons";
 import type {
   ApprovalDetailField,
@@ -17,7 +17,7 @@ import type {
   PendingContinuation,
   PendingToolCall,
   ToolTraceItem,
-} from "./types";
+} from "../../lib/assistantTypes";
 import "./assistant.css";
 
 interface TranscriptEntry extends ChatMessage {

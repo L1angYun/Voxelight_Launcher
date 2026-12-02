@@ -4,7 +4,7 @@ import { Search } from "lucide-react";
 import { command, type JavaRuntime } from "../../lib/launcher";
 import { Button } from "../../components/ui/Button";
 import { Segmented } from "../../components/ui/Segmented";
-import { MemoryOverviewHint } from "./MemoryOverviewHint";
+import { MemoryOverviewHint } from "../../components/MemoryOverviewHint";
 import type { SettingsSectionProps } from "./types";
 
 export function JavaSettings({ config, onChange, onError, onNotice }: SettingsSectionProps) {

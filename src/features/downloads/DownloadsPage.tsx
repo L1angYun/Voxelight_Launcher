@@ -10,7 +10,7 @@ import { useConfirm } from "../../components/ui/ConfirmDialog";
 import { Segmented } from "../../components/ui/Segmented";
 import { ICON } from "../../design/icons";
 import { formatBytes } from "../../i18n/format";
-import { LumenHelpButton } from "../assistant/LumenHelpButton";
+import { LumenHelpButton } from "../../components/LumenHelpButton";
 import { TaskList } from "./TaskList";
 import { visibleDownloadTasks, type DownloadTasksModel } from "./useDownloadTasks";
 import "./downloads.css";

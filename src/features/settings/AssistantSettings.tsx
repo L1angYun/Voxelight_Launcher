@@ -6,8 +6,8 @@ import { useLeaveGuard, useSharedSave } from "../../app/leaveGuard";
 import { Button } from "../../components/ui/Button";
 import { Select } from "../../components/ui/Select";
 import { Segmented } from "../../components/ui/Segmented";
-import { useLumen } from "../assistant/LumenContext";
-import type { AssistantPermission, AssistantProvider, AssistantStatus, McpStatus } from "../assistant/types";
+import { useLumen } from "../../app/controller/LumenProvider";
+import type { AssistantPermission, AssistantProvider, AssistantStatus, McpStatus } from "../../lib/assistantTypes";
 import type { SettingsSectionProps } from "./types";
 
 export function AssistantSettings({

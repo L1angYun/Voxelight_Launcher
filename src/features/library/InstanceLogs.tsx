@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { pickLauncherPath } from "../../lib/nativePaths";
 import { command } from "../../lib/launcher";
 import { useLauncher } from "../../app/controller/LauncherProvider";
-import { LumenHelpButton } from "../assistant/LumenHelpButton";
+import { LumenHelpButton } from "../../components/LumenHelpButton";
 import { normalizeError } from "../../lib/errors";
 import { RefreshCw } from "lucide-react";
 import { Button, IconButton } from "../../components/ui/Button";

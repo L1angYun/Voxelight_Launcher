@@ -40,7 +40,7 @@ import { FileDropProvider, useFileDrop, type DroppedFiles } from "./FileDropCont
 import { LeaveGuardProvider, useLeaveGuardController } from "./leaveGuard";
 import { CreateInstanceDialog } from "../features/library/CreateInstanceDialog";
 import { AssistantDialog } from "../features/assistant/AssistantDialog";
-import { LumenProvider, useLumen } from "../features/assistant/LumenContext";
+import { LumenProvider, useLumen } from "./controller/LumenProvider";
 import { localizedErrorParams } from "../lib/errorReasons";
 import { noticeVisible } from "./noticePolicy";
 import "./shell.css";
