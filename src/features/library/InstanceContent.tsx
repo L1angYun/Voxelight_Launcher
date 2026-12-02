@@ -11,6 +11,7 @@ import { Select } from "../../components/ui/Select";
 import { Segmented } from "../../components/ui/Segmented";
 import { SectionPanel } from "../../components/ui/SectionPanel";
 import { LoadingStatus } from "../../components/ui/LoadingStatus";
+import { FluidActionTray, sumSelectedBytes } from "../../components/ui/FluidActionTray";
 import { useResourceManager } from "./useInstanceContent";
 import { useFileDrop } from "../../app/FileDropContext";
 import { displayName, resourceCounts, visibleResources, type ResourceSort, type ResourceStateFilter } from "./localContentFilter";
@@ -106,6 +107,7 @@ export function InstanceContent({ versionId, instanceId }: { versionId: string; 
   const counts = resourceCounts(files, query);
   const allVisibleSelected = visible.length > 0 && visible.every((file) => selectedFileNames.has(file.fileName));
   const someVisibleSelected = visible.some((file) => selectedFileNames.has(file.fileName));
+  const selectedTotalBytes = sumSelectedBytes(selectedFiles);
   const clearSelectionAndFocus = () => {
     clearSelection();
     // The Clear button becomes disabled with nothing selected, so hand keyboard
@@ -195,17 +197,16 @@ export function InstanceContent({ versionId, instanceId }: { versionId: string; 
             </div>
             {/* Always mounted: the bar reserves its space so the list never shifts,
                 and its live region exists before the first selected count changes. */}
-            <div className="vx-resource-batch" data-empty={selectedFiles.length === 0}>
-              <span role="status">{selectedFiles.length ? t("library:selectedCount", { count: selectedFiles.length }) : t("library:batchHint")}</span>
-              {/* Hidden, not removed, with nothing selected: the row keeps its height
-                  and clearing the selection never removes a mounted control. */}
-              <div className="vx-resource-batch__actions" aria-hidden={selectedFiles.length === 0 || undefined}>
-                <Button variant="secondary" disabled={Boolean(busy) || selectedFiles.length === 0} onClick={() => void toggleMany(selectedFiles, true)}>{t("library:batchEnable")}</Button>
-                <Button variant="secondary" disabled={Boolean(busy) || selectedFiles.length === 0} onClick={() => void toggleMany(selectedFiles, false)}>{t("library:batchDisable")}</Button>
-                <Button ref={deleteRef} variant="secondary" tone="danger" disabled={Boolean(busy) || selectedFiles.length === 0} onClick={() => void deleteSelected()}>{t("library:batchDelete")}</Button>
-                <Button variant="ghost" disabled={Boolean(busy) || selectedFiles.length === 0} onClick={clearSelectionAndFocus}>{t("library:batchClear")}</Button>
-              </div>
-            </div>
+            <FluidActionTray
+              empty={selectedFiles.length === 0}
+              statusText={selectedFiles.length ? t("library:selectedCount", { count: selectedFiles.length }) : t("library:batchHint")}
+              sizeLabel={selectedTotalBytes > 0 ? sizeText(selectedTotalBytes, i18n.language) : undefined}
+            >
+              <Button variant="secondary" disabled={Boolean(busy) || selectedFiles.length === 0} onClick={() => void toggleMany(selectedFiles, true)}>{t("library:batchEnable")}</Button>
+              <Button variant="secondary" disabled={Boolean(busy) || selectedFiles.length === 0} onClick={() => void toggleMany(selectedFiles, false)}>{t("library:batchDisable")}</Button>
+              <Button ref={deleteRef} variant="secondary" tone="danger" disabled={Boolean(busy) || selectedFiles.length === 0} onClick={() => void deleteSelected()}>{t("library:batchDelete")}</Button>
+              <Button variant="ghost" disabled={Boolean(busy) || selectedFiles.length === 0} onClick={clearSelectionAndFocus}>{t("library:batchClear")}</Button>
+            </FluidActionTray>
             {visible.length ? (
               <div className="vx-resource-list">
                 <div className="vx-resource-list__header">

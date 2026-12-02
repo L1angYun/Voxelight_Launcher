@@ -1,0 +1,61 @@
+@layer components {
+.vx-fluid-tray__summary {
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.vx-fluid-tray__size {
+  padding: 0 var(--space-2);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface-card);
+  color: var(--text-secondary);
+  font: var(--type-meta);
+  font-variant-numeric: tabular-nums;
+}
+
+.vx-fluid-tray .vx-resource-batch__actions {
+  transition:
+    opacity var(--duration-fast) var(--ease-out),
+    transform var(--duration-fast) var(--ease-out);
+}
+
+.vx-fluid-tray[data-empty="false"] .vx-resource-batch__actions {
+  opacity: 1;
+  transform: none;
+}
+
+.vx-fluid-tray[data-empty="true"] .vx-resource-batch__actions {
+  opacity: 0;
+  transform: translateY(var(--space-1));
+}
+}
+
+@layer overrides {
+:root[data-effects="lite"] .vx-fluid-tray .vx-resource-batch__actions,
+:root[data-reduced-motion="true"] .vx-fluid-tray .vx-resource-batch__actions {
+  transition: none;
+  transform: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+.vx-fluid-tray .vx-resource-batch__actions {
+  transition: none;
+  transform: none;
+}
+}
+
+@media (forced-colors: active) {
+.vx-fluid-tray .vx-resource-batch__actions {
+  transition: none;
+  transform: none;
+}
+
+.vx-fluid-tray__size {
+  border-color: CanvasText;
+}
+}
+}
