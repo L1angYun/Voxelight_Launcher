@@ -21,6 +21,7 @@
   "joinWorld": "Join world",
   "players": "{{online}} / {{max}} players",
   "latency": "{{value}} ms",
+  "radarTitle": "Latency overview",
   "status": {
     "unknown": "Not checked",
     "online": "Online",

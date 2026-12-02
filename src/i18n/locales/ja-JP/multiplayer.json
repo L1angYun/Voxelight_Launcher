@@ -21,6 +21,7 @@
   "joinWorld": "ワールドに参加",
   "players": "{{online}} / {{max}} 人",
   "latency": "{{value}} ms",
+  "radarTitle": "レイテンシ概要",
   "status": {
     "unknown": "未確認",
     "online": "オンライン",

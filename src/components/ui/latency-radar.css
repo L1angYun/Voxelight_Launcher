@@ -1,0 +1,201 @@
+/* P24: Isometric-grid multiplayer server latency radar (enhancement view above the sortable inventory). */
+@layer primitives {
+.vx-latency-radar {
+  display: grid;
+  gap: var(--space-2);
+  margin-bottom: var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-panel);
+}
+
+.vx-latency-radar__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.vx-latency-radar__title {
+  margin: 0;
+  color: var(--text-secondary);
+  font: var(--type-caption-strong);
+}
+
+.vx-latency-radar__legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  color: var(--text-tertiary);
+  font: var(--type-meta);
+  font-variant-numeric: tabular-nums;
+}
+
+.vx-latency-radar__stage {
+  position: relative;
+  height: 76px;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  background-color: var(--surface-sunken);
+  background-image: radial-gradient(circle, var(--lattice-dot-color) 1px, transparent 1.5px);
+  background-size: 8px 8px;
+}
+
+.vx-latency-radar__svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.vx-latency-radar__arc {
+  fill: none;
+  stroke: var(--border-strong);
+  stroke-width: 1;
+  stroke-dasharray: 2 3;
+}
+
+.vx-latency-radar__arc[data-band="good"] { stroke: var(--success-border); }
+.vx-latency-radar__arc[data-band="fair"] { stroke: var(--warning-border); }
+.vx-latency-radar__arc[data-band="slow"],
+.vx-latency-radar__arc[data-band="offline"] { stroke: var(--danger-border); }
+
+.vx-latency-radar__hub {
+  fill: var(--text-secondary);
+}
+
+.vx-latency-radar__sweep {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(90deg, transparent 0%, var(--accent-soft) 50%, transparent 100%);
+  opacity: 0;
+}
+
+.vx-latency-radar__sweep[data-sweeping="true"] {
+  animation: vx-radar-sweep var(--duration-theme-wave) var(--ease-out) 1;
+}
+
+@keyframes vx-radar-sweep {
+  from {
+    transform: translateX(-100%);
+    opacity: 1;
+  }
+  to {
+    transform: translateX(100%);
+    opacity: 0;
+  }
+}
+
+.vx-latency-radar__nodes {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.vx-latency-radar__node {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-half) var(--space-1);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface-panel);
+  color: var(--text-primary);
+  font: var(--type-meta);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.vx-latency-radar__node:hover {
+  background: var(--fill-hover);
+}
+
+.vx-latency-radar__node[aria-pressed="true"] {
+  border-color: var(--border-control);
+  background: var(--fill-selected);
+}
+
+.vx-latency-radar__node:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.vx-latency-radar__dot {
+  width: 6px;
+  height: 6px;
+  flex: 0 0 auto;
+  border-radius: 0;
+  background: var(--text-tertiary);
+}
+
+.vx-latency-radar__dot[data-band="good"] { background: var(--success); }
+.vx-latency-radar__dot[data-band="fair"] { background: var(--warning); }
+.vx-latency-radar__dot[data-band="slow"],
+.vx-latency-radar__dot[data-band="offline"] { background: var(--danger); }
+
+.vx-latency-radar__hc-list {
+  display: none;
+}
+
+.vx-latency-radar__hc-chip {
+  padding: var(--space-half) var(--space-2);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  font: var(--type-meta);
+  font-variant-numeric: tabular-nums;
+}
+}
+
+@layer overrides {
+[data-effects="lite"] .vx-latency-radar__sweep,
+[data-motion="static"] .vx-latency-radar__sweep,
+[data-reduced-motion="true"] .vx-latency-radar__sweep {
+  display: none;
+  animation: none;
+}
+
+[data-high-contrast="true"] .vx-latency-radar__stage {
+  display: none;
+}
+
+[data-high-contrast="true"] .vx-latency-radar__hc-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vx-latency-radar__sweep {
+    display: none;
+    animation: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .vx-latency-radar {
+    border-color: CanvasText;
+    background: Canvas;
+    color: CanvasText;
+  }
+  .vx-latency-radar__stage {
+    display: none;
+  }
+  .vx-latency-radar__hc-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+  }
+  .vx-latency-radar__hc-chip {
+    border-color: CanvasText;
+    color: CanvasText;
+  }
+}
+}

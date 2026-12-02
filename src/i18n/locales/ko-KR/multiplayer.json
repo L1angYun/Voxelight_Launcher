@@ -21,6 +21,7 @@
   "joinWorld": "월드 접속",
   "players": "{{online}} / {{max}}명",
   "latency": "{{value}} ms",
+  "radarTitle": "지연 시간 개요",
   "status": {
     "unknown": "확인 안 됨",
     "online": "온라인",

@@ -21,6 +21,7 @@
   "joinWorld": "Войти в мир",
   "players": "Игроки: {{online}} / {{max}}",
   "latency": "{{value}} мс",
+  "radarTitle": "Обзор задержки",
   "status": {
     "unknown": "Не проверен",
     "online": "В сети",

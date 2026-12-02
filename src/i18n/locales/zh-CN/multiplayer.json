@@ -21,6 +21,7 @@
   "joinWorld": "加入世界",
   "players": "{{online}} / {{max}} 人",
   "latency": "{{value}} ms",
+  "radarTitle": "延迟概览",
   "status": {
     "unknown": "尚未查询",
     "online": "在线",
