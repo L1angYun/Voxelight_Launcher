@@ -203,6 +203,15 @@
     "reset": "還原預設背景",
     "ambientEnabled": "環境光",
     "ambientDescription": "在所有頁面底層流動低飽和柔光，讓液態玻璃呈現真實折射。精簡與減弱動態模式會保持靜態色彩。",
+    "ambientDaylight": "本機日光與實例色溫",
+    "ambientDaylightDescription": "依本機時段與目前實例溫和微調環境光色溫，不改變已選主題。",
+    "daylightStatus": "目前時段：{{phase}}",
+    "daylightPhases": {
+      "dawn": "清晨",
+      "noon": "正午",
+      "dusk": "黃昏",
+      "night": "深夜"
+    },
     "ambientIntensity": "環境光強度",
     "blur": "背景模糊",
     "dim": "背景壓暗",

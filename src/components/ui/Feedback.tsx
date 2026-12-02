@@ -1,6 +1,7 @@
 import { useId, type ReactNode } from "react";
 import { CircleAlert, CircleCheck, Info, TriangleAlert, X } from "lucide-react";
 import { IconButton } from "./Button";
+import { VoxelEmptyGraphic, type VoxelEmptyVariant } from "./VoxelEmptyGraphic";
 import { cn } from "../../lib/utils";
 import "./Feedback.css";
 
@@ -16,6 +17,7 @@ const TOAST_ICONS = {
 
 export function EmptyState({
   icon,
+  graphic,
   title,
   description,
   action,
@@ -23,6 +25,7 @@ export function EmptyState({
   className,
 }: {
   icon?: ReactNode;
+  graphic?: VoxelEmptyVariant;
   title: string;
   description?: string;
   action?: ReactNode;
@@ -36,7 +39,11 @@ export function EmptyState({
       data-variant={variant}
       aria-labelledby={titleId}
     >
-      {icon ? (
+      {graphic && variant === "panel" ? (
+        <div className="vx-empty__graphic" aria-hidden="true">
+          <VoxelEmptyGraphic variant={graphic} />
+        </div>
+      ) : icon ? (
         <div
           className={cn("vx-empty__icon", variant === "panel" && "vx-icon-tile")}
           aria-hidden="true"

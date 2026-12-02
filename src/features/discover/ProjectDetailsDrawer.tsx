@@ -137,7 +137,7 @@ export function ProjectDetailsDrawer({
                     onClick={() => onInstallVersion(version.id)}>{t("discover:install")}</Button> : null}
                 </div>
               );
-            })}</div> : <p className="vx-project-details__version-empty" role="status">{t("discover:fits.empty")}</p>) : <EmptyState title={t("discover:noVersions")} />}
+            })}</div> : <p className="vx-project-details__version-empty" role="status">{t("discover:fits.empty")}</p>) : <EmptyState graphic="voxel" title={t("discover:noVersions")} />}
             {view.versionsHasMore ? (
               <div className="vx-project-details__more">
                 <Button variant="secondary" size="sm" onClick={onLoadMoreVersions} disabled={view.versionsLoading}>

@@ -90,6 +90,7 @@ export interface AmbientController {
   stop(): void;
   drawAt(nowMs: number): boolean;
   getBusyness(rect: AmbientRect): number;
+  sampleDominantColor(rect: AmbientRect): string | null;
   getFps(): AmbientFpsTier;
   dispose(): void;
 }
@@ -543,6 +544,51 @@ export function createAmbientController(initialOptions: AmbientControllerConfig 
       return clamp(base + bgBoost, 0, 1);
     },
 
+    sampleDominantColor(rect) {
+      if (!config.enabled || config.highContrast) return null;
+      const fields =
+        lastFields.length > 0
+          ? lastFields
+          : computeFieldStates(
+              lastDrawAt ?? 0,
+              viewportWidth,
+              viewportHeight,
+              config,
+              cachedPeakAlphas,
+            );
+      const points = samplePoints(rect);
+      let sumR = 0;
+      let sumG = 0;
+      let sumB = 0;
+      let totalWeight = 0;
+
+      for (const [px, py] of points) {
+        for (const field of fields) {
+          const dx = px - field.x;
+          const dy = py - field.y;
+          const cos = Math.cos(-field.rotation);
+          const sin = Math.sin(-field.rotation);
+          const lx = (dx * cos - dy * sin) / Math.max(1, field.rx);
+          const ly = (dx * sin + dy * cos) / Math.max(1, field.ry);
+          const d2 = lx * lx + ly * ly;
+          const weight = clamp(field.alpha * Math.exp(-2.2 * d2), 0, 1);
+          if (weight <= 0.001) continue;
+          const [r, g, b] = parseHexRgb(field.color);
+          sumR += r * weight;
+          sumG += g * weight;
+          sumB += b * weight;
+          totalWeight += weight;
+        }
+      }
+
+      if (totalWeight < 0.02) return null;
+      const toHex = (value: number) =>
+        Math.round(clamp(value / totalWeight, 0, 255))
+          .toString(16)
+          .padStart(2, "0");
+      return `#${toHex(sumR)}${toHex(sumG)}${toHex(sumB)}`;
+    },
+
     getFps() {
       return FPS_TIERS[fpsTierIndex];
     },
@@ -572,6 +618,10 @@ export function getActiveAmbientController(): AmbientController | null {
 
 export function getAmbientBusyness(rect: AmbientRect): number {
   return activeAmbientController ? activeAmbientController.getBusyness(rect) : 0;
+}
+
+export function getAmbientDominantColor(rect: AmbientRect): string | null {
+  return activeAmbientController ? activeAmbientController.sampleDominantColor(rect) : null;
 }
 
 export function subscribeAmbientState(listener: () => void): () => void {

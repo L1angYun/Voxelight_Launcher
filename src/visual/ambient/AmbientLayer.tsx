@@ -26,6 +26,8 @@ export interface AmbientLayerProps {
   customBackgroundActive?: boolean;
   /** Like the world, stop drawing while a game runs; the last frame stays. */
   gameRunning?: boolean;
+  /** Pause the ambient loop gently when the window is in quiet state. */
+  quiet?: boolean;
 }
 
 export interface AmbientOverlayProps {
@@ -60,6 +62,7 @@ export function AmbientLayer({
   highContrast = false,
   customBackgroundActive = false,
   gameRunning = false,
+  quiet = false,
 }: AmbientLayerProps) {
   const resolvedPalette =
     palette ?? resolveAmbientPalette({ accentSource, accentColor, theme });
@@ -72,7 +75,7 @@ export function AmbientLayer({
 
   const isCanvasMode = enabled && !highContrast && effects === "full" && !reducedMotion;
   const shouldPause =
-    !isCanvasMode || customBackgroundActive || gameRunning || hidden || minimized;
+    !isCanvasMode || customBackgroundActive || gameRunning || quiet || hidden || minimized;
 
   const latestRef = useRef({
     enabled,

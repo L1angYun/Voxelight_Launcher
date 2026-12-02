@@ -204,6 +204,15 @@
     "reset": "Reset background",
     "ambientEnabled": "Ambient light",
     "ambientDescription": "Soft colour fields flow behind every page so liquid glass refracts visibly. Lite and reduced motion keep the colour still.",
+    "ambientDaylight": "Local daylight & instance tint",
+    "ambientDaylightDescription": "Gently shifts ambient light warmth by local time of day and active instance without changing your theme.",
+    "daylightStatus": "Current phase: {{phase}}",
+    "daylightPhases": {
+      "dawn": "Dawn",
+      "noon": "Noon",
+      "dusk": "Dusk",
+      "night": "Night"
+    },
     "ambientIntensity": "Ambient light intensity",
     "blur": "Background blur",
     "dim": "Background dim",

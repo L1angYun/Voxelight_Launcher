@@ -204,6 +204,15 @@
     "reset": "Restablecer fondo",
     "ambientEnabled": "Luz ambiental",
     "ambientDescription": "Campos de color suaves fluyen detrás de cada página para que el vidrio líquido refracte de forma visible. El modo ligero y el movimiento reducido mantienen el color fijo.",
+    "ambientDaylight": "Luz diurna local y matiz de instancia",
+    "ambientDaylightDescription": "Ajusta suavemente la calidez ambiental según la hora local y la instancia activa sin cambiar tu tema.",
+    "daylightStatus": "Fase actual: {{phase}}",
+    "daylightPhases": {
+      "dawn": "Amanecer",
+      "noon": "Mediodía",
+      "dusk": "Atardecer",
+      "night": "Noche"
+    },
     "ambientIntensity": "Intensidad de luz ambiental",
     "blur": "Desenfoque del fondo",
     "dim": "Oscurecimiento del fondo",

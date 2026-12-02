@@ -109,11 +109,22 @@
   .vx-glass-surface::before, .vx-glass-surface::after { display: none; }
   .vx-glass-canvas { visibility: hidden; }
 }
-[data-reduced-motion="true"] .vx-lens-reflection { --vx-lens-glint: 1; }
+[data-reduced-motion="true"] .vx-lens-reflection,
+[data-high-contrast="true"] .vx-lens-reflection,
+[data-effects="lite"] .vx-lens-reflection {
+  --vx-lens-glint: 1;
+  --vx-lens-rim-tint: var(--vx-lens-rim-default);
+}
 @media (prefers-reduced-motion: reduce) {
-  .vx-lens-reflection { --vx-lens-glint: 1; }
+  .vx-lens-reflection {
+    --vx-lens-glint: 1;
+    --vx-lens-rim-tint: var(--vx-lens-rim-default);
+  }
 }
 @media (forced-colors: active) {
+  .vx-lens-reflection {
+    --vx-lens-rim-tint: CanvasText;
+  }
   .vx-glass-provider .vx-glass-surface.vx-glass-surface {
     border-color: CanvasText;
     background: Canvas;

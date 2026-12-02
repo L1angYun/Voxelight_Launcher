@@ -19,7 +19,8 @@ import { clearCurvatureMapCache, curvatureMapImage } from "./refractionImage";
 import { resetSurfaceOptics, syncSurfaceOptics } from "./liveOptics";
 import { createGlassRenderer } from "./renderer";
 import type { GlassMode, GlassOptics, GlassQuality, GlassRenderer, GlassSurfaceModel, GlassVariant } from "./types";
-import { getAmbientBusyness, subscribeAmbientState } from "../ambient/ambientController";
+import { getAmbientBusyness, getAmbientDominantColor, subscribeAmbientState } from "../ambient/ambientController";
+import { RIM_COUPLING_INTERVAL_MS, computeRimTint, syncSurfaceRimTint } from "./rimCoupling";
 import { cn } from "../../lib/utils";
 import { DEFAULT_ACCENT } from "../../design/accent";
 import "./glass.css";
@@ -91,11 +92,11 @@ function LensReflection({ id, shape }: { id: string; shape: CurvatureGeometry })
   return <svg className="vx-lens-reflection" viewBox={`0 0 ${shape.width} ${shape.height}`} aria-hidden="true" focusable="false">
     <defs>
       <linearGradient id={`${id}-light`} data-vx-reflection x1="12%" y1="-8%" x2="88%" y2="108%">
-        <stop offset="0" stopColor="white" stopOpacity="0.86" />
-        <stop offset="0.27" stopColor="white" stopOpacity="0.3" />
+        <stop offset="0" stopColor="var(--vx-lens-rim-tint, white)" stopOpacity="0.86" />
+        <stop offset="0.27" stopColor="var(--vx-lens-rim-tint, white)" stopOpacity="0.3" />
         <stop offset="0.52" stopColor="white" stopOpacity="0" />
         <stop offset="0.82" stopColor="white" stopOpacity="0.04" />
-        <stop offset="1" stopColor="white" stopOpacity="0.18" />
+        <stop offset="1" stopColor="var(--vx-lens-rim-tint, white)" stopOpacity="0.18" />
       </linearGradient>
       <filter id={`${id}-soft`} x="-15%" y="-15%" width="130%" height="130%"><feGaussianBlur stdDeviation="2.2" /></filter>
     </defs>
@@ -206,6 +207,18 @@ export function GlassProvider({
       }
     }
   }, []);
+
+  const syncAllRimTints = useCallback(() => {
+    const theme = document.documentElement.dataset.theme === "light" ? "light" : "dark";
+    for (const surface of surfacesRef.current.values()) {
+      if (!glintActive) {
+        syncSurfaceRimTint(surface.element, null);
+        continue;
+      }
+      const dominant = getAmbientDominantColor(surface.element.getBoundingClientRect());
+      syncSurfaceRimTint(surface.element, computeRimTint(dominant, theme));
+    }
+  }, [glintActive]);
 
   // A control that publishes live deformation is measured again on every frame,
   // so the glass follows its spring-driven position, bend and pressure.
@@ -340,6 +353,15 @@ export function GlassProvider({
   useEffect(() => {
     glintControllerRef.current?.setActive(glintActive);
   }, [glintActive]);
+
+  useEffect(() => {
+    syncAllRimTints();
+    if (!glintActive || surfaceCount === 0) return;
+    const timer = window.setInterval(() => {
+      if (!document.hidden) syncAllRimTints();
+    }, RIM_COUPLING_INTERVAL_MS);
+    return () => window.clearInterval(timer);
+  }, [glintActive, surfaceCount, syncAllRimTints]);
 
   useEffect(() => {
     syncAllTints();

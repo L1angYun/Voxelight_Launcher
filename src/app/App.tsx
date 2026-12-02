@@ -16,9 +16,12 @@ import { useIntroStage, predictColdIntroEligible } from "../components/world/int
 import { AppBackground } from "./HomeBackground";
 import { AmbientLayer, AmbientOverlay } from "../visual/ambient/AmbientLayer";
 import { resolveAmbientPalette } from "../design/ambient";
+import { instanceLoaderHueSeed, modulateAmbientPalette } from "../design/daylightAmbient";
+import { useDaylightAmbient } from "../design/useDaylightAmbient";
 import { deriveWorldState } from "../components/world/deriveWorldState";
 import { useLauncher } from "./controller/LauncherProvider";
 import { useAppearance } from "./AppearanceProvider";
+import { useWindowQuiet } from "./useWindowQuiet";
 import { revealLauncherWindow } from "../lib/window";
 import { ToastProvider, useToast } from "../components/ui/ToastProvider";
 import { ConfirmProvider } from "../components/ui/ConfirmDialog";
@@ -94,9 +97,10 @@ function AppShellContent() {
   const hasLeftHome = useRef(false);
   const mainRef = useRef<HTMLElement>(null);
   const downloadTasks = useDownloadTasks();
-  const { bootstrapped, bootstrapFailed, data, reload, run, selectInstance, selectVersion, activeAccount, accountAppearance, config, preparing, progress, running, gamePid } = useLauncher();
+  const { bootstrapped, bootstrapFailed, data, reload, run, selectInstance, selectedInstance, selectVersion, activeAccount, accountAppearance, config, preparing, progress, running, gamePid } = useLauncher();
   const lumen = useLumen();
   const world = useMemo(() => deriveWorldState({ preparing, progress, running, gamePid }), [preparing, progress, running, gamePid]);
+  const quietMode = useWindowQuiet(world.phase === "running");
   const { resolvedTheme, accentColor, effects, reducedMotion, highContrast, resolved: appearanceResolved = true } = useAppearance();
   const { stage: introStage } = useIntroStage();
   const [homeCommitted, setHomeCommitted] = useState(false);
@@ -135,12 +139,34 @@ function AppShellContent() {
     void revealLauncherWindow();
   }, [shellReady, bootstrapped, page, homeCommitted, worldExpectedWithoutIntro, homeAnchorFrame, worldWaitExpired]);
   const ambientTheme = resolvedTheme === "light" ? "light" : "dark";
-  const ambientPalette = useMemo(
-    () => resolveAmbientPalette({ accentSource: config.accentSource, accentColor: accentColor ?? config.accentColor, theme: ambientTheme }),
-    [config.accentSource, config.accentColor, accentColor, ambientTheme],
-  );
   const ambientEnabled = config.ambientLightEnabled ?? true;
   const ambientIntensity = (config.ambientLightIntensity ?? 60) / 100;
+  const daylightAmbient = useDaylightAmbient(ambientEnabled);
+  const activeInstanceLoader = selectedInstance?.loader;
+  const ambientPalette = useMemo(
+    () => {
+      const base = resolveAmbientPalette({
+        accentSource: config.accentSource,
+        accentColor: accentColor ?? config.accentColor,
+        theme: ambientTheme,
+      });
+      if (!daylightAmbient.enabled) return base;
+      return modulateAmbientPalette(base, {
+        theme: ambientTheme,
+        daylight: daylightAmbient.phase,
+        instanceHintHex: instanceLoaderHueSeed(activeInstanceLoader),
+      });
+    },
+    [
+      config.accentSource,
+      config.accentColor,
+      accentColor,
+      ambientTheme,
+      daylightAmbient.enabled,
+      daylightAmbient.phase,
+      activeInstanceLoader,
+    ],
+  );
   const { notify } = useToast();
   const leaveGuard = useLeaveGuardController();
   const navigationPending = useRef(false);
@@ -198,7 +224,7 @@ function AppShellContent() {
         navigate("settings");
       }} /> : null}
       {shellReady ? <a className="vx-skip-link" href="#main-content">{t("shell:a11y.skipToContent")}</a> : null}
-      <div className="vx-app-body" data-current-page={page}>
+      <div className="vx-app-body" data-current-page={page} data-quiet-mode={quietMode === "none" ? undefined : quietMode}>
         <AmbientLayer
           palette={ambientPalette}
           theme={ambientTheme}
@@ -209,6 +235,7 @@ function AppShellContent() {
           highContrast={highContrast}
           customBackgroundActive={customBackgroundShown}
           gameRunning={world.phase === "running"}
+          quiet={quietMode !== "none"}
         />
         <AppBackground onImageShownChange={setCustomBackgroundShown} />
         <AmbientOverlay
@@ -228,7 +255,7 @@ function AppShellContent() {
           material={config.worldMaterial}
           effects={effects}
           reducedMotion={reducedMotion || highContrast}
-          paused={customBackgroundShown}
+          paused={customBackgroundShown || quietMode === "unfocused"}
           ambientTint={ambientPalette[0]}
           homeCommitted={homeCommitted}
           onHomeAnchorFrame={() => setHomeAnchorFrame(true)}

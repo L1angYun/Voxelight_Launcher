@@ -5,6 +5,7 @@ import { Image, RotateCcw, X } from "lucide-react";
 import { DEFAULT_ACCENT } from "../../design/accent";
 import { ACCENT_PRESETS } from "../../design/accentPresets";
 import { computeSwatchTones } from "../../design/swatchTones";
+import { useDaylightAmbient } from "../../design/useDaylightAmbient";
 import { command, type Config } from "../../lib/launcher";
 import { useAppearance } from "../../app/AppearanceProvider";
 import { Button } from "../../components/ui/Button";
@@ -19,6 +20,7 @@ const ACCENT_OPTION_IDS = ["system", ...ACCENT_PRESETS.map((preset) => preset.id
 export function AppearanceSettings({ config, onChange, onPersistedPatch, onError, onNotice }: SettingsSectionProps) {
   const { t } = useTranslation();
   const appearance = useAppearance();
+  const daylightAmbient = useDaylightAmbient(config.ambientLightEnabled ?? true);
   const availability = useWorldAvailability();
   const worldPaused = useWorldPaused();
   const materialNoticeId = useId();
@@ -298,6 +300,28 @@ export function AppearanceSettings({ config, onChange, onPersistedPatch, onError
             <span>
               {t("settings:background.ambientEnabled")}
               <small>{t("settings:background.ambientDescription")}</small>
+            </span>
+          </label>
+          <label className="vx-settings-check" data-settings-target="appearance-ambient-daylight">
+            <input
+              type="checkbox"
+              aria-label={t("settings:background.ambientDaylight")}
+              checked={daylightAmbient.enabled}
+              disabled={!(config.ambientLightEnabled ?? true)}
+              onChange={(event) => daylightAmbient.setEnabled(event.target.checked)}
+            />
+            <span>
+              <span className="vx-settings-daylight-row">
+                <span>{t("settings:background.ambientDaylight")}</span>
+                {daylightAmbient.enabled && (config.ambientLightEnabled ?? true) ? (
+                  <span className="vx-settings-daylight-chip" data-daylight-phase={daylightAmbient.phase}>
+                    {t("settings:background.daylightStatus", {
+                      phase: t(`settings:background.daylightPhases.${daylightAmbient.phase}`),
+                    })}
+                  </span>
+                ) : null}
+              </span>
+              <small>{t("settings:background.ambientDaylightDescription")}</small>
             </span>
           </label>
           <div className="vx-settings-fields">

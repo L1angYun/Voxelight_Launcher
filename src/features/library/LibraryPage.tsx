@@ -3,7 +3,6 @@ import { LayoutGroup } from "motion/react";
 import { useTranslation } from "react-i18next";
 import {
   Grid2X2,
-  LibraryBig,
   List,
   MoreHorizontal,
   Plus,
@@ -376,7 +375,7 @@ export function LibraryPage({ navResetTick = 0 }: { navResetTick?: number }) {
       ) : (
         <EmptyState
           className="vx-library-empty"
-          icon={<LibraryBig size={ICON.xl} />}
+          graphic="blueprint"
           title={t("library:noSearchResults")}
           description={t("library:noSearchDescription")}
           action={

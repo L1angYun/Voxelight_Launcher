@@ -12,6 +12,11 @@
   pointer-events: none;
   opacity: var(--ambient-opacity);
   mix-blend-mode: screen;
+  transition: opacity var(--duration-slow) var(--ease-out);
+}
+
+.vx-app-body[data-quiet-mode] > .vx-ambient {
+  opacity: calc(var(--ambient-opacity) * var(--ambient-quiet-opacity));
 }
 
 .vx-ambient::before {
@@ -105,6 +110,16 @@
 }
 
 @layer overrides {
+[data-reduced-motion="true"] .vx-ambient {
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vx-ambient {
+    transition: none;
+  }
+}
+
 [data-high-contrast="true"] .vx-ambient,
 [data-high-contrast="true"] .vx-ambient-overlay {
   display: none;

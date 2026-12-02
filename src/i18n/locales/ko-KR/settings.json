@@ -203,6 +203,15 @@
     "reset": "배경 초기화",
     "ambientEnabled": "주변광",
     "ambientDescription": "모든 페이지 뒤로 낮은 채도의 부드러운 빛이 흘러 리퀴드 글라스의 굴절 효과를 살립니다. 간소화 효과 및 동작 줄이기 모드에서는 정적 색상으로 유지됩니다.",
+    "ambientDaylight": "로컬 일광 및 인스턴스 색조",
+    "ambientDaylightDescription": "선택한 테마를 바꾸지 않고 현지 시간대와 현재 인스턴스에 따라 주변광 색온도를 부드럽게 조정합니다.",
+    "daylightStatus": "현재 시간대: {{phase}}",
+    "daylightPhases": {
+      "dawn": "새벽",
+      "noon": "정오",
+      "dusk": "황혼",
+      "night": "심야"
+    },
     "ambientIntensity": "주변광 강도",
     "blur": "배경 흐림",
     "dim": "배경 어둡기",

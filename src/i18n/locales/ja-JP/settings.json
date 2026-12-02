@@ -203,6 +203,15 @@
     "reset": "背景をリセット",
     "ambientEnabled": "環境光",
     "ambientDescription": "すべてのページの背面に低彩度の柔らかな光を流し、リキッドグラスの自然な屈折を表現します。ライトエフェクトやモーション低減が有効な場合は静止表示になります。",
+    "ambientDaylight": "ローカル日光とインスタンス色温度",
+    "ambientDaylightDescription": "現地時間の時間帯と選択中インスタンスに応じて、選択テーマを変えずに環境光の色味を穏やかに調整します。",
+    "daylightStatus": "現在の時間帯: {{phase}}",
+    "daylightPhases": {
+      "dawn": "早朝",
+      "noon": "昼",
+      "dusk": "夕暮れ",
+      "night": "深夜"
+    },
     "ambientIntensity": "環境光の強さ",
     "blur": "背景のぼかし",
     "dim": "背景の暗さ",

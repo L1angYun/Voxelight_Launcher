@@ -123,6 +123,24 @@
 .vx-settings-check span { display: grid; gap: var(--space-1); }
 .vx-settings-fields > label.vx-settings-check { grid-column: 1 / -1; }
 .vx-settings-check small { color: var(--text-tertiary); font-size: var(--text-caption); }
+.vx-settings-daylight-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.vx-settings-daylight-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: var(--space-half) var(--space-2);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-pill);
+  background: var(--surface-sunken);
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-regular);
+  line-height: var(--leading-tight);
+}
 .vx-settings-hint { margin: 0; color: var(--text-tertiary); font: var(--type-meta); overflow-wrap: anywhere; }
 .vx-settings-input-action { display: flex; gap: var(--space-2); }
 .vx-settings-input-action input { min-width: 0; flex: 1; }

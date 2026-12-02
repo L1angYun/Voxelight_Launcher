@@ -1,0 +1,105 @@
+import { cn } from "../../lib/utils";
+import "./voxel-empty.css";
+
+export type VoxelEmptyVariant = "voxel" | "blueprint";
+
+const LATTICE_POINTS: ReadonlyArray<readonly [number, number]> = [
+  [32, 42],
+  [24, 46],
+  [40, 46],
+  [16, 42],
+  [48, 42],
+  [24, 38],
+  [40, 38],
+];
+
+/**
+ * Crisp 28px isometric voxel cube and 1px drafting blueprint empty-state mark.
+ */
+export function VoxelEmptyGraphic({
+  variant = "voxel",
+  className,
+}: {
+  variant?: VoxelEmptyVariant;
+  className?: string;
+}) {
+  return (
+    <svg
+      className={cn("vx-empty-graphic", `vx-empty-graphic--${variant}`, className)}
+      data-empty-graphic={variant}
+      width="64"
+      height="56"
+      viewBox="0 0 64 56"
+      fill="none"
+      shapeRendering="geometricPrecision"
+      aria-hidden="true"
+      focusable="false"
+    >
+      {variant === "blueprint" ? (
+        <g className="vx-empty-graphic__grid">
+          <path
+            d="M12 34 L32 45 L52 34 M12 24 L32 35 L52 24 M32 10 V48 M12 19 L32 8 L52 19"
+            stroke="currentColor"
+            strokeWidth="1"
+            strokeDasharray="2 3"
+            vectorEffect="non-scaling-stroke"
+          />
+          <path
+            d="M12 19 V34 M52 19 V34"
+            stroke="currentColor"
+            strokeWidth="1"
+            strokeDasharray="2 3"
+            vectorEffect="non-scaling-stroke"
+          />
+          <path
+            d="M32 48 L32 51 M11 35 L8 37 M53 35 L56 37"
+            stroke="currentColor"
+            strokeWidth="1"
+            vectorEffect="non-scaling-stroke"
+          />
+        </g>
+      ) : (
+        <g className="vx-empty-graphic__lattice">
+          {LATTICE_POINTS.map(([cx, cy]) => (
+            <rect
+              key={`${cx}-${cy}`}
+              x={cx - 0.75}
+              y={cy - 0.75}
+              width="1.5"
+              height="1.5"
+              fill="currentColor"
+            />
+          ))}
+        </g>
+      )}
+
+      {variant === "voxel" ? (
+        <g className="vx-empty-graphic__fill">
+          <polygon points="32,12 45,19 32,26 19,19" fill="currentColor" />
+          <polygon points="19,19 32,26 32,40 19,33" fill="currentColor" />
+          <polygon points="45,19 32,26 32,40 45,33" fill="currentColor" />
+        </g>
+      ) : null}
+
+      <path
+        className="vx-empty-graphic__stroke"
+        d="M32 12 L45 19 L45 33 L32 40 L19 33 L19 19 Z"
+        stroke="currentColor"
+        strokeWidth="1.2"
+        strokeLinejoin="round"
+        vectorEffect="non-scaling-stroke"
+        pathLength={1}
+      />
+      <path
+        className="vx-empty-graphic__stroke"
+        d="M19 19 L32 26 L45 19 M32 26 L32 40"
+        stroke="currentColor"
+        strokeWidth="1.2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        vectorEffect="non-scaling-stroke"
+        pathLength={1}
+      />
+    </svg>
+  );
+}

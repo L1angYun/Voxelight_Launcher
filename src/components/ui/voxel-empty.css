@@ -1,0 +1,77 @@
+@layer primitives {
+.vx-empty__graphic {
+  display: grid;
+  place-items: center;
+  inline-size: 64px;
+  block-size: 56px;
+  color: var(--text-secondary);
+}
+
+.vx-empty-graphic {
+  display: block;
+  overflow: visible;
+}
+
+.vx-empty-graphic__grid {
+  opacity: var(--opacity-empty-grid);
+}
+
+.vx-empty-graphic__lattice {
+  opacity: var(--opacity-empty-grid);
+}
+
+.vx-empty-graphic__fill {
+  opacity: var(--opacity-empty-shade);
+}
+
+@keyframes vx-empty-draw {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.vx-empty-graphic__stroke {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 0;
+  animation: vx-empty-draw var(--duration-normal) var(--ease-out) 1;
+}
+}
+
+@layer overrides {
+[data-effects="lite"] .vx-empty-graphic__stroke,
+[data-reduced-motion="true"] .vx-empty-graphic__stroke,
+[data-high-contrast="true"] .vx-empty-graphic__stroke,
+[data-motion-tier="none"] .vx-empty-graphic__stroke {
+  animation: none;
+  stroke-dashoffset: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vx-empty-graphic__stroke {
+    animation: none;
+    stroke-dashoffset: 0;
+  }
+}
+
+[data-high-contrast="true"] .vx-empty-graphic__fill {
+  fill: none;
+}
+
+@media (forced-colors: active) {
+  .vx-empty__graphic {
+    color: CanvasText;
+  }
+
+  .vx-empty-graphic__fill {
+    fill: none;
+  }
+
+  .vx-empty-graphic__stroke {
+    animation: none;
+    stroke-dashoffset: 0;
+  }
+}
+}

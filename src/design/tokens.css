@@ -230,6 +230,9 @@
   --opacity-decor-strong: .7;
   --opacity-decor: .48;
   --opacity-decor-faint: .35;
+  --opacity-empty-grid: .36;
+  --opacity-empty-shade: .14;
+  --vx-lens-rim-default: #ffffff;
 }
 
 [data-theme="light"] {
@@ -320,12 +323,16 @@
   --ambient-static-blur: 72px;
   --ambient-overlay-opacity: .55;
   --ambient-grain-opacity: .02;
+  --ambient-quiet-opacity: .5;
   --background-blur-px: 8;
   --background-dim: .35;
   --background-drift-duration: 90s;
 }
 [data-theme="light"] {
   --ambient-opacity: .85;
+  --ambient-quiet-opacity: .55;
+  --opacity-empty-grid: .42;
+  --opacity-empty-shade: .12;
   /* Multiply darkens the light page, which keeps the surfaces above it. */
   --ambient-reading-veil: 0;
   --ambient-anchor-1: 78% 56%;
