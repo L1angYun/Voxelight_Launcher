@@ -415,6 +415,21 @@
       "firstSuggestion": "啟動一次遊戲後，可在此檢視檢查結果"
     }
   },
+  "preflight": {
+    "title": "啟動預檢",
+    "files": "實例檔案",
+    "account": "玩家帳戶",
+    "java": "Java 執行環境",
+    "memory": "記憶體配置",
+    "ready": "已就緒",
+    "issueFound": "需要修復",
+    "accountMissing": "請先選擇玩家",
+    "javaAuto": "自動管理",
+    "javaCustom": "已指定路徑",
+    "javaUnset": "請設定路徑",
+    "memoryAuto": "自動",
+    "memoryLow": "低於 2048 MB"
+  },
   "moreActions": "更多",
   "showHiddenInstances": "顯示隱藏的實例",
   "hiddenInstancesTitle": "隱藏的實例",

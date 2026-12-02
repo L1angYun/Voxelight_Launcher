@@ -424,6 +424,21 @@
       "firstSuggestion": "Запустите игру один раз, а затем вернитесь сюда для анализа лога."
     }
   },
+  "preflight": {
+    "title": "Проверка перед запуском",
+    "files": "Файлы экземпляра",
+    "account": "Аккаунт",
+    "java": "Java",
+    "memory": "Память",
+    "ready": "Готово",
+    "issueFound": "Требуется исправление",
+    "accountMissing": "Выберите игрока",
+    "javaAuto": "Автонастройка",
+    "javaCustom": "Свой путь",
+    "javaUnset": "Требуется путь",
+    "memoryAuto": "Авто",
+    "memoryLow": "Меньше 2048 МБ"
+  },
   "moreActions": "Ещё",
   "showHiddenInstances": "Показать скрытые экземпляры",
   "hiddenInstancesTitle": "Скрытые экземпляры",

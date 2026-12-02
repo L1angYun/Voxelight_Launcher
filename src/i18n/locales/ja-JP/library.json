@@ -415,6 +415,21 @@
       "firstSuggestion": "ゲームを一度起動してから、ここでログを分析してください。"
     }
   },
+  "preflight": {
+    "title": "起動プリフライト",
+    "files": "インスタンスファイル",
+    "account": "アカウント",
+    "java": "Java",
+    "memory": "メモリ",
+    "ready": "準備完了",
+    "issueFound": "修復が必要",
+    "accountMissing": "プレイヤー未選択",
+    "javaAuto": "自動管理",
+    "javaCustom": "カスタム指定",
+    "javaUnset": "パス未設定",
+    "memoryAuto": "自動",
+    "memoryLow": "2048 MB 未満"
+  },
   "moreActions": "その他",
   "showHiddenInstances": "非表示のインスタンスを表示",
   "hiddenInstancesTitle": "非表示のインスタンス",

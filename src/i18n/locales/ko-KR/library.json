@@ -415,6 +415,21 @@
       "firstSuggestion": "게임을 한 번 실행한 뒤 이곳으로 돌아와 로그를 분석하세요."
     }
   },
+  "preflight": {
+    "title": "실행 사전 점검",
+    "files": "인스턴스 파일",
+    "account": "계정",
+    "java": "Java",
+    "memory": "메모리",
+    "ready": "준비됨",
+    "issueFound": "복구 필요",
+    "accountMissing": "플레이어 선택 필요",
+    "javaAuto": "자동 관리",
+    "javaCustom": "사용자 지정 경로",
+    "javaUnset": "경로 필요",
+    "memoryAuto": "자동",
+    "memoryLow": "2048 MB 미만"
+  },
   "moreActions": "더 보기",
   "showHiddenInstances": "숨긴 인스턴스 표시",
   "hiddenInstancesTitle": "숨긴 인스턴스",

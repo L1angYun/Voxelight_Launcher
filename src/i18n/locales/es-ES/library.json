@@ -418,6 +418,21 @@
       "firstSuggestion": "Inicia el juego una vez y vuelve aquí para analizar su registro."
     }
   },
+  "preflight": {
+    "title": "Comprobación previa al inicio",
+    "files": "Archivos de instancia",
+    "account": "Cuenta",
+    "java": "Java",
+    "memory": "Memoria",
+    "ready": "Listo",
+    "issueFound": "Requiere reparación",
+    "accountMissing": "Selecciona jugador",
+    "javaAuto": "Gestión automática",
+    "javaCustom": "Ruta personalizada",
+    "javaUnset": "Ruta requerida",
+    "memoryAuto": "Automático",
+    "memoryLow": "Menos de 2048 MB"
+  },
   "moreActions": "Más",
   "showHiddenInstances": "Mostrar instancias ocultas",
   "hiddenInstancesTitle": "Instancias ocultas",

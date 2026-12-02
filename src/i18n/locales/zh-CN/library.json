@@ -415,6 +415,21 @@
       "firstSuggestion": "启动一次游戏后，可在这里查看检查结果"
     }
   },
+  "preflight": {
+    "title": "启动预检",
+    "files": "实例文件",
+    "account": "玩家账户",
+    "java": "Java 运行时",
+    "memory": "内存分配",
+    "ready": "已就绪",
+    "issueFound": "需要修复",
+    "accountMissing": "请先选择玩家",
+    "javaAuto": "自动管理",
+    "javaCustom": "已指定路径",
+    "javaUnset": "请配置路径",
+    "memoryAuto": "自动",
+    "memoryLow": "低于 2048 MB"
+  },
   "moreActions": "更多",
   "showHiddenInstances": "显示隐藏的实例",
   "hiddenInstancesTitle": "隐藏的实例",

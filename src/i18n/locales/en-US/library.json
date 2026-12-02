@@ -418,6 +418,21 @@
       "firstSuggestion": "Start the game once, then return here to analyze its log."
     }
   },
+  "preflight": {
+    "title": "Launch readiness",
+    "files": "Instance files",
+    "account": "Account",
+    "java": "Java",
+    "memory": "Memory",
+    "ready": "Ready",
+    "issueFound": "Repair needed",
+    "accountMissing": "Select a player",
+    "javaAuto": "Auto-managed",
+    "javaCustom": "Custom executable",
+    "javaUnset": "Path required",
+    "memoryAuto": "Auto",
+    "memoryLow": "Below 2048 MB"
+  },
   "moreActions": "More",
   "showHiddenInstances": "Show hidden instances",
   "hiddenInstancesTitle": "Hidden instances",

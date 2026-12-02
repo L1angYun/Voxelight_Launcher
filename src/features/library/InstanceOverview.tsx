@@ -14,6 +14,7 @@ import { ModpackUpdate } from "./ModpackUpdate";
 import { errorText, loaderText, noticeText, sizeText } from "./utils";
 import { formatDate } from "../../i18n/format";
 import { Segmented } from "../../components/ui/Segmented";
+import { evaluatePreflightStatuses, PreflightChecklist, type PreflightItem } from "../../components/ui/PreflightChecklist";
 import "../../components/ui/spec-nameplate.css";
 
 interface SharePreview {
@@ -32,7 +33,7 @@ export function InstanceOverview({
 }) {
   const { t, i18n } = useTranslation();
   const confirm = useConfirm();
-  const { run } = useLauncher();
+  const { run, activeAccount, config } = useLauncher();
   const {
     backups, warnings, recovery,
     busy: backupsBusy,
@@ -73,6 +74,51 @@ export function InstanceOverview({
       await onChanged();
     });
   const isolated = instance.kind === "version" ? instance.isolated !== false : true;
+  const effectiveJava = instance.javaPath || config?.javaPath || "";
+  const effectiveMemMode = instance.memoryMode ?? config?.memoryMode ?? "auto";
+  const effectiveMaxMem = instance.maxMemoryMb ?? config?.maxMemoryMb ?? null;
+  const preflightStatuses = evaluatePreflightStatuses({
+    hasIssue: Boolean(instance.issue),
+    accountName: activeAccount?.username,
+    javaPath: effectiveJava,
+    javaAutoDownload: config?.javaAutoDownload,
+    memoryMode: effectiveMemMode,
+    maxMemoryMb: effectiveMaxMem,
+  });
+  const preflightItems: PreflightItem[] = [
+    {
+      id: "files",
+      label: t("library:preflight.files"),
+      detail: instance.issue ? t("library:preflight.issueFound") : t("library:preflight.ready"),
+      status: preflightStatuses.files,
+    },
+    {
+      id: "account",
+      label: t("library:preflight.account"),
+      detail: activeAccount?.username || t("library:preflight.accountMissing"),
+      status: preflightStatuses.account,
+    },
+    {
+      id: "java",
+      label: t("library:preflight.java"),
+      detail: effectiveJava
+        ? t("library:preflight.javaCustom")
+        : config?.javaAutoDownload !== false
+          ? t("library:preflight.javaAuto")
+          : t("library:preflight.javaUnset"),
+      status: preflightStatuses.java,
+    },
+    {
+      id: "memory",
+      label: t("library:preflight.memory"),
+      detail: effectiveMemMode === "auto" || !effectiveMaxMem
+        ? t("library:preflight.memoryAuto")
+        : preflightStatuses.memory === "warn"
+          ? t("library:preflight.memoryLow")
+          : `${effectiveMaxMem} MB`,
+      status: preflightStatuses.memory,
+    },
+  ];
   const [isolationOpen, setIsolationOpen] = useState(false);
   const isolate = (copyWorlds: boolean) => {
     setIsolationOpen(false);
@@ -273,6 +319,7 @@ export function InstanceOverview({
             </dd>
           </div>
         </dl>
+        <PreflightChecklist title={t("library:preflight.title")} items={preflightItems} />
         <div className="vx-action-row">
           <Button
             variant="secondary"
