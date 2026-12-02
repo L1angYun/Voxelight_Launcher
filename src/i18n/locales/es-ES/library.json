@@ -420,6 +420,24 @@
   "moreActions": "Más",
   "showHiddenInstances": "Mostrar instancias ocultas",
   "hiddenInstancesTitle": "Instancias ocultas",
+  "compare": {
+    "action": "Comparar instancias",
+    "title": "Comparar instancias",
+    "description": "Alinea dos o tres instancias frente a una referencia fijada para detectar diferencias.",
+    "selectHint": "Selecciona entre 2 y 3 instancias para comparar.",
+    "pinBaseline": "Fijar referencia",
+    "baseline": "Referencia",
+    "fields": {
+      "version": "Minecraft",
+      "loader": "Cargador",
+      "playtime": "Tiempo de juego",
+      "lastPlayed": "Última partida",
+      "memory": "Memoria"
+    },
+    "memoryAuto": "Automático",
+    "memoryInherit": "Global",
+    "neverPlayed": "Nunca"
+  },
   "hiddenInstancesDescription": "Estas instancias se quitaron de la biblioteca; sus archivos no se han tocado.",
   "noHiddenInstances": "No hay instancias ocultas en esta carpeta de juego.",
   "restoreInstance": "Restaurar",

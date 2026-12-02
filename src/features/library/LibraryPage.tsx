@@ -23,6 +23,9 @@ import { PageShell, PageHeader } from "../../components/ui/PageShell";
 import { Segmented } from "../../components/ui/Segmented";
 import { SectionPanel } from "../../components/ui/SectionPanel";
 import { Dialog } from "../../components/ui/Dialog";
+import { InstanceCompareSheet, type CompareFieldSpec, type CompareInstanceColumn } from "../../components/ui/InstanceCompareSheet";
+import { formatDate } from "../../i18n/format";
+import { loaderText } from "./utils";
 import { InstanceCard } from "./InstanceCard";
 import { InstanceDetailPage } from "./InstanceDetailPage";
 import { CreateInstanceDialog } from "./CreateInstanceDialog";
@@ -39,7 +42,7 @@ import "./library-grid.css";
 const LIBRARY_BATCH = 48;
 
 export function LibraryPage({ navResetTick = 0 }: { navResetTick?: number }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { tier } = useMotionTier();
   const contentDuration = motionDuration(tier, "content");
   const [searching, setSearching] = useState(false);
@@ -80,11 +83,45 @@ export function LibraryPage({ navResetTick = 0 }: { navResetTick?: number }) {
   const [hiddenInstances, setHiddenInstances] = useState<Instance[]>([]);
   const [hiddenError, setHiddenError] = useState("");
   const [revealListing, setRevealListing] = useState(false);
+  const [compareOpen, setCompareOpen] = useState(false);
   const folders = useMemo(() => gameFolderChoices(config), [config]);
   const folderInstances = useMemo(
     () => instancesInGameFolder(data.instances, config.gameDirectory),
     [config.gameDirectory, data.instances],
   );
+  const compareFields = useMemo<CompareFieldSpec[]>(() => [
+    { key: "version", label: t("library:compare.fields.version") },
+    { key: "loader", label: t("library:compare.fields.loader") },
+    { key: "playtime", label: t("library:compare.fields.playtime") },
+    { key: "lastPlayed", label: t("library:compare.fields.lastPlayed") },
+    { key: "memory", label: t("library:compare.fields.memory") },
+  ], [t]);
+  const compareColumns = useMemo<CompareInstanceColumn[]>(() => folderInstances.map((instance) => {
+    const minutes = instance.totalPlayTime > 0 ? Math.max(1, Math.round(instance.totalPlayTime / 60)) : 0;
+    const playtime = minutes === 0
+      ? t("library:minutes", { count: 0 })
+      : minutes < 60
+        ? t("library:minutes", { count: minutes })
+        : t("library:playtimeHoursMinutes", { hours: Math.floor(minutes / 60), minutes: minutes % 60 });
+    const memory = instance.memoryMode === "auto"
+      ? t("library:compare.memoryAuto")
+      : instance.maxMemoryMb
+        ? `${instance.maxMemoryMb} MB`
+        : t("library:compare.memoryInherit");
+    return {
+      id: instance.id,
+      name: instance.name,
+      values: {
+        version: instance.versionId,
+        loader: loaderText(instance, t),
+        playtime,
+        lastPlayed: instance.lastPlayed
+          ? formatDate(instance.lastPlayed, i18n.language)
+          : t("library:compare.neverPlayed"),
+        memory,
+      },
+    };
+  }), [folderInstances, i18n.language, t]);
   const selectedInstance = data.instances.find(
     (instance) => instance.id === selectedId,
   );
@@ -321,6 +358,17 @@ export function LibraryPage({ navResetTick = 0 }: { navResetTick?: number }) {
             </summary>
             <div className="vx-library-more__menu">
               <button type="button" onClick={() => void openHidden()}>{t("library:showHiddenInstances")}</button>
+              {folderInstances.length >= 2 ? (
+                <button
+                  type="button"
+                  onClick={(event) => {
+                    event.currentTarget.closest("details")?.removeAttribute("open");
+                    setCompareOpen(true);
+                  }}
+                >
+                  {t("library:compare.action")}
+                </button>
+              ) : null}
             </div>
           </details>
           {hiddenError ? <span role="alert">{hiddenError}</span> : null}
@@ -444,6 +492,18 @@ export function LibraryPage({ navResetTick = 0 }: { navResetTick?: number }) {
         activeFolder={config.gameDirectory}
         onAddGameFolder={addGameFolder}
         onImported={imported}
+      />
+      <InstanceCompareSheet
+        open={compareOpen}
+        onOpenChange={setCompareOpen}
+        title={t("library:compare.title")}
+        description={t("library:compare.description")}
+        selectHint={t("library:compare.selectHint")}
+        closeLabel={t("common:actions.close")}
+        pinBaselineLabel={t("library:compare.pinBaseline")}
+        baselineLabel={t("library:compare.baseline")}
+        instances={compareColumns}
+        fields={compareFields}
       />
     </PageShell>
   );

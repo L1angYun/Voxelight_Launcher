@@ -420,6 +420,24 @@
   "moreActions": "More",
   "showHiddenInstances": "Show hidden instances",
   "hiddenInstancesTitle": "Hidden instances",
+  "compare": {
+    "action": "Compare instances",
+    "title": "Compare instances",
+    "description": "Line up two or three instances against a pinned baseline to spot differences.",
+    "selectHint": "Select 2 to 3 instances to compare.",
+    "pinBaseline": "Pin baseline",
+    "baseline": "Baseline",
+    "fields": {
+      "version": "Minecraft",
+      "loader": "Mod loader",
+      "playtime": "Playtime",
+      "lastPlayed": "Last played",
+      "memory": "Memory"
+    },
+    "memoryAuto": "Auto",
+    "memoryInherit": "Global",
+    "neverPlayed": "Never"
+  },
   "hiddenInstancesDescription": "These instances were removed from the library; their files are untouched.",
   "noHiddenInstances": "No hidden instances in this game folder.",
   "restoreInstance": "Restore",

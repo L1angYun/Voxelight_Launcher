@@ -417,6 +417,24 @@
   "moreActions": "更多",
   "showHiddenInstances": "顯示隱藏的實例",
   "hiddenInstancesTitle": "隱藏的實例",
+  "compare": {
+    "action": "比較實例",
+    "title": "實例比較",
+    "description": "將兩到三個實例與固定基準並排比較，快速查看設定差異。",
+    "selectHint": "選擇 2 至 3 個實例進行比較。",
+    "pinBaseline": "設為基準",
+    "baseline": "基準",
+    "fields": {
+      "version": "遊戲版本",
+      "loader": "模組載入器",
+      "playtime": "遊玩時長",
+      "lastPlayed": "上次遊玩",
+      "memory": "記憶體"
+    },
+    "memoryAuto": "自動",
+    "memoryInherit": "全域設定",
+    "neverPlayed": "從未遊玩"
+  },
   "hiddenInstancesDescription": "這些實例已從媒體庫移除，檔案沒有被刪除。",
   "noHiddenInstances": "此遊戲資料夾中沒有隱藏的實例。",
   "restoreInstance": "還原",

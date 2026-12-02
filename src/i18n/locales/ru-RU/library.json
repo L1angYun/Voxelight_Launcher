@@ -426,6 +426,24 @@
   "moreActions": "Ещё",
   "showHiddenInstances": "Показать скрытые экземпляры",
   "hiddenInstancesTitle": "Скрытые экземпляры",
+  "compare": {
+    "action": "Сравнить экземпляры",
+    "title": "Сравнение экземпляров",
+    "description": "Сопоставьте два или три экземпляра с закреплённым эталоном, чтобы увидеть отличия.",
+    "selectHint": "Выберите 2 или 3 экземпляра для сравнения.",
+    "pinBaseline": "Сделать эталоном",
+    "baseline": "Эталон",
+    "fields": {
+      "version": "Minecraft",
+      "loader": "Загрузчик",
+      "playtime": "Время в игре",
+      "lastPlayed": "Последний запуск",
+      "memory": "Память"
+    },
+    "memoryAuto": "Авто",
+    "memoryInherit": "Глобально",
+    "neverPlayed": "Никогда"
+  },
   "hiddenInstancesDescription": "Эти экземпляры убраны из библиотеки, их файлы не тронуты.",
   "noHiddenInstances": "В этой игровой папке нет скрытых экземпляров.",
   "restoreInstance": "Восстановить",

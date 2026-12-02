@@ -1,0 +1,147 @@
+/* P25: Tracing-paper multi-instance comparison table with baseline pinning and dotted diff marks. */
+@layer primitives {
+.vx-compare-dialog {
+  width: min(var(--dialog-width-xl), calc(100vw - var(--space-6)));
+}
+
+.vx-compare-sheet {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.vx-compare-hint {
+  margin: 0;
+  color: var(--text-secondary);
+  font: var(--type-meta);
+}
+
+.vx-compare-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.vx-compare-chip {
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-secondary);
+  font: var(--type-meta);
+  cursor: pointer;
+}
+
+.vx-compare-chip[aria-pressed="true"] {
+  background: var(--fill-selected);
+  border-color: var(--border-control);
+  color: var(--text-primary);
+}
+
+.vx-compare-chip:disabled {
+  opacity: var(--opacity-disabled);
+  cursor: not-allowed;
+}
+
+.vx-compare-table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-panel);
+}
+
+.vx-compare-table {
+  width: 100%;
+  border-collapse: collapse;
+  font: var(--type-meta);
+  font-variant-numeric: tabular-nums;
+}
+
+.vx-compare-table th,
+.vx-compare-table td {
+  padding: var(--space-2) var(--space-3);
+  border-bottom: var(--rule-dotted);
+  text-align: start;
+  vertical-align: middle;
+}
+
+.vx-compare-table tbody tr:last-child th,
+.vx-compare-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.vx-compare-table th[scope="row"] {
+  color: var(--text-secondary);
+  font: var(--type-caption-strong);
+  white-space: nowrap;
+}
+
+.vx-compare-col-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.vx-compare-col-name {
+  color: var(--text-primary);
+  font: var(--type-body-strong);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 180px;
+}
+
+.vx-compare-pin {
+  padding: var(--space-half) var(--space-2);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font: var(--type-meta);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.vx-compare-pin[aria-pressed="true"] {
+  background: var(--fill-selected);
+  border-color: var(--border-control);
+  color: var(--text-primary);
+}
+
+.vx-compare-cell__value {
+  display: inline-block;
+  padding-bottom: var(--space-half);
+}
+
+.vx-compare-cell[data-diff="true"] .vx-compare-cell__value {
+  border-bottom: 2px dotted var(--accent-indicator);
+  color: var(--text-primary);
+}
+
+.vx-compare-cell[data-baseline="true"] {
+  background: var(--fill-hover);
+}
+}
+
+@layer overrides {
+[data-high-contrast="true"] .vx-compare-cell[data-diff="true"] .vx-compare-cell__value {
+  border-bottom: 2px solid var(--text-primary);
+}
+
+[data-high-contrast="true"] .vx-compare-chip,
+[data-high-contrast="true"] .vx-compare-pin {
+  border-color: var(--text-primary);
+}
+
+@media (forced-colors: active) {
+  .vx-compare-table-wrap,
+  .vx-compare-chip,
+  .vx-compare-pin {
+    border-color: CanvasText;
+    color: CanvasText;
+  }
+  .vx-compare-cell[data-diff="true"] .vx-compare-cell__value {
+    border-bottom: 2px solid CanvasText;
+  }
+}
+}

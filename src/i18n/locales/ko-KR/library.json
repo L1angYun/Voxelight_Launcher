@@ -417,6 +417,24 @@
   "moreActions": "더 보기",
   "showHiddenInstances": "숨긴 인스턴스 표시",
   "hiddenInstancesTitle": "숨긴 인스턴스",
+  "compare": {
+    "action": "인스턴스 비교",
+    "title": "인스턴스 비교",
+    "description": "고정된 기준 인스턴스와 나란히 두고 2~3개 인스턴스의 차이를 확인합니다.",
+    "selectHint": "비교할 인스턴스 2~3개를 선택하세요.",
+    "pinBaseline": "기준으로 고정",
+    "baseline": "기준",
+    "fields": {
+      "version": "Minecraft",
+      "loader": "로더",
+      "playtime": "플레이 시간",
+      "lastPlayed": "최근 플레이",
+      "memory": "메모리"
+    },
+    "memoryAuto": "자동",
+    "memoryInherit": "전역 설정",
+    "neverPlayed": "기록 없음"
+  },
   "hiddenInstancesDescription": "이 인스턴스는 라이브러리에서 제거되었으며 파일은 삭제되지 않았습니다.",
   "noHiddenInstances": "이 게임 폴더에 숨긴 인스턴스가 없습니다.",
   "restoreInstance": "복원",

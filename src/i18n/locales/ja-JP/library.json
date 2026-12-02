@@ -417,6 +417,24 @@
   "moreActions": "その他",
   "showHiddenInstances": "非表示のインスタンスを表示",
   "hiddenInstancesTitle": "非表示のインスタンス",
+  "compare": {
+    "action": "インスタンスを比較",
+    "title": "インスタンス比較",
+    "description": "基準インスタンスを固定し、2〜3個のインスタンスの設定差を並べて確認します。",
+    "selectHint": "比較するインスタンスを2〜3個選択してください。",
+    "pinBaseline": "基準に固定",
+    "baseline": "基準",
+    "fields": {
+      "version": "Minecraft",
+      "loader": "ローダー",
+      "playtime": "プレイ時間",
+      "lastPlayed": "最終プレイ",
+      "memory": "メモリ"
+    },
+    "memoryAuto": "自動",
+    "memoryInherit": "グローバル",
+    "neverPlayed": "未プレイ"
+  },
   "hiddenInstancesDescription": "これらのインスタンスはライブラリから外されています。ファイルは削除されていません。",
   "noHiddenInstances": "このゲームフォルダーに非表示のインスタンスはありません。",
   "restoreInstance": "復元",

@@ -417,6 +417,24 @@
   "moreActions": "更多",
   "showHiddenInstances": "显示隐藏的实例",
   "hiddenInstancesTitle": "隐藏的实例",
+  "compare": {
+    "action": "对比实例",
+    "title": "实例对比",
+    "description": "将两到三个实例与固定基准并排对比，快速查看配置差异。",
+    "selectHint": "选择 2 至 3 个实例进行对比。",
+    "pinBaseline": "设为基准",
+    "baseline": "基准",
+    "fields": {
+      "version": "游戏版本",
+      "loader": "模组加载器",
+      "playtime": "游玩时长",
+      "lastPlayed": "上次游玩",
+      "memory": "内存"
+    },
+    "memoryAuto": "自动",
+    "memoryInherit": "全局设置",
+    "neverPlayed": "从未游玩"
+  },
   "hiddenInstancesDescription": "这些实例已从实例库移除，文件没有被删除。",
   "noHiddenInstances": "此游戏目录中没有隐藏的实例。",
   "restoreInstance": "恢复",
