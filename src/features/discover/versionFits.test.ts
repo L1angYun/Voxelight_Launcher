@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { instancesFitting, type FittableInstance } from "./versionFits";
+import { instancesFitting, instancesFittingProject, type FittableInstance } from "./versionFits";
 import type { ResourceVersion } from "./types";
 
 const fabricProfile = "fabric-loader-0.16.9-1.21.1";
@@ -102,5 +102,53 @@ describe("instancesFitting", () => {
 
   it("returns no instance when the launcher has none", () => {
     expect(instancesFitting(version(["1.21.1"], ["fabric"]), [], "mod")).toEqual([]);
+  });
+});
+
+describe("instancesFittingProject", () => {
+  it("matches mods by declared loaders and resolved game version", () => {
+    const fabric = instance("fabric", fabricProfile, "1.21.1", "fabric");
+    const neo = instance("neo", neoforgeProfile, "1.21.1", "neoforge");
+    const forge = instance("forge", forgeProfile, "1.21.1", "forge");
+    const vanilla = instance("vanilla", "1.21.1", "1.21.1", null);
+    const oldFabric = instance("old", fabricProfile, "1.20.1", "fabric");
+
+    expect(instancesFittingProject({
+      project_type: "mod",
+      versions: ["1.21.1"],
+      loaders: ["fabric", "neoforge"],
+    }, [fabric, neo, forge, vanilla, oldFabric])).toEqual([fabric, neo]);
+  });
+
+  it("falls back to Modrinth loader categories when explicit loaders are absent", () => {
+    const fabric = instance("fabric", fabricProfile, "1.21.1", "fabric");
+    const forge = instance("forge", forgeProfile, "1.21.1", "forge");
+
+    expect(instancesFittingProject({
+      project_type: "mod",
+      versions: ["1.21.1"],
+      categories: ["optimization", "fabric"],
+    }, [fabric, forge])).toEqual([fabric]);
+  });
+
+  it("matches non-mod resources by game version regardless of loader", () => {
+    const vanilla = instance("vanilla", "1.21.1", "1.21.1", null);
+    const fabric = instance("fabric", fabricProfile, "1.21.1", "fabric");
+    const unresolved = instance("missing", "1.21.1", undefined, undefined);
+
+    expect(instancesFittingProject({
+      project_type: "resourcepack",
+      versions: ["1.21.1"],
+      loaders: ["vanilla"],
+    }, [vanilla, fabric, unresolved])).toEqual([vanilla, fabric]);
+  });
+
+  it("returns no instance for modpacks", () => {
+    const fabric = instance("fabric", fabricProfile, "1.21.1", "fabric");
+    expect(instancesFittingProject({
+      project_type: "modpack",
+      versions: ["1.21.1"],
+      loaders: ["fabric"],
+    }, [fabric])).toEqual([]);
   });
 });

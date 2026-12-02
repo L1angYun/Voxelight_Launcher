@@ -405,6 +405,8 @@ struct Links {
 #[serde(rename_all = "camelCase")]
 struct FileIndex {
     game_version: String,
+    #[serde(default)]
+    mod_loader: Option<u32>,
 }
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -457,6 +459,8 @@ pub struct SearchProject {
     pub author: String,
     pub project_type: String,
     pub versions: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub loaders: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub external_url: Option<String>,
 }
@@ -509,6 +513,41 @@ fn loader_code(loader: &str) -> Result<u32, String> {
         "neoforge" => Ok(6),
         _ => Err("不支持此 CurseForge 加载器筛选".into()),
     }
+}
+fn loader_name(code: u32) -> Option<&'static str> {
+    match code {
+        1 => Some("forge"),
+        4 => Some("fabric"),
+        5 => Some("quilt"),
+        6 => Some("neoforge"),
+        _ => None,
+    }
+}
+fn extract_cf_search_loaders(indexes: &[FileIndex], files: &[CfFile]) -> Vec<String> {
+    let mut loaders = Vec::new();
+    let mut push_unique = |value: &str| {
+        if !loaders.iter().any(|seen| seen == value) {
+            loaders.push(value.to_owned());
+        }
+    };
+    for index in indexes {
+        if let Some(name) = index.mod_loader.and_then(loader_name) {
+            push_unique(name);
+        }
+    }
+    for file in files {
+        for tag in &file.game_versions {
+            match tag.to_ascii_lowercase().as_str() {
+                "forge" => push_unique("forge"),
+                "fabric" => push_unique("fabric"),
+                "quilt" => push_unique("quilt"),
+                "neoforge" => push_unique("neoforge"),
+                _ => {}
+            }
+        }
+    }
+    loaders.sort();
+    loaders
 }
 fn service_key(state: &LauncherState) -> Result<String, String> {
     crate::curseforge_key::effective_cf_key(&state.data_dir, None)?
@@ -1349,6 +1388,7 @@ pub(crate) async fn search_curseforge_inner(
         .into_iter()
         .filter(|p| p.game_id == 432 && p.class_id == Some(class))
         .map(|project| {
+            let loaders = extract_cf_search_loaders(&project.latest_files_indexes, &project.latest_files);
             let mut versions: Vec<String> = project
                 .latest_files_indexes
                 .into_iter()
@@ -1386,6 +1426,7 @@ pub(crate) async fn search_curseforge_inner(
                     .join(", "),
                 project_type: resource_type.clone(),
                 versions,
+                loaders,
                 external_url,
             }
         })
@@ -3770,5 +3811,29 @@ mod tests {
         let preferred = group_installed(identified, Some((456, 200)));
         let names: Vec<_> = preferred[&456].iter().map(|(name, _)| name.as_str()).collect();
         assert_eq!(names, ["z-selected.jar", "a-old.jar", "m-mid.jar"]);
+    }
+
+    #[test]
+    fn curseforge_search_extracts_sorted_unique_loaders_from_indexes_and_files() {
+        let indexes = vec![
+            FileIndex {
+                game_version: "1.21.1".into(),
+                mod_loader: Some(4),
+            },
+            FileIndex {
+                game_version: "1.21.1".into(),
+                mod_loader: Some(6),
+            },
+            FileIndex {
+                game_version: "1.20.1".into(),
+                mod_loader: Some(99),
+            },
+        ];
+        let mut file = example();
+        file.game_versions = vec!["1.20.1".into(), "Forge".into(), "Fabric".into()];
+        assert_eq!(
+            extract_cf_search_loaders(&indexes, &[file]),
+            vec!["fabric", "forge", "neoforge"]
+        );
     }
 }

@@ -2157,6 +2157,21 @@ pub struct ModrinthSearchProject {
     pub project_type: String,
     pub versions: Vec<String>,
     pub categories: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub loaders: Vec<String>,
+}
+
+fn extract_modrinth_loaders(categories: &[String]) -> Vec<String> {
+    let mut loaders = Vec::new();
+    for category in categories {
+        let lower = category.trim().to_ascii_lowercase();
+        if matches!(lower.as_str(), "fabric" | "neoforge" | "forge" | "quilt")
+            && !loaders.iter().any(|seen| seen == &lower)
+        {
+            loaders.push(lower);
+        }
+    }
+    loaders
 }
 
 /// One Discover page. `next_offset` counts the hits the source returned, so
@@ -2202,17 +2217,22 @@ pub(crate) async fn search_modrinth_page(
     let next_offset = next_search_offset(request.offset, request.limit, raw.len());
     let hits = raw
         .into_iter()
-        .map(|hit| ModrinthSearchProject {
-            project_id: hit["project_id"].as_str().unwrap_or_default().to_owned(),
-            slug: hit["slug"].as_str().unwrap_or_default().to_owned(),
-            title: hit["title"].as_str().unwrap_or_default().to_owned(),
-            description: hit["description"].as_str().unwrap_or_default().to_owned(),
-            icon_url: hit["icon_url"].as_str().map(str::to_owned),
-            downloads: hit["downloads"].as_u64().unwrap_or(0),
-            author: hit["author"].as_str().unwrap_or_default().to_owned(),
-            project_type: hit["project_type"].as_str().unwrap_or_default().to_owned(),
-            versions: string_list(&hit["versions"]),
-            categories: string_list(&hit["categories"]),
+        .map(|hit| {
+            let categories = string_list(&hit["categories"]);
+            let loaders = extract_modrinth_loaders(&categories);
+            ModrinthSearchProject {
+                project_id: hit["project_id"].as_str().unwrap_or_default().to_owned(),
+                slug: hit["slug"].as_str().unwrap_or_default().to_owned(),
+                title: hit["title"].as_str().unwrap_or_default().to_owned(),
+                description: hit["description"].as_str().unwrap_or_default().to_owned(),
+                icon_url: hit["icon_url"].as_str().map(str::to_owned),
+                downloads: hit["downloads"].as_u64().unwrap_or(0),
+                author: hit["author"].as_str().unwrap_or_default().to_owned(),
+                project_type: hit["project_type"].as_str().unwrap_or_default().to_owned(),
+                versions: string_list(&hit["versions"]),
+                categories,
+                loaders,
+            }
         })
         .collect();
     Ok(ModrinthSearchPage {
@@ -9996,5 +10016,21 @@ mod local_metadata_regression {
         let value = serde_json::to_value(listed.unwrap().unwrap()).unwrap();
         assert_eq!(value["name"], "broken.jar");
         assert!(value.get("metadata").is_none());
+    }
+
+    #[test]
+    fn modrinth_search_extracts_unique_known_loaders_from_categories() {
+        let categories = vec![
+            "optimization".into(),
+            "Fabric".into(),
+            "neoforge".into(),
+            "fabric".into(),
+            "utility".into(),
+            "Quilt".into(),
+        ];
+        assert_eq!(
+            extract_modrinth_loaders(&categories),
+            vec!["fabric", "neoforge", "quilt"]
+        );
     }
 }

@@ -84,9 +84,10 @@
 .vx-project-card__identity > span { color: var(--text-tertiary); font: var(--type-meta); overflow-wrap: anywhere; }
 .vx-project-card__description { display: -webkit-box; overflow: hidden; margin: var(--space-2) 0 var(--space-3); color: var(--text-secondary); font: var(--type-body); overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .vx-project-card__meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); color: var(--text-tertiary); font: var(--type-meta); font-variant-numeric: tabular-nums; }
-.vx-project-card__downloads, .vx-project-card__compatibility { display: inline-flex; align-items: center; gap: var(--space-1); }
+.vx-project-card__downloads, .vx-project-card__compatibility, .vx-project-card__fits { display: inline-flex; align-items: center; gap: var(--space-1); }
 .vx-project-card__compatibility[data-compatible="true"] { color: var(--success); }
 .vx-project-card__compatibility[data-compatible="false"] { color: var(--text-tertiary); }
+.vx-project-card__fits { color: var(--text-secondary); }
 .vx-project-card__actions { display: grid; justify-items: stretch; gap: var(--space-1); }
 .vx-project-card__actions .vx-button--secondary { position: relative; z-index: 1; }
 .vx-project-card__details::after { content: ""; position: absolute; inset: 0; z-index: 0; }

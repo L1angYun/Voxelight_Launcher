@@ -7,6 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createLauncherI18n } from "../../i18n";
 import { isolatedStylesheetCss } from "../../test/isolatedStylesheetCss";
 import { ProjectCard } from "./ProjectCard";
+import type { FittableInstance } from "./versionFits";
 import type { ResourceProject } from "../../lib/launcher";
 
 const project: ResourceProject = { project_id: "project-fixture", slug: "project-fixture", title: "Fixture project",
@@ -27,10 +28,16 @@ beforeEach(() => {
 });
 afterEach(() => { act(() => root.unmount()); container.remove(); sheet.remove(); vi.unstubAllGlobals(); });
 
-async function render(selected: boolean, value: ResourceProject = project, gameVersion?: string, targetLoader?: string | null) {
+async function render(
+  selected: boolean,
+  value: ResourceProject = project,
+  gameVersion?: string,
+  targetLoader?: string | null,
+  instances: readonly FittableInstance[] = [],
+) {
   const i18n = createLauncherI18n("en-US", "en-US"); await i18n.initPromise;
   await act(async () => root.render(<I18nextProvider i18n={i18n}><ProjectCard project={value} gameVersion={gameVersion} targetLoader={targetLoader}
-    targetName="Fixture world" selected={selected} onOpen={open} onInstall={install} /></I18nextProvider>));
+    instances={instances} targetName="Fixture world" selected={selected} onOpen={open} onInstall={install} /></I18nextProvider>));
 }
 
 /** Declarations of the discover.css rules (also inside @media) whose selector list contains `selector`. */
@@ -202,4 +209,23 @@ it("does not promise a fit for a mod on a target that cannot load mods", async (
   const badge = container.querySelector<HTMLElement>(".vx-project-card__compatibility")!;
   expect(badge.dataset.compatible).toBe("true");
   expect(badge.querySelector(".lucide-circle-check")).not.toBeNull();
+});
+
+it("shows how many local instances fit a search result card and omits it for modpacks or empty instance lists", async () => {
+  const instances: FittableInstance[] = [
+    { id: "alpha", name: "Alpha", versionId: "1.21.1-fabric", gameVersion: "1.21.1", loader: "fabric" },
+    { id: "beta", name: "Beta", versionId: "1.21.1-fabric-2", gameVersion: "1.21.1", loader: "fabric" },
+    { id: "forge", name: "Forge", versionId: "1.21.1-forge", gameVersion: "1.21.1", loader: "forge" },
+  ];
+  await render(false, { ...project, loaders: ["fabric"] }, "1.21.1", "fabric", instances);
+  const fits = container.querySelector<HTMLElement>(".vx-project-card__fits");
+  expect(fits).not.toBeNull();
+  expect(fits?.textContent).toBe("Fits 2 instances");
+  expect(fits?.title).toBe("Alpha, Beta");
+
+  await render(false, { ...project, project_type: "modpack", loaders: ["fabric"] }, "1.21.1", "fabric", instances);
+  expect(container.querySelector(".vx-project-card__fits")).toBeNull();
+
+  await render(false, { ...project, loaders: ["fabric"] }, "1.21.1", "fabric", []);
+  expect(container.querySelector(".vx-project-card__fits")).toBeNull();
 });

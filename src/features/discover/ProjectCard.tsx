@@ -7,6 +7,7 @@ import { LatticeFrame } from "../../visual/lattice/LatticeFrame";
 import { ICON } from "../../design/icons";
 import { formatNumber } from "../../i18n/format";
 import { cn } from "../../lib/utils";
+import { instancesFittingProject, type FittableInstance } from "./versionFits";
 
 /** The project's icon over a Package tile. The tile shows while the icon loads and again if it fails; it hides once the icon has loaded so transparent icons do not show it through. */
 export function ProjectArt({ iconUrl, className }: { iconUrl: string | null; className: string }) {
@@ -19,13 +20,15 @@ export function ProjectArt({ iconUrl, className }: { iconUrl: string | null; cla
   );
 }
 
-export function ProjectCard({ project, targetName, gameVersion, targetLoader, selected = false, onOpen, onInstall }: {
+export function ProjectCard({ project, targetName, gameVersion, targetLoader, instances = [], selected = false, onOpen, onInstall }: {
   project: ResourceProject;
   targetName: string;
   /** The resolved game version of the install target; drives the compatibility badge. */
   gameVersion?: string;
   /** The install target's loader: null or "vanilla" for a target that cannot load mods, undefined when unknown. */
   targetLoader?: string | null;
+  /** Resolved local instances to count compatible search hits against. */
+  instances?: readonly FittableInstance[];
   selected?: boolean;
   onOpen: () => void;
   onInstall: () => void;
@@ -40,6 +43,15 @@ export function ProjectCard({ project, targetName, gameVersion, targetLoader, se
   const compatible = gameVersion && !cannotLoadMods ? project.versions.includes(gameVersion) : false;
   const compatibilityText = cannotLoadMods ? t("discover:installTarget.reason.vanilla")
     : compatible ? t("discover:compatibleWith", { version: gameVersion }) : t("discover:noVersionFor", { version: gameVersion });
+  const fittingInstances = instances.length > 0 ? instancesFittingProject(project, instances) : [];
+  const fittingTitle = (() => {
+    if (!fittingInstances.length) return undefined;
+    const names = fittingInstances.slice(0, 5).map((item) => item.name);
+    const remaining = fittingInstances.length - names.length;
+    return remaining > 0
+      ? `${names.join(", ")}${t("discover:fits.more", { count: remaining })}`
+      : names.join(", ");
+  })();
   return (
     <article className={cn("vx-project-card", selected && "is-selected")} data-project-id={project.project_id} data-visual-owner="lattice" tabIndex={-1} aria-labelledby={titleId} onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)} onFocus={(event) => { if (event.target === event.currentTarget) setFocused(true); }} onBlur={(event) => { if (event.target === event.currentTarget) setFocused(false); }} onClick={(event) => {
       // The Details button's ::after stretches over the whole card. This
@@ -58,6 +70,11 @@ export function ProjectCard({ project, targetName, gameVersion, targetLoader, se
             {compatible ? <CircleCheck size={ICON.xs} aria-hidden="true" /> : null}
             {compatibilityText}
           </span> : null}
+          {fittingInstances.length > 0 ? (
+            <span className="vx-project-card__fits" data-fits="true" title={fittingTitle}>
+              {t("discover:fits.count", { count: fittingInstances.length })}
+            </span>
+          ) : null}
         </div>
       </div>
       <div className="vx-project-card__actions">

@@ -331,5 +331,7 @@ export interface ResourceProject {
   author: string;
   project_type: string;
   versions: string[];
+  categories?: string[];
+  loaders?: string[];
   external_url?: string;
 }
