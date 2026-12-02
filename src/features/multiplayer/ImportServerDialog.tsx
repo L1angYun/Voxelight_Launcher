@@ -2,7 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "rea
 import { useTranslation } from "react-i18next";
 import { FileArchive, FolderOpen } from "lucide-react";
 import { pickLauncherPath } from "../../lib/nativePaths";
-import { catalogVersions, compareVersionIds } from "../library/versionCatalog";
+import { catalogVersions, compareVersionIds } from "../../lib/versionCatalog";
 import { formatBytes } from "../../i18n/format";
 import { Button } from "../../components/ui/Button";
 import { Dialog } from "../../components/ui/Dialog";
