@@ -16,8 +16,8 @@ import { Segmented } from "../../components/ui/Segmented";
 import { Select } from "../../components/ui/Select";
 import { ICON } from "../../design/icons";
 import { LatticeFrame } from "../../visual/lattice/LatticeFrame";
-import type { Loader, LoaderVersion } from "../library/types";
-import { errorText, loaderDisplayName } from "../library/utils";
+import type { Loader, LoaderVersion } from "../../lib/loaderTypes";
+import { errorText, loaderDisplayName } from "../../lib/formatters";
 import type { ResourceCreateRequest, ResourceTargetFlow, TargetRow } from "./types";
 
 const rowKey = (row: TargetRow) => row.instanceId ? "instance:" + row.instanceId : "version:" + row.versionId;

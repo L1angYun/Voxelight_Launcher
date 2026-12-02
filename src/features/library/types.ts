@@ -1,9 +1,11 @@
 import type { Instance } from "../../lib/launcher";
+import type { Loader, LoaderVersion } from "../../lib/loaderTypes";
+
+export type { Loader, LoaderVersion };
 
 export type InstanceTab = "overview" | "content" | "worlds" | "logs" | "settings";
 export type ResourceKind = "mod" | "resourcepack" | "shader";
 export type ResourceView = "files" | "updates" | "history";
-export type Loader = "vanilla" | "fabric" | "quilt" | "forge" | "neoforge" | "optifine";
 
 export interface LocalModMetadata {
   loader: "fabric" | "quilt" | "forge" | "neoforge" | "legacyForge";
@@ -133,11 +135,6 @@ export interface GameLog {
   path: string | null;
   lines: GameLogLine[];
   truncated: boolean;
-}
-export interface LoaderVersion {
-  id: string;
-  stable: boolean;
-  recommended?: boolean;
 }
 export interface LoaderResult {
   versionId: string;

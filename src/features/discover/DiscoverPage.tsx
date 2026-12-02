@@ -18,7 +18,7 @@ import { Segmented } from "../../components/ui/Segmented";
 import { SectionPanel } from "../../components/ui/SectionPanel";
 import { LoadingStatus } from "../../components/ui/LoadingStatus";
 import { useToast } from "../../components/ui/ToastProvider";
-import { errorText, loaderDisplayName } from "../library/utils";
+import { errorText, loaderDisplayName } from "../../lib/formatters";
 import { formatNumber } from "../../i18n/format";
 import type { ResourceContext } from "./types";
 import type { FittableInstance } from "./versionFits";

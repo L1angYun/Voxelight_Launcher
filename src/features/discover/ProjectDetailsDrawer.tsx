@@ -12,7 +12,7 @@ import { LoadingStatus } from "../../components/ui/LoadingStatus";
 import { SectionPanel } from "../../components/ui/SectionPanel";
 import { ICON } from "../../design/icons";
 import { formatDate, formatNumber } from "../../i18n/format";
-import { errorText, loaderDisplayName } from "../library/utils";
+import { errorText, loaderDisplayName } from "../../lib/formatters";
 import { ProjectArt } from "./ProjectCard";
 import "./discover.css";
 

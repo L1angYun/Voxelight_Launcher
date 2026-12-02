@@ -1,6 +1,6 @@
 import type { Instance, ResourceProject, ResourceSource } from "../../lib/launcher";
 import type { LauncherError } from "../../lib/errors";
-import type { Loader } from "../library/types";
+import type { Loader } from "../../lib/loaderTypes";
 
 export type { ResourceSource };
 

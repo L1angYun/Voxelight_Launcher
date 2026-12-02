@@ -7,7 +7,7 @@ import { ICON } from "../../design/icons";
 import { command, type GameFolder } from "../../lib/launcher";
 import { sameGameFolderPath } from "../../lib/gameFolders";
 import type { LauncherSource } from "../../lib/launcherSources";
-import { errorText } from "../library/utils";
+import { errorText } from "../../lib/formatters";
 import { LauncherImportDialog, LauncherSuggestionList, useLauncherSuggestions } from "../library/LauncherSources";
 import type { SettingsSectionProps } from "./types";
 

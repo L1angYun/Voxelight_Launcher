@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createLauncherI18n, SUPPORTED_LOCALES } from "../i18n";
-import { errorText } from "../features/library/utils";
+import { errorText } from "./formatters";
 import { normalizeError } from "./errors";
 import { localizedErrorParams } from "./errorReasons";
 
