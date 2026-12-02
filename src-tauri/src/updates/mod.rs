@@ -23,13 +23,13 @@ use sources::{Request, Response, Transport};
 use std::sync::Arc;
 
 pub(crate) const GITHUB_REPO: &str = "/L1angYun/Voxelight_Launcher";
-pub(crate) const GITEE_REPO: &str = "/liangyun_Liu/Voxelight_Launcher";
+pub(crate) const GITEE_REPO: &str = "/L1angyun/Voxelight_Launcher";
 pub(crate) const API_LATEST: &str = "https://api.github.com/repos/L1angYun/Voxelight_Launcher/releases/latest";
 pub(crate) const API_RELEASES: &str = "https://api.github.com/repos/L1angYun/Voxelight_Launcher/releases?per_page=15";
 pub(crate) const MANIFEST_LATEST: &str =
     "https://github.com/L1angYun/Voxelight_Launcher/releases/latest/download/update.json";
 pub(crate) const GITEE_RELEASES: &str =
-    "https://gitee.com/api/v5/repos/liangyun_Liu/Voxelight_Launcher/releases?direction=desc&per_page=100";
+    "https://gitee.com/api/v5/repos/L1angyun/Voxelight_Launcher/releases?direction=desc&per_page=100";
 pub(crate) const MAX_METADATA_BYTES: usize = 256 * 1024;
 pub(crate) const MAX_INSTALLER_BYTES: u64 = 512 * 1024 * 1024;
 pub(crate) const MAX_NOTES_CHARS: usize = 12_000;
@@ -46,7 +46,7 @@ impl Source {
     pub(crate) fn root(self) -> &'static str {
         match self {
             Self::GitHub => "https://github.com/L1angYun/Voxelight_Launcher",
-            Self::Gitee => "https://gitee.com/liangyun_Liu/Voxelight_Launcher",
+            Self::Gitee => "https://gitee.com/L1angyun/Voxelight_Launcher",
         }
     }
     pub(crate) fn label(self) -> &'static str {

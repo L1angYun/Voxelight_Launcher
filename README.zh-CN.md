@@ -15,7 +15,7 @@
 
 ## 下载
 
-前往 [GitHub Releases](https://github.com/L1angYun/Voxelight_Launcher/releases) 或 [Gitee 镜像](https://gitee.com/liangyun_Liu/Voxelight_Launcher/releases) 下载 `VoxelightLauncher-<版本>-x64-setup.exe`（两端产物与 `SHA256SUMS.txt` 完全一致）。
+前往 [GitHub Releases](https://github.com/L1angYun/Voxelight_Launcher/releases) 或 [Gitee 镜像](https://gitee.com/L1angyun/Voxelight_Launcher/releases) 下载 `VoxelightLauncher-<版本>-x64-setup.exe`（两端产物与 `SHA256SUMS.txt` 完全一致）。
 
 - **Voxelight Setup** 安装器沿用启动器的外观，跟随你的主题与强调色；仅安装到当前用户目录，无需管理员权限（默认 `%LOCALAPPDATA%\Voxelight Launcher`），缺少 WebView2 时自动补装。
 - **官方发布版已内置 Microsoft Client ID 与 CurseForge API Key**，微软登录与 CurseForge 开箱即用；从源码自行构建的版本不含内置凭据，见[账号与服务凭据](#账号与服务凭据)。
@@ -94,4 +94,4 @@ npm run desktop:build    # 构建安装包
 
 Minecraft 是 Mojang 和 Microsoft 的商标。
 
-源码：[GitHub](https://github.com/L1angYun/Voxelight_Launcher) · [Gitee](https://gitee.com/liangyun_Liu/Voxelight_Launcher)
+源码：[GitHub](https://github.com/L1angYun/Voxelight_Launcher) · [Gitee](https://gitee.com/L1angyun/Voxelight_Launcher)

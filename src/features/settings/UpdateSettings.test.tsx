@@ -38,7 +38,7 @@ const newer: UpdateView = {
   latestVersion: "0.7.0",
   status: "newer",
   source: "gitee",
-  releaseUrl: "https://gitee.com/liangyun_Liu/Voxelight_Launcher/releases/tag/v0.7.0",
+  releaseUrl: "https://gitee.com/L1angyun/Voxelight_Launcher/releases/tag/v0.7.0",
   notes: "Synthetic notes for 0.7.0",
   installerSize: 2048,
 };

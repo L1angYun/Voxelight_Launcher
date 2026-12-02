@@ -120,7 +120,7 @@ fn gitee_list(tag: &str) -> serde_json::Value {
 }
 
 fn gitee_manifest_url(tag: &str) -> String {
-    format!("https://gitee.com/liangyun_Liu/Voxelight_Launcher/releases/download/{tag}/update.json")
+    format!("https://gitee.com/L1angyun/Voxelight_Launcher/releases/download/{tag}/update.json")
 }
 
 #[test]
@@ -256,9 +256,9 @@ fn locations_reject_untrusted_schemes_hosts_paths_and_tags() {
     ] {
         assert!(validate_location(&bad, file, Source::GitHub, Some("v0.7.0")).is_err(), "{bad}");
     }
-    let gitee = format!("https://gitee.com/liangyun_Liu/Voxelight_Launcher/releases/download/v0.7.0/{file}");
+    let gitee = format!("https://gitee.com/L1angyun/Voxelight_Launcher/releases/download/v0.7.0/{file}");
     assert_eq!(validate_location(&gitee, file, Source::Gitee, None), Ok(Location::Release));
-    let attach = format!("https://gitee.com/liangyun_Liu/Voxelight_Launcher/attach_files/123/download/{file}");
+    let attach = format!("https://gitee.com/L1angyun/Voxelight_Launcher/attach_files/123/download/{file}");
     assert_eq!(validate_location(&attach, file, Source::Gitee, None), Ok(Location::Attachment));
     let cdn = format!("https://foruda.gitee.com/attach_file/42/{}?token=t", file.to_ascii_lowercase());
     assert_eq!(validate_location(&cdn, file, Source::Gitee, None), Ok(Location::Cdn));
@@ -277,8 +277,8 @@ fn locations_reject_untrusted_schemes_hosts_paths_and_tags() {
 #[test]
 fn redirect_chains_follow_only_trusted_transitions_and_never_leak_urls() {
     let file = "VoxelightLauncher-0.7.0-x64-setup.exe";
-    let start = format!("https://gitee.com/liangyun_Liu/Voxelight_Launcher/releases/download/v0.7.0/{file}");
-    let attach = format!("https://gitee.com/liangyun_Liu/Voxelight_Launcher/attach_files/9/download/{file}");
+    let start = format!("https://gitee.com/L1angyun/Voxelight_Launcher/releases/download/v0.7.0/{file}");
+    let attach = format!("https://gitee.com/L1angyun/Voxelight_Launcher/attach_files/9/download/{file}");
     let cdn = format!("https://foruda.gitee.com/attach_file/9/{file}?signature=SECRET");
     let fake = Fake::with(vec![(&start, moved(&attach)), (&attach, moved(&cdn)), (&cdn, status(200))]);
     assert_eq!(run(get_file(&fake, &start, file, Source::Gitee, Some("v0.7.0"))).unwrap().status, 200);
@@ -720,7 +720,7 @@ fn a_transport_failure_tries_the_other_source_only_in_auto() {
     let package = package_of(BYTES, Source::GitHub);
     let root = Root::new();
     let gitee = file_on(Source::Gitee);
-    let attach = format!("https://gitee.com/liangyun_Liu/Voxelight_Launcher/attach_files/7/download/{}", package.file_name);
+    let attach = format!("https://gitee.com/L1angyun/Voxelight_Launcher/attach_files/7/download/{}", package.file_name);
     let cdn = format!("https://foruda.gitee.com/attach_file/7/{}?token=t", package.file_name);
     let fake = Fake::with(vec![
         (&file_on(Source::GitHub), status(503)),
@@ -762,7 +762,7 @@ fn a_body_that_ends_early_is_an_integrity_failure_but_a_reset_tries_the_other_so
     assert_eq!(ended.urls().len(), 1, "an early end never tries the other source");
 
     let gitee = file_on(Source::Gitee);
-    let attach = format!("https://gitee.com/liangyun_Liu/Voxelight_Launcher/attach_files/7/download/{}", package.file_name);
+    let attach = format!("https://gitee.com/L1angyun/Voxelight_Launcher/attach_files/7/download/{}", package.file_name);
     let cdn = format!("https://foruda.gitee.com/attach_file/7/{}", package.file_name);
     let reset = Fake::with(vec![
         (&file_on(Source::GitHub), chunked(vec![(0, Ok(BYTES[..10].to_vec())), (0, Err(FetchError::Transport("reset".into())))])),

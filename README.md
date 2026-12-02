@@ -15,7 +15,7 @@ An open-source launcher for Minecraft: Java Edition on 64-bit Windows, built wit
 
 ## Download
 
-Download `VoxelightLauncher-<version>-x64-setup.exe` from [GitHub Releases](https://github.com/L1angYun/Voxelight_Launcher/releases) or the [Gitee mirror](https://gitee.com/liangyun_Liu/Voxelight_Launcher/releases) (identical binaries and `SHA256SUMS.txt`).
+Download `VoxelightLauncher-<version>-x64-setup.exe` from [GitHub Releases](https://github.com/L1angYun/Voxelight_Launcher/releases) or the [Gitee mirror](https://gitee.com/L1angyun/Voxelight_Launcher/releases) (identical binaries and `SHA256SUMS.txt`).
 
 - **Voxelight Setup** installs per-user in the launcher's own look, following your theme and accent colour, with no administrator privileges (default: `%LOCALAPPDATA%\Voxelight Launcher`), and installs WebView2 if missing.
 - **Official releases bundle a Microsoft Client ID and CurseForge API key**, so Microsoft sign-in and CurseForge work out of the box. Source builds include neither; see [Accounts and service keys](#accounts-and-service-keys).
@@ -94,4 +94,4 @@ Versioning conventions, testing, source packaging, and release steps: [docs/deve
 
 Minecraft is a trademark of Mojang and Microsoft.
 
-Source: [GitHub](https://github.com/L1angYun/Voxelight_Launcher) · [Gitee](https://gitee.com/liangyun_Liu/Voxelight_Launcher)
+Source: [GitHub](https://github.com/L1angYun/Voxelight_Launcher) · [Gitee](https://gitee.com/L1angyun/Voxelight_Launcher)
