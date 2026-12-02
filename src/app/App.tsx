@@ -28,6 +28,8 @@ import { ConfirmProvider } from "../components/ui/ConfirmDialog";
 import { LauncherUpdateProvider, UpdateNoticeBridge } from "../features/updates/LauncherUpdates";
 import { LoadingStatus } from "../components/ui/LoadingStatus";
 import { Button } from "../components/ui/Button";
+import { ErrorSurface } from "../components/ui/ErrorSurface";
+import { WindowRim } from "../components/ui/WindowRim";
 import { StorageRecoveryNotice } from "./StorageRecoveryNotice";
 import { PageErrorBoundary } from "./PageErrorBoundary";
 import { pageVariants } from "../design/motion";
@@ -97,6 +99,26 @@ function AppShellContent() {
   const hasLeftHome = useRef(false);
   const mainRef = useRef<HTMLElement>(null);
   const downloadTasks = useDownloadTasks();
+  const activeDownloadCount = downloadTasks?.activeCount ?? 0;
+  const downloadHistoryCount = downloadTasks?.history?.length ?? 0;
+  const [downloadPulseKey, setDownloadPulseKey] = useState(0);
+  const prevActiveDownloadsRef = useRef(activeDownloadCount);
+  const prevDownloadHistoryRef = useRef(downloadHistoryCount);
+
+  useEffect(() => {
+    const prevActive = prevActiveDownloadsRef.current;
+    const prevHistory = prevDownloadHistoryRef.current;
+    prevActiveDownloadsRef.current = activeDownloadCount;
+    prevDownloadHistoryRef.current = downloadHistoryCount;
+    if (
+      prevActive > 0
+      && activeDownloadCount === 0
+      && downloadHistoryCount >= prevHistory
+      && downloadHistoryCount > 0
+    ) {
+      setDownloadPulseKey((current) => current + 1);
+    }
+  }, [activeDownloadCount, downloadHistoryCount]);
   const { bootstrapped, bootstrapFailed, data, reload, run, selectInstance, selectedInstance, selectVersion, activeAccount, accountAppearance, config, preparing, progress, running, gamePid } = useLauncher();
   const lumen = useLumen();
   const world = useMemo(() => deriveWorldState({ preparing, progress, running, gamePid }), [preparing, progress, running, gamePid]);
@@ -272,8 +294,8 @@ function AppShellContent() {
         /> : null}
         {shellReady ? <main ref={mainRef} id="main-content" className="vx-app-main" data-current-page={page} tabIndex={-1}>
           {data.storage?.recovery ? <StorageRecoveryNotice storage={data.storage} /> : null}
-          {bootstrapFailed ? <div className="vx-bootstrap-error vx-panel" role="alert"><p>{t("common:errors.bootstrapFailed")}</p>
-            <Button onClick={() => void run("bootstrap", reload)}>{t("common:actions.retry")}</Button></div> : null}
+          {bootstrapFailed ? <ErrorSurface variant="offline" className="vx-bootstrap-error vx-panel" role="alert"><p>{t("common:errors.bootstrapFailed")}</p>
+            <Button onClick={() => void run("bootstrap", reload)}>{t("common:actions.retry")}</Button></ErrorSurface> : null}
           <AnimatePresence mode="wait" initial={false} custom={direction}
             onExitComplete={() => mainRef.current?.scrollTo({ top: 0, behavior: "auto" })}>
           <PageStage key={visit} page={page} direction={direction} firstHome={page === "home" && !hasLeftHome.current}>
@@ -301,6 +323,7 @@ function AppShellContent() {
           </AnimatePresence>
         </main> : <div className="vx-bootstrap-state" aria-hidden="true"><LoadingStatus active>{""}</LoadingStatus></div>}
       </div>
+      <WindowRim quietMode={quietMode} pulseKey={downloadPulseKey} />
       {shellReady ? (
         <>
           <ShortcutHelp

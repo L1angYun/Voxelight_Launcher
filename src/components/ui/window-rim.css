@@ -1,0 +1,87 @@
+/* P26: Subtle 1 px window rim outline coupled to accent & quiet focus state, plus bottom completion sweep. */
+@layer primitives {
+.vx-window-rim {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-chrome);
+  pointer-events: none;
+  box-shadow: inset 0 0 0 1px var(--accent-border);
+  opacity: 1;
+  transition:
+    opacity var(--duration-normal) var(--ease-out),
+    box-shadow var(--duration-normal) var(--ease-out);
+}
+
+.vx-window-rim[data-quiet="unfocused"] {
+  box-shadow: inset 0 0 0 1px var(--border-subtle);
+  opacity: var(--opacity-decor);
+}
+
+.vx-window-rim__pulse {
+  position: absolute;
+  inset: auto 0 0;
+  height: 2px;
+  pointer-events: none;
+  background: linear-gradient(90deg, transparent 0%, var(--accent-ink) 50%, transparent 100%);
+  opacity: 0;
+}
+
+.vx-window-rim__pulse[data-pulsing="true"] {
+  animation: vx-window-rim-sweep var(--duration-theme-wave) var(--ease-out) 1;
+}
+
+@keyframes vx-window-rim-sweep {
+  from {
+    transform: translateX(-100%);
+    opacity: 1;
+  }
+  to {
+    transform: translateX(100%);
+    opacity: 0;
+  }
+}
+}
+
+@layer overrides {
+[data-effects="lite"] .vx-window-rim,
+[data-motion="static"] .vx-window-rim,
+[data-reduced-motion="true"] .vx-window-rim {
+  transition: none;
+}
+
+[data-effects="lite"] .vx-window-rim__pulse,
+[data-motion="static"] .vx-window-rim__pulse,
+[data-reduced-motion="true"] .vx-window-rim__pulse,
+[data-high-contrast="true"] .vx-window-rim__pulse {
+  display: none;
+  animation: none;
+}
+
+[data-high-contrast="true"] .vx-window-rim {
+  box-shadow: inset 0 0 0 1px var(--text-primary);
+  opacity: 1;
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vx-window-rim {
+    transition: none;
+  }
+  .vx-window-rim__pulse {
+    display: none;
+    animation: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .vx-window-rim {
+    border: 1px solid CanvasText;
+    box-shadow: none;
+    opacity: 1;
+    transition: none;
+  }
+  .vx-window-rim__pulse {
+    display: none;
+  }
+}
+}
