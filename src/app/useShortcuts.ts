@@ -28,6 +28,7 @@ export interface UseShortcutsOptions {
   navigate: (page: NavigationPage) => void;
   implemented: ReadonlySet<NavigationPage>;
   onOpenAssistant?: () => void;
+  onOpenPalette?: () => void;
 }
 
 export interface ShortcutsController {
@@ -67,15 +68,21 @@ function isAssistant(event: KeyboardEvent): boolean {
   return !event.shiftKey && (event.key.toLocaleLowerCase() === "k" || event.code === "KeyK");
 }
 
-export function useShortcuts({ navigate, implemented, onOpenAssistant }: UseShortcutsOptions): ShortcutsController {
+function isPalette(event: KeyboardEvent): boolean {
+  return !event.shiftKey && (event.key.toLocaleLowerCase() === "p" || event.code === "KeyP");
+}
+
+export function useShortcuts({ navigate, implemented, onOpenAssistant, onOpenPalette }: UseShortcutsOptions): ShortcutsController {
   const [helpOpen, setHelpOpen] = useState(false);
   const navigateRef = useRef(navigate);
   const implementedRef = useRef(implemented);
   const assistantRef = useRef(onOpenAssistant);
+  const paletteRef = useRef(onOpenPalette);
   useEffect(() => {
     navigateRef.current = navigate;
     implementedRef.current = implemented;
     assistantRef.current = onOpenAssistant;
+    paletteRef.current = onOpenPalette;
   });
 
   useEffect(() => {
@@ -107,6 +114,12 @@ export function useShortcuts({ navigate, implemented, onOpenAssistant }: UseShor
           if (textEntry || !assistantRef.current) return;
           event.preventDefault();
           assistantRef.current();
+          return;
+        }
+        if (isPalette(event)) {
+          if (textEntry || !paletteRef.current) return;
+          event.preventDefault();
+          paletteRef.current();
           return;
         }
         if (isFind(event)) {

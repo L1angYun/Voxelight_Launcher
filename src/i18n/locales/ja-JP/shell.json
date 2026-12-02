@@ -15,6 +15,7 @@
     },
     "actions": {
       "goTo": "{{page}}へ移動",
+      "palette": "コマンドパレットを開く",
       "assistant": "Lumen を開く",
       "search": "ページ内の検索欄にフォーカス",
       "help": "キーボードショートカットを表示"
@@ -22,6 +23,17 @@
     "keys": {
       "ctrl": "Ctrl",
       "f1": "F1"
+    }
+  },
+  "palette": {
+    "title": "コマンドパレット",
+    "description": "画面の切り替えやインスタンスの選択、操作を素早く行います。",
+    "placeholder": "画面名・インスタンス名・操作を入力…",
+    "empty": "一致するコマンドはありません。",
+    "groups": {
+      "navigation": "ナビゲーション",
+      "instances": "インスタンス",
+      "actions": "アクション"
     }
   },
   "tour": {

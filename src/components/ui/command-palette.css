@@ -1,0 +1,157 @@
+/* P09: Keyboard command palette with combobox/listbox navigation and voxel keycaps. */
+@layer primitives {
+.vx-command-palette {
+  width: min(var(--dialog-width), calc(100vw - var(--space-6)));
+}
+
+.vx-command-palette__body {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.vx-command-palette__input {
+  width: 100%;
+  min-height: var(--control-md);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-sm);
+  background: var(--surface-control);
+  color: var(--text-primary);
+  font: var(--type-control);
+}
+
+.vx-command-palette__input:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-offset-inset);
+}
+
+.vx-command-palette__list {
+  display: grid;
+  gap: var(--space-1);
+  max-height: min(360px, 50vh);
+  overflow-y: auto;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.vx-command-palette__item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  width: 100%;
+  min-height: var(--row-md);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-primary);
+  text-align: start;
+  font: var(--type-control);
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-out);
+}
+
+.vx-command-palette__item[aria-selected="true"],
+.vx-command-palette__item:hover {
+  background: var(--fill-selected);
+  border-color: var(--border-subtle);
+}
+
+.vx-command-palette__copy {
+  display: grid;
+  gap: var(--space-half);
+  min-width: 0;
+}
+
+.vx-command-palette__label {
+  font: var(--type-body-strong);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vx-command-palette__meta {
+  color: var(--text-secondary);
+  font: var(--type-meta);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vx-command-palette__keys {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex: 0 0 auto;
+}
+
+.vx-command-palette__keycap {
+  padding: var(--space-half) var(--space-2);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-card);
+  box-shadow: var(--shadow-1);
+  color: var(--text-secondary);
+  font: var(--type-code);
+  transition: transform var(--duration-fast) var(--ease-out);
+}
+
+.vx-command-palette__item:active .vx-command-palette__keycap {
+  transform: translateY(1px);
+}
+
+.vx-command-palette__empty {
+  margin: 0;
+  padding: var(--space-4) var(--space-2);
+  color: var(--text-secondary);
+  font: var(--type-body);
+  text-align: center;
+}
+}
+
+@layer overrides {
+[data-effects="lite"] .vx-command-palette__item,
+[data-effects="lite"] .vx-command-palette__keycap,
+[data-motion="static"] .vx-command-palette__item,
+[data-motion="static"] .vx-command-palette__keycap,
+[data-reduced-motion="true"] .vx-command-palette__item,
+[data-reduced-motion="true"] .vx-command-palette__keycap {
+  transition: none;
+  transform: none;
+}
+
+[data-high-contrast="true"] .vx-command-palette__item[aria-selected="true"] {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-offset-inset);
+  border-color: var(--text-primary);
+}
+
+[data-high-contrast="true"] .vx-command-palette__keycap {
+  border-color: var(--text-primary);
+  color: var(--text-primary);
+  box-shadow: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vx-command-palette__item,
+  .vx-command-palette__keycap {
+    transition: none;
+    transform: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .vx-command-palette__item[aria-selected="true"] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+    border-color: Highlight;
+  }
+  .vx-command-palette__keycap {
+    border-color: CanvasText;
+    color: CanvasText;
+    box-shadow: none;
+  }
+}
+}

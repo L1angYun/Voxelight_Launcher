@@ -24,6 +24,7 @@ export function ShortcutHelp({
   implemented,
   canShowTour = true,
   showAssistant = false,
+  showPalette = false,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -31,6 +32,7 @@ export function ShortcutHelp({
   implemented: ReadonlySet<NavigationPage>;
   canShowTour?: boolean;
   showAssistant?: boolean;
+  showPalette?: boolean;
 }) {
   const { t } = useTranslation();
   const headingId = useId();
@@ -44,6 +46,7 @@ export function ShortcutHelp({
     label: goTo(t(item.labelKey)),
   }));
   const general: ShortcutEntry[] = [
+    ...(showPalette ? [{ combos: [[ctrl, "P"]], label: t("shell:shortcuts.actions.palette") }] : []),
     ...(showAssistant ? [{ combos: [[ctrl, "K"]], label: t("shell:shortcuts.actions.assistant") }] : []),
     { combos: [[ctrl, "F"]], label: t("shell:shortcuts.actions.search") },
     { combos: [["?"], [t("shell:shortcuts.keys.f1")]], label: t("shell:shortcuts.actions.help") },

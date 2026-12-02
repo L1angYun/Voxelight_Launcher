@@ -35,8 +35,9 @@ import { PageErrorBoundary } from "./PageErrorBoundary";
 import { pageVariants } from "../design/motion";
 import { useMotionTier } from "../design/useMotionTier";
 import { navigationRegistry } from "./registry";
-import { useShortcuts } from "./useShortcuts";
+import { useShortcuts, shortcutPages } from "./useShortcuts";
 import { ShortcutHelp } from "./ShortcutHelp";
+import { CommandPalette, type CommandPaletteItem } from "../components/ui/CommandPalette";
 import { FirstRunTour } from "./FirstRunTour";
 import { FileDropProvider, useFileDrop, type DroppedFiles } from "./FileDropContext";
 import { LeaveGuardProvider, useLeaveGuardController } from "./leaveGuard";
@@ -94,6 +95,7 @@ function AppShellContent() {
   const [updateReview, setUpdateReview] = useState<{ tick: number; visit: number } | null>(null);
   const [assistantSettingsFocus, setAssistantSettingsFocus] = useState<{ tick: number; visit: number } | null>(null);
   const [tourRequested, setTourRequested] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const [customBackgroundShown, setCustomBackgroundShown] = useState(false);
   const [droppedPackPath, setDroppedPackPath] = useState<string | null>(null);
   const hasLeftHome = useRef(false);
@@ -223,7 +225,49 @@ function AppShellContent() {
     navigate,
     implemented: implementedPages,
     onOpenAssistant: lumen.configured ? () => lumen.openLumen() : undefined,
+    onOpenPalette: () => setPaletteOpen(true),
   });
+
+  const paletteItems = useMemo<CommandPaletteItem[]>(() => {
+    const ctrl = t("shell:shortcuts.keys.ctrl");
+    const pageItems: CommandPaletteItem[] = shortcutPages(implementedPages).map((item, index) => ({
+      id: `nav:${item.id}`,
+      label: t("shell:shortcuts.actions.goTo", { page: t(item.labelKey) }),
+      group: t("shell:palette.groups.navigation"),
+      keywords: item.id,
+      shortcut: [ctrl, String(index + 1)],
+      onRun: () => navigate(item.id),
+    }));
+    const instanceItems: CommandPaletteItem[] = (data.instances ?? []).map((instance) => ({
+      id: `instance:${instance.id}`,
+      label: instance.name,
+      group: t("shell:palette.groups.instances"),
+      keywords: `${instance.versionId} ${instance.loader ?? ""}`,
+      onRun: () => {
+        selectInstance(instance.id);
+        navigate("home");
+      },
+    }));
+    const actionItems: CommandPaletteItem[] = [
+      ...(lumen.configured ? [{
+        id: "action:lumen",
+        label: t("shell:shortcuts.actions.assistant"),
+        group: t("shell:palette.groups.actions"),
+        keywords: "lumen ai",
+        shortcut: [ctrl, "K"],
+        onRun: () => lumen.openLumen(),
+      }] : []),
+      {
+        id: "action:help",
+        label: t("shell:shortcuts.actions.help"),
+        group: t("shell:palette.groups.actions"),
+        keywords: "shortcuts help f1",
+        shortcut: ["?"],
+        onRun: () => shortcuts.setHelpOpen(true),
+      },
+    ];
+    return [...pageItems, ...instanceItems, ...actionItems];
+  }, [data.instances, lumen, selectInstance, shortcuts, t]);
 
   const handleUnhandledDrop = (files: DroppedFiles) => {
     const key = files.mods.length > 0
@@ -333,6 +377,17 @@ function AppShellContent() {
             implemented={implementedPages}
             canShowTour={bootstrapped}
             showAssistant={lumen.configured}
+            showPalette
+          />
+          <CommandPalette
+            open={paletteOpen}
+            onOpenChange={setPaletteOpen}
+            title={t("shell:palette.title")}
+            description={t("shell:palette.description")}
+            placeholder={t("shell:palette.placeholder")}
+            emptyLabel={t("shell:palette.empty")}
+            closeLabel={t("common:a11y.closeDialog")}
+            items={paletteItems}
           />
           <FirstRunTour
             reopen={tourRequested}
