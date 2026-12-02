@@ -3,6 +3,7 @@ import {
   type ErrorInfo,
   type ReactNode,
 } from "react";
+import { ErrorSurface } from "../components/ui/ErrorSurface";
 
 type PageErrorBoundaryProps = {
   page: string;
@@ -43,7 +44,8 @@ export class PageErrorBoundary extends Component<
   render() {
     if (this.state.message !== null) {
       return (
-        <section
+        <ErrorSurface
+          as="section"
           className="vx-page-error"
           data-page-error={this.props.page}
           role="alert"
@@ -54,7 +56,7 @@ export class PageErrorBoundary extends Component<
           <button type="button" onClick={this.retry}>
             {this.props.retryLabel}
           </button>
-        </section>
+        </ErrorSurface>
       );
     }
 

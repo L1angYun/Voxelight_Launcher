@@ -1,0 +1,108 @@
+/* P15: Optical prism & voxel frost framing for critical error surfaces without compromising copy contrast. */
+@layer primitives {
+.vx-error-surface {
+  position: relative;
+  isolation: isolate;
+}
+
+.vx-error-surface__prism {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  border-radius: var(--radius-md);
+}
+
+.vx-error-surface__prism::before,
+.vx-error-surface__prism::after {
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius-md);
+  opacity: var(--opacity-decor);
+  pointer-events: none;
+  content: "";
+  transition:
+    transform var(--duration-normal) var(--ease-out),
+    opacity var(--duration-normal) var(--ease-out);
+}
+
+.vx-error-surface__prism::before {
+  border: 1px solid var(--danger-border);
+  transform: translate(-2px, -2px);
+}
+
+.vx-error-surface__prism::after {
+  border: 1px solid var(--info-border);
+  transform: translate(2px, 2px);
+}
+
+.vx-error-surface[data-retrying="true"] .vx-error-surface__prism::before,
+.vx-error-surface[data-retrying="true"] .vx-error-surface__prism::after {
+  transform: translate(0, 0);
+  opacity: 0;
+}
+
+.vx-error-surface__frost {
+  position: absolute;
+  top: var(--space-2);
+  right: var(--space-2);
+  z-index: 0;
+  width: var(--space-5);
+  height: var(--space-5);
+  color: var(--info);
+  opacity: var(--opacity-decor-faint);
+  pointer-events: none;
+}
+
+.vx-error-surface__content {
+  position: relative;
+  z-index: 1;
+  min-width: 0;
+  width: 100%;
+}
+
+.vx-bootstrap-error .vx-error-surface__content {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+}
+
+.vx-page-error .vx-error-surface__content {
+  display: grid;
+  gap: var(--space-3);
+  justify-items: start;
+}
+}
+
+@layer overrides {
+[data-effects="lite"] .vx-error-surface__prism::before,
+[data-effects="lite"] .vx-error-surface__prism::after,
+[data-motion="static"] .vx-error-surface__prism::before,
+[data-motion="static"] .vx-error-surface__prism::after,
+[data-reduced-motion="true"] .vx-error-surface__prism::before,
+[data-reduced-motion="true"] .vx-error-surface__prism::after {
+  transform: none;
+  transition: none;
+}
+
+[data-high-contrast="true"] .vx-error-surface__prism,
+[data-high-contrast="true"] .vx-error-surface__frost {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vx-error-surface__prism::before,
+  .vx-error-surface__prism::after {
+    transform: none;
+    transition: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .vx-error-surface__prism,
+  .vx-error-surface__frost {
+    display: none;
+  }
+}
+}
