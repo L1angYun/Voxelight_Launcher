@@ -1,0 +1,102 @@
+/* WP-FX7: Dot-matrix skeleton condensation for delayed loading states. */
+@layer primitives {
+.vx-lattice-placeholder {
+  display: grid;
+  gap: var(--space-3);
+  pointer-events: none;
+}
+
+.vx-lattice-placeholder__item {
+  display: grid;
+  grid-template-columns: var(--icon-tile-lg) minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-4) var(--space-3);
+  border-bottom: var(--rule-dotted);
+}
+
+.vx-lattice-placeholder[data-variant="row"] .vx-lattice-placeholder__item {
+  grid-template-columns: minmax(0, 1fr);
+  padding: var(--space-3) 0;
+}
+
+.vx-lattice-placeholder__tile {
+  width: var(--icon-tile-lg);
+  height: var(--icon-tile-lg);
+  border-radius: var(--radius-md);
+  background-color: var(--surface-control);
+  background-image: radial-gradient(circle, var(--lattice-dot-color) 1px, transparent 1.5px);
+  background-size: 8px 8px;
+}
+
+.vx-lattice-placeholder__lines {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.vx-lattice-placeholder__bar {
+  height: 12px;
+  border-radius: var(--radius-sm);
+  background-color: var(--surface-control);
+  background-image: radial-gradient(circle, var(--lattice-dot-color) 1px, transparent 1.5px);
+  background-size: 8px 8px;
+}
+
+.vx-lattice-placeholder__bar--title {
+  width: 42%;
+  height: 16px;
+}
+
+.vx-lattice-placeholder__bar--body {
+  width: 78%;
+}
+
+.vx-lattice-placeholder__bar--meta {
+  width: 28%;
+}
+
+.vx-lattice-placeholder__tile,
+.vx-lattice-placeholder__bar {
+  animation: vx-lattice-condense var(--duration-highlight) var(--ease-out) infinite alternate;
+}
+
+@keyframes vx-lattice-condense {
+  from { opacity: var(--opacity-decor); }
+  to { opacity: 1; }
+}
+}
+
+@layer overrides {
+[data-effects="lite"] .vx-lattice-placeholder__tile,
+[data-effects="lite"] .vx-lattice-placeholder__bar,
+[data-motion="static"] .vx-lattice-placeholder__tile,
+[data-motion="static"] .vx-lattice-placeholder__bar,
+[data-reduced-motion="true"] .vx-lattice-placeholder__tile,
+[data-reduced-motion="true"] .vx-lattice-placeholder__bar {
+  animation: none;
+}
+
+[data-high-contrast="true"] .vx-lattice-placeholder__tile,
+[data-high-contrast="true"] .vx-lattice-placeholder__bar {
+  animation: none;
+  background-image: none;
+  border: 1px solid var(--border-strong);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vx-lattice-placeholder__tile,
+  .vx-lattice-placeholder__bar {
+    animation: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .vx-lattice-placeholder__tile,
+  .vx-lattice-placeholder__bar {
+    animation: none;
+    background-image: none;
+    border: 1px solid CanvasText;
+  }
+}
+}

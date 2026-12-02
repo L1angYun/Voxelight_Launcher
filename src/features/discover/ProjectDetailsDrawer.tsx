@@ -9,6 +9,7 @@ import { Button } from "../../components/ui/Button";
 import { Dialog } from "../../components/ui/Dialog";
 import { EmptyState } from "../../components/ui/Feedback";
 import { LoadingStatus } from "../../components/ui/LoadingStatus";
+import { LatticePlaceholder } from "../../visual/lattice/LatticePlaceholder";
 import { SectionPanel } from "../../components/ui/SectionPanel";
 import { ICON } from "../../design/icons";
 import { formatDate, formatNumber } from "../../i18n/format";
@@ -104,6 +105,7 @@ export function ProjectDetailsDrawer({
       </div>
       <div className="vx-project-details__target"><Download size={ICON.md} aria-hidden="true" /><span>{t("discover:target")}</span><strong>{view.targetName}</strong></div>
       <LoadingStatus active={view.loading}>{t("common:status.loading")}</LoadingStatus>
+      <LatticePlaceholder active={view.loading && !view.details} rows={3} variant="row" />
       {view.error ? <p role="alert">{view.error}</p> : null}
       <p className="vx-project-details__description">{shown.description || t("discover:noDescription")}</p>
       {view.details ? (

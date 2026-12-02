@@ -17,6 +17,7 @@ import { PageHeader, PageShell } from "../../components/ui/PageShell";
 import { Segmented } from "../../components/ui/Segmented";
 import { SectionPanel } from "../../components/ui/SectionPanel";
 import { LoadingStatus } from "../../components/ui/LoadingStatus";
+import { LatticePlaceholder } from "../../visual/lattice/LatticePlaceholder";
 import { useToast } from "../../components/ui/ToastProvider";
 import { errorText, loaderDisplayName } from "../../lib/formatters";
 import { formatNumber } from "../../i18n/format";
@@ -195,6 +196,7 @@ export function DiscoverPage({ onDownloads }: { onDownloads?: () => void }) {
             ) : null}
           </div>
           <LoadingStatus active={loading} className="vx-discover-feedback">{t("common:status.loading")}</LoadingStatus>
+          <LatticePlaceholder active={loading && resources.length === 0} rows={4} variant="media" />
           {error ? <p className="vx-discover-feedback vx-discover-feedback--error" role="alert">{errorText(error, t)}</p> : null}
           {!loading && !error && resources.length === 0 ? <EmptyState graphic="blueprint" title={t("discover:noResults")} description={t("discover:noResultsDescription")} /> : null}
           <SectionPanel selectionKey={resultKey} className="vx-project-grid" aria-busy={loading} inert={loading || stale}>
