@@ -1,0 +1,29 @@
+@layer primitives {
+.vx-fluted-accent {
+  height: var(--space-2);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background-color: var(--surface-sunken);
+  background-image: repeating-linear-gradient(
+    90deg,
+    transparent 0 5px,
+    color-mix(in oklab, var(--text-primary) 7%, transparent) 5px 6px,
+    transparent 6px 8px
+  );
+  pointer-events: none;
+}
+}
+
+@layer overrides {
+:root[data-high-contrast="true"] .vx-fluted-accent {
+  background-image: none;
+  border-color: var(--border-strong);
+}
+
+@media (forced-colors: active) {
+.vx-fluted-accent {
+  background-image: none;
+  border-color: CanvasText;
+}
+}
+}

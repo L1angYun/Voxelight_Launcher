@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { Dialog } from "./Dialog";
+import "./fluted-surface.css";
 import "./command-palette.css";
 
 export interface CommandPaletteItem {
@@ -124,6 +125,7 @@ export function CommandPalette({
       className="vx-command-palette"
     >
       <div className="vx-command-palette__body">
+        <div className="vx-fluted-accent" aria-hidden="true" />
         <input
           ref={inputRef}
           type="search"
