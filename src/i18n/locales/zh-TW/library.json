@@ -204,6 +204,7 @@
   "versionSearch": "搜尋版本",
   "versionSearchPlaceholder": "搜尋版本，例如 1.20",
   "versionSort": "排序",
+  "versionRulerLabel": "快速跳轉版本系列",
   "versionSorts": {
     "newest": "最新發布",
     "oldest": "最早發布",

@@ -1,0 +1,108 @@
+@layer components {
+.vx-version-ruler {
+  display: flex;
+  align-items: stretch;
+  gap: var(--space-1);
+  overflow-x: auto;
+  scroll-snap-type: x proximity;
+  scrollbar-width: none;
+  padding: var(--space-1) 0;
+  min-width: 0;
+}
+
+.vx-version-ruler::-webkit-scrollbar {
+  display: none;
+}
+
+.vx-version-ruler__tick {
+  flex: none;
+  scroll-snap-align: start;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: var(--control-sm);
+  padding: 0 var(--space-2);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface-control);
+  color: var(--text-secondary);
+  font: var(--type-meta);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition:
+    background var(--duration-fast) var(--ease-out),
+    border-color var(--duration-fast) var(--ease-out),
+    color var(--duration-fast) var(--ease-out);
+}
+
+.vx-version-ruler__tick[aria-pressed="true"] {
+  background: var(--fill-selected);
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+  font-weight: var(--weight-strong);
+}
+
+.vx-version-ruler__tick:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.vx-version-ruler__bar {
+  width: 3px;
+  height: var(--icon-sm);
+  border-radius: var(--radius-sm);
+  background: currentColor;
+  opacity: var(--opacity-decor);
+  transform-origin: center bottom;
+  transition:
+    transform var(--duration-fast) var(--ease-out),
+    opacity var(--duration-fast) var(--ease-out);
+}
+
+.vx-version-ruler__tick[data-weight="1"] .vx-version-ruler__bar {
+  transform: scaleY(.45);
+}
+
+.vx-version-ruler__tick[data-weight="2"] .vx-version-ruler__bar {
+  transform: scaleY(.72);
+}
+
+.vx-version-ruler__tick[data-weight="3"] .vx-version-ruler__bar {
+  transform: scaleY(1);
+}
+
+.vx-version-ruler__tick[aria-pressed="true"] .vx-version-ruler__bar {
+  color: var(--accent-ink);
+  opacity: 1;
+}
+}
+
+@layer overrides {
+@media (hover: hover) and (pointer: fine) {
+.vx-version-ruler__tick:not([aria-pressed="true"]):hover {
+  background: var(--fill-hover);
+  color: var(--text-primary);
+}
+}
+
+:root[data-effects="lite"] .vx-version-ruler__tick,
+:root[data-effects="lite"] .vx-version-ruler__bar,
+:root[data-reduced-motion="true"] .vx-version-ruler__tick,
+:root[data-reduced-motion="true"] .vx-version-ruler__bar {
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+.vx-version-ruler__tick,
+.vx-version-ruler__bar {
+  transition: none;
+}
+}
+
+@media (forced-colors: active) {
+.vx-version-ruler__tick[aria-pressed="true"] {
+  outline: 2px solid Highlight;
+  outline-offset: var(--focus-ring-offset-inset);
+}
+}
+}

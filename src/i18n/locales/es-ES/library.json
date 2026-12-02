@@ -206,6 +206,7 @@
   "versionSearch": "Buscar versiones",
   "versionSearchPlaceholder": "Buscar, por ejemplo 1.20",
   "versionSort": "Ordenar",
+  "versionRulerLabel": "Saltar a serie de versiones",
   "versionSorts": {
     "newest": "Más recientes primero",
     "oldest": "Más antiguas primero",

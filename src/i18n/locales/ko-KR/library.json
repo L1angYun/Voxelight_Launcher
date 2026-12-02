@@ -204,6 +204,7 @@
   "versionSearch": "버전 검색",
   "versionSearchPlaceholder": "예: 1.20 검색",
   "versionSort": "정렬",
+  "versionRulerLabel": "버전 시리즈로 이동",
   "versionSorts": {
     "newest": "최신순",
     "oldest": "오래된순",

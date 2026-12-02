@@ -13,6 +13,7 @@ import { Select } from "../../components/ui/Select";
 import { Segmented } from "../../components/ui/Segmented";
 import { SectionPanel } from "../../components/ui/SectionPanel";
 import { LoadingStatus } from "../../components/ui/LoadingStatus";
+import { extractVersionSeries, seriesForVersion, VersionRuler } from "../../components/ui/VersionRuler";
 import { OptifineManualHint } from "./OptifineManualHint";
 import type { Loader, LoaderResult, LoaderVersion, ModpackVersion, PackResult } from "./types";
 import { formatDate } from "../../i18n/format";
@@ -144,6 +145,10 @@ export function CreateInstanceDialog({
       ...(installedIds.has(version.id) ? [{ label: t("library:versionInstalled"), tone: "success" as const }] : []),
     ],
   })), [i18n.language, installedIds, listed, shownVersions, t]);
+  const versionSeries = useMemo(
+    () => (category === "release" && !searching && listed ? extractVersionSeries(shownVersions.map((v) => v.id)) : []),
+    [category, listed, searching, shownVersions],
+  );
   const categoryLabel = (value: VersionCategory) => {
     const label = t(`library:versionCategory.${value}`);
     return searching
@@ -380,6 +385,12 @@ export function CreateInstanceDialog({
                   onChange={(value) => setVersionSort(value as VersionSort)}
                   options={VERSION_SORTS.map((value) => ({ value, label: t(`library:versionSorts.${value}`) }))} />
               </div>
+              <VersionRuler
+                label={t("library:versionRulerLabel")}
+                series={versionSeries}
+                activeSeries={seriesForVersion(chosenVersion)}
+                onSelect={(item) => setGameVersion(item.firstId)}
+              />
               <VersionList id={`${modeId}-create-game-version`} labelledBy={`${modeId}-create-game-version-label`} open={isOpen}
                 value={chosenVersion} onChange={setGameVersion} options={versionRows}
                 status={!listed ? null : manifestFailure && !manifestChoices ? manifestFailure
