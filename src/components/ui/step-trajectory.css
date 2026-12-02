@@ -1,0 +1,264 @@
+/* P19: Connected voxel step trajectory for multi-step assistant and diagnostics runs. */
+@layer primitives {
+.vx-step-trajectory {
+  display: grid;
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.vx-step-trajectory__item {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: stretch;
+  column-gap: var(--space-2);
+  padding: 0;
+  font-size: var(--text-caption);
+}
+
+.vx-step-trajectory__rail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding-top: var(--space-1);
+}
+
+.vx-step-trajectory__node {
+  flex: 0 0 auto;
+  width: var(--space-2);
+  height: var(--space-2);
+  box-sizing: border-box;
+  border: var(--space-half) solid var(--text-tertiary);
+  border-radius: 0;
+  background: transparent;
+}
+
+.vx-step-trajectory__connector {
+  flex: 1 1 auto;
+  width: 0;
+  min-height: var(--space-2);
+  margin-top: var(--space-half);
+  border-inline-start: 2px dotted var(--border-strong);
+}
+
+.vx-step-trajectory__item:last-child .vx-step-trajectory__connector {
+  display: none;
+}
+
+.vx-step-trajectory__item[data-step-status="ok"] .vx-step-trajectory__node {
+  border-color: var(--success);
+  background: var(--success);
+}
+
+.vx-step-trajectory__item[data-step-status="ok"] .vx-step-trajectory__connector {
+  border-inline-start-color: var(--success-border);
+}
+
+.vx-step-trajectory__item[data-step-status="running"] .vx-step-trajectory__node {
+  border-color: var(--accent-indicator);
+  background: transparent;
+  animation: vx-step-running var(--duration-highlight) var(--ease-out) infinite alternate;
+}
+
+.vx-step-trajectory__item[data-step-status="running"] .vx-step-trajectory__connector {
+  border-inline-start-color: var(--accent-border);
+}
+
+.vx-step-trajectory__item[data-step-status="warn"] .vx-step-trajectory__node {
+  border-color: var(--warning);
+  background: var(--warning);
+  transform: rotate(45deg) scale(.85);
+}
+
+.vx-step-trajectory__item[data-step-status="warn"] .vx-step-trajectory__connector {
+  border-inline-start-color: var(--warning-border);
+}
+
+.vx-step-trajectory__item[data-step-status="error"] .vx-step-trajectory__node {
+  border-color: var(--danger);
+  background: var(--danger);
+  transform: rotate(45deg) scale(.85);
+}
+
+.vx-step-trajectory__item[data-step-status="error"] .vx-step-trajectory__connector,
+.vx-step-trajectory__item[data-step-status="idle"] .vx-step-trajectory__connector {
+  border-inline-start-color: var(--border-subtle);
+}
+
+.vx-step-trajectory[data-outcome="complete"] .vx-step-trajectory__item[data-step-status="ok"] .vx-step-trajectory__node {
+  animation: vx-step-complete var(--duration-slow) var(--ease-out) 1;
+}
+
+@keyframes vx-step-running {
+  from { opacity: var(--opacity-decor); }
+  to { opacity: 1; }
+}
+
+@keyframes vx-step-complete {
+  0% {
+    opacity: var(--opacity-decor-strong);
+    transform: scale(.85);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.25);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.vx-step-trajectory__content {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+  padding: var(--space-1) 0 var(--space-2);
+}
+
+.vx-step-trajectory__item:last-child .vx-step-trajectory__content {
+  padding-bottom: var(--space-1);
+}
+
+.vx-step-trajectory__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.vx-step-trajectory__name {
+  font: var(--type-caption-strong);
+  color: var(--text-primary);
+}
+
+.vx-step-trajectory__status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+}
+
+.vx-step-trajectory__status[data-step-status="ok"] {
+  color: var(--success-on-soft);
+}
+
+.vx-step-trajectory__status[data-step-status="running"] {
+  color: var(--accent-ink);
+}
+
+.vx-step-trajectory__status[data-step-status="warn"] {
+  color: var(--warning);
+}
+
+.vx-step-trajectory__status[data-step-status="error"] {
+  color: var(--danger);
+}
+
+.vx-step-trajectory__hc-glyph {
+  display: none;
+  font-family: var(--font-mono);
+}
+
+.vx-step-trajectory__summary {
+  color: var(--text-secondary);
+  line-height: var(--leading-snug);
+  overflow-wrap: anywhere;
+}
+
+.vx-step-trajectory__collapsed {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: stretch;
+  column-gap: var(--space-2);
+  padding: 0;
+}
+
+.vx-step-trajectory__rail--collapsed {
+  padding-top: 0;
+}
+
+.vx-step-trajectory__connector--full {
+  margin-top: 0;
+}
+
+.vx-step-trajectory__toggle {
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin: var(--space-1) 0;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font: var(--type-meta);
+  cursor: pointer;
+}
+
+.vx-step-trajectory__toggle:hover {
+  background: var(--fill-hover);
+  color: var(--text-primary);
+}
+
+.vx-step-trajectory__toggle:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}
+}
+
+@layer overrides {
+[data-effects="lite"] .vx-step-trajectory__node,
+[data-motion="static"] .vx-step-trajectory__node,
+[data-reduced-motion="true"] .vx-step-trajectory__node {
+  animation: none;
+}
+
+[data-high-contrast="true"] .vx-step-trajectory__node {
+  animation: none;
+  border-color: var(--text-primary);
+}
+
+[data-high-contrast="true"] .vx-step-trajectory__connector {
+  border-inline-start-style: solid;
+  border-inline-start-color: var(--text-primary);
+}
+
+[data-high-contrast="true"] .vx-step-trajectory__hc-glyph {
+  display: inline;
+}
+
+[data-high-contrast="true"] .vx-step-trajectory__status,
+[data-high-contrast="true"] .vx-step-trajectory__summary {
+  color: var(--text-primary);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vx-step-trajectory__node {
+    animation: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .vx-step-trajectory__node {
+    animation: none;
+    border: 1px solid CanvasText;
+  }
+  .vx-step-trajectory__connector {
+    border-inline-start: 2px solid CanvasText;
+  }
+  .vx-step-trajectory__hc-glyph {
+    display: inline;
+  }
+  .vx-step-trajectory__status,
+  .vx-step-trajectory__summary,
+  .vx-step-trajectory__toggle {
+    color: CanvasText;
+    border-color: CanvasText;
+  }
+}
+}

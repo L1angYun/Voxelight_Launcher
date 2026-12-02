@@ -381,6 +381,8 @@
     "roleUser": "あなた",
     "roleAssistant": "Lumen",
     "toolActivity": "ランチャーツール呼び出し",
+    "stepsExpand": "ほか {{count}} 件のステップを表示",
+    "stepsCollapse": "ステップを折りたたむ",
     "traceStatus": {
       "executed": "実行済み",
       "approved": "承認済み",

@@ -381,6 +381,8 @@
     "roleUser": "You",
     "roleAssistant": "Lumen",
     "toolActivity": "Launcher tool calls",
+    "stepsExpand": "Show {{count}} more steps",
+    "stepsCollapse": "Collapse steps",
     "traceStatus": {
       "executed": "ran",
       "approved": "approved",

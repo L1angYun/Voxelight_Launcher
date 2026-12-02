@@ -381,6 +381,8 @@
     "roleUser": "Вы",
     "roleAssistant": "Lumen",
     "toolActivity": "Вызовы инструментов лаунчера",
+    "stepsExpand": "Показать ещё {{count}} шагов",
+    "stepsCollapse": "Свернуть шаги",
     "traceStatus": {
       "executed": "выполнено",
       "approved": "одобрено",

@@ -381,6 +381,8 @@
     "roleUser": "你",
     "roleAssistant": "Lumen",
     "toolActivity": "启动器工具调用",
+    "stepsExpand": "展开其余 {{count}} 个步骤",
+    "stepsCollapse": "收起步骤",
     "traceStatus": {
       "executed": "已执行",
       "approved": "已批准",

@@ -381,6 +381,8 @@
     "roleUser": "Tú",
     "roleAssistant": "Lumen",
     "toolActivity": "Llamadas a herramientas del iniciador",
+    "stepsExpand": "Mostrar {{count}} pasos más",
+    "stepsCollapse": "Contraer pasos",
     "traceStatus": {
       "executed": "ejecutada",
       "approved": "aprobada",

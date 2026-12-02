@@ -148,92 +148,14 @@
   color: var(--text-primary);
 }
 
-/* Light-path vertical timeline for Lumen tool executions */
+/* Shared tool-name styling (used inside StepTrajectory and approval cards) */
 .vx-assistant-traces {
-  display: grid;
-  gap: var(--space-2);
-  margin: 0;
-  padding: 0 0 0 var(--space-3);
-  list-style: none;
-  border-inline-start: 2px solid var(--border-strong);
-}
-
-.vx-assistant-trace {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: start;
-  gap: var(--space-2);
-  padding: var(--space-1) 0;
-  border: 0;
-  background: none;
-  font-size: var(--text-caption);
-}
-
-/* Pixel status (spec 3.10): filled square = ran, hollow square = did not run, diamond = needs attention. */
-.vx-assistant-trace__node {
-  width: var(--space-2);
-  height: var(--space-2);
-  margin-top: var(--space-1);
-  border: var(--space-half) solid var(--text-tertiary);
-  border-radius: 0;
-  background: transparent;
-}
-
-.vx-assistant-trace[data-status="approved"] .vx-assistant-trace__node,
-.vx-assistant-trace[data-status="executed"] .vx-assistant-trace__node {
-  border-color: var(--success);
-  background: var(--success);
-}
-
-.vx-assistant-trace[data-status="blocked"] .vx-assistant-trace__node,
-.vx-assistant-trace[data-status="error"] .vx-assistant-trace__node {
-  border-color: var(--warning);
-  background: var(--warning);
-  transform: rotate(45deg) scale(.85);
-}
-
-.vx-assistant-trace[data-status="error"] .vx-assistant-trace__node {
-  border-color: var(--danger);
-  background: var(--danger);
-}
-
-.vx-assistant-trace__content {
-  display: grid;
-  gap: var(--space-1);
-  min-width: 0;
-}
-
-.vx-assistant-trace__head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
+  padding-inline-start: var(--space-1);
 }
 
 .vx-assistant-trace__name {
   font: var(--type-caption-strong);
   color: var(--text-primary);
-}
-
-.vx-assistant-trace__status {
-  color: var(--text-secondary);
-  font-size: var(--text-caption);
-}
-
-.vx-assistant-trace__status[data-status="error"] {
-  color: var(--danger);
-}
-
-.vx-assistant-trace__status[data-status="denied"],
-.vx-assistant-trace__status[data-status="blocked"] {
-  color: var(--warning);
-}
-
-.vx-assistant-trace__summary {
-  color: var(--text-secondary);
-  line-height: var(--leading-snug);
-  overflow-wrap: anywhere;
 }
 
 .vx-assistant-thinking {
@@ -492,7 +414,6 @@
 }
 @media (forced-colors: active) {
   .vx-assistant-message,
-  .vx-assistant-trace,
   .vx-assistant-approval,
   .vx-assistant-warning,
   .vx-assistant-transcript {
@@ -505,16 +426,13 @@
   .vx-assistant-transcript {
     border: 1px solid CanvasText;
   }
-  .vx-assistant-message__role,
-  .vx-assistant-trace__summary,
-  .vx-assistant-trace__status {
+  .vx-assistant-message__role {
     color: CanvasText;
   }
   .vx-assistant-approval__unconfirmed {
     border-color: CanvasText;
     color: CanvasText;
   }
-  .vx-assistant-trace__node,
   .vx-assistant-thinking__dot {
     border: 1px solid CanvasText;
   }

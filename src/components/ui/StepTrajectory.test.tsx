@@ -1,0 +1,102 @@
+// @vitest-environment jsdom
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+  partitionTrajectorySteps,
+  StepTrajectory,
+  trajectoryOutcome,
+  type StepTrajectoryItem,
+} from "./StepTrajectory";
+
+let container: HTMLDivElement;
+let root: Root;
+
+function makeStep(
+  id: string,
+  status: StepTrajectoryItem["status"] = "ok",
+  overrides: Partial<StepTrajectoryItem> = {},
+): StepTrajectoryItem {
+  return {
+    id,
+    label: `Step ${id}`,
+    status,
+    statusLabel: status,
+    ...overrides,
+  };
+}
+
+describe("StepTrajectory", () => {
+  beforeEach(() => {
+    (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+  });
+
+  afterEach(async () => {
+    await act(async () => root.unmount());
+    container.remove();
+  });
+
+  it("partitions long trajectories while keeping start, tail, and alerts pinned", () => {
+    const steps = [
+      makeStep("1", "ok"),
+      makeStep("2", "ok"),
+      makeStep("3", "error"),
+      makeStep("4", "ok"),
+      makeStep("5", "ok"),
+      makeStep("6", "ok"),
+      makeStep("7", "ok"),
+    ];
+    const entries = partitionTrajectorySteps(steps, 5);
+    expect(entries).toEqual([
+      { kind: "step", step: steps[0], index: 0 },
+      { kind: "step", step: steps[1], index: 1 },
+      { kind: "step", step: steps[2], index: 2 },
+      { kind: "collapsed", id: "collapsed-3", count: 2 },
+      { kind: "step", step: steps[5], index: 5 },
+      { kind: "step", step: steps[6], index: 6 },
+    ]);
+  });
+
+  it("computes trajectory outcome across ok, running, and error states", () => {
+    expect(trajectoryOutcome([makeStep("1", "ok"), makeStep("2", "ok")])).toBe("complete");
+    expect(trajectoryOutcome([makeStep("1", "ok"), makeStep("2", "error")])).toBe("failed");
+    expect(trajectoryOutcome([makeStep("1", "ok"), makeStep("2", "warn")])).toBe("active");
+    expect(trajectoryOutcome([makeStep("1", "ok"), makeStep("2", "running")])).toBe("active");
+  });
+
+  it("renders connected steps, expands collapsed middle steps, and re-collapses", async () => {
+    const steps = Array.from({ length: 7 }, (_, i) => makeStep(String(i + 1), "ok"));
+
+    await act(async () => {
+      root.render(
+        createElement(StepTrajectory, {
+          steps,
+          ariaLabel: "Execution steps",
+          expandLabel: (count) => `Show ${count} more steps`,
+          collapseLabel: "Collapse steps",
+        }),
+      );
+    });
+
+    const list = container.querySelector<HTMLOListElement>("ol.vx-step-trajectory")!;
+    expect(list.dataset.outcome).toBe("complete");
+    expect(container.querySelectorAll(".vx-step-trajectory__item")).toHaveLength(3);
+
+    const expandButton = container.querySelector<HTMLButtonElement>(".vx-step-trajectory__toggle")!;
+    expect(expandButton.textContent).toBe("Show 4 more steps");
+    expect(expandButton.getAttribute("aria-expanded")).toBe("false");
+
+    await act(async () => expandButton.click());
+    expect(container.querySelectorAll(".vx-step-trajectory__item")).toHaveLength(7);
+
+    const collapseButton = container.querySelector<HTMLButtonElement>(".vx-step-trajectory__toggle")!;
+    expect(collapseButton.textContent).toBe("Collapse steps");
+    expect(collapseButton.getAttribute("aria-expanded")).toBe("true");
+
+    await act(async () => collapseButton.click());
+    expect(container.querySelectorAll(".vx-step-trajectory__item")).toHaveLength(3);
+  });
+});

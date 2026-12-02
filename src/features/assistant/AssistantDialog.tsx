@@ -5,6 +5,7 @@ import { command } from "../../lib/launcher";
 import { normalizeError, type LauncherError } from "../../lib/errors";
 import { Button } from "../../components/ui/Button";
 import { Dialog } from "../../components/ui/Dialog";
+import { StepTrajectory, type StepTrajectoryStatus } from "../../components/ui/StepTrajectory";
 import { useLumen, type LumenWakeRequest } from "./LumenContext";
 import { localizedErrorParams } from "../../lib/errorReasons";
 import type {
@@ -28,6 +29,20 @@ function formatArgValue(value: unknown): string {
   if (typeof value === "string") return value;
   if (typeof value === "number" || typeof value === "boolean") return String(value);
   return JSON.stringify(value);
+}
+
+function mapTraceStatus(status: ToolTraceItem["status"]): StepTrajectoryStatus {
+  switch (status) {
+    case "executed":
+    case "approved":
+      return "ok";
+    case "error":
+      return "error";
+    case "blocked":
+    case "denied":
+    case "expired":
+      return "warn";
+  }
 }
 
 export function AssistantDialog({
@@ -384,28 +399,25 @@ export function AssistantDialog({
                     : t("shell:assistant.roleAssistant")}
                 </span>
                 {entry.traces && entry.traces.length > 0 ? (
-                  <ol className="vx-assistant-traces" aria-label={t("shell:assistant.toolActivity")}>
-                    {entry.traces.map((trace) => (
-                      <li
-                        className="vx-assistant-trace"
-                        data-status={trace.status}
-                        key={`${entry.id}-${trace.id}`}
-                      >
-                        <span className="vx-assistant-trace__node" aria-hidden="true" />
-                        <div className="vx-assistant-trace__content">
-                          <div className="vx-assistant-trace__head">
-                            <span className="vx-assistant-trace__name" title={trace.name}>{toolLabel(trace.name)}</span>
-                            <span className="vx-assistant-trace__status" data-status={trace.status}>
-                              {t(`shell:assistant.traceStatus.${trace.status}`)}
-                            </span>
-                          </div>
-                          {trace.summary ? (
-                            <span className="vx-assistant-trace__summary">{trace.summary}</span>
-                          ) : null}
-                        </div>
-                      </li>
-                    ))}
-                  </ol>
+                  <StepTrajectory
+                    steps={entry.traces.map((trace) => ({
+                      id: `${entry.id}-${trace.id}`,
+                      label: toolLabel(trace.name),
+                      title: trace.name,
+                      status: mapTraceStatus(trace.status),
+                      rawStatus: trace.status,
+                      statusLabel: t(`shell:assistant.traceStatus.${trace.status}`),
+                      summary: trace.summary,
+                    }))}
+                    ariaLabel={t("shell:assistant.toolActivity")}
+                    expandLabel={(count) => t("shell:assistant.stepsExpand", { count })}
+                    collapseLabel={t("shell:assistant.stepsCollapse")}
+                    className="vx-assistant-traces"
+                    itemClassName="vx-assistant-trace"
+                    nameClassName="vx-assistant-trace__name"
+                    statusClassName="vx-assistant-trace__status"
+                    summaryClassName="vx-assistant-trace__summary"
+                  />
                 ) : null}
                 {entry.content ? (
                   <p className="vx-assistant-message__body">{entry.content}</p>

@@ -381,6 +381,8 @@
     "roleUser": "나",
     "roleAssistant": "Lumen",
     "toolActivity": "런처 도구 호출",
+    "stepsExpand": "나머지 {{count}}개 단계 보기",
+    "stepsCollapse": "단계 접기",
     "traceStatus": {
       "executed": "실행됨",
       "approved": "승인됨",
