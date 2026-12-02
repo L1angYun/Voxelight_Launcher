@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import type { TFunction } from "i18next";
 import type { Instance } from "../../lib/launcher";
-import { glyphLoader } from "../library/instanceGlyphs";
+import { glyphLoader } from "../../components/InstanceGlyphs";
 
 const LOADER_LABELS: Record<string, string> = {
   fabric: "Fabric",

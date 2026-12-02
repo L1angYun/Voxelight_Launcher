@@ -1,7 +1,7 @@
 import { useTranslation } from "react-i18next";
 import type { Instance } from "../../lib/launcher";
 import { AnchoredListbox, type ListboxOption } from "../../components/ui/AnchoredListbox";
-import { glyphLoader, glyphVersion, InstanceGlyph } from "../library/instanceGlyphs";
+import { glyphLoader, glyphVersion, InstanceGlyph } from "../../components/InstanceGlyphs";
 import { instanceSummary } from "./instanceSummary";
 
 export function InstancePicker({ instance, instances, onSelectInstance, onOpenChange }: {

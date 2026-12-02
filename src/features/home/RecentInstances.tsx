@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { Instance } from "../../lib/launcher";
 import { LatticeFrame } from "../../visual/lattice/LatticeFrame";
-import { glyphLoader, glyphVersion, InstanceGlyph } from "../library/instanceGlyphs";
+import { glyphLoader, glyphVersion, InstanceGlyph } from "../../components/InstanceGlyphs";
 import { instanceSummary } from "./instanceSummary";
 import { formatLastPlayed } from "./launchConsoleHelpers";
 import { cn } from "../../lib/utils";
