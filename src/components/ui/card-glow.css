@@ -1,0 +1,56 @@
+/* WP-FX10: Pointer-proximity 8 px dot lattice rendered solely on the card's own child layer. */
+@layer primitives {
+[data-visual-owner="lattice"]:has(> .vx-card-glow) {
+  isolation: isolate;
+}
+
+.vx-card-glow {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: -1;
+  border-radius: var(--radius-md);
+  opacity: 0;
+  background-image: radial-gradient(circle, var(--accent-ink) 1px, transparent 1.5px);
+  background-size: 8px 8px;
+  background-position: 0 0;
+  -webkit-mask-image: radial-gradient(
+    96px circle at var(--vx-card-glow-x, -120px) var(--vx-card-glow-y, -120px),
+    #000 0%,
+    transparent 100%
+  );
+  mask-image: radial-gradient(
+    96px circle at var(--vx-card-glow-x, -120px) var(--vx-card-glow-y, -120px),
+    #000 0%,
+    transparent 100%
+  );
+  transition: opacity var(--duration-fast) var(--ease-out);
+}
+
+.vx-project-card > .vx-card-glow {
+  border-radius: 0;
+}
+
+.vx-card-glow[data-active="true"] {
+  opacity: var(--opacity-decor);
+}
+
+[data-theme="light"] .vx-card-glow[data-active="true"] {
+  opacity: var(--opacity-decor-faint);
+}
+}
+
+@layer overrides {
+[data-effects="lite"] .vx-card-glow,
+[data-motion="static"] .vx-card-glow,
+[data-reduced-motion="true"] .vx-card-glow,
+[data-high-contrast="true"] .vx-card-glow {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce), (hover: none), (pointer: coarse), (forced-colors: active) {
+  .vx-card-glow {
+    display: none;
+  }
+}
+}

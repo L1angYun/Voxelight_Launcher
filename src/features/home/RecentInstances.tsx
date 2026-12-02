@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { Instance } from "../../lib/launcher";
+import { CardGlow } from "../../components/ui/CardGlow";
 import { LatticeFrame } from "../../visual/lattice/LatticeFrame";
 import { glyphLoader, glyphVersion, InstanceGlyph } from "../../components/InstanceGlyphs";
 import { instanceSummary } from "./instanceSummary";
@@ -56,6 +57,7 @@ export function RecentInstances({
               onBlur={() => setFocused(undefined)}
             >
               <LatticeFrame signature={instance.id} hovered={hovered === instance.id} focused={focused === instance.id} selected={false} />
+              <CardGlow />
               <span className="vx-recent-card__icon" aria-hidden="true">
                 <InstanceGlyph loader={glyphLoader(instance.loader)} version={glyphVersion(instance.versionId)} />
               </span>

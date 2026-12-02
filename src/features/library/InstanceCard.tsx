@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import type { Instance } from "../../lib/launcher";
 import { Button } from "../../components/ui/Button";
+import { CardGlow } from "../../components/ui/CardGlow";
 import { CornerBrackets } from "../../components/ui/CornerBrackets";
 import { StatusWeave } from "../../components/ui/StatusWeave";
 import { LatticeFrame } from "../../visual/lattice/LatticeFrame";
@@ -73,6 +74,7 @@ export function InstanceCard({
       onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false); }}
     >
       <LatticeFrame hovered={hovered} focused={focused} selected={selected} signature={instance.id} />
+      <CardGlow />
       <CornerBrackets />
       <button
         type="button"
