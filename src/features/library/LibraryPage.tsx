@@ -65,7 +65,7 @@ export function LibraryPage({ navResetTick = 0 }: { navResetTick?: number }) {
     run,
     saveConfig,
   } = useLauncher();
-  const { play } = useOverture();
+  const { current: overtureCurrent, play } = useOverture();
   const [query, setQuery] = useViewState("library.query", "");
   const [sort, setSort] = useViewState("library.sort", "recent");
   const [view, setView] = useViewState<"grid" | "list">("library.view", "grid");
@@ -208,6 +208,7 @@ export function LibraryPage({ navResetTick = 0 }: { navResetTick?: number }) {
     play({
       id: `instance-installed-${instanceId ?? versionId}-${Date.now()}`,
       kind: "instance-installed",
+      targetId: instanceId,
     });
   }
 
@@ -235,7 +236,7 @@ export function LibraryPage({ navResetTick = 0 }: { navResetTick?: number }) {
   async function imported(result: LauncherImportResult) {
     await reload();
     selectInstance(result.instance.id);
-    play({ id: `instance-imported-${result.instance.id}`, kind: "instance-installed" });
+    play({ id: `instance-imported-${result.instance.id}`, kind: "instance-installed", targetId: result.instance.id });
     if (result.warnings.length === 0) {
       setLauncherOpen(false);
       openDetail(result.instance.id);
@@ -367,6 +368,7 @@ export function LibraryPage({ navResetTick = 0 }: { navResetTick?: number }) {
               layoutOrder={tier === "full" && instances.length <= 40 && !searching ? `${sort}:${view}` : undefined}
               selected={instance.id === activeInstance?.id}
               running={running.some((game) => game.instanceId === instance.id)}
+              crystallizing={overtureCurrent?.kind === "instance-installed" && overtureCurrent.targetId === instance.id}
               onOpen={() => openDetail(instance.id)}
               onLaunch={() => void launchInstance(instance)}
             />

@@ -55,13 +55,13 @@ let root: Root;
 type Kind = "instance" | "version-directory";
 
 function render({ tier = "full", kind = "instance", returning = true, placement = "card", visible = true,
-  iconPath = null, loader, versionId, versionType, name = "Origin" }:
+  iconPath = null, loader, versionId, versionType, name = "Origin", crystallize = false }:
   { tier?: MotionTier; kind?: Kind; returning?: boolean; placement?: "card" | "detail"; visible?: boolean;
-    iconPath?: string | null; loader?: string | null; versionId?: string; versionType?: string | null; name?: string } = {}) {
+    iconPath?: string | null; loader?: string | null; versionId?: string; versionType?: string | null; name?: string; crystallize?: boolean } = {}) {
   act(() => root.render(<InstanceIdentityProvider tier={tier} returningIdentity={returning ? `${kind}:origin` : undefined}>
     <article className="vx-instance-card" data-card="origin">
       {visible && <InstanceIdentity name={name} identity="origin" kind={kind} placement={placement}
-        iconPath={iconPath} loader={loader} versionId={versionId} versionType={versionType} />}
+        iconPath={iconPath} loader={loader} versionId={versionId} versionType={versionType} crystallize={crystallize} />}
     </article>
     <article className="vx-instance-card" data-card="other">
       <InstanceIdentity name="Other" identity="other" kind={kind} />
@@ -251,6 +251,15 @@ describe("default instance glyph", () => {
     expect(glyph.getAttribute("aria-hidden")).toBe("true");
     expect(card().querySelector(".vx-instance-identity")?.getAttribute("aria-hidden")).toBe("true");
     expect(glyph.querySelector("title")).toBeNull();
+  });
+
+  it("marks data-crystallize without changing the cube geometry", () => {
+    render({ loader: "fabric", versionId: "1.21.1", crystallize: true });
+    const identity = card().querySelector<HTMLElement>(".vx-instance-identity")!;
+    expect(identity.dataset.crystallize).toBe("true");
+    const glyph = identity.querySelector(".vx-instance-glyph")!;
+    expect(glyph.querySelectorAll(".vx-instance-glyph__face")).toHaveLength(3);
+    expect(glyph.querySelectorAll(".vx-instance-glyph__dot")).toHaveLength(9);
   });
 
   it.each([

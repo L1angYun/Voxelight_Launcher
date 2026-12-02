@@ -4,6 +4,7 @@ import { motion } from "motion/react";
 import { desktop } from "../../lib/launcher";
 import { identityTransition, type MotionTier } from "../../design/motion";
 import { InstanceGlyph, glyphLoader, glyphLoaderForVersionDirectory, glyphVersion } from "./instanceGlyphs";
+import "../../components/ui/instance-crystallize.css";
 
 const IconFailures = createContext<{
   tier: MotionTier;
@@ -31,6 +32,7 @@ export function InstanceIdentity({
   loader,
   versionId,
   versionType,
+  crystallize = false,
 }: {
   name: string;
   identity: string;
@@ -40,6 +42,7 @@ export function InstanceIdentity({
   loader?: string | null;
   versionId?: string;
   versionType?: string | null;
+  crystallize?: boolean;
 }) {
   const sharedFailures = useContext(IconFailures);
   const tier = sharedFailures?.tier ?? "none";
@@ -81,6 +84,7 @@ export function InstanceIdentity({
       data-identity={identity}
       data-identity-kind={kind}
       data-identity-face={glyph ? "glyph" : undefined}
+      data-crystallize={crystallize ? "true" : undefined}
       data-layout-id={layoutId}
       {...(layoutId ? { layoutId, layoutDependency: `${identity}:${placement}`, transition: identityTransition(tier),
         onLayoutAnimationStart: () => {

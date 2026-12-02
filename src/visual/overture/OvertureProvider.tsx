@@ -7,6 +7,7 @@ export type OvertureKind = "first-run" | "instance-installed" | "game-launched";
 export interface OvertureEvent {
   id: string;
   kind: OvertureKind;
+  targetId?: string;
 }
 
 interface OvertureContextValue {

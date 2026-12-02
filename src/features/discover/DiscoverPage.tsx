@@ -124,7 +124,7 @@ export function DiscoverPage({ onDownloads }: { onDownloads?: () => void }) {
   async function installedWithOverture(versionId: string, instanceId?: string) {
     await installed(versionId, instanceId);
     setCreating(false);
-    play({ id: "discover-instance-installed-" + (instanceId ?? versionId) + "-" + Date.now(), kind: "instance-installed" });
+    play({ id: "discover-instance-installed-" + (instanceId ?? versionId) + "-" + Date.now(), kind: "instance-installed", targetId: instanceId });
   }
 
 

@@ -1,0 +1,79 @@
+/* WP-FX12: Isometric cube face-by-face crystallization animation for newly installed/imported instances. */
+@layer primitives {
+.vx-instance-identity[data-crystallize="true"] .vx-instance-glyph__face,
+.vx-instance-identity[data-crystallize="true"] .vx-instance-glyph__dot,
+.vx-instance-identity[data-crystallize="true"] .vx-instance-glyph__notch {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.vx-instance-identity[data-crystallize="true"] .vx-instance-glyph__face[data-face="right"] {
+  animation: vx-cube-face-right var(--duration-theme-wave) var(--ease-out) 1 both;
+}
+
+.vx-instance-identity[data-crystallize="true"] .vx-instance-glyph__face[data-face="left"] {
+  animation: vx-cube-face-left var(--duration-theme-wave) var(--ease-out) 1 both;
+}
+
+.vx-instance-identity[data-crystallize="true"] .vx-instance-glyph__face[data-face="top"],
+.vx-instance-identity[data-crystallize="true"] .vx-instance-glyph__notch {
+  animation: vx-cube-face-top var(--duration-theme-wave) var(--ease-out) 1 both;
+}
+
+.vx-instance-identity[data-crystallize="true"] .vx-instance-glyph__dot {
+  animation: vx-cube-dots var(--duration-theme-wave) var(--ease-out) 1 both;
+}
+
+@keyframes vx-cube-face-right {
+  0% { opacity: 0; transform: scale(.72); }
+  45%, 100% { opacity: 1; transform: scale(1); }
+}
+
+@keyframes vx-cube-face-left {
+  0%, 15% { opacity: 0; transform: scale(.72); }
+  65%, 100% { opacity: 1; transform: scale(1); }
+}
+
+@keyframes vx-cube-face-top {
+  0%, 30% { opacity: 0; transform: scale(.78); }
+  85%, 100% { opacity: 1; transform: scale(1); }
+}
+
+@keyframes vx-cube-dots {
+  0%, 50% { opacity: 0; }
+  100% { opacity: 1; }
+}
+}
+
+@layer overrides {
+[data-effects="lite"] .vx-instance-identity[data-crystallize="true"] .vx-instance-glyph__face,
+[data-effects="lite"] .vx-instance-identity[data-crystallize="true"] .vx-instance-glyph__dot,
+[data-effects="lite"] .vx-instance-identity[data-crystallize="true"] .vx-instance-glyph__notch {
+  animation: vx-cube-lite-fade var(--duration-fast) var(--ease-out) 1 both;
+}
+
+@keyframes vx-cube-lite-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+[data-motion="static"] .vx-instance-identity[data-crystallize="true"] .vx-instance-glyph__face,
+[data-motion="static"] .vx-instance-identity[data-crystallize="true"] .vx-instance-glyph__dot,
+[data-motion="static"] .vx-instance-identity[data-crystallize="true"] .vx-instance-glyph__notch,
+[data-reduced-motion="true"] .vx-instance-identity[data-crystallize="true"] .vx-instance-glyph__face,
+[data-reduced-motion="true"] .vx-instance-identity[data-crystallize="true"] .vx-instance-glyph__dot,
+[data-reduced-motion="true"] .vx-instance-identity[data-crystallize="true"] .vx-instance-glyph__notch,
+[data-high-contrast="true"] .vx-instance-identity[data-crystallize="true"] .vx-instance-glyph__face,
+[data-high-contrast="true"] .vx-instance-identity[data-crystallize="true"] .vx-instance-glyph__dot,
+[data-high-contrast="true"] .vx-instance-identity[data-crystallize="true"] .vx-instance-glyph__notch {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce), (forced-colors: active) {
+  .vx-instance-identity[data-crystallize="true"] .vx-instance-glyph__face,
+  .vx-instance-identity[data-crystallize="true"] .vx-instance-glyph__dot,
+  .vx-instance-identity[data-crystallize="true"] .vx-instance-glyph__notch {
+    animation: none;
+  }
+}
+}

@@ -38,6 +38,7 @@ export function InstanceCard({
   instance,
   selected = false,
   running = false,
+  crystallizing = false,
   onOpen,
   onLaunch,
   layoutOrder,
@@ -45,6 +46,7 @@ export function InstanceCard({
   instance: Instance;
   selected?: boolean;
   running?: boolean;
+  crystallizing?: boolean;
   onOpen: () => void;
   onLaunch: () => void;
   layoutOrder?: string;
@@ -85,7 +87,7 @@ export function InstanceCard({
       >
         <span className="vx-instance-card__identity">
           <InstanceIdentity name={instance.name} identity={instance.id} iconPath={instance.iconPath}
-            loader={instance.loader} versionId={instance.versionId} />
+            loader={instance.loader} versionId={instance.versionId} crystallize={crystallizing} />
         </span>
         <span className="vx-instance-card__information">
           <span className="vx-instance-card__name" title={instance.name}>{instance.name}</span>
