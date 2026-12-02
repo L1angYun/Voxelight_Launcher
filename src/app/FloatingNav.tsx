@@ -19,6 +19,7 @@ import { WindowChrome } from "./WindowChrome";
 import { useAppearance } from "./AppearanceProvider";
 import { GlassSurface } from "../visual/glass/GlassSystem";
 import { clamp, jellyMatrix, Spring } from "../visual/glass/jelly";
+import { LensTrail } from "../visual/lattice/LensTrail";
 import { MOTION } from "../design/motion";
 import { ICON } from "../design/icons";
 import "./shell.css";
@@ -542,6 +543,12 @@ export function FloatingNav({
           staticMotion={staticMotion}
           dragging={dragPage !== undefined}
           pressRef={pressRef}
+        />
+        <LensTrail
+          activeId={page}
+          orderedIds={items.map((item) => item.id)}
+          itemRefs={itemRefs}
+          enabled={!staticMotion}
         />
         <div className="vx-floating-nav__group">{group("primary").map(renderItem)}</div>
         {group("utility").length ? <div className="vx-floating-nav__group vx-floating-nav__group--utility">{group("utility").map(renderItem)}</div> : null}
