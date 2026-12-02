@@ -215,6 +215,12 @@ input, textarea, [contenteditable="true"] { user-select: text; }
   .vx-window-chrome__controls { padding-left: var(--space-half); }
 }
 .vx-app-body:has(> .world-scene[data-world-material="solid"]) .vx-window-chrome__bar, [data-effects="lite"] .vx-window-chrome__bar { background: var(--surface-bar); }
+.vx-app-body[data-scenic="true"] > .vx-window-chrome,
+.vx-app-body[data-scenic="true"] > .vx-app-main {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--duration-slow) var(--ease-out);
+}
 }
 @layer overrides {
 /* WP-FX4 (Trap 3): a global duration reset cannot stop a scroll timeline, so
@@ -237,10 +243,16 @@ input, textarea, [contenteditable="true"] { user-select: text; }
 
 [data-reduced-motion="true"] .vx-floating-nav__item,
 [data-effects="lite"] .vx-floating-nav__item { transition-property: color, background-color; }
+[data-reduced-motion="true"] .vx-app-body[data-scenic="true"] > .vx-window-chrome,
+[data-reduced-motion="true"] .vx-app-body[data-scenic="true"] > .vx-app-main,
+[data-effects="lite"] .vx-app-body[data-scenic="true"] > .vx-window-chrome,
+[data-effects="lite"] .vx-app-body[data-scenic="true"] > .vx-app-main { transition: none; }
 [data-reduced-motion="true"] .vx-floating-nav__indicator,
 [data-effects="lite"] .vx-floating-nav__indicator { will-change: auto; }
 @media (prefers-reduced-motion: reduce) {
   .vx-floating-nav__item { transition-property: color, background-color; }
+  .vx-app-body[data-scenic="true"] > .vx-window-chrome,
+  .vx-app-body[data-scenic="true"] > .vx-app-main { transition: none; }
   .vx-floating-nav__indicator { will-change: auto; }
 }
 @media (prefers-reduced-transparency: reduce) {

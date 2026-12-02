@@ -25,6 +25,10 @@
       "f1": "F1"
     }
   },
+  "scenic": {
+    "enter": "Scenic view",
+    "exit": "Press Esc or click anywhere to return"
+  },
   "palette": {
     "title": "Command palette",
     "description": "Jump to any view, instance, or quick launcher action.",

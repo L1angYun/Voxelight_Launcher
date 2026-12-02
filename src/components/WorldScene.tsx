@@ -23,6 +23,7 @@ export interface WorldSceneProps {
   className?: string; paused?: boolean; effects?: EffectsLevel; reducedMotion?: boolean;
   ambientTint?: string;
   homeCommitted?: boolean;
+  scenic?: boolean;
   onHomeAnchorFrame?: () => void;
 }
 function rgb(value: string, fallback: RGB): RGB {
@@ -137,7 +138,7 @@ export function WorldScene(props: WorldSceneProps) {
     let hoverSuppressUntil = 0;
     let held: { id: number; start: number; x: number; y: number; moved: number } | null = null;
     let budget = createFrameBudget(16.7);
-    const userInputs = () => ({ phase: current.current.phase, fraction: current.current.fraction, page: current.current.page, scene: current.current.scene, material: current.current.material });
+    const userInputs = () => ({ phase: current.current.phase, fraction: current.current.fraction, page: current.current.page, scene: current.current.scene, material: current.current.material, scenic: Boolean(current.current.scenic) });
     const requestedInputs = () => ({ ...userInputs(), material: !renderer?.capabilities.floatTargets || tier?.forceSolid ? "solid" as WorldMaterial : current.current.material });
     const director = createWorldDirector(userInputs());
     let lastFrame = director.step(0, performance.now());
@@ -546,6 +547,10 @@ export function WorldScene(props: WorldSceneProps) {
         if (lost) return;
         publish(lastFrame); start(); return;
       }
+      if (current.current.scenic && !introRunning && lastDraw !== null && now - lastDraw < 33) {
+        start();
+        return;
+      }
       paint(now, lastDraw === null ? 0 : Math.max(0, Math.min(.05, (now - lastDraw) / 1000)), true);
       start();
     }
@@ -604,7 +609,7 @@ export function WorldScene(props: WorldSceneProps) {
       const reducedMotion = Boolean(input.reducedMotion || reduce?.matches || html.dataset.reducedMotion === "true");
       const highContrast = Boolean(contrast?.matches || forced?.matches || html.dataset.highContrast === "true");
       const nextPalette = palette(input.ambientTint), paletteKey = JSON.stringify(nextPalette);
-      const key = JSON.stringify([input.phase, input.fraction, input.page, input.scene, input.material, input.paused, input.ambientTint, input.homeCommitted, effects, reducedMotion, highContrast, document.hidden, visible, lost, Boolean(fine?.matches)]);
+      const key = JSON.stringify([input.phase, input.fraction, input.page, input.scene, input.material, input.paused, input.ambientTint, input.homeCommitted, input.scenic, effects, reducedMotion, highContrast, document.hidden, visible, lost, Boolean(fine?.matches)]);
       if (!force && key === lastKey && paletteKey === lastPalette) return;
       const launchStarted = previousPhase === "idle" && input.phase === "preparing";
       const phaseReturnedIdle = previousPhase !== "idle" && input.phase === "idle";

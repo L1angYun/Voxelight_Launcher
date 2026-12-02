@@ -38,6 +38,7 @@ import { navigationRegistry } from "./registry";
 import { useShortcuts, shortcutPages } from "./useShortcuts";
 import { ShortcutHelp } from "./ShortcutHelp";
 import { CommandPalette, type CommandPaletteItem } from "../components/ui/CommandPalette";
+import { ScenicOverlay } from "../components/ui/ScenicOverlay";
 import { FirstRunTour } from "./FirstRunTour";
 import { FileDropProvider, useFileDrop, type DroppedFiles } from "./FileDropContext";
 import { LeaveGuardProvider, useLeaveGuardController } from "./leaveGuard";
@@ -96,6 +97,7 @@ function AppShellContent() {
   const [assistantSettingsFocus, setAssistantSettingsFocus] = useState<{ tick: number; visit: number } | null>(null);
   const [tourRequested, setTourRequested] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [scenicMode, setScenicMode] = useState(false);
   const [customBackgroundShown, setCustomBackgroundShown] = useState(false);
   const [droppedPackPath, setDroppedPackPath] = useState<string | null>(null);
   const hasLeftHome = useRef(false);
@@ -140,6 +142,12 @@ function AppShellContent() {
     highContrast,
     customBackgroundShown,
   });
+  const scenicAllowed = page === "home" && effects !== "lite" && !highContrast && !customBackgroundShown && world.phase === "idle" && introStage === "off";
+  const scenicActive = scenicMode && scenicAllowed;
+  useEffect(() => {
+    if (!scenicAllowed && scenicMode) setScenicMode(false);
+  }, [scenicAllowed, scenicMode]);
+
   const worldExpectedWithoutIntro = page === "home" && bootstrapped && !introExpected && effects === "full" && !reducedMotion && !highContrast && !customBackgroundShown;
 
   useEffect(() => {
@@ -257,6 +265,13 @@ function AppShellContent() {
         shortcut: [ctrl, "K"],
         onRun: () => lumen.openLumen(),
       }] : []),
+      ...(scenicAllowed ? [{
+        id: "action:scenic",
+        label: t("shell:scenic.enter"),
+        group: t("shell:palette.groups.actions"),
+        keywords: "scenic world view orbit",
+        onRun: () => setScenicMode(true),
+      }] : []),
       {
         id: "action:help",
         label: t("shell:shortcuts.actions.help"),
@@ -267,7 +282,7 @@ function AppShellContent() {
       },
     ];
     return [...pageItems, ...instanceItems, ...actionItems];
-  }, [data.instances, lumen, selectInstance, shortcuts, t]);
+  }, [data.instances, lumen, scenicAllowed, selectInstance, shortcuts, t]);
 
   const handleUnhandledDrop = (files: DroppedFiles) => {
     const key = files.mods.length > 0
@@ -290,7 +305,7 @@ function AppShellContent() {
         navigate("settings");
       }} /> : null}
       {shellReady ? <a className="vx-skip-link" href="#main-content">{t("shell:a11y.skipToContent")}</a> : null}
-      <div className="vx-app-body" data-current-page={page} data-quiet-mode={quietMode === "none" ? undefined : quietMode}>
+      <div className="vx-app-body" data-current-page={page} data-quiet-mode={quietMode === "none" ? undefined : quietMode} data-scenic={scenicActive ? "true" : undefined}>
         <AmbientLayer
           palette={ambientPalette}
           theme={ambientTheme}
@@ -324,6 +339,7 @@ function AppShellContent() {
           paused={customBackgroundShown || quietMode === "unfocused"}
           ambientTint={ambientPalette[0]}
           homeCommitted={homeCommitted}
+          scenic={scenicActive}
           onHomeAnchorFrame={() => setHomeAnchorFrame(true)}
         /> : <div className="world-scene vx-global-scene" aria-hidden="true" data-world-tier="css"
           data-world-bootstrap="pending" data-world-frames="0" data-world-material="solid" data-world-phase={world.phase}
@@ -368,6 +384,7 @@ function AppShellContent() {
         </main> : <div className="vx-bootstrap-state" aria-hidden="true"><LoadingStatus active>{""}</LoadingStatus></div>}
       </div>
       <WindowRim quietMode={quietMode} pulseKey={downloadPulseKey} />
+      <ScenicOverlay active={scenicActive} exitLabel={t("shell:scenic.exit")} onExit={() => setScenicMode(false)} />
       {shellReady ? (
         <>
           <ShortcutHelp

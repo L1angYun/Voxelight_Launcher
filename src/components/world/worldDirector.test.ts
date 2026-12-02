@@ -420,4 +420,25 @@ describe("crystal world director", () => {
     expect(resettled.profile).toBeCloseTo(settledHome.profile, 6);
     expect(resettled.lat).toBeCloseTo(settledHome.lat, 6);
   });
+
+  it("orbits smoothly on idle home when scenic mode is active and never orbits during snap or running", () => {
+    const time = timeline();
+    const base = time.advance(2);
+    expect(base.active).toBe(false);
+
+    time.director.setInputs({ ...initial, scenic: true });
+    const orbiting = time.advance(2);
+    expect(orbiting.active).toBe(true);
+    expect(orbiting.eye[0]).not.toBeCloseTo(base.eye[0], 3);
+
+    expect(time.director.snap().eye).toEqual(base.eye);
+
+    time.director.setInputs({ ...initial, phase: "running", scenic: true });
+    const running = time.advance(.5);
+    expect(running.eye[0]).not.toEqual(orbiting.eye[0]);
+
+    time.director.setInputs({ ...initial, scenic: false });
+    const restored = time.advance(3);
+    for (let i = 0; i < 3; i++) expect(restored.eye[i]).toBeCloseTo(base.eye[i], 2);
+  });
 });

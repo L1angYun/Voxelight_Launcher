@@ -39,7 +39,7 @@ function easeInOut(t: number): number {
 }
 
 export interface WorldInputs {
-  phase: WorldPhase; fraction: number | null; page: WorldPage; scene: WorldSceneId; material: WorldMaterial;
+  phase: WorldPhase; fraction: number | null; page: WorldPage; scene: WorldSceneId; material: WorldMaterial; scenic?: boolean;
 }
 export interface CameraOffset {
   dolly?: number;
@@ -79,6 +79,17 @@ function sceneValues(input: WorldInputs) {
   };
 }
 const approach = (value: number, target: number, amount: number) => Math.abs(value - target) < 1e-6 ? target : value + (target - value) * amount;
+
+/** Computes a gentle sinusoidal idle orbit eye position around the focus target. */
+export function applyScenicOrbit(eye: Vec3, at: Vec3, simTime: number): Vec3 {
+  const dx = eye[0] - at[0];
+  const dz = eye[2] - at[2];
+  const angle = Math.sin(simTime * 0.14) * 0.24;
+  const dy = Math.sin(simTime * 0.09) * 1.4;
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  return [at[0] + dx * cos - dz * sin, eye[1] + dy, at[2] + dx * sin + dz * cos];
+}
 
 export function createWorldDirector(initial: WorldInputs): WorldDirector {
   let inputs = { ...initial };
@@ -247,7 +258,9 @@ export function createWorldDirector(initial: WorldInputs): WorldDirector {
       // camera integrator retain the stall cap below.
       const amount = 1 - Math.exp(-statusDt * 2.4);
       for (const key of scalarKeys) frame[key] = approach(frame[key], target[key], amount);
-      const goalEye = applyDolly(target.eye, target.at, cameraDolly);
+      const baseEye = applyDolly(target.eye, target.at, cameraDolly);
+      const orbiting = Boolean(inputs.scenic) && inputs.phase === "idle" && inputs.page === "home";
+      const goalEye = orbiting ? applyScenicOrbit(baseEye, target.at, frame.simTime + dt) : baseEye;
       for (let index = 0; index < 3; index++) {
         eyeSprings[index].goal = goalEye[index]; atSprings[index].goal = target.at[index];
         advanceSpring(eyeSprings[index], dt, MOTION.camera); advanceSpring(atSprings[index], dt, MOTION.camera);
@@ -301,6 +314,7 @@ export function createWorldDirector(initial: WorldInputs): WorldDirector {
       frame.settled = inputs.phase === "running" && frame.front === frontMax &&
         Math.abs(frame.exposure - .3) < .001 && Math.abs(frame.bloom - .1) < .001 && Math.abs(frame.runDim - .3) < .001 && frame.charge === 0 && frame.flash === 0;
       frame.active = inputs.phase === "running" ? !frame.settled :
+        orbiting ||
         frame.cry > 0 ||
         eyeSprings.some(isMoving) || atSprings.some(isMoving) ||
         clock - compositionAt < 2000 || clock - lastInteraction < 1000;
