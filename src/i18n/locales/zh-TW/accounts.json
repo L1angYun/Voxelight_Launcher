@@ -106,8 +106,14 @@
     "model": "預覽模型",
     "animation": "人物動畫",
     "autoRotate": "自動旋轉",
+    "lighting": "展台布光",
     "reducedMotion": "已遵循系統「減少動態效果」設定，自動動畫與旋轉已暫停，仍可手動調整視角。",
     "urlSource": "線上 URL 造型"
+  },
+  "lighting": {
+    "celadon": "天青晨光",
+    "glaze": "琉璃冷調",
+    "hearth": "篝火暖金"
   },
   "model": {
     "auto": "自動辨識",

@@ -1,0 +1,80 @@
+/* P23: 2.5D isometric dot-lattice pedestal beneath the 3D skin stage. */
+@layer primitives {
+.vx-skin-pedestal {
+  position: absolute;
+  inset: auto 0 var(--space-3);
+  z-index: 0;
+  display: grid;
+  place-items: center;
+  color: var(--info);
+  pointer-events: none;
+  transition: color var(--duration-normal) var(--ease-out);
+}
+
+.vx-skin-pedestal[data-lighting="glaze"] {
+  color: var(--accent-ink);
+}
+
+.vx-skin-pedestal[data-lighting="hearth"] {
+  color: var(--warning);
+}
+
+.vx-skin-pedestal__svg {
+  display: block;
+  width: 176px;
+  height: 76px;
+  overflow: visible;
+}
+
+.vx-skin-pedestal__plane {
+  fill: var(--surface-control);
+  stroke: currentColor;
+  stroke-width: 1;
+  opacity: var(--opacity-decor-strong);
+  transition:
+    fill var(--duration-normal) var(--ease-out),
+    stroke var(--duration-normal) var(--ease-out);
+}
+
+.vx-skin-pedestal__dots {
+  fill: currentColor;
+  opacity: var(--opacity-decor);
+}
+}
+
+@layer overrides {
+[data-effects="lite"] .vx-skin-pedestal,
+[data-effects="lite"] .vx-skin-pedestal__plane,
+[data-motion="static"] .vx-skin-pedestal,
+[data-motion="static"] .vx-skin-pedestal__plane,
+[data-reduced-motion="true"] .vx-skin-pedestal,
+[data-reduced-motion="true"] .vx-skin-pedestal__plane {
+  transition: none;
+}
+
+[data-high-contrast="true"] .vx-skin-pedestal {
+  color: var(--text-primary);
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vx-skin-pedestal,
+  .vx-skin-pedestal__plane {
+    transition: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .vx-skin-pedestal {
+    color: CanvasText;
+    transition: none;
+  }
+  .vx-skin-pedestal__plane {
+    fill: Canvas;
+    stroke: CanvasText;
+  }
+  .vx-skin-pedestal__dots {
+    fill: CanvasText;
+  }
+}
+}

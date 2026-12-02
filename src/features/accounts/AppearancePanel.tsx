@@ -9,6 +9,8 @@ import { useDefaultSkin, type DefaultSkinId } from "../../lib/defaultSkin";
 import { useAppearance } from "../../app/AppearanceProvider";
 import type { PlayerProfile } from "../../lib/playerProfile";
 import { CharacterCanvas, type CharacterAnimation } from "../../visual/character/CharacterCanvas";
+import { SKIN_LIGHTING_ORDER, type SkinLightingPreset } from "../../visual/character/lightingPresets";
+import { SkinPedestal } from "../../components/ui/SkinPedestal";
 import type { SkinModel } from "../../components/skinTexture";
 import { Button, IconButton } from "../../components/ui/Button";
 import { Select } from "../../components/ui/Select";
@@ -45,6 +47,7 @@ export function AppearancePanel({
   const [localModel, setLocalModel] = useState<SkinModel>("auto");
   const [uploadModel, setUploadModel] = useState<"classic" | "slim">(appearance.model === "slim" ? "slim" : "classic");
   const [animation, setAnimation] = useState<CharacterAnimation>("idle");
+  const [lighting, setLighting] = useState<SkinLightingPreset>("celadon");
   const [rotating, setRotating] = useState(true);
   const [resetToken, setResetToken] = useState(0);
   const [urlInput, setUrlInput] = useState("");
@@ -261,30 +264,48 @@ export function AppearancePanel({
         onDragOver={(event) => { event.preventDefault(); }}
         onDrop={handleHtmlDrop}
       >
-        {currentSkin ? (
-          <CharacterCanvas
-            deferMs={tier === "none" ? 0 : MOTION.delay.characterMs}
-            skinUrl={currentSkin}
-            capeUrl={previewMode === "account" ? appearance.capeUrl : null}
-            model={currentModel}
-            interactive
-            autoRotate={rotating && !reducedMotion}
-            animation={reducedMotion ? "none" : animation}
-            resetToken={resetToken}
-            label={t("accounts:preview.canvasLabel")}
-            retryLabel={t("accounts:actions.retryAppearance")}
-            errorLabel={t("accounts:preview.unavailable")}
+        <div className="vx-appearance-preview__viewport" data-lighting={lighting}>
+          {currentSkin ? (
+            <CharacterCanvas
+              deferMs={tier === "none" ? 0 : MOTION.delay.characterMs}
+              skinUrl={currentSkin}
+              capeUrl={previewMode === "account" ? appearance.capeUrl : null}
+              model={currentModel}
+              interactive
+              autoRotate={rotating && !reducedMotion}
+              animation={reducedMotion ? "none" : animation}
+              lighting={lighting}
+              resetToken={resetToken}
+              label={t("accounts:preview.canvasLabel")}
+              retryLabel={t("accounts:actions.retryAppearance")}
+              errorLabel={t("accounts:preview.unavailable")}
+            />
+          ) : (
+            <div className="vx-appearance-placeholder" role="status">
+              <UserRound size={42} strokeWidth={1.3} />
+              <strong>{appearance.loading ? t("accounts:preview.loading") : t("accounts:preview.noAccountSkin")}</strong>
+              {previewMode === "account" && profileError ? <p>{profileError}</p> : null}
+              {previewMode === "account" && profileError ? (
+                <Button variant="ghost" onClick={appearance.refresh}>{t("accounts:actions.retryAppearance")}</Button>
+              ) : null}
+            </div>
+          )}
+          <SkinPedestal lighting={lighting} />
+        </div>
+        <div className="vx-appearance-preview__lighting">
+          <span className="vx-appearance-preview__lighting-label">{t("accounts:preview.lighting")}</span>
+          <Segmented
+            className="vx-appearance-lighting-tabs"
+            semantic="toggle"
+            label={t("accounts:preview.lighting")}
+            value={lighting}
+            onChange={setLighting}
+            options={SKIN_LIGHTING_ORDER.map((preset) => ({
+              value: preset,
+              label: t(`accounts:lighting.${preset}`),
+            }))}
           />
-        ) : (
-          <div className="vx-appearance-placeholder" role="status">
-            <UserRound size={42} strokeWidth={1.3} />
-            <strong>{appearance.loading ? t("accounts:preview.loading") : t("accounts:preview.noAccountSkin")}</strong>
-            {previewMode === "account" && profileError ? <p>{profileError}</p> : null}
-            {previewMode === "account" && profileError ? (
-              <Button variant="ghost" onClick={appearance.refresh}>{t("accounts:actions.retryAppearance")}</Button>
-            ) : null}
-          </div>
-        )}
+        </div>
         <div className="vx-appearance-preview__source">
           <strong>{sourceName}</strong>
           <span>{previewMode === "local" ? t("accounts:preview.localNotice") : t("accounts:preview.accountNotice")}</span>

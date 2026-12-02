@@ -106,8 +106,14 @@
     "model": "미리보기 모델",
     "animation": "미리보기 애니메이션",
     "autoRotate": "자동 회전",
+    "lighting": "무대 조명",
     "reducedMotion": "동작 줄이기가 활성화되어 자동 애니메이션과 회전이 일시정지되었습니다. 수동 카메라 조작은 계속 사용할 수 있습니다.",
     "urlSource": "온라인 URL 스킨"
+  },
+  "lighting": {
+    "celadon": "청자 아침빛",
+    "glaze": "유리 한색",
+    "hearth": "모닥불 난금"
   },
   "model": {
     "auto": "자동",

@@ -106,8 +106,14 @@
     "model": "Modelo de vista previa",
     "animation": "Animación",
     "autoRotate": "Rotación automática",
+    "lighting": "Iluminación del pedestal",
     "reducedMotion": "El movimiento reducido está activado. La animación y la rotación automáticas están pausadas; los controles manuales de cámara siguen activos.",
     "urlSource": "Skin desde URL en línea"
+  },
+  "lighting": {
+    "celadon": "Alba celadón",
+    "glaze": "Esmalte frío",
+    "hearth": "Ámbar de hogar"
   },
   "model": {
     "auto": "Automático",

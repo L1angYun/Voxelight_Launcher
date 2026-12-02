@@ -106,8 +106,14 @@
     "model": "プレビューモデル",
     "animation": "アニメーション",
     "autoRotate": "自動回転",
+    "lighting": "ステージ照明",
     "reducedMotion": "システムの「視覚効果を減らす」設定が有効なため、自動アニメーションと回転を一時停止しています。手動での視点操作は引き続き利用できます。",
     "urlSource": "オンライン URL スキン"
+  },
+  "lighting": {
+    "celadon": "天青の朝光",
+    "glaze": "瑠璃の冷光",
+    "hearth": "焚き火の暖金"
   },
   "model": {
     "auto": "自動",

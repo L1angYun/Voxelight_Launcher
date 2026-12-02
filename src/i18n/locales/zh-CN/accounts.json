@@ -106,8 +106,14 @@
     "model": "预览模型",
     "animation": "人物动画",
     "autoRotate": "自动旋转",
+    "lighting": "展台布光",
     "reducedMotion": "已遵循系统“减少动态效果”设置，自动动画与旋转暂停，仍可手动调整视角。",
     "urlSource": "在线 URL 皮肤"
+  },
+  "lighting": {
+    "celadon": "天青晨光",
+    "glaze": "琉璃冷调",
+    "hearth": "篝火暖金"
   },
   "model": {
     "auto": "自动识别",

@@ -106,8 +106,14 @@
     "model": "Preview model",
     "animation": "Preview animation",
     "autoRotate": "Auto-rotate",
+    "lighting": "Stage lighting",
     "reducedMotion": "Reduced motion is enabled. Automatic animation and rotation are paused; manual camera controls remain available.",
     "urlSource": "Online URL skin"
+  },
+  "lighting": {
+    "celadon": "Celadon dawn",
+    "glaze": "Glaze cool",
+    "hearth": "Hearth amber"
   },
   "model": {
     "auto": "Automatic",

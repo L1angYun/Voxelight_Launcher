@@ -5,6 +5,7 @@ import type { BufferGeometry, Material, Object3D } from "three";
 import { CapeTextureLoader, SkinTextureLoader, type SkinModel } from "../../components/skinTexture";
 import { cn } from "../../lib/utils";
 import { stepHeadAnglesInto, type HeadAngles, type HeadPointer } from "./headTracking";
+import { applySkinLighting, type SkinLightingPreset } from "./lightingPresets";
 import "./character.css";
 
 export type CharacterAnimation = "idle" | "walk" | "run" | "none";
@@ -67,6 +68,7 @@ export function CharacterCanvas({
   resetToken = 0,
   deferMs = 0,
   freeze = false,
+  lighting = "celadon",
 }: {
   skinUrl?: string | null;
   capeUrl?: string | null;
@@ -89,6 +91,8 @@ export function CharacterCanvas({
   /** Keep the last fully loaded frame as a plain 2D image and release the WebGL viewer.
     Used where the scene is static anyway (Lite / reduced motion), so no GPU context stays resident. */
   freeze?: boolean;
+  /** Traditional stage lighting rig for Skin Workshop views. */
+  lighting?: SkinLightingPreset;
 }) {
   const mountRef = useRef<HTMLDivElement>(null);
   const { t } = useTranslation();
@@ -439,6 +443,11 @@ export function CharacterCanvas({
   }, [viewer, shouldAutoRotate, playbackPaused]);
 
   useEffect(() => {
+    if (!viewer || viewer.disposed) return;
+    applySkinLighting(viewer, lighting);
+  }, [viewer, lighting]);
+
+  useEffect(() => {
     if (!resetToken || !viewer || viewer.disposed) return;
     cameraTouched.current = false;
     viewer.playerWrapper.rotation.set(0, -0.28, 0);
@@ -452,12 +461,12 @@ export function CharacterCanvas({
   useEffect(() => {
     // Any change to what the still shows, or leaving the frozen context,
     // rebuilds the live viewer (which recaptures if freeze still applies).
-    const key = JSON.stringify([skinUrl, capeUrl, model, mode]);
+    const key = JSON.stringify([skinUrl, capeUrl, model, mode, lighting]);
     if (!freeze || (stillRef.current && stillRef.current.dataset.stillKey !== key)) {
       stillRef.current = null;
       if (frozen) setFrozen(false);
     }
-  }, [freeze, frozen, skinUrl, capeUrl, model, mode]);
+  }, [freeze, frozen, skinUrl, capeUrl, model, mode, lighting]);
 
   useEffect(() => {
     if (!freeze || frozen || !viewer || viewer.disposed || loading || !capeSettled || error || capeError) return;
@@ -475,10 +484,10 @@ export function CharacterCanvas({
     still.setAttribute("role", "img");
     still.tabIndex = -1;
     still.dataset.characterStill = "true";
-    still.dataset.stillKey = JSON.stringify([skinUrl, capeUrl, model, mode]);
+    still.dataset.stillKey = JSON.stringify([skinUrl, capeUrl, model, mode, lighting]);
     stillRef.current = still;
     setFrozen(true);
-  }, [freeze, frozen, viewer, loading, capeSettled, error, capeError, skinUrl, capeUrl, model, mode]);
+  }, [freeze, frozen, viewer, loading, capeSettled, error, capeError, skinUrl, capeUrl, model, mode, lighting]);
 
   return (
     <div
