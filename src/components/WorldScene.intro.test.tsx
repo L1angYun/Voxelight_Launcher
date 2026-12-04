@@ -108,7 +108,7 @@ it("survives StrictMode setup, creates a 2D wordmark canvas, and plays only once
   expect(container.querySelector(".world-scene__wordmark")).toBeNull();
 });
 
-it("follows the cold-start stage boundaries and ends at 1960 ms", async () => {
+it("follows the cold-start stage boundaries and ends one console span after the console stage paints", async () => {
   await render();
   await frame(0);
   expect(document.documentElement.dataset.worldIntroStage).toBe("word");
@@ -124,7 +124,15 @@ it("follows the cold-start stage boundaries and ends at 1960 ms", async () => {
   await frame(MOTION.intro.consoleStartMs - MOTION.intro.characterStartMs);
   expect(document.documentElement.dataset.worldIntroStage).toBe("console");
 
-  await frame(MOTION.intro.endMs - MOTION.intro.consoleStartMs);
+  // The next frame is the first one after the console stage was painted; the
+  // console's reveal span (endMs - consoleStartMs) is timed from there.
+  const paintFrameMs = 16;
+  const consoleSpanMs = MOTION.intro.endMs - MOTION.intro.consoleStartMs;
+  await frame(paintFrameMs);
+  await frame(consoleSpanMs - 1);
+  expect(document.documentElement.dataset.worldIntroStage).toBe("console");
+
+  await frame(1);
   expect(document.documentElement.dataset.worldIntro).toBe("off");
   expect(document.documentElement.dataset.worldIntroStage).toBeUndefined();
 });
