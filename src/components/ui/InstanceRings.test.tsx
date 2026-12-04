@@ -295,15 +295,17 @@ describe("instance rings styles", () => {
   });
 
   it("stays still across every calm tier", () => {
-    for (const state of [
-      '[data-effects="lite"]',
-      '[data-reduced-motion="true"]',
-      '[data-reduced-transparency="true"]',
-      '[data-high-contrast="true"]',
-      '[data-motion-tier="none"]',
-    ]) {
-      expect(declarations(`${state} .vx-instance-rings__arc`, "animation"), state).toEqual(["none"]);
-    }
+    // Since DL-01 the motion tier is the one source: the draw is keyed to data-drawing,
+    // which InstanceRings sets only in the Full tier, and the "none" tier zeroes the
+    // duration token it uses. No per-attribute override repeats that.
+    const animated: string[] = [];
+    ast.walkDecls("animation", (declaration) => {
+      if (declaration.value.startsWith("vx-instance-rings-draw")) animated.push((declaration.parent as Rule).selector);
+    });
+    expect(animated.length).toBeGreaterThan(0);
+    for (const selector of animated) expect(selector).toContain('[data-drawing="true"]');
+    expect(css).not.toMatch(/\[data-(?:effects="lite"|reduced-motion="true"|reduced-transparency="true"|high-contrast="true"|motion-tier="none")\]\s*\.vx-instance-rings__arc\s*[,{]/);
+    expect(css).toMatch(/vx-instance-rings-draw var\(--duration-[\w-]+\)/);
     expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\)[\s\S]*?\.vx-instance-rings__arc\s*\{\s*animation:\s*none/);
   });
 

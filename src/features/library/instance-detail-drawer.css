@@ -309,10 +309,6 @@
 }
 
 @layer overrides {
-  [data-effects="lite"] .vx-library-stage,
-  [data-reduced-transparency="true"] .vx-library-stage {
-    transition: none;
-  }
   [data-effects="lite"] .vx-library-stage[data-drawer-recessed="true"],
   [data-reduced-transparency="true"] .vx-library-stage[data-drawer-recessed="true"] {
     transform: none;
@@ -326,9 +322,6 @@
     opacity: 0;
     transform: none;
     transition: opacity var(--duration-exit) var(--ease-exit);
-  }
-  .vx-detail-drawer-layer[data-motion-tier="fade"][data-state="open"] > .vx-detail-drawer__scrim {
-    transition: none;
   }
 
   [data-reduced-motion="true"] .vx-library-stage,

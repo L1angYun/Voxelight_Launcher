@@ -55,15 +55,9 @@
 }
 
 @layer overrides {
-  /* Every calm tier keeps the chart readable and never draws it. */
-  [data-effects="lite"] .vx-instance-rings__arc,
-  [data-reduced-motion="true"] .vx-instance-rings__arc,
-  [data-reduced-transparency="true"] .vx-instance-rings__arc,
-  [data-high-contrast="true"] .vx-instance-rings__arc,
-  [data-motion-tier="none"] .vx-instance-rings__arc {
-    animation: none;
-  }
-
+  /* The draw plays only in the Full tier (InstanceRings sets data-drawing there), and the
+     "none" motion tier zeroes its duration; the media query covers the frame before the
+     tier is resolved. */
   @media (prefers-reduced-motion: reduce), (prefers-reduced-transparency: reduce) {
     .vx-instance-rings__arc { animation: none; }
   }
