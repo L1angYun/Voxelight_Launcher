@@ -12,9 +12,14 @@ import { deriveConsolePhase, formatElapsed, formatLaunchStatusMetric, LaunchCons
 import { instanceSummary, minecraftBaseVersion } from "./instanceSummary";
 import { RecentInstances } from "./RecentInstances";
 
-vi.mock("../../app/AppearanceProvider", () => ({ useAppearance: () => ({
-  effects: "full", reducedMotion: false, reducedTransparency: false, highContrast: false,
-}) }));
+const appearanceMock = vi.hoisted(() => ({
+  effects: "full" as "full" | "lite",
+  reducedMotion: false,
+  reducedTransparency: false,
+  highContrast: false,
+}));
+
+vi.mock("../../app/AppearanceProvider", () => ({ useAppearance: () => appearanceMock }));
 vi.mock("../../visual/glass/GlassSystem", () => ({
   GlassSurface: ({ className, children }: { className?: string; children?: ReactNode }) => <div className={className}>{children}</div>,
 }));
@@ -42,6 +47,10 @@ let root: Root;
 let container: HTMLDivElement;
 
 beforeEach(() => {
+  appearanceMock.effects = "full";
+  appearanceMock.reducedMotion = false;
+  appearanceMock.reducedTransparency = false;
+  appearanceMock.highContrast = false;
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
   container = document.createElement("div");
@@ -127,6 +136,89 @@ describe("launch console progress figure", () => {
     await act(async () => vi.advanceTimersByTime(MOTION.launch.outMs - MOTION.launch.inAtMs));
     expect(layer("running")).toBeNull();
     expect(wrap().querySelectorAll("[data-launch-content]")).toHaveLength(1);
+  });
+
+  it("sweeps the 260ms underlying ignition frontier on idle -> preparing with zero empty capsule and zero inline style on launch-wrap", async () => {
+    vi.useFakeTimers();
+    const animateMock = vi.fn((_keyframes: Keyframe[] | PropertyIndexedKeyframes | null, _options?: number | KeyframeAnimationOptions) => ({ cancel: vi.fn() }));
+    Object.defineProperty(HTMLElement.prototype, "animate", {
+      configurable: true,
+      writable: true,
+      value: animateMock,
+    });
+
+    await renderConsole("en-US", {});
+    const wrap = () => container.querySelector<HTMLElement>(".vx-launch-console__launch-wrap")!;
+    const surface = () => wrap().querySelector<HTMLElement>(".vx-launch-console__launch")!;
+    expect(wrap().getAttribute("style")).toBeNull();
+
+    await renderConsole("en-US", { preparing: true, progress: progress(2, 10) });
+    const ignition = surface().querySelector<HTMLElement>(".vx-launch-console__ignition");
+    expect(ignition).not.toBeNull();
+    expect(wrap().getAttribute("style")).toBeNull();
+    expect(surface().style.getPropertyValue("--launch-progress")).toBe("0.2");
+    expect(animateMock).toHaveBeenCalledTimes(1);
+    expect(animateMock.mock.calls[0][1]).toMatchObject({ duration: MOTION.launch.igniteMs, fill: "forwards" });
+
+    // Every checkpoint from 1ms..260ms must keep at least one visible or exiting content layer.
+    const checkpoints = [1, 25, 50, 89, 90, 150, 259, 260];
+    let elapsed = 0;
+    for (const ms of checkpoints) {
+      await act(async () => vi.advanceTimersByTime(ms - elapsed));
+      elapsed = ms;
+      const visibleOrExiting = [...wrap().querySelectorAll<HTMLElement>("[data-launch-content]")]
+        .filter((el) => el.dataset.visibility === "visible" || el.dataset.visibility === "exiting");
+      expect(visibleOrExiting.length, `at ${ms}ms`).toBeGreaterThanOrEqual(1);
+      if (ms < MOTION.launch.igniteMs) {
+        expect(surface().querySelector(".vx-launch-console__ignition"), `at ${ms}ms`).not.toBeNull();
+      }
+      expect(wrap().getAttribute("style")).toBeNull();
+    }
+    expect(surface().querySelector(".vx-launch-console__ignition")).toBeNull();
+  });
+
+  it("skips ignition in lite, reduced-motion, high-contrast and forced-colors modes", async () => {
+    vi.useFakeTimers();
+    for (const patch of [
+      { effects: "lite" as const },
+      { reducedMotion: true },
+      { highContrast: true },
+    ]) {
+      appearanceMock.effects = patch.effects ?? "full";
+      appearanceMock.reducedMotion = patch.reducedMotion ?? false;
+      appearanceMock.highContrast = patch.highContrast ?? false;
+      await renderConsole("en-US", {});
+      await renderConsole("en-US", { preparing: true, progress: progress(1, 10) });
+      expect(container.querySelector(".vx-launch-console__ignition")).toBeNull();
+    }
+
+    appearanceMock.effects = "full";
+    appearanceMock.reducedMotion = false;
+    appearanceMock.highContrast = false;
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query.includes("forced-colors: active"),
+      media: query,
+      addEventListener() {},
+      removeEventListener() {},
+    }));
+    await renderConsole("en-US", {});
+    await renderConsole("en-US", { preparing: true, progress: progress(1, 10) });
+    expect(container.querySelector(".vx-launch-console__ignition")).toBeNull();
+  });
+
+  it("moves overflow clipping inside .vx-launch-console__launch and keeps the ignition layer below content", () => {
+    const wrapCss = declarations(".vx-launch-console__launch-wrap");
+    const launchCss = declarations(".vx-launch-console__launch");
+    const ignitionCss = declarations(".vx-launch-console__ignition");
+    const contentCss = declarations(".vx-launch-console__content");
+    const focusCss = declarations(".vx-launch-console__launch-wrap [data-launch-primary]:focus-visible");
+
+    expect(wrapCss.overflow).toBeUndefined();
+    expect(launchCss.overflow).toBe("hidden");
+    expect(Number(ignitionCss["z-index"])).toBe(1);
+    expect(Number(contentCss["z-index"])).toBe(2);
+    expect(focusCss.outline).toBe("var(--focus-ring)");
+    expect(focusCss["outline-offset"]).toBe("var(--focus-ring-offset)");
   });
 
   it("keeps the cancel button and its focus when preparing turns into starting", async () => {

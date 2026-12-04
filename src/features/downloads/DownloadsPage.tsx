@@ -11,15 +11,19 @@ import { Segmented } from "../../components/ui/Segmented";
 import { ICON } from "../../design/icons";
 import { formatBytes } from "../../i18n/format";
 import { LumenHelpButton } from "../../components/LumenHelpButton";
+import { useMotionTier } from "../../design/useMotionTier";
+import { CompletionFlight } from "../../visual/lattice/CompletionFlight";
 import { TaskList } from "./TaskList";
 import { visibleDownloadTasks, type DownloadTasksModel } from "./useDownloadTasks";
 import "./downloads.css";
 
-export function DownloadsPage({ model, onNavigate }: {
+export function DownloadsPage({ model, onNavigate, onFlightArrive }: {
   model: DownloadTasksModel;
   onNavigate?: (page: "discover" | "library") => void;
+  onFlightArrive?: () => void;
 }) {
   const { t, i18n } = useTranslation();
+  const { tier } = useMotionTier();
   const confirm = useConfirm();
   const {
     active: modelActive, history: modelHistory, rates, busyTaskId, bulkBusy, loading, error,
@@ -190,6 +194,7 @@ export function DownloadsPage({ model, onNavigate }: {
           </section>
         </div>
       ) : null}
+      <CompletionFlight items={visibleTasks} enabled={tier === "full"} onArrive={onFlightArrive} />
     </PageShell>
   );
 }

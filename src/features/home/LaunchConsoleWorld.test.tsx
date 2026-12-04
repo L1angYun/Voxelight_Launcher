@@ -77,3 +77,31 @@ it("keeps a running launch pill's bare area out of the actual world's press and 
   expect(renderer.shock).not.toHaveBeenCalled();
   expect(container.querySelector('.vx-launch-console__launch')?.classList.contains("vx-glass-surface")).toBe(false);
 });
+
+it("triggers ignition beneath the label on idle -> preparing without leaking world press/shock", async () => {
+  const i18n = createLauncherI18n("en-US", "en-US"); await i18n.initPromise;
+  vi.useFakeTimers();
+  async function renderPhase(preparing: boolean) {
+    await act(async () => root.render(<I18nextProvider i18n={i18n}>
+      <WorldScene phase={preparing ? "preparing" : "idle"} fraction={preparing ? 0.25 : null} page="home" scene="horizon" material="lattice" />
+      <LaunchConsole instances={[]} pickerOpen={false} onPickerOpenChange={() => {}} onSelectInstance={() => {}}
+        onLaunch={async () => {}} onStop={async () => {}} onCancel={async () => {}} onOpenFolder={() => {}}
+        busy="" preparing={preparing} running={false}
+        progress={preparing ? { taskId: "launch-1", operation: "launch", versionId: "1.21.1", stage: "assets", completed: 25, total: 100, bytesCompleted: 0, bytesTotal: 0, message: "" } : null} />
+    </I18nextProvider>));
+  }
+  await renderPhase(false);
+  await act(async () => { vi.advanceTimersByTime(2000); });
+  renderer.press.mockClear();
+  renderer.shock.mockClear();
+  await renderPhase(true);
+  const ignition = container.querySelector('.vx-launch-console__launch .vx-launch-console__ignition');
+  expect(ignition).not.toBeNull();
+  renderer.press.mockClear();
+  renderer.shock.mockClear();
+  await tap(container.querySelector('.vx-launch-console__content:not([inert]) .vx-launch-console__preparing')!);
+  expect(renderer.press).not.toHaveBeenCalled();
+  expect(renderer.shock).not.toHaveBeenCalled();
+  await act(async () => { vi.advanceTimersByTime(300); });
+  expect(container.querySelector('.vx-launch-console__ignition')).toBeNull();
+});

@@ -63,6 +63,11 @@ beforeEach(() => {
     addListener: vi.fn(),
     removeListener: vi.fn(),
   }));
+  Object.defineProperty(HTMLElement.prototype, "scrollTo", {
+    configurable: true,
+    writable: true,
+    value: vi.fn(),
+  });
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -200,4 +205,95 @@ it("never renders a completion sweep when a download completes", async () => {
   await update([previousSuccess, task("success", "completed")]);
   expect(container.querySelector(".vx-window-rim")).not.toBeNull();
   expect(pulse()).toBeNull();
+});
+
+describe("download completion ceremony coordination", () => {
+  const makeTask = (id: string, status: string): DownloadTask => ({
+    id, status, kind: "install", target: "26.3", label: "Fixture download", stage: "download",
+    completed: 3, total: 5, bytesCompleted: 25, bytesTotal: 100, message: "",
+    createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:01Z",
+  });
+
+  async function mountFullApp() {
+    const bootstrap = bootstrapPayload();
+    bootstrap.config.effects = "full";
+    mocks.command.mockImplementation(async (name: string) => {
+      if (name === "get_system_appearance") {
+        return { accentColor: "#e66699", animationsEnabled: true, advancedEffectsEnabled: true, locale: "en-US" };
+      }
+      if (name === "bootstrap") return bootstrap;
+      if (name === "list_download_tasks") return { revision: 0, tasks: [] };
+      if (name === "list_running_games") return [];
+      if (name.includes("manifest")) return { latestRelease: "26.3", latestSnapshot: "26.3", versions: [] };
+      if (name === "list_installed_versions") return bootstrap.installedVersions;
+      if (name === "list_instances") return bootstrap.instances;
+      return null;
+    });
+    const { App } = await import("./App");
+    await act(async () => { root.render(<App />); });
+    const receiveTasks = mocks.events.mock.calls.find(([name]) => name === "launcher://tasks")![1];
+    let revision = 0;
+    const update = (tasks: DownloadTask[]) => act(async () => receiveTasks({ revision: ++revision, tasks }));
+    return { update };
+  }
+
+  it("ignores failed or cancelled transitions and pulses WindowRim + Library badge on real completion", async () => {
+    const { update } = await mountFullApp();
+    const pulse = () => container.querySelector(".vx-window-rim__pulse");
+    const libraryButton = () => container.querySelector<HTMLButtonElement>('[data-page="library"]')!;
+    const libraryBadge = () => libraryButton().querySelector(".vx-floating-nav__count");
+
+    // Start two tasks, then fail and cancel them — must NOT trigger ceremony.
+    await update([makeTask("t-fail", "running"), makeTask("t-cancel", "queued")]);
+    await update([makeTask("t-fail", "failed"), makeTask("t-cancel", "cancelled")]);
+    expect(pulse()).toBeNull();
+    expect(libraryBadge()).toBeNull();
+    expect(libraryButton().dataset.arrivalPulse).toBeUndefined();
+
+    // Real running -> completed off Downloads triggers at 0ms.
+    await update([makeTask("t-ok-1", "running")]);
+    await update([makeTask("t-ok-1", "completed")]);
+    expect(pulse()).not.toBeNull();
+    expect(libraryBadge()?.textContent).toBe("1");
+    expect(libraryButton().dataset.arrivalPulse).toBe("true");
+
+    // Cooldown (< 800ms): still increments unseen badge count, without re-triggering pulse.
+    const pulseElBefore = pulse();
+    await act(async () => { vi.advanceTimersByTime(200); });
+    await update([makeTask("t-ok-1", "completed"), makeTask("t-ok-2", "running")]);
+    await update([makeTask("t-ok-1", "completed"), makeTask("t-ok-2", "completed")]);
+    expect(libraryBadge()?.textContent).toBe("2");
+    expect(pulse()).toBe(pulseElBefore);
+
+    // Navigating to Library clears unseen count.
+    await act(async () => { libraryButton().click(); });
+    await act(async () => { await Promise.resolve(); });
+    expect(libraryBadge()).toBeNull();
+  });
+
+  it("delays arrival pulse and WindowRim sweep by 380ms when on the Downloads page in Full mode", async () => {
+    const { update } = await mountFullApp();
+    const pulse = () => container.querySelector(".vx-window-rim__pulse");
+    const libraryButton = () => container.querySelector<HTMLButtonElement>('[data-page="library"]')!;
+    const libraryBadge = () => libraryButton().querySelector(".vx-floating-nav__count");
+
+    await act(async () => { container.querySelector<HTMLButtonElement>('[data-page="downloads"]')!.click(); });
+    await act(async () => { await Promise.resolve(); });
+
+    await update([makeTask("t-dl", "running")]);
+    await update([makeTask("t-dl", "completed")]);
+
+    expect(pulse()).toBeNull();
+    expect(libraryBadge()).toBeNull();
+    expect(libraryButton().dataset.arrivalPulse).toBeUndefined();
+
+    await act(async () => { vi.advanceTimersByTime(379); });
+    expect(pulse()).toBeNull();
+    expect(libraryBadge()).toBeNull();
+
+    await act(async () => { vi.advanceTimersByTime(1); });
+    expect(pulse()).not.toBeNull();
+    expect(libraryBadge()?.textContent).toBe("1");
+    expect(libraryButton().dataset.arrivalPulse).toBe("true");
+  });
 });

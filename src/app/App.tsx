@@ -32,7 +32,7 @@ import { ErrorBanner } from "../components/ui/ErrorSurface";
 import { WindowRim } from "../components/ui/WindowRim";
 import { StorageRecoveryNotice } from "./StorageRecoveryNotice";
 import { PageErrorBoundary } from "./PageErrorBoundary";
-import { pageVariants } from "../design/motion";
+import { MOTION, pageVariants } from "../design/motion";
 import { useMotionTier } from "../design/useMotionTier";
 import { navigationRegistry } from "./registry";
 import { useShortcuts, shortcutPages } from "./useShortcuts";
@@ -112,6 +112,14 @@ function AppShellContent() {
   const hasLeftHome = useRef(false);
   const mainRef = useRef<HTMLElement>(null);
   const downloadTasks = useDownloadTasks();
+  const downloadTaskList = Array.isArray(downloadTasks?.tasks) ? downloadTasks.tasks : [];
+  const { tier } = useMotionTier();
+  const [downloadPulseKey, setDownloadPulseKey] = useState(0);
+  const [libraryArrivalKey, setLibraryArrivalKey] = useState(0);
+  const [libraryUnseenCount, setLibraryUnseenCount] = useState(0);
+  const prevTaskStatusesRef = useRef<Map<string, string>>(new Map());
+  const lastCompletionPulseAtRef = useRef(-Infinity);
+  const completionTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
   const { bootstrapped, bootstrapFailed, data, reload, run, selectInstance, selectedInstance, selectVersion, activeAccount, accountAppearance, config, preparing, progress, running, gamePid } = useLauncher();
   const lumen = useLumen();
   const world = useMemo(() => deriveWorldState({ preparing, progress, running, gamePid }), [preparing, progress, running, gamePid]);
@@ -133,6 +141,64 @@ function AppShellContent() {
   });
   const scenicAllowed = page === "home" && effects !== "lite" && !highContrast && !customBackgroundShown && world.phase === "idle" && introStage === "off";
   const scenicActive = scenicMode && scenicAllowed;
+  const pageRef = useRef(page);
+  pageRef.current = page;
+  const tierRef = useRef(tier);
+  tierRef.current = tier;
+  const quietModeRef = useRef(quietMode);
+  quietModeRef.current = quietMode;
+  const scenicActiveRef = useRef(scenicActive);
+  scenicActiveRef.current = scenicActive;
+
+  useEffect(() => {
+    const timers = completionTimersRef.current;
+    return () => {
+      for (const timer of timers) clearTimeout(timer);
+      timers.clear();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (page === "library") setLibraryUnseenCount(0);
+  }, [page]);
+
+  useEffect(() => {
+    const prevStatuses = prevTaskStatusesRef.current;
+    let newlyCompletedCount = 0;
+    for (const task of downloadTaskList) {
+      const prevStatus = prevStatuses.get(task.id);
+      if ((prevStatus === "running" || prevStatus === "queued") && task.status === "completed") {
+        newlyCompletedCount += 1;
+      }
+    }
+    prevTaskStatusesRef.current = new Map(downloadTaskList.map((task) => [task.id, task.status]));
+    if (newlyCompletedCount === 0) return;
+
+    const deliverCompletion = (count: number) => {
+      if (pageRef.current !== "library") {
+        setLibraryUnseenCount((current) => current + count);
+      }
+      if (tierRef.current === "full" && quietModeRef.current === "none" && !scenicActiveRef.current) {
+        const now = performance.now();
+        if (now - lastCompletionPulseAtRef.current >= 800) {
+          lastCompletionPulseAtRef.current = now;
+          setLibraryArrivalKey((current) => current + 1);
+          setDownloadPulseKey((current) => current + 1);
+        }
+      }
+    };
+
+    if (pageRef.current === "downloads" && tierRef.current === "full") {
+      const delayMs = Math.max(0, MOTION.flightMs - 40);
+      const timer = setTimeout(() => {
+        completionTimersRef.current.delete(timer);
+        deliverCompletion(newlyCompletedCount);
+      }, delayMs);
+      completionTimersRef.current.add(timer);
+    } else {
+      deliverCompletion(newlyCompletedCount);
+    }
+  }, [downloadTaskList]);
   useEffect(() => {
     if (!scenicAllowed && scenicMode) setScenicMode(false);
   }, [scenicAllowed, scenicMode]);
@@ -387,6 +453,8 @@ function AppShellContent() {
           onNavigate={navigate}
           implemented={implementedPages}
           activeTaskCount={downloadTasks.activeCount}
+          libraryBadgeCount={libraryUnseenCount}
+          libraryArrivalKey={libraryArrivalKey}
           accountName={activeAccount?.username}
           accountSkinUrl={accountAppearance.skinUrl}
         /> : null}
@@ -395,7 +463,7 @@ function AppShellContent() {
           {bootstrapFailed ? <ErrorBanner className="vx-bootstrap-error" message={t("common:errors.bootstrapFailed")}
             actions={<Button size="sm" onClick={() => void run("bootstrap", reload)}>{t("common:actions.retry")}</Button>} /> : null}
           <AnimatePresence mode="wait" initial={false} custom={direction}
-            onExitComplete={() => mainRef.current?.scrollTo({ top: 0, behavior: "auto" })}>
+            onExitComplete={() => mainRef.current?.scrollTo?.({ top: 0, behavior: "auto" })}>
           <PageStage key={visit} page={page} direction={direction} firstHome={page === "home" && !hasLeftHome.current}>
           <PageErrorBoundary
             page={page}
@@ -423,7 +491,7 @@ function AppShellContent() {
           </AnimatePresence>
         </main> : <div className="vx-bootstrap-state" aria-hidden="true"><LoadingStatus active>{""}</LoadingStatus></div>}
       </div>
-      <WindowRim quietMode={quietMode} />
+      <WindowRim quietMode={quietMode} pulseKey={downloadPulseKey} />
       <ScenicOverlay active={scenicActive} exitRef={scenicExit} exitLabel={t("shell:scenic.exit")} onExit={() => setScenicMode(false)} />
       {shellReady ? (
         <>

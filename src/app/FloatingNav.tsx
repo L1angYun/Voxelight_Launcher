@@ -19,6 +19,7 @@ import { WindowChrome } from "./WindowChrome";
 import { useAppearance } from "./AppearanceProvider";
 import { GlassSurface } from "../visual/glass/GlassSystem";
 import { clamp, jellyMatrix, Spring } from "../visual/glass/jelly";
+import { LensTrail } from "../visual/lattice/LensTrail";
 import { MOTION } from "../design/motion";
 import { ICON } from "../design/icons";
 import "./shell.css";
@@ -319,6 +320,8 @@ export function FloatingNav({
   onNavigate,
   implemented,
   activeTaskCount = 0,
+  libraryBadgeCount = 0,
+  libraryArrivalKey = 0,
   accountName,
   accountSkinUrl,
 }: {
@@ -327,6 +330,8 @@ export function FloatingNav({
   onNavigate: (page: NavigationPage) => void;
   implemented: ReadonlySet<NavigationPage>;
   activeTaskCount?: number;
+  libraryBadgeCount?: number;
+  libraryArrivalKey?: number;
   accountName?: string;
   accountSkinUrl?: string;
 }) {
@@ -337,6 +342,7 @@ export function FloatingNav({
   const pressRef = useRef<(pressed: boolean) => void>(() => {});
   const [hoveredPage, setHoveredPage] = useState<NavigationPage>();
   const [dragPage, setDragPage] = useState<NavigationPage>();
+  const [libraryArrivalPulsing, setLibraryArrivalPulsing] = useState(false);
   const dragRef = useRef<{
     pointerId: number;
     startX: number;
@@ -345,13 +351,45 @@ export function FloatingNav({
   } | null>(null);
   const suppressClickRef = useRef(false);
   const suppressClickTimer = useRef<number | null>(null);
+  const prevLibraryArrivalKeyRef = useRef(0);
+  const libraryArrivalTimerRef = useRef<number | null>(null);
   const items = navigationRegistry.enabled({}).filter((item) => implemented.has(item.id as NavigationPage));
   const group = (placement: NavigationPlacement) => items.filter((item) => item.placement === placement);
   const staticMotion = reducedMotion || reducedTransparency || highContrast || effects === "lite";
 
   useEffect(() => () => {
     if (suppressClickTimer.current !== null) window.clearTimeout(suppressClickTimer.current);
+    if (libraryArrivalTimerRef.current !== null) {
+      window.clearTimeout(libraryArrivalTimerRef.current);
+      libraryArrivalTimerRef.current = null;
+    }
   }, []);
+
+  useEffect(() => {
+    const prevKey = prevLibraryArrivalKeyRef.current;
+    prevLibraryArrivalKeyRef.current = libraryArrivalKey;
+    const mediaSuppressed = typeof window !== "undefined" && typeof window.matchMedia === "function"
+      && (
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches
+        || window.matchMedia("(forced-colors: active)").matches
+      );
+    if (staticMotion || mediaSuppressed) {
+      if (libraryArrivalTimerRef.current !== null) {
+        window.clearTimeout(libraryArrivalTimerRef.current);
+        libraryArrivalTimerRef.current = null;
+      }
+      setLibraryArrivalPulsing(false);
+      return;
+    }
+    if (libraryArrivalKey > 0 && libraryArrivalKey > prevKey) {
+      if (libraryArrivalTimerRef.current !== null) window.clearTimeout(libraryArrivalTimerRef.current);
+      setLibraryArrivalPulsing(true);
+      libraryArrivalTimerRef.current = window.setTimeout(() => {
+        libraryArrivalTimerRef.current = null;
+        setLibraryArrivalPulsing(false);
+      }, MOTION.duration.enter * 1000);
+    }
+  }, [libraryArrivalKey, staticMotion]);
 
   function pageAtPointer(clientX: number, clientY: number): NavigationPage | undefined {
     const nav = navRef.current;
@@ -461,7 +499,9 @@ export function FloatingNav({
     const active = id === page;
     const activityLabel = id === "downloads" && activeTaskCount > 0
       ? ` ${t("downloads:activeCount", { count: activeTaskCount })}`
-      : "";
+      : id === "library" && libraryBadgeCount > 0
+        ? ` (${libraryBadgeCount})`
+        : "";
     return (
       <button
         key={item.id}
@@ -478,6 +518,7 @@ export function FloatingNav({
         )}
         data-page={id}
         data-tour-anchor={id}
+        data-arrival-pulse={id === "library" && libraryArrivalPulsing && !staticMotion ? "true" : undefined}
         aria-current={active ? "page" : undefined}
         aria-label={`${t(item.labelKey)}${activityLabel}`}
         title={id === "accounts" && accountName ? `${t(item.labelKey)}: ${accountName}` : t(item.labelKey)}
@@ -502,9 +543,10 @@ export function FloatingNav({
       >
         {id === "accounts" ? (
           <span className="vx-floating-nav__avatar" aria-hidden="true"><PlayerAvatar skinUrl={accountSkinUrl} username={accountName} size={ICON.lg} /></span>
-        ) : <Icon size={ICON.md} aria-hidden="true" />}
+        ) : <Icon key={id === "library" ? libraryArrivalKey : undefined} size={ICON.md} aria-hidden="true" />}
         <span className="vx-floating-nav__label">{t(item.labelKey)}</span>
         {id === "downloads" && activeTaskCount > 0 ? <span className="vx-floating-nav__count" aria-hidden="true">{activeTaskCount}</span> : null}
+        {id === "library" && libraryBadgeCount > 0 ? <span className="vx-floating-nav__count" aria-hidden="true">{libraryBadgeCount}</span> : null}
       </button>
     );
   };
@@ -537,6 +579,13 @@ export function FloatingNav({
           }
         }}
       >
+        <LensTrail
+          activeId={page}
+          orderedIds={items.map((item) => item.id)}
+          itemRefs={itemRefs}
+          navRef={navRef}
+          enabled={!staticMotion}
+        />
         <JellyNavigationIndicator
           activeId={dragPage ?? page}
           itemRefs={itemRefs}
