@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Terrain and lighting algorithms ported from the approved crystal-world concept.
+import { GLYPH_PATH } from "./glyphConstellation";
+
+// A GLSL float literal (GLSL ES has no implicit int-to-float conversion).
+const glslFloat = (value: number) => (Number.isInteger(value) ? value.toFixed(1) : String(value));
 const NOISE = `
 float hash(vec2 p) {
   p = fract(p * vec2(123.34, 456.21));
@@ -91,9 +95,10 @@ export const SIMULATION_FRAGMENT = `#version 300 es
 precision highp float;
 layout(location=0) out vec4 oP;
 layout(location=1) out vec4 oV;
-uniform sampler2D uPos, uVel, uField;
+uniform sampler2D uPos, uVel, uField, uGlyph;
 uniform float uN, uS, uSpan, uTime, uDt, uInitialize;
 uniform float uMorphStart, uMorphDur, uTransit, uMeltP, uPtrOn, uShockT, uRing;
+uniform float uGlyphActive, uGlyphPull, uGlyphGlow, uGlyphDrop;
 uniform vec2 uOffset, uPtr, uPtrVel, uMeltAtP, uShockAt, uOriginP;
 float rnd(vec2 p) {
   p = fract(p * vec2(443.897, 441.423)); p += dot(p, p.yx + 19.19);
@@ -103,6 +108,23 @@ vec3 abc(vec3 p, float t) {
   return vec3(sin(p.z + t * .13) + .43 * cos(p.y - t * .11),
     .7 * sin(p.x + t * .07) + cos(p.z + t * .05),
     .43 * sin(p.y - t * .09) + .7 * cos(p.x + t * .12));
+}
+// FX-12: a glyph particle's wall-clock flight from its terrain home to its glyph target and
+// back (mirrored by glyphPathPosition() in glyphConstellation.ts). It reads only the director's
+// envelope (g: gather fraction, f: fall fraction), never uDt, so the glyph locks exactly on its
+// targets at the same moment at any frame rate and holds still through the whole hold.
+vec3 glyphPath(vec3 home, vec3 target, float seed, float seed2, float g, float f) {
+  float s = clamp((g - seed * ${glslFloat(GLYPH_PATH.departSpread)}) / ${glslFloat(GLYPH_PATH.travel)}, 0., 1.);
+  float u = 1. - s;
+  float e = 1. - u * u * u * (4. - 3. * u);
+  vec3 p = mix(home, target, e);
+  p.y += (${glslFloat(GLYPH_PATH.lift)} + ${glslFloat(GLYPH_PATH.liftSpread)} * seed2) * 4. * e * (1. - e);
+  if (f > 0.) {
+    float sink = ${glslFloat(GLYPH_PATH.sink)} * smoothstep(0., ${glslFloat(GLYPH_PATH.sinkSpan)}, f);
+    float start = ${glslFloat(GLYPH_PATH.returnStart)} + ${glslFloat(GLYPH_PATH.returnSpread)} * seed;
+    p = mix(target - vec3(0., sink, 0.), home, smoothstep(start, start + ${glslFloat(GLYPH_PATH.returnSpan)}, f));
+  }
+  return p;
 }
 void main() {
   ivec2 id = ivec2(gl_FragCoord.xy);
@@ -142,10 +164,28 @@ void main() {
     float e = exp(-pow((length(site - uOriginP) - uRing) / 3.2, 2.));
     acc.y += e * 360. * (.4 + seed);
   }
+  vec3 P0 = P.xyz;
   vec3 velocity = (V.xyz + acc * uDt) * exp(-6.5 * uDt);
   P.xyz += velocity * uDt;
-  P.w = 0.;
-  oP = P; oV = vec4(velocity, hf);
+  float gAlpha = 0., gHot = 0.;
+  int gStride = max(1, int(uS) / 32);
+  if (uGlyphActive > .5 && id.x % gStride == gStride / 2 && id.y % gStride == gStride / 2) {
+    vec4 gTarget = texelFetch(uGlyph, clamp(id / gStride, ivec2(0), ivec2(31)), 0);
+    if (gTarget.w > .001) {
+      // The path owns the particle from gather to the end of the fall; an interrupt (pull 0)
+      // hands it straight back to the terrain spring with the path's own velocity.
+      float control = smoothstep(0., ${glslFloat(GLYPH_PATH.controlRamp)}, uGlyphPull);
+      if (control > 0.) {
+        vec3 held = mix(P.xyz, glyphPath(terrain, gTarget.xyz, seed, seed2, uGlyphPull, uGlyphDrop), control);
+        if (uDt > 0.) velocity = (held - P0) / uDt;
+        P.xyz = held;
+      }
+      gAlpha = clamp(uGlyphGlow * gTarget.w, 0., 1.);
+      gHot = clamp(uGlyphGlow * (smoothstep(.35, .95, gTarget.w) * .48 + .12), 0., 1.);
+    }
+  }
+  P.w = gAlpha;
+  oP = P; oV = vec4(velocity, max(hf, gHot));
 }`;
 
 export const POINT_VERTEX = `#version 300 es
@@ -215,9 +255,14 @@ void main() {
     float targetCss = mix(mix(1.5, 1., distT) * (1. + .4 * crest), 3.5, 1. - crisp);
     float snappedPx = mix(max(1., floor(targetCss * uDpr + .5)), targetCss * uDpr, 1. - crisp);
     float lightAlpha = mix(hazeInk, dotInk, crisp) * shade * uRunDim * uPointGain;
-    vSoft = 1. - crisp;
-    vAlpha = clamp(lightAlpha, 0., .85) * uLat;
-    vHot = clamp(V.w * .45, 0., 1.);
+    // FX-12 glyph dots: both tones are the same pixel-snapped dot (like the icon's equal cells)
+    // and differ only in ink and tint; the dots shrink as the glyph fades in and out.
+    float glyphMix = smoothstep(.02, .12, P.w);
+    float glyphPx = max(1., floor(mix(1.6, 3.8, smoothstep(.04, .4, P.w)) * uDpr + .5));
+    float glyphAlpha = (.55 + .4 * P.w) * uRunDim * uPointGain;
+    vSoft = (1. - crisp) * (1. - glyphMix);
+    vAlpha = mix(clamp(lightAlpha, 0., .85), clamp(glyphAlpha, 0., .92), glyphMix) * uLat;
+    vHot = clamp(V.w * mix(.45, .75, glyphMix), 0., 1.);
     if (uFront > 0.) {
       float bandW = max(uBand, .5);
       float bandMask = (1. - smoothstep(bandW * 1.5, bandW * 2., abs(d0 - uFront))) * smoothstep(uThaw - bandW, uThaw, d0);
@@ -227,9 +272,12 @@ void main() {
     if (clipPos.w > 0. && crisp > .5) {
       vec2 snappedNdc = (floor((ndc0 * .5 + .5) * devSize + .5) / devSize) * 2. - 1.;
       clipPos.xy = snappedNdc * clipPos.w;
+    } else if (clipPos.w > 0. && glyphMix > .5) {
+      vec2 snappedNdc = (floor((ndc0 * .5 + .5) * devSize + .5) / devSize) * 2. - 1.;
+      clipPos.xy = snappedNdc * clipPos.w;
     }
     gl_Position = clipPos;
-    gl_PointSize = snappedPx;
+    gl_PointSize = mix(snappedPx, glyphPx, glyphMix);
   } else {
     vAlpha = mix(darkAlpha, .95, P.w) * uLat;
     vHot = darkHot;

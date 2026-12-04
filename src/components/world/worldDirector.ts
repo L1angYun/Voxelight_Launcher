@@ -4,6 +4,14 @@ import { LIST_CAM, WORLD_PRESETS } from "./presets";
 import type { WorldMaterial, WorldPage, WorldPhase, WorldSceneId } from "./types";
 import { createSpring, advanceSpring, isMoving, snapSpring } from "../../visual/glass/jelly";
 import { MOTION } from "../../design/motion";
+import type { InstanceIconFamily } from "../InstanceIconTiles";
+import {
+  GLYPH_TIMING,
+  IDLE_GLYPH_FRAME,
+  evaluateGlyphEnvelope,
+  type GlyphPhase,
+  type WorldGlyphFrame,
+} from "./glyphConstellation";
 
 export const FRONT_MAX = 165;
 const FRONT_START = MOTION.world.frontStart;
@@ -50,12 +58,15 @@ export interface WorldFrame {
   exposure: number; fogD: number; bloom: number; horizon: number; runDim: number; dim: number;
   front: number; frontMax: number; cry: number; thaw: number; charge: number; timeScale: number; simTime: number; ring: number;
   morph: { start: number; dur: number; toWord: boolean; fromWord: boolean; transit: number };
+  glyph: WorldGlyphFrame;
   introTime: number; introActive: boolean; settled: boolean; active: boolean;
 }
 export interface WorldDirector {
   setInputs(inputs: WorldInputs): void;
   setFrontMax(rVis: number): void;
   setCameraOffset(offset: CameraOffset, mode: "snap" | "spring"): void;
+  triggerGlyph(family: InstanceIconFamily, now?: number): boolean;
+  interruptGlyph(): void;
   /** Resolve a static policy immediately, without advancing simulation time. */
   snap(): WorldFrame;
   beginIntro(): void;
@@ -111,6 +122,7 @@ export function createWorldDirector(initial: WorldInputs): WorldDirector {
     simTime: 0,
     ring: 0,
     morph: { start: -1, dur: .001, toWord: false, fromWord: false, transit: 0 },
+    glyph: { ...IDLE_GLYPH_FRAME },
     introTime: 0,
     introActive: false,
     settled: false,
@@ -127,6 +139,49 @@ export function createWorldDirector(initial: WorldInputs): WorldDirector {
   let compositionAt = -Infinity;
   let pendingComposition = false;
   let cameraDolly = 0;
+  let lastGlyphTriggerAt = -Infinity;
+  let glyphSeq = 0;
+  let glyphPhase: GlyphPhase = "idle";
+  let glyphFamily: InstanceIconFamily | null = null;
+  let glyphStartedAt: number | null = null;
+  let glyphInterruptAt: number | null = null;
+  let glyphInterruptGlow = 1;
+
+  function clearGlyph() {
+    glyphPhase = "idle";
+    glyphFamily = null;
+    glyphStartedAt = null;
+    glyphInterruptAt = null;
+    glyphInterruptGlow = 1;
+    frame.glyph = { ...IDLE_GLYPH_FRAME };
+  }
+
+  function syncGlyphFrame(phaseElapsed = 0) {
+    if (glyphPhase === "idle" || !glyphFamily) {
+      frame.glyph = { ...IDLE_GLYPH_FRAME };
+      return;
+    }
+    const env = evaluateGlyphEnvelope(glyphPhase, phaseElapsed, glyphInterruptGlow);
+    frame.glyph = {
+      active: true,
+      phase: glyphPhase,
+      family: glyphFamily,
+      id: glyphSeq,
+      ...env,
+    };
+  }
+
+  function interruptGlyph() {
+    if (glyphPhase === "idle" || glyphPhase === "interrupt") return;
+    if (frame.glyph.glow <= 0.001) {
+      clearGlyph();
+      return;
+    }
+    glyphInterruptGlow = frame.glyph.glow;
+    glyphPhase = "interrupt";
+    glyphInterruptAt = clock;
+    syncGlyphFrame(0);
+  }
 
   function applyDolly(eye: Vec3, at: Vec3, dolly: number): Vec3 {
     if (!dolly) return [...eye] as Vec3;
@@ -138,7 +193,9 @@ export function createWorldDirector(initial: WorldInputs): WorldDirector {
     frame.introTime = 0;
   }
 
-  function snapshot(): WorldFrame { return { ...frame, eye: [...frame.eye], at: [...frame.at], morph: { ...frame.morph } }; }
+  function snapshot(): WorldFrame {
+    return { ...frame, eye: [...frame.eye], at: [...frame.at], morph: { ...frame.morph }, glyph: { ...frame.glyph } };
+  }
 
   return {
     setFrontMax(rVis: number) {
@@ -165,8 +222,24 @@ export function createWorldDirector(initial: WorldInputs): WorldDirector {
         frame.eye = cameraEye.map((value, index) => value + (cameraAt[index] - value) * push * .09 * (index === 1 ? .4 : 1)) as Vec3;
       }
     },
+    triggerGlyph(family, now) {
+      if (inputs.page !== "home" || inputs.phase !== "idle" || inputs.material !== "lattice" || inputs.scenic) return false;
+      const effectiveNow = now !== undefined && Number.isFinite(now) ? Math.max(clock ?? now, now) : (clock ?? 0);
+      if (effectiveNow - lastGlyphTriggerAt < GLYPH_TIMING.cooldownMs) return false;
+      lastGlyphTriggerAt = effectiveNow;
+      glyphSeq += 1;
+      glyphFamily = family;
+      glyphPhase = "gather";
+      glyphStartedAt = now !== undefined && Number.isFinite(now) ? effectiveNow : clock;
+      glyphInterruptAt = null;
+      glyphInterruptGlow = 1;
+      syncGlyphFrame(0);
+      return true;
+    },
+    interruptGlyph,
     snap() {
       endIntro();
+      clearGlyph();
       cameraDolly = 0;
       flashAt = null; flashPending = false; frame.flash = 0;
       const target = sceneValues(inputs);
@@ -232,6 +305,11 @@ export function createWorldDirector(initial: WorldInputs): WorldDirector {
           : { start: frame.simTime - 2, dur: .001, toWord: false, fromWord: false, transit: 0 };
         compositionAt = clock ?? -Infinity;
         pendingComposition = clock === null;
+      }
+      if (next.material !== "lattice") {
+        clearGlyph();
+      } else if (next.phase !== "idle" || next.page !== "home" || next.scene !== inputs.scene || next.scenic) {
+        interruptGlyph();
       }
       inputs = { ...next };
       frame.page = inputs.page;
@@ -311,10 +389,36 @@ export function createWorldDirector(initial: WorldInputs): WorldDirector {
       frame.charge = inputs.phase === "preparing" ? Math.min(1, frame.charge + dt * 2)
         : Math.max(0, frame.charge - dt * (inputs.phase === "running" ? .5 : 1.2));
       frame.ring = inputs.phase === "preparing" ? frame.front : 0;
+      if (glyphPhase !== "idle") {
+        if (glyphPhase === "interrupt") {
+          glyphInterruptAt ??= clock;
+          const elapsed = Math.max(0, (clock - glyphInterruptAt) / 1000);
+          if (elapsed >= GLYPH_TIMING.interruptSec - 1e-6) clearGlyph();
+          else syncGlyphFrame(elapsed);
+        } else {
+          glyphStartedAt ??= clock;
+          const elapsed = Math.max(0, (clock - glyphStartedAt) / 1000);
+          const gatherEnd = GLYPH_TIMING.gatherSec;
+          const holdEnd = gatherEnd + GLYPH_TIMING.holdSec;
+          if (elapsed >= GLYPH_TIMING.totalSec - 1e-6) {
+            clearGlyph();
+          } else if (elapsed < gatherEnd) {
+            glyphPhase = "gather";
+            syncGlyphFrame(elapsed);
+          } else if (elapsed < holdEnd) {
+            glyphPhase = "hold";
+            syncGlyphFrame(elapsed - gatherEnd);
+          } else {
+            glyphPhase = "fall";
+            syncGlyphFrame(elapsed - holdEnd);
+          }
+        }
+      }
       frame.settled = inputs.phase === "running" && frame.front === frontMax &&
         Math.abs(frame.exposure - .3) < .001 && Math.abs(frame.bloom - .1) < .001 && Math.abs(frame.runDim - .3) < .001 && frame.charge === 0 && frame.flash === 0;
       frame.active = inputs.phase === "running" ? !frame.settled :
         orbiting ||
+        frame.glyph.active ||
         frame.cry > 0 ||
         eyeSprings.some(isMoving) || atSprings.some(isMoving) ||
         clock - compositionAt < 2000 || clock - lastInteraction < 1000;

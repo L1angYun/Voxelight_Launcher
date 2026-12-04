@@ -136,6 +136,29 @@ it("reads the live palette without recreating the context", async () => {
   expect(next.light).toBe(true); expect(next.accent).toEqual([.8, .2, .4]);
   expect(first.light).toBe(false); expect(bridge.create).toHaveBeenCalledTimes(1);
 });
+it("re-reads the world accent once the root accent transition settles", async () => {
+  // The root eases the registered --accent, so a style mutation samples it mid-transition.
+  let accent = "#0078d4";
+  const computed = window.getComputedStyle.bind(window);
+  vi.stubGlobal("getComputedStyle", (element: Element, pseudo?: string | null) => {
+    const style = computed(element, pseudo);
+    return { getPropertyValue: (name: string) => (name === "--accent" ? accent : style.getPropertyValue(name)) };
+  });
+  await render();
+  expect(fake.setPalette.mock.calls.at(-1)![0].accent).toEqual([0, 120 / 255, 212 / 255]);
+  accent = "#cc3366";
+  const settle = (target: EventTarget, propertyName: string) => {
+    const event = new Event("transitionend", { bubbles: true });
+    Object.defineProperty(event, "propertyName", { value: propertyName });
+    target.dispatchEvent(event);
+  };
+  const calls = fake.setPalette.mock.calls.length;
+  await act(async () => { settle(container, "--accent"); settle(document.documentElement, "opacity"); });
+  expect(fake.setPalette).toHaveBeenCalledTimes(calls);
+  await act(async () => settle(document.documentElement, "--accent"));
+  expect(fake.setPalette.mock.calls.at(-1)![0].accent).toEqual([.8, .2, .4]);
+  expect(bridge.create).toHaveBeenCalledTimes(1);
+});
 it("switches accessibility policy to a static frame without remounting", async () => {
   await render(); await advance(100); const query = media.get("(prefers-reduced-motion: reduce)")!;
   await act(async () => { query.matches = true; query.listeners.forEach(callback => callback()); });
@@ -646,4 +669,44 @@ it("never queues a prewarm for the static tier, Lite or high contrast", async ()
   } finally { delete document.documentElement.dataset.highContrast; }
   expect(idle.request).not.toHaveBeenCalled();
   expect(fake.prewarmSlice).not.toHaveBeenCalled();
+});
+
+it("triggers, interrupts, and skips the world glyph constellation according to tier and interactions", async () => {
+  const { requestWorldGlyph } = await import("./world/glyphConstellation");
+  await render({ page: "home", material: "lattice", effects: "full" });
+  expect(scene().dataset.worldGlyph).toBe("idle");
+
+  // Triggers in animated full lattice mode on Home.
+  await act(async () => requestWorldGlyph("fabric"));
+  await advance(100);
+  expect(scene().dataset.worldGlyph).toBe("gather");
+  expect(fake.draw.mock.calls.at(-1)![0].glyph.family).toBe("fabric");
+  expect(document.documentElement.dataset.worldIntro).toBe("off");
+
+  // Pointer interaction interrupts immediately and settles back to idle.
+  await pointer("pointerdown", target());
+  await advance(50);
+  expect(scene().dataset.worldGlyph).toBe("interrupt");
+  await advance(400);
+  expect(scene().dataset.worldGlyph).toBe("idle");
+
+  // Cooldown suppresses immediate retrigger, then allows after >= 2500 ms.
+  now += 2600;
+  await act(async () => requestWorldGlyph("neoforge"));
+  await advance(50);
+  expect(scene().dataset.worldGlyph).toBe("gather");
+
+  // Frame-budget exhaustion at lowest animated tier pauses and interrupts the glyph.
+  fake.draw.mockReturnValue({ cpuMs: 25, gpuMs: 25, submitted: true, pointsSubmitted: true });
+  await advance(4200, 10);
+  expect(scene().dataset.worldGlyph).toBe("idle");
+  fake.draw.mockReturnValue({ cpuMs: 2, gpuMs: null, submitted: true, pointsSubmitted: true });
+  now += 3000;
+  await act(async () => requestWorldGlyph("forge"));
+  expect(scene().dataset.worldGlyph).toBe("idle");
+
+  // Static/solid/lite modes ignore glyph triggers.
+  await render({ reducedMotion: true });
+  await act(async () => requestWorldGlyph("vanilla"));
+  expect(scene().dataset.worldGlyph).toBe("idle");
 });

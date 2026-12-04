@@ -441,4 +441,72 @@ describe("crystal world director", () => {
     const restored = time.advance(3);
     for (let i = 0; i < 3; i++) expect(restored.eye[i]).toBeCloseTo(base.eye[i], 2);
   });
+
+  it("plays the 2.6 s glyph constellation lifecycle without touching introActive, and enforces a 2.5 s cooldown", () => {
+    const time = timeline();
+    expect(time.frame.glyph.active).toBe(false);
+    expect(time.director.triggerGlyph("fabric", time.now)).toBe(true);
+    const start = time.director.step(0, time.now);
+    expect(start.glyph).toMatchObject({ active: true, phase: "gather", family: "fabric", id: 1 });
+    expect(start.active).toBe(true);
+    expect(start.introActive).toBe(false);
+
+    // Cooldown rejects rapid retriggers within 2.5 s.
+    time.advance(0.5);
+    expect(time.director.triggerGlyph("forge", time.now)).toBe(false);
+
+    // At 0.9 s -> hold phase.
+    const hold = time.advance(0.5);
+    expect(hold.glyph).toMatchObject({ active: true, phase: "hold", pull: 1, glow: 1, drop: 0 });
+    expect(hold.introActive).toBe(false);
+
+    // At 1.5 s -> fall phase.
+    const fall = time.advance(0.6);
+    expect(fall.glyph.active).toBe(true);
+    expect(fall.glyph.phase).toBe("fall");
+
+    // At 2.6 s -> idle and settled back to rest.
+    const done = time.advance(1.1);
+    expect(done.glyph).toMatchObject({ active: false, phase: "idle", family: null });
+    expect(done.active).toBe(false);
+
+    // After >= 2.5 s cooldown from initial trigger, a new glyph can trigger.
+    expect(time.director.triggerGlyph("neoforge", time.now)).toBe(true);
+    expect(time.director.step(0, time.now).glyph).toMatchObject({ active: true, phase: "gather", family: "neoforge", id: 2 });
+  });
+
+  it("interrupts an active glyph smoothly on interaction, launch, page change, scene change, or snap", () => {
+    const time = timeline();
+    expect(time.director.triggerGlyph("forge", time.now)).toBe(true);
+    time.advance(0.8);
+    expect(time.frame.glyph.glow).toBeGreaterThan(0.8);
+
+    // Explicit interruption smoothly decays over 0.35 s.
+    time.director.interruptGlyph();
+    const interrupted = time.director.step(0, time.now);
+    expect(interrupted.glyph).toMatchObject({ active: true, phase: "interrupt", pull: 0, drop: 1 });
+    const midInterrupt = time.advance(0.15);
+    expect(midInterrupt.glyph.active).toBe(true);
+    expect(midInterrupt.glyph.glow).toBeLessThan(interrupted.glyph.glow);
+    const finishedInterrupt = time.advance(0.25);
+    expect(finishedInterrupt.glyph).toMatchObject({ active: false, phase: "idle" });
+
+    // Launch start (idle -> preparing) interrupts smoothly; solid and snap clear immediately; ineligible modes ignore trigger.
+    time.advance(3);
+    expect(time.director.triggerGlyph("quilt", time.now)).toBe(true);
+    time.advance(0.9);
+    time.director.setInputs({ ...initial, phase: "preparing", fraction: 0 });
+    expect(time.director.step(0, time.now).glyph).toMatchObject({ active: true, phase: "interrupt" });
+    expect(time.director.snap().glyph.active).toBe(false);
+    expect(time.director.triggerGlyph("quilt", time.now + 3000)).toBe(false);
+
+    time.director.setInputs({ ...initial, material: "solid" });
+    expect(time.director.triggerGlyph("vanilla", time.now + 6000)).toBe(false);
+
+    time.director.setInputs({ ...initial, page: "content" });
+    expect(time.director.triggerGlyph("vanilla", time.now + 9000)).toBe(false);
+
+    time.director.setInputs({ ...initial, scenic: true });
+    expect(time.director.triggerGlyph("vanilla", time.now + 12000)).toBe(false);
+  });
 });
