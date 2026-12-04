@@ -85,6 +85,7 @@ export function LaunchConsole({
   const actionsRef = useRef<HTMLDivElement>(null);
   const dotsRef = useRef<HTMLDivElement>(null);
   const dotsFillRef = useRef<HTMLDivElement>(null);
+  const ignitionRef = useRef<HTMLDivElement>(null);
   const ownsFocus = useRef(false);
   const cancelAvailableAt = useRef(Infinity);
   const [cancelReady, setCancelReady] = useState(false);
@@ -97,10 +98,12 @@ export function LaunchConsole({
   const [activeLayer, setActiveLayer] = useState<ContentLayer>({ id: 1, phase: consolePhase });
   const [activeVisibility, setActiveVisibility] = useState<"visible" | "hidden">("visible");
   const [exitingLayer, setExitingLayer] = useState<ContentLayer | null>(null);
+  const [ignitionActive, setIgnitionActive] = useState(false);
   const [statusPhase, setStatusPhase] = useState<ConsolePhase>(consolePhase);
   const [statusVisible, setStatusVisible] = useState(true);
   const lastPhaseRef = useRef<ConsolePhase>(consolePhase);
   const swapTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
+  const ignitionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   function clearSwapTimers() {
     while (swapTimersRef.current.length > 0) {
@@ -108,7 +111,17 @@ export function LaunchConsole({
     }
   }
 
-  useEffect(() => clearSwapTimers, []);
+  function clearIgnitionTimer() {
+    if (ignitionTimerRef.current !== null) {
+      clearTimeout(ignitionTimerRef.current);
+      ignitionTimerRef.current = null;
+    }
+  }
+
+  useEffect(() => () => {
+    clearSwapTimers();
+    clearIgnitionTimer();
+  }, []);
 
   useLayoutEffect(() => {
     const prev = lastPhaseRef.current;
@@ -117,6 +130,8 @@ export function LaunchConsole({
     clearSwapTimers();
 
     if (tier !== "full") {
+      clearIgnitionTimer();
+      setIgnitionActive(false);
       setExitingLayer(null);
       setSurfacePhase(consolePhase);
       setActiveLayer({ id: ++layerSeqRef.current, phase: consolePhase });
@@ -134,6 +149,22 @@ export function LaunchConsole({
       setSurfacePhase(consolePhase);
       setStatusPhase(consolePhase);
       return;
+    }
+
+    const useIgnition = prev === "idle" && (consolePhase === "preparing" || consolePhase === "starting");
+    const suppressIgnition = typeof window !== "undefined"
+      && typeof window.matchMedia === "function"
+      && (window.matchMedia("(prefers-reduced-motion: reduce)").matches
+        || window.matchMedia("(forced-colors: active)").matches);
+    clearIgnitionTimer();
+    if (useIgnition && !suppressIgnition) {
+      setIgnitionActive(true);
+      ignitionTimerRef.current = setTimeout(() => {
+        ignitionTimerRef.current = null;
+        setIgnitionActive(false);
+      }, MOTION.launch.igniteMs);
+    } else {
+      setIgnitionActive(false);
     }
 
     const prevLayer = activeLayer;
@@ -162,6 +193,23 @@ export function LaunchConsole({
       }, MOTION.launch.outMs),
     );
   }, [consolePhase, tier]);
+
+  // FX6: 260ms lattice ignition frontier beneath the label (Full tier only).
+  useEffect(() => {
+    const node = ignitionRef.current;
+    if (!ignitionActive || tier !== "full" || !node || typeof node.animate !== "function") return;
+    const anim = node.animate(
+      [
+        { transform: "translateX(-100%)", opacity: 1 },
+        { transform: "translateX(0%)", opacity: 1, offset: 0.65 },
+        { transform: "translateX(100%)", opacity: 0 },
+      ],
+      { duration: MOTION.launch.igniteMs, easing: cubicCss(MOTION.ease), fill: "forwards" },
+    );
+    return () => {
+      try { anim.cancel(); } catch { /* ignore */ }
+    };
+  }, [ignitionActive, tier]);
 
   // Starting phase: one gentle accent pulse on the filled dots (Full tier only).
   useEffect(() => {
@@ -462,10 +510,9 @@ export function LaunchConsole({
           className="vx-jelly-control vx-launch-console__launch-wrap"
           data-no-world-interaction
           data-blocked={consolePhase === "idle" && (Boolean(busy) || Boolean(blockedReason)) ? "true" : undefined}
-          style={wrapStyle}
           {...launchJelly.handlers}
         >
-          <div className="vx-launch-console__launch" data-surface-state={surfaceState} aria-hidden="true">
+          <div className="vx-launch-console__launch" data-surface-state={surfaceState} style={wrapStyle} aria-hidden="true">
             <div
               className="vx-launch-console__fill"
               data-visible={preparing && (consolePhase === "starting" || snapshot.knownTotal) ? "true" : "false"}
@@ -475,6 +522,7 @@ export function LaunchConsole({
               <div className="vx-launch-console__dots-track" />
               <div ref={dotsFillRef} className="vx-launch-console__dots-fill" />
             </div>
+            {ignitionActive ? <div ref={ignitionRef} className="vx-launch-console__ignition" aria-hidden="true" /> : null}
           </div>
           {renderedLayers.map(({ layer, exiting }) => (
             <div

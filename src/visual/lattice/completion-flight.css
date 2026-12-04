@@ -1,0 +1,161 @@
+@layer primitives {
+.vx-completion-flight-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: var(--z-toast);
+  overflow: hidden;
+}
+
+.vx-completion-flight {
+  position: fixed;
+  left: var(--flight-x);
+  top: var(--flight-y);
+  width: var(--icon-lg);
+  height: var(--icon-lg);
+  pointer-events: none;
+}
+
+.vx-completion-flight__head,
+.vx-completion-flight__trail {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: grid;
+  place-items: center;
+  color: var(--accent-indicator);
+  transform: translate(-50%, -50%);
+  will-change: transform, opacity;
+}
+
+.vx-completion-flight__head {
+  filter: drop-shadow(0 0 4px var(--accent-border));
+  animation: vx-completion-flight-arc calc(var(--duration-slow) + var(--duration-normal)) var(--ease-out) forwards;
+}
+
+[data-theme="light"] .vx-completion-flight__head {
+  filter: none;
+}
+
+.vx-completion-flight__trail {
+  opacity: 0;
+}
+
+.vx-completion-flight__trail--1 {
+  animation: vx-completion-flight-trail-1 calc(var(--duration-slow) + var(--duration-normal)) var(--ease-out) forwards;
+  animation-delay: var(--flight-trail-delay, 0s);
+}
+
+.vx-completion-flight__trail--2 {
+  animation: vx-completion-flight-trail-2 calc(var(--duration-slow) + var(--duration-normal)) var(--ease-out) forwards;
+  animation-delay: var(--flight-trail-delay, 0s);
+}
+
+@keyframes vx-completion-flight-arc {
+  0% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+  25% {
+    opacity: 1;
+    transform: translate(
+      calc(-50% + var(--flight-dx) * .25),
+      calc(-50% + var(--flight-dy) * .25 + var(--flight-arc) * .75)
+    ) scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: translate(
+      calc(-50% + var(--flight-dx) * .5),
+      calc(-50% + var(--flight-dy) * .5 + var(--flight-arc))
+    ) scale(.94);
+  }
+  75% {
+    opacity: 1;
+    transform: translate(
+      calc(-50% + var(--flight-dx) * .75),
+      calc(-50% + var(--flight-dy) * .75 + var(--flight-arc) * .75)
+    ) scale(.84);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(
+      calc(-50% + var(--flight-dx)),
+      calc(-50% + var(--flight-dy))
+    ) scale(.6);
+  }
+}
+
+@keyframes vx-completion-flight-trail-1 {
+  0% {
+    opacity: var(--opacity-decor);
+    transform: translate(-50%, -50%) scale(.9);
+  }
+  25% {
+    opacity: var(--opacity-decor);
+    transform: translate(
+      calc(-50% + var(--flight-dx) * .25),
+      calc(-50% + var(--flight-dy) * .25 + var(--flight-arc) * .75)
+    ) scale(.84);
+  }
+  50% {
+    opacity: var(--opacity-decor-faint);
+    transform: translate(
+      calc(-50% + var(--flight-dx) * .5),
+      calc(-50% + var(--flight-dy) * .5 + var(--flight-arc))
+    ) scale(.72);
+  }
+  85%,
+  100% {
+    opacity: 0;
+    transform: translate(
+      calc(-50% + var(--flight-dx)),
+      calc(-50% + var(--flight-dy))
+    ) scale(.42);
+  }
+}
+
+@keyframes vx-completion-flight-trail-2 {
+  0% {
+    opacity: var(--opacity-decor-faint);
+    transform: translate(-50%, -50%) scale(.8);
+  }
+  45% {
+    opacity: var(--opacity-decor-faint);
+    transform: translate(
+      calc(-50% + var(--flight-dx) * .45),
+      calc(-50% + var(--flight-dy) * .45 + var(--flight-arc))
+    ) scale(.64);
+  }
+  78%,
+  100% {
+    opacity: 0;
+    transform: translate(
+      calc(-50% + var(--flight-dx)),
+      calc(-50% + var(--flight-dy))
+    ) scale(.35);
+  }
+}
+}
+
+@layer overrides {
+[data-effects="lite"] .vx-completion-flight-layer,
+[data-reduced-transparency="true"] .vx-completion-flight-layer,
+[data-reduced-motion="true"] .vx-completion-flight-layer,
+[data-high-contrast="true"] .vx-completion-flight-layer,
+[data-effects="lite"] .vx-completion-flight,
+[data-reduced-transparency="true"] .vx-completion-flight,
+[data-reduced-motion="true"] .vx-completion-flight,
+[data-high-contrast="true"] .vx-completion-flight {
+  display: none;
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce), (forced-colors: active) {
+.vx-completion-flight-layer,
+.vx-completion-flight {
+  display: none;
+  animation: none;
+}
+}
+}

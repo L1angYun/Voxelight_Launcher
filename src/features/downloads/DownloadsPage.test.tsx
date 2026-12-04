@@ -28,14 +28,19 @@ const snapshot = () => ({ revision, tasks: currentTasks });
 let latestModel: DownloadTasksModel;
 const confirmMock = vi.fn<ConfirmFn>(async () => true);
 
+const appearanceMock = vi.hoisted(() => ({
+  effects: "lite" as "lite" | "full",
+  reducedMotion: true,
+  reducedTransparency: false,
+  highContrast: false,
+}));
+
 vi.mock("../../lib/launcher", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../lib/launcher")>()),
   command: vi.fn(),
   events: vi.fn(),
 }));
-vi.mock("../../app/AppearanceProvider", () => ({ useAppearance: () => ({
-  effects: "lite", reducedMotion: true, reducedTransparency: false, highContrast: false,
-}) }));
+vi.mock("../../app/AppearanceProvider", () => ({ useAppearance: () => appearanceMock }));
 
 function task(overrides: Partial<DownloadTask> = {}): DownloadTask {
   return {
@@ -91,6 +96,10 @@ function button(scope: ParentNode, label: string): HTMLButtonElement {
 }
 
 beforeEach(() => {
+  appearanceMock.effects = "lite";
+  appearanceMock.reducedMotion = true;
+  appearanceMock.reducedTransparency = false;
+  appearanceMock.highContrast = false;
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   resetViewState();
   currentTasks = [];
@@ -429,6 +438,46 @@ describe("download task center", () => {
     expect(Object.keys(fade).sort()).toEqual(["opacity", "transition"]);
     expect(fade.opacity).toBe(0);
     expect(taskRowExit("none")).toEqual({ opacity: 1, transition: { duration: 0 } });
+  });
+
+  it("spawns a completion flight in full motion without breaking the 180ms active row collapse", async () => {
+    appearanceMock.effects = "full";
+    appearanceMock.reducedMotion = false;
+    const target = document.createElement("button");
+    target.setAttribute("data-page", "library");
+    document.body.append(target);
+    const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this.getAttribute("data-page") === "library") {
+        return { left: 40, top: 16, right: 120, bottom: 52, width: 80, height: 36, x: 40, y: 16, toJSON() { return this; } } as DOMRect;
+      }
+      if (this.getAttribute("data-task-id") === "finish") {
+        return { left: 160, top: 240, right: 560, bottom: 320, width: 400, height: 80, x: 160, y: 240, toJSON() { return this; } } as DOMRect;
+      }
+      return { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0, x: 0, y: 0, toJSON() { return this; } } as DOMRect;
+    });
+
+    try {
+      currentTasks = [
+        task({ id: "finish", status: "running" }),
+        task({ id: "stay", status: "running", updatedAt: "2026-01-01T00:00:02Z" }),
+      ];
+      await render();
+      expect(container.querySelector(".vx-completion-flight")).toBeNull();
+
+      currentTasks = [
+        { ...currentTasks[0], status: "completed", stage: "complete" },
+        currentTasks[1],
+      ];
+      await act(async () => listeners.get("launcher://tasks")?.({ revision: ++revision, tasks: currentTasks }));
+      expect(container.querySelector(".vx-completion-flight")).not.toBeNull();
+      expect(container.querySelector(".vx-completion-flight__head")).not.toBeNull();
+      expect(container.querySelector('.vx-task-section--active [data-task-id="finish"]')).toBeNull();
+      expect(container.querySelector('.vx-task-section--history [data-task-id="finish"]')).not.toBeNull();
+      expect(taskRowExit("full").transition.duration).toBeCloseTo(0.18);
+    } finally {
+      rectSpy.mockRestore();
+      target.remove();
+    }
   });
 
   it("makes the real stage prominent without duplicating status decoration", async () => {

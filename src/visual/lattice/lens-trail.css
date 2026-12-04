@@ -1,0 +1,96 @@
+@layer primitives {
+.vx-lens-trail-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.vx-lens-trail__dot {
+  position: absolute;
+  left: var(--trail-x);
+  top: var(--trail-y);
+  width: 3px;
+  height: 3px;
+  border-radius: 0;
+  background: var(--accent-indicator);
+  transform: translate(-50%, -50%) scale(1);
+  opacity: 0;
+  animation: vx-lens-trail-fade var(--duration-slow) var(--ease-out) forwards;
+  animation-delay: var(--trail-delay, 0s);
+}
+
+@keyframes vx-lens-trail-fade {
+  0% {
+    opacity: var(--opacity-decor-strong);
+    transform: translate(-50%, -50%) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(.4);
+  }
+}
+
+.vx-floating-nav__item[data-arrival-pulse="true"] > svg,
+.vx-floating-nav__item[data-arrival-pulse="true"] > .vx-floating-nav__count {
+  animation: vx-nav-library-arrival var(--duration-normal) var(--ease-out) 1;
+}
+
+@keyframes vx-nav-library-arrival {
+  0%, 100% {
+    transform: scale(1);
+  }
+  45% {
+    transform: scale(1.06);
+  }
+}
+}
+
+@layer overrides {
+.vx-floating-nav > .vx-floating-nav__indicator-slot {
+  z-index: 1;
+}
+
+.vx-floating-nav > .vx-floating-nav__group {
+  z-index: 2;
+}
+
+[data-effects="lite"] .vx-lens-trail-layer,
+[data-reduced-motion="true"] .vx-lens-trail-layer,
+[data-reduced-transparency="true"] .vx-lens-trail-layer,
+[data-high-contrast="true"] .vx-lens-trail-layer {
+  display: none;
+  animation: none;
+}
+
+[data-effects="lite"] .vx-floating-nav__item[data-arrival-pulse="true"] > svg,
+[data-effects="lite"] .vx-floating-nav__item[data-arrival-pulse="true"] > .vx-floating-nav__count,
+[data-reduced-motion="true"] .vx-floating-nav__item[data-arrival-pulse="true"] > svg,
+[data-reduced-motion="true"] .vx-floating-nav__item[data-arrival-pulse="true"] > .vx-floating-nav__count,
+[data-reduced-transparency="true"] .vx-floating-nav__item[data-arrival-pulse="true"] > svg,
+[data-reduced-transparency="true"] .vx-floating-nav__item[data-arrival-pulse="true"] > .vx-floating-nav__count,
+[data-high-contrast="true"] .vx-floating-nav__item[data-arrival-pulse="true"] > svg,
+[data-high-contrast="true"] .vx-floating-nav__item[data-arrival-pulse="true"] > .vx-floating-nav__count {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce), (forced-colors: active) {
+  .vx-lens-trail-layer {
+    display: none;
+    animation: none;
+  }
+
+  .vx-floating-nav__item[data-arrival-pulse="true"] > svg,
+  .vx-floating-nav__item[data-arrival-pulse="true"] > .vx-floating-nav__count {
+    animation: none;
+  }
+}
+
+@media (pointer: coarse) {
+  .vx-lens-trail-layer {
+    display: none;
+    animation: none;
+  }
+}
+}

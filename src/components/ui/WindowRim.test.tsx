@@ -24,7 +24,7 @@ describe("WindowRim", () => {
 
   it("exposes quietMode state cleanly while staying aria-hidden", async () => {
     await act(async () => {
-      root.render(createElement(WindowRim, { quietMode: "unfocused" }));
+      root.render(createElement(WindowRim, { quietMode: "unfocused", pulseKey: 0 }));
     });
     const rim = container.querySelector<HTMLElement>(".vx-window-rim")!;
     expect(rim).not.toBeNull();
@@ -33,34 +33,52 @@ describe("WindowRim", () => {
     expect(container.querySelector(".vx-window-rim__pulse")).toBeNull();
   });
 
-  it("never renders the removed completion pulse on a quiet or normal rim", async () => {
+  it("mounts the bottom completion sweep only when pulseKey > 0 and quietMode is none", async () => {
     await act(async () => {
-      root.render(createElement(WindowRim, { quietMode: "none" }));
+      root.render(createElement(WindowRim, { quietMode: "none", pulseKey: 2 }));
+    });
+    const pulse = container.querySelector<HTMLElement>(".vx-window-rim__pulse");
+    expect(pulse).not.toBeNull();
+    expect(pulse?.dataset.pulsing).toBe("true");
+
+    await act(async () => {
+      root.render(createElement(WindowRim, { quietMode: "running", pulseKey: 2 }));
     });
     expect(container.querySelector(".vx-window-rim__pulse")).toBeNull();
+
     await act(async () => {
-      root.render(createElement(WindowRim, { quietMode: "running" }));
+      root.render(createElement(WindowRim, { quietMode: "unfocused", pulseKey: 2 }));
     });
     expect(container.querySelector(".vx-window-rim__pulse")).toBeNull();
   });
 
-  it("hides the rim while scenic mode is active", async () => {
+  it("hides the rim while scenic mode is active and sweeps with --duration-sweep", async () => {
     await act(async () => {
       root.render(createElement("div", null,
         createElement("div", { className: "vx-app-body", "data-scenic": "true" }),
-        createElement(WindowRim, { quietMode: "none" }),
+        createElement(WindowRim, { quietMode: "none", pulseKey: 1 }),
       ));
     });
     expect(container.querySelector(".vx-window-rim")).not.toBeNull();
-    expect(container.querySelector(".vx-window-rim__pulse")).toBeNull();
-    const sheet = parse(readFileSync("src/components/ui/window-rim.css", "utf8"), { from: "window-rim.css" });
+    const css = readFileSync("src/components/ui/window-rim.css", "utf8");
+    expect(css).not.toContain("--duration-theme-wave");
+    expect(css).not.toContain('data-motion="static"');
+    const sheet = parse(css, { from: "window-rim.css" });
     let opacity = "";
+    let sweepAnimation = "";
     sheet.walkRules((rule) => {
-      if (!rule.selectors?.some((selector) => selector.trim() === '.vx-app-body[data-scenic="true"] ~ .vx-window-rim')) return;
-      rule.walkDecls((declaration) => {
-        if (declaration.prop === "opacity") opacity = declaration.value;
-      });
+      if (rule.selectors?.some((selector) => selector.trim() === '.vx-app-body[data-scenic="true"] ~ .vx-window-rim')) {
+        rule.walkDecls((declaration) => {
+          if (declaration.prop === "opacity") opacity = declaration.value;
+        });
+      }
+      if (rule.selectors?.some((selector) => selector.trim() === '.vx-window-rim__pulse[data-pulsing="true"]')) {
+        rule.walkDecls((declaration) => {
+          if (declaration.prop === "animation") sweepAnimation = declaration.value;
+        });
+      }
     });
     expect(opacity).toBe("0");
+    expect(sweepAnimation).toContain("--duration-sweep");
   });
 });
