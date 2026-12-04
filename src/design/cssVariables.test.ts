@@ -30,3 +30,16 @@ describe("CSS custom properties", () => {
     expect(missing).toEqual([]);
   });
 });
+
+describe("combined effect system tokens", () => {
+  const tokens = readFileSync("src/design/tokens.css", "utf8").replace(/\r\n/g, "\n");
+  it("defines the card lattice step and the sweep duration", () => {
+    expect(tokens).toMatch(/--lattice-pitch-card:\s*var\(--space-2\);/);
+    expect(tokens).toMatch(/--duration-sweep:\s*360ms;/);
+  });
+  it("turns sweeps off wherever the calm tiers turn the theme wave off", () => {
+    const waveOff = [...tokens.matchAll(/--duration-theme-wave: 0s;\n(\s*)(.*)/g)];
+    expect(waveOff.length).toBeGreaterThanOrEqual(2);
+    for (const match of waveOff) expect(match[2]).toBe("--duration-sweep: 0s;");
+  });
+});

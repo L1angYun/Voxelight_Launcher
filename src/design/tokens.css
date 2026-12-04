@@ -92,6 +92,8 @@
   /* 点阵 */
   --lattice-pitch: 22px;
   --lattice-pitch-fine: 6px;
+  /* Card near-field glow and the latency radar grid share one step. */
+  --lattice-pitch-card: var(--space-2);
   --lattice-dot-color: color-mix(in oklab, var(--text-tertiary) 45%, transparent);
   --lattice-outset: 3px;
   --lattice-frame: 2px dotted var(--text-primary);
@@ -210,6 +212,8 @@
   --duration-normal: 180ms;
   --duration-slow: 240ms;
   --duration-theme-wave: 360ms;
+  /* Sweeps and trails: the window-rim completion sweep, the radar scan, the nav lattice trail. */
+  --duration-sweep: 360ms;
   --duration-highlight: 1500ms;
   --delay-home-identity: 600ms;
   --duration-morph: 160ms;
@@ -460,6 +464,7 @@
 [data-high-contrast="true"],
 [data-motion-tier="none"] {
   --duration-theme-wave: 0s;
+  --duration-sweep: 0s;
 }
 :root {
   transition: --accent var(--duration-slow) var(--ease-out);
@@ -473,6 +478,7 @@
 @media (prefers-reduced-motion: reduce) {
   :root {
     --duration-theme-wave: 0s;
+    --duration-sweep: 0s;
     transition: none;
   }
 }

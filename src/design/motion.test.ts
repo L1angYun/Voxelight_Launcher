@@ -267,3 +267,13 @@ describe("spring easing tokens", () => {
     expect(writers).toEqual([]);
   });
 });
+
+describe("combined effect system constants", () => {
+  it("locks the shared sweep, flight, trail and ignition values", () => {
+    expect(MOTION.launch.igniteMs).toBe(260);
+    expect(MOTION.sweepMs).toBe(360);
+    expect(MOTION.flightMs).toBe(420);
+    expect(MOTION.trailCooldownMs).toBe(400);
+    expect(MOTION.trailMaxDots).toBe(10);
+  });
+});
