@@ -30,6 +30,7 @@ function renderer() {
     setPointer: vi.fn(),
     draw: vi.fn((_frame: any, _dt: number): WorldDrawMetrics => ({ cpuMs: 1, gpuMs: 1, submitted: true, pointsSubmitted: true })),
     pollFrameComplete: vi.fn(() => true),
+    prewarmSlice: vi.fn((_slice: number) => "done" as const),
     dispose: vi.fn(),
   };
 }
@@ -259,4 +260,27 @@ it("ends immediately when the renderer is unavailable or solid-only", async () =
   bridge.create.mockImplementation((_canvas, handlers) => { callbacks = handlers; return fake; });
   await render();
   expect(document.documentElement.dataset.worldIntro).toBe("off");
+});
+it("queues the idle shader prewarm only once the cold intro is over", async () => {
+  const request = vi.fn((_callback: IdleRequestCallback, _options?: IdleRequestOptions) => 1);
+  vi.stubGlobal("requestIdleCallback", request);
+  vi.stubGlobal("cancelIdleCallback", vi.fn());
+  await render();
+  await frame(0);
+  expect(document.documentElement.dataset.worldIntroStage).toBe("word");
+  await frame(MOTION.intro.worldStartMs);
+  await frame(16);
+  expect(document.documentElement.dataset.worldIntroStage).toBe("world");
+  // Home frames were accepted during the wordmark and the reveal, but no idle
+  // slice may compete with them.
+  expect(fake.draw).toHaveBeenCalled();
+  expect(request).not.toHaveBeenCalled();
+  await react.act(async () => {
+    now += MOTION.intro.deadlineMs;
+    vi.advanceTimersByTime(MOTION.intro.deadlineMs);
+  });
+  expect(document.documentElement.dataset.worldIntro).toBe("off");
+  expect(request).toHaveBeenCalledTimes(1);
+  await frame();
+  expect(request).toHaveBeenCalledTimes(1);
 });

@@ -21,7 +21,7 @@ function renderer() {
     melt: 0, frontMax: 165, press: vi.fn(), release: vi.fn(), shock: vi.fn(),
     resize: vi.fn(), setTier: vi.fn(), setPalette: vi.fn(), setAnchor: vi.fn(), setPointer: vi.fn(),
     draw: vi.fn((_frame: any, _dt: number): WorldDrawMetrics => ({ cpuMs: 2, gpuMs: null, submitted: true, pointsSubmitted: true })),
-    pollFrameComplete: vi.fn(() => true), dispose: vi.fn() };
+    pollFrameComplete: vi.fn(() => true), prewarmSlice: vi.fn((_slice: number) => "done" as const), dispose: vi.fn() };
 }
 async function render(props: Partial<Parameters<typeof WorldScene>[0]> = {}) {
   await act(async () => root.render(createElement(WorldScene, { ...inputs, ...props })));
@@ -581,4 +581,69 @@ it("gates world hover to blank world outside [data-no-world-hover] zones and cle
   } finally {
     noHover.remove();
   }
+});
+function idleCallbacks() {
+  const pending = new Map<number, IdleRequestCallback>();
+  let handles = 0;
+  const request = vi.fn((callback: IdleRequestCallback, _options?: IdleRequestOptions) => { pending.set(++handles, callback); return handles; });
+  const cancel = vi.fn((handle: number) => { pending.delete(handle); });
+  vi.stubGlobal("requestIdleCallback", request);
+  vi.stubGlobal("cancelIdleCallback", cancel);
+  const flush = (deadline: IdleDeadline = { didTimeout: false, timeRemaining: () => 10 }) => {
+    for (const [handle, callback] of [...pending]) if (pending.delete(handle)) callback(deadline);
+  };
+  return { pending, request, cancel, flush };
+}
+it("queues one idle shader prewarm on the renderer after the first submitted Home frame", async () => {
+  const idle = idleCallbacks();
+  // Start on a content page so the cold intro is consumed in any test order.
+  await render({ page: "content" }); await advance(100);
+  expect(fake.draw).toHaveBeenCalled();
+  expect(idle.request).not.toHaveBeenCalled();
+  await render(); await advance(500);
+  expect(idle.request).toHaveBeenCalledTimes(1);
+  expect(idle.request.mock.calls[0][1]).toEqual({ timeout: 500 });
+  expect(fake.prewarmSlice).not.toHaveBeenCalled();
+  await act(async () => idle.flush());
+  expect(fake.prewarmSlice).toHaveBeenCalledTimes(1);
+  expect(fake.prewarmSlice).toHaveBeenCalledWith(0);
+  // The renderer answered done: no further idle work and no second schedule.
+  expect(idle.pending.size).toBe(0);
+  await render({ page: "content" }); await render(); await advance(200);
+  expect(idle.request).toHaveBeenCalledTimes(1);
+});
+it("cancels a queued prewarm on unmount", async () => {
+  const idle = idleCallbacks();
+  await render({ page: "content" }); await render();
+  expect(idle.request).toHaveBeenCalledTimes(1);
+  await act(async () => root.render(null));
+  expect(idle.cancel).toHaveBeenCalledTimes(1);
+  expect(idle.pending.size).toBe(0);
+  expect(fake.prewarmSlice).not.toHaveBeenCalled();
+});
+it("cancels a queued prewarm on context loss and queues a fresh one after restoration", async () => {
+  const idle = idleCallbacks();
+  await render({ page: "content" }); await render();
+  expect(idle.request).toHaveBeenCalledTimes(1);
+  await act(async () => callbacks.onLost());
+  expect(idle.cancel).toHaveBeenCalledTimes(1);
+  expect(idle.pending.size).toBe(0);
+  await act(async () => callbacks.onRestored());
+  expect(idle.request).toHaveBeenCalledTimes(2);
+  expect(fake.prewarmSlice).not.toHaveBeenCalled();
+});
+it("never queues a prewarm for the static tier, Lite or high contrast", async () => {
+  const idle = idleCallbacks();
+  await render({ page: "content" });
+  await render({ reducedMotion: true }); await advance(200);
+  expect(scene().dataset.worldTier).toBe("static");
+  await render({ effects: "lite" }); await advance(200);
+  expect(scene().dataset.worldTier).toBe("css");
+  document.documentElement.dataset.highContrast = "true";
+  try {
+    await render(); await advance(200);
+    expect(scene().dataset.worldTier).toBe("static");
+  } finally { delete document.documentElement.dataset.highContrast; }
+  expect(idle.request).not.toHaveBeenCalled();
+  expect(fake.prewarmSlice).not.toHaveBeenCalled();
 });
