@@ -45,6 +45,14 @@ function mapTraceStatus(status: ToolTraceItem["status"]): StepTrajectoryStatus {
   }
 }
 
+// Successful tools often summarize their result as raw JSON, which is not a
+// human-readable trace line. Failures keep their plain-text reason.
+function visibleSummary(trace: ToolTraceItem): string | undefined {
+  const raw = trace.summary.trim();
+  const ok = trace.status === "executed" || trace.status === "approved";
+  return ok && /^[[{]/.test(raw) ? undefined : trace.summary;
+}
+
 export function AssistantDialog({
   open,
   onOpenChange,
@@ -286,6 +294,11 @@ export function AssistantDialog({
     return i18n.exists(key) ? t(key) : name;
   }
 
+  function toolDescription(name: string): string | undefined {
+    const key = `shell:assistant.toolDescriptions.${name}`;
+    return i18n.exists(key) ? t(key) : undefined;
+  }
+
   function reasonNote(call: PendingToolCall): string | null {
     if (call.reason === "alwaysAsk") return t("shell:assistant.approvalReason.alwaysAsk");
     if (call.reason === "limit") return t("shell:assistant.approvalReason.limit");
@@ -407,7 +420,7 @@ export function AssistantDialog({
                       status: mapTraceStatus(trace.status),
                       rawStatus: trace.status,
                       statusLabel: t(`shell:assistant.traceStatus.${trace.status}`),
-                      summary: trace.summary,
+                      summary: visibleSummary(trace),
                     }))}
                     ariaLabel={t("shell:assistant.toolActivity")}
                     expandLabel={(count) => t("shell:assistant.stepsExpand", { count })}
@@ -432,135 +445,137 @@ export function AssistantDialog({
               <span>{t("common:status.loading")}</span>
             </div>
           ) : null}
+        </div>
 
-          {pendingApprovals.length > 0 ? (
-            <section
-              className="vx-assistant-approval"
-              role="region"
-              aria-labelledby={`${approvalBaseId}-heading`}
-              data-testid="lumen-approval"
-            >
-              <h3 id={`${approvalBaseId}-heading`} ref={approvalHeadingRef} tabIndex={-1}>
-                {t("shell:assistant.approvalTitle")}
-              </h3>
-              <p>
-                {pendingApprovals.every((call) => (call.reason ?? "controlled") === "controlled")
-                  ? t("shell:assistant.approvalDescription")
-                  : t("shell:assistant.approvalDescriptionFullAccess")}
-              </p>
-              <ul className="vx-assistant-approval__list">
-                {pendingApprovals.map((call, index) => {
-                  const argEntries = call.arguments && typeof call.arguments === "object" && !Array.isArray(call.arguments)
-                    ? Object.entries(call.arguments as Record<string, unknown>)
-                    : [];
-                  const details = call.details ?? [];
-                  const itemId = `${approvalBaseId}-call-${index}`;
-                  const note = reasonNote(call);
-                  return (
-                    <li className="vx-assistant-approval__item" key={call.id} data-call-id={call.id}>
-                      <div className="vx-assistant-approval__head">
-                        <span className="vx-assistant-trace__name" id={`${itemId}-name`} title={call.name}>{toolLabel(call.name)}</span>
-                        {pendingApprovals.length > 1 ? (
-                          <label className="vx-assistant-approval__allow">
-                            <input
-                              type="checkbox"
-                              checked={allowedIds.has(call.id)}
-                              disabled={busy}
-                              aria-labelledby={`${itemId}-allow ${itemId}-name`}
-                              onChange={(event) => toggleAllowed(call.id, event.target.checked)}
-                            />
-                            <span id={`${itemId}-allow`}>{t("shell:assistant.approvalAllow")}</span>
-                          </label>
-                        ) : null}
-                      </div>
-                      {call.description ? <p>{call.description}</p> : null}
-                      {note ? <p className="vx-assistant-approval__reason">{note}</p> : null}
-                      {details.length > 0 ? (
-                        <dl className="vx-assistant-approval__details">
-                          {details.map((detail, detailIndex) => (
-                            <div key={`${detail.field}-${detailIndex}`} data-unresolved={detail.unresolved ? "true" : undefined}>
-                              <dt>{detailLabel(detail.field)}</dt>
-                              <dd>
-                                {detail.value === "" ? t("shell:assistant.approvalEmptyValue") : detail.value}
-                                {detail.unresolved ? (
-                                  <span className="vx-assistant-approval__unconfirmed">
-                                    {t("shell:assistant.approvalUnconfirmed")}
-                                  </span>
-                                ) : null}
-                              </dd>
+        {pendingApprovals.length > 0 ? (
+          <section
+            className="vx-assistant-approval"
+            role="region"
+            aria-labelledby={`${approvalBaseId}-heading`}
+            data-testid="lumen-approval"
+          >
+            <h3 id={`${approvalBaseId}-heading`} ref={approvalHeadingRef} tabIndex={-1}>
+              {t("shell:assistant.approvalTitle")}
+            </h3>
+            <p>
+              {pendingApprovals.every((call) => (call.reason ?? "controlled") === "controlled")
+                ? t("shell:assistant.approvalDescription")
+                : t("shell:assistant.approvalDescriptionFullAccess")}
+            </p>
+            <ul className="vx-assistant-approval__list">
+              {pendingApprovals.map((call, index) => {
+                const argEntries = call.arguments && typeof call.arguments === "object" && !Array.isArray(call.arguments)
+                  ? Object.entries(call.arguments as Record<string, unknown>)
+                  : [];
+                const details = call.details ?? [];
+                const itemId = `${approvalBaseId}-call-${index}`;
+                const note = reasonNote(call);
+                // Never fall back to the backend's English call.description.
+                const description = toolDescription(call.name);
+                return (
+                  <li className="vx-assistant-approval__item" key={call.id} data-call-id={call.id}>
+                    <div className="vx-assistant-approval__head">
+                      <span className="vx-assistant-trace__name" id={`${itemId}-name`} title={call.name}>{toolLabel(call.name)}</span>
+                      {pendingApprovals.length > 1 ? (
+                        <label className="vx-assistant-approval__allow">
+                          <input
+                            type="checkbox"
+                            checked={allowedIds.has(call.id)}
+                            disabled={busy}
+                            aria-labelledby={`${itemId}-allow ${itemId}-name`}
+                            onChange={(event) => toggleAllowed(call.id, event.target.checked)}
+                          />
+                          <span id={`${itemId}-allow`}>{t("shell:assistant.approvalAllow")}</span>
+                        </label>
+                      ) : null}
+                    </div>
+                    {description ? <p>{description}</p> : null}
+                    {note ? <p className="vx-assistant-approval__reason">{note}</p> : null}
+                    {details.length > 0 ? (
+                      <dl className="vx-assistant-approval__details">
+                        {details.map((detail, detailIndex) => (
+                          <div key={`${detail.field}-${detailIndex}`} data-unresolved={detail.unresolved ? "true" : undefined}>
+                            <dt>{detailLabel(detail.field)}</dt>
+                            <dd>
+                              {detail.value === "" ? t("shell:assistant.approvalEmptyValue") : detail.value}
+                              {detail.unresolved ? (
+                                <span className="vx-assistant-approval__unconfirmed">
+                                  {t("shell:assistant.approvalUnconfirmed")}
+                                </span>
+                              ) : null}
+                            </dd>
+                          </div>
+                        ))}
+                      </dl>
+                    ) : null}
+                    {call.unresolved ? (
+                      <p className="vx-assistant-approval__warning" role="note">
+                        <AlertTriangle size={14} aria-hidden="true" />
+                        <span>{t("shell:assistant.approvalUnresolved")}</span>
+                      </p>
+                    ) : null}
+                    <details className="vx-assistant-approval__technical">
+                      <summary>{t("shell:assistant.approvalTechnical")}</summary>
+                      <p className="vx-assistant-approval__tool-id"><code>{call.name}</code></p>
+                      {argEntries.length > 0 ? (
+                        <dl className="vx-assistant-approval__args">
+                          {argEntries.map(([key, value]) => (
+                            <div key={key}>
+                              <dt>{key}</dt>
+                              <dd>{formatArgValue(value)}</dd>
                             </div>
                           ))}
                         </dl>
-                      ) : null}
-                      {call.unresolved ? (
-                        <p className="vx-assistant-approval__warning" role="note">
-                          <AlertTriangle size={14} aria-hidden="true" />
-                          <span>{t("shell:assistant.approvalUnresolved")}</span>
-                        </p>
-                      ) : null}
-                      <details className="vx-assistant-approval__technical">
-                        <summary>{t("shell:assistant.approvalTechnical")}</summary>
-                        <p className="vx-assistant-approval__tool-id"><code>{call.name}</code></p>
-                        {argEntries.length > 0 ? (
-                          <dl className="vx-assistant-approval__args">
-                            {argEntries.map(([key, value]) => (
-                              <div key={key}>
-                                <dt>{key}</dt>
-                                <dd>{formatArgValue(value)}</dd>
-                              </div>
-                            ))}
-                          </dl>
-                        ) : (
-                          <pre>{JSON.stringify(call.arguments, null, 2)}</pre>
-                        )}
-                      </details>
-                    </li>
-                  );
-                })}
-              </ul>
-              {pendingApprovals.length === 1 ? (
-                <div className="vx-action-row">
-                  <Button
-                    variant="primary"
-                    icon={<Check size={14} />}
-                    loading={busy}
-                    onClick={() => void resolveApprovals([pendingApprovals[0].id])}
-                  >
-                    {t("shell:assistant.approveAction")}
-                  </Button>
-                  <Button
-                    variant="secondary"
-                    icon={<X size={14} />}
-                    disabled={busy}
-                    onClick={() => void resolveApprovals([])}
-                  >
-                    {t("shell:assistant.denyAction")}
-                  </Button>
-                </div>
-              ) : (
-                <div className="vx-action-row">
-                  <Button
-                    variant="primary"
-                    icon={<Check size={14} />}
-                    loading={busy}
-                    disabled={allowedIds.size === 0}
-                    onClick={() => void resolveApprovals([...allowedIds])}
-                  >
-                    {t("shell:assistant.approvalRunAllowed")}
-                  </Button>
-                  <Button
-                    variant="secondary"
-                    icon={<X size={14} />}
-                    disabled={busy}
-                    onClick={() => void resolveApprovals([])}
-                  >
-                    {t("shell:assistant.approvalDenyAll")}
-                  </Button>
-                </div>
-              )}
-            </section>
-          ) : null}
-        </div>
+                      ) : (
+                        <pre>{JSON.stringify(call.arguments, null, 2)}</pre>
+                      )}
+                    </details>
+                  </li>
+                );
+              })}
+            </ul>
+            {pendingApprovals.length === 1 ? (
+              <div className="vx-action-row">
+                <Button
+                  variant="primary"
+                  icon={<Check size={14} />}
+                  loading={busy}
+                  onClick={() => void resolveApprovals([pendingApprovals[0].id])}
+                >
+                  {t("shell:assistant.approveAction")}
+                </Button>
+                <Button
+                  variant="secondary"
+                  icon={<X size={14} />}
+                  disabled={busy}
+                  onClick={() => void resolveApprovals([])}
+                >
+                  {t("shell:assistant.denyAction")}
+                </Button>
+              </div>
+            ) : (
+              <div className="vx-action-row">
+                <Button
+                  variant="primary"
+                  icon={<Check size={14} />}
+                  loading={busy}
+                  disabled={allowedIds.size === 0}
+                  onClick={() => void resolveApprovals([...allowedIds])}
+                >
+                  {t("shell:assistant.approvalRunAllowed")}
+                </Button>
+                <Button
+                  variant="secondary"
+                  icon={<X size={14} />}
+                  disabled={busy}
+                  onClick={() => void resolveApprovals([])}
+                >
+                  {t("shell:assistant.approvalDenyAll")}
+                </Button>
+              </div>
+            )}
+          </section>
+        ) : null}
 
         <form className="vx-assistant-composer" onSubmit={handleSubmit}>
           {error ? <p className="vx-assistant-error" role="alert">{errorMessage(error)}</p> : null}

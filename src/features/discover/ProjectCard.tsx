@@ -1,9 +1,8 @@
 import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowDownToLine, CircleCheck, Download, Package, PanelRight } from "lucide-react";
+import { ArrowDownToLine, CircleCheck, Download, Info, Package } from "lucide-react";
 import type { ResourceProject } from "../../lib/launcher";
 import { Button } from "../../components/ui/Button";
-import { CardGlow } from "../../components/ui/CardGlow";
 import { LatticeFrame } from "../../visual/lattice/LatticeFrame";
 import { ICON } from "../../design/icons";
 import { formatNumber } from "../../i18n/format";
@@ -63,7 +62,6 @@ export function ProjectCard({ project, targetName, gameVersion, targetLoader, in
       onOpen();
     }}>
       <LatticeFrame hovered={hovered} focused={focused} selected={selected} signature={project.project_id} />
-      <CardGlow />
       <ProjectArt iconUrl={project.icon_url} className="vx-project-card__art" />
       <div className="vx-project-card__body">
         <div className="vx-project-card__identity"><h3 id={titleId}>{project.title}</h3>{project.author ? <span>{project.author}</span> : null}</div>
@@ -83,7 +81,7 @@ export function ProjectCard({ project, targetName, gameVersion, targetLoader, in
       </div>
       <div className="vx-project-card__actions">
         <Button variant="secondary" size="sm" icon={<Download size={ICON.sm} />} aria-label={isModpack ? t("discover:installModpackNamed", { name: project.title }) : t("discover:installTarget.installInto", { name: targetName })} onClick={onInstall}>{installLabel}</Button>
-        <Button variant="ghost" size="sm" className="vx-project-card__details" icon={<PanelRight size={ICON.sm} />} aria-current={selected || undefined} onClick={onOpen}>{t("discover:details")}</Button>
+        <Button variant="ghost" size="sm" className="vx-project-card__details" icon={<Info size={ICON.sm} />} aria-current={selected || undefined} onClick={onOpen}>{t("discover:details")}</Button>
       </div>
     </article>
   );

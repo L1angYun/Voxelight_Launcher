@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
+import { parse } from "postcss";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -18,6 +20,20 @@ describe("FluidActionTray", () => {
   afterEach(async () => {
     await act(async () => root.unmount());
     container.remove();
+  });
+
+  it("reveals the batch actions with opacity only, never a slide", () => {
+    const sheet = parse(readFileSync("src/components/ui/fluid-action-tray.css", "utf8"), { from: "fluid-action-tray.css" });
+    const transitions: string[] = [];
+    const transforms: string[] = [];
+    sheet.walkRules(rule => {
+      if (!rule.selectors.some(selector => selector.includes(".vx-resource-batch__actions"))) return;
+      rule.walkDecls("transition", declaration => { transitions.push(declaration.value); });
+      rule.walkDecls("transform", declaration => { transforms.push(declaration.value); });
+    });
+    expect(transitions).toContain("opacity var(--duration-fast) var(--ease-out)");
+    expect(transitions.every(value => value === "none" || !value.includes("transform"))).toBe(true);
+    expect(transforms).toEqual([]);
   });
 
   it("sums finite positive sizes accurately", () => {

@@ -11,7 +11,7 @@ import { Button } from "../../components/ui/Button";
 import { Select } from "../../components/ui/Select";
 import { useInstanceBackups } from "./useInstanceContent";
 import { ModpackUpdate } from "./ModpackUpdate";
-import { errorText, loaderText, noticeText, sizeText } from "./utils";
+import { errorText, formatPlaytime, loaderText, noticeText, sizeText } from "./utils";
 import { formatDate } from "../../i18n/format";
 import { Segmented } from "../../components/ui/Segmented";
 import { evaluatePreflightStatuses, PreflightChecklist, type PreflightItem } from "../../components/ui/PreflightChecklist";
@@ -313,9 +313,7 @@ export function InstanceOverview({
           <div>
             <dt>{t("library:playtime")}</dt>
             <dd>
-              {t("library:minutes", {
-                count: Math.round(instance.totalPlayTime / 60),
-              })}
+              {formatPlaytime(instance.totalPlayTime, t)}
             </dd>
           </div>
         </dl>

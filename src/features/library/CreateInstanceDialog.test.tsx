@@ -232,6 +232,30 @@ describe("create instance version list", () => {
     expect(document.activeElement).toBe(list());
   });
 
+  it("clears a suggested version name and swaps the description when switching to import", async () => {
+    await open();
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    const name = () => container.querySelector<HTMLInputElement>('[id$="-create-instance-name"]')!;
+    expect(name().value).toBe("1.21.4");
+    expect(container.querySelector(".vx-dialog__header p")?.textContent)
+      .toBe("Download and verify files to create an isolated game environment.");
+    const tab = (label: string) => [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
+      .find((item) => item.textContent === label)!;
+    await act(async () => tab("Import modpack").click());
+    expect(name().value).toBe("");
+    expect(container.querySelector(".vx-dialog__header p")?.textContent)
+      .toBe("Create an instance from a modpack file; the name defaults to the modpack.");
+
+    // A name the user typed is theirs: switching modes keeps it.
+    await act(async () => tab("Version and loader").click());
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(name(), "My pack");
+      name().dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => tab("Import modpack").click());
+    expect(name().value).toBe("My pack");
+  });
+
   it("says inside the list's place when a search matches nothing, and offers nothing to install", async () => {
     await open();
     await search("zzz");

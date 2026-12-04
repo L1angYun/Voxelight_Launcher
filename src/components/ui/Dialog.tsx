@@ -65,12 +65,13 @@ export function Dialog({
     const items = focusable(dialog);
     // An explicit opt-in wins. Otherwise only an input control may take the
     // first focus, because Enter there types or opens a choice instead of
-    // running a body action. A dialog without one starts on its close button
-    // (then its heading), so Enter right after opening never fires an action.
+    // running a body action. A dialog without one starts on its heading so a
+    // screen reader announces the title first; the close button follows in
+    // the Tab order, and Enter right after opening never fires an action.
     const preferred = items.find(element => element.hasAttribute("data-dialog-autofocus"))
       ?? items.find(element => element.matches(DIALOG_INPUT_CONTROLS))
-      ?? items.find(element => element.hasAttribute("data-dialog-close"))
       ?? dialog.querySelector<HTMLElement>(".vx-dialog__header h2")
+      ?? items.find(element => element.hasAttribute("data-dialog-close"))
       ?? dialog;
     preferred.focus();
   }, []);

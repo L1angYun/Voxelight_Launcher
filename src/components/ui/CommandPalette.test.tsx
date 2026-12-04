@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -35,6 +36,25 @@ describe("CommandPalette", () => {
     expect(filterPaletteItems(items, "set").map((item) => item.id)).toEqual(["set"]);
     expect(filterPaletteItems(items, "mod").map((item) => item.id)).toEqual(["lib"]);
     expect(filterPaletteItems(items, "zzz")).toEqual([]);
+  });
+
+  it("renders no decorative fluted accent above the palette input", async () => {
+    await act(async () => {
+      root.render(
+        createElement(CommandPalette, {
+          open: true,
+          onOpenChange: vi.fn(),
+          title: "Command palette",
+          description: "Search views and instances",
+          placeholder: "Type a command...",
+          emptyLabel: "No matching command",
+          closeLabel: "Close",
+          items: [],
+        }),
+      );
+    });
+    expect(document.querySelector(".vx-fluted-accent")).toBeNull();
+    expect(document.querySelector(".vx-command-palette__body .vx-command-palette__input")).not.toBeNull();
   });
 
   it("supports keyboard ArrowDown navigation and Enter execution", async () => {
@@ -134,5 +154,14 @@ describe("CommandPalette", () => {
     expect(scrollIntoView).toHaveBeenCalledTimes(1);
     expect(scrollIntoView).toHaveBeenLastCalledWith({ block: "nearest" });
     Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
+  });
+});
+
+describe("Command palette placement", () => {
+  it("anchors the dialog below the floating nav so filtering never moves its input", () => {
+    const css = readFileSync("src/components/ui/command-palette.css", "utf8").replace(/\s+/g, " ");
+    expect(css).toContain(
+      "margin: max(calc(var(--shell-height) + var(--space-5)), 12vh) auto auto;",
+    );
   });
 });

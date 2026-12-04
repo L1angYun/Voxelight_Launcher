@@ -6,11 +6,21 @@
 // a motion/state override that falls into the wrong cascade layer or is
 // missing for one of the degraded tiers.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 import { parse } from "postcss";
 
 const read = (file) => readFileSync(new URL(`../../${file}`, import.meta.url), "utf8");
+const srcRoot = fileURLToPath(new URL("../../src/", import.meta.url));
+
+function stylesheets(directory = srcRoot) {
+  return readdirSync(directory, { withFileTypes: true }).flatMap(entry => {
+    const target = join(directory, entry.name);
+    return entry.isDirectory() ? stylesheets(target) : entry.name.endsWith(".css") ? [target] : [];
+  });
+}
 
 function ancestors(node) {
   const chain = [];
@@ -94,16 +104,18 @@ function keyframeProperties(css, name) {
   return properties;
 }
 
-test("page header leaves with the scroll only when animation-timeline is supported", () => {
+test("the page header no longer leaves with the scroll", () => {
   const css = read("src/design/surfaces.css");
   const selector = ".vx-page-shell:not(.vx-library-page) > .vx-page-header";
-  const { rule, declarations } = findAnimatedRule(css, selector);
-  assertInsideSupport(rule, "scroll()");
-  assert.equal(declarations.get("animation-timeline"), "scroll(nearest block)");
-  assert.match(declarations.get("animation-range") ?? "", /var\(--space-8\)/);
-  assert.ok(!insideLayer(rule, "overrides"), "the effect must stay out of @layer overrides");
-  assertReducedMotionOff(css, selector);
-  assert.deepEqual([...keyframeProperties(css, "vx-page-header-leave")].sort(), ["opacity", "transform"]);
+  assert.equal(rulesFor(css, selector).length, 0);
+  parse(css, { from: "guard.css" }).walkRules(rule => {
+    assert.ok(
+      !rule.nodes?.some(node => node.type === "decl" && node.prop === "animation-timeline"),
+      `${rule.selector} must not declare animation-timeline`,
+    );
+  });
+  assert.deepEqual([...keyframeProperties(css, "vx-page-header-leave")], []);
+  assert.doesNotMatch(css, /@keyframes\s+vx-page-header-leave\b/);
 });
 
 test("the lattice hairline is a sticky, non-interactive scroll timeline", () => {
@@ -122,34 +134,23 @@ test("the lattice hairline is a sticky, non-interactive scroll timeline", () => 
   assert.deepEqual([...keyframeProperties(css, "vx-lattice-line-in")].sort(), ["opacity", "transform"]);
 });
 
-for (const fixture of [
-  {
-    file: "src/features/discover/discover.css",
-    selector: ".vx-project-grid > .vx-project-card:nth-child(-n + 60)",
-    offSelector: ".vx-project-card",
-    keyframes: "vx-discover-card-enter",
-  },
-  {
-    file: "src/features/downloads/downloads.css",
-    selector: ".vx-task-list > .vx-task-row:nth-child(-n + 60)",
-    offSelector: ".vx-task-row",
-    keyframes: "vx-download-row-enter",
-  },
-  {
-    file: "src/features/settings/settings.css",
-    selector: ".vx-settings-group:nth-child(-n + 60)",
-    offSelector: ".vx-settings-group",
-    keyframes: "vx-settings-group-enter",
-  },
-]) {
-  test(`${fixture.file} enters only the first 60 rows with a view timeline`, () => {
-    const css = read(fixture.file);
-    const { rule, declarations } = findAnimatedRule(css, fixture.selector);
-    assertInsideSupport(rule, "view()");
-    assert.equal(declarations.get("animation-timeline"), "view()");
-    assert.match(declarations.get("animation-range") ?? "", /entry 0% entry 30%/);
-    assert.ok(!insideLayer(rule, "overrides"), "the effect must stay out of @layer overrides");
-    assertReducedMotionOff(css, fixture.selector, fixture.offSelector);
-    assert.deepEqual([...keyframeProperties(css, fixture.keyframes)].sort(), ["opacity", "transform"]);
-  });
-}
+test("discover, downloads and settings no longer fade cards in with a view timeline", () => {
+  for (const file of [
+    "src/features/discover/discover.css",
+    "src/features/downloads/downloads.css",
+    "src/features/settings/settings.css",
+  ]) {
+    const css = read(file);
+    assert.ok(!css.includes("animation-timeline"), `${file} must not declare animation-timeline`);
+    assert.ok(!css.includes("view()"), `${file} must not use a view() timeline`);
+  }
+});
+
+test("no stylesheet outside the three owned files keeps a dead data-motion=static selector", () => {
+  const owned = new Set(["error-surface.css", "latency-radar.css", "skin-pedestal.css"]);
+  const offenders = stylesheets()
+    .filter(file => !owned.has(file.split(/[\\/]/).at(-1)))
+    .filter(file => readFileSync(file, "utf8").includes('data-motion="static"'))
+    .map(file => file.replace(srcRoot, "src/"));
+  assert.deepEqual(offenders, []);
+});

@@ -531,16 +531,119 @@ describe("CharacterCanvas", () => {
   });
 
   describe("freeze (Lite / reduced motion)", () => {
+    // `drawImage` counts captured stills; the 32x32 blank check samples
+    // through its own context so those counts stay one per capture.
     const drawImage = vi.fn();
+    const sampleDraw = vi.fn();
+    const painted = () => ({ data: new Uint8ClampedArray(32 * 32 * 4).fill(255) }) as ImageData;
+    const blank = () => ({ data: new Uint8ClampedArray(32 * 32 * 4) }) as ImageData;
+    const getImageData = vi.fn(painted);
     beforeEach(() => {
       drawImage.mockClear();
+      sampleDraw.mockClear();
+      getImageData.mockReset();
+      getImageData.mockImplementation(painted);
       vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(function (this: HTMLCanvasElement, type: string) {
-        return type === "2d" ? ({ drawImage } as unknown as CanvasRenderingContext2D) : null;
+        if (type !== "2d") return null;
+        if (this.width === 32 && this.height === 32) return { drawImage: sampleDraw, getImageData } as unknown as CanvasRenderingContext2D;
+        return { drawImage } as unknown as CanvasRenderingContext2D;
       } as typeof HTMLCanvasElement.prototype.getContext);
     });
     const settle = async () => act(async () => { for (let i = 0; i < 6; i++) await Promise.resolve(); });
     const host = () => container.querySelector<HTMLElement>(".vx-character-canvas")!;
     const mountCanvases = () => [...container.querySelectorAll<HTMLCanvasElement>(".vx-character-canvas__mount canvas")];
+    const runFrames = async () => act(async () => {
+      for (let i = 0; i < 10 && scheduledFrames.size; i++) advanceFrame(16);
+      for (let i = 0; i < 6; i++) await Promise.resolve();
+    });
+
+    it("does not freeze when the skin load resolves without applying the skin", async () => {
+      loadSkin.mockImplementation(async () => false);
+      await render({ skinUrl: "skin.png", label: "Preview", freeze: true, paused: true });
+      await settle();
+      const viewer = viewers[0];
+      expect(drawImage).not.toHaveBeenCalled();
+      expect(host().dataset.characterFrozen).toBe("false");
+      expect(viewer.disposed).toBe(false);
+      expect(viewer.renderer.forceContextLoss).not.toHaveBeenCalled();
+      expect(mountCanvases().some(canvas => canvas.dataset.characterStill)).toBe(false);
+    });
+
+    it("keeps the paused live viewer when every capture comes back blank", async () => {
+      getImageData.mockImplementation(blank);
+      await render({ skinUrl: "skin.png", label: "Preview", freeze: true, paused: true });
+      await settle();
+      await runFrames();
+      const viewer = viewers[0];
+      // The first capture and three retries on later frames, then it stops.
+      expect(drawImage).toHaveBeenCalledTimes(4);
+      expect(getImageData).toHaveBeenCalledTimes(4);
+      expect(scheduledFrames.size).toBe(0);
+      expect(host().dataset.characterFrozen).toBe("false");
+      expect(viewer.disposed).toBe(false);
+      expect(viewer.renderer.forceContextLoss).not.toHaveBeenCalled();
+      expect(viewer.renderPaused).toBe(true);
+      expect(mountCanvases()).toHaveLength(1);
+      expect(mountCanvases()[0].dataset.characterStill).toBeUndefined();
+    });
+
+    it("freezes on a later frame once the capture shows the character", async () => {
+      getImageData.mockImplementationOnce(blank);
+      await render({ skinUrl: "skin.png", label: "Preview", freeze: true, paused: true });
+      await settle();
+      expect(host().dataset.characterFrozen).toBe("false");
+      expect(viewers[0].disposed).toBe(false);
+      await runFrames();
+      expect(drawImage).toHaveBeenCalledTimes(2);
+      expect(host().dataset.characterFrozen).toBe("true");
+      expect(viewers[0].disposed).toBe(true);
+      expect(mountCanvases()[0].dataset.characterStill).toBe("true");
+    });
+
+    it("still captures when a model change hides and re-applies the skin in one batch", async () => {
+      // The Lite home case: the account model resolves (slim -> classic) right
+      // as the first skin applies, and the second load finishes before React
+      // renders again, so "not ready" and "ready" arrive together.
+      let applyFirst: (applied: boolean) => void = () => {};
+      loadSkin.mockImplementationOnce(() => new Promise<boolean>((resolve) => { applyFirst = resolve; }));
+      await render({ skinUrl: "skin.png", model: "slim", label: "Preview", freeze: true, paused: true });
+      await settle();
+      expect(host().dataset.characterFrozen).toBe("false");
+      // Outside act, React renders on its scheduler as in the app, so the
+      // second load resolves before the render that follows the skin effect.
+      const environment = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean };
+      environment.IS_REACT_ACT_ENVIRONMENT = false;
+      try {
+        applyFirst(true);
+        root.render(createElement(CharacterCanvas, { skinUrl: "skin.png", model: "classic", label: "Preview", freeze: true, paused: true }));
+        for (let i = 0; i < 10; i++) await new Promise((resolve) => setTimeout(resolve, 5));
+      } finally {
+        environment.IS_REACT_ACT_ENVIRONMENT = true;
+      }
+      expect(loadSkin).toHaveBeenLastCalledWith("skin.png", "classic");
+      expect(drawImage).toHaveBeenCalledTimes(1);
+      expect(host().dataset.characterFrozen).toBe("true");
+      expect(mountCanvases()[0].dataset.stillKey).toContain("classic");
+    });
+
+    it("does not capture a rebuilt viewer before its new skin is applied", async () => {
+      await render({ skinUrl: "first.png", label: "Preview", freeze: true, paused: true });
+      await settle();
+      expect(host().dataset.characterFrozen).toBe("true");
+      let applySecond: (applied: boolean) => void = () => {};
+      loadSkin.mockImplementation(() => new Promise<boolean>((resolve) => { applySecond = resolve; }));
+      await render({ skinUrl: "second.png", label: "Preview", freeze: true, paused: true });
+      await settle();
+      expect(viewers).toHaveLength(2);
+      expect(drawImage).toHaveBeenCalledTimes(1);
+      expect(host().dataset.characterFrozen).toBe("false");
+      expect(viewers[1].disposed).toBe(false);
+      await act(async () => applySecond(true));
+      await settle();
+      expect(drawImage).toHaveBeenCalledTimes(2);
+      expect(host().dataset.characterFrozen).toBe("true");
+      expect(mountCanvases()[0].dataset.stillKey).toContain("second.png");
+    });
 
     it("keeps one loaded frame as a 2D still and releases the WebGL viewer", async () => {
       await render({ skinUrl: "skin.png", capeUrl: "cape.png", label: "Preview", freeze: true, paused: true });

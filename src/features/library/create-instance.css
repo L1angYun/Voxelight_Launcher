@@ -4,6 +4,8 @@
 /* Column flow lives on the base class so the 140ms `display` exit keeps it after `[open]` is removed. */
 .vx-create-dialog { flex-direction: column; }
 .vx-create-dialog[open] { display: flex; }
+/* The install action closes the scrolling body with its own rule. */
+.vx-create-dialog .vx-dialog__footer { border-top: var(--rule); padding-top: var(--space-4); }
 .vx-create-dialog .vx-dialog__body { display: grid; flex: 1 1 auto; min-block-size: 0; gap: var(--space-4); padding: 0 var(--space-2) var(--space-2); margin-inline: calc(var(--space-2) * -1); margin-block-end: calc(var(--space-2) * -1); }
 .vx-create-dialog .vx-dialog__body > .vx-selection { justify-self: start; }
 /* M4 keeps the approved single-field gap while composing the shared spacing scale. */
@@ -17,7 +19,7 @@
 /* A sunken well sized to the window, so the dialog rarely has to scroll around it;
    at the smallest window half a row shows that the list scrolls. */
 .vx-create-version-well {
-  --vx-version-list-height: clamp(calc(var(--row-sm) * 3.5), min(760px, 100vh - var(--space-7)) - 544px, 320px);
+  --vx-version-list-height: clamp(calc(var(--row-sm) * 3.5), min(760px, 100vh - var(--space-7)) - 616px, 320px);
   display: grid;
   min-width: 0;
   block-size: var(--vx-version-list-height);

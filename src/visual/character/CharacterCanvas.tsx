@@ -10,6 +10,27 @@ import "./character.css";
 
 export type CharacterAnimation = "idle" | "walk" | "run" | "none";
 
+const STILL_SAMPLE_SIZE = 32;
+const STILL_CAPTURE_RETRIES = 3;
+
+/** True when a captured still has at least one painted pixel. A frame read
+  before the character reached the drawing buffer is fully transparent. */
+function stillShowsPixels(still: HTMLCanvasElement): boolean {
+  const sample = document.createElement("canvas");
+  sample.width = STILL_SAMPLE_SIZE;
+  sample.height = STILL_SAMPLE_SIZE;
+  const context = sample.getContext("2d", { willReadFrequently: true });
+  if (!context) return false;
+  try {
+    context.drawImage(still, 0, 0, STILL_SAMPLE_SIZE, STILL_SAMPLE_SIZE);
+    const { data } = context.getImageData(0, 0, STILL_SAMPLE_SIZE, STILL_SAMPLE_SIZE);
+    for (let index = 3; index < data.length; index += 4) if (data[index] > 0) return true;
+  } catch {
+    // An unreadable sample cannot prove the still shows the character.
+  }
+  return false;
+}
+
 function groundedRun() {
   return new FunctionAnimation((player, progress) => {
     // Original grounded, empty-handed gait: phase .6662 per tick, arm/leg
@@ -122,6 +143,15 @@ export function CharacterCanvas({
   const [capeError, setCapeError] = useState<string | null>(null);
   const [visible, setVisible] = useState(!document.hidden);
   const [frozen, setFrozen] = useState(false);
+  // Non-zero only while the current viewer shows a successfully applied skin.
+  // `loading` cannot gate the still: a rebuilt viewer inherits a stale false
+  // from the frozen path, and a skin load can resolve without applying. Each
+  // applied skin gets a new number rather than `true`: when a model change
+  // hides the player and the new skin applies before React renders again,
+  // "not ready" and "ready" land in one batch, and a boolean would look
+  // unchanged, so the still would never be taken.
+  const [skinReady, setSkinReady] = useState(0);
+  const skinApplied = useRef(0);
   const [capeSettled, setCapeSettled] = useState(true);
   const stillRef = useRef<HTMLCanvasElement | null>(null);
   const inView = useRef(true);
@@ -348,6 +378,7 @@ export function CharacterCanvas({
     let active = true;
     setLoading(true);
     setError(null);
+    setSkinReady(0);
     viewer.playerWrapper.visible = false;
     viewer.render();
     if (!skinUrl) {
@@ -359,6 +390,8 @@ export function CharacterCanvas({
       if (applied) {
         viewer.playerWrapper.visible = true;
         viewer.render();
+        skinApplied.current += 1;
+        setSkinReady(skinApplied.current);
       }
       setLoading(false);
     }).catch((cause: unknown) => {
@@ -469,25 +502,49 @@ export function CharacterCanvas({
   }, [freeze, frozen, skinUrl, capeUrl, model, mode, lighting]);
 
   useEffect(() => {
-    if (!freeze || frozen || !viewer || viewer.disposed || loading || !capeSettled || error || capeError) return;
-    const source = canvasRef.current;
-    if (!source || source.width < 1 || source.height < 1) return;
-    // Render and copy in the same task: the drawing buffer is not preserved
-    // after compositing, so a later read could be blank.
-    viewer.render();
-    const still = document.createElement("canvas");
-    still.width = source.width;
-    still.height = source.height;
-    const context = still.getContext("2d");
-    if (!context) return;
-    context.drawImage(source, 0, 0);
-    still.setAttribute("role", "img");
-    still.tabIndex = -1;
-    still.dataset.characterStill = "true";
-    still.dataset.stillKey = JSON.stringify([skinUrl, capeUrl, model, mode, lighting]);
-    stillRef.current = still;
-    setFrozen(true);
-  }, [freeze, frozen, viewer, loading, capeSettled, error, capeError, skinUrl, capeUrl, model, mode, lighting]);
+    // `playerWrapper.visible` is read directly as well: in the commit that
+    // builds a new viewer, the skin effect has already hidden the player while
+    // this render still carries the previous `skinReady`.
+    if (!freeze || frozen || !viewer || viewer.disposed || !skinReady || !viewer.playerWrapper.visible
+      || !capeSettled || error || capeError) return;
+    let frame: number | undefined;
+    let retries = 0;
+    const capture = () => {
+      frame = undefined;
+      if (viewer.disposed || !viewer.playerWrapper.visible) return;
+      const source = canvasRef.current;
+      if (!source || source.width < 1 || source.height < 1) return;
+      // Render and copy in the same task: the drawing buffer is not preserved
+      // after compositing, so a later read could be blank.
+      viewer.render();
+      const still = document.createElement("canvas");
+      still.width = source.width;
+      still.height = source.height;
+      const context = still.getContext("2d");
+      if (!context) return;
+      context.drawImage(source, 0, 0);
+      if (!stillShowsPixels(still)) {
+        // A blank still would leave only the floor shadow on screen. Keep the
+        // paused live viewer (never release WebGL for a failed capture) and
+        // try again on the next few frames.
+        if (retries < STILL_CAPTURE_RETRIES) {
+          retries += 1;
+          frame = requestAnimationFrame(capture);
+        }
+        return;
+      }
+      still.setAttribute("role", "img");
+      still.tabIndex = -1;
+      still.dataset.characterStill = "true";
+      still.dataset.stillKey = JSON.stringify([skinUrl, capeUrl, model, mode, lighting]);
+      stillRef.current = still;
+      setFrozen(true);
+    };
+    capture();
+    return () => {
+      if (frame !== undefined) cancelAnimationFrame(frame);
+    };
+  }, [freeze, frozen, viewer, skinReady, capeSettled, error, capeError, skinUrl, capeUrl, model, mode, lighting]);
 
   return (
     <div

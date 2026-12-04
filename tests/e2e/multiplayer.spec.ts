@@ -29,8 +29,8 @@ const managedFixture = {
   javaMajor: 21,
 };
 
-function mockMultiplayer(page: Page) {
-  return page.addInitScript((fixture) => {
+function mockMultiplayer(page: Page, lan: { motd: string; address: string; port: number }[] = []) {
+  return page.addInitScript(({ fixture, lan }) => {
     let managed: Omit<typeof fixture, "pid"> & { pid: number | null } = { ...fixture, settings: { ...fixture.settings } };
     const rowsByVersion = new Map([["1.21.1", [{ index: 0, name: "Fixture server", address: "play.example.invalid:25565", hideAddress: false, snapshot: "fixture-0" }]]]);
     let generation = 0;
@@ -69,7 +69,7 @@ function mockMultiplayer(page: Page) {
         return record(saveRows(version, rows.filter((row) => row.index !== expected.index)));
       }
       if (name === "ping_server") return record({ online: true, latencyMs: 42, version: "1.21.1", playersOnline: 3, playersMax: 20, description: "Fixture MOTD" });
-      if (name === "discover_lan") return record([]);
+      if (name === "discover_lan") return record(lan);
       if (name === "list_managed_servers") return record([managed]);
       if (name === "read_managed_server_logs") return record([{ serverId: managed.id, timestamp: "2026-01-01T00:00:00Z", stream: "stdout", message: "Fixture log" }]);
       if (name === "set_managed_server_eula") {
@@ -95,7 +95,7 @@ function mockMultiplayer(page: Page) {
       if (name === "send_managed_server_command") return record(null);
       return original(name, args);
     };
-  }, managedFixture);
+  }, { fixture: managedFixture, lan });
 }
 
 async function openMultiplayer(page: Page) {
@@ -187,7 +187,7 @@ test("add, remove and empty LAN discovery keep separate outcomes", async ({ page
   await page.getByRole("textbox", { name: "服务器地址", exact: true }).fill("added.example.invalid");
   await page.getByRole("button", { name: "保存服务器", exact: true }).click();
   await page.locator('[data-server-address="play.example.invalid:25565"]').getByRole("button", { name: "移除服务器", exact: true }).click();
-  await page.getByRole("dialog", { name: "确认操作", exact: true }).getByRole("button", { name: "确认", exact: true }).click();
+  await page.getByRole("dialog", { name: "移除服务器？", exact: true }).getByRole("button", { name: "移除", exact: true }).click();
   await page.getByRole("button", { name: "搜索局域网", exact: true }).click();
   await expect(page.getByText("当前网络中没有发现局域网世界。", { exact: true })).toBeVisible();
   const recorded = await calls(page);
@@ -200,6 +200,27 @@ test("add, remove and empty LAN discovery keep separate outcomes", async ({ page
     expected: { index: 0, snapshot: "1.21.1-1-0" },
   });
   await expect(page.locator('[data-server-address="added.example.invalid"]')).toBeVisible();
+});
+
+test("LAN worlds and saved-server rows stay inside the 248px rail at the smallest window", async ({ page }) => {
+  await page.setViewportSize({ width: 1050, height: 720 });
+  await installLauncherFixture(page);
+  await mockMultiplayer(page, [
+    { motd: "CyanFixture - 新的世界名称很长很长", address: "192.168.1.20:25565", port: 25565 },
+    { motd: "AnotherFixture", address: "192.168.1.21:25565", port: 25565 },
+  ]);
+  await openMultiplayer(page);
+  await page.getByRole("button", { name: "搜索局域网", exact: true }).click();
+  const lanRows = page.locator(".vx-lan-row");
+  await expect(lanRows).toHaveCount(2);
+  const edge = await page.locator(".vx-server-inventory").evaluate((inventory) => inventory.getBoundingClientRect().right);
+  const rows = page.locator(".vx-lan-row, .vx-server-addresses button");
+  const count = await rows.count();
+  expect(count).toBe(3);
+  for (let index = 0; index < count; index += 1) {
+    const right = await rows.nth(index).evaluate((row) => row.getBoundingClientRect().right);
+    expect(right).toBeLessThanOrEqual(edge + 1);
+  }
 });
 
 test("managed start remains disabled until the user explicitly accepts EULA", async ({ page }) => {

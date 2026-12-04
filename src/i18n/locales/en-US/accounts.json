@@ -39,6 +39,8 @@
     "retryAppearance": "Retry appearance",
     "retryDefault": "Retry default character"
   },
+  "confirmRemoveTitle": "Remove {{name}}?",
+  "confirmRemoveAction": "Remove",
   "empty": {
     "title": "No accounts yet",
     "description": "Add an offline player or sign in to manage an online appearance."

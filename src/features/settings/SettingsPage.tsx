@@ -12,6 +12,7 @@ import { PageHeader, PageShell } from "../../components/ui/PageShell";
 import { RailNav } from "../../components/ui/RailNav";
 import { SectionPanel } from "../../components/ui/SectionPanel";
 import { ICON } from "../../design/icons";
+import { useToast } from "../../components/ui/ToastProvider";
 import { GeneralSettings } from "./GeneralSettings";
 import { AppearanceSettings } from "./AppearanceSettings";
 import { GameSettings } from "./GameSettings";
@@ -26,7 +27,7 @@ import "./settings.css";
 type Section = SettingsSectionId;
 const sectionIcons = { general: SlidersHorizontal, appearance: Palette, game: Gamepad2, java: Coffee, downloads: Download, assistant: Bot, about: Info };
 const appearanceKeys = new Set<keyof Config>(appearanceFields);
-type SaveResult = { ok: true } | { ok: false; error: LauncherError };
+type SaveFailure = { ok: false; error: LauncherError };
 
 /** `reviewUpdates` changes when the startup notice asks to review the update. */
 export function SettingsPage({
@@ -39,6 +40,7 @@ export function SettingsPage({
   onOpenAssistant?: () => void;
 }) {
   const { t, i18n } = useTranslation();
+  const { notify } = useToast();
   const {
     config,
     data: launcherData,
@@ -112,7 +114,7 @@ export function SettingsPage({
   const [actionError, setActionError] = useState<LauncherError | null>(null);
   const [actionNotice, setActionNotice] = useState<{ code: string; params?: Record<string, unknown> } | null>(null);
   const [saving, setSaving] = useState(false);
-  const [saveResults, setSaveResults] = useState<{ appearance?: SaveResult; other?: SaveResult }>({});
+  const [saveResults, setSaveResults] = useState<{ appearance?: SaveFailure; other?: SaveFailure }>({});
   const runningSave = useSharedSave<LeaveGuardSaveResult>();
   const mounted = useRef(true);
   const savedConfig = useRef(launcherData.config);
@@ -318,7 +320,6 @@ export function SettingsPage({
         const next = { ...saved, ...remaining };
         updateDraft(next);
         setConfig(next);
-        setSaveResults((results) => ({ ...results, [scope]: { ok: true } }));
         return true;
       } catch (error) {
         const failure = normalizeError(error);
@@ -328,8 +329,18 @@ export function SettingsPage({
       }
     }
     try {
-      await persist("appearance", appearance);
-      if (await persist("other", other)) {
+      const appearanceSaved = await persist("appearance", appearance);
+      const otherSaved = await persist("other", other);
+      // One toast names every scope that was written; a second toast would
+      // replace the first one before it could be read. It is not tied to the
+      // mounted page: a save started by the leave guard still confirms after
+      // the page has gone.
+      const savedMessages = [
+        appearanceSaved ? t("settings:saveResult.appearanceSaved") : "",
+        otherSaved ? t("settings:saveResult.otherSaved") : "",
+      ].filter(Boolean);
+      if (savedMessages.length) notify({ id: "settings-save", kind: "success", message: savedMessages.join(" ") });
+      if (otherSaved) {
         try {
           await reload();
         } catch (error) {
@@ -390,12 +401,14 @@ export function SettingsPage({
     const key = [`settings:errors.${error.code}`, `shell:errors.${error.code}`].find((key) => i18n.exists(key));
     return key ? t(key, localizedErrorParams(error.code, error.params, t)) : t("common:errors.internalUnexpected");
   }
-  function showSaveResult(result: SaveResult | undefined, saved: string, failed: string) {
-    if (!result) return null;
-    return result.ok
-      ? <p className="vx-settings-notice" role="status">{saved}</p>
-      : <p className="vx-settings-error" role="alert">{failed} {errorText(result.error)}</p>;
-  }
+  // A saved scope confirms with a toast; only what failed stays in the save bar.
+  const saveFailures = ([
+    ["appearance", "settings:saveResult.appearanceFailed"],
+    ["other", "settings:saveResult.otherFailed"],
+  ] as const).flatMap(([scope, failed]) => {
+    const result = saveResults[scope];
+    return result ? [`${t(failed)} ${errorText(result.error)}`] : [];
+  });
 
   function revealFocusedControl(event: FocusEvent<HTMLDivElement>) {
     const bar = saveBar.current;
@@ -437,8 +450,6 @@ export function SettingsPage({
       } />
       {actionError ? <p className="vx-settings-error" role="alert">{errorText(actionError)}</p> : null}
       {actionNotice ? <p className="vx-settings-notice" role="status">{t(`settings:notice.${actionNotice.code}`, actionNotice.params)}</p> : null}
-      {showSaveResult(saveResults.appearance, t("settings:saveResult.appearanceSaved"), t("settings:saveResult.appearanceFailed"))}
-      {showSaveResult(saveResults.other, t("settings:saveResult.otherSaved"), t("settings:saveResult.otherFailed"))}
       <div ref={layout} className="vx-settings-layout vx-workspace">
         <div className="vx-settings-rail">
           <div className="vx-settings-search" role="search">
@@ -493,7 +504,11 @@ export function SettingsPage({
       </div>
       {dirty ? (
         <div ref={saveBar} className="vx-settings-sticky-save">
-          <p className="vx-settings-dirty" role="status">{t("settings:unsaved")}</p>
+          {saveFailures.length ? (
+            <p className="vx-settings-error" role="alert">{saveFailures.join(" ")}</p>
+          ) : (
+            <p className="vx-settings-dirty" role="status">{t("settings:unsaved")}</p>
+          )}
           <Button variant="ghost" icon={<RotateCcw size={15} />} disabled={saving} onClick={reset}>{t("settings:reset")}</Button>
           <Button variant="primary" icon={<Save size={15} />} loading={saving} onClick={() => void save()}>{t("settings:save")}</Button>
         </div>

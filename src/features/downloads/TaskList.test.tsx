@@ -1,0 +1,79 @@
+// @vitest-environment jsdom
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { I18nextProvider } from "react-i18next";
+import { MotionConfig } from "motion/react";
+import { createLauncherI18n } from "../../i18n";
+import { TaskList } from "./TaskList";
+import type { DownloadTask } from "./useDownloadTasks";
+
+vi.mock("../../app/AppearanceProvider", () => ({ useAppearance: () => ({
+  effects: "full", reducedMotion: false, reducedTransparency: false, highContrast: false,
+}) }));
+
+function task(id: string): DownloadTask {
+  return {
+    id,
+    kind: "install",
+    target: id,
+    label: id,
+    status: "running",
+    stage: "download",
+    completed: 0,
+    total: 0,
+    bytesCompleted: 1024,
+    bytesTotal: 2048,
+    message: "",
+    createdAt: "2026-01-01T00:00:00Z",
+    updatedAt: "2026-01-01T00:00:00Z",
+  };
+}
+
+let root: Root;
+let container: HTMLDivElement;
+
+beforeEach(() => {
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+});
+
+afterEach(async () => {
+  await act(async () => root.unmount());
+  container.remove();
+});
+
+describe("active task list in full motion", () => {
+  it("keeps a finished card in a clipped slot while it collapses instead of dropping it", async () => {
+    const i18n = createLauncherI18n("en-US", "en-US");
+    await i18n.initPromise;
+    // The shared test setup skips animations; this list runs its real 180 ms exit.
+    const list = (tasks: DownloadTask[]) => createElement(MotionConfig, { skipAnimations: false, reducedMotion: "never" },
+      createElement(I18nextProvider, { i18n }, createElement(TaskList, {
+        tasks, rates: {}, busyTaskId: null, onAction: vi.fn(),
+      })));
+    await act(async () => root.render(list([task("finish"), task("stay")])));
+    const slots = () => Array.from(container.querySelectorAll<HTMLElement>(".vx-task-row-slot"));
+    expect(slots()).toHaveLength(2);
+    expect(slots().every((slot) => !slot.hasAttribute("data-exiting"))).toBe(true);
+
+    await act(async () => root.render(list([task("stay")])));
+    const leaving = container.querySelector<HTMLElement>('.vx-task-row-slot[data-exiting="true"]');
+    expect(leaving).not.toBeNull();
+    expect(slots()).toHaveLength(2);
+    // The collapsing card keeps its content but gives up the task's identity and
+    // its actions, so the history row is the only element for that task.
+    expect(leaving?.querySelector("h3")?.textContent).toContain("finish");
+    expect(leaving?.querySelector("[data-task-id]")).toBeNull();
+    expect(leaving?.hasAttribute("inert")).toBe(true);
+    expect(container.querySelectorAll('[data-task-id="finish"]')).toHaveLength(0);
+    expect(container.querySelector('[data-task-id="stay"]')?.closest<HTMLElement>(".vx-task-row-slot")?.hasAttribute("data-exiting")).toBe(false);
+    expect(container.querySelector(".vx-completion-flight")).toBeNull();
+
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 600)); });
+    expect(container.querySelector('[data-task-id="finish"]')).toBeNull();
+    expect(slots()).toHaveLength(1);
+  });
+});

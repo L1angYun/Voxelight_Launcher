@@ -96,8 +96,7 @@
         "ownKey": "You bring your own API key from an AI provider.",
         "readOnly": "It is read-only by default and cannot change anything until you allow it.",
         "asksFirst": "It always asks before making a change.",
-        "setUp": "Set up now",
-        "later": "Later"
+        "setUp": "Set up now"
       },
       "ready": {
         "title": "Everything is ready",
@@ -346,7 +345,8 @@
     "description": "Voxelight's built-in assistant for diagnosing crashes, managing instances, mods, worlds, downloads, and servers with your own AI API key.",
     "notConfigured": "Model not configured",
     "configure": "Configure",
-    "toolCount": "{{count}} tools",
+    "toolCount_one": "{{count}} tool",
+    "toolCount_other": "{{count}} tools",
     "tools": {
       "list_instances": "List instances",
       "list_installed_versions": "List installed versions",
@@ -388,6 +388,25 @@
       "start_managed_server": "Start managed server",
       "stop_managed_server": "Stop managed server"
     },
+    "toolDescriptions": {
+      "toggle_instance_resource": "Turn a mod, resource pack or shader pack on or off in a stopped instance.",
+      "toggle_world_datapack": "Turn a data pack on or off in a world of a stopped instance.",
+      "create_instance": "Create a new instance from an installed Minecraft version.",
+      "update_instance_notes": "Change the notes or category of an instance.",
+      "update_instance_settings": "Change safe runtime settings for an instance.",
+      "backup_instance": "Create a verified backup of a stopped instance.",
+      "clone_instance": "Copy a stopped instance into a new instance with a new name.",
+      "change_instance_loader": "Switch a stopped instance to another mod loader after an automatic backup.",
+      "install_minecraft_version": "Download and install an official Minecraft version.",
+      "install_modrinth_resource": "Install a Modrinth mod, resource pack or shader pack with its required dependencies.",
+      "launch_instance": "Start an instance with the selected player account.",
+      "stop_running_game": "Ask a running game managed by Voxelight to stop gracefully.",
+      "retry_failed_downloads": "Queue retries for failed downloads that can be retried.",
+      "clear_unfinished_downloads": "Remove failed and cancelled download history and unused partial files.",
+      "save_multiplayer_server": "Add a multiplayer server to an instance's server list.",
+      "start_managed_server": "Start a managed local server whose EULA is already accepted.",
+      "stop_managed_server": "Stop a running managed local server gracefully."
+    },
     "emptyReady": "Ask Lumen about your launcher setup, or pick a starter prompt below.",
     "emptyUnconfigured": "Configure a provider, model, and API key (or a local loopback endpoint) in Settings → Lumen & MCP to enable Lumen.",
     "prompts": {
@@ -398,7 +417,8 @@
     "roleUser": "You",
     "roleAssistant": "Lumen",
     "toolActivity": "Launcher tool calls",
-    "stepsExpand": "Show {{count}} more steps",
+    "stepsExpand_one": "Show {{count}} more step",
+    "stepsExpand_other": "Show {{count}} more steps",
     "stepsCollapse": "Collapse steps",
     "traceStatus": {
       "executed": "ran",

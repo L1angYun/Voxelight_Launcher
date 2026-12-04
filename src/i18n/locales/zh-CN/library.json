@@ -73,6 +73,7 @@
   "updates": "更新",
   "noResources": "此分类暂无资源",
   "noResourcesDescription": "导入本地文件，或前往探索页面查找内容。",
+  "vanillaModsHint": "原版实例不会加载模组；更换加载器后才能使用。",
   "enabled": "已启用",
   "disabled": "已禁用",
   "resourceSearch": "搜索文件",
@@ -194,6 +195,7 @@
   "versionMode": "版本与加载器",
   "importMode": "导入整合包",
   "createDescription": "下载并校验文件，创建独立的游戏环境。",
+  "importDescription": "从整合包文件创建实例，名称默认取自整合包。",
   "channel": "版本类型",
   "selectVersion": "选择游戏版本",
   "versionCategory": {

@@ -159,13 +159,6 @@ export function FirstRunTour({
     setStep(step - 1);
   };
 
-  // "Later" behaves like Next here: the next step is the final orientation.
-  function later() {
-    if (!isLumen) return;
-    focusNextAfterBack.current = true;
-    setStep(Math.min(step + 1, oobeSteps.length - 1));
-  }
-
   const themeOriginRef = useRef<{ x: number; y: number } | undefined>(undefined);
   function previewAppearance<K extends keyof AppearancePatch>(key: K, value: NonNullable<AppearancePatch[K]>) {
     if (Object.is(draftRef.current[key], value)) return;
@@ -428,7 +421,7 @@ export function FirstRunTour({
               {t("shell:tour.step", { current: step + 1, total: oobeSteps.length })}
             </span>
           </div>
-          <Button variant="ghost" size="sm" onClick={skip}>{t("shell:tour.skip")}</Button>
+          {last ? null : <Button variant="ghost" size="sm" onClick={skip}>{t("shell:tour.skip")}</Button>}
         </div>
 
         <div className="vx-oobe__rail" aria-hidden="true">
@@ -722,9 +715,6 @@ export function FirstRunTour({
               <div className="vx-oobe__lumen-actions">
                 <Button variant="secondary" loading={finishing} onClick={() => void finish(onSetUpLumen)}>
                   {t("shell:tour.oobe.lumen.setUp")}
-                </Button>
-                <Button variant="ghost" disabled={finishing} onClick={later}>
-                  {t("shell:tour.oobe.lumen.later")}
                 </Button>
               </div>
             </div>

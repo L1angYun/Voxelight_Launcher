@@ -97,6 +97,48 @@ describe("multiplayer stylesheet", () => {
     expect(declarations(".vx-server-address-state[data-state='offline']").get("background")).toBe("transparent");
   });
 
+  it("marks a slow server with the warning pixel and retires the latency radar", () => {
+    expect(declarations(".vx-server-address-state[data-state='good']").get("background")).toBe("var(--success)");
+    expect(declarations(".vx-server-address-state[data-state='slow']").get("background")).toBe("var(--warning)");
+    expect(declarations(".vx-server-address-state[data-state='unknown']").get("transform")).toContain("rotate(45deg)");
+    expect(css).not.toMatch(/\.vx-latency-radar/);
+  });
+
+  it("sets the per-row latency apart from the server name without reserving an unchecked value", () => {
+    const latency = declarations(".vx-server-address-latency");
+    expect(latency.get("display")).toBe("inline-flex");
+    expect(latency.get("align-items")).toBe("center");
+    expect(latency.get("gap")).toBe("var(--space-1)");
+    expect(latency.get("white-space")).toBe("nowrap");
+    expect(latency.get("font")).toBe("var(--type-meta)");
+    expect(latency.get("font-variant-numeric")).toBe("tabular-nums");
+  });
+
+  it("keeps the LAN rows inside the 248px server rail", () => {
+    expect(declarations(".vx-server-inventory").get("grid-template-columns")).toBe("minmax(0, 1fr)");
+    expect(declarations(".vx-lan-section").get("min-width")).toBe("0");
+    const row = declarations(".vx-lan-row");
+    expect(row.get("display")).toBe("grid");
+    expect(row.get("grid-template-columns")).toBe("minmax(0, 1fr)");
+    expect(row.get("border-radius")).toBe("var(--radius-sm)");
+    expect(row.get("background")).toBe("var(--fill-hover)");
+    expect(declarations(".vx-lan-row > .vx-button").get("justify-self")).toBe("start");
+    expect(declarations(".vx-lan-row strong").get("overflow-wrap")).toBe("anywhere");
+  });
+
+  it("spaces the managed overview as one grid and keeps the EULA link out of its label", () => {
+    const overview = declarations(".vx-managed-overview");
+    expect(overview.get("display")).toBe("grid");
+    expect(overview.get("gap")).toBe("var(--space-3)");
+    expect(declarations(".vx-managed-overview > header").has("margin-bottom")).toBe(false);
+    expect(declarations(".vx-managed-console > header").get("margin-bottom")).toBe("var(--space-3)");
+    const eula = declarations(".vx-managed-eula");
+    expect(eula.get("display")).toBe("flex");
+    expect(eula.get("flex-wrap")).toBe("wrap");
+    expect(eula.get("gap")).toBe("var(--space-1) var(--space-2)");
+    expect(eula.get("font")).toBe("var(--type-control)");
+  });
+
   it("draws an unknown process state as the same grey diamond on both rails, never the running square", () => {
     for (const selector of [".vx-managed-list__status[data-state='unknown'] i", ".vx-managed-state[data-state='unknown'] i"]) {
       const marker = declarations(selector);

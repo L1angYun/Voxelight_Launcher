@@ -39,6 +39,8 @@
     "retryAppearance": "重试账号外观",
     "retryDefault": "重试默认角色"
   },
+  "confirmRemoveTitle": "移除账号 {{name}}？",
+  "confirmRemoveAction": "移除",
   "empty": {
     "title": "还没有账号",
     "description": "添加离线账号，或登录账号以管理线上外观。"

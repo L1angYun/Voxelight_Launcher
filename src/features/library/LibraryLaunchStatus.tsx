@@ -6,14 +6,13 @@ import { Button } from "../../components/ui/Button";
 import { LatticeProgress } from "../../visual/lattice/LatticeProgress";
 import type { Progress } from "../../lib/launcher";
 
+/** Preparing progress and its cancel action. A running game is shown by its card and detail header. */
 export function LibraryLaunchStatus({
   preparing,
-  running,
   progress,
   onCancel,
 }: {
   preparing: boolean;
-  running: boolean;
   progress: Progress | null;
   onCancel: () => Promise<void>;
 }) {
@@ -21,16 +20,16 @@ export function LibraryLaunchStatus({
   const present = useIsPresent();
   const [host, setHost] = useState<Element | null>(null);
   useLayoutEffect(() => { setHost(document.querySelector(".vx-glass-provider")); }, []);
-  if (!running && !preparing) return null;
+  if (!preparing) return null;
   const percent = progress && progress.total > 0 ? Math.round((progress.completed / progress.total) * 100) : null;
   const content = (
     <div className="vx-launch-status" role="status" inert={!present} data-exiting={!present}>
       <div className="vx-launch-status__summary">
-        <strong>{running ? t("home:running") : preparing ? t("home:preparing") : t("home:running")}</strong>
+        <strong>{t("home:preparing")}</strong>
         {progress ? <LatticeProgress completed={progress.completed} total={progress.total} status="active" label={t("home:progress")} /> : null}
         {percent !== null ? <span>{percent}%</span> : null}
       </div>
-      {!running && preparing ? <Button variant="secondary" onClick={onCancel}>{t("home:cancelPreparation")}</Button> : null}
+      <Button variant="secondary" onClick={onCancel}>{t("home:cancelPreparation")}</Button>
     </div>
   );
   return host ? createPortal(content, host) : content;

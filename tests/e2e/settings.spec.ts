@@ -179,7 +179,8 @@ test("R4-M1 saves the appearance during an operation and can retry the retained 
 
   await expect(page.getByRole("status").filter({ hasText: "外观已保存。" })).toBeVisible();
   await expect(page.getByRole("alert").filter({ hasText: "其他设置未保存。" })).toBeVisible();
-  await expect(page.getByText(/有未保存的更改/)).toBeVisible();
+  // The failure replaces the unsaved-changes line inside the save bar, which stays.
+  await expect(page.locator(".vx-settings-sticky-save").getByRole("alert")).toContainText("其他设置未保存。");
   expect(await persistedConfig()).toMatchObject({ theme: "light", screenWidth: 1280 });
 
   await page.evaluate(() => (window as unknown as {
@@ -189,7 +190,7 @@ test("R4-M1 saves the appearance during an operation and can retry the retained 
   await expect(width).toHaveValue("1600");
   await save.click();
   await expect(page.getByRole("status").filter({ hasText: "其他设置已保存。" })).toBeVisible();
-  await expect(page.getByText(/有未保存的更改/)).toHaveCount(0);
+  await expect(page.locator(".vx-settings-sticky-save")).toHaveCount(0);
   expect(await persistedConfig()).toMatchObject({ theme: "light", screenWidth: 1600 });
 
   const saves = (await calls(page)).filter(({ name }) => name === "save_appearance_config" || name === "save_config");

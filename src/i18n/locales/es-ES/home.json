@@ -4,6 +4,7 @@
   "noInstanceDescription": "Crea una instancia para empezar a jugar.",
   "createInstance": "Crear instancia",
   "importPack": "Importar modpack",
+  "importFromLauncher": "Importar desde otro iniciador…",
   "recentInstances": "Instancias recientes",
   "instance": "Instancia actual",
   "switchInstance": "Cambiar instancia",

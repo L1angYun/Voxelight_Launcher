@@ -174,6 +174,12 @@ export function CreateInstanceDialog({
     setGameVersion(current => current || firstShown(catalogVersions(manifest ?? initialManifest ?? undefined)));
   }, [initialMode, initialPackPath, isOpen, projectName]);
 
+  // Switching to the pack importer drops a name that was only suggested for a
+  // version and loader; a name the user typed is theirs to keep.
+  useEffect(() => {
+    if (mode === "import" && !nameEdited) setInstanceName("");
+  }, [mode, nameEdited]);
+
   // The default folder name follows the version and loader until the user edits it.
   useEffect(() => {
     if (!isOpen || mode !== "version" || nameEdited || !chosenVersion) return;
@@ -364,13 +370,14 @@ export function CreateInstanceDialog({
     </Field>
   ) : null;
   const title = mode === "modpack" ? t("library:installModpack") : mode === "import" ? t("library:importPack") : t("library:createInstance");
+  const description = mode === "import" ? t("library:importDescription") : t("library:createDescription");
   const packInstallDisabled = busy !== "" || packState !== "ready" || !validPackVersion || !instanceName.trim();
   return (
     <Dialog
       open={isOpen}
       onOpenChange={onOpenChange}
       title={title}
-      description={t("library:createDescription")}
+      description={description}
       closeLabel={t("common:actions.close")}
       className="vx-create-dialog"
       footer={mode === "version" ? <Button variant="primary" type="submit" form={`${modeId}-create-instance-form`} onClick={install} disabled={busy !== "" || !validSelection}>{t("library:installPrepare")}</Button> : mode === "modpack" ? (
@@ -452,7 +459,7 @@ export function CreateInstanceDialog({
           </div>
           </div>
           </div>
-          <Field label={t("library:instanceNameOptional")} htmlFor={`${modeId}-create-instance-name`}><input id={`${modeId}-create-instance-name`} maxLength={64} value={instanceName} onChange={(event) => setInstanceName(event.target.value)} placeholder={t("library:instanceNamePlaceholder")} /></Field>
+          <Field label={t("library:instanceNameOptional")} htmlFor={`${modeId}-create-instance-name`}><input id={`${modeId}-create-instance-name`} maxLength={64} value={instanceName} onChange={(event) => { setNameEdited(true); setInstanceName(event.target.value); }} placeholder={t("library:instanceNamePlaceholder")} /></Field>
           {folderField}
         </form>
       ) : null}
@@ -464,7 +471,7 @@ export function CreateInstanceDialog({
               <Button variant="ghost" size="sm" onClick={() => setDroppedPackPath(null)}>{t("common:actions.cancel")}</Button>
             </div>
           ) : null}
-          <Field label={t("library:instanceNameOptional")} htmlFor={`${modeId}-create-instance-name`}><input id={`${modeId}-create-instance-name`} maxLength={80} value={instanceName} onChange={(event) => setInstanceName(event.target.value)} placeholder={t("library:instanceNamePlaceholder")} /></Field>
+          <Field label={t("library:instanceNameOptional")} htmlFor={`${modeId}-create-instance-name`}><input id={`${modeId}-create-instance-name`} maxLength={80} value={instanceName} onChange={(event) => { setNameEdited(true); setInstanceName(event.target.value); }} placeholder={t("library:instanceNamePlaceholder")} /></Field>
           {folderField}
           <Field label={t("library:curseforgeKeyOptional")} htmlFor={`${modeId}-create-curseforge-key`}><input id={`${modeId}-create-curseforge-key`} type="password" autoComplete="off" value={curseforgeKey} onChange={(event) => setCurseforgeKey(event.target.value)} /></Field>
           <p className="vx-muted">{t("library:importHint")}</p>
@@ -485,7 +492,7 @@ export function CreateInstanceDialog({
           {packState === "failed" || noPackVersions ? <div className="vx-action-row">
             <span role={packState === "failed" ? "alert" : "status"}>{t(packState === "failed" ? "library:createMetadata.failedPack" : "library:createMetadata.emptyPack")}</span>
             {retry(() => retryPack(value => value + 1))}</div> : null}
-          <Field label={t("library:instanceName")} htmlFor={`${modeId}-create-instance-name`}><input id={`${modeId}-create-instance-name`} required maxLength={80} value={instanceName} onChange={(event) => setInstanceName(event.target.value)} /></Field>
+          <Field label={t("library:instanceName")} htmlFor={`${modeId}-create-instance-name`}><input id={`${modeId}-create-instance-name`} required maxLength={80} value={instanceName} onChange={(event) => { setNameEdited(true); setInstanceName(event.target.value); }} /></Field>
           {folderField}
           <label className="vx-check-row"><input type="checkbox" checked={includeOptional} onChange={(event) => setIncludeOptional(event.target.checked)} /> {t("library:includeOptional")}</label>
         </form>

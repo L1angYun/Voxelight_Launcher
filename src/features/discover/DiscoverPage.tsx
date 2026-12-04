@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Box, Download, Layers3, Package, Search, Sparkles } from "lucide-react";
 import { command, type Instance } from "../../lib/launcher";
@@ -76,6 +76,8 @@ export function DiscoverPage({ onDownloads }: { onDownloads?: () => void }) {
     return { id: instance.id, name: instance.name, versionId: instance.versionId, gameVersion: context?.gameVersion, loader: context?.loader };
   }), [data.instances, instanceContexts]);
   const { notify } = useToast();
+  const targetLabelId = useId();
+  const sourceLabelId = useId();
   const [creating, setCreating] = useState(false);
   const discover = useDiscover({
     onNotice: (code, params) => {
@@ -140,16 +142,17 @@ export function DiscoverPage({ onDownloads }: { onDownloads?: () => void }) {
               <p className="vx-discover-destination__note">{t("discover:modpackDestination.note")}</p>
             </div>
           ) : <div className="vx-discover-destination vx-panel">
-            <label className="vx-discover-target">
-              <span><Download size={ICON.md} aria-hidden="true" />{t("discover:target")}</span>
-              <Select aria-label={t("discover:target")} value={selectedInstance?.id ?? ""} onChange={(id) => {
+            <div className="vx-discover-target">
+              <span id={targetLabelId}><Download size={ICON.md} aria-hidden="true" />{t("discover:target")}</span>
+              {/* The visible label names the trigger; aria-label still names the popup listbox. */}
+              <Select aria-labelledby={targetLabelId} aria-label={t("discover:target")} value={selectedInstance?.id ?? ""} onChange={(id) => {
                 if (id) selectInstance(id);
                 else selectVersion(selectedVersionId);
               }} options={[
                 { value: "", label: t("discover:versionDirectory"), metadata: selectedVersionId },
                 ...data.instances.map((instance) => ({ value: instance.id, label: instance.name, metadata: instance.versionId })),
               ]} />
-            </label>
+            </div>
             <dl className="vx-discover-context">
               <div><dt>{t("library:version")}</dt><dd>{context?.gameVersion || "—"}</dd></div>
               <div><dt>{t("library:loader")}</dt><dd>{context ? loaderDisplayName(context.loader, t) : "—"}</dd></div>
@@ -157,8 +160,9 @@ export function DiscoverPage({ onDownloads }: { onDownloads?: () => void }) {
             {!selectedVersionId ? <Button variant="secondary" onClick={() => setCreating(true)}>{t("library:createInstance")}</Button> : null}
             {resourceType === "shader" ? <p className="vx-install-target__warning" role="note">{t("discover:installTarget.shaderWarning")}</p> : null}
           </div>}
-          <label className="vx-discover-source"><span>{t("discover:source")}</span>
+          <div className="vx-discover-source"><span id={sourceLabelId}>{t("discover:source")}</span>
             <Select
+              aria-labelledby={sourceLabelId}
               aria-label={t("discover:source")}
               value={source}
               onChange={(v) => setSource(v as typeof source)}
@@ -167,7 +171,7 @@ export function DiscoverPage({ onDownloads }: { onDownloads?: () => void }) {
                 { value: "curseforge", label: "CurseForge" },
               ]}
             />
-          </label>
+          </div>
           <Segmented className="vx-discover-types" semantic="tabs" orientation="vertical"
             label={t("discover:typeLabel")} value={resourceType} onChange={setResourceType}
             idPrefix="discover-type" panelId="discover-results"

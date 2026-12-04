@@ -566,6 +566,28 @@ describe("launcher controller", () => {
     expect(current.running.map(game => game.gameId)).toEqual(["owned-game"]);
   });
 
+  it("stops the named instance's game instead of the selected one", async () => {
+    const normal = commandMock.getMockImplementation()!;
+    commandMock.mockImplementation(async (name, args) => {
+      if (name === "stop_game") return { status: "stopped" };
+      return normal(name, args);
+    });
+    await render();
+    act(() => listeners.get("launcher://games")?.([
+      { gameId: "selected-game", pid: 41, versionId: "1.21.1", instanceId: "fixture-world" },
+      { gameId: "other-game", pid: 42, versionId: "1.21.1", instanceId: "other-world" },
+    ]));
+    await act(async () => current.stop("other-world"));
+    expect(commandMock.mock.calls.filter(([name]) => name === "stop_game")).toEqual([
+      ["stop_game", { gameId: "other-game", force: false }],
+    ]);
+    expect(current.running.map(game => game.gameId)).toEqual(["selected-game"]);
+    // An instance without a running game stops nothing, not the selected game.
+    await act(async () => current.stop("idle-world"));
+    expect(commandMock.mock.calls.filter(([name]) => name === "stop_game")).toHaveLength(1);
+    expect(current.notice?.code).toBe("game.notRunning");
+  });
+
   it("a stopped game does not clear another game that reuses its displayed PID", async () => {
     const normal = commandMock.getMockImplementation()!;
     let finish!: () => void;
@@ -638,7 +660,7 @@ describe("launcher controller", () => {
 
     act(() => listeners.get("launcher://games")?.([{ gameId: "crash-game", pid: 88, versionId: "1.21.1", instanceId: "fixture-world", gameDirectory: "C:\\SyntheticFixture\\world" }]));
     act(() => listeners.get("launcher://game-exit")?.({ gameId: "crash-game", pid: 88, code: 1 }));
-    expect(current.notice).toMatchObject({ kind: "warning", code: "game.crashed", params: { name: "合成测试世界", code: 1, requestedStop: false } });
+    expect(current.notice).toMatchObject({ kind: "error", code: "game.crashed", params: { name: "合成测试世界", code: 1, requestedStop: false } });
 
     act(() => listeners.get("launcher://games")?.([{ gameId: "stop-game", pid: 99, versionId: "1.21.1", instanceId: "fixture-world", gameDirectory: "C:\\SyntheticFixture\\world" }]));
     await act(async () => current.stop());

@@ -12,8 +12,9 @@ import { useDefaultSkin } from "../../lib/defaultSkin";
 import type { PlayerProfile } from "../../lib/playerProfile";
 import type { LauncherContextValue } from "../../app/controller/types";
 import { createLauncherI18n } from "../../i18n";
-import { ConfirmContext, type ConfirmFn } from "../../components/ui/ConfirmDialog";
+import { ConfirmContext, ConfirmProvider, type ConfirmFn } from "../../components/ui/ConfirmDialog";
 import { AccountsPage } from "./AccountsPage";
+import { MOTION } from "../../design/motion";
 
 const mocks = vi.hoisted(() => ({
   character: vi.fn(),
@@ -431,9 +432,9 @@ describe("accounts and appearance", () => {
     expect(current.querySelector(".lucide-check")).toBeNull();
   });
   it.each([
-    { mode: "full", effects: "full" as const, reduce: false, contrast: false, transparency: false, delay: 280 },
-    { mode: "lite", effects: "lite" as const, reduce: false, contrast: false, transparency: false, delay: 280 },
-    { mode: "reduced transparency", effects: "full" as const, reduce: false, contrast: false, transparency: true, delay: 280 },
+    { mode: "full", effects: "full" as const, reduce: false, contrast: false, transparency: false, delay: MOTION.delay.characterMs },
+    { mode: "lite", effects: "lite" as const, reduce: false, contrast: false, transparency: false, delay: MOTION.delay.characterMs },
+    { mode: "reduced transparency", effects: "full" as const, reduce: false, contrast: false, transparency: true, delay: MOTION.delay.characterMs },
     { mode: "reduced motion", effects: "full" as const, reduce: true, contrast: false, transparency: false, delay: 0 },
     { mode: "high contrast", effects: "full" as const, reduce: false, contrast: true, transparency: false, delay: 0 },
   ])("uses the appropriate character creation delay for $mode", async (preference) => {
@@ -477,7 +478,11 @@ describe("accounts and appearance", () => {
     await click("Refresh CyanFixture session");
     expect(commandMock).toHaveBeenCalledWith("refresh_account", { accountId: microsoft.id });
     await click("Remove AmberFixture");
-    expect(confirmMock).toHaveBeenCalledWith("Remove AmberFixture", { tone: "danger" });
+    expect(confirmMock).toHaveBeenCalledWith("Remove AmberFixture", expect.objectContaining({
+      tone: "danger",
+      title: "Remove AmberFixture?",
+      confirmLabel: "Remove",
+    }));
     expect(commandMock).toHaveBeenCalledWith("remove_account", { accountId: authlib.id });
     expect(mockLauncher.reload).toHaveBeenCalledTimes(3);
   });
@@ -486,9 +491,25 @@ describe("accounts and appearance", () => {
     confirmMock.mockResolvedValueOnce(false);
     await render();
     await click("Remove AmberFixture");
-    expect(confirmMock).toHaveBeenCalledWith("Remove AmberFixture", { tone: "danger" });
+    expect(confirmMock).toHaveBeenCalledWith("Remove AmberFixture", expect.objectContaining({
+      tone: "danger",
+      title: "Remove AmberFixture?",
+      confirmLabel: "Remove",
+    }));
     expect(commandMock).not.toHaveBeenCalledWith("remove_account", expect.anything());
     expect(mockLauncher.reload).not.toHaveBeenCalled();
+  });
+
+  it("names the account in the remove confirmation heading", async () => {
+    const i18n = createLauncherI18n("en-US", "en-US");
+    await i18n.initPromise;
+    await act(async () => root.render(createElement(I18nextProvider, { i18n },
+      createElement(ConfirmProvider, null,
+        createElement(GlassProvider, { effects: "lite", reducedMotion: true }, createElement(AccountsPage))))));
+    await click("Remove AmberFixture");
+    const dialog = document.querySelector<HTMLDialogElement>("dialog[open]");
+    expect(dialog?.querySelector(".vx-dialog__header h2")?.textContent).toBe("Remove AmberFixture?");
+    expect(dialog?.querySelector("[data-confirm-accept]")?.textContent?.trim()).toBe("Remove");
   });
 
   it("flags a row whose session refresh failed until a later refresh succeeds", async () => {
@@ -577,6 +598,31 @@ describe("accounts and appearance", () => {
     expect(mockLauncher.accountAppearance.refresh).toHaveBeenCalledTimes(1);
   });
 
+  it("renders the skin preview without the static pedestal", async () => {
+    await render();
+    expect(container.querySelector(".vx-skin-pedestal")).toBeNull();
+    const viewport = container.querySelector<HTMLElement>(".vx-appearance-preview__viewport");
+    expect(viewport?.getAttribute("data-has-skin")).toBe("true");
+  });
+
+  it("draws the contact shadow only under a rendered skin and never in high contrast or forced colors", async () => {
+    mockLauncher.accountAppearance = {
+      ...mockLauncher.accountAppearance,
+      profile: { ...profile, skins: [], capes: [] },
+      skinUrl: undefined,
+      capeUrl: undefined,
+      hasAccountSkin: false,
+    };
+    await render();
+    expect(container.querySelector(".vx-appearance-preview__viewport")?.getAttribute("data-has-skin")).toBe("false");
+    const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "accounts.css"), "utf8").replace(/\s+/g, " ");
+    const shadow = '.vx-appearance-preview__viewport[data-has-skin="true"]::after';
+    expect(css).toContain(`${shadow} { content: "";`);
+    expect(css).not.toMatch(/\.vx-appearance-preview__viewport::after/);
+    expect(css).toContain(`[data-high-contrast="true"] ${shadow} { display: none; }`);
+    expect(css).toMatch(new RegExp(`@media \\(forced-colors: active\\) \\{[^@]*${shadow.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\{ display: none; \\}`));
+  });
+
   it("keeps the appearance refresh reachable when the profile failed but a cached skin is shown", async () => {
     mockLauncher.accountAppearance = { ...mockLauncher.accountAppearance, profile: null, error: "Synthetic profile failure" };
     await render();
@@ -604,6 +650,8 @@ describe("accounts and appearance", () => {
     expect(css).not.toMatch(/\.vx-appearance-controls input[^}]*border-radius/);
     expect(css).not.toMatch(/\.vx-account-login__panel input[^}]*border-radius/);
     expect(css).toContain(".vx-appearance-preview { overflow: hidden; }");
+    expect(css).toContain(".vx-appearance-stage-tools { position: absolute; inset-block-start: var(--space-3); inset-inline-end: var(--space-3); z-index: 2; display: flex; gap: var(--space-1); }");
+    expect(css).toContain('.vx-appearance-stage-tools .vx-button[aria-pressed="true"] { background: var(--fill-pressed); box-shadow: none; color: var(--accent-ink); }');
   });
 
   it("reloads the removed row and explains when credential cleanup must be retried", async () => {
@@ -680,7 +728,21 @@ describe("accounts and appearance", () => {
     expect(container.textContent).toContain("No account skin is available");
     expect(container.textContent).toContain("No capes are available");
     expect(container.querySelector('[role="combobox"][aria-label="Cape"]')).toBeNull();
+    expect(container.querySelector(".vx-appearance-stage-tools")).toBeNull();
     expect(mocks.character).not.toHaveBeenCalled();
+  });
+
+  it("does not claim there are no capes while the profile is still loading", async () => {
+    mockLauncher.accountAppearance = {
+      ...mockLauncher.accountAppearance,
+      profile: null,
+      loading: true,
+    };
+    await render();
+    expect(container.textContent).not.toContain("No capes are available");
+    expect(button("Upload skin").disabled).toBe(true);
+    expect(container.querySelector<HTMLButtonElement>('[role="combobox"][aria-label="Upload model"]')?.disabled).toBe(true);
+    expect(button("Reset skin").disabled).toBe(true);
   });
 
   it("uploads, resets and changes capes only after explicit online-account actions", async () => {
@@ -748,6 +810,22 @@ describe("accounts and appearance", () => {
     expect(container.querySelector('input[aria-label="Lumen"]')).toBeNull();
     expect(container.querySelector('input[aria-label="Steve"]')).not.toBeNull();
     expect(container.querySelector('input[aria-label="Alex"]')).not.toBeNull();
+  });
+
+  it("offers reset view and auto-rotate on both preview sources", async () => {
+    await render();
+    const tools = container.querySelector<HTMLElement>(".vx-appearance-stage-tools")!;
+    expect(tools).not.toBeNull();
+    expect(tools.querySelectorAll("button")).toHaveLength(2);
+    const rotate = tools.querySelector<HTMLButtonElement>('[aria-label="Auto-rotate"]')!;
+    expect(rotate.getAttribute("aria-pressed")).toBe("true");
+    await act(async () => rotate.click());
+    expect(mocks.character).toHaveBeenLastCalledWith(expect.objectContaining({ autoRotate: false }));
+    await act(async () => tools.querySelector<HTMLButtonElement>('[aria-label="Reset view"]')!.click());
+    expect(mocks.character).toHaveBeenLastCalledWith(expect.objectContaining({ resetToken: 1 }));
+
+    await click("Local preview");
+    expect(container.querySelector(".vx-appearance-stage-tools")).not.toBeNull();
   });
 
   it("shows reduced-motion controls without claiming automatic motion is active", async () => {

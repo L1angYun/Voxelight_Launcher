@@ -157,8 +157,10 @@ for (const width of [1050, 1440]) nativeTest(`R2-13 empty home ${width} keeps ex
   });
   await evidence(page, info, "empty-home", result);
   expect(result.gap).toBeGreaterThanOrEqual(0); expect(result.gap).toBeLessThanOrEqual(20);
-  expect(result.buttons).toHaveLength(2); expect(result.buttons[0].bounds.top).toBe(result.buttons[1].bounds.top);
-  expect(result.buttons[1].variant).toBe("secondary");
+  // Create, import a modpack, import from another launcher (B4-05-13).
+  expect(result.buttons).toHaveLength(3);
+  expect(result.buttons.map(button => button.variant)).toEqual(["primary", "secondary", "ghost"]);
+  for (const button of result.buttons) expect(button.bounds.top).toBe(result.buttons[0].bounds.top);
 });
 
 nativeTest("R2-14 English 1050 server details use a two-line title and the shared rail position", async ({ page }, info) => {

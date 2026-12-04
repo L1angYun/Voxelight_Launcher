@@ -11,21 +11,6 @@
 .vx-page-header h1:focus:not(:focus-visible) { outline: none; }
 .vx-page-header__text > p { max-width: var(--measure-prose); margin-top: var(--space-2); color: var(--text-secondary); font: var(--type-body); }
 .vx-page-header__actions { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--space-2); }
-/* WP-FX4: the reading-plane header leaves with the scroll. Only transform and
-   opacity animate, so the compositor carries it and layout never moves. The
-   library listing keeps its own drill-return reveal on the header. */
-@supports (animation-timeline: scroll()) {
-  @keyframes vx-page-header-leave {
-    from { opacity: 1; transform: none; }
-    to { opacity: 0; transform: translateY(calc(var(--space-4) * -1)) scale(.985); }
-  }
-  .vx-page-shell:not(.vx-library-page) > .vx-page-header {
-    animation: vx-page-header-leave linear both;
-    animation-timeline: scroll(nearest block);
-    animation-range: 0px calc(var(--space-8) * 2.5);
-    transform-origin: top left;
-  }
-}
 .vx-workspace { display: grid; grid-template-columns: var(--rail-w) minmax(0,1fr); align-items: start; gap: var(--space-5); min-width: 0; }
 .vx-panel { border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); background: var(--surface-panel); }
 .vx-card { border: 1px solid var(--border-subtle); border-radius: var(--radius-md); background: var(--surface-card); }
@@ -38,7 +23,7 @@
 .vx-button.vx-button--icon.vx-button--lg { width: var(--control-lg); height: var(--control-lg); }
 .vx-button.vx-button--icon .vx-button__label { position: absolute; }
 .vx-log-view, .vx-detail-section pre, .vx-managed-log { user-select: text; }
-.vx-toast-host { position: fixed; z-index: var(--z-toast); right: var(--space-5); bottom: var(--space-5); max-width: calc(100vw - var(--space-7)); pointer-events: none; }
+.vx-toast-host { position: fixed; z-index: var(--z-toast); top: calc(var(--shell-height) + var(--space-3)); right: var(--space-5); bottom: auto; max-width: calc(100vw - var(--space-7)); pointer-events: none; }
 .vx-toast-host .vx-toast { pointer-events: auto; }
 /* Floating E3 notification: 3px semantic starter bar + 16px semantic icon. */
 .vx-toast { border-inline-start: 3px solid var(--info); }
@@ -52,11 +37,13 @@
 .vx-toast--error .vx-toast__icon { color: var(--danger); }
 .vx-dialog { opacity: 0; transform: translateY(var(--overlay-offset)) scale(var(--overlay-scale)); transition: opacity var(--duration-exit) var(--ease-exit), transform var(--duration-exit) var(--ease-exit), display var(--duration-exit) var(--ease-exit) allow-discrete, overlay var(--duration-exit) var(--ease-exit) allow-discrete; }
 .vx-dialog[open] { opacity: 1; transform: none; transition-duration: var(--duration-normal); transition-timing-function: var(--ease-out); }
-.vx-dialog::backdrop { opacity: 0; backdrop-filter: blur(0); transition: opacity var(--duration-exit) var(--ease-exit), backdrop-filter var(--duration-exit) var(--ease-exit), display var(--duration-exit) var(--ease-exit) allow-discrete, overlay var(--duration-exit) var(--ease-exit) allow-discrete; }
-.vx-dialog[open]::backdrop { opacity: 1; backdrop-filter: blur(12px); transition-duration: var(--duration-normal); transition-timing-function: var(--ease-out); }
+/* Only opacity animates on the backdrop. The blur comes from global.css, so
+   Chromium never drops it on the first exit frame. */
+.vx-dialog::backdrop { opacity: 0; transition: opacity var(--duration-exit) var(--ease-exit), display var(--duration-exit) var(--ease-exit) allow-discrete, overlay var(--duration-exit) var(--ease-exit) allow-discrete; }
+.vx-dialog[open]::backdrop { opacity: 1; transition-duration: var(--duration-normal); transition-timing-function: var(--ease-out); }
 @starting-style {
   .vx-dialog[open] { opacity: 0; transform: translateY(var(--overlay-offset)) scale(var(--overlay-scale)); }
-  .vx-dialog[open]::backdrop { opacity: 0; backdrop-filter: blur(0); }
+  .vx-dialog[open]::backdrop { opacity: 0; }
 }
 [data-effects="lite"] .vx-dialog { transform: none; }
 .vx-bootstrap-state { min-height: calc(100dvh - var(--shell-height)); display: grid; align-content: center; justify-items: start; padding: var(--space-7); gap: var(--space-4); }
@@ -123,15 +110,6 @@
   }
 }
 @layer overrides {
-/* WP-FX4 (Trap 3): a global duration reset cannot stop a scroll timeline, so
-   every degraded tier removes the animation itself. */
-[data-reduced-motion="true"] .vx-page-shell:not(.vx-library-page) > .vx-page-header,
-[data-reduced-transparency="true"] .vx-page-shell:not(.vx-library-page) > .vx-page-header,
-[data-high-contrast="true"] .vx-page-shell:not(.vx-library-page) > .vx-page-header,
-[data-effects="lite"] .vx-page-shell:not(.vx-library-page) > .vx-page-header { animation: none; }
-@media (prefers-reduced-motion: reduce) {
-  .vx-page-shell:not(.vx-library-page) > .vx-page-header { animation: none; }
-}
 [data-reduced-motion="true"] .vx-dialog, [data-high-contrast="true"] .vx-dialog { transition-duration: 0s; transform: none; }
 [data-reduced-motion="true"] .vx-dialog::backdrop,
 [data-reduced-motion="true"] .vx-dialog[open]::backdrop,

@@ -268,9 +268,9 @@ describe("FirstRunTour", () => {
     const card = tour()!;
     expect(card.textContent).toContain("4 of 5");
     expect(card.querySelector('[role="status"][aria-live="polite"]')?.textContent).toContain("Meet Lumen");
-    const later = tourButton("Later"), setUp = tourButton("Set up now");
-    expect(later.disabled).toBe(false);
+    const setUp = tourButton("Set up now");
     expect(setUp.disabled).toBe(false);
+    expect([...card.querySelectorAll("button")].some((button) => button.textContent?.trim() === "Later")).toBe(false);
 
     await click(setUp);
     expect(onSetUpLumen).toHaveBeenCalledTimes(1);
@@ -280,7 +280,7 @@ describe("FirstRunTour", () => {
     expect(document.activeElement).toBe(main);
   });
 
-  it("moves to the final step with Later without opening Settings", async () => {
+  it("moves to the final step with Next without opening Settings", async () => {
     const stub = installLauncher();
     const onSetUpLumen = vi.fn();
     await render(createElement(FirstRunTour, { onSetUpLumen }));
@@ -288,12 +288,36 @@ describe("FirstRunTour", () => {
     await click(tourButton("Next"));
     await click(tourButton("Next"));
     await click(tourButton("Next"));
-    await click(tourButton("Later"));
+    expect(tour()?.textContent).toContain("4 of 5");
+    // A press on Next leaves focus on it, and the same button becomes Finish.
+    const next = tourButton("Next");
+    next.focus();
+    await click(next);
 
     expect(tour()?.textContent).toContain("5 of 5");
     expect(onSetUpLumen).not.toHaveBeenCalled();
     expect(stub.setTourCompleted).not.toHaveBeenCalled();
+    expect(tourButton("Start using Voxelight")).toBe(next);
     expect(document.activeElement).toBe(tourButton("Start using Voxelight"));
+  });
+
+  it("hides Skip on the final step while keeping Back, Finish and Escape", async () => {
+    const stub = installLauncher();
+    await render(createElement(FirstRunTour));
+    await click(tourButton("Next"));
+    await click(tourButton("Next"));
+    await click(tourButton("Next"));
+    await click(tourButton("Next"));
+
+    const card = tour()!;
+    expect(card.textContent).toContain("5 of 5");
+    expect([...card.querySelectorAll("button")].some((button) => button.textContent?.trim() === "Skip")).toBe(false);
+    expect(tourButton("Back").disabled).toBe(false);
+    expect(tourButton("Start using Voxelight")).toBeDefined();
+
+    await pressKey("Escape");
+    expect(tour()).toBeNull();
+    expect(stub.setTourCompleted).toHaveBeenCalledWith(true);
   });
 
   it("keeps Escape and focus containment working on the Lumen step", async () => {
@@ -305,7 +329,6 @@ describe("FirstRunTour", () => {
     expect(tour()?.textContent).toContain("4 of 5");
     expect(tour()?.contains(document.activeElement)).toBe(true);
     expect(tourButton("Set up now").tabIndex).toBe(0);
-    expect(tourButton("Later").tabIndex).toBe(0);
 
     await pressKey("Escape");
     expect(tour()).toBeNull();
@@ -344,7 +367,7 @@ describe("FirstRunTour", () => {
     await click(tourButton("Next"));
     await click(tourButton("BMCLAPI"));
     await click(tourButton("Next"));
-    await click(tourButton("Later"));
+    await click(tourButton("Next"));
     await click(tourButton("Start using Voxelight"));
 
     expect(stub.saveConfig).toHaveBeenCalledWith(
@@ -554,7 +577,7 @@ describe("FirstRunTour", () => {
   it("describes Lumen naturally in all seven locales without separator dots", async () => {
     const english = createLauncherI18n("en-US", "en-US");
     await english.initPromise;
-    const keys = ["title", "body", "ownKey", "readOnly", "asksFirst", "setUp", "later"] as const;
+    const keys = ["title", "body", "ownKey", "readOnly", "asksFirst", "setUp"] as const;
     for (const locale of ["en-US", "zh-CN", "zh-TW", "ja-JP", "ko-KR", "ru-RU", "es-ES"] as const) {
       const local = createLauncherI18n(locale, locale);
       await local.initPromise;

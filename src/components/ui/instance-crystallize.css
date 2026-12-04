@@ -8,20 +8,20 @@
 }
 
 .vx-instance-identity[data-crystallize="true"] .vx-instance-glyph__face[data-face="right"] {
-  animation: vx-cube-face-right var(--duration-theme-wave) var(--ease-out) 1 both;
+  animation: vx-cube-face-right var(--duration-slow) var(--ease-out) 1 both;
 }
 
 .vx-instance-identity[data-crystallize="true"] .vx-instance-glyph__face[data-face="left"] {
-  animation: vx-cube-face-left var(--duration-theme-wave) var(--ease-out) 1 both;
+  animation: vx-cube-face-left var(--duration-slow) var(--ease-out) 1 both;
 }
 
 .vx-instance-identity[data-crystallize="true"] .vx-instance-glyph__face[data-face="top"],
 .vx-instance-identity[data-crystallize="true"] .vx-instance-glyph__notch {
-  animation: vx-cube-face-top var(--duration-theme-wave) var(--ease-out) 1 both;
+  animation: vx-cube-face-top var(--duration-slow) var(--ease-out) 1 both;
 }
 
 .vx-instance-identity[data-crystallize="true"] .vx-instance-glyph__dot {
-  animation: vx-cube-dots var(--duration-theme-wave) var(--ease-out) 1 both;
+  animation: vx-cube-dots var(--duration-slow) var(--ease-out) 1 both;
 }
 
 @keyframes vx-cube-face-right {
@@ -57,9 +57,6 @@
   to { opacity: 1; }
 }
 
-[data-motion="static"] .vx-instance-identity[data-crystallize="true"] .vx-instance-glyph__face,
-[data-motion="static"] .vx-instance-identity[data-crystallize="true"] .vx-instance-glyph__dot,
-[data-motion="static"] .vx-instance-identity[data-crystallize="true"] .vx-instance-glyph__notch,
 [data-reduced-motion="true"] .vx-instance-identity[data-crystallize="true"] .vx-instance-glyph__face,
 [data-reduced-motion="true"] .vx-instance-identity[data-crystallize="true"] .vx-instance-glyph__dot,
 [data-reduced-motion="true"] .vx-instance-identity[data-crystallize="true"] .vx-instance-glyph__notch,

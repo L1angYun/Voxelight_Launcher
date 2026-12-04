@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -101,5 +102,13 @@ describe("StepTrajectory", () => {
     await act(async () => collapseButton.click());
     expect(container.querySelectorAll(".vx-step-trajectory__item")).toHaveLength(3);
     expect(document.activeElement).toBe(container.querySelector(".vx-step-trajectory__toggle"));
+  });
+
+  it("settles completed steps with opacity only, without the scale bounce", () => {
+    const css = readFileSync("src/components/ui/step-trajectory.css", "utf8");
+    const block = /@keyframes\s+vx-step-complete\s*\{([\s\S]*?)\n\}/.exec(css)?.[1] ?? "";
+    expect(block).toContain("opacity:");
+    expect(block).not.toContain("scale(");
+    expect(block).not.toContain("transform");
   });
 });

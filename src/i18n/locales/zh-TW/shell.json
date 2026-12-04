@@ -96,8 +96,7 @@
         "ownKey": "你需要自備 AI 服務商的 API Key。",
         "readOnly": "預設以唯讀方式執行，未經你允許不會變更任何內容。",
         "asksFirst": "每次變更前都會先詢問你。",
-        "setUp": "立即設定",
-        "later": "稍後"
+        "setUp": "立即設定"
       },
       "ready": {
         "title": "一切準備就緒",
@@ -387,6 +386,25 @@
       "save_multiplayer_server": "儲存伺服器",
       "start_managed_server": "啟動託管伺服器",
       "stop_managed_server": "停止託管伺服器"
+    },
+    "toolDescriptions": {
+      "toggle_instance_resource": "在已停止的實例中啟用或停用某個模組、資源包或光影包。",
+      "toggle_world_datapack": "在已停止的實例的某個世界中啟用或停用資料包。",
+      "create_instance": "使用已安裝的 Minecraft 版本建立新實例。",
+      "update_instance_notes": "修改實例的備註或分類。",
+      "update_instance_settings": "修改實例的安全執行設定。",
+      "backup_instance": "為已停止的實例建立經過驗證的備份。",
+      "clone_instance": "將已停止的實例複製為使用新名稱的新實例。",
+      "change_instance_loader": "自動備份後，將已停止的實例切換到其他模組載入器。",
+      "install_minecraft_version": "下載並安裝官方 Minecraft 版本。",
+      "install_modrinth_resource": "安裝 Modrinth 模組、資源包或光影包及其必要的前置資源。",
+      "launch_instance": "使用目前選取的玩家帳戶啟動實例。",
+      "stop_running_game": "要求由 Voxelight 管理的執行中遊戲正常結束。",
+      "retry_failed_downloads": "將可重試的失敗下載加入重試佇列。",
+      "clear_unfinished_downloads": "清除失敗和已取消的下載記錄以及未使用的部分檔案。",
+      "save_multiplayer_server": "將多人伺服器新增到實例的伺服器清單。",
+      "start_managed_server": "啟動已接受 EULA 的託管本機伺服器。",
+      "stop_managed_server": "正常停止執行中的託管本機伺服器。"
     },
     "emptyReady": "向 Lumen 詢問關於目前啟動器的問題，或點選下方的常用提問。",
     "emptyUnconfigured": "請先在「設定 → Lumen 與 MCP」中設定供應商、模型與 API Key（或本機迴圈端點），再啟用 Lumen。",

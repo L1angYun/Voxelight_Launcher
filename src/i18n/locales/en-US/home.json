@@ -4,6 +4,7 @@
   "noInstanceDescription": "Create an instance to start playing.",
   "createInstance": "Create instance",
   "importPack": "Import modpack",
+  "importFromLauncher": "Import from another launcher…",
   "recentInstances": "Recent instances",
   "instance": "Current instance",
   "switchInstance": "Switch instance",

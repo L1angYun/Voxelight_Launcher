@@ -39,6 +39,8 @@
     "retryAppearance": "외형 다시 시도",
     "retryDefault": "기본 캐릭터 다시 시도"
   },
+  "confirmRemoveTitle": "{{name}} 계정을 제거할까요?",
+  "confirmRemoveAction": "제거",
   "empty": {
     "title": "아직 계정이 없습니다",
     "description": "오프라인 플레이어를 추가하거나 로그인하여 온라인 외형을 관리하세요."

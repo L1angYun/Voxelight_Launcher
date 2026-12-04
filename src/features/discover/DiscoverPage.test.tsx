@@ -14,6 +14,16 @@ import { MOTION } from "../../design/motion";
 import type { ResourceContext, ResourceProjectDetails, ResourceTargetPlan } from "./types";
 
 const commandMock = vi.mocked(command);
+/** The combobox whose accessible name comes from its visible label (aria-labelledby) or aria-label. */
+function combobox(label: string): HTMLButtonElement {
+  const found = [...document.querySelectorAll<HTMLButtonElement>('[role="combobox"]')].find((button) => {
+    const labelledBy = button.getAttribute("aria-labelledby");
+    return (labelledBy ? document.getElementById(labelledBy)?.textContent : undefined) === label
+      || button.getAttribute("aria-label") === label;
+  });
+  if (!found) throw new Error(`Missing combobox: ${label}`);
+  return found;
+}
 interface SearchPage { hits: ResourceProject[]; totalHits?: number; nextOffset?: number }
 const searchMock = vi.fn<(name: string, args: Record<string, unknown>) => Promise<SearchPage>>();
 function searchPage(hits: ResourceProject[], totalHits?: number, nextOffset?: number): SearchPage { return { hits, totalHits, nextOffset }; }
@@ -45,7 +55,7 @@ function dialogButton(text: string) {
 const manualDownload = { reason: "distributionForbidden" as const, url: "https://www.curseforge.com/minecraft/mc-mods/sodium/files/8675309",
   displayName: "Sodium 0.6.0", fileName: "sodium-fabric-0.6.0.jar" };
 async function chooseCurseForge() {
-  await act(async () => container.querySelector<HTMLButtonElement>('[role="combobox"][aria-label="来源"]')!.click());
+  await act(async () => combobox("来源").click());
   await act(async () => document.querySelector<HTMLElement>('[role="option"][data-value="curseforge"]')!.click());
 }
 
@@ -223,7 +233,7 @@ describe("DiscoverPage", () => {
 
     await render();
     if (source === "curseforge") {
-      await act(async () => container.querySelector<HTMLButtonElement>('[role="combobox"][aria-label="来源"]')!.click());
+      await act(async () => combobox("来源").click());
       await act(async () => document.querySelector<HTMLElement>('[role="option"][data-value="curseforge"]')!.click());
     }
     await act(async () => [...container.querySelectorAll("button")].find(button => button.textContent?.includes("查看详情"))!.click());
@@ -265,7 +275,7 @@ describe("DiscoverPage", () => {
       return dispatch(name, args);
     });
     await render();
-    await act(async () => container.querySelector<HTMLButtonElement>('[role="combobox"][aria-label="来源"]')!.click());
+    await act(async () => combobox("来源").click());
     await act(async () => document.querySelector<HTMLElement>('[role="option"][data-value="curseforge"]')!.click());
     await act(async () => [...container.querySelectorAll("button")].find(button => button.textContent?.includes("查看详情"))!.click());
     await act(async () => container.querySelector<HTMLButtonElement>(".vx-project-details .vx-resource-row button")!.click());
@@ -355,7 +365,7 @@ describe("DiscoverPage", () => {
       return dispatch(name, args);
     });
     await render();
-    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="来源"]')!.click());
+    await act(async () => combobox("来源").click());
     await act(async () => document.querySelector<HTMLElement>('[role="option"][data-value="curseforge"]')!.click());
     await act(async () => container.querySelector<HTMLButtonElement>('#discover-type-modpack')!.click());
     const card = container.querySelector(`[data-project-id="${pack.project_id}"]`)!;
@@ -374,7 +384,7 @@ describe("DiscoverPage", () => {
       return dispatch(name, args);
     });
     await render();
-    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="来源"]')!.click());
+    await act(async () => combobox("来源").click());
     await act(async () => document.querySelector<HTMLElement>('[role="option"][data-value="curseforge"]')!.click());
     await act(async () => container.querySelector<HTMLButtonElement>('#discover-type-modpack')!.click());
     const card = container.querySelector('[data-project-id="90210"]')!;
@@ -618,7 +628,7 @@ describe("DiscoverPage", () => {
   it("hides old results immediately when a different source is requested", async () => {
     await render();
     commandMock.mockImplementation(async (name) => name === "search_curseforge" ? await new Promise(() => {}) : null);
-    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="来源"]')!.click());
+    await act(async () => combobox("来源").click());
     await act(async () => document.querySelector<HTMLElement>('[role="option"][data-value="curseforge"]')!.click());
     expect(container.querySelector('[data-project-id="sodium"]')).toBeNull();
     expect(container.querySelector('.vx-project-grid')?.getAttribute("aria-busy")).toBe("true");
@@ -648,14 +658,64 @@ describe("DiscoverPage", () => {
     expect([...container.querySelectorAll(".vx-dependency-kind")].map(node => node.textContent)).toEqual(["未知关系"]);
   });
 
+  it("keeps the description above the loading versions and holds the install until the details arrive", async () => {
+    let resolveDetails!: (value: ResourceProjectDetails) => void;
+    const dispatch = commandMock.getMockImplementation()!;
+    commandMock.mockImplementation(async (name, args) => name === "get_modrinth_project_details"
+      ? new Promise<ResourceProjectDetails>((resolve) => { resolveDetails = resolve; })
+      : dispatch(name, args));
+    await render();
+    await act(async () => [...container.querySelectorAll("button")].find((button) => button.textContent?.includes("查看详情"))!.click());
+    const drawer = container.querySelector<HTMLDialogElement>(".vx-project-details")!;
+    // The description sits right under the target row, so only the versions below it are a placeholder.
+    const description = drawer.querySelector<HTMLElement>(".vx-project-details__description")!;
+    expect(description.previousElementSibling?.classList.contains("vx-project-details__target")).toBe(true);
+    const install = [...drawer.querySelectorAll<HTMLButtonElement>(".vx-dialog__footer button")]
+      .find((button) => button.getAttribute("aria-label") === "安装最新兼容版到合成测试世界")!;
+    expect(install.disabled).toBe(true);
+    await act(async () => resolveDetails({ ...details, dependencies: [
+      { projectId: "P7dR8mSH", kind: "required", name: "Fabric API" },
+      { projectId: "anonymous-dependency", kind: "optional", name: null },
+    ] }));
+    expect(install.disabled).toBe(false);
+    expect(drawer.querySelector(".vx-project-details__description")).toBe(description);
+    // A named dependency shows its name only; the raw id is the fallback for a nameless one.
+    const dependencies = [...drawer.querySelectorAll<HTMLElement>(".vx-resource-row")].filter((row) => row.querySelector(".vx-dependency-kind"));
+    expect(dependencies.map((row) => [row.querySelector("strong")?.textContent, row.querySelector("small")?.textContent])).toEqual([
+      ["Fabric API", undefined],
+      ["anonymous-dependency", "anonymous-dependency"],
+    ]);
+    expect(drawer.textContent).not.toContain("P7dR8mSH");
+  });
+
   it("switches source without losing the selected instance", async () => {
     await render();
-    const source = container.querySelector<HTMLButtonElement>('[role="combobox"][aria-label="来源"]')!;
+    const source = combobox("来源");
     await act(async () => source.click());
     await act(async () => document.querySelector<HTMLElement>('[role="option"][data-value="curseforge"]')!.click());
     expect(commandMock).toHaveBeenCalledWith("search_curseforge", { query: "", resourceType: "mod", gameVersion: "1.21.1", loader: undefined, offset: 0, limit: 24, sort: "downloads" });
-    const target = container.querySelector('[role="combobox"][aria-label="安装到"]');
+    const target = combobox("安装到");
     expect(target?.textContent).toContain("合成测试世界");
+  });
+
+  it("names the target and source lists by their visible labels instead of wrapping them in a label", async () => {
+    await render();
+    for (const [selector, text] of [[".vx-discover-target", "安装到"], [".vx-discover-source", "来源"]] as const) {
+      const group = container.querySelector<HTMLElement>(selector)!;
+      expect(group.tagName).toBe("DIV");
+      expect(group.closest("label")).toBeNull();
+      const list = group.querySelector<HTMLButtonElement>('[role="combobox"]')!;
+      // aria-labelledby outranks aria-label, so the trigger is named by the visible span.
+      const labelId = list.getAttribute("aria-labelledby")!;
+      expect(group.querySelector(":scope > span")?.id).toBe(labelId);
+      expect(document.getElementById(labelId)?.textContent).toBe(text);
+      // The popup listbox keeps the same name.
+      await act(async () => list.click());
+      const popup = document.getElementById(list.getAttribute("aria-controls")!);
+      expect(popup?.getAttribute("role")).toBe("listbox");
+      expect(popup?.getAttribute("aria-label")).toBe(text);
+      await act(async () => list.click());
+    }
   });
 
   it("installs the selected project into the selected instance", async () => {
@@ -718,7 +778,7 @@ describe("DiscoverPage", () => {
     expect(card.textContent).not.toContain("1.20.1");
     expect(card.querySelector(".vx-project-card__versions")).toBeNull();
     expect(card.querySelector(".lucide-arrow-down-to-line")).not.toBeNull();
-    expect(card.querySelector(".vx-project-card__details .lucide-panel-right")).not.toBeNull();
+    expect(card.querySelector(".vx-project-card__details .lucide-info")).not.toBeNull();
   });
 
   it("names the missing target version when a project has no compatible files", async () => {
@@ -820,7 +880,7 @@ describe("DiscoverPage", () => {
 
   it("offers CurseForge only its own sort options", async () => {
     await render(true, "en-US");
-    await act(async () => container.querySelector<HTMLButtonElement>('[role="combobox"][aria-label="Source"]')!.click());
+    await act(async () => combobox("Source").click());
     await act(async () => document.querySelector<HTMLElement>('[role="option"][data-value="curseforge"]')!.click());
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
     const sort = container.querySelector<HTMLButtonElement>('[role="combobox"][aria-label="Sort by"]')!;
@@ -1248,7 +1308,9 @@ describe("resource target installation", () => {
     expect(dialogButton("安装到合成测试世界")).toBeUndefined();
     const open = dialogButton("在 CurseForge 打开文件页面");
     // Enter right after opening must not run a body action: the dialog starts
-    // on its close button, and the manual link is the next Tab stop.
+    // on its heading, then Tab reaches the close button and the manual link.
+    expect(document.activeElement).toBe(dialog.querySelector(".vx-dialog__header h2"));
+    await act(async () => dialog.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true })));
     expect(document.activeElement).toBe(dialog.querySelector("[data-dialog-close]"));
     await act(async () => dialog.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true })));
     expect(document.activeElement).toBe(open);
@@ -1298,6 +1360,8 @@ describe("resource target installation", () => {
     expect(dialogButton("创建并安装")).toBeUndefined();
     expect(commandMock.mock.calls.map(([name]) => name)).not.toContain("list_loader_versions");
     expect(dialog.textContent?.includes("光影需要兼容的渲染加载器")).toBe(shader);
+    expect(document.activeElement).toBe(dialog.querySelector(".vx-dialog__header h2"));
+    await act(async () => dialog.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true })));
     expect(document.activeElement).toBe(dialog.querySelector("[data-dialog-close]"));
     await act(async () => dialog.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true })));
     expect(document.activeElement).toBe(dialogButton("在 CurseForge 打开文件页面"));
@@ -1485,7 +1549,7 @@ describe("resource target installation", () => {
       return dispatch(name, args);
     });
     await render();
-    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="来源"]')!.click());
+    await act(async () => combobox("来源").click());
     await act(async () => document.querySelector<HTMLElement>('[role="option"][data-value="curseforge"]')!.click());
     await installCard();
     expect(commandMock).not.toHaveBeenCalledWith("resolve_resource_targets", expect.anything());
@@ -1503,7 +1567,7 @@ describe("resource target installation", () => {
     });
     await render(true, "en-US");
     if (source === "curseforge") {
-      await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Source"]')!.click());
+      await act(async () => combobox("Source").click());
       await act(async () => document.querySelector<HTMLElement>('[role="option"][data-value="curseforge"]')!.click());
     }
     await act(async () => container.querySelector<HTMLButtonElement>('[data-project-id="sodium"] button[aria-label^="Install into"]')!.click());
@@ -1521,7 +1585,7 @@ describe("resource target installation", () => {
       return dispatch(name, args);
     });
     await render(true, "en-US");
-    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Source"]')!.click());
+    await act(async () => combobox("Source").click());
     await act(async () => document.querySelector<HTMLElement>('[role="option"][data-value="curseforge"]')!.click());
     await act(async () => container.querySelector<HTMLButtonElement>('[data-project-id="sodium"] button[aria-label^="Install into"]')!.click());
     expect(container.querySelector('.vx-toast[role="status"]')?.textContent).toContain("already at the selected version");
@@ -1536,7 +1600,7 @@ describe("resource target installation", () => {
       }
       return dispatch(name, args);
     });
-    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Source"]')!.click());
+    await act(async () => combobox("Source").click());
     await act(async () => document.querySelector<HTMLElement>('[role="option"][data-value="modrinth"]')!.click());
     await act(async () => container.querySelector<HTMLButtonElement>('[data-project-id="sodium"] button[aria-label^="Install into"]')!.click());
     await act(async () => dialogButton("Create and install").click());
@@ -1588,7 +1652,7 @@ describe("resource target installation", () => {
         return dispatch(name, args);
       });
       await render(true, "en-US");
-      await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Source"]')!.click());
+      await act(async () => combobox("Source").click());
       await act(async () => document.querySelector<HTMLElement>('[role="option"][data-value="curseforge"]')!.click());
       await act(async () => container.querySelector<HTMLButtonElement>('[data-project-id="sodium"] button[aria-label^="Install into"]')!.click());
       const toast = container.querySelector('.vx-toast[role="alert"]')?.textContent ?? "";

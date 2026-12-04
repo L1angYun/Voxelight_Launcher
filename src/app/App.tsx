@@ -111,21 +111,6 @@ function AppShellContent() {
   const hasLeftHome = useRef(false);
   const mainRef = useRef<HTMLElement>(null);
   const downloadTasks = useDownloadTasks();
-  const activeDownloadCount = downloadTasks?.activeCount ?? 0;
-  const activeDownloads = downloadTasks?.active;
-  const downloadHistory = downloadTasks?.history;
-  const [downloadPulseKey, setDownloadPulseKey] = useState(0);
-  const previousActiveDownloads = useRef(activeDownloads);
-
-  useEffect(() => {
-    const previous = previousActiveDownloads.current;
-    previousActiveDownloads.current = activeDownloads;
-    if (!previous?.length || activeDownloadCount > 0) return;
-    const previousIds = new Set(previous.map((task) => task.id));
-    if (downloadHistory?.some((task) => task.status === "completed" && previousIds.has(task.id))) {
-      setDownloadPulseKey((current) => current + 1);
-    }
-  }, [activeDownloadCount, activeDownloads, downloadHistory]);
   const { bootstrapped, bootstrapFailed, data, reload, run, selectInstance, selectedInstance, selectVersion, activeAccount, accountAppearance, config, preparing, progress, running, gamePid } = useLauncher();
   const lumen = useLumen();
   const world = useMemo(() => deriveWorldState({ preparing, progress, running, gamePid }), [preparing, progress, running, gamePid]);
@@ -441,7 +426,7 @@ function AppShellContent() {
           </AnimatePresence>
         </main> : <div className="vx-bootstrap-state" aria-hidden="true"><LoadingStatus active>{""}</LoadingStatus></div>}
       </div>
-      <WindowRim quietMode={quietMode} pulseKey={downloadPulseKey} />
+      <WindowRim quietMode={quietMode} />
       <ScenicOverlay active={scenicActive} exitRef={scenicExit} exitLabel={t("shell:scenic.exit")} onExit={() => setScenicMode(false)} />
       {shellReady ? (
         <>

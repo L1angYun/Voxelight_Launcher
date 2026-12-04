@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
+import { parse, type AtRule, type Node, type Rule } from "postcss";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { I18nextProvider } from "react-i18next";
@@ -54,13 +56,17 @@ async function renderDialog(children: React.ReactNode, footer?: React.ReactNode)
   return container.querySelector<HTMLDialogElement>("dialog")!;
 }
 
-it("starts a dialog without input controls on its close button, never on a body action", async () => {
+it("starts a dialog without input controls on its heading, then tabs to the close button", async () => {
   const action = vi.fn();
   const dialog = await renderDialog(<p>Ctrl + 1 opens Play.</p>,
     <button id="show-tour" onClick={action}>Show the welcome setup</button>);
-  expect(document.activeElement).toBe(dialog.querySelector("[data-dialog-close]"));
+  const heading = dialog.querySelector<HTMLElement>(".vx-dialog__header h2")!;
+  expect(document.activeElement).toBe(heading);
+  expect(document.activeElement).not.toBe(dialog.querySelector("[data-dialog-close]"));
   expect(document.activeElement).not.toBe(dialog.querySelector("#show-tour"));
-  expect(dialog.querySelector(".vx-dialog__header h2")?.getAttribute("tabindex")).toBe("-1");
+  expect(heading.getAttribute("tabindex")).toBe("-1");
+  await act(async () => heading.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true })));
+  expect(document.activeElement).toBe(dialog.querySelector("[data-dialog-close]"));
   expect(action).not.toHaveBeenCalled();
 });
 
@@ -103,4 +109,30 @@ it("keeps a one-paragraph description as a single described paragraph", async ()
   const empty = await renderDescribed("");
   expect(empty.paragraphs).toEqual([]);
   expect(empty.dialog.hasAttribute("aria-describedby")).toBe(false);
+});
+
+function insideOverrides(rule: Rule): boolean {
+  for (let parent: Node["parent"] = rule.parent; parent; parent = parent.parent) {
+    if (parent.type === "atrule" && (parent as AtRule).name === "layer" && (parent as AtRule).params.trim() === "overrides") return true;
+  }
+  return false;
+}
+
+it("fades the backdrop by opacity and never animates or overrides its blur outside the overrides layer", () => {
+  const sheet = parse(readFileSync("src/design/surfaces.css", "utf8"));
+  const backdropFilters: string[] = [];
+  const transitions: string[] = [];
+  sheet.walkRules((rule) => {
+    const paintsBackdrop = rule.selectors.some(selector => selector.includes("::backdrop"));
+    rule.walkDecls((declaration) => {
+      if (declaration.prop === "backdrop-filter" && paintsBackdrop && !insideOverrides(rule)) {
+        backdropFilters.push(`${rule.selector} { ${declaration.prop}: ${declaration.value} }`);
+      }
+      if (declaration.prop === "transition" && declaration.value.includes("backdrop-filter")) {
+        transitions.push(declaration.value);
+      }
+    });
+  });
+  expect(backdropFilters).toEqual([]);
+  expect(transitions).toEqual([]);
 });

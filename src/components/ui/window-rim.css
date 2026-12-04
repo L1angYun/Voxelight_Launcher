@@ -1,4 +1,4 @@
-/* P26: Subtle 1 px window rim outline coupled to accent & quiet focus state, plus bottom completion sweep. */
+/* P26: Subtle 1 px window rim outline coupled to accent & quiet focus state. */
 @layer primitives {
 .vx-window-rim {
   position: fixed;
@@ -17,44 +17,15 @@
   opacity: var(--opacity-decor);
 }
 
-.vx-window-rim__pulse {
-  position: absolute;
-  inset: auto 0 0;
-  height: 2px;
-  pointer-events: none;
-  background: linear-gradient(90deg, transparent 0%, var(--accent-ink) 50%, transparent 100%);
+.vx-app-body[data-scenic="true"] ~ .vx-window-rim {
   opacity: 0;
-}
-
-.vx-window-rim__pulse[data-pulsing="true"] {
-  animation: vx-window-rim-sweep var(--duration-theme-wave) var(--ease-out) 1;
-}
-
-@keyframes vx-window-rim-sweep {
-  from {
-    transform: translateX(-100%);
-    opacity: 1;
-  }
-  to {
-    transform: translateX(100%);
-    opacity: 0;
-  }
 }
 }
 
 @layer overrides {
 [data-effects="lite"] .vx-window-rim,
-[data-motion="static"] .vx-window-rim,
 [data-reduced-motion="true"] .vx-window-rim {
   transition: none;
-}
-
-[data-effects="lite"] .vx-window-rim__pulse,
-[data-motion="static"] .vx-window-rim__pulse,
-[data-reduced-motion="true"] .vx-window-rim__pulse,
-[data-high-contrast="true"] .vx-window-rim__pulse {
-  display: none;
-  animation: none;
 }
 
 [data-high-contrast="true"] .vx-window-rim {
@@ -67,10 +38,6 @@
   .vx-window-rim {
     transition: none;
   }
-  .vx-window-rim__pulse {
-    display: none;
-    animation: none;
-  }
 }
 
 @media (forced-colors: active) {
@@ -80,8 +47,8 @@
     opacity: 1;
     transition: none;
   }
-  .vx-window-rim__pulse {
-    display: none;
+  .vx-app-body[data-scenic="true"] ~ .vx-window-rim {
+    opacity: 0;
   }
 }
 }

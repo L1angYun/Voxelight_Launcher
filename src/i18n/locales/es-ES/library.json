@@ -73,6 +73,7 @@
   "updates": "Actualizaciones",
   "noResources": "No hay recursos en esta categoría",
   "noResourcesDescription": "Importa archivos locales o explora contenido en línea.",
+  "vanillaModsHint": "Una instancia vanilla no carga mods. Cambia su cargador para poder usarlos.",
   "enabled": "Activado",
   "disabled": "Desactivado",
   "resourceSearch": "Buscar archivos",
@@ -196,6 +197,7 @@
   "versionMode": "Versión y cargador",
   "importMode": "Importar modpack",
   "createDescription": "Descarga y verifica archivos para crear un entorno de juego aislado.",
+  "importDescription": "Crea una instancia a partir de un archivo de modpack; el nombre se toma del modpack de forma predeterminada.",
   "channel": "Tipo de versión",
   "selectVersion": "Seleccionar versión del juego",
   "versionCategory": {

@@ -296,7 +296,7 @@ export function NetworkCheckPanel({ model }: { model: ReturnType<typeof useMulti
 
           <footer className="vx-network-footer">
             <span>{t("multiplayer:network.stunHosts", { hosts: report.stunHostsQueried.join(", ") })}</span>
-            <span>{t("multiplayer:network.checkedAt", { time: formatDate(report.checkedAt, i18n.language) })}</span>
+            <span>{t("multiplayer:network.checkedAt", { time: formatDate(report.checkedAt, i18n.language, { dateStyle: "medium", timeStyle: "short", timeZone: undefined }) })}</span>
           </footer>
         </div>
       )}

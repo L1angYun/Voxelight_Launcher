@@ -22,6 +22,9 @@
 }
 
 .vx-compare-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
   padding: var(--space-1) var(--space-3);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-pill);
@@ -31,13 +34,21 @@
   cursor: pointer;
 }
 
+/* Selected in the neutral selection language (R16); the check mark carries the accent ink.
+   A chip held at the two-column minimum stays fully opaque: it is chosen, not unavailable. */
 .vx-compare-chip[aria-pressed="true"] {
   background: var(--fill-selected);
   border-color: var(--border-control);
   color: var(--text-primary);
+  opacity: 1;
 }
 
-.vx-compare-chip:disabled {
+.vx-compare-chip[aria-pressed="true"] > svg {
+  flex: none;
+  color: var(--accent-ink);
+}
+
+.vx-compare-chip:not([aria-pressed="true"]):disabled {
   opacity: var(--opacity-disabled);
   cursor: not-allowed;
 }
@@ -52,8 +63,13 @@
 .vx-compare-table {
   width: 100%;
   border-collapse: collapse;
+  table-layout: fixed;
   font: var(--type-meta);
   font-variant-numeric: tabular-nums;
+}
+
+.vx-compare-table thead th:first-child {
+  width: 140px;
 }
 
 .vx-compare-table th,
@@ -77,9 +93,10 @@
 
 .vx-compare-col-head {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: var(--space-1);
 }
 
 .vx-compare-col-name {
@@ -88,7 +105,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  max-width: 180px;
 }
 
 .vx-compare-pin {

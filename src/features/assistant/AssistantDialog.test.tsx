@@ -46,8 +46,10 @@ async function renderDialog(props: {
   onMutated?: () => Promise<void>;
   wakeRequest?: { id: number; reason?: string; prompt?: string; autoSend?: boolean } | null;
   onConsumeWake?: () => void;
+  locale?: string;
 } = {}) {
-  const i18n = createLauncherI18n("en-US", "en-US");
+  const locale = props.locale ?? "en-US";
+  const i18n = createLauncherI18n(locale, locale);
   await i18n.initPromise;
   await act(async () => {
     root.render(
@@ -490,5 +492,110 @@ describe("AssistantDialog", () => {
     expect(document.querySelector('[role="alert"]')?.textContent).toContain(
       "Save your own AI API key in Settings → Lumen & MCP first.",
     );
+  });
+
+  it("keeps the approval card between the transcript and the composer", async () => {
+    const pendingCall: PendingToolCall = {
+      id: "call-notes",
+      name: "update_instance_notes",
+      arguments: { instanceId: "inst-1", notes: "Updated" },
+      description: "Update the notes and/or category metadata of a registered instance.",
+      details: [{ field: "instance", value: "Fabric Test", unresolved: false }],
+      unresolved: false,
+      reason: "controlled",
+    };
+    commandMock.mockImplementation(async (name) => {
+      if (name === "get_assistant_status") return statusFixture();
+      if (name === "assistant_chat") {
+        return {
+          reply: "May I update the notes?",
+          traces: [],
+          pendingApprovals: [pendingCall],
+          continuation: { provider: "openai", providerMessages: [], completedResults: [], pendingCalls: [pendingCall], round: 0 },
+          model: "gpt-4o-mini",
+          provider: "openai",
+        } satisfies AssistantTurnResponse;
+      }
+      return null;
+    });
+    await renderDialog();
+    await act(async () => document.querySelector<HTMLButtonElement>(".vx-assistant-prompts button")!.click());
+
+    const card = document.querySelector<HTMLElement>('[data-testid="lumen-approval"]')!;
+    const transcript = document.querySelector<HTMLElement>(".vx-assistant-transcript")!;
+    const form = document.querySelector<HTMLElement>(".vx-assistant-composer")!;
+    expect(card.closest(".vx-assistant-transcript")).toBeNull();
+    expect(card.previousElementSibling).toBe(transcript);
+    expect(form.previousElementSibling).toBe(card);
+    expect(buttonByText("Approve & run").closest('[data-testid="lumen-approval"]')).toBe(card);
+  });
+
+  it("hides raw JSON summaries for successful traces but keeps a failure reason", async () => {
+    commandMock.mockImplementation(async (name) => {
+      if (name === "get_assistant_status") return statusFixture();
+      if (name === "assistant_chat") {
+        return {
+          reply: "",
+          traces: [
+            { id: "t1", name: "list_instances", arguments: {}, tier: "readOnly", status: "executed", summary: "{\"count\":4}" },
+            { id: "t2", name: "update_instance_notes", arguments: {}, tier: "controlled", status: "error", summary: "Instance not found." },
+          ],
+          pendingApprovals: [],
+          continuation: null,
+          model: "gpt-4o-mini",
+          provider: "openai",
+        } satisfies AssistantTurnResponse;
+      }
+      return null;
+    });
+    await renderDialog();
+    await act(async () => document.querySelector<HTMLButtonElement>(".vx-assistant-prompts button")!.click());
+
+    const summaries = [...document.querySelectorAll<HTMLElement>(".vx-assistant-trace__summary")].map((node) => node.textContent);
+    expect(document.body.textContent).not.toContain('{"count"');
+    expect(summaries).toEqual(["Instance not found."]);
+    expect(document.querySelector(".vx-assistant-trace .vx-assistant-trace__name")?.getAttribute("title")).toBe("list_instances");
+  });
+
+  it("uses a localized tool description on the approval card instead of the backend English", async () => {
+    const pendingCall: PendingToolCall = {
+      id: "call-notes",
+      name: "update_instance_notes",
+      arguments: { instanceId: "inst-1", notes: "Modded 1.21" },
+      description: "Update the notes and/or category metadata of a registered instance.",
+      details: [],
+      unresolved: false,
+      reason: "controlled",
+    };
+    commandMock.mockImplementation(async (name) => {
+      if (name === "get_assistant_status") return statusFixture();
+      if (name === "assistant_chat") {
+        return {
+          reply: "May I update the notes?",
+          traces: [],
+          pendingApprovals: [pendingCall],
+          continuation: { provider: "openai", providerMessages: [], completedResults: [], pendingCalls: [pendingCall], round: 0 },
+          model: "gpt-4o-mini",
+          provider: "openai",
+        } satisfies AssistantTurnResponse;
+      }
+      return null;
+    });
+    await renderDialog({ locale: "zh-CN" });
+    await act(async () => document.querySelector<HTMLButtonElement>(".vx-assistant-prompts button")!.click());
+
+    const card = document.querySelector<HTMLElement>('[data-testid="lumen-approval"]')!;
+    expect(card.textContent).toContain("修改实例的备注或分类。");
+    expect(card.textContent).not.toContain("Update the notes and/or category metadata");
+  });
+
+  it("uses the singular tool count label for one active tool", async () => {
+    commandMock.mockResolvedValueOnce(statusFixture({
+      tools: [{ name: "list_instances", tier: "readOnly", description: "List registered instances." }],
+    }));
+    await renderDialog();
+    const summary = document.querySelector<HTMLElement>(".vx-assistant-summary")!;
+    expect(summary.textContent).toContain("1 tool");
+    expect(summary.textContent).not.toContain("1 tools");
   });
 });

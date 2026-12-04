@@ -29,9 +29,9 @@ const Notification = forwardRef<HTMLDivElement, {
   return <motion.div ref={ref} className={`vx-toast vx-toast--${kind}`}
     role={present ? kind === "error" ? "alert" : "status" : undefined} aria-atomic="true"
     inert={!present || undefined} aria-hidden={!present || undefined}
-    initial={{ opacity: 0, transform: tier === "full" ? `translateY(${MOTION.toast.offset}px)` : "none" }}
+    initial={{ opacity: 0, transform: tier === "full" ? `translateY(-${MOTION.toast.offset}px)` : "none" }}
     animate={{ opacity: 1, transform: "none" }}
-    exit={{ opacity: 0, transform: tier === "full" ? `translateY(${MOTION.toast.offset}px)` : "none",
+    exit={{ opacity: 0, transform: tier === "full" ? `translateY(-${MOTION.toast.offset}px)` : "none",
       transition: { duration: motionDuration(tier, "exit"), ease: MOTION.easeExit } }}
     transition={{ duration: motionDuration(tier, "enter"), ease: MOTION.ease }}>
     <span className="vx-toast__icon" aria-hidden="true"><KindIcon size={ICON.md} /></span>
@@ -85,7 +85,7 @@ export function ToastProvider({ children }: { children?: ReactNode }) {
     return () => document.removeEventListener(layerEvent, update);
   }, []);
   return <ToastContext.Provider value={{ notify, dismiss }}>{children}<div ref={root} className="vx-toast-root" />
-    {host ? createPortal(<div className="vx-toast-host" data-no-world-hover><AnimatePresence mode="popLayout" anchorX="right" anchorY="bottom">
+    {host ? createPortal(<div className="vx-toast-host" data-no-world-hover><AnimatePresence mode="popLayout" anchorX="right" anchorY="top">
       {toast ? <Notification key={`${host.id}:${toast.id}`} toast={toast} tier={tier} dismiss={dismiss}
         dismissLabel={t("common:a11y.dismissNotification")} /> : null}
     </AnimatePresence></div>, host.element) : null}

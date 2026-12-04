@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
+import { parse, type AtRule, type Node } from "postcss";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -70,5 +72,32 @@ describe("AnchoredListbox trigger truncation title", () => {
 
     expect(container.querySelector(".vx-select__value")?.getAttribute("title")).toBe("Truncated label");
     expect(container.querySelector(".vx-select__metadata")?.getAttribute("title")).toBe("Truncated metadata");
+  });
+});
+
+type Sized = { layer: string; declarations: Record<string, string> };
+const LAYERS = ["tokens", "base", "primitives", "features", "overrides"];
+function sizedRule(file: string, selector: string): Sized {
+  const found: Sized = { layer: "", declarations: {} };
+  parse(readFileSync(file, "utf8")).walkRules((rule) => {
+    if (!rule.selectors.some(candidate => candidate.trim() === selector)) return;
+    for (let parent: Node["parent"] = rule.parent; parent; parent = parent.parent) {
+      if (parent.type === "atrule" && (parent as AtRule).name === "layer") { found.layer = (parent as AtRule).params.trim(); break; }
+    }
+    rule.walkDecls((declaration) => { found.declarations[declaration.prop] = declaration.value; });
+  });
+  return found;
+}
+
+describe("AnchoredListbox option glyph sizing", () => {
+  it("keeps an instance glyph inside the option icon column", () => {
+    const option = sizedRule("src/components/ui/AnchoredListbox.css", ".vx-select__option .vx-instance-glyph");
+    const base = sizedRule("src/features/library/library-grid.css", ".vx-instance-glyph");
+    expect(option.declarations.width).toBe("var(--icon-lg)");
+    expect(option.declarations.height).toBe("var(--icon-lg)");
+    // The cube sets its own 48px size in a cascade layer; a constraint in an
+    // earlier layer loses to it whatever its specificity.
+    expect(base.declarations.width).toBeDefined();
+    expect(LAYERS.indexOf(option.layer)).toBeGreaterThanOrEqual(LAYERS.indexOf(base.layer));
   });
 });

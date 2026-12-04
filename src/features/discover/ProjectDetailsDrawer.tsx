@@ -94,7 +94,7 @@ export function ProjectDetailsDrawer({
       title={shown.title}
       closeLabel={t("common:actions.close")}
       className="vx-project-details"
-      footer={<><ExternalLink url={external} variant="ghost">{t("discover:external")}</ExternalLink><Button variant="primary" icon={<Download size={ICON.md} />} aria-label={t("discover:installLatestInto", { name: view.targetName })} onClick={onInstall}>{installLabel}</Button></>}
+      footer={<><ExternalLink url={external} variant="ghost">{t("discover:external")}</ExternalLink><Button variant="primary" icon={<Download size={ICON.md} />} disabled={view.loading} aria-label={t("discover:installLatestInto", { name: view.targetName })} onClick={onInstall}>{installLabel}</Button></>}
     >
       <div className="vx-project-details__hero">
         <ProjectArt iconUrl={shown.icon_url} className="vx-project-details__art" />
@@ -104,10 +104,10 @@ export function ProjectDetailsDrawer({
         </div>
       </div>
       <div className="vx-project-details__target"><Download size={ICON.md} aria-hidden="true" /><span>{t("discover:target")}</span><strong>{view.targetName}</strong></div>
+      <p className="vx-project-details__description">{shown.description || t("discover:noDescription")}</p>
       <LoadingStatus active={view.loading}>{t("common:status.loading")}</LoadingStatus>
       <LatticePlaceholder active={view.loading && !view.details} rows={3} variant="row" />
       {view.error ? <p role="alert">{view.error}</p> : null}
-      <p className="vx-project-details__description">{shown.description || t("discover:noDescription")}</p>
       {view.details ? (
         <SectionPanel selectionKey={projectKey}>
           <section className="vx-project-details__section">
@@ -153,7 +153,7 @@ export function ProjectDetailsDrawer({
             <h2>{t("discover:dependencies")}</h2>
             {view.details.dependencies.length ? <div className="vx-resource-list">{view.details.dependencies.map((dependency) => (
               <div className="vx-resource-row" key={`${dependency.projectId}-${dependency.kind}`}>
-                <div><strong>{dependency.name || dependency.projectId}</strong><small>{dependency.projectId}</small></div>
+                <div><strong>{dependency.name || dependency.projectId}</strong>{dependency.name ? null : <small>{dependency.projectId}</small>}</div>
                 <span className="vx-dependency-kind" data-kind={dependency.kind}>{t(`discover:dependency.${dependency.kind}`)}</span>
               </div>
             ))}</div> : <EmptyState title={t("discover:noDependencies")} />}

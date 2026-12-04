@@ -4,6 +4,7 @@
   "noInstanceDescription": "先创建一个实例，再开始游戏。",
   "createInstance": "创建实例",
   "importPack": "导入整合包",
+  "importFromLauncher": "从其他启动器导入…",
   "recentInstances": "最近实例",
   "instance": "当前实例",
   "switchInstance": "切换实例",

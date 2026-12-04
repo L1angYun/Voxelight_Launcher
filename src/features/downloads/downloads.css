@@ -85,18 +85,22 @@
   gap: var(--space-2);
   min-width: 0;
 }
-/* WP-FX4: the first 60 task cards float 6 px into the reading plane as they
-   enter the viewport. The cap bounds the number of live view timelines. */
-@supports (animation-timeline: view()) {
-  @keyframes vx-download-row-enter {
-    from { opacity: var(--opacity-decor-strong); transform: translateY(6px); }
-    to { opacity: 1; transform: none; }
-  }
-  .vx-task-list > .vx-task-row:nth-child(-n + 60) {
-    animation: vx-download-row-enter linear both;
-    animation-timeline: view();
-    animation-range: entry 0% entry 30%;
-  }
+
+/* Active cards sit in slots that own the space below them, so a finished
+   card and its spacing collapse together. The list's negative end margin
+   cancels the last slot's spacing. */
+.vx-task-section--active .vx-task-list {
+  gap: 0;
+  margin-block-end: calc(var(--space-2) * -1);
+}
+
+.vx-task-row-slot {
+  min-width: 0;
+  padding-block-end: var(--space-2);
+}
+
+.vx-task-row-slot[data-exiting="true"] {
+  overflow: hidden;
 }
 
 /* Opaque card fill: the page's dot grid must not read through the row text. */
@@ -295,14 +299,6 @@
 .vx-task-section--history .vx-task-list { grid-template-columns: minmax(160px,1fr) auto minmax(70px,auto) auto auto; gap: 0 var(--space-3); }
 }
 @layer overrides {
-/* WP-FX4 (Trap 3): scroll timelines ignore a global duration reset. */
-[data-reduced-motion="true"] .vx-task-row,
-[data-reduced-transparency="true"] .vx-task-row,
-[data-high-contrast="true"] .vx-task-row,
-[data-effects="lite"] .vx-task-row { animation: none; }
-@media (prefers-reduced-motion: reduce) {
-  .vx-task-row { animation: none; }
-}
 [data-reduced-motion="true"] .vx-task-row__stage {
   transition: none;
 }

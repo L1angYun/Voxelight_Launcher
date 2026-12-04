@@ -73,6 +73,7 @@
   "updates": "更新",
   "noResources": "このカテゴリにリソースはありません",
   "noResourcesDescription": "ローカルファイルをインポートするか、オンラインでコンテンツを探索してください。",
+  "vanillaModsHint": "バニラのインスタンスは MOD を読み込みません。ローダーを変更すると使用できます。",
   "enabled": "有効",
   "disabled": "無効",
   "resourceSearch": "ファイルを検索",
@@ -194,6 +195,7 @@
   "versionMode": "バージョンとローダー",
   "importMode": "MODパックをインポート",
   "createDescription": "ファイルをダウンロード・検証して独立したゲーム環境を作成します。",
+  "importDescription": "MOD パックのファイルからインスタンスを作成します。名前は既定で MOD パック名になります。",
   "channel": "バージョンの種類",
   "selectVersion": "ゲームバージョンを選択",
   "versionCategory": {

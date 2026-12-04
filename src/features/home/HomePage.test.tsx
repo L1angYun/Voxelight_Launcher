@@ -7,6 +7,7 @@ import { createLauncherI18n } from "../../i18n";
 import { command, defaults, type Bootstrap, type Config } from "../../lib/launcher";
 import type { LauncherContextValue } from "../../app/controller/types";
 import { HomePage } from "./HomePage";
+import { ConfirmContext } from "../../components/ui/ConfirmDialog";
 import { readFileSync } from "node:fs";
 import { isolatedStylesheetCss } from "../../test/isolatedStylesheetCss";
 import { MOTION } from "../../design/motion";
@@ -765,6 +766,146 @@ describe("HomePage", () => {
     await act(async () => create.click());
     expect(container.querySelector("dialog")!.open).toBe(true);
     expect(container.querySelector("dialog")?.textContent).toContain("创建实例");
+  });
+
+  describe("empty home: import from another launcher", () => {
+    const officialFolder = {
+      path: "E:\\Fixture\\Other\\.minecraft",
+      kind: "gameFolder" as const,
+      label: ".minecraft",
+      gameDataPath: "E:\\Fixture\\Other\\.minecraft",
+      gameVersion: null,
+      loader: null,
+      loaderVersion: null,
+      versionCount: 3,
+      empty: false,
+      requiresVersion: false,
+      importable: false,
+      warnings: [],
+    };
+    const prismInstance = {
+      ...officialFolder,
+      path: "E:\\Fixture\\Prism\\instances\\Adopted",
+      kind: "prism" as const,
+      label: "Adopted",
+      gameDataPath: "E:\\Fixture\\Prism\\instances\\Adopted\\.minecraft",
+      gameVersion: "1.21.1",
+      loader: "fabric",
+      loaderVersion: "0.16.9",
+      versionCount: 0,
+      importable: true,
+    };
+    const importedInstance = { ...fixture().data.instances[0], id: "adopted-instance", name: "Adopted", versionId: "Adopted" };
+
+    function setEmpty() {
+      mockLauncher.data.instances = [];
+      mockLauncher.selectedInstance = undefined;
+      mockLauncher.selectedVersion = undefined;
+      mockLauncher.selectedVersionId = "";
+      mockLauncher.config = { ...defaults, gameDirectory: "E:\\Fixture\\Voxelight", gameFolders: [] };
+    }
+    async function renderConfirmed() {
+      const i18n = createLauncherI18n("zh-CN", "zh-CN");
+      await i18n.initPromise;
+      await act(async () => {
+        root.render(createElement(I18nextProvider, { i18n },
+          createElement(ConfirmContext.Provider, { value: async () => true }, createElement(HomePage))));
+      });
+    }
+    const settle = async () => act(async () => { for (let i = 0; i < 8; i++) await Promise.resolve(); });
+    const emptyActions = () => [...container.querySelectorAll<HTMLButtonElement>(".vx-home__empty .vx-empty__actions button")];
+    const launcherDialog = () => container.querySelector<HTMLDialogElement>(".vx-launcher-import-dialog")!;
+    const dialogButton = (label: string) => [...launcherDialog().querySelectorAll<HTMLButtonElement>("button")]
+      .find((button) => button.textContent?.trim() === label)!;
+
+    it("offers create, modpack and launcher import in that order and opens the launcher import", async () => {
+      setEmpty();
+      await render();
+      const actions = emptyActions();
+      expect(actions.map((button) => button.textContent?.trim())).toEqual(["创建实例", "导入整合包", "从其他启动器导入…"]);
+      expect(actions.map((button) => button.dataset.variant)).toEqual(["primary", "secondary", "ghost"]);
+      expect(launcherDialog().open).toBe(false);
+      await act(async () => actions[2].click());
+      await settle();
+      expect(launcherDialog().open).toBe(true);
+      expect(launcherDialog().textContent).toContain("从其他启动器带入实例");
+      expect(commandMock).toHaveBeenCalledWith("list_launcher_sources");
+    });
+
+    it("adds a found game folder, makes it active and closes", async () => {
+      setEmpty();
+      commandMock.mockImplementation(async (name) => {
+        if (name === "list_launcher_sources") return [{ source: officialFolder, origin: "official" }];
+        return null;
+      });
+      await render();
+      await act(async () => emptyActions()[2].click());
+      await settle();
+      await act(async () => dialogButton("添加游戏文件夹").click());
+      await settle();
+      expect(mockLauncher.saveConfig).toHaveBeenCalledWith(
+        expect.objectContaining({
+          gameFolders: [
+            { path: "E:\\Fixture\\Voxelight", label: "", active: true },
+            { path: officialFolder.path, label: "", active: false },
+          ],
+        }),
+        { preserveAppearance: true },
+      );
+      expect(commandMock).toHaveBeenCalledWith("set_active_game_folder", { path: officialFolder.path });
+      expect(mockLauncher.reload).toHaveBeenCalled();
+      expect(launcherDialog().open).toBe(false);
+    });
+
+    it("keeps the dialog open when saving the folder fails", async () => {
+      setEmpty();
+      commandMock.mockImplementation(async (name) => {
+        if (name === "list_launcher_sources") return [{ source: officialFolder, origin: "official" }];
+        return null;
+      });
+      mockLauncher.saveConfig = vi.fn(async () => { throw new Error("disk full"); });
+      mockLauncher.run = vi.fn(async (_key, action) => {
+        try { return await action(); } catch { return undefined; }
+      }) as LauncherContextValue["run"];
+      await render();
+      await act(async () => emptyActions()[2].click());
+      await settle();
+      await act(async () => dialogButton("添加游戏文件夹").click());
+      await settle();
+      expect(commandMock).not.toHaveBeenCalledWith("set_active_game_folder", expect.anything());
+      expect(launcherDialog().open).toBe(true);
+    });
+
+    it("selects an imported instance and closes, but keeps a result with warnings on screen", async () => {
+      for (const warnings of [[], ["unsupportedComponents"]]) {
+        setEmpty();
+        vi.mocked(mockLauncher.selectInstance).mockClear();
+        commandMock.mockReset();
+        commandMock.mockImplementation(async (name) => {
+          if (name === "list_launcher_sources") return [{ source: prismInstance, origin: "prism" }];
+          if (name === "import_launcher_instance") return { instance: importedInstance, copiedFiles: 4, copiedBytes: 2048, warnings };
+          return null;
+        });
+        await renderConfirmed();
+        await act(async () => emptyActions()[2].click());
+        await settle();
+        await act(async () => dialogButton("导入…").click());
+        await settle();
+        await act(async () => dialogButton("复制导入").click());
+        await settle();
+        expect(commandMock).toHaveBeenCalledWith("import_launcher_instance", expect.objectContaining({ path: prismInstance.path }));
+        expect(mockLauncher.reload).toHaveBeenCalled();
+        expect(mockLauncher.selectInstance).toHaveBeenCalledWith("adopted-instance");
+        if (warnings.length) {
+          expect(launcherDialog().open).toBe(true);
+          expect(launcherDialog().textContent).toContain("部分加载器组件无法识别");
+        } else {
+          expect(launcherDialog().open).toBe(false);
+        }
+        act(() => root.unmount());
+        root = createRoot(container);
+      }
+    });
   });
 
   it("labels the default character as a preview when no account is selected", async () => {

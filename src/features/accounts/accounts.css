@@ -21,6 +21,29 @@
 .vx-appearance-stage, .vx-appearance-wardrobe { min-width: 0; }
 .vx-appearance-preview { overflow: hidden; }
 .vx-appearance-preview__viewport { position: relative; isolation: isolate; }
+/* Soft contact shadow under the feet. The default camera frames the feet about
+   14% of the stage height above its bottom edge at every stage height, so the
+   ellipse centres there and the model hides its upper half. The light scrim is
+   a pale veil, so the light theme takes its subtle ink instead. */
+.vx-appearance-preview__viewport[data-has-skin="true"]::after {
+  content: "";
+  position: absolute;
+  z-index: 0;
+  inset-inline-start: 50%;
+  inset-block-end: calc(14% - var(--space-2));
+  width: 120px;
+  height: 16px;
+  translate: -50% 0;
+  border-radius: var(--radius-pill);
+  background: radial-gradient(closest-side, var(--scrim-strong), transparent);
+  pointer-events: none;
+}
+[data-theme="light"] .vx-appearance-preview__viewport[data-has-skin="true"]::after {
+  background: radial-gradient(closest-side, var(--border-subtle), transparent);
+}
+.vx-appearance-stage-tools { position: absolute; inset-block-start: var(--space-3); inset-inline-end: var(--space-3); z-index: 2; display: flex; gap: var(--space-1); }
+/* Pressed keeps the neutral selection language (R16): a pressed-in fill and an accent-ink glyph. */
+.vx-appearance-stage-tools .vx-button[aria-pressed="true"] { background: var(--fill-pressed); box-shadow: none; color: var(--accent-ink); }
 .vx-appearance-preview .vx-character-canvas, .vx-appearance-placeholder { position: relative; z-index: 1; height: 380px; min-height: 0; }
 .vx-appearance-preview .vx-character-canvas { background: transparent; }
 .vx-appearance-preview__lighting { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); padding: var(--space-2) var(--space-4); border-top: 1px solid var(--border-subtle); }
@@ -100,8 +123,18 @@
 .vx-accounts-layout.vx-workspace { gap: var(--space-5); }
 }
 @layer overrides {
+[data-high-contrast="true"] .vx-appearance-preview__viewport[data-has-skin="true"]::after {
+  display: none;
+}
 @media (forced-colors: active) {
   .vx-account-row[data-selected="true"] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  .vx-appearance-preview__viewport[data-has-skin="true"]::after {
+    display: none;
+  }
+  .vx-appearance-stage-tools .vx-button[aria-pressed="true"] {
     outline: 2px solid Highlight;
     outline-offset: -2px;
   }

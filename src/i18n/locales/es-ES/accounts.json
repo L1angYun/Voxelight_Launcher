@@ -39,6 +39,8 @@
     "retryAppearance": "Reintentar apariencia",
     "retryDefault": "Reintentar personaje predeterminado"
   },
+  "confirmRemoveTitle": "¿Quitar la cuenta {{name}}?",
+  "confirmRemoveAction": "Quitar",
   "empty": {
     "title": "Aún no hay cuentas",
     "description": "Añade un jugador sin conexión o inicia sesión para gestionar tu apariencia en línea."

@@ -135,7 +135,7 @@ it("shows a compatibility badge for the target version instead of every snapshot
   expect(card.querySelector(".vx-project-card__versions")).toBeNull();
   expect(card.textContent).not.toContain("1.20.6");
   expect(card.querySelector(".vx-project-card__downloads .lucide-arrow-down-to-line")).not.toBeNull();
-  expect(card.querySelector(".vx-project-card__details .lucide-panel-right")).not.toBeNull();
+  expect(card.querySelector(".vx-project-card__details .lucide-info")).not.toBeNull();
 });
 
 it("states when the project has no version for the target", async () => {

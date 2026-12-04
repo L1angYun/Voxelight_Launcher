@@ -4,6 +4,7 @@
   "noInstanceDescription": "プレイを始めるには、まずインスタンスを作成してください。",
   "createInstance": "インスタンスを作成",
   "importPack": "MODパックをインポート",
+  "importFromLauncher": "他のランチャーからインポート…",
   "recentInstances": "最近のインスタンス",
   "instance": "現在のインスタンス",
   "switchInstance": "インスタンスを切り替え",

@@ -270,6 +270,61 @@ describe("library and instance details", () => {
     expect(path.querySelector(".sr-only")?.textContent).toContain("目录");
     expect(path.title).toBe(mockLauncher.data.instances[0].gameDirectory);
   });
+  it("keeps the last-played date on one line while the label stays available to screen readers", async () => {
+    const played = { ...instance, lastPlayed: "2026-12-03T08:00:00Z" };
+    mockLauncher.data.instances = [played];
+    mockLauncher.selectedInstance = played;
+    await render(createElement(LibraryPage));
+    const path = container.querySelector<HTMLElement>('[data-instance-id="fixture-world"] .vx-instance-card__path')!;
+    expect(path.querySelector("time")?.getAttribute("datetime")).toBe(played.lastPlayed);
+    const label = path.querySelector(".sr-only")!;
+    expect(label.className).toContain("sr-only");
+    expect(label.textContent).toBe("最近游玩: ");
+    // The date itself never wraps; the Russian label cannot push it onto a second line.
+    const gridCss = readFileSync(join(process.cwd(), "src/features/library/library-grid.css"), "utf8");
+    expect(gridCss).toMatch(/\.vx-instance-card__path > time\s*\{[^}]*flex:\s*none;[^}]*white-space:\s*nowrap;/);
+  });
+  it("shows the running state on a card instead of a launch action", async () => {
+    mockLauncher.running = [{ gameId: "fixture-game", pid: 4242, versionId: "1.21.1", instanceId: "fixture-world" }];
+    await render(createElement(LibraryPage));
+    const card = container.querySelector<HTMLElement>('[data-instance-id="fixture-world"]')!;
+    expect(card.dataset.running).toBe("true");
+    expect(card.querySelector("[data-launch]")).toBeNull();
+    expect(card.textContent).toContain("正在运行");
+  });
+  it("offers Stop instead of Launch in the detail header of a running instance", async () => {
+    // The running instance is not the selected one, so Stop must name its own game.
+    const second = { ...instance, id: "second-world", name: "Second world" };
+    mockLauncher.data.instances = [instance, second];
+    mockLauncher.running = [{ gameId: "second-game", pid: 4242, versionId: "1.21.1", instanceId: second.id }];
+    await render(createElement(LibraryPage));
+    await act(async () => container.querySelector<HTMLButtonElement>('[data-instance-id="second-world"] .vx-instance-card__select')!.click());
+    const header = container.querySelector<HTMLElement>(".vx-detail-header")!;
+    const buttons = [...header.querySelectorAll<HTMLButtonElement>("button")];
+    const stop = buttons.find((button) => button.textContent === "停止");
+    expect(stop).toBeDefined();
+    expect(stop?.querySelector("svg.lucide-circle-stop")).not.toBeNull();
+    expect(buttons.some((button) => button.textContent === "启动游戏")).toBe(false);
+    await act(async () => stop!.click());
+    expect(mockLauncher.stop).toHaveBeenCalledWith(second.id);
+    // An instance that is not running keeps its Launch action.
+    await render(createElement(InstanceDetailPage, { instance, running: false, onBack: vi.fn(), onChanged: vi.fn(async () => {}), onLaunch: vi.fn() }));
+    const idle = [...container.querySelector<HTMLElement>(".vx-detail-header")!.querySelectorAll<HTMLButtonElement>("button")];
+    expect(idle.some((button) => button.textContent === "启动游戏")).toBe(true);
+    expect(idle.some((button) => button.textContent === "停止")).toBe(false);
+  });
+  it("does not repeat a running game as a floating preparation capsule", async () => {
+    mockLauncher.gamePid = 4242;
+    mockLauncher.preparing = false;
+    await render(createElement(LibraryPage));
+    expect(container.querySelector(".vx-launch-status")).toBeNull();
+    expect(container.textContent).not.toContain("取消准备");
+    // Preparation keeps the capsule, with its progress and cancel action.
+    mockLauncher.preparing = true;
+    await render(createElement(LibraryPage));
+    expect(container.querySelector(".vx-launch-status")).not.toBeNull();
+    expect(container.textContent).toContain("准备中");
+  });
   it("announces current instance on its focusable select button", async () => {
     await render(createElement(LibraryPage));
     const card = container.querySelector<HTMLElement>(".vx-instance-card.is-selected")!;
@@ -411,6 +466,9 @@ describe("library and instance details", () => {
     expect(emptyOnFirstCommit).toBe(false);
   });
 
+  // An update check needs at least one file: with an empty folder the action is disabled.
+  const presentFile: LocalResource = { name: "fixture.zip", fileName: "fixture.zip", path: "fixture.zip", enabled: true, size: 1 };
+
   it.each([
     ["files", "list_local_resources", "刷新", "此分类暂无资源"],
     ["updates", "check_resource_updates", "检查更新", "没有可用更新"],
@@ -420,6 +478,7 @@ describe("library and instance details", () => {
     let requests = 0;
     const normal = commandMock.getMockImplementation()!;
     commandMock.mockImplementation(async (name, args) => {
+      if (name === "list_local_resources" && commandName === "check_resource_updates") return [presentFile];
       if (name !== commandName) return normal(name, args);
       requests++;
       return requests === 1
@@ -475,6 +534,40 @@ describe("library and instance details", () => {
     });
   });
 
+  it("offers an import action and disables update checks when the files view is empty", async () => {
+    await render(createElement(InstanceContent, { versionId: "1.21.1", instanceId: instance.id }));
+    const check = [...container.querySelectorAll<HTMLButtonElement>(".vx-toolbar button")].find((button) => button.textContent === "检查更新")!;
+    expect(check.disabled).toBe(true);
+    const empty = container.querySelector<HTMLElement>(".vx-empty")!;
+    const importButton = [...empty.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === "导入资源")!;
+    expect(importButton).not.toBeUndefined();
+    await act(async () => importButton.click());
+    expect(commandMock).toHaveBeenCalledWith("choose_launcher_path", { purpose: "localResources", suggestedName: undefined });
+  });
+
+  it("warns above the mod list when the instance is vanilla", async () => {
+    const hint = async (versionId: string, loader: string) => {
+      await act(async () => root.unmount());
+      root = createRoot(container);
+      await render(createElement(InstanceContent, { versionId, instanceId: instance.id, loader }));
+      const kind = container.querySelector<HTMLButtonElement>('[role="combobox"][aria-label="资源类型"]')!;
+      // Resource packs never carry the hint.
+      expect(container.querySelector('.vx-inline-notice[data-tone="warning"]')).toBeNull();
+      giveBackupSelectBounds(kind);
+      await act(async () => kind.click());
+      await act(async () => document.querySelector<HTMLElement>('[role="option"][data-value="mod"]')!.click());
+      expect(kind.textContent).toContain("模组");
+      return container.querySelector<HTMLElement>('.vx-inline-notice[data-tone="warning"]');
+    };
+    const notice = await hint("1.21.1", "vanilla");
+    expect(notice?.textContent).toBe("原版实例不会加载模组；更换加载器后才能使用。");
+    expect(notice?.getAttribute("role")).toBe("note");
+    expect(instanceDetailCss).toMatch(/\.vx-detail-page \.vx-inline-notice\[data-tone="warning"\]\s*\{[^}]*border-inline-start:\s*3px solid var\(--warning\);[^}]*padding-inline-start:\s*var\(--space-3\);/);
+    // A modded loader drops the hint, and so does a loader profile folder without a recorded loader.
+    expect(await hint("1.21.1", "fabric")).toBeNull();
+    expect(await hint("1.21.1-fabric-0.16.9", "")).toBeNull();
+  });
+
   it("drops every update row whose file the applied update removed", async () => {
     const updates: ResourceUpdate[] = [
       { fileName: "a.jar", name: "CF A", currentVersion: "1.0", newVersion: "1.1",
@@ -483,7 +576,10 @@ describe("library and instance details", () => {
         projectId: "b-project", newVersionId: "b-version", enabled: true, source: "curseforge", newFileId: 22 },
     ];
     const fileLists: LocalResource[][] = [
-      [],
+      [
+        { name: "a.jar", fileName: "a.jar", path: "a.jar", enabled: true, size: 1 },
+        { name: "b.jar", fileName: "b.jar", path: "b.jar", enabled: true, size: 2 },
+      ],
       [{ name: "a-1.1.jar", fileName: "a-1.1.jar", path: "a-1.1.jar", enabled: true, size: 1 }],
     ];
     commandMock.mockImplementation(async (name) => {
@@ -509,7 +605,10 @@ describe("library and instance details", () => {
         projectId: "b-project", newVersionId: "b-version", enabled: true, source: "curseforge", newFileId: 22 },
     ];
     const fileLists: LocalResource[][] = [
-      [],
+      [
+        { name: "a.jar", fileName: "a.jar", path: "a.jar", enabled: true, size: 1 },
+        { name: "b.jar", fileName: "b.jar", path: "b.jar", enabled: true, size: 2 },
+      ],
       [
         { name: "a-1.1.jar", fileName: "a-1.1.jar", path: "a-1.1.jar", enabled: true, size: 1 },
         { name: "b.jar", fileName: "b.jar", path: "b.jar", enabled: true, size: 2 },
@@ -580,6 +679,7 @@ describe("library and instance details", () => {
     const confirm = confirmMock.mockResolvedValueOnce(false).mockResolvedValue(true);
     commandMock.mockImplementation(async (name) => {
       if (name === "check_resource_updates") return { updates: [], curseforgeSkipped: false, curseforgeError: "fixture" };
+      if (name === "list_local_resources") return [presentFile];
       if (name === "list_resource_update_history") return [entry];
       if (name === commandName) return { updateId: entry.updateId, restoredFiles: 1, status: "rolledBack" };
       return [];
@@ -618,7 +718,7 @@ describe("library and instance details", () => {
     };
     commandMock.mockImplementation(async (name) => name === "check_resource_updates"
       ? { updates: [update], curseforgeSkipped: false }
-      : []);
+      : name === "list_local_resources" ? [{ ...presentFile, name: "manual.jar", fileName: "manual.jar", path: "manual.jar" }] : []);
     await render(createElement(InstanceContent, { versionId: "1.21.1", instanceId: instance.id }));
     const find = (label: string) => [...container.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === label)!;
     await act(async () => find("检查更新").click());
@@ -642,7 +742,7 @@ describe("library and instance details", () => {
   ])("shows the CurseForge-skipped notice with %s", async (_label, updates) => {
     commandMock.mockImplementation(async (name) => name === "check_resource_updates"
       ? { updates, curseforgeSkipped: true }
-      : []);
+      : name === "list_local_resources" ? [presentFile] : []);
     await render(createElement(InstanceContent, { versionId: "1.21.1", instanceId: instance.id }));
     const find = (label: string) => [...container.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === label)!;
     await act(async () => find("检查更新").click());
@@ -657,7 +757,7 @@ describe("library and instance details", () => {
     }];
     commandMock.mockImplementation(async (name) => name === "check_resource_updates"
       ? { updates, curseforgeSkipped: false, curseforgeError: "CurseForge 服务暂时不可用" }
-      : []);
+      : name === "list_local_resources" ? [{ ...presentFile, name: "modrinth.jar", fileName: "modrinth.jar", path: "modrinth.jar" }] : []);
     await render(createElement(InstanceContent, { versionId: "1.21.1", instanceId: instance.id }));
     const find = (label: string) => [...container.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === label)!;
     await act(async () => find("检查更新").click());
@@ -674,6 +774,7 @@ describe("library and instance details", () => {
     let checks = 0;
     let fail: (error: Error) => void = () => {};
     commandMock.mockImplementation(async (name) => {
+      if (name === "list_local_resources") return [presentFile];
       if (name !== "check_resource_updates") return [];
       checks++;
       if (checks === 1) return { updates: [], curseforgeSkipped: true, curseforgeError: "fixture-curseforge-diagnostic" };
@@ -758,6 +859,13 @@ describe("library and instance details", () => {
     } finally {
       confirm.mockRestore();
     }
+  });
+
+  it("formats a long playtime once, in hours and minutes, in the overview", async () => {
+    const played = { ...instance, totalPlayTime: 46800 };
+    await render(createElement(InstanceOverview, { instance: played, onChanged: vi.fn(async () => {}) }));
+    expect(container.textContent).toContain("13 小时 0 分");
+    expect(container.textContent).not.toContain("780 分钟");
   });
 
   it("keeps valid backups visible, confirms restore, and exposes the recovery copy", async () => {

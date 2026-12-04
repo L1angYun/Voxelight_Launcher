@@ -16,6 +16,7 @@ import { useResourceManager } from "./useInstanceContent";
 import { useFileDrop } from "../../app/FileDropContext";
 import { displayName, resourceCounts, visibleResources, type ResourceSort, type ResourceStateFilter } from "./localContentFilter";
 import { errorText, noticeText, sizeText } from "./utils";
+import { glyphLoader, glyphLoaderForVersionDirectory } from "./instanceGlyphs";
 import { formatDate } from "../../i18n/format";
 
 function LocalModIcon({ fileName, versionId, instanceId, hasIcon }: { fileName: string; versionId: string; instanceId?: string; hasIcon: boolean }) {
@@ -70,12 +71,14 @@ function LocalFileName({ file, versionId, instanceId }: { file: LocalResource; v
   </div>;
 }
 
-export function InstanceContent({ versionId, instanceId }: { versionId: string; instanceId?: string }) {
+export function InstanceContent({ versionId, instanceId, loader }: { versionId: string; instanceId?: string; loader?: string }) {
   const { t, i18n } = useTranslation();
   const id = useId();
   const manager = useResourceManager(versionId, instanceId);
   const { kind, setKind, view, setView, files, updates, curseforgeSkipped, curseforgeFailed, history, busy, error, notice, noticeParams,
     selectedFiles, selectedFileNames, selectFile, selectVisible, clearSelection, toggleMany, deleteMany, importPaths } = manager;
+  // A loader profile folder ("1.21.1-fabric-0.16.9") loads mods even when the instance records no loader.
+  const vanilla = loader !== undefined && glyphLoader(loader) === "vanilla" && glyphLoaderForVersionDirectory(versionId) === "vanilla";
   useFileDrop((dropped) => {
     if (dropped.mods.length > 0) {
       void importPaths(dropped.mods, "mod");
@@ -161,7 +164,7 @@ export function InstanceContent({ versionId, instanceId }: { versionId: string; 
         />
         <div className="vx-action-row">
           <Button variant="primary" icon={<Upload />} disabled={Boolean(busy)} onClick={() => void manager.importFiles()}>{t("library:importResources")}</Button>
-          <Button variant="secondary" icon={<Download />} disabled={Boolean(busy)} onClick={() => void manager.checkUpdates()}>{t("library:checkUpdates")}</Button>
+          <Button variant="secondary" icon={<Download />} disabled={Boolean(busy) || files.length === 0} onClick={() => void manager.checkUpdates()}>{t("library:checkUpdates")}</Button>
           <IconButton label={t("library:refresh")} icon={<RefreshCw />} disabled={Boolean(busy)} onClick={() => void manager.refresh()} />
         </div>
       </div>
@@ -173,7 +176,11 @@ export function InstanceContent({ versionId, instanceId }: { versionId: string; 
       {notice ? <p className="vx-inline-notice">{noticeText(notice, t, noticeParams)}</p> : null}
       <SectionPanel selectionKey={`${kind}:${view}`} role="tabpanel" id={`${id}-resource-panel`} aria-labelledby={`${id}-resource-tab-${view}`}>
       {view === "files" ? (
-        files.length ? (
+        <>
+          {kind === "mod" && vanilla ? (
+            <p className="vx-inline-notice" role="note" data-tone="warning">{t("library:vanillaModsHint")}</p>
+          ) : null}
+        {files.length ? (
           <div className="vx-resource-files">
             <div className="vx-resource-controls">
               <input className="vx-resource-search" type="search" aria-label={t("library:resourceSearch")}
@@ -231,7 +238,9 @@ export function InstanceContent({ versionId, instanceId }: { versionId: string; 
               </div>
             ) : <p className="vx-resource-no-match">{t("library:resourceNoMatch")}</p>}
           </div>
-        ) : showEmpty ? <EmptyState variant="inline" title={t("library:noResources")} description={t("library:noResourcesDescription")} /> : null
+        ) : showEmpty ? <EmptyState variant="inline" title={t("library:noResources")} description={t("library:noResourcesDescription")}
+          action={<Button variant="secondary" icon={<Upload />} onClick={() => void manager.importFiles()}>{t("library:importResources")}</Button>} /> : null}
+        </>
       ) : null}
       {view === "updates" ? (
         <>

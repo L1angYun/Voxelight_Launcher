@@ -11,8 +11,6 @@ import { Segmented } from "../../components/ui/Segmented";
 import { ICON } from "../../design/icons";
 import { formatBytes } from "../../i18n/format";
 import { LumenHelpButton } from "../../components/LumenHelpButton";
-import { useMotionTier } from "../../design/useMotionTier";
-import { CompletionFlight } from "../../visual/lattice/CompletionFlight";
 import { TaskList } from "./TaskList";
 import { visibleDownloadTasks, type DownloadTasksModel } from "./useDownloadTasks";
 import "./downloads.css";
@@ -33,7 +31,6 @@ export function DownloadsPage({ model, onNavigate }: {
   const history = visibleDownloadTasks(modelHistory);
   const visibleTasks = visibleDownloadTasks(model.tasks);
   const totalTasks = visibleTasks.length;
-  const { tier } = useMotionTier();
   const [historyFilter, setHistoryFilter] = useViewState<"all" | "failed" | "completed">("downloads.historyFilter", "all");
   const [historyLimit, setHistoryLimit] = useViewState("downloads.historyLimit", 30);
   const [notice, setNotice] = useState("");
@@ -60,7 +57,11 @@ export function DownloadsPage({ model, onNavigate }: {
   }
 
   async function clearFailedAndCancelled() {
-    if (!await confirm(t("downloads:clearConfirm", { count: clearable }), { tone: "danger" })) return;
+    if (!await confirm(t("downloads:clearConfirm", { count: clearable }), {
+      tone: "danger",
+      title: t("downloads:clearConfirmTitle"),
+      confirmLabel: t("downloads:clearConfirmAction"),
+    })) return;
     setNotice("");
     const result = await clearUnfinished();
     if (result) {
@@ -157,7 +158,7 @@ export function DownloadsPage({ model, onNavigate }: {
               <div className="vx-task-history-actions">
                 {retryableFailed > 0 ? <Button size="sm" variant="secondary" disabled={busy}
                   onClick={() => void retryAllFailed()}>{t("downloads:retryFailed")}</Button> : null}
-                {clearable > 0 ? <Button size="sm" variant="secondary" disabled={busy}
+                {clearable > 0 ? <Button size="sm" variant="ghost" tone="danger" disabled={busy}
                   onClick={() => void clearFailedAndCancelled()}>{t("downloads:clearUnfinished")}</Button> : null}
                 <LumenHelpButton
                   size="sm"
@@ -189,7 +190,6 @@ export function DownloadsPage({ model, onNavigate }: {
           </section>
         </div>
       ) : null}
-      <CompletionFlight items={visibleTasks} enabled={tier === "full"} />
     </PageShell>
   );
 }

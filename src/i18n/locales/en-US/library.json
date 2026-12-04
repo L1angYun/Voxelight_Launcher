@@ -73,6 +73,7 @@
   "updates": "Updates",
   "noResources": "No resources in this category",
   "noResourcesDescription": "Import local files or discover content online.",
+  "vanillaModsHint": "A vanilla instance does not load mods. Change its loader to use them.",
   "enabled": "Enabled",
   "disabled": "Disabled",
   "resourceSearch": "Search files",
@@ -196,6 +197,7 @@
   "versionMode": "Version and loader",
   "importMode": "Import modpack",
   "createDescription": "Download and verify files to create an isolated game environment.",
+  "importDescription": "Create an instance from a modpack file; the name defaults to the modpack.",
   "channel": "Version type",
   "selectVersion": "Select game version",
   "versionCategory": {

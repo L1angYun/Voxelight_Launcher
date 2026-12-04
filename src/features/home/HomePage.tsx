@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { Plus, Upload, UserRound } from "lucide-react";
+import { FolderInput, Plus, Upload, UserRound } from "lucide-react";
 import { command } from "../../lib/launcher";
 import { useDefaultSkin } from "../../lib/defaultSkin";
 import { useLauncher } from "../../app/controller/LauncherProvider";
@@ -10,6 +10,7 @@ import { useOverture } from "../../visual/overture/OvertureProvider";
 import { CharacterCanvas, type CharacterAnimation } from "../../visual/character/CharacterCanvas";
 import { Button } from "../../components/ui/Button";
 import { CreateInstanceDialog } from "../library/CreateInstanceDialog";
+import { LauncherImportDialog } from "../library/LauncherSources";
 import { LaunchConsole } from "./LaunchConsole";
 import { RecentInstances } from "./RecentInstances";
 import { HomeAnimationSelector } from "./HomeAnimationSelector";
@@ -17,12 +18,14 @@ import { MOTION } from "../../design/motion";
 import { useMotionTier } from "../../design/useMotionTier";
 import { useIntroStage } from "../../components/world/introStage";
 import { instanceSummary } from "./instanceSummary";
+import { useAddGameFolder } from "./useAddGameFolder";
 import "./home.css";
 
 export function HomePage({ returning = false, onCommitted }: { returning?: boolean; onCommitted?: () => void }) {
   const { t } = useTranslation();
   const {
     data,
+    config,
     activeAccount,
     accountAppearance,
     selectedInstance,
@@ -49,7 +52,9 @@ export function HomePage({ returning = false, onCommitted }: { returning?: boole
   const { play } = useOverture();
   const [createOpen, setCreateOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
+  const [launcherOpen, setLauncherOpen] = useState(false);
   const [launchRequested, setLaunchRequested] = useState(false);
+  const addGameFolder = useAddGameFolder();
   const [pickerOpen, setPickerOpen] = useState(false);
   const [manualAnimation, setManualAnimation] = useState<CharacterAnimation | null>(null);
   const [charAreaHovered, setCharAreaHovered] = useState(false);
@@ -359,6 +364,9 @@ export function HomePage({ returning = false, onCommitted }: { returning?: boole
                   <Button variant="secondary" icon={<Upload size={16} />} onClick={() => setImportOpen(true)}>
                     {t("home:importPack")}
                   </Button>
+                  <Button variant="ghost" icon={<FolderInput size={16} />} onClick={() => setLauncherOpen(true)}>
+                    {t("home:importFromLauncher")}
+                  </Button>
                 </div>
               </div>
             )}
@@ -426,6 +434,23 @@ export function HomePage({ returning = false, onCommitted }: { returning?: boole
         onOpenChange={setImportOpen}
         onInstalled={installed}
         initialMode="import"
+      />
+      <LauncherImportDialog
+        open={launcherOpen}
+        onOpenChange={setLauncherOpen}
+        configuredFolders={
+          config.gameFolders.length
+            ? config.gameFolders.map((folder) => folder.path)
+            : [config.gameDirectory]
+        }
+        activeFolder={config.gameDirectory}
+        onAddGameFolder={(source) => addGameFolder(source, true)}
+        onImported={async (result) => {
+          await installed(result.instance.versionId, result.instance.id);
+          // With warnings the result view stays open: it is the only place the
+          // skipped links or unsupported loader parts are explained.
+          if (result.warnings.length === 0) setLauncherOpen(false);
+        }}
       />
     </div>
   );

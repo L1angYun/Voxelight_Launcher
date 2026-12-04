@@ -170,7 +170,7 @@ describe("first paint gating and window reveal", () => {
   });
 });
 
-it("sweeps the window rim only when the last active download completes successfully", async () => {
+it("never renders a completion sweep when a download completes", async () => {
   const bootstrap = bootstrapPayload();
   bootstrap.config.effects = "lite";
   mocks.command.mockImplementation(async (name: string) => {
@@ -196,12 +196,8 @@ it("sweeps the window rim only when the last active download completes successfu
   const update = (tasks: DownloadTask[]) => act(async () => receiveTasks({ revision: ++revision, tasks }));
   const pulse = () => container.querySelector(".vx-window-rim__pulse");
   const previousSuccess = task("older", "completed");
-  for (const status of ["cancelled", "failed"]) {
-    await update([previousSuccess, task(status, "running")]);
-    await update([previousSuccess, task(status, status)]);
-    expect(pulse()).toBeNull();
-  }
   await update([previousSuccess, task("success", "running")]);
   await update([previousSuccess, task("success", "completed")]);
-  expect(pulse()).not.toBeNull();
+  expect(container.querySelector(".vx-window-rim")).not.toBeNull();
+  expect(pulse()).toBeNull();
 });

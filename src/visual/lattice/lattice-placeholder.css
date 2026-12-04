@@ -70,8 +70,6 @@
 @layer overrides {
 [data-effects="lite"] .vx-lattice-placeholder__tile,
 [data-effects="lite"] .vx-lattice-placeholder__bar,
-[data-motion="static"] .vx-lattice-placeholder__tile,
-[data-motion="static"] .vx-lattice-placeholder__bar,
 [data-reduced-motion="true"] .vx-lattice-placeholder__tile,
 [data-reduced-motion="true"] .vx-lattice-placeholder__bar {
   animation: none;

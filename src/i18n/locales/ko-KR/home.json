@@ -4,6 +4,7 @@
   "noInstanceDescription": "플레이를 시작하려면 인스턴스를 만드세요.",
   "createInstance": "인스턴스 만들기",
   "importPack": "모드팩 가져오기",
+  "importFromLauncher": "다른 런처에서 가져오기…",
   "recentInstances": "최근 인스턴스",
   "instance": "현재 인스턴스",
   "switchInstance": "인스턴스 전환",

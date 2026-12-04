@@ -41,6 +41,11 @@
     overflow-wrap: anywhere;
   }
   .vx-path { overflow-wrap: anywhere; word-break: break-word; }
+  /* A plain-language note inside a tab (a vanilla instance cannot load its mods). */
+  .vx-detail-page .vx-inline-notice[data-tone="warning"] {
+    border-inline-start: 3px solid var(--warning);
+    padding-inline-start: var(--space-3);
+  }
   .vx-overview-ledger > .vx-action-row { padding-top: var(--space-1); }
   .vx-overview-operations > .vx-detail-section { padding: 0; }
   .vx-check-grid {

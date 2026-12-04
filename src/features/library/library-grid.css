@@ -36,6 +36,10 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+  .vx-instance-card__path > time {
+    flex: none;
+    white-space: nowrap;
+  }
   .vx-instance-card.is-running .vx-instance-card__state::before {
     width: 6px;
     height: 6px;

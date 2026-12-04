@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import {
   ArrowLeft,
   Box,
+  CircleStop,
   FileText,
   Globe2,
   MoreHorizontal,
@@ -160,18 +161,20 @@ function InstanceManageMenu({ label, title, removeLabel, onRemove, deleteLabel, 
 
 export function InstanceDetailPage({
   instance,
+  running = false,
   onBack,
   onChanged,
   onLaunch,
 }: {
   instance: Instance;
+  running?: boolean;
   onBack: () => void;
   onChanged: () => Promise<void>;
   onLaunch: () => void;
 }) {
   const { t } = useTranslation();
   const confirm = useConfirm();
-  const { run } = useLauncher();
+  const { run, stop } = useLauncher();
   const [tab, setTab] = useState<InstanceTab>("overview");
   useEffect(() => setTab("overview"), [instance.id]);
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -242,10 +245,16 @@ export function InstanceDetailPage({
             </p>
           </div>
         </div>
-        <Button variant="primary" icon={<Play />} disabled={blocksLaunch}
-          title={blocksLaunch ? blockedText : undefined} onClick={onLaunch}>
-          {t("common:actions.launch")}
-        </Button>
+        {running ? (
+          <Button variant="secondary" tone="danger" icon={<CircleStop />} onClick={() => void stop(instance.id)}>
+            {t("home:stop")}
+          </Button>
+        ) : (
+          <Button variant="primary" icon={<Play />} disabled={blocksLaunch}
+            title={blocksLaunch ? blockedText : undefined} onClick={onLaunch}>
+            {t("common:actions.launch")}
+          </Button>
+        )}
         <InstanceManageMenu key={instance.id} label={t("library:manageInstance", { name: instance.name })}
           title={t("common:actions.manage")} removeLabel={t("library:remove")} onRemove={remove}
           deleteLabel={instance.kind === "version" ? t("library:deleteFiles") : undefined}
@@ -276,6 +285,7 @@ export function InstanceDetailPage({
             <InstanceContent
               versionId={instance.versionId}
               instanceId={instance.id}
+              loader={instance.loader}
             />
           ) : null}
           {tab === "worlds" ? (

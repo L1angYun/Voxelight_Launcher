@@ -172,16 +172,19 @@ export function ManagedServerPanel({ model }: { model: ReturnType<typeof useMult
                   {current.argsFile ? t("multiplayer:errors.server.importedArgsMissing") : t("multiplayer:errors.server.importedJarMissing")}
                 </p>
               ) : null}
-              <label className="vx-managed-checkbox">
-                <input
-                  type="checkbox"
-                  aria-label={t("multiplayer:eula.accept")}
-                  checked={current.eulaAccepted}
-                  disabled={Boolean(busy) || alive}
-                  onChange={(event) => void setEula(event.target.checked)}
-                />
-                <span>{t("multiplayer:eula.consent")} <ExternalLink url={current.eulaUrl}>Minecraft EULA</ExternalLink></span>
-              </label>
+              <div className="vx-managed-eula">
+                <label className="vx-managed-checkbox">
+                  <input
+                    type="checkbox"
+                    aria-label={t("multiplayer:eula.accept")}
+                    checked={current.eulaAccepted}
+                    disabled={Boolean(busy) || alive}
+                    onChange={(event) => void setEula(event.target.checked)}
+                  />
+                  <span>{t("multiplayer:eula.consent")}</span>
+                </label>
+                <ExternalLink url={current.eulaUrl}>Minecraft EULA</ExternalLink>
+              </div>
               <div className="vx-action-row">
                 <Button variant={creating ? "secondary" : "primary"} icon={<Play />} disabled={Boolean(busy) || alive || !current.eulaAccepted || jarMissing} onClick={() => void startManaged()}>
                   {current.installed || current.source === "imported" ? t("multiplayer:startServer") : t("multiplayer:installAndStart")}

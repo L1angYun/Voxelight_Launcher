@@ -25,7 +25,7 @@ import { SectionPanel } from "../../components/ui/SectionPanel";
 import { Dialog } from "../../components/ui/Dialog";
 import { InstanceCompareSheet, type CompareFieldSpec, type CompareInstanceColumn } from "../../components/ui/InstanceCompareSheet";
 import { formatDate } from "../../i18n/format";
-import { loaderText } from "./utils";
+import { formatPlaytime, loaderText } from "./utils";
 import { InstanceCard } from "./InstanceCard";
 import { InstanceDetailPage } from "./InstanceDetailPage";
 import { CreateInstanceDialog } from "./CreateInstanceDialog";
@@ -61,9 +61,7 @@ export function LibraryPage({ navResetTick = 0 }: { navResetTick?: number }) {
     launch,
     progress,
     preparing,
-    selectedRunningGame,
     selectedInstance: activeInstance,
-    gamePid,
     cancelPreparation,
     run,
     saveConfig,
@@ -97,12 +95,7 @@ export function LibraryPage({ navResetTick = 0 }: { navResetTick?: number }) {
     { key: "memory", label: t("library:compare.fields.memory") },
   ], [t]);
   const compareColumns = useMemo<CompareInstanceColumn[]>(() => folderInstances.map((instance) => {
-    const minutes = instance.totalPlayTime > 0 ? Math.max(1, Math.round(instance.totalPlayTime / 60)) : 0;
-    const playtime = minutes === 0
-      ? t("library:minutes", { count: 0 })
-      : minutes < 60
-        ? t("library:minutes", { count: minutes })
-        : t("library:playtimeHoursMinutes", { hours: Math.floor(minutes / 60), minutes: minutes % 60 });
+    const playtime = formatPlaytime(instance.totalPlayTime, t);
     const memory = instance.memoryMode === "auto"
       ? t("library:compare.memoryAuto")
       : instance.maxMemoryMb
@@ -306,13 +299,14 @@ export function LibraryPage({ navResetTick = 0 }: { navResetTick?: number }) {
   const launchStatus = (
     <LibraryLaunchStatus
       preparing={preparing}
-      running={Boolean(selectedRunningGame || gamePid)}
       progress={progress}
       onCancel={cancelPreparation}
     />
   );
   const content = selectedInstance ? (
-    <InstanceDetailPage key={detailKey} instance={selectedInstance} onBack={() => setSelectedId(undefined)}
+    <InstanceDetailPage key={detailKey} instance={selectedInstance}
+      running={running.some((game) => game.instanceId === selectedInstance.id)}
+      onBack={() => setSelectedId(undefined)}
       onChanged={reload} onLaunch={() => void launchInstance(selectedInstance)} />
   ) : (
     <PageShell className="vx-library-page" data-drill-return={revealListing && contentDuration > 0 ? "" : undefined}

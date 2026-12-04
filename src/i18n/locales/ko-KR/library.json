@@ -73,6 +73,7 @@
   "updates": "업데이트",
   "noResources": "이 카테고리에 리소스가 없습니다",
   "noResourcesDescription": "로컬 파일을 가져오거나 탐색 페이지에서 온라인 콘텐츠를 찾아보세요.",
+  "vanillaModsHint": "바닐라 인스턴스는 모드를 불러오지 않습니다. 로더를 변경해야 사용할 수 있습니다.",
   "enabled": "활성화됨",
   "disabled": "비활성화됨",
   "resourceSearch": "파일 검색",
@@ -194,6 +195,7 @@
   "versionMode": "버전 및 로더",
   "importMode": "모드팩 가져오기",
   "createDescription": "파일을 다운로드하고 검증하여 독립된 게임 환경을 만듭니다.",
+  "importDescription": "모드팩 파일로 인스턴스를 만들며 이름은 기본적으로 모드팩 이름을 사용합니다.",
   "channel": "버전 유형",
   "selectVersion": "게임 버전 선택",
   "versionCategory": {

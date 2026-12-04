@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Bot, Copy, KeyRound, Play, RefreshCw, Square } from "lucide-react";
 import { command, type Config } from "../../lib/launcher";
@@ -20,6 +20,7 @@ export function AssistantSettings({
 }: SettingsSectionProps & { savedConfig?: Config; onOpenAssistant?: () => void }) {
   const { t } = useTranslation();
   const lumen = useLumen();
+  const apiKeyInputId = useId();
   const [apiKey, setApiKey] = useState("");
   const [localStatus, setLocalStatus] = useState<AssistantStatus | null>(null);
   const [mcpOverride, setMcpOverride] = useState<McpStatus | null>(null);
@@ -243,10 +244,11 @@ export function AssistantSettings({
         </label>
         <p>{t("settings:assistant.baseUrlHint")}</p>
 
-        <label data-settings-target="assistant-api-key">
-          {t("settings:assistant.apiKey")}
+        <div className="vx-settings-labelled" data-settings-target="assistant-api-key">
+          <label htmlFor={apiKeyInputId}>{t("settings:assistant.apiKey")}</label>
           <span className="vx-settings-input-action">
             <input
+              id={apiKeyInputId}
               aria-label={t("settings:assistant.apiKey")}
               type="password"
               autoComplete="off"
@@ -268,7 +270,7 @@ export function AssistantSettings({
               {t("settings:service.saveKey")}
             </Button>
           </span>
-        </label>
+        </div>
         <p>{t("settings:assistant.apiKeyHint")}</p>
         {apiKeyConfigured ? (
           <p role="status">

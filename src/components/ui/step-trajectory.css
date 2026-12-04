@@ -96,18 +96,8 @@
 }
 
 @keyframes vx-step-complete {
-  0% {
-    opacity: var(--opacity-decor-strong);
-    transform: scale(.85);
-  }
-  50% {
-    opacity: 1;
-    transform: scale(1.25);
-  }
-  100% {
-    opacity: 1;
-    transform: scale(1);
-  }
+  from { opacity: var(--opacity-decor-strong); }
+  to { opacity: 1; }
 }
 
 .vx-step-trajectory__content {
@@ -213,7 +203,6 @@
 
 @layer overrides {
 [data-effects="lite"] .vx-step-trajectory__node,
-[data-motion="static"] .vx-step-trajectory__node,
 [data-reduced-motion="true"] .vx-step-trajectory__node {
   animation: none;
 }

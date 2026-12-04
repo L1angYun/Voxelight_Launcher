@@ -145,21 +145,6 @@ input, textarea, [contenteditable="true"] { user-select: text; }
     transform-origin: top center;
   }
 }
-/* P10: sticky bottom edge fade on scrollable content pages (kept off home stage). */
-.vx-app-main::after {
-  position: sticky;
-  bottom: 0;
-  z-index: 2;
-  display: block;
-  width: 100%;
-  height: var(--space-5);
-  margin-top: calc(var(--space-5) * -1);
-  pointer-events: none;
-  background: linear-gradient(to top, var(--world-ink), transparent);
-  opacity: var(--opacity-decor-strong);
-  content: "";
-}
-.vx-app-main[data-current-page="home"]::after { display: none; }
 .vx-page-stage { min-width: 0; min-height: calc(100dvh - var(--shell-height)); }
 .vx-page-stage[data-exiting="true"] { pointer-events: none; }
 .vx-launch-status[data-exiting="true"] { pointer-events: none; }
@@ -206,7 +191,6 @@ input, textarea, [contenteditable="true"] { user-select: text; }
 [data-high-contrast="true"] .vx-window-chrome__bar {
   border-color: var(--text-secondary);
 }
-[data-high-contrast="true"] .vx-app-main::after { display: none; }
 
 [data-reduced-motion="true"] .vx-floating-nav__item,
 [data-effects="lite"] .vx-floating-nav__item { transition-property: color, background-color; }
@@ -227,6 +211,5 @@ input, textarea, [contenteditable="true"] { user-select: text; }
 }
 @media (forced-colors: active) {
   .vx-glass-provider[data-glass-mode] .vx-window-chrome__bar { background: Canvas; border-color: CanvasText; box-shadow: none; }
-  .vx-app-main::after { display: none; }
 }
 }

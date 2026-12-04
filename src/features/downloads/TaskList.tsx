@@ -1,5 +1,6 @@
-import { useId } from "react";
+import { useId, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import {
   Pause,
   Play,
@@ -12,10 +13,9 @@ import {
   type Registry,
 } from "../../app/registry";
 import { Button } from "../../components/ui/Button";
-import { MatrixDigits } from "../../components/ui/MatrixDigits";
-import { RateOscilloscope } from "../../components/ui/RateOscilloscope";
 import { StatusWeave, type StatusWeaveKind } from "../../components/ui/StatusWeave";
 import { ICON } from "../../design/icons";
+import { MOTION, motionDuration, type MotionTier } from "../../design/motion";
 import { useMotionTier } from "../../design/useMotionTier";
 import { LatticeProgress } from "../../visual/lattice/LatticeProgress";
 import type { LatticeStatus } from "../../visual/lattice/model";
@@ -73,16 +73,17 @@ function TaskRow({
   busyTaskId,
   onAction,
   animated,
-  fullMotion,
   compact,
+  leaving = false,
 }: {
   task: DownloadTask;
   rate?: number;
   busyTaskId: string | null;
   onAction: (task: DownloadTask, action: DownloadTaskAction) => void;
   animated: boolean;
-  fullMotion: boolean;
   compact: boolean;
+  /** A finished active card that is collapsing; the history row now owns the task's identity. */
+  leaving?: boolean;
 }) {
   const { t, i18n } = useTranslation();
   const titleId = useId();
@@ -94,6 +95,9 @@ function TaskRow({
   const stage = t(registeredLabel(downloadStageRegistry, task.stage), {
     ns: "downloads",
   });
+  // A stage the backend does not publish is not a stage: show the status
+  // instead of claiming the task is in an "unknown stage".
+  const stageKnown = downloadStageRegistry.ids().some((id) => id === task.stage) && task.stage !== "unknown";
   const status = t(`downloads:status.${task.status}`, {
     defaultValue: t("downloads:status.unknown"),
   });
@@ -181,7 +185,7 @@ function TaskRow({
   return (
     <article
       className="vx-task-row"
-      data-task-id={task.id}
+      data-task-id={leaving ? undefined : task.id}
       data-status={task.status}
       data-stage={task.stage}
       data-bytes-completed={task.bytesCompleted}
@@ -198,10 +202,10 @@ function TaskRow({
           </h3>
           <p className="vx-task-row__stage" data-status={task.status}>
             <StatusIcon status={task.status} />
-            {task.status === "running" ? stage : status}
+            {task.status === "running" && stageKnown ? stage : status}
           </p>
         </div>
-        {task.status === "running" ? <span className="sr-only">{status}</span> : null}
+        {task.status === "running" && stageKnown ? <span className="sr-only">{status}</span> : null}
       </header>
 
       <div className="vx-task-row__progress">
@@ -235,12 +239,9 @@ function TaskRow({
           </div>
           {percent !== null ? (
             <strong className="vx-task-row__percent">
-              <MatrixDigits
-                text={t("downloads:progress.percent", {
-                  percent: formatNumber(percent, i18n.language),
-                })}
-                animated={animated && fullMotion && task.status === "running"}
-              />
+              {t("downloads:progress.percent", {
+                percent: formatNumber(percent, i18n.language),
+              })}
             </strong>
           ) : null}
         </div>
@@ -257,14 +258,11 @@ function TaskRow({
           Number.isFinite(rate) &&
           rate > 0 &&
           task.status === "running" ? (
-            <>
-              <span className="vx-task-row__rate">
-                {t("downloads:progress.rate", {
-                  rate: formatBytes(rate, i18n.language),
-                })}
-              </span>
-              <RateOscilloscope rate={rate} animated={animated && fullMotion} />
-            </>
+            <span className="vx-task-row__rate">
+              {t("downloads:progress.rate", {
+                rate: formatBytes(rate, i18n.language),
+              })}
+            </span>
           ) : null}
         </div>
       </div>
@@ -311,21 +309,65 @@ export function TaskList({
   animateFirst?: boolean;
   compact?: boolean;
 }) {
-  const fullMotion = useMotionTier().tier === "full";
+  const { tier } = useMotionTier();
+  const row = (task: DownloadTask, index: number, leaving = false) => (
+    <TaskRow
+      key={task.id}
+      task={task}
+      rate={rates[task.id]}
+      busyTaskId={busyTaskId}
+      onAction={onAction}
+      animated={animateFirst && index === 0}
+      compact={compact}
+      leaving={leaving}
+    />
+  );
+  // The history list is a subgrid, so its rows must stay direct children.
+  if (compact) return <div className="vx-task-list">{tasks.map((task, index) => row(task, index))}</div>;
+  const exit = taskRowExit(tier);
+  const slots = tasks.map((task, index) => (
+    <TaskRowSlot key={task.id} exit={exit}>
+      {(leaving) => row(task, index, leaving)}
+    </TaskRowSlot>
+  ));
+  // Reduced motion and high contrast drop a finished card in the same render.
   return (
     <div className="vx-task-list">
-      {tasks.map((task, index) => (
-        <TaskRow
-          key={task.id}
-          task={task}
-          rate={rates[task.id]}
-          busyTaskId={busyTaskId}
-          onAction={onAction}
-          animated={animateFirst && index === 0}
-          fullMotion={fullMotion}
-          compact={compact}
-        />
-      ))}
+      {tier === "none" ? slots : <AnimatePresence initial={false}>{slots}</AnimatePresence>}
     </div>
+  );
+}
+
+/**
+ * How a finished active card leaves the list. Full motion collapses the card
+ * and the spacing below it together; Lite only fades; reduced motion and high
+ * contrast remove it at once.
+ */
+export function taskRowExit(tier: MotionTier) {
+  if (tier === "full") {
+    return {
+      height: 0,
+      paddingBottom: 0,
+      opacity: 0,
+      transition: { duration: motionDuration(tier, "enter"), ease: MOTION.easeExit },
+    };
+  }
+  if (tier === "fade") {
+    return { opacity: 0, transition: { duration: motionDuration(tier, "content"), ease: MOTION.easeExit } };
+  }
+  return { opacity: 1, transition: { duration: 0 } };
+}
+
+function TaskRowSlot({ exit, children }: {
+  exit: ReturnType<typeof taskRowExit>;
+  children: (leaving: boolean) => ReactNode;
+}) {
+  const present = useIsPresent();
+  // Clip only while the card collapses, so the resting card keeps its shadow.
+  // The collapsing card is inert: its actions belong to a task that has finished.
+  return (
+    <motion.div className="vx-task-row-slot" data-exiting={present ? undefined : "true"} inert={!present} exit={exit}>
+      {children(!present)}
+    </motion.div>
   );
 }

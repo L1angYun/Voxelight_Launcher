@@ -12,6 +12,7 @@ import type { LauncherContextValue } from "../../app/controller/types";
 import { LeaveGuardProvider, useLeaveGuardController } from "../../app/leaveGuard";
 import { resetViewState } from "../../app/viewState";
 import { createLauncherI18n } from "../../i18n";
+import { ToastProvider } from "../../components/ui/ToastProvider";
 import { SettingsPage } from "./SettingsPage";
 import { settingsIndex } from "./settingsIndex";
 import type { LauncherUpdates } from "../updates/LauncherUpdates";
@@ -99,9 +100,9 @@ async function render() {
   const i18n = createLauncherI18n("en-US", "en-US");
   await i18n.initPromise;
   await act(async () => root.render(createElement(I18nextProvider, { i18n }, createElement(
-    LeaveGuardProvider,
+    ToastProvider,
     null,
-    createElement(SettingsPage),
+    createElement(LeaveGuardProvider, null, createElement(SettingsPage)),
   ))));
 }
 
@@ -128,9 +129,9 @@ async function renderWithLeave(options: { keepMounted?: boolean } = {}) {
   const i18n = createLauncherI18n("en-US", "en-US");
   await i18n.initPromise;
   await act(async () => root.render(createElement(I18nextProvider, { i18n }, createElement(
-    LeaveGuardProvider,
+    ToastProvider,
     null,
-    createElement(LeaveHarness, options),
+    createElement(LeaveGuardProvider, null, createElement(LeaveHarness, options)),
   ))));
 }
 
@@ -138,9 +139,9 @@ async function renderEntry(props: { reviewUpdates?: number; focusAssistant?: num
   const i18n = createLauncherI18n("en-US", "en-US");
   await i18n.initPromise;
   await act(async () => root.render(createElement(I18nextProvider, { i18n }, createElement(
-    LeaveGuardProvider,
+    ToastProvider,
     null,
-    createElement(SettingsPage, props),
+    createElement(LeaveGuardProvider, null, createElement(SettingsPage, props)),
   ))));
 }
 
@@ -613,10 +614,13 @@ describe("global settings", () => {
     expect(save).toHaveBeenCalledTimes(2);
     expect(save).toHaveBeenNthCalledWith(1, expect.objectContaining({ theme: "light", screenWidth: defaults.screenWidth }), { appearancePatch: { theme: "light" } });
     expect(save).toHaveBeenNthCalledWith(2, expect.objectContaining({ theme: "light", screenWidth: 1600 }), { preserveAppearance: true });
-    expect(container.textContent).toContain("Appearance saved.");
-    expect(container.textContent).toContain("Other settings were not saved.");
-    expect(container.textContent).toContain("Wait for the current installation or launch preparation");
-    expect(container.textContent).toContain("You have unsaved changes.");
+    expect(document.querySelector(".vx-toast")?.textContent).toContain("Appearance saved.");
+    expect(document.querySelector(".vx-toast")?.textContent).not.toContain("Other settings saved.");
+    const failure = container.querySelector(".vx-settings-sticky-save [role='alert']");
+    expect(failure?.textContent).toContain("Other settings were not saved.");
+    expect(failure?.textContent).toContain("Wait for the current installation or launch preparation");
+    expect(failure?.textContent).not.toContain("Appearance was not saved.");
+    expect(container.querySelector(".vx-settings-notice")).toBeNull();
     expect(appearance.resolvedTheme).toBe("light");
 
     await click("Game");
@@ -625,8 +629,9 @@ describe("global settings", () => {
     await click("Save settings");
     expect(save).toHaveBeenCalledTimes(3);
     expect(save).toHaveBeenNthCalledWith(3, expect.objectContaining({ theme: "light", screenWidth: 1600 }), { preserveAppearance: true });
-    expect(container.textContent).toContain("Other settings saved.");
+    expect(document.querySelector(".vx-toast")?.textContent).toContain("Other settings saved.");
     expect(container.textContent).not.toContain("You have unsaved changes.");
+    expect(container.querySelector(".vx-settings-sticky-save")).toBeNull();
   });
 
   it("R4-M1 saves other settings even if the appearance write fails", async () => {
@@ -643,9 +648,9 @@ describe("global settings", () => {
 
     expect(save).toHaveBeenCalledTimes(2);
     expect(save).toHaveBeenNthCalledWith(2, expect.objectContaining({ theme: "dark", screenWidth: 1600 }), { preserveAppearance: true });
-    expect(container.textContent).toContain("Appearance was not saved.");
-    expect(container.textContent).toContain("Other settings saved.");
-    expect(container.textContent).toContain("You have unsaved changes.");
+    expect(container.querySelector(".vx-settings-sticky-save [role='alert']")?.textContent).toContain("Appearance was not saved.");
+    expect(document.querySelector(".vx-toast")?.textContent).toContain("Other settings saved.");
+    expect(document.querySelector(".vx-toast")?.textContent).not.toContain("Appearance saved.");
     expect(appearance.resolvedTheme).toBe("light");
     await click("Reset changes");
     expect(appearance.resolvedTheme).toBe("dark");
@@ -673,6 +678,63 @@ describe("global settings", () => {
       { preserveAppearance: true },
     );
     expect(container.querySelector(".vx-settings-sticky-save")).toBeNull();
+  });
+
+  it("confirms a successful save with a toast instead of a page notice", async () => {
+    await render();
+    await click("Game");
+    await fill("Game window width", "1600");
+    await click("Save settings");
+    expect(document.querySelector(".vx-toast")?.textContent).toContain("Other settings saved.");
+    expect(container.querySelector(".vx-settings-notice")).toBeNull();
+    expect(container.querySelector(".vx-settings-sticky-save")).toBeNull();
+  });
+
+  it("confirms a save of both scopes in one toast that names each", async () => {
+    await render();
+    await click("Appearance");
+    await select("Theme", "light");
+    await click("Game");
+    await fill("Game window width", "1600");
+    await click("Save settings");
+    expect(mockLauncher.saveConfig).toHaveBeenCalledTimes(2);
+    const toasts = document.querySelectorAll(".vx-toast");
+    expect(toasts).toHaveLength(1);
+    expect(toasts[0].textContent).toContain("Appearance saved.");
+    expect(toasts[0].textContent).toContain("Other settings saved.");
+    expect(toasts[0].getAttribute("role")).toBe("status");
+    expect(container.querySelector(".vx-settings-notice")).toBeNull();
+  });
+
+  it("shows a failed save inline in the sticky bar", async () => {
+    mockLauncher.saveConfig = vi.fn(async () => { throw new LauncherError("config.busy"); });
+    await render();
+    await click("Game");
+    await fill("Game window width", "1600");
+    await click("Save settings");
+    const alert = container.querySelector(".vx-settings-sticky-save [role='alert']");
+    expect(alert?.textContent).toContain("Other settings were not saved.");
+    expect(alert?.textContent).toContain("Wait for the current installation or launch preparation to finish");
+    // The failure takes the place of the plain unsaved-changes line.
+    expect(container.querySelector(".vx-settings-sticky-save .vx-settings-dirty")).toBeNull();
+    expect(document.querySelector(".vx-toast")).toBeNull();
+    expect([...container.querySelectorAll(".vx-settings-error")]
+      .every((element) => element.closest(".vx-settings-sticky-save"))).toBe(true);
+  });
+
+  it("names both scopes in the save bar when neither could be saved", async () => {
+    mockLauncher.saveConfig = vi.fn(async () => { throw new LauncherError("config.busy"); });
+    await render();
+    await click("Appearance");
+    await select("Theme", "light");
+    await click("Game");
+    await fill("Game window width", "1600");
+    await click("Save settings");
+    const alerts = container.querySelectorAll(".vx-settings-sticky-save [role='alert']");
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0].textContent).toContain("Appearance was not saved.");
+    expect(alerts[0].textContent).toContain("Other settings were not saved.");
+    expect(document.querySelector(".vx-toast")).toBeNull();
   });
 
   it("shows the picked color on the custom accent swatch", async () => {
@@ -870,7 +932,31 @@ describe("global settings", () => {
     const input = container.querySelector<HTMLInputElement>('input[aria-label="CurseForge API Key"]')!;
     const hint = document.getElementById(input.getAttribute("aria-describedby") ?? "");
     expect(hint?.textContent).toBe("This key is encrypted and saved separately; Save settings does not affect it.");
-    expect(hint?.closest("label")).toBe(input.closest("label"));
+    expect(hint?.closest(".vx-settings-labelled")).toBe(input.closest(".vx-settings-labelled"));
+  });
+
+  it("keeps labels and buttons outside the credential and path inputs", async () => {
+    const fieldFor = (label: string) => {
+      const input = container.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`);
+      if (!input) throw new Error(`Missing input: ${label}`);
+      // A label may contain only one labelable control. These fields used to
+      // wrap their input and action button, so the caption activated the button.
+      expect(input.closest("label")).toBeNull();
+      const field = input.closest<HTMLElement>(".vx-settings-labelled");
+      if (!field) throw new Error(`Missing labelled field: ${label}`);
+      const caption = field.querySelector<HTMLLabelElement>("label");
+      expect(caption?.htmlFor).toBe(input.id);
+      expect(caption?.querySelectorAll("input")).toHaveLength(0);
+      expect(caption?.querySelectorAll("button")).toHaveLength(0);
+      expect(field.querySelectorAll("input")).toHaveLength(1);
+      expect(field.querySelectorAll("button")).toHaveLength(1);
+    };
+    await render();
+    fieldFor("CurseForge API Key");
+    await click("Java");
+    fieldFor("Java executable");
+    await click("Lumen & MCP");
+    fieldFor("Lumen API key");
   });
 
   it("uses typographic settings group headings without icon decoration", async () => {
@@ -1055,6 +1141,9 @@ describe("global settings", () => {
       { preserveAppearance: true },
     );
     expect(container.querySelector('[data-testid="left-settings"]')).not.toBeNull();
+    // Settings has gone, but the save it made still confirms.
+    expect(container.querySelector(".vx-settings-page")).toBeNull();
+    expect(document.querySelector(".vx-toast")?.textContent).toContain("Other settings saved.");
   });
 
   it("keeps the page and shows the save error when saving from the leave prompt fails", async () => {

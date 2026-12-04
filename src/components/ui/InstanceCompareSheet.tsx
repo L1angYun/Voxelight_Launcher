@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
+import { Check } from "lucide-react";
 import { Dialog } from "./Dialog";
-import "./fluted-surface.css";
 import "./instance-compare-sheet.css";
 
 export type CompareFieldKey = "version" | "loader" | "playtime" | "lastPlayed" | "memory";
@@ -134,22 +134,23 @@ export function InstanceCompareSheet({
       className="vx-compare-dialog"
     >
       <div className="vx-compare-sheet">
-        <div className="vx-fluted-accent" aria-hidden="true" />
         <p className="vx-compare-hint">{selectHint}</p>
         <div className="vx-compare-picker">
           {instances.map((item) => {
             const pressed = selectedIds.includes(item.id);
-            const disabled = (!pressed && selectedIds.length >= MAX_COMPARE_COLUMNS)
-              || (pressed && selectedIds.length <= MIN_COMPARE_COLUMNS);
+            const atMinimum = pressed && selectedIds.length <= MIN_COMPARE_COLUMNS;
+            const atMaximum = !pressed && selectedIds.length >= MAX_COMPARE_COLUMNS;
             return (
               <button
                 key={item.id}
                 type="button"
                 className="vx-compare-chip"
                 aria-pressed={pressed}
-                disabled={disabled}
+                aria-disabled={atMinimum || atMaximum || undefined}
+                disabled={atMaximum}
                 onClick={() => toggleSelection(item.id)}
               >
+                {pressed ? <Check size={14} aria-hidden /> : null}
                 {item.name}
               </button>
             );

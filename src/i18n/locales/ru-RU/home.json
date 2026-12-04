@@ -4,6 +4,7 @@
   "noInstanceDescription": "Создайте экземпляр, чтобы начать игру.",
   "createInstance": "Создать экземпляр",
   "importPack": "Импорт сборки",
+  "importFromLauncher": "Импорт из другого лаунчера…",
   "recentInstances": "Недавние экземпляры",
   "instance": "Текущий экземпляр",
   "switchInstance": "Сменить экземпляр",

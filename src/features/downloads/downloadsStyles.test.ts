@@ -27,6 +27,23 @@ describe("downloads stylesheet", () => {
     expect(rowShadows).toEqual(["var(--shadow-1)"]);
   });
 
+  it("clips an active card slot only while it collapses, so the resting card keeps its shadow", () => {
+    const declarations = (selector: string) => {
+      const found = new Map<string, string>();
+      sheet.walkRules(rule => {
+        if (rule.selectors.length === 1 && rule.selectors[0] === selector) rule.walkDecls(declaration => { found.set(declaration.prop, declaration.value); });
+      });
+      return found;
+    };
+    const slot = declarations(".vx-task-row-slot");
+    expect(slot.has("overflow")).toBe(false);
+    expect(slot.get("padding-block-end")).toBe("var(--space-2)");
+    expect(declarations('.vx-task-row-slot[data-exiting="true"]').get("overflow")).toBe("hidden");
+    const list = declarations(".vx-task-section--active .vx-task-list");
+    expect(list.get("gap")).toBe("0");
+    expect(list.get("margin-block-end")).toBe("calc(var(--space-2) * -1)");
+  });
+
   it("paints task rows on the opaque card fill so the background grid cannot bleed through", () => {
     const backgrounds: string[] = [];
     sheet.walkRules(rule => {

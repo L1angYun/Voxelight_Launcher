@@ -53,7 +53,8 @@ export interface LauncherContextValue {
   launch(instanceId?: string): Promise<void>;
   /** Joins a server with exactly this instance (the one whose server list was shown). */
   launchMultiplayer(instanceId: string, serverAddress: string): Promise<void>;
-  stop(): Promise<void>;
+  /** Stops this instance's game, or without one the selected instance's (else the last launched) game. */
+  stop(instanceId?: string): Promise<void>;
   cancelPreparation(): Promise<void>;
   run<T>(labelKey: string, action: () => Promise<T>): Promise<T | undefined>;
   dismissNotice(): void;

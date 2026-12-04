@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Search } from "lucide-react";
 import { command, type JavaRuntime } from "../../lib/launcher";
@@ -9,6 +9,7 @@ import type { SettingsSectionProps } from "./types";
 
 export function JavaSettings({ config, onChange, onError, onNotice }: SettingsSectionProps) {
   const { t } = useTranslation();
+  const javaPathId = useId();
   const [found, setFound] = useState<JavaRuntime[]>([]);
   const [busy, setBusy] = useState(false);
 
@@ -29,13 +30,13 @@ export function JavaSettings({ config, onChange, onError, onNotice }: SettingsSe
     <div className="vx-settings-section">
       <header><h2>{t("settings:section.java")}</h2><p>{t("settings:javaDescription")}</p></header>
       <section className="vx-settings-group">
-        <label data-settings-target="java-executable">
-          {t("settings:fields.javaPath")}
+        <div className="vx-settings-labelled" data-settings-target="java-executable">
+          <label htmlFor={javaPathId}>{t("settings:fields.javaPath")}</label>
           <span className="vx-settings-input-action">
-            <input aria-label={t("settings:fields.javaPath")} value={config.javaPath} placeholder={t("settings:java.auto")} onChange={(event) => onChange({ ...config, javaPath: event.target.value })} />
+            <input id={javaPathId} aria-label={t("settings:fields.javaPath")} value={config.javaPath} placeholder={t("settings:java.auto")} onChange={(event) => onChange({ ...config, javaPath: event.target.value })} />
             <Button variant="secondary" data-settings-target="java-detect" icon={<Search size={15} />} loading={busy} onClick={() => void detect()}>{t("settings:java.detect")}</Button>
           </span>
-        </label>
+        </div>
         {found.length ? (
           <div className="vx-settings-java-results">
             {found.map((java) => (

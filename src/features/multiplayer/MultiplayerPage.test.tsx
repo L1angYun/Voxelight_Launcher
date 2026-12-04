@@ -430,6 +430,18 @@ describe("multiplayer", () => {
     expect(mockLauncher.launchMultiplayer).toHaveBeenCalledWith("version-1.21.1", "play.example.invalid:25565");
   });
 
+  it("shows the queried latency on the saved-server rail in place of the retired radar", async () => {
+    await render();
+    const rail = container.querySelector<HTMLButtonElement>(".vx-server-addresses button")!;
+    // An unchecked row shows no number and reserves no room for one.
+    expect(rail.querySelector(".vx-server-address-latency__value")).toBeNull();
+    expect(rail.textContent).not.toContain("42 ms");
+    await click("Check status", container.querySelector('[data-server-address="play.example.invalid:25565"]')!);
+    expect(rail.textContent).toContain("42 ms");
+    expect(rail.querySelector(".vx-server-address-state")?.getAttribute("data-state")).toBe("good");
+    expect(container.querySelector(".vx-latency-radar")).toBeNull();
+  });
+
   it("adds and removes servers with a confirmation and the existing backup flow", async () => {
     await render();
     await click("Add server");
@@ -444,7 +456,11 @@ describe("multiplayer", () => {
     // Cancelling the confirmation keeps the server.
     confirmMock.mockResolvedValueOnce(false);
     await click("Remove server");
-    expect(confirmMock).toHaveBeenCalledWith(expect.stringContaining("Fixture server"), { tone: "danger" });
+    expect(confirmMock).toHaveBeenCalledWith(expect.stringContaining("Fixture server"), {
+      tone: "danger",
+      title: "Remove this server?",
+      confirmLabel: "Remove",
+    });
     expect(commandMock).not.toHaveBeenCalledWith("remove_server", expect.anything());
     await click("Remove server");
     expect(confirmMock).toHaveBeenCalledTimes(2);
@@ -1120,6 +1136,16 @@ describe("multiplayer", () => {
       await render();
       await click("Managed servers");
       expect(container.querySelector('input[aria-label="Player name"]')?.getAttribute("placeholder")).toBe("e.g. Steve");
+    });
+
+    it("keeps the EULA link outside its checkbox label", async () => {
+      await render();
+      await click("Managed servers");
+      const eula = container.querySelector<HTMLElement>(".vx-managed-eula")!;
+      const label = eula.querySelector<HTMLLabelElement>("label.vx-managed-checkbox")!;
+      expect(label.textContent).toBe("I have read and accept");
+      expect(label.querySelector("a")).toBeNull();
+      expect(eula.querySelector("a")?.textContent).toBe("Minecraft EULA");
     });
 
     it("pairs each managed status text with a pixel marker of its state", async () => {

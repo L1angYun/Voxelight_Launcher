@@ -14,6 +14,7 @@ export function GeneralSettings({ config, onChange, onPersisted, onError, onNoti
   const { t } = useTranslation();
   const lumen = useLumen();
   const keyHintId = useId();
+  const keyInputId = useId();
   const [key, setKey] = useState("");
   const [configured, setConfigured] = useState(false);
   const [builtin, setBuiltin] = useState(false);
@@ -115,10 +116,11 @@ export function GeneralSettings({ config, onChange, onPersisted, onError, onNoti
           />
         </label>
         {builtin ? <p>{t("settings:service.builtinActive")}</p> : null}
-        <label data-settings-target="general-curseforge-key">
-          {t("settings:service.curseforgeKey")}
+        <div className="vx-settings-labelled" data-settings-target="general-curseforge-key">
+          <label htmlFor={keyInputId}>{t("settings:service.curseforgeKey")}</label>
           <span className="vx-settings-input-action">
             <input
+              id={keyInputId}
               aria-label="CurseForge API Key"
               type="password"
               autoComplete="off"
@@ -132,7 +134,7 @@ export function GeneralSettings({ config, onChange, onPersisted, onError, onNoti
             <Button variant="secondary" loading={busy} disabled={!key.trim()} onClick={() => void saveSecret(key)}>{t("settings:service.saveKey")}</Button>
           </span>
           <small className="vx-settings-hint" id={keyHintId}>{t("settings:service.keySeparateHint")}</small>
-        </label>
+        </div>
         {configured ? <p role="status">{t("settings:service.configured")} <Button variant="ghost" disabled={busy} onClick={() => void saveSecret("")}>{t("settings:service.clearKey")}</Button></p> : null}
       </section>
 

@@ -39,6 +39,8 @@
     "retryAppearance": "重試帳號外觀",
     "retryDefault": "重試預設角色"
   },
+  "confirmRemoveTitle": "移除帳號 {{name}}？",
+  "confirmRemoveAction": "移除",
   "empty": {
     "title": "還沒有帳號",
     "description": "新增離線帳號，或登入帳號以管理線上外觀。"

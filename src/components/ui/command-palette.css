@@ -2,6 +2,7 @@
 @layer primitives {
 .vx-command-palette {
   width: min(var(--dialog-width), calc(100vw - var(--space-6)));
+  margin: max(calc(var(--shell-height) + var(--space-5)), 12vh) auto auto;
 }
 
 .vx-command-palette__body {
@@ -114,8 +115,6 @@
 @layer overrides {
 [data-effects="lite"] .vx-command-palette__item,
 [data-effects="lite"] .vx-command-palette__keycap,
-[data-motion="static"] .vx-command-palette__item,
-[data-motion="static"] .vx-command-palette__keycap,
 [data-reduced-motion="true"] .vx-command-palette__item,
 [data-reduced-motion="true"] .vx-command-palette__keycap {
   transition: none;

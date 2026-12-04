@@ -3,7 +3,6 @@ import { motion } from "motion/react";
 import { MOTION, motionDuration } from "../../design/motion";
 import { ICON } from "../../design/icons";
 import { useTranslation } from "react-i18next";
-import type { TFunction } from "i18next";
 import {
   ChevronRight,
   Clock3,
@@ -13,26 +12,13 @@ import {
 } from "lucide-react";
 import type { Instance } from "../../lib/launcher";
 import { Button } from "../../components/ui/Button";
-import { CardGlow } from "../../components/ui/CardGlow";
-import { CornerBrackets } from "../../components/ui/CornerBrackets";
 import { StatusWeave } from "../../components/ui/StatusWeave";
 import { LatticeFrame } from "../../visual/lattice/LatticeFrame";
 import { cn } from "../../lib/utils";
 import { formatDate } from "../../i18n/format";
 import { InstanceIdentity } from "./InstanceIdentity";
-import { loaderText } from "./utils";
+import { formatPlaytime, loaderText } from "./utils";
 import { instanceIssueBlocksLaunch } from "../../lib/gameFolders";
-
-function playtimeText(seconds: number, t: TFunction): string {
-  const totalMinutes = Math.max(1, Math.round(seconds / 60));
-  if (totalMinutes < 60) {
-    return t("library:minutes", { count: totalMinutes });
-  }
-  return t("library:playtimeHoursMinutes", {
-    hours: Math.floor(totalMinutes / 60),
-    minutes: totalMinutes % 60,
-  });
-}
 
 export function InstanceCard({
   instance,
@@ -61,7 +47,7 @@ export function InstanceCard({
   const directoryHead = directoryParts?.[1] ?? "", directoryTail = directoryParts?.[2] ?? instance.gameDirectory;
   const playtime =
     instance.totalPlayTime > 0
-      ? playtimeText(instance.totalPlayTime, t)
+      ? formatPlaytime(instance.totalPlayTime, t)
       : null;
   return (
     <motion.article
@@ -76,8 +62,6 @@ export function InstanceCard({
       onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false); }}
     >
       <LatticeFrame hovered={hovered} focused={focused} selected={selected} signature={instance.id} />
-      <CardGlow />
-      <CornerBrackets />
       <button
         type="button"
         className="vx-instance-card__select"
@@ -102,7 +86,7 @@ export function InstanceCard({
             {instance.lastPlayed ? (
               <span className="vx-instance-card__path" title={instance.lastPlayed}>
                 <Clock3 size={ICON.xs} aria-hidden="true" />
-                <span>{t("library:lastPlayed")}</span>
+                <span className="sr-only">{t("library:lastPlayed")}: </span>
                 <time dateTime={instance.lastPlayed}>{formatDate(instance.lastPlayed, i18n.language)}</time>
               </span>
             ) : (
@@ -135,9 +119,11 @@ export function InstanceCard({
             {t("library:launchBlocked")}
           </span>
         ) : null}
-        <Button className="vx-instance-card__launch" variant="secondary" size="sm" data-launch
-          disabled={blocked} title={blocked ? issueText : undefined}
-          icon={<Play size={ICON.sm} />} onClick={onLaunch}>{t("common:actions.launch")}</Button>
+        {running ? null : (
+          <Button className="vx-instance-card__launch" variant="secondary" size="sm" data-launch
+            disabled={blocked} title={blocked ? issueText : undefined}
+            icon={<Play size={ICON.sm} />} onClick={onLaunch}>{t("common:actions.launch")}</Button>
+        )}
       </div>
     </motion.article>
   );

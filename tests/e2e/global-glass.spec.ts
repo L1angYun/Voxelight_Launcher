@@ -231,15 +231,8 @@ test("one world canvas serves full and lite modes while real data points remain 
     await expect(progress).toHaveAttribute("aria-valuenow", "1024");
     await expect(progress).toHaveAttribute("aria-valuemax", "2048");
     await expect(progress).toHaveAttribute("aria-valuetext", "50%");
-    const percent = row.locator(".vx-matrix-digits");
+    const percent = row.locator(".vx-task-row__percent");
     await expect(percent).toHaveText("50%");
-    const glyphs = percent.locator(".vx-matrix-digits__char");
-    await expect(glyphs).toHaveCount(effects === "full" ? 3 : 0);
-    if (effects === "full") {
-      await expect(percent.locator(".sr-only")).toHaveText("50%");
-      expect(await glyphs.evaluateAll((chars) => chars.map((char) => getComputedStyle(char, "::before").content)))
-        .toEqual(['"5"', '"0"', '"%"']);
-    }
     await expect.poll(() => progress.evaluate((canvas: HTMLCanvasElement) => {
       const pixels = canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height).data;
       return pixels.some((value, index) => index % 4 === 3 && value > 0);

@@ -39,6 +39,8 @@
     "retryAppearance": "外観を再取得",
     "retryDefault": "デフォルトキャラクターを再試行"
   },
+  "confirmRemoveTitle": "{{name}} を削除しますか？",
+  "confirmRemoveAction": "削除",
   "empty": {
     "title": "アカウントがまだありません",
     "description": "オフラインプレイヤーを追加するか、サインインしてオンライン外観を管理しましょう。"

@@ -9,7 +9,7 @@ import { resetViewState } from "../../app/viewState";
 import { createLauncherI18n } from "../../i18n";
 import { ConfirmContext, type ConfirmFn } from "../../components/ui/ConfirmDialog";
 import { DownloadsPage } from "./DownloadsPage";
-import { TaskList } from "./TaskList";
+import { TaskList, taskRowExit } from "./TaskList";
 import {
   taskActions,
   useDownloadTasks,
@@ -383,6 +383,54 @@ describe("download task center", () => {
     expect(unknownProgress?.hasAttribute("aria-valuenow")).toBe(false);
   });
 
+  it("renders the percent as plain text without matrix digits or a rate oscilloscope", async () => {
+    currentTasks = [task({ id: "plain", bytesCompleted: 1024, bytesTotal: 2048 })];
+    await render();
+    const row = article("plain");
+    expect(row.querySelector(".vx-task-row__percent")?.textContent).toBe("50%");
+    expect(row.querySelector(".vx-matrix-digits")).toBeNull();
+    expect(row.querySelector(".vx-rate-oscilloscope")).toBeNull();
+
+    currentTasks = [task({
+      id: "plain",
+      bytesCompleted: 2048,
+      bytesTotal: 2048,
+      updatedAt: "2026-01-01T00:00:02Z",
+    })];
+    await act(async () => listeners.get("launcher://tasks")?.({ revision: ++revision, tasks: currentTasks }));
+    expect(article("plain").querySelector(".vx-task-row__rate")?.textContent).toContain("512 B/s");
+    expect(article("plain").querySelector(".vx-rate-oscilloscope")).toBeNull();
+  });
+
+  it("removes a completed active row without a completion flight in reduced motion", async () => {
+    currentTasks = [
+      task({ id: "finish", status: "running" }),
+      task({ id: "stay", status: "running", updatedAt: "2026-01-01T00:00:02Z" }),
+    ];
+    await render();
+    expect(container.querySelector(".vx-completion-flight")).toBeNull();
+    currentTasks = [
+      { ...currentTasks[0], status: "completed", stage: "complete" },
+      currentTasks[1],
+    ];
+    await act(async () => listeners.get("launcher://tasks")?.({ revision: ++revision, tasks: currentTasks }));
+    expect(container.querySelector(".vx-completion-flight")).toBeNull();
+    expect(container.querySelector('.vx-task-section--active [data-task-id="finish"]')).toBeNull();
+    expect(container.querySelector('.vx-task-section--active [data-task-id="stay"]')).not.toBeNull();
+    expect(container.querySelectorAll(".vx-task-section--active .vx-task-row-slot")).toHaveLength(1);
+    expect(container.querySelector(".vx-task-section--history .vx-task-row-slot")).toBeNull();
+  });
+
+  it("collapses a finished card only in full motion, fades it in Lite and drops it at once otherwise", () => {
+    const full = taskRowExit("full");
+    expect(full).toMatchObject({ height: 0, paddingBottom: 0, opacity: 0 });
+    expect(full.transition.duration).toBeCloseTo(0.18);
+    const fade = taskRowExit("fade");
+    expect(Object.keys(fade).sort()).toEqual(["opacity", "transition"]);
+    expect(fade.opacity).toBe(0);
+    expect(taskRowExit("none")).toEqual({ opacity: 1, transition: { duration: 0 } });
+  });
+
   it("makes the real stage prominent without duplicating status decoration", async () => {
     currentTasks = [task({ id: "stage", status: "running", stage: "download" })];
     await render();
@@ -395,6 +443,17 @@ describe("download task center", () => {
     expect(row.querySelector(".vx-task-row__progress .vx-lattice-progress")).not.toBeNull();
     expect(container.querySelector(".vx-task-center")).not.toBeNull();
     expect(container.querySelector(".vx-task-card")).toBeNull();
+  });
+
+  it("shows a running status instead of an unknown stage", async () => {
+    currentTasks = [task({ id: "mystery", status: "running", stage: "mystery" })];
+    await render();
+    const row = article("mystery");
+    const stage = row.querySelector(".vx-task-row__stage")!;
+    expect(stage.textContent).toContain("Downloading");
+    expect(stage.textContent).not.toContain("Unknown stage");
+    // The visible line is already the status, so it is not announced twice.
+    expect(row.querySelector("header .sr-only")).toBeNull();
   });
 
   it("shows a paused task's paused status instead of its stale downloading stage", async () => {
@@ -546,7 +605,7 @@ describe("download task center", () => {
     await render();
     const history = () => container.querySelector<HTMLElement>(".vx-task-section--history")!;
     expect(queryButton(history(), "Retry failed")).toBeNull();
-    expect(queryButton(history(), "Clear failed and cancelled")).not.toBeNull();
+    expect(queryButton(history(), "Clear unfinished")).not.toBeNull();
 
     currentTasks = [
       ...currentTasks,
@@ -555,12 +614,15 @@ describe("download task center", () => {
     ];
     await act(async () => listeners.get("launcher://tasks")?.({ revision: ++revision, tasks: currentTasks }));
     expect(queryButton(history(), "Retry failed")).not.toBeNull();
-    expect(queryButton(history(), "Clear failed and cancelled")).not.toBeNull();
+    expect(queryButton(history(), "Clear unfinished")).not.toBeNull();
+    const clear = button(history(), "Clear unfinished");
+    expect(clear.dataset.variant).toBe("ghost");
+    expect(clear.dataset.tone).toBe("danger");
 
     currentTasks = [task({ id: "only-cancelled", status: "cancelled", stage: "cancelled" })];
     await act(async () => listeners.get("launcher://tasks")?.({ revision: ++revision, tasks: currentTasks }));
     expect(queryButton(history(), "Retry failed")).toBeNull();
-    expect(queryButton(history(), "Clear failed and cancelled")).not.toBeNull();
+    expect(queryButton(history(), "Clear unfinished")).not.toBeNull();
   });
 
   it("retries every failed task in one bulk action and reports the counts", async () => {
@@ -602,18 +664,22 @@ describe("download task center", () => {
       }
       return normal(name, args);
     });
-    await act(async () => button(history(), "Clear failed and cancelled").click());
+    await act(async () => button(history(), "Clear unfinished").click());
     expect(confirmMock).toHaveBeenCalledTimes(1);
     expect(String(confirmMock.mock.calls[0][0])).toContain("2");
-    expect(confirmMock.mock.calls[0][1]).toMatchObject({ tone: "danger" });
+    expect(confirmMock.mock.calls[0][1]).toMatchObject({
+      tone: "danger",
+      title: "Clear unfinished tasks?",
+      confirmLabel: "Clear",
+    });
     expect(commandMock).not.toHaveBeenCalledWith("clear_unfinished_downloads");
 
     confirmMock.mockResolvedValue(true);
-    await act(async () => button(history(), "Clear failed and cancelled").click());
+    await act(async () => button(history(), "Clear unfinished").click());
     expect(commandMock).toHaveBeenCalledWith("clear_unfinished_downloads");
     expect(container.textContent).toContain("Removed 2 tasks");
     expect(container.textContent).toContain("2 KiB");
-    expect(queryButton(history(), "Clear failed and cancelled")).toBeNull();
+    expect(queryButton(history(), "Clear unfinished")).toBeNull();
   });
 
   it("shows a bulk clear refusal through the existing error display", async () => {
@@ -624,7 +690,7 @@ describe("download task center", () => {
       if (name === "clear_unfinished_downloads") throw new LauncherError("download.busy");
       return null;
     });
-    await act(async () => button(container.querySelector(".vx-task-section--history")!, "Clear failed and cancelled").click());
+    await act(async () => button(container.querySelector(".vx-task-section--history")!, "Clear unfinished").click());
     expect(container.textContent).toContain("A download is still running or queued. Wait for it to finish before clearing.");
     expect(container.querySelector(".vx-downloads-error")).not.toBeNull();
   });

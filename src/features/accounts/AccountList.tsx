@@ -77,7 +77,11 @@ export function AccountList({
     if (busy) return;
     const confirmed = await confirm(
       t("accounts:actions.remove", { name: account.username }),
-      { tone: "danger" },
+      {
+        tone: "danger",
+        title: t("accounts:confirmRemoveTitle", { name: account.username }),
+        confirmLabel: t("accounts:confirmRemoveAction"),
+      },
     );
     if (confirmed) await perform(account, "remove");
   }

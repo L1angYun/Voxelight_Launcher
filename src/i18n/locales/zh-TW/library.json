@@ -73,6 +73,7 @@
   "updates": "更新",
   "noResources": "此分類尚無資源",
   "noResourcesDescription": "匯入本機檔案，或前往探索頁面尋找內容。",
+  "vanillaModsHint": "原版執行個體不會載入模組；更換載入器後才能使用。",
   "enabled": "已啟用",
   "disabled": "已停用",
   "resourceSearch": "搜尋檔案",
@@ -194,6 +195,7 @@
   "versionMode": "版本與載入器",
   "importMode": "匯入整合包",
   "createDescription": "下載並驗證檔案，建立獨立的遊戲環境。",
+  "importDescription": "從整合包檔案建立執行個體，名稱預設取自整合包。",
   "channel": "版本類型",
   "selectVersion": "選擇遊戲版本",
   "versionCategory": {

@@ -96,8 +96,7 @@
         "ownKey": "AI プロバイダーの API キーはご自身で用意します。",
         "readOnly": "既定では読み取り専用で、許可するまで何も変更できません。",
         "asksFirst": "変更する前には必ず確認します。",
-        "setUp": "今すぐ設定",
-        "later": "あとで"
+        "setUp": "今すぐ設定"
       },
       "ready": {
         "title": "すべての準備が整いました",
@@ -387,6 +386,25 @@
       "save_multiplayer_server": "マルチプレイサーバーを保存",
       "start_managed_server": "管理サーバーを起動",
       "stop_managed_server": "管理サーバーを停止"
+    },
+    "toolDescriptions": {
+      "toggle_instance_resource": "停止中のインスタンスで MOD、リソースパック、シェーダーを有効または無効にします。",
+      "toggle_world_datapack": "停止中のインスタンスのワールドでデータパックを有効または無効にします。",
+      "create_instance": "インストール済みの Minecraft バージョンから新しいインスタンスを作成します。",
+      "update_instance_notes": "インスタンスのメモまたはカテゴリを変更します。",
+      "update_instance_settings": "インスタンスの安全な実行設定を変更します。",
+      "backup_instance": "停止中のインスタンスの検証済みバックアップを作成します。",
+      "clone_instance": "停止中のインスタンスを新しい名前の新規インスタンスとして複製します。",
+      "change_instance_loader": "自動バックアップの後、停止中のインスタンスを別の MOD ローダーに切り替えます。",
+      "install_minecraft_version": "公式の Minecraft バージョンをダウンロードしてインストールします。",
+      "install_modrinth_resource": "Modrinth の MOD、リソースパック、シェーダーを必須の依存関係とともにインストールします。",
+      "launch_instance": "選択中のプレイヤーアカウントでインスタンスを起動します。",
+      "stop_running_game": "Voxelight が管理する実行中のゲームに正常終了を要求します。",
+      "retry_failed_downloads": "再試行できる失敗したダウンロードを再試行キューに追加します。",
+      "clear_unfinished_downloads": "失敗またはキャンセルされたダウンロード履歴と未使用の部分ファイルを削除します。",
+      "save_multiplayer_server": "インスタンスのサーバー一覧にマルチプレイサーバーを追加します。",
+      "start_managed_server": "EULA に同意済みのローカル管理サーバーを起動します。",
+      "stop_managed_server": "実行中のローカル管理サーバーを正常に停止します。"
     },
     "emptyReady": "ランチャー構成について Lumen に質問するか、下の定型プロンプトを選んでください。",
     "emptyUnconfigured": "Lumen を有効にするには、「設定 → Lumen & MCP」でプロバイダー、モデル、API キー（またはローカルループバックエンドポイント）を設定してください。",

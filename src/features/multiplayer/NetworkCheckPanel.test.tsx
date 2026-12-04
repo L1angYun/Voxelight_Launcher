@@ -169,6 +169,8 @@ describe("NetworkCheckPanel", () => {
     expect(container.textContent).toContain("Global public IPv6");
     expect(container.textContent).toContain("[2409:8a00:1234::42]:25565");
     expect(container.textContent).toContain("198.51.100.42:25565");
+    // The check time is shown in the user's zone with hours and minutes, not only a UTC date.
+    expect(container.querySelector(".vx-network-footer")?.textContent).toMatch(/\d{1,2}:\d{2}/);
   });
 
   it("reformats direct-connect addresses when the port changes and copies them", async () => {

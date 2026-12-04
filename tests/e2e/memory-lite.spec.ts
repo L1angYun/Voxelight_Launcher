@@ -7,6 +7,13 @@ const character = (page: Page) => page.locator(".vx-home__character");
 const webglCanvases = (page: Page) => page.evaluate(() =>
   [...document.querySelectorAll<HTMLCanvasElement>(".vx-home__character canvas")]
     .map(canvas => ({ still: canvas.dataset.characterStill === "true", width: canvas.width, height: canvas.height })));
+// The still must show the character, not only the floor shadow under it (B4-05-12).
+const stillPaintedPixels = (page: Page) => page.locator(".vx-home__character canvas[data-character-still]").evaluate((canvas: HTMLCanvasElement) => {
+  const { data } = canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height);
+  let painted = 0;
+  for (let index = 3; index < data.length; index += 4) if (data[index] > 0) painted += 1;
+  return painted;
+});
 
 test("Lite unloads the 3D world and glass WebGL contexts and keeps the home character as a 2D still", async ({ page }) => {
   await installLauncherFixture(page, { effects: "lite" });
@@ -17,6 +24,7 @@ test("Lite unloads the 3D world and glass WebGL contexts and keeps the home char
   expect(canvases).toHaveLength(1);
   expect(canvases[0].still).toBe(true);
   expect(canvases[0].width).toBeGreaterThan(100);
+  expect(await stillPaintedPixels(page)).toBeGreaterThan(1000);
   await expect(page.locator(".vx-home__character canvas")).toHaveAttribute("role", "img");
   // The 3D world and glass capability canvases hold no active WebGL backbuffer in Lite mode,
   // and the ambient light layer falls back to frozen CSS gradients with zero canvases.
@@ -36,6 +44,7 @@ test("reduced motion freezes the home character the same way", async ({ page }) 
   await page.goto("/");
   await expect(character(page)).toHaveAttribute("data-character-state", "ready");
   await expect(character(page)).toHaveAttribute("data-character-frozen", "true");
+  expect(await stillPaintedPixels(page)).toBeGreaterThan(1000);
 });
 
 test("Full keeps the live interactive viewer", async ({ page }) => {

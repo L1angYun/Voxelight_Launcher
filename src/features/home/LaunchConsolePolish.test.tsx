@@ -9,6 +9,7 @@ import { createLauncherI18n } from "../../i18n";
 import { MOTION } from "../../design/motion";
 import type { Instance, Progress } from "../../lib/launcher";
 import { deriveConsolePhase, formatElapsed, formatLaunchStatusMetric, LaunchConsole } from "./LaunchConsole";
+import { instanceSummary, minecraftBaseVersion } from "./instanceSummary";
 import { RecentInstances } from "./RecentInstances";
 
 vi.mock("../../app/AppearanceProvider", () => ({ useAppearance: () => ({
@@ -319,5 +320,46 @@ describe("recent instances", () => {
     await act(async () => { recent.focus(); recent.click(); });
     expect(recent.isConnected).toBe(false);
     expect(document.activeElement).toBe(container.querySelector("#recent-instances-title"));
+  });
+});
+
+describe("instance summary", () => {
+  it.each([
+    ["fabric-loader-0.16.9-1.21.1", "1.21.1"],
+    ["quilt-loader-0.26.0-1.21.1", "1.21.1"],
+    ["1.20.1-forge-47.2.0", "1.20.1"],
+    ["1.21.1-OptiFine_HD_U_J1", "1.21.1"],
+    ["24w14a", "24w14a"],
+    ["neoforge-21.1.77", null],
+    ["1.21.1", "1.21.1"],
+    ["1.21-pre1", "1.21-pre1"],
+    // Year-numbered releases, in this launcher's own and in Fabric's naming.
+    ["26.2-fabric-0.19.3", "26.2"],
+    ["fabric-loader-0.19.3-26.2", "26.2"],
+    ["26.3-snapshot-9", "26.3-snapshot-9"],
+    ["27.1.1-rc-1", "27.1.1-rc-1"],
+    // A loader build number alone is not a game version.
+    ["forge-47.2.0", null],
+  ])("extracts the Minecraft base version from %s", (versionId, expected) => {
+    expect(minecraftBaseVersion(versionId)).toBe(expected);
+  });
+
+  it("uses the base version instead of the raw loader directory id and keeps the name dedupe", async () => {
+    const i18n = createLauncherI18n("zh-CN", "zh-CN");
+    await i18n.initPromise;
+    const instance = { versionId: "fabric-loader-0.16.9-1.21.1", loader: "fabric" };
+    expect(instanceSummary({ ...instance, name: "测试世界" }, i18n.t)).toEqual(["1.21.1", "Fabric"]);
+    expect(instanceSummary({ ...instance, name: "1.21.1 生存" }, i18n.t)).toEqual(["Fabric"]);
+    expect(instanceSummary({ name: "测试世界", versionId: "1.21.1-OptiFine_HD_U_J1", loader: "optifine" }, i18n.t))
+      .toEqual(["1.21.1", "OptiFine"]);
+    expect(instanceSummary({ name: "测试世界", versionId: "fabric-loader-0.19.3-26.2", loader: "fabric" }, i18n.t))
+      .toEqual(["26.2", "Fabric"]);
+  });
+
+  it("keeps a raw id without a game version and does not repeat the loader it already names", async () => {
+    const i18n = createLauncherI18n("zh-CN", "zh-CN");
+    await i18n.initPromise;
+    expect(instanceSummary({ name: "测试世界", versionId: "neoforge-21.1.77", loader: "neoforge" }, i18n.t))
+      .toEqual(["neoforge-21.1.77"]);
   });
 });

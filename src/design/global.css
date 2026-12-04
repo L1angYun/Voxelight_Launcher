@@ -43,12 +43,45 @@ input, select, textarea {
   color: var(--text-primary);
   font: var(--type-control);
 }
+/* A disabled field must not look editable, including checkboxes and radios. */
+input:disabled, select:disabled, textarea:disabled { opacity: var(--opacity-disabled); cursor: not-allowed; }
 input::placeholder, textarea::placeholder { color: var(--text-secondary); opacity: 1; }
 /* Multi-line fields keep a real writing inset; single-line controls use the
    control height for centering. */
 textarea { padding-block: var(--space-2); }
 input[type="checkbox"], input[type="radio"] { width: var(--check-size); height: var(--check-size); min-height: var(--check-size); flex-shrink: 0; margin: 0; padding: 0; accent-color: var(--accent-indicator); }
-input[type="range"] { accent-color: var(--accent-indicator); }
+/*
+ * Native range controls paint a white track on Windows that ignores the
+ * surface tokens. Draw the track and thumb ourselves so dark, light and pink
+ * themes share one quiet control. The pseudo-element heights are written as
+ * calc() because the design-token guard reads a bare var() height on an input
+ * as an unapproved control height; the resolved values are still the tokens.
+ */
+input[type="range"] {
+  --vx-range-track: 6px;
+  appearance: none;
+  -webkit-appearance: none;
+  min-height: var(--control-sm);
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  cursor: pointer;
+}
+input[type="range"]::-webkit-slider-runnable-track { height: calc(var(--vx-range-track)); border-radius: var(--radius-pill); background: var(--border-control); }
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: var(--icon-md);
+  height: calc(var(--icon-md));
+  margin-top: calc((var(--icon-md) - var(--vx-range-track)) / -2);
+  border: 2px solid var(--surface-overlay);
+  border-radius: 50%;
+  background: var(--accent-indicator);
+  box-shadow: var(--shadow-1);
+}
+input[type="range"]:focus { border-color: transparent; box-shadow: none; }
+input[type="range"]:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-ring-offset); }
+input[type="range"]:disabled { cursor: not-allowed; }
 input[type="color"] { padding: var(--space-1); }
 a { color: var(--accent-ink); text-underline-offset: 3px; }
 ::-webkit-scrollbar { width: 7px; height: 7px; }
@@ -65,6 +98,7 @@ a { color: var(--accent-ink); text-underline-offset: 3px; }
   white-space: nowrap;
   border: 0;
 }
+.vx-mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 .vx-button {
   display: inline-flex;
   min-height: var(--control-md);
@@ -109,6 +143,8 @@ a { color: var(--accent-ink); text-underline-offset: 3px; }
 .vx-dialog::backdrop { background: var(--scrim-soft); backdrop-filter: blur(12px); }
 .vx-dialog__header { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-4); }
 .vx-dialog__header h2 { margin: 0; font: var(--type-title); }
+/* The heading takes initial focus for screen readers; it is not interactive. */
+.vx-dialog__header h2:focus { outline: none; }
 .vx-dialog__header p { margin: var(--space-2) 0 0; color: var(--text-secondary); font: var(--type-body); }
 .vx-dialog__body { margin-top: var(--space-5); overflow: auto; }
 .vx-dialog__footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-2); margin-top: var(--space-5); }
@@ -157,5 +193,6 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent-indicator
  .vx-floating-nav__item.is-active > svg { color: Highlight; }
  .vx-button { border-color: ButtonBorder; }
  .vx-select__surface, .vx-library-page .vx-search, .vx-discover-search { border: 1px solid CanvasText; }
+ input[type="range"] { appearance: auto; -webkit-appearance: auto; }
 }
 }

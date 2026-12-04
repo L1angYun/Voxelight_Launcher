@@ -1,10 +1,13 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
+import { parse, type AtRule } from "postcss";
 import { act, useState } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Dialog } from "./Dialog";
 import { notifyDialogLayer, ToastProvider, useToast } from "./ToastProvider";
+import { MOTION } from "../../design/motion";
 
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 const appearance = vi.hoisted(() => ({ effects: "lite", reducedMotion: true }));
@@ -172,4 +175,32 @@ it("names notification dismissal separately and leaves its hosting dialog open",
   await act(async () => dismiss.click());
   expect(dialog.open).toBe(true);
   expect(dialog.querySelector(".vx-toast")).toBeNull();
+});
+it("drops a Full-tier notification in from under the window chrome", async () => {
+  appearance.effects = "full"; appearance.reducedMotion = false;
+  await act(async () => {
+    flushSync(() => node.querySelector<HTMLButtonElement>("#notify")!.click());
+    const notification = document.querySelector<HTMLElement>(".vx-toast")!;
+    expect(notification.style.opacity).toBe("0");
+    expect(notification.style.transform).toBe(`translateY(-${MOTION.toast.offset}px)`);
+  });
+});
+it("keeps a Lite notification still on entry", async () => {
+  await act(async () => {
+    flushSync(() => node.querySelector<HTMLButtonElement>("#notify")!.click());
+    const transform = document.querySelector<HTMLElement>(".vx-toast")!.style.transform;
+    expect(transform === "" || transform === "none").toBe(true);
+  });
+});
+it("anchors the notification host to the top-right under the window chrome", () => {
+  const declarations: Record<string, string> = {};
+  parse(readFileSync("src/design/surfaces.css", "utf8")).walkRules((rule) => {
+    // Read the base placement, not a media-query variant of it.
+    if (rule.parent?.type === "atrule" && (rule.parent as AtRule).name === "media") return;
+    if (!rule.selectors.some(selector => selector.trim() === ".vx-toast-host")) return;
+    rule.walkDecls((declaration) => { declarations[declaration.prop] = declaration.value; });
+  });
+  expect(declarations.top).toBe("calc(var(--shell-height) + var(--space-3))");
+  expect(declarations.right).toBe("var(--space-5)");
+  expect(declarations.bottom).toBe("auto");
 });

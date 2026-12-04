@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useRef, useState, type ChangeEvent, type
 import { useTranslation } from "react-i18next";
 import { pickLauncherPath } from "../../lib/nativePaths";
 import { droppedFileName, useFileDrop } from "../../app/FileDropContext";
-import { Image, RefreshCw, RotateCcw, Upload, UserRound } from "lucide-react";
+import { Image, RefreshCw, RotateCcw, RotateCw, Upload, UserRound } from "lucide-react";
 import { command, type Account, type Config } from "../../lib/launcher";
 import type { useAccountSkin } from "../../lib/accountSkin";
 import { useDefaultSkin, type DefaultSkinId } from "../../lib/defaultSkin";
@@ -10,13 +10,13 @@ import { useAppearance } from "../../app/AppearanceProvider";
 import type { PlayerProfile } from "../../lib/playerProfile";
 import { CharacterCanvas, type CharacterAnimation } from "../../visual/character/CharacterCanvas";
 import { SKIN_LIGHTING_ORDER, type SkinLightingPreset } from "../../visual/character/lightingPresets";
-import { SkinPedestal } from "../../components/ui/SkinPedestal";
 import type { SkinModel } from "../../components/skinTexture";
 import { Button, IconButton } from "../../components/ui/Button";
 import { Select } from "../../components/ui/Select";
 import { Segmented } from "../../components/ui/Segmented";
 import { SectionPanel } from "../../components/ui/SectionPanel";
 import { LoadingStatus } from "../../components/ui/LoadingStatus";
+import { LatticePlaceholder } from "../../visual/lattice/LatticePlaceholder";
 import { accountErrorCodeText, accountErrorText } from "./utils";
 import { MOTION } from "../../design/motion";
 import { useMotionTier } from "../../design/useMotionTier";
@@ -101,6 +101,9 @@ export function AppearancePanel({
     ? account?.username ?? t("accounts:preview.account")
     : localSource?.label ?? defaultSkin.name;
   const profile = appearance.profile;
+  // Until the profile arrives we know neither the capes nor the upload model:
+  // keep the wardrobe in a neutral pending state instead of claiming absence.
+  const profilePending = appearance.loading && !profile;
   const activeCape = profile?.capes.find((cape) => cape.state.toUpperCase() === "ACTIVE")?.id ?? "";
   const profileError = appearance.errorCode
     ? accountErrorCodeText(appearance.errorCode, t)
@@ -264,22 +267,42 @@ export function AppearancePanel({
         onDragOver={(event) => { event.preventDefault(); }}
         onDrop={handleHtmlDrop}
       >
-        <div className="vx-appearance-preview__viewport" data-lighting={lighting}>
+        <div className="vx-appearance-preview__viewport" data-lighting={lighting} data-has-skin={Boolean(currentSkin)}>
           {currentSkin ? (
-            <CharacterCanvas
-              deferMs={tier === "none" ? 0 : MOTION.delay.characterMs}
-              skinUrl={currentSkin}
-              capeUrl={previewMode === "account" ? appearance.capeUrl : null}
-              model={currentModel}
-              interactive
-              autoRotate={rotating && !reducedMotion}
-              animation={reducedMotion ? "none" : animation}
-              lighting={lighting}
-              resetToken={resetToken}
-              label={t("accounts:preview.canvasLabel")}
-              retryLabel={t("accounts:actions.retryAppearance")}
-              errorLabel={t("accounts:preview.unavailable")}
-            />
+            <>
+              <CharacterCanvas
+                deferMs={tier === "none" ? 0 : MOTION.delay.characterMs}
+                skinUrl={currentSkin}
+                capeUrl={previewMode === "account" ? appearance.capeUrl : null}
+                model={currentModel}
+                interactive
+                autoRotate={rotating && !reducedMotion}
+                animation={reducedMotion ? "none" : animation}
+                lighting={lighting}
+                resetToken={resetToken}
+                label={t("accounts:preview.canvasLabel")}
+                retryLabel={t("accounts:actions.retryAppearance")}
+                errorLabel={t("accounts:preview.unavailable")}
+              />
+              <div className="vx-appearance-stage-tools">
+                <IconButton
+                  size="sm"
+                  variant="secondary"
+                  label={t("accounts:preview.resetView")}
+                  icon={<RotateCcw />}
+                  onClick={() => setResetToken((value) => value + 1)}
+                />
+                <IconButton
+                  size="sm"
+                  variant="secondary"
+                  label={t("accounts:preview.autoRotate")}
+                  icon={<RotateCw />}
+                  aria-pressed={rotating && !reducedMotion}
+                  disabled={reducedMotion}
+                  onClick={() => setRotating((value) => !value)}
+                />
+              </div>
+            </>
           ) : (
             <div className="vx-appearance-placeholder" role="status">
               <UserRound size={42} strokeWidth={1.3} />
@@ -290,7 +313,6 @@ export function AppearancePanel({
               ) : null}
             </div>
           )}
-          <SkinPedestal lighting={lighting} />
         </div>
         <div className="vx-appearance-preview__lighting">
           <span className="vx-appearance-preview__lighting-label">{t("accounts:preview.lighting")}</span>
@@ -350,15 +372,17 @@ export function AppearancePanel({
             <>
               <label>
                 {t("accounts:appearance.uploadModel")}
-                <Select aria-label={t("accounts:appearance.uploadModel")} value={uploadModel} disabled={busy}
+                <Select aria-label={t("accounts:appearance.uploadModel")} value={uploadModel} disabled={busy || profilePending}
                   onChange={(value) => setUploadModel(value as "classic" | "slim")}
                   options={["classic", "slim"].map((value) => ({ value, label: t(`accounts:model.${value}`) }))} />
               </label>
               <div className="vx-action-row">
-                <Button variant="primary" icon={<Upload size={15} />} loading={busy} onClick={() => void upload()}>{t("accounts:appearance.upload")}</Button>
-                <Button variant="secondary" disabled={busy || !profile} onClick={() => void change("reset_account_skin", {}, "skinReset")}>{t("accounts:appearance.reset")}</Button>
+                <Button variant="primary" icon={<Upload size={15} />} loading={busy} disabled={busy || profilePending} onClick={() => void upload()}>{t("accounts:appearance.upload")}</Button>
+                <Button variant="secondary" disabled={busy || profilePending || !profile} onClick={() => void change("reset_account_skin", {}, "skinReset")}>{t("accounts:appearance.reset")}</Button>
               </div>
-              {profile?.capes.length ? (
+              {profilePending ? (
+                <LatticePlaceholder active rows={1} variant="row" />
+              ) : profile?.capes.length ? (
                 <label>
                   {t("accounts:appearance.cape")}
                   <Select
@@ -369,7 +393,9 @@ export function AppearancePanel({
                     options={[{ value: "", label: t("accounts:appearance.noCape") },
                       ...profile.capes.map((cape) => ({ value: cape.id, label: cape.alias || cape.id }))]} />
                 </label>
-              ) : <p className="vx-appearance-muted">{t("accounts:appearance.noCapes")}</p>}
+              ) : profile ? (
+                <p className="vx-appearance-muted">{t("accounts:appearance.noCapes")}</p>
+              ) : null}
             </>
           ) : <p className="vx-appearance-muted">{t("accounts:appearance.authlibReadonly")}</p>}
         </div>
@@ -380,7 +406,6 @@ export function AppearancePanel({
           <div className="vx-action-row">
             <Button variant="primary" icon={<Image size={15} />} onClick={() => localFile.current?.click()}>{t("accounts:preview.import")}</Button>
             <input ref={localFile} id="local-skin-file" className="sr-only" tabIndex={-1} aria-label={t("accounts:fields.importLocalPng")} type="file" accept="image/png,.png" onChange={importFile} />
-            <Button variant="ghost" icon={<RotateCcw size={15} />} onClick={() => setResetToken((value) => value + 1)}>{t("accounts:preview.resetView")}</Button>
             <Button variant="ghost" onClick={() => { clearLocal(); setLocalModel("auto"); }}>{t("accounts:preview.restoreDefault")}</Button>
           </div>
           <form
@@ -405,7 +430,6 @@ export function AppearancePanel({
                 onChange={(value) => setAnimation(value as CharacterAnimation)}
                 options={["idle", "walk", "run", "none"].map((value) => ({ value, label: t(`accounts:animation.${value}`) }))} />
             </label>
-            <Button variant="secondary" aria-pressed={rotating && !reducedMotion} disabled={reducedMotion} onClick={() => setRotating((value) => !value)}>{t("accounts:preview.autoRotate")}</Button>
           </div>
           {reducedMotion ? <p className="vx-appearance-muted">{t("accounts:preview.reducedMotion")}</p> : null}
 

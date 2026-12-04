@@ -313,8 +313,11 @@ export function useLauncherController(): LauncherContextValue {
     await startLaunch({ versionId: target.versionId, instanceId: target.id, accountId: activeAccount.id });
   }, [activeAccount, data.instances, selectedInstanceId, showNotice, startLaunch]);
 
-  const stop = useCallback(async () => {
-    const gameId = selectedRunningGame?.gameId ?? lastLaunched?.gameId;
+  const stop = useCallback(async (instanceId?: string) => {
+    // A named instance stops its own game, which need not be the selected one.
+    const gameId = instanceId
+      ? running.find((game) => game.instanceId === instanceId)?.gameId
+      : selectedRunningGame?.gameId ?? lastLaunched?.gameId;
     if (!gameId) {
       showNotice("game.notRunning", "error");
       return;
@@ -337,7 +340,7 @@ export function useLauncherController(): LauncherContextValue {
     } finally {
       stoppingGames.current.delete(gameId);
     }
-  }, [lastLaunched?.gameId, run, selectedRunningGame?.gameId, showNotice]);
+  }, [lastLaunched?.gameId, run, running, selectedRunningGame?.gameId, showNotice]);
 
   const launchMultiplayer = useCallback(async (instanceId: string, serverAddress: string) => {
     if (!activeAccount) {
@@ -423,7 +426,7 @@ export function useLauncherController(): LauncherContextValue {
         if (crashed) {
           showNotice(
             name ? "game.crashed" : "game.exited",
-            "warning",
+            "error",
             { ...(name ? { name } : {}), code: result.code, requestedStop: false },
           );
           return;
