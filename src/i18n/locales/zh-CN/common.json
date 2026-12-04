@@ -13,7 +13,9 @@
     "restore": "还原",
     "search": "搜索",
     "manage": "管理",
-    "confirm": "确认"
+    "confirm": "确认",
+    "clear": "清除",
+    "remove": "移除"
   },
   "navigation": {
     "home": "开始",

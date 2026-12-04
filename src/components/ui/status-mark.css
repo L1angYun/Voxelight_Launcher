@@ -1,0 +1,78 @@
+@layer primitives {
+.vx-status-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-shrink: 0;
+}
+
+.vx-status-mark__glyph {
+  display: inline-block;
+  flex-shrink: 0;
+  width: var(--mark-md);
+  height: var(--mark-md);
+  background: currentColor;
+}
+
+.vx-status-mark--sm .vx-status-mark__glyph {
+  width: var(--mark-sm);
+  height: var(--mark-sm);
+}
+
+.vx-status-mark[data-tone="success"] {
+  color: var(--success);
+}
+
+.vx-status-mark[data-tone="warning"] {
+  color: var(--warning);
+}
+
+.vx-status-mark[data-tone="danger"] {
+  color: var(--danger);
+}
+
+.vx-status-mark[data-tone="info"] {
+  color: var(--info);
+}
+
+.vx-status-mark[data-tone="muted"] {
+  color: var(--text-tertiary);
+}
+
+.vx-status-mark[data-shape="hollow"] .vx-status-mark__glyph {
+  border: 2px solid currentColor;
+  background: transparent;
+}
+
+.vx-status-mark[data-shape="diamond"] .vx-status-mark__glyph {
+  clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
+}
+
+.vx-status-mark[data-shape="diamond-compact"] .vx-status-mark__glyph {
+  clip-path: polygon(50% 10%, 90% 50%, 50% 90%, 10% 50%);
+}
+
+.vx-status-mark__label {
+  color: var(--text-secondary);
+  font: var(--type-meta);
+}
+}
+
+@layer overrides {
+@media (forced-colors: active) {
+  .vx-status-mark__glyph {
+    forced-color-adjust: none;
+    border: 1px solid CanvasText;
+  }
+
+  .vx-status-mark[data-shape="hollow"] .vx-status-mark__glyph {
+    border-width: 2px;
+  }
+
+  .vx-status-mark[data-shape="diamond"] .vx-status-mark__glyph,
+  .vx-status-mark[data-shape="diamond-compact"] .vx-status-mark__glyph {
+    border: 0;
+    background: CanvasText;
+  }
+}
+}

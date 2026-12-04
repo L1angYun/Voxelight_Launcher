@@ -13,7 +13,9 @@
     "restore": "Restore",
     "search": "Search",
     "manage": "Manage",
-    "confirm": "Confirm"
+    "confirm": "Confirm",
+    "clear": "Clear",
+    "remove": "Remove"
   },
   "navigation": {
     "home": "Play",

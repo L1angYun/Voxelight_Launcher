@@ -24,20 +24,31 @@
   border: 0;
   border-radius: var(--vx-selection-item-radius);
   background: transparent;
-  color: var(--text-secondary);
   font-size: var(--text-body);
   line-height: var(--lh-control);
   text-align: start;
 }
+.vx-selection > button:not(:disabled) { color: var(--text-secondary); }
 .vx-selection > button[data-selected] { color: var(--text-primary); font-weight: var(--weight-strong); }
-.vx-selection > button:disabled { opacity: var(--opacity-disabled); }
 .vx-selection__label { position: relative; z-index: 1; display: inline-flex; align-items: center; justify-content: inherit; gap: var(--space-2); }
+.vx-selection__text { display: inline-grid; align-items: center; }
+.vx-selection__text[data-label]::after {
+  content: attr(data-label) / "";
+  font-weight: var(--weight-strong);
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  user-select: none;
+  pointer-events: none;
+}
 .vx-selection__mark { position: absolute; inset: 0; z-index: 0; border-radius: inherit; background: var(--fill-selected); pointer-events: none; }
-.vx-rail-nav {
+.vx-segmented.vx-rail-nav {
   --vx-selection-item-radius: var(--radius-window-control);
   display: flex;
   flex-direction: column;
   align-items: stretch;
+  inline-size: 100%;
+  justify-self: stretch;
   border-radius: var(--radius-lg);
   padding: var(--space-2);
 }
@@ -54,7 +65,7 @@
 .vx-segmented { display: inline-flex; justify-self: start; max-inline-size: 100%; flex-wrap: wrap; }
 .vx-segmented[data-fill="true"] { display: flex; inline-size: 100%; justify-self: stretch; }
 .vx-segmented[data-fill="true"][data-orientation="horizontal"] > button { flex: 1 1 0; justify-content: center; }
-.vx-segmented[data-fill="true"] .vx-selection__label { justify-content: center; }
+.vx-segmented[data-fill="true"][data-orientation="horizontal"] .vx-selection__label { justify-content: center; }
 }
 @layer overrides {
 [data-high-contrast="true"] .vx-selection__mark { outline: 2px solid var(--text-primary); outline-offset: var(--focus-ring-offset-inset); }

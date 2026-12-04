@@ -1,0 +1,49 @@
+@layer primitives {
+.vx-panel {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--surface-panel);
+  padding: var(--inset-panel);
+}
+
+@media (max-width: 1179px) {
+  .vx-panel {
+    padding: var(--space-4);
+  }
+}
+
+.vx-well {
+  border: 0;
+  border-radius: var(--radius-md);
+  background: var(--surface-sunken);
+  box-shadow: var(--edge-shade);
+  padding: var(--inset-card);
+}
+
+.vx-card {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-card);
+  padding: var(--inset-card);
+}
+
+[data-theme="light"] .vx-card {
+  box-shadow: var(--shadow-1);
+}
+}
+
+@layer overrides {
+[data-high-contrast="true"] .vx-well {
+  border: 1px solid var(--border-subtle);
+  box-shadow: none;
+}
+
+@media (forced-colors: active) {
+  .vx-panel,
+  .vx-well,
+  .vx-card {
+    border: 1px solid ButtonBorder;
+    box-shadow: none;
+  }
+}
+}

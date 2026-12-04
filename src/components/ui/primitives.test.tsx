@@ -1,11 +1,24 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
 import { act, createElement, useState, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Badge } from "./Badge";
 import { Button, IconButton } from "./Button";
+import { Chip } from "./Chip";
+import { ChoiceCard, ChoiceGroup } from "./ChoiceCard";
 import { Dialog } from "./Dialog";
+import { ErrorBanner, ErrorPanel } from "./ErrorSurface";
 import { Field } from "./Field";
 import { EmptyState, ToastRegion } from "./Feedback";
+import { Kbd } from "./Kbd";
+import { ListRow } from "./ListRow";
+import { Notice } from "./Notice";
+import { PageToolbar } from "./PageToolbar";
+import { SearchField } from "./SearchField";
+import { SectionHeading } from "./SectionHeading";
+import { StatusMark } from "./StatusMark";
+import { Rail, RailList, RailListItem, Workspace } from "./Workspace";
 
 let root: Root;
 let container: HTMLDivElement;
@@ -140,5 +153,73 @@ describe("UI primitives", () => {
       expect(icon?.getAttribute("width")).toBe("16");
       expect(icon?.getAttribute("height")).toBe("16");
     }
+  });
+
+  it("gates the dev-only primitive gallery behind import.meta.env.DEV and keeps it out of production navigation", () => {
+    const mainSource = readFileSync("src/main.tsx", "utf8");
+    const registrySource = readFileSync("src/app/registry.ts", "utf8");
+    expect(mainSource).toContain("import.meta.env.DEV");
+    expect(mainSource).toContain("/__dev/primitives");
+    expect(registrySource).not.toContain("PrimitiveGallery");
+    expect(registrySource).not.toContain("__dev/primitives");
+  });
+
+  it("maintains structural accessibility invariants across all DL-05 primitives", () => {
+    render(
+      <Workspace>
+        <Rail label="Sections">
+          <RailList label="Items">
+            <RailListItem
+              title="Item A"
+              meta="10.0.0.1:25565"
+              selected
+              onSelect={() => {}}
+              actions={<IconButton size="sm" label="More" icon={<span>...</span>} />}
+            />
+          </RailList>
+        </Rail>
+        <div>
+          <PageToolbar
+            label="Actions"
+            search={<SearchField label="Search" value="test" onChange={() => {}} clearLabel="Clear" />}
+            primary={<Button variant="primary">Add</Button>}
+          />
+          <SectionHeading title="Section" count={1} rule="below" />
+          <ListRow
+            title="Row 1"
+            onClick={() => {}}
+            actions={<IconButton size="sm" label="Row action" icon={<span>!</span>} />}
+          />
+          <ChoiceGroup label="Choices" value="a" onChange={() => {}}>
+            <ChoiceCard value="a" title="Choice A" />
+            <ChoiceCard value="b" title="Choice B" />
+          </ChoiceGroup>
+          <StatusMark state="ok" label="Healthy" />
+          <Badge tone="success">Ready</Badge>
+          <Chip label="Tag" onRemove={() => {}} removeLabel="Remove tag" />
+          <Kbd>Ctrl</Kbd>
+          <Notice tone="info" title="Info">Message</Notice>
+          <ErrorBanner message="Failed" />
+          <ErrorPanel title="Error" retryLabel="Retry" onRetry={() => {}} />
+        </div>
+      </Workspace>,
+    );
+
+    // No nested interactive buttons/controls inside buttons.
+    for (const button of container.querySelectorAll("button")) {
+      expect(button.querySelector("button, a, input, select, textarea")).toBeNull();
+      const hasName = Boolean(
+        button.getAttribute("aria-label")
+        || button.getAttribute("aria-labelledby")
+        || button.textContent?.trim(),
+      );
+      expect(hasName).toBe(true);
+    }
+
+    // Named landmarks / radiogroups / toolbars.
+    const radiogroup = container.querySelector('[role="radiogroup"]');
+    expect(radiogroup?.getAttribute("aria-label")).toBe("Choices");
+    expect(container.querySelector('[role="toolbar"]')?.getAttribute("aria-label")).toBe("Actions");
+    expect(container.querySelector('[role="listbox"]')?.getAttribute("aria-label")).toBe("Items");
   });
 });

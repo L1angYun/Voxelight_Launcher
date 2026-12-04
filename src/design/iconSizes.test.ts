@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
-import { ICON, ICON_SIZES, ICON_STROKE, ICON_STROKE_SMALL } from "./icons";
+import { ICON, ICON_ACTION_VOCABULARY, ICON_SIZES, ICON_STROKE, ICON_STROKE_SMALL } from "./icons";
 
 function sourceFiles(directory: string): string[] {
   return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
@@ -24,6 +24,13 @@ function pixelValue(css: string, name: string): number | null {
  * 86 is the measured 0.7.0-beta.2 baseline (R9 Wave 1).
  */
 const LEGACY_ICON_LITERAL_BASELINE = 86;
+
+/**
+ * Legacy numeric `size={n}` literals on lucide icons outside `src/visual/`.
+ * Report-mode ratchet: new UI code must use `ICON.*` tokens from `icons.ts`,
+ * so this count can only decrease as legacy call sites are migrated.
+ */
+const NUMERIC_ICON_SIZE_BASELINE = 75;
 
 function lucideImports(source: ts.SourceFile): Set<string> {
   const names = new Set<string>();
@@ -83,6 +90,36 @@ function scanIconLiterals(): string[] {
   return violations;
 }
 
+function scanNumericIconSizes(): string[] {
+  const hits: string[] = [];
+  for (const file of sourceFiles("src")) {
+    const normalized = file.replaceAll("\\", "/");
+    if (normalized.startsWith("src/visual/")) continue;
+    const text = readFileSync(file, "utf8");
+    const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+    const lucide = lucideImports(source);
+    if (!lucide.size && !/\bIcon\b/.test(text)) continue;
+    const visit = (node: ts.Node): void => {
+      if (ts.isJsxSelfClosingElement(node) || ts.isJsxOpeningElement(node)) {
+        const tag = node.tagName;
+        const name = ts.isIdentifier(tag) ? tag.text : "";
+        const isIcon = lucide.has(name) || (name === "Icon" && lucide.size > 0);
+        if (isIcon) {
+          const line = source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
+          for (const attribute of attributes(node)) {
+            if (attribute.name.getText(source) !== "size") continue;
+            const pixels = numericInitializer(attribute);
+            if (pixels !== null) hits.push(`${normalized}:${line} <${name} size={${pixels}}>`);
+          }
+        }
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(source);
+  }
+  return hits;
+}
+
 describe("icon system", () => {
   it("exposes the five-step ICON scale used by every lucide size", () => {
     expect(ICON).toEqual({ xs: 12, sm: 14, md: 16, lg: 20, xl: 24 });
@@ -112,5 +149,22 @@ describe("icon system", () => {
     const violations = scanIconLiterals();
     // The count must only shrink as Wave-2 packages adopt ICON.*.
     expect(violations.length, violations.slice(0, 12).join("\n")).toBeLessThanOrEqual(LEGACY_ICON_LITERAL_BASELINE);
+  });
+
+  it("exposes the canonical icon action vocabulary", () => {
+    expect(ICON_ACTION_VOCABULARY.refresh).toMatchObject({
+      control: "IconButton",
+      size: "sm",
+      variant: "ghost",
+      icon: "RefreshCw",
+      iconSize: ICON.sm,
+    });
+    expect(ICON_ACTION_VOCABULARY.add).toMatchObject({ control: "Button", icon: "Plus" });
+    expect(ICON_ACTION_VOCABULARY.more).toMatchObject({ control: "IconButton", icon: "MoreHorizontal" });
+  });
+
+  it("does not add numeric size={n} literals on lucide icons outside src/visual/", () => {
+    const numericSizes = scanNumericIconSizes();
+    expect(numericSizes.length, numericSizes.slice(0, 12).join("\n")).toBeLessThanOrEqual(NUMERIC_ICON_SIZE_BASELINE);
   });
 });

@@ -70,7 +70,12 @@ export function Segmented<Value extends string>({
       disabled={option.disabled}
       onClick={() => onChange(option.value)} onKeyDown={(event) => navigate(event, option.value)}>
       {value === option.value ? <SelectionMark location={option.value} /> : null}
-      <span className="vx-selection__label">{option.icon}{option.label}</span>
+      <span className="vx-selection__label">
+        {option.icon}
+        {typeof option.label === "string"
+          ? <span className="vx-selection__text" data-label={option.label}>{option.label}</span>
+          : <span className="vx-selection__text">{option.label}</span>}
+      </span>
     </button>)}
   </Container></SelectionGroup>;
 }

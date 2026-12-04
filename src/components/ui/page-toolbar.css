@@ -1,0 +1,37 @@
+@layer primitives {
+.vx-page-toolbar {
+  padding: 0;
+  min-block-size: var(--control-md);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-block-end: var(--gap-group);
+  min-width: 0;
+}
+
+.vx-page-toolbar__search {
+  flex: 1 1 280px;
+  min-width: 0;
+}
+
+.vx-page-toolbar__filters,
+.vx-page-toolbar__overflow,
+.vx-page-toolbar__secondary,
+.vx-page-toolbar__primary {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.vx-page-toolbar__secondary,
+.vx-page-toolbar__primary {
+  margin-inline-start: auto;
+}
+
+.vx-page-toolbar__secondary + .vx-page-toolbar__primary {
+  margin-inline-start: 0;
+}
+}

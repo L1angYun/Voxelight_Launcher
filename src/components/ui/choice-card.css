@@ -1,0 +1,148 @@
+@layer primitives {
+.vx-choice-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.vx-choice-group[data-orientation="vertical"] {
+  flex-direction: column;
+}
+
+.vx-choice-group[data-orientation="grid"] {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(var(--field-width-md), 1fr));
+}
+
+.vx-choice-card {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  min-width: 0;
+  overflow: visible;
+  padding: var(--inset-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-control);
+  color: var(--text-primary);
+  text-align: start;
+  transition:
+    background-color var(--duration-fast) var(--ease-out),
+    border-color var(--duration-fast) var(--ease-out);
+}
+
+.vx-choice-card:focus-visible {
+  outline: none;
+  --focus-halo-active: var(--shadow-none);
+}
+
+@media (hover: hover) {
+  .vx-choice-card:not(:disabled):not([aria-checked="true"]):hover {
+    background: var(--surface-control-hover);
+    border-color: var(--border-strong);
+  }
+}
+
+.vx-choice-card[aria-checked="true"] {
+  background: var(--fill-selected);
+  border-color: var(--border-strong);
+}
+
+.vx-choice-card:disabled {
+  opacity: 1;
+  background: var(--surface-panel);
+  border-color: var(--border-subtle);
+  cursor: not-allowed;
+}
+
+.vx-choice-card:disabled .vx-choice-card__title,
+.vx-choice-card:disabled .vx-choice-card__description {
+  color: color-mix(in srgb, var(--text-tertiary) 56%, var(--surface-panel));
+}
+
+[data-theme="light"] .vx-choice-card:disabled .vx-choice-card__title,
+[data-theme="light"] .vx-choice-card:disabled .vx-choice-card__description {
+  color: color-mix(in srgb, var(--text-tertiary) 64%, var(--surface-panel));
+}
+
+.vx-choice-card:disabled :is(img, svg) {
+  opacity: var(--opacity-disabled);
+}
+
+.vx-choice-card__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--text-secondary);
+}
+
+.vx-choice-card__body {
+  display: grid;
+  gap: var(--space-1);
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.vx-choice-card__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.vx-choice-card__title {
+  color: var(--text-primary);
+  font: var(--type-body-strong);
+}
+
+.vx-choice-card__badge {
+  display: inline-flex;
+  align-items: center;
+}
+
+.vx-choice-card__description {
+  color: var(--text-secondary);
+  font: var(--type-meta);
+}
+
+.vx-choice-card__extra {
+  display: block;
+  min-width: 0;
+}
+
+.vx-choice-card__check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  margin-inline-start: auto;
+  color: var(--text-primary);
+}
+}
+
+@layer overrides {
+[data-high-contrast="true"] .vx-choice-card:disabled .vx-choice-card__title,
+[data-high-contrast="true"] .vx-choice-card:disabled .vx-choice-card__description {
+  color: var(--text-tertiary);
+}
+
+@media (forced-colors: active) {
+  .vx-choice-card[aria-checked="true"] {
+    outline: 2px solid Highlight;
+    outline-offset: var(--focus-ring-offset-inset);
+  }
+
+  .vx-choice-card:disabled {
+    border-color: GrayText;
+  }
+
+  .vx-choice-card:disabled .vx-choice-card__title,
+  .vx-choice-card:disabled .vx-choice-card__description {
+    color: GrayText;
+  }
+}
+}

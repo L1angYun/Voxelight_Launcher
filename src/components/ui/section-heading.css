@@ -1,0 +1,67 @@
+@layer primitives {
+.vx-section-heading {
+  display: block;
+  margin-block-end: var(--space-4);
+  min-width: 0;
+}
+
+legend.vx-section-heading {
+  display: block;
+  inline-size: 100%;
+  padding: 0;
+}
+
+.vx-section-heading[data-rule="below"] {
+  padding-block-end: var(--space-3);
+  border-bottom: var(--rule);
+}
+
+.vx-section-heading__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-3);
+  min-block-size: var(--control-sm);
+}
+
+.vx-section-heading__title-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.vx-section-heading__title {
+  font: var(--type-section);
+  color: var(--text-primary);
+  margin: 0;
+}
+
+.vx-section-heading[data-variant="overline"] .vx-section-heading__title {
+  font: var(--type-caption-strong);
+  color: var(--text-tertiary);
+  letter-spacing: var(--tracking-caps);
+  text-transform: uppercase;
+}
+
+.vx-section-heading__count {
+  font: var(--type-meta);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-tertiary);
+}
+
+.vx-section-heading__actions {
+  margin-inline-start: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.vx-section-heading__description {
+  display: block;
+  margin: var(--space-1) 0 0;
+  font: var(--type-meta);
+  color: var(--text-secondary);
+}
+}

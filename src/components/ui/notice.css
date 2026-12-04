@@ -1,0 +1,106 @@
+@layer primitives {
+.vx-notice {
+  --notice-bg: var(--info-soft);
+  --notice-border: var(--info-border);
+  --notice-icon: var(--info);
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border-subtle);
+  border-inline-start: 3px solid var(--notice-border);
+  border-radius: var(--radius-md);
+  background: var(--notice-bg);
+  color: var(--text-primary);
+}
+
+.vx-notice:has(> .vx-notice__actions) {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+}
+
+.vx-notice--info {
+  --notice-bg: var(--info-soft);
+  --notice-border: var(--info-border);
+  --notice-icon: var(--info);
+}
+
+.vx-notice--success {
+  --notice-bg: var(--success-soft);
+  --notice-border: var(--success-border);
+  --notice-icon: var(--success-on-soft);
+}
+
+.vx-notice--warning {
+  --notice-bg: var(--warning-soft);
+  --notice-border: var(--warning-border);
+  --notice-icon: var(--warning-on-soft);
+}
+
+.vx-notice--danger {
+  --notice-bg: var(--danger-soft);
+  --notice-border: var(--danger-border);
+  --notice-icon: var(--danger);
+}
+
+.vx-notice__icon {
+  display: inline-flex;
+  align-items: center;
+  block-size: var(--lh-body);
+  color: var(--notice-icon);
+}
+
+.vx-notice__content {
+  display: grid;
+  gap: var(--space-1);
+  min-inline-size: 0;
+}
+
+.vx-notice__title {
+  margin: 0;
+  color: var(--text-primary);
+  font: var(--type-body-strong);
+  text-wrap: pretty;
+}
+
+.vx-notice__body {
+  margin: 0;
+  color: var(--text-primary);
+  font: var(--type-body);
+  text-wrap: pretty;
+}
+
+.vx-notice__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+/* Legacy inline notice absorbed from library-grid.css so feature callers can migrate cleanly. */
+.vx-inline-notice {
+  margin: 0;
+  color: var(--text-primary);
+  font: var(--type-body);
+}
+}
+
+@layer overrides {
+[data-high-contrast="true"] .vx-notice {
+  border-color: var(--text-primary);
+  border-inline-start-color: var(--notice-icon);
+}
+
+@media (forced-colors: active) {
+  .vx-notice {
+    border-color: CanvasText;
+    border-inline-start-color: CanvasText;
+  }
+
+  .vx-notice__icon {
+    color: CanvasText;
+    forced-color-adjust: none;
+  }
+}
+}

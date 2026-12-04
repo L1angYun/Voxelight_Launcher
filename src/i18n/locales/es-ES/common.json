@@ -13,7 +13,9 @@
     "restore": "Restaurar",
     "search": "Buscar",
     "manage": "Gestionar",
-    "confirm": "Confirmar"
+    "confirm": "Confirmar",
+    "clear": "Limpiar",
+    "remove": "Quitar"
   },
   "navigation": {
     "home": "Jugar",

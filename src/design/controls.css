@@ -17,22 +17,47 @@
   /* box-shadow carries the focus halo, which appears with the ring at once, so it does not transition. */
   transition: background-color var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out), transform var(--duration-spring-press) var(--ease-spring-press);
 }
-.vx-button:active:not(:disabled):not([aria-disabled="true"]) { transform: translateY(1px); }
 .vx-button--primary { background: var(--accent); color: var(--text-on-accent); --button-shadow: var(--accent-edge); }
-.vx-button--primary:hover:not(:disabled):not([aria-disabled="true"]) { background: var(--accent-hover); }
-.vx-button--primary:active:not(:disabled):not([aria-disabled="true"]) { background: var(--accent-active); }
 .vx-button--secondary { background: var(--surface-control); color: var(--text-primary); border-color: var(--border-control); --button-shadow: var(--edge-light); }
-.vx-button--secondary:hover:not(:disabled):not([aria-disabled="true"]) { background: var(--surface-control-hover); border-color: color-mix(in oklab, var(--text-primary) 36%, transparent); }
-.vx-button--secondary:active:not(:disabled):not([aria-disabled="true"]) { --button-shadow: var(--shadow-none); }
 .vx-button--ghost { background: transparent; color: var(--text-secondary); }
-.vx-button--ghost:hover:not(:disabled):not([aria-disabled="true"]) { background: var(--fill-hover); color: var(--text-primary); }
 .vx-button--tone-danger { color: var(--danger); }
 .vx-button--tone-danger.vx-button--primary { background: var(--danger-fill); color: var(--text-on-danger); border-color: transparent; --button-shadow: var(--shadow-none); }
-.vx-button--tone-danger.vx-button--primary:hover:not(:disabled):not([aria-disabled="true"]) { background: var(--danger-fill-hover); }
-.vx-button:is(:disabled,[aria-disabled="true"]) { opacity: var(--opacity-disabled); }
-/* A disabled primary is a neutral slot, not a translucent call to action. */
-.vx-button--primary:is(:disabled,[aria-disabled="true"]) { opacity: 1; background: var(--fill-selected); border-color: var(--border-subtle); color: var(--text-tertiary); --button-shadow: var(--shadow-none); }
-.vx-button--primary:is(:disabled,[aria-disabled="true"]):hover { background: var(--fill-selected); }
+@media (hover: hover) {
+  .vx-button--primary:hover:not(:disabled):not([aria-disabled="true"]) { background: var(--accent-hover); }
+  .vx-button--secondary:hover:not(:disabled):not([aria-disabled="true"]) { background: var(--surface-control-hover); border-color: color-mix(in oklab, var(--text-primary) 36%, transparent); }
+  .vx-button--ghost:hover:not(:disabled):not([aria-disabled="true"]) { background: var(--fill-hover); color: var(--text-primary); }
+  .vx-button--tone-danger.vx-button--primary:hover:not(:disabled):not([aria-disabled="true"]) { background: var(--danger-fill-hover); }
+  .vx-button--primary:is(:disabled,[aria-disabled="true"]):hover { background: color-mix(in oklab, var(--surface-panel) 90%, var(--text-primary)); }
+}
+.vx-button:active:not(:disabled):not([aria-disabled="true"]) {
+  transform: translateY(1px);
+  transition-duration: var(--duration-exit);
+  transition-timing-function: var(--ease-exit);
+}
+.vx-button--primary:active:not(:disabled):not([aria-disabled="true"]) { background: var(--accent-active); }
+.vx-button--secondary:active:not(:disabled):not([aria-disabled="true"]) { background: var(--fill-pressed); --button-shadow: var(--shadow-none); }
+.vx-button--ghost:active:not(:disabled):not([aria-disabled="true"]) { background: var(--fill-pressed); color: var(--text-primary); }
+.vx-button[aria-pressed="true"]:not(.vx-button--primary) { background: var(--fill-pressed); color: var(--text-primary); border-color: var(--border-strong); }
+.vx-button:is(:disabled,[aria-disabled="true"]) {
+  opacity: 1;
+  color: color-mix(in srgb, var(--text-tertiary) 56%, var(--surface-panel));
+  border-color: var(--border-subtle);
+  background: transparent;
+  --button-shadow: var(--shadow-none);
+}
+[data-theme="light"] .vx-button:is(:disabled,[aria-disabled="true"]) {
+  color: color-mix(in srgb, var(--text-tertiary) 64%, var(--surface-panel));
+}
+.vx-button:is(:disabled,[aria-disabled="true"]) .vx-button__icon :is(img, svg) { opacity: var(--opacity-disabled); }
+/* A disabled primary or secondary button stays opaque so the world or lattice does not bleed through. */
+.vx-button--primary:is(:disabled,[aria-disabled="true"]) {
+  background: color-mix(in oklab, var(--surface-panel) 90%, var(--text-primary));
+  border-color: var(--border-subtle);
+}
+.vx-button--secondary:is(:disabled,[aria-disabled="true"]) {
+  background: var(--surface-panel);
+  border-color: var(--border-subtle);
+}
 .vx-button__icon { display: inline-flex; align-items: center; }
 .vx-button--sm { min-height: var(--control-sm); height: var(--control-sm); padding-inline: var(--space-3); }
 .vx-button--md { min-height: var(--control-md); height: var(--control-md); }
@@ -82,5 +107,16 @@
 }
 @media (forced-colors: active) {
   [data-focus-mode="field"]:focus { outline-color: Highlight; }
+}
+}
+@layer overrides {
+[data-high-contrast="true"] .vx-button:is(:disabled,[aria-disabled="true"]) {
+  color: var(--text-tertiary);
+}
+@media (forced-colors: active) {
+  .vx-button:is(:disabled,[aria-disabled="true"]) {
+    color: GrayText;
+    border-color: GrayText;
+  }
 }
 }
