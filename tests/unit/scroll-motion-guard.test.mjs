@@ -104,6 +104,18 @@ function keyframeProperties(css, name) {
   return properties;
 }
 
+function keyframeDeclarations(css, name, frame) {
+  const declarations = new Map();
+  parse(css, { from: "guard.css" }).walkAtRules("keyframes", atRule => {
+    if (atRule.params.trim() !== name) return;
+    atRule.walkRules(rule => {
+      if (rule.selector.trim() !== frame) return;
+      for (const node of rule.nodes ?? []) if (node.type === "decl") declarations.set(node.prop, node.value);
+    });
+  });
+  return declarations;
+}
+
 test("the page header no longer leaves with the scroll", () => {
   const css = read("src/design/surfaces.css");
   const selector = ".vx-page-shell:not(.vx-library-page) > .vx-page-header";
@@ -134,16 +146,44 @@ test("the lattice hairline is a sticky, non-interactive scroll timeline", () => 
   assert.deepEqual([...keyframeProperties(css, "vx-lattice-line-in")].sort(), ["opacity", "transform"]);
 });
 
-test("discover, downloads and settings no longer fade cards in with a view timeline", () => {
-  for (const file of [
+test("card entrances use a bounded, non-fading view timeline", () => {
+  const files = [
     "src/features/discover/discover.css",
     "src/features/downloads/downloads.css",
     "src/features/settings/settings.css",
-  ]) {
+  ];
+  const animated = [];
+  for (const file of files) {
     const css = read(file);
-    assert.ok(!css.includes("animation-timeline"), `${file} must not declare animation-timeline`);
-    assert.ok(!css.includes("view()"), `${file} must not use a view() timeline`);
+    parse(css, { from: "guard.css" }).walkRules(rule => {
+      if (rule.nodes?.some(node => node.type === "decl" && node.prop === "animation-timeline")) {
+        animated.push({ file, rule });
+      }
+    });
   }
+
+  // FX-06 restores the downloads entrance; discover/settings are FX-04's.
+  const downloads = animated.filter(entry => entry.file.endsWith("downloads.css"));
+  assert.equal(downloads.length, 1, "downloads.css must restore exactly one card entrance");
+  for (const { file, rule } of animated) {
+    assertInsideSupport(rule, "view()");
+    assert.ok(
+      rule.selectors.every(selector => selector.includes(":nth-child(-n + 60)")),
+      `${file}: the entrance must cap at :nth-child(-n + 60)`,
+    );
+  }
+
+  const css = read("src/features/downloads/downloads.css");
+  assertReducedMotionOff(css, ".vx-task-row", ".vx-task-row");
+  assert.deepEqual([...keyframeProperties(css, "vx-download-row-enter")].sort(), ["opacity", "transform"]);
+  const from = keyframeDeclarations(css, "vx-download-row-enter", "from");
+  const start = /^calc\(\s*1\s*-\s*([\d.]+)\s*\)$/.exec(from.get("opacity") ?? "");
+  assert.ok(start, "the entrance must express its start opacity as calc(1 - x)");
+  assert.ok(1 - Number(start[1]) >= 0.9, "the entrance must start at 0.9 or higher");
+  assert.equal(from.get("transform"), "translateY(var(--space-2))");
+  const to = keyframeDeclarations(css, "vx-download-row-enter", "to");
+  assert.equal(to.get("opacity"), "1");
+  assert.equal(to.get("transform"), "none");
 });
 
 test("no stylesheet outside the three owned files keeps a dead data-motion=static selector", () => {

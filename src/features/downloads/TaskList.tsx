@@ -13,8 +13,9 @@ import {
   type Registry,
 } from "../../app/registry";
 import { Button } from "../../components/ui/Button";
+import { MatrixDigits } from "../../components/ui/MatrixDigits";
+import { RateOscilloscope } from "../../components/ui/RateOscilloscope";
 import { StatusWeave, type StatusWeaveKind } from "../../components/ui/StatusWeave";
-import { ICON } from "../../design/icons";
 import { MOTION, motionDuration, type MotionTier } from "../../design/motion";
 import { useMotionTier } from "../../design/useMotionTier";
 import { LatticeProgress } from "../../visual/lattice/LatticeProgress";
@@ -73,6 +74,7 @@ function TaskRow({
   busyTaskId,
   onAction,
   animated,
+  fullMotion,
   compact,
   leaving = false,
 }: {
@@ -81,6 +83,7 @@ function TaskRow({
   busyTaskId: string | null;
   onAction: (task: DownloadTask, action: DownloadTaskAction) => void;
   animated: boolean;
+  fullMotion: boolean;
   compact: boolean;
   /** A finished active card that is collapsing; the history row now owns the task's identity. */
   leaving?: boolean;
@@ -151,6 +154,11 @@ function TaskRow({
     : fileTotalKnown
       ? Math.round((safeFilesCompleted / task.total) * 100)
       : null;
+  const percentText = percent !== null
+    ? t("downloads:progress.percent", {
+        percent: formatNumber(percent, i18n.language),
+      })
+    : null;
   const progressLabel = bytesTotalKnown
     ? t("downloads:progress.byteLabel", {
         completed: bytesCompleted,
@@ -206,6 +214,7 @@ function TaskRow({
           </p>
         </div>
         {task.status === "running" && stageKnown ? <span className="sr-only">{status}</span> : null}
+        {actions.length ? <div className="vx-task-row__actions">{actionButtons}</div> : <span />}
       </header>
 
       <div className="vx-task-row__progress">
@@ -226,22 +235,17 @@ function TaskRow({
                 {t("downloads:progress.sizePending")}
               </strong>
             )}
-            <span className="vx-task-row__stage-copy">
-              {fileTotalKnown
-                ? t("downloads:progress.files", {
-                    completed: filesCompleted,
-                    total: filesTotal,
-                  })
-                : t("downloads:progress.completedUnknown", {
-                    completed: filesCompleted,
-                  })}
-            </span>
           </div>
-          {percent !== null ? (
+          {percentText !== null ? (
             <strong className="vx-task-row__percent">
-              {t("downloads:progress.percent", {
-                percent: formatNumber(percent, i18n.language),
-              })}
+              {fullMotion ? (
+                <MatrixDigits
+                  text={percentText}
+                  animated={task.status === "running"}
+                />
+              ) : (
+                percentText
+              )}
             </strong>
           ) : null}
         </div>
@@ -254,16 +258,34 @@ function TaskRow({
           animated={animated}
         />
         <div className="vx-task-row__meta">
+          <span className="vx-task-row__stage-copy">
+            {fileTotalKnown
+              ? t("downloads:progress.files", {
+                  completed: filesCompleted,
+                  total: filesTotal,
+                })
+              : t("downloads:progress.completedUnknown", {
+                  completed: filesCompleted,
+                })}
+          </span>
           {rate !== undefined &&
           Number.isFinite(rate) &&
           rate > 0 &&
           task.status === "running" ? (
-            <span className="vx-task-row__rate">
-              {t("downloads:progress.rate", {
-                rate: formatBytes(rate, i18n.language),
-              })}
-            </span>
+            <>
+              <span className="vx-task-row__rate">
+                {t("downloads:progress.rate", {
+                  rate: formatBytes(rate, i18n.language),
+                })}
+              </span>
+              {fullMotion ? (
+                <RateOscilloscope rate={rate} animated={fullMotion} />
+              ) : null}
+            </>
           ) : null}
+          <time className="vx-task-row__updated" dateTime={task.updatedAt}>
+            {formatDate(task.updatedAt, i18n.language)}
+          </time>
         </div>
       </div>
 
@@ -277,19 +299,6 @@ function TaskRow({
           {t(task.retryable ? "downloads:interruptedDescription" : "downloads:interruptedNoRetry")}
         </p>
       ) : null}
-
-      <footer className="vx-task-row__footer">
-        <time dateTime={task.updatedAt}>
-          {formatDate(task.updatedAt, i18n.language)}
-        </time>
-        {actions.length ? (
-          <div className="vx-task-row__actions">
-            {actionButtons}
-          </div>
-        ) : (
-          <span />
-        )}
-      </footer>
     </article>
   );
 }
@@ -310,6 +319,8 @@ export function TaskList({
   compact?: boolean;
 }) {
   const { tier } = useMotionTier();
+  const fullMotion = tier === "full";
+  // Calm tiers keep the rate text only; the graphic is a full-tier instrument.
   const row = (task: DownloadTask, index: number, leaving = false) => (
     <TaskRow
       key={task.id}
@@ -318,6 +329,7 @@ export function TaskList({
       busyTaskId={busyTaskId}
       onAction={onAction}
       animated={animateFirst && index === 0}
+      fullMotion={fullMotion}
       compact={compact}
       leaving={leaving}
     />
