@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { Instance } from "../../lib/launcher";
+import { CardGlow, useCardGlowContainer } from "../../components/ui/CardGlow";
 import { LatticeFrame } from "../../visual/lattice/LatticeFrame";
 import { InstanceIcon } from "../../components/InstanceIcon";
 import { instanceSummary } from "./instanceSummary";
@@ -23,8 +24,12 @@ export function RecentInstances({
   const listSeparator = /^(?:zh|ja)/i.test(locale) ? "、" : ", ";
   const [hovered, setHovered] = useState<string>();
   const [focused, setFocused] = useState<string>();
+  const sectionRef = useRef<HTMLElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const focusAfterSelection = useRef<string>(undefined);
+  // The hook re-checks the resolved effects tier and pointer capabilities
+  // before binding, so this provider-free row stays silent in Lite/RM/HC/touch.
+  useCardGlowContainer(sectionRef, true);
   useLayoutEffect(() => {
     const requested = focusAfterSelection.current;
     focusAfterSelection.current = undefined;
@@ -39,7 +44,7 @@ export function RecentInstances({
     .slice(0, 4);
   if (recent.length === 0) return null;
   return (
-    <section className="vx-recent" aria-labelledby="recent-instances-title">
+    <section className="vx-recent" aria-labelledby="recent-instances-title" ref={sectionRef}>
       <div className="vx-section-heading">
         <h2 id="recent-instances-title" ref={headingRef} tabIndex={-1}>{t("home:recentInstances")}</h2>
       </div>
@@ -57,6 +62,7 @@ export function RecentInstances({
               className={cn("vx-recent-card")}
               data-instance-id={instance.id}
               data-visual-owner="lattice"
+              data-card-glow-host=""
               data-running={running || undefined}
               onClick={(event) => {
                 if (document.activeElement === event.currentTarget) focusAfterSelection.current = instance.id;
@@ -68,6 +74,7 @@ export function RecentInstances({
               onBlur={() => setFocused(undefined)}
             >
               <LatticeFrame signature={instance.id} hovered={hovered === instance.id} focused={focused === instance.id} selected={false} />
+              <CardGlow />
               <span className="vx-recent-card__icon" aria-hidden="true">
                 <InstanceIcon instance={instance} />
               </span>

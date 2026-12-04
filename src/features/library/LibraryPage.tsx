@@ -17,6 +17,7 @@ import { command, type Config } from "../../lib/launcher";
 import { gameFolderChoices, instancesInGameFolder, sameGameFolderPath } from "../../lib/gameFolders";
 import type { LauncherImportResult, LauncherSource } from "../../lib/launcherSources";
 import { Button } from "../../components/ui/Button";
+import { useCardGlowContainer } from "../../components/ui/CardGlow";
 import { EmptyState } from "../../components/ui/Feedback";
 import { Select } from "../../components/ui/Select";
 import { PageShell, PageHeader } from "../../components/ui/PageShell";
@@ -48,6 +49,9 @@ export function LibraryPage({ navResetTick = 0, onDownloads }: { navResetTick?: 
   const [searching, setSearching] = useState(false);
   const groupId = useId();
   const rootRef = useRef<HTMLDivElement>(null);
+  // The drill shell is the stable delegation point for both the grid and list
+  // views; the sheet itself unmounts with search/empty states.
+  useCardGlowContainer(rootRef, tier === "full");
   const listScroll = useRef(0);
   const previousDetail = useRef<{ key: string; id: string } | null>(null);
   const previousResetTick = useRef(navResetTick);

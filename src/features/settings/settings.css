@@ -98,6 +98,20 @@
   padding: var(--space-5) 0 var(--space-6); border: 0; border-top: var(--rule); border-radius: 0; background: none;
 }
 .vx-settings-group > * { grid-column: 2; }
+/* WP-FX4: settings groups condense 8 px into the reading plane as they enter
+   the viewport. The 0.94 floor keeps every label and hint crisp; the 60-item
+   cap bounds the number of live view timelines. */
+@supports (animation-timeline: view()) {
+  @keyframes vx-settings-group-enter {
+    from { opacity: var(--opacity-card-entry); transform: translateY(var(--space-2)) scale(.992); }
+    to { opacity: 1; transform: none; }
+  }
+  .vx-settings-group:nth-child(-n + 60) {
+    animation: vx-settings-group-enter linear both;
+    animation-timeline: view();
+    animation-range: entry 0% entry 22%;
+  }
+}
 /* An untitled first group continues the section header instead of opening an empty left column. */
 .vx-settings-section > header + .vx-settings-group:not(:has(> h3)) { padding-top: 0; border-top: 0; }
 .vx-settings-group h3 { margin: 0; font: var(--type-body-strong); }
@@ -372,7 +386,19 @@
 }
 }
 @layer overrides {
+/* WP-FX4 (Trap 3): scroll timelines ignore a global duration reset. */
+[data-reduced-motion="true"] .vx-settings-group,
+[data-reduced-transparency="true"] .vx-settings-group,
+[data-high-contrast="true"] .vx-settings-group,
+[data-effects="lite"] .vx-settings-group { animation: none; }
+@media (prefers-reduced-motion: reduce) {
+  .vx-settings-group { animation: none; }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .vx-settings-group { animation: none; }
+}
 @media (forced-colors: active) {
+  .vx-settings-group { animation: none; }
   .vx-settings-java-results button[aria-pressed="true"] {
     outline: 2px solid Highlight;
     outline-offset: -2px;

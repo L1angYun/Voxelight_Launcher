@@ -147,6 +147,41 @@ input, textarea, [contenteditable="true"] { user-select: text; }
     transform-origin: top center;
   }
 }
+/* P10: the sticky bottom edge hints that more content is below, with a 1 px
+   lattice hairline at its top. It is purely decorative and never receives
+   pointer events. Home owns its own stage, so the edge stays off there. */
+.vx-app-main::after {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  display: block;
+  width: 100%;
+  height: var(--space-5);
+  margin-top: calc(var(--space-5) * -1);
+  pointer-events: none;
+  background-image:
+    radial-gradient(circle, var(--lattice-dot-color) 0 1px, transparent 1.5px),
+    linear-gradient(to top, var(--world-ink), transparent);
+  background-position: top, center;
+  background-repeat: repeat-x, no-repeat;
+  background-size: var(--lattice-pitch-fine) 1px, 100% 100%;
+  opacity: var(--opacity-decor-strong);
+  content: "";
+}
+.vx-app-main[data-current-page="home"]::after { display: none; animation: none; }
+@supports (animation-timeline: scroll()) {
+  /* P10: the edge gives back the last 48 px before the page bottom, so the
+     final button and its focus ring are never dimmed by the sticky mask. */
+  @keyframes vx-bottom-edge-out {
+    from { opacity: var(--opacity-decor-strong); }
+    to { opacity: 0; }
+  }
+  .vx-app-main::after {
+    animation: vx-bottom-edge-out linear both;
+    animation-timeline: scroll(nearest block);
+    animation-range: calc(100% - var(--space-7)) 100%;
+  }
+}
 .vx-page-stage { min-width: 0; min-height: calc(100dvh - var(--shell-height)); }
 .vx-page-stage[data-exiting="true"] { pointer-events: none; }
 .vx-launch-status[data-exiting="true"] { pointer-events: none; }
@@ -186,6 +221,18 @@ input, textarea, [contenteditable="true"] { user-select: text; }
 @media (prefers-reduced-motion: reduce) {
   .vx-app-main::before { animation: none; }
 }
+/* P10: the bottom edge is decorative; every degraded tier removes both the
+   mask and its scroll timeline instead of only resetting a duration. */
+[data-reduced-motion="true"] .vx-app-main::after,
+[data-reduced-transparency="true"] .vx-app-main::after,
+[data-high-contrast="true"] .vx-app-main::after,
+[data-effects="lite"] .vx-app-main::after { display: none; animation: none; }
+@media (prefers-reduced-motion: reduce) {
+  .vx-app-main::after { display: none; animation: none; }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .vx-app-main::after { display: none; animation: none; }
+}
 .vx-glass-provider[data-glass-mode="fallback"] .vx-window-chrome__bar {
   background: var(--surface-overlay);
   box-shadow: none;
@@ -213,5 +260,6 @@ input, textarea, [contenteditable="true"] { user-select: text; }
 }
 @media (forced-colors: active) {
   .vx-glass-provider[data-glass-mode] .vx-window-chrome__bar { background: Canvas; border-color: CanvasText; box-shadow: none; }
+  .vx-app-main::after { display: none; animation: none; }
 }
 }

@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { ArrowDownToLine, CircleCheck, Download, Info, Package } from "lucide-react";
 import type { ResourceProject } from "../../lib/launcher";
 import { Button } from "../../components/ui/Button";
+import { CardGlow } from "../../components/ui/CardGlow";
 import { LatticeFrame } from "../../visual/lattice/LatticeFrame";
 import { ICON } from "../../design/icons";
 import { formatNumber } from "../../i18n/format";
@@ -55,13 +56,14 @@ export function ProjectCard({ project, targetName, gameVersion, targetLoader, in
       : names.join(", ");
   })();
   return (
-    <article className={cn("vx-project-card", selected && "is-selected")} data-project-id={project.project_id} data-visual-owner="lattice" tabIndex={-1} aria-labelledby={titleId} onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)} onFocus={(event) => { if (event.target === event.currentTarget) setFocused(true); }} onBlur={(event) => { if (event.target === event.currentTarget) setFocused(false); }} onClick={(event) => {
+    <article className={cn("vx-project-card", selected && "is-selected")} data-project-id={project.project_id} data-visual-owner="lattice" data-card-glow-host="" tabIndex={-1} aria-labelledby={titleId} onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)} onFocus={(event) => { if (event.target === event.currentTarget) setFocused(true); }} onBlur={(event) => { if (event.target === event.currentTarget) setFocused(false); }} onClick={(event) => {
       // The Details button's ::after stretches over the whole card. This
       // fallback keeps the card clickable without layout hit-testing too.
       if ((event.target as Element).closest("button, a, input, select, textarea, [role='button']")) return;
       onOpen();
     }}>
       <LatticeFrame hovered={hovered} focused={focused} selected={selected} signature={project.project_id} />
+      <CardGlow />
       <ProjectArt iconUrl={project.icon_url} className="vx-project-card__art" />
       <div className="vx-project-card__body">
         <div className="vx-project-card__identity"><h3 id={titleId}>{project.title}</h3>{project.author ? <span>{project.author}</span> : null}</div>

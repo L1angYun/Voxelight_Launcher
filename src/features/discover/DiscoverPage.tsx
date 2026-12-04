@@ -5,10 +5,12 @@ import { command, type Instance } from "../../lib/launcher";
 import { useLauncher } from "../../app/controller/LauncherProvider";
 import { useOverture } from "../../visual/overture/OvertureProvider";
 import { Button } from "../../components/ui/Button";
+import { useCardGlowContainer } from "../../components/ui/CardGlow";
 import { Select } from "../../components/ui/Select";
 import { EmptyState } from "../../components/ui/Feedback";
 import { ErrorBanner } from "../../components/ui/ErrorSurface";
 import { ICON } from "../../design/icons";
+import { useMotionTier } from "../../design/useMotionTier";
 import { ProjectCard } from "./ProjectCard";
 import { ProjectDetailsDrawer } from "./ProjectDetailsDrawer";
 import { CreateInstanceDialog } from "../library/CreateInstanceDialog";
@@ -68,6 +70,7 @@ function useInstanceContexts(instances: readonly Instance[]): Record<string, Res
 
 export function DiscoverPage({ onDownloads }: { onDownloads?: () => void }) {
   const { t, i18n } = useTranslation();
+  const { tier } = useMotionTier();
   const { data, selectedVersionId, selectedInstance, selectInstance, selectVersion } = useLauncher();
   const { play } = useOverture();
   const instanceContexts = useInstanceContexts(data.instances);
@@ -98,6 +101,7 @@ export function DiscoverPage({ onDownloads }: { onDownloads?: () => void }) {
     targetFlow, closeTarget, installInto, createAndInstall, cancelInstall, context,
   } = discover;
   const resultsRef = useRef<HTMLElement>(null);
+  useCardGlowContainer(resultsRef, tier === "full");
   useEffect(() => {
     if (!focusId) return;
     const card = [...(resultsRef.current?.querySelectorAll<HTMLElement>(".vx-project-card") ?? [])]
