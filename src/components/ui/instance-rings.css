@@ -1,0 +1,83 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
+@layer primitives {
+  /* One 40 px instrument, drawn 1:1 so its rings land on whole pixels. */
+  .vx-instance-rings {
+    display: inline-block;
+    flex: none;
+    inline-size: var(--icon-tile);
+    block-size: var(--icon-tile);
+    vertical-align: middle;
+  }
+
+  .vx-instance-rings__svg {
+    display: block;
+    inline-size: 100%;
+    block-size: 100%;
+  }
+
+  /* Unlit weeks: rings of square lattice dots in the page lattice's own faint
+     dot colour. They are the scale, not data, so they stay quieter than any arc. */
+  .vx-instance-rings__track {
+    fill: none;
+    stroke: var(--lattice-dot-color);
+    stroke-width: 1;
+    stroke-linecap: butt;
+  }
+
+  /* Played weeks: solid arcs. `--vx-ring-mix` runs from 0% on the oldest,
+     innermost ring (text-tertiary) to 100% on the current week
+     (accent-indicator); both ends clear the 3:1 non-text floor. */
+  .vx-instance-rings__arc {
+    fill: none;
+    stroke: color-mix(
+      in oklab,
+      var(--accent-indicator) var(--vx-ring-mix, 100%),
+      var(--text-tertiary)
+    );
+    stroke-width: 1.25;
+    stroke-linecap: butt;
+    stroke-dasharray: var(--vx-ring-arc);
+  }
+
+  /* The current week draws once (160 ms) and then stays still. React sets
+     `data-drawing` for that single run and clears it on `animationend`, so no
+     later state change can restart the draw. */
+  .vx-instance-rings[data-drawing="true"] .vx-instance-rings__arc[data-newest="true"] {
+    animation: vx-instance-rings-draw var(--duration-morph) var(--ease-out) backwards;
+  }
+
+  /* `--vx-ring-draw` is always a dash, so the draw interpolates even for a
+     full week whose resting stroke is a closed circle (`--vx-ring-arc: none`). */
+  @keyframes vx-instance-rings-draw {
+    from { stroke-dasharray: 0 100; }
+    to { stroke-dasharray: var(--vx-ring-draw); }
+  }
+}
+
+@layer overrides {
+  /* Every calm tier keeps the chart readable and never draws it. */
+  [data-effects="lite"] .vx-instance-rings__arc,
+  [data-reduced-motion="true"] .vx-instance-rings__arc,
+  [data-reduced-transparency="true"] .vx-instance-rings__arc,
+  [data-high-contrast="true"] .vx-instance-rings__arc,
+  [data-motion-tier="none"] .vx-instance-rings__arc {
+    animation: none;
+  }
+
+  @media (prefers-reduced-motion: reduce), (prefers-reduced-transparency: reduce) {
+    .vx-instance-rings__arc { animation: none; }
+  }
+
+  /* High contrast: the arcs take the strongest ink and the unlit dots step
+     back to the tertiary ink, so data and scale never share a colour. */
+  :where([data-high-contrast="true"]) .vx-instance-rings__track { stroke: var(--text-tertiary); }
+  :where([data-high-contrast="true"]) .vx-instance-rings__arc { stroke: var(--text-primary); }
+
+  /* Forced colours also set high contrast; these come last at the same
+     specificity, so they win: data in CanvasText, scale in GrayText. */
+  @media (forced-colors: active) {
+    .vx-instance-rings { forced-color-adjust: none; }
+    .vx-instance-rings__track { stroke: GrayText; }
+    .vx-instance-rings__arc { stroke: CanvasText; animation: none; }
+  }
+}

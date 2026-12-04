@@ -14,6 +14,7 @@ import { ModpackUpdate } from "./ModpackUpdate";
 import { errorText, formatPlaytime, loaderText, noticeText, sizeText } from "./utils";
 import { formatDate } from "../../i18n/format";
 import { Segmented } from "../../components/ui/Segmented";
+import { InstanceRings } from "../../components/ui/InstanceRings";
 import { evaluatePreflightStatuses, PreflightChecklist, type PreflightItem } from "../../components/ui/PreflightChecklist";
 import "../../components/ui/spec-nameplate.css";
 
@@ -314,6 +315,7 @@ export function InstanceOverview({
             <dt>{t("library:playtime")}</dt>
             <dd>
               {formatPlaytime(instance.totalPlayTime, t)}
+              <InstanceRings key={instance.id} playDays={instance.playDays} />
             </dd>
           </div>
         </dl>

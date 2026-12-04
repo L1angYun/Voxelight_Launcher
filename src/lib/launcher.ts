@@ -155,6 +155,8 @@ export interface Instance {
   screenWidth?: number | null;
   screenHeight?: number | null;
   totalPlayTime: number;
+  /** Seconds played per local date (`YYYY-MM-DD`); the launcher keeps 56 days. */
+  playDays?: Record<string, number>;
   loader: string;
   loaderVersion: string;
   /** "version" for a standard folder under <game folder>/versions/<name>/; empty for legacy managed records. */

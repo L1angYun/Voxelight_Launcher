@@ -39,6 +39,18 @@
     font: var(--type-control);
     overflow-wrap: anywhere;
   }
+  /* The play rings sit at the inline end of the playtime fact, centred on the
+     whole cell, so the value keeps the same line box as its neighbours. */
+  .vx-facts > div:has(> dd > .vx-instance-rings) {
+    position: relative;
+    padding-inline-end: calc(var(--space-4) + var(--icon-tile) + var(--space-3));
+  }
+  .vx-facts .vx-instance-rings {
+    position: absolute;
+    inset-block: 0;
+    inset-inline-end: var(--space-4);
+    margin-block: auto;
+  }
   .vx-path { overflow-wrap: anywhere; word-break: break-word; }
   /* A plain-language note inside a tab (a vanilla instance cannot load its mods). */
   .vx-detail-page .vx-inline-notice[data-tone="warning"] {

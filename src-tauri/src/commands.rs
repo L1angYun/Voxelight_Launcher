@@ -1478,6 +1478,7 @@ pub(crate) async fn copy_instance_inner(
             screen_width: source_for_record.screen_width,
             screen_height: source_for_record.screen_height,
             total_play_time: 0,
+            play_days: Default::default(),
             loader: source_for_record.loader.clone(),
             loader_version: source_for_record.loader_version.clone(),
             kind: "version".into(),

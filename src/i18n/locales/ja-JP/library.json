@@ -39,6 +39,9 @@
   "playtime": "プレイ時間",
   "minutes": "{{count}} 分",
   "playtimeHoursMinutes": "{{hours}} 時間 {{minutes}} 分",
+  "rings": {
+    "summary": "過去 8 週間のプレイ時間：{{recent}}"
+  },
   "openFolder": "フォルダを開く",
   "copyInstance": "インスタンスをコピー",
   "convertInstance": "標準インスタンスフォルダーに変換",

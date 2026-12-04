@@ -1,0 +1,114 @@
+import { expect, test, type Page } from "@playwright/test";
+import { installLauncherFixture } from "./fixtures";
+
+async function openDetail(page: Page, id = "fixture-world") {
+  await page.setViewportSize({ width: 1440, height: 930 });
+  await installLauncherFixture(page, { instanceCount: 2, language: "en-US", playHistory: true });
+  await page.goto("/");
+  await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
+  await page.locator('.vx-floating-nav [data-page="library"]').click();
+  await expect(page.locator('[data-page-stage="library"]')).toHaveCSS("opacity", "1");
+  await page.locator(`.vx-instance-card[data-instance-id="${id}"] .vx-instance-card__select`).click();
+  await expect(page.locator(".vx-detail-workspace")).toHaveCSS("opacity", "1");
+}
+
+/** Computed stroke colours of the newest arc and of an unlit track dot ring. */
+const strokes = (page: Page) => page.evaluate(() => {
+  const arc = document.querySelector<SVGCircleElement>('.vx-instance-rings__arc[data-newest="true"]')!;
+  const track = document.querySelector<SVGCircleElement>(".vx-instance-rings__track")!;
+  return { arc: getComputedStyle(arc).stroke, track: getComputedStyle(track).stroke };
+});
+
+test("play rings: a played instance shows one 40 px instrument beside an unchanged playtime line", async ({ page }) => {
+  await openDetail(page);
+  const rings = page.getByRole("img", { name: "Played 13 h 0 min in the last 8 weeks", exact: true });
+  await expect(rings).toBeVisible();
+  await expect(rings).toHaveAttribute("title", "Played 13 h 0 min in the last 8 weeks");
+  await expect(rings.locator(".vx-instance-rings__track")).toHaveCount(8);
+  await expect(rings.locator(".vx-instance-rings__arc")).toHaveCount(8);
+  await expect(page.locator("canvas.vx-instance-rings, .vx-instance-rings canvas")).toHaveCount(0);
+
+  const geometry = await page.evaluate(() => {
+    const box = (element: Element) => element.getBoundingClientRect().toJSON() as DOMRect;
+    const cells = [...document.querySelectorAll(".vx-facts > div")];
+    const playtime = cells.find((cell) => cell.querySelector(".vx-instance-rings"))!;
+    const lastPlayed = cells[cells.indexOf(playtime) - 1];
+    const text = (cell: Element) => {
+      const range = document.createRange();
+      range.selectNodeContents(cell.querySelector("dd")!.firstChild!);
+      return range.getBoundingClientRect().toJSON() as DOMRect;
+    };
+    return {
+      ring: box(playtime.querySelector(".vx-instance-rings")!),
+      playtime: box(playtime), lastPlayed: box(lastPlayed), first: box(cells[0]),
+      playtimeText: text(playtime), lastPlayedText: text(lastPlayed),
+      playtimeValue: playtime.querySelector("dd")!.textContent,
+    };
+  });
+  expect(geometry.ring.width).toBe(40);
+  expect(geometry.ring.height).toBe(40);
+  // The value keeps its own line box: level with its neighbour, no taller row.
+  expect(geometry.playtimeValue).toBe("13 h 0 min");
+  expect(Math.abs(geometry.playtimeText.y - geometry.lastPlayedText.y)).toBeLessThan(0.5);
+  expect(Math.abs(geometry.playtime.height - geometry.first.height)).toBeLessThan(0.5);
+  // The instrument is centred on the whole cell, inside its inline end, clear of the text.
+  expect(Math.abs((geometry.ring.y + geometry.ring.height / 2) - (geometry.playtime.y + geometry.playtime.height / 2))).toBeLessThan(1);
+  expect(geometry.ring.x + geometry.ring.width).toBeLessThanOrEqual(geometry.playtime.x + geometry.playtime.width);
+  expect(geometry.ring.x).toBeGreaterThan(geometry.playtimeText.x + geometry.playtimeText.width);
+
+  const { arc, track } = await strokes(page);
+  expect(arc).not.toBe(track);
+
+  // An instance with no ledger stays silent.
+  await page.locator('.vx-floating-nav [data-page="library"]').click();
+  await page.locator('.vx-instance-card[data-instance-id="fixture-world-002"] .vx-instance-card__select').click();
+  await expect(page.locator(".vx-detail-workspace")).toHaveCSS("opacity", "1");
+  await expect(page.getByRole("heading", { level: 1 })).toContainText("002");
+  await expect(page.locator(".vx-instance-rings")).toHaveCount(0);
+});
+
+test("play rings: the current week draws once and a window refocus never replays it", async ({ page }) => {
+  await openDetail(page);
+  const rings = page.locator(".vx-instance-rings");
+  await expect(rings).toBeVisible();
+  // The single draw ends and React drops its flag.
+  await expect(rings).not.toHaveAttribute("data-drawing", /.*/);
+  const running = () => page.evaluate(() =>
+    document.querySelector<SVGCircleElement>('.vx-instance-rings__arc[data-newest="true"]')!.getAnimations().length);
+  expect(await running()).toBe(0);
+
+  await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+  await expect(page.locator(".vx-app-body")).toHaveAttribute("data-quiet-mode", "unfocused");
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(page.locator(".vx-app-body")).not.toHaveAttribute("data-quiet-mode", /.*/);
+  expect(await running()).toBe(0);
+  await page.waitForTimeout(30);
+  expect(await running()).toBe(0);
+  await expect(rings).not.toHaveAttribute("data-drawing", /.*/);
+});
+
+for (const mode of ["high contrast", "forced colours"] as const) {
+  test(`play rings: ${mode} keeps data and scale in different inks`, async ({ page }) => {
+    await page.emulateMedia(mode === "high contrast" ? { contrast: "more" } : { forcedColors: "active" });
+    await openDetail(page);
+    await expect(page.locator("html")).toHaveAttribute("data-high-contrast", "true");
+    await expect(page.locator(".vx-instance-rings")).toBeVisible();
+    await expect(page.locator(".vx-instance-rings")).not.toHaveAttribute("data-drawing", /.*/);
+    const { arc, track } = await strokes(page);
+    expect(arc).not.toBe(track);
+    if (mode === "forced colours") {
+      const system = await page.evaluate(() => {
+        const probe = document.createElement("span");
+        document.body.append(probe);
+        probe.style.color = "CanvasText";
+        const canvasText = getComputedStyle(probe).color;
+        probe.style.color = "GrayText";
+        const grayText = getComputedStyle(probe).color;
+        probe.remove();
+        return { canvasText, grayText };
+      });
+      expect(arc).toBe(system.canvasText);
+      expect(track).toBe(system.grayText);
+    }
+  });
+}
