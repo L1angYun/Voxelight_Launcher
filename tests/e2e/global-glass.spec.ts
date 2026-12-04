@@ -119,7 +119,7 @@ for (const theme of ["dark", "light"] as const) {
       await expect(menu.getByRole("option")).toHaveCount(2);
       await expect(menu.locator('[role="option"]:not([data-instance-id])')).toHaveCount(0);
       await menu.locator('[data-instance-id="fixture-world-002"]').click();
-      await expect(trigger).toContainText("切换实例");
+      await expect(trigger).toHaveAttribute("title", "切换实例");
       await expect(page.locator(".vx-home__console-name")).toHaveText("合成测试世界 002");
       await trigger.press("ArrowUp");
       await trigger.press("Home");
@@ -139,7 +139,7 @@ test("picker keyboard exploration, cancellation, Tab and outside click keep focu
   await trigger.press("j");
   await expect(page.locator('[role="option"][data-instance-id="short-instance"]')).toHaveAttribute("data-active", "true");
   await trigger.press("Escape");
-  await expect(trigger).toContainText("Switch instance");
+  await expect(trigger).toHaveAttribute("title", "Switch instance");
   await expect(page.locator(".vx-home__console-name")).toContainText("Christopher");
   await expect(trigger).toBeFocused();
   await trigger.press("j");
@@ -152,7 +152,7 @@ test("picker keyboard exploration, cancellation, Tab and outside click keep focu
   await trigger.press("End");
   await expect(page.locator('[role="option"][data-instance-id="short-instance"]')).toHaveAttribute("data-active", "true");
   await trigger.press("Tab");
-  await expect(trigger).toContainText("Switch instance");
+  await expect(trigger).toHaveAttribute("title", "Switch instance");
   await expect(page.locator(".vx-home__console-name")).toHaveText("Jo");
   await expect(trigger).toHaveAccessibleDescription("Jo");
   await expect(page.getByRole("button", { name: "Open folder", exact: true })).toBeFocused();
@@ -194,7 +194,7 @@ test("picker long instance collections scroll within the menu and expose the las
   await expect(last).toBeInViewport({ ratio: 1 });
   await page.screenshot({ path: resolve(evidence, "picker-long-collection-1050.png") });
   await trigger.press("Enter");
-  await expect(trigger).toContainText("切换实例");
+  await expect(trigger).toHaveAttribute("title", "切换实例");
   await expect(page.locator(".vx-home__console-name")).toContainText("世界 59");
 });
 
@@ -232,7 +232,13 @@ test("one world canvas serves full and lite modes while real data points remain 
     await expect(progress).toHaveAttribute("aria-valuemax", "2048");
     await expect(progress).toHaveAttribute("aria-valuetext", "50%");
     const percent = row.locator(".vx-task-row__percent");
-    await expect(percent).toHaveText("50%");
+    // Full motion draws the digits twice: an atomic readout for assistive tech and
+    // decorative flipping digits hidden from it. Check what a screen reader gets.
+    await expect.poll(() => percent.evaluate(element => {
+      const copy = element.cloneNode(true) as HTMLElement;
+      copy.querySelectorAll('[aria-hidden="true"]').forEach(node => node.remove());
+      return copy.textContent?.trim();
+    })).toBe("50%");
     await expect.poll(() => progress.evaluate((canvas: HTMLCanvasElement) => {
       const pixels = canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height).data;
       return pixels.some((value, index) => index % 4 === 3 && value > 0);

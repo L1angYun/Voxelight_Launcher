@@ -9,7 +9,7 @@ const nativeTest=test.extend({context:async({baseURL},use)=>{
 }});
 
 for (const mode of ["lite", "reduced motion", "high contrast", "forced colours", "blocked"] as const) {
- nativeTest(`Launch focus ring stays inside the control in ${mode}`, async ({ page }) => {
+ nativeTest(`Launch focus ring is fully visible in ${mode}`, async ({ page }) => {
   await page.emulateMedia({
    reducedMotion: mode === "reduced motion" ? "reduce" : undefined,
    contrast: mode === "high contrast" ? "more" : undefined,
@@ -27,19 +27,29 @@ for (const mode of ["lite", "reduced motion", "high contrast", "forced colours",
   await page.locator(".vx-launch-console__folder button").focus();
   await page.keyboard.press("Tab");
   await expect(launch).toBeFocused();
+  // The ring sits outside the pill; no ancestor may clip any part of it.
   const ring = await launch.evaluate(button => {
    const style = getComputedStyle(button);
-   return {
-    visible: button.matches(":focus-visible"),
-    style: style.outlineStyle,
-    width: parseFloat(style.outlineWidth),
-    offset: parseFloat(style.outlineOffset),
-   };
+   const width = parseFloat(style.outlineWidth);
+   const offset = parseFloat(style.outlineOffset);
+   const box = button.getBoundingClientRect();
+   const grow = Math.max(0, offset) + width;
+   let clippedBy: string | null = null;
+   for (let element = button.parentElement; element && element !== document.body; element = element.parentElement) {
+    const own = getComputedStyle(element);
+    if (!/hidden|clip/.test(`${own.overflowX} ${own.overflowY}`)) continue;
+    const bounds = element.getBoundingClientRect();
+    if (box.left - grow < bounds.left || box.top - grow < bounds.top || box.right + grow > bounds.right || box.bottom + grow > bounds.bottom) {
+     clippedBy = element.className || element.tagName;
+     break;
+    }
+   }
+   return { visible: button.matches(":focus-visible"), style: style.outlineStyle, width, clippedBy };
   });
   expect(ring.visible).toBe(true);
   expect(ring.style).toBe("solid");
   expect(ring.width).toBeGreaterThanOrEqual(2);
-  expect(ring.offset).toBeLessThan(-ring.width);
+  expect(ring.clippedBy).toBeNull();
  });
 }
 for(const theme of ["dark","light"] as const)for(const width of [1050,1440]){
