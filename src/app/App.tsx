@@ -92,8 +92,6 @@ function AppShellContent() {
     page: NavigationPage; direction: number; visit: number;
   }>({ page: "home", direction: 1, visit: 0 });
   const [navResetTick, setNavResetTick] = useState(0);
-  // "View update" opens Settings → About for that one visit only.
-  const [updateReview, setUpdateReview] = useState<{ tick: number; visit: number } | null>(null);
   const [assistantSettingsFocus, setAssistantSettingsFocus] = useState<{ tick: number; visit: number } | null>(null);
   const [tourRequested, setTourRequested] = useState(false);
   // Opening the tour from scenic mode waits for a render with scenic mode off,
@@ -339,10 +337,7 @@ function AppShellContent() {
         onModpack={(path) => setDroppedPackPath(path)}
       />
       {shellReady ? <LauncherNoticeBridge introActive={introStage !== "off"} page={page} /> : null}
-      {shellReady ? <UpdateNoticeBridge onReview={() => {
-        setUpdateReview(current => ({ tick: (current?.tick ?? 0) + 1, visit: page === "settings" ? visit : visit + 1 }));
-        navigate("settings");
-      }} /> : null}
+      {shellReady ? <UpdateNoticeBridge /> : null}
       {shellReady ? <a className="vx-skip-link" href="#main-content" inert={scenicActive}>{t("shell:a11y.skipToContent")}</a> : null}
       <div className="vx-app-body" data-current-page={page} data-quiet-mode={quietMode === "none" ? undefined : quietMode} data-scenic={scenicActive ? "true" : undefined}>
         <AmbientLayer
@@ -416,7 +411,6 @@ function AppShellContent() {
             {page === "accounts" ? <AccountsPage /> : null}
             {page === "settings" ? (
               <SettingsPage
-                reviewUpdates={updateReview?.visit === visit ? updateReview.tick : 0}
                 focusAssistant={assistantSettingsFocus?.visit === visit ? assistantSettingsFocus.tick : 0}
                 onOpenAssistant={lumen.configured ? () => lumen.openLumen() : undefined}
               />

@@ -253,29 +253,23 @@ test("fallback profile shows both the active directory and retained primary stat
   await expect(warning).toBeVisible();
 });
 
-test("the startup update notice opens Settings → About once and installs from there", async ({ page }) => {
+test("the startup update dialog shows release notes and installs in place", async ({ page }) => {
   await installLauncherFixture(page, { launcherUpdate: { latestVersion: "99.0.0" } });
   await page.goto("/?next-ui");
-  const notice = page.locator(".vx-toast");
-  await expect(notice).toContainText("发现新版本 99.0.0，可在“设置 → 关于”中查看和安装。");
-  await notice.getByRole("button", { name: "查看更新", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "版本更新", exact: true })).toBeVisible();
-  const status = page.getByTestId("launcher-update-status");
-  await expect(status).toHaveText("发现新版本 99.0.0。");
-  const install = page.getByRole("button", { name: "下载并更新", exact: true });
-  await expect(install).toBeFocused();
+  const dialog = page.locator("dialog.vx-update-dialog");
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole("heading", { name: "Voxelight 99.0.0 已发布", exact: true })).toBeVisible();
+  await expect(dialog).toContainText(`当前版本 ${packageJson.version} → 新版本 99.0.0`);
+  await expect(dialog).toContainText(/安装包大小：38(\.\d)? MiB/);
+  await expect(dialog).toContainText("Synthetic notes for 99.0.0");
+  await expect(dialog.getByRole("button", { name: "稍后", exact: true })).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "在网页中查看", exact: true })).toBeVisible();
   await expect(page.locator(".vx-toast")).toHaveCount(0);
 
-  // Leaving and coming back opens General again; the session result stays.
-  const nav = page.getByRole("navigation", { name: "主导航" });
-  await nav.getByRole("button", { name: "角色", exact: true }).click();
-  await nav.getByRole("button", { name: "设置", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "版本更新", exact: true })).toHaveCount(0);
-  await page.locator(".vx-settings-nav").getByRole("button", { name: "关于", exact: true }).click();
-  await expect(status).toHaveText("发现新版本 99.0.0。");
-
-  await page.getByRole("button", { name: "下载并更新", exact: true }).click();
-  await expect(status).toHaveText("安装包已校验，正在准备更新…");
+  await dialog.getByRole("button", { name: "下载并安装", exact: true }).click();
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole("progressbar")).toBeVisible();
+  await expect(dialog).toContainText("安装包已校验，正在准备更新…");
   const recorded = await calls(page);
   expect(recorded.filter(({ name }) => name === "check_launcher_update")).toHaveLength(1);
   expect(recorded.find(({ name }) => name === "install_launcher_update_and_exit")?.args).toEqual({

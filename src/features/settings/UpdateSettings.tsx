@@ -4,6 +4,7 @@ import { Download, ExternalLink as OpenIcon, RefreshCw, X } from "lucide-react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useLauncher } from "../../app/controller/LauncherProvider";
 import { Button } from "../../components/ui/Button";
+import { MarkdownText } from "../../components/ui/MarkdownText";
 import { Select } from "../../components/ui/Select";
 import { LatticeProgress } from "../../visual/lattice/LatticeProgress";
 import { command, type Config } from "../../lib/launcher";
@@ -158,9 +159,9 @@ export function UpdateSettings({ config, onPersistedPatch, onError, focusRequest
       ) : null}
       {canInstall && gameRunning && !installing ? <p>{t("settings:updates.installWhenIdle")}</p> : null}
       {available && result?.notes ? (
-        <details className="vx-settings-update-notes">
+        <details className="vx-settings-update-notes" open={available}>
           <summary>{t("settings:updates.notes", { version: result.latestVersion })}</summary>
-          <p>{result.notes}</p>
+          <MarkdownText text={result.notes} headingLevel={3} />
         </details>
       ) : null}
       <div className="vx-action-row" data-settings-target="about-update-actions">

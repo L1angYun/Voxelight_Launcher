@@ -116,6 +116,23 @@ describe("Settings → About → Updates", () => {
     expect(text()).toContain("Synthetic notes for 0.7.0");
   });
 
+  it("opens Markdown release notes by default when an update is available", async () => {
+    handlers.check_launcher_update = () => ({
+      ...newer,
+      notes: "## What changed\n\n- **Faster** startup\n  - one fix\n- `Settings` polish\n\n> Backup your worlds.\n\n[Full notes](https://example.com/notes)",
+    });
+    await render();
+    await click("Check for updates");
+    const notes = container.querySelector<HTMLDetailsElement>("details.vx-settings-update-notes");
+    expect(notes?.open).toBe(true);
+    expect(notes?.querySelector("h5")?.textContent).toBe("What changed");
+    expect(notes?.querySelector("strong")?.textContent).toBe("Faster");
+    expect(notes?.querySelector("code")?.textContent).toBe("Settings");
+    expect(notes?.querySelector("blockquote")?.textContent).toContain("Backup your worlds.");
+    expect(notes?.querySelector("a")?.getAttribute("href")).toBe("https://example.com/notes");
+    expect(notes?.querySelector("ul ul li")?.textContent).toBe("one fix");
+  });
+
   it("opens the release page of the source that answered and reports a refusal", async () => {
     await render();
     await click("Check for updates");

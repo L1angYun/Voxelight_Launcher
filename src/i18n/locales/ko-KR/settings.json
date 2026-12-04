@@ -447,12 +447,19 @@
     "cancel": "업데이트 취소",
     "progress": "업데이트 다운로드 진행률",
     "installWhenIdle": "업데이트를 설치하려면 게임을 종료하세요.",
+    "dialog": {
+      "title": "Voxelight {{version}} 버전을 사용할 수 있습니다",
+      "versions": "현재 버전 {{current}} → 새 버전 {{latest}}",
+      "prerelease": "프리릴리스",
+      "size": "설치 프로그램 크기: {{size}}",
+      "install": "다운로드 및 설치",
+      "later": "나중에",
+      "viewOnWeb": "웹에서 보기"
+    },
     "notes": "{{version}} 릴리스 노트",
     "openFailed": "릴리스 페이지를 열지 못했습니다. 다시 시도하세요.",
     "helperFailed": "업데이트가 완료되지 않았습니다. Voxelight를 다시 열어 재시도하거나 릴리스 페이지에서 설치 프로그램을 다운로드하세요.",
     "helperLogs": "실패 진단 로그:",
-    "notice": "{{version}} 버전을 사용할 수 있습니다. 설정 → 정보에서 확인하고 설치하세요.",
-    "review": "업데이트 보기",
     "status": {
       "notChecked": "업데이트를 아직 확인하지 않았습니다.",
       "checking": "업데이트 확인 중…",

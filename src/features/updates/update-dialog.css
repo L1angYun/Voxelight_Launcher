@@ -1,0 +1,109 @@
+@layer features {
+.vx-update-dialog {
+  width: min(var(--dialog-width-lg), calc(100vw - var(--space-6)));
+  flex-direction: column;
+}
+
+.vx-update-dialog[open] { display: flex; }
+
+.vx-update-dialog .vx-dialog__body {
+  display: grid;
+  flex: 1 1 auto;
+  gap: var(--space-4);
+  min-block-size: 0;
+  min-width: 0;
+}
+
+.vx-update-dialog__meta {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.vx-update-dialog__versions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  min-width: 0;
+}
+
+.vx-update-dialog__versions p {
+  margin: 0;
+  color: var(--text-secondary);
+  font: var(--type-body);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.vx-update-dialog__badge {
+  display: inline-flex;
+  align-items: center;
+  padding: var(--space-half) var(--space-2);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-pill);
+  background: var(--fill-selected);
+  color: var(--text-secondary);
+  font: var(--type-caption-strong);
+}
+
+.vx-update-dialog__size {
+  margin: 0;
+  color: var(--text-tertiary);
+  font: var(--type-meta);
+  font-variant-numeric: tabular-nums;
+}
+
+.vx-update-dialog__progress {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.vx-update-dialog__status {
+  margin: 0;
+  color: var(--text-secondary);
+  font: var(--type-body);
+  font-variant-numeric: tabular-nums;
+}
+
+.vx-update-dialog__error {
+  margin: 0;
+  color: var(--danger);
+  font: var(--type-body);
+}
+
+.vx-update-dialog__notes {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.vx-update-dialog__notes-label {
+  margin: 0;
+  color: var(--text-secondary);
+  font: var(--type-caption-strong);
+}
+
+.vx-update-dialog__notes-well {
+  max-block-size: 50vh;
+  min-width: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: var(--space-4);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-sunken);
+  box-shadow: var(--edge-shade);
+  scrollbar-gutter: stable;
+}
+
+/* The well is already a reading column; the notes fill it instead of leaving
+   an empty strip beside a narrower measure. */
+.vx-update-dialog__notes-well .vx-markdown { max-inline-size: none; }
+
+.vx-update-dialog__notes-well:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-offset-inset);
+}
+}
