@@ -76,4 +76,25 @@ describe("active task list in full motion", () => {
     expect(container.querySelector('[data-task-id="finish"]')).toBeNull();
     expect(slots()).toHaveLength(1);
   });
+
+  it("mounts the atomic matrix readout and compact oscilloscope on a running card", async () => {
+    const i18n = createLauncherI18n("en-US", "en-US");
+    await i18n.initPromise;
+    await act(async () => root.render(
+      createElement(I18nextProvider, { i18n }, createElement(TaskList, {
+        tasks: [task("live")],
+        rates: { live: 1024 * 1024 },
+        busyTaskId: null,
+        onAction: vi.fn(),
+      })),
+    ));
+    const percent = container.querySelector(".vx-task-row__percent");
+    expect(percent?.querySelector(".vx-matrix-digits")).not.toBeNull();
+    expect(percent?.querySelector(".sr-only")?.textContent).toBe("50%");
+    const scope = container.querySelector(".vx-rate-oscilloscope");
+    expect(scope).not.toBeNull();
+    expect(scope?.getAttribute("aria-hidden")).toBe("true");
+    expect(scope?.querySelectorAll("rect").length).toBeLessThanOrEqual(20);
+    expect(container.querySelector(".vx-task-row__rate")?.textContent).toContain("1 MiB/s");
+  });
 });

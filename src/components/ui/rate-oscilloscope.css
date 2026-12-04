@@ -1,0 +1,54 @@
+@layer primitives {
+.vx-rate-oscilloscope {
+  display: block;
+  flex: none;
+  inline-size: 96px;
+  block-size: 18px;
+  overflow: visible;
+}
+
+.vx-rate-oscilloscope__grid {
+  fill: var(--lattice-dot-color);
+}
+
+.vx-rate-oscilloscope__bar {
+  fill: var(--accent-indicator);
+  transition:
+    y var(--duration-fast) var(--ease-out),
+    height var(--duration-fast) var(--ease-out);
+}
+
+.vx-rate-oscilloscope[data-animated="false"] .vx-rate-oscilloscope__bar {
+  transition: none;
+}
+
+.vx-rate-oscilloscope__peak {
+  fill: var(--text-primary);
+}
+}
+
+@layer overrides {
+/* The graphic keeps its data current but stops moving in every calm tier. */
+[data-effects="lite"] .vx-rate-oscilloscope__bar,
+[data-reduced-motion="true"] .vx-rate-oscilloscope__bar,
+[data-reduced-transparency="true"] .vx-rate-oscilloscope__bar,
+[data-motion-tier="none"] .vx-rate-oscilloscope__bar {
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce), (prefers-reduced-transparency: reduce) {
+  .vx-rate-oscilloscope__bar {
+    transition: none;
+  }
+}
+
+[data-high-contrast="true"] .vx-rate-oscilloscope {
+  display: none;
+}
+
+@media (forced-colors: active) {
+  .vx-rate-oscilloscope {
+    display: none;
+  }
+}
+}

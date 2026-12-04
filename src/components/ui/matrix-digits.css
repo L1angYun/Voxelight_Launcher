@@ -1,0 +1,54 @@
+@layer primitives {
+.vx-matrix-digits {
+  display: inline-flex;
+  font-variant-numeric: tabular-nums;
+}
+
+.vx-matrix-digits__visual {
+  display: inline-flex;
+}
+
+.vx-matrix-digits__char {
+  display: inline-block;
+}
+
+/* FX8: a two-step vertical settle with a single accent flash at the start.
+   The tint is shorter than the flip so the digit lands back on its own colour. */
+@keyframes vx-matrix-digit-flip {
+  from {
+    opacity: var(--opacity-decor);
+    transform: translateY(-2px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes vx-matrix-digit-tint {
+  from { color: var(--accent-indicator); }
+  to { color: inherit; }
+}
+
+.vx-matrix-digits__char[data-flipped="true"] {
+  animation:
+    vx-matrix-digit-flip var(--duration-fast) steps(2, end) 1,
+    vx-matrix-digit-tint var(--duration-exit) step-end 1;
+}
+}
+
+@layer overrides {
+[data-effects="lite"] .vx-matrix-digits__char[data-flipped="true"],
+[data-reduced-motion="true"] .vx-matrix-digits__char[data-flipped="true"],
+[data-reduced-transparency="true"] .vx-matrix-digits__char[data-flipped="true"],
+[data-high-contrast="true"] .vx-matrix-digits__char[data-flipped="true"],
+[data-motion-tier="none"] .vx-matrix-digits__char[data-flipped="true"] {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce), (prefers-reduced-transparency: reduce), (forced-colors: active) {
+  .vx-matrix-digits__char[data-flipped="true"] {
+    animation: none;
+  }
+}
+}
