@@ -486,7 +486,7 @@
   mix-blend-mode: normal;
 }
 ::view-transition-new(root) {
-  animation: vx-theme-voxel-wave var(--duration-theme-wave) steps(10, end);
+  animation: vx-theme-voxel-wave var(--duration-slow) var(--ease-out);
 }
 [data-reduced-motion="true"]::view-transition-new(root),
 [data-high-contrast="true"]::view-transition-new(root),

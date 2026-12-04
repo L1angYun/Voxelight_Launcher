@@ -8,8 +8,9 @@ export interface ThemeWaveOrigin {
 const WAVE_QUANTUM_PX = 8;
 
 /**
- * Runs a manual theme/accent change wrapped in an 8 px quantized radial View Transition
- * when supported and permitted by effect/accessibility preferences.
+ * Runs a manual light/dark change wrapped in an 8 px quantized radial View Transition
+ * when supported and permitted by effect/accessibility preferences. A change that leaves
+ * the resolved theme as it was skips the wave; accent colours cross-fade on their own.
  */
 export function runThemeWaveTransition({
   apply,
@@ -25,6 +26,16 @@ export function runThemeWaveTransition({
     return;
   }
   const root = document.documentElement;
+  // An open menu (the theme picker itself) would be captured in the old-state snapshot and
+  // drawn over the first wave frame; close every open popover before the snapshot.
+  for (const element of document.querySelectorAll<HTMLElement>("[popover]")) {
+    try {
+      if (element.matches(":popover-open")) element.hidePopover();
+    } catch {
+      /* jsdom or an older engine without popovers */
+    }
+  }
+  const themeBefore = root.dataset.theme;
   const vw = Math.max(1, window.innerWidth || 1280);
   const vh = Math.max(1, window.innerHeight || 720);
   const rawX = origin && Number.isFinite(origin.x) ? origin.x : vw / 2;
@@ -38,6 +49,11 @@ export function runThemeWaveTransition({
   const vt = document.startViewTransition(() => {
     flushSync(apply);
   });
+  void Promise.resolve(vt?.updateCallbackDone)
+    .then(() => {
+      if (root.dataset.theme === themeBefore) vt?.skipTransition?.();
+    })
+    .catch(() => {});
   void Promise.resolve(vt?.finished)
     .catch(() => {})
     .finally(() => {

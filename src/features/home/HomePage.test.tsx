@@ -9,6 +9,7 @@ import type { LauncherContextValue } from "../../app/controller/types";
 import { HomePage } from "./HomePage";
 import { readFileSync } from "node:fs";
 import { isolatedStylesheetCss } from "../../test/isolatedStylesheetCss";
+import { MOTION } from "../../design/motion";
 
 const homeStyles = isolatedStylesheetCss(readFileSync("src/features/home/home.css", "utf8"), ["features", "overrides"]);
 
@@ -254,7 +255,7 @@ describe("HomePage", () => {
     await render({ returning: true });
     const panel = container.querySelector<HTMLElement>(".vx-home__character-panel")!;
     const column = container.querySelector<HTMLElement>(".vx-home__char-col")!;
-    expect(container.querySelector('[data-testid="character-canvas"]')?.getAttribute("data-defer-ms")).toBe("280");
+    expect(container.querySelector('[data-testid="character-canvas"]')?.getAttribute("data-defer-ms")).toBe(String(MOTION.delay.characterMs));
     expect(Number(getComputedStyle(panel).opacity || 1)).toBe(0);
     expect(Number(getComputedStyle(column).opacity || 1)).toBe(1);
     mockCharacterState = "ready";
@@ -268,7 +269,7 @@ describe("HomePage", () => {
     await render({ returning: true });
     expect(container.querySelector('.vx-home')?.getAttribute("data-motion-tier")).toBe("fade");
     expect(container.querySelector('[data-testid="character-canvas"]')?.getAttribute("data-paused")).toBe("false");
-    expect(container.querySelector('[data-testid="character-canvas"]')?.getAttribute("data-defer-ms")).toBe("280");
+    expect(container.querySelector('[data-testid="character-canvas"]')?.getAttribute("data-defer-ms")).toBe(String(MOTION.delay.characterMs));
   });
 
   it.each(["reduced motion", "high contrast"])("uses no character wait or reveal when %s takes priority on a return", async (preference) => {

@@ -60,9 +60,25 @@ describe("introTimeline", () => {
   });
 
   it("gives a late cold console paint its reveal time within the hard intro deadline", () => {
-    expect(introStageAt(1960, 1700)).toBe("console");
-    expect(introStageAt(2060, 1700)).toBe("off");
-    expect(introStageAt(2400, 2250)).toBe("off");
+    const { consoleStartMs, endMs, deadlineMs } = MOTION.intro;
+    const latePaint = consoleStartMs + 100;
+    expect(introStageAt(endMs, latePaint)).toBe("console");
+    expect(introStageAt(endMs + 100, latePaint)).toBe("off");
+    expect(introStageAt(deadlineMs, deadlineMs - 150)).toBe("off");
+  });
+
+  it("keeps the opening beats in order: one sweep, the word gone before the world, launch before the deadline", () => {
+    const m = MOTION.intro;
+    const formedAt = m.restMs + m.formStaggerMs + m.dotMs;
+    const leftAt = m.leaveStartMs + m.leaveStaggerMs + m.leaveDotMs;
+    expect(m.sweepStartMs).toBeLessThan(formedAt);
+    expect(m.sweepStartMs + m.sweepMs).toBeLessThanOrEqual(m.leaveStartMs);
+    expect(m.worldStartMs).toBeGreaterThanOrEqual(m.leaveStartMs + m.leaveStaggerMs + .75 * m.leaveDotMs);
+    expect(m.worldStartMs).toBeLessThan(leftAt + m.worldMs);
+    expect(m.worldStartMs).toBeLessThan(m.characterStartMs);
+    expect(m.characterStartMs).toBeLessThan(m.consoleStartMs);
+    expect(m.consoleStartMs).toBeLessThan(m.endMs);
+    expect(m.endMs).toBeLessThan(m.deadlineMs);
   });
 
   it("evaluates dot lifecycle at rest, forming, sweep hold, and leaving with constant positions", () => {
@@ -70,21 +86,23 @@ describe("introTimeline", () => {
     const atRest = evaluateWordmark(layout.cells, 0);
     expect(atRest.every((d) => d.alpha === 0 && d.size === MOTION.intro.restDotPx)).toBe(true);
 
-    const atStart = evaluateWordmark(layout.cells, 150);
+    const atStart = evaluateWordmark(layout.cells, MOTION.intro.restMs);
     expect(atStart.every((d) => d.alpha === 0)).toBe(true);
 
-    const atFormed = evaluateWordmark(layout.cells, 680);
+    const formedAt = MOTION.intro.restMs + MOTION.intro.formStaggerMs + MOTION.intro.dotMs;
+    const leftAt = MOTION.intro.leaveStartMs + MOTION.intro.leaveStaggerMs + MOTION.intro.leaveDotMs;
+    const atFormed = evaluateWordmark(layout.cells, formedAt);
     expect(atFormed.every((d) => Math.abs(d.size - MOTION.intro.dotPx) < 1e-6 && d.radius === 1)).toBe(true);
     expect(atFormed.every((d) => Math.abs(d.alpha - MOTION.intro.inkAlpha) < 1e-6)).toBe(true);
 
-    const atHoldEnd = evaluateWordmark(layout.cells, 1150);
+    const atHoldEnd = evaluateWordmark(layout.cells, MOTION.intro.leaveStartMs);
     expect(atHoldEnd.every((d) => Math.abs(d.accentMix - MOTION.intro.accentRest) < 1e-4)).toBe(true);
 
-    const atLeft = evaluateWordmark(layout.cells, 1510);
+    const atLeft = evaluateWordmark(layout.cells, leftAt);
     expect(atLeft.every((d) => Math.abs(d.size - MOTION.intro.restDotPx) < 1e-6 && d.alpha === 0)).toBe(true);
 
     // Positions never translate across time.
-    for (const t of [0, 150, 400, 680, 920, 1150, 1300, 1510]) {
+    for (const t of [0, MOTION.intro.restMs, 400, formedAt, MOTION.intro.sweepStartMs + 100, MOTION.intro.leaveStartMs, MOTION.intro.leaveStartMs + 150, leftAt]) {
       const frame = evaluateWordmark(layout.cells, t);
       frame.forEach((dot, idx) => {
         expect(dot.x).toBe(layout.cells[idx].x);

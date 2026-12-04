@@ -2,17 +2,19 @@
 export type MotionTier = "full" | "fade" | "none";
 export const MOTION = {
   duration: { exit: .08, enter: .18, content: .14, slow: .24, menuEnter: .14, menuExit: .08 },
-  delay: { characterMs: 280, loadingMs: 150, cancelGuardMs: 250, characterIdleMs: 1500 },
+  delay: { characterMs: 80, loadingMs: 150, cancelGuardMs: 250, characterIdleMs: 1500 },
   overture: { flashStrength: 1.1, decayMs: 450, maxMs: 1400 },
   world: { frontStart: 30, thawMs: 1000, thawMinMs: 300, bandCells: 1.5 },
   intro: {
-    restMs: 150, dotMs: 300, formStaggerMs: 230,
-    sweepStartMs: 700, sweepMs: 450,
-    leaveStartMs: 1150, leaveDotMs: 240, leaveStaggerMs: 120,
-    worldStartMs: 1250, worldMs: 600, dolly: .03,
-    characterStartMs: 1500, characterMs: 240,
-    consoleStartMs: 1600, consoleMs: 300, recentDelayMs: 60,
-    endMs: 1960, deadlineMs: 2400, pendingLimitMs: 800, skipMs: 180,
+    // The word forms by 540 ms, one light sweep runs to 900 ms, the dots leave by 1220 ms, and the
+    // world rises only once the last dots are in their final fade. Launch is ready at about 1.4 s.
+    restMs: 60, dotMs: 280, formStaggerMs: 200,
+    sweepStartMs: 520, sweepMs: 380,
+    leaveStartMs: 900, leaveDotMs: 220, leaveStaggerMs: 100,
+    worldStartMs: 1170, worldMs: 520, dolly: .03,
+    characterStartMs: 1300, characterMs: 240,
+    consoleStartMs: 1360, consoleMs: 300, recentDelayMs: 60,
+    endMs: 1680, deadlineMs: 2400, pendingLimitMs: 800, skipMs: 180,
     pitchPx: 11, dotPx: 4, restDotPx: 1.6, inkAlpha: .85, accentRest: .6,
   },
   // The new content starts fading in while the old one fades out (80 ms exit), and the old layer

@@ -539,6 +539,24 @@ describe("global settings", () => {
     expect(container.textContent).toContain("Current system accent: #0078d4");
   });
 
+  it("changes the accent without the full-screen theme wave", async () => {
+    const transitionTheme = vi.fn((apply: () => void) => apply());
+    (appearance as { transitionTheme?: unknown }).transitionTheme = transitionTheme;
+    try {
+      await render();
+      await click("Appearance");
+      const indigo = container.querySelector<HTMLButtonElement>('[role="radio"][aria-label="Indigo"]')!;
+      await act(async () => {
+        indigo.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, clientX: 40, clientY: 40 }));
+        indigo.click();
+      });
+      expect(mockLauncher.config.accentColor).toBe("#1661ab");
+      expect(transitionTheme).not.toHaveBeenCalled();
+    } finally {
+      delete (appearance as { transitionTheme?: unknown }).transitionTheme;
+    }
+  });
+
   it("supports custom accents and preset picks without adding a third effects mode", async () => {
     await render();
     await click("Appearance");

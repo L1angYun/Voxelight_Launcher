@@ -38,7 +38,6 @@ export function AppearanceSettings({ config, onChange, onPersistedPatch, onError
   });
   const systemCurrentId = useId();
   const themeOriginRef = useRef<{ x: number; y: number } | undefined>(undefined);
-  const accentOriginRef = useRef<{ x: number; y: number } | undefined>(undefined);
   const accentButtons = useRef(new Map<string, HTMLButtonElement>());
   const systemSelected = config.accentSource !== "custom";
   const selectedPreset = config.accentSource === "custom"
@@ -62,13 +61,8 @@ export function AppearanceSettings({ config, onChange, onPersistedPatch, onError
       const preset = ACCENT_PRESETS.find((candidate) => candidate.id === id);
       if (preset) onChange({ ...config, accentSource: "custom", accentColor: preset.hex });
     };
-    const origin = accentOriginRef.current;
-    accentOriginRef.current = undefined;
-    if (appearance.transitionTheme && origin) {
-      appearance.transitionTheme(applyAccent, origin);
-    } else {
-      applyAccent();
-    }
+    // The accent cross-fades through the registered --accent property; no full-screen wave.
+    applyAccent();
   }
 
   function onAccentKeyDown(event: KeyboardEvent<HTMLButtonElement>, index: number) {
@@ -205,9 +199,6 @@ export function AppearanceSettings({ config, onChange, onPersistedPatch, onError
               className="vx-settings-swatches"
               role="radiogroup"
               aria-label={t("settings:fields.accentSource")}
-              onPointerDown={(event) => {
-                accentOriginRef.current = { x: event.clientX, y: event.clientY };
-              }}
             >
               <button
                 ref={(node) => { if (node) accentButtons.current.set("system", node); else accentButtons.current.delete("system"); }}

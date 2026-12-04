@@ -1,0 +1,57 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { runThemeWaveTransition } from "./themeTransition";
+
+type Transition = { finished: Promise<void>; ready: Promise<void>; updateCallbackDone: Promise<void>; skipTransition: ReturnType<typeof vi.fn> };
+
+let transition: Transition;
+let start: ReturnType<typeof vi.fn>;
+
+beforeEach(() => {
+  document.documentElement.dataset.theme = "light";
+  start = vi.fn((update: () => void) => {
+    update();
+    transition = { finished: Promise.resolve(), ready: Promise.resolve(), updateCallbackDone: Promise.resolve(), skipTransition: vi.fn() };
+    return transition;
+  });
+  Object.defineProperty(document, "startViewTransition", { configurable: true, value: start });
+});
+
+afterEach(() => {
+  Reflect.deleteProperty(document, "startViewTransition");
+  delete document.documentElement.dataset.theme;
+  document.body.replaceChildren();
+});
+
+describe("runThemeWaveTransition", () => {
+  it("closes an open menu before the old-state snapshot is taken", () => {
+    const menu = document.createElement("div");
+    menu.setAttribute("popover", "manual");
+    Object.defineProperty(menu, "matches", { value: (selector: string) => selector === ":popover-open" });
+    const hide = vi.fn();
+    menu.hidePopover = hide;
+    document.body.append(menu);
+    runThemeWaveTransition({ apply: () => { document.documentElement.dataset.theme = "dark"; }, enabled: true });
+    expect(hide).toHaveBeenCalledTimes(1);
+    expect(hide.mock.invocationCallOrder[0]).toBeLessThan(start.mock.invocationCallOrder[0]);
+  });
+
+  it("plays the wave when the theme changes and skips it when the theme stays", async () => {
+    runThemeWaveTransition({ apply: () => { document.documentElement.dataset.theme = "dark"; }, enabled: true });
+    await Promise.resolve(); await Promise.resolve();
+    expect(transition.skipTransition).not.toHaveBeenCalled();
+
+    const apply = vi.fn();
+    runThemeWaveTransition({ apply, enabled: true });
+    await Promise.resolve(); await Promise.resolve();
+    expect(apply).toHaveBeenCalledTimes(1);
+    expect(transition.skipTransition).toHaveBeenCalledTimes(1);
+  });
+
+  it("applies directly without a transition when the wave is not allowed", () => {
+    const apply = vi.fn();
+    runThemeWaveTransition({ apply, enabled: false });
+    expect(apply).toHaveBeenCalledTimes(1);
+    expect(start).not.toHaveBeenCalled();
+  });
+});
