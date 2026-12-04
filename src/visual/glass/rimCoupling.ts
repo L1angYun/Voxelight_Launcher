@@ -1,5 +1,5 @@
 import { resolveAmbientPalette } from "../../design/ambient";
-import { hexToOklch, oklchToGamutHex } from "../../design/oklch";
+import { fromOklchGamut as oklchToGamutHex, toOklch as hexToOklch } from "../../design/color";
 import {
   ANCHORS,
   LIGHT_ANCHORS,

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
-import { hexToOklch } from "../../design/oklch";
+import { toOklch as hexToOklch } from "../../design/color";
 import {
   computeLightHighlightTint,
   computeRimTint,

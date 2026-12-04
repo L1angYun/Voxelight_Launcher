@@ -1,5 +1,5 @@
 import { contrast } from "../../design/accent";
-import { clampUnit, hexToOklch, normalizeHex, oklchToGamutHex } from "../../design/oklch";
+import { clamp as clampUnit, fromOklchGamut as oklchToGamutHex, normalizeHex, toOklch as hexToOklch } from "../../design/color";
 import { getAmbientBusyness } from "../ambient/ambientController";
 import type { GlassLevelSpec } from "./levels";
 import type { GlassRect } from "./types";
@@ -22,7 +22,7 @@ export type BackdropLuminanceProvider = (rect: GlassRect) => BackdropLuminanceRa
 let backdropProvider: BackdropLuminanceProvider | null = null;
 
 /**
- * DL-03 merge hook: register DL-03's getBackdropLuminanceRange(rect) here.
+ * The app registers the colour pipeline's getBackdropLuminanceRange here (AppProviders).
  */
 export function setBackdropLuminanceProvider(provider: BackdropLuminanceProvider | null): void {
   backdropProvider = provider;
@@ -154,7 +154,7 @@ export function solveSurfaceTint({
       alpha = Math.max(alphaForDark, alphaForLight);
     }
   } else {
-    // Fallback until DL-03's getBackdropLuminanceRange is wired:
+    // Fallback when no backdrop source is registered (tests, or before the app mounts):
     // use current fixed tint ranges scaled by ambient busyness, and solve
     // conservatively against full-range custom backgrounds so >= 4.5:1 holds.
     const busy = getAmbientBusyness({

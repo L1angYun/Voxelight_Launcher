@@ -7,7 +7,9 @@ import { createLauncherI18n } from "../i18n";
 import { LauncherProvider, useLauncher } from "./controller/LauncherProvider";
 import { AppearanceProvider, defaultSystemAppearance, useAppearance } from "./AppearanceProvider";
 import { OvertureProvider } from "../visual/overture/OvertureProvider";
-import { GlassProvider } from "../visual/glass/GlassSystem";
+import { GlassProvider, setBackdropLuminanceProvider } from "../visual/glass/GlassSystem";
+import type { GlassRect } from "../visual/glass/types";
+import { getBackdropLuminanceRange } from "../visual/ambient/ambientController";
 import { mountCursorHalo } from "../visual/lattice/cursor";
 
 export function useSystemAppearance(): { value: SystemAppearance; resolved: boolean } {
@@ -113,7 +115,18 @@ function AppearanceBridge({ children }: { children?: ReactNode }) {
   );
 }
 
+// Text on glass is tinted against the worst backdrop under it: the ambient light,
+// the world band and a custom background, as the colour pipeline reports them.
+function ambientBackdropLuminance(rect: GlassRect) {
+  const range = getBackdropLuminanceRange({ left: rect.x, top: rect.y, width: rect.width, height: rect.height });
+  return { minLuminance: range.min, maxLuminance: range.max };
+}
+
 export function AppProviders({ children }: { children?: ReactNode }) {
+  useEffect(() => {
+    setBackdropLuminanceProvider(ambientBackdropLuminance);
+    return () => setBackdropLuminanceProvider(null);
+  }, []);
   return (
     <LauncherProvider>
       <AppearanceBridge>{children}</AppearanceBridge>
