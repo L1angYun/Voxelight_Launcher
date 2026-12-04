@@ -134,5 +134,10 @@
   },
   "importCurseforgeZip": "Импортировать ZIP с CurseForge",
   "curseforgeZipRequired": "Выберите ZIP-архив сборки CurseForge.",
-  "versionDirectoryTarget": "Выбранная версия ({{version}})"
+  "versionDirectoryTarget": "Выбранная версия ({{version}})",
+  "installModpackNamed": "Установить сборку {{name}}",
+  "modpackDestination": {
+    "title": "Устанавливается как новый экземпляр",
+    "note": "Сборка содержит свою версию игры, загрузчик и моды, поэтому не ставится в существующий экземпляр. Папку игры можно выбрать при установке."
+  }
 }

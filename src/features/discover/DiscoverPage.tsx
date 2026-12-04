@@ -7,6 +7,7 @@ import { useOverture } from "../../visual/overture/OvertureProvider";
 import { Button } from "../../components/ui/Button";
 import { Select } from "../../components/ui/Select";
 import { EmptyState } from "../../components/ui/Feedback";
+import { ErrorBanner } from "../../components/ui/ErrorSurface";
 import { ICON } from "../../design/icons";
 import { ProjectCard } from "./ProjectCard";
 import { ProjectDetailsDrawer } from "./ProjectDetailsDrawer";
@@ -87,7 +88,7 @@ export function DiscoverPage({ onDownloads }: { onDownloads?: () => void }) {
       action: next.retry ? { label: t("common:actions.retry"), onClick: next.retry } : undefined }),
   });
   const {
-    source, setSource, resourceType, setResourceType, query, setQuery, setSearch,
+    source, setSource, resourceType, setResourceType, query, setQuery, search, setSearch,
     sort, setSort, resources, loading, loadingMore, loadMore, loadMoreError, hasMore, total, focusId, clearFocus,
     stale, resultKey, error, selectedProject, details, detailsLoading, detailsError,
     versionsHasMore, versionsLoading, versionsError, loadMoreVersions,
@@ -116,7 +117,7 @@ export function DiscoverPage({ onDownloads }: { onDownloads?: () => void }) {
     : "";
   const activeFilters = [
     t("discover:filter.type", { value: t("discover:type." + resourceType) }),
-    context?.gameVersion ? t("discover:filter.gameVersion", { value: context.gameVersion }) : "",
+    context?.gameVersion && resourceType !== "modpack" ? t("discover:filter.gameVersion", { value: context.gameVersion }) : "",
     resourceType === "mod" && context?.loader ? t("discover:filter.loader", { value: loaderDisplayName(context.loader, t) }) : "",
     t("discover:filter.sort", { value: t("discover:sort." + sort) }),
   ].filter(Boolean);
@@ -133,7 +134,12 @@ export function DiscoverPage({ onDownloads }: { onDownloads?: () => void }) {
       <PageHeader title={t("discover:title")} description={t("discover:subtitle")} />
       <div className="vx-discover-workspace vx-workspace">
         <aside className="vx-discover-catalog" aria-label={t("discover:typeLabel")}>
-          <div className="vx-discover-destination vx-panel">
+          {resourceType === "modpack" ? (
+            <div className="vx-discover-destination vx-panel" data-modpack="">
+              <p className="vx-discover-destination__title"><Package size={ICON.md} aria-hidden="true" />{t("discover:modpackDestination.title")}</p>
+              <p className="vx-discover-destination__note">{t("discover:modpackDestination.note")}</p>
+            </div>
+          ) : <div className="vx-discover-destination vx-panel">
             <label className="vx-discover-target">
               <span><Download size={ICON.md} aria-hidden="true" />{t("discover:target")}</span>
               <Select aria-label={t("discover:target")} value={selectedInstance?.id ?? ""} onChange={(id) => {
@@ -150,7 +156,7 @@ export function DiscoverPage({ onDownloads }: { onDownloads?: () => void }) {
             </dl>
             {!selectedVersionId ? <Button variant="secondary" onClick={() => setCreating(true)}>{t("library:createInstance")}</Button> : null}
             {resourceType === "shader" ? <p className="vx-install-target__warning" role="note">{t("discover:installTarget.shaderWarning")}</p> : null}
-          </div>
+          </div>}
           <label className="vx-discover-source"><span>{t("discover:source")}</span>
             <Select
               aria-label={t("discover:source")}
@@ -197,7 +203,8 @@ export function DiscoverPage({ onDownloads }: { onDownloads?: () => void }) {
           </div>
           <LoadingStatus active={loading} className="vx-discover-feedback">{t("common:status.loading")}</LoadingStatus>
           <LatticePlaceholder active={loading && resources.length === 0} rows={4} variant="media" />
-          {error ? <p className="vx-discover-feedback vx-discover-feedback--error" role="alert">{errorText(error, t)}</p> : null}
+          {error ? <ErrorBanner className="vx-discover-error" message={errorText(error, t)}
+            actions={<Button size="sm" onClick={() => setSearch(search)} disabled={loading}>{t("common:actions.retry")}</Button>} /> : null}
           {!loading && !error && resources.length === 0 ? <EmptyState graphic="blueprint" title={t("discover:noResults")} description={t("discover:noResultsDescription")} /> : null}
           <SectionPanel selectionKey={resultKey} className="vx-project-grid" aria-busy={loading} inert={loading || stale}>
             {resources.map((project) => <ProjectCard key={source + "-" + project.project_id} project={project} targetName={targetName} gameVersion={context?.gameVersion} targetLoader={context ? context.loader : undefined} instances={fittableInstances} selected={selectedProject?.project_id === project.project_id} onOpen={() => void loadProject(project)} onInstall={() => void installProject(project)} />)}
@@ -207,7 +214,8 @@ export function DiscoverPage({ onDownloads }: { onDownloads?: () => void }) {
               {hasMore ? <Button variant="secondary" onClick={() => void loadMore()} disabled={loadingMore}>
                 {loadingMore ? t("common:status.loading") : t("discover:loadMore")}
               </Button> : null}
-              {loadMoreError ? <p className="vx-discover-feedback vx-discover-feedback--error" role="alert">{errorText(loadMoreError, t)}</p> : null}
+              {loadMoreError ? <ErrorBanner className="vx-discover-error" message={errorText(loadMoreError, t)}
+                actions={<Button size="sm" onClick={() => void loadMore()} disabled={loadingMore}>{t("common:actions.retry")}</Button>} /> : null}
             </div>
           ) : null}
         </section>

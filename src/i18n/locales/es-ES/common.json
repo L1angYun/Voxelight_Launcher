@@ -52,5 +52,12 @@
     "mainNavigation": "Navegación principal",
     "windowControls": "Controles de ventana",
     "closeDialog": "Cerrar diálogo"
+  },
+  "errorPanel": {
+    "pageTitle": "No se pudo mostrar esta página",
+    "pageDescription": "Algo falló al mostrarla. Vuelve a intentarlo; si sigue pasando, copia los detalles del error e infórmanos.",
+    "details": "Detalles técnicos",
+    "copy": "Copiar detalles del error",
+    "copied": "Copiado"
   }
 }

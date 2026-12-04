@@ -378,3 +378,11 @@ it("falls back to the source default when the current sort is unsupported", asyn
   await flush();
   expect(lastSearch()).toEqual(["search_curseforge", expect.objectContaining({ sort: "downloads" })]);
 });
+
+it("does not filter modpacks by the target instance's game version", async () => {
+  await render();
+  await act(async () => current.setResourceType("modpack"));
+  await flush();
+  const [, args] = lastSearch()!;
+  expect(args).toEqual(expect.objectContaining({ resourceType: "modpack", gameVersion: undefined, loader: undefined }));
+});

@@ -2,6 +2,7 @@
   "title": "Library",
   "subtitle": "{{count}} instances",
   "gameFolder": "Game folder",
+  "installFolder": "Install into game folder",
   "runtimeSummary": "Game version {{version}}, loader {{loader}}",
   "showMore": "Show {{count}} more ({{remaining}} remaining)",
   "search": "Search instances",

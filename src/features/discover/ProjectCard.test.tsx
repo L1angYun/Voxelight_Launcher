@@ -229,3 +229,13 @@ it("shows how many local instances fit a search result card and omits it for mod
   await render(false, { ...project, loaders: ["fabric"] }, "1.21.1", "fabric", []);
   expect(container.querySelector(".vx-project-card__fits")).toBeNull();
 });
+
+it("shows no target compatibility or fitting instances on a modpack, which installs as a new instance", async () => {
+  const modpack: ResourceProject = { ...project, project_type: "modpack", title: "Fixture pack", versions: ["1.20.1"] };
+  const fitting: FittableInstance = { id: "a", name: "World A", versionId: "1.20.1", gameVersion: "1.20.1", loader: null } as FittableInstance;
+  await render(false, modpack, "1.21.1", "fabric", [fitting]);
+  expect(container.querySelector(".vx-project-card__compatibility")).toBeNull();
+  expect(container.querySelector(".vx-project-card__fits")).toBeNull();
+  const install = Array.from(container.querySelectorAll("button")).find(button => button.textContent === "Install")!;
+  expect(install.getAttribute("aria-label")).toBe("Install modpack Fixture pack");
+});

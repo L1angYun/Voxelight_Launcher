@@ -1,108 +1,151 @@
-/* P15: Optical prism & voxel frost framing for critical error surfaces without compromising copy contrast. */
+/* Error surfaces. A page-level failure is a calm panel; a failed request inside
+   a working page is a banner with the next step beside it. */
 @layer primitives {
-.vx-error-surface {
-  position: relative;
-  isolation: isolate;
-}
-
-.vx-error-surface__prism {
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  pointer-events: none;
-  border-radius: var(--radius-md);
-}
-
-.vx-error-surface__prism::before,
-.vx-error-surface__prism::after {
-  position: absolute;
-  inset: 0;
-  border-radius: var(--radius-md);
-  opacity: var(--opacity-decor);
-  pointer-events: none;
-  content: "";
-  transition:
-    transform var(--duration-normal) var(--ease-out),
-    opacity var(--duration-normal) var(--ease-out);
-}
-
-.vx-error-surface__prism::before {
-  border: 1px solid var(--danger-border);
-  transform: translate(-2px, -2px);
-}
-
-.vx-error-surface__prism::after {
-  border: 1px solid var(--info-border);
-  transform: translate(2px, 2px);
-}
-
-.vx-error-surface[data-retrying="true"] .vx-error-surface__prism::before,
-.vx-error-surface[data-retrying="true"] .vx-error-surface__prism::after {
-  transform: translate(0, 0);
-  opacity: 0;
-}
-
-.vx-error-surface__frost {
-  position: absolute;
-  top: var(--space-2);
-  right: var(--space-2);
-  z-index: 0;
-  width: var(--space-5);
-  height: var(--space-5);
-  color: var(--info);
-  opacity: var(--opacity-decor-faint);
-  pointer-events: none;
-}
-
-.vx-error-surface__content {
-  position: relative;
-  z-index: 1;
-  min-width: 0;
-  width: 100%;
-}
-
-.vx-bootstrap-error .vx-error-surface__content {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-4);
-}
-
-.vx-page-error .vx-error-surface__content {
+.vx-error-panel {
   display: grid;
-  gap: var(--space-3);
+  min-height: calc(100dvh - var(--shell-height));
+  place-items: center;
+  padding: var(--space-7) var(--space-5);
+}
+
+.vx-error-panel__card {
+  display: grid;
   justify-items: start;
+  gap: var(--space-3);
+  inline-size: min(100%, var(--dialog-width));
+  padding: var(--space-6);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--surface-panel);
+  box-shadow: var(--shadow-3);
+}
+
+.vx-error-panel__icon,
+.vx-error-banner__icon {
+  display: inline-grid;
+  place-items: center;
+  color: var(--danger);
+}
+
+.vx-error-panel__icon {
+  inline-size: var(--control-md);
+  block-size: var(--control-md);
+  margin-block-end: var(--space-1);
+  border-radius: var(--radius-pill);
+  background: var(--danger-soft);
+}
+
+.vx-error-panel__icon svg { inline-size: var(--icon-lg); block-size: var(--icon-lg); }
+.vx-error-banner__icon svg { inline-size: var(--icon-md); block-size: var(--icon-md); }
+
+.vx-error-panel__title {
+  margin: 0;
+  color: var(--text-primary);
+  font: var(--type-title);
+  letter-spacing: 0;
+  text-wrap: balance;
+}
+
+.vx-error-panel__description {
+  max-inline-size: var(--measure-prose);
+  margin: 0;
+  color: var(--text-secondary);
+  font: var(--type-body);
+  text-wrap: pretty;
+}
+
+.vx-error-panel__details {
+  inline-size: 100%;
+  color: var(--text-secondary);
+  font: var(--type-meta);
+}
+
+.vx-error-panel__details > summary {
+  inline-size: fit-content;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.vx-error-panel__details > code {
+  display: block;
+  max-block-size: calc(var(--space-8) * 2);
+  overflow: auto;
+  margin-block-start: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface-sunken);
+  color: var(--text-secondary);
+  font: var(--type-code);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.vx-error-panel__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-block-start: var(--space-2);
+}
+
+.vx-error-banner {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--danger-border);
+  border-radius: var(--radius-md);
+  background: var(--danger-soft);
+}
+
+.vx-error-banner__text {
+  display: grid;
+  gap: var(--space-1);
+  min-inline-size: 0;
+}
+
+.vx-error-banner__message,
+.vx-error-banner__hint {
+  margin: 0;
+  text-wrap: pretty;
+}
+
+.vx-error-banner__message {
+  color: var(--text-primary);
+  font: var(--type-body);
+}
+
+/* Secondary text on the tinted surface takes the surface's hue, not a grey. */
+.vx-error-banner__hint {
+  color: color-mix(in oklab, var(--text-primary) 76%, var(--danger));
+  font: var(--type-meta);
+}
+
+.vx-error-banner__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-2);
 }
 }
 
 @layer overrides {
-[data-effects="lite"] .vx-error-surface__prism::before,
-[data-effects="lite"] .vx-error-surface__prism::after,
-[data-motion="static"] .vx-error-surface__prism::before,
-[data-motion="static"] .vx-error-surface__prism::after,
-[data-reduced-motion="true"] .vx-error-surface__prism::before,
-[data-reduced-motion="true"] .vx-error-surface__prism::after {
-  transform: none;
-  transition: none;
-}
-
-[data-high-contrast="true"] .vx-error-surface__prism,
-[data-high-contrast="true"] .vx-error-surface__frost {
-  display: none;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .vx-error-surface__prism::before,
-  .vx-error-surface__prism::after {
-    transform: none;
-    transition: none;
-  }
+[data-high-contrast="true"] .vx-error-banner,
+[data-high-contrast="true"] .vx-error-panel__card {
+  border-color: var(--text-primary);
 }
 
 @media (forced-colors: active) {
-  .vx-error-surface__prism,
-  .vx-error-surface__frost {
-    display: none;
+  .vx-error-banner,
+  .vx-error-panel__card {
+    border-color: CanvasText;
+  }
+
+  .vx-error-panel__icon,
+  .vx-error-banner__icon {
+    color: CanvasText;
+    forced-color-adjust: none;
   }
 }
 }

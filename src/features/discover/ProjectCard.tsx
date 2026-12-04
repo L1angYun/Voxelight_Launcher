@@ -39,6 +39,8 @@ export function ProjectCard({ project, targetName, gameVersion, targetLoader, in
   const [focused, setFocused] = useState(false);
   const titleId = useId();
   const installLabel = t("discover:install");
+  // A modpack installs as a new instance, so no target version or fitting instance applies.
+  const isModpack = project.project_type === "modpack";
   // A mod never works on a vanilla target, whatever its game versions say.
   const cannotLoadMods = project.project_type === "mod" && targetLoader !== undefined && (!targetLoader || targetLoader.toLowerCase() === "vanilla");
   const compatible = gameVersion && !cannotLoadMods ? project.versions.includes(gameVersion) : false;
@@ -68,11 +70,11 @@ export function ProjectCard({ project, targetName, gameVersion, targetLoader, in
         <p className="vx-project-card__description">{project.description || t("discover:noDescription")}</p>
         <div className="vx-project-card__meta">
           <span className="vx-project-card__downloads" title={t("downloads:title")}><ArrowDownToLine size={ICON.xs} aria-hidden="true" />{formatNumber(project.downloads, i18n.language, { notation: "compact" })}</span>
-          {gameVersion ? <span className="vx-project-card__compatibility" data-compatible={compatible ? "true" : "false"}>
+          {gameVersion && !isModpack ? <span className="vx-project-card__compatibility" data-compatible={compatible ? "true" : "false"}>
             {compatible ? <CircleCheck size={ICON.xs} aria-hidden="true" /> : null}
             {compatibilityText}
           </span> : null}
-          {fittingInstances.length > 0 ? (
+          {fittingInstances.length > 0 && !isModpack ? (
             <span className="vx-project-card__fits" data-fits="true" title={fittingTitle}>
               {t("discover:fits.count", { count: fittingInstances.length })}
             </span>
@@ -80,7 +82,7 @@ export function ProjectCard({ project, targetName, gameVersion, targetLoader, in
         </div>
       </div>
       <div className="vx-project-card__actions">
-        <Button variant="secondary" size="sm" icon={<Download size={ICON.sm} />} aria-label={t("discover:installTarget.installInto", { name: targetName })} onClick={onInstall}>{installLabel}</Button>
+        <Button variant="secondary" size="sm" icon={<Download size={ICON.sm} />} aria-label={isModpack ? t("discover:installModpackNamed", { name: project.title }) : t("discover:installTarget.installInto", { name: targetName })} onClick={onInstall}>{installLabel}</Button>
         <Button variant="ghost" size="sm" className="vx-project-card__details" icon={<PanelRight size={ICON.sm} />} aria-current={selected || undefined} onClick={onOpen}>{t("discover:details")}</Button>
       </div>
     </article>

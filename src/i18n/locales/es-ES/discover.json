@@ -128,5 +128,10 @@
   },
   "importCurseforgeZip": "Importar un ZIP de CurseForge en su lugar",
   "curseforgeZipRequired": "Elige un archivo ZIP de modpack de CurseForge.",
-  "versionDirectoryTarget": "Versión seleccionada ({{version}})"
+  "versionDirectoryTarget": "Versión seleccionada ({{version}})",
+  "installModpackNamed": "Instalar el modpack {{name}}",
+  "modpackDestination": {
+    "title": "Se instala como una instancia nueva",
+    "note": "Un modpack trae su propia versión del juego, cargador y mods, así que no se instala en una instancia existente. Eliges la carpeta del juego al instalarlo."
+  }
 }

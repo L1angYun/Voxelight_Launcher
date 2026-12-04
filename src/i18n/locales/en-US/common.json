@@ -52,5 +52,12 @@
     "mainNavigation": "Main navigation",
     "windowControls": "Window controls",
     "closeDialog": "Close dialog"
+  },
+  "errorPanel": {
+    "pageTitle": "This page couldn't be shown",
+    "pageDescription": "Something went wrong while showing it. Try again; if it keeps happening, copy the error details and report them.",
+    "details": "Technical details",
+    "copy": "Copy error details",
+    "copied": "Copied"
   }
 }

@@ -52,5 +52,12 @@
     "mainNavigation": "メインナビゲーション",
     "windowControls": "ウィンドウ操作",
     "closeDialog": "ダイアログを閉じる"
+  },
+  "errorPanel": {
+    "pageTitle": "このページを表示できません",
+    "pageDescription": "表示中にエラーが発生しました。もう一度お試しください。繰り返し起きる場合は、エラー情報をコピーして報告してください。",
+    "details": "技術的な詳細",
+    "copy": "エラー情報をコピー",
+    "copied": "コピーしました"
   }
 }

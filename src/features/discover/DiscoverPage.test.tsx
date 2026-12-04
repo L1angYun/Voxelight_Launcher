@@ -519,6 +519,41 @@ describe("DiscoverPage", () => {
     expect(commandMock.mock.calls.some(([name]) => name === "import_modpack")).toBe(false);
   });
 
+  it("treats a modpack as a new instance and installs it into the chosen game folder", async () => {
+    const pack = { ...project, project_type: "modpack", project_id: "pack-fixture", title: "Example Modrinth pack" };
+    searchMock.mockResolvedValue(searchPage([pack], 1));
+    const active = "C:/Games/Main/.minecraft";
+    mockLauncher.data.config.gameDirectory = active;
+    mockLauncher.data.config.gameFolders = [
+      { path: active, label: "Main", active: true },
+      { path: "D:/Games/Second/.minecraft", label: "Second", active: false },
+    ];
+    const dispatch = commandMock.getMockImplementation()!;
+    commandMock.mockImplementation(async (name, args) => {
+      if (name === "list_modpack_versions") return [{ id: "online-v1", name: "Version 1", versionNumber: "1.0", gameVersions: ["1.20.1"], loaders: ["fabric"], datePublished: "2026-01-01" }];
+      if (name === "install_modrinth_modpack") return { instance: mockLauncher.data.instances[0], warnings: [] };
+      if (name === "set_active_game_folder") return { ...mockLauncher.data.config, gameDirectory: "D:/Games/Second/.minecraft" };
+      if (name === "list_versions") return mockLauncher.manifest;
+      return dispatch(name, args);
+    });
+    await render();
+    await act(async () => container.querySelector<HTMLButtonElement>('#discover-type-modpack')!.click());
+    // No install target applies: the sidebar explains that a modpack becomes its own instance.
+    expect(container.querySelector(".vx-discover-target")).toBeNull();
+    expect(container.querySelector(".vx-discover-destination[data-modpack]")?.textContent).toContain("安装为新的实例");
+    expect(searchMock).toHaveBeenLastCalledWith("search_modrinth", expect.objectContaining({ resourceType: "modpack", gameVersion: undefined }));
+    const card = container.querySelector('[data-project-id="pack-fixture"]')!;
+    await act(async () => (card.querySelector('.vx-project-card__actions button:first-child') as HTMLButtonElement).click());
+    const folder = document.querySelector<HTMLButtonElement>('.vx-create-dialog [aria-label="安装到游戏文件夹"]')!;
+    expect(folder).not.toBeNull();
+    await act(async () => folder.click());
+    await act(async () => document.querySelector<HTMLElement>('[role="option"][data-value="D:/Games/Second/.minecraft"]')!.click());
+    await act(async () => container.querySelector<HTMLButtonElement>('.vx-create-dialog .vx-dialog__footer button')!.click());
+    const names = commandMock.mock.calls.map(([name]) => name);
+    expect(commandMock).toHaveBeenCalledWith("set_active_game_folder", { path: "D:/Games/Second/.minecraft" });
+    expect(names.indexOf("set_active_game_folder")).toBeLessThan(names.indexOf("install_modrinth_modpack"));
+  });
+
   it("introduces discovery with its localized page description and matching flat destination/source controls", async () => {
     await render();
     expect(container.querySelector(".vx-page-header__text p")?.textContent).toBe("查找与当前实例兼容的内容。");

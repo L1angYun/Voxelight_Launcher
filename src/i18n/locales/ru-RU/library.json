@@ -2,6 +2,7 @@
   "title": "Библиотека",
   "subtitle": "Экземпляров: {{count}}",
   "gameFolder": "Папка игры",
+  "installFolder": "Папка игры для установки",
   "runtimeSummary": "Версия игры {{version}}, загрузчик {{loader}}",
   "showMore": "Показать ещё {{count}} (осталось: {{remaining}})",
   "search": "Поиск экземпляров",

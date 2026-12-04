@@ -125,5 +125,10 @@
   },
   "importCurseforgeZip": "改为导入 CurseForge ZIP",
   "curseforgeZipRequired": "请选择 CurseForge 整合包 ZIP 文件。",
-  "versionDirectoryTarget": "所选版本（{{version}}）"
+  "versionDirectoryTarget": "所选版本（{{version}}）",
+  "installModpackNamed": "安装整合包 {{name}}",
+  "modpackDestination": {
+    "title": "安装为新的实例",
+    "note": "整合包自带游戏版本、加载器和模组，因此不会装进现有实例。安装时可以选择游戏文件夹。"
+  }
 }

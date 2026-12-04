@@ -6,7 +6,7 @@ export function StorageRecoveryNotice({ storage }: { storage: NonNullable<Bootst
   const recovery = storage.recovery;
   if (!recovery) return null;
   return (
-    <aside className="vx-bootstrap-error vx-panel" role="alert">
+    <aside className="vx-storage-notice vx-panel" role="alert">
       <strong>{t("shell:storage.fallbackTitle")}</strong>
       <p>{t(`shell:storage.reason.${recovery.reason}`)}</p>
       <p className="vx-path">{t("shell:storage.activeDirectory", { path: storage.activeDirectory })}</p>

@@ -28,7 +28,7 @@ import { ConfirmProvider } from "../components/ui/ConfirmDialog";
 import { LauncherUpdateProvider, UpdateNoticeBridge } from "../features/updates/LauncherUpdates";
 import { LoadingStatus } from "../components/ui/LoadingStatus";
 import { Button } from "../components/ui/Button";
-import { ErrorSurface } from "../components/ui/ErrorSurface";
+import { ErrorBanner } from "../components/ui/ErrorSurface";
 import { WindowRim } from "../components/ui/WindowRim";
 import { StorageRecoveryNotice } from "./StorageRecoveryNotice";
 import { PageErrorBoundary } from "./PageErrorBoundary";
@@ -409,16 +409,19 @@ function AppShellContent() {
         /> : null}
         {shellReady ? <main ref={mainRef} id="main-content" className="vx-app-main" data-current-page={page} tabIndex={-1} inert={scenicActive}>
           {data.storage?.recovery ? <StorageRecoveryNotice storage={data.storage} /> : null}
-          {bootstrapFailed ? <ErrorSurface variant="offline" className="vx-bootstrap-error vx-panel" role="alert"><p>{t("common:errors.bootstrapFailed")}</p>
-            <Button onClick={() => void run("bootstrap", reload)}>{t("common:actions.retry")}</Button></ErrorSurface> : null}
+          {bootstrapFailed ? <ErrorBanner className="vx-bootstrap-error" message={t("common:errors.bootstrapFailed")}
+            actions={<Button size="sm" onClick={() => void run("bootstrap", reload)}>{t("common:actions.retry")}</Button>} /> : null}
           <AnimatePresence mode="wait" initial={false} custom={direction}
             onExitComplete={() => mainRef.current?.scrollTo({ top: 0, behavior: "auto" })}>
           <PageStage key={visit} page={page} direction={direction} firstHome={page === "home" && !hasLeftHome.current}>
           <PageErrorBoundary
             page={page}
-            title={t("common:errors.internalUnexpected")}
-            description={t("common:errors.missing")}
+            title={t("common:errorPanel.pageTitle")}
+            description={t("common:errorPanel.pageDescription")}
             retryLabel={t("common:actions.retry")}
+            detailsLabel={t("common:errorPanel.details")}
+            copyLabel={t("common:errorPanel.copy")}
+            copiedLabel={t("common:errorPanel.copied")}
           >
             {page === "home" ? <HomePage returning={hasLeftHome.current} onCommitted={() => setHomeCommitted(true)} /> : null}
             {page === "library" ? <LibraryPage navResetTick={navResetTick} /> : null}

@@ -2,6 +2,7 @@
   "title": "游戏库",
   "subtitle": "{{count}} 个实例",
   "gameFolder": "游戏文件夹",
+  "installFolder": "安装到游戏文件夹",
   "runtimeSummary": "游戏版本 {{version}}，加载器 {{loader}}",
   "showMore": "再显示 {{count}} 项（剩余 {{remaining}} 项）",
   "search": "搜索实例",

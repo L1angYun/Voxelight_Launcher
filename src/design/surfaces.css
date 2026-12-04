@@ -60,8 +60,11 @@
 }
 [data-effects="lite"] .vx-dialog { transform: none; }
 .vx-bootstrap-state { min-height: calc(100dvh - var(--shell-height)); display: grid; align-content: center; justify-items: start; padding: var(--space-7); gap: var(--space-4); }
-.vx-bootstrap-error { margin: var(--space-4) var(--space-6); padding: var(--space-4); display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); }
-.vx-bootstrap-error p { color: var(--danger); }
+.vx-bootstrap-error { margin: var(--space-4) var(--space-6); }
+.vx-storage-notice { display: grid; gap: var(--space-2); margin: var(--space-4) var(--space-6); padding: var(--space-4); }
+.vx-storage-notice strong { color: var(--text-primary); font-weight: var(--weight-strong); }
+.vx-storage-notice p { margin: 0; color: var(--text-secondary); font: var(--type-body); }
+
 @media(max-width: 760px) {
 .vx-workspace { grid-template-columns: minmax(0,1fr); }
 }
@@ -100,7 +103,8 @@
     display: grid;
     gap: var(--space-5);
   }
-.vx-form-stack input { width: 100%; }
+/* Text-like fields fill the stack; checkboxes and radios keep their own size. */
+.vx-form-stack input:not([type="checkbox"], [type="radio"]) { width: 100%; }
 .vx-form-stack textarea {
     width: 100%;
     resize: vertical;

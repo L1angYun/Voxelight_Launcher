@@ -2,6 +2,7 @@
   "title": "Biblioteca",
   "subtitle": "{{count}} instancias",
   "gameFolder": "Carpeta del juego",
+  "installFolder": "Carpeta de juego de destino",
   "runtimeSummary": "Versión del juego {{version}}, cargador {{loader}}",
   "showMore": "Mostrar {{count}} más (quedan {{remaining}})",
   "search": "Buscar instancias",

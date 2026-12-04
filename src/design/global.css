@@ -116,7 +116,7 @@ a { color: var(--accent-ink); text-underline-offset: 3px; }
 .vx-field > label { font: var(--type-label); color: var(--text-primary); }
 .vx-field > p { margin: 0; color: var(--text-tertiary); font: var(--type-meta); }
 .vx-field > p[role="alert"] { color: var(--danger); }
-.vx-field input, .vx-field select, .vx-field textarea { width: 100%; }
+.vx-field input:not([type="checkbox"], [type="radio"]), .vx-field select, .vx-field textarea { width: 100%; }
 /* Single focus ring: the border takes the accent and the ring hugs the field. */
 input:focus, select:focus, textarea:focus { border-color: var(--accent-indicator); box-shadow: var(--field-focus); outline: 2px solid transparent; outline-offset: -2px; }
 .vx-empty { display: grid; justify-items: start; gap: var(--space-3); padding: var(--space-6) 0; }

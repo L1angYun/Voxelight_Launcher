@@ -52,5 +52,12 @@
     "mainNavigation": "기본 탐색",
     "windowControls": "창 제어",
     "closeDialog": "대화 상자 닫기"
+  },
+  "errorPanel": {
+    "pageTitle": "이 페이지를 표시할 수 없습니다",
+    "pageDescription": "표시하는 중 오류가 발생했습니다. 다시 시도해 보세요. 계속 발생하면 오류 정보를 복사해 알려 주세요.",
+    "details": "기술 정보",
+    "copy": "오류 정보 복사",
+    "copied": "복사됨"
   }
 }

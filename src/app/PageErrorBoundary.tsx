@@ -3,13 +3,16 @@ import {
   type ErrorInfo,
   type ReactNode,
 } from "react";
-import { ErrorSurface } from "../components/ui/ErrorSurface";
+import { ErrorPanel } from "../components/ui/ErrorSurface";
 
 type PageErrorBoundaryProps = {
   page: string;
   title: string;
   description: string;
   retryLabel: string;
+  detailsLabel?: string;
+  copyLabel?: string;
+  copiedLabel?: string;
   children?: ReactNode;
 };
 
@@ -44,19 +47,18 @@ export class PageErrorBoundary extends Component<
   render() {
     if (this.state.message !== null) {
       return (
-        <ErrorSurface
-          as="section"
+        <ErrorPanel
           className="vx-page-error"
           data-page-error={this.props.page}
-          role="alert"
-        >
-          <h1>{this.props.title}</h1>
-          <p>{this.props.description}</p>
-          <code>{this.state.message}</code>
-          <button type="button" onClick={this.retry}>
-            {this.props.retryLabel}
-          </button>
-        </ErrorSurface>
+          title={this.props.title}
+          description={this.props.description}
+          details={this.state.message}
+          detailsLabel={this.props.detailsLabel}
+          retryLabel={this.props.retryLabel}
+          onRetry={this.retry}
+          copyLabel={this.props.copyLabel}
+          copiedLabel={this.props.copiedLabel}
+        />
       );
     }
 

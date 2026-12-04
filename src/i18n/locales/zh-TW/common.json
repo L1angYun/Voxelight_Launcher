@@ -52,5 +52,12 @@
     "mainNavigation": "主導覽",
     "windowControls": "視窗控制",
     "closeDialog": "關閉對話方塊"
+  },
+  "errorPanel": {
+    "pageTitle": "此頁面無法顯示",
+    "pageDescription": "頁面在顯示時出錯。可以重試；如果反覆出現，請複製錯誤資訊並回報。",
+    "details": "技術資訊",
+    "copy": "複製錯誤資訊",
+    "copied": "已複製"
   }
 }

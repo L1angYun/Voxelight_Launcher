@@ -163,39 +163,6 @@ input, textarea, [contenteditable="true"] { user-select: text; }
 .vx-page-stage { min-width: 0; min-height: calc(100dvh - var(--shell-height)); }
 .vx-page-stage[data-exiting="true"] { pointer-events: none; }
 .vx-launch-status[data-exiting="true"] { pointer-events: none; }
-.vx-page-error {
-  display: grid;
-  min-height: calc(100dvh - var(--shell-height));
-  place-content: center;
-  justify-items: start;
-  gap: var(--space-3);
-  max-width: var(--dialog-width-lg);
-  margin-inline: auto;
-  padding: var(--space-7) var(--space-5);
-}
-.vx-page-error h1 { margin: 0; color: var(--text-primary); font: var(--type-heading); letter-spacing: 0; }
-.vx-page-error p { max-width: var(--measure-prose); margin: 0; color: var(--text-secondary); font: var(--type-body); }
-.vx-page-error code {
-  max-width: min(680px, 80vw);
-  overflow-wrap: anywhere;
-  padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
-  background: var(--surface-sunken);
-  color: var(--text-secondary);
-  font: var(--type-code);
-  user-select: text;
-}
-.vx-page-error button {
-  min-height: var(--control-md);
-  padding: 0 var(--space-4);
-  border: 1px solid transparent;
-  border-radius: var(--radius-pill);
-  background: var(--accent);
-  color: var(--accent-foreground);
-  font: var(--type-button);
-}
-
 @media (hover: hover) and (pointer: fine) {
   .vx-floating-nav__item.is-hovered:hover { color: var(--text-primary); background-color: var(--fill-hover); }
   .vx-window-chrome__controls .vx-button:last-child:hover { color: var(--text-on-danger); background: var(--danger-fill); }

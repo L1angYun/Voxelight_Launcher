@@ -125,5 +125,10 @@
   },
   "importCurseforgeZip": "代わりに CurseForge ZIP をインポート",
   "curseforgeZipRequired": "CurseForge MODパックの ZIP ファイルを選択してください。",
-  "versionDirectoryTarget": "選択中のバージョン（{{version}}）"
+  "versionDirectoryTarget": "選択中のバージョン（{{version}}）",
+  "installModpackNamed": "MODパック {{name}} をインストール",
+  "modpackDestination": {
+    "title": "新しいインスタンスとしてインストール",
+    "note": "MODパックは独自のゲームバージョン、ローダー、MOD を持つため、既存のインスタンスには入りません。インストール時にゲームフォルダーを選べます。"
+  }
 }

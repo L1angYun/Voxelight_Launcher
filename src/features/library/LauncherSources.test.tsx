@@ -24,7 +24,7 @@ vi.mock("../../lib/launcher", async (importOriginal) => ({
 vi.mock("../../app/controller/LauncherProvider", () => ({
   useLauncher: () => ({
     busy: "",
-    data: { instances: [], installedVersions: [] },
+    data: { instances: [], installedVersions: [], config: { gameDirectory: "C:/Fixture/.minecraft", gameFolders: [] } },
     manifest: undefined,
     reload: vi.fn(async () => {}),
     selectInstance: vi.fn(),

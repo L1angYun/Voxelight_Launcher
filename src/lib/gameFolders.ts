@@ -28,10 +28,11 @@ export function gameFolderChoices(config: Config): GameFolderChoice[] {
   const choices: GameFolderChoice[] = [];
   for (const folder of config.gameFolders ?? []) {
     if (!folder.path || choices.some((choice) => sameGameFolderPath(choice.path, folder.path))) continue;
-    const label =
-      folder.label.trim() ||
-      folder.path.split(/[\\/]/).filter(Boolean).pop() ||
-      folder.path;
+    // Most game folders are named ".minecraft"; name the folder that holds it too.
+    const parts = folder.path.split(/[\\/]/).filter(Boolean);
+    const last = parts.at(-1);
+    const named = last && last.toLowerCase() === ".minecraft" && parts.length > 1 ? `${parts.at(-2)}/${last}` : last;
+    const label = folder.label.trim() || named || folder.path;
     choices.push({ path: folder.path, label });
   }
   if (config.gameDirectory && !choices.some((choice) => sameGameFolderPath(choice.path, config.gameDirectory))) {

@@ -52,5 +52,12 @@
     "mainNavigation": "主导航",
     "windowControls": "窗口控制",
     "closeDialog": "关闭对话框"
+  },
+  "errorPanel": {
+    "pageTitle": "此页面无法显示",
+    "pageDescription": "页面在显示时出错。可以重试；如果反复出现，请复制错误信息并反馈。",
+    "details": "技术信息",
+    "copy": "复制错误信息",
+    "copied": "已复制"
   }
 }

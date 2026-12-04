@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Check } from "lucide-react";
 import { ICON } from "../../design/icons";
 import { pickLauncherPath } from "../../lib/nativePaths";
-import { command, type Instance, type RemoteVersion, type ResourceProject, type ResourceSource, type VersionManifest } from "../../lib/launcher";
+import { command, type Config, type Instance, type RemoteVersion, type ResourceProject, type ResourceSource, type VersionManifest } from "../../lib/launcher";
 import { useLauncher } from "../../app/controller/LauncherProvider";
 import { droppedFileName, useFileDrop } from "../../app/FileDropContext";
 import { Button } from "../../components/ui/Button";
@@ -18,6 +18,7 @@ import { OptifineManualHint } from "./OptifineManualHint";
 import type { Loader, LoaderResult, LoaderVersion, ModpackVersion, PackResult } from "./types";
 import { formatDate } from "../../i18n/format";
 import { catalogVersions, categoryCounts, VERSION_CATEGORIES, VERSION_SORTS, visibleVersions, type VersionCategory, type VersionSort } from "./versionCatalog";
+import { gameFolderChoices, sameGameFolderPath } from "../../lib/gameFolders";
 import "./create-instance.css";
 
 export function CreateInstanceDialog({
@@ -65,6 +66,9 @@ export function CreateInstanceDialog({
   const [curseforgeKey, setCurseforgeKey] = useState("");
   const [packChoice, setPackChoice] = useState<{ key: string; versions: ModpackVersion[]; selected: string }>({ key: "", versions: [], selected: "" });
   const [includeOptional, setIncludeOptional] = useState(false);
+  // Where the new instance goes. Only shown when more than one game folder is set up.
+  const folders = useMemo(() => gameFolderChoices(data.config), [data.config]);
+  const [targetFolder, setTargetFolder] = useState(data.config.gameDirectory);
   const [error, setError] = useState("");
   const [manifestState, setManifestState] = useState<"idle" | "pending" | "ready" | "failed">("idle");
   const [loaderFailure, setLoaderFailure] = useState("");
@@ -162,6 +166,7 @@ export function CreateInstanceDialog({
     setDroppedPackPath(initialPackPath ?? null);
     setInstanceName(projectName ?? "");
     setNameEdited(false);
+    setTargetFolder(data.config.gameDirectory);
     setError("");
     // A reopened dialog starts without the last search; the type and order stay.
     setVersionQuery("");
@@ -254,6 +259,7 @@ export function CreateInstanceDialog({
     event.preventDefault();
     if (busy || !validSelection) return;
     await run("instance.install", async () => {
+      await enterTargetFolder();
       const instance = await command<Instance>("create_game_instance", {
         name: instanceName.trim() || undefined,
         gameVersion: chosenVersion,
@@ -267,12 +273,20 @@ export function CreateInstanceDialog({
     });
   }
 
+  /** Installs go into the active game folder, so a different target becomes active first. */
+  async function enterTargetFolder() {
+    if (!targetFolder || sameGameFolderPath(targetFolder, data.config.gameDirectory)) return;
+    await command<Config>("set_active_game_folder", { path: targetFolder });
+    await reload();
+  }
+
   async function importOptifineJar() {
     if (busy) return;
     setError("");
     await run("instance.install", async () => {
       const path = await pickLauncherPath("optifineInstaller");
       if (!path) return;
+      await enterTargetFolder();
       const installed = await command<LoaderResult>("install_optifine_installer", {
         path,
         expectedGameVersion: chosenVersion || undefined,
@@ -298,6 +312,7 @@ export function CreateInstanceDialog({
       if (!path) return;
       if (preselected) setDroppedPackPath(null);
       if (project && packSource === "curseforge" && !/\.zip$/i.test(path)) { setError(t("discover:curseforgeZipRequired")); return; }
+      await enterTargetFolder();
       const result = await command<PackResult>("import_modpack", {
         path,
         name: instanceName.trim() || undefined,
@@ -316,6 +331,7 @@ export function CreateInstanceDialog({
     if (!isOpen || busy || !project || packState !== "ready" || !validPackVersion || !instanceName.trim()) return;
     const name = instanceName.trim();
     await run("instance.modpack", async () => {
+      await enterTargetFolder();
       let result: PackResult;
       if (packSource === "curseforge") {
         result = await command<PackResult>("install_curseforge_modpack", {
@@ -337,6 +353,16 @@ export function CreateInstanceDialog({
     });
   }
 
+  const folderField = folders.length > 1 ? (
+    <Field label={t("library:installFolder")} htmlFor={`${modeId}-create-folder`}>
+      <Select id={`${modeId}-create-folder`} aria-label={t("library:installFolder")} value={targetFolder} onChange={setTargetFolder}
+        disabled={busy !== ""} options={folders.map((folder) => ({
+          value: folder.path,
+          label: folder.label,
+          metadata: folder.label === folder.path ? undefined : folder.path,
+        }))} />
+    </Field>
+  ) : null;
   const title = mode === "modpack" ? t("library:installModpack") : mode === "import" ? t("library:importPack") : t("library:createInstance");
   const packInstallDisabled = busy !== "" || packState !== "ready" || !validPackVersion || !instanceName.trim();
   return (
@@ -427,6 +453,7 @@ export function CreateInstanceDialog({
           </div>
           </div>
           <Field label={t("library:instanceNameOptional")} htmlFor={`${modeId}-create-instance-name`}><input id={`${modeId}-create-instance-name`} maxLength={64} value={instanceName} onChange={(event) => setInstanceName(event.target.value)} placeholder={t("library:instanceNamePlaceholder")} /></Field>
+          {folderField}
         </form>
       ) : null}
       {mode === "import" ? (
@@ -438,6 +465,7 @@ export function CreateInstanceDialog({
             </div>
           ) : null}
           <Field label={t("library:instanceNameOptional")} htmlFor={`${modeId}-create-instance-name`}><input id={`${modeId}-create-instance-name`} maxLength={80} value={instanceName} onChange={(event) => setInstanceName(event.target.value)} placeholder={t("library:instanceNamePlaceholder")} /></Field>
+          {folderField}
           <Field label={t("library:curseforgeKeyOptional")} htmlFor={`${modeId}-create-curseforge-key`}><input id={`${modeId}-create-curseforge-key`} type="password" autoComplete="off" value={curseforgeKey} onChange={(event) => setCurseforgeKey(event.target.value)} /></Field>
           <p className="vx-muted">{t("library:importHint")}</p>
           {onImportFromLauncher ? (
@@ -458,6 +486,7 @@ export function CreateInstanceDialog({
             <span role={packState === "failed" ? "alert" : "status"}>{t(packState === "failed" ? "library:createMetadata.failedPack" : "library:createMetadata.emptyPack")}</span>
             {retry(() => retryPack(value => value + 1))}</div> : null}
           <Field label={t("library:instanceName")} htmlFor={`${modeId}-create-instance-name`}><input id={`${modeId}-create-instance-name`} required maxLength={80} value={instanceName} onChange={(event) => setInstanceName(event.target.value)} /></Field>
+          {folderField}
           <label className="vx-check-row"><input type="checkbox" checked={includeOptional} onChange={(event) => setIncludeOptional(event.target.checked)} /> {t("library:includeOptional")}</label>
         </form>
       ) : null}

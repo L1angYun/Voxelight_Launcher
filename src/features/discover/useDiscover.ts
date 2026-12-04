@@ -53,7 +53,8 @@ async function fetchSearchPage(request: {
   const args = {
     query: request.query,
     resourceType: request.resourceType,
-    gameVersion: request.context?.gameVersion,
+    // A modpack brings its own game version and loader; the target instance does not filter it.
+    gameVersion: request.resourceType === "modpack" ? undefined : request.context?.gameVersion,
     loader: request.resourceType === "mod" ? request.context?.loader ?? undefined : undefined,
     offset: request.offset,
     limit: request.limit,
