@@ -3,6 +3,7 @@
   "subtitle": "{{count}} instances",
   "gameFolder": "Game folder",
   "installFolder": "Install into game folder",
+  "installStarted": "Installing {{name}}. You can follow the progress in Downloads.",
   "runtimeSummary": "Game version {{version}}, loader {{loader}}",
   "showMore": "Show {{count}} more ({{remaining}} remaining)",
   "search": "Search instances",

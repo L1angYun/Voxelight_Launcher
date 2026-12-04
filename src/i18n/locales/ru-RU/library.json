@@ -3,6 +3,7 @@
   "subtitle": "Экземпляров: {{count}}",
   "gameFolder": "Папка игры",
   "installFolder": "Папка игры для установки",
+  "installStarted": "Устанавливается {{name}}. Ход установки можно посмотреть в разделе «Загрузки».",
   "runtimeSummary": "Версия игры {{version}}, загрузчик {{loader}}",
   "showMore": "Показать ещё {{count}} (осталось: {{remaining}})",
   "search": "Поиск экземпляров",

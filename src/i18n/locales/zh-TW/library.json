@@ -3,6 +3,7 @@
   "subtitle": "{{count}} 個實例",
   "gameFolder": "遊戲資料夾",
   "installFolder": "安裝到遊戲資料夾",
+  "installStarted": "正在安裝 {{name}}，可在「下載」中查看進度。",
   "runtimeSummary": "遊戲版本 {{version}}，載入器 {{loader}}",
   "showMore": "再顯示 {{count}} 項（剩餘 {{remaining}} 項）",
   "search": "搜尋實例",

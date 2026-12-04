@@ -408,8 +408,8 @@ function AppShellContent() {
             copyLabel={t("common:errorPanel.copy")}
             copiedLabel={t("common:errorPanel.copied")}
           >
-            {page === "home" ? <HomePage returning={hasLeftHome.current} onCommitted={() => setHomeCommitted(true)} /> : null}
-            {page === "library" ? <LibraryPage navResetTick={navResetTick} /> : null}
+            {page === "home" ? <HomePage returning={hasLeftHome.current} onCommitted={() => setHomeCommitted(true)} onDownloads={() => navigate("downloads", 1)} /> : null}
+            {page === "library" ? <LibraryPage navResetTick={navResetTick} onDownloads={() => navigate("downloads", 1)} /> : null}
             {page === "discover" ? <DiscoverPage onDownloads={() => navigate("downloads", 1)} /> : null}
             {page === "multiplayer" ? <MultiplayerPage /> : null}
             {page === "downloads" ? <DownloadsPage model={downloadTasks} onNavigate={navigate} /> : null}
@@ -496,6 +496,7 @@ function AppShellContent() {
           onOpenChange={(open) => { if (!open) setDroppedPackPath(null); }}
           initialMode="import"
           initialPackPath={droppedPackPath}
+          onDownloads={() => navigate("downloads", 1)}
           onInstalled={async (versionId, instanceId) => {
             await reload();
             if (instanceId) selectInstance(instanceId);

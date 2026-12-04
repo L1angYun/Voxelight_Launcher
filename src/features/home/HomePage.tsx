@@ -21,7 +21,7 @@ import { instanceSummary } from "./instanceSummary";
 import { useAddGameFolder } from "./useAddGameFolder";
 import "./home.css";
 
-export function HomePage({ returning = false, onCommitted }: { returning?: boolean; onCommitted?: () => void }) {
+export function HomePage({ returning = false, onCommitted, onDownloads }: { returning?: boolean; onCommitted?: () => void; onDownloads?: () => void }) {
   const { t } = useTranslation();
   const {
     data,
@@ -427,12 +427,12 @@ export function HomePage({ returning = false, onCommitted }: { returning?: boole
       <CreateInstanceDialog
         open={createOpen}
         onOpenChange={setCreateOpen}
-        onInstalled={installed}
+        onInstalled={installed} onDownloads={onDownloads}
       />
       <CreateInstanceDialog
         open={importOpen}
         onOpenChange={setImportOpen}
-        onInstalled={installed}
+        onInstalled={installed} onDownloads={onDownloads}
         initialMode="import"
       />
       <LauncherImportDialog

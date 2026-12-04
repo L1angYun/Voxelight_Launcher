@@ -41,7 +41,7 @@ import "./library-grid.css";
 
 const LIBRARY_BATCH = 48;
 
-export function LibraryPage({ navResetTick = 0 }: { navResetTick?: number }) {
+export function LibraryPage({ navResetTick = 0, onDownloads }: { navResetTick?: number; onDownloads?: () => void }) {
   const { t, i18n } = useTranslation();
   const { tier } = useMotionTier();
   const contentDuration = motionDuration(tier, "content");
@@ -471,12 +471,12 @@ export function LibraryPage({ navResetTick = 0 }: { navResetTick?: number }) {
       <CreateInstanceDialog
         open={createOpen}
         onOpenChange={setCreateOpen}
-        onInstalled={installed}
+        onInstalled={installed} onDownloads={onDownloads}
       />
       <CreateInstanceDialog
         open={importOpen}
         onOpenChange={setImportOpen}
-        onInstalled={installed}
+        onInstalled={installed} onDownloads={onDownloads}
         initialMode="import"
         onImportFromLauncher={() => {
           setImportOpen(false);

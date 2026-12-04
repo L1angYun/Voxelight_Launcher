@@ -3,6 +3,7 @@
   "subtitle": "{{count}} 件のインスタンス",
   "gameFolder": "ゲームフォルダー",
   "installFolder": "インストール先のゲームフォルダー",
+  "installStarted": "{{name}} をインストールしています。進行状況は「ダウンロード」で確認できます。",
   "runtimeSummary": "ゲームバージョン {{version}}、ローダー {{loader}}",
   "showMore": "さらに {{count}} 件表示（残り {{remaining}} 件）",
   "search": "インスタンスを検索",

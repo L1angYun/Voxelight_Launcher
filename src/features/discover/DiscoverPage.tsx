@@ -231,7 +231,7 @@ export function DiscoverPage({ onDownloads }: { onDownloads?: () => void }) {
         project={displayedModpack?.project}
         source={displayedModpack?.source}
         open={createOpen} onOpenChange={(open) => { if (!open) { closeModpack(); setCreating(false); } }}
-        onInstalled={installedWithOverture} />
+        onInstalled={installedWithOverture} onDownloads={onDownloads} />
     </PageShell>
   );
 }

@@ -3,6 +3,7 @@
   "subtitle": "인스턴스 {{count}}개",
   "gameFolder": "게임 폴더",
   "installFolder": "설치할 게임 폴더",
+  "installStarted": "{{name}} 설치 중입니다. 진행 상황은 다운로드에서 볼 수 있습니다.",
   "runtimeSummary": "게임 버전 {{version}}, 로더 {{loader}}",
   "showMore": "{{count}}개 더 보기({{remaining}}개 남음)",
   "search": "인스턴스 검색",

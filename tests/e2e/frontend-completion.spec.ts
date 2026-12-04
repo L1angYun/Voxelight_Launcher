@@ -237,9 +237,10 @@ test("completion: nested install feedback stays above the top dialog and closing
   const create = page.locator(".vx-create-dialog[open]");
   await expect(create).toBeVisible();
   await create.locator(".vx-dialog__footer").getByRole("button").click();
-  await expect(create.locator(".vx-toast[role=alert]")).toHaveCount(1);
-  await expect(page.locator(".vx-toast")).toHaveCount(1);
-  await create.locator("[data-dialog-close]").click();
+  // The install goes on in the background: the dialog closes at once, and the failure
+  // surfaces above the drawer that is still open.
+  await expect(page.locator(".vx-create-dialog[open]")).toHaveCount(0);
+  await expect(page.locator(".vx-toast[role=alert]")).toHaveCount(1);
   await writeFile(info.outputPath("nested-after-close.json"), JSON.stringify(await page.locator("dialog").evaluateAll((dialogs) => dialogs.map((dialog) => ({ open: (dialog as HTMLDialogElement).open, modal: dialog.matches(":modal"), className: dialog.className, hasToast: Boolean(dialog.querySelector(".vx-toast")) }))), null, 2));
   await expect(drawer.locator(".vx-toast[role=alert]")).toHaveCount(1);
   const closing = sampleDialog(page, ".vx-project-details", 220);

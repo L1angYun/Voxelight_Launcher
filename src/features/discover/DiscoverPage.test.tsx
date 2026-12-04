@@ -529,6 +529,30 @@ describe("DiscoverPage", () => {
     expect(commandMock.mock.calls.some(([name]) => name === "import_modpack")).toBe(false);
   });
 
+  it("closes the modpack dialog as soon as the install starts and points to Downloads", async () => {
+    const pack = { ...project, project_type: "modpack", project_id: "pack-fixture", title: "Example Modrinth pack" };
+    searchMock.mockResolvedValue(searchPage([pack], 1));
+    let finish!: (value: unknown) => void;
+    const dispatch = commandMock.getMockImplementation()!;
+    commandMock.mockImplementation(async (name, args) => {
+      if (name === "list_modpack_versions") return [{ id: "online-v1", name: "Version 1", versionNumber: "1.0", gameVersions: ["1.21.1"], loaders: ["fabric"], datePublished: "2026-01-01" }];
+      if (name === "install_modrinth_modpack") return new Promise((resolve) => { finish = resolve; });
+      if (name === "list_versions") return mockLauncher.manifest;
+      return dispatch(name, args);
+    });
+    await render();
+    await act(async () => container.querySelector<HTMLButtonElement>('#discover-type-modpack')!.click());
+    const card = container.querySelector('[data-project-id="pack-fixture"]')!;
+    await act(async () => (card.querySelector('.vx-project-card__actions button:first-child') as HTMLButtonElement).click());
+    await act(async () => container.querySelector<HTMLButtonElement>('.vx-create-dialog .vx-dialog__footer button')!.click());
+    // The pack is still downloading, but the dialog has closed and says where to follow it.
+    expect(commandMock).toHaveBeenCalledWith("install_modrinth_modpack", expect.objectContaining({ projectId: "pack-fixture" }));
+    expect(container.querySelector(".vx-create-dialog")?.hasAttribute("open")).toBe(false);
+    expect(document.body.textContent).toContain("正在安装 Example Modrinth pack");
+    await act(async () => finish({ instance: mockLauncher.data.instances[0], warnings: [] }));
+    expect(container.querySelector(".vx-create-dialog")?.hasAttribute("open")).toBe(false);
+  });
+
   it("treats a modpack as a new instance and installs it into the chosen game folder", async () => {
     const pack = { ...project, project_type: "modpack", project_id: "pack-fixture", title: "Example Modrinth pack" };
     searchMock.mockResolvedValue(searchPage([pack], 1));

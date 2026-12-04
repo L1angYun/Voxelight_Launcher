@@ -7,6 +7,7 @@ import { command, type Config, type Instance, type RemoteVersion, type ResourceP
 import { useLauncher } from "../../app/controller/LauncherProvider";
 import { droppedFileName, useFileDrop } from "../../app/FileDropContext";
 import { Button } from "../../components/ui/Button";
+import { useToast } from "../../components/ui/ToastProvider";
 import { Dialog } from "../../components/ui/Dialog";
 import { Field } from "../../components/ui/Field";
 import { Select } from "../../components/ui/Select";
@@ -30,6 +31,7 @@ export function CreateInstanceDialog({
   project,
   source,
   onImportFromLauncher,
+  onDownloads,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -40,10 +42,13 @@ export function CreateInstanceDialog({
   source?: ResourceSource;
   /** Open the "from another launcher" picker from the Import tab. */
   onImportFromLauncher?: () => void;
+  /** Shows the Downloads page, where a started install reports its progress. */
+  onDownloads?: () => void;
 }) {
   const { t, i18n } = useTranslation();
   const modeId = useId();
   const { data, manifest: initialManifest, run, reload, selectInstance, busy } = useLauncher();
+  const { notify } = useToast();
   const [creationMode, setMode] = useState<"version" | "import">(initialMode);
   const [droppedPackPath, setDroppedPackPath] = useState<string | null>(initialPackPath);
   const packSource = source ?? "modrinth";
@@ -266,6 +271,7 @@ export function CreateInstanceDialog({
     if (busy || !validSelection) return;
     await run("instance.install", async () => {
       await enterTargetFolder();
+      continueInBackground(instanceName.trim() || chosenVersion);
       const instance = await command<Instance>("create_game_instance", {
         name: instanceName.trim() || undefined,
         gameVersion: chosenVersion,
@@ -275,7 +281,21 @@ export function CreateInstanceDialog({
       await reload();
       selectInstance(instance.id);
       await onInstalled(instance.versionId, instance.id);
-      onOpenChange(false);
+    });
+  }
+
+  /**
+   * Installs run in the Downloads queue and can take minutes. Once the request is valid the
+   * dialog closes and says where to follow the progress; the work goes on in the background,
+   * selects the new instance when it finishes, and reports a failure like any operation.
+   */
+  function continueInBackground(name: string) {
+    onOpenChange(false);
+    notify({
+      id: "instance-install-started",
+      kind: "info",
+      message: t("library:installStarted", { name }),
+      action: onDownloads ? { label: t("discover:installTarget.downloads"), onClick: onDownloads } : undefined,
     });
   }
 
@@ -293,6 +313,7 @@ export function CreateInstanceDialog({
       const path = await pickLauncherPath("optifineInstaller");
       if (!path) return;
       await enterTargetFolder();
+      continueInBackground(instanceName.trim() || "OptiFine");
       const installed = await command<LoaderResult>("install_optifine_installer", {
         path,
         expectedGameVersion: chosenVersion || undefined,
@@ -306,7 +327,6 @@ export function CreateInstanceDialog({
       await reload();
       selectInstance(instance.id);
       await onInstalled(installed.versionId, instance.id);
-      onOpenChange(false);
     });
   }
 
@@ -319,6 +339,7 @@ export function CreateInstanceDialog({
       if (preselected) setDroppedPackPath(null);
       if (project && packSource === "curseforge" && !/\.zip$/i.test(path)) { setError(t("discover:curseforgeZipRequired")); return; }
       await enterTargetFolder();
+      continueInBackground(instanceName.trim() || path.split(/[\\/]/).pop() || path);
       const result = await command<PackResult>("import_modpack", {
         path,
         name: instanceName.trim() || undefined,
@@ -328,7 +349,6 @@ export function CreateInstanceDialog({
         includeOptional: project ? includeOptional : false,
       });
       await onInstalled(result.instance.versionId, result.instance.id);
-      onOpenChange(false);
     });
   }
 
@@ -338,6 +358,7 @@ export function CreateInstanceDialog({
     const name = instanceName.trim();
     await run("instance.modpack", async () => {
       await enterTargetFolder();
+      continueInBackground(name);
       let result: PackResult;
       if (packSource === "curseforge") {
         result = await command<PackResult>("install_curseforge_modpack", {
@@ -355,7 +376,6 @@ export function CreateInstanceDialog({
         });
       }
       await onInstalled(result.instance.versionId, result.instance.id);
-      onOpenChange(false);
     });
   }
 
