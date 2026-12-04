@@ -2817,7 +2817,9 @@ mod tests {
 
     #[test]
     fn scan_and_import_commands_are_bounded_and_hold_the_operation_lock() {
-        let source = include_str!("adopt.rs");
+        // Normalise line endings: a checkout may use CRLF, and the splits below look for LF.
+        let source_text = include_str!("adopt.rs").replace("\r\n", "\n");
+        let source = source_text.as_str();
         let (_, scan) = source.split_once("pub async fn list_launcher_sources(").unwrap();
         let (scan, _) = scan.split_once("\n}").unwrap();
         assert!(scan.contains("spawn_blocking"), "the scan runs off the UI thread");
