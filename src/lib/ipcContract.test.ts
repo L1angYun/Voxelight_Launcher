@@ -88,7 +88,7 @@ describe("Tauri IPC registration contract", () => {
     const owners: [string, string, boolean][] = [
       ...[
         "create_game_instance", "create_instance_from_version", "suggest_instance_name", "copy_instance",
-        "delete_instance", "list_instance_dependants", "list_hidden_instances", "restore_instance",
+        "delete_instance", "list_instance_dependants", "list_hidden_instances", "restore_instance", "read_instance_icon",
         "set_instance_isolation", "set_active_game_folder", "convert_managed_instance",
       ].map((command): [string, string, boolean] => [command, "launcher-library", true]),
       ["recover_instance_conversion", "launcher-library", false],

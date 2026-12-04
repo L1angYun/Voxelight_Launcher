@@ -16,7 +16,7 @@ import { useResourceManager } from "./useInstanceContent";
 import { useFileDrop } from "../../app/FileDropContext";
 import { displayName, resourceCounts, visibleResources, type ResourceSort, type ResourceStateFilter } from "./localContentFilter";
 import { errorText, noticeText, sizeText } from "./utils";
-import { glyphLoader, glyphLoaderForVersionDirectory } from "./instanceGlyphs";
+import { loaderFamily, loaderFamilyForVersionDirectory } from "../../lib/instanceLoader";
 import { formatDate } from "../../i18n/format";
 
 function LocalModIcon({ fileName, versionId, instanceId, hasIcon }: { fileName: string; versionId: string; instanceId?: string; hasIcon: boolean }) {
@@ -78,7 +78,7 @@ export function InstanceContent({ versionId, instanceId, loader }: { versionId: 
   const { kind, setKind, view, setView, files, updates, curseforgeSkipped, curseforgeFailed, history, busy, error, notice, noticeParams,
     selectedFiles, selectedFileNames, selectFile, selectVisible, clearSelection, toggleMany, deleteMany, importPaths } = manager;
   // A loader profile folder ("1.21.1-fabric-0.16.9") loads mods even when the instance records no loader.
-  const vanilla = loader !== undefined && glyphLoader(loader) === "vanilla" && glyphLoaderForVersionDirectory(versionId) === "vanilla";
+  const vanilla = loader !== undefined && loaderFamily(loader) === "vanilla" && loaderFamilyForVersionDirectory(versionId) === "vanilla";
   useFileDrop((dropped) => {
     if (dropped.mods.length > 0) {
       void importPaths(dropped.mods, "mod");

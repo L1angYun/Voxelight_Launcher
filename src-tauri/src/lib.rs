@@ -14,6 +14,7 @@ mod download_io;
 mod downloads;
 mod errors;
 mod game_process;
+mod instance_icon;
 mod instances;
 mod integrity;
 mod loaders;
@@ -364,6 +365,7 @@ pub fn run() {
             downloads::retry_failed_downloads,
             downloads::clear_unfinished_downloads,
             instances::update_instance,
+            instance_icon::read_instance_icon,
             instances::convert_managed_instance,
             instances::recover_instance_conversion,
             instances::change_instance_loader,

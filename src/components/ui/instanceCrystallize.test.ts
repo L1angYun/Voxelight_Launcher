@@ -5,12 +5,12 @@ import { describe, expect, it } from "vitest";
 const sheet = parse(readFileSync("src/components/ui/instance-crystallize.css", "utf8"), { from: "instance-crystallize.css" });
 
 describe("instance crystallize stylesheet", () => {
-  it("times the cube with its own slow duration instead of the theme wave", () => {
+  it("times the icon reveal with its own slow duration", () => {
     const animations: string[] = [];
     sheet.walkDecls("animation", declaration => {
-      if (declaration.value.startsWith("vx-cube-face") || declaration.value.startsWith("vx-cube-dots")) animations.push(declaration.value);
+      if (declaration.value.startsWith("vx-instance-icon-reveal")) animations.push(declaration.value);
     });
-    expect(animations).toHaveLength(4);
+    expect(animations).toHaveLength(1);
     for (const value of animations) expect(value).toContain("var(--duration-slow)");
     sheet.walkDecls(declaration => { expect(declaration.value).not.toContain("--duration-theme-wave"); });
   });

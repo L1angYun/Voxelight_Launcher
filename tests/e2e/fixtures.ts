@@ -6,6 +6,8 @@ import type { LocalResource } from "../../src/features/library/types";
 import type { ResourceProjectDetails, ResourceVersionPage } from "../../src/features/discover/types";
 import packageJson from "../../package.json" with { type: "json" };
 
+export const fixtureInstanceIcon = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=";
+
 export async function installLauncherFixture(
   page: Page,
   options: {
@@ -16,6 +18,8 @@ export async function installLauncherFixture(
     noInstances?: boolean;
     instanceCount?: number;
     instances?: Partial<Instance>[];
+    /** Image data returned by read_instance_icon for configured instance icon paths. */
+    instanceIcons?: Record<string, string>;
     /** Extra/alternate game folders; the first active entry becomes `gameDirectory`. */
     gameFolders?: { path: string; label?: string; active?: boolean }[];
     instanceLoader?: "fabric";
@@ -826,6 +830,12 @@ export async function installLauncherFixture(
             return { curseforgeConfigured: false, microsoftConfigured: false };
           if (name === "get_launcher_background")
             return config.customBackground ? "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==" : null;
+          if (name === "read_instance_icon") {
+            const instance = instances.find(item => item.id === args?.instanceId);
+            return instance?.iconPath && instance.iconPath === args?.iconPath
+              ? options.instanceIcons?.[instance.iconPath] ?? null
+              : null;
+          }
           if (name === "get_resource_context")
             return resourceContext(String(args?.versionId ?? ""), args?.instanceId as string | undefined);
           if (name === "list_loader_versions")

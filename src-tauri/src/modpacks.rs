@@ -1,6 +1,7 @@
 //! Standards-based Modrinth and CurseForge pack import/export into new instances.
 use crate::path_grants::{PathGrants, PathUse};
 use crate::{
+    instance_icon::{self, PackIconFormat, PACK_ICON_LIMIT, PACK_ICON_SUBDIRECTORY},
     instances::{self, checked_absolute, FileRecord},
     models::Instance,
     storage::{safe_join, validate_id, LauncherState},
@@ -80,6 +81,9 @@ struct ApiProject {
     id: String,
     title: String,
     project_type: String,
+    // Malformed optional artwork metadata must not stop a pack install.
+    #[serde(default)]
+    icon_url: Value,
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -171,6 +175,93 @@ fn client(state: &LauncherState, download: bool) -> Result<reqwest::Client, Stri
         .build()
         .map_err(|_| "无法创建整合包网络客户端".into())
 }
+
+fn project_icon_request(state: &LauncherState, url: Option<&str>) -> Option<reqwest::RequestBuilder> {
+    let url = allowed_download(url?).ok()?;
+    Some(client(state, true).ok()?.get(url))
+}
+
+async fn download_project_icon(request: reqwest::RequestBuilder) -> Option<(PackIconFormat, Vec<u8>)> {
+    let mut response = request.timeout(Duration::from_secs(10)).send().await.ok()?;
+    if !response.status().is_success()
+        || response
+            .content_length()
+            .is_some_and(|size| size > PACK_ICON_LIMIT as u64)
+    {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.ok()? {
+        if bytes.len() + chunk.len() > PACK_ICON_LIMIT {
+            return None;
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Some((PackIconFormat::from_bytes(&bytes)?, bytes))
+}
+
+async fn write_project_icon(
+    directory: &Path,
+    format: PackIconFormat,
+    bytes: &[u8],
+) -> Option<PathBuf> {
+    let directory = checked_absolute(directory).ok()?;
+    let file_name = format.file_name();
+    let mut target = safe_join(&directory, file_name).ok()?;
+    if target.exists() {
+        // Keep the bytes from the pack override (and its lock checksum).
+        let storage = safe_join(&directory, PACK_ICON_SUBDIRECTORY).ok()?;
+        fs::create_dir_all(&storage).ok()?;
+        target = safe_join(&storage, file_name).ok()?;
+    }
+    let part = safe_join(target.parent()?, &format!(".icon-{}.part", uuid::Uuid::new_v4())).ok()?;
+    let mut part = crate::download_io::DownloadPart::create(part).ok()?;
+    part.file().write_all(bytes).await.ok()?;
+    part.file().flush().await.ok()?;
+    part.publish_new(&target).ok()?;
+    Some(target)
+}
+
+/// Run after registration. A missing, invalid or unwritable icon leaves the
+/// successful install and its embedded icon (if any) intact.
+async fn keep_project_icon(
+    state: &LauncherState,
+    result: &mut PackImportResult,
+    request: Option<reqwest::RequestBuilder>,
+) {
+    let Some(request) = request else { return };
+    let directory = Path::new(&result.instance.game_directory);
+    if result.instance.icon_path.as_deref().is_some_and(|path| {
+        instance_icon::pack_icon_relative(directory, Path::new(path)).is_none()
+    }) {
+        return;
+    }
+    let Some((format, bytes)) = download_project_icon(request).await else {
+        return;
+    };
+    let Some(path) = write_project_icon(directory, format, &bytes).await else {
+        return;
+    };
+    let saved = state.update(|data| {
+        let instance = data.instances.iter_mut()
+            .find(|instance| instance.id == result.instance.id)
+            .ok_or("实例不存在")?;
+        if instance.icon_path != result.instance.icon_path
+            || instance.game_directory != result.instance.game_directory
+        {
+            return Err(crate::errors::STORAGE_STATE_CHANGED.into());
+        }
+        instance.icon_path = Some(path.to_string_lossy().into_owned());
+        Ok(instance.clone())
+    });
+    match saved {
+        Ok(instance) => result.instance = instance,
+        Err(_) => {
+            let _ = fs::remove_file(path);
+        }
+    }
+}
+
 pub(crate) const PLATFORM_UNREACHABLE: &str = "整合包平台连接失败，请检查网络";
 pub(crate) const NOT_MRPACK: &str = "所选版本不是标准 .mrpack 文件";
 /// Followed by the status and a hint.
@@ -2074,6 +2165,12 @@ async fn import_inner(
         &loader,
         &loader_version,
     )?;
+    if staged.override_paths.contains("icon.png")
+        && instance_icon::read_bounded(&stage.join("icon.png"), PACK_ICON_LIMIT)
+            .is_some_and(|bytes| PackIconFormat::from_bytes(&bytes).is_some())
+    {
+        instance.icon_path = Some(Path::new(&instance.game_directory).join("icon.png").to_string_lossy().into_owned());
+    }
     // The loader folder this import installed is hidden behind the pack.
     instance.derived_from = parents.derived_from(&version_id, &folder);
     let StagedPack { downloaded, skipped, warnings, .. } = staged;
@@ -2169,6 +2266,15 @@ async fn import_personal_backup(
     )?;
     // The loader folder this import installed is hidden behind the instance.
     instance.derived_from = parents.derived_from(&version_id, &folder);
+    if let Some(relative) = old.icon_path.as_deref().and_then(|icon| {
+        instance_icon::pack_icon_relative(Path::new(&old.game_directory), Path::new(icon))
+    }) {
+        if instance_icon::read_bounded(&owned_stage.path().join(relative), PACK_ICON_LIMIT)
+            .is_some_and(|bytes| PackIconFormat::from_bytes(&bytes).is_some())
+        {
+            instance.icon_path = Some(Path::new(&instance.game_directory).join(relative).to_string_lossy().into_owned());
+        }
+    }
     state.control.checkpoint().await?;
     if let Err((kept, error)) = publish_stage(owned_stage, &final_dir) {
         return Err(format!(
@@ -2547,7 +2653,7 @@ async fn install_modrinth_modpack_body(
             &file.hashes,
         )
         .await?;
-        import_inner(
+        let mut result = import_inner(
             Some(app),
             state,
             &archive,
@@ -2560,7 +2666,10 @@ async fn install_modrinth_modpack_body(
                 version_number: version.version_number,
             }),
         )
-        .await
+        .await?;
+        let icon = project_icon_request(state, project.icon_url.as_str());
+        keep_project_icon(state, &mut result, icon).await;
+        Ok(result)
     }
     .await
 }
@@ -2600,7 +2709,7 @@ async fn install_curseforge_modpack_body(
         &BTreeMap::from([("sha1".into(), sha1)]),
     )
     .await?;
-    import_inner(
+    let mut result = import_inner(
         Some(app),
         state,
         &archive,
@@ -2613,7 +2722,10 @@ async fn install_curseforge_modpack_body(
             version_number: file.label,
         }),
     )
-    .await
+    .await?;
+    let icon = project_icon_request(state, project.icon_url.as_deref());
+    keep_project_icon(state, &mut result, icon).await;
+    Ok(result)
 }
 
 pub(crate) fn instance_dependencies(
@@ -3181,6 +3293,136 @@ mod tests {
         names
     }
 
+    const PACK_ICON_PNG: &[u8] = include_bytes!("../icons/32x32.png");
+
+    #[test]
+    fn modrinth_project_icon_is_optional_and_uses_the_download_allowlist() {
+        let root = test_root();
+        let state = import_fixture(&root);
+        let mut metadata = json!({"id": "fixture", "title": "Fixture", "project_type": "modpack"});
+        let parse_icon = |metadata: &Value| {
+            let project: ApiProject = serde_json::from_value(metadata.clone()).unwrap();
+            project_icon_request(&state, project.icon_url.as_str()).map(|request| request.build().unwrap().url().to_string())
+        };
+        assert_eq!(parse_icon(&metadata), None);
+        metadata["icon_url"] = json!("https://cdn.modrinth.com/data/fixture/icon.png");
+        assert_eq!(parse_icon(&metadata).as_deref(), metadata["icon_url"].as_str());
+        metadata["icon_url"] = json!("https://cdn.modrinth.com.example.test/icon.png");
+        assert_eq!(parse_icon(&metadata), None);
+        drop(state);
+        cleanup(&root);
+    }
+
+    #[test]
+    fn local_pack_imports_use_only_a_valid_icon_at_the_overrides_root() {
+        let root = test_root();
+        let state = import_fixture(&root);
+        c12_save_key(&state);
+        for (extension, name, embedded_icon) in [
+            ("mrpack", "Modrinth local", Some(PACK_ICON_PNG)),
+            ("zip", "CurseForge local", Some(PACK_ICON_PNG)),
+            ("zip", "Broken icon", Some(b"not an image")),
+            ("mrpack", "Nested icon", None),
+        ] {
+            let archive = root.join(format!("{name}.{extension}"));
+            let mut overrides = vec![("config/icon.png", PACK_ICON_PNG)];
+            if let Some(icon) = embedded_icon {
+                overrides.push(("icon.png", icon));
+            }
+            if extension == "zip" {
+                c12_zip(&archive, name, Vec::new(), &overrides);
+            } else {
+                let index = json!({
+                    "formatVersion": 1, "game": "minecraft", "versionId": "1.0.0", "name": name,
+                    "files": [], "dependencies": {"minecraft": "1.21.1", "fabric-loader": "0.16.9"}
+                }).to_string();
+                let entries: Vec<_> = overrides.iter().map(|(path, bytes)| (format!("overrides/{path}"), *bytes)).collect();
+                let mut files = vec![("modrinth.index.json", index.as_bytes())];
+                files.extend(entries.iter().map(|(path, bytes)| (path.as_str(), *bytes)));
+                write_zip_entries(&archive, &files);
+            }
+            set_import_install(import_fabric_install(root.join("game")));
+            let imported = block_on(import_inner(None, &state, &archive, None, None, false, None)).unwrap();
+            let path = imported.instance.icon_path.as_deref().map(Path::new);
+            if embedded_icon == Some(PACK_ICON_PNG) {
+                let icon = root.join("game/versions").join(name).join("icon.png");
+                assert_eq!(path, Some(icon.as_path()));
+                assert_eq!(fs::read(&icon).unwrap(), PACK_ICON_PNG);
+                let record = instances::instance(&state.snapshot().unwrap(), &imported.instance.id).unwrap();
+                assert_eq!(record.icon_path, imported.instance.icon_path);
+            } else {
+                assert_eq!(path, None);
+            }
+        }
+        drop(state);
+        cleanup(&root);
+    }
+
+    #[test]
+    fn project_icon_responses_enforce_status_content_and_length_without_failing_install() {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+
+        let root = test_root();
+        let state = import_fixture(&root);
+        let oversized = vec![0; 512 * 1024 + 1];
+        let no_image_data = [&PACK_ICON_PNG[..33], &PACK_ICON_PNG[PACK_ICON_PNG.len() - 12..]].concat();
+        let jpeg = STANDARD.decode(concat!(
+            "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0",
+            "NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/9oACAEBAAA/AOPr/9k=",
+        )).unwrap();
+        let webp = STANDARD.decode("UklGRjQAAABXRUJQVlA4ICgAAACQAQCdASoBAAEAAUAmJaACdLoAA5gA/vvBK67xaUa/+Wf+f3xd4cAA").unwrap();
+        let valid_formats = [
+            ("icon.png", PACK_ICON_PNG),
+            ("icon.jpg", jpeg.as_slice()),
+            ("icon.webp", webp.as_slice()),
+            (".voxelight-icon/icon.png", PACK_ICON_PNG),
+        ];
+        let mut responses = vec![
+            Scripted::status(404).with_body(PACK_ICON_PNG.to_vec()),
+            Scripted::ok(b"<svg xmlns='http://www.w3.org/2000/svg'/>", "fixture"),
+            Scripted::ok(&no_image_data, "fixture"),
+            Scripted::ok(&oversized, "fixture"),
+            Scripted::ok(&oversized, "fixture").without_length(),
+        ];
+        responses.extend(valid_formats.iter().map(|(_, bytes)| {
+            Scripted::ok(bytes, "fixture").with_headers(vec![("Content-Type", "application/octet-stream".into())])
+        }));
+        let server = RangeServer::new(responses);
+        let dir = root.join("game/versions/Installed pack");
+        fs::create_dir_all(&dir).unwrap();
+        let config = state.snapshot().unwrap().config;
+        let instance = instances::build_version_instance(
+            "Installed pack", "Installed pack", &dir, &config.game_directory, "fabric", "0.16.9",
+        ).unwrap();
+        let mut result = PackImportResult {
+            instance: instances::register_version_instance(&state, instance).unwrap(),
+            downloaded: 0,
+            skipped_optional: 0,
+            warnings: Vec::new(),
+        };
+        let network = client(&state, true).unwrap();
+        let request = || network.get(local(&server));
+        block_on(async {
+            for _ in 0..5 {
+                keep_project_icon(&state, &mut result, Some(request())).await;
+                assert!(result.instance.icon_path.is_none());
+                assert!(top_level_files(&dir).is_empty());
+            }
+            for (file_name, bytes) in valid_formats {
+                keep_project_icon(&state, &mut result, Some(request())).await;
+                let expected = dir.join(file_name);
+                assert_eq!(result.instance.icon_path.as_deref().map(Path::new), Some(expected.as_path()));
+                assert_eq!(fs::read(expected).unwrap(), bytes);
+            }
+        });
+        assert_eq!(fs::read(dir.join("icon.png")).unwrap(), PACK_ICON_PNG);
+        assert_eq!(server.count(), 9);
+        let record = instances::instance(&state.snapshot().unwrap(), &result.instance.id).unwrap();
+        assert_eq!(record.icon_path, result.instance.icon_path);
+        drop(state);
+        cleanup(&root);
+    }
+
     fn visible_versions(state: &LauncherState) -> Vec<String> {
         instances::sync_version_instances(state).unwrap();
         let mut versions: Vec<String> = instances::visible_instances(&state.snapshot().unwrap())
@@ -3212,12 +3454,14 @@ mod tests {
         fs::write(pack.join("saves/World/level.dat"), b"world bytes").unwrap();
         fs::write(pack.join("Pack.jar"), b"old client copy").unwrap();
         fs::write(pack.join("Pack.json.backup-0d9f2c"), b"{}").unwrap();
+        let icon_relative = Path::new(PACK_ICON_SUBDIRECTORY).join("icon.png");
+        let old_icon = pack.join(&icon_relative);
+        fs::create_dir_all(old_icon.parent().unwrap()).unwrap();
+        fs::write(&old_icon, PACK_ICON_PNG).unwrap();
         let game_folder = source.snapshot().unwrap().config.game_directory;
-        let record = instances::register_version_instance(
-            &source,
-            instances::build_version_instance("Pack", "Pack", &pack, &game_folder, "fabric", "0.16.9").unwrap(),
-        )
-        .unwrap();
+        let mut record = instances::build_version_instance("Pack", "Pack", &pack, &game_folder, "fabric", "0.16.9").unwrap();
+        record.icon_path = Some(old_icon.to_string_lossy().into_owned());
+        let record = instances::register_version_instance(&source, record).unwrap();
         let archive = root.join("Pack backup.zip");
         let (exporter, output) = (source.clone(), archive.to_string_lossy().into_owned());
         block_on(async move {
@@ -3234,6 +3478,9 @@ mod tests {
         assert_eq!(first.instance.version_id, "Pack");
         let folder = target_game.join("versions/Pack");
         assert_eq!(top_level_files(&folder), ["Pack.json"], "only the new profile");
+        let restored_icon = folder.join(&icon_relative);
+        assert_eq!(first.instance.icon_path.as_deref().map(Path::new), Some(restored_icon.as_path()));
+        assert_eq!(fs::read(restored_icon).unwrap(), PACK_ICON_PNG);
         let profile: Value = serde_json::from_slice(&fs::read(folder.join("Pack.json")).unwrap()).unwrap();
         assert_eq!((profile["id"].as_str(), profile["inheritsFrom"].as_str()), (Some("Pack"), Some("1.21.1")));
         assert!(instances::profile_is_owned(&target.snapshot().unwrap(), &folder.join("Pack.json")));
@@ -4934,7 +5181,10 @@ mod tests {
         let mut no_url = c12_file(416, 4161, "pack.zip", bytes, "2026-01-01T00:00:00Z");
         no_url["downloadUrl"] = Value::Null;
         replies.push(c12_json(json!({"data": no_url})));
-        replies.push(c12_json(json!({"data": c12_project(900, 4471, "Good pack", true)})));
+        let mut project = c12_project(900, 4471, "Good pack", true);
+        let icon = "https://media.forgecdn.net/avatars/100/200/fixture.png";
+        project["logo"] = json!({"url": icon});
+        replies.push(c12_json(json!({"data": project})));
         let mut good = c12_file(900, 9001, "pack.zip", bytes, "2026-01-01T00:00:00Z");
         good["displayName"] = json!("Pack 1.2.0");
         replies.push(c12_json(json!({"data": good})));
@@ -4971,6 +5221,8 @@ mod tests {
             let (project, file, url) = curseforge_pack_file(&state, &session, 900, 9001).await.unwrap();
             assert_eq!(api.count() - before, 2);
             assert_eq!((project.id, project.name.as_str()), (900, "Good pack"));
+            assert_eq!(project.icon_url.as_deref(), Some(icon));
+            assert!(project_icon_request(&state, project.icon_url.as_deref()).is_some());
             assert!(file.release);
             assert_eq!(file.label, "Pack 1.2.0");
             assert_eq!(url, format!("https://edge.forgecdn.net/files/9001/pack.zip"));

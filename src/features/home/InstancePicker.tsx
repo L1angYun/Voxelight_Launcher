@@ -1,7 +1,7 @@
 import { useTranslation } from "react-i18next";
 import type { Instance } from "../../lib/launcher";
 import { AnchoredListbox, type ListboxOption } from "../../components/ui/AnchoredListbox";
-import { glyphLoader, glyphVersion, InstanceGlyph } from "../../components/InstanceGlyphs";
+import { InstanceIcon } from "../../components/InstanceIcon";
 import { instanceSummary, instanceVersionLine } from "./instanceSummary";
 import { useInstanceGameVersion } from "./useInstanceGameVersion";
 
@@ -17,14 +17,11 @@ export function InstancePicker({ instance, instances, onSelectInstance, onOpenCh
     return {
       value: item.id,
       label: item.name,
-      icon: <InstanceGlyph loader={glyphLoader(item.loader)} version={glyphVersion(item.versionId)} />,
+      icon: <InstanceIcon instance={item} />,
       metadata: summary.join(listSeparator),
       dataAttributes: { "data-instance-id": item.id },
     };
   });
-  const activeGlyph = instance
-    ? <InstanceGlyph loader={glyphLoader(instance.loader)} version={glyphVersion(instance.versionId)} />
-    : undefined;
   return (
     <AnchoredListbox
       id="home-instance"
@@ -35,7 +32,7 @@ export function InstancePicker({ instance, instances, onSelectInstance, onOpenCh
       // The closed picker says what will launch; "Switch instance" is its tooltip.
       triggerLabel={instance ? instanceVersionLine(instance, t, gameVersion) : t("home:switchInstance")}
       triggerTitle={t("home:switchInstance")}
-      triggerIcon={activeGlyph}
+      triggerIcon={instance && <InstanceIcon instance={instance} />}
       showSelectedMetadata={false}
       aria-label={t("home:instance")}
       onChange={(value) => onSelectInstance(value || undefined)}

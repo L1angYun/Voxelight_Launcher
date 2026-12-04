@@ -131,12 +131,6 @@
   font-weight: var(--weight-regular);
 }
 }
-/* The instance cube sets its own 48px size in the features layer
-   (library-grid.css), which outranks primitives, so the option column keeps
-   it at icon size from that same layer instead of letting it cover the name. */
-@layer features {
-.vx-select__option .vx-instance-glyph { width: var(--icon-lg); height: var(--icon-lg); flex: 0 0 auto; }
-}
 @layer overrides {
 @media (forced-colors: active) {
 .vx-select__option[data-active="true"] { outline: 2px solid Highlight; outline-offset: var(--focus-ring-offset-inset, -2px); }

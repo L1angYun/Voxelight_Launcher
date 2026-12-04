@@ -82,9 +82,10 @@ describe("InstancePicker", () => {
     expect(container.querySelector("select")).toBeNull();
     expect(trigger().querySelector(".vx-select__value")?.textContent).toBe("1.21.1 Fabric 0.16.5");
     expect(trigger().title).toBe("Switch instance");
-    expect(trigger().querySelector(".vx-instance-glyph")).not.toBeNull();
+    expect(trigger().querySelector(".vx-instance-icon-tile")?.getAttribute("data-family")).toBe("fabric");
     await act(async () => trigger().click());
     const selected = listbox()!.querySelector('[role="option"][aria-selected="true"]')!;
+    expect(selected.querySelector(".vx-instance-icon-tile")?.getAttribute("data-family")).toBe("fabric");
     expect(selected.textContent).toContain("1.21.1, Fabric");
     expect(selected.querySelector("svg[data-selected-mark]")).not.toBeNull();
     expect(selected.querySelector<HTMLElement>("[title]")!.title).toBe(long);

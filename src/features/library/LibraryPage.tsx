@@ -32,7 +32,7 @@ import { CreateInstanceDialog } from "./CreateInstanceDialog";
 import { LauncherImportDialog, LauncherSourcesEmpty } from "./LauncherSources";
 import { LibraryLaunchStatus } from "./LibraryLaunchStatus";
 import { LatticeFrame } from "../../visual/lattice/LatticeFrame";
-import { InstanceIdentity, InstanceIdentityProvider } from "./InstanceIdentity";
+import { InstanceIdentityProvider } from "./InstanceIdentity";
 import { motionDuration } from "../../design/motion";
 import { ICON } from "../../design/icons";
 import { useMotionTier } from "../../design/useMotionTier";

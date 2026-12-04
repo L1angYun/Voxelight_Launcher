@@ -1,76 +1,44 @@
-/* WP-FX12: Isometric cube face-by-face crystallization animation for newly installed/imported instances. */
 @layer primitives {
-.vx-instance-identity[data-crystallize="true"] .vx-instance-glyph__face,
-.vx-instance-identity[data-crystallize="true"] .vx-instance-glyph__dot,
-.vx-instance-identity[data-crystallize="true"] .vx-instance-glyph__notch {
-  transform-box: fill-box;
-  transform-origin: center;
-}
+  .vx-instance-identity[data-crystallize="true"] .vx-instance-icon {
+    animation: vx-instance-icon-reveal var(--duration-slow) var(--ease-out) 1 both;
+  }
 
-.vx-instance-identity[data-crystallize="true"] .vx-instance-glyph__face[data-face="right"] {
-  animation: vx-cube-face-right var(--duration-slow) var(--ease-out) 1 both;
-}
+  /* A new instance's default glyph lights up from the top, row by row. */
+  .vx-instance-identity[data-crystallize="true"] .vx-instance-icon-tile__cell {
+    animation: vx-instance-glyph-light var(--duration-slow) var(--ease-out) 1 both;
+    animation-delay: calc(var(--vx-glyph-row) * var(--duration-fast) / 2);
+  }
 
-.vx-instance-identity[data-crystallize="true"] .vx-instance-glyph__face[data-face="left"] {
-  animation: vx-cube-face-left var(--duration-slow) var(--ease-out) 1 both;
-}
+  @keyframes vx-instance-glyph-light {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
 
-.vx-instance-identity[data-crystallize="true"] .vx-instance-glyph__face[data-face="top"],
-.vx-instance-identity[data-crystallize="true"] .vx-instance-glyph__notch {
-  animation: vx-cube-face-top var(--duration-slow) var(--ease-out) 1 both;
-}
-
-.vx-instance-identity[data-crystallize="true"] .vx-instance-glyph__dot {
-  animation: vx-cube-dots var(--duration-slow) var(--ease-out) 1 both;
-}
-
-@keyframes vx-cube-face-right {
-  0% { opacity: 0; transform: scale(.72); }
-  45%, 100% { opacity: 1; transform: scale(1); }
-}
-
-@keyframes vx-cube-face-left {
-  0%, 15% { opacity: 0; transform: scale(.72); }
-  65%, 100% { opacity: 1; transform: scale(1); }
-}
-
-@keyframes vx-cube-face-top {
-  0%, 30% { opacity: 0; transform: scale(.78); }
-  85%, 100% { opacity: 1; transform: scale(1); }
-}
-
-@keyframes vx-cube-dots {
-  0%, 50% { opacity: 0; }
-  100% { opacity: 1; }
-}
+  @keyframes vx-instance-icon-reveal {
+    from { opacity: 0; transform: scale(.92); }
+    to { opacity: 1; transform: scale(1); }
+  }
 }
 
 @layer overrides {
-[data-effects="lite"] .vx-instance-identity[data-crystallize="true"] .vx-instance-glyph__face,
-[data-effects="lite"] .vx-instance-identity[data-crystallize="true"] .vx-instance-glyph__dot,
-[data-effects="lite"] .vx-instance-identity[data-crystallize="true"] .vx-instance-glyph__notch {
-  animation: vx-cube-lite-fade var(--duration-fast) var(--ease-out) 1 both;
-}
+  :where([data-effects="lite"]) .vx-instance-identity[data-crystallize="true"] .vx-instance-icon {
+    animation: vx-instance-icon-fade var(--duration-fast) var(--ease-out) 1 both;
+  }
 
-@keyframes vx-cube-lite-fade {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
+  @keyframes vx-instance-icon-fade {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
 
-[data-reduced-motion="true"] .vx-instance-identity[data-crystallize="true"] .vx-instance-glyph__face,
-[data-reduced-motion="true"] .vx-instance-identity[data-crystallize="true"] .vx-instance-glyph__dot,
-[data-reduced-motion="true"] .vx-instance-identity[data-crystallize="true"] .vx-instance-glyph__notch,
-[data-high-contrast="true"] .vx-instance-identity[data-crystallize="true"] .vx-instance-glyph__face,
-[data-high-contrast="true"] .vx-instance-identity[data-crystallize="true"] .vx-instance-glyph__dot,
-[data-high-contrast="true"] .vx-instance-identity[data-crystallize="true"] .vx-instance-glyph__notch {
-  animation: none;
-}
-
-@media (prefers-reduced-motion: reduce), (forced-colors: active) {
-  .vx-instance-identity[data-crystallize="true"] .vx-instance-glyph__face,
-  .vx-instance-identity[data-crystallize="true"] .vx-instance-glyph__dot,
-  .vx-instance-identity[data-crystallize="true"] .vx-instance-glyph__notch {
+  :where([data-effects="lite"]) .vx-instance-identity[data-crystallize="true"] .vx-instance-icon-tile__cell,
+  [data-reduced-motion="true"] .vx-instance-identity[data-crystallize="true"] :is(.vx-instance-icon, .vx-instance-icon-tile__cell),
+  [data-high-contrast="true"] .vx-instance-identity[data-crystallize="true"] :is(.vx-instance-icon, .vx-instance-icon-tile__cell) {
     animation: none;
   }
-}
+
+  @media (prefers-reduced-motion: reduce), (forced-colors: active) {
+    .vx-instance-identity[data-crystallize="true"] :is(.vx-instance-icon, .vx-instance-icon-tile__cell) {
+      animation: none;
+    }
+  }
 }

@@ -45,6 +45,7 @@ import { LeaveGuardProvider, useLeaveGuardController } from "./leaveGuard";
 import { CreateInstanceDialog } from "../features/library/CreateInstanceDialog";
 import { AssistantDialog } from "../features/assistant/AssistantDialog";
 import { LumenProvider, useLumen } from "./controller/LumenProvider";
+import { InstanceIconCacheProvider } from "../components/InstanceIcon";
 import { localizedErrorParams } from "../lib/errorReasons";
 import { noticeVisible } from "./noticePolicy";
 import "./shell.css";
@@ -81,7 +82,9 @@ function PageStage({ page, direction, firstHome = false, children }: { page: Nav
 export function AppShell() {
   return (
     <LeaveGuardProvider>
-      <AppShellContent />
+      <InstanceIconCacheProvider>
+        <AppShellContent />
+      </InstanceIconCacheProvider>
     </LeaveGuardProvider>
   );
 }

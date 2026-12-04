@@ -1441,6 +1441,16 @@ pub(crate) async fn copy_instance_inner(
     let owned_key = crate::instances::owned_profile_key(&profile_path);
     let profile_hash = crate::instances::sha256_bytes(&prepared.profile);
     let directory = crate::storage::display_profile_path(&destination);
+    let icon_path = source.icon_path.as_deref().map(|path| {
+        crate::instance_icon::pack_icon_relative(
+            Path::new(&source.game_directory),
+            Path::new(path),
+        )
+        .map_or_else(
+            || path.to_owned(),
+            |relative| Path::new(&directory).join(relative).to_string_lossy().into_owned(),
+        )
+    });
     let source_for_record = source.clone();
     let name_for_record = name.clone();
     let registered = state.update(|data| {
@@ -1457,7 +1467,7 @@ pub(crate) async fn copy_instance_inner(
             created_at: chrono::Utc::now().to_rfc3339(),
             last_played: None,
             category: source_for_record.category.clone(),
-            icon_path: source_for_record.icon_path.clone(),
+            icon_path,
             notes: source_for_record.notes.clone(),
             max_memory_mb: source_for_record.max_memory_mb,
             memory_mode: source_for_record.memory_mode.clone(),
@@ -4617,12 +4627,25 @@ mod scoped_settings_save_tests {
             .unwrap()
             .id
             .clone();
+        let icon = include_bytes!("../icons/32x32.png");
+        let icon_path = Path::new(crate::instance_icon::PACK_ICON_SUBDIRECTORY).join("icon.png");
+        let source_icon = root.join("versions/1.20.1").join(&icon_path);
+        std::fs::create_dir_all(source_icon.parent().unwrap()).unwrap();
+        std::fs::write(source_icon, icon).unwrap();
+        state.update(|data| {
+            let instance = data.instances.iter_mut().find(|instance| instance.id == source).unwrap();
+            instance.icon_path = Some(Path::new(&instance.game_directory).join(&icon_path).to_string_lossy().into_owned());
+            Ok(())
+        }).unwrap();
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let copied = runtime
             .block_on(copy_instance_inner(&state, &source, Some("1.20.1 Copy")))
             .unwrap();
         assert_eq!(copied.version_id, "1.20.1 Copy");
         assert_eq!(copied.kind, "version");
+        let copied_icon = root.join("versions/1.20.1 Copy").join(icon_path);
+        assert_eq!(copied.icon_path.as_deref().map(Path::new), Some(copied_icon.as_path()));
+        assert_eq!(std::fs::read(copied_icon).unwrap(), icon);
         let profile: Value = serde_json::from_slice(
             &std::fs::read(root.join("versions/1.20.1 Copy/1.20.1 Copy.json")).unwrap(),
         ).unwrap();

@@ -2874,6 +2874,7 @@ pub(crate) struct PackProject {
     pub(crate) id: u64,
     pub(crate) class_id: Option<u64>,
     pub(crate) name: String,
+    pub(crate) icon_url: Option<String>,
     /// `project_page()`: an https curseforge.com page.
     pub(crate) page: String,
     /// `allow_mod_distribution != Some(false)`.
@@ -2887,6 +2888,7 @@ impl PackProject {
             class_id: project.class_id,
             page: project_page(&project),
             name: project.name,
+            icon_url: project.logo.map(|logo| logo.url),
             distributable: project.allow_mod_distribution != Some(false),
         }
     }

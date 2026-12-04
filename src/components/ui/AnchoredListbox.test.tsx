@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // @vitest-environment jsdom
 import { readFileSync } from "node:fs";
-import { parse, type AtRule, type Node } from "postcss";
+import { parse } from "postcss";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -75,29 +75,21 @@ describe("AnchoredListbox trigger truncation title", () => {
   });
 });
 
-type Sized = { layer: string; declarations: Record<string, string> };
-const LAYERS = ["tokens", "base", "primitives", "features", "overrides"];
-function sizedRule(file: string, selector: string): Sized {
-  const found: Sized = { layer: "", declarations: {} };
+function declarationsFor(file: string, selector: string): Record<string, string> {
+  const found: Record<string, string> = {};
   parse(readFileSync(file, "utf8")).walkRules((rule) => {
     if (!rule.selectors.some(candidate => candidate.trim() === selector)) return;
-    for (let parent: Node["parent"] = rule.parent; parent; parent = parent.parent) {
-      if (parent.type === "atrule" && (parent as AtRule).name === "layer") { found.layer = (parent as AtRule).params.trim(); break; }
-    }
-    rule.walkDecls((declaration) => { found.declarations[declaration.prop] = declaration.value; });
+    rule.walkDecls((declaration) => { found[declaration.prop] = declaration.value; });
   });
   return found;
 }
 
-describe("AnchoredListbox option glyph sizing", () => {
-  it("keeps an instance glyph inside the option icon column", () => {
-    const option = sizedRule("src/components/ui/AnchoredListbox.css", ".vx-select__option .vx-instance-glyph");
-    const base = sizedRule("src/features/library/library-grid.css", ".vx-instance-glyph");
-    expect(option.declarations.width).toBe("var(--icon-lg)");
-    expect(option.declarations.height).toBe("var(--icon-lg)");
-    // The cube sets its own 48px size in a cascade layer; a constraint in an
-    // earlier layer loses to it whatever its specificity.
-    expect(base.declarations.width).toBeDefined();
-    expect(LAYERS.indexOf(option.layer)).toBeGreaterThanOrEqual(LAYERS.indexOf(base.layer));
+describe("AnchoredListbox option icon sizing", () => {
+  it("matches the instance icon to the option icon column", () => {
+    const option = declarationsFor("src/components/ui/AnchoredListbox.css", '.vx-select__option[data-has-icon="true"]');
+    const icon = declarationsFor("src/components/instance-icon.css", ".vx-instance-icon");
+    expect(option["grid-template-columns"]).toMatch(/^var\(--icon-lg,/);
+    expect(icon.width).toBe("var(--icon-lg)");
+    expect(icon.height).toBe("var(--icon-lg)");
   });
 });

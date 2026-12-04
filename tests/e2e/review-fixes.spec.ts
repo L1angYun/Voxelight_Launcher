@@ -264,7 +264,8 @@ test("review B: home metadata contains instance summary and Java information wit
   await expect(metadata).toContainText("Java 21");
   await expect(metadata).toContainText("1.21.1");
   await expect(metadata).toContainText("原版");
-  await expect(page.locator("#home-instance")).toContainText("切换实例");
+  // The closed picker shows what will launch; "Switch instance" is its tooltip.
+  await expect(page.locator("#home-instance")).toHaveAttribute("title", "切换实例");
   await expect(page.getByRole("heading", { name: "合成测试世界", exact: true })).toBeVisible();
 });
 
@@ -347,13 +348,13 @@ test("review C: the real cursor canvas fades over a lens and restores keyboard f
   await page.screenshot({ path: info.outputPath("cursor-after-lens.png") });
 });
 
-test("review D: detail identity gains a readable plate while card artwork stays unchanged", async ({ page }, info) => {
+test("review D: detail identity has a readable plate and scales the instance icon", async ({ page }, info) => {
   await prepareHome(page);
   await page.locator('.vx-floating-nav [data-page="library"]').click();
   await expect(page.locator('[data-page-stage="library"]')).toHaveCSS("opacity", "1");
   const cardIdentity = page.locator(".vx-instance-card .vx-instance-identity").first();
   await expect(cardIdentity).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
-  await expect(cardIdentity.locator(".vx-instance-glyph")).toHaveCSS("width", "48px");
+  await expect(cardIdentity.locator(".vx-instance-icon")).toHaveCSS("width", "48px");
   await page.locator(".vx-instance-card__select").first().click();
   const identity = page.locator(".vx-detail-header .vx-instance-identity");
   await expect(identity).toBeVisible();
@@ -361,6 +362,6 @@ test("review D: detail identity gains a readable plate while card artwork stays 
   await expect.soft(identity).toHaveCSS("background-color", "rgb(19, 20, 23)");
   await expect.soft(identity).toHaveCSS("border-top-width", "1px");
   await expect.soft(identity).toHaveCSS("border-radius", "6px");
-  await expect.soft(identity.locator(".vx-instance-glyph")).toHaveCSS("width", "32px");
+  await expect.soft(identity.locator(".vx-instance-icon")).toHaveCSS("width", "32px");
   await page.screenshot({ path: info.outputPath("detail-identity-plate.png") });
 });

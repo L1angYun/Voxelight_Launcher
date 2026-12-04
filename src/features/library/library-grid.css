@@ -48,7 +48,6 @@
     background: currentColor;
     content: "";
   }
-  .vx-instance-identity[data-tone="warm"] { --identity-color: var(--optical-warm); }
   .vx-instance-identity[data-layout-id] {
     position: relative;
     z-index: 3;
@@ -231,44 +230,11 @@
     display: grid;
     place-items: center;
     isolation: isolate;
-    color: var(--identity-color);
-    --identity-color: var(--text-tertiary);
+    color: var(--text-tertiary);
     width: 56px;
     height: 64px;
   }
-  .vx-instance-identity::after {
-    position: absolute;
-    border-right: 1px solid var(--identity-color);
-    border-bottom: 1px solid var(--identity-color);
-    content: "";
-    right: 7px;
-    bottom: 8px;
-    width: 6px;
-    height: 6px;
-    border-width: 0 1px 1px 0;
-    opacity: var(--opacity-decor);
-  }
-  .vx-instance-identity__plane::before {
-    position: absolute;
-    border: 1px solid color-mix(in srgb, var(--identity-color) 18%, transparent);
-    content: "";
-    inset: 5px;
-  }
-  .vx-instance-identity__plane::after {
-    position: absolute;
-    border: 1px solid color-mix(in srgb, var(--identity-color) 13%, transparent);
-    content: "";
-    border-radius: 0;
-    inset: -5px;
-  }
-  .vx-instance-identity img {
-    display: block;
-    object-fit: contain;
-    filter: drop-shadow( 0 5px 12px color-mix(in srgb, var(--world-ink) 55%, transparent) );
-    width: 43px;
-    height: 43px;
-    border-radius: var(--radius-sm);
-  }
+  .vx-instance-card__identity .vx-instance-icon { width: var(--space-7); height: var(--space-7); }
   .vx-instance-sheet--list {
     grid-template-columns: 1fr;
     gap: var(--space-2);
@@ -297,15 +263,7 @@
     width: 48px;
     height: 54px;
   }
-  .vx-instance-sheet--list .vx-instance-identity__plane {
-    width: 21px;
-    height: 21px;
-  }
-  .vx-instance-sheet--list .vx-instance-identity__letter { font-size: var(--text-subhead); }
-  .vx-instance-sheet--list .vx-instance-identity img {
-    width: 36px;
-    height: 36px;
-  }
+  .vx-instance-sheet--list .vx-instance-card__identity .vx-instance-icon { width: var(--space-6); height: var(--space-6); }
   .vx-instance-sheet--list .vx-instance-card__footer {
     min-width: 190px;
     padding: var(--space-3) var(--space-4);
@@ -390,42 +348,6 @@
   .vx-library-view, .vx-instance-card__information, .vx-instance-card__footer, .vx-library-empty) {
     animation: vx-library-content-reveal var(--vx-drill-content-duration) var(--ease-out);
   }
-  .vx-instance-identity::before {
-    position: absolute;
-    z-index: -1;
-    content: "";
-    inset: 4px;
-    border-radius: var(--radius-sm);
-    background: radial-gradient(circle, var(--lattice-dot-color) .8px, transparent 1px) 0 0/5px 5px;
-  }
-  .vx-instance-identity__plane {
-    position: absolute;
-    border: 1px solid color-mix(in srgb, var(--identity-color) 38%, transparent);
-    transform: rotate(45deg);
-    width: 24px;
-    height: 24px;
-    opacity: var(--opacity-decor-faint);
-  }
-  .vx-instance-identity__letter {
-    font: var(--weight-strong) var(--text-title)/var(--leading-none) var(--font-ui);
-    position: relative;
-    text-shadow: 0 2px 10px var(--world-ink);
-    color: var(--text-primary);
-  }
-  /* Voxel glyphs drop the dotted tile and corner bracket; both add stray dots. */
-  .vx-instance-identity[data-identity-face="glyph"]::before,
-  .vx-instance-identity[data-identity-face="glyph"]::after { content: none; }
-  .vx-instance-glyph { /* Voxel cube tokens for instanceGlyphs.tsx. */
-    --vx-glyph-vanilla: #a7d295; --vx-glyph-fabric: #e0caa8; --vx-glyph-quilt: #c3b0e8; --vx-glyph-forge: #a9b9d0; --vx-glyph-neoforge: #e8c887; --vx-glyph-optifine: #dca0a0; --vx-glyph-unknown: #c2c2bd; --vx-glyph-old: #c9bda9;
-    --vx-glyph-base: var(--vx-glyph-unknown); --vx-glyph-face-top: color-mix(in srgb, var(--vx-glyph-base) 55%, white); --vx-glyph-face-left: color-mix(in srgb, var(--vx-glyph-base) 85%, white); --vx-glyph-face-right: color-mix(in srgb, var(--vx-glyph-base) 70%, black); --vx-glyph-highlight-top: color-mix(in srgb, var(--vx-glyph-face-top) 55%, white); --vx-glyph-highlight-left: color-mix(in srgb, var(--vx-glyph-face-left) 55%, white); --vx-glyph-dot: var(--vx-glyph-face-right); --vx-glyph-notch: color-mix(in srgb, var(--vx-glyph-face-right) 62%, black);
-    display: block; width: 48px; height: 48px; filter: drop-shadow(0 3px 8px color-mix(in srgb, var(--world-ink) 45%, transparent));
-  }
-  .vx-instance-glyph[data-glyph-loader="vanilla"] { --vx-glyph-base: var(--vx-glyph-vanilla); } .vx-instance-glyph[data-glyph-loader="fabric"] { --vx-glyph-base: var(--vx-glyph-fabric); } .vx-instance-glyph[data-glyph-loader="quilt"] { --vx-glyph-base: var(--vx-glyph-quilt); }
-  .vx-instance-glyph[data-glyph-loader="forge"] { --vx-glyph-base: var(--vx-glyph-forge); } .vx-instance-glyph[data-glyph-loader="neoforge"] { --vx-glyph-base: var(--vx-glyph-neoforge); } .vx-instance-glyph[data-glyph-loader="optifine"] { --vx-glyph-base: var(--vx-glyph-optifine); }
-  .vx-instance-glyph[data-glyph-loader="unknown"] { --vx-glyph-base: var(--vx-glyph-unknown); } .vx-instance-glyph[data-glyph-version="old"] { --vx-glyph-base: var(--vx-glyph-old); }
-  [data-theme="light"] .vx-instance-glyph { --vx-glyph-vanilla: #3f6b37; --vx-glyph-fabric: #8a6a3f; --vx-glyph-quilt: #66518f; --vx-glyph-forge: #4d5f76; --vx-glyph-neoforge: #99691f; --vx-glyph-optifine: #8c4750; --vx-glyph-unknown: #62635e; --vx-glyph-old: #796b5b; }
-  [data-high-contrast="true"] .vx-instance-glyph { --vx-glyph-base: var(--text-primary); }
-  .vx-instance-sheet--list .vx-instance-glyph { width: 32px; height: 32px; }
   .vx-instance-card__path-value {
     display: flex;
     min-width: 0;
@@ -480,7 +402,6 @@
     }
   }
   @media (prefers-contrast: more), (forced-colors: active) {
-    .vx-instance-identity__letter { text-shadow: none; }
     .vx-library-commandbar {
       background: Canvas;
     }

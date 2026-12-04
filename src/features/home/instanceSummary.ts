@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import type { TFunction } from "i18next";
 import type { Instance } from "../../lib/launcher";
-import { glyphLoader } from "../../components/InstanceGlyphs";
+import { loaderFamily } from "../../lib/instanceLoader";
 
 const LOADER_LABELS: Record<string, string> = {
   fabric: "Fabric",
@@ -12,7 +12,7 @@ const LOADER_LABELS: Record<string, string> = {
 };
 
 export function formatLoaderName(loader: string | null | undefined, t: TFunction): string {
-  const family = glyphLoader(loader);
+  const family = loaderFamily(loader);
   if (family === "vanilla") return t("home:vanilla");
   if (family in LOADER_LABELS) return LOADER_LABELS[family];
   return loader?.trim() || "";
@@ -65,7 +65,7 @@ export function instanceVersionLine(
 ): string {
   const version = gameVersion?.trim() || minecraftBaseVersion(instance.versionId) || "";
   const loader = formatLoaderName(instance.loader, t);
-  const loaderVersion = glyphLoader(instance.loader) !== "vanilla" ? instance.loaderVersion?.trim() ?? "" : "";
+  const loaderVersion = loaderFamily(instance.loader) !== "vanilla" ? instance.loaderVersion?.trim() ?? "" : "";
   const line = [version, loader, loaderVersion].filter(Boolean).join(" ");
   return line || instance.name;
 }
