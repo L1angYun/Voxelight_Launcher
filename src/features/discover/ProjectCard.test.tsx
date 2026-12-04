@@ -16,6 +16,23 @@ const project: ResourceProject = { project_id: "project-fixture", slug: "project
 let root: Root, container: HTMLDivElement, sheet: HTMLStyleElement;
 const open = vi.fn(), install = vi.fn();
 
+function dispatchPointer(
+  target: EventTarget,
+  type: "pointermove" | "pointerleave",
+  init: { clientX?: number; clientY?: number; pointerType?: string } = {},
+) {
+  const PointerCtor = typeof PointerEvent !== "undefined" ? PointerEvent : MouseEvent;
+  const event = new PointerCtor(type, {
+    bubbles: true,
+    clientX: init.clientX ?? 0,
+    clientY: init.clientY ?? 0,
+  });
+  if (init.pointerType !== undefined) {
+    Object.defineProperty(event, "pointerType", { value: init.pointerType });
+  }
+  target.dispatchEvent(event);
+}
+
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   open.mockReset(); install.mockReset();
@@ -26,7 +43,7 @@ beforeEach(() => {
     readFileSync("src/features/discover/discover.css", "utf8"), ["features", "overrides"]);
   document.head.append(sheet);
 });
-afterEach(() => { act(() => root.unmount()); container.remove(); sheet.remove(); vi.unstubAllGlobals(); });
+afterEach(() => { act(() => root.unmount()); container.remove(); sheet.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 async function render(
   selected: boolean,
@@ -124,6 +141,25 @@ it("keeps the install action separate from the full-card details link", async ()
   await act(async () => installButton.click());
   expect(install).toHaveBeenCalledOnce();
   expect(open).not.toHaveBeenCalled();
+});
+
+it("carries a passive glow layer without binding a pointer listener on the card", async () => {
+  const treeAdd = vi.spyOn(EventTarget.prototype, "addEventListener");
+  await render(false);
+  const card = container.querySelector<HTMLElement>("article")!;
+  const glow = card.querySelector<HTMLElement>(":scope > .vx-card-glow")!;
+  expect(card.hasAttribute("data-card-glow-host")).toBe(true);
+  expect(glow.getAttribute("aria-hidden")).toBe("true");
+  expect(glow.dataset.active).toBe("false");
+  const perCardCalls = treeAdd.mock.calls.filter((call, index) =>
+    treeAdd.mock.contexts[index] === card
+    && (call[0] === "pointermove" || call[0] === "pointerleave"));
+  expect(perCardCalls).toHaveLength(0);
+  treeAdd.mockRestore();
+  await act(async () => {
+    dispatchPointer(card, "pointermove", { clientX: 24, clientY: 18, pointerType: "mouse" });
+  });
+  expect(glow.dataset.active).toBe("false");
 });
 
 it("shows a compatibility badge for the target version instead of every snapshot version", async () => {

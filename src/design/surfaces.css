@@ -2,7 +2,12 @@
 /* Shared reading plane. World and lens keep their own geometry. */
 .vx-page-shell {
   width: min(100%, var(--content-max)); min-width: 0; margin: 0 auto;
-  padding: var(--space-6) var(--page-gutter) var(--space-7);
+  /* Scroll-motion floors shared by the header compression and card entrances.
+     They stay above 0 so text contrast and the page anchor never disappear. */
+  --opacity-header-scroll: .88;
+  --opacity-card-entry: .94;
+  padding: var(--space-6) var(--page-gutter);
+  padding-block-end: var(--space-7);
 }
 .vx-page-header { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: var(--space-4) var(--space-5); margin: 0 0 var(--space-6); padding: 0; }
 .vx-page-header__text { min-width: 0; min-block-size: calc(var(--text-heading) * var(--leading-tight) + var(--space-2) + var(--text-body) * var(--leading-body)); }
@@ -11,6 +16,21 @@
 .vx-page-header h1:focus:not(:focus-visible) { outline: none; }
 .vx-page-header__text > p { max-width: var(--measure-prose); margin-top: var(--space-2); color: var(--text-secondary); font: var(--type-body); }
 .vx-page-header__actions { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--space-2); }
+/* WP-FX4: the reading-plane header compresses with the scroll instead of
+   leaving. Only opacity and transform animate, so the compositor carries it;
+   the 0.88 floor keeps the title and subtitle above the contrast floor. */
+@supports (animation-timeline: scroll()) {
+  @keyframes vx-page-header-compress {
+    from { opacity: 1; transform: none; }
+    to { opacity: var(--opacity-header-scroll); transform: translateY(calc(var(--space-1) * -1)); }
+  }
+  .vx-page-shell:not(.vx-library-page) > .vx-page-header {
+    animation: vx-page-header-compress linear both;
+    animation-timeline: scroll(nearest block);
+    animation-range: 0px calc(var(--space-8) * 1.875);
+    transform-origin: top left;
+  }
+}
 .vx-workspace { display: grid; grid-template-columns: var(--rail-w) minmax(0,1fr); align-items: start; gap: var(--space-5); min-width: 0; }
 .vx-panel { border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); background: var(--surface-panel); }
 .vx-card { border: 1px solid var(--border-subtle); border-radius: var(--radius-md); background: var(--surface-card); }
@@ -112,6 +132,21 @@ dialog .vx-toast-host { top: auto; bottom: var(--space-5); }
   }
 }
 @layer overrides {
+/* WP-FX4 (Trap 3): a global duration reset cannot stop a scroll timeline, so
+   every degraded tier removes the header animation itself. */
+[data-reduced-motion="true"] .vx-page-shell:not(.vx-library-page) > .vx-page-header,
+[data-reduced-transparency="true"] .vx-page-shell:not(.vx-library-page) > .vx-page-header,
+[data-high-contrast="true"] .vx-page-shell:not(.vx-library-page) > .vx-page-header,
+[data-effects="lite"] .vx-page-shell:not(.vx-library-page) > .vx-page-header { animation: none; }
+@media (prefers-reduced-motion: reduce) {
+  .vx-page-shell:not(.vx-library-page) > .vx-page-header { animation: none; }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .vx-page-shell:not(.vx-library-page) > .vx-page-header { animation: none; }
+}
+@media (forced-colors: active) {
+  .vx-page-shell:not(.vx-library-page) > .vx-page-header { animation: none; }
+}
 [data-reduced-motion="true"] .vx-dialog, [data-high-contrast="true"] .vx-dialog { transition-duration: 0s; transform: none; }
 [data-reduced-motion="true"] .vx-dialog::backdrop,
 [data-reduced-motion="true"] .vx-dialog[open]::backdrop,

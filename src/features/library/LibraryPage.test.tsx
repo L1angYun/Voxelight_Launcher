@@ -28,9 +28,39 @@ function giveBackupSelectBounds(button: HTMLElement) {
   });
 }
 
+function dispatchPointer(
+  target: EventTarget,
+  type: "pointermove" | "pointerleave",
+  init: { clientX?: number; clientY?: number; pointerType?: string } = {},
+) {
+  const PointerCtor = typeof PointerEvent !== "undefined" ? PointerEvent : MouseEvent;
+  const event = new PointerCtor(type, {
+    bubbles: true,
+    clientX: init.clientX ?? 0,
+    clientY: init.clientY ?? 0,
+  });
+  if (init.pointerType !== undefined) {
+    Object.defineProperty(event, "pointerType", { value: init.pointerType });
+  }
+  target.dispatchEvent(event);
+}
+
 const commandMock = vi.mocked(command);
 // Stands in for the awaited dialog; an unanswered confirmation declines.
 const confirmMock = vi.fn<ConfirmFn>(async () => false);
+type MockAppearance = {
+  effects: "full" | "lite";
+  reducedMotion: boolean;
+  reducedTransparency: boolean;
+  highContrast: boolean;
+};
+const liteAppearance: MockAppearance = {
+  effects: "lite", reducedMotion: true, reducedTransparency: false, highContrast: false,
+};
+const fullAppearance: MockAppearance = {
+  effects: "full", reducedMotion: false, reducedTransparency: false, highContrast: false,
+};
+let mockAppearance: MockAppearance = liteAppearance;
 let mockLauncher: LauncherContextValue;
 let root: Root;
 let container: HTMLDivElement;
@@ -45,7 +75,7 @@ vi.mock("../../app/controller/LauncherProvider", () => ({
 }));
 vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn(async () => {}) }));
 vi.mock("../../app/AppearanceProvider", () => ({
-  useAppearance: () => ({ effects: "lite", reducedMotion: true, reducedTransparency: false, highContrast: false }),
+  useAppearance: () => mockAppearance,
 }));
 vi.mock("../../visual/glass/GlassSystem", () => ({
   GlassSurface: ({ children, className }: { children: React.ReactNode; className?: string }) => createElement("div", { className }, children),
@@ -124,6 +154,7 @@ async function render(node: React.ReactNode, language = "zh-CN") {
 beforeEach(() => {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   resetViewState();
+  mockAppearance = liteAppearance;
   document.documentElement.dataset.effects = "full";
   document.documentElement.dataset.reducedMotion = "false";
   mockLauncher = fixture();
@@ -212,6 +243,59 @@ describe("library and instance details", () => {
       input.dispatchEvent(new Event("input", { bubbles: true }));
     });
     expect(visible()).toHaveLength(48);
+  });
+
+  it("binds one delegated glow listener for 50 cards and removes it outside full motion", async () => {
+    vi.stubGlobal("requestAnimationFrame", vi.fn(() => 1));
+    vi.stubGlobal("cancelAnimationFrame", vi.fn());
+    const treeAdd = vi.spyOn(EventTarget.prototype, "addEventListener");
+    try {
+      mockLauncher.data.instances = Array.from({ length: 50 }, (_, index) => ({
+        ...instance,
+        id: `glow-${index}`,
+        name: `Glow ${index}`,
+      }));
+      await render(createElement(LibraryPage));
+      const list = container.querySelector<HTMLElement>(".vx-library-drill")!;
+      const pointerCallsOn = (target: EventTarget) => treeAdd.mock.calls.filter((call, index) =>
+        treeAdd.mock.contexts[index] === target && (call[0] === "pointermove" || call[0] === "pointerleave"));
+      const remove = vi.spyOn(list, "removeEventListener");
+
+      mockAppearance = fullAppearance;
+      await render(createElement(LibraryPage));
+      const showMore = [...container.querySelectorAll<HTMLButtonElement>("button")]
+        .find(button => button.textContent?.includes("再显示"));
+      await act(async () => showMore!.click());
+
+      const cards = [...container.querySelectorAll<HTMLElement>("[data-card-glow-host]")];
+      expect(cards).toHaveLength(50);
+      expect(cards.every(card => card.querySelector(":scope > .vx-card-glow") !== null)).toBe(true);
+      expect(cards.some(card => treeAdd.mock.calls.some((call, index) =>
+        treeAdd.mock.contexts[index] === card
+        && (call[0] === "pointermove" || call[0] === "pointerleave")))).toBe(false);
+      expect(pointerCallsOn(list)).toHaveLength(2);
+
+      const first = cards[0];
+      const second = cards[1];
+      const firstGlow = first.querySelector<HTMLElement>(":scope > .vx-card-glow")!;
+      await act(async () => {
+        dispatchPointer(first, "pointermove", { clientX: 10, clientY: 10, pointerType: "mouse" });
+      });
+      firstGlow.dataset.active = "true";
+      const callsBefore = treeAdd.mock.calls.length;
+      await act(async () => {
+        dispatchPointer(second, "pointermove", { clientX: 12, clientY: 12, pointerType: "mouse" });
+      });
+      expect(firstGlow.dataset.active).toBe("false");
+      expect(treeAdd.mock.contexts.slice(callsBefore)).not.toContain(second);
+
+      mockAppearance = liteAppearance;
+      await render(createElement(LibraryPage));
+      expect(remove.mock.calls.filter(([type]) => type === "pointermove" || type === "pointerleave")).toHaveLength(2);
+    } finally {
+      treeAdd.mockRestore();
+      vi.unstubAllGlobals();
+    }
   });
 
   it("restores search, sort and view after leaving and returning", async () => {

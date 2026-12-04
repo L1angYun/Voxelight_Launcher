@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import type { Instance } from "../../lib/launcher";
 import { Button } from "../../components/ui/Button";
+import { CardGlow } from "../../components/ui/CardGlow";
 import { StatusWeave } from "../../components/ui/StatusWeave";
 import { LatticeFrame } from "../../visual/lattice/LatticeFrame";
 import { cn } from "../../lib/utils";
@@ -55,6 +56,7 @@ export function InstanceCard({
       {...(layoutOrder ? { layout: "position" as const, layoutDependency: layoutOrder, transition: { layout: { duration: motionDuration("full", "enter"), ease: MOTION.ease } } } : {})}
       data-instance-id={instance.id}
       data-visual-owner="lattice"
+      data-card-glow-host=""
       data-running={running}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
@@ -62,6 +64,7 @@ export function InstanceCard({
       onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false); }}
     >
       <LatticeFrame hovered={hovered} focused={focused} selected={selected} signature={instance.id} />
+      <CardGlow />
       <button
         type="button"
         className="vx-instance-card__select"

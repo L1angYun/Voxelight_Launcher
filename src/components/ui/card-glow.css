@@ -1,0 +1,75 @@
+/* FX10: an 8 px pointer-proximity dot lattice that lives on the card's own
+   child layer. The list container owns the single delegated listener; this
+   sheet only paints the near-field field and keeps it out of the reading text. */
+@layer primitives {
+[data-card-glow-host] {
+  isolation: isolate;
+}
+
+/* Reading content stays above the near-field field. Direct children are flex
+   or grid items, so z-index applies without position: relative; the project
+   actions stay in flow, which keeps the stretched Details ::after anchored to
+   the card instead of shrinking to the actions column. */
+[data-card-glow-host] > *:not(.vx-card-glow):not(.vx-lattice-frame) {
+  z-index: 1;
+}
+
+.vx-card-glow {
+  --opacity-card-glow: .28;
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  border-radius: var(--radius-md);
+  opacity: 0;
+  background-image: radial-gradient(circle, var(--accent-ink) 1px, transparent 1.5px);
+  background-size: var(--lattice-pitch-card) var(--lattice-pitch-card);
+  background-position: 0 0;
+  -webkit-mask-image: radial-gradient(
+    112px circle at var(--vx-card-glow-x, -160px) var(--vx-card-glow-y, -160px),
+    #000 0%,
+    transparent 100%
+  );
+  mask-image: radial-gradient(
+    112px circle at var(--vx-card-glow-x, -160px) var(--vx-card-glow-y, -160px),
+    #000 0%,
+    transparent 100%
+  );
+  transition: opacity var(--duration-fast) var(--ease-out);
+}
+
+.vx-project-card > .vx-card-glow {
+  border-radius: 0;
+}
+
+.vx-card-glow[data-active="true"] {
+  opacity: var(--opacity-card-glow);
+}
+
+/* The light porcelain card keeps an ink dot field instead of a white bloom. */
+[data-theme="light"] .vx-card-glow {
+  --opacity-card-glow: .14;
+  background-image: radial-gradient(circle, var(--text-primary) 1px, transparent 1.5px);
+}
+}
+
+@layer overrides {
+[data-effects="lite"] .vx-card-glow,
+[data-reduced-motion="true"] .vx-card-glow,
+[data-reduced-transparency="true"] .vx-card-glow,
+[data-high-contrast="true"] .vx-card-glow {
+  display: none;
+}
+
+/* Quiet sessions never keep a visible near-field field. */
+[data-quiet-mode] .vx-card-glow,
+[data-scenic="true"] .vx-card-glow {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce), (prefers-reduced-transparency: reduce), (prefers-contrast: more), (hover: none), (pointer: coarse), (forced-colors: active) {
+  .vx-card-glow {
+    display: none;
+  }
+}
+}
