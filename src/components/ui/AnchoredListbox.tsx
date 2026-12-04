@@ -25,6 +25,8 @@ export interface AnchoredListboxProps extends AriaAttributes {
   triggerLabel?: string;
   /** Custom leading icon for the closed trigger, overriding the selected option's icon. */
   triggerIcon?: ReactNode;
+  /** Tooltip for the closed trigger, when its text alone does not say what it does. */
+  triggerTitle?: string;
 }
 interface Placement { left: number; top: number; width: number; maxHeight: number; anchorX: number; side: "top" | "bottom" }
 
@@ -62,7 +64,7 @@ function SelectSurface({ glass, variant, className, children }: { glass: boolean
 
 export function AnchoredListbox({ value, onChange, onOpenChange, options, disabled = false, required, id, className,
   triggerClassName, popupClassName, embedded = false, minimumMenuWidth = 280, material = "flat", showSelectedMetadata = true,
-  triggerLabel, triggerIcon,
+  triggerLabel, triggerIcon, triggerTitle,
   "aria-label": label, "aria-describedby": describedBy, ...aria }: AnchoredListboxProps) {
   const { effects, reducedMotion, reducedTransparency, highContrast } = useAppearance();
   const staticMotion = effects !== "full" || reducedMotion || reducedTransparency || highContrast;
@@ -216,7 +218,7 @@ export function AnchoredListbox({ value, onChange, onOpenChange, options, disabl
     if (!openRef.current) openAt(selectedIndex);
   }
   const button = <button {...aria} ref={triggerRef} id={buttonId} type="button" role="combobox"
-    className={cn("vx-select__button", triggerClassName)} data-has-icon={Boolean(triggerIconNode)}
+    className={cn("vx-select__button", triggerClassName)} data-has-icon={Boolean(triggerIconNode)} title={triggerTitle}
     aria-label={label} aria-describedby={[valueId, describedBy].filter(Boolean).join(" ")} aria-haspopup="listbox"
     aria-expanded={open} aria-controls={open ? listId : undefined} aria-activedescendant={open && active >= 0 ? `${listId}-${active}` : undefined}
     aria-required={required || aria["aria-required"]} disabled={unavailable}

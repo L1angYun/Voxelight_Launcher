@@ -369,7 +369,9 @@ describe("HomePage", () => {
     expect([...metadata.querySelectorAll("li")].map((item) => item.textContent)).toEqual(["1.21.1", "Fabric", "Java 21"]);
     expect(metadata.getAttribute("aria-label")).toContain("合成测试世界");
     const picker = container.querySelector<HTMLButtonElement>('[role="combobox"][aria-label="当前实例"]')!;
-    expect(picker.textContent).toContain("切换实例");
+    // The closed picker shows what will launch; "切换实例" is its tooltip.
+    expect(picker.textContent).toContain("1.21.1 Fabric");
+    expect(picker.title).toBe("切换实例");
     await act(async () => picker.click());
     const listbox = document.querySelector('[role="listbox"]')!;
     expect(listbox.textContent).toContain("合成测试世界");

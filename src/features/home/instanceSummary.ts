@@ -35,9 +35,11 @@ export function minecraftBaseVersion(versionId: string): string | null {
 export function instanceSummary(
   instance: Pick<Instance, "name" | "versionId" | "loader">,
   t: TFunction,
+  /** The version read from the instance's profile, when known; it beats the folder name. */
+  gameVersion?: string | null,
 ): string[] {
   const nameLower = instance.name.toLocaleLowerCase();
-  const version = minecraftBaseVersion(instance.versionId) ?? instance.versionId.trim();
+  const version = gameVersion?.trim() || minecraftBaseVersion(instance.versionId) || instance.versionId.trim();
   const loader = formatLoaderName(instance.loader, t);
   const tokens: string[] = [];
   if (version && !nameLower.includes(version.toLocaleLowerCase())) {
@@ -50,4 +52,20 @@ export function instanceSummary(
     tokens.push(loader);
   }
   return tokens;
+}
+
+/**
+ * What the Home picker shows for the current instance: its game version and
+ * loader with the loader's version ("26.2 Fabric 0.19.3", "26.3 原版").
+ */
+export function instanceVersionLine(
+  instance: Pick<Instance, "name" | "versionId" | "loader" | "loaderVersion">,
+  t: TFunction,
+  gameVersion?: string | null,
+): string {
+  const version = gameVersion?.trim() || minecraftBaseVersion(instance.versionId) || "";
+  const loader = formatLoaderName(instance.loader, t);
+  const loaderVersion = glyphLoader(instance.loader) !== "vanilla" ? instance.loaderVersion?.trim() ?? "" : "";
+  const line = [version, loader, loaderVersion].filter(Boolean).join(" ");
+  return line || instance.name;
 }

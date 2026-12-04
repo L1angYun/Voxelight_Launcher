@@ -18,6 +18,7 @@ import { MOTION } from "../../design/motion";
 import { useMotionTier } from "../../design/useMotionTier";
 import { useIntroStage } from "../../components/world/introStage";
 import { instanceSummary } from "./instanceSummary";
+import { useInstanceGameVersion } from "./useInstanceGameVersion";
 import { useAddGameFolder } from "./useAddGameFolder";
 import "./home.css";
 
@@ -155,6 +156,7 @@ export function HomePage({ returning = false, onCommitted, onDownloads }: { retu
     () => selectedInstance ?? data.instances[0],
     [data.instances, selectedInstance],
   );
+  const currentGameVersion = useInstanceGameVersion(currentInstance);
   const currentVersion = useMemo(
     () => data.installedVersions.find((version) => version.id === currentInstance?.versionId),
     [currentInstance?.versionId, data.installedVersions],
@@ -301,8 +303,8 @@ export function HomePage({ returning = false, onCommitted, onDownloads }: { retu
 
   const stageTitle = currentInstance?.name ?? (versionLabel || t("home:title"));
   const metaTokens = useMemo(
-    () => (currentInstance ? [...instanceSummary(currentInstance, t), javaLabel] : []),
-    [currentInstance, javaLabel, t],
+    () => (currentInstance ? [...instanceSummary(currentInstance, t, currentGameVersion), javaLabel] : []),
+    [currentInstance, currentGameVersion, javaLabel, t],
   );
   const stageState = running
     ? "running"

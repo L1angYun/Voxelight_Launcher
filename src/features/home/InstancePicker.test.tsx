@@ -80,7 +80,8 @@ describe("InstancePicker", () => {
     const long = "A very long custom instance name ".repeat(8);
     await render([instance("alpha", long, "fabric"), choices[2]]);
     expect(container.querySelector("select")).toBeNull();
-    expect(trigger().querySelector(".vx-select__value")?.textContent).toBe("Switch instance");
+    expect(trigger().querySelector(".vx-select__value")?.textContent).toBe("1.21.1 Fabric 0.16.5");
+    expect(trigger().title).toBe("Switch instance");
     expect(trigger().querySelector(".vx-instance-glyph")).not.toBeNull();
     await act(async () => trigger().click());
     const selected = listbox()!.querySelector('[role="option"][aria-selected="true"]')!;
@@ -97,7 +98,7 @@ describe("InstancePicker", () => {
     await render();
     const describedValue = () => document.getElementById(trigger().getAttribute("aria-describedby") ?? "");
     expect(describedValue()?.querySelector(".sr-only")?.textContent).toBe("Alpha world");
-    expect(describedValue()?.querySelector('[aria-hidden="true"]')?.textContent).toBe("Switch instance");
+    expect(describedValue()?.querySelector('[aria-hidden="true"]')?.textContent).toBe("1.21.1 Fabric 0.16.5");
 
     await render(choices, "beta");
     expect(describedValue()?.querySelector(".sr-only")?.textContent).toBe("Beta world");
