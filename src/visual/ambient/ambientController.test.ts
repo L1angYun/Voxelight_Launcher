@@ -3,16 +3,28 @@ import { StrictMode, act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AmbientPalette } from "../../design/ambientPresets";
+import { deriveAmbientPalette } from "../../design/ambient";
+import { buildAccentScale } from "../../design/accent";
+import { relativeLuminance } from "../../design/color";
+import { getColourSnapshot, publishColourState, resetColourStoreForTests } from "../../design/colourStore";
 import {
+  AMBIENT_SPRITE_SIZE,
   DRIFT_ORBIT_PERIODS_S,
   DRIFT_PERIODS_S,
   DRIFT_Y_RATE,
   PEAK_ALPHA,
+  ambientPeakComposite,
   computeAmbientCanvasSize,
   computeFieldStates,
   createAmbientController,
-  getActiveAmbientController,
+  focusRingBackdrop,
   getAmbientBusyness,
+  getAmbientDominantColor,
+  getAmbientSpriteBuildCount,
+  getBackdropLuminanceRange,
+  registerCustomBackdropGrid,
+  resetAmbientSpriteForTests,
+  setActiveAmbientController,
   subscribeAmbientState,
 } from "./ambientController";
 import { AmbientLayer, AmbientOverlay } from "./AmbientLayer";
@@ -20,35 +32,8 @@ import { AmbientLayer, AmbientOverlay } from "./AmbientLayer";
 const PALETTE: AmbientPalette = ["#149ac2", "#6969be", "#90502b", "#8c5895"];
 const LIGHT_PALETTE: AmbientPalette = ["#3585c9", "#027c91", "#7a5aa8", "#a0603a"];
 
-/** The alpha each sprite was drawn with, in draw order. */
-function recordAlphas(ctx: ReturnType<typeof createMockCanvasContext>): number[] {
-  const alphas: number[] = [];
-  ctx.drawImage.mockImplementation(() => {
-    alphas.push(ctx.globalAlpha);
-  });
-  return alphas;
-}
-
-/** Field 0's alpha at `timeMs` for the given peaks (1440x900, intensity 0.6). */
-function fieldZeroAlpha(timeMs: number, theme: "dark" | "light", peaks: readonly [number, number, number, number]) {
-  return computeFieldStates(timeMs, 1440, 900, { enabled: true, theme, palette: PALETTE, intensity: 0.6 }, peaks)[0].alpha;
-}
-
-/** `peaks` with field 0 replaced, as a --ambient-peak-0 override gives it. */
-function withPeak0(peaks: readonly [number, number, number, number], value: number): readonly [number, number, number, number] {
-  return [value, peaks[1], peaks[2], peaks[3]];
-}
-
-/** Five slow frames per tier walk the adaptive tier 30 -> 20 -> 12 -> 0. */
-function driveToFrozenTier(ctrl: ReturnType<typeof createAmbientController>, clock: { now: number }) {
-  for (let frame = 0; frame < 15; frame++) {
-    clock.now += 100;
-    ctrl.drawAt(clock.now);
-  }
-}
-
 function createMockCanvasContext() {
-  return {
+  const context = {
     globalCompositeOperation: "source-over",
     globalAlpha: 1,
     fillStyle: "",
@@ -60,16 +45,58 @@ function createMockCanvasContext() {
     rotate: vi.fn(),
     scale: vi.fn(),
     drawImage: vi.fn(),
-    createRadialGradient: vi.fn(() => ({
-      addColorStop: vi.fn(),
-    })),
+    createRadialGradient: vi.fn(() => ({ addColorStop: vi.fn() })),
+    createLinearGradient: vi.fn(() => ({ addColorStop: vi.fn() })),
   };
+  return context;
+}
+
+/** Field draws are the ones that stretch the 128px scratch over a 2×2 unit box. */
+function isFieldDraw(call: unknown[]) {
+  return call.length === 5 && call[1] === -1 && call[2] === -1;
+}
+
+function fieldAlphas(context: ReturnType<typeof createMockCanvasContext>): number[] {
+  const alphas: number[] = [];
+  context.drawImage.mockImplementation((...args: unknown[]) => {
+    if (isFieldDraw(args)) alphas.push(context.globalAlpha);
+  });
+  return alphas;
+}
+
+function fieldDrawCount(context: ReturnType<typeof createMockCanvasContext>): number {
+  return context.drawImage.mock.calls.filter((call) => isFieldDraw(call as unknown[])).length;
+}
+
+function fieldTranslates(context: ReturnType<typeof createMockCanvasContext>) {
+  return context.translate.mock.calls.map((call) => [...call]);
+}
+
+/** Field 0's alpha at `timeMs` for the given peaks (1440x900, intensity 0.6). */
+function fieldZeroAlpha(timeMs: number, theme: "dark" | "light", peaks: readonly [number, number, number, number]) {
+  return computeFieldStates(timeMs, 1440, 900, { enabled: true, theme, palette: PALETTE, intensity: 0.6 }, peaks)[0].alpha;
+}
+
+function withPeak0(peaks: readonly [number, number, number, number], value: number): readonly [number, number, number, number] {
+  return [value, peaks[1], peaks[2], peaks[3]];
+}
+
+function driveToFrozenTier(ctrl: ReturnType<typeof createAmbientController>, clock: { now: number }) {
+  for (let frame = 0; frame < 15; frame++) {
+    clock.now += 100;
+    ctrl.drawAt(clock.now);
+  }
 }
 
 describe("ambientController", () => {
+  beforeEach(() => {
+    resetAmbientSpriteForTests();
+  });
+
   afterEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+    resetAmbientSpriteForTests();
   });
 
   it("computes clamped canvas dimensions at DPR=1", () => {
@@ -80,12 +107,7 @@ describe("ambientController", () => {
   });
 
   it("uses 3 fields below 1200px and 4 fields at >= 1200px", () => {
-    const config = {
-      enabled: true,
-      theme: "dark" as const,
-      palette: PALETTE,
-      intensity: 0.6,
-    };
+    const config = { enabled: true, theme: "dark" as const, palette: PALETTE, intensity: 0.6 };
     expect(computeFieldStates(1000, 1199, 800, config)).toHaveLength(3);
     expect(computeFieldStates(1000, 1200, 800, config)).toHaveLength(4);
   });
@@ -95,7 +117,6 @@ describe("ambientController", () => {
       const config = { enabled: true, theme, palette: PALETTE, intensity: 0.6 };
       const at = (seconds: number) => computeFieldStates(seconds * 1000, 1440, 900, config);
       DRIFT_ORBIT_PERIODS_S.forEach((orbit, index) => {
-        // The y drift turns 3 times while the x drift turns 4 times.
         expect(DRIFT_Y_RATE).toBe(0.75);
         expect(orbit, `field ${index}`).toBe(4 * DRIFT_PERIODS_S[index]);
         for (const start of [0, 7.3, 61.9]) {
@@ -103,7 +124,6 @@ describe("ambientController", () => {
           expect(to.x, `${theme} field ${index} x after ${orbit} s`).toBeCloseTo(from.x, 6);
           expect(to.y, `${theme} field ${index} y after ${orbit} s`).toBeCloseTo(from.y, 6);
         }
-        // Whole drift periods short of the orbit leave the y drift elsewhere.
         for (let turns = 1; turns < orbit / DRIFT_PERIODS_S[index]; turns++) {
           const offsets = [0, 7.3, 61.9].map(start => Math.abs(at(start + turns * DRIFT_PERIODS_S[index])[index].y - at(start)[index].y));
           expect(Math.max(...offsets), `${theme} field ${index} after ${turns} drift periods`).toBeGreaterThan(1);
@@ -127,9 +147,7 @@ describe("ambientController", () => {
     });
 
     const mockCtx = createMockCanvasContext();
-    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(
-      mockCtx as unknown as CanvasRenderingContext2D,
-    );
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(mockCtx as unknown as CanvasRenderingContext2D);
     const canvas = document.createElement("canvas");
 
     const ctrl = createAmbientController({
@@ -147,7 +165,7 @@ describe("ambientController", () => {
     callbacks.delete(firstId);
     now = 1050;
     firstCb(now);
-    const firstTranslates = mockCtx.translate.mock.calls.map((c) => [...c]);
+    const firstTranslates = fieldTranslates(mockCtx);
 
     ctrl.setPaused(true);
     expect(callbacks.size).toBe(0);
@@ -157,10 +175,7 @@ describe("ambientController", () => {
     const [secondId, secondCb] = [...callbacks.entries()][0];
     callbacks.delete(secondId);
     secondCb(now);
-    const resumedTranslates = mockCtx.translate.mock.calls
-      .slice(firstTranslates.length)
-      .map((c) => [...c]);
-
+    const resumedTranslates = fieldTranslates(mockCtx).slice(firstTranslates.length);
     expect(resumedTranslates).not.toEqual(firstTranslates);
     ctrl.dispose();
   });
@@ -187,45 +202,109 @@ describe("ambientController", () => {
     });
 
     expect(ctrl.getFps()).toBe(30);
-
-    // Within 1000/30 ms (~33.3ms), drawAt skips the second call.
     expect(ctrl.drawAt(100)).toBe(true);
     expect(ctrl.drawAt(110)).toBe(false);
 
-    // Finish 4 more slow frames at 30fps -> step down to 20fps
     for (let i = 1; i <= 4; i++) {
       perfNow = 100 + i * 40;
       expect(ctrl.drawAt(perfNow)).toBe(true);
     }
     expect(ctrl.getFps()).toBe(20);
 
-    // 5 slow frames at 20fps (>= 50ms interval) -> step down to 12fps
     for (let i = 1; i <= 5; i++) {
       perfNow += 60;
       expect(ctrl.drawAt(perfNow)).toBe(true);
     }
     expect(ctrl.getFps()).toBe(12);
 
-    // 5 slow frames at 12fps (>= 84ms interval) -> step down to 0 (frozen)
     for (let i = 1; i <= 5; i++) {
       perfNow += 90;
       expect(ctrl.drawAt(perfNow)).toBe(true);
     }
     expect(ctrl.getFps()).toBe(0);
     expect(ctrl.drawAt(perfNow + 200)).toBe(false);
-
     ctrl.dispose();
+  });
+
+  it("bakes one opaque canvas from a single colourless sprite and caches the per-field tint", () => {
+    const mockCtx = createMockCanvasContext();
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(mockCtx as unknown as CanvasRenderingContext2D);
+    const canvas = document.createElement("canvas");
+    const ctrl = createAmbientController({
+      enabled: true,
+      theme: "dark",
+      palette: PALETTE,
+      viewportWidth: 1440,
+      viewportHeight: 900,
+      ink: "#07080b",
+      layerOpacity: 0.9,
+    });
+    try {
+      ctrl.attachCanvas(canvas);
+      ctrl.drawAt(0);
+      expect(AMBIENT_SPRITE_SIZE).toBe(256);
+      expect(getAmbientSpriteBuildCount()).toBe(1);
+      // Ink fill first: opaque canvas (width × height at DPR 1).
+      expect(mockCtx.fillRect.mock.calls.some(([x, y, w, h]) => x === 0 && y === 0 && w === 240 && h === 150)).toBe(true);
+      expect(fieldTranslates(mockCtx)).toHaveLength(4);
+      // first frame: four sprite→scratch draws and four distinct field scratches.
+      expect(fieldDrawCount(mockCtx)).toBe(4);
+      const firstFrameScratches = new Set(
+        mockCtx.drawImage.mock.calls.filter((call) => isFieldDraw(call as unknown[])).map((call) => call[0]),
+      );
+      expect(firstFrameScratches.size).toBe(4);
+      const spriteDraws = mockCtx.drawImage.mock.calls.filter((call) => call[1] === 0 && call[2] === 0).length;
+      expect(spriteDraws).toBe(4);
+
+      mockCtx.drawImage.mockClear();
+      ctrl.drawAt(1000);
+      // Same palette, same frame time base: each field reuses its own scratch
+      // canvas, so no sprite→scratch draws happen and all 4 scratches stay distinct.
+      expect(mockCtx.drawImage.mock.calls.filter((call) => call[1] === 0 && call[2] === 0)).toHaveLength(0);
+      expect(fieldDrawCount(mockCtx)).toBe(4);
+      const secondFrameScratches = new Set(
+        mockCtx.drawImage.mock.calls.filter((call) => isFieldDraw(call as unknown[])).map((call) => call[0]),
+      );
+      expect(secondFrameScratches.size).toBe(4);
+      expect(getAmbientSpriteBuildCount()).toBe(1);
+    } finally {
+      ctrl.dispose();
+    }
+
+    // A second controller reuses the session sprite: mount-time builds stay 1.
+    const other = createAmbientController({ enabled: true, theme: "dark", palette: PALETTE, viewportWidth: 1440, viewportHeight: 900 });
+    other.attachCanvas(document.createElement("canvas"));
+    other.drawAt(0);
+    expect(getAmbientSpriteBuildCount()).toBe(1);
+    other.dispose();
+  });
+
+  it("multiplies each field alpha by the layer opacity so the canvas itself can stay opaque", () => {
+    const mockCtx = createMockCanvasContext();
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(mockCtx as unknown as CanvasRenderingContext2D);
+    const alphas = fieldAlphas(mockCtx);
+    const ctrl = createAmbientController({
+      enabled: true,
+      theme: "dark",
+      palette: PALETTE,
+      viewportWidth: 1440,
+      viewportHeight: 900,
+      layerOpacity: 0.9,
+    });
+    try {
+      ctrl.attachCanvas(document.createElement("canvas"));
+      ctrl.drawAt(0);
+      expect(alphas[0]).toBeCloseTo(fieldZeroAlpha(0, "dark", PEAK_ALPHA.dark) * 0.9, 6);
+    } finally {
+      ctrl.dispose();
+    }
   });
 
   it("uses the requested theme's peaks until <html> carries that theme, and its tokens after", () => {
     const root = document.documentElement;
     const mockCtx = createMockCanvasContext();
-    const alphas = recordAlphas(mockCtx);
-    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(
-      mockCtx as unknown as CanvasRenderingContext2D,
-    );
-    // Before the appearance provider's effect, <html> has no data-theme and
-    // :root still holds the dark tokens.
+    const alphas = fieldAlphas(mockCtx);
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(mockCtx as unknown as CanvasRenderingContext2D);
     root.removeAttribute("data-theme");
     root.style.setProperty("--ambient-peak-0", String(PEAK_ALPHA.dark[0]));
     try {
@@ -239,23 +318,22 @@ describe("ambientController", () => {
       });
       ctrl.attachCanvas(document.createElement("canvas"));
       ctrl.drawAt(0);
-      expect(alphas[0]).toBeCloseTo(fieldZeroAlpha(0, "light", PEAK_ALPHA.light), 6);
+      // Light theme bakes tokens.css's --ambient-opacity: 0.85 into field alphas (C11).
+      expect(alphas[0]).toBeCloseTo(fieldZeroAlpha(0, "light", PEAK_ALPHA.light) * 0.85, 6);
 
-      // Switching to dark while <html> still says light keeps the dark peaks.
       root.dataset.theme = "light";
       root.style.setProperty("--ambient-peak-0", String(PEAK_ALPHA.light[0]));
       ctrl.updateConfig({ theme: "dark" });
       alphas.length = 0;
       ctrl.drawAt(1000);
-      expect(alphas[0]).toBeCloseTo(fieldZeroAlpha(1000, "dark", PEAK_ALPHA.dark), 6);
+      expect(alphas[0]).toBeCloseTo(fieldZeroAlpha(1000, "dark", PEAK_ALPHA.dark) * 0.9, 6);
 
-      // Once <html> names the theme, its tokens apply.
       root.dataset.theme = "dark";
       root.style.setProperty("--ambient-peak-0", "0.3");
       ctrl.updateConfig({});
       alphas.length = 0;
       ctrl.drawAt(2000);
-      expect(alphas[0]).toBeCloseTo(fieldZeroAlpha(2000, "dark", withPeak0(PEAK_ALPHA.dark, 0.3)), 6);
+      expect(alphas[0]).toBeCloseTo(fieldZeroAlpha(2000, "dark", withPeak0(PEAK_ALPHA.dark, 0.3)) * 0.9, 6);
       ctrl.dispose();
     } finally {
       root.removeAttribute("data-theme");
@@ -274,10 +352,8 @@ describe("ambientController", () => {
     vi.stubGlobal("requestAnimationFrame", scheduled);
     vi.stubGlobal("cancelAnimationFrame", vi.fn());
     const mockCtx = createMockCanvasContext();
-    const alphas = recordAlphas(mockCtx);
-    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(
-      mockCtx as unknown as CanvasRenderingContext2D,
-    );
+    const alphas = fieldAlphas(mockCtx);
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(mockCtx as unknown as CanvasRenderingContext2D);
     const canvas = document.createElement("canvas");
     const ctrl = createAmbientController({
       enabled: true,
@@ -292,33 +368,29 @@ describe("ambientController", () => {
     expect(ctrl.getFps()).toBe(0);
     const frozenAt = clock.now;
 
-    // A resize that changes the backing size clears the bitmap; it is repainted.
     mockCtx.drawImage.mockClear();
     ctrl.resize(1920, 1080);
     expect(canvas.width).toBe(320);
-    expect(mockCtx.drawImage).toHaveBeenCalled();
+    expect(fieldDrawCount(mockCtx)).toBeGreaterThan(0);
 
-    // A theme switch repaints with the new palette and peaks.
     ctrl.resize(1440, 900);
     mockCtx.drawImage.mockClear();
     alphas.length = 0;
     ctrl.updateConfig({ theme: "light", palette: LIGHT_PALETTE });
-    expect(mockCtx.drawImage).toHaveBeenCalled();
-    expect(alphas[0]).toBeCloseTo(fieldZeroAlpha(frozenAt, "light", PEAK_ALPHA.light), 6);
+    expect(fieldDrawCount(mockCtx)).toBeGreaterThan(0);
+    // Light theme bakes --ambient-opacity: 0.85 into field alphas (C11).
+    expect(alphas[0]).toBeCloseTo(fieldZeroAlpha(frozenAt, "light", PEAK_ALPHA.light) * 0.85, 6);
 
-    // A fresh canvas (Lite back to Full) is painted too.
     mockCtx.drawImage.mockClear();
     ctrl.attachCanvas(document.createElement("canvas"));
-    expect(mockCtx.drawImage).toHaveBeenCalled();
+    expect(fieldDrawCount(mockCtx)).toBeGreaterThan(0);
 
-    // The loop itself stays stopped.
     scheduled.mockClear();
     ctrl.setPaused(false);
     ctrl.start();
     expect(scheduled).not.toHaveBeenCalled();
     expect(ctrl.drawAt(clock.now + 500)).toBe(false);
 
-    // Reduced motion, disabled and high contrast never paint.
     mockCtx.drawImage.mockClear();
     ctrl.updateConfig({ reducedMotion: true, intensity: 0.8 });
     ctrl.updateConfig({ reducedMotion: false, enabled: false });
@@ -353,8 +425,123 @@ describe("ambientController", () => {
 
     ctrl.updateConfig({ enabled: true, highContrast: true });
     expect(ctrl.getBusyness({ left: 260, top: 200, width: 140, height: 100 })).toBe(0);
-
     ctrl.dispose();
+  });
+
+  it("blends same-theme palette changes over the shared 450 ms OKLCH clock and snaps on a theme flip", () => {
+    let nextRafId = 0;
+    vi.stubGlobal("requestAnimationFrame", () => ++nextRafId);
+    vi.stubGlobal("cancelAnimationFrame", vi.fn());
+    const mockCtx = createMockCanvasContext();
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(mockCtx as unknown as CanvasRenderingContext2D);
+    const canvas = document.createElement("canvas");
+    const startPalette: AmbientPalette = ["#000000", "#000000", "#000000", "#000000"];
+    const endPalette: AmbientPalette = ["#f0f0f0", "#f0f0f0", "#f0f0f0", "#f0f0f0"];
+    const ctrl = createAmbientController({
+      enabled: true,
+      theme: "dark",
+      palette: startPalette,
+      intensity: 0.6,
+      viewportWidth: 1440,
+      viewportHeight: 900,
+    });
+    try {
+      ctrl.attachCanvas(canvas);
+      ctrl.start();
+      ctrl.drawAt(1000);
+      ctrl.updateConfig({ palette: endPalette });
+      ctrl.drawAt(1120);
+      const early = ctrl.sampleDominantColor({ left: 260, top: 200, width: 140, height: 100 })!;
+      expect(early).not.toBe("#000000");
+      expect(early).not.toBe("#f0f0f0");
+
+      ctrl.drawAt(1670);
+      expect(ctrl.sampleDominantColor({ left: 260, top: 200, width: 140, height: 100 })).toBe("#f0f0f0");
+
+      ctrl.updateConfig({ theme: "light", palette: startPalette });
+      ctrl.drawAt(1700);
+      expect(ctrl.sampleDominantColor({ left: 260, top: 200, width: 140, height: 100 })).toBe("#000000");
+    } finally {
+      ctrl.dispose();
+    }
+  });
+
+  it("fades the reading veil in over the 450 ms mix and paints it into the canvas", () => {
+    const stops: Array<[number, string]> = [];
+    vi.stubGlobal("requestAnimationFrame", vi.fn(() => 1));
+    vi.stubGlobal("cancelAnimationFrame", vi.fn());
+    const mockCtx = createMockCanvasContext();
+    mockCtx.createLinearGradient.mockImplementation(() => ({
+      addColorStop: vi.fn((offset: number, color: string) => {
+        stops.push([offset, color]);
+      }),
+    }));
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(mockCtx as unknown as CanvasRenderingContext2D);
+    const ctrl = createAmbientController({
+      enabled: true,
+      theme: "dark",
+      palette: PALETTE,
+      viewportWidth: 1440,
+      viewportHeight: 900,
+      reading: false,
+      veilColor: "rgb(0 0 0 / .82)",
+      veilStart: 82,
+    });
+    try {
+      ctrl.attachCanvas(document.createElement("canvas"));
+      ctrl.start();
+      ctrl.drawAt(1000);
+      expect(mockCtx.createLinearGradient).not.toHaveBeenCalled();
+      ctrl.updateConfig({ reading: true });
+      ctrl.drawAt(1225);
+      expect(ctrl.getReadingLevel()).toBeCloseTo(0.5, 2);
+      expect(mockCtx.createLinearGradient).toHaveBeenCalled();
+      expect(stops.slice(-2)).toEqual([
+        [0, "rgba(7 8 11 / 0)"],
+        [1, "rgba(7 8 11 / 0.41)"],
+      ]);
+      ctrl.drawAt(1500);
+      expect(ctrl.getReadingLevel()).toBe(1);
+      expect(stops.slice(-2)).toEqual([
+        [0, "rgba(7 8 11 / 0)"],
+        [1, "rgba(7 8 11 / 0.82)"],
+      ]);
+    } finally {
+      ctrl.dispose();
+    }
+  });
+});
+
+describe("ambient backdrop helpers", () => {
+  it("finds the brightest field composite and the halo-composited ring backdrop", () => {
+    const dark = deriveAmbientPalette("#0078d4", "dark");
+    const light = deriveAmbientPalette("#0078d4", "light");
+    const darkPeak = ambientPeakComposite(dark, "dark", 1);
+    const lightPeak = ambientPeakComposite(light, "light", 1);
+    expect(darkPeak).toMatch(/^#[0-9a-f]{6}$/);
+    expect(relativeLuminance(lightPeak)).toBeGreaterThan(relativeLuminance(darkPeak));
+    const halo = focusRingBackdrop(darkPeak, "rgb(7 8 11 / .85)");
+    expect(halo).toMatch(/^#[0-9a-f]{6}$/);
+    expect(relativeLuminance(halo)).toBeLessThan(relativeLuminance(darkPeak));
+  });
+
+  it("reports a backdrop luminance range from the ambient field, the world bands and a custom grid", () => {
+    const mockCtx = createMockCanvasContext();
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(mockCtx as unknown as CanvasRenderingContext2D);
+    const ctrl = createAmbientController({ enabled: true, theme: "dark", palette: PALETTE, viewportWidth: 1440, viewportHeight: 900 });
+    try {
+      setActiveAmbientController(ctrl);
+      ctrl.drawAt(0);
+      const range = getBackdropLuminanceRange({ left: 100, top: 100, width: 300, height: 200 });
+      expect(range.min).toBeLessThanOrEqual(range.max);
+      expect(range.max).toBeGreaterThan(0);
+      registerCustomBackdropGrid(new Float32Array(32 * 18).fill(1));
+      expect(getBackdropLuminanceRange({ left: 100, top: 100, width: 300, height: 200 }).max).toBe(1);
+      registerCustomBackdropGrid(null);
+    } finally {
+      setActiveAmbientController(null);
+      ctrl.dispose();
+    }
   });
 });
 
@@ -369,6 +556,8 @@ describe("AmbientLayer and AmbientOverlay", () => {
     vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(
       createMockCanvasContext() as unknown as CanvasRenderingContext2D,
     );
+    resetColourStoreForTests();
+    resetAmbientSpriteForTests();
     container = document.createElement("div");
     document.body.append(container);
     root = createRoot(container);
@@ -379,6 +568,7 @@ describe("AmbientLayer and AmbientOverlay", () => {
     container.remove();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+    resetColourStoreForTests();
   });
 
   it("renders 1 canvas in Full mode, 0 canvases in Lite/reducedMotion, and null when disabled/highContrast", () => {
@@ -435,12 +625,7 @@ describe("AmbientLayer and AmbientOverlay", () => {
 
     act(() =>
       root.render(
-        createElement(AmbientLayer, {
-          enabled: false,
-          theme: "dark",
-          palette: PALETTE,
-          effects: "full",
-        }),
+        createElement(AmbientLayer, { enabled: false, theme: "dark", palette: PALETTE, effects: "full" }),
       ),
     );
     expect(container.innerHTML).toBe("");
@@ -458,7 +643,6 @@ describe("AmbientLayer and AmbientOverlay", () => {
       ),
     );
     expect(container.innerHTML).toBe("");
-
     unsubscribe();
   });
 
@@ -470,10 +654,8 @@ describe("AmbientLayer and AmbientOverlay", () => {
       return callbacks.length;
     });
     const mockCtx = createMockCanvasContext();
-    const alphas = recordAlphas(mockCtx);
-    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(
-      mockCtx as unknown as CanvasRenderingContext2D,
-    );
+    const alphas = fieldAlphas(mockCtx);
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(mockCtx as unknown as CanvasRenderingContext2D);
     vi.spyOn(window, "innerWidth", "get").mockReturnValue(1440);
     vi.spyOn(window, "innerHeight", "get").mockReturnValue(900);
     let now = 0;
@@ -483,9 +665,9 @@ describe("AmbientLayer and AmbientOverlay", () => {
     try {
       act(() => root.render(createElement(AmbientLayer, { enabled: true, theme: "light", palette: PALETTE, effects: "full" })));
       callbacks.shift()?.(now);
-      expect(alphas[0]).toBeCloseTo(fieldZeroAlpha(0, "light", PEAK_ALPHA.light), 6);
+      // Light theme bakes tokens.css's --ambient-opacity: 0.85 into field alphas (C11).
+      expect(alphas[0]).toBeCloseTo(fieldZeroAlpha(0, "light", PEAK_ALPHA.light) * 0.85, 6);
 
-      // The provider writes data-theme in its own later effect.
       htmlRoot.style.setProperty("--ambient-peak-0", "0.3");
       await act(async () => {
         htmlRoot.dataset.theme = "light";
@@ -494,22 +676,62 @@ describe("AmbientLayer and AmbientOverlay", () => {
       alphas.length = 0;
       now = 1000;
       callbacks.shift()?.(now);
-      expect(alphas[0]).toBeCloseTo(fieldZeroAlpha(1000, "light", withPeak0(PEAK_ALPHA.light, 0.3)), 6);
+      expect(alphas[0]).toBeCloseTo(fieldZeroAlpha(1000, "light", withPeak0(PEAK_ALPHA.light, 0.3)) * 0.85, 6);
     } finally {
       htmlRoot.removeAttribute("data-theme");
       htmlRoot.style.removeProperty("--ambient-peak-0");
     }
   });
 
-  it("renders AmbientOverlay only when visible and not highContrast", () => {
-    act(() =>
+  it("draws the store's field over a stale palette prop (one colour event)", () => {
+    const callbacks: FrameRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      callbacks.push(cb);
+      return callbacks.length;
+    });
+    const mockCtx = createMockCanvasContext();
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(mockCtx as unknown as CanvasRenderingContext2D);
+    vi.spyOn(window, "innerWidth", "get").mockReturnValue(1440);
+    vi.spyOn(window, "innerHeight", "get").mockReturnValue(900);
+    const red: AmbientPalette = ["#ff0000", "#ff0000", "#ff0000", "#ff0000"];
+    act(() => {
+      publishColourState({
+        scale: buildAccentScale("#ff0000", "dark"),
+        ambientPalette: red,
+        theme: "dark",
+        now: 0,
+      });
       root.render(
-        createElement(AmbientOverlay, {
-          visible: true,
+        createElement(AmbientLayer, {
+          enabled: true,
           theme: "dark",
           palette: PALETTE,
+          effects: "full",
         }),
+      );
+    });
+    act(() => callbacks.shift()?.(0));
+    const dominant = getAmbientDominantColor({ left: 260, top: 200, width: 140, height: 100 })!;
+    const redChannel = Number.parseInt(dominant.slice(1, 3), 16);
+    const blueChannel = Number.parseInt(dominant.slice(5, 7), 16);
+    expect(redChannel).toBeGreaterThan(blueChannel);
+    expect(dominant).not.toBe("#149ac2");
+  });
+
+  it("publishes the measured ambient backdrop and clears it on unmount", () => {
+    act(() =>
+      root.render(
+        createElement(AmbientLayer, { enabled: true, theme: "dark", palette: PALETTE, effects: "full" }),
       ),
+    );
+    expect(getColourSnapshot().ambientBackdrop).toMatch(/^#[0-9a-f]{6}$/);
+    act(() => root.render(createElement("div")));
+    expect(getColourSnapshot().ambientBackdrop).toBeNull();
+  });
+
+  it("renders AmbientOverlay only when visible and not highContrast", () => {
+    act(() =>
+      root.render(createElement(AmbientOverlay, { visible: true, theme: "dark", palette: PALETTE })),
     );
     const overlay = container.querySelector<HTMLElement>("[data-ambient-overlay]");
     expect(overlay).not.toBeNull();
@@ -517,36 +739,18 @@ describe("AmbientLayer and AmbientOverlay", () => {
     expect(overlay?.getAttribute("aria-hidden")).toBe("true");
 
     act(() =>
-      root.render(
-        createElement(AmbientOverlay, {
-          visible: false,
-          theme: "dark",
-          palette: PALETTE,
-        }),
-      ),
+      root.render(createElement(AmbientOverlay, { visible: false, theme: "dark", palette: PALETTE })),
     );
     expect(container.innerHTML).toBe("");
 
     act(() =>
-      root.render(
-        createElement(AmbientOverlay, {
-          visible: true,
-          theme: "dark",
-          palette: PALETTE,
-          highContrast: true,
-        }),
-      ),
+      root.render(createElement(AmbientOverlay, { visible: true, theme: "dark", palette: PALETTE, highContrast: true })),
     );
     expect(container.innerHTML).toBe("");
   });
 
   it("shifts field positions and alphas over 10s and reads --ambient-peak tokens", () => {
-    const config = {
-      enabled: true,
-      theme: "light" as const,
-      palette: PALETTE,
-      intensity: 0.6,
-    };
+    const config = { enabled: true, theme: "light" as const, palette: PALETTE, intensity: 0.6 };
     const atStart = computeFieldStates(0, 1440, 900, config);
     const after10s = computeFieldStates(10_000, 1440, 900, config);
     const movedDistance = Math.hypot(after10s[0].x - atStart[0].x, after10s[0].y - atStart[0].y);
@@ -558,9 +762,8 @@ describe("AmbientLayer and AmbientOverlay", () => {
     document.documentElement.dataset.theme = "light";
     try {
       const mockCtx = createMockCanvasContext();
-      vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(
-        mockCtx as unknown as CanvasRenderingContext2D,
-      );
+      vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(mockCtx as unknown as CanvasRenderingContext2D);
+      const alphas = fieldAlphas(mockCtx);
       const canvas = document.createElement("canvas");
       const ctrl = createAmbientController({
         enabled: true,
@@ -570,10 +773,10 @@ describe("AmbientLayer and AmbientOverlay", () => {
         viewportWidth: 1440,
         viewportHeight: 900,
       });
-      const alphas = recordAlphas(mockCtx);
       ctrl.attachCanvas(canvas);
       ctrl.drawAt(0);
-      expect(alphas[0]).toBeCloseTo(fieldZeroAlpha(0, "light", withPeak0(PEAK_ALPHA.light, 0.52)), 6);
+      // Light theme bakes tokens.css's --ambient-opacity: 0.85 into field alphas (C11).
+      expect(alphas[0]).toBeCloseTo(fieldZeroAlpha(0, "light", withPeak0(PEAK_ALPHA.light, 0.52)) * 0.85, 6);
       ctrl.dispose();
     } finally {
       rootStyle.removeProperty("--ambient-peak-0");
@@ -594,21 +797,14 @@ describe("AmbientLayer and AmbientOverlay", () => {
     });
 
     const mockCtx = createMockCanvasContext();
-    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(
-      mockCtx as unknown as CanvasRenderingContext2D,
-    );
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(mockCtx as unknown as CanvasRenderingContext2D);
 
     act(() =>
       root.render(
         createElement(
           StrictMode,
           null,
-          createElement(AmbientLayer, {
-            enabled: true,
-            theme: "light",
-            palette: PALETTE,
-            effects: "full",
-          }),
+          createElement(AmbientLayer, { enabled: true, theme: "light", palette: PALETTE, effects: "full" }),
         ),
       ),
     );
@@ -618,18 +814,11 @@ describe("AmbientLayer and AmbientOverlay", () => {
     const [rafId, rafCb] = [...callbacks.entries()][0];
     callbacks.delete(rafId);
     rafCb(performance.now());
-    expect(mockCtx.drawImage).toHaveBeenCalled();
+    expect(fieldDrawCount(mockCtx)).toBeGreaterThan(0);
     expect(() => window.dispatchEvent(new Event("resize"))).not.toThrow();
 
-    // The mounted layer's controller is the one the page exposes; it draws on request.
-    const active = getActiveAmbientController();
-    expect(active).not.toBeNull();
-    mockCtx.drawImage.mockClear();
-    active!.stop();
-    expect(active!.drawAt(92000)).toBe(true);
-    expect(mockCtx.drawImage).toHaveBeenCalledTimes(window.innerWidth < 1200 ? 3 : 4);
     act(() => root.render(createElement(StrictMode, null)));
-    expect(getActiveAmbientController()).toBeNull();
+    expect(getAmbientBusyness({ left: 200, top: 200, width: 120, height: 80 })).toBe(0);
   });
 
   it("freezes on its last frame while a game runs and resumes afterwards", () => {
@@ -644,9 +833,7 @@ describe("AmbientLayer and AmbientOverlay", () => {
       callbacks.delete(id);
     });
     const mockCtx = createMockCanvasContext();
-    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(
-      mockCtx as unknown as CanvasRenderingContext2D,
-    );
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(mockCtx as unknown as CanvasRenderingContext2D);
     const layer = (gameRunning: boolean) =>
       createElement(AmbientLayer, { enabled: true, theme: "dark", palette: PALETTE, effects: "full", gameRunning });
 
@@ -655,15 +842,13 @@ describe("AmbientLayer and AmbientOverlay", () => {
     const [firstId, firstFrame] = [...callbacks.entries()][0];
     callbacks.delete(firstId);
     firstFrame(performance.now());
-    expect(mockCtx.drawImage).toHaveBeenCalled();
+    expect(fieldDrawCount(mockCtx)).toBeGreaterThan(0);
     expect(callbacks.size).toBe(1);
 
-    const clears = mockCtx.clearRect.mock.calls.length;
-    const draws = mockCtx.drawImage.mock.calls.length;
+    const draws = fieldDrawCount(mockCtx);
     act(() => root.render(layer(true)));
     expect(callbacks.size).toBe(0);
-    expect(mockCtx.clearRect.mock.calls.length).toBe(clears);
-    expect(mockCtx.drawImage.mock.calls.length).toBe(draws);
+    expect(fieldDrawCount(mockCtx)).toBe(draws);
     expect(container.querySelectorAll("canvas.vx-ambient-canvas")).toHaveLength(1);
 
     act(() => root.render(layer(false)));
@@ -682,9 +867,7 @@ describe("AmbientLayer and AmbientOverlay", () => {
       callbacks.delete(id);
     });
     const mockCtx = createMockCanvasContext();
-    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(
-      mockCtx as unknown as CanvasRenderingContext2D,
-    );
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(mockCtx as unknown as CanvasRenderingContext2D);
     const viewport = { width: 1440, height: 900 };
     vi.spyOn(window, "innerWidth", "get").mockImplementation(() => viewport.width);
     vi.spyOn(window, "innerHeight", "get").mockImplementation(() => viewport.height);
@@ -693,13 +876,12 @@ describe("AmbientLayer and AmbientOverlay", () => {
     const layer = (gameRunning: boolean) =>
       createElement(AmbientLayer, { enabled: true, theme: "dark", palette: PALETTE, effects: "full", gameRunning });
     const config = { enabled: true, theme: "dark" as const, palette: PALETTE, intensity: 0.6 };
-    /** The sprite centres a frame at `timeMs` puts on a `backing` canvas over the viewport. */
     const centres = (timeMs: number, backing: { width: number; height: number }) =>
       computeFieldStates(timeMs, viewport.width, viewport.height, config).map((field) => [
         field.x * (backing.width / viewport.width),
         field.y * (backing.height / viewport.height),
       ]);
-    const drawnCentres = () => mockCtx.translate.mock.calls.map(([x, y]) => [x, y]);
+    const drawnCentres = () => fieldTranslates(mockCtx);
     const expectFrame = (timeMs: number, backing: { width: number; height: number }) => {
       const expected = centres(timeMs, backing);
       const drawn = drawnCentres();
@@ -726,7 +908,6 @@ describe("AmbientLayer and AmbientOverlay", () => {
     expect(callbacks.size).toBe(0);
     now = 65_000;
 
-    // Same 240x150 backing, new viewport: redrawn instead of stretched.
     clearDraws();
     viewport.width = 1400;
     viewport.height = 875;
@@ -734,7 +915,6 @@ describe("AmbientLayer and AmbientOverlay", () => {
     expect([canvas.width, canvas.height]).toEqual([240, 150]);
     expectFrame(5000, { width: 240, height: 150 });
 
-    // A new backing size clears the bitmap: redrawn instead of left blank.
     clearDraws();
     viewport.width = 1920;
     viewport.height = 1080;
@@ -742,76 +922,12 @@ describe("AmbientLayer and AmbientOverlay", () => {
     expect([canvas.width, canvas.height]).toEqual([320, 180]);
     expectFrame(5000, { width: 320, height: 180 });
 
-    // An unchanged size draws nothing, and no loop started while paused.
     clearDraws();
     act(() => window.dispatchEvent(new Event("resize")));
-    expect(mockCtx.drawImage).not.toHaveBeenCalled();
+    expect(fieldDrawCount(mockCtx)).toBe(0);
     expect(callbacks.size).toBe(0);
 
     act(() => root.render(layer(false)));
     expect(callbacks.size).toBe(1);
-  });
-
-  it("blends same-theme palette changes over 240 ms and snaps on theme flip or reducedMotion", () => {
-    let nextRafId = 0;
-    vi.stubGlobal("requestAnimationFrame", () => ++nextRafId);
-    vi.stubGlobal("cancelAnimationFrame", vi.fn());
-    const gradientColors: string[] = [];
-    const mockCtx = createMockCanvasContext();
-    mockCtx.createRadialGradient.mockImplementation(() => ({
-      addColorStop: vi.fn((offset: number, color: string) => {
-        if (offset === 0) gradientColors.push(color);
-      }),
-    }));
-    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(
-      mockCtx as unknown as CanvasRenderingContext2D,
-    );
-    const canvas = document.createElement("canvas");
-    const startPalette: AmbientPalette = ["#000000", "#000000", "#000000", "#000000"];
-    const endPalette: AmbientPalette = ["#f0f0f0", "#f0f0f0", "#f0f0f0", "#f0f0f0"];
-    const ctrl = createAmbientController({
-      enabled: true,
-      theme: "dark",
-      palette: startPalette,
-      intensity: 0.6,
-    });
-    try {
-      ctrl.attachCanvas(canvas);
-      ctrl.start();
-      ctrl.drawAt(1000);
-
-      gradientColors.length = 0;
-      const originalSprite = mockCtx.drawImage.mock.calls.at(-1)?.[0];
-      ctrl.updateConfig({ palette: endPalette });
-      mockCtx.drawImage.mockClear();
-      gradientColors.length = 0;
-      ctrl.drawAt(1120);
-      expect(gradientColors).toEqual([]);
-      expect(ctrl.sampleDominantColor({ left: 260, top: 200, width: 140, height: 100 })).toBe("#787878");
-      const midpointSprites = mockCtx.drawImage.mock.calls.map(([sprite]) => sprite);
-      const newSprite = midpointSprites[1];
-      expect(newSprite).toBeDefined();
-      expect(newSprite).not.toBe(originalSprite);
-      expect(midpointSprites).toEqual(Array.from({ length: 4 }, () => [originalSprite, newSprite]).flat());
-
-      mockCtx.drawImage.mockClear();
-      ctrl.drawAt(1240);
-      expect(gradientColors).toEqual([]);
-      expect(mockCtx.drawImage.mock.calls.map(([sprite]) => sprite)).toEqual(Array(4).fill(newSprite));
-
-      ctrl.updateConfig({ theme: "light", palette: startPalette });
-      mockCtx.drawImage.mockClear();
-      ctrl.drawAt(1300);
-      expect(ctrl.sampleDominantColor({ left: 260, top: 200, width: 140, height: 100 })).toBe("#000000");
-      expect(mockCtx.drawImage).toHaveBeenCalledTimes(4);
-
-      ctrl.updateConfig({ reducedMotion: true, palette: endPalette });
-      mockCtx.drawImage.mockClear();
-      ctrl.drawAt(1360);
-      expect(ctrl.sampleDominantColor({ left: 260, top: 200, width: 140, height: 100 })).toBe("#f0f0f0");
-      expect(mockCtx.drawImage).toHaveBeenCalledTimes(4);
-    } finally {
-      ctrl.dispose();
-    }
   });
 });

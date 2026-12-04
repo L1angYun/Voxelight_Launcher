@@ -1,0 +1,37 @@
+@layer features {
+/* C9: the accent chooser's 96×28 static composite — the accent fill under the
+   four derived ambient fields of that preset in the current theme. The field
+   colours arrive as inline rgb() variables with their alpha; the dark theme
+   screens them in, the light theme multiplies, so the patch reads like the
+   ambient layer at a glance. High contrast keeps the plain accent fill. */
+.vx-swatch-preview {
+  display: block;
+  inline-size: 100%;
+  max-inline-size: 96px;
+  block-size: 28px;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background-color: var(--swatch-accent);
+  background-image:
+    radial-gradient(ellipse 72% 130% at 18% 24%, var(--swatch-field-0) 0%, transparent 72%),
+    radial-gradient(ellipse 64% 120% at 78% 30%, var(--swatch-field-1) 0%, transparent 72%),
+    radial-gradient(ellipse 58% 120% at 72% 82%, var(--swatch-field-2) 0%, transparent 72%),
+    radial-gradient(ellipse 54% 120% at 28% 78%, var(--swatch-field-3) 0%, transparent 72%);
+  background-blend-mode: screen;
+  box-shadow: 0 0 0 1px var(--accent-border);
+}
+
+[data-theme="light"] .vx-swatch-preview {
+  background-blend-mode: multiply;
+}
+
+[data-high-contrast="true"] .vx-swatch-preview {
+  background-image: none;
+}
+
+@media (forced-colors: active) {
+  .vx-swatch-preview {
+    background-image: none;
+  }
+}
+}

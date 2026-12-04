@@ -1,11 +1,21 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { DEFAULT_ACCENT } from "../../design/accent";
-import { resolveAmbientPalette } from "../../design/ambient";
+import {
+  READING_DEEP_VEIL,
+  READING_PALETTE_DEEP,
+  deriveAmbientPalette,
+  deriveReadingPalette,
+  resolveAmbientPalette,
+} from "../../design/ambient";
+import { parseColor, rgbToHex, withAlpha } from "../../design/color";
 import type { AmbientPalette } from "../../design/ambientPresets";
+import { setAmbientBackdrop, useColourSnapshot } from "../../design/colourStore";
 import type { EffectsLevel } from "../../lib/launcher";
 import { getLauncherWindow } from "../../lib/window";
 import {
+  ambientPeakComposite,
   createAmbientController,
+  focusRingBackdrop,
   notifyAmbientStateChanged,
   setActiveAmbientController,
   type AmbientController,
@@ -40,6 +50,51 @@ export interface AmbientOverlayProps {
   highContrast?: boolean;
 }
 
+interface AmbientTokens {
+  ink: string;
+  veil: string;
+  layerOpacity: number;
+  halo: string;
+  shellHeight: number;
+}
+
+function readAmbientTokens(theme: AmbientTheme): AmbientTokens {
+  const fallback: AmbientTokens = {
+    ink: theme === "light" ? "#f3f1eb" : "#07080b",
+    veil: "rgb(0 0 0 / .82)",
+    layerOpacity: theme === "light" ? 0.85 : 0.9,
+    halo: theme === "light" ? "rgb(255 255 255 / .9)" : "rgb(7 8 11 / .85)",
+    shellHeight: 82,
+  };
+  if (typeof document === "undefined" || typeof getComputedStyle !== "function") return fallback;
+  // --shell-height lives on .vx-app, not :root; theme tokens only win once
+  // <html> carries `theme`, matching readPeakAlphas.
+  const themeMatches = document.documentElement.dataset.theme === theme;
+  const scope = document.querySelector<HTMLElement>(".vx-app") ?? document.documentElement;
+  const style = getComputedStyle(scope);
+  const shellHeight = Number.parseFloat(style.getPropertyValue("--shell-height"));
+  if (!themeMatches) {
+    return {
+      ...fallback,
+      shellHeight: Number.isFinite(shellHeight) ? shellHeight : fallback.shellHeight,
+    };
+  }
+  const layerOpacity = Number.parseFloat(style.getPropertyValue("--ambient-opacity"));
+  return {
+    ink: style.getPropertyValue("--world-ink").trim() || fallback.ink,
+    veil: style.getPropertyValue("--ambient-reading-veil-color").trim() || fallback.veil,
+    layerOpacity: Number.isFinite(layerOpacity) ? layerOpacity : fallback.layerOpacity,
+    halo: style.getPropertyValue("--focus-halo-color").trim() || fallback.halo,
+    shellHeight: Number.isFinite(shellHeight) ? shellHeight : fallback.shellHeight,
+  };
+}
+
+function currentPageIsReading(): boolean {
+  if (typeof document === "undefined") return false;
+  const body = document.querySelector<HTMLElement>(".vx-app-body");
+  return Boolean(body && body.dataset.currentPage !== "home");
+}
+
 function buildAmbientVars(palette: AmbientPalette, intensity: number): CSSProperties {
   return {
     "--ambient-color-0": palette[0],
@@ -64,27 +119,45 @@ export function AmbientLayer({
   gameRunning = false,
   quiet = false,
 }: AmbientLayerProps) {
-  const resolvedPalette =
-    palette ?? resolveAmbientPalette({ accentSource, accentColor, theme });
+  const colourSnapshot = useColourSnapshot();
+  // The colour store is the single event once the provider has published; the
+  // prop stays as the fallback for a standalone layer (tests, previews).
+  const resolvedPalette = colourSnapshot.published
+    ? colourSnapshot.ambientPalette
+    : palette ?? resolveAmbientPalette({ accentSource, accentColor, theme });
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const controllerRef = useRef<AmbientController | null>(null);
   const [hidden, setHidden] = useState(() =>
     typeof document !== "undefined" ? document.hidden : false,
   );
   const [minimized, setMinimized] = useState(false);
+  const [readingPage, setReadingPage] = useState<boolean>(currentPageIsReading);
+  const [tokens, setTokens] = useState<AmbientTokens>(() => readAmbientTokens(theme));
 
   const isCanvasMode = enabled && !highContrast && effects === "full" && !reducedMotion;
   const shouldPause =
     !isCanvasMode || customBackgroundActive || gameRunning || quiet || hidden || minimized;
+  const readingPalette = READING_PALETTE_DEEP ? deriveReadingPalette(resolvedPalette, theme) : null;
+  // C5: the deep field is dimmer, so the veil steps down to keep the page at
+  // today's luminance. With the flag off this is exactly the token.
+  const veilColor = (() => {
+    if (!READING_PALETTE_DEEP) return tokens.veil;
+    const veil = parseColor(tokens.veil);
+    return withAlpha(rgbToHex(veil.r, veil.g, veil.b), READING_DEEP_VEIL);
+  })();
 
   const latestRef = useRef({
     enabled,
     theme,
     palette: resolvedPalette,
+    readingPalette,
+    veilColor,
+    tokens,
     intensity,
     highContrast,
     reducedMotion,
     customBackgroundActive,
+    readingPage,
     isCanvasMode,
     shouldPause,
   });
@@ -92,10 +165,14 @@ export function AmbientLayer({
     enabled,
     theme,
     palette: resolvedPalette,
+    readingPalette,
+    veilColor,
+    tokens,
     intensity,
     highContrast,
     reducedMotion,
     customBackgroundActive,
+    readingPage,
     isCanvasMode,
     shouldPause,
   };
@@ -115,6 +192,12 @@ export function AmbientLayer({
       highContrast: latest.highContrast,
       reducedMotion: latest.reducedMotion,
       customBackgroundActive: latest.customBackgroundActive,
+      ink: latest.tokens.ink,
+      layerOpacity: latest.tokens.layerOpacity,
+      reading: latest.readingPage,
+      readingPalette: latest.readingPalette,
+      veilColor: latest.veilColor,
+      veilStart: latest.tokens.shellHeight,
     });
     if (latest.isCanvasMode) {
       controller.attachCanvas(canvasRef.current);
@@ -143,6 +226,12 @@ export function AmbientLayer({
       customBackgroundActive: latest.customBackgroundActive,
       viewportWidth: typeof window !== "undefined" ? window.innerWidth : 1280,
       viewportHeight: typeof window !== "undefined" ? window.innerHeight : 720,
+      ink: latest.tokens.ink,
+      layerOpacity: latest.tokens.layerOpacity,
+      reading: latest.readingPage,
+      readingPalette: latest.readingPalette,
+      veilColor: latest.veilColor,
+      veilStart: latest.tokens.shellHeight,
     });
     controllerRef.current = controller;
     setActiveAmbientController(controller);
@@ -159,14 +248,27 @@ export function AmbientLayer({
     document.addEventListener("visibilitychange", handleVisibility);
     window.addEventListener("resize", handleResize);
     // The appearance provider writes data-theme after this layer's effects ran.
-    // Re-read the --ambient-peak tokens once the attribute names the theme.
+    // Re-read the ambient tokens once the attribute names the theme.
     const themeObserver = typeof MutationObserver === "function"
       ? new MutationObserver(() => {
+          setTokens(readAmbientTokens(latestRef.current.theme));
           controller.updateConfig({});
           notifyAmbientStateChanged();
         })
       : null;
     themeObserver?.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+
+    // Home is the stage; every other page is a reading page and fades its veil
+    // in through the same 450 ms mixer as the palette.
+    const body = document.querySelector<HTMLElement>(".vx-app-body");
+    const pageObserver = typeof MutationObserver === "function" && body
+      ? new MutationObserver(() => setReadingPage(currentPageIsReading()))
+      : null;
+    pageObserver?.observe(body ?? document.documentElement, {
+      attributes: true,
+      attributeFilter: ["data-current-page"],
+      subtree: !body,
+    });
 
     let active = true;
     const launcherWindow = getLauncherWindow();
@@ -187,12 +289,14 @@ export function AmbientLayer({
     return () => {
       active = false;
       themeObserver?.disconnect();
+      pageObserver?.disconnect();
       document.removeEventListener("visibilitychange", handleVisibility);
       window.removeEventListener("resize", handleResize);
       if (unlistenPromise) {
         void unlistenPromise.then((unlisten) => unlisten()).catch(() => {});
       }
       setActiveAmbientController(null);
+      setAmbientBackdrop(null);
       controller.dispose();
       controllerRef.current = null;
       notifyAmbientStateChanged();
@@ -210,12 +314,48 @@ export function AmbientLayer({
     resolvedPalette[1],
     resolvedPalette[2],
     resolvedPalette[3],
+    readingPage,
+    readingPalette?.[0],
+    readingPalette?.[1],
+    readingPalette?.[2],
+    readingPalette?.[3],
+    tokens.ink,
+    veilColor,
+    tokens.layerOpacity,
+    tokens.shellHeight,
     intensity,
     highContrast,
     reducedMotion,
     customBackgroundActive,
     isCanvasMode,
     shouldPause,
+  ]);
+
+  useEffect(() => {
+    setTokens(readAmbientTokens(theme));
+  }, [theme]);
+
+  // The focus ring is painted over the halo on top of the ambient light. The
+  // layer, which knows today's intensity and palette, measures the brightest
+  // analytic composite and hands it to the accent scale through the store.
+  useEffect(() => {
+    if (!enabled || highContrast) {
+      setAmbientBackdrop(null);
+      return;
+    }
+    const peak = ambientPeakComposite(resolvedPalette, theme, intensity, tokens.layerOpacity);
+    setAmbientBackdrop(focusRingBackdrop(peak, tokens.halo));
+  }, [
+    enabled,
+    highContrast,
+    theme,
+    intensity,
+    tokens.layerOpacity,
+    tokens.halo,
+    resolvedPalette[0],
+    resolvedPalette[1],
+    resolvedPalette[2],
+    resolvedPalette[3],
   ]);
 
   if (!enabled || highContrast) {
@@ -257,11 +397,13 @@ export function AmbientOverlay({
   intensity = 0.6,
   highContrast = false,
 }: AmbientOverlayProps) {
+  const colourSnapshot = useColourSnapshot();
   if (!visible || highContrast) {
     return null;
   }
-  const resolvedPalette =
-    palette ?? resolveAmbientPalette({ accentSource, accentColor, theme });
+  const resolvedPalette = colourSnapshot.published
+    ? colourSnapshot.ambientPalette
+    : palette ?? resolveAmbientPalette({ accentSource, accentColor, theme });
   return (
     <div
       className="vx-ambient-overlay"

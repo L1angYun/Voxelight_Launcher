@@ -4,48 +4,57 @@
   background-color: var(--world-ink);
 }
 
+/* The canvas path bakes the world ink and the light into one opaque bitmap
+   (DL-03): no mix-blend-mode and no CSS opacity means no separate compositing
+   surface. The Lite/static path still has to composite four gradients, so it
+   keeps the screen (dark) / multiply (light) blend and the layer opacity. */
 .vx-ambient {
   position: fixed;
   inset: 0;
   z-index: 0;
   overflow: hidden;
   pointer-events: none;
+}
+
+.vx-ambient[data-ambient-mode="canvas"] {
+  opacity: 1;
+}
+
+.vx-ambient[data-ambient-mode="static"] {
   opacity: var(--ambient-opacity);
   mix-blend-mode: screen;
   transition: opacity var(--duration-slow) var(--ease-out);
+}
+
+[data-theme="light"] .vx-ambient[data-ambient-mode="static"] {
+  mix-blend-mode: multiply;
 }
 
 .vx-app-body[data-quiet-mode] > .vx-ambient {
   opacity: calc(var(--ambient-opacity) * var(--ambient-quiet-opacity));
 }
 
+/* A 64×64 display-resolution blue-noise tile (void-and-cluster, 50% coverage).
+   The element opacity divides the 2% grain token down to roughly one 8-bit
+   level peak to peak: the tile dithers the baked gradient without reading as
+   texture and without the old 8 px screen-door pattern. */
 .vx-ambient::before {
   content: "";
   position: absolute;
   inset: 0;
   pointer-events: none;
-  opacity: var(--ambient-grain-opacity);
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='4' viewBox='0 0 4 4' shape-rendering='crispEdges'%3E%3Crect x='0' y='0' width='1' height='1' fill='%23ffffff'/%3E%3Crect x='2' y='2' width='1' height='1' fill='%23ffffff'/%3E%3Crect x='2' y='0' width='1' height='1' fill='%23ffffff' opacity='.55'/%3E%3Crect x='0' y='2' width='1' height='1' fill='%23ffffff' opacity='.55'/%3E%3Crect x='1' y='1' width='1' height='1' fill='%23ffffff' opacity='.28'/%3E%3Crect x='3' y='3' width='1' height='1' fill='%23ffffff' opacity='.28'/%3E%3C/svg%3E");
-  background-size: 8px 8px;
+  opacity: calc(var(--ambient-grain-opacity) / 5);
+  background-image: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAADvElEQVR42rWb2W7kQAwD+f8/rTwsNshhu6soJ8AgHh/tnrYoUZScmcn8+/v/f758z4/vZvt07Gk/ue7rHHOY/915uTrpagK5GfB0I3L+3XX02NU8T4ubqwUYuBjzcHOy3yz6yGNmfD2YMf2rBZ3FdiAE9GJQ0yLn5sEUR4xtIDbAgh8X9WnVAp/Ao5OBfoGaeaRVPvmTTx9gzJ0uToT5/hUE0LZ5Iu05I56ssYwAL3900gE3IDeioSvQiow/mMP3p0U/Yrd9UiNg0oRSYpkIminCFoHAAAicHFskBJ7mcmt1lpQQD58FI9z4ALIfe1E6uQH8npgwwfGIaEOsKldOcOuE3qbMljBZKn7E/OmpUrMn14309DQEDskFQpmTMHs7qfZHBdLl3GWDlNRY1hXJHG0uMIX5/5ojic8GBg11tZ48Yo5HymxEiI0qFMELaLrdwvbbeVl4fhOrW+swsf8EkctFJDGdxF4yMaNBmDCI5a+r+1ITMuGKOrqtIrTNXHMXBWimloVlTJE92qwT8ZtAcmHz7xGkiPKBESFw6CIF5tFvmT9NVRt2R1TtoyZoc/zIm2/qAJvs8tayInNv46gin4ghYym2j3qAtQibfdFU2OqMU0SVeVqAt3Q6yt5sfpCynjF36bAZgDK8NxykVYUqtWjj2Sk+LWszFkUgEFoXsJNs9QJi/jZFrws7ET/MHiN1xEYLoHVKBCXKs63UlOK4LXFZiwl1gm2xI4V/GKn4WkigMDgy+9t8tqwyUlU67qMhp0lJadij92qs5did0jQ40WtoSWwKv0AV5KN1keSEKr0pGWJTFzAQe1wM6/BS4nfKZqmm9qCqTKa6uglFTfnLkiYrvX9jgsartpVeywcoBExYfewRmsK8mlhsulDaeeF8IAUXaJTZtrOrCY1Uck9bAWr6dUZ4+XnZ/EOLo28UQ9rGa5PyzkKPjK2cNInQSFq8jfO0sfo2DKakxCaJeo26iq5wJMMR9mTxm5dp9EYkOY5rOiwaKazV9O17DFSOyx0EiL5vuz3nhYiSQrMwITlmIMO5t03QjchJ5Lc/g4Ate21Y3VsJl4aAwVlby297EwyJmqsosMJR2UPUyOKm4wTBOhIKm6KI6R6vKr0CCo+yeMO6RmB8Cq0/Bb7Rg6ACBUlI3lJvbCSaUtqvKi8kmmw9+0jL2tDttI3IjWLTLrp5rUen9o3XniIhGSmZTZnuGshdFkdJkcK+EGlMuG2XbVlrKLtqK7bbim8TFdS7xc37OFN63Ahf0tBf4kB/jfkBZDDLOqCuYdEAAAAASUVORK5CYII=");
+  background-size: 64px 64px;
   image-rendering: pixelated;
 }
 
-[data-theme="light"] .vx-ambient {
-  opacity: var(--ambient-opacity);
-  mix-blend-mode: multiply;
-}
-
-[data-theme="light"] .vx-ambient::before {
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='4' viewBox='0 0 4 4' shape-rendering='crispEdges'%3E%3Crect x='0' y='0' width='1' height='1' fill='%23202328'/%3E%3Crect x='2' y='2' width='1' height='1' fill='%23202328'/%3E%3Crect x='2' y='0' width='1' height='1' fill='%23202328' opacity='.55'/%3E%3Crect x='0' y='2' width='1' height='1' fill='%23202328' opacity='.55'/%3E%3Crect x='1' y='1' width='1' height='1' fill='%239a7153' opacity='.35'/%3E%3Crect x='3' y='3' width='1' height='1' fill='%239a7153' opacity='.35'/%3E%3C/svg%3E");
-}
-
-/* Reading surfaces stay brighter than their page (R2-06). Away from Home a
-   black veil inside the screen-blended layer (black adds nothing by screen)
-   lets the light recede below the window chrome, so the chrome and the
-   floating nav keep all of it and the page heading keeps part of it. It fades
-   in with the page enter. Light themes set no veil: multiply already darkens
-   the page under its surfaces. */
-.vx-ambient::after {
+/* Reading surfaces stay brighter than their page (R2-06). The canvas path
+   paints this veil into its opaque bitmap; the static path keeps the CSS veil
+   because it has no canvas. A black veil inside the screen-blended layer lets
+   the light recede below the window chrome, so the chrome and the floating nav
+   keep all of it and the page heading keeps part of it. */
+.vx-ambient[data-ambient-mode="static"]::after {
   content: "";
   position: absolute;
   inset: 0;
@@ -56,7 +65,7 @@
   transition: opacity var(--duration-normal) var(--ease-out);
 }
 
-.vx-app-body:not([data-current-page="home"]) > .vx-ambient::after {
+.vx-app-body:not([data-current-page="home"]) > .vx-ambient[data-ambient-mode="static"]::after {
   opacity: 1;
 }
 
@@ -67,25 +76,65 @@
   pointer-events: none;
 }
 
+/* Lite static field (DL-03): one eased six-stop falloff per field, no 72 px
+   blur raster. The stops are the plan's 0:1, 32%:.72, 62%:.26, 85%:.06,
+   100%:0 curve, interpolated in OKLab by color-mix. The former
+   --ambient-static-blur token is deliberately no longer applied here; the
+   gradient itself is the falloff, so a theme change does not rasterise a
+   72 px blur. */
 .vx-ambient__static {
   position: absolute;
-  inset: -96px;
+  inset: 0;
   pointer-events: none;
-  filter: blur(var(--ambient-static-blur));
   opacity: var(--ambient-intensity);
   background:
-    radial-gradient(ellipse 72% 62% at 22% 28%, color-mix(in srgb, var(--ambient-color-0) calc(var(--ambient-peak-0) * 100%), transparent) 0%, color-mix(in srgb, var(--ambient-color-0) calc(var(--ambient-peak-0) * 65%), transparent) 38%, transparent 76%),
-    radial-gradient(ellipse 62% 54% at var(--ambient-anchor-1), color-mix(in srgb, var(--ambient-color-1) calc(var(--ambient-peak-1) * 100%), transparent) 0%, color-mix(in srgb, var(--ambient-color-1) calc(var(--ambient-peak-1) * 65%), transparent) 38%, transparent 76%),
-    radial-gradient(ellipse 58% 50% at 72% 76%, color-mix(in srgb, var(--ambient-color-2) calc(var(--ambient-peak-2) * 100%), transparent) 0%, color-mix(in srgb, var(--ambient-color-2) calc(var(--ambient-peak-2) * 65%), transparent) 38%, transparent 76%);
+    radial-gradient(ellipse 72% 62% at 22% 28%,
+      color-mix(in oklab, var(--ambient-color-0) calc(var(--ambient-peak-0) * 100%), transparent) 0%,
+      color-mix(in oklab, var(--ambient-color-0) calc(var(--ambient-peak-0) * 72%), transparent) 32%,
+      color-mix(in oklab, var(--ambient-color-0) calc(var(--ambient-peak-0) * 26%), transparent) 62%,
+      color-mix(in oklab, var(--ambient-color-0) calc(var(--ambient-peak-0) * 6%), transparent) 85%,
+      transparent 100%),
+    radial-gradient(ellipse 62% 54% at var(--ambient-anchor-1),
+      color-mix(in oklab, var(--ambient-color-1) calc(var(--ambient-peak-1) * 100%), transparent) 0%,
+      color-mix(in oklab, var(--ambient-color-1) calc(var(--ambient-peak-1) * 72%), transparent) 32%,
+      color-mix(in oklab, var(--ambient-color-1) calc(var(--ambient-peak-1) * 26%), transparent) 62%,
+      color-mix(in oklab, var(--ambient-color-1) calc(var(--ambient-peak-1) * 6%), transparent) 85%,
+      transparent 100%),
+    radial-gradient(ellipse 58% 50% at 72% 76%,
+      color-mix(in oklab, var(--ambient-color-2) calc(var(--ambient-peak-2) * 100%), transparent) 0%,
+      color-mix(in oklab, var(--ambient-color-2) calc(var(--ambient-peak-2) * 72%), transparent) 32%,
+      color-mix(in oklab, var(--ambient-color-2) calc(var(--ambient-peak-2) * 26%), transparent) 62%,
+      color-mix(in oklab, var(--ambient-color-2) calc(var(--ambient-peak-2) * 6%), transparent) 85%,
+      transparent 100%);
 }
 
 @media (min-width: 1200px) {
   .vx-ambient__static {
     background:
-      radial-gradient(ellipse 72% 62% at 22% 28%, color-mix(in srgb, var(--ambient-color-0) calc(var(--ambient-peak-0) * 100%), transparent) 0%, color-mix(in srgb, var(--ambient-color-0) calc(var(--ambient-peak-0) * 65%), transparent) 38%, transparent 76%),
-      radial-gradient(ellipse 62% 54% at var(--ambient-anchor-1), color-mix(in srgb, var(--ambient-color-1) calc(var(--ambient-peak-1) * 100%), transparent) 0%, color-mix(in srgb, var(--ambient-color-1) calc(var(--ambient-peak-1) * 65%), transparent) 38%, transparent 76%),
-      radial-gradient(ellipse 58% 50% at 72% 76%, color-mix(in srgb, var(--ambient-color-2) calc(var(--ambient-peak-2) * 100%), transparent) 0%, color-mix(in srgb, var(--ambient-color-2) calc(var(--ambient-peak-2) * 65%), transparent) 38%, transparent 76%),
-      radial-gradient(ellipse 52% 46% at 28% 78%, color-mix(in srgb, var(--ambient-color-3) calc(var(--ambient-peak-3) * 100%), transparent) 0%, color-mix(in srgb, var(--ambient-color-3) calc(var(--ambient-peak-3) * 65%), transparent) 38%, transparent 76%);
+      radial-gradient(ellipse 72% 62% at 22% 28%,
+        color-mix(in oklab, var(--ambient-color-0) calc(var(--ambient-peak-0) * 100%), transparent) 0%,
+        color-mix(in oklab, var(--ambient-color-0) calc(var(--ambient-peak-0) * 72%), transparent) 32%,
+        color-mix(in oklab, var(--ambient-color-0) calc(var(--ambient-peak-0) * 26%), transparent) 62%,
+        color-mix(in oklab, var(--ambient-color-0) calc(var(--ambient-peak-0) * 6%), transparent) 85%,
+        transparent 100%),
+      radial-gradient(ellipse 62% 54% at var(--ambient-anchor-1),
+        color-mix(in oklab, var(--ambient-color-1) calc(var(--ambient-peak-1) * 100%), transparent) 0%,
+        color-mix(in oklab, var(--ambient-color-1) calc(var(--ambient-peak-1) * 72%), transparent) 32%,
+        color-mix(in oklab, var(--ambient-color-1) calc(var(--ambient-peak-1) * 26%), transparent) 62%,
+        color-mix(in oklab, var(--ambient-color-1) calc(var(--ambient-peak-1) * 6%), transparent) 85%,
+        transparent 100%),
+      radial-gradient(ellipse 58% 50% at 72% 76%,
+        color-mix(in oklab, var(--ambient-color-2) calc(var(--ambient-peak-2) * 100%), transparent) 0%,
+        color-mix(in oklab, var(--ambient-color-2) calc(var(--ambient-peak-2) * 72%), transparent) 32%,
+        color-mix(in oklab, var(--ambient-color-2) calc(var(--ambient-peak-2) * 26%), transparent) 62%,
+        color-mix(in oklab, var(--ambient-color-2) calc(var(--ambient-peak-2) * 6%), transparent) 85%,
+        transparent 100%),
+      radial-gradient(ellipse 52% 46% at 28% 78%,
+        color-mix(in oklab, var(--ambient-color-3) calc(var(--ambient-peak-3) * 100%), transparent) 0%,
+        color-mix(in oklab, var(--ambient-color-3) calc(var(--ambient-peak-3) * 72%), transparent) 32%,
+        color-mix(in oklab, var(--ambient-color-3) calc(var(--ambient-peak-3) * 26%), transparent) 62%,
+        color-mix(in oklab, var(--ambient-color-3) calc(var(--ambient-peak-3) * 6%), transparent) 85%,
+        transparent 100%);
   }
 }
 

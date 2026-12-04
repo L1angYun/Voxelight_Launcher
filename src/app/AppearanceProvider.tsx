@@ -5,11 +5,16 @@ import {
   useEffect,
   useLayoutEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
 import type { Config, EffectsLevel, SystemAppearance } from "../lib/launcher";
 import { buildAccentScale, DEFAULT_ACCENT, type AccentScale } from "../design/accent";
+import { deriveAmbientPalette } from "../design/ambient";
+import { modulateAmbientPalette } from "../design/daylightAmbient";
+import { useDaylightAmbient } from "../design/useDaylightAmbient";
+import { publishColourState, useColourSnapshot } from "../design/colourStore";
 import { runThemeWaveTransition } from "../design/themeTransition";
 import { resolveMotionTier } from "../design/motion";
 
@@ -84,6 +89,21 @@ function useMedia(query: string): boolean {
   return matches;
 }
 
+/** The `@layer tokens` block the provider adopts; kept readable for the tests. */
+export function accentTokenStyleText(scale: AccentScale): string {
+  // Soft and border are CSS-derived in tokens.css; writing them here would
+  // freeze the first theme's mix. Only the six registered roles are written.
+  return `@layer tokens{:root{--accent:${scale.base};--accent-hover:${scale.hover};--accent-active:${scale.active};`
+    + `--accent-foreground:${scale.foreground};--accent-ink:${scale.ink};--accent-indicator:${scale.indicator};}}`;
+}
+
+let lastAccentStyleText = "";
+
+/** Test/debug access to the last constructed token text (no computed styles). */
+export function getAccentTokenStyleText(): string {
+  return lastAccentStyleText;
+}
+
 export function AppearanceProvider({
   config,
   systemAppearance = defaultSystemAppearance,
@@ -113,10 +133,27 @@ export function AppearanceProvider({
     config.accentSource === "custom"
       ? config.accentColor || DEFAULT_ACCENT
       : systemAppearance.accentColor || DEFAULT_ACCENT;
+
+  const colourSnapshot = useColourSnapshot();
+  const ambientBackdrop = colourSnapshot.ambientBackdrop;
   const accentScale = useMemo(
-    () => buildAccentScale(accentColor, resolvedTheme),
-    [accentColor, resolvedTheme],
+    () => buildAccentScale(accentColor, resolvedTheme, {
+      contrast: highContrast ? "more" : "normal",
+      ambientBackdrop,
+    }),
+    [accentColor, resolvedTheme, highContrast, ambientBackdrop],
   );
+
+  const daylight = useDaylightAmbient(config.ambientLightEnabled ?? true);
+  const daylightMinute = daylight.solarMinute;
+  const ambientPalette = useMemo(() => {
+    const base = deriveAmbientPalette(accentColor, resolvedTheme);
+    if (!daylight.enabled) return base;
+    const at = new Date();
+    at.setHours(Math.floor(daylightMinute / 60), daylightMinute % 60, 0, 0);
+    return modulateAmbientPalette(base, { theme: resolvedTheme, daylight: daylight.phase, at });
+  }, [accentColor, resolvedTheme, daylight.enabled, daylight.phase, daylightMinute]);
+
   const transitionTheme = useCallback(
     (apply: () => void, origin?: { x: number; y: number }) => {
       runThemeWaveTransition({
@@ -127,7 +164,8 @@ export function AppearanceProvider({
     },
     [tier],
   );
-  const value: AppearanceContextValue = {
+
+  const value: AppearanceContextValue = useMemo(() => ({
     resolvedTheme,
     effects: config.effects,
     accent: config.accentSource,
@@ -140,7 +178,35 @@ export function AppearanceProvider({
     systemLocale: systemAppearance.locale,
     resolved,
     transitionTheme,
-  };
+  }), [
+    resolvedTheme,
+    config.effects,
+    config.accentSource,
+    accentColor,
+    accentScale,
+    reducedMotion,
+    reducedTransparency,
+    highContrast,
+    systemAppearance,
+    resolved,
+    transitionTheme,
+  ]);
+
+  // One colour event: the provider publishes the scale and field; canvas
+  // painters, the world palette and later packages sample it. The ambient
+  // layer measures the brightest composite and writes it back, so this effect
+  // can publish twice on a mount without starting a second blend.
+  useLayoutEffect(() => {
+    publishColourState({
+      scale: accentScale,
+      ambientPalette,
+      theme: resolvedTheme,
+      forcedColors,
+      contrast: highContrast ? "more" : "normal",
+      ambientBackdrop,
+      now: typeof performance !== "undefined" ? performance.now() : 0,
+    });
+  }, [accentScale, ambientPalette, resolvedTheme, forcedColors, highContrast, ambientBackdrop]);
 
   useLayoutEffect(() => {
     const root = document.documentElement;
@@ -151,15 +217,50 @@ export function AppearanceProvider({
     root.dataset.highContrast = String(highContrast);
     root.dataset.motionTier = tier;
     root.dataset.accentSource = config.accentSource;
-    root.style.setProperty("--accent", accentScale.base);
-    root.style.setProperty("--accent-hover", accentScale.hover);
-    root.style.setProperty("--accent-active", accentScale.active);
-    // Soft/border are CSS-derived from --accent and --accent-indicator in
-    // tokens.css; writing them here would freeze the first theme's mix.
-    root.style.setProperty("--accent-foreground", accentScale.foreground);
-    root.style.setProperty("--accent-ink", accentScale.ink);
-    root.style.setProperty("--accent-indicator", accentScale.indicator);
-  }, [accentScale, config.accentSource, config.effects, highContrast, reducedMotion, reducedTransparency, resolvedTheme, tier]);
+  }, [config.accentSource, config.effects, highContrast, reducedMotion, reducedTransparency, resolvedTheme, tier]);
+
+  // The accent tokens go into a constructed `@layer tokens` stylesheet instead
+  // of the root's inline style. Inline styles outrank every layer, which used
+  // to defeat the overrides layer's forced-colours and high-contrast rules.
+  // Environments without constructable stylesheets (jsdom) get one managed
+  // <style data-vx-accent> with the same text.
+  const sheetRef = useRef<CSSStyleSheet | null>(null);
+  const styleRef = useRef<HTMLStyleElement | null>(null);
+  useLayoutEffect(() => {
+    const css = accentTokenStyleText(accentScale);
+    lastAccentStyleText = css;
+    const canConstruct =
+      typeof CSSStyleSheet !== "undefined"
+      && typeof CSSStyleSheet.prototype.replaceSync === "function"
+      && typeof document !== "undefined"
+      && "adoptedStyleSheets" in document;
+    if (canConstruct) {
+      if (!sheetRef.current) {
+        const sheet = new CSSStyleSheet();
+        sheetRef.current = sheet;
+        document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+      }
+      sheetRef.current.replaceSync(css);
+    } else if (typeof document !== "undefined") {
+      if (!styleRef.current) {
+        const style = document.createElement("style");
+        style.dataset.vxAccent = "";
+        document.head.append(style);
+        styleRef.current = style;
+      }
+      styleRef.current.textContent = css;
+    }
+  }, [accentScale]);
+
+  useEffect(() => () => {
+    const sheet = sheetRef.current;
+    if (sheet && typeof document !== "undefined" && "adoptedStyleSheets" in document) {
+      document.adoptedStyleSheets = document.adoptedStyleSheets.filter((entry) => entry !== sheet);
+    }
+    styleRef.current?.remove();
+    sheetRef.current = null;
+    styleRef.current = null;
+  }, []);
 
   // --dpr feeds the DPR-snapped lattice pitches in tokens.css. It is written once, then
   // again only when the window moves to a display of another scale: a query for the
@@ -177,6 +278,9 @@ export function AppearanceProvider({
     update();
     return () => media?.removeEventListener?.("change", update);
   }, []);
+
+  // The reading veil and the deep reading palette are constants of this
+  // package; the layer reads them from the ambient module.
 
   return <AppearanceContext.Provider value={value}>{children}</AppearanceContext.Provider>;
 }

@@ -2,16 +2,33 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { AppearanceProvider, resolveEffects, useAppearance } from "./AppearanceProvider";
+import { AppearanceProvider, getAccentTokenStyleText, resolveEffects, useAppearance } from "./AppearanceProvider";
 import { defaults, type Config, type SystemAppearance } from "../lib/launcher";
 import type { AppearanceContextValue } from "./AppearanceProvider";
 import { buildAccentScale, contrast, DEFAULT_ACCENT } from "../design/accent";
+import { getColourSnapshot, resetColourStoreForTests } from "../design/colourStore";
 
 let root: Root;
 let container: HTMLDivElement;
 let current: AppearanceContextValue;
 let mediaMatches: Record<string, boolean>;
 let mediaListeners: Map<string, Set<() => void>>;
+
+/** The accent tokens live in a constructed @layer tokens sheet (or the jsdom style fallback). */
+function accentToken(name: string): string {
+  const style = document.querySelector<HTMLStyleElement>("style[data-vx-accent]");
+  const text = style?.textContent ?? getAccentTokenStyleText();
+  const marker = `${name}:`;
+  const start = text.indexOf(marker);
+  if (start < 0) return "";
+  const end = text.indexOf(";", start);
+  return text.slice(start + marker.length, end < 0 ? undefined : end);
+}
+
+function accentStyleText(): string {
+  const style = document.querySelector<HTMLStyleElement>("style[data-vx-accent]");
+  return style?.textContent ?? getAccentTokenStyleText();
+}
 
 function Harness() {
   current = useAppearance();
@@ -46,6 +63,7 @@ const systemAppearance: SystemAppearance = {
 
 beforeEach(() => {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  resetColourStoreForTests();
   mediaMatches = { "(prefers-color-scheme: light)": true };
   mediaListeners = new Map();
   Object.defineProperty(window, "matchMedia", {
@@ -77,40 +95,41 @@ afterEach(() => {
 describe("appearance and accessibility preferences", () => {
   it("publishes a contrast-safe light indicator and restores the base indicator with the system theme", () => {
     render({ ...defaults, theme: "system", accentSource: "system" }, { ...systemAppearance, accentColor: DEFAULT_ACCENT });
-    const style = document.documentElement.style;
-    const lightIndicator = style.getPropertyValue("--accent-indicator");
+    const lightIndicator = accentToken("--accent-indicator");
     expect(lightIndicator).toMatch(/^#[0-9a-f]{6}$/);
-    expect(style.getPropertyValue("--accent")).toBe(buildAccentScale(DEFAULT_ACCENT, "light").base);
+    expect(accentToken("--accent")).toBe(buildAccentScale(DEFAULT_ACCENT, "light").base);
     for (const surface of ["#f3f1eb", "#fcfaf6", "#ffffff"])
       expect(contrast(lightIndicator, surface)).toBeGreaterThanOrEqual(3);
     setSystemLight(false);
-    expect(style.getPropertyValue("--accent-indicator")).toMatch(/^#[0-9a-f]{6}$/);
+    expect(accentToken("--accent-indicator")).toMatch(/^#[0-9a-f]{6}$/);
     for (const surface of ["#07080b", "#0e1013", "#131417", "#232528", "#2f3033"])
-      expect(contrast(style.getPropertyValue("--accent-indicator"), surface)).toBeGreaterThanOrEqual(3);
+      expect(contrast(accentToken("--accent-indicator"), surface)).toBeGreaterThanOrEqual(3);
     setSystemLight(true);
-    expect(style.getPropertyValue("--accent-indicator")).toBe(lightIndicator);
+    expect(accentToken("--accent-indicator")).toBe(lightIndicator);
   });
 
   it("keeps the primary fill and foreground readable and leaves soft/border to CSS", () => {
     render({ ...defaults, theme: "dark", accentSource: "system" }, systemAppearance);
-    const style = document.documentElement.style;
-    const foreground = style.getPropertyValue("--accent-foreground");
+    const foreground = accentToken("--accent-foreground");
     for (const role of ["--accent", "--accent-hover", "--accent-active"])
-      expect(contrast(style.getPropertyValue(role), foreground), role).toBeGreaterThanOrEqual(4.5);
-    expect(style.getPropertyValue("--accent-soft")).toBe("");
-    expect(style.getPropertyValue("--accent-border")).toBe("");
+      expect(contrast(accentToken(role), foreground), role).toBeGreaterThanOrEqual(4.5);
+    // Soft/border stay derived in tokens.css; the constructed sheet must not
+    // freeze them, and the root's inline style must not carry the accent at all.
+    expect(accentStyleText()).not.toContain("--accent-soft");
+    expect(accentStyleText()).not.toContain("--accent-border");
+    expect(document.documentElement.style.getPropertyValue("--accent")).toBe("");
   });
 
   it("falls back to Windows' default blue when the system accent is unavailable", () => {
     render({ ...defaults, accentSource: "system", accentColor: "#123456" }, { ...systemAppearance, accentColor: "" });
     expect(current.accentColor).toBe(DEFAULT_ACCENT);
-    expect(document.documentElement.style.getPropertyValue("--accent")).toBe(buildAccentScale(DEFAULT_ACCENT, "light").base);
+    expect(accentToken("--accent")).toBe(buildAccentScale(DEFAULT_ACCENT, "light").base);
   });
 
   it("resolves the retired voxelight source through the system accent instead of the old green", () => {
     render({ ...defaults, accentSource: "voxelight", accentColor: "#123457" }, { ...systemAppearance, accentColor: "#123456" });
     expect(current.accentColor).toBe("#123456");
-    expect(document.documentElement.style.getPropertyValue("--accent")).toBe("#123456");
+    expect(accentToken("--accent")).toBe("#123456");
   });
 
   it("follows the current system theme with an untouched default configuration", () => {
@@ -174,6 +193,34 @@ describe("appearance and accessibility preferences", () => {
       });
       expect(root.dataset.motionTier, query).toBe("full");
     }
+  });
+
+  it("publishes one colour event with the derived field and resolves forced colours to the system palette", () => {
+    render({ ...defaults, theme: "dark", accentSource: "custom", accentColor: "#1661ab" }, systemAppearance);
+    const snapshot = getColourSnapshot();
+    expect(snapshot.published).toBe(true);
+    expect(snapshot.theme).toBe("dark");
+    expect(snapshot.ambientPalette).toHaveLength(4);
+    expect(snapshot.ambientPalette[0]).toMatch(/^#[0-9a-f]{6}$/);
+    expect(snapshot.scale.base).toBe(buildAccentScale("#1661ab", "dark").base);
+
+    act(() => {
+      mediaMatches["(forced-colors: active)"] = true;
+      mediaListeners.get("(forced-colors: active)")?.forEach((listener) => listener());
+    });
+    const forced = getColourSnapshot();
+    expect(forced.forcedColors).toBe(true);
+    expect(forced.scale.base).toBe("Highlight");
+    expect(forced.scale.ink).toBe("CanvasText");
+    expect(forced.scale.foreground).toBe("CanvasText");
+    expect(forced.ambientPalette).toEqual(["Canvas", "Canvas", "Canvas", "Canvas"]);
+
+    act(() => {
+      mediaMatches["(forced-colors: active)"] = false;
+      mediaListeners.get("(forced-colors: active)")?.forEach((listener) => listener());
+    });
+    expect(getColourSnapshot().forcedColors).toBe(false);
+    expect(getColourSnapshot().scale.base).toBe(buildAccentScale("#1661ab", "dark").base);
   });
 
   it("writes --dpr once and again only when the display scale changes (DL-01)", () => {

@@ -4,7 +4,8 @@ import { pickLauncherPath } from "../../lib/nativePaths";
 import { Image, RotateCcw, X } from "lucide-react";
 import { DEFAULT_ACCENT } from "../../design/accent";
 import { ACCENT_PRESETS } from "../../design/accentPresets";
-import { computeSwatchTones } from "../../design/swatchTones";
+import { deriveAmbientPalette } from "../../design/ambient";
+import { withAlpha } from "../../design/color";
 import { useDaylightAmbient } from "../../design/useDaylightAmbient";
 import { command, type Config } from "../../lib/launcher";
 import { useAppearance } from "../../app/AppearanceProvider";
@@ -14,8 +15,28 @@ import { LOCALE_LABELS, SUPPORTED_LOCALES } from "../../i18n";
 import type { SettingsSectionProps } from "./types";
 import { useWorldAvailability, useWorldPaused } from "../../components/world/worldAvailability";
 import { canReplayWorldIntro, requestWorldIntroReplay } from "../../components/world/worldReplay";
+import type { AmbientPalette } from "../../design/ambientPresets";
+import "./swatch-preview.css";
 
 const ACCENT_OPTION_IDS = ["system", ...ACCENT_PRESETS.map((preset) => preset.id), "custom"] as const;
+
+/**
+ * C9: each swatch is the accent fill plus the four-field ambient composite of
+ * that preset in the current theme, at 96×28. The fields are the derived
+ * palette (never a stored copy); "follow the system" uses the system accent's
+ * derivation, and high contrast keeps only the accent fill (CSS drops the
+ * gradients).
+ */
+function swatchStyle(accent: string, palette: AmbientPalette, theme: "dark" | "light"): CSSProperties {
+  const fieldAlpha = theme === "light" ? 0.5 : 0.58;
+  return {
+    "--swatch-accent": accent,
+    "--swatch-field-0": withAlpha(palette[0], fieldAlpha),
+    "--swatch-field-1": withAlpha(palette[1], fieldAlpha),
+    "--swatch-field-2": withAlpha(palette[2], fieldAlpha),
+    "--swatch-field-3": withAlpha(palette[3], fieldAlpha),
+  } as CSSProperties;
+}
 
 export function AppearanceSettings({ config, onChange, onPersistedPatch, onError, onNotice }: SettingsSectionProps) {
   const { t } = useTranslation();
@@ -45,7 +66,9 @@ export function AppearanceSettings({ config, onChange, onPersistedPatch, onError
     : undefined;
   const selectedAccent = systemSelected ? "system" : selectedPreset?.id ?? "custom";
   const pickerColor = /^#[0-9a-f]{6}$/i.test(config.accentColor) ? config.accentColor : DEFAULT_ACCENT;
-  const systemAccent = appearance.accentColor || DEFAULT_ACCENT;
+  const systemAccent =
+    appearance.systemAppearance?.accentColor || (systemSelected ? appearance.accentColor : "") || DEFAULT_ACCENT;
+  const swatchTheme = appearance.resolvedTheme === "light" ? "light" : "dark";
 
   function chooseAccent(id: string) {
     const applyAccent = () => {
@@ -213,6 +236,15 @@ export function AppearanceSettings({ config, onChange, onPersistedPatch, onError
                 onKeyDown={(event) => onAccentKeyDown(event, 0)}
               >
                 <span className="vx-settings-swatch__name">{t("settings:accent.system")}</span>
+                <span
+                  className="vx-swatch-preview"
+                  aria-hidden="true"
+                  style={swatchStyle(
+                    systemAccent,
+                    deriveAmbientPalette(systemAccent, swatchTheme),
+                    swatchTheme,
+                  )}
+                />
                 {systemSelected ? (
                   <span id={systemCurrentId} className="vx-settings-system-accent" style={{ "--system-accent": systemAccent } as CSSProperties}>
                     {t("settings:accent.systemCurrent", { color: systemAccent })}
@@ -221,7 +253,6 @@ export function AppearanceSettings({ config, onChange, onPersistedPatch, onError
               </button>
               {ACCENT_PRESETS.map((preset, index) => {
                 const name = t(preset.nameKey);
-                const tones = computeSwatchTones(preset.hex, appearance.resolvedTheme);
                 return (
                   <button
                     key={preset.id}
@@ -236,11 +267,15 @@ export function AppearanceSettings({ config, onChange, onPersistedPatch, onError
                     onClick={() => chooseAccent(preset.id)}
                     onKeyDown={(event) => onAccentKeyDown(event, index + 1)}
                   >
-                    <span className="vx-settings-swatch__color" aria-hidden="true">
-                      <span className="vx-settings-swatch__band" style={{ background: tones.highlight }} />
-                      <span className="vx-settings-swatch__band" style={{ background: tones.base }} />
-                      <span className="vx-settings-swatch__band" style={{ background: tones.ground }} />
-                    </span>
+                    <span
+                      className="vx-swatch-preview"
+                      aria-hidden="true"
+                      style={swatchStyle(
+                        preset.hex,
+                        deriveAmbientPalette(preset.hex, swatchTheme),
+                        swatchTheme,
+                      )}
+                    />
                     <span className="vx-settings-swatch__name">{name}</span>
                   </button>
                 );

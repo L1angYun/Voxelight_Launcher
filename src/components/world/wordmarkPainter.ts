@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import { MOTION } from "../../design/motion";
+import { parseColor } from "../../design/color";
+import { getColourSample } from "../../design/colourStore";
 import { evaluateWordmark, layoutWordmark, wordmarkActiveAt, type WordmarkLayout } from "./introTimeline";
 
 interface Rgba {
@@ -9,50 +11,40 @@ interface Rgba {
   a: number;
 }
 
-function parseCssColor(raw: string, fallback: Rgba): Rgba {
-  const text = raw.trim();
-  const hex = text.match(/^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i)?.[1];
-  if (hex) {
-    const full = hex.length === 3 ? Array.from(hex, (ch) => ch + ch).join("") : hex;
-    return {
-      r: parseInt(full.slice(0, 2), 16),
-      g: parseInt(full.slice(2, 4), 16),
-      b: parseInt(full.slice(4, 6), 16),
-      a: full.length === 8 ? parseInt(full.slice(6, 8), 16) / 255 : 1,
-    };
-  }
-  const match = text.match(/^rgba?\(\s*([\d.]+)(%)?(?:[\s,]+)([\d.]+)(%)?(?:[\s,]+)([\d.]+)(%)?(?:\s*[/,]\s*([\d.]+)(%)?)?\s*\)$/i);
-  if (!match) return fallback;
-  const channel = (value: string, pct?: string) => pct ? Math.round((Number(value) / 100) * 255) : Math.round(Number(value));
-  const alpha = match[7] !== undefined ? Number(match[7]) / (match[8] ? 100 : 1) : 1;
-  return {
-    r: Math.min(255, Math.max(0, channel(match[1], match[2]))),
-    g: Math.min(255, Math.max(0, channel(match[3], match[4]))),
-    b: Math.min(255, Math.max(0, channel(match[5], match[6]))),
-    a: Math.min(1, Math.max(0, alpha)),
-  };
-}
-
 function mixChannel(a: number, b: number, t: number): number {
   return Math.round(a + (b - a) * t);
 }
 
-function readWordmarkPalette(root: HTMLElement) {
-  const style = getComputedStyle(root);
-  const dark = root.dataset.theme !== "light";
-  const latticeDot = parseCssColor(
-    style.getPropertyValue("--lattice-dot"),
-    dark ? { r: 236, g: 231, b: 218, a: 0.12 } : { r: 36, g: 37, b: 34, a: 0.12 },
+/**
+ * The wordmark's ink and lattice colours are theme tokens; they are read once
+ * per theme instead of every frame. The accent comes from the colour store's
+ * 450 ms OKLCH mixer, so the intro wordmark lands on the same frame as the
+ * button fill and the sky.
+ */
+let tokenCache: { theme: string; latticeDot: Rgba; ink: Rgba } | null = null;
+
+function readWordmarkTokens(): { dark: boolean; latticeDot: Rgba; ink: Rgba } {
+  const theme = document.documentElement.dataset.theme === "light" ? "light" : "dark";
+  const dark = theme !== "light";
+  if (tokenCache?.theme === theme) return { dark, ...tokenCache };
+  const style = getComputedStyle(document.documentElement);
+  const latticeDot = parseColor(
+    style.getPropertyValue("--lattice-dot").trim()
+      || style.getPropertyValue("--lattice-dot-macro").trim()
+      || (dark ? "rgb(236 231 218 / .12)" : "rgb(36 37 34 / .12)"),
   );
-  const ink = parseCssColor(
-    style.getPropertyValue("--text-primary"),
-    dark ? { r: 239, g: 237, b: 233, a: 1 } : { r: 32, g: 35, b: 40, a: 1 },
+  const ink = parseColor(
+    style.getPropertyValue("--text-primary").trim()
+      || (dark ? "#efede9" : "#202328"),
   );
-  const accent = parseCssColor(
-    style.getPropertyValue("--accent"),
-    { r: 0, g: 120, b: 212, a: 1 },
-  );
-  return { dark, latticeDot, ink, accent };
+  tokenCache = { theme, latticeDot, ink };
+  return { dark, latticeDot, ink };
+}
+
+function readWordmarkPalette(nowMs: number) {
+  const tokens = readWordmarkTokens();
+  const accent = parseColor(getColourSample(nowMs).scale.base);
+  return { ...tokens, accent };
 }
 
 function drawRoundedRect(
@@ -129,7 +121,7 @@ export function createWordmarkPainter(host: HTMLElement, hostWidth: number, host
     context.clearRect(0, 0, canvas.width, canvas.height);
     if (!active) return false;
 
-    const palette = readWordmarkPalette(document.documentElement);
+    const palette = readWordmarkPalette(performance.now());
     const dots = evaluateWordmark(layout.cells, tMs, skipElapsedMs);
     const oddHoldPx = Math.round(MOTION.intro.dotPx * dpr) % 2 === 1;
     const snapCenter = (cssCoord: number) => oddHoldPx

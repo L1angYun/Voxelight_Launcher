@@ -1,37 +1,85 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//
+// Daylight modulation of the ambient field (DL-03, finding C10). The old model
+// stepped between four phases; this one follows the sun continuously:
+//
+//   s = cos(2π · (minuteOfDay − 780) / 1440)
+//
+// Dark-theme fields raise lightness by 0.02·s and scale chroma by 1 + 0.08·s.
+// Hue only bends towards the phase colour for fields already within 60° of it,
+// and never by more than 6° — a warm sunrise cannot turn the blue field yellow.
+// The instance-hint pull is a separate control (DL-08c wires the switch).
+
+import { fromOklchGamut, shortHueDelta, toOklch } from "./color";
 import type { AmbientPalette } from "./ambientPresets";
-import { clampUnit, hexToOklch, oklchToGamutHex } from "./oklch";
 
 export type DaylightPhase = "dawn" | "noon" | "dusk" | "night";
 
 export const DAYLIGHT_REFRESH_MS = 10 * 60 * 1000;
-export const MAX_AMBIENT_HUE_SHIFT_DEG = 18;
+/** The daylight hue pull is capped at six degrees. */
+export const MAX_AMBIENT_HUE_SHIFT_DEG = 6;
+/** A field only answers the daylight hue pull when it is this close to it. */
+export const DAYLIGHT_HUE_REACH_DEG = 60;
 export const AMBIENT_DAYLIGHT_STORAGE_KEY = "vx:ambient-daylight";
 export const AMBIENT_DAYLIGHT_EVENT = "vx:ambient-daylight-change";
 
-const DAYLIGHT_TARGET_HUE: Record<DaylightPhase, number> = {
-  dawn: 45,
-  noon: 225,
-  dusk: 25,
-  night: 255,
-};
+// The target colour of the sky is a continuous function of the minute, not a
+// step at the phase boundaries: a jump would make a field inside the ±60°
+// reach snap by up to 6° in one ten-minute refresh. Anchors sit at the phase
+// midpoints and hands; smoothstep eases between them.
+const DAYLIGHT_HUE_ANCHORS: ReadonlyArray<readonly [number, number]> = [
+  [0, 255],
+  [300, 255],
+  [420, 45],
+  [600, 45],
+  [720, 225],
+  [960, 225],
+  [1080, 25],
+  [1200, 25],
+  [1320, 255],
+  [1440, 255],
+];
 
-const DARK_LIGHTNESS_NUDGE: Record<DaylightPhase, number> = {
-  dawn: 0.015,
-  noon: 0.02,
-  dusk: 0,
-  night: -0.025,
-};
+function smoothstep(t: number): number {
+  const clamped = Math.min(1, Math.max(0, t));
+  return clamped * clamped * (3 - 2 * clamped);
+}
 
-const LOADER_HUE_SEED: Record<string, string> = {
+/** The continuous sky-target hue at a minute of the day, normalised to 0–360. */
+export function daylightTargetHue(minute: number): number {
+  const value = ((minute % 1440) + 1440) % 1440;
+  for (let index = 1; index < DAYLIGHT_HUE_ANCHORS.length; index++) {
+    const [fromMinute, fromHue] = DAYLIGHT_HUE_ANCHORS[index - 1];
+    const [toMinute, toHue] = DAYLIGHT_HUE_ANCHORS[index];
+    if (value <= toMinute) {
+      const t = smoothstep((value - fromMinute) / Math.max(1, toMinute - fromMinute));
+      return ((fromHue + shortHueDelta(fromHue, toHue) * t) % 360 + 360) % 360;
+    }
+  }
+  return 255;
+}
+
+/** The single loader-colour table; DL-08a paints the cube glyph from it too. */
+export const LOADER_COLOURS: Readonly<Record<string, string>> = {
   fabric: "#d8c29d",
   neoforge: "#e08a58",
   forge: "#6b8fb8",
   quilt: "#a678d9",
   vanilla: "#5c9e64",
+  optifine: "#d39562",
 };
 
-function shortestHueDelta(fromDeg: number, toDeg: number): number {
-  return ((((toDeg - fromDeg) % 360) + 540) % 360) - 180;
+/** Minutes since local midnight (0..1439). */
+export function solarMinute(date: Date = new Date()): number {
+  return date.getHours() * 60 + date.getMinutes();
+}
+
+/**
+ * The continuous solar factor, +1 at 13:00 and −1 at 01:00. It changes by
+ * ~0.044 per ten minutes, so the field move per refresh stays under ΔE 0.01.
+ */
+export function solarFactor(date: Date = new Date()): number {
+  return Math.cos((2 * Math.PI * (solarMinute(date) - 780)) / 1440);
 }
 
 export function resolveDaylightPhase(date: Date = new Date()): DaylightPhase {
@@ -45,44 +93,49 @@ export function resolveDaylightPhase(date: Date = new Date()): DaylightPhase {
 export function instanceLoaderHueSeed(loader?: string | null): string | null {
   if (!loader) return null;
   const key = loader.trim().toLowerCase();
-  return LOADER_HUE_SEED[key] ?? null;
+  return LOADER_COLOURS[key] ?? null;
 }
 
+/**
+ * Apply the continuous sun curve and the optional instance hue hint to the
+ * base field. `at` is injectable so the tests can walk a whole day.
+ */
 export function modulateAmbientPalette(
   base: AmbientPalette,
   options: {
     theme: "dark" | "light";
     daylight?: DaylightPhase | null;
     instanceHintHex?: string | null;
+    at?: Date | null;
   },
 ): AmbientPalette {
-  const { theme, daylight = null, instanceHintHex = null } = options;
+  const { theme, daylight = null, instanceHintHex = null, at = null } = options;
   if (!daylight && !instanceHintHex) return base;
 
-  const instanceHue = instanceHintHex ? hexToOklch(instanceHintHex).h : null;
+  const sun = daylight ? solarFactor(at ?? new Date()) : 0;
+  const daylightHue = daylight ? daylightTargetHue(solarMinute(at ?? new Date())) : null;
+  const instanceHue = instanceHintHex ? toOklch(instanceHintHex).h : null;
+
   const shifted = base.map((hex) => {
-    const color = hexToOklch(hex);
-    let deltaH = 0;
-    if (daylight) {
-      const phaseDelta = shortestHueDelta(color.h, DAYLIGHT_TARGET_HUE[daylight]);
-      deltaH += clampUnit(phaseDelta * 0.18, -10, 10);
+    const { l, c, h } = toOklch(hex);
+    let deltaHue = 0;
+    if (daylightHue !== null) {
+      const delta = shortHueDelta(h, daylightHue);
+      const reach = Math.abs(delta);
+      // Fade the pull over the whole 60° reach instead of cutting it at the
+      // edge: the target moves ~15° per refresh, and a narrow fade would make
+      // the field snap by the full pull when it leaves the band.
+      const reachWeight = reach >= DAYLIGHT_HUE_REACH_DEG
+        ? 0
+        : (1 - (reach / DAYLIGHT_HUE_REACH_DEG) ** 2) ** 2;
+      deltaHue += Math.max(-MAX_AMBIENT_HUE_SHIFT_DEG, Math.min(MAX_AMBIENT_HUE_SHIFT_DEG, delta * 0.18)) * reachWeight;
     }
     if (instanceHue !== null) {
-      const instDelta = shortestHueDelta(color.h, instanceHue);
-      deltaH += clampUnit(instDelta * 0.16, -8, 8);
+      deltaHue += Math.max(-8, Math.min(8, shortHueDelta(h, instanceHue) * 0.16));
     }
-    deltaH = clampUnit(deltaH, -MAX_AMBIENT_HUE_SHIFT_DEG, MAX_AMBIENT_HUE_SHIFT_DEG);
-
-    if (theme === "light") {
-      // Preserve light surface lightness floor so horizon/reading contrast stays intact.
-      const chroma = clampUnit(color.c, 0.03, 0.1);
-      return oklchToGamutHex(color.l, chroma, color.h + deltaH);
-    }
-
-    const lNudge = daylight ? DARK_LIGHTNESS_NUDGE[daylight] : 0;
-    const lightness = clampUnit(color.l + lNudge, 0.46, 0.68);
-    const chroma = clampUnit(color.c, 0.04, 0.15);
-    return oklchToGamutHex(lightness, chroma, color.h + deltaH);
+    const lightness = theme === "dark" ? Math.min(0.72, Math.max(0.42, l + 0.02 * sun)) : l;
+    const chroma = Math.min(0.2, Math.max(0, c * (1 + 0.08 * sun)));
+    return fromOklchGamut(lightness, chroma, h + deltaHue);
   });
 
   return [shifted[0], shifted[1], shifted[2], shifted[3]];

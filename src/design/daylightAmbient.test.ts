@@ -3,17 +3,31 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AmbientPalette } from "./ambientPresets";
 import {
   AMBIENT_DAYLIGHT_STORAGE_KEY,
+  DAYLIGHT_HUE_REACH_DEG,
+  LOADER_COLOURS,
   MAX_AMBIENT_HUE_SHIFT_DEG,
+  daylightTargetHue,
   instanceLoaderHueSeed,
   modulateAmbientPalette,
   readAmbientDaylightEnabled,
   resolveDaylightPhase,
+  solarFactor,
+  solarMinute,
   writeAmbientDaylightEnabled,
 } from "./daylightAmbient";
-import { hexToOklch } from "./oklch";
+import { deriveAmbientPalette } from "./ambient";
+import { deltaEOk, shortHueDelta, toOklch } from "./color";
 
 function angularDiff(a: number, b: number): number {
-  return Math.abs((((b - a) % 360) + 540) % 360 - 180);
+  return Math.abs(shortHueDelta(a, b));
+}
+
+/** The smallest arc that contains all four field hues. */
+function hueSpread(palette: AmbientPalette): number {
+  const hues = palette.map((color) => toOklch(color).h).sort((a, b) => a - b);
+  let largestGap = hues[0] + 360 - hues[hues.length - 1];
+  for (let index = 1; index < hues.length; index++) largestGap = Math.max(largestGap, hues[index] - hues[index - 1]);
+  return 360 - largestGap;
 }
 
 function createMemoryStorage(): Storage {
@@ -64,41 +78,116 @@ describe("daylightAmbient", () => {
     expect(resolveDaylightPhase(new Date(2026, 0, 1, 0, 0))).toBe("night");
   });
 
+  it("follows the continuous sun curve: +1 at 13:00, −1 at 01:00", () => {
+    expect(solarMinute(new Date(2026, 0, 1, 13, 0))).toBe(780);
+    expect(solarFactor(new Date(2026, 0, 1, 13, 0))).toBeCloseTo(1, 6);
+    expect(solarFactor(new Date(2026, 0, 1, 1, 0))).toBeCloseTo(-1, 6);
+    expect(solarFactor(new Date(2026, 0, 1, 0, 0))).toBeGreaterThan(-1);
+    expect(solarFactor(new Date(2026, 0, 1, 6, 0))).toBeLessThan(0);
+    // A ten-minute refresh moves the factor by at most 2π·10/1440.
+    let largest = 0;
+    for (let minute = 0; minute < 1440; minute += 10) {
+      const from = solarFactor(new Date(2026, 0, 1, Math.floor(minute / 60), minute % 60));
+      const nextMinute = (minute + 10) % 1440;
+      const to = solarFactor(new Date(2026, 0, 1, Math.floor(nextMinute / 60), nextMinute % 60));
+      largest = Math.max(largest, Math.abs(to - from));
+    }
+    expect(largest).toBeLessThanOrEqual((2 * Math.PI * 10) / 1440 + 1e-9);
+  });
+
+  it("moves the sky-target hue continuously across phase boundaries", () => {
+    let largestStep = 0;
+    for (let minute = 0; minute < 1440; minute += 10) {
+      const next = (minute + 10) % 1440;
+      const step = angularDiff(daylightTargetHue(minute), daylightTargetHue(next));
+      largestStep = Math.max(largestStep, step);
+      const target = daylightTargetHue(minute);
+      expect(target).toBeGreaterThanOrEqual(0);
+      expect(target).toBeLessThan(360);
+    }
+    expect(largestStep).toBeLessThan(30);
+  });
+
   it("returns base palette unchanged when both daylight and instance hint are absent", () => {
     expect(modulateAmbientPalette(samplePalette, { theme: "dark" })).toBe(samplePalette);
   });
 
-  it("clamps hue shift within 18 degrees across extreme opposing targets", () => {
+  it("clamps the daylight hue pull to 6 degrees and leaves fields outside the 60° reach alone", () => {
+    const at = new Date(2026, 0, 1, 13, 0);
     const modulated = modulateAmbientPalette(samplePalette, {
       theme: "dark",
-      daylight: "dusk",
-      instanceHintHex: "#e08a58",
+      daylight: "noon",
+      at,
     });
 
     modulated.forEach((hex, index) => {
-      const before = hexToOklch(samplePalette[index]);
-      const after = hexToOklch(hex);
-      expect(angularDiff(before.h, after.h)).toBeLessThanOrEqual(MAX_AMBIENT_HUE_SHIFT_DEG + 1);
-    });
-  });
-
-  it("preserves light theme lightness without darkening", () => {
-    const modulated = modulateAmbientPalette(lightPalette, {
-      theme: "light",
-      daylight: "night",
-      instanceHintHex: instanceLoaderHueSeed("forge"),
+      const before = toOklch(samplePalette[index]);
+      const after = toOklch(hex);
+      expect(angularDiff(before.h, after.h)).toBeLessThanOrEqual(MAX_AMBIENT_HUE_SHIFT_DEG);
     });
 
+    // A field more than the reach away from the 13:00 target keeps its hue.
+    const target = daylightTargetHue(solarMinute(at));
     modulated.forEach((hex, index) => {
-      const before = hexToOklch(lightPalette[index]);
-      const after = hexToOklch(hex);
-      expect(Math.abs(after.l - before.l)).toBeLessThanOrEqual(0.015);
+      const before = toOklch(samplePalette[index]);
+      if (angularDiff(before.h, target) <= DAYLIGHT_HUE_REACH_DEG) return;
+      expect(angularDiff(before.h, toOklch(hex).h), `field ${index}`).toBeLessThan(1.5);
     });
   });
 
-  it("maps known mod loaders and persists daylight preference safely", () => {
+  it("raises dark lightness and chroma with the sun without touching the light theme's lightness", () => {
+    const noon = new Date(2026, 0, 1, 13, 0);
+    const night = new Date(2026, 0, 1, 1, 0);
+    const noonDark = modulateAmbientPalette(samplePalette, { theme: "dark", daylight: "noon", at: noon });
+    const nightDark = modulateAmbientPalette(samplePalette, { theme: "dark", daylight: "night", at: night });
+    noonDark.forEach((hex, index) => {
+      const before = toOklch(samplePalette[index]);
+      const after = toOklch(hex);
+      // The curve adds at most 0.02 L; 8-bit rounding adds < 0.001.
+      expect(after.l - before.l).toBeLessThanOrEqual(0.021);
+      expect(after.c).toBeGreaterThanOrEqual(before.c * 0.999);
+    });
+    nightDark.forEach((hex, index) => {
+      expect(toOklch(hex).l).toBeLessThan(toOklch(noonDark[index]).l);
+    });
+
+    const noonLight = modulateAmbientPalette(lightPalette, { theme: "light", daylight: "noon", at: noon });
+    noonLight.forEach((hex, index) => {
+      const before = toOklch(lightPalette[index]);
+      expect(Math.abs(toOklch(hex).l - before.l)).toBeLessThanOrEqual(0.002);
+    });
+  });
+
+  it("keeps every field within ΔE 0.01 per ten-minute refresh over a whole day, and the hue spread ≥ 90%", () => {
+    for (const accent of ["#1661ab", "#ed5126", "#b7d07a"]) {
+      for (const theme of ["dark", "light"] as const) {
+        const base = deriveAmbientPalette(accent, theme);
+        const spread = hueSpread(base);
+        let previous: AmbientPalette | null = null;
+        for (let minute = 0; minute < 1440; minute += 10) {
+          const at = new Date(2026, 0, 1, Math.floor(minute / 60), minute % 60);
+          const palette = modulateAmbientPalette(base, {
+            theme,
+            daylight: resolveDaylightPhase(at),
+            at,
+          });
+          expect(hueSpread(palette), `${accent} ${theme} ${minute}`).toBeGreaterThanOrEqual(spread * 0.9);
+          if (previous) {
+            palette.forEach((hex, index) => {
+              expect(deltaEOk(previous![index], hex), `${accent} ${theme} ${minute} field ${index}`)
+                .toBeLessThanOrEqual(0.01);
+            });
+          }
+          previous = palette;
+        }
+      }
+    }
+  });
+
+  it("maps known mod loaders (including OptiFine) and persists daylight preference safely", () => {
     expect(instanceLoaderHueSeed("Fabric")).toBe("#d8c29d");
     expect(instanceLoaderHueSeed("NeoForge")).toBe("#e08a58");
+    expect(instanceLoaderHueSeed("OptiFine")).toBe(LOADER_COLOURS.optifine);
     expect(instanceLoaderHueSeed("unknown")).toBeNull();
 
     expect(readAmbientDaylightEnabled()).toBe(false);
