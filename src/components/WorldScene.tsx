@@ -4,6 +4,7 @@ import type { EffectsLevel } from "../lib/launcher";
 import { MOTION } from "../design/motion";
 import { createWorldDirector, type WorldFrame } from "./world/worldDirector";
 import { createWorldRenderer, type RGB, type WorldPalette, type WorldRenderer } from "./world/renderer";
+import { schedulePsoPrewarm } from "./world/psoPrewarm";
 import { createFrameBudget, nextTier, selectTier, type Tier } from "./world/qualityTier";
 import type { WorldMaterial, WorldPage, WorldPhase, WorldSceneId } from "./world/types";
 import { isBlankHover, isBlankPress } from "./world/pointerTarget";
@@ -122,6 +123,7 @@ export function WorldScene(props: WorldSceneProps) {
     let previousScene = current.current.scene;
     let previousMaterial = current.current.material;
     let renderer: WorldRenderer | null = null;
+    let prewarmScheduled = false, prewarmCancel: (() => void) | null = null;
     let unsupported = false;
     let submittedScene: WorldSceneId | "transition" | "unavailable" = "unavailable";
     let pointerBound = false;
@@ -260,6 +262,8 @@ export function WorldScene(props: WorldSceneProps) {
       } else {
         syncHomeReveal();
       }
+      // A deadline or skip can end the intro without another submitted frame.
+      schedulePrewarm();
     }
 
     function scheduleDeadline(fromMs: number) {
@@ -435,7 +439,26 @@ export function WorldScene(props: WorldSceneProps) {
       syncPointerBindings();
     }
 
+    function stopPrewarm() {
+      prewarmCancel?.();
+      prewarmCancel = null;
+    }
+
+    // P28 / FX-11: only the animated tier pays for a shader prewarm, and only
+    // once Home has an accepted frame and the intro is over, so no idle slice
+    // competes with the wordmark or the reveal. The scheduler adds at most two
+    // deadline-aware idle slices (requestIdleCallback, 500 ms timeout); it
+    // never creates a context, a target or a draw.
+    function schedulePrewarm() {
+      if (prewarmScheduled || disposed || lost || !renderer || tier.kind !== "animated" || drawn === 0) return;
+      if (current.current.page !== "home" || introPending || introT0 !== null || getIntroStage().stage !== "off") return;
+      prewarmScheduled = true;
+      prewarmCancel = schedulePsoPrewarm(renderer);
+    }
+
     function unloadRenderer() {
+      stopPrewarm();
+      prewarmScheduled = false;
       if (!renderer) {
         activeCanvas.width = 0;
         activeCanvas.height = 0;
@@ -463,10 +486,18 @@ export function WorldScene(props: WorldSceneProps) {
         renderer = createWorldRenderer(activeCanvas, { onLost: fallback, onRestored: () => { if (!disposed) { lost = false; update(true); } } });
       } catch { renderer = null; }
       if (!renderer) unsupported = true;
-      else lastPalette = "";
+      else {
+        lastPalette = "";
+        // A fresh renderer rebuilds its programs, so let the next Home frame
+        // request a fresh idle prewarm.
+        stopPrewarm();
+        prewarmScheduled = false;
+      }
     }
 
     function fallback() {
+      stopPrewarm();
+      prewarmScheduled = false;
       lost = true; gpuComplete = false; introConsumed = true; submittedScene = "unavailable";
       endIntro(true); stop();
       host!.dataset.worldTier = "css"; host!.dataset.worldScene = submittedScene;
@@ -522,6 +553,8 @@ export function WorldScene(props: WorldSceneProps) {
             current.current.onHomeAnchorFrame?.();
           }
           syncHomeReveal();
+          // The first accepted Home frame after the intro is the prewarm cue.
+          schedulePrewarm();
         } else { skippedSubmissions++; host!.dataset.worldSkippedFrames = String(skippedSubmissions); }
         if (floatSupport !== renderer.capabilities.floatTargets) { update(true); return; }
         if (result) {
@@ -751,6 +784,7 @@ export function WorldScene(props: WorldSceneProps) {
     runtime.current = { update }; update();
     return () => {
       disposed = true;
+      stopPrewarm();
       if (homeAnchorTimer !== null) { clearTimeout(homeAnchorTimer); homeAnchorTimer = null; }
       endIntro(true);
       stop(); runtime.current = null;

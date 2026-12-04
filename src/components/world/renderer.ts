@@ -6,6 +6,7 @@ import type { WorldMaterial, RGB, WorldPalette } from "./types";
 export type { RGB, WorldPalette } from "./types";
 import { createWorldPaletteBlender } from "./paletteBlend";
 import type { WorldFrame } from "./worldDirector";
+import type { PsoPrewarmResult, PsoPrewarmSlice } from "./psoPrewarm";
 import { BLUR_FRAGMENT, COMPOSITE_FRAGMENT, FULLSCREEN_VERTEX, SKY_FRAGMENT, TERRAIN_FRAGMENT,
   THRESHOLD_FRAGMENT, VOXEL_FRAGMENT, VOXEL_VERTEX, SIMULATION_FRAGMENT, POINT_VERTEX, POINT_FRAGMENT } from "./shaders";
 export interface WorldDrawMetrics {
@@ -31,6 +32,13 @@ export interface WorldRenderer {
   draw(frame: WorldFrame, dtSeconds: number): WorldDrawMetrics;
   /** Nonblocking completion check; never submits another frame. */
   pollFrameComplete(): boolean;
+  /**
+   * One bounded, idempotent shader-prewarm slice (P28 / FX-11): links at most
+   * one lazy particle program on the existing context. It submits no draw and
+   * allocates no target, and it returns `done` without any GL call once every
+   * program is linked.
+   */
+  prewarmSlice(slice: PsoPrewarmSlice): PsoPrewarmResult;
   dispose(releaseContext?: boolean): void;
 }
 type Callbacks = { onLost(): void; onRestored(): void };
@@ -53,9 +61,11 @@ class ResourceScope {
 }
 interface FieldResources { scope: ResourceScope; targets: [Target, Target]; read: number; grid: number }
 interface ParticleTarget { position: WebGLTexture; velocity: WebGLTexture; framebuffer: WebGLFramebuffer }
+interface ParticlePrograms { scope: ResourceScope; simulation: Program; points: Program }
+interface ParticleProgramDraft { scope: ResourceScope; simulation: Program }
 interface ParticleResources {
-  scope: ResourceScope; targets: [ParticleTarget, ParticleTarget];
-  simulation: Program; points: Program; side: number; read: number; initialized: boolean;
+  scope: ResourceScope; programs: ParticlePrograms; targets: [ParticleTarget, ParticleTarget];
+  side: number; read: number; initialized: boolean;
 }
 interface SurfaceResources {
   scope: ResourceScope; scene: Target;
@@ -120,7 +130,9 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
   let hasDrawnPalette = false;
   let core: CoreResources | null = null, field: FieldResources | null = null, surface: SurfaceResources | null = null;
   let bloom: BloomResources | null = null;
-  let particles: ParticleResources | null = null, actualMaterial: WorldMaterial = "solid";
+  let particles: ParticleResources | null = null, particlePrograms: ParticlePrograms | null = null;
+  let particleDraft: ParticleProgramDraft | null = null;
+  let actualMaterial: WorldMaterial = "solid";
   let lastSubmittedMaterial: WorldMaterial = "solid";
   let cssWidth = 2, cssHeight = 2, requestedDpr = 1;
   let anchor: [number, number] = [.62, -.66], pointer: [number, number] | null = null;
@@ -222,11 +234,35 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
       return { scope, targets, read: 0, grid };
     } catch (error) { scope.dispose(); throw error; }
   }
+  // The particle pair is linked lazily (or by the idle prewarm, one program
+  // per slice) and then cached for the renderer's lifetime; only context loss
+  // and dispose release it.
+  function linkParticleSimulation() {
+    if (particlePrograms || particleDraft) return;
+    const scope = new ResourceScope();
+    try { particleDraft = { scope, simulation: program(scope, FULLSCREEN_VERTEX, SIMULATION_FRAGMENT) }; }
+    catch (error) { scope.dispose(); throw error; }
+  }
+  function ensureParticlePrograms(): ParticlePrograms | null {
+    if (particlePrograms) return particlePrograms;
+    try {
+      linkParticleSimulation();
+      const { scope, simulation } = particleDraft!;
+      particlePrograms = { scope, simulation, points: program(scope, POINT_VERTEX, POINT_FRAGMENT) };
+      particleDraft = null;
+      return particlePrograms;
+    } catch { releaseParticlePrograms(); return null; }
+  }
   function createParticles(side: number): ParticleResources {
+    // Programs deliberately outlive the simulation targets. Page switches keep
+    // the lattice and never relinked, but a Settings material toggle (solid and
+    // back) and a tier change that releases the targets (frame-budget
+    // downgrade, reduced motion or contrast toggled off again) used to relink
+    // both programs on the next lattice frame.
+    const programs = ensureParticlePrograms();
+    if (!programs) throw new Error("World particle program allocation failed");
     const scope = new ResourceScope();
     try {
-      const simulation = program(scope, FULLSCREEN_VERTEX, SIMULATION_FRAGMENT);
-      const points = program(scope, POINT_VERTEX, POINT_FRAGMENT);
       const pair = (): ParticleTarget => {
         const framebuffer = ownFramebuffer(scope), position = ownTexture(scope), velocity = ownTexture(scope);
         gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
@@ -239,7 +275,7 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
       };
       const targets: [ParticleTarget, ParticleTarget] = [pair(), pair()];
       if (gl.getError() !== gl.NO_ERROR) throw new Error("World float texture allocation failed");
-      return { scope, targets, simulation, points, side, read: 0, initialized: false };
+      return { scope, programs, targets, side, read: 0, initialized: false };
     } catch (error) { scope.dispose(); throw error; }
     finally { gl.bindFramebuffer(gl.FRAMEBUFFER, null); }
   }
@@ -256,6 +292,10 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
   }
   function releaseParticles() {
     particles?.scope.dispose(); particles = null; actualMaterial = "solid";
+  }
+  function releaseParticlePrograms() {
+    particlePrograms?.scope.dispose(); particlePrograms = null;
+    particleDraft?.scope.dispose(); particleDraft = null;
   }
   function particleMaterialAllowed() {
     return tier.kind === "animated" && !tier.forceSolid && tier.particleSide > 0 && capabilities.floatTargets;
@@ -350,7 +390,8 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
   function releaseResources() {
     clearFrameFence(); pendingSimulationDt = 0; paletteDirty = false;
     lastSubmittedMaterial = "solid";
-    clearQueries(); releaseParticles(); releaseBloom(); clearInteraction(); surface?.scope.dispose(); field?.scope.dispose(); core?.scope.dispose();
+    clearQueries(); releaseParticlePrograms(); releaseParticles(); releaseBloom(); clearInteraction();
+    surface?.scope.dispose(); field?.scope.dispose(); core?.scope.dispose();
     surface = null; field = null; core = null;
   }
   function rebuild() {
@@ -412,7 +453,7 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
   }
   function simulate(frame: WorldFrame, dt: number, terrain: WebGLTexture,
     hit: [number, number] | null, velocity: [number, number], origin: [number, number]) {
-    const p = particles!, sim = p.simulation;
+    const p = particles!, sim = p.programs.simulation;
     const pass = (initialize: boolean) => {
       const from = p.targets[p.read], to = p.targets[1 - p.read];
       fullscreen(sim, to.framebuffer, p.side, p.side);
@@ -515,7 +556,7 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
     gl.drawArraysInstanced(gl.TRIANGLES, 0, 30, f.grid * f.grid);
 
     if (lat > 0 && particles) {
-      const p = particles, points = p.points, state = p.targets[p.read];
+      const p = particles, points = p.programs.points, state = p.targets[p.read];
       gl.bindVertexArray(c.empty); gl.disable(gl.CULL_FACE); gl.depthMask(false); gl.enable(gl.BLEND);
       // Paper points are straight-alpha ink over a premultiplied, partly transparent
       // sky: blend colour by source alpha but alpha with ONE, so the page under the
@@ -640,6 +681,25 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
       return { cpuMs: Math.max(0, performance.now() - started), gpuMs, submitted: valid, pointsSubmitted: pointsSubmitted && valid };
     },
     pollFrameComplete,
+    prewarmSlice(slice) {
+      if (lost || terminal || disposed || !core || tier.kind !== "animated") return "unavailable";
+      // The six core programs link in rebuild() and uniform branches (uLight,
+      // uShockT/uRing, uMorph*) never create programs, so the lazy particle
+      // pair is the only shader work left. Once it is linked, or when this tier
+      // cannot show the lattice, the slice is a no-op without any GL call.
+      if (particlePrograms || !particleMaterialAllowed()) return "done";
+      if (gl.isContextLost()) return "unavailable";
+      try {
+        // One link per idle slice: the simulation first, then the points.
+        if (slice === 0) { linkParticleSimulation(); return "continue"; }
+        ensureParticlePrograms();
+      } catch {
+        // Opportunistic: the next lattice frame links again and reports a
+        // failure exactly as it did before the prewarm existed.
+        releaseParticlePrograms();
+      }
+      return "done";
+    },
     dispose(releaseContext = false) {
       if (disposed) return;
       disposed = true;
