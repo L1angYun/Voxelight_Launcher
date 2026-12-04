@@ -155,8 +155,14 @@ uniform vec3 uEye;
 uniform vec2 uOffset, uCssSize;
 uniform float uN, uS, uSpan, uDpr, uFogD, uRunDim, uFront, uPointGain, uHome, uLight;
 ${CRYSTAL_GLSL}
-out float vAlpha, vHot;
+out float vAlpha, vHot, vSoft;
 float decH(vec4 fx) { return (fx.r * 255. * 256. + fx.g * 255.) / 65535. * 40.; }
+// A stable per-point value in [0, 1) that decides which points a thinned stipple keeps.
+float gridHash(ivec2 v) {
+  uint h = uint(v.x) * 1664525u + uint(v.y) * 1013904223u;
+  h ^= h >> 16; h *= 2246822519u; h ^= h >> 13; h *= 3266489917u; h ^= h >> 16;
+  return float(h & 16777215u) / 16777216.;
+}
 void main() {
   ivec2 id = ivec2(gl_VertexID % int(uS), gl_VertexID / int(uS));
   vec4 P = texelFetch(uPos, id, 0), V = texelFetch(uVel, id, 0);
@@ -181,7 +187,7 @@ void main() {
   vec4 clipPos = uVP * vec4(P.xyz, 1.);
   float darkSize = uDpr * (1.15 + P.w * .9 + min(speed, 30.) * .035) * clamp(58. / max(dist, .001), mix(.72, 1.05, uHome), 2.7) * (1. + .45 * uHome * smoothstep(8., 26., h)) * (1. + 0.75 * ridge);
   if (uLight > .5) {
-    // Light theme: crisp device-pixel-snapped round dots, clamped trails, terrace crests, and moire fade.
+    // Light theme: crisp device-pixel-snapped round dots near the character, a stippled tone far away.
     ivec2 maxCi = ivec2(int(uN) - 1);
     float hR = decH(texelFetch(uField, min(ci + ivec2(1, 0), maxCi), 0));
     float hL = decH(texelFetch(uField, max(ci - ivec2(1, 0), ivec2(0)), 0));
@@ -194,14 +200,22 @@ void main() {
     vec2 viewHalf = max(uCssSize, vec2(2.)) * .5;
     vec2 ndc0 = clipPos.xy / max(clipPos.w, .001);
     vec4 pxN = uVP * vec4(P.xyz + vec3(pitchW, 0., 0.), 1.);
-    vec4 pzN = uVP * vec4(P.xyz + vec3(0., 0., pitchW), 1.);
     float sX = length((pxN.xy / max(pxN.w, .001) - ndc0) * viewHalf);
-    float sZ = length((pzN.xy / max(pzN.w, .001) - ndc0) * viewHalf);
-    float spacingFade = smoothstep(3., 4., min(sX, sZ));
+    // Near ground: crisp round dots. Far terrain: the column tops stay as sparse crisp dots
+    // (terrace contours, about one per 5 CSS px along a row), and every other point becomes
+    // a soft low-ink splat. The splats merge into a tone, so the far ridge reads as a mass
+    // against the sky, by aerial perspective, without dust, dashes or moire.
     float distT = clamp((dist - 25.) / 95., 0., 1.);
-    float targetCss = mix(1.5, 1., distT) * (1. + .4 * crest);
-    float snappedPx = max(1., floor(targetCss * uDpr + .5));
-    float lightAlpha = mix(.55, .12, 1. - fog) * (1. + .4 * crest) * spacingFade * (1. - smoothstep(.35, .9, cr)) * uRunDim * uPointGain;
+    float far = smoothstep(32., 70., dist);
+    float crestKeep = 1. - smoothstep(sX / 3.5 * .75, sX / 3.5, gridHash(id));
+    float crisp = 1. - far * (1. - step(.5, crest) * crestKeep);
+    float shade = 1. - smoothstep(.35, .9, cr);
+    float dotInk = mix(.5, .3, 1. - fog) * (1. + .4 * crest) * (1. + .5 * ridge);
+    float hazeInk = .55 * (.4 + .6 * fog) * (1. + 1.4 * ridge) * (1. - flying);
+    float targetCss = mix(mix(1.5, 1., distT) * (1. + .4 * crest), 3.5, 1. - crisp);
+    float snappedPx = mix(max(1., floor(targetCss * uDpr + .5)), targetCss * uDpr, 1. - crisp);
+    float lightAlpha = mix(hazeInk, dotInk, crisp) * shade * uRunDim * uPointGain;
+    vSoft = 1. - crisp;
     vAlpha = clamp(lightAlpha, 0., .85) * uLat;
     vHot = clamp(V.w * .45, 0., 1.);
     if (uFront > 0.) {
@@ -210,7 +224,7 @@ void main() {
       vHot = max(vHot, exp(-pow((d0 - uFront) / bandW, 2.)) * bandMask);
     }
     vec2 devSize = max(uCssSize * uDpr, vec2(2.));
-    if (clipPos.w > 0.) {
+    if (clipPos.w > 0. && crisp > .5) {
       vec2 snappedNdc = (floor((ndc0 * .5 + .5) * devSize + .5) / devSize) * 2. - 1.;
       clipPos.xy = snappedNdc * clipPos.w;
     }
@@ -219,6 +233,7 @@ void main() {
   } else {
     vAlpha = mix(darkAlpha, .95, P.w) * uLat;
     vHot = darkHot;
+    vSoft = 0.;
     gl_Position = clipPos;
     gl_PointSize = darkSize;
   }
@@ -226,13 +241,13 @@ void main() {
 
 export const POINT_FRAGMENT = `#version 300 es
 precision highp float;
-in float vAlpha, vHot;
+in float vAlpha, vHot, vSoft;
 out vec4 o;
 uniform vec3 uAccent, uPoint, uAmbient;
 uniform float uLight, uPaperInk;
 void main() {
   float r = length(gl_PointCoord - .5);
-  float d = uLight > .5 ? (1. - smoothstep(.38, .5, r)) : (1. - smoothstep(.3, .5, r));
+  float d = uLight > .5 ? mix(1. - smoothstep(.38, .5, r), exp(-r * r * 14.) * (1. - smoothstep(.42, .5, r)), vSoft) : (1. - smoothstep(.3, .5, r));
   float alpha = d * vAlpha * mix(1., uPaperInk, uLight);
   if (alpha < .004) discard;
   vec3 lightInk = mix(uPoint, uAmbient, .35);
