@@ -83,6 +83,49 @@ test("a palette instance selection follows the Settings leave decision", async (
   await expect(picker).toContainText("Replacement instance");
 });
 
+test("a tour opened from scenic mode owns the keyboard and focus", async ({ page }) => {
+  await installLauncherFixture(page, {
+    language: "en-US",
+    effects: "full",
+    worldMaterial: "solid",
+  });
+  await page.goto("/");
+  await page.locator("[data-launch-primary]").focus();
+  await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
+
+  await page.keyboard.press("Control+p");
+  const input = page.locator(".vx-command-palette").getByRole("combobox");
+  await expect(input).toBeFocused();
+  await input.fill("Scenic view");
+  await page.keyboard.press("Enter");
+  const scenicExit = page.getByRole("button", { name: "Press Esc or click anywhere to return" });
+  await expect(scenicExit).toBeFocused();
+
+  // Open the welcome setup from Shortcut Help while scenic mode is active.
+  await page.keyboard.press("F1");
+  const help = page.locator("dialog.vx-shortcuts-dialog");
+  await expect(help).toBeVisible();
+  const showTour = help.getByRole("button", { name: "Open welcome setup" });
+  await expect(showTour).toBeEnabled();
+  await showTour.focus();
+  await page.keyboard.press("Enter");
+
+  const tour = page.locator(".vx-tour__card");
+  await expect(tour).toBeVisible();
+  // The scenic overlay must be gone before the tour can receive key presses.
+  await expect(page.locator(".vx-scenic-overlay")).toHaveCount(0);
+  await expect(page.locator(".vx-app-main")).not.toHaveAttribute("inert", "");
+
+  // From the focused tour heading, Shift+Tab reaches Skip; Enter operates it.
+  await expect(tour.locator(".vx-tour__heading")).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  const skip = tour.getByRole("button", { name: "Skip" });
+  await expect(skip).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(tour).toHaveCount(0);
+  await expect(page.getByRole("main")).toBeFocused();
+});
+
 test("resource and world writes keep every command scoped to its selected instance", async ({ page }) => {
   await installLauncherFixture(page, {
     instances: [

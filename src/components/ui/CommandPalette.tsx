@@ -78,11 +78,17 @@ export function CommandPalette({
   const inputRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
+  // Pointer hover only moves the highlight. A scroll request is raised for
+  // keyboard moves, search resets and opening, so an option partly visible at
+  // the list edge is never pulled out from under the pointer.
+  const [scrollRequest, setScrollRequest] = useState(0);
+  const activeOptionRef = useRef<string | undefined>(undefined);
 
   useEffect(() => {
     if (!open) return;
     setQuery("");
     setActiveIndex(0);
+    setScrollRequest((current) => current + 1);
     inputRef.current?.focus();
   }, [open]);
 
@@ -90,10 +96,17 @@ export function CommandPalette({
   const clampedIndex = filtered.length > 0 ? Math.min(activeIndex, filtered.length - 1) : -1;
   const activeItem = clampedIndex >= 0 ? filtered[clampedIndex] : undefined;
   const activeOptionId = activeItem ? `${listId}-${activeItem.id}` : undefined;
+  activeOptionRef.current = activeOptionId;
 
   useEffect(() => {
-    if (open && activeOptionId) document.getElementById(activeOptionId)?.scrollIntoView?.({ block: "nearest" });
-  }, [open, activeOptionId]);
+    if (!open || scrollRequest === 0) return;
+    const id = activeOptionRef.current;
+    if (id) document.getElementById(id)?.scrollIntoView?.({ block: "nearest" });
+  }, [open, scrollRequest]);
+
+  function requestScroll() {
+    setScrollRequest((current) => current + 1);
+  }
 
   function runItem(item: CommandPaletteItem) {
     onOpenChange(false);
@@ -105,15 +118,19 @@ export function CommandPalette({
     if (event.key === "ArrowDown") {
       event.preventDefault();
       setActiveIndex((current) => (current + 1) % filtered.length);
+      requestScroll();
     } else if (event.key === "ArrowUp") {
       event.preventDefault();
       setActiveIndex((current) => (current - 1 + filtered.length) % filtered.length);
+      requestScroll();
     } else if (event.key === "Home") {
       event.preventDefault();
       setActiveIndex(0);
+      requestScroll();
     } else if (event.key === "End") {
       event.preventDefault();
       setActiveIndex(filtered.length - 1);
+      requestScroll();
     } else if (event.key === "Enter" && activeItem) {
       event.preventDefault();
       runItem(activeItem);
@@ -145,6 +162,7 @@ export function CommandPalette({
           onChange={(event) => {
             setQuery(event.target.value);
             setActiveIndex(0);
+            requestScroll();
           }}
           onKeyDown={handleKeyDown}
         />

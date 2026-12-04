@@ -79,4 +79,60 @@ describe("CommandPalette", () => {
     expect(runSecond).toHaveBeenCalledTimes(1);
     expect(onOpenChange).toHaveBeenCalledWith(false);
   });
+
+  it("scrolls only keyboard moves and search resets, never pointer hover", async () => {
+    const scrollIntoView = vi.fn();
+    Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
+      configurable: true,
+      writable: true,
+      value: scrollIntoView,
+    });
+    const items: CommandPaletteItem[] = [
+      { id: "home", label: "Go to Play", group: "Navigation", onRun: vi.fn() },
+      { id: "library", label: "Go to Library", group: "Navigation", onRun: vi.fn() },
+      { id: "settings", label: "Go to Settings", group: "Navigation", onRun: vi.fn() },
+    ];
+    await act(async () => {
+      root.render(
+        createElement(CommandPalette, {
+          open: true,
+          onOpenChange: vi.fn(),
+          title: "Command palette",
+          description: "Search views and instances",
+          placeholder: "Type a command...",
+          emptyLabel: "No matching command",
+          closeLabel: "Close",
+          items,
+        }),
+      );
+    });
+    scrollIntoView.mockClear();
+    const options = [...document.querySelectorAll<HTMLElement>('.vx-command-palette__item[role="option"]')];
+    const input = document.querySelector<HTMLInputElement>(".vx-command-palette__input")!;
+
+    // Hovering an option at the list edge changes only the highlight.
+    await act(async () => {
+      options[2].dispatchEvent(new MouseEvent("mouseover", { bubbles: true, relatedTarget: document.body }));
+    });
+    expect(options[2].getAttribute("aria-selected")).toBe("true");
+    expect(scrollIntoView).not.toHaveBeenCalled();
+
+    // Keyboard navigation keeps the active option visible.
+    await act(async () => {
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }));
+    });
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
+    expect(scrollIntoView).toHaveBeenLastCalledWith({ block: "nearest" });
+
+    // A search reset scrolls the new first result too.
+    scrollIntoView.mockClear();
+    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    await act(async () => {
+      setValue.call(input, "Settings");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
+    expect(scrollIntoView).toHaveBeenLastCalledWith({ block: "nearest" });
+    Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
+  });
 });

@@ -239,4 +239,58 @@ describe("the empty library", () => {
     await settle();
     expect(container.textContent).toContain("Bring over another launcher's instances");
   });
+
+  it("keeps the import dialog and focus when the folder save is cancelled", async () => {
+    saveConfig.mockRejectedValueOnce({ code: "storage.pathAuthorizationRequired", params: {} });
+    // The real controller catches a failed save and resolves the action with
+    // undefined; mirror that so the dialog sees the failed add outcome.
+    mockLauncher.run = (async (_key: string, action: () => Promise<unknown>) => {
+      try {
+        return await action();
+      } catch {
+        return undefined;
+      }
+    }) as unknown as LauncherContextValue["run"];
+    await render();
+    await settle();
+    await act(async () => button("From another launcher…").click());
+    await settle();
+    const dialog = container.querySelector<HTMLDialogElement>("dialog.vx-launcher-import-dialog")!;
+    const add = Array.from(dialog.querySelectorAll<HTMLButtonElement>("button"))
+      .find((candidate) => candidate.textContent?.trim() === "Add game folder")!;
+    await act(async () => add.focus());
+    await act(async () => add.click());
+    await settle();
+    expect(saveConfig).toHaveBeenCalledWith(expect.objectContaining({
+      gameFolders: expect.arrayContaining([
+        expect.objectContaining({ path: official.source.path, active: false }),
+      ]),
+    }), { preserveAppearance: true });
+    expect(dialog.hasAttribute("open")).toBe(true);
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    expect(document.activeElement).toBe(add);
+  });
+
+  it("closes the import dialog once the folder is saved, even if the reload afterwards fails", async () => {
+    mockLauncher.reload = vi.fn(async () => { throw new Error("bootstrap failed"); });
+    mockLauncher.run = (async (_key: string, action: () => Promise<unknown>) => {
+      try {
+        return await action();
+      } catch {
+        return undefined;
+      }
+    }) as unknown as LauncherContextValue["run"];
+    await render();
+    await settle();
+    await act(async () => button("From another launcher…").click());
+    await settle();
+    const dialog = container.querySelector<HTMLDialogElement>("dialog.vx-launcher-import-dialog")!;
+    const add = Array.from(dialog.querySelectorAll<HTMLButtonElement>("button"))
+      .find((candidate) => candidate.textContent?.trim() === "Add game folder")!;
+    await act(async () => add.click());
+    await settle();
+    expect(saveConfig).toHaveBeenCalled();
+    expect(mockLauncher.reload).toHaveBeenCalled();
+    expect(dialog.hasAttribute("open")).toBe(false);
+  });
 });

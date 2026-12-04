@@ -263,6 +263,30 @@ describe("LauncherImportDialog", () => {
     expect(onAdd).toHaveBeenCalledWith(official.source);
   });
 
+  it("keeps the current source and focus when adding a folder is not saved", async () => {
+    listResponse([official]);
+    const onOpenChange = vi.fn();
+    const onAdd = vi.fn(async () => false);
+    await render(createElement(LauncherImportDialog, {
+      open: true,
+      onOpenChange,
+      autoPick: false,
+      initialSource: official.source,
+      onAddGameFolder: onAdd,
+      onImported: vi.fn(),
+    }));
+    await settle();
+    const add = button("Add game folder");
+    await act(async () => add.focus());
+    await act(async () => add.click());
+    await settle();
+    expect(onAdd).toHaveBeenCalledWith(official.source);
+    // A cancelled native confirmation must not dismiss the reviewed source.
+    expect(onOpenChange).not.toHaveBeenCalledWith(false);
+    expect(container.textContent).toContain("This folder is used in place");
+    expect(document.activeElement).toBe(add);
+  });
+
   it("states the detected launcher before an import, confirms, and keeps the result warnings", async () => {
     listResponse([prism]);
     const onImported = vi.fn();

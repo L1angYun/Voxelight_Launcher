@@ -189,6 +189,35 @@ fn is_link_like(metadata: &fs::Metadata) -> bool {
     link
 }
 
+/// The opened handle, not just the path, must be an ordinary file. On Windows
+/// the handle keeps reparse points (`OPEN_REPARSE_POINT`), so this is what
+/// catches a junction swapped in after the path precheck.
+fn opened_handle_is_regular(metadata: &fs::Metadata) -> Result<(), String> {
+    if is_link_like(metadata) {
+        return Err(SOURCE_LINKS.into());
+    }
+    if !metadata.is_file() {
+        return Err(unavailable("not a file"));
+    }
+    Ok(())
+}
+
+/// The metadata of the opened handle. The test-only override lets a test feed
+/// link metadata through the handle check on Unix, where the path precheck
+/// would otherwise reject the fixture before a handle exists.
+fn opened_handle_metadata(file: &fs::File) -> Result<fs::Metadata, String> {
+    #[cfg(test)]
+    if let Some(path) = OPENED_HANDLE_PATH.with(|slot| slot.borrow_mut().take()) {
+        return fs::symlink_metadata(path).map_err(unavailable);
+    }
+    file.metadata().map_err(unavailable)
+}
+
+#[cfg(test)]
+thread_local! {
+    static OPENED_HANDLE_PATH: std::cell::RefCell<Option<PathBuf>> = std::cell::RefCell::new(None);
+}
+
 /// Open a source file with reparse points kept in the handle. A local process
 /// cannot swap the opened file for a link between the check and the read: the
 /// handle itself is checked, and every later read uses that same handle.
@@ -207,13 +236,7 @@ fn open_regular(path: &Path) -> Result<fs::File, String> {
         return Err(SOURCE_LINKS.into());
     }
     let file = options.open(path).map_err(unavailable)?;
-    let metadata = file.metadata().map_err(unavailable)?;
-    if is_link_like(&metadata) {
-        return Err(SOURCE_LINKS.into());
-    }
-    if !metadata.is_file() {
-        return Err(unavailable("not a file"));
-    }
+    opened_handle_is_regular(&opened_handle_metadata(&file)?)?;
     Ok(file)
 }
 
@@ -1012,19 +1035,21 @@ fn multimc_kind(root: &Path) -> LauncherSourceKind {
 /// Current Modrinth App (0.8+) keeps profile metadata in SQLite. A direct child
 /// of its `profiles` folder is a profile even without `profile.json`; it must be
 /// imported as a copy with a manual version/loader prompt, never used in place.
+/// The `profiles` name is required: an unrelated `app.db` two levels above an
+/// ordinary game folder does not make that folder a Modrinth profile.
 fn modrinth_profile_location(root: &Path) -> bool {
     let Some(profiles) = root.parent() else {
         return false;
     };
-    let app = profiles.parent();
-    if app.is_some_and(|app| app.join("app.db").is_file()) {
-        return true;
-    }
     if !profiles
         .file_name()
         .is_some_and(|name| name.eq_ignore_ascii_case("profiles"))
     {
         return false;
+    }
+    let app = profiles.parent();
+    if app.is_some_and(|app| app.join("app.db").is_file()) {
+        return true;
     }
     app.and_then(Path::file_name).is_some_and(|name| {
         name.eq_ignore_ascii_case("ModrinthApp") || name.eq_ignore_ascii_case("com.modrinth.theseus")
@@ -1067,7 +1092,13 @@ pub(crate) fn is_foreign_instance_tree(root: &Path) -> bool {
             .any(|marker| path.join(marker).is_file())
             || modrinth_profile_location(path)
     };
-    instance_marker(root)
+    // A legacy Modrinth profile is recognized by inspection even when it was
+    // moved away from a `profiles` folder. The same marker keeps it out of the
+    // writable game-folder list. Like inspection, look for it on the root only:
+    // `profile.json` is a generic name, and a parent folder may hold one that
+    // belongs to another tool.
+    root.join("profile.json").is_file()
+        || instance_marker(root)
         || root.parent().is_some_and(instance_marker)
         || instance_container(root)
             .and_then(Path::parent)
@@ -2340,6 +2371,56 @@ mod tests {
     }
 
     #[test]
+    fn an_unrelated_app_db_does_not_turn_a_game_root_into_a_modrinth_profile() {
+        let root = test_root();
+        fs::create_dir_all(&root).unwrap();
+        // An unrelated SQLite file grandparenting an ordinary game root.
+        write(&root.join("app.db"), b"unrelated application database");
+        let standalone = root.join("unrelated/game");
+        version_folder(&standalone, "1.21.1");
+        write(&standalone.join("mods/sodium.jar"), b"sodium");
+        assert!(!modrinth_profile_location(&standalone));
+        let source = classify_source(&standalone, None).unwrap();
+        assert_eq!(source.kind, LauncherSourceKind::GameFolder);
+        // The native approval path validates the same classification.
+        assert!(crate::path_grants::validate_game_folder_candidate(&standalone).is_ok());
+
+        // A real Modrinth app keeps `app.db` beside its `profiles` folder and
+        // is still refused as a writable game folder.
+        let real = root.join("ModrinthApp/profiles/Real");
+        write(&root.join("ModrinthApp/app.db"), b"modrinth database");
+        write(&real.join("mods/sodium.jar"), b"sodium");
+        assert!(modrinth_profile_location(&real));
+        let source = classify_source(&real, None).unwrap();
+        assert_eq!(source.kind, LauncherSourceKind::Modrinth);
+        assert!(source.importable);
+        assert_eq!(
+            crate::path_grants::validate_game_folder_candidate(&real).unwrap_err().code,
+            crate::errors::GAME_FOLDER_UNSUPPORTED
+        );
+        cleanup(&root);
+    }
+
+    #[test]
+    fn a_profile_json_beside_a_game_root_does_not_make_it_foreign() {
+        let root = test_root();
+        // A portable setup whose parent folder holds another tool's profile.json.
+        write(&root.join("MC/profile.json"), b"{\"tool\":\"unrelated\"}");
+        let game = root.join("MC/.minecraft");
+        version_folder(&game, "1.21.1");
+        assert!(!is_foreign_instance_tree(&game));
+        assert_eq!(classify_source(&game, None).unwrap().kind, LauncherSourceKind::GameFolder);
+        assert!(crate::path_grants::validate_game_folder_candidate(&game).is_ok());
+
+        // The marker on the root itself still makes it a foreign profile.
+        let legacy = root.join("Legacy Pack");
+        version_folder(&legacy, "1.21.1");
+        write(&legacy.join("profile.json"), b"{}");
+        assert!(is_foreign_instance_tree(&legacy));
+        cleanup(&root);
+    }
+
+    #[test]
     fn forge_profiles_use_the_loader_version_without_the_game_prefix() {
         let root = test_root();
         let modrinth = root.join("com.modrinth.theseus/profiles/Forge");
@@ -2776,6 +2857,11 @@ mod tests {
         write(&outside_file, b"outside bytes");
         let file_link = root.join("file-link.jar");
         if make_file_link(&file_link, &outside_file) {
+            // The link metadata is refused by the handle check itself, before
+            // the platform-dependent open path is involved.
+            let metadata = fs::symlink_metadata(&file_link).unwrap();
+            assert!(is_link_like(&metadata), "the fixture must be the link, not its target");
+            assert_eq!(opened_handle_is_regular(&metadata).unwrap_err(), SOURCE_LINKS);
             assert_eq!(open_regular(&file_link).unwrap_err(), SOURCE_LINKS);
         }
         let target_dir = root.join("directory");
@@ -2783,7 +2869,21 @@ mod tests {
         assert!(open_regular(&target_dir).unwrap_err().starts_with(SOURCE_UNAVAILABLE_PREFIX));
         let directory_link = root.join("directory-link");
         assert!(make_directory_link(&directory_link, &target_dir));
+        // Windows junctions are reparse points; Unix directory symlinks are
+        // links too. The handle check refuses both, which keeps the Windows
+        // junction case covered when file symlinks are unavailable.
+        let metadata = fs::symlink_metadata(&directory_link).unwrap();
+        assert!(is_link_like(&metadata), "a directory link is a link on every platform");
+        assert_eq!(opened_handle_is_regular(&metadata).unwrap_err(), SOURCE_LINKS);
         assert_eq!(open_regular(&directory_link).unwrap_err(), SOURCE_LINKS);
+
+        // Exercise the opened-handle check on every platform. The ordinary
+        // path passes the Unix precheck, then the handle metadata is swapped
+        // for the link so only the handle check can refuse it.
+        let ordinary = root.join("ordinary.jar");
+        write(&ordinary, b"ordinary bytes");
+        OPENED_HANDLE_PATH.with(|slot| *slot.borrow_mut() = Some(directory_link.clone()));
+        assert_eq!(open_regular(&ordinary).unwrap_err(), SOURCE_LINKS);
         cleanup(&root);
     }
 

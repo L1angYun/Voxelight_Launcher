@@ -957,4 +957,28 @@ mod layout_tests {
         assert_eq!(refused.code, crate::errors::GAME_FOLDER_UNSUPPORTED);
         assert_eq!(refused.params["folder"], random.to_string_lossy().as_ref());
     }
+
+    #[test]
+    fn a_relocated_legacy_modrinth_profile_is_refused_as_a_writable_game_folder() {
+        let holder = crate::instances::StagingDirectory::create(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("target/core-tests")
+                .join(uuid::Uuid::new_v4().to_string()),
+        )
+        .unwrap();
+        // Moved out of a `profiles` directory: inspection still recognizes it
+        // by profile.json, so the writable check must refuse it too.
+        let profile = holder.path().join("relocated/Legacy Pack");
+        fs::create_dir_all(profile.join("mods")).unwrap();
+        fs::create_dir_all(profile.join("versions/1.21.1")).unwrap();
+        fs::write(profile.join("mods/sodium.jar"), b"sodium").unwrap();
+        fs::write(profile.join("profile.json"), b"{\"name\":\"Legacy Pack\"}").unwrap();
+
+        let source = crate::adopt::classify_source(&profile, None).unwrap();
+        assert_eq!(source.kind, crate::adopt::LauncherSourceKind::Modrinth);
+        assert!(source.importable, "inspection classifies it as a copy source");
+        let refused = validate_game_folder_candidate(&profile).unwrap_err();
+        assert_eq!(refused.code, crate::errors::GAME_FOLDER_UNSUPPORTED);
+        assert_eq!(refused.params["folder"], profile.to_string_lossy().as_ref());
+    }
 }

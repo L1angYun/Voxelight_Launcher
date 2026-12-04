@@ -402,7 +402,8 @@ export function LauncherImportDialog({
   /** Game folders already configured, used to explain an add that is a no-op. */
   configuredFolders?: string[];
   activeFolder?: string;
-  onAddGameFolder: (source: LauncherSource) => void | Promise<void>;
+  /** Resolves false when saving the folder failed or was cancelled. */
+  onAddGameFolder: (source: LauncherSource) => boolean | void | Promise<boolean | void>;
   onImported: (result: LauncherImportResult) => void | Promise<void>;
 }) {
   const { t, i18n } = useTranslation();
@@ -525,8 +526,11 @@ export function LauncherImportDialog({
     if (importing) return;
     const listed = configuredFolders.some((path) => sameGameFolderPath(path, source.path));
     if (listed) return;
-    await onAddGameFolder(source);
-    onOpenChange(false);
+    const saved = await onAddGameFolder(source);
+    // Only an explicit false means the folder was not saved; a draft-only
+    // caller (Settings) adds synchronously and returns void. A cancelled
+    // native confirmation keeps this source and its focus in place.
+    if (saved !== false) onOpenChange(false);
   }
 
   async function runImport() {
@@ -678,7 +682,7 @@ export function LauncherSourcesEmpty({
   onAddGameFolder,
   onOpenDialog,
 }: {
-  onAddGameFolder: (source: LauncherSource) => void | Promise<void>;
+  onAddGameFolder: (source: LauncherSource) => boolean | void | Promise<boolean | void>;
   onOpenDialog: (source?: LauncherSource) => void;
 }) {
   const { t } = useTranslation();

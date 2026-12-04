@@ -96,8 +96,14 @@ function AppShellContent() {
   const [updateReview, setUpdateReview] = useState<{ tick: number; visit: number } | null>(null);
   const [assistantSettingsFocus, setAssistantSettingsFocus] = useState<{ tick: number; visit: number } | null>(null);
   const [tourRequested, setTourRequested] = useState(false);
+  // Opening the tour from scenic mode waits for a render with scenic mode off,
+  // so its key handler is detached before the tour buttons can be pressed.
+  const [tourAfterScenicExit, setTourAfterScenicExit] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [scenicMode, setScenicMode] = useState(false);
+  // A palette instance choice waits for the leave guard's save. The refreshed
+  // active-folder list decides whether the requested id still exists.
+  const [pendingInstanceSelection, setPendingInstanceSelection] = useState<string | null>(null);
   const paletteOpener = useRef<HTMLElement | null>(null);
   const scenicExit = useRef<HTMLButtonElement>(null);
   const [customBackgroundShown, setCustomBackgroundShown] = useState(false);
@@ -150,11 +156,47 @@ function AppShellContent() {
     const exit = scenicExit.current;
     exit?.focus();
     return () => {
-      if ((document.activeElement === document.body || document.activeElement === exit) && opener?.isConnected) {
-        opener.focus();
+      const active = document.activeElement;
+      // Another surface (such as the tour) already owns focus.
+      if (active && active !== document.body && active !== exit) return;
+      if (
+        opener
+        && opener !== exit
+        && opener !== document.body
+        && opener !== document.documentElement
+        && opener.isConnected
+      ) {
+        opener.focus({ preventScroll: true });
+        if (document.activeElement === opener) return;
       }
+      // The opener can disappear while scenic mode is open (a Recent card, for
+      // example). Fall back to the stable Home launch control, then the main
+      // landmark now that scenic mode has cleared its inert attribute.
+      const home = mainRef.current;
+      const launch = home?.dataset.currentPage === "home"
+        ? home.querySelector<HTMLElement>("[data-launch-primary]")
+        : null;
+      const fallback = launch && !launch.closest("[inert]") ? launch : mainRef.current;
+      fallback?.focus({ preventScroll: true });
     };
   }, [scenicActive]);
+
+  useEffect(() => {
+    if (pendingInstanceSelection === null) return;
+    // The leave guard may have saved a different active game folder. Select
+    // the requested instance only if the refreshed list still contains it;
+    // otherwise keep the selection the reload reconciled.
+    if ((data.instances ?? []).some((instance) => instance.id === pendingInstanceSelection)) {
+      selectInstance(pendingInstanceSelection);
+    }
+    setPendingInstanceSelection(null);
+  }, [data.instances, pendingInstanceSelection, selectInstance]);
+
+  useEffect(() => {
+    if (!tourAfterScenicExit) return;
+    setTourAfterScenicExit(false);
+    setTourRequested(true);
+  }, [tourAfterScenicExit]);
 
   const worldExpectedWithoutIntro = page === "home" && bootstrapped && !introExpected && effects === "full" && !reducedMotion && !highContrast && !customBackgroundShown;
 
@@ -266,7 +308,7 @@ function AppShellContent() {
       label: instance.name,
       group: t("shell:palette.groups.instances"),
       keywords: `${instance.versionId} ${instance.loader ?? ""}`,
-      onRun: () => navigate("home", undefined, () => selectInstance(instance.id)),
+      onRun: () => navigate("home", undefined, () => setPendingInstanceSelection(instance.id)),
     }));
     const actionItems: CommandPaletteItem[] = [
       ...(lumen.configured ? [{
@@ -403,7 +445,18 @@ function AppShellContent() {
           <ShortcutHelp
             open={shortcuts.helpOpen}
             onOpenChange={shortcuts.setHelpOpen}
-            onShowTour={() => setTourRequested(true)}
+            onShowTour={() => {
+              // The scenic overlay consumes Enter/Space before the tour's
+              // buttons see them, and its inert main content must not receive
+              // focus when the tour closes. Leave scenic mode first; the tour
+              // opens from the following effect once that render is committed.
+              if (scenicActive) {
+                setScenicMode(false);
+                setTourAfterScenicExit(true);
+              } else {
+                setTourRequested(true);
+              }
+            }}
             implemented={implementedPages}
             canShowTour={bootstrapped}
             showAssistant={lumen.configured}
