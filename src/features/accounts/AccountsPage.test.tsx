@@ -598,11 +598,45 @@ describe("accounts and appearance", () => {
     expect(mockLauncher.accountAppearance.refresh).toHaveBeenCalledTimes(1);
   });
 
-  it("renders the skin preview without the static pedestal", async () => {
+  it("renders the concentric skin pedestal when a skin is present and follows lighting and motion tier", async () => {
     await render();
-    expect(container.querySelector(".vx-skin-pedestal")).toBeNull();
     const viewport = container.querySelector<HTMLElement>(".vx-appearance-preview__viewport");
     expect(viewport?.getAttribute("data-has-skin")).toBe("true");
+    let pedestal = container.querySelector<HTMLElement>(".vx-skin-pedestal");
+    expect(pedestal).not.toBeNull();
+    expect(pedestal?.getAttribute("data-lighting")).toBe("celadon");
+    expect(pedestal?.getAttribute("data-rotating")).toBe("true");
+
+    await click("Auto-rotate");
+    expect(container.querySelector(".vx-skin-pedestal")?.getAttribute("data-rotating")).toBe("false");
+    await click("Auto-rotate");
+    expect(container.querySelector(".vx-skin-pedestal")?.getAttribute("data-rotating")).toBe("true");
+
+    effects = "lite";
+    await render();
+    expect(container.querySelector(".vx-skin-pedestal")?.getAttribute("data-rotating")).toBe("false");
+
+    effects = "full";
+    reducedMotion = true;
+    await render();
+    expect(container.querySelector(".vx-skin-pedestal")?.getAttribute("data-rotating")).toBe("false");
+
+    reducedMotion = false;
+    highContrast = true;
+    await render();
+    expect(container.querySelector(".vx-skin-pedestal")?.getAttribute("data-rotating")).toBe("false");
+
+    highContrast = false;
+    mockLauncher.accountAppearance = {
+      ...mockLauncher.accountAppearance,
+      profile: { ...profile, skins: [], capes: [] },
+      skinUrl: undefined,
+      capeUrl: undefined,
+      hasAccountSkin: false,
+    };
+    await render();
+    pedestal = container.querySelector<HTMLElement>(".vx-skin-pedestal");
+    expect(pedestal).toBeNull();
   });
 
   it("draws the contact shadow only under a rendered skin and never in high contrast or forced colors", async () => {

@@ -38,7 +38,7 @@ describe("CommandPalette", () => {
     expect(filterPaletteItems(items, "zzz")).toEqual([]);
   });
 
-  it("renders no decorative fluted accent above the palette input", async () => {
+  it("renders the integrated fluted band inside the dialog and outside the palette body", async () => {
     await act(async () => {
       root.render(
         createElement(CommandPalette, {
@@ -54,6 +54,12 @@ describe("CommandPalette", () => {
       );
     });
     expect(document.querySelector(".vx-fluted-accent")).toBeNull();
+    const dialog = document.querySelector("dialog.vx-command-palette");
+    const body = document.querySelector(".vx-command-palette__body");
+    const band = dialog?.querySelector(".vx-fluted-band");
+    expect(band).not.toBeNull();
+    expect(band?.getAttribute("aria-hidden")).toBe("true");
+    expect(body?.querySelector(".vx-fluted-band")).toBeNull();
     expect(document.querySelector(".vx-command-palette__body .vx-command-palette__input")).not.toBeNull();
   });
 

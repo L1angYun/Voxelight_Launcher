@@ -1,0 +1,139 @@
+@layer primitives {
+  .vx-skin-pedestal {
+    position: absolute;
+    inset-inline: 0;
+    inset-block-end: calc(14% - var(--space-3));
+    z-index: 0;
+    display: grid;
+    place-items: center;
+    color: var(--info);
+    pointer-events: none;
+    transform: translateY(36%);
+    transition: color var(--duration-normal) var(--ease-out);
+  }
+
+  .vx-skin-pedestal[data-lighting="glaze"] {
+    color: var(--accent-ink);
+  }
+
+  .vx-skin-pedestal[data-lighting="hearth"] {
+    color: var(--warning);
+  }
+
+  .vx-skin-pedestal__svg {
+    display: block;
+    width: min(220px, 86%);
+    height: auto;
+    aspect-ratio: 220 / 84;
+    overflow: visible;
+  }
+
+  .vx-skin-pedestal__glow {
+    opacity: 1;
+  }
+
+  [data-theme="light"] .vx-skin-pedestal__glow {
+    opacity: var(--opacity-decor-strong);
+  }
+
+  .vx-skin-pedestal__ring {
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1;
+    opacity: var(--opacity-decor-faint);
+  }
+
+  .vx-skin-pedestal__inner-ring {
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1;
+    opacity: var(--opacity-empty-shade);
+  }
+
+  .vx-skin-pedestal__dial {
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.5;
+    stroke-linecap: butt;
+    opacity: var(--opacity-decor-strong);
+  }
+
+  .vx-skin-pedestal[data-rotating="true"] .vx-skin-pedestal__dial {
+    animation: vx-pedestal-dial calc(var(--duration-slow) * 100) linear infinite;
+  }
+
+  @keyframes vx-pedestal-dial {
+    from {
+      stroke-dashoffset: 0;
+    }
+    to {
+      stroke-dashoffset: -360;
+    }
+  }
+
+  .vx-skin-pedestal__dots {
+    fill: currentColor;
+    opacity: var(--opacity-decor);
+  }
+}
+
+@layer overrides {
+  [data-effects="lite"] .vx-skin-pedestal,
+  [data-reduced-motion="true"] .vx-skin-pedestal,
+  [data-reduced-transparency="true"] .vx-skin-pedestal {
+    transition: none;
+  }
+
+  [data-effects="lite"] .vx-skin-pedestal__dial,
+  [data-reduced-motion="true"] .vx-skin-pedestal__dial,
+  [data-reduced-transparency="true"] .vx-skin-pedestal__dial {
+    animation: none;
+  }
+
+  [data-high-contrast="true"] .vx-skin-pedestal {
+    color: var(--text-primary);
+    transition: none;
+  }
+
+  [data-high-contrast="true"] .vx-skin-pedestal__glow,
+  [data-high-contrast="true"] .vx-skin-pedestal__dots,
+  [data-high-contrast="true"] .vx-skin-pedestal__inner-ring,
+  [data-high-contrast="true"] .vx-skin-pedestal__dial {
+    display: none;
+  }
+
+  [data-high-contrast="true"] .vx-skin-pedestal__ring {
+    stroke: var(--text-primary);
+    opacity: 1;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .vx-skin-pedestal {
+      transition: none;
+    }
+
+    .vx-skin-pedestal__dial {
+      animation: none;
+    }
+  }
+
+  @media (forced-colors: active) {
+    .vx-skin-pedestal {
+      color: CanvasText;
+      transition: none;
+    }
+
+    .vx-skin-pedestal__glow,
+    .vx-skin-pedestal__dots,
+    .vx-skin-pedestal__inner-ring,
+    .vx-skin-pedestal__dial {
+      display: none;
+    }
+
+    .vx-skin-pedestal__ring {
+      fill: none;
+      stroke: CanvasText;
+      opacity: 1;
+    }
+  }
+}

@@ -1,0 +1,73 @@
+/* P27: Integrated fluted glass chrome band for dialog headers. */
+@layer primitives {
+.vx-fluted-band {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 48px;
+  pointer-events: none;
+  z-index: 0;
+  border: 0;
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+  background-image:
+    repeating-linear-gradient(
+      90deg,
+      transparent 0 2px,
+      color-mix(in oklab, var(--accent-ink) 10%, var(--glass-sheen-top)) 2px 4px,
+      transparent 4px var(--lattice-pitch-fine)
+    ),
+    linear-gradient(
+      180deg,
+      color-mix(in oklab, var(--accent-ink) 8%, var(--glass-sheen-top)) 0%,
+      transparent 100%
+    );
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 0%, transparent 100%);
+}
+
+[data-theme="light"] .vx-fluted-band {
+  background-image:
+    repeating-linear-gradient(
+      90deg,
+      transparent 0 2px,
+      color-mix(in oklab, var(--info) 11%, transparent) 2px 3px,
+      color-mix(in oklab, var(--glass-control-boundary) 9%, var(--glass-sheen-top)) 3px 5px,
+      transparent 5px var(--lattice-pitch-fine)
+    ),
+    linear-gradient(
+      180deg,
+      color-mix(in oklab, var(--info) 7%, var(--glass-sheen-top)) 0%,
+      transparent 100%
+    );
+}
+}
+
+@layer overrides {
+[data-effects="lite"] .vx-fluted-band {
+  -webkit-mask-image: none;
+  mask-image: none;
+  background-image: linear-gradient(
+    180deg,
+    color-mix(in oklab, var(--glass-sheen-top) 60%, transparent) 0%,
+    transparent 100%
+  );
+}
+
+[data-theme="light"][data-effects="lite"] .vx-fluted-band {
+  background-image: linear-gradient(
+    180deg,
+    color-mix(in oklab, var(--info) 6%, transparent) 0%,
+    transparent 100%
+  );
+}
+
+[data-high-contrast="true"] .vx-fluted-band,
+[data-reduced-transparency="true"] .vx-fluted-band {
+  display: none;
+}
+
+@media (forced-colors: active) {
+  .vx-fluted-band {
+    display: none;
+  }
+}
+}

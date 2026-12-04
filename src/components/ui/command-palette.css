@@ -1,8 +1,15 @@
 /* P09: Keyboard command palette with combobox/listbox navigation and voxel keycaps. */
 @layer primitives {
 .vx-command-palette {
+  isolation: isolate;
   width: min(var(--dialog-width), calc(100vw - var(--space-6)));
   margin: max(calc(var(--shell-height) + var(--space-5)), 12vh) auto auto;
+}
+
+.vx-command-palette .vx-dialog__header,
+.vx-command-palette__body {
+  position: relative;
+  z-index: 1;
 }
 
 .vx-command-palette__body {

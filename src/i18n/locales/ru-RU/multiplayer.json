@@ -23,6 +23,10 @@
   "joinWorld": "Войти в мир",
   "players": "Игроки: {{online}} / {{max}}",
   "latency": "{{value}} мс",
+  "radarTitle": "Обзор задержки",
+  "radarIdleHint": "Проверьте статус сервера, чтобы измерить задержку",
+  "nodeOffline": "Не в сети",
+  "nodeUnknown": "Не проверен",
   "status": {
     "unknown": "Не проверен",
     "online": "В сети",

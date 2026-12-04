@@ -150,4 +150,29 @@ describe("InstanceCompareSheet", () => {
     const dimmed = /\.vx-compare-chip:not\(\[aria-pressed="true"\]\):disabled\s*\{([^}]*)\}/.exec(compareCss)?.[1] ?? "";
     expect(dimmed).toMatch(/opacity:\s*var\(--opacity-disabled\);/);
   });
+
+  it("renders the integrated fluted band with aria-hidden and omits .vx-fluted-accent", async () => {
+    await act(async () => {
+      root.render(
+        createElement(InstanceCompareSheet, {
+          open: true,
+          onOpenChange: vi.fn(),
+          title: "Compare instances",
+          description: "Inspect configuration differences.",
+          selectHint: "Select 2 to 3 instances",
+          closeLabel: "Close",
+          pinBaselineLabel: "Pin baseline",
+          baselineLabel: "Baseline",
+          differsLabel: "Differs from baseline",
+          instances: columns,
+          fields,
+        }),
+      );
+    });
+
+    expect(document.querySelector(".vx-fluted-accent")).toBeNull();
+    const band = document.querySelector("dialog.vx-compare-dialog .vx-fluted-band");
+    expect(band).not.toBeNull();
+    expect(band?.getAttribute("aria-hidden")).toBe("true");
+  });
 });
