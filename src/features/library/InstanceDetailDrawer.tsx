@@ -1,0 +1,465 @@
+import {
+  startTransition,
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from "react";
+import { createPortal } from "react-dom";
+import { LayoutGroup } from "motion/react";
+import { ChevronDown, ChevronUp } from "lucide-react";
+import { useTranslation } from "react-i18next";
+import type { Instance } from "../../lib/launcher";
+import { MOTION } from "../../design/motion";
+import { useMotionTier } from "../../design/useMotionTier";
+import { IconButton } from "../../components/ui/Button";
+import { InstanceDetailPage } from "./InstanceDetailPage";
+import { InstanceDiscardGuardContext, type InstanceDiscardGuard } from "./instanceDiscardGuard";
+import "../../components/ui/fluted-surface.css";
+import "./instance-detail-drawer.css";
+
+const COMPACT_MEDIA_QUERY = "(max-width: 1179px)";
+/** Two frames past the exit transition, in case `transitionend` never arrives. */
+const EXIT_FALLBACK_EXTRA_MS = 40;
+
+const ARROW_BLOCKED_SELECTOR = [
+  "input",
+  "textarea",
+  "select",
+  '[contenteditable="true"]',
+  '[role="combobox"]',
+  '[role="listbox"]',
+  '[role="option"]',
+  '[role="slider"]',
+  '[role="spinbutton"]',
+  '[role="menu"]',
+  '[role="menuitem"]',
+  '[role="tablist"][aria-orientation="vertical"]',
+  ".vx-log-view",
+  ".vx-game-log__viewport",
+].join(", ");
+
+const BLOCKING_OVERLAY_SELECTOR = [
+  "dialog[open]",
+  "[popover]:popover-open",
+  ".vx-detail-manage[open]",
+  '.vx-detail-manage__popover[data-open="true"]',
+  '.vx-listbox-popover[data-present="true"]',
+].join(", ");
+
+function hasBlockingOverlay(): boolean {
+  try {
+    return Boolean(document.querySelector(BLOCKING_OVERLAY_SELECTOR));
+  } catch {
+    // Fallback for test environments that do not implement `:popover-open`.
+    return Boolean(document.querySelector(
+      'dialog[open], .vx-detail-manage[open], .vx-detail-manage__popover[data-open="true"], .vx-listbox-popover[data-present="true"]',
+    ));
+  }
+}
+
+function isArrowNavigationBlocked(target: EventTarget | null): boolean {
+  const candidates = [target, document.activeElement];
+  return candidates.some((candidate) => candidate instanceof Element && Boolean(candidate.closest(ARROW_BLOCKED_SELECTOR)));
+}
+
+function drawerFocusable(container: HTMLElement): HTMLElement[] {
+  return [
+    ...container.querySelectorAll<HTMLElement>(
+      'summary, button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])',
+    ),
+  ].filter((element) =>
+    element.tabIndex >= 0
+    && !element.closest("[inert], [hidden], [aria-hidden='true']")
+    && (element.checkVisibility?.({ visibilityProperty: true }) ?? true));
+}
+
+function prefersReducedMotion(): boolean {
+  return typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+export interface InstanceDetailDrawerProps {
+  open: boolean;
+  instance?: Instance;
+  instances: readonly Instance[];
+  runningInstanceIds?: ReadonlySet<string>;
+  discardGuard: InstanceDiscardGuard;
+  positionCue?: boolean;
+  onIdentityReady: (drawer: HTMLElement) => void;
+  onExitComplete: () => void;
+  onClose: () => void;
+  onSelectInstance: (id: string) => void;
+  onChanged: () => Promise<void>;
+  onLaunch: (instance: Instance) => void;
+}
+
+export function InstanceDetailDrawer({
+  open,
+  instance,
+  instances,
+  runningInstanceIds,
+  discardGuard,
+  positionCue,
+  onIdentityReady,
+  onExitComplete,
+  onClose,
+  onSelectInstance,
+  onChanged,
+  onLaunch,
+}: InstanceDetailDrawerProps) {
+  const { t } = useTranslation();
+  const { tier } = useMotionTier();
+  const titleId = useId();
+  const layoutGroupId = useId();
+  const drawerRef = useRef<HTMLElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const anchorRef = useRef<HTMLSpanElement>(null);
+  const snapshotRef = useRef<Instance | undefined>(instance);
+  const wasOpenRef = useRef(false);
+  const prevInstanceIdRef = useRef<string | undefined>(undefined);
+  const pendingDirectionRef = useRef<"up" | "down" | null>(null);
+  const requestedIdRef = useRef<string | undefined>(undefined);
+  // Set while a closing drawer is still on screen: opening again reverses it
+  // instead of mounting a new one, so the content needs its own entrance.
+  const closingRef = useRef(false);
+  const switchAnimationRef = useRef<Animation | null>(null);
+  const openRef = useRef(open);
+
+  const [mounted, setMounted] = useState(() => open && Boolean(instance));
+  const [portalTarget, setPortalTarget] = useState<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    openRef.current = open;
+    // An interrupted switch can render ahead of the user. Exit with the
+    // instance whose content actually reached the screen.
+    if (open && instance) snapshotRef.current = instance;
+    else if (!mounted) snapshotRef.current = undefined;
+  }, [instance, mounted, open]);
+  const [liveAnnouncement, setLiveAnnouncement] = useState("");
+  const [compact, setCompact] = useState(() =>
+    typeof window !== "undefined" && typeof window.matchMedia === "function"
+      ? window.matchMedia(COMPACT_MEDIA_QUERY).matches
+      : false,
+  );
+
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const media = window.matchMedia(COMPACT_MEDIA_QUERY);
+    const sync = () => setCompact(media.matches);
+    sync();
+    if (typeof media.addEventListener === "function") {
+      media.addEventListener("change", sync);
+      return () => media.removeEventListener("change", sync);
+    }
+    media.addListener(sync);
+    return () => media.removeListener(sync);
+  }, []);
+
+  useLayoutEffect(() => {
+    const host = anchorRef.current?.closest<HTMLElement>(".vx-app-body") ?? null;
+    setPortalTarget((current) => (current === host ? current : host));
+  }, [mounted, open]);
+
+  // Opening mounts at once. Closing keeps the drawer until its own exit
+  // transition has finished, so it leaves the screen instead of popping away.
+  useLayoutEffect(() => {
+    if (open && instance) {
+      setMounted(true);
+      return;
+    }
+    if (!mounted) return;
+    if (tier === "none") {
+      setMounted(false);
+      return;
+    }
+    const drawer = drawerRef.current;
+    let finished = false;
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      setMounted(false);
+    };
+    const onTransitionEnd = (event: TransitionEvent) => {
+      if (event.target !== drawer) return;
+      if (event.propertyName === "transform" || event.propertyName === "opacity") finish();
+    };
+    drawer?.addEventListener("transitionend", onTransitionEnd);
+    const timer = window.setTimeout(finish, MOTION.duration.exit * 1000 + EXIT_FALLBACK_EXTRA_MS);
+    return () => {
+      finished = true;
+      drawer?.removeEventListener("transitionend", onTransitionEnd);
+      window.clearTimeout(timer);
+    };
+  }, [instance, mounted, open, tier]);
+
+  useLayoutEffect(() => {
+    if (!open && !mounted) onExitComplete();
+  }, [mounted, onExitComplete, open]);
+
+  const activeInstance = open ? instance : snapshotRef.current;
+  const activeId = activeInstance?.id;
+  const currentIndex = activeId ? instances.findIndex((item) => item.id === activeId) : -1;
+  const canPrevious = open && currentIndex > 0;
+  const canNext = open && currentIndex >= 0 && currentIndex < instances.length - 1;
+
+  // Unsaved instance settings ask before the drawer closes or switches.
+  const whenDiscardAllowed = useCallback((action: () => void) => {
+    const allowed = discardGuard.confirm();
+    if (allowed === true) {
+      action();
+      return;
+    }
+    void allowed.then((ok) => {
+      if (ok && openRef.current) action();
+    });
+  }, [discardGuard]);
+
+  const stepInstance = useCallback((delta: -1 | 1) => {
+    if (!open || currentIndex < 0) return;
+    const requestedIndex = instances.findIndex((item) => item.id === requestedIdRef.current);
+    const nextIndex = (requestedIndex < 0 ? currentIndex : requestedIndex) + delta;
+    const next = instances[nextIndex];
+    if (!next) return;
+    whenDiscardAllowed(() => {
+      pendingDirectionRef.current = delta < 0 ? "up" : "down";
+      requestedIdRef.current = next.id;
+      startTransition(() => {
+        setLiveAnnouncement(t("library:drawer.switched", { name: next.name }));
+        onSelectInstance(next.id);
+      });
+    });
+  }, [currentIndex, instances, onSelectInstance, open, t, whenDiscardAllowed]);
+
+  // The content panel swaps in place: it never restarts from transparent, and
+  // the header, switcher and tab rail stay mounted so focus stays where it was.
+  const playSwitch = useCallback((direction: "up" | "down") => {
+    switchAnimationRef.current?.cancel();
+    switchAnimationRef.current = null;
+    if (tier !== "full" || prefersReducedMotion()) return;
+    const panel = drawerRef.current?.querySelector<HTMLElement>(".vx-detail-workspace");
+    if (!panel || typeof panel.animate !== "function") return;
+    const tokens = getComputedStyle(panel);
+    const startOpacity = Number.parseFloat(tokens.getPropertyValue("--opacity-decor-strong")) || 1;
+    const shift = tokens.getPropertyValue("--space-2").trim() || "0px";
+    const offset = direction === "down" ? shift : `calc(${shift} * -1)`;
+    const animation = panel.animate([
+      { opacity: startOpacity, transform: `translateY(${offset})` },
+      { opacity: 1, transform: "none" },
+    ], {
+      duration: MOTION.duration.content * 1000,
+      easing: `cubic-bezier(${MOTION.ease.join(", ")})`,
+    });
+    switchAnimationRef.current = animation;
+    animation.onfinish = () => {
+      if (switchAnimationRef.current === animation) switchAnimationRef.current = null;
+    };
+  }, [tier]);
+
+  useEffect(() => () => switchAnimationRef.current?.cancel(), []);
+
+  useLayoutEffect(() => {
+    if (!open || !instance) {
+      wasOpenRef.current = false;
+      prevInstanceIdRef.current = undefined;
+      pendingDirectionRef.current = null;
+      requestedIdRef.current = undefined;
+      closingRef.current = mounted;
+      setLiveAnnouncement("");
+      return;
+    }
+    if (!mounted) return;
+    const firstOpen = !wasOpenRef.current;
+    const switched = !firstOpen && prevInstanceIdRef.current !== instance.id;
+    wasOpenRef.current = true;
+    prevInstanceIdRef.current = instance.id;
+
+    if (firstOpen) {
+      if (scrollRef.current) scrollRef.current.scrollTop = 0;
+      if (drawerRef.current) onIdentityReady(drawerRef.current);
+      const heading = document.getElementById(titleId);
+      (heading ?? drawerRef.current)?.focus({ preventScroll: true });
+      // A fresh drawer fades its content in as the panel mounts; a reversed
+      // closing drawer keeps its panel, so it plays the same swap as a switch.
+      if (closingRef.current) playSwitch("down");
+      closingRef.current = false;
+      return;
+    }
+    if (!switched) return;
+
+    const direction = pendingDirectionRef.current ?? "down";
+    pendingDirectionRef.current = null;
+    if (scrollRef.current) scrollRef.current.scrollTop = 0;
+
+    // The header and switcher stay mounted, so focus normally stays put. It
+    // moves to the title only when its element left (content that was swapped
+    // out) or became disabled (a chevron at either end of the list).
+    const drawer = drawerRef.current;
+    const active = document.activeElement;
+    const focusLostOrDisabled = !active
+      || active === document.body
+      || !drawer?.contains(active)
+      || (active instanceof HTMLButtonElement && active.disabled);
+    if (focusLostOrDisabled) {
+      const heading = document.getElementById(titleId);
+      (heading ?? drawer)?.focus({ preventScroll: true });
+    }
+    playSwitch(direction);
+  }, [instance, mounted, onIdentityReady, open, playSwitch, titleId]);
+
+  const handleCloseAction = useCallback(() => {
+    if (!open) return;
+    whenDiscardAllowed(onClose);
+  }, [onClose, open, whenDiscardAllowed]);
+
+  const processKeyDown = useCallback((event: KeyboardEvent | ReactKeyboardEvent<HTMLElement>) => {
+    if (!open || event.defaultPrevented || hasBlockingOverlay()) return;
+
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      handleCloseAction();
+      return;
+    }
+
+    if ((event.key === "ArrowUp" || event.key === "ArrowDown")
+      && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey
+      && !(event as KeyboardEvent).isComposing) {
+      if (isArrowNavigationBlocked(event.target)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      stepInstance(event.key === "ArrowUp" ? -1 : 1);
+      return;
+    }
+
+    if (event.key === "Tab") {
+      const drawer = drawerRef.current;
+      if (!drawer) return;
+      const items = drawerFocusable(drawer);
+      if (!items.length) {
+        event.preventDefault();
+        drawer.focus({ preventScroll: true });
+        return;
+      }
+      const active = document.activeElement as HTMLElement | null;
+      const currentPos = active ? items.indexOf(active) : -1;
+      if (currentPos < 0) {
+        const direction = event.shiftKey ? Node.DOCUMENT_POSITION_PRECEDING : Node.DOCUMENT_POSITION_FOLLOWING;
+        const candidates = event.shiftKey ? [...items].reverse() : items;
+        const next = active && drawer.contains(active)
+          ? candidates.find((item) => active.compareDocumentPosition(item) & direction)
+          : undefined;
+        event.preventDefault();
+        (next ?? (event.shiftKey ? items[items.length - 1] : items[0])).focus({ preventScroll: true });
+        return;
+      }
+      event.preventDefault();
+      const targetIndex = event.shiftKey
+        ? (currentPos <= 0 ? items.length - 1 : currentPos - 1)
+        : (currentPos >= items.length - 1 ? 0 : currentPos + 1);
+      items[targetIndex].focus({ preventScroll: true });
+    }
+  }, [handleCloseAction, open, stepInstance]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDocumentKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented) return;
+      const drawer = drawerRef.current;
+      if (drawer && event.target instanceof Node && drawer.contains(event.target)) return;
+      if (event.key === "Escape" || event.key === "ArrowUp" || event.key === "ArrowDown") {
+        processKeyDown(event);
+      }
+    };
+    document.addEventListener("keydown", onDocumentKeyDown);
+    return () => document.removeEventListener("keydown", onDocumentKeyDown);
+  }, [open, processKeyDown]);
+
+  if (!mounted || !activeInstance) {
+    return <span ref={anchorRef} hidden aria-hidden="true" />;
+  }
+
+  const switcher = instances.length > 1 && currentIndex >= 0 ? (
+    <div
+      className="vx-detail-drawer__switcher"
+      role="group"
+      aria-label={t("library:drawer.switchInstance")}
+    >
+      <IconButton
+        label={t("library:drawer.previousInstance")}
+        icon={<ChevronUp />}
+        disabled={!canPrevious}
+        onClick={() => stepInstance(-1)}
+      />
+      <span className="vx-detail-drawer__position" aria-hidden="true">
+        {t("library:drawer.position", { index: currentIndex + 1, total: instances.length })}
+      </span>
+      <IconButton
+        label={t("library:drawer.nextInstance")}
+        icon={<ChevronDown />}
+        disabled={!canNext}
+        onClick={() => stepInstance(1)}
+      />
+    </div>
+  ) : null;
+
+  const drawerNode = (
+    <LayoutGroup id={layoutGroupId} inherit={false}>
+      <div
+        className="vx-detail-drawer-layer"
+        data-state={open ? "open" : "closing"}
+        data-motion-tier={tier}
+        data-portalled={portalTarget ? "true" : undefined}
+        inert={!open || undefined}
+        aria-hidden={!open || undefined}
+      >
+        <div
+          className="vx-detail-drawer__scrim"
+          aria-hidden="true"
+          onClick={handleCloseAction}
+        />
+        {positionCue ? <div className="vx-detail-drawer__cue" aria-hidden="true">
+          <span>{activeInstance.name}</span>
+          {currentIndex >= 0 ? <span>{t("library:drawer.position", { index: currentIndex + 1, total: instances.length })}</span> : null}
+        </div> : null}
+        <section
+          ref={drawerRef}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby={titleId}
+          className="vx-detail-drawer"
+          tabIndex={-1}
+          onKeyDown={processKeyDown}
+        >
+          <span className="vx-fluted-band" aria-hidden="true" />
+          <span className="sr-only" aria-live="polite" aria-atomic="true">{liveAnnouncement}</span>
+          <div ref={scrollRef} className="vx-detail-drawer__scroll">
+            <div className="vx-detail-drawer__body">
+              <InstanceDiscardGuardContext.Provider value={discardGuard}>
+                <InstanceDetailPage
+                  mode="drawer"
+                  titleId={titleId}
+                  tabOrientation={compact ? "horizontal" : "vertical"}
+                  headerSwitcher={switcher}
+                  instance={activeInstance}
+                  running={runningInstanceIds?.has(activeInstance.id) ?? false}
+                  onBack={handleCloseAction}
+                  onChanged={onChanged}
+                  onLaunch={() => onLaunch(activeInstance)}
+                />
+              </InstanceDiscardGuardContext.Provider>
+            </div>
+          </div>
+        </section>
+      </div>
+    </LayoutGroup>
+  );
+
+  return (
+    <>
+      <span ref={anchorRef} hidden aria-hidden="true" />
+      {portalTarget ? createPortal(drawerNode, portalTarget) : drawerNode}
+    </>
+  );
+}

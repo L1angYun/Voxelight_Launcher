@@ -546,5 +546,12 @@
       "modrinth": "Modrinth App",
       "curseforge": "CurseForge"
     }
+  },
+  "drawer": {
+    "switchInstance": "インスタンスを切り替え",
+    "previousInstance": "前のインスタンス",
+    "nextInstance": "次のインスタンス",
+    "position": "{{index}} / {{total}}",
+    "switched": "{{name}} に切り替えました"
   }
 }

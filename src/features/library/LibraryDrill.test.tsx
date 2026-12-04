@@ -168,7 +168,9 @@ describe("library drill focus and scroll", () => {
     const action = main.querySelector<HTMLButtonElement>(".vx-detail-manage__menu button")!;
     await act(async () => { action.focus(); action.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true })); });
     expect(disclosure.open).toBe(false);
-    expect(document.activeElement).toBe(container.querySelector('[role="tab"][aria-selected="true"]'));
+    // The Library's own dialogs stay mounted beside the drawer, so look for the
+    // selected tab inside the instance detail only.
+    expect(document.activeElement).toBe(container.querySelector('.vx-detail-layout [role="tab"][aria-selected="true"]'));
   });
 
   it("keeps the glass owner mounted for its fade and cancels stale removal when reopened", async () => {
@@ -197,14 +199,16 @@ describe("library drill focus and scroll", () => {
     expect(main.querySelector(".vx-detail-manage__menu")).toBeNull();
   });
 
-  it.each(["grid", "list"])("opens a %s card with the old subtree gone and a visible focused detail title", async (view) => {
+  it.each(["grid", "list"])("opens a %s card in the drawer with the background inert, scroll kept, and a focused detail title", async (view) => {
     await render();
     if (view === "list") await click("列表视图");
     main.scrollTop = 420;
     await openCard();
     const heading = container.querySelector<HTMLElement>(".vx-detail-header h1")!;
-    expect(container.querySelector(".vx-instance-sheet")).toBeNull();
-    expect(main.scrollTop).toBe(0);
+    const stage = container.querySelector<HTMLElement>(".vx-library-stage")!;
+    expect(container.querySelector(".vx-instance-sheet")).not.toBeNull();
+    expect(stage.hasAttribute("inert")).toBe(true);
+    expect(main.scrollTop).toBe(420);
     expect(heading.getAttribute("tabindex")).toBe("-1");
     expect(document.activeElement).toBe(heading);
   });
@@ -312,7 +316,7 @@ describe("library drill focus and scroll", () => {
     await click("安装并准备游戏");
     const heading = container.querySelector<HTMLElement>(".vx-detail-header h1")!;
     expect(heading.textContent).toBe(created.name);
-    expect(main.scrollTop).toBe(0);
+    expect(main.scrollTop).toBe(420);
     expect(document.activeElement).toBe(heading);
   });
 });

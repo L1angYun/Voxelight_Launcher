@@ -1,0 +1,573 @@
+// @vitest-environment jsdom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { I18nextProvider } from "react-i18next";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createLauncherI18n } from "../../i18n";
+import { command, defaults, type Instance } from "../../lib/launcher";
+import type { LauncherContextValue } from "../../app/controller/types";
+import { resetViewState } from "../../app/viewState";
+import { ConfirmProvider } from "../../components/ui/ConfirmDialog";
+import { InstanceIconCacheProvider } from "../../components/InstanceIcon";
+import { LibraryPage } from "./LibraryPage";
+import { isolatedStylesheetCss } from "../../test/isolatedStylesheetCss";
+
+vi.mock("../../lib/launcher", async (original) => ({ ...await original<typeof import("../../lib/launcher")>(), command: vi.fn(), desktop: true }));
+vi.mock("../../app/controller/LauncherProvider", () => ({ useLauncher: () => launcher }));
+vi.mock("../../app/AppearanceProvider", () => ({
+  useAppearance: () => ({
+    effects: appearanceState.effects,
+    reducedMotion: appearanceState.reducedMotion,
+    reducedTransparency: appearanceState.reducedTransparency,
+    highContrast: appearanceState.highContrast,
+  }),
+}));
+vi.mock("../../visual/glass/GlassSystem", () => ({
+  GlassSurface: ({ children, className }: { children: React.ReactNode; className?: string }) => (
+    <div className={`vx-glass-surface ${className ?? ""}`}>{children}</div>
+  ),
+}));
+vi.mock("../../visual/overture/OvertureProvider", () => ({ useOverture: () => ({ play: vi.fn() }) }));
+
+const drawerCssRaw = readFileSync(join(process.cwd(), "src/features/library/instance-detail-drawer.css"), "utf8");
+const css = [
+  "src/features/library/library-grid.css",
+  "src/features/library/instance-detail.css",
+  "src/features/library/instance-detail-drawer.css",
+].map((path) => isolatedStylesheetCss(readFileSync(path, "utf8"), ["features", "overrides"])).join("\n");
+
+const commandMock = vi.mocked(command);
+let launcher: LauncherContextValue;
+let root: Root;
+let main: HTMLElement;
+let container: HTMLDivElement;
+let style: HTMLStyleElement;
+let appearanceState: {
+  effects: "full" | "lite";
+  reducedMotion: boolean;
+  reducedTransparency: boolean;
+  highContrast: boolean;
+};
+
+function makeInstance(id: string, name: string, lastPlayed?: string): Instance {
+  return {
+    id,
+    name,
+    versionId: "1.21.1",
+    gameDirectory: `C:\\Fixtures\\${id}`,
+    createdAt: "2026-11-03T08:00:00Z",
+    lastPlayed,
+    category: "",
+    iconPath: null,
+    notes: "",
+    maxMemoryMb: null,
+    javaPath: null,
+    jvmArguments: null,
+    screenWidth: null,
+    screenHeight: null,
+    totalPlayTime: 0,
+    loader: "vanilla",
+    loaderVersion: "",
+  };
+}
+
+const alpha = makeInstance("alpha", "Alpha World", "2026-11-05T08:00:00Z");
+const beta = makeInstance("beta", "Beta World", "2026-11-04T08:00:00Z");
+const gamma = makeInstance("gamma", "Gamma World", "2026-11-03T08:00:00Z");
+
+function fixture(): LauncherContextValue {
+  const data = {
+    config: { ...defaults },
+    accounts: [],
+    instances: [{ ...alpha }, { ...beta }, { ...gamma }],
+    installedVersions: [{ id: "1.21.1", type: "release", installed: true, launchable: true, javaMajor: 21 }],
+    capabilities: {},
+  };
+  return {
+    bootstrapped: true,
+    data,
+    config: data.config,
+    manifest: { latestRelease: "1.21.1", latestSnapshot: "", versions: [] },
+    activeAccount: undefined,
+    accountAppearance: {
+      profile: null,
+      setProfile: vi.fn(),
+      skinUrl: undefined,
+      model: "auto",
+      capeUrl: undefined,
+      hasAccountSkin: false,
+      loading: false,
+      error: "",
+      refresh: vi.fn(),
+    },
+    selectedInstance: data.instances[0],
+    selectedVersion: data.installedVersions[0],
+    selectedVersionId: "1.21.1",
+    selectedRunningGame: undefined,
+    running: [],
+    preparing: false,
+    progress: null,
+    resourceProgress: null,
+    logs: [],
+    busy: "",
+    notice: null,
+    gamePid: undefined,
+    reload: vi.fn(async () => {}),
+    saveConfig: vi.fn(async (next) => next),
+    setTourCompleted: vi.fn(async (completed) => ({ ...defaults, tourCompleted: completed })),
+    setConfig: vi.fn(),
+    selectInstance: vi.fn(),
+    selectVersion: vi.fn(),
+    launch: vi.fn(async () => {}),
+    launchMultiplayer: vi.fn(async () => {}),
+    stop: vi.fn(async () => {}),
+    cancelPreparation: vi.fn(async () => {}),
+    run: vi.fn(async (_key, action) => action()),
+    dismissNotice: vi.fn(),
+  };
+}
+
+async function render(props: { navResetTick?: number; detailPresentation?: "drawer" | "page" } = {}) {
+  const i18n = createLauncherI18n("zh-CN", "zh-CN");
+  await i18n.initPromise;
+  await act(async () =>
+    root.render(
+      <I18nextProvider i18n={i18n}>
+        <ConfirmProvider>
+          <InstanceIconCacheProvider>
+            <LibraryPage navResetTick={props.navResetTick} detailPresentation={props.detailPresentation} />
+          </InstanceIconCacheProvider>
+        </ConfirmProvider>
+      </I18nextProvider>,
+    ),
+  );
+}
+
+function cardButton(id: string) {
+  return container.querySelector<HTMLButtonElement>(`[data-instance-id="${id}"] .vx-instance-card__select`)!;
+}
+
+async function openCard(id: string) {
+  const trigger = cardButton(id);
+  await act(async () => {
+    trigger.focus();
+    trigger.click();
+  });
+}
+
+beforeEach(() => {
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  resetViewState();
+  launcher = fixture();
+  appearanceState = {
+    effects: "full",
+    reducedMotion: false,
+    reducedTransparency: false,
+    highContrast: false,
+  };
+  window.history.replaceState(null, "", "/");
+  commandMock.mockReset();
+  commandMock.mockImplementation(async (name) => {
+    if (name === "list_instance_backups") return { backups: [], warnings: [], recovery: null };
+    if (["list_local_resources", "list_worlds", "list_screenshots"].includes(name)) return [];
+    if (name === "get_resource_context") return { gameVersion: "1.21.1", loader: null };
+    return null;
+  });
+  Object.defineProperty(HTMLDialogElement.prototype, "showModal", {
+    configurable: true,
+    value: function () {
+      this.open = true;
+    },
+  });
+  Object.defineProperty(HTMLDialogElement.prototype, "close", {
+    configurable: true,
+    value: function () {
+      this.open = false;
+      this.dispatchEvent(new Event("close"));
+    },
+  });
+  main = document.createElement("main");
+  main.className = "vx-app-main vx-glass-provider";
+  main.id = "main-content";
+  container = document.createElement("div");
+  main.append(container);
+  document.body.append(main);
+  root = createRoot(container);
+  style = document.createElement("style");
+  style.textContent = css;
+  document.head.append(style);
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  main.remove();
+  style.remove();
+  window.history.replaceState(null, "", "/");
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+});
+
+describe("InstanceDetailDrawer (FX-14)", () => {
+  it("opens as a right-side spatial depth drawer, makes the background list inert, and preserves list scroll", async () => {
+    await render();
+    main.scrollTop = 360;
+    await openCard("alpha");
+
+    const stage = container.querySelector<HTMLElement>(".vx-library-stage")!;
+    const layer = container.querySelector<HTMLElement>(".vx-detail-drawer-layer")!;
+    const drawer = container.querySelector<HTMLElement>(".vx-detail-drawer")!;
+    const heading = drawer.querySelector<HTMLElement>(".vx-detail-header h1")!;
+
+    expect(stage.hasAttribute("inert")).toBe(true);
+    expect(stage.dataset.drawerRecessed).toBe("true");
+    expect(main.scrollTop).toBe(360);
+    expect(layer.dataset.state).toBe("open");
+    expect(drawer.getAttribute("role")).toBe("dialog");
+    expect(drawer.getAttribute("aria-modal")).toBe("true");
+    expect(drawer.getAttribute("aria-labelledby")).toBe(heading.id);
+    expect(heading.textContent).toBe("Alpha World");
+    expect(document.activeElement).toBe(heading);
+  });
+
+  it("switches instances seamlessly with ArrowDown and ArrowUp in the same mounted drawer and resets drawer scroll", async () => {
+    await render();
+    await openCard("alpha");
+
+    const drawer = container.querySelector<HTMLElement>(".vx-detail-drawer")!;
+    const scrollBox = container.querySelector<HTMLElement>(".vx-detail-drawer__scroll")!;
+    const heading = () => drawer.querySelector<HTMLElement>(".vx-detail-header h1")!;
+    const live = drawer.querySelector<HTMLElement>('[aria-live="polite"]')!;
+
+    scrollBox.scrollTop = 280;
+    await act(async () => {
+      heading().dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+    });
+    expect(container.querySelector(".vx-detail-drawer")).toBe(drawer);
+    expect(heading().textContent).toBe("Beta World");
+    expect(scrollBox.scrollTop).toBe(0);
+    expect(live.textContent).toContain("Beta World");
+
+    await act(async () => {
+      heading().dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+    });
+    expect(heading().textContent).toBe("Gamma World");
+
+    // Clamped at the last item.
+    await act(async () => {
+      heading().dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+    });
+    expect(heading().textContent).toBe("Gamma World");
+
+    await act(async () => {
+      heading().dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true, cancelable: true }));
+    });
+    expect(heading().textContent).toBe("Beta World");
+  });
+
+  it("ignores ArrowUp/ArrowDown when focus is in vertical detail tabs or text inputs", async () => {
+    await render();
+    await openCard("alpha");
+    const drawer = container.querySelector<HTMLElement>(".vx-detail-drawer")!;
+
+    const firstTab = drawer.querySelector<HTMLButtonElement>('[role="tab"][data-tab="overview"]')!;
+    await act(async () => {
+      firstTab.focus();
+      firstTab.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+    });
+    expect(drawer.querySelector(".vx-detail-header h1")?.textContent).toBe("Alpha World");
+
+    await act(async () => {
+      drawer.querySelector<HTMLButtonElement>('[role="tab"][data-tab="settings"]')!.click();
+    });
+    const nameInput = drawer.querySelector<HTMLInputElement>("#instance-name")!;
+    await act(async () => {
+      nameInput.focus();
+      nameInput.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+    });
+    expect(drawer.querySelector(".vx-detail-header h1")?.textContent).toBe("Alpha World");
+  });
+
+  it("closes on Escape and returns focus to the triggering card even after switching instances inside the drawer", async () => {
+    vi.useFakeTimers();
+    await render();
+    main.scrollTop = 240;
+    await openCard("alpha");
+
+    const heading = () => container.querySelector<HTMLElement>(".vx-detail-header h1")!;
+    await act(async () => {
+      heading().dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+    });
+    expect(heading().textContent).toBe("Beta World");
+
+    await act(async () => {
+      heading().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+
+    const stage = container.querySelector<HTMLElement>(".vx-library-stage")!;
+    expect(stage.hasAttribute("inert")).toBe(false);
+    expect(main.scrollTop).toBe(240);
+    expect(document.activeElement).toBe(cardButton("alpha"));
+    expect(container.querySelector<HTMLElement>(".vx-detail-drawer-layer")?.dataset.state).toBe("closing");
+
+    // Without a transitionend (jsdom), the exit fallback unmounts two frames
+    // after the exit duration.
+    await act(async () => vi.advanceTimersByTimeAsync(60));
+    expect(container.querySelector(".vx-detail-drawer-layer")).not.toBeNull();
+    await act(async () => vi.advanceTimersByTimeAsync(140));
+    expect(container.querySelector(".vx-detail-drawer-layer")).toBeNull();
+  });
+
+  it("keeps the closing drawer until its own exit transition ends", async () => {
+    await render();
+    await openCard("alpha");
+    const drawer = container.querySelector<HTMLElement>(".vx-detail-drawer")!;
+    await act(async () => {
+      drawer.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    expect(container.querySelector<HTMLElement>(".vx-detail-drawer-layer")?.dataset.state).toBe("closing");
+
+    // A child's transition does not end the drawer's exit.
+    const child = drawer.querySelector<HTMLElement>(".vx-detail-header h1")!;
+    await act(async () => child.dispatchEvent(Object.assign(new Event("transitionend", { bubbles: true }), { propertyName: "transform" })));
+    expect(container.querySelector(".vx-detail-drawer-layer")).not.toBeNull();
+
+    await act(async () => drawer.dispatchEvent(Object.assign(new Event("transitionend", { bubbles: true }), { propertyName: "transform" })));
+    expect(container.querySelector(".vx-detail-drawer-layer")).toBeNull();
+  });
+
+  it("keeps the header, switcher and panel mounted across a switch, so focus never drops to the body", async () => {
+    await render();
+    await openCard("alpha");
+    const drawer = container.querySelector<HTMLElement>(".vx-detail-drawer")!;
+    const heading = drawer.querySelector<HTMLElement>(".vx-detail-header h1")!;
+    const panel = drawer.querySelector<HTMLElement>(".vx-detail-workspace")!;
+    const overview = drawer.querySelector(".vx-overview-ledger")!;
+    const next = drawer.querySelector<HTMLButtonElement>('button[aria-label="下一个实例"]')!;
+    expect(document.activeElement).toBe(heading);
+
+    await act(async () => {
+      heading.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+    });
+    expect(heading.textContent).toBe("Beta World");
+    expect(drawer.querySelector(".vx-detail-header h1")).toBe(heading);
+    expect(drawer.querySelector(".vx-detail-workspace")).toBe(panel);
+    expect(drawer.querySelector(".vx-overview-ledger")).toBe(overview);
+    expect(document.activeElement).toBe(heading);
+
+    // The chevron keeps focus while it stays enabled...
+    await act(async () => {
+      next.focus();
+      next.click();
+    });
+    expect(heading.textContent).toBe("Gamma World");
+    expect(drawer.querySelector('button[aria-label="下一个实例"]')).toBe(next);
+    // ...and hands it to the title once it is disabled at the end of the list.
+    expect(next.disabled).toBe(true);
+    expect(document.activeElement).toBe(heading);
+  });
+
+  it("keeps the open tab while switching instances", async () => {
+    await render();
+    await openCard("alpha");
+    const drawer = container.querySelector<HTMLElement>(".vx-detail-drawer")!;
+    await act(async () => drawer.querySelector<HTMLButtonElement>('[role="tab"][data-tab="logs"]')!.click());
+    const heading = drawer.querySelector<HTMLElement>(".vx-detail-header h1")!;
+    await act(async () => {
+      heading.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+    });
+    expect(heading.textContent).toBe("Beta World");
+    expect(drawer.querySelector('[role="tab"][aria-selected="true"]')?.getAttribute("data-tab")).toBe("logs");
+  });
+
+  it("asks before unsaved instance settings are discarded by a switch or a close", async () => {
+    await render();
+    await openCard("alpha");
+    const drawer = container.querySelector<HTMLElement>(".vx-detail-drawer")!;
+    await act(async () => drawer.querySelector<HTMLButtonElement>('[role="tab"][data-tab="settings"]')!.click());
+    const name = drawer.querySelector<HTMLInputElement>("#instance-name")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(name, "Alpha Edited");
+      name.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const heading = drawer.querySelector<HTMLElement>(".vx-detail-header h1")!;
+    const confirmDialog = () => main.querySelector<HTMLDialogElement>("dialog.vx-confirm-dialog");
+
+    await act(async () => {
+      heading.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+    });
+    expect(confirmDialog()?.open).toBe(true);
+    await act(async () => confirmDialog()!.querySelector<HTMLButtonElement>("[data-confirm-cancel]")!.click());
+    expect(heading.textContent).toBe("Alpha World");
+
+    await act(async () => drawer.querySelector<HTMLElement>(".vx-detail-drawer__scrim, .vx-detail-header > button")!.click());
+    expect(confirmDialog()?.open).toBe(true);
+    await act(async () => confirmDialog()!.querySelector<HTMLButtonElement>("[data-confirm-cancel]")!.click());
+    expect(container.querySelector<HTMLElement>(".vx-detail-drawer-layer")?.dataset.state).toBe("open");
+
+    await act(async () => {
+      heading.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+    });
+    await act(async () => confirmDialog()!.querySelector<HTMLButtonElement>("[data-confirm-accept]")!.click());
+    expect(heading.textContent).toBe("Beta World");
+  });
+
+  it("recedes the listing around its visible centre and marks the card the drawer shows", async () => {
+    await render();
+    await openCard("alpha");
+    const stage = container.querySelector<HTMLElement>(".vx-library-stage")!;
+    expect(stage.classList.contains("vx-library-page")).toBe(true);
+    expect(stage.style.getPropertyValue("--vx-recess-origin")).toMatch(/^-?\d+px$/);
+    expect(container.querySelector('[data-instance-id="alpha"]')?.hasAttribute("data-drawer-current")).toBe(true);
+
+    await act(async () => {
+      container.querySelector<HTMLElement>(".vx-detail-header h1")!
+        .dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+    });
+    expect(container.querySelector('[data-instance-id="alpha"]')?.hasAttribute("data-drawer-current")).toBe(false);
+    expect(container.querySelector('[data-instance-id="beta"]')?.hasAttribute("data-drawer-current")).toBe(true);
+  });
+
+  it("keeps Tab focus trapped inside the drawer and lets Shift+Tab from h1 return to Back", async () => {
+    await render();
+    await openCard("alpha");
+    const drawer = container.querySelector<HTMLElement>(".vx-detail-drawer")!;
+    const heading = drawer.querySelector<HTMLElement>(".vx-detail-header h1")!;
+    const back = drawer.querySelector<HTMLButtonElement>(".vx-detail-header > button:first-child")!;
+
+    await act(async () => {
+      heading.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", shiftKey: true, bubbles: true, cancelable: true }));
+    });
+    expect(document.activeElement).toBe(back);
+
+    await act(async () => {
+      back.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", shiftKey: true, bubbles: true, cancelable: true }));
+    });
+    expect(drawer.contains(document.activeElement)).toBe(true);
+    expect(document.activeElement).not.toBe(back);
+  });
+
+  it("lets Escape close an inner confirm dialog or manage menu before closing the drawer", async () => {
+    await render();
+    await openCard("alpha");
+    const drawer = container.querySelector<HTMLElement>(".vx-detail-drawer")!;
+    const summary = drawer.querySelector<HTMLElement>(".vx-detail-manage summary")!;
+
+    await act(async () => summary.click());
+    const removeBtn = [...main.querySelectorAll<HTMLButtonElement>(".vx-detail-manage__menu button")]
+      .find((btn) => btn.textContent?.includes("移除实例"))!;
+    await act(async () => removeBtn.click());
+
+    const confirmDialog = container.querySelector<HTMLDialogElement>("dialog.vx-confirm-dialog")!;
+    expect(confirmDialog.open).toBe(true);
+
+    await act(async () => {
+      (document.activeElement as HTMLElement).dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    expect(confirmDialog.open).toBe(false);
+    expect(container.querySelector<HTMLElement>(".vx-detail-drawer-layer")?.dataset.state).toBe("open");
+  });
+
+  it("pushes a single history entry on open, replaces on switch, and closes on browser popstate", async () => {
+    const pushSpy = vi.spyOn(window.history, "pushState");
+    const replaceSpy = vi.spyOn(window.history, "replaceState");
+
+    await render();
+    await openCard("alpha");
+    expect(pushSpy).toHaveBeenCalledTimes(1);
+    expect(pushSpy.mock.calls[0][0]).toMatchObject({ vxLibraryDrawer: "alpha" });
+
+    await act(async () => {
+      container.querySelector<HTMLElement>(".vx-detail-header h1")!
+        .dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+    });
+    expect(pushSpy).toHaveBeenCalledTimes(1);
+    expect(replaceSpy).toHaveBeenCalled();
+    expect(replaceSpy.mock.calls.at(-1)?.[0]).toMatchObject({ vxLibraryDrawer: "beta" });
+
+    await act(async () => {
+      window.dispatchEvent(new PopStateEvent("popstate", { state: null }));
+    });
+    expect(container.querySelector(".vx-library-stage")?.hasAttribute("inert")).toBe(false);
+    expect(document.activeElement).toBe(cardButton("alpha"));
+  });
+
+  it("closes from the UI by removing its own history entry, with a new session id for every opening", async () => {
+    const pushSpy = vi.spyOn(window.history, "pushState");
+    const backSpy = vi.spyOn(window.history, "back").mockImplementation(() => {
+      window.dispatchEvent(new PopStateEvent("popstate", { state: null }));
+    });
+
+    await render();
+    await openCard("alpha");
+    const firstSession = (pushSpy.mock.calls[0][0] as { vxDrawerSession: string }).vxDrawerSession;
+    await act(async () => {
+      container.querySelector<HTMLElement>(".vx-detail-header h1")!
+        .dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    expect(backSpy).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(cardButton("alpha"));
+
+    // A fresh Library mount never reuses an earlier session id.
+    act(() => root.unmount());
+    root = createRoot(container);
+    await render();
+    await openCard("beta");
+    const secondSession = (pushSpy.mock.calls.at(-1)![0] as { vxDrawerSession: string }).vxDrawerSession;
+    expect(secondSession).not.toBe(firstSession);
+    // An old entry popped into view does not match the open drawer's session.
+    await act(async () => {
+      window.dispatchEvent(new PopStateEvent("popstate", { state: { vxLibraryDrawer: "alpha", vxDrawerSession: firstSession } }));
+    });
+    expect(container.querySelector<HTMLElement>(".vx-detail-drawer-layer")?.dataset.state).toBe("closing");
+    expect(document.activeElement).toBe(cardButton("beta"));
+  });
+
+  it("keeps the full-page presentation for callers that ask for it, and compare mode usable", async () => {
+    await render({ detailPresentation: "page" });
+    await openCard("beta");
+    expect(container.querySelector(".vx-detail-page")).not.toBeNull();
+    expect(container.querySelector(".vx-detail-drawer")).toBeNull();
+    expect(container.querySelector(".vx-library-page")).toBeNull();
+    expect(container.querySelector(".vx-detail-header h1")?.textContent).toBe("Beta World");
+
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>(".vx-detail-header > button:first-child")!.click();
+    });
+    expect(container.querySelector(".vx-detail-page")).toBeNull();
+    expect(container.querySelector(".vx-library-page")).not.toBeNull();
+
+    // Compare dialog remains outside the inert library stage and works cleanly.
+    const menu = container.querySelector<HTMLDetailsElement>(".vx-library-more")!;
+    menu.open = true;
+    const compareBtn = [...menu.querySelectorAll("button")].find((btn) => btn.textContent?.includes("对比实例"))!;
+    await act(async () => compareBtn.click());
+    const compareDialog = container.querySelector<HTMLDialogElement>(".vx-compare-dialog")!;
+    expect(compareDialog.open).toBe(true);
+    expect(compareDialog.closest("[inert]")).toBeNull();
+  });
+
+  it("unmounts immediately in reduced-motion / high-contrast tiers and keeps stylesheets layer-clean", async () => {
+    appearanceState = {
+      effects: "lite",
+      reducedMotion: true,
+      reducedTransparency: false,
+      highContrast: true,
+    };
+    await render();
+    await openCard("alpha");
+    expect(container.querySelector<HTMLElement>(".vx-detail-drawer-layer")?.dataset.motionTier).toBe("none");
+
+    await act(async () => {
+      container.querySelector<HTMLElement>(".vx-detail-drawer__scrim")!.click();
+    });
+    expect(container.querySelector(".vx-detail-drawer-layer")).toBeNull();
+    expect(document.activeElement).toBe(cardButton("alpha"));
+
+    expect(drawerCssRaw).not.toMatch(/backdrop-filter/i);
+    expect(drawerCssRaw).not.toMatch(/color-mix\(/i);
+    expect(drawerCssRaw).not.toMatch(/@layer\s+(?:visual|components)\b/);
+    expect(drawerCssRaw).not.toContain('data-motion="static"');
+  });
+});

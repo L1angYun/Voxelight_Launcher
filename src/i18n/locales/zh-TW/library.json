@@ -546,5 +546,12 @@
       "modrinth": "Modrinth App",
       "curseforge": "CurseForge"
     }
+  },
+  "drawer": {
+    "switchInstance": "切換實例",
+    "previousInstance": "上一個實例",
+    "nextInstance": "下一個實例",
+    "position": "{{index}} / {{total}}",
+    "switched": "已切換至 {{name}}"
   }
 }

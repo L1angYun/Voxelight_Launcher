@@ -1,5 +1,5 @@
-import { useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { LayoutGroup } from "motion/react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { LayoutGroup, usePresence } from "motion/react";
 import { useTranslation } from "react-i18next";
 import {
   Grid2X2,
@@ -28,7 +28,10 @@ import { InstanceCompareSheet, type CompareFieldSpec, type CompareInstanceColumn
 import { formatDate } from "../../i18n/format";
 import { formatPlaytime, loaderText } from "./utils";
 import { InstanceCard } from "./InstanceCard";
+import { InstanceDetailDrawer } from "./InstanceDetailDrawer";
 import { InstanceDetailPage } from "./InstanceDetailPage";
+import { flyDrawerIdentity, readDrawerIdentity, type DrawerIdentity, type DrawerIdentityFlight } from "./drawerIdentityFlight";
+import { createInstanceDiscardGuard } from "./instanceDiscardGuard";
 import { CreateInstanceDialog } from "./CreateInstanceDialog";
 import { LauncherImportDialog, LauncherSourcesEmpty } from "./LauncherSources";
 import { LibraryLaunchStatus } from "./LibraryLaunchStatus";
@@ -42,18 +45,82 @@ import "./library-grid.css";
 
 const LIBRARY_BATCH = 48;
 
-export function LibraryPage({ navResetTick = 0, onDownloads }: { navResetTick?: number; onDownloads?: () => void }) {
+// The drawer owns one browser-history entry while it is open, so Back closes
+// it. Every opening gets its own session id, unique across Library visits and
+// page loads, so an old entry can never be taken for the open drawer's.
+const DRAWER_SESSION_PREFIX = Math.random().toString(36).slice(2, 10);
+let drawerSessionCount = 0;
+function nextDrawerSession(): string {
+  drawerSessionCount += 1;
+  return `${DRAWER_SESSION_PREFIX}-${drawerSessionCount}`;
+}
+
+type DrawerHistoryState = { vxLibraryDrawer?: string; vxDrawerSession?: string };
+
+function historyState(): Record<string, unknown> {
+  const state = window.history.state;
+  return state && typeof state === "object" ? state as Record<string, unknown> : {};
+}
+
+// Closing from the UI pops the drawer's own entry with history.back(). Until
+// that popstate arrives, a drawer opened in the meantime waits to push its
+// entry, or the pending traversal would close it. The tracker is shared by all
+// Library mounts because the traversal can outlive the page that asked for it.
+const DRAWER_BACK_SETTLE_MS = 500;
+const drawerHistory: {
+  pendingBack: { timer: number; push: (() => void) | null } | null;
+  consumed: WeakSet<Event>;
+  listening: boolean;
+} = { pendingBack: null, consumed: new WeakSet(), listening: false };
+
+function settleDrawerBack() {
+  const pending = drawerHistory.pendingBack;
+  if (!pending) return;
+  drawerHistory.pendingBack = null;
+  window.clearTimeout(pending.timer);
+  pending.push?.();
+}
+
+function listenForDrawerBack() {
+  if (drawerHistory.listening || typeof window === "undefined") return;
+  drawerHistory.listening = true;
+  window.addEventListener("popstate", (event) => {
+    if (!drawerHistory.pendingBack) return;
+    drawerHistory.consumed.add(event);
+    settleDrawerBack();
+  });
+}
+
+function popDrawerEntry() {
+  if (drawerHistory.pendingBack) window.clearTimeout(drawerHistory.pendingBack.timer);
+  drawerHistory.pendingBack = { timer: window.setTimeout(settleDrawerBack, DRAWER_BACK_SETTLE_MS), push: null };
+  window.history.back();
+}
+
+export function LibraryPage({
+  navResetTick = 0,
+  onDownloads,
+  detailPresentation = "drawer",
+}: {
+  navResetTick?: number;
+  onDownloads?: () => void;
+  detailPresentation?: "drawer" | "page";
+}) {
   const { t, i18n } = useTranslation();
   const { tier } = useMotionTier();
   const contentDuration = motionDuration(tier, "content");
   const [searching, setSearching] = useState(false);
   const groupId = useId();
   const rootRef = useRef<HTMLDivElement>(null);
-  // The drill shell is the stable delegation point for both the grid and list
-  // views; the sheet itself unmounts with search/empty states.
-  useCardGlowContainer(rootRef, tier === "full");
   const listScroll = useRef(0);
-  const previousDetail = useRef<{ key: string; id: string } | null>(null);
+  const openerIdRef = useRef<string | null>(null);
+  const drawerSessionRef = useRef<string | null>(null);
+  const drawerInstanceRef = useRef<string | null>(null);
+  const pendingBackConfirmRef = useRef<string | null>(null);
+  const flightRef = useRef<DrawerIdentityFlight | undefined>(undefined);
+  const flightOriginRef = useRef<DrawerIdentity | undefined>(undefined);
+  const previousDrawerIdRef = useRef<string | null>(null);
+  const previousDetail = useRef<{ key: string; id: string; fullPage: boolean } | null>(null);
   const previousResetTick = useRef(navResetTick);
   const resetReturn = useRef(false);
   const {
@@ -76,6 +143,12 @@ export function LibraryPage({ navResetTick = 0, onDownloads }: { navResetTick?: 
   const [view, setView] = useViewState<"grid" | "list">("library.view", "grid");
   const [visibleLimit, setVisibleLimit] = useState(LIBRARY_BATCH);
   const [selectedId, setSelectedId] = useState<string>();
+  // The recess pivots around the visible centre of the list, measured once
+  // when the drawer opens, so a deeply scrolled list does not slide away.
+  const [recessOrigin, setRecessOrigin] = useState<number | null>(null);
+  // The drawer plays its own exit when the Library page leaves.
+  const [present, safeToRemove] = usePresence();
+  const discardGuard = useMemo(createInstanceDiscardGuard, []);
   const [createOpen, setCreateOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [launcherOpen, setLauncherOpen] = useState(false);
@@ -123,12 +196,162 @@ export function LibraryPage({ navResetTick = 0, onDownloads }: { navResetTick?: 
     (instance) => instance.id === selectedId,
   );
   const detailKey = selectedInstance ? `instance:${selectedInstance.id}` : null;
+  const isFullPageActive = Boolean(selectedInstance && detailPresentation === "page");
+  const isDrawerActive = Boolean(selectedInstance && !isFullPageActive);
+  // The drill shell is the stable delegation point for both the grid and list
+  // views; disable card glow tracking while the drawer covers the list.
+  useCardGlowContainer(rootRef, tier === "full" && !isDrawerActive && !isFullPageActive);
 
-  function openDetail(id: string) {
-    if (!detailKey) listScroll.current = rootRef.current?.closest("main")?.scrollTop ?? 0;
+  const pushDrawerHistory = useCallback((instanceId: string) => {
+    if (typeof window === "undefined") return;
+    drawerInstanceRef.current = instanceId;
+    const session = drawerSessionRef.current;
+    if (session === null) {
+      const opened = nextDrawerSession();
+      drawerSessionRef.current = opened;
+      const push = () => {
+        if (drawerSessionRef.current !== opened) return;
+        window.history.pushState(
+          { ...historyState(), vxLibraryDrawer: drawerInstanceRef.current ?? instanceId, vxDrawerSession: opened } satisfies DrawerHistoryState,
+          "",
+        );
+      };
+      if (drawerHistory.pendingBack) drawerHistory.pendingBack.push = push;
+      else push();
+      return;
+    }
+    // Switching replaces the entry; a push that still waits reads the latest id.
+    if (historyState().vxDrawerSession !== session) return;
+    window.history.replaceState(
+      { ...historyState(), vxLibraryDrawer: instanceId, vxDrawerSession: session } satisfies DrawerHistoryState,
+      "",
+    );
+  }, []);
+
+  // Closing from the UI removes the drawer's entry instead of leaving a dead
+  // one behind, so a later Back press does what the user expects.
+  const releaseDrawerHistory = useCallback(() => {
+    if (typeof window === "undefined") return;
+    const session = drawerSessionRef.current;
+    if (session === null) return;
+    drawerSessionRef.current = null;
+    drawerInstanceRef.current = null;
+    if (historyState().vxDrawerSession === session) popDrawerEntry();
+  }, []);
+
+  const findCard = useCallback((id: string) => {
+    const root = rootRef.current;
+    if (typeof globalThis.CSS?.escape === "function") {
+      return root?.querySelector<HTMLElement>(`.vx-instance-card[data-instance-id="${CSS.escape(id)}"]`);
+    }
+    return [...(root?.querySelectorAll<HTMLElement>(".vx-instance-card") ?? [])].find((card) => card.dataset.instanceId === id);
+  }, []);
+
+  const cancelIdentityFlight = useCallback(() => {
+    flightRef.current?.cancel();
+    flightOriginRef.current = undefined;
+  }, []);
+  const clearFlight = useCallback(() => { flightRef.current = undefined; }, []);
+
+  const onIdentityReady = useCallback((drawer: HTMLElement) => {
+    const host = drawer.closest<HTMLElement>(".vx-app-body");
+    const layer = drawer.parentElement;
+    const origin = flightOriginRef.current;
+    flightOriginRef.current = undefined;
+    if (!host || !layer || !origin || tier !== "full") return;
+    // The first layout already includes the drawer's starting translation.
+    const shift = drawer.getBoundingClientRect().right - host.getBoundingClientRect().right;
+    const target = readDrawerIdentity(drawer.querySelector<HTMLElement>(".vx-detail-header__identity"), "header",
+      ({ x, y, width, height }) => ({ x: x - shift, y, width, height }));
+    if (target) flightRef.current = flyDrawerIdentity(host, origin, target, "open", layer, clearFlight);
+  }, [clearFlight, tier]);
+
+  const finishPageExit = useCallback(() => {
+    if (!present) safeToRemove?.();
+  }, [present, safeToRemove]);
+
+  useLayoutEffect(() => {
+    if (!present || tier !== "full") cancelIdentityFlight();
+    if (!present && isFullPageActive) finishPageExit();
+  }, [cancelIdentityFlight, finishPageExit, isFullPageActive, present, tier]);
+  useLayoutEffect(() => cancelIdentityFlight, [cancelIdentityFlight]);
+
+  const measureRecessOrigin = useCallback(() => {
+    const root = rootRef.current;
+    const main = root?.closest("main");
+    const stage = root?.querySelector<HTMLElement>(".vx-library-stage");
+    if (!main || !stage) return;
+    const viewport = main.getBoundingClientRect();
+    const box = stage.getBoundingClientRect();
+    const scale = stage.offsetHeight ? box.height / stage.offsetHeight : 1;
+    setRecessOrigin(Math.round((viewport.top + main.clientHeight / 2 - box.top) / (scale || 1)));
+  }, []);
+
+  const openDetail = useCallback((id: string) => {
+    if (!detailKey) {
+      listScroll.current = rootRef.current?.closest("main")?.scrollTop ?? 0;
+      openerIdRef.current = id;
+      if (detailPresentation !== "page") {
+        cancelIdentityFlight();
+        if (tier === "full" && typeof Element.prototype.animate === "function") {
+          flightOriginRef.current = readDrawerIdentity(findCard(id), "card");
+        }
+        measureRecessOrigin();
+      }
+    }
     resetReturn.current = false;
     setSelectedId(id);
-  }
+    if (detailPresentation !== "page") {
+      pushDrawerHistory(id);
+    }
+  }, [cancelIdentityFlight, detailKey, detailPresentation, findCard, measureRecessOrigin, pushDrawerHistory, tier]);
+
+  const switchDrawerInstance = useCallback((id: string) => {
+    cancelIdentityFlight();
+    setSelectedId(id);
+  }, [cancelIdentityFlight]);
+
+  const closeDetail = useCallback(() => {
+    let origin: DrawerIdentity | undefined;
+    if (tier === "full" && typeof Element.prototype.animate === "function") {
+      const header = rootRef.current?.closest(".vx-app-body")?.querySelector<HTMLElement>(
+        '.vx-detail-drawer-layer[data-state="open"] .vx-detail-header__identity',
+      );
+      origin = readDrawerIdentity(header, "header", (bounds, part) => flightRef.current?.position(part) ?? bounds);
+    }
+    cancelIdentityFlight();
+    flightOriginRef.current = origin;
+    releaseDrawerHistory();
+    setSelectedId(undefined);
+  }, [cancelIdentityFlight, releaseDrawerHistory, tier]);
+
+  useEffect(() => {
+    listenForDrawerBack();
+    const onPopState = (event: PopStateEvent) => {
+      if (drawerHistory.consumed.has(event)) return;
+      const session = drawerSessionRef.current;
+      const state = event.state as DrawerHistoryState | null;
+      if (session === null || state?.vxDrawerSession === session) return;
+      if (discardGuard.isDirty() || pendingBackConfirmRef.current === session) {
+        // Back has already traversed. Recreate this same session entry before
+        // presenting the confirmation, including on repeated Back presses.
+        window.history.pushState({
+          ...historyState(), vxLibraryDrawer: drawerInstanceRef.current ?? undefined, vxDrawerSession: session,
+        } satisfies DrawerHistoryState, "");
+        if (pendingBackConfirmRef.current === session) return;
+        pendingBackConfirmRef.current = session;
+        void Promise.resolve(discardGuard.confirm()).then((allowed) => {
+          if (pendingBackConfirmRef.current === session) pendingBackConfirmRef.current = null;
+          if (allowed && drawerSessionRef.current === session) closeDetail();
+        });
+        return;
+      }
+      closeDetail();
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, [closeDetail, discardGuard]);
+  useEffect(() => releaseDrawerHistory, [releaseDrawerHistory]);
 
   useLayoutEffect(() => {
     const root = rootRef.current;
@@ -138,6 +361,7 @@ export function LibraryPage({ navResetTick = 0, onDownloads }: { navResetTick?: 
       previousResetTick.current = navResetTick;
       if (main) main.scrollTop = 0;
       resetReturn.current = true;
+      releaseDrawerHistory();
       setSelectedId(undefined);
       if (detailKey) return;
       setVisibleLimit(LIBRARY_BATCH);
@@ -145,22 +369,28 @@ export function LibraryPage({ navResetTick = 0, onDownloads }: { navResetTick?: 
 
     const previous = previousDetail.current;
     if (detailKey && selectedInstance) {
-      if (previous?.key === detailKey) return;
-      previousDetail.current = { key: detailKey, id: selectedInstance.id };
-      if (main) main.scrollTop = 0;
-      root.querySelector<HTMLElement>(".vx-detail-header h1")?.focus({ preventScroll: true });
+      if (previous?.key === detailKey && previous.fullPage === isFullPageActive) return;
+      previousDetail.current = { key: detailKey, id: selectedInstance.id, fullPage: isFullPageActive };
+      if (isFullPageActive) {
+        if (main) main.scrollTop = 0;
+        root.querySelector<HTMLElement>(".vx-detail-header h1")?.focus({ preventScroll: true });
+      } else if (drawerSessionRef.current !== null && drawerInstanceRef.current !== selectedInstance.id) {
+        pushDrawerHistory(selectedInstance.id);
+      }
       return;
     }
     const resetting = resetReturn.current;
     resetReturn.current = false;
     if (!previous) return;
     previousDetail.current = null;
+    releaseDrawerHistory();
     // An external reload can remove the resolved instance without changing the
     // selected ID. Clear it so a later reload cannot reopen a stale detail.
     if (selectedId !== undefined) setSelectedId(undefined);
 
-    const card = [...root.querySelectorAll<HTMLButtonElement>(".vx-instance-card__select")].find((button) =>
-      button.closest<HTMLElement>("[data-instance-id]")?.dataset.instanceId === previous.id);
+    const targetId = openerIdRef.current ?? previous.id;
+    openerIdRef.current = null;
+    const card = findCard(targetId)?.querySelector<HTMLButtonElement>(".vx-instance-card__select");
     const heading = root.querySelector<HTMLElement>(".vx-library-page h1");
     let focusTarget = card ?? heading;
     if (main) {
@@ -172,8 +402,29 @@ export function LibraryPage({ navResetTick = 0, onDownloads }: { navResetTick?: 
       }
     }
     focusTarget?.focus({ preventScroll: true });
-    setRevealListing(contentDuration > 0);
-  }, [contentDuration, detailKey, navResetTick, selectedId, selectedInstance]);
+    const origin = flightOriginRef.current;
+    flightOriginRef.current = undefined;
+    const layer = origin?.element.closest<HTMLElement>(".vx-detail-drawer-layer");
+    const host = layer?.closest<HTMLElement>(".vx-app-body");
+    const stage = root.querySelector<HTMLElement>(".vx-library-stage");
+    if (origin && host && layer && stage) {
+      const box = stage.getBoundingClientRect();
+      const style = getComputedStyle(stage);
+      const [pivotX, pivotY] = style.transformOrigin.split(" ").map(Number.parseFloat);
+      const scale = style.transform === "none" ? 1 : new DOMMatrixReadOnly(style.transform).a;
+      // Restore the list scroll first, then undo the recess scale to find
+      // the exact card position once the return transition is complete.
+      const destination = readDrawerIdentity(findCard(previous.id), "card", ({ x, y, width, height }) => ({
+        x: box.x + (x - box.x) / scale - pivotX * (1 - scale),
+        y: box.y + (y - box.y) / scale - pivotY * (1 - scale),
+        width: width / scale, height: height / scale,
+      }));
+      if (destination) {
+        flightRef.current = flyDrawerIdentity(host, origin, destination, "close", layer, clearFlight);
+      }
+    }
+    if (previous.fullPage) setRevealListing(contentDuration > 0);
+  }, [clearFlight, contentDuration, detailKey, findCard, isFullPageActive, navResetTick, pushDrawerHistory, releaseDrawerHistory, selectedId, selectedInstance]);
 
   const instances = useMemo(() => {
     const normalized = query.trim().toLowerCase();
@@ -198,6 +449,34 @@ export function LibraryPage({ navResetTick = 0, onDownloads }: { navResetTick?: 
   const remainingCount = Math.max(0, instances.length - visibleLimit);
   const hasInstances = folderInstances.length > 0;
 
+  // The background marks the card the drawer shows and follows ArrowUp and
+  // ArrowDown, so the recessed list visibly tracks the switch.
+  const drawerCardId = isDrawerActive ? selectedId ?? null : null;
+  useLayoutEffect(() => {
+    const previousId = previousDrawerIdRef.current;
+    previousDrawerIdRef.current = drawerCardId;
+    const root = rootRef.current;
+    if (!root || drawerCardId === null) return;
+    const card = findCard(drawerCardId);
+    if (!card) return;
+    card.setAttribute("data-drawer-current", "");
+    if (previousId !== null && previousId !== drawerCardId) {
+      const main = root.closest("main");
+      if (main) {
+        const viewport = main.getBoundingClientRect();
+        const bounds = card.getBoundingClientRect();
+        const delta = bounds.top < viewport.top
+          ? bounds.top - viewport.top
+          : bounds.bottom > viewport.bottom ? Math.min(bounds.bottom - viewport.bottom, bounds.top - viewport.top) : 0;
+        if (delta) {
+          main.scrollTop += delta;
+          measureRecessOrigin();
+        }
+      }
+    }
+    return () => card.removeAttribute("data-drawer-current");
+  }, [drawerCardId, findCard, instances, measureRecessOrigin, view, visibleLimit]);
+
   async function launchInstance(instance: Instance) {
     selectInstance(instance.id);
     await launch(instance.id);
@@ -208,6 +487,7 @@ export function LibraryPage({ navResetTick = 0, onDownloads }: { navResetTick?: 
     await run("folder.switch", async () => {
       await command<Config>("set_active_game_folder", { path });
       await reload();
+      releaseDrawerHistory();
       setSelectedId(undefined);
       setVisibleLimit(LIBRARY_BATCH);
     });
@@ -300,6 +580,34 @@ export function LibraryPage({ navResetTick = 0, onDownloads }: { navResetTick?: 
     if (result) openDetail(result.instance.id);
   }
 
+  const runningInstanceIds = useMemo(
+    () => new Set(running.map((game) => game.instanceId).filter((id): id is string => Boolean(id))),
+    [running],
+  );
+  // ArrowUp/ArrowDown in the drawer change only the drawer's instance. The card
+  // sheet does not depend on it, so it stays the same element and React skips
+  // re-rendering every card (and its icon tiles) behind the drawer per switch.
+  const openDetailRef = useRef(openDetail);
+  openDetailRef.current = openDetail;
+  const launchInstanceRef = useRef(launchInstance);
+  launchInstanceRef.current = launchInstance;
+  const activeInstanceId = activeInstance?.id;
+  const instanceSheet = useMemo(() => (
+    <div className={`vx-instance-sheet vx-instance-sheet--${view}`}>
+      {instances.slice(0, visibleLimit).map((instance) => (
+        <InstanceCard
+          key={instance.id}
+          instance={instance}
+          layoutOrder={tier === "full" && instances.length <= 40 && !searching ? `${sort}:${view}` : undefined}
+          selected={instance.id === activeInstanceId}
+          running={runningInstanceIds.has(instance.id)}
+          crystallizing={overtureCurrent?.kind === "instance-installed" && overtureCurrent.targetId === instance.id}
+          onOpen={() => openDetailRef.current(instance.id)}
+          onLaunch={() => void launchInstanceRef.current(instance)}
+        />
+      ))}
+    </div>
+  ), [activeInstanceId, instances, overtureCurrent, runningInstanceIds, searching, sort, tier, view, visibleLimit]);
   const launchStatus = (
     <LibraryLaunchStatus
       preparing={preparing}
@@ -307,13 +615,20 @@ export function LibraryPage({ navResetTick = 0, onDownloads }: { navResetTick?: 
       onCancel={cancelPreparation}
     />
   );
-  const content = selectedInstance ? (
+  const content = isFullPageActive && selectedInstance ? (
     <InstanceDetailPage key={detailKey} instance={selectedInstance}
-      running={running.some((game) => game.instanceId === selectedInstance.id)}
-      onBack={() => setSelectedId(undefined)}
+      running={runningInstanceIds.has(selectedInstance.id)}
+      onBack={closeDetail}
       onChanged={reload} onLaunch={() => void launchInstance(selectedInstance)} />
-  ) : (
-    <PageShell className="vx-library-page" data-drill-return={revealListing && contentDuration > 0 ? "" : undefined}
+  ) : (<>
+    {/* The listing itself is the recessed stage behind the drawer: inert and
+        scaled back. Its dialogs stay inside it, as before, and are only ever
+        open while the drawer is closed. */}
+    <PageShell className="vx-library-page vx-library-stage" data-drill-return={revealListing && contentDuration > 0 ? "" : undefined}
+      data-drawer-recessed={isDrawerActive ? "true" : undefined}
+      data-library-view={view}
+      inert={isDrawerActive || undefined}
+      style={recessOrigin === null ? undefined : { "--vx-recess-origin": `${recessOrigin}px` } as CSSProperties}
       onAnimationEnd={(event) => { if (event.animationName === "vx-library-content-reveal") setRevealListing(false); }}>
       <PageHeader title={t("library:title")}
         description={t("library:subtitle", { count: folderInstances.length })} />
@@ -418,20 +733,7 @@ export function LibraryPage({ navResetTick = 0, onDownloads }: { navResetTick?: 
           />
         </>
       ) : instances.length ? (
-        <div className={`vx-instance-sheet vx-instance-sheet--${view}`}>
-          {instances.slice(0, visibleLimit).map((instance) => (
-            <InstanceCard
-              key={instance.id}
-              instance={instance}
-              layoutOrder={tier === "full" && instances.length <= 40 && !searching ? `${sort}:${view}` : undefined}
-              selected={instance.id === activeInstance?.id}
-              running={running.some((game) => game.instanceId === instance.id)}
-              crystallizing={overtureCurrent?.kind === "instance-installed" && overtureCurrent.targetId === instance.id}
-              onOpen={() => openDetail(instance.id)}
-              onLaunch={() => void launchInstance(instance)}
-            />
-          ))}
-        </div>
+        instanceSheet
       ) : (
         <EmptyState
           className="vx-library-empty"
@@ -517,9 +819,23 @@ export function LibraryPage({ navResetTick = 0, onDownloads }: { navResetTick?: 
         fields={compareFields}
       />
     </PageShell>
-  );
+    <InstanceDetailDrawer
+      open={isDrawerActive && present}
+      instance={isDrawerActive ? selectedInstance : undefined}
+      instances={instances}
+      runningInstanceIds={runningInstanceIds}
+      discardGuard={discardGuard}
+      positionCue={view === "grid"}
+      onIdentityReady={onIdentityReady}
+      onExitComplete={finishPageExit}
+      onClose={closeDetail}
+      onSelectInstance={switchDrawerInstance}
+      onChanged={reload}
+      onLaunch={(instance) => void launchInstance(instance)}
+    />
+  </>);
   return <LayoutGroup id={groupId}>
-    <InstanceIdentityProvider tier={tier} returningIdentity={!detailKey ? previousDetail.current?.key : undefined}>
+    <InstanceIdentityProvider tier={tier} returningIdentity={isFullPageActive === false && previousDetail.current?.fullPage ? previousDetail.current.key : undefined}>
       <div className="vx-library-drill" ref={rootRef} data-content-motion={contentDuration > 0 ? "" : undefined}
         style={{ "--vx-drill-content-duration": `${contentDuration}s` } as CSSProperties}>
         {content}

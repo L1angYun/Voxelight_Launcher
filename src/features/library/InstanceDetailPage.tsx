@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { LayoutGroup } from "motion/react";
 import { useTranslation } from "react-i18next";
 import {
   ArrowLeft,
@@ -32,6 +33,7 @@ import { Dialog } from "../../components/ui/Dialog";
 import "./instance-detail.css";
 import { motionDuration } from "../../design/motion";
 import { useMotionTier } from "../../design/useMotionTier";
+import { cn } from "../../lib/utils";
 import { loaderText } from "./utils";
 import { errorText } from "./utils";
 import { instanceIssueBlocksLaunch } from "../../lib/gameFolders";
@@ -161,12 +163,20 @@ function InstanceManageMenu({ label, title, removeLabel, onRemove, deleteLabel, 
 export function InstanceDetailPage({
   instance,
   running = false,
+  mode = "page",
+  titleId,
+  headerSwitcher,
+  tabOrientation = "vertical",
   onBack,
   onChanged,
   onLaunch,
 }: {
   instance: Instance;
   running?: boolean;
+  mode?: "page" | "drawer";
+  titleId?: string;
+  headerSwitcher?: ReactNode;
+  tabOrientation?: "vertical" | "horizontal";
   onBack: () => void;
   onChanged: () => Promise<void>;
   onLaunch: () => void;
@@ -175,12 +185,24 @@ export function InstanceDetailPage({
   const confirm = useConfirm();
   const { run, stop } = useLauncher();
   const [tab, setTab] = useState<InstanceTab>("overview");
-  useEffect(() => setTab("overview"), [instance.id]);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [dependants, setDependants] = useState<string[]>([]);
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [deleteError, setDeleteError] = useState("");
   const [recycleUnavailable, setRecycleUnavailable] = useState(false);
+  // The drawer keeps this page mounted while ArrowUp/ArrowDown switch instances, so state
+  // that belongs to one instance resets in the same render as the switch. The
+  // open tab stays in the drawer: browsing the same tab across instances keeps
+  // the content panel in place instead of remounting it.
+  const [stateInstanceId, setStateInstanceId] = useState(instance.id);
+  if (stateInstanceId !== instance.id) {
+    setStateInstanceId(instance.id);
+    if (mode !== "drawer") setTab("overview");
+    setDeleteOpen(false);
+    setDependants([]);
+    setDeleteError("");
+    setRecycleUnavailable(false);
+  }
   const tabs = instanceTabRegistry.enabled({});
   const remove = async () => {
     if (!await confirm(t("library:removeConfirm", { name: instance.name }), { tone: "danger" }))
@@ -219,8 +241,37 @@ export function InstanceDetailPage({
   };
   const blockedText = instance.issue ? t(`library:instanceIssue.${instance.issue}`) : "";
   const blocksLaunch = instanceIssueBlocksLaunch(instance.issue);
+  const headerActions = <>
+    {headerSwitcher}
+    {running ? (
+      <Button variant="secondary" tone="danger" icon={<CircleStop />} onClick={() => void stop(instance.id)}>
+        {t("home:stop")}
+      </Button>
+    ) : (
+      <Button variant="primary" icon={<Play />} disabled={blocksLaunch}
+        title={blocksLaunch ? blockedText : undefined} onClick={onLaunch}>
+        {t("common:actions.launch")}
+      </Button>
+    )}
+    <InstanceManageMenu key={instance.id} label={t("library:manageInstance", { name: instance.name })}
+      title={t("common:actions.manage")} removeLabel={t("library:remove")} onRemove={remove}
+      deleteLabel={instance.kind === "version" ? t("library:deleteFiles") : undefined}
+      onDelete={instance.kind === "version" ? removeFiles : undefined} />
+  </>;
+  const tabRail = (
+    <aside className="vx-detail-context">
+      <Segmented className="vx-detail-selection" semantic="tabs" orientation={tabOrientation} fill
+        label={t("library:detailTabs")} value={tab} onChange={setTab}
+        idPrefix="instance-tab" panelId="instance-detail-panel"
+        options={tabs.map((item) => {
+          const id = item.id as typeof tab;
+          const Icon = tabIcons[id];
+          return { value: id, icon: <Icon size={ICON.md} aria-hidden="true" />, label: t(`library:${item.labelKey}`) };
+        })} />
+    </aside>
+  );
   return (
-    <PageShell className="vx-detail-page">
+    <PageShell className={cn("vx-detail-page", mode === "drawer" && "vx-detail-page--drawer")} data-mode={mode}>
       <PageHeader className="vx-detail-header">
         <IconButton
           label={t("common:actions.back")}
@@ -228,42 +279,24 @@ export function InstanceDetailPage({
           onClick={onBack}
         />
         <div className="vx-detail-header__identity">
-          <InstanceIdentity placement="detail" instance={instance} />
+          <InstanceIdentity placement="detail" instance={instance} sharedLayout={mode === "page"} />
           <div>
-            <h1 tabIndex={-1} title={instance.name}>{instance.name}</h1>
+            <h1 id={titleId} tabIndex={-1} title={instance.name}>{instance.name}</h1>
             <p className="vx-detail-header__meta">
               <span>{instance.versionId}</span>{" "}
               <span className="vx-detail-header__meta-secondary">{loaderText(instance, t)}</span>
             </p>
           </div>
         </div>
-        {running ? (
-          <Button variant="secondary" tone="danger" icon={<CircleStop />} onClick={() => void stop(instance.id)}>
-            {t("home:stop")}
-          </Button>
-        ) : (
-          <Button variant="primary" icon={<Play />} disabled={blocksLaunch}
-            title={blocksLaunch ? blockedText : undefined} onClick={onLaunch}>
-            {t("common:actions.launch")}
-          </Button>
-        )}
-        <InstanceManageMenu key={instance.id} label={t("library:manageInstance", { name: instance.name })}
-          title={t("common:actions.manage")} removeLabel={t("library:remove")} onRemove={remove}
-          deleteLabel={instance.kind === "version" ? t("library:deleteFiles") : undefined}
-          onDelete={instance.kind === "version" ? removeFiles : undefined} />
+        {mode === "drawer" ? <div className="vx-detail-header__actions">{headerActions}</div> : headerActions}
       </PageHeader>
       {instance.issue ? <p className="vx-inline-notice" role="alert">{blockedText}</p> : null}
-      <div className="vx-detail-layout vx-workspace">
-        <aside className="vx-detail-context">
-          <Segmented className="vx-detail-selection" semantic="tabs" orientation="vertical" fill
-            label={t("library:detailTabs")} value={tab} onChange={setTab}
-            idPrefix="instance-tab" panelId="instance-detail-panel"
-            options={tabs.map((item) => {
-              const id = item.id as typeof tab;
-              const Icon = tabIcons[id];
-              return { value: id, icon: <Icon size={ICON.md} aria-hidden="true" />, label: t(`library:${item.labelKey}`) };
-            })} />
-        </aside>
+      <div className="vx-detail-layout vx-workspace" data-tab-orientation={tabOrientation}>
+        {/* In the drawer, ArrowUp/ArrowDown swap the identity and the tab content
+            while the tab rail stays. Motion re-measures every node of a layout group
+            when one leaves it, so the rail keeps its own group: otherwise its
+            selection mark would trail behind whenever the header changes height. */}
+        {mode === "drawer" ? <LayoutGroup inherit={false}>{tabRail}</LayoutGroup> : tabRail}
         <SectionPanel selectionKey={tab}
           id="instance-detail-panel"
           role="tabpanel"
@@ -275,6 +308,7 @@ export function InstanceDetailPage({
           ) : null}
           {tab === "content" ? (
             <InstanceContent
+              key={instance.id}
               versionId={instance.versionId}
               instanceId={instance.id}
               loader={instance.loader}
@@ -282,18 +316,20 @@ export function InstanceDetailPage({
           ) : null}
           {tab === "worlds" ? (
             <InstanceWorlds
+              key={instance.id}
               versionId={instance.versionId}
               instanceId={instance.id}
             />
           ) : null}
           {tab === "logs" ? (
             <InstanceLogs
+              key={instance.id}
               versionId={instance.versionId}
               instanceId={instance.id}
             />
           ) : null}
           {tab === "settings" ? (
-            <InstanceSettings instance={instance} onChanged={onChanged} />
+            <InstanceSettings key={instance.id} instance={instance} onChanged={onChanged} />
           ) : null}
         </SectionPanel>
       </div>
