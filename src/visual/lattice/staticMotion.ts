@@ -1,37 +1,86 @@
 import { useEffect, useState } from "react";
 
 const staticQueries = ["(prefers-reduced-motion: reduce)", "(prefers-contrast: more)", "(forced-colors: active)"];
-function prefersStaticMotion(): boolean {
-  return (
-    typeof window !== "undefined" &&
-    typeof window.matchMedia === "function" &&
-    staticQueries.some(query => window.matchMedia(query).matches)
-  );
-}
-
 export function readStaticMotion(): boolean {
   if (typeof document === "undefined") return true;
-  const root = document.documentElement;
-  return root.dataset.effects === "lite" || root.dataset.reducedMotion === "true" || root.dataset.highContrast === "true" || prefersStaticMotion();
+  const { dataset } = document.documentElement;
+  return dataset.motionTier === "none" || dataset.effects === "lite" ||
+    dataset.reducedMotion === "true" || dataset.highContrast === "true" ||
+    (typeof window.matchMedia === "function" && staticQueries.some(query => window.matchMedia(query).matches));
 }
 
-/** True when the lite effect level or reduced motion asks every lattice mark to hold still. */
+const listeners = new Set<() => void>();
+let stopWatching: (() => void) | undefined;
+
+export function watchLatticeMotion(update: () => void): () => void {
+  listeners.add(update);
+  if (!stopWatching) {
+    const notify = () => listeners.forEach(listener => listener());
+    const observer = new MutationObserver(notify);
+    observer.observe(document.documentElement, {
+      attributes: true, attributeFilter: ["data-motion-tier", "data-effects", "data-reduced-motion", "data-high-contrast"],
+    });
+    const media = typeof window.matchMedia === "function" ? staticQueries.map(query => window.matchMedia(query)) : [];
+    media.forEach(query => query.addEventListener?.("change", notify));
+    stopWatching = () => {
+      observer.disconnect();
+      media.forEach(query => query.removeEventListener?.("change", notify));
+    };
+  }
+  update();
+  return () => {
+    listeners.delete(update);
+    if (listeners.size === 0) {
+      stopWatching?.();
+      stopWatching = undefined;
+    }
+  };
+}
+
 export function useLatticeStaticMotion(): boolean {
   const [staticMotion, setStaticMotion] = useState(readStaticMotion);
-
-  useEffect(() => {
-    const root = document.documentElement;
-    const update = () => setStaticMotion(readStaticMotion());
-    const observer = typeof MutationObserver === "undefined" ? null : new MutationObserver(update);
-    observer?.observe(root, { attributes: true, attributeFilter: ["data-effects", "data-reduced-motion", "data-high-contrast"] });
-    const media = typeof window.matchMedia === "function" ? staticQueries.map(query => window.matchMedia(query)) : [];
-    media.forEach(query => query.addEventListener?.("change", update));
-    update();
-    return () => {
-      observer?.disconnect();
-      media.forEach(query => query.removeEventListener?.("change", update));
-    };
-  }, []);
-
+  useEffect(() => watchLatticeMotion(() => setStaticMotion(readStaticMotion())), []);
   return staticMotion;
+}
+
+type Measurement = (rect: DOMRect, dpr: number) => void;
+const measurements = new Map<Element, Measurement>();
+const pending = new Set<Element>();
+let observer: ResizeObserver | undefined;
+
+function queueMeasurement(elements: Iterable<Element>) {
+  const scheduled = pending.size > 0;
+  for (const element of elements) if (measurements.has(element)) pending.add(element);
+  if (scheduled || !pending.size) return;
+  queueMicrotask(() => {
+    const dpr = window.devicePixelRatio || 1;
+    const sizes = [...pending].map(element => [element, element.getBoundingClientRect()] as const);
+    pending.clear();
+    // Finish the reads before a callback changes any backing store or SVG.
+    for (const [element, rect] of sizes) measurements.get(element)?.(rect, dpr);
+  });
+}
+
+const onWindowResize = () => queueMeasurement(measurements.keys());
+
+export function observeLatticeSize(element: Element, measure: Measurement): () => void {
+  if (measurements.size === 0) {
+    if (typeof ResizeObserver !== "undefined") {
+      observer = new ResizeObserver(entries => queueMeasurement(entries.map(entry => entry.target)));
+    }
+    window.addEventListener("resize", onWindowResize);
+  }
+  measurements.set(element, measure);
+  observer?.observe(element);
+  queueMeasurement([element]);
+  return () => {
+    observer?.unobserve(element);
+    measurements.delete(element);
+    pending.delete(element);
+    if (measurements.size === 0) {
+      observer?.disconnect();
+      observer = undefined;
+      window.removeEventListener("resize", onWindowResize);
+    }
+  };
 }

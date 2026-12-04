@@ -1,3 +1,4 @@
+import { LATTICE } from "../../visual/lattice/grammar";
 import { cn } from "../../lib/utils";
 import "./status-weave.css";
 
@@ -49,8 +50,8 @@ export function StatusWeave({
             key={`${cx}-${cy}`}
             x={cx * 3}
             y={cy * 3}
-            width={2}
-            height={2}
+            width={LATTICE.dot}
+            height={LATTICE.dot}
             fill="currentColor"
           />
         ))}

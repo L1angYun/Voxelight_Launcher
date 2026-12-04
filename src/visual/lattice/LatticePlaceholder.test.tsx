@@ -49,7 +49,10 @@ describe("LatticePlaceholder", () => {
     const el = container.querySelector(".vx-lattice-placeholder")!;
     expect(el).not.toBeNull();
     expect(el.getAttribute("aria-hidden")).toBe("true");
-    expect(el.querySelectorAll(".vx-lattice-placeholder__item")).toHaveLength(8);
+    const items = [...el.querySelectorAll<HTMLElement>(".vx-lattice-placeholder__item")];
+    expect(items).toHaveLength(8);
+    expect(items.map(item => item.style.getPropertyValue("--i"))).toEqual(["0", "1", "2", "3", "4", "5", "6", "7"]);
+    expect(el.querySelectorAll('.vx-dot-field[data-pitch="card"]')).toHaveLength(32);
 
     // Finish loading 50 ms after becoming visible: must still stay for remaining 250 ms.
     act(() => vi.advanceTimersByTime(50));

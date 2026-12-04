@@ -376,7 +376,7 @@ describe("download task center", () => {
     expect(aggregate.textContent).toContain("65 / 130 files");
     expect(aggregate.textContent).toContain("50%");
     expect(aggregate.textContent).toContain("1 KiB / 2 KiB");
-    const aggregateProgress = aggregate.querySelector("canvas.vx-lattice-progress");
+    const aggregateProgress = aggregate.querySelector(".vx-lattice-progress[role=progressbar]");
     expect(aggregateProgress).not.toBeNull();
     expect(aggregateProgress?.getAttribute("data-unit")).toBe("bytes");
     expect(aggregateProgress?.getAttribute("role")).toBe("progressbar");
@@ -386,7 +386,7 @@ describe("download task center", () => {
     expect(unknown.textContent).toContain("12 files, total unknown");
     expect(unknown.textContent).not.toContain("%");
     expect(unknown.textContent).toContain("Size pending");
-    const unknownProgress = unknown.querySelector("canvas.vx-lattice-progress");
+    const unknownProgress = unknown.querySelector(".vx-lattice-progress[role=progressbar]");
     expect(unknownProgress).not.toBeNull();
     expect(unknownProgress?.getAttribute("data-determinate")).toBe("false");
     expect(unknownProgress?.hasAttribute("aria-valuenow")).toBe(false);

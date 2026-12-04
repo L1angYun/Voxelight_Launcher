@@ -4,10 +4,9 @@
   align-items: center;
   justify-content: center;
   flex: 0 0 auto;
-  inline-size: 12px;
-  block-size: 12px;
+  inline-size: var(--space-3);
+  block-size: var(--space-3);
   box-sizing: border-box;
-  border: 1px solid transparent;
 }
 
 .vx-status-weave[data-weave-status="ready"],
@@ -36,42 +35,13 @@
 
 @layer overrides {
 [data-high-contrast="true"] .vx-status-weave {
-  border-color: currentColor;
+  outline: 1px solid currentColor;
+  outline-offset: 1px;
 }
-
-[data-high-contrast="true"] .vx-status-weave[data-weave-status="ready"],
-[data-high-contrast="true"] .vx-status-weave[data-weave-status="running"] {
-  border-style: solid;
-}
-
-[data-high-contrast="true"] .vx-status-weave[data-weave-status="paused"] {
-  border-style: dotted;
-}
-
-[data-high-contrast="true"] .vx-status-weave[data-weave-status="downloading"] {
-  border-style: dashed;
-}
-
-[data-high-contrast="true"] .vx-status-weave[data-weave-status="error"] {
-  border-style: double;
-}
-
-@media (forced-colors: active) {
+@media (prefers-contrast: more), (forced-colors: active) {
   .vx-status-weave {
-    border-color: currentColor;
-  }
-  .vx-status-weave[data-weave-status="ready"],
-  .vx-status-weave[data-weave-status="running"] {
-    border-style: solid;
-  }
-  .vx-status-weave[data-weave-status="paused"] {
-    border-style: dotted;
-  }
-  .vx-status-weave[data-weave-status="downloading"] {
-    border-style: dashed;
-  }
-  .vx-status-weave[data-weave-status="error"] {
-    border-style: double;
+    outline: 1px solid currentColor;
+    outline-offset: 1px;
   }
 }
 }

@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { MOTION } from "../../design/motion";
 import { cn } from "../../lib/utils";
+import "./lattice-grammar.css";
 import "./lattice-placeholder.css";
 
 /**
@@ -81,12 +82,12 @@ export function LatticePlaceholder({
       aria-hidden="true"
     >
       {Array.from({ length: rowCount }, (_, index) => (
-        <div className="vx-lattice-placeholder__item" key={index}>
-          {variant === "media" ? <span className="vx-lattice-placeholder__tile" /> : null}
+        <div className="vx-lattice-placeholder__item" key={index} style={{ "--i": index } as CSSProperties}>
+          {variant === "media" ? <span className="vx-lattice-placeholder__tile"><span className="vx-dot-field" data-pitch="card" /></span> : null}
           <div className="vx-lattice-placeholder__lines">
-            <span className="vx-lattice-placeholder__bar vx-lattice-placeholder__bar--title" />
-            <span className="vx-lattice-placeholder__bar vx-lattice-placeholder__bar--body" />
-            <span className="vx-lattice-placeholder__bar vx-lattice-placeholder__bar--meta" />
+            <span className="vx-lattice-placeholder__bar vx-lattice-placeholder__bar--title"><span className="vx-dot-field" data-pitch="card" /></span>
+            <span className="vx-lattice-placeholder__bar vx-lattice-placeholder__bar--body"><span className="vx-dot-field" data-pitch="card" /></span>
+            <span className="vx-lattice-placeholder__bar vx-lattice-placeholder__bar--meta"><span className="vx-dot-field" data-pitch="card" /></span>
           </div>
         </div>
       ))}

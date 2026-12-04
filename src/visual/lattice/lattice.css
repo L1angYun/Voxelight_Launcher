@@ -1,49 +1,66 @@
 @layer primitives {
-.vx-lattice-frame {
-  position: absolute;
-  inset: calc(var(--lattice-outset) * -1);
-  z-index: 2;
-  overflow: visible;
-  border-radius: inherit;
-  pointer-events: none;
-  color: var(--text-secondary);
-  opacity: 0;
-}
-
-[data-visual-owner="lattice"]:has(> .vx-lattice-frame) {
-  overflow: visible;
-}
-
-/* The frame draws the card's ring, so it also draws the contrast halo under it
-   (the card button hands both over, library-grid.css). */
-.vx-lattice-frame[data-focused="true"] {
-  color: var(--accent-indicator);
-  outline: var(--focus-ring);
-  outline-offset: calc(var(--focus-ring-offset) - var(--lattice-outset) + var(--focus-ring-width));
-  box-shadow: var(--focus-halo);
-  opacity: 1;
-}
-.vx-lattice-frame[data-selected="true"] {
-  color: var(--text-primary);
-  border: 2px dotted currentColor;
-  opacity: 1;
-}
-
-/* canvas element base — replaced the old CSS-only cell grid */
-canvas.vx-lattice-progress {
-  display: block;
-  width: 100%;
-  height: var(--lattice-progress-height);
-  min-width: 0;
-}
-}
-@layer overrides {
-
-@media (prefers-contrast: more), (forced-colors: active) {
-  .vx-lattice-frame,
-  .vx-lattice-frame[data-selected="true"] {
-    color: Highlight;
+  .vx-lattice-frame {
+    position: absolute;
+    /* The inset starts at the parent's padding box. Include its border in the outset. */
+    inset: calc(-1 * (var(--lattice-outset) + var(--lattice-host-border, 1px)));
+    z-index: 2;
+    overflow: visible;
+    border-radius: inherit;
+    pointer-events: none;
+    color: var(--text-secondary);
+    opacity: 0;
   }
-  .vx-lattice-frame[data-focused="true"] { outline-color: Highlight; }
+
+  [data-visual-owner="lattice"]:has(> .vx-lattice-frame) {
+    overflow: visible;
+  }
+
+  .vx-lattice-frame:is([data-hovered="true"], [data-focused="true"], [data-selected="true"]) {
+    opacity: 1;
+  }
+  .vx-lattice-frame[data-selected="true"] { color: var(--text-primary); }
+  .vx-lattice-frame[data-focused="true"] { color: var(--accent-indicator); }
+  .vx-lattice-frame__contour { display: block; width: 100%; height: 100%; overflow: visible; fill: currentColor; }
+  .vx-lattice-frame[data-focused="true"] rect {
+    paint-order: stroke;
+    stroke: var(--focus-halo-color);
+    stroke-width: var(--focus-ring-width);
+  }
+
+  .vx-lattice-progress-host {
+    position: relative;
+    width: 100%;
+    height: var(--lattice-progress-height);
+    min-width: 0;
+  }
+  .vx-launch-status .vx-lattice-progress-host { height: calc(var(--space-4) + var(--space-1)); }
+  .vx-lattice-progress-host[data-compact] { height: var(--lattice-pitch-fine-snap); }
+  .vx-lattice-progress { position: absolute; inset: 0 auto auto 0; display: block; min-width: 0; }
+  .vx-lattice-progress rect { fill: var(--lattice-dot-color); }
+  .vx-lattice-progress rect[data-built="true"] { fill: var(--accent-indicator); }
 }
+
+@layer overrides {
+  :is([data-visual-owner="lattice"], .vx-install-target__row):has(> .vx-lattice-frame[data-selected="true"]) { border-color: transparent; }
+  .vx-install-target__row:focus-visible:has(> .vx-lattice-frame .vx-lattice-frame__contour) {
+    outline: none;
+    --focus-halo-active: var(--shadow-none);
+  }
+  [data-high-contrast="true"] .vx-lattice-frame:is([data-focused="true"], [data-selected="true"]) {
+    outline: var(--focus-ring-width) solid Highlight;
+  }
+  [data-high-contrast="true"] .vx-lattice-frame__contour { display: none; }
+
+  @media (prefers-contrast: more), (forced-colors: active) {
+    .vx-lattice-frame:is([data-focused="true"], [data-selected="true"]) {
+      outline: var(--focus-ring-width) solid Highlight;
+    }
+    .vx-lattice-frame__contour { display: none; }
+  }
+
+  @media (forced-colors: active) {
+    .vx-lattice-progress { forced-color-adjust: none; }
+    .vx-lattice-progress rect { fill: GrayText; }
+    .vx-lattice-progress rect[data-built="true"] { fill: Highlight; }
+  }
 }

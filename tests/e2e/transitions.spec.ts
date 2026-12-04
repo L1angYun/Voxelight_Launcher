@@ -628,10 +628,11 @@ if (HARDWARE) {
       const card = page.locator('article[data-instance-id="fixture-world"]');
       await page.keyboard.press("Tab");
       await card.locator(".vx-instance-card__select").focus();
-      await expect(card.locator('.vx-lattice-frame[data-selected="true"]')).toBeVisible();
-      await expect(card.locator('.vx-lattice-frame[data-selected="true"]')).toHaveCSS("border-top-style", "dotted");
-      await expect(card.locator(":scope > .vx-lattice-frame")).toHaveAttribute("data-focused", "true");
-      await expect(card.locator(":scope > .vx-lattice-frame")).toHaveCSS("outline-style", "solid");
+      const selection = card.locator('.vx-lattice-frame[data-selected="true"]');
+      await expect(selection).toBeVisible();
+      await expect(selection).toHaveAttribute("data-focused", "true");
+      if (mode === "high-contrast") await expect(selection).toHaveCSS("outline-style", "solid");
+      else await expect(selection.locator("svg rect").first()).toBeVisible();
       await navigate(page, "home");
       await expect(page.locator(".vx-home [data-character-paused]")).toHaveAttribute("data-character-paused", String(staticScene));
     });

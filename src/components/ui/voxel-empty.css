@@ -19,8 +19,13 @@
 .vx-empty-graphic__lattice {
   opacity: var(--opacity-empty-grid);
 }
+.vx-empty-graphic__lattice rect {
+  width: var(--lattice-dot-size-snap);
+  height: var(--lattice-dot-size-snap);
+}
 
 .vx-empty-graphic__fill {
+  fill: currentColor;
   opacity: var(--opacity-empty-shade);
 }
 

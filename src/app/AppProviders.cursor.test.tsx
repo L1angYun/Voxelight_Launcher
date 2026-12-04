@@ -71,7 +71,7 @@ beforeEach(() => {
   vi.spyOn(document, "hidden", "get").mockReturnValue(false);
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
     clearRect: vi.fn(),
-    setTransform: vi.fn(),
+    moveTo: vi.fn(),
     beginPath: vi.fn(),
     fill: vi.fn(),
     arc: () => {
