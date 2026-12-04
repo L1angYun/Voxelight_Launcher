@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -69,6 +70,12 @@ describe("ErrorPanel", () => {
     expect(container.querySelector("details")).toBeNull();
     expect(container.querySelectorAll("button")).toHaveLength(1);
   });
+  it("fits its slot without a full-viewport min-height or outer stroked frame", () => {
+    const css = readFileSync("src/components/ui/error-surface.css", "utf8");
+    expect(css).not.toContain("--shell-height");
+    expect(css).toMatch(/\.vx-error-panel__card\s*\{[^}]*border:\s*0;[^}]*box-shadow:\s*none;/);
+    expect(css).toMatch(/\.vx-error-panel__title\s*\{[^}]*font:\s*var\(--type-title\);/);
+  });
 });
 
 describe("ErrorBanner", () => {
@@ -77,9 +84,11 @@ describe("ErrorBanner", () => {
       <ErrorBanner message="Couldn't reach Modrinth." hint="Check the connection." actions={<button type="button">Retry</button>} />,
     ));
     const banner = container.querySelector<HTMLElement>(".vx-error-banner")!;
+    expect(banner.classList.contains("vx-notice")).toBe(true);
+    expect(banner.classList.contains("vx-notice--danger")).toBe(true);
     expect(banner.getAttribute("role")).toBe("alert");
     expect(banner.querySelector(".vx-error-banner__message")?.textContent).toBe("Couldn't reach Modrinth.");
     expect(banner.querySelector(".vx-error-banner__hint")?.textContent).toBe("Check the connection.");
-    expect(banner.querySelector(".vx-error-banner__actions button")?.textContent).toBe("Retry");
+    expect(banner.querySelector(".vx-notice__actions button")?.textContent).toBe("Retry");
   });
 });

@@ -1,0 +1,163 @@
+@layer features {
+.vx-gallery-root {
+  height: 100dvh;
+  overflow-y: auto;
+  padding: var(--space-6) var(--page-gutter);
+  background: var(--world-ink);
+  color: var(--text-primary);
+}
+
+.vx-gallery-inner {
+  width: min(100%, var(--content-max));
+  margin: 0 auto;
+  display: grid;
+  gap: var(--gap-section);
+}
+
+.vx-gallery-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--gap-related);
+}
+
+.vx-gallery-header h1 {
+  margin: 0;
+  font: var(--type-heading);
+  letter-spacing: var(--tracking-heading);
+}
+
+.vx-gallery-header p {
+  margin: 0;
+  font: var(--type-body);
+  color: var(--text-secondary);
+}
+
+.vx-gallery-section {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.vx-gallery-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: var(--gap-group);
+}
+
+.vx-gallery-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.vx-gallery-stack {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.vx-gallery-well-probe {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.vx-gallery-indicator-dot {
+  display: inline-block;
+  width: var(--mark-md);
+  height: var(--mark-md);
+  border-radius: 0;
+  background: var(--accent-indicator);
+}
+
+.vx-gallery-status-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, var(--field-width-number));
+  gap: var(--space-2);
+}
+
+.vx-gallery-status-tile {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--surface-panel);
+  border: 1px solid var(--border-subtle);
+}
+
+.vx-gallery-status-pad {
+  display: inline-grid;
+  place-items: center;
+  width: var(--lh-control);
+  height: var(--lh-control);
+  background: var(--surface-panel);
+}
+
+.vx-gallery-status-label {
+  font: var(--type-control);
+  color: var(--text-secondary);
+}
+
+.vx-gallery-fieldset {
+  margin: 0;
+  padding: var(--inset-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  display: grid;
+  gap: var(--space-2);
+}
+
+.vx-gallery-lattice-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--world-ink);
+  background-image:
+    linear-gradient(to right, var(--lattice-dot-macro) var(--space-half), transparent var(--space-half)),
+    linear-gradient(to bottom, var(--lattice-dot-macro) var(--space-half), transparent var(--space-half));
+  background-size: var(--lattice-pitch-card) var(--lattice-pitch-card);
+}
+
+.vx-gallery-menu-surface {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-2);
+  border-radius: var(--radius-xl);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-panel);
+  max-width: var(--rail-w);
+}
+
+.vx-gallery-menu-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-block-size: var(--row-sm);
+  padding-inline: var(--space-3);
+  border: 0;
+  border-radius: calc(var(--radius-xl) - var(--space-2));
+  font: var(--type-control);
+  color: var(--text-primary);
+  text-align: start;
+}
+
+.vx-gallery-select-box {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-2);
+  border-radius: var(--radius-xl);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-panel);
+  max-width: var(--rail-w);
+}
+
+.vx-gallery-error-slot {
+  min-width: 0;
+}
+}

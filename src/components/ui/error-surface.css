@@ -1,11 +1,10 @@
 /* Error surfaces. A page-level failure is a calm panel; a failed request inside
-   a working page is a banner with the next step beside it. */
+   a working page is a Notice banner with the next step beside it. */
 @layer primitives {
 .vx-error-panel {
   display: grid;
-  min-height: calc(100dvh - var(--shell-height));
   place-items: center;
-  padding: var(--space-7) var(--space-5);
+  padding: var(--space-5) var(--space-4);
 }
 
 .vx-error-panel__card {
@@ -14,29 +13,24 @@
   gap: var(--space-3);
   inline-size: min(100%, var(--dialog-width));
   padding: var(--space-6);
-  border: 1px solid var(--border-subtle);
+  border: 0;
   border-radius: var(--radius-lg);
   background: var(--surface-panel);
-  box-shadow: var(--shadow-3);
-}
-
-.vx-error-panel__icon,
-.vx-error-banner__icon {
-  display: inline-grid;
-  place-items: center;
-  color: var(--danger);
+  box-shadow: none;
 }
 
 .vx-error-panel__icon {
+  display: inline-grid;
+  place-items: center;
   inline-size: var(--control-md);
   block-size: var(--control-md);
   margin-block-end: var(--space-1);
   border-radius: var(--radius-pill);
   background: var(--danger-soft);
+  color: var(--danger);
 }
 
 .vx-error-panel__icon svg { inline-size: var(--icon-lg); block-size: var(--icon-lg); }
-.vx-error-banner__icon svg { inline-size: var(--icon-md); block-size: var(--icon-md); }
 
 .vx-error-panel__title {
   margin: 0;
@@ -88,17 +82,6 @@
   margin-block-start: var(--space-2);
 }
 
-.vx-error-banner {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center;
-  gap: var(--space-3);
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--danger-border);
-  border-radius: var(--radius-md);
-  background: var(--danger-soft);
-}
-
 .vx-error-banner__text {
   display: grid;
   gap: var(--space-1);
@@ -121,29 +104,19 @@
   color: color-mix(in oklab, var(--text-primary) 76%, var(--danger));
   font: var(--type-meta);
 }
-
-.vx-error-banner__actions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: var(--space-2);
-}
 }
 
 @layer overrides {
-[data-high-contrast="true"] .vx-error-banner,
 [data-high-contrast="true"] .vx-error-panel__card {
-  border-color: var(--text-primary);
+  border: 1px solid var(--text-primary);
 }
 
 @media (forced-colors: active) {
-  .vx-error-banner,
   .vx-error-panel__card {
-    border-color: CanvasText;
+    border: 1px solid CanvasText;
   }
 
-  .vx-error-panel__icon,
-  .vx-error-banner__icon {
+  .vx-error-panel__icon {
     color: CanvasText;
     forced-color-adjust: none;
   }

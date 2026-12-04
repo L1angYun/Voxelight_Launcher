@@ -1,0 +1,124 @@
+@layer primitives {
+.vx-list-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-block-size: var(--row-md);
+  min-width: 0;
+  padding-block: var(--space-3);
+  padding-inline: var(--space-3);
+  border-radius: var(--radius-md);
+}
+
+.vx-list-row[data-size="lg"] {
+  min-block-size: var(--row-lg);
+}
+
+.vx-list-row[data-divider] {
+  border-bottom: var(--rule-dotted);
+}
+
+.vx-list-row[data-divider]:last-child {
+  border-bottom: 0;
+}
+
+.vx-list-row[data-selected]:not([data-interactive]) {
+  background-color: var(--fill-selected);
+  color: var(--text-primary);
+}
+
+.vx-list-row[data-disabled]:not([data-interactive]) {
+  opacity: var(--opacity-disabled);
+  cursor: not-allowed;
+}
+
+.vx-list-row[data-interactive] {
+  padding: 0;
+  gap: var(--space-2);
+}
+
+.vx-list-row__main,
+.vx-list-row__button {
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.vx-list-row__button {
+  min-block-size: var(--row-md);
+  padding-block: var(--space-3);
+  padding-inline: var(--space-3);
+  border: 0;
+  border-radius: var(--radius-md);
+  text-align: start;
+}
+
+.vx-list-row[data-size="lg"] .vx-list-row__button {
+  min-block-size: var(--row-lg);
+}
+
+.vx-panel .vx-list-row,
+.vx-panel .vx-list-row__button {
+  border-radius: 0;
+}
+
+.vx-list-row__leading {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  color: var(--text-secondary);
+}
+
+.vx-list-row__body {
+  display: grid;
+  gap: var(--space-half);
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.vx-list-row__title {
+  display: block;
+  font: var(--type-body-strong);
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.vx-list-row__description {
+  display: block;
+  font: var(--type-meta);
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.vx-list-row__meta {
+  display: inline-flex;
+  align-items: center;
+  font: var(--type-meta);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-tertiary);
+  flex: none;
+  white-space: nowrap;
+}
+
+.vx-list-row__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: none;
+}
+
+.vx-list-row[data-interactive] > .vx-list-row__actions {
+  padding-inline-end: var(--space-3);
+}
+}
+
+@layer overrides {
+@media (forced-colors: active) {
+  .vx-list-row[data-selected] {
+    outline: 2px solid Highlight;
+    outline-offset: var(--focus-ring-offset-inset);
+  }
+}
+}

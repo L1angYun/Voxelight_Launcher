@@ -95,11 +95,20 @@ describe("shared selection controls", () => {
     expect(lists.every((list) => list.querySelector('[data-selection-mark]'))).toBe(true);
   });
 
-  it("uses a labelled navigation landmark for the settings rail", () => {
+  it("uses a labelled navigation landmark for the settings rail and defaults to fill", () => {
     render(<RailNav label="Settings sections" options={options} value="first" onChange={() => {}} />);
-    const nav = container.querySelector('nav[aria-label="Settings sections"]');
+    const nav = container.querySelector<HTMLElement>('nav[aria-label="Settings sections"]');
     expect(nav).not.toBeNull();
+    expect(nav?.dataset.fill).toBe("true");
     expect(nav?.querySelector('[aria-current="page"]')?.textContent).toBe("First");
+    expect(nav?.querySelector('[data-label="First"]')?.textContent).toBe("First");
+  });
+
+  it("reserves bold label width via data-label without duplicating DOM text", () => {
+    render(<Example />);
+    const labels = [...container.querySelectorAll<HTMLElement>(".vx-selection__text")];
+    expect(labels.map((el) => el.dataset.label)).toEqual(["First", "Disabled", "Last"]);
+    expect(labels.map((el) => el.textContent)).toEqual(["First", "Disabled", "Last"]);
   });
 
   it("exposes data-fill and horizontal orientation when fill is enabled", () => {

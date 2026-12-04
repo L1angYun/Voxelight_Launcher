@@ -1,5 +1,6 @@
 import { useId, type ReactNode } from "react";
 import { CircleAlert, CircleCheck, Info, TriangleAlert, X } from "lucide-react";
+import { ICON } from "../../design/icons";
 import { IconButton } from "./Button";
 import { VoxelEmptyGraphic, type VoxelEmptyVariant } from "./VoxelEmptyGraphic";
 import { cn } from "../../lib/utils";
@@ -77,9 +78,9 @@ export function ToastRegion({
       data-kind={kind}
       role={kind === "error" ? "alert" : "status"}
     >
-      <Icon className="vx-toast__icon" size={16} aria-hidden="true" />
+      <Icon className="vx-toast__icon" size={ICON.md} aria-hidden="true" />
       <span className="vx-toast__body">{message}</span>
-      <IconButton label={closeLabel} icon={<X size={16} />} onClick={onDismiss} />
+      <IconButton label={closeLabel} icon={<X size={ICON.md} />} onClick={onDismiss} />
     </div>
   );
 }

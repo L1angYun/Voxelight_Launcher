@@ -1,7 +1,9 @@
 import { CircleAlert } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { cn } from "../../lib/utils";
+import { ICON } from "../../design/icons";
 import { Button } from "./Button";
+import { Notice } from "./Notice";
 import "./error-surface.css";
 
 /**
@@ -53,7 +55,7 @@ export function ErrorPanel({
   return (
     <section {...rest} className={cn("vx-error-panel", className)} role="alert">
       <div className="vx-error-panel__card">
-        <span className="vx-error-panel__icon" aria-hidden="true"><CircleAlert /></span>
+        <span className="vx-error-panel__icon" aria-hidden="true"><CircleAlert size={ICON.lg} /></span>
         <Heading className="vx-error-panel__title">{title}</Heading>
         {description ? <p className="vx-error-panel__description">{description}</p> : null}
         {details ? (
@@ -94,13 +96,17 @@ export function ErrorBanner({
   "data-error-banner"?: string;
 }) {
   return (
-    <div {...rest} className={cn("vx-error-banner", className)} role="alert">
-      <span className="vx-error-banner__icon" aria-hidden="true"><CircleAlert /></span>
+    <Notice
+      tone="danger"
+      live="alert"
+      actions={actions}
+      className={cn("vx-error-banner", className)}
+      {...rest}
+    >
       <div className="vx-error-banner__text">
         <p className="vx-error-banner__message">{message}</p>
         {hint ? <p className="vx-error-banner__hint">{hint}</p> : null}
       </div>
-      {actions ? <div className="vx-error-banner__actions">{actions}</div> : null}
-    </div>
+    </Notice>
   );
 }

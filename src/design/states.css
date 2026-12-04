@@ -1,0 +1,68 @@
+@layer tokens {
+:root {
+  --state-transition: background-color var(--duration-fast) var(--ease-out),
+    color var(--duration-fast) var(--ease-out),
+    border-color var(--duration-fast) var(--ease-out),
+    box-shadow var(--duration-fast) var(--ease-out);
+}
+}
+
+@layer primitives {
+:where(.vx-button, .vx-selection > button, .vx-select__option, .vx-menu__item, .vx-row-interactive, .vx-resource-row) {
+  background-color: transparent;
+  transition: background-color var(--duration-fast) var(--ease-out),
+    color var(--duration-fast) var(--ease-out),
+    border-color var(--duration-fast) var(--ease-out);
+}
+
+:where(.vx-selection > button, .vx-select__option, .vx-menu__item, .vx-row-interactive):where([data-selected], [aria-selected="true"]) {
+  background-color: var(--fill-selected);
+  color: var(--text-primary);
+}
+
+@media (hover: hover) {
+  :where(.vx-button, .vx-selection > button, .vx-select__option, .vx-menu__item, .vx-row-interactive, .vx-resource-row):where(:not(:disabled):not([aria-disabled="true"]):not([data-selected]):not([aria-selected="true"])):hover {
+    background-color: var(--fill-hover);
+  }
+}
+
+:where(.vx-button, .vx-selection > button, .vx-select__option, .vx-menu__item, .vx-row-interactive, .vx-resource-row):where(:not(:disabled):not([aria-disabled="true"])):active {
+  background-color: var(--fill-pressed);
+  transition-duration: var(--duration-exit);
+  transition-timing-function: var(--ease-exit);
+}
+
+:where(.vx-button, .vx-selection > button)[aria-pressed="true"] {
+  background-color: var(--fill-pressed);
+  color: var(--text-primary);
+}
+
+:where(.vx-button, .vx-selection > button, .vx-select__option, .vx-menu__item, .vx-row-interactive, .vx-resource-row):where(:disabled, [aria-disabled="true"]) {
+  opacity: 1;
+  color: color-mix(in srgb, var(--text-tertiary) 56%, var(--surface-panel));
+  border-color: var(--border-subtle);
+  background-color: transparent;
+  cursor: not-allowed;
+}
+
+[data-theme="light"] :where(.vx-button, .vx-selection > button, .vx-select__option, .vx-menu__item, .vx-row-interactive, .vx-resource-row):where(:disabled, [aria-disabled="true"]) {
+  color: color-mix(in srgb, var(--text-tertiary) 64%, var(--surface-panel));
+}
+
+:where(.vx-button, .vx-selection > button, .vx-select__option, .vx-menu__item, .vx-row-interactive, .vx-resource-row):where(:disabled, [aria-disabled="true"]) :is(img, svg) {
+  opacity: var(--opacity-disabled);
+}
+}
+
+@layer overrides {
+[data-high-contrast="true"] :where(.vx-button, .vx-selection > button, .vx-select__option, .vx-menu__item, .vx-row-interactive, .vx-resource-row):where(:disabled, [aria-disabled="true"]) {
+  color: var(--text-tertiary);
+}
+
+@media (forced-colors: active) {
+  :where(.vx-button, .vx-selection > button, .vx-select__option, .vx-menu__item, .vx-row-interactive, .vx-resource-row):where(:disabled, [aria-disabled="true"]) {
+    color: GrayText;
+    border-color: GrayText;
+  }
+}
+}
