@@ -310,18 +310,21 @@ void main() {
   col = mix(sh, col, uLight);
   col = mix(col, col * .55 + uAccent * .3 * (.25 + vLit), vChg * .55);
   col = mix(col, uAccent * (1. + vHeat * 1.2), clamp(vHeat * 1.05, 0., 1.) * uDim);
-  // On paper, use crisp warm-paper top, warm sunlit sides, cool shaded sides,
-  // a 70% lightness floor, and ambient-tinted fog instead of multiplicative dimming.
-  vec3 paperTop = mix(uInk, uPoint, .03 * uPaperInk);
-  vec3 sunlitSide = mix(uInk, uWarm, .15 * uPaperInk);
-  vec3 shadedSide = mix(uInk, uCold, .12 * uPaperInk);
+  // On paper the solid world is a paper model lit from above: tops a step darker than
+  // the page (about L* 85), warm sunlit sides (about L* 80), cool shaded sides (about
+  // L* 70), and a faint crease along each top edge so the voxel grid reads. Ambient-
+  // tinted fog replaces multiplicative dimming, with a lightness floor.
+  float topEdge = smoothstep(.42, .5, max(abs(vL.x), abs(vL.z)));
+  vec3 paperTop = mix(uInk, uPoint, (.14 + .06 * topEdge) * uPaperInk);
+  vec3 sunlitSide = mix(mix(uInk, uWarm, .3 * uPaperInk), uPoint, .06 * uPaperInk);
+  vec3 shadedSide = mix(mix(uInk, uCold, .3 * uPaperInk), uPoint, .2 * uPaperInk);
   float sideLight = smoothstep(0., .75, clamp(dot(vN, uSun), 0., 1.) * vLit);
   vec3 paper = mix(mix(shadedSide, sunlitSide, sideLight), paperTop, step(.5, vN.y));
   paper = mix(paper, uAccent, clamp(vHeat * .55 + vChg * .2, 0., .65) * uPaperInk);
   vec3 fogCol = mix(uInk, uAmbient, .30);
   float dimMix = clamp((1. - uExposure) / .7, 0., 1.) * .45;
   paper = mix(paper, fogCol, dimMix);
-  paper = max(paper, vec3(185. / 255., 178. / 255., 173. / 255.));
+  paper = max(paper, vec3(150. / 255., 146. / 255., 142. / 255.));
   col = mix(col, paper, uLight);
   vec3 hazeOut = mix(uHaze, fogCol, uLight);
   float fog = (1. - exp(-pow(length(vW - uEye) / uFogD, 2.4))) * mix(.96, .88, uLight);

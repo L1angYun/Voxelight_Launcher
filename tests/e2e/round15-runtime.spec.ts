@@ -28,9 +28,14 @@ test("full effects animate the real crystal world and remain usable after pointe
   for (let x = 620; x <= 900; x += 28) {
     await page.mouse.move(x, 610 + Math.sin(x / 45) * 28);
   }
-  const sweptFrames = Number(await scene.getAttribute("data-world-frames"));
+  // An unfocused window is the quiet state: the world pauses, and resumes with focus.
   await page.evaluate(() => window.dispatchEvent(new Event("blur")));
-  await expect.poll(async () => Number(await scene.getAttribute("data-world-frames"))).toBeGreaterThan(sweptFrames);
+  await expect(scene).toHaveAttribute("data-paused", "true");
+  await expect(page.getByRole("button", { name: "启动游戏", exact: true })).toBeEnabled();
+  const pausedFrames = Number(await scene.getAttribute("data-world-frames"));
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(scene).toHaveAttribute("data-paused", "false");
+  await expect.poll(async () => Number(await scene.getAttribute("data-world-frames"))).toBeGreaterThan(pausedFrames);
   await expect(page.getByRole("button", { name: "启动游戏", exact: true })).toBeEnabled();
   expect(errors).toEqual([]);
 });

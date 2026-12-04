@@ -322,8 +322,12 @@ appearanceTest.describe("round 2 anchored island acceptance", () => {
           rule: `<= d5e31ad + 0.35*(287a3af-d5e31ad) = ${baseline.outsideLimit}`,
           pass: measured.outsideMeanAbsDelta <= baseline.outsideLimit });
         if (theme === "light") {
-          const delta = Math.abs(measured.islandMean - baseline.sources.a4f756e.metrics.islandMean.mean);
-          checks.push({ id: "light-island-change", value: delta, rule: "absolute mean change from a4f756e <=3", pass: delta <= 3 });
+          // The owner rejected the muddy grey light island of beta.3 (a4f756e, mean about 157),
+          // and the near-white paper of the first Home pass (about 225) dissolved into the page.
+          // The island is now a paper model lit from above: visibly darker than the page (243)
+          // so its blocks read, and lighter than the old grey.
+          checks.push({ id: "light-island-tone", value: measured.islandMean, rule: "175 <= islandMean <= 212",
+            pass: measured.islandMean >= 175 && measured.islandMean <= 212 });
         }
       }
       // The user explicitly restricted this gate after inspecting the actual
