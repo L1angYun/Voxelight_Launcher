@@ -9,6 +9,15 @@ import {
 import { clamp, jellyMatrix, Spring } from "../../visual/glass/jelly";
 import { MOTION } from "../../design/motion";
 
+function clearTransientJellyProperties(element: HTMLElement): void {
+  element.style.removeProperty("--jelly-bend-x");
+  element.style.removeProperty("--jelly-bend-y");
+  element.style.removeProperty("--jelly-press");
+  element.style.removeProperty("--jelly-stretch");
+  element.style.removeProperty("--jelly-heading");
+  element.style.removeProperty("--jelly-energy");
+}
+
 export function useJellyControl<T extends HTMLElement>(staticMotion: boolean) {
   const ref = useRef<T>(null);
   const frame = useRef<number | null>(null);
@@ -22,21 +31,38 @@ export function useJellyControl<T extends HTMLElement>(staticMotion: boolean) {
     bendY: new Spring(),
   }), []);
 
-  const paint = useCallback(() => {
+  const paint = useCallback((moving: boolean) => {
     const element = ref.current;
     if (!element) return;
     const amount = staticMotion ? 0 : 0.7;
     const pressure = clamp(springs.press.value, 0, 1.16);
     const lift = 1 + pressure * amount * 0.035;
     const matrix = jellyMatrix(staticMotion ? 0 : springs.stretch.value, angle.current, lift);
-    const energy = Math.abs(springs.stretch.value) + Math.hypot(springs.bendX.value, springs.bendY.value) * 0.015;
     element.style.setProperty("--jelly-matrix", matrix.css);
-    element.style.setProperty("--jelly-bend-x", `${springs.bendX.value}px`);
-    element.style.setProperty("--jelly-bend-y", `${springs.bendY.value}px`);
-    element.style.setProperty("--jelly-energy", energy.toFixed(4));
-    element.style.setProperty("--jelly-press", pressure.toFixed(4));
-    element.style.setProperty("--jelly-stretch", (staticMotion ? 0 : springs.stretch.value).toFixed(4));
-    element.style.setProperty("--jelly-heading", angle.current.toFixed(4));
+
+    const anyNonResting =
+      moving &&
+      !staticMotion &&
+      (pressure > 0.001 ||
+        Math.abs(springs.stretch.value) > 0.001 ||
+        Math.abs(springs.bendX.value) > 0.01 ||
+        Math.abs(springs.bendY.value) > 0.01);
+
+    if (anyNonResting || (moving && !staticMotion)) {
+      const energy =
+        Math.abs(springs.stretch.value) +
+        Math.hypot(springs.bendX.value, springs.bendY.value) * 0.015;
+      element.dataset.glassLive = "true";
+      element.style.setProperty("--jelly-bend-x", `${springs.bendX.value}px`);
+      element.style.setProperty("--jelly-bend-y", `${springs.bendY.value}px`);
+      element.style.setProperty("--jelly-energy", energy.toFixed(4));
+      element.style.setProperty("--jelly-press", pressure.toFixed(4));
+      element.style.setProperty("--jelly-stretch", springs.stretch.value.toFixed(4));
+      element.style.setProperty("--jelly-heading", angle.current.toFixed(4));
+    } else {
+      clearTransientJellyProperties(element);
+      element.dataset.glassLive = "false";
+    }
   }, [springs, staticMotion]);
 
   const start = useCallback(() => {
@@ -50,9 +76,11 @@ export function useJellyControl<T extends HTMLElement>(staticMotion: boolean) {
       springs.bendX.step(dt, MOTION.lens.bend.stiffness, MOTION.lens.bend.damping);
       springs.bendY.step(dt, MOTION.lens.bend.stiffness, MOTION.lens.bend.damping);
       springs.press.value = clamp(springs.press.value, 0, 1.16);
-      paint();
-      if (Object.values(springs).some((spring) => spring.moving)) frame.current = requestAnimationFrame(tick);
-      else {
+      const moving = Object.values(springs).some((spring) => spring.moving);
+      paint(moving);
+      if (moving) {
+        frame.current = requestAnimationFrame(tick);
+      } else {
         frame.current = null;
         previousTime.current = 0;
       }
@@ -67,8 +95,10 @@ export function useJellyControl<T extends HTMLElement>(staticMotion: boolean) {
     springs.bendY.target = 0;
     if (staticMotion) {
       for (const spring of Object.values(springs)) spring.snap(0);
-      paint();
-    } else start();
+      paint(false);
+    } else {
+      start();
+    }
   }, [paint, springs, start, staticMotion]);
 
   const onPointerDown = useCallback((event: ReactPointerEvent<T>) => {
@@ -96,11 +126,18 @@ export function useJellyControl<T extends HTMLElement>(staticMotion: boolean) {
   }, [springs, start, staticMotion]);
 
   useEffect(() => {
+    const element = ref.current;
+    if (element && !element.dataset.glassLive) {
+      element.dataset.glassLive = "false";
+    }
+  }, []);
+
+  useEffect(() => {
     if (!staticMotion) return;
     if (frame.current !== null && typeof cancelAnimationFrame !== "undefined") cancelAnimationFrame(frame.current);
     frame.current = null;
     for (const spring of Object.values(springs)) spring.snap(0);
-    paint();
+    paint(false);
   }, [paint, springs, staticMotion]);
 
   useEffect(() => () => {

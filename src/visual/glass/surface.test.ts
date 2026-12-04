@@ -1,38 +1,88 @@
-import { describe, expect, it } from "vitest";
-import { sameSurface } from "./renderer";
-import type { GlassSurfaceModel } from "./types";
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  getCachedGlassWebgl2Support,
+  probeGlassCapability,
+  resetGlassCapabilityCache,
+  resolveGlassMode,
+  setWorldCapabilitySource,
+  subscribeGlassCapability,
+} from "./renderer";
 
-const base: GlassSurfaceModel = {
-  id: "surface",
-  rect: { x: 0, y: 0, width: 100, height: 40 },
-  radius: 20,
-  variant: "control",
-  active: true,
-  opacity: 0.4,
-};
-
-describe("sameSurface", () => {
-  it("treats an identical report as unchanged", () => {
-    expect(sameSurface(base, { ...base, rect: { ...base.rect } })).toBe(true);
+describe("glass capability probing", () => {
+  beforeEach(() => {
+    resetGlassCapabilityCache();
+    setWorldCapabilitySource(null);
   });
 
-  it("notices movement, resizing and clipping", () => {
-    expect(sameSurface(base, { ...base, rect: { ...base.rect, x: 1 } })).toBe(false);
-    expect(sameSurface(base, { ...base, rect: { ...base.rect, width: 101 } })).toBe(false);
-    expect(sameSurface(base, { ...base, clip: { ...base.rect } })).toBe(false);
+  afterEach(() => {
+    vi.restoreAllMocks();
+    setWorldCapabilitySource(null);
+    resetGlassCapabilityCache();
+    document.body.innerHTML = "";
   });
 
-  it("notices deformation published by a spring-driven control", () => {
-    const bent = { ...base, optics: { bendX: 2, bendY: 0, pressure: 0, energy: 0 } };
-    expect(sameSurface(base, bent)).toBe(false);
-    expect(sameSurface(bent, { ...bent, optics: { ...bent.optics, energy: 0.3 } })).toBe(false);
+  it("resolves fallback, lite and full modes cleanly", () => {
+    expect(resolveGlassMode({ webgl2: false, effects: "full" })).toBe("fallback");
+    expect(resolveGlassMode({ webgl2: true, effects: "full", contextLost: true })).toBe("fallback");
+    expect(resolveGlassMode({ webgl2: true, effects: "full", reducedTransparency: true })).toBe("fallback");
+    expect(resolveGlassMode({ webgl2: true, effects: "full", highContrast: true })).toBe("fallback");
+    expect(resolveGlassMode({ webgl2: true, effects: "lite" })).toBe("lite");
+    expect(resolveGlassMode({ webgl2: true, effects: "full" })).toBe("full");
   });
 
-  it("treats missing optics and resting optics as the same", () => {
-    expect(sameSurface(base, { ...base, optics: { bendX: 0, bendY: 0, pressure: 0, energy: 0 } })).toBe(true);
+  it("probes WebGL2 once with failIfMajorPerformanceCaveat and immediately loses the probe context", async () => {
+    const loseContext = vi.fn();
+    const getExtension = vi.fn(() => ({ loseContext }));
+    const getContext = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+      getExtension,
+    } as never);
+
+    const first = await probeGlassCapability("full");
+    expect(first).toBe("full");
+    expect(getContext).toHaveBeenCalledTimes(1);
+    expect(getContext).toHaveBeenCalledWith("webgl2", { failIfMajorPerformanceCaveat: true });
+    expect(getExtension).toHaveBeenCalledWith("WEBGL_lose_context");
+    expect(loseContext).toHaveBeenCalledTimes(1);
+    expect(getCachedGlassWebgl2Support()).toBe(true);
+
+    // Subsequent calls reuse the cached capability without creating another context.
+    expect(await probeGlassCapability("full")).toBe("full");
+    expect(getContext).toHaveBeenCalledTimes(1);
   });
 
-  it("notices directional stretch even when position and pressure are unchanged", () => {
-    expect(sameSurface(base, { ...base, optics: { bendX: 0, bendY: 0, pressure: 0, energy: 0, stretch: 0.1, heading: 0.4 } })).toBe(false);
+  it("skips probing entirely in lite and fallback modes", async () => {
+    const getContext = vi.spyOn(HTMLCanvasElement.prototype, "getContext");
+    expect(await probeGlassCapability("lite")).toBe("lite");
+    expect(await probeGlassCapability("full", { highContrast: true })).toBe("fallback");
+    expect(await probeGlassCapability("full", { reducedTransparency: true })).toBe("fallback");
+    expect(getContext).not.toHaveBeenCalled();
+  });
+
+  it("falls back when the world canvas loses its WebGL context and restores when recovered", async () => {
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+      getExtension: () => ({ loseContext: vi.fn() }),
+    } as never);
+
+    const worldCanvas = document.createElement("canvas");
+    worldCanvas.className = "world-scene__canvas";
+    document.body.append(worldCanvas);
+
+    const modes: string[] = [];
+    const sub = subscribeGlassCapability({
+      effects: "full",
+      onModeChange: (mode) => modes.push(mode),
+    });
+
+    await Promise.resolve();
+    expect(modes).toEqual(["full"]);
+
+    worldCanvas.dispatchEvent(new Event("webglcontextlost"));
+    expect(modes).toEqual(["full", "fallback"]);
+
+    worldCanvas.dispatchEvent(new Event("webglcontextrestored"));
+    expect(modes).toEqual(["full", "fallback", "full"]);
+
+    sub.dispose();
   });
 });

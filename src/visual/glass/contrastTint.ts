@@ -1,0 +1,183 @@
+import { contrast } from "../../design/accent";
+import { clampUnit, hexToOklch, normalizeHex, oklchToGamutHex } from "../../design/oklch";
+import { getAmbientBusyness } from "../ambient/ambientController";
+import type { GlassLevelSpec } from "./levels";
+import type { GlassRect } from "./types";
+
+export const GLASS_CONTRAST_MINIMUM = 4.5;
+export const LENS_BUSY_BLUR_PX = "3px";
+export const LENS_BUSY_TINT_THRESHOLD = 0.45;
+
+export interface BackdropLuminanceRange {
+  minLuminance: number;
+  maxLuminance: number;
+  worstDarkHex?: string;
+  worstLightHex?: string;
+  customBackgroundActive?: boolean;
+  calm?: boolean;
+}
+
+export type BackdropLuminanceProvider = (rect: GlassRect) => BackdropLuminanceRange | null;
+
+let backdropProvider: BackdropLuminanceProvider | null = null;
+
+/**
+ * DL-03 merge hook: register DL-03's getBackdropLuminanceRange(rect) here.
+ */
+export function setBackdropLuminanceProvider(provider: BackdropLuminanceProvider | null): void {
+  backdropProvider = provider;
+}
+
+export function getBackdropLuminanceProvider(): BackdropLuminanceProvider | null {
+  return backdropProvider;
+}
+
+function srgbChannelFromLuminance(targetLuminance: number): string {
+  const lum = clampUnit(targetLuminance);
+  const srgb = lum <= 0.0031308 ? lum * 12.92 : 1.055 * lum ** (1 / 2.4) - 0.055;
+  const byte = Math.round(clampUnit(srgb) * 255)
+    .toString(16)
+    .padStart(2, "0");
+  return `#${byte}${byte}${byte}`;
+}
+
+function mixHexOverBackdrop(backdropHex: string, tintHex: string, alpha: number): string {
+  const a = clampUnit(alpha);
+  const bg = hexToOklch(backdropHex);
+  const fg = hexToOklch(tintHex);
+  const bgRad = (bg.h * Math.PI) / 180;
+  const fgRad = (fg.h * Math.PI) / 180;
+  const ax = (1 - a) * bg.c * Math.cos(bgRad) + a * fg.c * Math.cos(fgRad);
+  const ay = (1 - a) * bg.c * Math.sin(bgRad) + a * fg.c * Math.sin(fgRad);
+  const l = (1 - a) * bg.l + a * fg.l;
+  const c = Math.hypot(ax, ay);
+  const h = c > 1e-6 ? (Math.atan2(ay, ax) * 180) / Math.PI : fg.h;
+  return oklchToGamutHex(l, c, h);
+}
+
+function solveMinimalAlpha(
+  textHex: string,
+  tintHex: string,
+  worstBackdropHex: string,
+  baseAlpha: number,
+  capAlpha: number,
+): number {
+  const lowColor = mixHexOverBackdrop(worstBackdropHex, tintHex, baseAlpha);
+  if (contrast(textHex, lowColor) >= GLASS_CONTRAST_MINIMUM) {
+    return baseAlpha;
+  }
+  const highColor = mixHexOverBackdrop(worstBackdropHex, tintHex, capAlpha);
+  if (contrast(textHex, highColor) < GLASS_CONTRAST_MINIMUM) {
+    return capAlpha;
+  }
+  let lo = baseAlpha;
+  let hi = capAlpha;
+  for (let i = 0; i < 16; i += 1) {
+    const mid = (lo + hi) * 0.5;
+    const mixed = mixHexOverBackdrop(worstBackdropHex, tintHex, mid);
+    if (contrast(textHex, mixed) >= GLASS_CONTRAST_MINIMUM) {
+      hi = mid;
+    } else {
+      lo = mid;
+    }
+  }
+  return hi;
+}
+
+export interface SolveSurfaceTintInput {
+  level: GlassLevelSpec;
+  theme: "dark" | "light";
+  rect: GlassRect;
+  tintHex?: string;
+  textHex?: string;
+  customBackgroundActive?: boolean;
+  provider?: BackdropLuminanceProvider | null;
+}
+
+export interface SolvedSurfaceTint {
+  alpha: number;
+  blurOverride: string | null;
+  usedProvider: boolean;
+}
+
+const DEFAULT_TINT = { dark: "#0e1013", light: "#ffffff" } as const;
+const DEFAULT_PRIMARY_TEXT = { dark: "#efede9", light: "#202328" } as const;
+const DEFAULT_BAR_SECONDARY_TEXT = { dark: "#b6b4b0", light: "#484c52" } as const;
+
+export function solveSurfaceTint({
+  level,
+  theme,
+  rect,
+  tintHex,
+  textHex,
+  customBackgroundActive,
+  provider = backdropProvider,
+}: SolveSurfaceTintInput): SolvedSurfaceTint {
+  const [baseAlpha, maxAlpha] = level.tint[theme];
+  const capAlpha = Math.max(maxAlpha, level.contrastCap);
+  const resolvedTint = normalizeHex(tintHex ?? DEFAULT_TINT[theme]);
+  const resolvedText = normalizeHex(
+    textHex ?? (level.name === "bar" ? DEFAULT_BAR_SECONDARY_TEXT[theme] : DEFAULT_PRIMARY_TEXT[theme]),
+  );
+  const domCustomBg =
+    typeof document !== "undefined" &&
+    Boolean(document.querySelector('.vx-app-background[data-visible="true"]'));
+  const range = provider?.(rect) ?? null;
+  const customBg = Boolean(customBackgroundActive || range?.customBackgroundActive || domCustomBg);
+
+  let alpha = baseAlpha;
+  let usedProvider = false;
+
+  if (range) {
+    usedProvider = true;
+    if (!range.calm || customBg) {
+      const darkCandidate = normalizeHex(
+        range.worstDarkHex ?? srgbChannelFromLuminance(range.minLuminance),
+      );
+      const lightCandidate = normalizeHex(
+        range.worstLightHex ?? srgbChannelFromLuminance(range.maxLuminance),
+      );
+      const alphaForDark = solveMinimalAlpha(
+        resolvedText,
+        resolvedTint,
+        darkCandidate,
+        baseAlpha,
+        capAlpha,
+      );
+      const alphaForLight = solveMinimalAlpha(
+        resolvedText,
+        resolvedTint,
+        lightCandidate,
+        baseAlpha,
+        capAlpha,
+      );
+      alpha = Math.max(alphaForDark, alphaForLight);
+    }
+  } else {
+    // Fallback until DL-03's getBackdropLuminanceRange is wired:
+    // use current fixed tint ranges scaled by ambient busyness, and solve
+    // conservatively against full-range custom backgrounds so >= 4.5:1 holds.
+    const busy = getAmbientBusyness({
+      left: rect.x,
+      top: rect.y,
+      width: rect.width,
+      height: rect.height,
+    });
+    alpha = baseAlpha + (maxAlpha - baseAlpha) * busy;
+    if (customBg) {
+      const worstBg = theme === "dark" ? "#ffffff" : "#000000";
+      alpha = Math.max(
+        alpha,
+        solveMinimalAlpha(resolvedText, resolvedTint, worstBg, baseAlpha, capAlpha),
+      );
+    }
+  }
+
+  alpha = Math.max(baseAlpha, Math.min(capAlpha, alpha));
+  const blurOverride =
+    level.name === "lens" && (customBg || alpha > LENS_BUSY_TINT_THRESHOLD)
+      ? LENS_BUSY_BLUR_PX
+      : null;
+
+  return { alpha, blurOverride, usedProvider };
+}
