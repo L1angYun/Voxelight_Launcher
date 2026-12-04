@@ -39,6 +39,9 @@
   "playtime": "Playtime",
   "minutes": "{{count}} min",
   "playtimeHoursMinutes": "{{hours}} h {{minutes}} min",
+  "rings": {
+    "summary": "Played {{recent}} in the last 8 weeks"
+  },
   "openFolder": "Open folder",
   "copyInstance": "Copy instance",
   "convertInstance": "Convert to standard instance folder",

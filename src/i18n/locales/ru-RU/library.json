@@ -39,6 +39,9 @@
   "playtime": "Время в игре",
   "minutes": "{{count}} мин",
   "playtimeHoursMinutes": "{{hours}} ч {{minutes}} мин",
+  "rings": {
+    "summary": "За последние 8 недель: {{recent}}"
+  },
   "openFolder": "Открыть папку",
   "copyInstance": "Копировать экземпляр",
   "convertInstance": "Преобразовать в стандартную папку экземпляра",

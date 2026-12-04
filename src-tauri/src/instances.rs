@@ -2484,6 +2484,7 @@ fn clone_inner(state: &LauncherState, instance_id: &str, name: &str) -> Result<I
             ("createdAt".into(), json!(chrono::Utc::now().to_rfc3339())),
             ("lastPlayed".into(), Value::Null),
             ("totalPlayTime".into(), json!(0)),
+            ("playDays".into(), json!({})),
         ],
     )?;
     register(&state, value).map_err(|error| {

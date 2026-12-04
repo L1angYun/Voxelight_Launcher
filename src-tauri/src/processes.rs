@@ -271,6 +271,93 @@ impl GameRegistry {
         }
     }
 }
+
+/// The local play ledger keeps the newest eight weeks, matching the eight
+/// weekly rings the library draws. A finished session is split at every local
+/// midnight, so a late-night launch counts on both dates it really covered.
+const PLAY_LEDGER_DAYS: usize = 56;
+
+/// The first instant of the local calendar day after `from`'s. That is local
+/// midnight, except that where DST repeats midnight it is the earlier one, and
+/// where DST skips midnight (zones that switch at 00:00) it is the first local
+/// time that exists after it, so the session is still split on the real date.
+fn next_local_midnight<Tz: chrono::TimeZone>(from: &chrono::DateTime<Tz>) -> chrono::DateTime<Tz> {
+    let zone = from.timezone();
+    let next = from.date_naive().succ_opt().unwrap_or(from.date_naive());
+    let midnight = next.and_hms_opt(0, 0, 0).expect("midnight is a valid naive time");
+    // DST gaps last at most a few hours; probe forward in 15-minute steps.
+    (0..=12)
+        .find_map(|step| {
+            zone.from_local_datetime(&(midnight + chrono::Duration::minutes(step * 15)))
+                .earliest()
+        })
+        .unwrap_or_else(|| from.clone() + chrono::Duration::hours(24))
+}
+
+fn record_play_session<Tz: chrono::TimeZone>(
+    play_days: &mut std::collections::BTreeMap<String, u64>,
+    start: chrono::DateTime<Tz>,
+    seconds: u64,
+) {
+    if seconds == 0 {
+        return;
+    }
+    let mut remaining = seconds;
+    let mut cursor = start;
+    while remaining > 0 {
+        let mut boundary = next_local_midnight(&cursor);
+        if boundary <= cursor {
+            boundary = cursor.clone() + chrono::Duration::hours(24);
+        }
+        let available = boundary.signed_duration_since(&cursor).num_seconds().max(1) as u64;
+        let chunk = remaining.min(available);
+        let key = cursor.date_naive().format("%Y-%m-%d").to_string();
+        let entry = play_days.entry(key).or_insert(0);
+        *entry = entry.saturating_add(chunk);
+        remaining -= chunk;
+        // Advance by the credited seconds, so the final date is the real end
+        // of the session rather than the next midnight.
+        cursor = cursor + chrono::Duration::seconds(chunk as i64);
+    }
+    prune_play_days(play_days, cursor.date_naive());
+}
+
+/// Keep only dates in the newest `PLAY_LEDGER_DAYS` window and, defensively,
+/// never more than that many entries. Unparseable keys are not real history.
+fn prune_play_days(
+    play_days: &mut std::collections::BTreeMap<String, u64>,
+    through: chrono::NaiveDate,
+) {
+    let cutoff = through
+        .checked_sub_days(chrono::Days::new((PLAY_LEDGER_DAYS - 1) as u64))
+        .unwrap_or(through);
+    play_days.retain(|key, _| {
+        chrono::NaiveDate::parse_from_str(key, "%Y-%m-%d")
+            .map(|date| date >= cutoff && date <= through)
+            .unwrap_or(false)
+    });
+    while play_days.len() > PLAY_LEDGER_DAYS {
+        let Some(oldest) = play_days.keys().next().cloned() else {
+            break;
+        };
+        play_days.remove(&oldest);
+    }
+}
+
+/// The wall-clock start recorded when the game launched. It keeps the ledger
+/// consistent with `elapsed()` even if the monotonic and wall clocks drift.
+fn session_local_start(started_at: &str, seconds: u64) -> chrono::DateTime<chrono::Local> {
+    chrono::DateTime::parse_from_rfc3339(started_at)
+        .map(|start| start.with_timezone(&chrono::Local))
+        .unwrap_or_else(|_| {
+            let elapsed = i64::try_from(seconds)
+                .ok()
+                .and_then(chrono::Duration::try_seconds)
+                .unwrap_or_else(chrono::Duration::zero);
+            chrono::Local::now() - elapsed
+        })
+}
+
 pub fn unregister(app: &AppHandle, state: &LauncherState, game_id: &str, code: Option<i32>) {
     let Some(registry) = app.try_state::<Arc<GameRegistry>>() else {
         return;
@@ -283,9 +370,11 @@ pub fn unregister(app: &AppHandle, state: &LauncherState, game_id: &str, code: O
     if let Some(game) = tracked {
         if let Some(id) = game.info.instance_id {
             let seconds = game.clock.elapsed().as_secs();
+            let started = session_local_start(&game.info.started_at, seconds);
             let _ = state.update(|data| {
                 if let Some(instance) = data.instances.iter_mut().find(|i| i.id == id) {
                     instance.total_play_time = instance.total_play_time.saturating_add(seconds);
+                    record_play_session(&mut instance.play_days, started, seconds);
                 }
                 Ok(())
             });
@@ -1175,6 +1264,7 @@ mod tests {
             "links below the approved root must remain forbidden");
     }
     use super::*;
+    use chrono::TimeZone;
 
     struct GameLogFixture {
         root: PathBuf,
@@ -1940,6 +2030,146 @@ mod tests {
             )),
             "(Session ID is <redacted>)",
         );
+    }
+
+    #[test]
+    fn a_play_session_within_one_day_is_ledgered_on_that_local_date() {
+        let mut days = std::collections::BTreeMap::new();
+        let start = chrono::Local
+            .with_ymd_and_hms(2026, 6, 15, 9, 0, 0)
+            .single()
+            .expect("fixture local time");
+        record_play_session(&mut days, start, 3600);
+        assert_eq!(days.get("2026-06-15"), Some(&3600));
+        assert_eq!(days.len(), 1);
+    }
+
+    #[test]
+    fn a_play_session_across_local_midnight_is_split_between_days() {
+        let mut days = std::collections::BTreeMap::new();
+        let start = chrono::Local
+            .with_ymd_and_hms(2026, 6, 15, 23, 30, 0)
+            .single()
+            .expect("fixture local time");
+        record_play_session(&mut days, start, 3600);
+        assert_eq!(days.get("2026-06-15"), Some(&1800));
+        assert_eq!(days.get("2026-06-16"), Some(&1800));
+    }
+
+    #[test]
+    fn a_long_play_session_covers_every_local_day_it_spans() {
+        let mut days = std::collections::BTreeMap::new();
+        let start = chrono::Local
+            .with_ymd_and_hms(2026, 6, 15, 22, 0, 0)
+            .single()
+            .expect("fixture local time");
+        record_play_session(&mut days, start, 30 * 3600);
+        assert_eq!(days.get("2026-06-15"), Some(&(2 * 3600)));
+        assert_eq!(days.get("2026-06-16"), Some(&(24 * 3600)));
+        assert_eq!(days.get("2026-06-17"), Some(&(4 * 3600)));
+    }
+
+    #[test]
+    fn the_play_ledger_keeps_only_the_newest_56_days() {
+        let mut days = std::collections::BTreeMap::new();
+        let first = chrono::NaiveDate::from_ymd_opt(2026, 1, 1).unwrap();
+        for offset in 0..60 {
+            let date = first + chrono::Days::new(offset);
+            days.insert(date.format("%Y-%m-%d").to_string(), 60);
+        }
+        let through = chrono::NaiveDate::from_ymd_opt(2026, 3, 1).unwrap();
+        prune_play_days(&mut days, through);
+        assert_eq!(days.len(), 56);
+        assert!(!days.contains_key("2026-01-04"));
+        assert!(days.contains_key("2026-01-05"));
+        assert!(days.contains_key("2026-03-01"));
+    }
+
+    /// A zone at UTC-4 that moves to UTC-3 at local midnight on 2026-09-06, so
+    /// local 00:00-00:59 never happens on that date (as in America/Santiago).
+    #[derive(Clone, Copy, Debug)]
+    struct MidnightGapZone;
+
+    impl MidnightGapZone {
+        fn gap_start() -> chrono::NaiveDateTime {
+            chrono::NaiveDate::from_ymd_opt(2026, 9, 6)
+                .unwrap()
+                .and_hms_opt(0, 0, 0)
+                .unwrap()
+        }
+    }
+
+    impl chrono::TimeZone for MidnightGapZone {
+        type Offset = chrono::FixedOffset;
+
+        fn from_offset(_: &chrono::FixedOffset) -> Self {
+            MidnightGapZone
+        }
+
+        fn offset_from_local_date(
+            &self,
+            local: &chrono::NaiveDate,
+        ) -> chrono::LocalResult<chrono::FixedOffset> {
+            self.offset_from_local_datetime(&local.and_hms_opt(12, 0, 0).unwrap())
+        }
+
+        fn offset_from_local_datetime(
+            &self,
+            local: &chrono::NaiveDateTime,
+        ) -> chrono::LocalResult<chrono::FixedOffset> {
+            let gap_end = Self::gap_start() + chrono::Duration::hours(1);
+            if *local < Self::gap_start() {
+                chrono::LocalResult::Single(chrono::FixedOffset::west_opt(4 * 3600).unwrap())
+            } else if *local < gap_end {
+                chrono::LocalResult::None
+            } else {
+                chrono::LocalResult::Single(chrono::FixedOffset::west_opt(3 * 3600).unwrap())
+            }
+        }
+
+        fn offset_from_utc_date(&self, utc: &chrono::NaiveDate) -> chrono::FixedOffset {
+            self.offset_from_utc_datetime(&utc.and_hms_opt(0, 0, 0).unwrap())
+        }
+
+        fn offset_from_utc_datetime(&self, utc: &chrono::NaiveDateTime) -> chrono::FixedOffset {
+            // Local midnight at UTC-4 is 04:00 UTC.
+            if *utc < Self::gap_start() + chrono::Duration::hours(4) {
+                chrono::FixedOffset::west_opt(4 * 3600).unwrap()
+            } else {
+                chrono::FixedOffset::west_opt(3 * 3600).unwrap()
+            }
+        }
+    }
+
+    #[test]
+    fn a_session_is_split_at_the_first_real_local_time_when_dst_skips_midnight() {
+        let start = MidnightGapZone
+            .with_ymd_and_hms(2026, 9, 5, 23, 30, 0)
+            .single()
+            .expect("fixture local time");
+        let boundary = next_local_midnight(&start);
+        assert_eq!(
+            boundary.naive_local(),
+            MidnightGapZone::gap_start() + chrono::Duration::hours(1),
+            "the next day starts at 01:00, the first local time that exists"
+        );
+        assert_eq!(boundary.signed_duration_since(&start).num_seconds(), 1800);
+
+        let mut days = std::collections::BTreeMap::new();
+        record_play_session(&mut days, start, 3600);
+        assert_eq!(days.get("2026-09-05"), Some(&1800));
+        assert_eq!(days.get("2026-09-06"), Some(&1800));
+    }
+
+    #[test]
+    fn zero_second_sessions_never_create_a_ledger_entry() {
+        let mut days = std::collections::BTreeMap::new();
+        let start = chrono::Local
+            .with_ymd_and_hms(2026, 6, 15, 9, 0, 0)
+            .single()
+            .expect("fixture local time");
+        record_play_session(&mut days, start, 0);
+        assert!(days.is_empty());
     }
 
     #[test]

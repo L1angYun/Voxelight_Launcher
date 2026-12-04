@@ -39,6 +39,9 @@
   "playtime": "Tiempo jugado",
   "minutes": "{{count}} min",
   "playtimeHoursMinutes": "{{hours}} h {{minutes}} min",
+  "rings": {
+    "summary": "{{recent}} de juego en las últimas 8 semanas"
+  },
   "openFolder": "Abrir carpeta",
   "copyInstance": "Copiar instancia",
   "convertInstance": "Convertir en carpeta de instancia estándar",

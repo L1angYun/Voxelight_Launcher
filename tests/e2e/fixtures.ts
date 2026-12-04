@@ -60,6 +60,12 @@ export async function installLauncherFixture(
     curseforgeDetails?: ResourceProjectDetails;
     modrinthVersionPages?: ResourceVersionPage[];
     curseforgeVersionPages?: ResourceVersionPage[];
+    /**
+     * Give the first generated instance a real-looking eight-week local play
+     * ledger (with matching playtime and today as its last play) for the play
+     * rings. Off by default, so every other spec keeps a never-played instance.
+     */
+    playHistory?: boolean;
   } = {},
 ) {
   await page.addInitScript(({ options, appearanceKeys, appVersion }) => {
@@ -195,6 +201,28 @@ export async function installLauncherFixture(
         javaMajor: 21,
       }),
     );
+    // Built in the page, so the dates follow the browser's own local calendar
+    // exactly as the launcher writes them. Totals derive from the same entries.
+    const playLedger = options.playHistory ? (() => {
+      const sessions: [number, number][] = [
+        [0, 5400], [1, 1800], [3, 3600], [5, 1800], [6, 2700], [8, 1800],
+        [10, 3600], [13, 900], [15, 2700], [17, 1800], [20, 1800], [22, 3600],
+        [24, 900], [27, 1800], [29, 1800], [32, 900], [34, 1800], [37, 900],
+        [40, 1800], [43, 900], [46, 1800], [49, 900], [52, 900], [55, 900],
+      ];
+      const today = new Date();
+      const playDays: Record<string, number> = {};
+      for (const [daysAgo, seconds] of sessions) {
+        const date = new Date(today.getFullYear(), today.getMonth(), today.getDate() - daysAgo);
+        const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+        playDays[key] = (playDays[key] ?? 0) + seconds;
+      }
+      return {
+        playDays,
+        totalPlayTime: Object.values(playDays).reduce((sum, seconds) => sum + seconds, 0),
+        lastPlayed: today.toISOString(),
+      };
+    })() : null;
     const originalInstances = options.noInstances ? [] : options.stress ? [
       {
         id: "long-instance",
@@ -231,6 +259,7 @@ export async function installLauncherFixture(
         category: "",
         notes: "",
         totalPlayTime: 0,
+        ...(index === 0 && playLedger ? playLedger : {}),
       }),
     );
     const instances: Instance[] = (options.noInstances ? [] : options.instances ?? originalInstances).map((instance, index) => ({

@@ -39,6 +39,9 @@
   "playtime": "플레이 시간",
   "minutes": "{{count}}분",
   "playtimeHoursMinutes": "{{hours}}시간 {{minutes}}분",
+  "rings": {
+    "summary": "최근 8주 플레이 시간: {{recent}}"
+  },
   "openFolder": "폴더 열기",
   "copyInstance": "인스턴스 복사",
   "convertInstance": "표준 인스턴스 폴더로 변환",

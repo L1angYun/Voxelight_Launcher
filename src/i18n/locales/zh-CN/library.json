@@ -39,6 +39,9 @@
   "playtime": "累计游玩",
   "minutes": "{{count}} 分钟",
   "playtimeHoursMinutes": "{{hours}} 小时 {{minutes}} 分",
+  "rings": {
+    "summary": "最近 8 周游玩 {{recent}}"
+  },
   "openFolder": "打开目录",
   "copyInstance": "复制实例",
   "convertInstance": "转换为标准实例文件夹",

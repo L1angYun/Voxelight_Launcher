@@ -339,6 +339,12 @@ pub struct Instance {
     pub screen_width: Option<u32>,
     pub screen_height: Option<u32>,
     pub total_play_time: u64,
+    /// Seconds played per local calendar date (`YYYY-MM-DD`). The launcher keeps
+    /// at most the newest 56 dates; a session crossing local midnight is split
+    /// between the two dates. Records written before the ledger existed decode
+    /// to an empty map, so the rings stay silent instead of inventing history.
+    #[serde(default)]
+    pub play_days: std::collections::BTreeMap<String, u64>,
     pub loader: String,
     pub loader_version: String,
     /// "managed" for a launcher-owned folder, "version" for a folder under
@@ -719,6 +725,24 @@ mod tests {
         assert_eq!(persisted.config.game_folders[0].path, "D:/Legacy/.minecraft");
         assert!(persisted.config.game_folders[0].active);
         assert_eq!(persisted.config.max_memory_mb, 2048, "nothing else is lost");
+    }
+
+    #[test]
+    fn an_instance_written_before_the_play_ledger_decodes_with_an_empty_map() {
+        let mut old = serde_json::to_value(Instance::default()).unwrap();
+        old.as_object_mut().unwrap().remove("playDays");
+        let decoded: Instance = serde_json::from_value(old).unwrap();
+        assert!(decoded.play_days.is_empty());
+
+        let saved = serde_json::to_value(&decoded).unwrap();
+        assert_eq!(saved["playDays"], serde_json::json!({}));
+
+        let with_history: Instance = serde_json::from_value(serde_json::json!({
+            "playDays": { "2026-06-15": 3600, "2026-06-16": 1800 }
+        }))
+        .unwrap();
+        assert_eq!(with_history.play_days.get("2026-06-15"), Some(&3600));
+        assert_eq!(with_history.play_days.get("2026-06-16"), Some(&1800));
     }
 
     #[test]
