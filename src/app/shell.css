@@ -108,6 +108,8 @@ input, textarea, [contenteditable="true"] { user-select: text; }
   will-change: transform, border-radius;
 }
 .vx-floating-nav__indicator-slot.is-static { will-change: auto; }
+/* While the lens travels, the destination shows no second (hover) fill. */
+.vx-floating-nav[data-motion-settled="false"] .vx-floating-nav__item.is-active { background-color: transparent; }
 .vx-floating-nav__indicator-slot.is-static .vx-floating-nav__indicator { will-change: auto; }
 
 .vx-window-chrome__controls { display: flex; align-items: center; justify-content: flex-end; gap: var(--space-half); padding-left: var(--space-1); }
