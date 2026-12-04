@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useLayoutEffect, useRef, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
 import { motion } from "motion/react";
 import { identityTransition, type MotionTier } from "../../design/motion";
 import { InstanceIcon, type IconInstance } from "../../components/InstanceIcon";
@@ -11,7 +11,9 @@ const IdentityMotion = createContext<{
 
 export function InstanceIdentityProvider({ tier, returningIdentity, children }:
   { tier: MotionTier; returningIdentity?: string; children: ReactNode }) {
-  return <IdentityMotion.Provider value={{ tier, returningIdentity }}>{children}</IdentityMotion.Provider>;
+  // A stable value keeps every card icon from re-rendering with each Library render.
+  const value = useMemo(() => ({ tier, returningIdentity }), [returningIdentity, tier]);
+  return <IdentityMotion.Provider value={value}>{children}</IdentityMotion.Provider>;
 }
 
 /** Keep the Library's shared layout transition around the instance icon. */
@@ -20,11 +22,13 @@ export function InstanceIdentity({
   kind = "instance",
   placement = "card",
   crystallize = false,
+  sharedLayout = true,
 }: {
   instance: IconInstance;
   kind?: "instance" | "version-directory";
   placement?: "card" | "detail";
   crystallize?: boolean;
+  sharedLayout?: boolean;
 }) {
   const identity = instance.id;
   const identityMotion = useContext(IdentityMotion);
@@ -51,7 +55,7 @@ export function InstanceIdentity({
       data-identity-kind={kind}
       data-crystallize={crystallize ? "true" : undefined}
       data-layout-id={layoutId}
-      {...(layoutId ? { layoutId, layoutDependency: `${identity}:${placement}`, transition: identityTransition(tier),
+      {...(layoutId && sharedLayout ? { layoutId, layoutDependency: `${identity}:${placement}`, transition: identityTransition(tier),
         onLayoutAnimationStart: () => {
           if (placement !== "card" || returning.current !== identityKey) return;
           const card = element.current?.closest<HTMLElement>(".vx-instance-card");

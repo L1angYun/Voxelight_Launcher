@@ -561,5 +561,12 @@
       "modrinth": "Modrinth App",
       "curseforge": "CurseForge"
     }
+  },
+  "drawer": {
+    "switchInstance": "Переключить экземпляр",
+    "previousInstance": "Предыдущий экземпляр",
+    "nextInstance": "Следующий экземпляр",
+    "position": "{{index}} / {{total}}",
+    "switched": "Выбран экземпляр {{name}}"
   }
 }

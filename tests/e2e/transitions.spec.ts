@@ -3,7 +3,6 @@ import { chromium, expect, test, type CDPSession, type Page, type TestInfo } fro
 import { mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { installLauncherFixture } from "./fixtures";
-import { MOTION } from "../../src/design/motion";
 import { stopScreencast } from "./helpers/stop-screencast";
 import { evidenceDirectory } from "./helpers/evidence-directory";
 
@@ -25,7 +24,8 @@ const drillTest = test.extend<{ drillHardware: boolean }>({
   },
 });
 type Rect = { x: number; y: number; width: number; height: number };
-type TraceParams = { trigger: string; source?: string; target?: string };
+type FlightRects = { icon: Rect | null; name: Rect | null };
+type TraceParams = { trigger: string; source?: string; target?: string; flight?: { from: string; to: string } };
 type FrameBoundary = { rafTimestamp: number; callbackStartedAt: number; observedAt: number };
 type ProjectionWrite = { at: number; rafTimestamp: number | null; callbackStartedAt: number | null;
   transform: string; transformOrigin: string; bounds: Rect };
@@ -40,6 +40,7 @@ type Sample = {
   identityHit: IdentityHit | null;
   mainScrollTop: number; lens: Rect | null; nav: Rect | null; logo: Rect | null;
   characterOpacity: number | null; characterState: string | null; worldAnchor: Rect | null;
+  flight?: { ghost: FlightRects; target: FlightRects; headerOpacity: number | null };
 };
 type Trace = {
   timeOrigin: number; startedAt: number; inputAt: number | null; lastInputAt: number | null;
@@ -47,6 +48,7 @@ type Trace = {
   inputs: { at: number; type: string; page: string | null; key: string | null; trusted: boolean }[];
   inputFrameBaseline: FrameBoundary | null;
   sourceAtInput: Rect | null; frames: Sample[]; commits: Sample[];
+  flightAtInput?: FlightRects;
   projectionWrites: ProjectionWrite[]; projectionErrors: string[];
 };
 type Harness = { start(params: TraceParams): void; actionComplete(): void; done(): boolean; stop(): Trace };
@@ -72,6 +74,10 @@ async function installRecorder(page: Page) {
       const box = element.getBoundingClientRect();
       return { x: box.x, y: box.y, width: box.width, height: box.height };
     };
+    const identityRects = (selector: string): FlightRects => ({
+      icon: rect(selector + " .vx-instance-icon"),
+      name: rect(selector + " :is(.vx-instance-card__name, h1)"),
+    });
     const observeProjection = () => {
       // Chromium exposes transformOrigin as a named CSS property, without a
       // prototype setter. Observe the complete Motion write via the exact
@@ -148,6 +154,8 @@ async function installRecorder(page: Page) {
         const element = (animation.effect as KeyframeEffect | null)?.target;
         return animation.playState === "running" && element instanceof Element && Boolean(main?.contains(element)) && !element.closest("dialog");
       }) ?? [];
+      const flightTarget = current.params.flight?.to;
+      const header = flightTarget ? document.querySelector(".vx-detail-drawer .vx-detail-header__identity") : null;
       return {
         at: performance.now(), rafTimestamp, callbackStartedAt,
         stageOpacity: style ? Number(style.opacity) : null, stageTransform: style?.transform ?? null,
@@ -162,6 +170,11 @@ async function installRecorder(page: Page) {
           ? Number(getComputedStyle(document.querySelector(".vx-home__character-panel")!).opacity) : null,
         characterState: document.querySelector<HTMLElement>(".vx-home [data-character-state]")?.dataset.characterState ?? null,
         worldAnchor: rect("[data-world-anchor]"),
+        flight: flightTarget ? {
+          ghost: { icon: rect('[data-flight-part="icon"]'), name: rect('[data-flight-part="name"]') },
+          target: identityRects(flightTarget),
+          headerOpacity: header ? Number(getComputedStyle(header).opacity) : null,
+        } : undefined,
       };
     };
     const commitSample = () => {
@@ -170,7 +183,9 @@ async function installRecorder(page: Page) {
     };
     new MutationObserver(records => {
       const main = document.querySelector("#main-content");
-      if (main && records.some(record => record.target === main || main.contains(record.target))) commitSample();
+      if (records.some(record => (main && (record.target === main || main.contains(record.target)))
+        || (current?.params.flight && [...record.addedNodes].some(node =>
+          node instanceof HTMLElement && node.classList.contains("vx-drawer-identity-flight"))))) commitSample();
     }).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ["style", "class"] });
     // Observe actual native callbacks without changing timestamps, order, or IDs.
     // Keep the last post-callback observation for each real RAF timestamp.
@@ -198,6 +213,7 @@ async function installRecorder(page: Page) {
       if (current.inputAt === null) {
         current.inputAt = at;
         current.sourceAtInput = rect(current.params.source);
+        if (current.params.flight) current.flightAtInput = identityRects(current.params.flight.from);
         current.inputFrameBaseline = lastNativeFrame ? { ...lastNativeFrame } : null;
       }
       current.lastInputAt = at;
@@ -639,83 +655,27 @@ async function tabTo(page: Page, selector: string) {
   throw new Error("Keyboard Tab traversal never reached " + selector);
 }
 
-const fields = ["x", "y", "width", "height"] as const;
-const rectangleError = (actual: Rect, expected: Rect) => Math.max(...fields.map(field => Math.abs(actual[field] - expected[field])));
-
-async function assertDrillGeometry(recorded: Recorded, finalRect: Rect, info: TestInfo, label: string) {
-  const source = recorded.sourceAtInput;
-  expect(source, "identity origin must be captured synchronously before the real input handler").not.toBeNull();
-  const firstProjected = recorded.projectionWrites.find(sample => !identityTransform(sample.transform));
-  const frames = recorded.frames.filter((sample): sample is Sample & { target: Rect } => sample.target !== null);
-  const delta = fields.map(field => finalRect[field] - source![field]);
-  const distance = Math.hypot(...delta);
-  expect(distance, "fixture must exercise a genuine spatial drill").toBeGreaterThan(20);
-  const progress = (box: Rect) => fields.reduce((sum, field, index) => sum + (box[field] - source![field]) * delta[index], 0) / (distance * distance);
-  const values = frames.map(sample => ({ ...sample, progress: progress(sample.target) }));
-  const intermediate = values.filter(sample => sample.progress > .001 && sample.progress < .999);
-  const intermediatePositions = new Set(intermediate.map(sample => fields.map(field => sample.target[field].toFixed(2)).join("|")));
-  const alpha = MOTION.identity.damping / 2;
-  const beta = Math.sqrt(MOTION.identity.stiffness - alpha * alpha);
-  const peakAt = Math.atan(beta / alpha) / beta;
-  const peakVelocity = MOTION.identity.stiffness / beta * Math.exp(-alpha * peakAt) * Math.sin(beta * peakAt);
-  const directory = join(EVIDENCE, info.title.replace(/[^a-zA-Z0-9_-]+/g, "-"), label);
-  await writeFile(join(directory, "drill-geometry.json"), JSON.stringify({ source, finalRect, firstProjected, intermediateFrames: intermediate.length, distinctIntermediatePositions: intermediatePositions.size, projectionErrors: recorded.projectionErrors,
-    peakNormalizedVelocityPerSecond: peakVelocity, frames: values }, null, 2));
-  expect(recorded.projectionErrors).toEqual([]);
-  if (!firstProjected) throw new Error("The first applied projection was not observed synchronously");
-  expect(rectangleError(firstProjected.bounds, source!), "initial projected identity must coincide with the source span in all four coordinates").toBeLessThanOrEqual(.1);
-  const earlyFrames = frames.filter(sample => sample.at < firstProjected.at);
-  expect(earlyFrames.every(sample => rectangleError(sample.target, source!) <= .1),
-    "no real RAF may expose the unprojected destination before the initial projection").toBe(true);
-  expect(intermediatePositions.size, "real RAF geometry must contain multiple distinct intermediate positions").toBeGreaterThan(1);
-  const firstFrame = frames.find(sample => sample.at >= firstProjected.at);
-  if (!firstFrame) throw new Error("No real RAF followed the synchronous projection");
-  // The synchronous style write proves the origin, but is not Motion's
-  // internal start clock. The actual input is the earliest possible start;
-  // callback entry uses the same performance clock even for a stale RAF stamp.
-  if (recorded.inputAt === null || firstFrame.callbackStartedAt === null) throw new Error("First projection needs actual input and callback clocks");
-  const elapsedUpperBound = (firstFrame.callbackStartedAt - recorded.inputAt) / 1000;
-  expect(elapsedUpperBound).toBeGreaterThanOrEqual(0);
-  const firstStep = Math.hypot(...fields.map(field => firstFrame.target[field] - firstProjected.bounds[field])) / distance;
-  await writeFile(join(directory, "first-step-clock.json"), JSON.stringify({ inputAt: recorded.inputAt,
-    projectionObservedAt: firstProjected.at, callbackStartedAt: firstFrame.callbackStartedAt,
-    rafTimestamp: firstFrame.rafTimestamp, elapsedUpperBound, firstStep }, null, 2));
-  expect(firstStep, "first real RAF must continue from the captured projection origin").toBeLessThanOrEqual(peakVelocity * elapsedUpperBound + .2 / distance);
-  expect(rectangleError(frames.at(-1)!.target, finalRect)).toBeLessThanOrEqual(.1);
-  for (const sample of values) {
-    expect(sample.progress).toBeGreaterThanOrEqual(-.002);
-    expect(sample.progress).toBeLessThanOrEqual(1.002);
+function assertDrawerFlight(trace: Recorded, direction: "open" | "close") {
+  const fields = ["x", "y", "width", "height"] as const;
+  const error = (a: Rect, b: Rect) => Math.max(...fields.map(field => Math.abs(a[field] - b[field])));
+  for (const part of ["icon", "name"] as const) {
+    const origin = trace.flightAtInput?.[part];
+    const destination = trace.frames.at(-1)?.flight?.target[part];
+    const firstCommit = trace.commits.find(frame => frame.flight?.ghost[part])?.flight?.ghost[part];
+    if (!origin || !destination || !firstCommit) throw new Error(`${direction} must capture the ${part} at both endpoints`);
+    expect(error(firstCommit, origin), `${direction} ${part} starts on the source`).toBeLessThanOrEqual(.75);
+    expect(error(origin, destination), `${direction} for ${part} must travel`).toBeGreaterThan(20);
+    const flown = trace.frames.flatMap(frame => frame.flight?.ghost[part] ?? []);
+    const intermediates = flown.filter(box => error(box, origin) > 1 && error(box, destination) > 1);
+    expect(new Set(intermediates.map(box => `${box.x.toFixed(1)},${box.y.toFixed(1)}`)).size,
+      `${direction} for ${part} must show real intermediate frames`).toBeGreaterThan(1);
+    expect(error(flown.at(-1)!, destination), `${direction} ${part} ends on the destination`).toBeLessThanOrEqual(.75);
   }
-  // Motion's batcher samples performance.now() inside the callback, not the
-  // native RAF timestamp, and JSAnimation rounds elapsed time to milliseconds.
-  // Bound that real clock by callback entry and the observed projection write.
-  const clocks = values.map(sample => {
-    for (let index = recorded.projectionWrites.length - 1; index >= 0; index--) {
-      const write = recorded.projectionWrites[index];
-      if (write.at <= sample.at && write.rafTimestamp === sample.rafTimestamp &&
-        write.callbackStartedAt !== null && rectangleError(write.bounds, sample.target) <= .01)
-        return { earliest: write.callbackStartedAt, latest: write.at, projectionWrite: true };
-    }
-    if (sample.callbackStartedAt === null) throw new Error("A real geometry frame is missing its callback entry time");
-    return { earliest: sample.callbackStartedAt, latest: sample.at, projectionWrite: false };
-  });
-  await writeFile(join(directory, "motion-clock-bounds.json"), JSON.stringify(clocks, null, 2));
-  for (let index = 1; index < values.length; index++) {
-    const before = values[index - 1], after = values[index];
-    const elapsed = (clocks[index].latest - clocks[index - 1].earliest + 1) / 1000;
-    expect(elapsed).toBeGreaterThanOrEqual(0);
-    const step = Math.hypot(...fields.map(field => after.target[field] - before.target[field])) / distance;
-    expect(step, "one real RAF must not teleport farther than the specified spring permits").toBeLessThanOrEqual(peakVelocity * elapsed + .2 / distance);
+  if (direction === "open") {
+    expect(trace.frames.filter(frame => frame.flight?.ghost.icon)
+      .every(frame => frame.flight?.headerOpacity === 0), "the ghost owns the identity throughout the flight").toBe(true);
+    expect(trace.frames.at(-1)?.flight?.headerOpacity).toBe(1);
   }
-}
-
-function assertDrillIdentityVisible(recorded: Recorded, label: string) {
-  const frames = recorded.frames.filter(frame => frame.target !== null && frame.at >= recorded.inputAt!);
-  expect(frames.length, label + " needs real RAF identity samples").toBeGreaterThan(2);
-  expect.soft(frames.filter(frame => !frame.identityHit?.matches).map(frame => ({
-    at: frame.at, rafTimestamp: frame.rafTimestamp, bounds: frame.target,
-    hit: frame.identityHit?.hit, pointerEvents: frame.identityHit?.pointerEvents,
-  })), label + " identity center must hit the identity or its descendant on every real RAF").toEqual([]);
 }
 
 if (!HARDWARE) {
@@ -725,7 +685,10 @@ if (!HARDWARE) {
     drillTest.use({ drillHardware: true });
     for (const view of ["grid", "list"] as const) {
       for (const input of ["mouse", "keyboard"] as const) {
-        drillTest("transitions: drill instance " + view + " " + input + " preserves scrolled origin and return focus", async ({ page }, info) => {
+        // The Library opens an instance in the spatial depth drawer (FX-14): the
+        // list stays mounted, scrolled and inert behind it instead of the old
+        // full-page drill, and every way out returns focus to the opening card.
+        drillTest("transitions: drill instance " + view + " " + input + " opens the drawer over the kept list and returns focus", async ({ page }, info) => {
           await prepare(page, { instanceCount: 30 });
           await verifyHardwareRenderer(page, join(EVIDENCE, info.title.replace(/[^a-zA-Z0-9_-]+/g, "-")));
           await navigate(page, "library");
@@ -739,50 +702,65 @@ if (!HARDWARE) {
           const openSelector = cardSelector + " .vx-instance-card__select";
           const identity = ".vx-instance-identity[data-identity-kind=\"instance\"][data-identity=" + JSON.stringify(id) + "]";
           const cardIdentity = cardSelector + " " + identity;
-          const detailIdentity = ".vx-detail-header " + identity;
-          const layoutId = "instance-identity-" + id;
-          await expect(page.locator(cardIdentity)).toHaveAttribute("data-layout-id", layoutId);
-          await expect(page.locator(cardSelector)).not.toHaveAttribute("data-identity-flight");
-          await expect(page.locator(cardSelector)).toHaveCSS("z-index", "auto");
+          const drawerIdentity = ".vx-detail-drawer .vx-detail-header " + identity;
+          const headerIdentity = ".vx-detail-drawer .vx-detail-header__identity";
+          const drawerTitle = page.locator(".vx-detail-drawer .vx-detail-header h1");
+          const stage = page.locator(".vx-library-stage");
+          await expect(page.locator(cardIdentity)).toHaveAttribute("data-layout-id", "instance-identity-" + id);
           const main = page.locator("#main-content");
+          const historyLength = await page.evaluate(() => history.length);
           if (input === "keyboard") await tabTo(page, openSelector);
           else await page.locator(openSelector).scrollIntoViewIfNeeded();
           const savedScrollTop = await main.evaluate(element => element.scrollTop);
           expect(savedScrollTop).toBeGreaterThan(100);
-          const openTrace = await capture(page, info, "open", { trigger: openSelector, source: cardIdentity, target: detailIdentity },
+          const openTrace = await capture(page, info, "open", { trigger: openSelector, source: cardIdentity, target: drawerIdentity,
+            flight: { from: cardSelector, to: headerIdentity } },
             () => input === "keyboard" ? page.keyboard.press("Enter") : page.locator(openSelector).click());
-          await expect(page.locator(".vx-detail-header h1")).toBeFocused();
+          assertDrawerFlight(openTrace, "open");
+          await expect(page.locator('.vx-detail-drawer[role="dialog"]')).toHaveAttribute("aria-modal", "true");
+          await expect(drawerTitle).toBeFocused();
           await expect(page.locator("#instance-detail-panel")).toBeVisible();
-          await expect(page.locator(detailIdentity)).toHaveAttribute("data-layout-id", layoutId);
-          await expect.poll(() => main.evaluate(element => element.scrollTop)).toBe(0);
-          const finalDetail = await page.locator(detailIdentity).boundingBox();
-          expect(finalDetail).not.toBeNull();
-          await assertDrillGeometry(openTrace, finalDetail!, info, "open");
-          assertDrillIdentityVisible(openTrace, "open");
-          const detailContent = page.locator(".vx-detail-layout");
-          await expect(detailContent).toHaveCSS("opacity", "1");
-          // Finished opacity fills behave like will-change: opacity and can
-          // isolate a nested glass control from the backdrop.
-          await expect(detailContent).toHaveCSS("animation-fill-mode", "none");
-          const backSelector = ".vx-detail-header > button:first-child";
+          await expect(stage).toHaveAttribute("inert", "");
+          await expect(stage).toHaveAttribute("data-drawer-recessed", "true");
+          await expect(page.locator(cardSelector)).toHaveAttribute("data-drawer-current", "");
+          await expect(stage).toHaveCSS("transform", "matrix(0.97, 0, 0, 0.97, 0, 0)");
+          expect(await main.evaluate(element => element.scrollTop)).toBe(savedScrollTop);
+          // Real frames show the drawer sliding in from the right edge.
+          const finalDrawer = await page.locator(drawerIdentity).boundingBox();
+          expect(finalDrawer).not.toBeNull();
+          const slide = openTrace.frames.filter(frame => frame.target !== null).map(frame => frame.target!.x - finalDrawer!.x);
+          expect(Math.max(...slide), "the drawer must start off to the right").toBeGreaterThan(100);
+          expect(slide.filter(offset => offset > 1 && offset < Math.max(...slide) - 1).length, "the slide needs intermediate frames").toBeGreaterThan(0);
+          expect(Math.abs(slide.at(-1)!)).toBeLessThanOrEqual(1);
+          await expect(page.locator(".vx-detail-layout")).toHaveCSS("opacity", "1");
+          const backSelector = ".vx-detail-drawer .vx-detail-header > button:first-child";
           if (input === "keyboard") {
             await page.keyboard.press("Shift+Tab");
             await expect(page.locator(backSelector)).toBeFocused();
           }
-          const backTrace = await capture(page, info, "back", { trigger: backSelector, source: detailIdentity, target: cardIdentity },
+          const backTrace = await capture(page, info, "back", { trigger: backSelector, source: drawerIdentity, target: cardIdentity,
+            flight: { from: headerIdentity, to: cardSelector } },
             () => input === "keyboard" ? page.keyboard.press("Enter") : page.locator(backSelector).click());
+          assertDrawerFlight(backTrace, "close");
           await expect(page.locator(openSelector)).toBeFocused();
-          await expect.poll(() => main.evaluate(element => element.scrollTop)).toBeCloseTo(savedScrollTop, 0);
-          const finalCard = await page.locator(cardIdentity).boundingBox();
-          expect(finalCard).not.toBeNull();
-          await assertDrillGeometry(backTrace, finalCard!, info, "back");
-          assertDrillIdentityVisible(backTrace, "back");
-          const returnFlight = backTrace.frames.filter(frame => frame.target && !identityTransform(frame.targetTransform));
-          expect(returnFlight.length, "return must sample the temporary card elevation").toBeGreaterThan(1);
-          expect(returnFlight.every(frame => frame.identityHit?.cardFlight && frame.identityHit.cardZIndex === "2"),
-            "only the returning card must stay elevated throughout its identity flight").toBe(true);
-          await expect(page.locator(".vx-instance-card[data-identity-flight]")).toHaveCount(0);
-          await expect(page.locator(cardSelector)).toHaveCSS("z-index", "auto");
+          await expect(page.locator(".vx-detail-drawer")).toHaveCount(0);
+          await expect(stage).not.toHaveAttribute("inert", "");
+          expect(await main.evaluate(element => element.scrollTop)).toBeCloseTo(savedScrollTop, 0);
+          // Escape and the browser's Back close it the same way.
+          await page.locator(openSelector).press("Enter");
+          await expect(drawerTitle).toBeFocused();
+          await page.keyboard.press("Escape");
+          await expect(page.locator(openSelector)).toBeFocused();
+          await expect(page.locator(".vx-detail-drawer")).toHaveCount(0);
+          await page.locator(openSelector).press("Enter");
+          await expect(drawerTitle).toBeFocused();
+          await page.goBack();
+          await expect(page.locator(".vx-detail-drawer")).toHaveCount(0);
+          await expect(page.locator(openSelector)).toBeFocused();
+          expect(await main.evaluate(element => element.scrollTop)).toBeCloseTo(savedScrollTop, 0);
+          // Closing never leaves dead history entries behind.
+          await expect.poll(() => page.evaluate(() => history.length)).toBeLessThanOrEqual(historyLength + 1);
+          await expect.poll(() => page.evaluate(() => (history.state as { vxDrawerSession?: string } | null)?.vxDrawerSession ?? null)).toBeNull();
         });
       }
     }

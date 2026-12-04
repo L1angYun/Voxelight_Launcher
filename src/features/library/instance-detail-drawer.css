@@ -1,0 +1,421 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
+@layer features {
+  /* The Library listing recedes behind the drawer. It pivots around the
+     visible centre of the list (measured once at open), not the top of a long
+     list, so a deeply scrolled list does not slide away. */
+  .vx-library-stage {
+    min-width: 0;
+    transform-origin: 50% var(--vx-recess-origin, 0px);
+    transition: transform var(--duration-slow) var(--ease-out);
+  }
+  .vx-library-stage[data-drawer-recessed="true"] {
+    transform: scale(.97);
+  }
+  /* The list has room for a card outline. The grid uses the strip cue,
+     since the drawer can hide every column except the first. */
+  .vx-library-stage[data-drawer-recessed="true"] .vx-lattice-frame {
+    visibility: hidden;
+  }
+  .vx-library-stage[data-drawer-recessed="true"][data-library-view="list"] .vx-instance-card[data-drawer-current] {
+    outline: var(--focus-ring-width) solid var(--accent-indicator);
+    outline-offset: var(--focus-ring-offset);
+  }
+  [data-drawer-identity-hidden]:is(.vx-detail-header__identity),
+  [data-drawer-identity-hidden] :is(.vx-instance-card__identity, .vx-instance-card__name) {
+    opacity: 0;
+  }
+
+  .vx-drawer-identity-flight {
+    position: absolute;
+    inset: 0;
+    z-index: var(--z-chrome);
+    pointer-events: none;
+    clip-path: inset(var(--shell-height, 0px) 0 0);
+  }
+  .vx-drawer-identity-flight > [data-flight-part] {
+    position: absolute;
+    inset: 0 auto auto 0;
+    transform-origin: 0 0;
+  }
+  .vx-drawer-identity-flight__backing {
+    position: absolute;
+    inset: calc(var(--space-1) * -1) calc(var(--space-2) * -1);
+    border-radius: var(--radius-sm);
+    background: var(--surface-panel);
+    opacity: 0;
+  }
+
+  .vx-detail-drawer-layer {
+    --vx-drawer-width: clamp(760px, 72vw, 1080px);
+    position: fixed;
+    inset: var(--shell-height, 0px) 0 0 0;
+    z-index: var(--z-chrome);
+    display: flex;
+    justify-content: flex-end;
+    overflow: hidden;
+  }
+  .vx-detail-drawer-layer[data-portalled="true"] {
+    position: absolute;
+    inset: var(--shell-height, 0px) 0 0 0;
+    z-index: 4;
+  }
+
+  .vx-detail-drawer__scrim {
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    background: var(--scrim-soft);
+    opacity: 1;
+    transition: opacity var(--duration-slow) var(--ease-out);
+  }
+  /* The light scrim token is a pale wash that barely registers over a light
+     list; a low-alpha ink dim reads as depth instead. */
+  [data-theme="light"] .vx-detail-drawer__scrim {
+    background: var(--fill-pressed);
+  }
+
+  .vx-detail-drawer__cue {
+    position: absolute;
+    inset-block-start: var(--space-5);
+    inset-inline-end: calc(var(--vx-drawer-width) + var(--space-3));
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    max-inline-size: calc(100% - var(--vx-drawer-width) - var(--space-5));
+    padding: var(--space-2) var(--space-3);
+    border: var(--focus-ring-width) solid var(--accent-indicator);
+    border-radius: var(--radius-md);
+    background: var(--surface-panel);
+    color: var(--text-primary);
+    font: var(--type-caption-strong);
+    pointer-events: none;
+  }
+  .vx-detail-drawer__cue > :first-child,
+  .vx-library-stage .vx-instance-card__name {
+    width: fit-content;
+    max-width: 100%;
+  }
+  .vx-detail-drawer__cue > :first-child {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .vx-detail-drawer__cue > :last-child:not(:first-child) {
+    flex: none;
+    color: var(--text-secondary);
+    font-variant-numeric: tabular-nums;
+  }
+  .vx-detail-drawer-layer:is([data-state="closing"], [data-identity-flying]) > .vx-detail-drawer__cue {
+    visibility: hidden;
+  }
+
+  .vx-detail-drawer {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    flex-direction: column;
+    width: var(--vx-drawer-width);
+    max-width: 100%;
+    height: 100%;
+    overflow: hidden;
+    border-left: 1px solid var(--border-subtle);
+    border-top: 1px solid var(--border-subtle);
+    border-radius: var(--radius-lg) 0 0 0;
+    background: var(--surface-panel);
+    box-shadow: var(--shadow-5), var(--edge-light);
+    color: var(--text-primary);
+    opacity: 1;
+    transform: translateX(0);
+    transition: transform var(--duration-slow) var(--ease-out);
+  }
+  .vx-detail-drawer:focus {
+    outline: none;
+  }
+
+  .vx-detail-drawer-layer[data-state="closing"] > .vx-detail-drawer__scrim {
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity var(--duration-exit) var(--ease-exit);
+  }
+  .vx-detail-drawer-layer[data-state="closing"] > .vx-detail-drawer {
+    opacity: 1;
+    transform: translateX(100%);
+    pointer-events: none;
+    transition: transform var(--duration-exit) var(--ease-exit);
+  }
+
+  @starting-style {
+    .vx-detail-drawer-layer[data-state="open"] > .vx-detail-drawer__scrim {
+      opacity: 0;
+    }
+    .vx-detail-drawer-layer[data-state="open"] > .vx-detail-drawer {
+      transform: translateX(100%);
+    }
+  }
+
+  /* The fluted band lies over the top of the scrolling content, so content
+     passes under the ribs instead of being cut at the drawer's edge. */
+  .vx-detail-drawer > .vx-fluted-band {
+    z-index: 2;
+    border-radius: var(--radius-lg) 0 0 0;
+  }
+
+  .vx-detail-drawer__scroll {
+    position: relative;
+    z-index: 1;
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    scrollbar-gutter: stable;
+  }
+
+  .vx-detail-drawer__body {
+    min-width: 0;
+  }
+
+  /* Avoid competing drill-in animations inside the already sliding drawer. */
+  .vx-detail-drawer :is(.vx-detail-header > :not(.vx-detail-header__identity), .vx-detail-header__identity > div, .vx-detail-layout) {
+    animation: none;
+  }
+  .vx-detail-drawer .vx-detail-workspace {
+    transition: none;
+  }
+
+  .vx-detail-page--drawer {
+    width: 100%;
+    max-width: none;
+    margin: 0;
+    padding: 0 var(--space-5) var(--space-7);
+  }
+  /* The header stays at the top of the drawer while its content scrolls, so
+     Back, the instance switcher and Launch stay in reach on long tabs. */
+  .vx-detail-page--drawer > .vx-detail-header {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    align-items: center;
+    gap: var(--space-3) var(--space-4);
+    margin: 0 calc(var(--space-5) * -1) var(--space-5);
+    padding: var(--space-5) var(--space-5) var(--space-4);
+    border-bottom: 1px solid transparent;
+    background: var(--surface-panel);
+    animation: none;
+  }
+  @supports (animation-timeline: scroll()) {
+    @keyframes vx-detail-drawer-header-edge {
+      to { border-bottom-color: var(--border-subtle); }
+    }
+    .vx-detail-page--drawer > .vx-detail-header {
+      animation: vx-detail-drawer-header-edge linear both;
+      animation-timeline: scroll(nearest block);
+      animation-range: 0px var(--space-4);
+    }
+  }
+  .vx-detail-page--drawer .vx-detail-header__identity {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  .vx-detail-page--drawer .vx-detail-header__identity h1 {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow-wrap: anywhere;
+    width: fit-content;
+  }
+  .vx-detail-header__actions {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: var(--space-3);
+  }
+
+  .vx-detail-drawer__switcher {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: var(--space-1);
+    padding: var(--space-half);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-pill);
+    background: var(--surface-control);
+  }
+  .vx-detail-drawer__position {
+    min-width: var(--space-6);
+    padding-inline: var(--space-1);
+    color: var(--text-secondary);
+    font: var(--type-meta);
+    font-variant-numeric: tabular-nums;
+    text-align: center;
+    white-space: nowrap;
+  }
+
+  .vx-detail-drawer .vx-detail-layout.vx-workspace {
+    grid-template-columns: var(--field-width-md) minmax(0, 1fr);
+    gap: var(--space-5);
+  }
+  .vx-detail-drawer .vx-detail-layout[data-tab-orientation="horizontal"] {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-4);
+  }
+  .vx-detail-drawer .vx-detail-layout[data-tab-orientation="horizontal"] .vx-detail-selection {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1);
+  }
+  .vx-detail-drawer .vx-detail-layout[data-tab-orientation="horizontal"] .vx-detail-selection > button {
+    flex: 1 1 auto;
+    justify-content: center;
+    min-height: var(--control-md);
+    padding: 0 var(--space-3);
+  }
+
+  @media (max-width: 1179px) {
+    .vx-detail-drawer-layer {
+      --vx-drawer-width: clamp(580px, 66vw, 760px);
+    }
+    /* Narrow drawer: the title keeps the first row to itself and the
+       switcher, Launch and More sit on a second row at the end. */
+    .vx-detail-page--drawer .vx-detail-header__identity h1 {
+      font: var(--type-title);
+    }
+    .vx-detail-page--drawer .vx-detail-header__actions {
+      flex: 1 0 100%;
+      justify-content: flex-end;
+    }
+  }
+
+  @media (max-width: 760px) {
+    .vx-detail-drawer-layer {
+      --vx-drawer-width: calc(100vw - var(--space-5));
+    }
+    .vx-detail-drawer__cue {
+      display: none;
+    }
+    .vx-detail-page--drawer {
+      padding: 0 var(--space-4) var(--space-6);
+    }
+    .vx-detail-page--drawer > .vx-detail-header {
+      margin-inline: calc(var(--space-4) * -1);
+      padding: var(--space-4);
+    }
+  }
+}
+
+@layer overrides {
+  [data-effects="lite"] .vx-library-stage,
+  [data-reduced-transparency="true"] .vx-library-stage {
+    transition: none;
+  }
+  [data-effects="lite"] .vx-library-stage[data-drawer-recessed="true"],
+  [data-reduced-transparency="true"] .vx-library-stage[data-drawer-recessed="true"] {
+    transform: none;
+  }
+  .vx-detail-drawer-layer[data-motion-tier="fade"][data-state="open"] > .vx-detail-drawer {
+    opacity: 1;
+    transform: none;
+    transition: none;
+  }
+  .vx-detail-drawer-layer[data-motion-tier="fade"][data-state="closing"] > .vx-detail-drawer {
+    opacity: 0;
+    transform: none;
+    transition: opacity var(--duration-exit) var(--ease-exit);
+  }
+  .vx-detail-drawer-layer[data-motion-tier="fade"][data-state="open"] > .vx-detail-drawer__scrim {
+    transition: none;
+  }
+
+  [data-reduced-motion="true"] .vx-library-stage,
+  [data-high-contrast="true"] .vx-library-stage,
+  [data-motion-tier="none"] .vx-library-stage,
+  [data-reduced-motion="true"] .vx-detail-drawer__scrim,
+  [data-high-contrast="true"] .vx-detail-drawer__scrim,
+  [data-motion-tier="none"] .vx-detail-drawer__scrim,
+  [data-reduced-motion="true"] .vx-detail-drawer,
+  [data-high-contrast="true"] .vx-detail-drawer,
+  [data-motion-tier="none"] .vx-detail-drawer {
+    transition: none;
+    transform: none;
+  }
+
+  [data-high-contrast="true"] .vx-detail-drawer {
+    border-left-color: var(--border-strong);
+    border-top-color: var(--border-strong);
+    background: var(--surface-overlay);
+    box-shadow: none;
+  }
+  [data-high-contrast="true"] .vx-detail-drawer__scrim {
+    background: var(--scrim-strong);
+  }
+  [data-high-contrast="true"] .vx-detail-page--drawer > .vx-detail-header,
+  [data-reduced-transparency="true"] .vx-detail-page--drawer > .vx-detail-header {
+    background: var(--surface-overlay);
+    border-bottom-color: var(--border-strong);
+    animation: none;
+  }
+  [data-reduced-transparency="true"] .vx-detail-drawer {
+    background: var(--surface-overlay);
+  }
+  [data-reduced-transparency="true"] .vx-detail-drawer__scrim {
+    background: var(--scrim-strong);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .vx-library-stage,
+    .vx-detail-drawer__scrim,
+    .vx-detail-drawer {
+      transition: none;
+      transform: none;
+    }
+  }
+  @media (prefers-reduced-transparency: reduce) {
+    .vx-library-stage {
+      transition: none;
+      transform: none;
+    }
+    .vx-detail-drawer {
+      background: var(--surface-overlay);
+      transform: none;
+    }
+    .vx-detail-page--drawer > .vx-detail-header {
+      background: var(--surface-overlay);
+    }
+    .vx-detail-drawer__scrim {
+      background: var(--scrim-strong);
+    }
+  }
+  @media (forced-colors: active) {
+    .vx-library-stage {
+      transition: none;
+      transform: none;
+    }
+    .vx-library-stage[data-drawer-recessed="true"] .vx-instance-card[data-drawer-current] {
+      outline-color: Highlight;
+    }
+    .vx-detail-drawer__cue {
+      border-color: Highlight;
+      background: Canvas;
+      color: CanvasText;
+    }
+    .vx-detail-drawer {
+      border-left: 1px solid CanvasText;
+      border-top: 1px solid CanvasText;
+      background: Canvas;
+      box-shadow: none;
+      transform: none;
+    }
+    .vx-detail-page--drawer > .vx-detail-header {
+      background: Canvas;
+      border-bottom-color: CanvasText;
+      animation: none;
+    }
+    .vx-detail-drawer__scrim {
+      background: Canvas;
+      opacity: var(--opacity-decor-strong);
+    }
+  }
+}

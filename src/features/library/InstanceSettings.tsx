@@ -13,6 +13,7 @@ import { Select } from "../../components/ui/Select";
 import { OptifineManualHint } from "./OptifineManualHint";
 import type { Loader, LoaderResult, LoaderVersion } from "./types";
 import { errorText } from "./utils";
+import { useInstanceDiscardCheck } from "./instanceDiscardGuard";
 
 function normalizeLoader(value?: string): Loader {
   const lower = (value ?? "").trim().toLowerCase();
@@ -89,6 +90,8 @@ export function InstanceSettings({ instance, onChanged }: { instance: Instance; 
     cancelLabel: t("common:leaveGuard.stay"),
     tone: "danger",
   });
+  // The instance drawer asks the same question before it closes or switches instance.
+  useInstanceDiscardCheck(dirty, confirmDiscardEdits);
   // An empty override shows what the instance inherits from the global settings.
   const inherited = (value: string | number | null | undefined) => value === undefined || value === null || value === "" || value === 0
     ? t("library:inheritsGlobal") : t("library:inheritsValue", { value });

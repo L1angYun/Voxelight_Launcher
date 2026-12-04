@@ -549,5 +549,12 @@
       "modrinth": "Modrinth App",
       "curseforge": "CurseForge"
     }
+  },
+  "drawer": {
+    "switchInstance": "Switch instance",
+    "previousInstance": "Previous instance",
+    "nextInstance": "Next instance",
+    "position": "{{index}} / {{total}}",
+    "switched": "Switched to {{name}}"
   }
 }

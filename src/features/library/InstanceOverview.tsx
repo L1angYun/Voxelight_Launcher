@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { pickLauncherPath } from "../../lib/nativePaths";
 import { command, type Instance } from "../../lib/launcher";
@@ -32,47 +32,15 @@ export function InstanceOverview({
   onChanged: () => Promise<void>;
 }) {
   const { t, i18n } = useTranslation();
-  const confirm = useConfirm();
-  const { run, activeAccount, config } = useLauncher();
-  const {
-    backups, warnings, recovery,
-    busy: backupsBusy,
-    error: backupsError,
-    refresh,
-  } = useInstanceBackups(instance.id);
-  const [selectedBackup, setSelectedBackup] = useState("");
-  const [restoreFeedback, setRestoreFeedback] = useState<{
-    failed?: boolean; text: string; paths?: BackupRecoveryPaths;
-    previousBackup?: InstanceBackup | null; preservedDirectory?: string | null;
-  } | null>(null);
-  const chosenBackup = backups.find((item) => item.id === selectedBackup);
-  const [notice, setNotice] = useState("");
-  const [includeConfigs, setIncludeConfigs] = useState(false);
-  const [share, setShare] = useState<{
-    instanceId: string;
-    options: Record<string, boolean>;
-    preview: SharePreview;
-  } | null>(null);
-  const [includeResourcePacks, setIncludeResourcePacks] = useState(false);
-  const [includeShaderPacks, setIncludeShaderPacks] = useState(false);
-  const [includeSaves, setIncludeSaves] = useState(false);
-  const [includeOwnedAssets, setIncludeOwnedAssets] = useState(false);
-
-  const backup = () =>
-    void run("instance.backup", async () => {
-      const result = await command("backup_instance", {
-        instanceId: instance.id,
-      });
-      setNotice("backupCreated");
-      await refresh();
-      return result;
-    });
-  const clone = () =>
-    void run("instance.clone", async () => {
-      await command("copy_instance", { instanceId: instance.id });
-      setNotice("instanceCloned");
-      await onChanged();
-    });
+  const { activeAccount, config } = useLauncher();
+  const [noticeOwner, setNoticeOwner] = useState(() => ({ id: instance.id }));
+  const [notice, setNotice] = useState<{ owner: typeof noticeOwner; text: string }>();
+  if (noticeOwner.id !== instance.id) setNoticeOwner({ id: instance.id });
+  const currentOwner = useRef(noticeOwner);
+  useLayoutEffect(() => { currentOwner.current = noticeOwner; }, [noticeOwner]);
+  const announce = (text: string) => {
+    if (currentOwner.current === noticeOwner) setNotice({ owner: noticeOwner, text });
+  };
   const isolated = instance.kind === "version" ? instance.isolated !== false : true;
   const effectiveJava = instance.javaPath || config?.javaPath || "";
   const effectiveMemMode = instance.memoryMode ?? (instance.maxMemoryMb != null ? "manual" : config?.memoryMode ?? "auto");
@@ -119,6 +87,111 @@ export function InstanceOverview({
       status: preflightStatuses.memory,
     },
   ];
+  return (
+    <div className="vx-detail-stack">
+      <section className="vx-detail-section vx-overview-ledger">
+        <h2>{t("library:overview")}</h2>
+        {instance.issue ? (
+          <p className="vx-inline-notice" role="alert">{t(`library:instanceIssue.${instance.issue}`)}</p>
+        ) : null}
+        <dl className="vx-facts vx-spec-plate">
+          <div>
+            <dt>{t("library:version")}</dt>
+            <dd>{instance.versionId}</dd>
+          </div>
+          <div>
+            <dt>{t("library:loader")}</dt>
+            <dd>{loaderText(instance, t)}</dd>
+          </div>
+          <div>
+            <dt>{t("library:isolation")}</dt>
+            <dd>
+              <InstanceIsolation key={instance.id} instance={instance} isolated={isolated}
+                onChanged={onChanged} setNotice={announce} />
+            </dd>
+          </div>
+          <div>
+            <dt>{t("library:directory")}</dt>
+            <dd className="vx-path">{instance.gameDirectory}</dd>
+          </div>
+          <div>
+            <dt>{t("library:lastPlayed")}</dt>
+            <dd>
+              {instance.lastPlayed
+                ? formatDate(instance.lastPlayed, i18n.language)
+                : t("library:neverPlayed")}
+            </dd>
+          </div>
+          <div>
+            <dt>{t("library:playtime")}</dt>
+            <dd>
+              {formatPlaytime(instance.totalPlayTime, t)}
+            </dd>
+          </div>
+        </dl>
+        <PreflightChecklist title={t("library:preflight.title")} items={preflightItems} />
+        <InstanceOverviewActions instance={instance}
+          onChanged={onChanged} setNotice={announce} />
+      </section>
+      <InstanceOverviewOperations key={instance.id} instance={instance} isolated={isolated}
+        onChanged={onChanged} setNotice={announce} />
+      {notice?.owner === noticeOwner && notice.text ? (
+        <p className="vx-inline-notice">{noticeText(notice.text, t)}</p>
+      ) : null}
+    </div>
+  );
+}
+
+type OverviewSectionProps = {
+  instance: Instance;
+  isolated: boolean;
+  onChanged: () => Promise<void>;
+  setNotice: (notice: string) => void;
+};
+
+function InstanceOverviewActions({ instance, onChanged, setNotice }: Omit<OverviewSectionProps, "isolated">) {
+  const { t } = useTranslation();
+  const confirm = useConfirm();
+  const { run } = useLauncher();
+  const convert = async () => {
+    if (!await confirm(t("library:convertConfirm", { name: instance.name }))) return;
+    void run("instance.convert", async () => {
+      await command("convert_managed_instance", { instanceId: instance.id });
+      setNotice("instanceConverted");
+      await onChanged();
+    });
+  };
+
+  const clone = () =>
+    void run("instance.clone", async () => {
+      await command("copy_instance", { instanceId: instance.id });
+      setNotice("instanceCloned");
+      await onChanged();
+    });
+  return (
+    <div className="vx-action-row">
+      <Button
+        variant="secondary"
+        onClick={() => void run("folder.open", () => command("open_folder", { kind: "instance", instanceId: instance.id }))}
+      >
+        {t("library:openFolder")}
+      </Button>
+      <Button variant="secondary" onClick={clone}>
+        {t("library:copyInstance")}
+      </Button>
+      {instance.kind !== "version" ? (
+        <Button variant="secondary" onClick={convert}>
+          {t("library:convertInstance")}
+        </Button>
+      ) : null}
+    </div>
+  );
+}
+
+function InstanceIsolation({ instance, isolated, onChanged, setNotice }: OverviewSectionProps) {
+  const { t } = useTranslation();
+  const confirm = useConfirm();
+  const { run } = useLauncher();
   const [isolationOpen, setIsolationOpen] = useState(false);
   const isolate = (copyWorlds: boolean) => {
     setIsolationOpen(false);
@@ -151,14 +224,73 @@ export function InstanceOverview({
       await onChanged();
     });
   };
-  const convert = async () => {
-    if (!await confirm(t("library:convertConfirm", { name: instance.name }))) return;
-    void run("instance.convert", async () => {
-      await command("convert_managed_instance", { instanceId: instance.id });
-      setNotice("instanceConverted");
-      await onChanged();
+  return (
+    <>
+      {instance.kind === "version" ? (
+        <Segmented
+          className="vx-instance-isolation"
+          semantic="toggle"
+          label={t("library:isolation")}
+          value={isolated ? "isolated" : "shared"}
+          onChange={switchIsolation}
+          options={[
+            { value: "isolated", label: t("library:isolatedDirectory") },
+            { value: "shared", label: t("library:sharedDirectory") },
+          ]}
+        />
+      ) : (
+        isolated ? t("library:isolatedDirectory") : t("library:sharedDirectory")
+      )}
+      <Dialog open={isolationOpen} onOpenChange={(open) => { if (!open) setIsolationOpen(false); }}
+        title={t("library:isolationChoiceTitle", { name: instance.name })}
+        description={t("library:isolationExplain", { name: instance.name })}
+        footer={<>
+          <Button variant="ghost" data-dialog-autofocus onClick={() => setIsolationOpen(false)}>{t("common:actions.cancel")}</Button>
+          <Button variant="secondary" onClick={() => isolate(false)}>{t("library:isolationChoiceEmpty")}</Button>
+          <Button variant="primary" onClick={() => isolate(true)}>{t("library:isolationChoiceCopy")}</Button>
+        </>}>
+        <p>{t("library:isolationChoiceHint")}</p>
+      </Dialog>
+    </>
+  );
+}
+
+function InstanceOverviewOperations({ instance, isolated, onChanged, setNotice }: OverviewSectionProps) {
+  const { t, i18n } = useTranslation();
+  const confirm = useConfirm();
+  const { run } = useLauncher();
+  const {
+    backups, warnings, recovery,
+    busy: backupsBusy,
+    error: backupsError,
+    refresh,
+  } = useInstanceBackups(instance.id);
+  const [selectedBackup, setSelectedBackup] = useState("");
+  const [restoreFeedback, setRestoreFeedback] = useState<{
+    failed?: boolean; text: string; paths?: BackupRecoveryPaths;
+    previousBackup?: InstanceBackup | null; preservedDirectory?: string | null;
+  } | null>(null);
+  const chosenBackup = backups.find((item) => item.id === selectedBackup);
+  const [includeConfigs, setIncludeConfigs] = useState(false);
+  const [share, setShare] = useState<{
+    instanceId: string;
+    options: Record<string, boolean>;
+    preview: SharePreview;
+  } | null>(null);
+  const [includeResourcePacks, setIncludeResourcePacks] = useState(false);
+  const [includeShaderPacks, setIncludeShaderPacks] = useState(false);
+  const [includeSaves, setIncludeSaves] = useState(false);
+  const [includeOwnedAssets, setIncludeOwnedAssets] = useState(false);
+
+  const backup = () =>
+    void run("instance.backup", async () => {
+      const result = await command("backup_instance", {
+        instanceId: instance.id,
+      });
+      setNotice("backupCreated");
+      await refresh();
+      return result;
     });
-  };
   const restoreFailureText = (code: string, params: Record<string, unknown>) => {
     if (params.kind === "packUpdate") {
       if (code === "backup.restoreRecoveryRequired") return t("library:modpackUpdate.recoveryRequired");
@@ -263,78 +395,7 @@ export function InstanceOverview({
     });
   };
   return (
-    <div className="vx-detail-stack">
-      <section className="vx-detail-section vx-overview-ledger">
-        <h2>{t("library:overview")}</h2>
-        {instance.issue ? (
-          <p className="vx-inline-notice" role="alert">{t(`library:instanceIssue.${instance.issue}`)}</p>
-        ) : null}
-        <dl className="vx-facts vx-spec-plate">
-          <div>
-            <dt>{t("library:version")}</dt>
-            <dd>{instance.versionId}</dd>
-          </div>
-          <div>
-            <dt>{t("library:loader")}</dt>
-            <dd>{loaderText(instance, t)}</dd>
-          </div>
-          <div>
-            <dt>{t("library:isolation")}</dt>
-            <dd>
-              {instance.kind === "version" ? (
-                <Segmented
-                  className="vx-instance-isolation"
-                  semantic="toggle"
-                  label={t("library:isolation")}
-                  value={isolated ? "isolated" : "shared"}
-                  onChange={switchIsolation}
-                  options={[
-                    { value: "isolated", label: t("library:isolatedDirectory") },
-                    { value: "shared", label: t("library:sharedDirectory") },
-                  ]}
-                />
-              ) : (
-                isolated ? t("library:isolatedDirectory") : t("library:sharedDirectory")
-              )}
-            </dd>
-          </div>
-          <div>
-            <dt>{t("library:directory")}</dt>
-            <dd className="vx-path">{instance.gameDirectory}</dd>
-          </div>
-          <div>
-            <dt>{t("library:lastPlayed")}</dt>
-            <dd>
-              {instance.lastPlayed
-                ? formatDate(instance.lastPlayed, i18n.language)
-                : t("library:neverPlayed")}
-            </dd>
-          </div>
-          <div>
-            <dt>{t("library:playtime")}</dt>
-            <dd>
-              {formatPlaytime(instance.totalPlayTime, t)}
-            </dd>
-          </div>
-        </dl>
-        <PreflightChecklist title={t("library:preflight.title")} items={preflightItems} />
-        <div className="vx-action-row">
-          <Button
-            variant="secondary"
-            onClick={() => void run("folder.open", () => command("open_folder", { kind: "instance", instanceId: instance.id }))}
-          >
-            {t("library:openFolder")}
-          </Button>
-          <Button variant="secondary" onClick={clone}>
-            {t("library:copyInstance")}
-          </Button>
-          {instance.kind !== "version" ? (
-            <Button variant="secondary" onClick={convert}>
-              {t("library:convertInstance")}
-            </Button>
-          ) : null}
-        </div>
-      </section>
+    <>
       <div className="vx-overview-operations">
         {!isolated ? (
           <p className="vx-muted" role="note">{t("library:sharedRootHint")}</p>
@@ -470,16 +531,6 @@ export function InstanceOverview({
           </fieldset>
         </section>
       </div>
-      <Dialog open={isolationOpen} onOpenChange={(open) => { if (!open) setIsolationOpen(false); }}
-        title={t("library:isolationChoiceTitle", { name: instance.name })}
-        description={t("library:isolationExplain", { name: instance.name })}
-        footer={<>
-          <Button variant="ghost" data-dialog-autofocus onClick={() => setIsolationOpen(false)}>{t("common:actions.cancel")}</Button>
-          <Button variant="secondary" onClick={() => isolate(false)}>{t("library:isolationChoiceEmpty")}</Button>
-          <Button variant="primary" onClick={() => isolate(true)}>{t("library:isolationChoiceCopy")}</Button>
-        </>}>
-        <p>{t("library:isolationChoiceHint")}</p>
-      </Dialog>
       {share?.instanceId === instance.id ? <Dialog open onOpenChange={(open) => { if (!open) setShare(null); }}
         title={t("library:sharePreview.title")} description={t("library:sharePreview.description")}
         footer={<><Button variant="ghost" data-dialog-autofocus onClick={() => setShare(null)}>{t("common:actions.cancel")}</Button>
@@ -491,9 +542,6 @@ export function InstanceOverview({
         <details><summary>{t("library:sharePreview.excluded", { count: share.preview.excludedFiles.length })}</summary>
           <ul>{share.preview.excludedFiles.map((file) => <li className="vx-path vx-share-excluded" key={file.path}><span>{file.path}</span>{" "}<span>{t(`library:sharePreview.reason.${file.reason}`)}</span></li>)}</ul></details>
       </Dialog> : null}
-      {notice ? (
-        <p className="vx-inline-notice">{noticeText(notice, t)}</p>
-      ) : null}
-    </div>
+    </>
   );
 }

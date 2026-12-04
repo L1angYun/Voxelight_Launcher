@@ -252,14 +252,22 @@ for (const theme of ["dark", "light"] as const) {
       expect.soft(card.pixels.surface.medianBrightness - panel.pixels.surface.medianBrightness, "light card minus panel").toBeGreaterThanOrEqual(4);
       expect.soft(preview.pixels.surface.medianBrightness - panel.pixels.surface.medianBrightness, "light preview minus panel").toBeGreaterThanOrEqual(4);
     }
+    // The Library opens an instance in the sliding drawer (FX-14), so the
+    // detail is read once the drawer and its content have come to rest.
+    const settledDetail = async () => {
+      await expect(page.locator(".vx-detail-workspace")).toHaveCSS("opacity", "1");
+      await page.locator(".vx-detail-drawer").evaluate(drawer => Promise.all(
+        [drawer, ...drawer.querySelectorAll(".vx-detail-workspace")].flatMap(element => element.getAnimations())
+          .map(animation => animation.finished)));
+    };
     await navigate(page, "library");
     await page.locator('.vx-instance-card[data-instance-id="fixture-world"] .vx-instance-card__select').click();
-    await expect(page.locator(".vx-detail-workspace")).toHaveCSS("opacity", "1");
+    await settledDetail();
     await capture("instance-detail", ".vx-detail-workspace");
     await page.locator(".vx-detail-header > button").first().click();
     await expect(page.locator(".vx-library-page")).toBeVisible();
     await page.locator('.vx-instance-card[data-instance-id="fixture-world-002"] .vx-instance-card__select').click();
-    await expect(page.locator(".vx-detail-workspace")).toHaveCSS("opacity", "1");
+    await settledDetail();
     await capture("second-instance-detail", ".vx-detail-workspace");
     await writeFile(info.outputPath("reading-surfaces.json"), JSON.stringify({ theme, rows,
       method: "Fixed 6x6 geometric patches; reject text/control/media overlap and DOM occlusion before reading pixels. No brightness-based candidate selection, recoloring or hidden content.",

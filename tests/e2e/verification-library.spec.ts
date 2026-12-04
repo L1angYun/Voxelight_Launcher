@@ -225,7 +225,8 @@ nativeTest("R2-26 common names fit their actual scroll box without line-clamp hi
 
 nativeTest("R2-12 the instance tile keeps its palette through the library drill", async ({ page }, info) => {
   await prepare(page); await navigate(page, "library");
-  const read = () => page.locator('.vx-instance-identity[data-identity="fixture-world"]').evaluate(element => {
+  // The card stays mounted behind the instance drawer, so each read names its own copy.
+  const read = (scope: string) => page.locator(scope + ' .vx-instance-identity[data-identity="fixture-world"]').evaluate(element => {
     const tile = element.querySelector(".vx-instance-icon-tile");
     return {
       family: tile?.getAttribute("data-family"),
@@ -233,7 +234,10 @@ nativeTest("R2-12 the instance tile keeps its palette through the library drill"
       key: element.getAttribute("data-layout-id"),
     };
   });
-  const card = await read(); await openFirstInstance(page); const detail = await read();
+  const card = await read('article[data-instance-id="fixture-world"]'); await openFirstInstance(page);
+  const detail = await read(".vx-detail-drawer .vx-detail-header");
+  // The background card keeps the same tile while the drawer shows it.
+  expect(await read('article[data-instance-id="fixture-world"]')).toEqual(card);
   await writeFile(info.outputPath("identity-resolved-color.json"), JSON.stringify({ card, detail }, null, 2));
   expect(card.family).toBe("vanilla");
   expect(new Set(card.fills).size).toBeGreaterThan(1);
