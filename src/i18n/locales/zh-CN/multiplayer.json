@@ -23,6 +23,10 @@
   "joinWorld": "加入世界",
   "players": "{{online}} / {{max}} 人",
   "latency": "{{value}} ms",
+  "radarTitle": "延迟概览",
+  "radarIdleHint": "查询服务器状态以探测延迟",
+  "nodeOffline": "离线",
+  "nodeUnknown": "未查询",
   "status": {
     "unknown": "尚未查询",
     "online": "在线",

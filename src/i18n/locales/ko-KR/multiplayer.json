@@ -23,6 +23,10 @@
   "joinWorld": "월드 접속",
   "players": "{{online}} / {{max}}명",
   "latency": "{{value}} ms",
+  "radarTitle": "지연 시간 개요",
+  "radarIdleHint": "서버 상태를 확인해 지연 시간을 측정하세요",
+  "nodeOffline": "오프라인",
+  "nodeUnknown": "미확인",
   "status": {
     "unknown": "확인 안 됨",
     "online": "온라인",

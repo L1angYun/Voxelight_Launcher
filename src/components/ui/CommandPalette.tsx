@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { Dialog } from "./Dialog";
+import "./fluted-surface.css";
 import "./command-palette.css";
 
 export interface CommandPaletteItem {
@@ -145,6 +146,7 @@ export function CommandPalette({
       closeLabel={closeLabel}
       className="vx-command-palette"
     >
+      <span className="vx-fluted-band" aria-hidden="true" />
       <div className="vx-command-palette__body">
         <input
           ref={inputRef}

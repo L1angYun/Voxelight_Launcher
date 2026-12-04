@@ -1,7 +1,14 @@
 /* P25: Tracing-paper multi-instance comparison table with baseline pinning and dotted diff marks. */
 @layer primitives {
 .vx-compare-dialog {
+  isolation: isolate;
   width: min(var(--dialog-width-xl), calc(100vw - var(--space-6)));
+}
+
+.vx-compare-dialog .vx-dialog__header,
+.vx-compare-sheet {
+  position: relative;
+  z-index: 1;
 }
 
 .vx-compare-sheet {

@@ -23,6 +23,10 @@
   "joinWorld": "Join world",
   "players": "{{online}} / {{max}} players",
   "latency": "{{value}} ms",
+  "radarTitle": "Latency overview",
+  "radarIdleHint": "Check status on a server to probe latency",
+  "nodeOffline": "Offline",
+  "nodeUnknown": "Unchecked",
   "status": {
     "unknown": "Not checked",
     "online": "Online",

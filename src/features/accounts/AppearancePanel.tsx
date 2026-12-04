@@ -16,6 +16,7 @@ import { Select } from "../../components/ui/Select";
 import { Segmented } from "../../components/ui/Segmented";
 import { SectionPanel } from "../../components/ui/SectionPanel";
 import { LoadingStatus } from "../../components/ui/LoadingStatus";
+import { SkinPedestal } from "../../components/ui/SkinPedestal";
 import { LatticePlaceholder } from "../../visual/lattice/LatticePlaceholder";
 import { accountErrorCodeText, accountErrorText } from "./utils";
 import { MOTION } from "../../design/motion";
@@ -270,6 +271,7 @@ export function AppearancePanel({
         <div className="vx-appearance-preview__viewport" data-lighting={lighting} data-has-skin={Boolean(currentSkin)}>
           {currentSkin ? (
             <>
+              <SkinPedestal lighting={lighting} rotating={rotating && tier === "full"} />
               <CharacterCanvas
                 deferMs={tier === "none" ? 0 : MOTION.delay.characterMs}
                 skinUrl={currentSkin}

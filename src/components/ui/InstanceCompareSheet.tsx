@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Check } from "lucide-react";
 import { Dialog } from "./Dialog";
+import "./fluted-surface.css";
 import "./instance-compare-sheet.css";
 
 export type CompareFieldKey = "version" | "loader" | "playtime" | "lastPlayed" | "memory";
@@ -133,6 +134,7 @@ export function InstanceCompareSheet({
       closeLabel={closeLabel}
       className="vx-compare-dialog"
     >
+      <span className="vx-fluted-band" aria-hidden="true" />
       <div className="vx-compare-sheet">
         <p className="vx-compare-hint">{selectHint}</p>
         <div className="vx-compare-picker">

@@ -1,0 +1,313 @@
+@layer primitives {
+.vx-latency-radar {
+  min-width: 0;
+  overflow: hidden;
+  margin-bottom: var(--space-4);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-panel);
+}
+
+.vx-latency-radar[data-state="idle"] {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-height: var(--row-md);
+  padding: var(--space-2) var(--space-4);
+}
+
+.vx-latency-radar[data-state="active"] {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+}
+
+.vx-latency-radar__header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.vx-latency-radar__title {
+  margin: 0;
+  flex: 0 0 auto;
+  color: var(--text-primary);
+  font: var(--type-body-strong);
+}
+
+.vx-latency-radar__legend {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary);
+  font: var(--type-meta);
+  font-variant-numeric: tabular-nums;
+}
+
+.vx-latency-radar__idle-hint {
+  margin: 0;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary);
+  font: var(--type-meta);
+}
+
+.vx-latency-radar__idle-strip {
+  flex: 0 0 auto;
+  width: 72px;
+  height: 16px;
+  background-image: radial-gradient(circle, var(--lattice-dot-color) 1px, transparent 1.5px);
+  background-size: var(--lattice-pitch-card) var(--lattice-pitch-card);
+}
+
+.vx-latency-radar__stage {
+  position: relative;
+  height: 104px;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  background-color: var(--surface-sunken);
+  background-image: radial-gradient(circle, var(--lattice-dot-color) 1px, transparent 1.5px);
+  background-size: var(--lattice-pitch-card) var(--lattice-pitch-card);
+}
+
+.vx-latency-radar__grid {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.vx-latency-radar__arc {
+  fill: none;
+  stroke: var(--border-strong);
+  stroke-width: 1;
+  stroke-dasharray: 2 3;
+}
+
+.vx-latency-radar__arc[data-state="good"] {
+  stroke: var(--success-border);
+}
+
+.vx-latency-radar__arc[data-state="slow"] {
+  stroke: var(--warning-border);
+}
+
+.vx-latency-radar__arc[data-state="offline"] {
+  stroke: var(--warning-border);
+  stroke-dasharray: 2 4;
+}
+
+.vx-latency-radar__arc[data-state="unknown"] {
+  stroke: var(--border-strong);
+}
+
+.vx-latency-radar__hub {
+  fill: var(--text-secondary);
+}
+
+.vx-latency-radar__sweep {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  width: 25%;
+  pointer-events: none;
+  background: linear-gradient(90deg, transparent, var(--fill-selected), transparent);
+  opacity: 0;
+}
+
+.vx-latency-radar__sweep[data-sweeping="true"] {
+  animation: vx-radar-sweep var(--duration-sweep) var(--ease-out) 1;
+}
+
+@keyframes vx-radar-sweep {
+  0% {
+    transform: translateX(-100%);
+    opacity: 0;
+  }
+  20% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateX(400%);
+    opacity: 0;
+  }
+}
+
+.vx-latency-radar__nodes {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.vx-latency-radar__node {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  max-width: calc(100% / var(--vx-radar-count, 1) - var(--space-2));
+  padding: var(--space-half) var(--space-2);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface-panel);
+  color: var(--text-primary);
+  font: var(--type-meta);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.vx-latency-radar__node:hover {
+  background: var(--fill-hover);
+  border-color: var(--border-strong);
+}
+
+.vx-latency-radar__node[aria-pressed="true"] {
+  background: var(--fill-selected);
+  border-color: var(--border-control);
+}
+
+.vx-latency-radar__name {
+  max-width: 84px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-primary);
+}
+
+.vx-latency-radar__metric {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  color: var(--text-secondary);
+}
+
+.vx-latency-radar__dot {
+  width: 6px;
+  height: 6px;
+  flex: 0 0 auto;
+  border-radius: 0;
+  background: var(--text-tertiary);
+}
+
+.vx-latency-radar__dot[data-state="good"] {
+  background: var(--success);
+}
+
+.vx-latency-radar__dot[data-state="slow"] {
+  background: var(--warning);
+}
+
+.vx-latency-radar__dot[data-state="offline"] {
+  background: transparent;
+  box-shadow: inset 0 0 0 2px var(--warning);
+}
+
+.vx-latency-radar__dot[data-state="unknown"] {
+  background: var(--text-tertiary);
+  transform: rotate(45deg) scale(.8);
+}
+
+.vx-latency-radar__hc-list {
+  display: none;
+}
+
+.vx-latency-radar__hc-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-panel);
+  color: var(--text-primary);
+  font: var(--type-meta);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.vx-latency-radar__hc-chip:hover {
+  background: var(--fill-hover);
+}
+
+.vx-latency-radar__hc-chip[aria-pressed="true"] {
+  background: var(--fill-selected);
+  border-color: var(--border-control);
+}
+}
+
+@layer overrides {
+[data-effects="lite"] .vx-latency-radar__sweep,
+[data-reduced-motion="true"] .vx-latency-radar__sweep,
+[data-reduced-transparency="true"] .vx-latency-radar__sweep {
+  display: none;
+  animation: none;
+}
+
+[data-high-contrast="true"] .vx-latency-radar__stage,
+[data-high-contrast="true"] .vx-latency-radar__idle-strip {
+  display: none;
+}
+
+[data-high-contrast="true"] .vx-latency-radar__hc-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+[data-high-contrast="true"] .vx-latency-radar__hc-chip[aria-pressed="true"] {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-offset-inset);
+  border-color: var(--text-primary);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vx-latency-radar__sweep {
+    display: none;
+    animation: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .vx-latency-radar {
+    background: Canvas;
+    color: CanvasText;
+    border-color: CanvasText;
+  }
+
+  .vx-latency-radar__stage,
+  .vx-latency-radar__idle-strip {
+    display: none;
+  }
+
+  .vx-latency-radar__hc-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+  }
+
+  .vx-latency-radar__hc-chip {
+    background: Canvas;
+    color: CanvasText;
+    border-color: CanvasText;
+  }
+
+  .vx-latency-radar__hc-chip[aria-pressed="true"] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+
+  .vx-latency-radar__dot {
+    border: 1px solid CanvasText;
+  }
+}
+}

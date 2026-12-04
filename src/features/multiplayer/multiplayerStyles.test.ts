@@ -97,10 +97,32 @@ describe("multiplayer stylesheet", () => {
     expect(declarations(".vx-server-address-state[data-state='offline']").get("background")).toBe("transparent");
   });
 
-  it("marks a slow server with the warning pixel and retires the latency radar", () => {
-    expect(declarations(".vx-server-address-state[data-state='good']").get("background")).toBe("var(--success)");
-    expect(declarations(".vx-server-address-state[data-state='slow']").get("background")).toBe("var(--warning)");
-    expect(declarations(".vx-server-address-state[data-state='unknown']").get("transform")).toContain("rotate(45deg)");
+  it("aligns the 4-state server markers with latency-radar.css and uses --duration-sweep", () => {
+    const radarCss = readFileSync("src/components/ui/latency-radar.css", "utf8");
+    const radarSheet = parse(radarCss);
+    const radarDecls = (selector: string): Map<string, string> => {
+      const found = new Map<string, string>();
+      radarSheet.walkRules((rule: Rule) => {
+        if (!rule.selectors.map(item => item.replace(/\s+/g, " ").trim()).includes(selector)) return;
+        rule.walkDecls(declaration => { found.set(declaration.prop, declaration.value); });
+      });
+      return found;
+    };
+
+    for (const state of ["good", "slow", "offline", "unknown"]) {
+      const railDecl = declarations(`.vx-server-address-state[data-state='${state}']`);
+      const dotDecl = radarDecls(`.vx-latency-radar__dot[data-state="${state}"]`);
+      expect(dotDecl.get("background"), state).toBe(railDecl.get("background"));
+      if (railDecl.has("transform")) {
+        expect(dotDecl.get("transform"), state).toBe(railDecl.get("transform"));
+      }
+      if (railDecl.has("box-shadow")) {
+        expect(dotDecl.get("box-shadow"), state).toBe(railDecl.get("box-shadow"));
+      }
+    }
+
+    expect(radarCss).toContain("--duration-sweep");
+    expect(radarCss).not.toContain('data-motion="static"');
     expect(css).not.toMatch(/\.vx-latency-radar/);
   });
 

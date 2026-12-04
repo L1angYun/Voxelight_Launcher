@@ -430,16 +430,31 @@ describe("multiplayer", () => {
     expect(mockLauncher.launchMultiplayer).toHaveBeenCalledWith("version-1.21.1", "play.example.invalid:25565");
   });
 
-  it("shows the queried latency on the saved-server rail in place of the retired radar", async () => {
+  it("shows the latency radar in idle until queried, then transitions to active and selects nodes", async () => {
+    servers = [
+      { index: 0, name: "Fixture server", address: "play.example.invalid:25565", hideAddress: false, snapshot: "fixture-0" },
+      { index: 1, name: "Second server", address: "second.example.invalid:25565", hideAddress: false, snapshot: "fixture-1" },
+    ];
     await render();
     const rail = container.querySelector<HTMLButtonElement>(".vx-server-addresses button")!;
     // An unchecked row shows no number and reserves no room for one.
     expect(rail.querySelector(".vx-server-address-latency__value")).toBeNull();
     expect(rail.textContent).not.toContain("42 ms");
+    const radar = container.querySelector<HTMLElement>(".vx-latency-radar")!;
+    expect(radar.dataset.state).toBe("idle");
+
     await click("Check status", container.querySelector('[data-server-address="play.example.invalid:25565"]')!);
     expect(rail.textContent).toContain("42 ms");
     expect(rail.querySelector(".vx-server-address-state")?.getAttribute("data-state")).toBe("good");
-    expect(container.querySelector(".vx-latency-radar")).toBeNull();
+    expect(radar.dataset.state).toBe("active");
+    expect(radar.textContent).toContain("Fixture server");
+    expect(radar.textContent).toContain("42 ms");
+    expect(radar.querySelector('.vx-latency-radar__dot[data-state="good"]')).not.toBeNull();
+
+    const nodes = radar.querySelectorAll<HTMLButtonElement>("button.vx-latency-radar__node");
+    expect(nodes).toHaveLength(2);
+    await act(async () => nodes[1].click());
+    expect(container.querySelector('[data-server-address="second.example.invalid:25565"]')).not.toBeNull();
   });
 
   it("adds and removes servers with a confirmation and the existing backup flow", async () => {

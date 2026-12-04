@@ -69,6 +69,7 @@
 .vx-managed-create h2 { grid-column: 1 / -1; margin: 0; color: var(--text-primary); font: var(--type-section); }
 .vx-managed-create > p { margin: 0; color: var(--text-secondary); font: var(--type-control); }
 
+.vx-server-list-page { min-width: 0; }
 .vx-server-browser { display: grid; grid-template-columns: var(--rail-w) minmax(0, 1fr); gap: var(--space-5); align-items: start; }
 .vx-server-inventory {
   display: grid;
