@@ -11,6 +11,7 @@ import {
 import type { Config, EffectsLevel, SystemAppearance } from "../lib/launcher";
 import { buildAccentScale, DEFAULT_ACCENT, type AccentScale } from "../design/accent";
 import { runThemeWaveTransition } from "../design/themeTransition";
+import { resolveMotionTier } from "../design/motion";
 
 export const defaultSystemAppearance: SystemAppearance = {
   accentColor: DEFAULT_ACCENT,
@@ -104,6 +105,7 @@ export function AppearanceProvider({
   const reducedTransparency =
     reducedTransparencyMedia || !systemAppearance.advancedEffectsEnabled;
   const highContrast = forcedColors || moreContrast;
+  const { tier } = resolveMotionTier({ effects: config.effects, reducedMotion, reducedTransparency, highContrast });
   // "voxelight" is a legacy source from configurations written before the
   // brand accent was removed. It follows the system now instead of falling
   // back to the old green.
@@ -120,10 +122,10 @@ export function AppearanceProvider({
       runThemeWaveTransition({
         apply,
         origin,
-        enabled: config.effects === "full" && !reducedMotion && !highContrast && !reducedTransparency,
+        enabled: tier === "full",
       });
     },
-    [config.effects, highContrast, reducedMotion, reducedTransparency],
+    [tier],
   );
   const value: AppearanceContextValue = {
     resolvedTheme,
@@ -147,6 +149,7 @@ export function AppearanceProvider({
     root.dataset.reducedMotion = String(reducedMotion);
     root.dataset.reducedTransparency = String(reducedTransparency);
     root.dataset.highContrast = String(highContrast);
+    root.dataset.motionTier = tier;
     root.dataset.accentSource = config.accentSource;
     root.style.setProperty("--accent", accentScale.base);
     root.style.setProperty("--accent-hover", accentScale.hover);
@@ -156,7 +159,24 @@ export function AppearanceProvider({
     root.style.setProperty("--accent-foreground", accentScale.foreground);
     root.style.setProperty("--accent-ink", accentScale.ink);
     root.style.setProperty("--accent-indicator", accentScale.indicator);
-  }, [accentScale, config.accentSource, config.effects, highContrast, reducedMotion, reducedTransparency, resolvedTheme]);
+  }, [accentScale, config.accentSource, config.effects, highContrast, reducedMotion, reducedTransparency, resolvedTheme, tier]);
+
+  // --dpr feeds the DPR-snapped lattice pitches in tokens.css. It is written once, then
+  // again only when the window moves to a display of another scale: a query for the
+  // current resolution stops matching then, and the listener moves to the new one.
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    let media: MediaQueryList | undefined;
+    const update = () => {
+      media?.removeEventListener?.("change", update);
+      const dpr = window.devicePixelRatio || 1;
+      root.style.setProperty("--dpr", String(dpr));
+      media = window.matchMedia?.(`(resolution: ${dpr}dppx)`);
+      media?.addEventListener?.("change", update);
+    };
+    update();
+    return () => media?.removeEventListener?.("change", update);
+  }, []);
 
   return <AppearanceContext.Provider value={value}>{children}</AppearanceContext.Provider>;
 }

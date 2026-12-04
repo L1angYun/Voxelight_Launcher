@@ -88,7 +88,8 @@ describe("AnchoredListbox option icon sizing", () => {
   it("matches the instance icon to the option icon column", () => {
     const option = declarationsFor("src/components/ui/AnchoredListbox.css", '.vx-select__option[data-has-icon="true"]');
     const icon = declarationsFor("src/components/instance-icon.css", ".vx-instance-icon");
-    expect(option["grid-template-columns"]).toMatch(/^var\(--icon-lg,/);
+    // DL-01 token hygiene: --icon-lg is always defined, so the column carries no fallback.
+    expect(option["grid-template-columns"]).toMatch(/^var\(--icon-lg\) /);
     expect(icon.width).toBe("var(--icon-lg)");
     expect(icon.height).toBe("var(--icon-lg)");
   });

@@ -20,8 +20,8 @@
   background-repeat: no-repeat;
   background-size: cover;
   pointer-events: none;
-  filter: blur(calc(var(--background-blur-px, 8) * 1px));
-  transform: scale(calc(1 + var(--background-blur-px, 8) / 400));
+  filter: blur(calc(var(--background-blur-px) * 1px));
+  transform: scale(calc(1 + var(--background-blur-px) / 400));
   transform-origin: center;
 }
 /* Outgoing photo fades out over the newly loaded image without unmounting the
@@ -51,8 +51,8 @@
       color-mix(in srgb, var(--world-ink) 14%, transparent) 66%,
       transparent 88%),
     linear-gradient(
-      color-mix(in srgb, var(--world-ink) calc(var(--background-dim, .35) * 100%), transparent),
-      color-mix(in srgb, var(--world-ink) calc(var(--background-dim, .35) * 100%), transparent));
+      color-mix(in srgb, var(--world-ink) calc(var(--background-dim) * 100%), transparent),
+      color-mix(in srgb, var(--world-ink) calc(var(--background-dim) * 100%), transparent));
 }
 /* Hide the paused world scene when a custom background is active so Layer 3
    does not cover Layer 1 or Layer 2. */
@@ -76,10 +76,10 @@
 }
 @keyframes vx-app-background-drift {
   from {
-    transform: scale(calc(1.04 + var(--background-blur-px, 8) / 400)) translate3d(-1.2%, -0.8%, 0);
+    transform: scale(calc(1.04 + var(--background-blur-px) / 400)) translate3d(-1.2%, -0.8%, 0);
   }
   to {
-    transform: scale(calc(1.04 + var(--background-blur-px, 8) / 400)) translate3d(1.2%, 0.8%, 0);
+    transform: scale(calc(1.04 + var(--background-blur-px) / 400)) translate3d(1.2%, 0.8%, 0);
   }
 }
 }

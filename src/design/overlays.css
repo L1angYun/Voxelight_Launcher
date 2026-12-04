@@ -1,0 +1,83 @@
+/* Overlay primitives: the dialog and the toast. They sit in the primitives
+   layer (not base), so the dialog heading and toast bar win over page-level
+   heading rules by specificity instead of by mount position. */
+@layer primitives {
+.vx-dialog {
+  --dialog-tucked: translateY(var(--overlay-offset)) scale(var(--overlay-scale));
+  width: min(var(--dialog-width), calc(100vw - var(--space-6)));
+  max-height: min(760px, calc(100vh - var(--space-7)));
+  padding: var(--space-5);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--surface-overlay);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-5);
+  opacity: 0;
+  transform: var(--dialog-tucked);
+  transition: opacity var(--duration-exit) var(--ease-exit), transform var(--duration-exit) var(--ease-exit), display var(--duration-exit) var(--ease-exit) allow-discrete, overlay var(--duration-exit) var(--ease-exit) allow-discrete;
+}
+.vx-dialog[open] { opacity: 1; transform: none; transition-duration: var(--duration-normal); transition-timing-function: var(--ease-out); }
+.vx-dialog::backdrop {
+  /* The resting scrim owns the blur; only its opacity animates, so Chromium
+     never drops the blur on the first exit frame. */
+  background: var(--scrim-soft);
+  backdrop-filter: blur(12px);
+  opacity: 0;
+  transition: opacity var(--duration-exit) var(--ease-exit), display var(--duration-exit) var(--ease-exit) allow-discrete, overlay var(--duration-exit) var(--ease-exit) allow-discrete;
+}
+.vx-dialog[open]::backdrop { opacity: 1; transition-duration: var(--duration-normal); transition-timing-function: var(--ease-out); }
+@starting-style {
+  .vx-dialog[open] { opacity: 0; transform: var(--dialog-tucked); }
+  .vx-dialog[open]::backdrop { opacity: 0; }
+}
+/* The fade tier keeps the dialog in place and only fades it. */
+:root[data-motion-tier="fade"] .vx-dialog { --dialog-tucked: none; }
+.vx-dialog__header { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-4); }
+/* Two classes keep the dialog title at the title step wherever the dialog is
+   mounted, including inside a page shell that sizes its own h2 headings. */
+.vx-dialog .vx-dialog__header h2 { margin: 0; font: var(--type-title); }
+/* The heading takes initial focus for screen readers; it is not interactive. */
+.vx-dialog__header h2:focus { outline: none; box-shadow: none; }
+.vx-dialog__header p { max-inline-size: var(--measure-prose); margin: var(--space-2) 0 0; color: var(--text-secondary); font: var(--type-body); }
+/* A 32px close button centred on the first title line. */
+.vx-dialog__header [data-dialog-close] {
+  width: var(--control-sm);
+  height: var(--control-sm);
+  min-height: var(--control-sm);
+  margin-block-start: calc((var(--lh-title) - var(--control-sm)) / 2);
+}
+.vx-dialog__body { margin-top: var(--gap-group); overflow: auto; }
+.vx-dialog__footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-2); margin-top: var(--space-5); }
+
+.vx-toast-host { position: fixed; z-index: var(--z-toast); top: calc(var(--shell-height) + var(--space-3)); right: var(--space-5); bottom: auto; max-width: calc(100vw - var(--space-7)); pointer-events: none; }
+/* Over a dialog or drawer the top right holds its close button, so toasts there sit bottom right. */
+dialog .vx-toast-host { top: auto; bottom: var(--space-5); }
+.vx-toast-host .vx-toast { pointer-events: auto; }
+/* Floating E3 notification: 3px semantic starter bar + 16px semantic icon. */
+.vx-toast {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  max-width: min(520px, calc(100vw - var(--space-6)));
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border-subtle);
+  border-inline-start: 3px solid var(--info);
+  border-radius: var(--radius-md);
+  background: var(--surface-overlay);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-3);
+  font: var(--type-body);
+}
+.vx-toast--info { border-inline-start-color: var(--info); }
+.vx-toast--success { border-inline-start-color: var(--success); }
+.vx-toast--warning { border-inline-start-color: var(--warning); }
+.vx-toast--error { border-inline-start-color: var(--danger); }
+.vx-toast__icon { display: inline-flex; flex: none; }
+.vx-toast--info .vx-toast__icon { color: var(--info); }
+.vx-toast--success .vx-toast__icon { color: var(--success); }
+.vx-toast--warning .vx-toast__icon { color: var(--warning); }
+.vx-toast--error .vx-toast__icon { color: var(--danger); }
+.vx-toast__body { flex: 1 1 auto; min-width: 0; color: var(--text-primary); overflow-wrap: anywhere; }
+/* The legacy ToastRegion renders an unclassed message span; keep it flexible. */
+.vx-toast > span:not([class]) { flex: 1 1 auto; min-width: 0; }
+}

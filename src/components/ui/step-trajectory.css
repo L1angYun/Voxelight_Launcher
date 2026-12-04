@@ -15,6 +15,7 @@
   column-gap: var(--space-2);
   padding: 0;
   font-size: var(--text-caption);
+  line-height: var(--lh-caption);
 }
 
 .vx-step-trajectory__rail {
@@ -130,6 +131,7 @@
   gap: var(--space-1);
   color: var(--text-secondary);
   font-size: var(--text-caption);
+  line-height: var(--lh-caption);
 }
 
 .vx-step-trajectory__status[data-step-status="ok"] {
@@ -155,7 +157,7 @@
 
 .vx-step-trajectory__summary {
   color: var(--text-secondary);
-  line-height: var(--leading-snug);
+  line-height: var(--lh-caption);
   overflow-wrap: anywhere;
 }
 

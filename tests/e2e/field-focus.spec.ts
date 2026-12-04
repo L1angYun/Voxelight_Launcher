@@ -77,10 +77,16 @@ for (const mode of ["full", "lite", "reduced"] as const) test(`create ${mode}: c
     document.body.append(probe);
     const indicator = getComputedStyle(probe).color; probe.remove();
     const bounds = surface.getBoundingClientRect(), clipBounds = clip.getBoundingClientRect(), style = getComputedStyle(surface);
-    const shadow = /^(rgba?\([^)]*\)) 0px 0px 0px (\d+(?:\.\d+)?)px$/.exec(style.boxShadow);
+    // The first layer is the 1px indicator ring; the field-mode contrast halo
+    // (DL-01, transparent in Lite) follows it under the ring.
+    const layers = style.boxShadow.split(/,(?![^(]*\))/).map(layer => layer.trim());
+    const spreadOf = (layer: string | undefined) => /^(rgba?\([^)]*\)) 0px 0px 0px (\d+(?:\.\d+)?)px$/.exec(layer ?? "");
+    const shadow = spreadOf(layers[0]);
     const spread = shadow ? parseFloat(shadow[2]) : 0;
+    const halo = layers.slice(1).map(spreadOf);
+    const haloSpread = halo.length === 1 && halo[0] ? parseFloat(halo[0][2]) : null;
     // Outer extent of whatever paints outside the surface box.
-    const ring = Math.max(spread, parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset));
+    const ring = Math.max(spread, haloSpread ?? 0, parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset));
     const clippingAncestors = [];
     for (let parent = surface.parentElement; parent; parent = parent.parentElement) {
       const css = getComputedStyle(parent), rect = parent.getBoundingClientRect();
@@ -89,7 +95,7 @@ for (const mode of ["full", "lite", "reduced"] as const) test(`create ${mode}: c
       if (["hidden", "auto", "scroll", "clip"].includes(css.overflowY)) clearance.push(bounds.top - rect.top, rect.bottom - bounds.bottom);
       if (clearance.length) clippingAncestors.push({ className: parent.className, clearance });
     }
-    return { indicator, boxShadow: style.boxShadow, shadowColor: shadow?.[1] ?? null, spread,
+    return { indicator, boxShadow: style.boxShadow, shadowColor: shadow?.[1] ?? null, spread, haloSpread,
       borderStyle: style.borderTopStyle, borderWidth: style.borderTopWidth, borderColor: style.borderTopColor,
       width: parseFloat(style.borderTopWidth) + spread + "px",
       outline: { style: style.outlineStyle, width: style.outlineWidth, offset: style.outlineOffset, color: style.outlineColor }, ring,
@@ -108,7 +114,9 @@ for (const mode of ["full", "lite", "reduced"] as const) test(`create ${mode}: c
   // One visible 2px ring: the 1px indicator border and the 1px field shadow.
   expect.soft(focus.width).toBe("2px");
   expect.soft(focus.outline).toEqual({ style: "solid", width: "2px", offset: "-2px", color: "rgba(0, 0, 0, 0)" });
-  expect.soft(focus.ring).toBe(1);
+  // The field halo runs 1px past that ring, so nothing may clip the outer 2px.
+  expect.soft(focus.haloSpread, "one field halo layer under the ring").toBe(2);
+  expect.soft(focus.ring).toBe(2);
   for (const clearance of focus.clearance) expect.soft(clearance).toBeGreaterThanOrEqual(focus.ring);
   for (const ancestor of focus.clippingAncestors) for (const clearance of ancestor.clearance)
     expect.soft(clearance, `Focus ring clipped by ${ancestor.className}`).toBeGreaterThanOrEqual(focus.ring);

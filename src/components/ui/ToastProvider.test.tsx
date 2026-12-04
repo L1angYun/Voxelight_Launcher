@@ -194,7 +194,7 @@ it("keeps a Lite notification still on entry", async () => {
 });
 it("anchors the notification host to the top-right under the window chrome", () => {
   const declarations: Record<string, string> = {};
-  parse(readFileSync("src/design/surfaces.css", "utf8")).walkRules((rule) => {
+  parse(readFileSync("src/design/overlays.css", "utf8")).walkRules((rule) => {
     // Read the base placement, not a media-query variant of it.
     if (rule.parent?.type === "atrule" && (rule.parent as AtRule).name === "media") return;
     if (!rule.selectors.some(selector => selector.trim() === ".vx-toast-host")) return;

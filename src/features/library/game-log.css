@@ -61,7 +61,7 @@
     background: var(--danger-soft);
   }
   .vx-game-log__level[data-level="warn"] {
-    color: var(--warning-on-soft, var(--warning));
+    color: var(--warning-on-soft);
     background: var(--warning-soft);
   }
   .vx-game-log__level[data-level="info"] {

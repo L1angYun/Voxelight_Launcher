@@ -71,21 +71,21 @@
   position: absolute;
   inset: -96px;
   pointer-events: none;
-  filter: blur(var(--ambient-static-blur, 68px));
+  filter: blur(var(--ambient-static-blur));
   opacity: var(--ambient-intensity);
   background:
-    radial-gradient(ellipse 72% 62% at 22% 28%, color-mix(in srgb, var(--ambient-color-0) calc(var(--ambient-peak-0, .66) * 100%), transparent) 0%, color-mix(in srgb, var(--ambient-color-0) calc(var(--ambient-peak-0, .66) * 65%), transparent) 38%, transparent 76%),
-    radial-gradient(ellipse 62% 54% at var(--ambient-anchor-1, 78% 24%), color-mix(in srgb, var(--ambient-color-1) calc(var(--ambient-peak-1, .54) * 100%), transparent) 0%, color-mix(in srgb, var(--ambient-color-1) calc(var(--ambient-peak-1, .54) * 65%), transparent) 38%, transparent 76%),
-    radial-gradient(ellipse 58% 50% at 72% 76%, color-mix(in srgb, var(--ambient-color-2) calc(var(--ambient-peak-2, .46) * 100%), transparent) 0%, color-mix(in srgb, var(--ambient-color-2) calc(var(--ambient-peak-2, .46) * 65%), transparent) 38%, transparent 76%);
+    radial-gradient(ellipse 72% 62% at 22% 28%, color-mix(in srgb, var(--ambient-color-0) calc(var(--ambient-peak-0) * 100%), transparent) 0%, color-mix(in srgb, var(--ambient-color-0) calc(var(--ambient-peak-0) * 65%), transparent) 38%, transparent 76%),
+    radial-gradient(ellipse 62% 54% at var(--ambient-anchor-1), color-mix(in srgb, var(--ambient-color-1) calc(var(--ambient-peak-1) * 100%), transparent) 0%, color-mix(in srgb, var(--ambient-color-1) calc(var(--ambient-peak-1) * 65%), transparent) 38%, transparent 76%),
+    radial-gradient(ellipse 58% 50% at 72% 76%, color-mix(in srgb, var(--ambient-color-2) calc(var(--ambient-peak-2) * 100%), transparent) 0%, color-mix(in srgb, var(--ambient-color-2) calc(var(--ambient-peak-2) * 65%), transparent) 38%, transparent 76%);
 }
 
 @media (min-width: 1200px) {
   .vx-ambient__static {
     background:
-      radial-gradient(ellipse 72% 62% at 22% 28%, color-mix(in srgb, var(--ambient-color-0) calc(var(--ambient-peak-0, .66) * 100%), transparent) 0%, color-mix(in srgb, var(--ambient-color-0) calc(var(--ambient-peak-0, .66) * 65%), transparent) 38%, transparent 76%),
-      radial-gradient(ellipse 62% 54% at var(--ambient-anchor-1, 78% 24%), color-mix(in srgb, var(--ambient-color-1) calc(var(--ambient-peak-1, .54) * 100%), transparent) 0%, color-mix(in srgb, var(--ambient-color-1) calc(var(--ambient-peak-1, .54) * 65%), transparent) 38%, transparent 76%),
-      radial-gradient(ellipse 58% 50% at 72% 76%, color-mix(in srgb, var(--ambient-color-2) calc(var(--ambient-peak-2, .46) * 100%), transparent) 0%, color-mix(in srgb, var(--ambient-color-2) calc(var(--ambient-peak-2, .46) * 65%), transparent) 38%, transparent 76%),
-      radial-gradient(ellipse 52% 46% at 28% 78%, color-mix(in srgb, var(--ambient-color-3) calc(var(--ambient-peak-3, .40) * 100%), transparent) 0%, color-mix(in srgb, var(--ambient-color-3) calc(var(--ambient-peak-3, .40) * 65%), transparent) 38%, transparent 76%);
+      radial-gradient(ellipse 72% 62% at 22% 28%, color-mix(in srgb, var(--ambient-color-0) calc(var(--ambient-peak-0) * 100%), transparent) 0%, color-mix(in srgb, var(--ambient-color-0) calc(var(--ambient-peak-0) * 65%), transparent) 38%, transparent 76%),
+      radial-gradient(ellipse 62% 54% at var(--ambient-anchor-1), color-mix(in srgb, var(--ambient-color-1) calc(var(--ambient-peak-1) * 100%), transparent) 0%, color-mix(in srgb, var(--ambient-color-1) calc(var(--ambient-peak-1) * 65%), transparent) 38%, transparent 76%),
+      radial-gradient(ellipse 58% 50% at 72% 76%, color-mix(in srgb, var(--ambient-color-2) calc(var(--ambient-peak-2) * 100%), transparent) 0%, color-mix(in srgb, var(--ambient-color-2) calc(var(--ambient-peak-2) * 65%), transparent) 38%, transparent 76%),
+      radial-gradient(ellipse 52% 46% at 28% 78%, color-mix(in srgb, var(--ambient-color-3) calc(var(--ambient-peak-3) * 100%), transparent) 0%, color-mix(in srgb, var(--ambient-color-3) calc(var(--ambient-peak-3) * 65%), transparent) 38%, transparent 76%);
   }
 }
 

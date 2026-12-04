@@ -136,6 +136,42 @@ describe("first paint gating and window reveal", () => {
     expect(mocks.setFocus).toHaveBeenCalledTimes(1);
   });
 
+  it("holds the first non-intro reveal for the MiSans faces, 300 ms at most (DL-01)", async () => {
+    const load = vi.fn((_font: string) => new Promise<FontFace[]>(() => {}));
+    Object.defineProperty(document, "fonts", {
+      configurable: true,
+      value: { load, check: () => false, ready: new Promise(() => {}), addEventListener: vi.fn(), removeEventListener: vi.fn() },
+    });
+    const bootstrap = bootstrapPayload();
+    bootstrap.config.effects = "lite";
+    mocks.command.mockImplementation(async (name: string) => {
+      if (name === "get_system_appearance") {
+        return { accentColor: "#e66699", animationsEnabled: true, advancedEffectsEnabled: true, locale: "en-US" };
+      }
+      if (name === "bootstrap") return bootstrap;
+      if (name.includes("manifest")) return { latestRelease: "26.3", latestSnapshot: "26.3", versions: [] };
+      if (name === "list_running_games") return [];
+      return null;
+    });
+    try {
+      const { App } = await import("./App");
+      await act(async () => { root.render(<App />); });
+      expect(load.mock.calls.map(([font]) => font)).toEqual(['400 14px MiSans, "MiSans Latin"', '600 14px MiSans, "MiSans Latin"']);
+      expect(container.querySelector(".vx-floating-nav")).toBeNull();
+      expect(container.querySelector("main")).toBeNull();
+      expect(mocks.show).not.toHaveBeenCalled();
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(299); });
+      expect(container.querySelector(".vx-floating-nav")).toBeNull();
+      await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+      expect(container.querySelector(".vx-floating-nav")).not.toBeNull();
+      expect(container.querySelector("main")).not.toBeNull();
+      expect(mocks.show).toHaveBeenCalledTimes(1);
+    } finally {
+      delete (document as { fonts?: unknown }).fonts;
+    }
+  });
+
   it("reveals via the 1500 ms frontend fallback if appearance never resolves", async () => {
     const never = new Promise<SystemAppearance>(() => {});
     mocks.command.mockImplementation((name: string) => {

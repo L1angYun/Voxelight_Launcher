@@ -231,6 +231,10 @@ function shadowLayerAllowed(layer) {
   if (!value || value === "none") return true;
   if (/^var\(--(?:shadow|edge)-[\w-]+\)$/.test(value)) return true;
   if (/^var\(--(?:glass-edge|glass-rim-highlight|vx-lens-shadow|field-focus|accent-edge)\)$/.test(value)) return true;
+  // The focus halo (DL-01): a focused control composes its own shadow with the
+  // halo the shared :focus-visible rule hands it, and a no-op when unfocused.
+  if (/^var\(--(?:focus-halo(?:-[\w-]+)?|button-shadow)\)$/.test(value)) return true;
+  if (/^var\(--focus-halo-active,\s*var\(--shadow-none\)\)$/.test(value)) return true;
   if (/^inset\s+(?:(?:-?\d*\.?\d+px|0)\s+){2,4}var\(--(?:border|glass-control-boundary|accent|warning|danger|success|info|text)(?:-[\w-]+)?\)$/.test(value)) return true;
   if (/^0\s+(?:0\s+){1,2}(?:\d*\.?\d+px\s+)?var\(--(?:surface|accent|border)(?:-[\w-]+)?\)$/.test(value)) return true;
   return false;
@@ -290,15 +294,249 @@ function checkSpacing(declaration, filename, selectors) {
   });
 }
 
-export function inspectStylesheet(css, filename) {
+function insideLayer(node, layer) {
+  for (let owner = node.parent; owner; owner = owner.parent)
+    if (owner.type === "atrule" && owner.name === "layer" && owner.params.split(",").some(name => name.trim() === layer)) return true;
+  return false;
+}
+// R17 (DL-01): the base layer holds element resets only. A .vx- component rule
+// there loses to every primitive and feature rule whatever its specificity,
+// which is how the dialog title fell to 16px inside a page shell.
+function baseLayerComponentSelectors(rule) {
+  if (!insideLayer(rule, "base")) return [];
+  return (rule.selectors ?? []).filter(selector => /\.vx-[\w-]/.test(selector));
+}
+// R18 (DL-01, report mode): motion tiers have one source, data-motion-tier on
+// <html> and the tokens it zeroes. A rule outside tokens.css that keys a tier
+// input attribute and only changes transition, animation or will-change
+// duplicates that source. Existing blocks are recorded in the baseline and
+// migrate in DL-08; a new one fails. Scroll-driven animations keep their
+// explicit `animation: none`, because a zero duration cannot stop a timeline.
+// The degraded states that feed resolveMotionTier(); a positive state such as
+// [data-effects="full"] or :not([data-motion-tier="none"]) is a full-tier rule.
+const DEGRADED_STATE = /\[data-(?:(?:reduced-motion|high-contrast|reduced-transparency)=["']?true["']?|effects=["']?lite["']?|motion-tier=["']?(?:none|fade)["']?)\]/;
+const DEGRADED_STATE_ALL = new RegExp(DEGRADED_STATE.source, "g");
+const MOTION_ONLY_PROPERTY = /^(?:transition(?:-[\w-]+)?|animation(?:-[\w-]+)?|will-change)$/;
+function withoutNegations(selector) {
+  let result = "";
+  for (let at = 0; at < selector.length; at++) {
+    if (selector.startsWith(":not(", at)) {
+      let depth = 1;
+      for (at += 5; at < selector.length && depth; at++) {
+        if (selector[at] === "(") depth++;
+        else if (selector[at] === ")") depth--;
+      }
+      at--;
+      continue;
+    }
+    result += selector[at];
+  }
+  return result;
+}
+function keysDegradedState(selector) {
+  return DEGRADED_STATE.test(withoutNegations(selector));
+}
+function withoutTierAttributes(selector) {
+  return selector.replace(DEGRADED_STATE_ALL, "").replace(/(^|[\s>+~(,]):root(?=[\s>+~)]|$)/g, "$1").replace(/\s+/g, " ").trim();
+}
+// Classes on the subject compound of a selector, for example .vx-task-row in
+// `.vx-task-list > .vx-task-row-slot:nth-child(-n + 60) > .vx-task-row`.
+function subjectClasses(selector) {
+  return withoutNegations(subjectSelector(withoutTierAttributes(selector))).match(/\.[\w-]+/g) ?? [];
+}
+function scrollDrivenSubjects(sheet) {
+  const subjects = new Set();
+  sheet.walkDecls(/^animation-timeline$/, declaration => {
+    if (declaration.parent.type !== "rule") return;
+    for (const selector of declaration.parent.selectors) for (const name of subjectClasses(selector)) subjects.add(name);
+  });
+  return subjects;
+}
+export function motionTierOverrides(sheet, filename) {
+  if (filename === "src/design/tokens.css") return [];
+  const scrollDriven = scrollDrivenSubjects(sheet), found = [];
+  sheet.walkRules(rule => {
+    const selectors = rule.selectors ?? [];
+    if (!selectors.some(keysDegradedState)) return;
+    const declarations = (rule.nodes ?? []).filter(node => node.type === "decl");
+    if (!declarations.length || !declarations.every(declaration => MOTION_ONLY_PROPERTY.test(declaration.prop))) return;
+    const stopsTimeline = declarations.every(declaration => declaration.prop === "animation" && declaration.value.trim() === "none")
+      && selectors.every(selector => subjectClasses(selector).some(name => scrollDriven.has(name)));
+    if (stopsTimeline) return;
+    found.push(`${filename}:${rule.source?.start?.line ?? "?"}: ${selectors.join(", ")}`);
+  });
+  return found;
+}
+// Report-mode guards record today's offenders per stylesheet; a stylesheet
+// that gains one fails, one that loses some passes until the baseline is
+// rewritten.
+function compareReportBaseline(actual, baseline, describe) {
+  const errors = [];
+  for (const [file, entries] of Object.entries(actual)) {
+    const allowed = baseline[file] ?? 0;
+    if (entries.length > allowed) errors.push(`${file}: ${describe(entries.length, allowed)}\n  ${entries.join("\n  ")}`);
+  }
+  return errors;
+}
+export function compareMotionTierBaseline(actual, baseline = {}) {
+  return compareReportBaseline(actual, baseline, (count, allowed) =>
+    `${count} motion-tier override blocks exceed the baseline ${allowed}; key the motion off data-motion-tier tokens instead (R18)`);
+}
+// R19 (DL-01, report mode): line heights are integer pixels (--lh-*), and a
+// pixel line height inherits as pixels rather than as a ratio of the new size:
+// a caption under 22px body leading reads loose, a heading under it overlaps.
+// A rule that sets font-size therefore sets the line height with it, as
+// line-height in the same rule or a font shorthand that carries one (a --type-*
+// composite or size/leading). Existing long-hand rules are recorded in the
+// baseline and migrate in DL-08; a new one fails.
+function fontShorthandSetsLeading(value) {
+  return /^var\(--type-[\w-]+\)$/.test(value) || splitTopLevel(value, /\//).length > 1;
+}
+export function unpairedFontSizes(sheet, filename) {
+  const found = [];
+  sheet.walkRules(rule => {
+    if (rule.parent?.type === "atrule" && /keyframes$/i.test(rule.parent.name)) return;
+    const declarations = (rule.nodes ?? []).filter(node => node.type === "decl");
+    if (!declarations.some(declaration => declaration.prop === "font-size")) return;
+    if (declarations.some(declaration => declaration.prop === "line-height"
+      || declaration.prop === "font" && fontShorthandSetsLeading(declaration.value.trim()))) return;
+    found.push(`${filename}:${rule.source?.start?.line ?? "?"}: ${(rule.selectors ?? [rule.selector]).join(", ")}`);
+  });
+  return found;
+}
+export function compareFontSizeBaseline(actual, baseline = {}) {
+  return compareReportBaseline(actual, baseline, (count, allowed) =>
+    `${count} font-size rules without a line height exceed the baseline ${allowed}; use a --type-* composite or pair line-height: var(--lh-*) in the same rule (R19)`);
+}
+
+function conditionChain(node) {
+  const chain = [];
+  for (let owner = node.parent; owner && owner.type !== "root"; owner = owner.parent)
+    chain.unshift(owner.type === "rule" ? owner.selector.replace(/\s+/g, " ") : `@${owner.name} ${owner.params}`);
+  return chain;
+}
+// R20 (DL-01): one declaration per property. A property repeated inside one
+// rule is always dead, and a custom property declared twice for the same
+// selector under the same conditions in one stylesheet leaves a dead value
+// behind (tokens.css once redefined the ambient defaults in a second :root
+// block). Ordinary properties may still restate a value for a narrower
+// selector, which is the cascade at work, not a duplicate.
+export function duplicateDeclarations(sheet, filename) {
+  const errors = [], seen = new Map();
+  sheet.walkRules(rule => {
+    if (rule.parent?.type === "atrule" && /keyframes$/i.test(rule.parent.name)) return;
+    const conditions = conditionChain(rule), local = new Map();
+    for (const node of rule.nodes ?? []) {
+      if (node.type !== "decl") continue;
+      const line = node.source?.start?.line ?? "?";
+      if (local.has(node.prop)) {
+        errors.push(`${filename}:${line}: ${node.prop} is declared twice in one rule (first at line ${local.get(node.prop)}) (R20)`);
+        continue;
+      }
+      local.set(node.prop, line);
+      if (!node.prop.startsWith("--")) continue;
+      for (const selector of rule.selectors ?? []) {
+        const key = [...conditions, selector.trim().replace(/\s+/g, " "), node.prop].join(" / ");
+        const first = seen.get(key);
+        if (!first) seen.set(key, { rule, line });
+        else if (first.rule !== rule)
+          errors.push(`${filename}:${line}: ${node.prop} is declared again for ${selector.trim()} (first at line ${first.line}); keep one declaration per token and theme (R20)`);
+      }
+    }
+  });
+  return errors;
+}
+// R21 (DL-01): a token tokens.css always defines takes no var() fallback. The
+// fallback is dead code that drifts: the static ambient blur fell back to 68px
+// while the token said 72px. "Always defined" means declared on a plain :root
+// rule outside any media or supports condition.
+export function alwaysDefinedTokens(tokensCss) {
+  const defined = new Set();
+  parse(tokensCss, { from: "src/design/tokens.css" }).walkDecls(declaration => {
+    if (!declaration.prop.startsWith("--") || declaration.parent.type !== "rule") return;
+    if (!declaration.parent.selectors.some(selector => selector.trim() === ":root")) return;
+    for (let owner = declaration.parent.parent; owner && owner.type !== "root"; owner = owner.parent)
+      if (owner.type === "atrule" && owner.name !== "layer") return;
+    defined.add(declaration.prop);
+  });
+  return defined;
+}
+export function definedTokenFallbacks(text, defined) {
+  const found = [];
+  for (const match of text.matchAll(/var\(\s*(--[\w-]+)\s*,/g))
+    if (defined.has(match[1])) found.push({ name: match[1], line: text.slice(0, match.index).split("\n").length });
+  return found;
+}
+// R22 (DL-01): every token tokens.css declares is read somewhere (a stylesheet,
+// a script or the setup app), or carries an @reserved marker that names the
+// package that will read it. A marker comment on its own line covers the
+// declarations after it up to the next comment; a marker at the end of a
+// declaration's line covers that declaration. Tokens generated from MOTION
+// mirror the motion table and need no reader.
+export function reservedTokenNames(sheet) {
+  const reserved = new Set();
+  sheet.walkRules(rule => {
+    let covering = false, previous = null;
+    for (const node of rule.nodes ?? []) {
+      if (node.type === "comment") {
+        const marked = /@reserved\b/.test(node.text);
+        const trailing = previous?.type === "decl" && previous.source?.end?.line === node.source?.start?.line;
+        if (trailing) { if (marked) reserved.add(previous.prop); }
+        else covering = marked;
+      } else if (node.type === "decl" && covering && node.prop.startsWith("--")) reserved.add(node.prop);
+      previous = node;
+    }
+  });
+  return reserved;
+}
+export function tokenUsage(tokensCss, sources) {
+  const sheet = parse(tokensCss, { from: "src/design/tokens.css" });
+  let generatedFrom = Infinity, generatedTo = -Infinity;
+  sheet.walkComments(comment => {
+    if (comment.text.includes("spring-easing:start")) generatedFrom = comment.source.start.line;
+    if (comment.text.includes("spring-easing:end")) generatedTo = comment.source.start.line;
+  });
+  const declared = new Map(), reads = new Map();
+  const read = (name, where) => { if (!reads.has(name)) reads.set(name, new Set()); reads.get(name).add(where); };
+  sheet.walkDecls(declaration => {
+    const line = declaration.source?.start?.line ?? 0;
+    if (declaration.prop.startsWith("--") && !(line > generatedFrom && line < generatedTo) && !declared.has(declaration.prop))
+      declared.set(declaration.prop, line);
+    for (const name of variableReferences(declaration.value)) read(name, "src/design/tokens.css");
+    // A registered property transitions by name: `transition: --accent var(--duration-slow) ...`.
+    if (declaration.prop.startsWith("transition")) for (const match of declaration.value.matchAll(/--[\w-]+/g)) read(match[0], "src/design/tokens.css");
+  });
+  for (const { name: file, text } of sources) for (const match of text.matchAll(/--[\w-]+/g)) read(match[0], file);
+  const reserved = reservedTokenNames(sheet);
+  const unused = [], reservedTokens = [], reservedButRead = [];
+  for (const [name, line] of declared) {
+    if (reserved.has(name)) {
+      reservedTokens.push(name);
+      if (reads.has(name)) reservedButRead.push(`${name} (read in ${[...reads.get(name)].join(", ")})`);
+    } else if (!reads.has(name)) unused.push({ name, line });
+  }
+  return { declared: declared.size, unused, reserved: reservedTokens, reservedButRead };
+}
+
+export function inspectStylesheet(css, filename, { definedTokens } = {}) {
   const errors = []; let spacingPixels = 0;
   let sheet;
   try { sheet = parse(css, { from: filename }); }
-  catch (error) { return { errors: [`${filename}: invalid CSS: ${error.reason}`], spacingPixels }; }
+  catch (error) { return { errors: [`${filename}: invalid CSS: ${error.reason}`], spacingPixels, motionOverrides: [], unpairedFontSizes: [] }; }
+  sheet.walkRules(rule => {
+    const offenders = baseLayerComponentSelectors(rule);
+    if (offenders.length)
+      errors.push(`${filename}:${rule.source?.start?.line ?? "?"}: .vx- component selectors belong in @layer primitives or features, not @layer base (${offenders.join(", ")})`);
+  });
+  const motionOverrides = motionTierOverrides(sheet, filename);
+  const fontSizes = unpairedFontSizes(sheet, filename);
+  errors.push(...duplicateDeclarations(sheet, filename));
   sheet.walkDecls(declaration => {
     const label = `${filename}:${declaration.source?.start?.line ?? "?"}`;
     const selectors = ruleSelectors(declaration);
     const names = [declaration.prop, ...variableReferences(declaration.value)];
+    if (definedTokens) for (const { name } of definedTokenFallbacks(declaration.value, definedTokens))
+      errors.push(`${label}: ${name} is always defined in tokens.css; drop its var() fallback (R21)`);
     for (const name of new Set(names.filter(name => pixelEncodedToken(name)
       || name === declaration.prop && repeatsPixelValue(name, declaration.value))))
       errors.push(`${label}: pixel-encoded custom property is not a design scale (${name})`);
@@ -339,13 +577,14 @@ export function inspectStylesheet(css, filename) {
         errors.push(`${label}: font shorthand must use a text token for its size (${declaration.value})`);
       if (shorthand.length > 1) {
         const leading = shorthand[1].trim().split(/\s+/)[0];
-        if (leading !== "normal" && !/^var\(--leading-[\w-]+\)$/.test(leading))
-          errors.push(`${label}: font shorthand must use a leading token (${declaration.value})`);
+        if (leading !== "normal" && !/^var\(--lh-[\w-]+\)$/.test(leading))
+          errors.push(`${label}: font shorthand must use an --lh-* line-height step (${declaration.value})`);
       }
     }
-    // R4: line heights use --leading-*; inherit is the only exception.
-    if (declaration.prop === "line-height" && !/^var\(--leading-[\w-]+\)$/.test(declaration.value) && declaration.value !== "inherit")
-      errors.push(`${label}: line-height must use a leading token (${declaration.value})`);
+    // R4 (DL-01): line heights are the integer --lh-* pixel steps, never a ratio
+    // (14px x 1.6 = 22.4px left rows a pixel apart); inherit is the only exception.
+    if (declaration.prop === "line-height" && !/^var\(--lh-[\w-]+\)$/.test(declaration.value) && declaration.value !== "inherit")
+      errors.push(`${label}: line-height must use an --lh-* line-height step (${declaration.value})`);
     // R5: letter spacing uses --tracking-* or zero.
     if (declaration.prop === "letter-spacing" && declaration.value !== "0" && !/^var\(--tracking-[\w-]+\)$/.test(declaration.value))
       errors.push(`${label}: letter-spacing must use a tracking token or 0 (${declaration.value})`);
@@ -396,7 +635,7 @@ export function inspectStylesheet(css, filename) {
       if (accents.length) errors.push(`${label}: selected state cannot use ${accents.join(", ")} (R16)`);
     }
   });
-  return { errors, spacingPixels };
+  return { errors, spacingPixels, motionOverrides, unpairedFontSizes: fontSizes };
 }
 export function compareSpacingBudget(actual, maximum) {
   if (!Number.isSafeInteger(maximum) || maximum < 0) return ["Spacing baseline must be a nonnegative integer"];
@@ -421,17 +660,43 @@ export function repeatedSelectorLists(sheets) {
   return errors;
 }
 export function inspectDesign(root) {
-  const files = [], errors = [], counts = {};
-  const walk = directory => { for (const entry of readdirSync(directory, { withFileTypes: true })) {
-    const target = join(directory, entry.name);
-    if (entry.isDirectory()) walk(target); else if (entry.name.endsWith(".css")) files.push(target);
-  } };
-  walk(join(root, "src"));
+  const errors = [], counts = {}, motionOverrides = {}, unpairedFontSizes = {};
+  // Stylesheets and non-test scripts under a directory.
+  const collect = (directory, found = []) => {
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      const target = join(directory, entry.name);
+      if (entry.isDirectory()) collect(target, found);
+      else if (entry.name.endsWith(".css") || /\.tsx?$/.test(entry.name) && !/\.test\.tsx?$/.test(entry.name)) found.push(target);
+    }
+    return found;
+  };
+  const all = collect(join(root, "src"));
+  const files = all.filter(file => file.endsWith(".css")), scripts = all.filter(file => !file.endsWith(".css"));
+  const tokensCss = readFileSync(join(root, "src/design/tokens.css"), "utf8");
+  const definedTokens = alwaysDefinedTokens(tokensCss);
+  const sources = [];
   for (const file of files.sort()) {
-    const name = relative(root, file).replaceAll("\\", "/");
-    const inspected = inspectStylesheet(readFileSync(file, "utf8"), name);
+    const name = relative(root, file).replaceAll("\\", "/"), css = readFileSync(file, "utf8");
+    const inspected = inspectStylesheet(css, name, { definedTokens });
     errors.push(...inspected.errors); counts[name] = inspected.spacingPixels;
+    if (inspected.motionOverrides.length) motionOverrides[name] = inspected.motionOverrides;
+    if (inspected.unpairedFontSizes.length) unpairedFontSizes[name] = inspected.unpairedFontSizes;
+    if (name !== "src/design/tokens.css") sources.push({ name, text: css });
   }
+  // R21 covers inline styles in scripts too (style objects, cssText).
+  for (const file of scripts.sort()) {
+    const name = relative(root, file).replaceAll("\\", "/"), text = readFileSync(file, "utf8");
+    for (const { name: token, line } of definedTokenFallbacks(text, definedTokens))
+      errors.push(`${name}:${line}: ${token} is always defined in tokens.css; drop its var() fallback (R21)`);
+    sources.push({ name, text });
+  }
+  // The setup app shares tokens.css, so its stylesheets and scripts count as readers.
+  let setupFiles = [];
+  try { setupFiles = collect(join(root, "setup/src")); } catch { /* no setup app in this tree */ }
+  for (const file of setupFiles) sources.push({ name: relative(root, file).replaceAll("\\", "/"), text: readFileSync(file, "utf8") });
+  const tokens = tokenUsage(tokensCss, sources);
+  for (const { name, line } of tokens.unused)
+    errors.push(`src/design/tokens.css:${line}: ${name} is declared but nothing reads it; delete it or mark it /* @reserved: <package> */ (R22)`);
   const library = {};
   for (const name of ["library-grid.css", "instance-detail.css"]) {
     const filename = `src/features/library/${name}`;
@@ -441,18 +706,36 @@ export function inspectDesign(root) {
   const libraryLines = Object.values(library).reduce((sum, css) => sum + css.trimEnd().split(/\r?\n/).length, 0);
   if (libraryLines > 900) errors.push(`Split library styles exceed 900 lines: ${libraryLines}`);
   errors.push(...repeatedSelectorLists(library));
-  return { errors, files: counts, spacingPixels: Object.values(counts).reduce((sum, count) => sum + count, 0) };
+  return { errors, files: counts, spacingPixels: Object.values(counts).reduce((sum, count) => sum + count, 0), motionOverrides, unpairedFontSizes, tokens };
 }
+const reportCounts = report => Object.fromEntries(Object.entries(report).map(([file, entries]) => [file, entries.length]));
+const reportTotal = report => Object.values(report).reduce((sum, entries) => sum + entries.length, 0);
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const root = fileURLToPath(new URL("../", import.meta.url));
   const result = inspectDesign(root), baselinePath = join(root, "scripts/design-token-baseline.json");
   if (process.argv.includes("--write-baseline")) {
     if (result.errors.length) throw new Error("Fix token violations before recording the spacing baseline\n" + result.errors.join("\n"));
-    writeFileSync(baselinePath, JSON.stringify({ spacingPixels: result.spacingPixels, files: result.files }, null, 2) + "\n");
+    writeFileSync(baselinePath, JSON.stringify({ spacingPixels: result.spacingPixels, files: result.files,
+      motionTierOverrides: reportCounts(result.motionOverrides), unpairedFontSizes: reportCounts(result.unpairedFontSizes) }, null, 2) + "\n");
   } else {
     const baseline = JSON.parse(readFileSync(baselinePath, "utf8"));
     result.errors.push(...compareSpacingBudget(result.spacingPixels, baseline.spacingPixels));
+    result.errors.push(...compareMotionTierBaseline(result.motionOverrides, baseline.motionTierOverrides));
+    result.errors.push(...compareFontSizeBaseline(result.unpairedFontSizes, baseline.unpairedFontSizes));
+  }
+  if (process.argv.includes("--report-motion"))
+    for (const entries of Object.values(result.motionOverrides)) for (const entry of entries) console.log(`  motion-tier override: ${entry}`);
+  if (process.argv.includes("--report-font-size"))
+    for (const entries of Object.values(result.unpairedFontSizes)) for (const entry of entries) console.log(`  font-size without line height: ${entry}`);
+  if (process.argv.includes("--report-tokens")) {
+    for (const name of result.tokens.reserved) console.log(`  reserved token: ${name}`);
+    for (const entry of result.tokens.reservedButRead) console.log(`  reserved token already read (drop its @reserved marker): ${entry}`);
   }
   if (result.errors.length) { console.error(result.errors.join("\n")); process.exitCode = 1; }
-  else console.log(`Design tokens passed: ${Object.keys(result.files).length} stylesheets, ${result.spacingPixels} spacing pixel literals.`);
+  else console.log(`Design tokens passed: ${Object.keys(result.files).length} stylesheets, ${result.spacingPixels} spacing pixel literals; `
+    + `tokens: ${result.tokens.declared} declared, every one read or reserved (${result.tokens.reserved.length} @reserved for later packages, `
+    + `${result.tokens.reservedButRead.length} of them already read; --report-tokens lists them); `
+    + `motion-tier report: ${reportTotal(result.motionOverrides)} override blocks in ${Object.keys(result.motionOverrides).length} stylesheets still duplicate data-motion-tier `
+    + `(baseline, migrate in DL-08; --report-motion lists them); font-size report: ${reportTotal(result.unpairedFontSizes)} rules in `
+    + `${Object.keys(result.unpairedFontSizes).length} stylesheets set font-size without a line height (baseline, migrate in DL-08; --report-font-size lists them).`);
 }

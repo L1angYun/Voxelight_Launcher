@@ -47,7 +47,7 @@ test("backdrop-filter is declared only by the glass system and the dialog scrim"
     for (const rule of read(path).matchAll(/([^{}]+)\{([^{}]*)\}/g)) for (const decl of rule[2].matchAll(/(?:-webkit-)?backdrop-filter\s*:\s*([^;]+)/g)) {
       if (decl[1].trim() === "none") continue;
       if (
-        (rel === "src/design/global.css" || rel === "src/design/surfaces.css")
+        rel === "src/design/overlays.css"
         && /^\.vx-dialog(?:\[open\])?::backdrop$/.test(rule[1].trim())
       ) continue;
       offenders.push(`${rel}: ${rule[1].trim()} { backdrop-filter: ${decl[1].trim()} }`);

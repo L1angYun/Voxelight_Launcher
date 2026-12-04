@@ -10,6 +10,8 @@ import { createLauncherI18n } from "../../../src/i18n";
 import { defaults, type Config } from "../../../src/lib/launcher";
 import "../../../src/design/global.css";
 import "../../../src/design/surfaces.css";
+import "../../../src/design/controls.css";
+import "../../../src/design/overlays.css";
 
 const parameters = new URLSearchParams(location.search);
 const theme = parameters.get("theme") === "light" ? "light" : "dark";

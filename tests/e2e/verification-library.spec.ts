@@ -139,7 +139,7 @@ nativeTest("R2-14 server entity h2 uses 20px while R2-16 sections use 16px", asy
   const managed = { entity: await managedTitle.evaluate(size), console: await managedConsole.evaluate(size), ...typography };
   expect.soft(managed.entity, "the managed server's name is an entity title").toBe(20);
   expect.soft(managed.weight, "the managed entity title has the same strong weight as server details").toBe("600");
-  expect.soft(managed.lineHeight, "the managed entity title uses 1.25 line spacing").toBe(25);
+  expect.soft(managed.lineHeight, "the managed entity title uses the 28px title line height (DL-01)").toBe(28);
   expect.soft(managed.console, "the console is a section").toBe(16);
   await page.screenshot({ path: info.outputPath("en-dark-1050-managed-title.png"), scale: "css" });
   await serversTab.click();
@@ -165,10 +165,10 @@ nativeTest("R2-14 server entity h2 uses 20px while R2-16 sections use 16px", asy
   await navigate(page, "library");
   await page.locator('.vx-instance-card[data-instance-id="long-instance"] .vx-instance-card__select').click();
   await expect(page.locator(".vx-detail-workspace")).toHaveCSS("opacity", "1");
-  // Section titles take the section type token, whose line height is --leading-snug.
+  // Section titles take the section type token, whose line height is the integer --lh-subhead step (DL-01).
   const detail = await page.locator(".vx-detail-section > h2, .vx-detail-section > .vx-section-heading > h2").evaluateAll(elements => elements.map(element => ({
     text: element.textContent, size: parseFloat(getComputedStyle(element).fontSize), lineHeight: parseFloat(getComputedStyle(element).lineHeight),
-    leading: parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--leading-snug")),
+    step: parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--lh-subhead")),
   })));
   await writeFile(info.outputPath("heading-scale.json"), JSON.stringify({ server, managed, rows, detail }, null, 2));
   for (const row of rows) {
@@ -180,8 +180,8 @@ nativeTest("R2-14 server entity h2 uses 20px while R2-16 sections use 16px", asy
   expect(detail.length).toBeGreaterThan(0);
   for (const heading of detail) {
     expect.soft(heading.size, `detail/${heading.text}`).toBe(16);
-    expect.soft(heading.leading, "the section line height token").toBe(1.4);
-    expect.soft(heading.lineHeight, `detail/${heading.text}`).toBeCloseTo(16 * heading.leading, 2);
+    expect.soft(heading.step, "the section line height token").toBe(24);
+    expect.soft(heading.lineHeight, `detail/${heading.text}`).toBe(heading.step);
   }
 });
 

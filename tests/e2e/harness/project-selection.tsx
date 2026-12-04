@@ -3,6 +3,8 @@ import "../../../src/design/fonts.css";
 import "../../../src/design/tokens.css";
 import "../../../src/design/global.css";
 import "../../../src/design/surfaces.css";
+import "../../../src/design/controls.css";
+import "../../../src/design/overlays.css";
 import "../../../src/features/discover/discover.css";
 import { useState } from "react";
 import { createRoot } from "react-dom/client";

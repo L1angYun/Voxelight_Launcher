@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: GPL-3.0-only
 //
-// Generate the CSS spring easing tokens from the single source of truth,
+// Generate the CSS motion tokens (durations, overlay geometry and spring
+// easings) and their motion-tier overrides from the single source of truth,
 // src/design/motion.ts. The generated block is committed in tokens.css so the
 // app never writes easing values at runtime.
 //
@@ -35,6 +36,25 @@ export const SPRING_TOKEN_SOURCES = [
   { token: "section", path: ["section"], fallback: "cubic-bezier(0.22, 1, 0.36, 1)" },
   { token: "press", path: ["lens", "press"], fallback: "cubic-bezier(0.34, 1.08, 0.64, 1)" },
 ];
+// Durations and overlay geometry are generated from the same MOTION table, so
+// CSS and the motion library never drift. `calm: true` marks the effects the
+// fade tier (Lite, reduced transparency) turns off; the none tier (reduced
+// motion, high contrast) zeroes every duration.
+export const TIMING_TOKEN_SOURCES = [
+  { token: "duration-exit", path: ["duration", "exit"], scale: 1000, unit: "ms" },
+  { token: "duration-fast", path: ["duration", "content"], scale: 1000, unit: "ms" },
+  { token: "duration-normal", path: ["duration", "enter"], scale: 1000, unit: "ms" },
+  { token: "duration-slow", path: ["duration", "slow"], scale: 1000, unit: "ms" },
+  { token: "duration-theme-wave", path: ["duration", "themeWave"], scale: 1000, unit: "ms", calm: true },
+  { token: "duration-sweep", path: ["sweepMs"], scale: 1, unit: "ms", calm: true },
+  { token: "duration-highlight", path: ["duration", "highlight"], scale: 1000, unit: "ms" },
+  { token: "duration-morph", path: ["launch", "morphMs"], scale: 1, unit: "ms" },
+  { token: "duration-ambient", path: ["duration", "ambient"], scale: 1000, unit: "ms" },
+  { token: "overlay-offset", path: ["overlay", "offset"], scale: 1, unit: "px" },
+  { token: "overlay-offset-menu", path: ["overlay", "menuOffset"], scale: 1, unit: "px",
+    note: "@reserved: the shared menu offset (DL-06); dialogs keep --overlay-offset." },
+  { token: "overlay-scale", path: ["overlay", "scale"], scale: 1, unit: "" },
+];
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 const MOTION_PATH = resolve(ROOT, "src/design/motion.ts");
@@ -62,13 +82,18 @@ function numberProperty(object, name, label) {
   return Number(value.text);
 }
 
-function springAt(motion, path) {
+function valueAt(motion, path) {
   let current = motion;
   for (const key of path) {
     if (!ts.isObjectLiteralExpression(current)) throw new Error(`MOTION.${path.join(".")} must be an object literal in motion.ts`);
     current = property(current, key);
     if (!current) throw new Error(`MOTION.${path.join(".")} is missing from motion.ts`);
   }
+  return current;
+}
+
+function springAt(motion, path) {
+  const current = valueAt(motion, path);
   if (!ts.isObjectLiteralExpression(current)) throw new Error(`MOTION.${path.join(".")} must be an object literal in motion.ts`);
   const label = `MOTION.${path.join(".")}`;
   const stiffness = numberProperty(current, "stiffness", label);
@@ -78,7 +103,7 @@ function springAt(motion, path) {
 }
 
 /** Read the spring tunings straight out of motion.ts without executing it. */
-export function readMotionSprings(sourceText, filename = "motion.ts") {
+function readMotion(sourceText, filename) {
   const source = ts.createSourceFile(filename, sourceText, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
   let motion = null;
   for (const statement of source.statements) {
@@ -91,11 +116,27 @@ export function readMotionSprings(sourceText, filename = "motion.ts") {
     }
   }
   if (!motion) throw new Error("motion.ts must declare MOTION as an object literal");
+  return motion;
+}
+
+export function readMotionSprings(sourceText, filename = "motion.ts") {
+  const motion = readMotion(sourceText, filename);
   return {
     identity: springAt(motion, ["identity"]),
     section: springAt(motion, ["section"]),
     press: springAt(motion, ["lens", "press"]),
   };
+}
+
+/** Read the duration and overlay values that back the CSS motion tokens. */
+export function readMotionTimings(sourceText, filename = "motion.ts") {
+  const motion = readMotion(sourceText, filename);
+  return Object.fromEntries(TIMING_TOKEN_SOURCES.map(({ token, path, scale, unit }) => {
+    const value = unwrapExpression(valueAt(motion, path));
+    if (!value || !ts.isNumericLiteral(value)) throw new Error(`MOTION.${path.join(".")} must be a numeric literal in motion.ts`);
+    const resolved = Number(value.text) * scale;
+    return [token, `${unit === "ms" ? Math.round(resolved) : resolved}${unit}`];
+  }));
 }
 
 function springAtPath(springs, path) {
@@ -183,16 +224,27 @@ export function computeSpringToken(spring) {
   };
 }
 
-export function buildSpringTokenBlock(springs) {
+export function buildSpringTokenBlock(springs, timings) {
+  if (!timings) throw new Error("buildSpringTokenBlock needs the MOTION timings (readMotionTimings)");
   const curves = SPRING_TOKEN_SOURCES.map(source => {
     const tuning = springAtPath(springs, source.path);
     return { ...source, ...computeSpringToken(tuning) };
   });
+  const sources = TIMING_TOKEN_SOURCES.map(source => {
+    if (!(source.token in timings)) throw new Error(`MOTION timings are missing --${source.token}`);
+    return { ...source, value: timings[source.token] };
+  });
+  const durations = sources.filter(source => source.token.startsWith("duration-"));
   const lines = [];
   lines.push(START_MARKER);
-  lines.push("/* Full tier: sampled from MOTION in motion.ts by the same integrator as advanceSpring. */");
-  lines.push("/* The cubic-bezier fallback stays active unless the browser supports linear() easing. */");
+  lines.push("/* Full tier: durations and overlay geometry copied from MOTION in motion.ts; spring curves */");
+  lines.push("/* sampled by the same integrator as advanceSpring. The cubic-bezier fallback stays active */");
+  lines.push("/* unless the browser supports linear() easing. */");
   lines.push(":root {");
+  for (const source of sources) {
+    if (source.note) lines.push(`  /* ${source.note} */`);
+    lines.push(`  --${source.token}: ${source.value};`);
+  }
   for (const curve of curves) {
     const capped = curve.damping !== curve.sourceDamping
       ? `, damping raised from ${curve.sourceDamping} to ${curve.damping} for the 2% overshoot limit`
@@ -210,31 +262,26 @@ export function buildSpringTokenBlock(springs) {
   }
   lines.push("  }");
   lines.push("}");
-  lines.push("/* Lite and reduced-transparency (fade) keep the flat ease-out curve. */");
-  lines.push('[data-effects="lite"],');
-  lines.push('[data-reduced-transparency="true"] {');
+  lines.push("/* One motion-tier source: AppearanceProvider writes data-motion-tier on <html>. */");
+  lines.push("/* Fade (Lite, reduced transparency) keeps the short ease-out transitions and drops the */");
+  lines.push("/* spring curves, sweeps and the theme wave; none (reduced motion, high contrast) also */");
+  lines.push("/* zeroes every duration. */");
+  lines.push(':root:is([data-motion-tier="fade"], [data-motion-tier="none"]) {');
+  for (const source of durations.filter(source => source.calm)) lines.push(`  --${source.token}: 0s;`);
   for (const curve of curves) lines.push(`  --ease-spring-${curve.token}: var(--ease-out);`);
   lines.push("}");
-  lines.push("/* Static, high-contrast and reduced-motion collapse every spring transition to zero. */");
-  lines.push('[data-reduced-motion="true"],');
-  lines.push('[data-high-contrast="true"],');
-  lines.push('[data-motion-tier="none"] {');
-  for (const curve of curves) {
-    lines.push(`  --ease-spring-${curve.token}: var(--ease-out);`);
-    lines.push(`  --duration-spring-${curve.token}: 0s;`);
-  }
+  lines.push(':root[data-motion-tier="none"] {');
+  for (const source of durations.filter(source => !source.calm)) lines.push(`  --${source.token}: 0s;`);
+  for (const curve of curves) lines.push(`  --duration-spring-${curve.token}: 0s;`);
   lines.push("}");
+  lines.push("/* The OS preference covers the first frame, before AppearanceProvider writes the tier. */");
   lines.push("@media (prefers-reduced-motion: reduce) {");
-  lines.push("  :root {");
+  lines.push("  :root:not([data-motion-tier]) {");
+  for (const source of durations) lines.push(`    --${source.token}: 0s;`);
   for (const curve of curves) {
     lines.push(`    --ease-spring-${curve.token}: var(--ease-out);`);
     lines.push(`    --duration-spring-${curve.token}: 0s;`);
   }
-  lines.push("  }");
-  lines.push("}");
-  lines.push("@media (prefers-reduced-transparency: reduce) {");
-  lines.push("  :root {");
-  for (const curve of curves) lines.push(`    --ease-spring-${curve.token}: var(--ease-out);`);
   lines.push("  }");
   lines.push("}");
   lines.push(END_MARKER);
@@ -266,8 +313,8 @@ function firstDifference(expected, actual) {
   return "generated block differs only by line endings";
 }
 
-export function checkSpringTokens(css, springs) {
-  const expected = buildSpringTokenBlock(springs);
+export function checkSpringTokens(css, springs, timings) {
+  const expected = buildSpringTokenBlock(springs, timings);
   let actual;
   try {
     actual = extractSpringTokenBlock(css);
@@ -295,16 +342,18 @@ function main() {
   const write = process.argv.includes("--write");
   const check = process.argv.includes("--check");
   if (write && check) throw new Error("Use either --write or --check, not both");
-  const springs = readMotionSprings(readFileSync(MOTION_PATH, "utf8"), MOTION_PATH);
+  const motionSource = readFileSync(MOTION_PATH, "utf8");
+  const springs = readMotionSprings(motionSource, MOTION_PATH);
+  const timings = readMotionTimings(motionSource, MOTION_PATH);
   if (write) {
     const css = readFileSync(TOKENS_PATH, "utf8");
-    const next = replaceSpringTokenBlock(css, buildSpringTokenBlock(springs));
+    const next = replaceSpringTokenBlock(css, buildSpringTokenBlock(springs, timings));
     writeFileSync(TOKENS_PATH, next);
     console.log("Spring easing tokens regenerated in src/design/tokens.css.");
     return;
   }
   if (check) {
-    const errors = checkSpringTokens(readFileSync(TOKENS_PATH, "utf8"), springs);
+    const errors = checkSpringTokens(readFileSync(TOKENS_PATH, "utf8"), springs, timings);
     if (errors.length) {
       console.error(errors.join("\n"));
       process.exitCode = 1;
@@ -313,7 +362,7 @@ function main() {
     console.log("Spring easing tokens match src/design/motion.ts.");
     return;
   }
-  console.log(buildSpringTokenBlock(springs));
+  console.log(buildSpringTokenBlock(springs, timings));
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main();

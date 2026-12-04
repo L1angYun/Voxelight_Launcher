@@ -43,3 +43,65 @@ describe("combined effect system tokens", () => {
     for (const match of waveOff) expect(match[2]).toBe("--duration-sweep: 0s;");
   });
 });
+describe("type foundations (DL-01)", () => {
+  const tokens = readFileSync("src/design/tokens.css", "utf8").replace(/\r\n/g, "\n");
+  const declared = (name: string) => [...tokens.matchAll(new RegExp(`${name}:\\s*([^;]+);`, "g"))].map((match) => match[1].trim());
+  const composites = [...tokens.matchAll(/(--type-[\w-]+):\s*([^;]+);/g)].map((match) => [match[1], match[2]] as const);
+
+  it("defines every line height step as whole pixels", () => {
+    const steps = [...tokens.matchAll(/(--lh-[\w-]+):\s*([^;]+);/g)];
+    expect(new Set(steps.map((match) => match[1]))).toEqual(new Set([
+      "--lh-caption", "--lh-body", "--lh-control", "--lh-subhead", "--lh-title", "--lh-heading", "--lh-display", "--lh-prose", "--lh-matrix", "--lh-code",
+    ]));
+    for (const [, name, value] of steps) expect(value, name).toMatch(/^\d+px$/);
+    // The ratio leadings (1.25 / 1.4 / 1.6) are gone, so nothing can compute a fractional line.
+    expect(tokens).not.toMatch(/--leading-[\w-]+\s*:/);
+    const ratioUsers = sourceFiles("src").filter((file) => file.endsWith(".css"))
+      .filter((file) => readFileSync(file, "utf8").includes("var(--leading-"));
+    expect(ratioUsers).toEqual([]);
+  });
+
+  it("builds every --type-* composite on an integer step, never a ratio", () => {
+    expect(composites.map(([name]) => name)).toEqual(expect.arrayContaining([
+      "--type-display", "--type-heading", "--type-title", "--type-section", "--type-body", "--type-body-strong",
+      "--type-control", "--type-button", "--type-label", "--type-meta", "--type-caption-strong", "--type-code", "--type-matrix",
+    ]));
+    for (const [name, value] of composites) expect(value, name).toMatch(/\/var\(--lh-[\w-]+\) /);
+    const steps = Object.fromEntries(composites.map(([name, value]) => [name, value.match(/\/var\((--lh-[\w-]+)\)/)?.[1]]));
+    expect(steps).toMatchObject({
+      "--type-display": "--lh-display", "--type-heading": "--lh-heading", "--type-title": "--lh-title",
+      "--type-section": "--lh-subhead", "--type-body": "--lh-body", "--type-body-strong": "--lh-control",
+      "--type-control": "--lh-control", "--type-button": "--lh-control", "--type-label": "--lh-control",
+      "--type-meta": "--lh-caption", "--type-caption-strong": "--lh-caption", "--type-code": "--lh-code",
+      "--type-matrix": "--lh-matrix",
+    });
+  });
+
+  it("keeps the base steps and raises the CJK ones in the existing :lang rule", () => {
+    expect(Object.fromEntries(["--lh-caption", "--lh-body", "--lh-control", "--lh-subhead", "--lh-title", "--lh-heading", "--lh-display", "--lh-prose"]
+      .map((name) => [name, declared(name)[0]]))).toEqual({
+      "--lh-caption": "18px", "--lh-body": "22px", "--lh-control": "20px", "--lh-subhead": "24px",
+      "--lh-title": "28px", "--lh-heading": "36px", "--lh-display": "48px", "--lh-prose": "24px",
+    });
+    const cjk = tokens.match(/:root:is\(:lang\(zh\), :lang\(ja\), :lang\(ko\)\) \{([^}]*)\}/)?.[1] ?? "";
+    expect(cjk).toMatch(/--lh-caption: 20px;/);
+    expect(cjk).toMatch(/--lh-control: 22px;/);
+    expect(cjk).toMatch(/--lh-heading: 38px;/);
+    expect(cjk).toMatch(/--lh-display: 52px;/);
+    expect(cjk).not.toMatch(/--lh-(?:body|subhead|title|prose|matrix):/);
+  });
+
+  it("keeps the two weights in use and adds Medium only as a token", () => {
+    expect(declared("--weight-regular")).toEqual(["400"]);
+    expect(declared("--weight-medium")).toEqual(["500"]);
+    expect(declared("--weight-strong")).toEqual(["600"]);
+    const weights = Object.fromEntries(composites.map(([name, value]) => [name, value.split(" ")[0]]));
+    for (const name of ["--type-button", "--type-caption-strong", "--type-body-strong", "--type-section", "--type-title", "--type-heading", "--type-display"])
+      expect(weights[name], name).toBe("var(--weight-strong)");
+    for (const name of ["--type-body", "--type-control", "--type-label", "--type-meta", "--type-code"])
+      expect(weights[name], name).toBe("var(--weight-regular)");
+    const used = sourceFiles("src").filter((file) => file.endsWith(".css") && !file.endsWith("tokens.css"))
+      .filter((file) => readFileSync(file, "utf8").includes("var(--weight-medium)"));
+    expect(used).toEqual([]);
+  });
+});

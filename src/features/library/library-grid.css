@@ -3,8 +3,10 @@
   .vx-instance-card.is-running .vx-instance-card__state {
     color: var(--accent-ink);
   }
+  /* The card's lattice frame draws the ring; the button hands it the halo too. */
   .vx-instance-card__select:focus-visible {
     outline: none;
+    --focus-halo-active: var(--shadow-none);
   }
   .vx-instance-card[data-identity-flight] {
     position: relative;
@@ -89,6 +91,7 @@
   .vx-library-page .vx-search:has(input:focus-visible) {
     outline: var(--focus-ring);
     outline-offset: var(--focus-ring-offset);
+    box-shadow: var(--focus-halo);
     color: var(--accent-ink);
   }
   .vx-library-page .vx-search input {
@@ -123,7 +126,7 @@
   .vx-library-commandbar[data-empty] > .vx-library-commandbar__tools { justify-self: end; }
   /* The sort menu matches the 38px search field: its edge is drawn inside, not added. */
   .vx-library-commandbar .vx-select--flat .vx-select__surface { border: 0; box-shadow: inset 0 0 0 1px var(--border-strong); }
-  .vx-library-commandbar .vx-select--flat:has(.vx-select__button:focus-visible) .vx-select__surface { box-shadow: inset 0 0 0 1px var(--accent-indicator), var(--field-focus); }
+  .vx-library-commandbar .vx-select--flat:has(.vx-select__button:focus-visible) .vx-select__surface { box-shadow: inset 0 0 0 1px var(--accent-indicator), var(--field-focus), var(--focus-halo-field); }
   .vx-library-commandbar__tools > .vx-library-sort-select {
     width: var(--field-width-sm);
     flex: 0 0 var(--field-width-sm);
@@ -166,7 +169,7 @@
     -webkit-line-clamp: 2;
   }
   .vx-instance-card__technical {
-    font: var(--weight-regular) var(--text-caption)/var(--leading-snug) var(--font-ui);
+    font: var(--type-meta);
     display: flex;
     align-items: center;
     min-width: 0;
@@ -175,7 +178,7 @@
     gap: var(--space-2);
   }
   .vx-instance-card__path {
-    font: var(--weight-regular) var(--text-caption)/var(--leading-snug) var(--font-ui);
+    font: var(--type-meta);
     display: flex;
     align-items: center;
     min-width: 0;
@@ -206,7 +209,7 @@
     padding: 0 var(--space-4) var(--space-3) calc(var(--space-8) + var(--space-5));
   }
   .vx-instance-card__state {
-    font: var(--weight-regular) var(--text-caption)/var(--leading-snug) var(--font-ui);
+    font: var(--type-meta);
     display: inline-flex;
     align-items: center;
     gap: var(--space-2);
@@ -220,7 +223,8 @@
     color: var(--text-primary);
     border-color: transparent;
     background: var(--fill-hover);
-    box-shadow: none;
+    /* No shadow of its own; the focus halo still shows under the ring. */
+    box-shadow: var(--focus-halo-active, var(--shadow-none));
   }
   .vx-instance-card__footer .vx-instance-card__launch:hover:not(:disabled) {
     background: var(--fill-selected);
@@ -292,7 +296,7 @@
   }
   .vx-instance-card__secondary-line .vx-instance-card__path { flex: 1; }
   .vx-instance-card__playtime {
-    font: var(--weight-regular) var(--text-caption)/var(--leading-snug) var(--font-ui);
+    font: var(--type-meta);
     display: inline-flex;
     flex: none;
     align-items: center;

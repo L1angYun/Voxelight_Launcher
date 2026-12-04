@@ -544,8 +544,10 @@ describe("Lattice cursor halo", () => {
     const glass = lens();
     const { element, button, outline } = card();
     button.style.outline = "3px solid red";
+    button.style.setProperty("--focus-halo-active", "0 0 0 9px red");
     glass.button.style.outline = "2px solid blue";
     const original = button.style.outline;
+    const originalHalo = button.style.getPropertyValue("--focus-halo-active");
     const glassOutline = glass.button.style.outline;
     halo = mountCursorHalo(document.body);
     pointer(document.body, 100, 100);
@@ -564,6 +566,8 @@ describe("Lattice cursor halo", () => {
     expect(outline.style.visibility).toBe("visible");
     expect(element.getAttribute("aria-current")).toBe("true");
     expect(button.style.outline).toBe("none");
+    // The contrast halo backs the native ring, so it leaves with it.
+    expect(button.style.getPropertyValue("--focus-halo-active")).toBe("var(--shadow-none)");
     expect(callbacks.size).toBe(0);
     glass.button.focus();
     const changedAt = now;
@@ -575,6 +579,7 @@ describe("Lattice cursor halo", () => {
     expect(element.hasAttribute("data-halo-owned")).toBe(false);
     expect(outline.style.visibility).toBe("visible");
     expect(button.style.outline).toBe(original);
+    expect(button.style.getPropertyValue("--focus-halo-active")).toBe(originalHalo);
     expect(glass.button.style.outline).toBe(glassOutline);
   });
 

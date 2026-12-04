@@ -18,7 +18,7 @@
   .vx-detail-section p:not(.vx-empty p),
   .vx-detail-section li:not(.vx-empty li) {
     color: var(--text-secondary);
-    line-height: var(--leading-body);
+    line-height: var(--lh-body);
   }
   .vx-detail-section ul {
     display: grid;

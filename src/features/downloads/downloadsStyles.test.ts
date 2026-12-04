@@ -115,9 +115,11 @@ describe("downloads stylesheet", () => {
     expect(css).not.toContain(".vx-task-row__footer");
     expect(css).toMatch(/grid-template-areas:\s*"header"\s*"progress";/);
 
-    const sectionLine = token("--text-subhead") * token("--leading-snug");
-    const metaLine = token("--text-caption") * token("--leading-body");
-    // Header: the action row (32 px) or title + stage chip (22.4 + 4 + 24).
+    // DL-01: --type-section and --type-meta carry the integer --lh-subhead and
+    // --lh-caption steps instead of a ratio of the font size.
+    const sectionLine = token("--lh-subhead");
+    const metaLine = token("--lh-caption");
+    // Header: the action row (32 px) or title + stage chip (24 + 4 + 24).
     const header = Math.max(
       token("--control-sm"),
       sectionLine + token("--space-1") + token("--space-5"),

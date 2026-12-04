@@ -37,7 +37,7 @@ function Popup({ popupRef, placement, animate, className, children }: {
 }) {
   const present = useIsPresent();
   const animateExit = usePresenceData() as boolean;
-  const tucked = `translateY(${placement?.side === "top" ? -MOTION.menu.offset : MOTION.menu.offset}px) scale(${MOTION.menu.scale})`;
+  const tucked = `translateY(${placement?.side === "top" ? -MOTION.overlay.menuOffset : MOTION.overlay.menuOffset}px) scale(${MOTION.overlay.menuScale})`;
   useLayoutEffect(() => {
     const element = popupRef.current;
     if (element && typeof element.showPopover === "function") {
@@ -49,8 +49,8 @@ function Popup({ popupRef, placement, animate, className, children }: {
     data-placement={placement?.side} data-present={present} data-animate={present ? animate : animateExit}
     inert={!present || undefined} aria-hidden={!present || undefined}
     initial={animate ? { transform: tucked } : false} animate={{ transform: "translateY(0px) scale(1)" }}
-    exit="closed" variants={{ closed: (enabled: boolean) => ({ transform: tucked, transition: { duration: enabled ? MOTION.duration.menuExit : 0, ease: MOTION.easeExit } }) }}
-    transition={{ duration: animate ? MOTION.duration.menuEnter : 0, ease: MOTION.ease }}
+    exit="closed" variants={{ closed: (enabled: boolean) => ({ transform: tucked, transition: { duration: enabled ? MOTION.duration.exit : 0, ease: MOTION.easeExit } }) }}
+    transition={{ duration: animate ? MOTION.duration.content : 0, ease: MOTION.ease }}
     style={{ position: "fixed", left: placement?.left ?? 16, top: placement?.top ?? 16, width: placement?.width ?? 280,
       maxHeight: placement?.maxHeight ?? 360, visibility: placement ? "visible" : "hidden", pointerEvents: present ? "auto" : "none",
       transformOrigin: `${placement?.anchorX ?? 0}px ${placement?.side === "top" ? "bottom" : "top"}` }}

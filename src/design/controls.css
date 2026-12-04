@@ -1,0 +1,86 @@
+@layer primitives {
+.vx-mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.vx-button {
+  --button-shadow: var(--shadow-none);
+  display: inline-flex;
+  min-height: var(--control-md);
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  padding-block: 0;
+  padding-inline: var(--space-4);
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
+  font: var(--type-button);
+  white-space: nowrap;
+  box-shadow: var(--button-shadow), var(--focus-halo-active, var(--shadow-none));
+  /* box-shadow carries the focus halo, which appears with the ring at once, so it does not transition. */
+  transition: background-color var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out), transform var(--duration-spring-press) var(--ease-spring-press);
+}
+.vx-button:active:not(:disabled):not([aria-disabled="true"]) { transform: translateY(1px); }
+.vx-button--primary { background: var(--accent); color: var(--text-on-accent); --button-shadow: var(--accent-edge); }
+.vx-button--primary:hover:not(:disabled):not([aria-disabled="true"]) { background: var(--accent-hover); }
+.vx-button--primary:active:not(:disabled):not([aria-disabled="true"]) { background: var(--accent-active); }
+.vx-button--secondary { background: var(--surface-control); color: var(--text-primary); border-color: var(--border-control); --button-shadow: var(--edge-light); }
+.vx-button--secondary:hover:not(:disabled):not([aria-disabled="true"]) { background: var(--surface-control-hover); border-color: color-mix(in oklab, var(--text-primary) 36%, transparent); }
+.vx-button--secondary:active:not(:disabled):not([aria-disabled="true"]) { --button-shadow: var(--shadow-none); }
+.vx-button--ghost { background: transparent; color: var(--text-secondary); }
+.vx-button--ghost:hover:not(:disabled):not([aria-disabled="true"]) { background: var(--fill-hover); color: var(--text-primary); }
+.vx-button--tone-danger { color: var(--danger); }
+.vx-button--tone-danger.vx-button--primary { background: var(--danger-fill); color: var(--text-on-danger); border-color: transparent; --button-shadow: var(--shadow-none); }
+.vx-button--tone-danger.vx-button--primary:hover:not(:disabled):not([aria-disabled="true"]) { background: var(--danger-fill-hover); }
+.vx-button:is(:disabled,[aria-disabled="true"]) { opacity: var(--opacity-disabled); }
+/* A disabled primary is a neutral slot, not a translucent call to action. */
+.vx-button--primary:is(:disabled,[aria-disabled="true"]) { opacity: 1; background: var(--fill-selected); border-color: var(--border-subtle); color: var(--text-tertiary); --button-shadow: var(--shadow-none); }
+.vx-button--primary:is(:disabled,[aria-disabled="true"]):hover { background: var(--fill-selected); }
+.vx-button__icon { display: inline-flex; align-items: center; }
+.vx-button--sm { min-height: var(--control-sm); height: var(--control-sm); padding-inline: var(--space-3); }
+.vx-button--md { min-height: var(--control-md); height: var(--control-md); }
+.vx-button--lg { min-height: var(--control-lg); height: var(--control-lg); padding-inline: var(--space-5); font-size: var(--text-subhead); line-height: var(--lh-subhead); }
+.vx-button.vx-button--icon { width: var(--control-md); height: var(--control-md); padding: 0; flex-shrink: 0; }
+.vx-button.vx-button--icon.vx-button--sm { width: var(--control-sm); height: var(--control-sm); }
+.vx-button.vx-button--icon.vx-button--lg { width: var(--control-lg); height: var(--control-lg); }
+.vx-button.vx-button--icon .vx-button__label { position: absolute; }
+.vx-field { display: grid; gap: var(--space-2); }
+.vx-field > label { font: var(--type-label); color: var(--text-primary); }
+.vx-field > p { margin: 0; color: var(--text-tertiary); font: var(--type-meta); }
+.vx-field > p[role="alert"] { color: var(--danger); }
+.vx-field input:not([type="checkbox"], [type="radio"]), .vx-field select, .vx-field textarea { width: 100%; }
+/*
+ * Focus modes (DL-01). The base :focus-visible rule (global.css) puts every
+ * focusable element in the control mode: the 2px accent ring 2px outside the
+ * box, on the contrast halo. A component that paints its own box-shadow keeps
+ * the halo by composing it, `<own shadows>, var(--focus-halo-active, var(--shadow-none))`,
+ * as .vx-button does above. data-focus-mode picks one of the three modes:
+ *   control  the default, restated where a container would set another;
+ *   inset    ring and halo inside the box, for rows in scrolling lists and
+ *            controls whose ancestor clips an outer ring;
+ *   field    the text-field ring (border plus --field-focus) for an element that
+ *            edits text but is not an input; inputs, selects and textareas get
+ *            it from global.css.
+ * An element that hands its ring to a wrapper (outline: none) also hands over
+ * the halo: --focus-halo-active: var(--shadow-none).
+ */
+[data-focus-mode="control"]:focus-visible {
+  --focus-halo-active: var(--focus-halo);
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}
+[data-focus-mode="inset"]:focus-visible {
+  --focus-halo-active: var(--focus-halo-inset);
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-offset-inset);
+}
+[data-focus-mode="field"]:focus {
+  border-color: var(--focus-ring-color);
+  box-shadow: var(--field-focus), var(--focus-halo-active, var(--shadow-none));
+  outline: var(--focus-ring-width) solid transparent;
+  outline-offset: var(--focus-ring-offset-inset);
+}
+[data-focus-mode="field"]:focus-visible {
+  --focus-halo-active: var(--focus-halo-field);
+}
+@media (forced-colors: active) {
+  [data-focus-mode="field"]:focus { outline-color: Highlight; }
+}
+}

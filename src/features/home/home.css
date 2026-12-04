@@ -16,14 +16,14 @@
   width: calc(max(40px, (100% - 1280px) / 2) + var(--home-rail) + 300px);
   pointer-events: none;
   background: linear-gradient(90deg,
-    color-mix(in srgb, var(--world-ink) calc(var(--home-scrim-opacity, .94) * 100%), transparent) 0,
-    color-mix(in srgb, var(--world-ink) calc(var(--home-scrim-opacity, .94) * 95%), transparent) calc(100% - 340px),
-    color-mix(in srgb, var(--world-ink) calc(var(--home-scrim-opacity, .94) * 86%), transparent) calc(100% - 295px),
-    color-mix(in srgb, var(--world-ink) calc(var(--home-scrim-opacity, .94) * 72%), transparent) calc(100% - 250px),
-    color-mix(in srgb, var(--world-ink) calc(var(--home-scrim-opacity, .94) * 53%), transparent) calc(100% - 205px),
-    color-mix(in srgb, var(--world-ink) calc(var(--home-scrim-opacity, .94) * 33%), transparent) calc(100% - 160px),
-    color-mix(in srgb, var(--world-ink) calc(var(--home-scrim-opacity, .94) * 16%), transparent) calc(100% - 110px),
-    color-mix(in srgb, var(--world-ink) calc(var(--home-scrim-opacity, .94) * 5%), transparent) calc(100% - 55px),
+    color-mix(in srgb, var(--world-ink) calc(var(--home-scrim-opacity) * 100%), transparent) 0,
+    color-mix(in srgb, var(--world-ink) calc(var(--home-scrim-opacity) * 95%), transparent) calc(100% - 340px),
+    color-mix(in srgb, var(--world-ink) calc(var(--home-scrim-opacity) * 86%), transparent) calc(100% - 295px),
+    color-mix(in srgb, var(--world-ink) calc(var(--home-scrim-opacity) * 72%), transparent) calc(100% - 250px),
+    color-mix(in srgb, var(--world-ink) calc(var(--home-scrim-opacity) * 53%), transparent) calc(100% - 205px),
+    color-mix(in srgb, var(--world-ink) calc(var(--home-scrim-opacity) * 33%), transparent) calc(100% - 160px),
+    color-mix(in srgb, var(--world-ink) calc(var(--home-scrim-opacity) * 16%), transparent) calc(100% - 110px),
+    color-mix(in srgb, var(--world-ink) calc(var(--home-scrim-opacity) * 5%), transparent) calc(100% - 55px),
     transparent);
 }
 .vx-home:not([data-effects="lite"])::before {
@@ -304,7 +304,8 @@
   width: 100%;
   background: transparent;
   color: var(--accent-foreground);
-  box-shadow: none;
+  /* No shadow of its own (the capsule below paints the accent); the focus halo still shows. */
+  box-shadow: var(--focus-halo-active, var(--shadow-none));
   transition: background var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out), transform var(--duration-fast) var(--ease-out), opacity var(--duration-fast) var(--ease-out);
 }
 .vx-launch-console__launch-wrap .vx-button[data-launch-primary] .vx-button__icon { color: inherit; }
@@ -431,7 +432,7 @@
   border: none;
   border-radius: var(--radius-md);
   background: var(--surface-panel);
-  box-shadow: var(--shadow-1);
+  box-shadow: var(--shadow-1), var(--focus-halo-active, var(--shadow-none));
   color: var(--text-primary);
   text-align: start;
 }
@@ -557,7 +558,7 @@ to { opacity: 1; }
   transition-timing-function: var(--ease-out), linear;
   transition-delay: 0s;
 }
-.vx-home:has(.vx-home__preview-source) { --home-preview-block: calc(var(--space-5) + var(--text-caption) * var(--leading-body) + 2px); }
+.vx-home:has(.vx-home__preview-source) { --home-preview-block: calc(var(--space-5) + var(--lh-caption) + 2px); }
 }
 @layer overrides {
 [data-reduced-motion="true"] .vx-home__identity,
