@@ -2,7 +2,7 @@ use crate::path_grants::{PathGrants, PathUse};
 use crate::{
     errors::{expected, AppResult},
     instances, minecraft,
-    storage::{safe_join, validate_id, LauncherState},
+    storage::{retry_transient_io, safe_join, validate_id, LauncherState},
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::{Deserialize, Serialize};
@@ -1172,8 +1172,23 @@ fn dir_size_bounded(root: &Path) -> Result<u64, String> {
             return Err("资源路径不安全".into());
         }
         for entry in fs::read_dir(&dir).map_err(|e| e.to_string())? {
-            let entry = entry.map_err(|e| e.to_string())?;
-            let meta = fs::symlink_metadata(entry.path()).map_err(|e| e.to_string())?;
+            let entry = match entry {
+                Ok(entry) => entry,
+                // A scanner copy can disappear between read_dir and the next
+                // iteration; the folder is still the same pack.
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(error.to_string()),
+            };
+            #[cfg(test)]
+            if crate::parts::scanner_copy(&entry.file_name().to_string_lossy()) {
+                continue;
+            }
+            let path = entry.path();
+            let meta = match fs::symlink_metadata(&path) {
+                Ok(meta) => meta,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(error.to_string()),
+            };
             if crate::resources::linked(&meta) {
                 continue;
             }
@@ -1182,7 +1197,7 @@ fn dir_size_bounded(root: &Path) -> Result<u64, String> {
                 return Ok(total);
             }
             if meta.is_dir() {
-                queue.push_back((entry.path(), depth + 1));
+                queue.push_back((path, depth + 1));
             } else if meta.is_file() {
                 total = total.saturating_add(meta.len());
             }
@@ -1334,9 +1349,17 @@ fn remove_datapack_dir(dir: &Path) -> Result<(), String> {
         }
         dirs.push(current.clone());
         for entry in fs::read_dir(&current).map_err(|e| e.to_string())? {
-            let entry = entry.map_err(|e| e.to_string())?;
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(error.to_string()),
+            };
             let path = entry.path();
-            let entry_meta = fs::symlink_metadata(&path).map_err(|e| e.to_string())?;
+            let entry_meta = match fs::symlink_metadata(&path) {
+                Ok(meta) => meta,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(error.to_string()),
+            };
             if crate::resources::linked(&entry_meta) {
                 return Err("资源路径不安全".into());
             }
@@ -1353,10 +1376,10 @@ fn remove_datapack_dir(dir: &Path) -> Result<(), String> {
         }
     }
     for file in files {
-        fs::remove_file(&file).map_err(|e| e.to_string())?;
+        retry_transient_io(|| fs::remove_file(&file)).map_err(|e| e.to_string())?;
     }
     for folder in dirs.into_iter().rev() {
-        fs::remove_dir(&folder).map_err(|e| e.to_string())?;
+        retry_transient_io(|| fs::remove_dir(&folder)).map_err(|e| e.to_string())?;
     }
     Ok(())
 }
@@ -1556,9 +1579,9 @@ fn toggle_datapack_dir(datapacks: &Path, source: &Path, file_name: &str) -> Resu
     } else {
         (&manifests.active, &manifests.disabled)
     };
-    fs::rename(from, to).map_err(|_| toggle_failure())?;
-    if target_name != file_name && fs::rename(source, &target).is_err() {
-        let _ = fs::rename(to, from);
+    retry_transient_io(|| fs::rename(from, to)).map_err(|_| toggle_failure())?;
+    if target_name != file_name && retry_transient_io(|| fs::rename(source, &target)).is_err() {
+        let _ = retry_transient_io(|| fs::rename(to, from));
         return Err(toggle_failure());
     }
     Ok(target_name)
@@ -1596,7 +1619,7 @@ fn toggle_world_datapack_in_root(
             return Err(DATAPACK_NOT_FOUND.into());
         };
         let (target, target_name) = toggle_target(&datapacks, &source, file_name, target_name)?;
-        fs::rename(&source, &target).map_err(|_| toggle_failure())?;
+        retry_transient_io(|| fs::rename(&source, &target)).map_err(|_| toggle_failure())?;
         target_name
     };
     let target = safe_join(&datapacks, &target_name)?;
@@ -2484,14 +2507,29 @@ mod tests {
         let mut snapshot = std::collections::BTreeMap::new();
         let mut queue = vec![dir.to_path_buf()];
         while let Some(current) = queue.pop() {
-            for entry in fs::read_dir(&current).unwrap() {
-                let path = entry.unwrap().path();
+            for entry in fs::read_dir(&current).unwrap().flatten() {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                // Kaspersky's System Watcher backs a changed file up as
+                // `<NAME IN CAPITALS>.tmp` and deletes it again; the launcher
+                // never writes such a name, so it is not part of the tree.
+                if crate::parts::scanner_copy(&name) {
+                    continue;
+                }
+                let path = entry.path();
                 let relative = path.strip_prefix(dir).unwrap().to_string_lossy().replace('\\', "/");
-                if path.is_dir() {
-                    snapshot.insert(format!("{relative}/"), None);
-                    queue.push(path);
-                } else {
-                    snapshot.insert(relative, Some(fs::read(&path).unwrap()));
+                match fs::symlink_metadata(&path) {
+                    Ok(meta) if meta.is_dir() => {
+                        snapshot.insert(format!("{relative}/"), None);
+                        queue.push(path);
+                    }
+                    Ok(meta) if meta.is_file() => match fs::read(&path) {
+                        Ok(bytes) => { snapshot.insert(relative, Some(bytes)); }
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                        Err(error) => panic!("{relative}: {error}"),
+                    },
+                    Ok(_) => {}
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                    Err(error) => panic!("{relative}: {error}"),
                 }
             }
         }
@@ -2642,6 +2680,44 @@ mod tests {
         assert!(!packs.join("OffPack").exists());
         drop(held);
         assert!(toggle_world_datapack_in_root(&fixture.game, "Held", "OffPack.disabled").unwrap().enabled);
+    }
+
+    #[test]
+    fn u2_a_scanner_copy_does_not_change_a_datapack_scan_or_toggle() {
+        let fixture = crate::storage::SameRootFixture::new();
+        let world = fixture.game.join("saves/Scan");
+        fs::create_dir_all(world.join("datapacks")).unwrap();
+        fs::write(world.join("level.dat"), b"level").unwrap();
+        let dir = datapack_dir(&world, "ScanPack", &["pack.mcmeta"]);
+        let before = dir_size_bounded(&dir).unwrap();
+        // Kaspersky backs changed files up as an upper-case `.tmp` copy next to
+        // them. It is not part of the pack, whether it is present or removed
+        // while the folder is listed.
+        fs::write(dir.join("data/FN.MCFUNCTION.tmp"), vec![0u8; 4096]).unwrap();
+        assert_eq!(dir_size_bounded(&dir).unwrap(), before);
+        let pack = read_datapack_entry(&dir, "ScanPack").unwrap().unwrap();
+        assert!(pack.enabled);
+        let toggled = toggle_world_datapack_in_root(&fixture.game, "Scan", "ScanPack").unwrap();
+        assert!(!toggled.enabled);
+        assert!(world.join("datapacks/ScanPack.disabled").is_dir());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_transient_sharing_violation_is_retried_and_a_persistent_one_surfaces() {
+        let mut attempts = 0;
+        let value = retry_transient_io(|| {
+            attempts += 1;
+            if attempts < 3 {
+                Err(std::io::Error::from_raw_os_error(32))
+            } else {
+                Ok(42)
+            }
+        })
+        .unwrap();
+        assert_eq!((value, attempts), (42, 3));
+        let error = retry_transient_io(|| Err::<(), _>(std::io::Error::from_raw_os_error(32))).unwrap_err();
+        assert_eq!(error.raw_os_error(), Some(32));
     }
 
     #[test]

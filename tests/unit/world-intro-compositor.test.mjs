@@ -1,0 +1,70 @@
+// SPDX-License-Identifier: GPL-3.0-only
+import assert from "node:assert/strict";
+import test from "node:test";
+import { bracketIntroFrames, isFullyPainted } from "../e2e/helpers/world-contrast-probe.ts";
+
+function region(overrides = {}) {
+  return { name: "title", text: "Synthetic world", selector: ".vx-home__console-name", minimum: 4.5,
+    foreground: [0, 0, 0, 1], paintOpacity: 1, paintVisible: true, nominalOnly: false,
+    elementIndex: 0, elementBounds: { x: 0, y: 0, width: 100, height: 20 },
+    bounds: [{ x: 0, y: 0, width: 100, height: 20 }], ...overrides };
+}
+
+function observation(epochMs, { intro = "on", stage = "console", regions = [region()], scrim = "scrim" } = {}) {
+  return { regions, before: { theme: "light", intro, stage, phase: "idle", front: "0", frames: "1",
+    tier: "animated", material: "lattice", now: 0, epochMs }, scrim,
+    viewport: { width: 1050, height: 720 }, epochMs };
+}
+
+const frame = timestampEpochMs => ({ timestampEpochMs, id: `frame-${timestampEpochMs}` });
+
+const revealed = (epochMs, overrides = {}) => observation(epochMs, { intro: "off", stage: undefined, ...overrides });
+
+test("a frame between two fully painted console observations belongs to the intro", () => {
+  const candidates = bracketIntroFrames([frame(1050)], [observation(1000), observation(1100)], undefined, 1200);
+  assert.equal(candidates.length, 1);
+  assert.equal(candidates[0].kind, "console");
+  assert.equal(candidates[0].frame.id, "frame-1050");
+});
+
+test("the fully revealed state can close the bracket for a frame before the end of the intro", () => {
+  const candidates = bracketIntroFrames([frame(1060)], [observation(1000)], revealed(1080), 1070);
+  assert.equal(candidates.length, 1);
+  assert.equal(candidates[0].kind, "trailing");
+});
+
+test("an idle frame cannot stand in for a fully painted console-stage frame", () => {
+  const candidates = bracketIntroFrames([frame(1050)], [], revealed(1100), 1000);
+  assert.equal(candidates.length, 0);
+});
+
+test("faded, invisible, and nominal-only text cannot bracket a frame", () => {
+  for (const paint of [{ paintOpacity: .6 }, { paintVisible: false }, { nominalOnly: true }]) {
+    const unpainted = observation(1040, { regions: [region(paint)] });
+    assert.equal(isFullyPainted(unpainted), false);
+    const candidates = bracketIntroFrames([frame(1050)],
+      [observation(1000), unpainted, observation(1100)], undefined, 1200);
+    assert.equal(candidates.length, 0);
+  }
+});
+
+test("a frame stamped at or after intro off is excluded even with a fully painted trailing bracket", () => {
+  const candidates = bracketIntroFrames([frame(1070), frame(1071)], [observation(1000)], revealed(1100), 1070);
+  assert.equal(candidates.length, 0);
+});
+
+test("changed text, color, scrim or layout across the bracket fails", () => {
+  const before = [observation(1000)];
+  const changedText = revealed(1100, { regions: [region({ text: "Changed" })] });
+  const changedColor = revealed(1100, { regions: [region({ foreground: [255, 255, 255, 1] })] });
+  const changedScrim = revealed(1100, { scrim: "other scrim" });
+  for (const after of [changedText, changedColor, changedScrim])
+    assert.throws(() => bracketIntroFrames([frame(1050)], before, after, 1070), /text color or scrim changed/);
+  const changedLayout = revealed(1100, { regions: [region({ bounds: [{ x: 1, y: 0, width: 100, height: 20 }] })] });
+  assert.throws(() => bracketIntroFrames([frame(1050)], before, changedLayout, 1070), /changed title glyph layout/);
+});
+
+test("a frame cannot be bracketed by the same observation on both sides", () => {
+  const candidates = bracketIntroFrames([frame(1000)], [observation(1000)], undefined, 1100);
+  assert.equal(candidates.length, 0);
+});

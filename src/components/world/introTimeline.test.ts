@@ -59,6 +59,12 @@ describe("introTimeline", () => {
     expect(introStageAt(MOTION.intro.endMs)).toBe("off");
   });
 
+  it("gives a late cold console paint its reveal time within the hard intro deadline", () => {
+    expect(introStageAt(1960, 1700)).toBe("console");
+    expect(introStageAt(2060, 1700)).toBe("off");
+    expect(introStageAt(2400, 2250)).toBe("off");
+  });
+
   it("evaluates dot lifecycle at rest, forming, sweep hold, and leaving with constant positions", () => {
     const layout = layoutWordmark(1440, 930);
     const atRest = evaluateWordmark(layout.cells, 0);

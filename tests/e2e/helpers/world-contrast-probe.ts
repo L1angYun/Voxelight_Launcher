@@ -54,8 +54,13 @@ function luminance(rgb: readonly number[]) {
 /** Standalone browser function: safe to pass directly to evaluate or serialize. */
 export function collectTextContrastMetadata(targets: ContrastTarget[]): TextContrastMetadata {
   const scene = document.querySelector<HTMLElement>(".vx-global-scene")!;
+  const introStage = document.documentElement.dataset.worldIntroStage;
+  // The staged cold intro keeps the Home console hidden until its last stage;
+  // from `console` on, every measured target has to be really painted.
+  const introHidden = document.documentElement.dataset.worldIntro === "on" &&
+    ["pending", "word", "world", "character"].includes(introStage ?? "");
   const canvas = document.createElement("canvas"); canvas.width = canvas.height = 1;
-  const context = canvas.getContext("2d")!;
+  const context = canvas.getContext("2d", { willReadFrequently: true })!;
   const regions = targets.flatMap(target => {
     const elements = [...document.querySelectorAll<HTMLElement>(target.selector)];
     if (!elements.length && !target.optional) throw new Error(`Missing contrast target: ${target.name}`);
@@ -81,14 +86,15 @@ export function collectTextContrastMetadata(targets: ContrastTarget[]): TextCont
       return { name: target.name, text: element.textContent?.trim() ?? "", selector: target.selector, minimum: target.minimum,
         foreground: [rgba[0], rgba[1], rgba[2], rgba[3] / 255] as [number, number, number, number], paintOpacity,
         paintVisible: element.checkVisibility({ opacityProperty: true, visibilityProperty: true }),
-        nominalOnly: Boolean(target.nominalDuringIntro && document.documentElement.dataset.worldIntro === "on"), bounds,
+        nominalOnly: Boolean(target.nominalDuringIntro && introHidden), bounds,
         elementIndex, elementBounds: { x: box.x, y: box.y, width: box.width, height: box.height } };
     });
   });
   const now = performance.now(), epochMs = performance.timeOrigin + now;
   return {
     regions,
-    before: { theme: document.documentElement.dataset.theme, intro: document.documentElement.dataset.worldIntro, phase: scene.dataset.worldPhase,
+    before: { theme: document.documentElement.dataset.theme, intro: document.documentElement.dataset.worldIntro,
+      stage: document.documentElement.dataset.worldIntroStage, phase: scene.dataset.worldPhase,
       front: scene.dataset.worldFront, frames: scene.dataset.worldFrames, tier: scene.dataset.worldTier,
       material: scene.dataset.worldMaterial, now, epochMs },
     scrim: (() => {
@@ -128,6 +134,49 @@ export function validateContrastLayout(beforeMetadata: TextContrastMetadata, aft
         if (Math.abs(bound[key] - after.bounds[boundIndex][key]) > .05)
           throw new Error(`Glyph hiding changed ${before.name} glyph layout`);
   }
+}
+
+/**
+ * A state is measurable only when every target is actually painted at full
+ * opacity. This is serialized into the page, so it must stay self-contained.
+ */
+export function isFullyPainted(metadata: TextContrastMetadata): boolean {
+  return metadata.regions.length > 0 && metadata.regions.every(region => !region.nominalOnly && region.paintVisible && region.paintOpacity >= .999);
+}
+
+export interface IntroBracketCandidate<Frame> {
+  frame: Frame;
+  before: TextContrastMetadata;
+  after: TextContrastMetadata;
+  kind: "console" | "trailing";
+}
+
+function paintedSignature(metadata: TextContrastMetadata): string {
+  return JSON.stringify(metadata.regions.map(region => [region.name, region.text, region.foreground]));
+}
+
+/** A trailing observation may close a bracket only for a frame before the intro ended. */
+export function bracketIntroFrames<Frame extends { timestampEpochMs: number }>(
+  frames: readonly Frame[], observations: readonly TextContrastMetadata[],
+  final: TextContrastMetadata | undefined, offAt: number,
+): IntroBracketCandidate<Frame>[] {
+  const candidates: IntroBracketCandidate<Frame>[] = [];
+  for (const frame of frames) {
+    const timestamp = frame.timestampEpochMs;
+    if (!Number.isFinite(timestamp) || timestamp >= offAt) continue;
+    const before = observations.filter(observation => observation.epochMs <= timestamp).at(-1);
+    const after = observations.find(observation => observation.epochMs >= timestamp) ?? final;
+    if (!before || !after || before === after || after.epochMs < timestamp) continue;
+    if (before.before.intro !== "on" || before.before.stage !== "console") continue;
+    const trailing = after === final;
+    if (trailing ? after.before.intro !== "off" : after.before.intro !== "on" || after.before.stage !== "console") continue;
+    if (!isFullyPainted(before) || !isFullyPainted(after)) continue;
+    validateContrastLayout(before, after);
+    if (before.scrim !== after.scrim || paintedSignature(before) !== paintedSignature(after))
+      throw new Error("Intro text color or scrim changed across a compositor bracket");
+    candidates.push({ frame, before, after, kind: trailing ? "trailing" : "console" });
+  }
+  return candidates;
 }
 
 /** Analyze real compositor pixels; no browser or CSS surface substitution. */

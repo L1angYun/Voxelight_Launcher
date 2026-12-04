@@ -204,11 +204,12 @@ export function evaluateWordmark(cells: readonly GlyphCell[], tMs: number, skipE
   return cells.map((cell) => evaluateDot(cell, tMs, skipElapsedMs));
 }
 
-export function introStageAt(tMs: number): Exclude<IntroStage, "pending" | "skip"> {
+export function introStageAt(tMs: number, coldConsolePaintAtMs: number = MOTION.intro.consoleStartMs): Exclude<IntroStage, "pending" | "skip"> {
   if (tMs < MOTION.intro.worldStartMs) return "word";
   if (tMs < MOTION.intro.characterStartMs) return "world";
   if (tMs < MOTION.intro.consoleStartMs) return "character";
-  if (tMs < MOTION.intro.endMs) return "console";
+  const consoleDurationMs = MOTION.intro.endMs - MOTION.intro.consoleStartMs;
+  if (tMs < Math.min(coldConsolePaintAtMs + consoleDurationMs, MOTION.intro.deadlineMs)) return "console";
   return "off";
 }
 

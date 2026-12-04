@@ -889,6 +889,38 @@ pub fn validate_id(id: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Antivirus scanners briefly open a file they have just inspected without
+/// sharing delete. A rename or delete that collides with that handle is
+/// transient; a real lock (the game holding instance files) stays for every
+/// attempt. Retries are short and bounded, so a genuine lock still reports the
+/// original error.
+pub(crate) fn retry_transient_io<T>(mut action: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
+    const ATTEMPTS: usize = 6;
+    let mut wait = std::time::Duration::from_millis(2);
+    for attempt in 1..=ATTEMPTS {
+        match action() {
+            Ok(value) => return Ok(value),
+            Err(error) if attempt < ATTEMPTS && transient_io_error(&error) => {
+                std::thread::sleep(wait);
+                wait = (wait * 2).min(std::time::Duration::from_millis(40));
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    unreachable!()
+}
+
+fn transient_io_error(error: &std::io::Error) -> bool {
+    #[cfg(windows)]
+    if matches!(error.raw_os_error(), Some(5 | 32 | 33)) {
+        return true;
+    }
+    matches!(
+        error.kind(),
+        std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::WouldBlock
+    )
+}
+
 pub fn safe_join(root: &Path, relative: &str) -> Result<PathBuf, String> {
     if relative.contains('\\') || relative.contains(':') || relative.is_empty() {
         return Err("资源路径不安全".into());

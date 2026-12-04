@@ -512,6 +512,39 @@ describe("HomePage", () => {
     expect(document.activeElement).toBe(currentAction());
   });
 
+  it("keeps the preparing action focused when the running event arrives before the launch call returns", async () => {
+    vi.useFakeTimers();
+    await render();
+    const currentAction = () => container.querySelector<HTMLButtonElement>('.vx-launch-console__content:not([inert]) button')!;
+    const launch = currentAction(); launch.focus();
+    await act(async () => launch.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 0 })));
+    mockLauncher.preparing = true;
+    await render();
+    const cancel = currentAction();
+    expect(cancel.textContent).toContain("取消准备");
+    expect(document.activeElement).toBe(cancel);
+
+    // The backend may announce the game before the launch promise settles.
+    // The in-flight preparation keeps the action (and the cancel guard), so a
+    // second Enter still lands on the disabled cancel instead of Stop.
+    mockLauncher.gamePid = 42; await render();
+    expect(currentAction()).toBe(cancel);
+    expect(document.activeElement).toBe(cancel);
+    expect(cancel.getAttribute("aria-disabled")).toBe("true");
+    await act(async () => cancel.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 0 })));
+    expect(mockLauncher.cancelPreparation).not.toHaveBeenCalled();
+    await act(async () => vi.advanceTimersByTime(250));
+    expect(cancel.getAttribute("aria-disabled")).toBe("false");
+
+    mockLauncher.preparing = false; mockLauncher.busy = ""; await render();
+    expect(currentAction()).not.toBe(cancel);
+    expect(currentAction().textContent).toContain("停止");
+    expect(document.activeElement).toBe(currentAction());
+    mockLauncher.gamePid = undefined; await render();
+    expect(currentAction().textContent).toContain("启动游戏");
+    expect(document.activeElement).toBe(currentAction());
+  });
+
   it("allows Stop during an unrelated instance installation while retaining keyboard focus", async () => {
     mockLauncher.gamePid = 42;
     mockLauncher.busy = "instance.install";

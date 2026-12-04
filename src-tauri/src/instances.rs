@@ -3,7 +3,7 @@ use crate::path_grants::{PathGrants, PathUse};
 use crate::{
     errors::{AppError, AppResult, PROFILE_CONFLICT_PREFIX},
     models::{Instance, Persisted},
-    storage::{safe_join, validate_id, LauncherState},
+    storage::{retry_transient_io, safe_join, validate_id, LauncherState},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -2788,7 +2788,7 @@ fn prune_loader_switch_backups(
         .into_iter()
         .skip(LOADER_SWITCH_BACKUPS_KEPT.saturating_sub(1))
     {
-        fs::remove_file(&path).map_err(|e| e.to_string())?;
+        retry_transient_io(|| fs::remove_file(&path)).map_err(|e| e.to_string())?;
         removed += 1;
     }
     Ok(removed)
@@ -2799,7 +2799,7 @@ fn discard_backup(state: &LauncherState, backup: &InstanceBackup) -> Result<(), 
     Uuid::parse_str(&backup.id).map_err(|_| "备份标识无效")?;
     let path = safe_join(&backup_folder(state, &backup.instance_id)?, &format!("{}.zip", backup.id))?;
     checked_absolute(&path)?;
-    fs::remove_file(path).map_err(|e| e.to_string())
+    retry_transient_io(|| fs::remove_file(&path)).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -6048,7 +6048,11 @@ mod backup_recovery_tests {
         let mut names = fs::read_dir(folder)
             .map(|entries| {
                 entries
-                    .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+                    .flatten()
+                    .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                    // Antivirus scanners back a freshly written backup up as an
+                    // upper-case `.tmp` copy; it is not a launcher backup.
+                    .filter(|name| !crate::parts::scanner_copy(name))
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default();
@@ -6103,6 +6107,11 @@ mod backup_recovery_tests {
         let backup = runtime
             .block_on(backup_before_loader_change(&state, &registered))
             .unwrap();
+        // Kaspersky's System Watcher can leave an upper-case `.tmp` copy of the
+        // freshly written archive next to it. The folder check must not read
+        // that copy as a second launcher backup.
+        let folder = backup_folder(&state, &registered.id).unwrap();
+        fs::write(folder.join(format!("{}.tmp", backup.id.to_uppercase())), b"scanner copy").unwrap();
         let error = runtime
             .block_on(record_loader_change(
                 &state,
@@ -6127,6 +6136,32 @@ mod backup_recovery_tests {
             .unwrap();
         assert_eq!(change.backup_id, None);
         assert_eq!(change.instance.loader, "forge");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn u7_discarding_a_backup_retries_a_transient_scanner_handle() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let (_root, state, registered) = loader_switch_fixture("loader-switch-discard-retry");
+        let runtime = runtime();
+        let backup = runtime
+            .block_on(backup_before_loader_change(&state, &registered))
+            .unwrap();
+        // A scanner (or a virus checker) can briefly hold the freshly written
+        // archive without sharing delete. Releasing it a few milliseconds later
+        // must not leave the unused backup behind.
+        let held = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0x1)
+            .open(&backup.path)
+            .unwrap();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(15));
+            drop(held);
+        });
+        discard_backup(&state, &backup).unwrap();
+        assert!(!Path::new(&backup.path).exists());
+        assert!(backup_files(&state, &registered.id).is_empty());
     }
 
     #[test]

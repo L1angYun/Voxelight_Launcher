@@ -35,13 +35,19 @@ export function deriveConsolePhase({
   running: boolean;
   progress: Progress | null;
 }): ConsolePhase {
-  if (running) return "running";
-  if (!preparing) return "idle";
-  const snapshot = readProgressSnapshot(progress);
-  if (progress?.stage === "complete" || (snapshot.percent !== null && snapshot.percent >= 1)) {
-    return "starting";
+  // A launch that is still preparing owns the console even after the game
+  // reports that it started: the launch call has not returned yet, so the
+  // preparation (and its 250 ms cancel guard) is still the real action. This
+  // also keeps focus on the cancel until the hand-off to running is complete.
+  if (preparing) {
+    const snapshot = readProgressSnapshot(progress);
+    if (progress?.stage === "complete" || (snapshot.percent !== null && snapshot.percent >= 1)) {
+      return "starting";
+    }
+    return "preparing";
   }
-  return "preparing";
+  if (running) return "running";
+  return "idle";
 }
 
 export function formatLaunchStatusMetric(

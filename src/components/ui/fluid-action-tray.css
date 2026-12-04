@@ -1,4 +1,4 @@
-@layer components {
+@layer primitives {
 .vx-fluid-tray__summary {
   display: inline-flex;
   align-items: baseline;

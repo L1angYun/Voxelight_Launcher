@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import type { Page } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
-import { analyzeTextContrast, collectTextContrastMetadata, glyphHidingStyle, validateContrastLayout,
+import { analyzeTextContrast, bracketIntroFrames, collectTextContrastMetadata,
+  glyphHidingStyle, isFullyPainted,
   type ContrastTarget, type TextContrastMetadata, type WorldContrastReport, type WorldContrastState } from "./world-contrast-probe";
 
 interface IntroStore {
+  /** Fully painted console-stage samples taken while the entrance is still on. */
   observations: TextContrastMetadata[];
+  final?: TextContrastMetadata;
+  offAt?: number;
   lastState: WorldContrastState;
   seenOn: boolean;
   finished: boolean;
@@ -22,59 +26,86 @@ export interface IntroContrastCapture {
   capture(path: string): Promise<WorldContrastReport>;
   dispose(): Promise<void>;
 }
-
 /** This function is serialized into the next document, before application code. */
 function initializeIntroObserver(options: { key: string; css: string; targets: ContrastTarget[] },
-  collect: (targets: ContrastTarget[]) => TextContrastMetadata) {
+  collect: (targets: ContrastTarget[]) => TextContrastMetadata,
+  fullyPainted: (metadata: TextContrastMetadata) => boolean) {
   const host = window as unknown as Record<string, IntroStore>;
   const style = document.createElement("style"); style.textContent = options.css;
-  let frame = 0, disposed = false;
-  const observer = new MutationObserver(installStyle);
+  const postIntroWaitMs = 1500;
+  let frame = 0, disposed = false, offPerfAt: number | null = null;
+  const styleObserver = new MutationObserver(installStyle);
+  const introObserver = new MutationObserver(noteOff);
   function installStyle() {
-    if (document.head && !style.isConnected) { document.head.prepend(style); observer.disconnect(); }
+    if (document.head && !style.isConnected) { document.head.prepend(style); styleObserver.disconnect(); }
   }
-  const store: IntroStore = { observations: [], lastState: {}, seenOn: false, finished: false, metadataErrors: [],
-    dispose() { disposed = true; cancelAnimationFrame(frame); observer.disconnect(); style.remove(); } };
+  const store: IntroStore = { observations: [], lastState: {}, seenOn: false, finished: false,
+    metadataErrors: [],
+    dispose() { disposed = true; cancelAnimationFrame(frame); styleObserver.disconnect(); introObserver.disconnect(); style.remove(); } };
   host[options.key] = store;
-  observer.observe(document, { childList: true, subtree: true }); installStyle();
+  styleObserver.observe(document, { childList: true, subtree: true });
+  introObserver.observe(document, { attributes: true, subtree: true, attributeFilter: ["data-world-intro"] });
+  installStyle();
+  function noteOff() {
+    if (!store.seenOn || store.offAt !== undefined || document.documentElement?.dataset.worldIntro !== "off") return;
+    // Epoch timestamps are comparable with the CDP compositor timestamps. The
+    // first off sample also starts the bounded wait for the fully painted state.
+    offPerfAt = performance.now();
+    store.offAt = performance.timeOrigin + offPerfAt;
+  }
   function sample() {
     if (disposed) return;
     installStyle();
+    noteOff();
     const scene = document.querySelector<HTMLElement>(".vx-global-scene");
     const intro = document.documentElement?.dataset.worldIntro;
-    store.lastState = { theme: document.documentElement?.dataset.theme, intro, phase: scene?.dataset.worldPhase, front: scene?.dataset.worldFront,
+    store.lastState = { theme: document.documentElement?.dataset.theme, intro, stage: document.documentElement?.dataset.worldIntroStage,
+      phase: scene?.dataset.worldPhase, front: scene?.dataset.worldFront,
       frames: scene?.dataset.worldFrames, tier: scene?.dataset.worldTier, material: scene?.dataset.worldMaterial,
       epochMs: performance.timeOrigin + performance.now(), now: performance.now() };
     if (intro === "on") {
       store.seenOn = true;
+      const stage = document.documentElement?.dataset.worldIntroStage;
       const canvas = scene?.querySelector<HTMLCanvasElement>(".world-scene__canvas");
       const box = canvas?.getBoundingClientRect();
-      if (style.isConnected && scene?.dataset.worldTier === "animated" && scene.dataset.worldMaterial === "lattice" &&
-        Number(scene.dataset.worldFrames) > 0 && box && box.width > 0 && box.height > 0 &&
-        canvas?.checkVisibility() && document.fonts.status === "loaded") {
+      if (stage === "console" && style.isConnected && scene?.dataset.worldTier === "animated" &&
+        scene.dataset.worldMaterial === "lattice" && Number(scene.dataset.worldFrames) > 0 &&
+        box && box.width > 0 && box.height > 0 && canvas?.checkVisibility() && document.fonts.status === "loaded") {
+        // Avoid glyph layout and color readback while these wrappers are fading.
+        const reveal = document.querySelectorAll(".vx-home__identity, .vx-home__console-wrap");
+        if ([...reveal].some(element => Number(getComputedStyle(element).opacity) < .999)) {
+          frame = requestAnimationFrame(sample);
+          return;
+        }
         try {
           const metadata = collect(options.targets);
           // State is read from the current document in this RAF, never inferred
           // from the eventual arrival time of a MutationObserver notification.
-          if (
-            metadata.before.intro === "on" &&
-            metadata.regions.every(region => region.nominalOnly || (region.paintVisible && region.paintOpacity === 1))
-          ) {
+          if (metadata.before.intro === "on" && metadata.before.stage === "console" && fullyPainted(metadata))
             store.observations.push(metadata);
-          }
         } catch (error) {
           if (store.metadataErrors.length < 8) store.metadataErrors.push(String(error));
         }
       }
-    } else if (store.seenOn) store.finished = true;
+    } else if (offPerfAt !== null) {
+      try {
+        if (style.isConnected && document.fonts.status === "loaded") {
+          const metadata = collect(options.targets);
+          if (metadata.before.intro === "off" && fullyPainted(metadata)) store.final = metadata;
+        }
+      } catch (error) {
+        if (store.metadataErrors.length < 8) store.metadataErrors.push(String(error));
+      }
+      store.finished = Boolean(store.final) || performance.now() - offPerfAt >= postIntroWaitMs;
+    }
     if (!store.finished) frame = requestAnimationFrame(sample);
   }
   frame = requestAnimationFrame(sample);
 }
 
 /**
- * Begin streaming before goto. The chosen PNG is a real compositor swap bracketed
- * by two ready, layout-identical intro-on observations. Capture return time is
+ * Begin streaming before goto. The chosen PNG is a real compositor swap
+ * bracketed by two fully painted observations. Capture return time is
  * deliberately independent of the 2.5-second entrance deadline.
  */
 export async function prepareIntroContrast(page: Page, targets: ContrastTarget[]): Promise<IntroContrastCapture> {
@@ -102,7 +133,7 @@ export async function prepareIntroContrast(page: Page, targets: ContrastTarget[]
   }
   try {
     await session.send("Page.enable");
-    const source = `(${initializeIntroObserver.toString()})(${JSON.stringify({ key, css: glyphHidingStyle(targets), targets })},${collectTextContrastMetadata.toString()});`;
+    const source = `(${initializeIntroObserver.toString()})(${JSON.stringify({ key, css: glyphHidingStyle(targets), targets })},${collectTextContrastMetadata.toString()},${isFullyPainted.toString()});`;
     ({ identifier } = await session.send("Page.addScriptToEvaluateOnNewDocument", { source }));
     session.on("Page.screencastFrame", receive);
     await session.send("Page.startScreencast", { format: "png", maxWidth: viewport.width, maxHeight: viewport.height, everyNthFrame: 1 });
@@ -120,62 +151,35 @@ export async function prepareIntroContrast(page: Page, targets: ContrastTarget[]
         await new Promise(resolve => setTimeout(resolve, 50));
         const observed = await page.evaluate(key => {
           const store = (window as unknown as Record<string, IntroStore>)[key];
-          return { observations: store.observations, lastState: store.lastState, metadataErrors: store.metadataErrors };
+          return { observations: store.observations, final: store.final,
+            offAt: store.offAt, lastState: store.lastState, metadataErrors: store.metadataErrors };
         }, key);
         const after = await page.evaluate(collectTextContrastMetadata, targets);
-        const observations = observed.observations.sort((a, b) => a.epochMs - b.epochMs);
-        const candidates: Array<{ report: WorldContrastReport; data: Buffer; timestamp: number; before: TextContrastMetadata;
-          after: TextContrastMetadata; frame: ScreencastFrame & { receivedEpochMs: number } }> = [];
-        let fadingFrames = 0;
-        for (const frame of [...frames].sort((a, b) => (a.metadata.timestamp ?? 0) - (b.metadata.timestamp ?? 0))) {
-          if (!Number.isFinite(frame.metadata.timestamp)) continue;
-          const timestamp = frame.metadata.timestamp! * 1000;
-          const before = observations.filter(item => item.epochMs <= timestamp).at(-1);
-          const next = observations.find(item => item.epochMs >= timestamp);
-          if (!before || !next || before === next || before.before.intro !== "on" || next.before.intro !== "on") continue;
-          const nominalSliding = before.regions.some((region, regionIndex) => {
-            const afterRegion = next.regions[regionIndex];
-            if (!region.nominalOnly || !afterRegion || region.bounds.length !== afterRegion.bounds.length) return false;
-            return (["x", "y", "width", "height"] as const).some(key =>
-              Math.abs(region.elementBounds[key] - afterRegion.elementBounds[key]) > .05);
-          });
-          if (nominalSliding) { fadingFrames++; continue; }
-          validateContrastLayout(before, next);
-          // Targets that are only nominal during the entrance (the Home title and
-          // metadata) fade in part way through it. A frame taken while that fade
-          // runs proves no single paint state, so it is left out; any other
-          // change of text, color, scrim or visibility still fails the capture.
-          const stable = (metadata: TextContrastMetadata) => JSON.stringify(metadata.regions.map(region =>
-            [region.text, region.foreground, region.nominalOnly, ...(region.nominalOnly ? [] : [region.paintOpacity, region.paintVisible])]));
-          const fading = (metadata: TextContrastMetadata) => JSON.stringify(metadata.regions.filter(region => region.nominalOnly)
-            .map(region => [region.paintOpacity, region.paintVisible]));
-          if (before.scrim !== next.scrim || stable(before) !== stable(next))
-            throw new Error("Intro text color, visibility or scrim changed across a compositor bracket");
-          if (fading(before) !== fading(next)) { fadingFrames++; continue; }
-          if (frame.metadata.pageScaleFactor !== 1 || frame.metadata.offsetTop !== 0 || frame.metadata.scrollOffsetX !== 0 || frame.metadata.scrollOffsetY !== 0 ||
-            frame.metadata.deviceWidth !== viewport.width || frame.metadata.deviceHeight !== viewport.height)
+        const timedFrames = frames.filter(frame => Number.isFinite(frame.metadata.timestamp))
+          .map(frame => ({ frame, timestampEpochMs: frame.metadata.timestamp! * 1000 }));
+        const candidates = bracketIntroFrames(timedFrames, observed.observations, observed.final, observed.offAt!);
+        if (!candidates.length) throw new Error(`No real compositor frame is bracketed by a fully painted console-stage observation: ${JSON.stringify({
+          frames: frames.length, introObservations: observed.observations.length, offAt: observed.offAt,
+          finalAt: observed.final?.epochMs, lastState: observed.lastState, metadataErrors: observed.metadataErrors })}`);
+        const analyzed = candidates.map(candidate => {
+          const geometry = candidate.frame.frame.metadata;
+          if (geometry.pageScaleFactor !== 1 || geometry.offsetTop !== 0 || geometry.scrollOffsetX !== 0 ||
+            geometry.scrollOffsetY !== 0 || geometry.deviceWidth !== viewport.width || geometry.deviceHeight !== viewport.height)
             throw new Error("Intro screencast geometry does not match the measured CSS viewport");
-          const data = Buffer.from(frame.data, "base64");
-          candidates.push({ report: analyzeTextContrast(data, before, after.before), data, timestamp, before, after: next, frame });
-        }
-        if (!candidates.length) throw new Error(`No real compositor frame has two ready intro-on observations: ${JSON.stringify({
-          frames: frames.length, observations: observations.length, fadingFrames, lastState: observed.lastState, metadataErrors: observed.metadataErrors })}`);
-        // Retain the worst contrast margin among the bounded, proven intro frames,
-        // rather than selecting a later/earlier frame because it passes a threshold.
-        candidates.sort((a, b) => Math.min(...a.report.regions.map(region => region.contrast / region.minimum)) -
-          Math.min(...b.report.regions.map(region => region.contrast / region.minimum)));
-        const chosen = candidates[0];
-        chosen.report.frameEvidence = { source: "CDP Page.screencastFrame", timestampEpochMs: chosen.timestamp,
-          receivedEpochMs: chosen.frame.receivedEpochMs, metadata: chosen.frame.metadata,
-          domBefore: chosen.before.before, domAfter: chosen.after.before,
-          beforeEpochMs: chosen.before.epochMs, afterEpochMs: chosen.after.epochMs,
-          candidateFrames: candidates.length, fadingFrames, observedFrames: frames.length, observations: observations.length,
-          // Frames in which the faded-in title and metadata were fully painted,
-          // so their measured contrast is the composited one, not only nominal.
-          paintedCandidateFrames: candidates.filter(candidate => candidate.before.regions
-            .every(region => !region.nominalOnly || (region.paintVisible && region.paintOpacity >= .999))).length,
-          selection: "lowest contrast margin among the captured, double-on-bracketed compositor frames",
-          candidateTimestampsEpochMs: candidates.map(candidate => candidate.timestamp) };
+          const data = Buffer.from(candidate.frame.frame.data, "base64");
+          return { candidate, data, report: analyzeTextContrast(data, candidate.before, after.before) };
+        });
+        // Retain the worst contrast margin across all proven intro frames.
+        analyzed.sort((left, right) => Math.min(...left.report.regions.map(region => region.contrast / region.minimum)) -
+          Math.min(...right.report.regions.map(region => region.contrast / region.minimum)));
+        const chosen = analyzed[0], bracket = chosen.candidate;
+        chosen.report.frameEvidence = { source: "CDP Page.screencastFrame", timestampEpochMs: bracket.frame.timestampEpochMs,
+          receivedEpochMs: bracket.frame.frame.receivedEpochMs, metadata: bracket.frame.frame.metadata,
+          domBefore: bracket.before.before, domAfter: bracket.after.before, bracket: bracket.kind,
+          beforeEpochMs: bracket.before.epochMs, afterEpochMs: bracket.after.epochMs, offEpochMs: observed.offAt,
+          candidateFrames: candidates.length, introObservations: observed.observations.length, observedFrames: frames.length,
+          selection: "lowest contrast margin among the fully painted console-stage compositor frames",
+          candidateTimestampsEpochMs: candidates.map(candidate => candidate.frame.timestampEpochMs) };
         await writeFile(path, chosen.data);
         return chosen.report;
       } finally { await dispose(); }

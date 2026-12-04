@@ -128,6 +128,7 @@ export function WorldScene(props: WorldSceneProps) {
     let introPending = false;
     let introMode: IntroMode | null = null;
     let introT0: number | null = null;
+    let coldConsolePaintAtMs: number | undefined;
     let introWorldStarted = false;
     let pendingTimer: ReturnType<typeof setTimeout> | null = null;
     let deadlineTimer: ReturnType<typeof setTimeout> | null = null;
@@ -276,6 +277,7 @@ export function WorldScene(props: WorldSceneProps) {
       introPending = false;
       introMode = mode;
       introT0 = t0;
+      coldConsolePaintAtMs = undefined;
       introWorldStarted = false;
       if (pendingTimer !== null) { clearTimeout(pendingTimer); pendingTimer = null; }
       disposeWordmark();
@@ -323,7 +325,10 @@ export function WorldScene(props: WorldSceneProps) {
         endIntro(true);
         return;
       }
-      const nextStage = introStageAt(elapsed);
+      // The CSS reveal starts when the browser renders the stage change. A late
+      // render must get the console's full reveal time within the hard deadline.
+      if (introMode === "cold" && getIntroStage().stage === "console") coldConsolePaintAtMs ??= elapsed;
+      const nextStage = introStageAt(elapsed, coldConsolePaintAtMs);
       if (nextStage === "off") {
         introConsumed = true;
         introPending = false;

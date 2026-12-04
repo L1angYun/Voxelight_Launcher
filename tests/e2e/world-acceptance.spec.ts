@@ -450,6 +450,23 @@ async function captureState(page: Page, directory: string, state: string, record
   return report;
 }
 
+function expectIntroFrame(report: WorldContrastReport, theme: "dark" | "light") {
+  expect(report.before).toMatchObject({ intro: "on", stage: "console", theme });
+  expect(report.after).toMatchObject({ intro: "off", theme });
+  const frame = report.frameEvidence!;
+  expect(frame.source).toBe("CDP Page.screencastFrame");
+  expect(frame.domBefore).toMatchObject({ intro: "on", stage: "console", theme });
+  expect(["console", "trailing"]).toContain(frame.bracket);
+  expect(frame.domAfter).toMatchObject(frame.bracket === "console"
+    ? { intro: "on", stage: "console", theme }
+    : { intro: "off", theme });
+  if (frame.bracket === "trailing") expect((frame.domAfter as WorldContrastReport["after"]).stage).toBeUndefined();
+  expect(Number(frame.timestampEpochMs)).toBeGreaterThanOrEqual(Number(frame.beforeEpochMs));
+  expect(Number(frame.timestampEpochMs)).toBeLessThanOrEqual(Number(frame.afterEpochMs));
+  expect(Number(frame.timestampEpochMs)).toBeLessThan(Number(frame.offEpochMs));
+  expect(Number(frame.candidateFrames)).toBeGreaterThan(0);
+}
+
 appearanceTest.describe("review E1 mandatory preview source", () => {
   appearanceTest.afterEach(async ({ page }, info) => {
     const runtime = await page.evaluate(() => {
@@ -482,15 +499,10 @@ appearanceTest.describe("review E1 mandatory preview source", () => {
         await page.goto("/", { waitUntil: "commit" });
         intro = await captureState(page, directory, "intro", await recorder.capture(resolve(directory, "intro-under-text.png")), noAccountTargets);
       } finally { await recorder.dispose(); }
-      expect(intro.before).toMatchObject({ intro: "on", theme });
-      const frame = intro.frameEvidence!;
-      expect(frame.source).toBe("CDP Page.screencastFrame");
-      expect(frame.domBefore).toMatchObject({ intro: "on", theme });
-      expect(frame.domAfter).toMatchObject({ intro: "on", theme });
-      expect(Number(frame.timestampEpochMs)).toBeGreaterThanOrEqual(Number(frame.beforeEpochMs));
-      expect(Number(frame.timestampEpochMs)).toBeLessThanOrEqual(Number(frame.afterEpochMs));
-      expect(Number(frame.candidateFrames)).toBeGreaterThan(0);
+      expectIntroFrame(intro, theme);
       await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
+      expect(intro.after.intro).toBe("off");
+      expect(intro.after.stage).toBeUndefined();
       await expect(page.locator(".vx-home__identity")).toHaveCSS("opacity", "1");
       await expect(page.locator(previewSourceTarget.selector)).toHaveCount(1);
       await expect(page.locator(previewSourceTarget.selector)).toBeVisible();
@@ -529,24 +541,7 @@ for (const theme of ["dark", "light"] as const) for (const [width, height] of [[
       await page.goto("/", { waitUntil: "commit" });
       intro = await captureState(page, directory, "intro", await recorder.capture(resolve(directory, "intro-under-text.png")));
     } finally { await recorder.dispose(); }
-    expect(intro.before.intro).toBe("on");
-    expect(intro.before.theme).toBe(theme);
-    const frame = intro.frameEvidence!;
-    expect(frame.source).toBe("CDP Page.screencastFrame");
-    expect(frame.domBefore).toMatchObject({ intro: "on", theme });
-    expect(frame.domAfter).toMatchObject({ intro: "on", theme });
-    expect(Number(frame.timestampEpochMs)).toBeGreaterThanOrEqual(Number(frame.beforeEpochMs));
-    expect(Number(frame.timestampEpochMs)).toBeLessThanOrEqual(Number(frame.afterEpochMs));
-    expect(Number(frame.candidateFrames)).toBeGreaterThan(0);
-    // The PNG may arrive after the entrance; its compositor timestamp, bracketed
-    // by actual on observations, proves which state its pixels came from.
-    expect(intro.after.intro).toBe("off");
-    expect(intro.after.theme).toBe(theme);
-    // The title and metadata stay hidden for the first 600ms of the entrance and
-    // then fade in, so the captured intro frame may show them at any opacity.
-    // Their nominal colors are measured against that frame's real pixels, which
-    // is the contrast they reach once the fade has ended over the wordmark; the
-    // actual launch label remains visible and is also tested.
+    expectIntroFrame(intro, theme);
     await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off", { timeout: 3500 });
     await expect(page.locator(".vx-home__identity")).toHaveCSS("opacity", "1");
     await expect(page.locator(previewSourceTarget.selector)).toHaveCount(0);

@@ -1,4 +1,5 @@
 import { cn } from "../../lib/utils";
+import { useOptionalAppearance } from "../../app/AppearanceProvider";
 import "./latency-radar.css";
 
 export type LatencyBand = "good" | "fair" | "slow" | "offline" | "unknown";
@@ -74,6 +75,7 @@ export function LatencyRadar({
   statusText: (entry: LatencyRadarEntry) => string;
   className?: string;
 }) {
+  const highContrast = useOptionalAppearance()?.highContrast ?? false;
   if (entries.length === 0) return null;
   const points = layoutRadarPoints(entries);
   const activePoint = points.find((point) => point.id === selectedId);
@@ -133,13 +135,18 @@ export function LatencyRadar({
         </div>
       </div>
 
-      <div className="vx-latency-radar__hc-list" aria-hidden="true">
-        {points.map((point) => (
-          <span className="vx-latency-radar__hc-chip" key={point.id}>
-            {`${point.name}: ${statusText(point)}`}
-          </span>
-        ))}
-      </div>
+      {/* Only high-contrast users see this textual fallback. Rendering it in
+          every other mode would duplicate every server name in the DOM as
+          invisible text, shadowing the visible inventory for text queries. */}
+      {highContrast ? (
+        <div className="vx-latency-radar__hc-list" aria-hidden="true">
+          {points.map((point) => (
+            <span className="vx-latency-radar__hc-chip" key={point.id}>
+              {`${point.name}: ${statusText(point)}`}
+            </span>
+          ))}
+        </div>
+      ) : null}
     </section>
   );
 }

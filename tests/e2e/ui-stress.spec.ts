@@ -15,7 +15,11 @@ async function navigate(page: Page, id: typeof pageIds[number]) {
     accounts: "text=LongPlayer_12345",
     settings: ".vx-settings-layout",
   }[id];
-  await expect(page.locator(ready).first()).toBeVisible();
+  // The page can contain hidden matches (for example a high-contrast text
+  // fallback) before the visible inventory. The page is ready when one of the
+  // matching elements is actually on screen; the visible server name wraps or
+  // truncates with its full text in `title`.
+  await expect(page.locator(ready).filter({ visible: true }).first()).toBeVisible();
 }
 
 async function expectUsable(page: Page) {

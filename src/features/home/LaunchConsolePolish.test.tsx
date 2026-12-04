@@ -89,6 +89,9 @@ describe("launch console progress figure", () => {
     expect(deriveConsolePhase({ preparing: true, running: false, progress: progress(10, 10) })).toBe("starting");
     expect(deriveConsolePhase({ preparing: true, running: false, progress: { ...progress(2, 10), stage: "complete" } })).toBe("starting");
     expect(deriveConsolePhase({ preparing: false, running: true, progress: progress(10, 10) })).toBe("running");
+    // The running event can arrive before the launch promise returns; the
+    // in-flight preparation (and its cancel guard) still owns the console.
+    expect(deriveConsolePhase({ preparing: true, running: true, progress: progress(3, 10) })).toBe("preparing");
 
     expect(formatLaunchStatusMetric({ ...progress(5, 10), bytesCompleted: 512, bytesTotal: 1024 }, "en-US", i18n.t)).toBe("512 B / 1 KiB");
     expect(formatLaunchStatusMetric(progress(5, 10), "zh-CN", i18n.t)).toBe("5 / 10 个文件");

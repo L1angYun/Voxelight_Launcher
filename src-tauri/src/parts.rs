@@ -917,8 +917,11 @@ impl ResumablePart {
         }
         .map_err(io::Error::other)?;
         let temporary = self.key.file(&self.root, "json.tmp");
-        fs::write(&temporary, bytes)?;
-        fs::rename(&temporary, self.key.file(&self.root, "json"))
+        // A scanner may briefly hold the sidecar it just inspected. Losing
+        // this record would restart a nearly complete download from zero, so
+        // the transient sharing violation is retried.
+        crate::storage::retry_transient_io(|| fs::write(&temporary, &bytes))?;
+        crate::storage::retry_transient_io(|| fs::rename(&temporary, self.key.file(&self.root, "json")))
     }
 
     /// Moves the verified part to `target`, replacing what is there (the

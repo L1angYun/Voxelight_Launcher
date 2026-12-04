@@ -42,6 +42,27 @@ describe("LatencyRadar", () => {
     expect(points[0].yPct).toBeLessThan(points[1].yPct);
   });
 
+  it("keeps the high-contrast text fallback out of the normal DOM and keeps the full name on the visible node", async () => {
+    const name = "Community Survival & Creative Building Server — Europe West With A Very Long But Valid Name";
+    await act(async () => {
+      root.render(
+        createElement(LatencyRadar, {
+          title: "Latency overview",
+          entries: [{ id: "0", name, online: false }],
+          onSelect: vi.fn(),
+          statusText: () => "Offline",
+        }),
+      );
+    });
+    // The high-contrast text fallback is only rendered when it can be shown: a
+    // permanently hidden duplicate shadowed the visible inventory for text
+    // queries, while the visible node still exposes the full name.
+    expect(container.querySelector(".vx-latency-radar__hc-list")).toBeNull();
+    const node = container.querySelector(".vx-latency-radar__node")!;
+    expect(node.getAttribute("aria-label")).toContain(name);
+    expect(node.getAttribute("title")).toContain(name);
+  });
+
   it("selects nodes, exposes aria-pressed, and arms sweep on scanKey", async () => {
     const onSelect = vi.fn();
     const entries: LatencyRadarEntry[] = [

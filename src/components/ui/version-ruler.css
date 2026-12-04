@@ -1,4 +1,4 @@
-@layer components {
+@layer primitives {
 .vx-version-ruler {
   display: flex;
   align-items: stretch;
