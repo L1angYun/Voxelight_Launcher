@@ -447,12 +447,19 @@
     "cancel": "取消更新",
     "progress": "更新下载进度",
     "installWhenIdle": "退出游戏后即可更新。",
+    "dialog": {
+      "title": "Voxelight {{version}} 已发布",
+      "versions": "当前版本 {{current}} → 新版本 {{latest}}",
+      "prerelease": "预发布",
+      "size": "安装包大小：{{size}}",
+      "install": "下载并安装",
+      "later": "稍后",
+      "viewOnWeb": "在网页中查看"
+    },
     "notes": "{{version}} 更新说明",
     "openFailed": "无法打开发布页面，请重试。",
     "helperFailed": "更新未完成。请重新打开 Voxelight 后重试，或从发布页手动下载安装包。",
     "helperLogs": "故障诊断日志：",
-    "notice": "发现新版本 {{version}}，可在“设置 → 关于”中查看和安装。",
-    "review": "查看更新",
     "status": {
       "notChecked": "尚未检查更新。",
       "checking": "正在检查更新…",

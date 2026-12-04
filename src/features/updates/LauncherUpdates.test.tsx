@@ -9,6 +9,7 @@ import { createLauncherI18n } from "../../i18n";
 import { ToastProvider } from "../../components/ui/ToastProvider";
 import { LauncherUpdateProvider, UpdateNoticeBridge, useLauncherUpdates, type LauncherUpdates, type UpdateState, type UpdateView } from "./LauncherUpdates";
 
+const mocks = vi.hoisted(() => ({ openUrl: vi.fn() }));
 const commandMock = vi.mocked(command);
 const eventsMock = vi.mocked(events);
 let launcher: { bootstrapped: boolean; data: { config: Config }; notice: { code: string; kind: string } | null; preparing: boolean; running: unknown[] };
@@ -16,6 +17,8 @@ let progress: ((value: { downloaded: number; total: number }) => void) | undefin
 let root: Root;
 let container: HTMLDivElement;
 let latest: LauncherUpdates;
+const originalShowModal = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, "showModal");
+const originalClose = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, "close");
 
 vi.mock("../../lib/launcher", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../lib/launcher")>()),
@@ -23,6 +26,7 @@ vi.mock("../../lib/launcher", async (importOriginal) => ({
   events: vi.fn(),
   desktop: true,
 }));
+vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: mocks.openUrl }));
 vi.mock("../../app/AppearanceProvider", () => ({ useAppearance: () => ({
   effects: "lite", reducedMotion: true, reducedTransparency: false, highContrast: false,
 }) }));
@@ -62,7 +66,21 @@ function respond(handlers: Record<string, (args?: Record<string, unknown>) => un
   });
 }
 
+const dialog = () => document.querySelector<HTMLDialogElement>("dialog");
+function dialogButton(label: string) {
+  return [...(dialog()?.querySelectorAll<HTMLButtonElement>("button") ?? [])]
+    .find((button) => button.textContent?.trim() === label);
+}
+async function clickDialogButton(label: string) {
+  const target = dialogButton(label);
+  if (!target) throw new Error(`Missing dialog button: ${label}`);
+  await act(async () => target.click());
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+}
+
 beforeEach(() => {
+  Object.defineProperty(HTMLDialogElement.prototype, "showModal", { configurable: true, value: function () { this.open = true; } });
+  Object.defineProperty(HTMLDialogElement.prototype, "close", { configurable: true, value: function () { this.open = false; } });
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -70,6 +88,8 @@ beforeEach(() => {
   progress = undefined;
   commandMock.mockReset();
   eventsMock.mockReset();
+  mocks.openUrl.mockReset();
+  mocks.openUrl.mockResolvedValue(undefined);
   eventsMock.mockImplementation(async (name, callback) => {
     if (name === "launcher://update-progress") progress = callback as typeof progress;
     return () => {};
@@ -80,29 +100,124 @@ afterEach(async () => {
   await act(async () => root.unmount());
   container.remove();
   document.body.innerHTML = "";
+  if (originalShowModal) Object.defineProperty(HTMLDialogElement.prototype, "showModal", originalShowModal);
+  else Reflect.deleteProperty(HTMLDialogElement.prototype, "showModal");
+  if (originalClose) Object.defineProperty(HTMLDialogElement.prototype, "close", originalClose);
+  else Reflect.deleteProperty(HTMLDialogElement.prototype, "close");
 });
 
 describe("launcher update session state", () => {
-  it("checks once in the background after startup and offers the newer version as a notice", async () => {
+  it("opens the startup update dialog once with release notes instead of the toast", async () => {
     respond({ get_launcher_update_state: () => idleState, check_launcher_update: () => newer });
-    const onReview = vi.fn();
-    await render(createElement(UpdateNoticeBridge, { onReview }));
+    await render(createElement(UpdateNoticeBridge));
     await flush();
     expect(calls("check_launcher_update")).toHaveLength(1);
     expect(latest.status).toEqual({ key: "available", version: "0.7.0" });
     expect(latest.notice?.latestVersion).toBe("0.7.0");
-    const toast = document.querySelector(".vx-toast");
-    expect(toast?.textContent).toContain("Version 0.7.0 is available");
-    expect(toast?.textContent).toContain("Settings → About");
-    const view = [...document.querySelectorAll("button")].find((button) => button.textContent === "View update");
-    await act(async () => view?.click());
-    expect(onReview).toHaveBeenCalledTimes(1);
-    expect(latest.notice).toBeNull();
+    expect(dialog()?.open).toBe(true);
+    expect(dialog()?.textContent).toContain("Voxelight 0.7.0 is available");
+    expect(dialog()?.textContent).toContain("Current 0.6.0 → New 0.7.0");
+    expect(dialog()?.textContent).toContain("Installer size: 1 KiB");
+    expect(dialog()?.textContent).toContain("Synthetic notes");
     expect(document.querySelector(".vx-toast")).toBeNull();
-    // A later manual check never raises the startup notice again.
+    // A later manual check never raises the startup offer again.
     await act(async () => latest.check());
     expect(latest.notice).toBeNull();
     expect(calls("check_launcher_update")).toHaveLength(2);
+  });
+
+  it("waits while a launch is prepared and then opens the dialog", async () => {
+    launcher.preparing = true;
+    respond({ get_launcher_update_state: () => idleState, check_launcher_update: () => newer });
+    await render(createElement(UpdateNoticeBridge));
+    await flush();
+    expect(latest.notice?.latestVersion).toBe("0.7.0");
+    expect(dialog()?.open ?? false).toBe(false);
+    expect(document.querySelector(".vx-toast")).toBeNull();
+    launcher.preparing = false;
+    await render(createElement(UpdateNoticeBridge));
+    await flush();
+    expect(dialog()?.open).toBe(true);
+    expect(latest.notice?.latestVersion).toBe("0.7.0");
+    await clickDialogButton("Later");
+    expect(latest.notice).toBeNull();
+  });
+
+  it("Later closes the dialog for this session", async () => {
+    respond({ get_launcher_update_state: () => idleState, check_launcher_update: () => newer });
+    await render(createElement(UpdateNoticeBridge));
+    await flush();
+    expect(dialog()?.open).toBe(true);
+    await clickDialogButton("Later");
+    expect(dialog()?.open).toBe(false);
+    expect(latest.notice).toBeNull();
+    await render(createElement(UpdateNoticeBridge));
+    await flush();
+    expect(dialog()?.open ?? false).toBe(false);
+  });
+
+  it("keeps the dialog open while the installer downloads and shows progress", async () => {
+    let finishDownload: () => void = () => {};
+    respond({
+      get_launcher_update_state: () => idleState,
+      check_launcher_update: () => newer,
+      download_launcher_update: () => new Promise((resolve) => {
+        finishDownload = () => resolve({ version: "0.7.0", fileName: "x", size: 1024 });
+      }),
+      install_launcher_update_and_exit: () => new Promise(() => {}),
+    });
+    await render(createElement(UpdateNoticeBridge));
+    await flush();
+    await clickDialogButton("Download and install");
+    expect(latest.status).toEqual({ key: "downloading" });
+    expect(dialog()?.open).toBe(true);
+    expect(dialog()?.querySelector('[role="progressbar"]')).not.toBeNull();
+    expect(dialogButton("Cancel update")).toBeDefined();
+    expect(dialog()?.textContent).toContain("Downloading installer… 0%");
+    await act(async () => progress?.({ downloaded: 256, total: 1024 }));
+    expect(dialog()?.textContent).toContain("Downloading installer… 25%");
+    await act(async () => finishDownload());
+    await flush();
+    expect(dialog()?.open).toBe(true);
+    expect(dialog()?.textContent).toContain("Installer verified. Preparing update…");
+  });
+
+  it("shows an install failure inside the dialog with a Retry action", async () => {
+    let attempts = 0;
+    respond({
+      get_launcher_update_state: () => idleState,
+      check_launcher_update: () => newer,
+      download_launcher_update: () => {
+        attempts += 1;
+        if (attempts === 1) throw new LauncherError("update.downloadFailed", {}, "synthetic detail");
+        return new Promise(() => {});
+      },
+    });
+    await render(createElement(UpdateNoticeBridge));
+    await flush();
+    await clickDialogButton("Download and install");
+    expect(dialog()?.open).toBe(true);
+    const banner = dialog()?.querySelector(".vx-error-banner");
+    expect(banner?.textContent).toContain("The installer could not be downloaded or verified. Try again or download it from the release page.");
+    expect(dialogButton("Retry update")).toBeDefined();
+    await clickDialogButton("Retry update");
+    expect(latest.status).toEqual({ key: "downloading" });
+    expect(dialog()?.open).toBe(true);
+  });
+
+  it("keeps a toast for a release without an installer and opens the release page", async () => {
+    const noInstaller: UpdateView = { ...newer, installerSize: null };
+    respond({ get_launcher_update_state: () => idleState, check_launcher_update: () => noInstaller });
+    await render(createElement(UpdateNoticeBridge));
+    await flush();
+    expect(dialog()).toBeNull();
+    const toast = document.querySelector(".vx-toast");
+    expect(toast?.textContent).toContain("Version 0.7.0 is available without a compatible installer");
+    const action = [...(toast?.querySelectorAll<HTMLButtonElement>("button") ?? [])]
+      .find((button) => button.textContent?.trim() === "Open release notes");
+    await act(async () => action?.click());
+    expect(mocks.openUrl).toHaveBeenCalledWith(newer.releaseUrl);
+    expect(latest.notice).toBeNull();
   });
 
   it("does not check on startup when the option is off", async () => {
@@ -333,17 +448,19 @@ describe("launcher update review fixes", () => {
     expect(latest.status).toEqual({ key: "available", version: "0.7.0" });
   });
 
-  it("the startup notice waits for a launcher notice and then appears", async () => {
+  it("the startup dialog waits for a launcher notice and then appears", async () => {
     launcher.notice = { code: "versions.unavailable", kind: "error" };
     respond({ get_launcher_update_state: () => idleState, check_launcher_update: () => newer });
-    await render(createElement(UpdateNoticeBridge, { onReview: () => {} }));
+    await render(createElement(UpdateNoticeBridge));
     await flush();
     expect(latest.notice?.latestVersion).toBe("0.7.0");
     expect(document.querySelector(".vx-toast")).toBeNull();
+    expect(dialog()?.open ?? false).toBe(false);
     launcher.notice = null;
-    await render(createElement(UpdateNoticeBridge, { onReview: () => {} }));
+    await render(createElement(UpdateNoticeBridge));
     await flush();
-    expect(document.querySelector(".vx-toast")?.textContent).toContain("Version 0.7.0 is available");
+    expect(dialog()?.open).toBe(true);
+    expect(dialog()?.textContent).toContain("Voxelight 0.7.0 is available");
   });
 });
 
@@ -352,7 +469,7 @@ describe("launcher update notices", () => {
     const current: UpdateView = { ...newer, status: "current", latestVersion: "0.6.0", installerSize: null };
     let next = current;
     respond({ get_launcher_update_state: () => idleState, check_launcher_update: () => next });
-    await render(createElement(UpdateNoticeBridge, { onReview: () => {} }));
+    await render(createElement(UpdateNoticeBridge));
     await flush();
     expect(latest.status).toEqual({ key: "current", version: "0.6.0" });
     next = newer;
@@ -360,5 +477,17 @@ describe("launcher update notices", () => {
     expect(latest.status).toEqual({ key: "available", version: "0.7.0" });
     expect(latest.notice).toBeNull();
     expect(document.querySelector(".vx-toast")).toBeNull();
+    expect(dialog()).toBeNull();
+  });
+
+  it("marks a pre-release and opens the release page from the dialog", async () => {
+    const prerelease: UpdateView = { ...newer, prerelease: true };
+    respond({ get_launcher_update_state: () => idleState, check_launcher_update: () => prerelease });
+    await render(createElement(UpdateNoticeBridge));
+    await flush();
+    expect(dialog()?.textContent).toContain("Pre-release");
+    await clickDialogButton("View on the web");
+    expect(mocks.openUrl).toHaveBeenCalledWith(prerelease.releaseUrl);
+    expect(dialog()?.open).toBe(true);
   });
 });

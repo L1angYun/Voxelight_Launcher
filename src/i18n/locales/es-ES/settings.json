@@ -450,12 +450,19 @@
     "cancel": "Cancelar actualización",
     "progress": "Progreso de descarga de la actualización",
     "installWhenIdle": "Cierra el juego para instalar la actualización.",
+    "dialog": {
+      "title": "Voxelight {{version}} está disponible",
+      "versions": "Versión actual {{current}} → nueva versión {{latest}}",
+      "prerelease": "Prelanzamiento",
+      "size": "Tamaño del instalador: {{size}}",
+      "install": "Descargar e instalar",
+      "later": "Más tarde",
+      "viewOnWeb": "Ver en la web"
+    },
     "notes": "Notas de la versión {{version}}",
     "openFailed": "No se pudo abrir la página de lanzamientos. Inténtalo de nuevo.",
     "helperFailed": "La actualización no se completó. Vuelve a abrir Voxelight para reintentar o descarga el instalador desde la página de lanzamientos.",
     "helperLogs": "Registros de diagnóstico del fallo:",
-    "notice": "La versión {{version}} está disponible. Revísala e instálala en Ajustes → Acerca de.",
-    "review": "Ver actualización",
     "status": {
       "notChecked": "No se han buscado actualizaciones.",
       "checking": "Buscando actualizaciones…",

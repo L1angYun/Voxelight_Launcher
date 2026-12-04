@@ -447,12 +447,19 @@
     "cancel": "更新をキャンセル",
     "progress": "更新のダウンロード進捗",
     "installWhenIdle": "更新をインストールするにはゲームを終了してください。",
+    "dialog": {
+      "title": "Voxelight {{version}} が利用可能です",
+      "versions": "現在のバージョン {{current}} → 新しいバージョン {{latest}}",
+      "prerelease": "プレリリース",
+      "size": "インストーラーのサイズ：{{size}}",
+      "install": "ダウンロードしてインストール",
+      "later": "後で",
+      "viewOnWeb": "Web で表示"
+    },
     "notes": "{{version}} のリリースノート",
     "openFailed": "リリースページを開けませんでした。再試行してください。",
     "helperFailed": "更新が完了しませんでした。Voxelight を開き直して再試行するか、リリースページからインストーラーをダウンロードしてください。",
     "helperLogs": "エラー診断ログ：",
-    "notice": "バージョン {{version}} が利用可能です。「設定 → バージョン情報」で確認してインストールできます。",
-    "review": "更新を確認",
     "status": {
       "notChecked": "更新はまだ確認されていません。",
       "checking": "更新を確認中…",

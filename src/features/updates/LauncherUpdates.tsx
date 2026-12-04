@@ -1,10 +1,12 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { useLauncher } from "../../app/controller/LauncherProvider";
 import { useIntroStage } from "../../components/world/introStage";
 import { useToast } from "../../components/ui/ToastProvider";
 import { command, desktop, events, type Config } from "../../lib/launcher";
 import { LauncherError, normalizeError } from "../../lib/errors";
+import { UpdateDialog } from "./UpdateDialog";
 
 /** The last check, as the backend reports it (updates::UpdateView). */
 export interface UpdateView {
@@ -286,19 +288,19 @@ function followedStatus(phase: UpdateState["download"]): UpdateStatus {
 }
 
 /**
- * Shows the startup notice once (HSR StartupUpdateNotice). Closing it, letting
- * it time out or choosing "View update" dismisses it for the session. It waits
- * while a launcher notice holds the single toast slot or a game is being
- * prepared or runs, and comes back if a launcher notice replaced it.
+ * Offers the startup result once. A newer release with an installer opens the
+ * release dialog; one without an installer keeps a small toast that opens the
+ * release page. Both wait while a launcher notice holds the single toast slot,
+ * the intro runs, or a game is being prepared or runs. Closing the offer
+ * dismisses it for the session.
  */
-export function UpdateNoticeBridge({ onReview }: { onReview: () => void }) {
+export function UpdateNoticeBridge() {
   const { t } = useTranslation();
   const { notice: launcherNotice, preparing, running } = useLauncher();
   const { stage: introStage } = useIntroStage();
   const { notice, dismissNotice } = useLauncherUpdates();
   const { notify, dismiss } = useToast();
-  const review = useRef(onReview);
-  review.current = onReview;
+  const [dialog, setDialog] = useState<{ view: UpdateView; open: boolean } | null>(null);
   // HSR shows it only while no session runs (StartupUpdateNotice Visible()).
   const waiting = introStage !== "off" || Boolean(launcherNotice) || preparing || running.length > 0;
   useEffect(() => {
@@ -307,14 +309,42 @@ export function UpdateNoticeBridge({ onReview }: { onReview: () => void }) {
       return;
     }
     if (waiting) return;
-    const version = notice.latestVersion;
+    if (notice.installerSize) {
+      // The dialog owns the offer until Later, close or Install dismisses it.
+      setDialog({ view: notice, open: true });
+      dismiss("launcher-update");
+      return;
+    }
+    const url = notice.releaseUrl;
     notify({
       id: "launcher-update",
       kind: "info",
-      message: t(notice.installerSize ? "settings:updates.notice" : "settings:updates.status.noInstaller", { version }),
-      action: { label: t("settings:updates.review"), onClick: () => review.current() },
+      message: t("settings:updates.status.noInstaller", { version: notice.latestVersion }),
+      action: {
+        label: t("settings:updates.openRelease"),
+        onClick: () => {
+          void (async () => {
+            try {
+              await openUrl(url);
+            } catch {
+              notify({
+                id: "launcher-update-open-failed",
+                kind: "error",
+                message: t("settings:updates.openFailed"),
+                onDismiss: dismissNotice,
+              });
+            }
+          })();
+        },
+      },
       onDismiss: dismissNotice,
     });
   }, [notice, waiting, dismissNotice, dismiss, notify, t]);
-  return null;
+  return dialog ? (
+    <UpdateDialog
+      open={dialog.open}
+      view={dialog.view}
+      onOpenChange={(open) => setDialog((current) => current ? { ...current, open } : current)}
+    />
+  ) : null;
 }

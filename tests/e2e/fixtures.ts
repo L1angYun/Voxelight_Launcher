@@ -45,7 +45,7 @@ export async function installLauncherFixture(
     /** Files returned by list_local_resources for the first instance's resourcepacks. */
     localResources?: Partial<LocalResource>[];
     /** A newer stable release the update check finds (none: this build is the newest). */
-    launcherUpdate?: { latestVersion: string };
+    launcherUpdate?: { latestVersion: string; notes?: string };
     /** Discover search pages answered through the Tauri command. */
     modrinthSearch?: { hits: ResourceProject[]; totalHits?: number; nextOffset?: number };
     curseforgeSearch?: { hits: ResourceProject[]; totalHits?: number; nextOffset?: number };
@@ -59,6 +59,8 @@ export async function installLauncherFixture(
   } = {},
 ) {
   await page.addInitScript(({ options, appearanceKeys, appVersion }) => {
+    // The size of the real 0.7.0-beta.4 installer, so update screens read like a real release.
+    const UPDATE_INSTALLER_BYTES = 40_004_096;
     const texture = (color: string, cape = false) => {
       const canvas = document.createElement("canvas");
       canvas.width = 64;
@@ -608,7 +610,7 @@ export async function installLauncherFixture(
             return {
               currentVersion: appVersion, latestVersion: latest, status: newer ? "newer" : "current", source: "github",
               releaseUrl: `https://github.com/L1angYun/Voxelight_Launcher/releases/tag/v${latest}`,
-              notes: newer ? `Synthetic notes for ${latest}` : null, installerSize: newer ? 4096 : null,
+              notes: newer ? (options.launcherUpdate?.notes ?? `Synthetic notes for ${latest}`) : null, installerSize: newer ? UPDATE_INSTALLER_BYTES : null,
             };
           }
           if (name === "set_launcher_update_preferences") {
@@ -621,8 +623,8 @@ export async function installLauncherFixture(
           }
           if (name === "download_launcher_update") {
             const latest = options.launcherUpdate?.latestVersion ?? appVersion;
-            emit("launcher://update-progress", { downloaded: 4096, total: 4096 });
-            return { version: latest, fileName: `VoxelightLauncher-${latest}-x64-setup.exe`, size: 4096 };
+            emit("launcher://update-progress", { downloaded: UPDATE_INSTALLER_BYTES, total: UPDATE_INSTALLER_BYTES });
+            return { version: latest, fileName: `VoxelightLauncher-${latest}-x64-setup.exe`, size: UPDATE_INSTALLER_BYTES };
           }
           // The real launcher exits here and the helper runs the installer.
           if (name === "install_launcher_update_and_exit") return new Promise(() => {});
