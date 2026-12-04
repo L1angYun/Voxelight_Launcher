@@ -17,6 +17,9 @@ const root = fileURLToPath(new URL("../..", import.meta.url));
 export const SURFACE_ROLE_BASELINE = {
   "src/app/tour.css": 1,
   "src/features/library/instance-detail.css": 1,
+  // The instance drawer (FX-14) is an opaque sheet for now; DL-06 moves it to the
+  // glass "sheet" level in levels.ts, which removes this entry.
+  "src/features/library/instance-detail-drawer.css": 1,
   "src/features/multiplayer/multiplayer.css": 3,
 };
 
