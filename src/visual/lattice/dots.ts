@@ -20,6 +20,7 @@ export function seededRandom(seed: number): () => number {
 /** Points that spring toward a home. A release delay holds a point back until its turn. */
 export class DotField {
   readonly count: number;
+  activeCount: number;
   readonly x: Float32Array;
   readonly y: Float32Array;
   readonly vx: Float32Array;
@@ -36,6 +37,7 @@ export class DotField {
 
   constructor(count: number, random: () => number = Math.random) {
     this.count = Math.max(0, Math.floor(count));
+    this.activeCount = this.count;
     this.x = new Float32Array(this.count);
     this.y = new Float32Array(this.count);
     this.vx = new Float32Array(this.count);
@@ -64,7 +66,7 @@ export class DotField {
   }
 
   snap(): void {
-    for (let index = 0; index < this.count; index += 1) {
+    for (let index = 0; index < this.activeCount; index += 1) {
       this.place(index, this.homeX[index], this.homeY[index]);
       this.alpha[index] = this.alphaGoal[index];
       this.delay[index] = 0;
@@ -75,19 +77,19 @@ export class DotField {
   stagger(total: number, key: (index: number) => number): void {
     let low = Number.POSITIVE_INFINITY;
     let high = Number.NEGATIVE_INFINITY;
-    for (let index = 0; index < this.count; index += 1) {
+    for (let index = 0; index < this.activeCount; index += 1) {
       const value = key(index);
       low = Math.min(low, value);
       high = Math.max(high, value);
     }
     const span = Math.max(1e-6, high - low);
-    for (let index = 0; index < this.count; index += 1) {
+    for (let index = 0; index < this.activeCount; index += 1) {
       this.delay[index] = ((key(index) - low) / span) * total * 0.7 + this.seed[index] * total * 0.3;
     }
   }
 
   burst(centerX: number, centerY: number, power = 260): void {
-    for (let index = 0; index < this.count; index += 1) {
+    for (let index = 0; index < this.activeCount; index += 1) {
       const dx = this.x[index] - centerX;
       const dy = this.y[index] - centerY;
       const distance = Math.hypot(dx, dy) + 1;
@@ -99,19 +101,20 @@ export class DotField {
   }
 
   /** Advances in fixed slices, so the path does not depend on the frame rate. Returns whether anything still moves. */
-  step(seconds: number): boolean {
-    if (!Number.isFinite(seconds) || seconds <= 0) return this.moving();
+  step(seconds: number, settled?: Uint8Array): boolean {
+    if (!Number.isFinite(seconds) || seconds <= 0) return this.moving(settled);
     let remaining = Math.min(seconds, DOT_FRAME_LIMIT_SECONDS);
     while (remaining > 1e-9) {
       const slice = Math.min(remaining, DOT_SUBSTEP_SECONDS);
       remaining -= slice;
-      this.advance(slice);
+      this.advance(slice, settled);
     }
-    return this.moving();
+    return this.moving(settled);
   }
 
-  moving(): boolean {
-    for (let index = 0; index < this.count; index += 1) {
+  moving(settled?: Uint8Array): boolean {
+    for (let index = 0; index < this.activeCount; index += 1) {
+      if (settled?.[index]) continue;
       if (
         this.delay[index] > 0 ||
         Math.abs(this.vx[index]) + Math.abs(this.vy[index]) > 2 ||
@@ -124,10 +127,11 @@ export class DotField {
     return false;
   }
 
-  private advance(dt: number): void {
+  private advance(dt: number, settled?: Uint8Array): void {
     const keep = Math.exp(-this.damping * dt);
     const ease = Math.min(1, dt * 8);
-    for (let index = 0; index < this.count; index += 1) {
+    for (let index = 0; index < this.activeCount; index += 1) {
+      if (settled?.[index]) continue;
       if (this.delay[index] > 0) {
         this.delay[index] -= dt;
         continue;

@@ -1,3 +1,4 @@
+import { LATTICE } from "../../visual/lattice/grammar";
 import { cn } from "../../lib/utils";
 import "./voxel-empty.css";
 
@@ -59,14 +60,14 @@ export function VoxelEmptyGraphic({
           />
         </g>
       ) : (
-        <g className="vx-empty-graphic__lattice">
+        <g className="vx-empty-graphic__lattice" shapeRendering="crispEdges">
           {LATTICE_POINTS.map(([cx, cy]) => (
             <rect
               key={`${cx}-${cy}`}
-              x={cx - 0.75}
-              y={cy - 0.75}
-              width="1.5"
-              height="1.5"
+              x={cx - LATTICE.dot / 2}
+              y={cy - LATTICE.dot / 2}
+              width={LATTICE.dot}
+              height={LATTICE.dot}
               fill="currentColor"
             />
           ))}
@@ -75,9 +76,9 @@ export function VoxelEmptyGraphic({
 
       {variant === "voxel" ? (
         <g className="vx-empty-graphic__fill">
-          <polygon points="32,12 45,19 32,26 19,19" fill="currentColor" />
-          <polygon points="19,19 32,26 32,40 19,33" fill="currentColor" />
-          <polygon points="45,19 32,26 32,40 45,33" fill="currentColor" />
+          <polygon points="32,12 45,19 32,26 19,19" />
+          <polygon points="19,19 32,26 32,40 19,33" />
+          <polygon points="45,19 32,26 32,40 45,33" />
         </g>
       ) : null}
 

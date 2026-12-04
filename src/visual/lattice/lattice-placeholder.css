@@ -1,100 +1,90 @@
-/* WP-FX7: Dot-matrix skeleton condensation for delayed loading states. */
 @layer primitives {
-.vx-lattice-placeholder {
-  display: grid;
-  gap: var(--space-3);
-  pointer-events: none;
-}
+  .vx-lattice-placeholder {
+    display: grid;
+    gap: var(--space-3);
+    pointer-events: none;
+  }
 
-.vx-lattice-placeholder__item {
-  display: grid;
-  grid-template-columns: var(--icon-tile-lg) minmax(0, 1fr);
-  align-items: center;
-  gap: var(--space-4);
-  padding: var(--space-4) var(--space-3);
-  border-bottom: var(--rule-dotted);
-}
+  .vx-lattice-placeholder__item {
+    display: grid;
+    grid-template-columns: var(--icon-tile-lg) minmax(0, 1fr);
+    align-items: center;
+    gap: var(--space-4);
+    padding: var(--space-4) var(--space-3);
+    border-bottom: var(--rule-dotted);
+  }
 
-.vx-lattice-placeholder[data-variant="row"] .vx-lattice-placeholder__item {
-  grid-template-columns: minmax(0, 1fr);
-  padding: var(--space-3) 0;
-}
+  .vx-lattice-placeholder[data-variant="row"] .vx-lattice-placeholder__item {
+    grid-template-columns: minmax(0, 1fr);
+    padding: var(--space-3) 0;
+  }
 
-.vx-lattice-placeholder__tile {
-  width: var(--icon-tile-lg);
-  height: var(--icon-tile-lg);
-  border-radius: var(--radius-md);
-  background-color: var(--surface-control);
-  background-image: radial-gradient(circle, var(--lattice-dot-color) 1px, transparent 1.5px);
-  background-size: 8px 8px;
-}
+  .vx-lattice-placeholder__tile,
+  .vx-lattice-placeholder__bar {
+    position: relative;
+    overflow: hidden;
+    background-color: var(--surface-control);
+  }
 
-.vx-lattice-placeholder__lines {
-  display: grid;
-  gap: var(--space-2);
-  min-width: 0;
-}
+  .vx-lattice-placeholder__tile {
+    width: var(--icon-tile-lg);
+    height: var(--icon-tile-lg);
+    border-radius: var(--radius-md);
+  }
 
-.vx-lattice-placeholder__bar {
-  height: 12px;
-  border-radius: var(--radius-sm);
-  background-color: var(--surface-control);
-  background-image: radial-gradient(circle, var(--lattice-dot-color) 1px, transparent 1.5px);
-  background-size: 8px 8px;
-}
+  .vx-lattice-placeholder__lines {
+    display: grid;
+    gap: var(--space-2);
+    min-width: 0;
+  }
 
-.vx-lattice-placeholder__bar--title {
-  width: 42%;
-  height: 16px;
-}
+  .vx-lattice-placeholder__bar {
+    height: var(--lattice-pitch-card);
+    border-radius: var(--space-1);
+    width: var(--bar-width);
+  }
 
-.vx-lattice-placeholder__bar--body {
-  width: 78%;
-}
+  @supports (width: round(down, 100%, 1px)) {
+    .vx-lattice-placeholder__bar { width: round(down, var(--bar-width), var(--lattice-pitch-card)); }
+  }
 
-.vx-lattice-placeholder__bar--meta {
-  width: 28%;
-}
+  .vx-lattice-placeholder__bar--title {
+    --bar-width: 42%;
+    height: calc(2 * var(--lattice-pitch-card));
+  }
+  .vx-lattice-placeholder__bar--body { --bar-width: 78%; }
+  .vx-lattice-placeholder__bar--meta { --bar-width: 28%; }
 
-.vx-lattice-placeholder__tile,
-.vx-lattice-placeholder__bar {
-  animation: vx-lattice-condense var(--duration-highlight) var(--ease-out) infinite alternate;
-}
+  .vx-lattice-placeholder .vx-dot-field {
+    position: absolute;
+    inset: 0;
+    animation: vx-lattice-condense var(--duration-highlight) var(--ease-out) infinite alternate;
+    animation-delay: calc(var(--i) * var(--lattice-stagger));
+  }
 
-@keyframes vx-lattice-condense {
-  from { opacity: var(--opacity-decor); }
-  to { opacity: 1; }
-}
+  @keyframes vx-lattice-condense {
+    from {
+      opacity: var(--opacity-decor-faint);
+      mask-size: calc(var(--dot-pitch) * 1.1) calc(var(--dot-pitch) * 1.1), 100% 100%;
+    }
+    to { opacity: 1; }
+  }
 }
 
 @layer overrides {
-[data-effects="lite"] .vx-lattice-placeholder__tile,
-[data-effects="lite"] .vx-lattice-placeholder__bar,
-[data-reduced-motion="true"] .vx-lattice-placeholder__tile,
-[data-reduced-motion="true"] .vx-lattice-placeholder__bar {
-  animation: none;
-}
-
-[data-high-contrast="true"] .vx-lattice-placeholder__tile,
-[data-high-contrast="true"] .vx-lattice-placeholder__bar {
-  animation: none;
-  background-image: none;
-  border: 1px solid var(--border-strong);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .vx-lattice-placeholder__tile,
-  .vx-lattice-placeholder__bar {
+  :is([data-motion-tier="none"], [data-effects="lite"], [data-reduced-motion="true"], [data-high-contrast="true"]) .vx-lattice-placeholder .vx-dot-field {
     animation: none;
   }
-}
-
-@media (forced-colors: active) {
-  .vx-lattice-placeholder__tile,
-  .vx-lattice-placeholder__bar {
-    animation: none;
-    background-image: none;
-    border: 1px solid CanvasText;
+  [data-high-contrast="true"] :is(.vx-lattice-placeholder__tile, .vx-lattice-placeholder__bar) {
+    box-shadow: inset 0 0 0 1px var(--border-strong);
   }
-}
+  @media (prefers-reduced-motion: reduce), (prefers-contrast: more), (forced-colors: active) {
+    .vx-lattice-placeholder .vx-dot-field { animation: none; }
+  }
+  @media (forced-colors: active) {
+    .vx-lattice-placeholder :is(.vx-lattice-placeholder__tile, .vx-lattice-placeholder__bar) {
+      outline: 1px solid CanvasText;
+      outline-offset: -1px;
+    }
+  }
 }

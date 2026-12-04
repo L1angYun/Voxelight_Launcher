@@ -98,12 +98,13 @@ export async function installFocusHaloPaintProbe(page: Page) {
       let alpha = new Uint8Array(r.width * r.height), halo: Paint["halo"] = null;
       if (canvas) {
         const b = canvas.getBoundingClientRect(), context = canvas.getContext("2d");
-        if (b.x !== 0 || b.y !== 0 || b.width !== innerWidth || b.height !== innerHeight
-          || canvas.width !== innerWidth || canvas.height !== innerHeight || !context)
-          fail("Halo CSS/backing pixels must match the DPR1 screenshot");
+        if (!Number.isInteger(b.x) || !Number.isInteger(b.y)
+          || b.width !== canvas.width || b.height !== canvas.height || !context)
+          fail("Translated halo CSS/backing pixels must match the DPR1 screenshot");
         const attributes = context.getContextAttributes();
         if (!attributes.alpha || attributes.desynchronized) fail("Halo paint must use synchronized alpha compositing");
-        const rgba = context.getImageData(r.x, r.y, r.width, r.height).data;
+        // Pixels outside the translated bitmap read back as transparent.
+        const rgba = context.getImageData(r.x - b.x, r.y - b.y, r.width, r.height).data;
         alpha = Uint8Array.from({ length: r.width * r.height }, (_, i) => rgba[i * 4 + 3]);
         halo = { bounds: b.toJSON(), width: canvas.width, height: canvas.height, state: canvas.dataset.haloState, attributes };
       }
@@ -112,7 +113,8 @@ export async function installFocusHaloPaintProbe(page: Page) {
       let binary = "";
       for (let at = 0; at < alpha.length; at += 8192) binary += String.fromCharCode(...alpha.subarray(at, at + 8192));
       current.records.set(id, { id, at: performance.now(), region: { ...r }, alphaBase64: btoa(binary), halo });
-      if (current.records.size > 64) current.records.delete(current.records.keys().next().value!);
+      // A 240 Hz display can advance the marker during a slow PNG capture.
+      if (current.records.size > 256) current.records.delete(current.records.keys().next().value!);
       const g = marker.getContext("2d")!;
       const checksum = 0xa7 ^ (id & 255) ^ ((id >> 8) & 255) ^ ((id >> 16) & 255);
       for (let bit = 0; bit < 40; bit++) {
@@ -167,8 +169,8 @@ export async function installFocusHaloPaintProbe(page: Page) {
         if (active.canvas) {
           const b = active.canvas.getBoundingClientRect(), context = active.canvas.getContext("2d");
           const attributes = context?.getContextAttributes();
-          if (active.canvas.width !== active.width || active.canvas.height !== active.height
-            || b.x !== 0 || b.y !== 0 || b.width !== active.width || b.height !== active.height
+          if (b.width !== active.canvas.width || b.height !== active.canvas.height
+            || !Number.isInteger(b.x) || !Number.isInteger(b.y)
             || !attributes?.alpha || attributes.desynchronized)
             fail("Halo backing, CSS geometry or synchronized alpha context changed during screenshot");
         }

@@ -7,6 +7,7 @@ import {
   type RefObject,
 } from "react";
 import { MOTION } from "../../design/motion";
+import { LATTICE } from "./grammar";
 import "./lens-trail.css";
 
 export interface TrailDot {
@@ -34,7 +35,7 @@ export function computeTrailDots(
   from: { x: number; y: number },
   to: { x: number; y: number },
   maxDots = MOTION.trailMaxDots,
-  gridPx = 6,
+  gridPx: number = LATTICE.fine,
 ): TrailDot[] {
   if (
     !Number.isFinite(from.x)

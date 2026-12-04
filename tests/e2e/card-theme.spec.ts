@@ -30,7 +30,7 @@ test("shared points own the hovered edge and the selected static frame returns a
   await expect(create).toHaveAttribute("data-halo-owned", "true");
   await expect(selected).not.toHaveAttribute("data-halo-owned", "true");
   await expect(selected.locator('.vx-lattice-frame[data-selected="true"]')).toBeVisible();
-  await expect(selected.locator('.vx-lattice-frame[data-selected="true"]')).toHaveCSS("border-top-style", "dotted");
+  await expect(selected.locator('.vx-lattice-frame[data-selected="true"] svg rect').first()).toBeVisible();
   await expect(page.locator(".vx-lattice-frame__dot,.vx-lattice-frame.is-dispersing")).toHaveCount(0);
   await page.mouse.move(1390, 885);
   await expect(halo).toHaveAttribute("data-halo-state", "pointer");
@@ -51,10 +51,16 @@ for (const mode of ["lite", "reduced-motion", "forced-colors"] as const) {
     const frame = card.locator(":scope > .vx-lattice-frame");
     await expect(frame).toHaveAttribute("data-focused", "true");
     await expect(frame).toHaveCSS("opacity", "1");
-    await expect(frame).toHaveCSS("outline-style", "solid");
-    await expect(frame).toHaveCSS("outline-width", "2px");
     await expect(frame).toHaveAttribute("data-selected", "true");
-    await expect(frame).toHaveCSS("border-top-style", "dotted");
+    if (mode === "forced-colors") {
+      await expect(frame).toHaveCSS("outline-style", "solid");
+      await expect(frame).toHaveCSS("outline-width", "2px");
+      await expect(frame.locator("svg")).toBeHidden();
+    } else {
+      const square = frame.locator("svg rect").first();
+      await expect(square).toBeVisible();
+      await expect(square).toHaveAttribute("width", "2");
+    }
     await expect(page.locator("canvas.vx-cursor-halo,.vx-lattice-frame__dot")).toHaveCount(0);
     await page.screenshot({ path: resolve(evidence, `keyboard-selection-${mode}.png`) });
   });

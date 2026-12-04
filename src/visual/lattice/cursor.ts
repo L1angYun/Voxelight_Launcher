@@ -3,10 +3,13 @@
 import { DOT_SUBSTEP_SECONDS, DotField, seededRandom } from "./dots";
 import { DEFAULT_ACCENT } from "../../design/accent";
 import { MOTION } from "../../design/motion";
+import { contourPoints, LATTICE, LATTICE_CONTOUR_OUTSET_PX, LATTICE_POINT_BUDGET, paintSquares, snapCenter } from "./grammar";
 
 export const CURSOR_HALO_POINT_COUNT = 30;
 export const CURSOR_HALO_RADIUS_PX = MOTION.cursor.radiusPx;
-export const CURSOR_HALO_OUTSET_PX = 6;
+export const CURSOR_HALO_OUTSET_PX = LATTICE_CONTOUR_OUTSET_PX;
+const CANVAS_PAD = CURSOR_HALO_OUTSET_PX + 4;
+const MAX_BITMAP_PIXELS = 512 * 1024 / 4;
 const TWO_PI = Math.PI * 2;
 const CONTROLS = [
   "a[href]",
@@ -120,47 +123,6 @@ function resolveTarget(source: EventTarget | null, mode: "pointer" | "keyboard" 
   return control instanceof HTMLElement && usable(control, mode) ? control : null;
 }
 
-/** Equal arc-length samples, including all four rounded corners. */
-function contourPoint(
-  width: number,
-  height: number,
-  radius: number,
-  phase: number,
-): [number, number] {
-  const r = Math.max(0.01, Math.min(radius, width / 2, height / 2));
-  const horizontal = Math.max(0, width - r * 2);
-  const vertical = Math.max(0, height - r * 2);
-  const quarter = (Math.PI * r) / 2;
-  let distance =
-    (((phase % 1) + 1) % 1) * (horizontal * 2 + vertical * 2 + quarter * 4);
-  const lengths = [
-    horizontal,
-    quarter,
-    vertical,
-    quarter,
-    horizontal,
-    quarter,
-    vertical,
-    quarter,
-  ];
-  for (let segment = 0; segment < lengths.length; segment += 1) {
-    if (distance > lengths[segment]) {
-      distance -= lengths[segment];
-      continue;
-    }
-    if (segment === 0) return [r + distance, 0];
-    if (segment === 2) return [width, r + distance];
-    if (segment === 4) return [width - r - distance, height];
-    if (segment === 6) return [0, height - r - distance];
-    const corner = (segment - 1) / 2;
-    const angle = -Math.PI / 2 + (corner * Math.PI) / 2 + distance / r;
-    const cx = corner === 0 || corner === 1 ? width - r : r;
-    const cy = corner === 0 || corner === 3 ? r : height - r;
-    return [cx + Math.cos(angle) * r, cy + Math.sin(angle) * r];
-  }
-  return [r, 0];
-}
-
 export interface CursorHalo {
   dispose(): void;
   setEnabled(enabled: boolean): void;
@@ -182,7 +144,7 @@ export function mountCursorHalo(container: HTMLElement): CursorHalo | null {
   canvas.dataset.haloPoints = String(CURSOR_HALO_POINT_COUNT);
   canvas.dataset.haloState = "inactive";
   canvas.style.cssText =
-    "position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:var(--z-cursor)";
+    "position:fixed;top:0;left:0;pointer-events:none;z-index:var(--z-cursor);will-change:transform;image-rendering:pixelated";
   let context: CanvasRenderingContext2D | null;
   try {
     context = canvas.getContext("2d");
@@ -192,7 +154,14 @@ export function mountCursorHalo(container: HTMLElement): CursorHalo | null {
   if (!context) return null;
   const g = context;
   container.append(canvas);
-  const dots = new DotField(CURSOR_HALO_POINT_COUNT, seededRandom(42));
+  const dots = new DotField(LATTICE_POINT_BUDGET, seededRandom(42));
+  dots.activeCount = CURSOR_HALO_POINT_COUNT;
+  const squareX = new Float32Array(LATTICE_POINT_BUDGET);
+  const squareY = new Float32Array(LATTICE_POINT_BUDGET);
+  const orbit = Array.from({ length: CURSOR_HALO_POINT_COUNT }, (_, i) => {
+    const angle = i * TWO_PI / CURSOR_HALO_POINT_COUNT;
+    return { x: Math.cos(angle) * (CURSOR_HALO_RADIUS_PX - 2), y: Math.sin(angle) * (CURSOR_HALO_RADIUS_PX - 2) };
+  });
   dots.stiffness = MOTION.cursor.stiffness;
   dots.damping = MOTION.cursor.damping;
 
@@ -218,7 +187,86 @@ export function mountCursorHalo(container: HTMLElement): CursorHalo | null {
   let savedHalo: SavedStyle | null = null;
   let savedOwnership: string | null = null;
   let targetObserver: MutationObserver | null = null;
-  const targetResize = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => schedule());
+  let bounds: DOMRect | null = null;
+  let clip: DOMRect | null = null;
+  let radius = 0;
+  let signature: string | undefined;
+  let contour: ReturnType<typeof contourPoints> = [];
+  let originX = NaN;
+  let originY = NaN;
+  let cssWidth = 0;
+  let cssHeight = 0;
+  let ratio = 1;
+  let ink = "#ece7da";
+  let indicator = DEFAULT_ACCENT;
+  let overturePlaying = false;
+  const targetResize = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => {
+    measureTarget();
+    schedule();
+  });
+
+  function setState(state: string) {
+    if (canvas.dataset.haloState !== state) canvas.dataset.haloState = state;
+  }
+
+  function readPalette() {
+    const style = getComputedStyle(document.documentElement);
+    indicator = style.getPropertyValue("--accent-indicator").trim()
+      || style.getPropertyValue("--accent").trim() || DEFAULT_ACCENT;
+    ink = style.getPropertyValue("--text-primary").trim() || "#ece7da";
+  }
+
+  function measureTarget() {
+    if (!target) { bounds = clip = null; return; }
+    const rect = target.getBoundingClientRect();
+    const main = target.closest(".vx-app-main")?.getBoundingClientRect();
+    clip = main && main.width > 0 && main.height > 0 ? main : null;
+    if (clip && (rect.bottom <= clip.top || rect.top >= clip.bottom ||
+      rect.right <= clip.left || rect.left >= clip.right)) {
+      setTarget(null);
+      keyboardElement = null;
+      return;
+    }
+    if (!bounds || rect.width !== bounds.width || rect.height !== bounds.height) {
+      const pad = CURSOR_HALO_OUTSET_PX;
+      contour = contourPoints(rect.width + 2 * pad, rect.height + 2 * pad, radius + pad, LATTICE.fine, signature);
+      if (contour.length) changeCount(contour.length);
+    }
+    bounds = rect;
+  }
+
+  function changeCount(count: number) {
+    const before = dots.activeCount;
+    for (let index = before; index < count; index += 1) {
+      const from = index % before;
+      dots.place(index, dots.x[from], dots.y[from]);
+      dots.alpha[index] = dots.alpha[from];
+      dots.heat[index] = 0;
+      dots.delay[index] = 0;
+    }
+    dots.activeCount = count;
+  }
+
+  function fitCanvas(left: number, top: number, width: number, height: number) {
+    const dpr = window.devicePixelRatio || 1;
+    const limit = Math.sqrt(MAX_BITMAP_PIXELS / (width * height));
+    const nextRatio = dpr <= limit ? dpr : Math.min(limit, Math.max(1, Math.floor(limit)));
+    if (nextRatio !== ratio || width !== cssWidth || height !== cssHeight) {
+      ratio = nextRatio;
+      cssWidth = width;
+      cssHeight = height;
+      canvas.width = Math.max(1, Math.floor(width * ratio));
+      canvas.height = Math.max(1, Math.floor(height * ratio));
+      canvas.style.width = `${canvas.width / ratio}px`;
+      canvas.style.height = `${canvas.height / ratio}px`;
+    }
+    const x = Math.round(left * dpr) / dpr, y = Math.round(top * dpr) / dpr;
+    if (x !== originX || y !== originY) {
+      originX = x;
+      originY = y;
+      canvas.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+    }
+  }
 
   // A control that is briefly unavailable (a launch guard, a busy button) keeps
   // its own fill; orbiting dots over its label would cut the label's contrast.
@@ -268,10 +316,11 @@ export function mountCursorHalo(container: HTMLElement): CursorHalo | null {
       !reduced.matches &&
       !contrast.matches &&
       !forced.matches &&
+      root.dataset.motionTier !== "none" &&
       root.dataset.effects !== "lite" &&
       root.dataset.reducedMotion !== "true" &&
       root.dataset.highContrast !== "true" &&
-      !document.querySelector(".vx-overture-root[data-overture-playing='true']")
+      !overturePlaying
     );
   };
 
@@ -322,10 +371,20 @@ export function mountCursorHalo(container: HTMLElement): CursorHalo | null {
     if (target) targetResize?.unobserve(target);
     releaseOwnership();
     target = next;
+    bounds = null;
     observeTargetAncestry();
-    if (!next) return;
+    if (!next) {
+      clip = null;
+      changeCount(CURSOR_HALO_POINT_COUNT);
+      return;
+    }
     targetResize?.observe(next);
     const outline = frameOf(next);
+    signature = outline?.dataset.signature;
+    const style = getComputedStyle(next);
+    radius = parseFloat(style.borderTopLeftRadius) || parseFloat(style.borderRadius) || 0;
+    measureTarget();
+    if (target !== next) return;
     if (outline) {
       ownedCard = next;
       savedOwnership = next.getAttribute("data-halo-owned");
@@ -349,20 +408,15 @@ export function mountCursorHalo(container: HTMLElement): CursorHalo | null {
     opacity = opacityFrom = opacityGoal = 1;
     setTarget(null);
     releaseOwnership();
-    g.clearRect(0, 0, window.innerWidth, window.innerHeight);
-    canvas.dataset.haloState = "inactive";
+    g.clearRect(0, 0, canvas.width, canvas.height);
+    setState("inactive");
   }
 
   function initialize(x: number, y: number) {
     if (initialized) return;
     initialized = true;
-    for (let index = 0; index < dots.count; index += 1) {
-      const angle = (index / dots.count) * TWO_PI;
-      dots.place(
-        index,
-        x + Math.cos(angle) * CURSOR_HALO_RADIUS_PX,
-        y + Math.sin(angle) * CURSOR_HALO_RADIUS_PX,
-      );
+    for (let index = 0; index < dots.activeCount; index += 1) {
+      dots.place(index, x + orbit[index].x, y + orbit[index].y);
       dots.alpha[index] = 0.9;
       dots.delay[index] = 0;
     }
@@ -381,140 +435,89 @@ export function mountCursorHalo(container: HTMLElement): CursorHalo | null {
       clear();
       return;
     }
-    if (target && nativeLayer(target)) {
-      clear();
-      return;
-    }
-    if (target && (!target.isConnected || !usable(target, keyboardElement ? "keyboard" : "pointer"))) {
-      setTarget(null);
-      keyboardElement = null;
-    }
-    if (pointerElement && !pointerElement.isConnected && inside && typeof document.elementFromPoint === "function") {
-      pointerElement = document.elementFromPoint(px, py);
-      syncOpacity();
-    }
-    if (!inside && !target) {
-      clear();
-      return;
-    }
+    if (!inside && !target) { clear(); return; }
     updateOpacity(now);
+    g.clearRect(0, 0, canvas.width, canvas.height);
     if (opacity === 0 && opacityGoal === 0) {
-      g.clearRect(0, 0, window.innerWidth, window.innerHeight);
-      canvas.dataset.haloState = "lens";
+      setState("lens");
       return;
     }
-    const elapsed =
-      previousTime === null
-        ? 1 / 60
-        : Math.max(0, Math.min(MOTION.cursor.maxElapsedSeconds, (now - previousTime) / 1000));
-    previousTime = now;
-    let bounds = target?.getBoundingClientRect() ?? null;
-    const main = target?.closest<HTMLElement>(".vx-app-main") ?? null;
-    const mainRect = main ? main.getBoundingClientRect() : null;
-    const clip = mainRect && mainRect.width > 0 && mainRect.height > 0 ? mainRect : null;
-    if (target && bounds && clip && (
-      bounds.bottom <= clip.top ||
-      bounds.top >= clip.bottom ||
-      bounds.right <= clip.left ||
-      bounds.left >= clip.right
-    )) {
-      setTarget(null);
-      keyboardElement = null;
-      bounds = null;
-      if (!inside) {
-        clear();
-        return;
-      }
+    // A focused card already paints this same contour, including its contrast halo.
+    if (keyboardElement && savedFrame?.element.dataset.focused === "true" && savedFrame.element.firstElementChild) {
+      setState("focus");
+      return;
     }
-    const targetStyle = target ? getComputedStyle(target) : null;
+    const elapsed = previousTime === null ? 1 / 60
+      : Math.max(0, Math.min(MOTION.cursor.maxElapsedSeconds, (now - previousTime) / 1000));
+    previousTime = now;
     const pad = CURSOR_HALO_OUTSET_PX;
-    const radius =
-      (parseFloat(targetStyle?.borderTopLeftRadius ?? "") ||
-        parseFloat(targetStyle?.borderRadius ?? "") ||
-        0) + pad;
-    const updateHomes = () => {
-      if (bounds) {
-        for (let index = 0; index < dots.count; index += 1) {
-          const [x, y] = contourPoint(
-            bounds.width + pad * 2,
-            bounds.height + pad * 2,
-            radius,
-            index / dots.count,
-          );
-          dots.setHome(index, bounds.left - pad + x, bounds.top - pad + y, 0.95);
-        }
-      } else {
-        for (let index = 0; index < dots.count; index += 1) {
-          const angle = (index / dots.count) * TWO_PI;
-          dots.setHome(
-            index,
-            px + Math.cos(angle) * CURSOR_HALO_RADIUS_PX,
-            py + Math.sin(angle) * CURSOR_HALO_RADIUS_PX,
-            0.9,
-          );
-        }
+    const free = CURSOR_HALO_RADIUS_PX;
+    if (target && bounds) {
+      fitCanvas(bounds.left - CANVAS_PAD, bounds.top - CANVAS_PAD, bounds.width + 2 * CANVAS_PAD, bounds.height + 2 * CANVAS_PAD);
+      for (let i = 0; i < contour.length; i += 1) {
+        dots.setHome(i, bounds.left - pad + contour[i].x, bounds.top - pad + contour[i].y, 0.95);
       }
-    };
-    // Advance low-FPS input by elapsed time without changing the shared field's stall cap.
+    } else {
+      fitCanvas(px - free, py - free, 2 * free, 2 * free);
+      for (let i = 0; i < dots.activeCount; i += 1) dots.setHome(i, px + orbit[i].x, py + orbit[i].y, 0.9);
+    }
+    // Advance low-FPS input by elapsed time without changing the field's stall cap.
     let remaining = elapsed;
-    if (remaining === 0) updateHomes();
     while (remaining > 1e-9) {
       const seconds = Math.min(remaining, DOT_SUBSTEP_SECONDS);
-      updateHomes();
       dots.step(seconds);
       remaining -= seconds;
     }
-    const style = getComputedStyle(document.documentElement);
-    const indicator = style.getPropertyValue("--accent-indicator").trim()
-      || style.getPropertyValue("--accent").trim() || DEFAULT_ACCENT;
-    const ink = style.getPropertyValue("--text-primary").trim() || "#ece7da";
-    g.clearRect(0, 0, window.innerWidth, window.innerHeight);
-    g.fillStyle = keyboardElement ? indicator : target ? ink : indicator;
-    const clipped = Boolean(target && clip && typeof g.clip === "function");
+    let heated = false;
+    for (let index = 0; index < dots.activeCount; index += 1) heated ||= dots.heat[index] > MOTION.cursor.settleHeat;
+    const moving = dots.moving() || heated;
+    const locked = Boolean(target) && !moving;
+    const colour = keyboardElement || !target ? indicator : ink;
+    const clipped = Boolean(target && clip);
     if (clipped && clip) {
       g.save();
       g.beginPath();
-      g.rect(clip.left, clip.top, clip.width, clip.height);
+      g.rect((clip.left - originX) * ratio, (clip.top - originY) * ratio, clip.width * ratio, clip.height * ratio);
       g.clip();
     }
-    for (let index = 0; index < dots.count; index += 1) {
-      g.globalAlpha = dots.alpha[index] * opacity;
-      g.beginPath();
-      g.arc(
-        dots.x[index],
-        dots.y[index],
-        (target ? 1.25 : .8) + dots.heat[index] * 0.8,
-        0,
-        TWO_PI,
-      );
-      g.fill();
-    }
-    if (inside && !target) {
+    if (locked) {
+      const size = Math.max(1, Math.round(LATTICE.dot * ratio));
+      for (let i = 0; i < dots.activeCount; i += 1) {
+        squareX[i] = snapCenter(dots.homeX[i] - originX, size, ratio) * ratio;
+        squareY[i] = snapCenter(dots.homeY[i] - originY, size, ratio) * ratio;
+      }
+      g.globalAlpha = 0.95 * opacity;
+      paintSquares(g, squareX, squareY, dots.activeCount, size, colour);
+    } else {
+      g.fillStyle = colour;
       g.globalAlpha = 0.9 * opacity;
       g.beginPath();
-      g.arc(px, py, 2.2, 0, TWO_PI);
+      let visible = false;
+      for (let i = 0; i < dots.activeCount; i += 1) {
+        const r = ((target ? 1.25 : 0.8) + dots.heat[i] * 0.8) * ratio;
+        let x = (dots.x[i] - originX) * ratio, y = (dots.y[i] - originY) * ratio;
+        visible ||= x + r >= 0 && x - r < canvas.width && y + r >= 0 && y - r < canvas.height;
+        // Keep one incoming dot visible when a jump leaves the entire pool
+        // outside this bitmap. The underlying spring positions still converge.
+        if (target && !visible && i === dots.activeCount - 1) {
+          x = Math.max(r, Math.min(canvas.width - r, x));
+          y = Math.max(r, Math.min(canvas.height - r, y));
+        }
+        g.moveTo(x + r, y);
+        g.arc(x, y, r, 0, TWO_PI);
+      }
+      if (inside && !target) {
+        const x = (px - originX) * ratio, y = (py - originY) * ratio;
+        g.moveTo(x + 2.2 * ratio, y);
+        g.arc(x, y, 2.2 * ratio, 0, TWO_PI);
+      }
       g.fill();
     }
     if (clipped) g.restore();
-    g.globalAlpha = 1;
-    if (
-      keyboardElement &&
-      target &&
-      !savedOutline &&
-      dots.x.every(
-        (x, index) =>
-          Math.hypot(x - dots.homeX[index], dots.y[index] - dots.homeY[index]) <
-          6,
-      )
-    ) {
-      claimNativeFocus(keyboardElement);
-    }
-    canvas.dataset.haloState = target
-      ? keyboardElement
-        ? "focus"
-        : "target"
-      : "pointer";
-    if (opacity !== opacityGoal || dots.moving() || dots.heat.some(value => value > MOTION.cursor.settleHeat)) schedule(false);
+    else g.globalAlpha = 1;
+    if (locked && keyboardElement && !savedOutline) claimNativeFocus(keyboardElement);
+    setState(target ? keyboardElement ? "focus" : "target" : "pointer");
+    if (opacity !== opacityGoal || moving) schedule(false);
   }
 
   function move(event: PointerEvent) {
@@ -529,13 +532,19 @@ export function mountCursorHalo(container: HTMLElement): CursorHalo | null {
     px = event.clientX;
     py = event.clientY;
     inside = true;
+    const previous = pointerElement;
+    const wasKeyboard = Boolean(keyboardElement);
     pointerElement = event.target instanceof Element ? event.target : null;
     keyboardNavigation = false;
     keyboardElement = null;
-    restoreNativeFocus();
+    if (wasKeyboard) restoreNativeFocus();
     initialize(px, py);
-    syncOpacity();
-    setTarget(pointerOverLens() ? null : resolveTarget(pointerElement, "pointer"));
+    if (wasKeyboard || previous !== pointerElement) {
+      syncOpacity();
+      setTarget(pointerOverLens() ? null : resolveTarget(pointerElement, "pointer"));
+    } else if (savedFrame?.element.style.visibility !== "hidden") {
+      syncOwnedFrameVisibility();
+    }
     schedule();
   }
 
@@ -544,9 +553,9 @@ export function mountCursorHalo(container: HTMLElement): CursorHalo | null {
       clear();
       return;
     }
+    if (pointerElement && !pointerElement.isConnected) policyChanged();
     if (event.pointerType === "touch" || !allowed() || (!inside && !target) || (!keyboardElement && pointerOverLens()))
       return;
-    const bounds = target?.getBoundingClientRect();
     dots.burst(
       bounds ? bounds.left + bounds.width / 2 : px,
       bounds ? bounds.top + bounds.height / 2 : py,
@@ -614,7 +623,8 @@ export function mountCursorHalo(container: HTMLElement): CursorHalo | null {
   }
   function policyChanged() {
     if (!allowed() || target && nativeLayer(target)) { clear(); return; }
-    if (target && (!target.isConnected || !usable(target, keyboardElement ? "keyboard" : "pointer"))) {
+    if ((target && (!target.isConnected || !usable(target, keyboardElement ? "keyboard" : "pointer"))) ||
+      (pointerElement && !pointerElement.isConnected)) {
       if (!inside) { clear(); return; }
       keyboardElement = null;
       // A control replaced under a resting pointer (Launch becoming Cancel) is
@@ -641,14 +651,12 @@ export function mountCursorHalo(container: HTMLElement): CursorHalo | null {
     }
   }
   function fit() {
-    const ratio = Math.min(1.5, window.devicePixelRatio || 1);
-    canvas.width = Math.max(1, Math.round(window.innerWidth * ratio));
-    canvas.height = Math.max(1, Math.round(window.innerHeight * ratio));
-    g.setTransform(ratio, 0, 0, ratio, 0, 0);
+    measureTarget();
     schedule();
   }
   const scrolled = () => {
     if (!allowed()) return;
+    measureTarget();
     if (inside && !keyboardElement && typeof document.elementFromPoint === "function") {
       pointerElement = document.elementFromPoint(px, py);
       syncOpacity();
@@ -675,21 +683,24 @@ export function mountCursorHalo(container: HTMLElement): CursorHalo | null {
   document.addEventListener("scroll", scrolled, true);
   const queries = [fine, reduced, contrast, forced];
   queries.forEach((query) => query.addEventListener?.("change", policyChanged));
-  const observer = new MutationObserver(() => { policyChanged(); schedule(); });
+  const observer = new MutationObserver(() => { readPalette(); policyChanged(); schedule(); });
   observer.observe(document.documentElement, {
     attributes: true,
     attributeFilter: [
       "data-effects",
       "data-reduced-motion",
       "data-high-contrast",
-      "data-theme", "style",
+      "data-theme", "data-motion-tier", "style",
     ],
   });
   targetObserver = new MutationObserver(() => { policyChanged(); observeTargetAncestry(); schedule(); });
   const overture = document.querySelector(".vx-overture-root");
-  const overtureObserver = new MutationObserver(policyChanged);
+  const readOverture = () => { overturePlaying = overture?.getAttribute("data-overture-playing") === "true"; };
+  const overtureObserver = new MutationObserver(() => { readOverture(); policyChanged(); });
   if (overture) overtureObserver.observe(overture, { attributes: true, attributeFilter: ["data-overture-playing"] });
-  fit();
+  readOverture();
+  readPalette();
+  fitCanvas(0, 0, 2 * CURSOR_HALO_RADIUS_PX, 2 * CURSOR_HALO_RADIUS_PX);
 
   return {
     setEnabled(next) {

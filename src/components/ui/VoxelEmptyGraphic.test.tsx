@@ -8,7 +8,9 @@ describe("VoxelEmptyGraphic", () => {
     const html = renderToStaticMarkup(<VoxelEmptyGraphic variant="voxel" />);
     expect(html).toContain('data-empty-graphic="voxel"');
     expect(html).toContain('aria-hidden="true"');
-    expect(html).toContain("vx-empty-graphic__lattice");
+    expect(html).toContain('vx-empty-graphic__lattice" shape-rendering="crispEdges"');
+    expect(html.match(/<rect x="\d+" y="\d+" width="2" height="2"/g)).toHaveLength(7);
+    expect(html).not.toMatch(/<polygon[^>]*fill=/);
     expect(html).toContain("vx-empty-graphic__fill");
     expect(html.match(/vx-empty-graphic__stroke/g)?.length).toBe(2);
   });

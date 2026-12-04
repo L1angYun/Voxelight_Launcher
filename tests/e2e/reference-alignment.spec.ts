@@ -84,6 +84,15 @@ test("one real cursor point pool migrates from pointer onto the whole card and b
   await page.addInitScript(() => {
     const originalClear = CanvasRenderingContext2D.prototype.clearRect;
     const originalArc = CanvasRenderingContext2D.prototype.arc;
+    const originalRect = Path2D.prototype.rect;
+    const originalFill = CanvasRenderingContext2D.prototype.fill;
+    const squares = new WeakMap<Path2D, number[][]>();
+    const record = (ctx: CanvasRenderingContext2D, x: number, y: number, radius: number) => {
+      const canvas = ctx.canvas;
+      const bounds = canvas.getBoundingClientRect();
+      const scale = bounds.width / canvas.width;
+      probe.__haloArcs.push([bounds.left + x * scale, bounds.top + y * scale, radius * scale, ctx.globalAlpha]);
+    };
     const originalFrame = window.requestAnimationFrame;
     let frameTime: number | null = null;
     window.requestAnimationFrame = callback => originalFrame.call(window, time => {
@@ -108,8 +117,20 @@ test("one real cursor point pool migrates from pointer onto the whole card and b
       return originalClear.apply(this, args);
     };
     CanvasRenderingContext2D.prototype.arc = function (...args) {
-      if (this.canvas.classList.contains("vx-cursor-halo")) probe.__haloArcs.push([args[0], args[1], args[2], this.globalAlpha]);
+      if (this.canvas.classList.contains("vx-cursor-halo")) record(this, args[0], args[1], args[2]);
       return originalArc.apply(this, args);
+    };
+    Path2D.prototype.rect = function (x, y, width, height) {
+      const points = squares.get(this) ?? [];
+      points.push([x + width / 2, y + height / 2, width / 2]);
+      squares.set(this, points);
+      return originalRect.call(this, x, y, width, height);
+    };
+    CanvasRenderingContext2D.prototype.fill = function (...args: unknown[]) {
+      if (this.canvas.classList.contains("vx-cursor-halo") && args[0] instanceof Path2D) {
+        for (const [x, y, radius] of squares.get(args[0]) ?? []) record(this, x, y, radius);
+      }
+      return Reflect.apply(originalFill, this, args);
     };
   });
   await page.goto("/");
@@ -134,8 +155,9 @@ test("one real cursor point pool migrates from pointer onto the whole card and b
   await page.waitForTimeout(100);
   const moving = await arcs();
   await page.screenshot({ path: resolve(evidence, "cursor-02-migrating-card.png") });
-  expect(moving).toHaveLength(30);
-  expect(moving.some((point, index) => Math.hypot(point[0] - prior[index][0], point[1] - prior[index][1]) > 2)).toBe(true);
+  expect(moving.length).toBeGreaterThanOrEqual(12);
+  expect(moving.length).toBeLessThanOrEqual(64);
+  expect(moving.some((point, index) => Math.hypot(point[0] - prior[index % 30][0], point[1] - prior[index % 30][1]) > 2)).toBe(true);
   await page.waitForTimeout(1100);
   const bounds = (await card.boundingBox())!;
   const snapshot = await page.evaluate(() => {
@@ -144,9 +166,10 @@ test("one real cursor point pool migrates from pointer onto the whole card and b
   });
   const { settled, frames } = snapshot;
   await writeFile(resolve(evidence, "cursor-real-geometry.json"), JSON.stringify({ prior, moving, settled, bounds, frames }, null, 2));
-  expect(settled).toHaveLength(30);
-  const left = bounds.x - 6, right = bounds.x + bounds.width + 6;
-  const top = bounds.y - 6, bottom = bounds.y + bounds.height + 6;
+  expect(settled).toHaveLength(moving.length);
+  expect(settled.every(point => point[2] >= 0.9 && point[2] <= 1.1)).toBe(true);
+  const left = bounds.x - 3, right = bounds.x + bounds.width + 3;
+  const top = bounds.y - 3, bottom = bounds.y + bounds.height + 3;
   for (const edgeDistance of [
     settled.map(point => Math.abs(point[0] - left)), settled.map(point => Math.abs(point[0] - right)),
     settled.map(point => Math.abs(point[1] - top)), settled.map(point => Math.abs(point[1] - bottom)),

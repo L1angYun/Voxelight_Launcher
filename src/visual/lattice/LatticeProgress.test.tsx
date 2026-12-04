@@ -4,56 +4,29 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LatticeProgress } from "./LatticeProgress";
 
-type Dot = { x: number; y: number; alpha: number; color: string | CanvasGradient | CanvasPattern };
 let root: Root;
 let container: HTMLDivElement;
+let frames: Map<number, FrameRequestCallback>;
 let width: number;
-let observer: ResizeObserverCallback;
-let pixels: Map<HTMLCanvasElement, Dot[]>;
-let frames: FrameRequestCallback[];
-let measurements: string[];
+let paint: ReturnType<typeof vi.fn>;
+let frameId: number;
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  frames = new Map();
+  frameId = 0;
   width = 320;
-  pixels = new Map();
-  frames = [];
-  measurements = [];
-  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => { frames.push(callback); return frames.length; });
-  vi.stubGlobal("cancelAnimationFrame", vi.fn());
-  vi.stubGlobal("ResizeObserver", class {
-    constructor(callback: ResizeObserverCallback) { observer = callback; }
-    observe() {}
-    disconnect() {}
-  });
-  vi.spyOn(HTMLCanvasElement.prototype, "getBoundingClientRect").mockImplementation(() => { measurements.push("read"); return new DOMRect(0, 0, width, 40); });
-  // A real canvas clears its bitmap whenever either dimension is assigned.
-  for (const property of ["width", "height"] as const) {
-    const setter = Object.getOwnPropertyDescriptor(HTMLCanvasElement.prototype, property)!.set!;
-    vi.spyOn(HTMLCanvasElement.prototype, property, "set").mockImplementation(function (this: HTMLCanvasElement, value: number) {
-      measurements.push("write");
-      setter.call(this, value);
-      pixels.set(this, []);
-    });
-  }
-  const contexts = new Map<HTMLCanvasElement, CanvasRenderingContext2D>();
-  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(function (this: HTMLCanvasElement) {
-    if (!contexts.has(this)) {
-      let point = { x: 0, y: 0 };
-      const canvas = this;
-      const context = {
-        globalAlpha: 1, fillStyle: "", save() {}, restore() {}, scale() {}, beginPath() {},
-        clearRect() { pixels.set(canvas, []); },
-        arc(x: number, y: number) { point = { x, y }; },
-        fill() { pixels.get(canvas)!.push({ ...point, alpha: context.globalAlpha, color: context.fillStyle }); },
-      } as unknown as CanvasRenderingContext2D;
-      contexts.set(canvas, context);
-    }
-    return contexts.get(this)!;
-  } as never);
+  vi.stubGlobal("devicePixelRatio", 1.25);
+  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => { frames.set(++frameId, callback); return frameId; });
+  vi.stubGlobal("cancelAnimationFrame", (id: number) => frames.delete(id));
+  vi.stubGlobal("Path2D", class { rect() {} moveTo() {} arc() {} });
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(() => new DOMRect(0, 0, width, 32));
+  paint = vi.fn();
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({ fill: paint, clearRect() {} } as never);
   document.documentElement.dataset.effects = "full";
-  document.documentElement.dataset.reducedMotion = "false";
   container = document.createElement("div");
+  container.className = "vx-app-body";
   document.body.append(container);
   root = createRoot(container);
 });
@@ -63,91 +36,87 @@ afterEach(() => {
   container.remove();
   delete document.documentElement.dataset.effects;
   delete document.documentElement.dataset.reducedMotion;
-  document.documentElement.style.removeProperty("--accent-indicator");
-  document.documentElement.style.removeProperty("--accent");
+  delete document.documentElement.dataset.highContrast;
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
-async function render(mode: "lite" | "reduced-motion") {
-  if (mode === "lite") document.documentElement.dataset.effects = "lite";
-  else document.documentElement.dataset.reducedMotion = "true";
-  await act(async () => root.render(createElement(LatticeProgress, { completed: 50, total: 100, label: "Download" })));
-  return container.querySelector("canvas")!;
-}
+const progress = (status: "active" | "paused" | "error" = "active", variant: "default" | "compact" = "default") =>
+  createElement(LatticeProgress, { completed: 50, total: 100, label: "Download", status, variant });
 
-function resize(nextWidth: number) {
-  width = nextWidth;
-  act(() => observer([], {} as ResizeObserver));
-}
-
-describe.each(["lite", "reduced-motion"] as const)("static progress under %s", (mode) => {
-  it("paints completed dots with the contrast-safe indicator and repaints when it changes", async () => {
-    document.documentElement.style.setProperty("--accent", "#0078d4");
-    document.documentElement.style.setProperty("--accent-indicator", "#527b2f");
-    const canvas = await render(mode);
-    expect(pixels.get(canvas)!.some(dot => dot.alpha === 1 && dot.color === "#527b2f")).toBe(true);
-    expect(pixels.get(canvas)!.some(dot => dot.color === "#0078d4")).toBe(false);
-    document.documentElement.style.setProperty("--accent-indicator", "#315f8a");
-    await act(async () => { await Promise.resolve(); });
-    expect(pixels.get(canvas)!.some(dot => dot.alpha === 1 && dot.color === "#315f8a")).toBe(true);
-    expect(frames).toHaveLength(0);
+describe("progress rendering policy", () => {
+  it.each(["effects", "reducedMotion", "highContrast"] as const)("uses SVG without creating canvas when %s requests static motion", async (mode) => {
+    document.documentElement.dataset[mode] = mode === "effects" ? "lite" : "true";
+    await act(async () => root.render(progress()));
+    const svg = container.querySelector("svg")!;
+    expect(svg.getAttribute("role")).toBe("progressbar");
+    expect(svg.getAttribute("aria-valuenow")).toBe("50");
+    expect(svg.querySelectorAll('rect[data-built="true"]')).toHaveLength(75);
+    expect(svg.querySelectorAll('rect[data-built="false"]')).toHaveLength(75);
+    expect(container.querySelector("canvas")).toBeNull();
+    expect(frames.size).toBe(0);
   });
 
-  it("keeps offscreen progress semantics immediately available and paints its bitmap only on entry", async () => {
+  it("renders compact progress as one whole-column row", async () => {
+    await act(async () => root.render(progress("active", "compact")));
+    expect(container.querySelectorAll('svg rect[data-built="true"]')).toHaveLength(25);
+    expect(container.querySelectorAll('svg rect')).toHaveLength(50);
+  });
+
+  it("sizes from the host and batches active fields into a single frame", async () => {
+    width = 320.3;
+    await act(async () => root.render(createElement("div", null, ...Array.from({ length: 4 }, (_, key) =>
+      createElement("div", { key }, progress())))));
+    const canvases = container.querySelectorAll("canvas");
+    expect(canvases).toHaveLength(4);
+    expect(canvases[0].width).toBe(400);
+    expect(canvases[0].style.width).toBe("320px");
+    expect(frames.size).toBe(1);
+    const [id, draw] = frames.entries().next().value!;
+    frames.delete(id);
+    draw(16);
+    expect(paint).toHaveBeenCalled();
+    expect(frames.size).toBe(1);
+  });
+
+  it.each(["paused", "error"] as const)("stops the shared frame when each field becomes %s", async status => {
+    await act(async () => root.render(progress()));
+    expect(frames.size).toBe(1);
+    await act(async () => root.render(progress(status)));
+    expect(frames.size).toBe(0);
+  });
+
+  it("pauses while hidden, blurred or in quiet mode and resumes afterwards", async () => {
+    await act(async () => root.render(progress()));
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(frames.size).toBe(0);
+    hidden.mockReturnValue(false);
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(frames.size).toBe(1);
+    window.dispatchEvent(new Event("blur"));
+    expect(frames.size).toBe(0);
+    window.dispatchEvent(new Event("focus"));
+    expect(frames.size).toBe(1);
+    await act(async () => { container.dataset.quietMode = "running"; });
+    expect(frames.size).toBe(0);
+    await act(async () => { delete container.dataset.quietMode; });
+    expect(frames.size).toBe(1);
+  });
+
+  it("keeps offscreen progress accessible and defers its static geometry until entry", async () => {
     let enter!: IntersectionObserverCallback;
     vi.stubGlobal("IntersectionObserver", class {
       constructor(callback: IntersectionObserverCallback) { enter = callback; }
       observe() {}
       disconnect() {}
     });
-    await act(async () => root.render(createElement(LatticeProgress, { completed: 50, total: 100, label: "Offscreen download", animated: false })));
-    const canvas = container.querySelector("canvas")!;
-    expect(canvas.getAttribute("role")).toBe("progressbar");
-    expect(canvas.getAttribute("aria-valuenow")).toBe("50");
-    expect(canvas.getAttribute("aria-label")).toBe("Offscreen download");
-    expect(pixels.has(canvas)).toBe(false);
-    expect(measurements).toEqual([]);
-    await act(async () => enter([{ isIntersecting: true, target: canvas, intersectionRatio: 1, time: 0,
-      boundingClientRect: new DOMRect(0, 0, width, 32), intersectionRect: new DOMRect(0, 0, width, 32), rootBounds: new DOMRect(0, 0, 1440, 900) }], {} as IntersectionObserver));
-    expect(pixels.get(canvas)!.some(dot => dot.alpha > 0)).toBe(true);
-    expect(frames).toHaveLength(0);
-  });
-  it("measures a task list before resizing any bitmap, avoiding per-row forced layout", async () => {
-    document.documentElement.dataset.effects = "lite";
-    await act(async () => root.render(createElement("div", null,
-      Array.from({ length: 3 }, (_, key) => createElement(LatticeProgress, { key, completed: 50, total: 100, label: `Task ${key}` })))));
-    expect(measurements.filter(action => action === "read")).toHaveLength(3);
-    expect(measurements.lastIndexOf("read")).toBeLessThan(measurements.indexOf("write"));
-    for (const canvas of container.querySelectorAll("canvas")) expect(pixels.get(canvas)!.some(dot => dot.alpha > 0)).toBe(true);
-  });
-  it("uses the current theme accent and repaints when its token changes", async () => {
-    document.documentElement.style.setProperty("--accent", "#dc743a");
-    document.documentElement.style.setProperty("--text-tertiary", "#77776f");
-    await Promise.resolve();
-    const canvas = await render(mode);
-    expect(pixels.get(canvas)!.some(dot => dot.color === "#dc743a")).toBe(true);
-    document.documentElement.style.setProperty("--accent", "#2e83dd");
-    await act(async () => { await Promise.resolve(); });
-    expect(pixels.get(canvas)!.some(dot => dot.color === "#2e83dd")).toBe(true);
-    document.documentElement.style.removeProperty("--accent");
-    document.documentElement.style.removeProperty("--text-tertiary");
-  });
-  it("retains its painted points when ResizeObserver reports the same size", async () => {
-    const canvas = await render(mode);
-    expect(pixels.get(canvas)!.some((dot) => dot.alpha > 0)).toBe(true);
-    resize(320);
-    expect(pixels.get(canvas)!.some((dot) => dot.alpha > 0)).toBe(true);
-    expect(frames).toHaveLength(0);
-  });
-
-  it("paints the resized progress field once without starting an animation loop", async () => {
-    const canvas = await render(mode);
-    resize(480);
-    const points = pixels.get(canvas)!;
-    expect(points.some((dot) => dot.alpha > 0)).toBe(true);
-    expect(Math.max(...points.map((dot) => dot.x))).toBeGreaterThan(320);
-    expect(canvas.getAttribute("aria-valuetext")).toBe("50%");
-    expect(frames).toHaveLength(0);
+    await act(async () => root.render(createElement(LatticeProgress, { completed: 50, total: 100, label: "Offscreen", animated: false })));
+    const svg = container.querySelector("svg")!;
+    expect(svg.getAttribute("aria-label")).toBe("Offscreen");
+    expect(svg.querySelector("rect")).toBeNull();
+    await act(async () => enter([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver));
+    expect(svg.querySelector("rect")).not.toBeNull();
+    expect(frames.size).toBe(0);
   });
 });

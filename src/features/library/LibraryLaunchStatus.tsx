@@ -26,7 +26,7 @@ export function LibraryLaunchStatus({
     <div className="vx-launch-status" role="status" inert={!present} data-exiting={!present}>
       <div className="vx-launch-status__summary">
         <strong>{t("home:preparing")}</strong>
-        {progress ? <LatticeProgress completed={progress.completed} total={progress.total} status="active" label={t("home:progress")} /> : null}
+        {progress ? <LatticeProgress completed={progress.completed} total={progress.total} status={present ? "active" : "paused"} label={t("home:progress")} /> : null}
         {percent !== null ? <span>{percent}%</span> : null}
       </div>
       <Button variant="secondary" onClick={onCancel}>{t("home:cancelPreparation")}</Button>

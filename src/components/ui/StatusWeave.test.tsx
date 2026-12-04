@@ -11,6 +11,7 @@ describe("StatusWeave", () => {
     for (const kind of KINDS) {
       const html = renderToStaticMarkup(<StatusWeave status={kind} />);
       expect(html).toContain('aria-hidden="true"');
+      expect(html).toContain('width="12" height="12" shape-rendering="crispEdges"');
       expect(html).toContain(`data-weave-status="${kind}"`);
       const coords = [...html.matchAll(/x="(\d+)" y="(\d+)"/g)]
         .map((match) => `${match[1]},${match[2]}`)

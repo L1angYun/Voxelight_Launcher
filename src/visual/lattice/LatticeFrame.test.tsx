@@ -24,7 +24,7 @@ function render(node: ReactNode) {
 async function renderCard(node: ReactNode) {
   const i18n = createLauncherI18n("en-US", "en-US");
   await i18n.initPromise;
-  render(createElement(I18nextProvider, { i18n }, node));
+  await act(async () => root.render(createElement(I18nextProvider, { i18n }, node)));
 }
 
 beforeEach(() => {
@@ -38,6 +38,7 @@ beforeEach(() => {
   document.documentElement.dataset.effects = "full";
   document.documentElement.dataset.reducedMotion = "false";
   document.documentElement.dataset.cursorHalo = "true";
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 300, 56));
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -51,6 +52,7 @@ afterEach(() => {
   delete document.documentElement.dataset.effects;
   delete document.documentElement.dataset.reducedMotion;
   delete document.documentElement.dataset.cursorHalo;
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -59,8 +61,8 @@ describe("card interaction markers", () => {
     ["selected", { selected: true }],
     ["hovered", { hovered: true }],
     ["keyboard focused", { focused: true }],
-  ] as const)("does not create an independent particle pool for a %s card", (_state, props) => {
-    render(createElement(LatticeFrame, { ...props, signature: "alpha" }));
+  ] as const)("does not create an independent particle pool for a %s card", async (_state, props) => {
+    await act(async () => root.render(createElement(LatticeFrame, { ...props, signature: "alpha" })));
     expect(container.querySelectorAll(".vx-lattice-frame__dot,canvas")).toHaveLength(0);
     expect(scheduled).toHaveLength(0);
   });
@@ -73,11 +75,11 @@ describe("card interaction markers", () => {
     expect(scheduled).toHaveLength(0);
   });
 
-  it("keeps a direct static frame for target discovery and keyboard fallback", () => {
+  it("keeps a direct static frame for target discovery and keyboard fallback", async () => {
     delete document.documentElement.dataset.cursorHalo;
-    render(createElement("article", { "data-visual-owner": "lattice" },
+    await act(async () => root.render(createElement("article", { "data-visual-owner": "lattice" },
       createElement(LatticeFrame, { selected: true, focused: true, signature: "alpha" }),
-      createElement("button", null, "Open")));
+      createElement("button", null, "Open"))));
     const frame = container.querySelector<HTMLElement>("article > .vx-lattice-frame")!;
     expect(frame.dataset.focused).toBe("true");
     expect(frame.dataset.selected).toBe("true");
@@ -102,12 +104,15 @@ const recipes = [
 ] as const;
 
 describe("persistent card selection", () => {
-  it.each(recipes)("keeps a static dotted selection boundary without an overlapping check on a %s card", async (_name, card) => {
+  it.each(recipes)("keeps a static square-dot selection boundary without an overlapping check on a %s card", async (_name, card) => {
     await renderCard(card(true));
     const surface = container.querySelector<HTMLElement>("[data-visual-owner='lattice']")!;
     const frame = surface.querySelector<HTMLElement>(":scope > .vx-lattice-frame")!;
     expect(getComputedStyle(frame).opacity).toBe("1");
-    expect(getComputedStyle(frame).borderStyle).toBe("dotted");
+    const dots = frame.querySelectorAll("svg rect");
+    expect(dots.length).toBeGreaterThanOrEqual(12);
+    expect(dots.length).toBeLessThanOrEqual(64);
+    expect([...dots].every(dot => dot.getAttribute("width") === "2" && dot.getAttribute("height") === "2")).toBe(true);
     expect(surface.querySelector("svg[data-selected-mark]")).toBeNull();
     await renderCard(card(false));
     expect(getComputedStyle(container.querySelector(".vx-lattice-frame")!).opacity).toBe("0");

@@ -1,0 +1,53 @@
+@layer tokens {
+  :root {
+    --lattice-pitch-card-snap: var(--lattice-pitch-card);
+    --lattice-dot-size-snap: var(--lattice-dot-size);
+    --lattice-tile-square: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8' preserveAspectRatio='none'%3E%3Crect x='3' y='3' width='2' height='2' shape-rendering='crispEdges'/%3E%3C/svg%3E");
+    --lattice-tile-fine: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 6 6' preserveAspectRatio='none'%3E%3Crect x='2' y='2' width='2' height='2' shape-rendering='crispEdges'/%3E%3C/svg%3E");
+    --lattice-tile-light: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 22 22' preserveAspectRatio='none'%3E%3Cdefs%3E%3CradialGradient id='edge'%3E%3Cstop offset='.5'/%3E%3Cstop offset='1' stop-opacity='0'/%3E%3C/radialGradient%3E%3C/defs%3E%3Ccircle cx='11' cy='11' r='2' fill='url(%23edge)'/%3E%3C/svg%3E");
+    --opacity-lattice-world-dark: .22;
+    --opacity-lattice-world-light: .18;
+    --lattice-quiet-strength: 35%;
+    --lattice-stagger: 30ms;
+  }
+
+  @media (resolution: 1.25dppx) {
+    :root {
+      --lattice-tile-square: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Crect x='3' y='3' width='3' height='3' shape-rendering='crispEdges'/%3E%3C/svg%3E");
+    }
+  }
+
+  @supports (width: round(1px, 1px)) {
+    :root {
+      --lattice-pitch-card-snap: calc(round(var(--lattice-pitch-card) * var(--dpr), 1px) / var(--dpr));
+      --lattice-dot-size-snap: calc(round(var(--lattice-dot-size) * var(--dpr), 1px) / var(--dpr));
+    }
+  }
+}
+
+@layer primitives {
+  .vx-dot-field[data-pitch="macro"],
+  .world-scene[data-world-tier="css"]::before {
+    --dot-pitch: var(--lattice-pitch-snap);
+    --dot-tile: var(--lattice-tile-light);
+  }
+  .vx-dot-field[data-pitch="card"] {
+    --dot-pitch: var(--lattice-pitch-card-snap);
+    --dot-tile: var(--lattice-tile-square);
+  }
+  .vx-dot-field[data-pitch="fine"] {
+    --dot-pitch: var(--lattice-pitch-fine-snap);
+    --dot-tile: var(--lattice-tile-fine);
+  }
+  .vx-dot-field,
+  .world-scene[data-world-tier="css"]::before {
+    background-color: var(--dot-colour, var(--lattice-dot-color));
+    mask-image: var(--dot-tile), var(--dot-quiet-mask, linear-gradient(black, black));
+    mask-size: calc(var(--dot-pitch) * var(--dot-scale, 1)) calc(var(--dot-pitch) * var(--dot-scale, 1)), 100% 100%;
+    mask-repeat: repeat, no-repeat;
+    mask-composite: intersect;
+  }
+  .vx-dot-field[data-quiet] {
+    --dot-quiet-mask: linear-gradient(rgb(0 0 0 / var(--lattice-quiet-strength)), rgb(0 0 0 / var(--lattice-quiet-strength)));
+  }
+}

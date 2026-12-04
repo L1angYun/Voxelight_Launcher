@@ -1,10 +1,28 @@
+@import "../visual/lattice/lattice-grammar.css";
+
 @layer features {
 .world-scene {
   position: relative;
   width: 100%; height: 100%; overflow: hidden;
-  background-image: radial-gradient(circle, var(--lattice-dot) .7px, transparent .9px);
-  background-size: var(--lattice-pitch) var(--lattice-pitch);
   pointer-events: none;
+}
+.world-scene[data-world-tier="css"]::before {
+  position: absolute;
+  inset: 0;
+  content: "";
+  --lattice-dot-macro: var(--text-primary);
+  --dot-colour: var(--lattice-dot-macro);
+  opacity: var(--opacity-lattice-world-dark);
+}
+[data-theme="light"] .world-scene[data-world-tier="css"]::before {
+  opacity: var(--opacity-lattice-world-light);
+}
+.vx-app-body:has([data-page-stage]:not([inert]) .vx-page-header) > .world-scene[data-world-tier="css"]::before {
+  --quiet-band-end: calc(var(--shell-height) + var(--space-6) + var(--lh-heading) + var(--space-2) + var(--lh-body) * 2);
+  --dot-quiet-mask: linear-gradient(
+    rgb(0 0 0 / var(--lattice-quiet-strength)) var(--quiet-band-end),
+    black calc(var(--quiet-band-end) + var(--space-4))
+  );
 }
 /* The new scene owns its exposure; the old wall's global opacity is obsolete. */
 .vx-app-body > .world-scene.vx-global-scene[data-world-tier] { opacity: 1; filter: none; }
@@ -35,7 +53,8 @@
 }
 @layer overrides {
 @media (forced-colors: active) {
-  .world-scene { background-color: Canvas; background-image: none; }
+  .world-scene { background-color: Canvas; }
+  .world-scene[data-world-tier="css"]::before { display: none; }
   .world-scene__canvas { opacity: var(--opacity-scene-ghost); }
 }
 }

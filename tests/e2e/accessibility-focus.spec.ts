@@ -288,6 +288,26 @@ async function outline(owner: Locator) {
 async function inspectFocus(page: Page, owner: Locator, kind: "global" | "input" | "lattice" | "composite", name: string, info: TestInfo) {
   const initial = await outline(owner);
   const screenshot = info.outputPath(`${name}.png`);
+  if (kind === "lattice") {
+    await expect(owner.locator("svg rect").first()).toBeVisible();
+    const points = await owner.locator("svg rect").evaluateAll(nodes => nodes.map(node => {
+      const rect = node.getBoundingClientRect();
+      const style = getComputedStyle(node);
+      return { x: Math.floor(rect.left + rect.width / 2), y: Math.floor(rect.top + rect.height / 2),
+        width: rect.width, fill: style.fill, stroke: style.stroke, halo: parseFloat(style.strokeWidth) };
+    }));
+    const image = decodePng(await page.screenshot({ path: screenshot, scale: "css" }));
+    const pixel = (x: number, y: number) => [...image.pixels.slice((y * image.width + x) * 4, (y * image.width + x) * 4 + 3)];
+    const sampled = points.filter(({ x, y }) => x > 1 && y > 1 && x < image.width - 2 && y < image.height - 2)
+      .map(point => ({ ...point, core: pixel(point.x, point.y), edge: pixel(point.x + 1, point.y) }));
+    expect(initial.visible, name).toBe(true);
+    expect(initial.focusVisible, name).toBe(true);
+    expect(points.length).toBeGreaterThanOrEqual(12);
+    expect(points.length).toBeLessThanOrEqual(64);
+    expect(points.every(point => point.width === 2 && point.fill === initial.indicatorColor && point.halo === 2)).toBe(true);
+    expect(sampled.some(({ core, edge }) => contrast(core, edge) >= 3)).toBe(true);
+    return { kind, name, ...initial, points: sampled };
+  }
   // R9 spec §3.2: a field's single ring is its 1px indicator border plus a 1px
   // --field-focus shadow, so its adjacent surface lies just outside that shadow.
   const captured = await sampleAdjacentFocus(page, screenshot, initial, () => outline(owner), value => (kind === "input"
