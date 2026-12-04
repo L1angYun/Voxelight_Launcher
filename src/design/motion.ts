@@ -15,7 +15,9 @@ export const MOTION = {
     endMs: 1960, deadlineMs: 2400, pendingLimitMs: 800, skipMs: 180,
     pitchPx: 11, dotPx: 4, restDotPx: 1.6, inkAlpha: .85, accentRest: .6,
   },
-  launch: { outMs: 80, morphMs: 160, inAtMs: 200, inMs: 140, igniteMs: 280, igniteSteps: 7, startingPulseMs: 1200 },
+  // The new content starts fading in while the old one fades out (80 ms exit), and the old layer
+  // unmounts once its fade is done: a short dissolve with no empty capsule and no legible double label.
+  launch: { outMs: 90, morphMs: 160, inAtMs: 50, inMs: 140, startingPulseMs: 1200 },
   cursor: { radiusPx: 18, stiffness: 320, damping: 34, staggerSeconds: .04, lensFadeMs: 120, maxElapsedSeconds: .25, settleHeat: .01 },
   ease: [.23, 1, .32, 1] as const,
   easeExit: [.4, 0, 1, 1] as const,

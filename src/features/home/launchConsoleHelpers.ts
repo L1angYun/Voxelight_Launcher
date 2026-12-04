@@ -65,8 +65,10 @@ export function formatLaunchStatusMetric(
       total: formatNumber(progress.total, locale),
     });
   }
+  // Nothing measured yet: show no figure rather than "0 files checked".
+  if (!progress || progress.completed <= 0) return "";
   return t("home:filesChecked", {
-    completed: formatNumber(progress?.completed ?? 0, locale),
+    completed: formatNumber(progress.completed, locale),
   });
 }
 

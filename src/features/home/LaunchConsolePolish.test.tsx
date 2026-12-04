@@ -6,6 +6,7 @@ import { I18nextProvider } from "react-i18next";
 import { parse, type Rule } from "postcss";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createLauncherI18n } from "../../i18n";
+import { MOTION } from "../../design/motion";
 import type { Instance, Progress } from "../../lib/launcher";
 import { deriveConsolePhase, formatElapsed, formatLaunchStatusMetric, LaunchConsole } from "./LaunchConsole";
 import { RecentInstances } from "./RecentInstances";
@@ -103,24 +104,64 @@ describe("launch console progress figure", () => {
     expect(formatElapsed(3_665_000)).toBe("1:01:05");
   });
 
-  it("sequences state swaps with fake timers so old content exits before new content enters", async () => {
+  it("dissolves between states without an empty capsule or a lingering old layer", async () => {
     vi.useFakeTimers();
     await renderConsole("zh-CN", { running: true });
     const wrap = () => container.querySelector<HTMLElement>(".vx-launch-console__launch-wrap")!;
-    expect(wrap().querySelector('[data-launch-content="running"]')?.getAttribute("data-visibility")).toBe("visible");
+    const layer = (phase: string) => wrap().querySelector(`[data-launch-content="${phase}"]`);
+    expect(layer("running")?.getAttribute("data-visibility")).toBe("visible");
 
     await renderConsole("zh-CN", {});
-    const exiting = wrap().querySelector('[data-launch-content="running"]');
-    const entering = wrap().querySelector('[data-launch-content="idle"]');
-    expect(exiting?.getAttribute("data-visibility")).toBe("exiting");
-    expect(entering?.getAttribute("data-visibility")).toBe("hidden");
+    expect(layer("running")?.getAttribute("data-visibility")).toBe("exiting");
+    expect(layer("idle")?.getAttribute("data-visibility")).toBe("hidden");
+    // The surface colour changes with the content, not after it.
+    expect(container.querySelector<HTMLElement>(".vx-launch-console")?.dataset.surface).toBe("idle");
 
-    await act(async () => vi.advanceTimersByTime(80));
-    expect(wrap().querySelector('[data-launch-content="running"]')).toBeNull();
-    expect(wrap().querySelector('[data-launch-content="idle"]')?.getAttribute("data-visibility")).toBe("hidden");
+    // The new label starts fading in before the old one has fully gone, so no frame is empty.
+    await act(async () => vi.advanceTimersByTime(MOTION.launch.inAtMs));
+    expect(MOTION.launch.inAtMs).toBeLessThan(MOTION.launch.outMs);
+    expect(layer("idle")?.getAttribute("data-visibility")).toBe("visible");
+    expect(layer("running")?.getAttribute("data-visibility")).toBe("exiting");
 
-    await act(async () => vi.advanceTimersByTime(120));
-    expect(wrap().querySelector('[data-launch-content="idle"]')?.getAttribute("data-visibility")).toBe("visible");
+    await act(async () => vi.advanceTimersByTime(MOTION.launch.outMs - MOTION.launch.inAtMs));
+    expect(layer("running")).toBeNull();
+    expect(wrap().querySelectorAll("[data-launch-content]")).toHaveLength(1);
+  });
+
+  it("keeps the cancel button and its focus when preparing turns into starting", async () => {
+    vi.useFakeTimers();
+    await renderConsole("en-US", { preparing: true, progress: progress(5, 10) });
+    const cancel = container.querySelector<HTMLButtonElement>('[data-launch-action="preparing"]')!;
+    await act(async () => cancel.focus());
+    await renderConsole("en-US", { preparing: true, progress: { ...progress(10, 10), stage: "complete" } });
+    await act(async () => vi.advanceTimersByTime(300));
+    expect(container.querySelector('[data-launch-action="preparing"]')).toBe(cancel);
+    expect(document.activeElement).toBe(cancel);
+    expect(container.querySelectorAll("[data-launch-content]")).toHaveLength(1);
+  });
+
+  it("never shows a zero file count, and keeps the last figure while the game starts", async () => {
+    expect(formatLaunchStatusMetric(null, "en-US", ((key: string) => key) as never)).toBe("");
+    vi.useFakeTimers();
+    const status = () => container.querySelector(".vx-launch-console__status-text")?.textContent ?? "";
+    await renderConsole("en-US", { preparing: true, progress: null });
+    expect(status()).not.toMatch(/0/);
+    await renderConsole("en-US", { preparing: true, progress: progress(10, 10) });
+    const figure = status();
+    expect(figure).toMatch(/10/);
+    await renderConsole("en-US", { preparing: true, progress: { ...progress(0, 0), stage: "complete" } });
+    await act(async () => vi.advanceTimersByTime(300));
+    expect(status()).toBe(figure);
+  });
+
+  it("keeps the elapsed time while the console leaves the running state", async () => {
+    vi.useFakeTimers();
+    await renderConsole("en-US", { running: true });
+    const status = () => container.querySelector(".vx-launch-console__status-text")?.textContent;
+    await act(async () => vi.advanceTimersByTime(2000));
+    expect(status()).toBe("Running for 0:02");
+    await renderConsole("en-US", {});
+    expect(status()).toBe("Running for 0:02");
   });
 
   it("pauses the running timer while hidden and catches up when visible", async () => {

@@ -1,4 +1,4 @@
-import { FolderOpen, LoaderCircle, Play, Square, X } from "lucide-react";
+import { CircleStop, FolderOpen, LoaderCircle, Play, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { Instance, Progress, RunningGame } from "../../lib/launcher";
@@ -85,7 +85,6 @@ export function LaunchConsole({
   const actionsRef = useRef<HTMLDivElement>(null);
   const dotsRef = useRef<HTMLDivElement>(null);
   const dotsFillRef = useRef<HTMLDivElement>(null);
-  const ignitionRef = useRef<HTMLDivElement>(null);
   const ownsFocus = useRef(false);
   const cancelAvailableAt = useRef(Infinity);
   const [cancelReady, setCancelReady] = useState(false);
@@ -98,7 +97,6 @@ export function LaunchConsole({
   const [activeLayer, setActiveLayer] = useState<ContentLayer>({ id: 1, phase: consolePhase });
   const [activeVisibility, setActiveVisibility] = useState<"visible" | "hidden">("visible");
   const [exitingLayer, setExitingLayer] = useState<ContentLayer | null>(null);
-  const [ignitionActive, setIgnitionActive] = useState(false);
   const [statusPhase, setStatusPhase] = useState<ConsolePhase>(consolePhase);
   const [statusVisible, setStatusVisible] = useState(true);
   const lastPhaseRef = useRef<ConsolePhase>(consolePhase);
@@ -123,55 +121,47 @@ export function LaunchConsole({
       setSurfacePhase(consolePhase);
       setActiveLayer({ id: ++layerSeqRef.current, phase: consolePhase });
       setActiveVisibility("visible");
-      setIgnitionActive(false);
       setStatusPhase(consolePhase);
       setStatusVisible(true);
       return;
     }
 
-    const useIgnition = prev === "idle" && (consolePhase === "preparing" || consolePhase === "starting");
-    const contentDelay = useIgnition ? MOTION.launch.igniteMs : MOTION.launch.inAtMs;
+    const preparingKinds: ConsolePhase[] = ["preparing", "starting"];
+    if (preparingKinds.includes(prev) && preparingKinds.includes(consolePhase)) {
+      // Preparing and starting are one state for the controls: the same layer and the same
+      // cancel button stay, so focus and the progress dots never jump.
+      setActiveLayer((layer) => ({ ...layer, phase: consolePhase }));
+      setSurfacePhase(consolePhase);
+      setStatusPhase(consolePhase);
+      return;
+    }
+
     const prevLayer = activeLayer;
 
-    // Step 1 (t0): start old exit + mount new content hidden (`opacity: 0`).
+    // t0: the old content starts its 80 ms exit, the new content mounts hidden, and the surface
+    // colour starts its morph now, so the fill and the label change together.
     setExitingLayer(prevLayer);
     setActiveLayer({ id: ++layerSeqRef.current, phase: consolePhase });
     setActiveVisibility("hidden");
     setStatusVisible(false);
-    setIgnitionActive(useIgnition);
-    if (useIgnition) setSurfacePhase(consolePhase);
+    setSurfacePhase(consolePhase);
 
-    // Step 2 (t0 + 80ms): unmount exited old content; morph surface if standard transition.
-    swapTimersRef.current.push(
-      setTimeout(() => {
-        setExitingLayer((current) => (current?.id === prevLayer.id ? null : current));
-        if (!useIgnition) setSurfacePhase(consolePhase);
-        setStatusPhase(consolePhase);
-      }, MOTION.launch.outMs),
-    );
-
-    // Step 3 (t0 + 200ms or 280ms for FX6): reveal new content over 140ms.
+    // t0 + inAtMs: the new content and status line fade in while the old content finishes fading.
     swapTimersRef.current.push(
       setTimeout(() => {
         setActiveVisibility("visible");
+        setStatusPhase(consolePhase);
         setStatusVisible(true);
-        setIgnitionActive(false);
-      }, contentDelay),
+      }, MOTION.launch.inAtMs),
+    );
+
+    // t0 + outMs: the old content has faded out; unmount it.
+    swapTimersRef.current.push(
+      setTimeout(() => {
+        setExitingLayer((current) => (current?.id === prevLayer.id ? null : current));
+      }, MOTION.launch.outMs),
     );
   }, [consolePhase, tier]);
-
-  // FX6 ignition WAAPI overlay animation (idle -> preparing in Full tier only).
-  useEffect(() => {
-    const node = ignitionRef.current;
-    if (!ignitionActive || !node || tier !== "full" || typeof node.animate !== "function") return;
-    const anim = node.animate(
-      [{ transform: "translateX(0%)" }, { transform: "translateX(100%)" }],
-      { duration: MOTION.launch.igniteMs, easing: `steps(${MOTION.launch.igniteSteps}, end)`, fill: "forwards" },
-    );
-    return () => {
-      try { anim.cancel(); } catch { /* ignore */ }
-    };
-  }, [ignitionActive, tier]);
 
   // Starting phase: one gentle accent pulse on the filled dots (Full tier only).
   useEffect(() => {
@@ -270,7 +260,7 @@ export function LaunchConsole({
     if (active && active !== document.body && !actionsRef.current.contains(active)) {
       ownsFocus.current = false; return;
     }
-    const next = actionsRef.current.querySelector<HTMLButtonElement>(`[data-launch-action="${focusKey}"]`);
+    const next = actionsRef.current.querySelector<HTMLButtonElement>(`[data-launch-content]:not([inert]) [data-launch-action="${focusKey}"]`);
     if (next && !next.closest("[inert]")) next.focus({ preventScroll: true });
   }, [focusKey, activeLayer.id]);
 
@@ -335,13 +325,22 @@ export function LaunchConsole({
 
   // Keep status line updated smoothly when metric or running clock ticks.
   const preparingMetric = formatLaunchStatusMetric(progress, locale, t);
+  // The last real figure stays while the game starts, and the last elapsed time stays while
+  // the console leaves the running state, so neither resets to zero during a swap.
+  const lastMetricRef = useRef("");
+  if (!preparing) lastMetricRef.current = "";
+  else if (preparingMetric) lastMetricRef.current = preparingMetric;
+  const lastRunningTextRef = useRef("");
   const statusForPhase = (phase: ConsolePhase): { text: string; role: "alert" | "status" | null; wrap: boolean } => {
     if (phase === "preparing" || phase === "starting") {
-      return { text: preparingMetric, role: null, wrap: false };
+      return { text: preparingMetric || lastMetricRef.current, role: null, wrap: false };
     }
     if (phase === "running") {
+      if (!running) return { text: lastRunningTextRef.current, role: null, wrap: false };
       const origin = runningOriginRef.current ?? nowMs;
-      return { text: t("home:runningFor", { elapsed: formatElapsed(nowMs - origin) }), role: null, wrap: false };
+      const text = t("home:runningFor", { elapsed: formatElapsed(nowMs - origin) });
+      lastRunningTextRef.current = text;
+      return { text, role: null, wrap: false };
     }
     if (blockedReason) return { text: blockedText, role: "alert", wrap: true };
     if (busy) return { text: t(`shell:operations.${busy}`, { defaultValue: t("common:status.loading") }), role: "status", wrap: true };
@@ -384,7 +383,7 @@ export function LaunchConsole({
             variant="secondary"
             tone="danger"
             size="sm"
-            icon={<Square size={14} />}
+            icon={<CircleStop size={14} />}
             aria-disabled={busy === "game.stop" || stopping}
             data-launch-action="running"
             onClick={(event) => activate(event, busy === "game.stop" || stopping, requestStop)}
@@ -477,7 +476,6 @@ export function LaunchConsole({
               <div ref={dotsFillRef} className="vx-launch-console__dots-fill" />
             </div>
           </div>
-          {ignitionActive ? <div ref={ignitionRef} className="vx-launch-console__ignition" aria-hidden="true" /> : null}
           {renderedLayers.map(({ layer, exiting }) => (
             <div
               key={layer.id}

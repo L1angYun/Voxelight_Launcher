@@ -260,21 +260,6 @@
   background-image: radial-gradient(circle, var(--accent-indicator) 1px, transparent 1.25px);
   clip-path: inset(0 calc((1 - var(--launch-dot-fill, 0)) * 100%) 0 0);
 }
-.vx-launch-console__ignition {
-  position: absolute;
-  inset: 0;
-  border-radius: var(--radius-pill);
-  background: var(--accent);
-  pointer-events: none;
-}
-.vx-launch-console__ignition::before {
-  content: "";
-  position: absolute;
-  inset: 0 auto 0 0;
-  width: var(--lattice-pitch-fine);
-  background-image: radial-gradient(circle, var(--accent-indicator) 1.5px, transparent 1.75px);
-  background-size: var(--lattice-pitch-fine) var(--lattice-pitch-fine);
-}
 .vx-launch-console__content {
   position: absolute;
   inset: 0;
