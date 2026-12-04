@@ -17,6 +17,7 @@ import { HomeAnimationSelector } from "./HomeAnimationSelector";
 import { MOTION } from "../../design/motion";
 import { useMotionTier } from "../../design/useMotionTier";
 import { useIntroStage } from "../../components/world/introStage";
+import { interruptWorldGlyph, requestWorldGlyph, resolveGlyphFamily } from "../../components/world/glyphConstellation";
 import { instanceSummary } from "./instanceSummary";
 import { useInstanceGameVersion } from "./useInstanceGameVersion";
 import { useAddGameFolder } from "./useAddGameFolder";
@@ -256,7 +257,22 @@ export function HomePage({ returning = false, onCommitted, onDownloads }: { retu
   }
 
   function chooseInstance(id?: string) {
+    interruptWorldGlyph();
     selectInstance(id);
+  }
+
+  function chooseInstanceFromPicker(id?: string) {
+    selectInstance(id);
+    if (!id || id === currentInstance?.id || preparing || anyRunning || launchRequested) return;
+    if (effects !== "full" || staticScene || tier !== "full" || intro.stage !== "off") return;
+    const next = data.instances.find((item) => item.id === id);
+    if (!next) return;
+    requestWorldGlyph(resolveGlyphFamily(next));
+  }
+
+  function handlePickerOpenChange(open: boolean) {
+    if (open) interruptWorldGlyph();
+    setPickerOpen(open);
   }
 
   async function installed(_versionId: string, instanceId?: string) {
@@ -269,6 +285,7 @@ export function HomePage({ returning = false, onCommitted, onDownloads }: { retu
   }
 
   async function beginLaunch() {
+    interruptWorldGlyph();
     setLaunchRequested(true);
     try {
       await launch();
@@ -342,9 +359,9 @@ export function HomePage({ returning = false, onCommitted, onDownloads }: { retu
                 instance={currentInstance}
                 instances={data.instances}
                 runningGame={selectedRunningGame}
-                onSelectInstance={chooseInstance}
+                onSelectInstance={chooseInstanceFromPicker}
                 pickerOpen={pickerOpen}
-                onPickerOpenChange={setPickerOpen}
+                onPickerOpenChange={handlePickerOpenChange}
                 onLaunch={beginLaunch}
                 onStop={stop}
                 onCancel={cancelPreparation}

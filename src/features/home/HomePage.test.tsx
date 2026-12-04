@@ -1035,4 +1035,69 @@ describe("HomePage", () => {
     await act(async () => vi.advanceTimersByTime(1));
     expect(pill().dataset.visible).toBe("false");
   });
+
+  it("dispatches vx:world-glyph only when confirming a different instance in the home InstancePicker, keeping identity visible", async () => {
+    const { WORLD_GLYPH_EVENT, WORLD_GLYPH_INTERRUPT_EVENT } = await import("../../components/world/glyphConstellation");
+    mockLauncher.data.instances = [
+      { ...mockLauncher.data.instances[0], id: "inst-vanilla", name: "Vanilla", loader: "vanilla", versionId: "1.21.1" },
+      { ...mockLauncher.data.instances[0], id: "inst-neoforge", name: "NeoForge Pack", loader: "neoforge", versionId: "1.21.1", iconPath: "pack.png" },
+      { ...mockLauncher.data.instances[0], id: "inst-recent", name: "Recent Fabric", loader: "fabric", versionId: "1.21.1" },
+    ];
+    mockLauncher.selectedInstance = mockLauncher.data.instances[0];
+
+    const glyphs: string[] = [];
+    let interrupts = 0;
+    const onGlyph = (event: Event) => glyphs.push((event as CustomEvent<{ family: string }>).detail.family);
+    const onInterrupt = () => { interrupts++; };
+    window.addEventListener(WORLD_GLYPH_EVENT, onGlyph);
+    window.addEventListener(WORLD_GLYPH_INTERRUPT_EVENT, onInterrupt);
+
+    try {
+      await render();
+      const trigger = container.querySelector<HTMLButtonElement>('[role="combobox"][aria-label="当前实例"]')!;
+
+      // Arrow-key browsing inside the open picker must NOT trigger the constellation.
+      await act(async () => trigger.click());
+      await act(async () => trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })));
+      expect(glyphs).toEqual([]);
+
+      // Confirming a different instance (even with custom iconPath) triggers its loader glyph without hiding identity.
+      const option = document.querySelector<HTMLElement>('[role="option"][data-instance-id="inst-neoforge"]')!;
+      await act(async () => option.click());
+      expect(glyphs).toEqual(["neoforge"]);
+      expect(Number(getComputedStyle(container.querySelector(".vx-home__identity")!).opacity || 1)).toBe(1);
+
+      // Re-selecting the same instance does not trigger; clicking Launch interrupts immediately.
+      await act(async () => trigger.click());
+      await act(async () => document.querySelector<HTMLElement>('[role="option"][data-instance-id="inst-vanilla"]')!.click());
+      expect(glyphs).toEqual(["neoforge"]);
+      await act(async () => container.querySelector<HTMLButtonElement>("[data-launch-primary]")!.click());
+      expect(interrupts).toBeGreaterThanOrEqual(1);
+
+      // Clicking a RecentInstances card does NOT trigger a glyph constellation (only interrupts).
+      await act(async () => container.querySelector<HTMLButtonElement>('.vx-recent-card[data-instance-id="inst-recent"]')!.click());
+      expect(glyphs).toEqual(["neoforge"]);
+
+      // Lite / reducedMotion / highContrast / preparing skip glyph triggers.
+      mockEffects = "lite";
+      await render();
+      await chooseHomeInstance("inst-neoforge");
+      expect(glyphs).toEqual(["neoforge"]);
+
+      mockEffects = "full";
+      mockReducedMotion = true;
+      await render();
+      await chooseHomeInstance("inst-neoforge");
+      expect(glyphs).toEqual(["neoforge"]);
+
+      mockReducedMotion = false;
+      mockLauncher.preparing = true;
+      await render();
+      await chooseHomeInstance("inst-neoforge");
+      expect(glyphs).toEqual(["neoforge"]);
+    } finally {
+      window.removeEventListener(WORLD_GLYPH_EVENT, onGlyph);
+      window.removeEventListener(WORLD_GLYPH_INTERRUPT_EVENT, onInterrupt);
+    }
+  });
 });

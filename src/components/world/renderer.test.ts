@@ -876,4 +876,30 @@ describe("WebGL renderer boundary", () => {
     } finally { r.dispose(); }
     expect(t.live.size).toBe(0);
   });
+
+  it("allocates the 32x32 glyph texture lazily and uploads once per glyph id via texSubImage2D", () => {
+    const t = mount({ float: true }); const r = t.renderer!;
+    const subImage = vi.spyOn(t.gl, "texSubImage2D");
+    try {
+      r.draw(frame(), .016);
+      const idleTextures = [...t.live].filter(handle => handle.kind === "texture").length;
+      expect(subImage).not.toHaveBeenCalled();
+
+      const director = createWorldDirector({ phase: "idle", fraction: null, page: "home", scene: "horizon", material: "lattice" });
+      director.triggerGlyph("fabric", 0);
+      const glyphFrame1 = director.step(.4, 400);
+      r.draw(glyphFrame1, .016);
+      expect([...t.live].filter(handle => handle.kind === "texture")).toHaveLength(idleTextures + 1);
+      expect(subImage).toHaveBeenCalledTimes(1);
+      expect(subImage.mock.calls[0]?.slice(4, 7)).toEqual([32, 32, t.gl.RGBA]);
+      expect(t.uniforms.get("uGlyphActive")).toBe(1);
+      expect(t.uniforms.get("uGlyphPull")).toBeGreaterThan(0);
+
+      // Subsequent frames of the same glyph id reuse the uploaded texture without another upload.
+      const glyphFrame2 = director.step(.2, 600);
+      r.draw(glyphFrame2, .016);
+      expect(subImage).toHaveBeenCalledTimes(1);
+    } finally { r.dispose(); }
+    expect(t.live.size).toBe(0);
+  });
 });

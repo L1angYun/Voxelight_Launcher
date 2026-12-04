@@ -2,7 +2,8 @@
 // @vitest-environment node
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { CRYSTAL_GLSL, POINT_FRAGMENT, POINT_VERTEX } from "./shaders";
+import { GLYPH_PATH } from "./glyphConstellation";
+import { CRYSTAL_GLSL, POINT_FRAGMENT, POINT_VERTEX, SIMULATION_FRAGMENT } from "./shaders";
 
 // The vertex shader with its light-theme branch and light-only helpers removed. Any edit to
 // the dark path changes this hash; light-branch edits do not.
@@ -72,5 +73,50 @@ describe("light horizon ridge and light terrain isolation", () => {
       const outwardOnly = 1 - smoothstep(90 - band, 90, d);
       expect(symmetricWithThawZero).toBeCloseTo(outwardOnly, 10);
     }
+  });
+});
+
+describe("FX-12 glyph constellation shaders", () => {
+  const body = (source: string, signature: string) => {
+    const text = source.replace(/\r/g, "");
+    const start = text.indexOf(signature);
+    expect(start).toBeGreaterThanOrEqual(0);
+    return text.slice(start, text.indexOf("\n}\n", start) + 2);
+  };
+  const f = (value: number) => (Number.isInteger(value) ? value.toFixed(1) : String(value));
+
+  it("drives each glyph particle by the wall-clock envelope only, mirroring glyphPathPosition()", () => {
+    const path = body(SIMULATION_FRAGMENT, "vec3 glyphPath(");
+    expect(path).not.toMatch(/uDt|uTime|V\.xyz/);
+    expect(path).toBe([
+      "vec3 glyphPath(vec3 home, vec3 target, float seed, float seed2, float g, float f) {",
+      `  float s = clamp((g - seed * ${f(GLYPH_PATH.departSpread)}) / ${f(GLYPH_PATH.travel)}, 0., 1.);`,
+      "  float u = 1. - s;",
+      "  float e = 1. - u * u * u * (4. - 3. * u);",
+      "  vec3 p = mix(home, target, e);",
+      `  p.y += (${f(GLYPH_PATH.lift)} + ${f(GLYPH_PATH.liftSpread)} * seed2) * 4. * e * (1. - e);`,
+      "  if (f > 0.) {",
+      `    float sink = ${f(GLYPH_PATH.sink)} * smoothstep(0., ${f(GLYPH_PATH.sinkSpan)}, f);`,
+      `    float start = ${f(GLYPH_PATH.returnStart)} + ${f(GLYPH_PATH.returnSpread)} * seed;`,
+      `    p = mix(target - vec3(0., sink, 0.), home, smoothstep(start, start + ${f(GLYPH_PATH.returnSpan)}, f));`,
+      "  }",
+      "  return p;",
+      "}",
+    ].join("\n"));
+    // The path replaces the integrated position outright once it owns the particle.
+    expect(SIMULATION_FRAGMENT).toContain(`float control = smoothstep(0., ${f(GLYPH_PATH.controlRamp)}, uGlyphPull);`);
+    expect(SIMULATION_FRAGMENT).toContain("vec3 held = mix(P.xyz, glyphPath(terrain, gTarget.xyz, seed, seed2, uGlyphPull, uGlyphDrop), control);");
+    // Idle particles keep the base integration and outputs.
+    expect(SIMULATION_FRAGMENT).toContain("vec3 velocity = (V.xyz + acc * uDt) * exp(-6.5 * uDt);");
+    expect(SIMULATION_FRAGMENT).toContain("float dd = length(dp), fp = exp(-dd * dd / 30.) * uPtrOn;");
+  });
+
+  it("leaves the idle light points exactly as before and draws both glyph tones at one size", () => {
+    // With no glyph (glyphMix 0) the light alpha keeps its .85 ceiling.
+    expect(POINT_VERTEX).toContain("vAlpha = mix(clamp(lightAlpha, 0., .85), clamp(glyphAlpha, 0., .92), glyphMix) * uLat;");
+    expect(POINT_VERTEX).toContain("vSoft = (1. - crisp) * (1. - glyphMix);");
+    expect(POINT_VERTEX).toContain("gl_PointSize = mix(snappedPx, glyphPx, glyphMix);");
+    // The dot size depends on the fade only; it saturates below the second tone's weight (about .5).
+    expect(POINT_VERTEX).toContain("float glyphPx = max(1., floor(mix(1.6, 3.8, smoothstep(.04, .4, P.w)) * uDpr + .5));");
   });
 });

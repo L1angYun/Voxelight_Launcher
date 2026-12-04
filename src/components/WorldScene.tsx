@@ -12,6 +12,12 @@ import { WORLD_INTRO_REPLAY_EVENT } from "./world/worldReplay";
 import { getIntroStage, predictColdIntroEligible, publishIntroStage, type IntroMode } from "./world/introStage";
 import { introStageAt } from "./world/introTimeline";
 import { createWordmarkPainter, type WordmarkPainter } from "./world/wordmarkPainter";
+import {
+  isInstanceIconFamily,
+  WORLD_GLYPH_EVENT,
+  WORLD_GLYPH_INTERRUPT_EVENT,
+  type WorldGlyphEventDetail,
+} from "./world/glyphConstellation";
 import "./WorldScene.css";
 
 // Claimed by the first scheduled draw or pending commitment, so StrictMode's
@@ -123,6 +129,7 @@ export function WorldScene(props: WorldSceneProps) {
     let previousMaterial = current.current.material;
     let renderer: WorldRenderer | null = null;
     let unsupported = false;
+    let glyphBudgetPaused = false;
     let submittedScene: WorldSceneId | "transition" | "unavailable" = "unavailable";
     let pointerBound = false;
     let introPending = false;
@@ -418,6 +425,7 @@ export function WorldScene(props: WorldSceneProps) {
       host!.dataset.worldMaterial = renderer?.material ?? "solid";
       host!.dataset.worldScene = submittedScene;
       host!.dataset.worldPhase = current.current.phase;
+      host!.dataset.worldGlyph = frame.glyph.active ? frame.glyph.phase : "idle";
       host!.dataset.worldFront = String(Math.round(frame.front));
       host!.dataset.worldFrontMax = String(Math.round(frame.frontMax));
       host!.dataset.worldFlash = String(frame.flash);
@@ -436,6 +444,8 @@ export function WorldScene(props: WorldSceneProps) {
     }
 
     function unloadRenderer() {
+      glyphBudgetPaused = false;
+      director.interruptGlyph();
       if (!renderer) {
         activeCanvas.width = 0;
         activeCanvas.height = 0;
@@ -460,14 +470,15 @@ export function WorldScene(props: WorldSceneProps) {
     function ensureRenderer() {
       if (renderer || unsupported || disposed) return;
       try {
-        renderer = createWorldRenderer(activeCanvas, { onLost: fallback, onRestored: () => { if (!disposed) { lost = false; update(true); } } });
+        renderer = createWorldRenderer(activeCanvas, { onLost: fallback, onRestored: () => { if (!disposed) { lost = false; glyphBudgetPaused = false; update(true); } } });
       } catch { renderer = null; }
       if (!renderer) unsupported = true;
       else lastPalette = "";
     }
 
     function fallback() {
-      lost = true; gpuComplete = false; introConsumed = true; submittedScene = "unavailable";
+      lost = true; gpuComplete = false; introConsumed = true; glyphBudgetPaused = false; submittedScene = "unavailable";
+      director.interruptGlyph();
       endIntro(true); stop();
       host!.dataset.worldTier = "css"; host!.dataset.worldScene = submittedScene;
       host!.dataset.worldSettled = "false"; host!.dataset.paused = "true";
@@ -485,6 +496,7 @@ export function WorldScene(props: WorldSceneProps) {
       if (budget.sample(costMs, elapsedMs) !== "downgrade") return;
       const next = nextTier(tier);
       if (next) { downgrades++; tier = next; renderer?.setTier(tier); fit(); needsSubmission = true; gpuComplete = false; }
+      else { glyphBudgetPaused = true; director.interruptGlyph(); }
     }
 
     function paint(now: number, dt: number, scheduled = false) {
@@ -734,6 +746,12 @@ export function WorldScene(props: WorldSceneProps) {
     const anchorCommitted = resized;
     const mutations = new MutationObserver(records => { if (records.some(record => record.target === html)) update(); });
     mutations.observe(html, { attributes: true, attributeFilter: ["data-theme", "data-effects", "data-high-contrast", "data-reduced-motion", "style", "class"] });
+    // --accent is a registered property that eases over MOTION.duration.slow, so the style
+    // mutation above samples it mid-transition; sample the settled accent once it lands.
+    const accentSettled = (event: TransitionEvent) => {
+      if (event.target === html && event.propertyName === "--accent") update();
+    };
+    html.addEventListener("transitionend", accentSettled);
     const resize = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(resized);
     resize?.observe(host);
     const intersection = typeof IntersectionObserver === "undefined" ? null : new IntersectionObserver(entries => {
@@ -743,11 +761,38 @@ export function WorldScene(props: WorldSceneProps) {
     const queries = [reduce, contrast, forced, fine];
     queries.forEach(value => value?.addEventListener?.("change", changed));
     document.addEventListener("visibilitychange", changed);
+    const onGlyphRequest = (event: Event) => {
+      if (
+        disposed || !permitted() || tier.kind !== "animated" || glyphBudgetPaused
+        || requestedInputs().material !== "lattice" || current.current.page !== "home"
+        || current.current.phase !== "idle" || current.current.scenic || getIntroStage().stage !== "off"
+      ) return;
+      const family = (event as CustomEvent<WorldGlyphEventDetail | undefined>).detail?.family;
+      if (!isInstanceIconFamily(family)) return;
+      if (director.triggerGlyph(family, performance.now())) {
+        needsSubmission = true;
+        gpuComplete = false;
+        start();
+      }
+    };
+    const onGlyphInterrupt = () => {
+      if (!lastFrame.glyph.active) return;
+      director.interruptGlyph();
+      needsSubmission = true;
+      gpuComplete = false;
+      start();
+    };
+    const onUserPointerDown = () => { if (lastFrame.glyph.active) onGlyphInterrupt(); };
+    const onUserKeyDown = (event: KeyboardEvent) => { if (lastFrame.glyph.active && !isModifierKey(event)) onGlyphInterrupt(); };
     document.addEventListener("pointerdown", skipIntro, { capture: true, passive: true });
     document.addEventListener("keydown", skipIntro, { capture: true });
+    document.addEventListener("pointerdown", onUserPointerDown, { capture: true, passive: true });
+    document.addEventListener("keydown", onUserKeyDown, { capture: true });
     window.addEventListener("resize", resized);
     window.addEventListener("vx:world-anchor", anchorCommitted);
     window.addEventListener(WORLD_INTRO_REPLAY_EVENT, replayIntro);
+    window.addEventListener(WORLD_GLYPH_EVENT, onGlyphRequest);
+    window.addEventListener(WORLD_GLYPH_INTERRUPT_EVENT, onGlyphInterrupt);
     runtime.current = { update }; update();
     return () => {
       disposed = true;
@@ -758,11 +803,16 @@ export function WorldScene(props: WorldSceneProps) {
       mutations.disconnect(); resize?.disconnect(); intersection?.disconnect();
       queries.forEach(value => value?.removeEventListener?.("change", changed));
       document.removeEventListener("visibilitychange", changed);
+      html.removeEventListener("transitionend", accentSettled);
       document.removeEventListener("pointerdown", skipIntro, true);
       document.removeEventListener("keydown", skipIntro, true);
+      document.removeEventListener("pointerdown", onUserPointerDown, true);
+      document.removeEventListener("keydown", onUserKeyDown, true);
       window.removeEventListener("resize", resized);
       window.removeEventListener("vx:world-anchor", anchorCommitted);
       window.removeEventListener(WORLD_INTRO_REPLAY_EVENT, replayIntro);
+      window.removeEventListener(WORLD_GLYPH_EVENT, onGlyphRequest);
+      window.removeEventListener(WORLD_GLYPH_INTERRUPT_EVENT, onGlyphInterrupt);
       renderer?.dispose();
     };
   }, []);
@@ -772,5 +822,5 @@ export function WorldScene(props: WorldSceneProps) {
   useEffect(() => publishWorldPaused(Boolean(props.paused)), [props.paused]);
   useEffect(() => () => publishWorldPaused(false), []);
   return <div ref={hostRef} className={["world-scene", props.className].filter(Boolean).join(" ")} aria-hidden="true"
-    data-world-tier="css" data-world-scene="unavailable" data-world-material="solid" data-world-phase={props.phase} data-world-front="0" data-world-front-max="165" data-world-frames="0" data-world-settled="false" data-world-reveal="hidden" data-motion="reduced" data-paused={Boolean(props.paused)} />;
+    data-world-tier="css" data-world-scene="unavailable" data-world-material="solid" data-world-phase={props.phase} data-world-glyph="idle" data-world-front="0" data-world-front-max="165" data-world-frames="0" data-world-settled="false" data-world-reveal="hidden" data-motion="reduced" data-paused={Boolean(props.paused)} />;
 }

@@ -6,6 +6,7 @@ import type { WorldMaterial, RGB, WorldPalette } from "./types";
 export type { RGB, WorldPalette } from "./types";
 import { createWorldPaletteBlender } from "./paletteBlend";
 import type { WorldFrame } from "./worldDirector";
+import { GLYPH_TEX_SIDE, GLYPH_TEX_SLOTS, buildGlyphTargetBuffer } from "./glyphConstellation";
 import { BLUR_FRAGMENT, COMPOSITE_FRAGMENT, FULLSCREEN_VERTEX, SKY_FRAGMENT, TERRAIN_FRAGMENT,
   THRESHOLD_FRAGMENT, VOXEL_FRAGMENT, VOXEL_VERTEX, SIMULATION_FRAGMENT, POINT_VERTEX, POINT_FRAGMENT } from "./shaders";
 export interface WorldDrawMetrics {
@@ -56,6 +57,7 @@ interface ParticleTarget { position: WebGLTexture; velocity: WebGLTexture; frame
 interface ParticleResources {
   scope: ResourceScope; targets: [ParticleTarget, ParticleTarget];
   simulation: Program; points: Program; side: number; read: number; initialized: boolean;
+  glyph: WebGLTexture | null; glyphUploadId: number; glyphBuffer: Float32Array | null;
 }
 interface SurfaceResources {
   scope: ResourceScope; scene: Target;
@@ -239,7 +241,7 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
       };
       const targets: [ParticleTarget, ParticleTarget] = [pair(), pair()];
       if (gl.getError() !== gl.NO_ERROR) throw new Error("World float texture allocation failed");
-      return { scope, targets, simulation, points, side, read: 0, initialized: false };
+      return { scope, targets, simulation, points, side, read: 0, initialized: false, glyph: null, glyphUploadId: 0, glyphBuffer: null };
     } catch (error) { scope.dispose(); throw error; }
     finally { gl.bindFramebuffer(gl.FRAMEBUFFER, null); }
   }
@@ -410,19 +412,42 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
     scalar(p, "uIsland", frame.island); scalar(p, "uMelt", meltAmount); scalar(p, "uMask", frame.mask);
     vector2(p, "uOrigin", origin); vector2(p, "uMeltAt", meltAt);
   }
+  function syncGlyphTexture(p: ParticleResources, frame: WorldFrame, camera: Camera, aspect: number): WebGLTexture | null {
+    if (!frame.glyph.active || !frame.glyph.family) return null;
+    if (!p.glyph) {
+      p.glyph = ownTexture(p.scope);
+      textureStorage(p.glyph, GLYPH_TEX_SIDE, GLYPH_TEX_SIDE, true, gl.NEAREST);
+    }
+    if (!p.glyphBuffer) p.glyphBuffer = new Float32Array(GLYPH_TEX_SLOTS * 4);
+    if (p.glyphUploadId !== frame.glyph.id) {
+      buildGlyphTargetBuffer(frame.glyph.family, camera, aspect, p.glyphBuffer,
+        { viewHeightCss: cssHeight, terrainSpan: SPAN, terrainOffset: OFFSET });
+      gl.bindTexture(gl.TEXTURE_2D, p.glyph);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, GLYPH_TEX_SIDE, GLYPH_TEX_SIDE, gl.RGBA, gl.FLOAT, p.glyphBuffer);
+      p.glyphUploadId = frame.glyph.id;
+    }
+    return p.glyph;
+  }
   function simulate(frame: WorldFrame, dt: number, terrain: WebGLTexture,
-    hit: [number, number] | null, velocity: [number, number], origin: [number, number]) {
+    hit: [number, number] | null, velocity: [number, number], origin: [number, number],
+    camera: Camera, aspect: number) {
     const p = particles!, sim = p.simulation;
+    const glyphTex = syncGlyphTexture(p, frame, camera, aspect);
     const pass = (initialize: boolean) => {
       const from = p.targets[p.read], to = p.targets[1 - p.read];
       fullscreen(sim, to.framebuffer, p.side, p.side);
       bind(sim, "uPos", from.position); bind(sim, "uVel", from.velocity, 1);
       bind(sim, "uField", terrain, 2);
+      bind(sim, "uGlyph", glyphTex ?? from.position, 3);
       scalar(sim, "uN", field!.grid); scalar(sim, "uS", p.side); scalar(sim, "uSpan", SPAN);
       scalar(sim, "uInitialize", Number(initialize)); scalar(sim, "uTime", frame.simTime); scalar(sim, "uDt", initialize ? 0 : Math.min(dt, 1 / 30));
       scalar(sim, "uMorphStart", frame.morph.start); scalar(sim, "uMorphDur", frame.morph.dur);
       scalar(sim, "uTransit", frame.morph.transit); scalar(sim, "uMeltP", meltAmount); scalar(sim, "uPtrOn", pointerStrength);
       scalar(sim, "uShockT", shockTime); scalar(sim, "uRing", frame.ring);
+      scalar(sim, "uGlyphActive", !initialize && glyphTex ? 1 : 0);
+      scalar(sim, "uGlyphPull", frame.glyph.pull);
+      scalar(sim, "uGlyphGlow", frame.glyph.glow);
+      scalar(sim, "uGlyphDrop", frame.glyph.drop);
       vector2(sim, "uOffset", OFFSET); vector2(sim, "uPtr", hit ?? [99999, 99999]); vector2(sim, "uPtrVel", velocity);
       vector2(sim, "uMeltAtP", meltAt); vector2(sim, "uShockAt", shockAt); vector2(sim, "uOriginP", origin);
       gl.drawArrays(gl.TRIANGLES, 0, 3); p.read = 1 - p.read;
@@ -490,7 +515,7 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
     vector2(c.terrain, "uOffset", OFFSET); vector2(c.terrain, "uSunXZ", [SUN[0] / SUN_XZ_LENGTH, SUN[2] / SUN_XZ_LENGTH]);
     gl.drawArrays(gl.TRIANGLES, 0, 3); f.read = 1 - f.read;
 
-    if (lat > 0) simulate(frame, dt, to.texture, hit, velocity, origin);
+    if (lat > 0) simulate(frame, dt, to.texture, hit, velocity, origin, camera, aspect);
 
     fullscreen(c.sky, s.drawFramebuffer, s.width, s.height);
     gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
