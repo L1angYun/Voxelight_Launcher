@@ -8,6 +8,10 @@
   display: inline-block;
 }
 
+.vx-matrix-digits__char::before {
+  content: attr(data-char);
+}
+
 @keyframes vx-matrix-digit-flip {
   from {
     opacity: var(--opacity-decor);

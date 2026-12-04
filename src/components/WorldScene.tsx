@@ -532,7 +532,8 @@ export function WorldScene(props: WorldSceneProps) {
             lastGpuAt = drawAt;
           }
         }
-        if (scheduled && result.submitted && (lastGpuAt === null || drawAt - lastGpuAt > 500))
+        // The scenic cadence intentionally leaves gaps between submissions.
+        if (scheduled && result.submitted && !current.current.scenic && (lastGpuAt === null || drawAt - lastGpuAt > 500))
           sample("submission", Math.max(result.cpuMs, submissionGap), submissionGap);
         publish(frame);
       } catch { fallback(); }
@@ -765,7 +766,7 @@ export function WorldScene(props: WorldSceneProps) {
       renderer?.dispose();
     };
   }, []);
-  useEffect(() => runtime.current?.update(), [props.phase, props.fraction, props.page, props.scene, props.material, props.paused, props.effects, props.reducedMotion, props.ambientTint, props.homeCommitted]);
+  useEffect(() => runtime.current?.update(), [props.phase, props.fraction, props.page, props.scene, props.material, props.paused, props.effects, props.reducedMotion, props.ambientTint, props.homeCommitted, props.scenic]);
   // Settings and the tour hide "Replay intro" while the scene is paused, since
   // replayIntro() ignores requests then.
   useEffect(() => publishWorldPaused(Boolean(props.paused)), [props.paused]);

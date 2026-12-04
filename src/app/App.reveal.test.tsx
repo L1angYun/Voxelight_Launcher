@@ -5,12 +5,13 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defaults, type Bootstrap, type SystemAppearance } from "../lib/launcher";
 import { resetWindowRevealForTest } from "../lib/window";
+import type { DownloadTask } from "../features/downloads/useDownloadTasks";
 
 const mocks = vi.hoisted(() => ({
   show: vi.fn(async () => {}),
   setFocus: vi.fn(async () => {}),
   command: vi.fn(),
-  events: vi.fn(async () => () => {}),
+  events: vi.fn(async (_name: string, _receive: (payload: unknown) => void) => () => {}),
 }));
 
 vi.mock("@tauri-apps/api/window", () => ({
@@ -53,6 +54,7 @@ beforeEach(() => {
   mocks.show.mockClear();
   mocks.setFocus.mockClear();
   mocks.command.mockReset();
+  mocks.events.mockClear();
   vi.stubGlobal("matchMedia", (query: string) => ({
     matches: query.includes("prefers-color-scheme: light"),
     media: query,
@@ -166,4 +168,40 @@ describe("first paint gating and window reveal", () => {
     expect(observed.inEffect).toBe("light");
     expect(document.documentElement.dataset.theme).toBe("light");
   });
+});
+
+it("sweeps the window rim only when the last active download completes successfully", async () => {
+  const bootstrap = bootstrapPayload();
+  bootstrap.config.effects = "lite";
+  mocks.command.mockImplementation(async (name: string) => {
+    if (name === "get_system_appearance") {
+      return { accentColor: "#e66699", animationsEnabled: true, advancedEffectsEnabled: true, locale: "en-US" };
+    }
+    if (name === "bootstrap") return bootstrap;
+    if (name === "list_download_tasks") return { revision: 0, tasks: [] };
+    if (name === "list_running_games") return [];
+    if (name.includes("manifest")) return { latestRelease: "26.3", latestSnapshot: "26.3", versions: [] };
+    return null;
+  });
+  const { App } = await import("./App");
+  await act(async () => { root.render(<App />); });
+
+  const receiveTasks = mocks.events.mock.calls.find(([name]) => name === "launcher://tasks")![1];
+  const task = (id: string, status: string): DownloadTask => ({
+    id, status, kind: "install", target: "26.3", label: "Fixture download", stage: "download",
+    completed: 3, total: 5, bytesCompleted: 25, bytesTotal: 100, message: "",
+    createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:01Z",
+  });
+  let revision = 0;
+  const update = (tasks: DownloadTask[]) => act(async () => receiveTasks({ revision: ++revision, tasks }));
+  const pulse = () => container.querySelector(".vx-window-rim__pulse");
+  const previousSuccess = task("older", "completed");
+  for (const status of ["cancelled", "failed"]) {
+    await update([previousSuccess, task(status, "running")]);
+    await update([previousSuccess, task(status, status)]);
+    expect(pulse()).toBeNull();
+  }
+  await update([previousSuccess, task("success", "running")]);
+  await update([previousSuccess, task("success", "completed")]);
+  expect(pulse()).not.toBeNull();
 });

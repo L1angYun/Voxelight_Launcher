@@ -99,7 +99,7 @@ describe("CardGlow", () => {
       ["reducedMotion", "true"],
       ["highContrast", "true"],
     ] as const) {
-      document.documentElement.dataset[key] = value;
+      await act(async () => { document.documentElement.dataset[key] = value; });
       await act(async () => {
         dispatchPointer(container, "pointermove", { clientX: 140, clientY: 80, pointerType: "mouse" });
       });
@@ -111,5 +111,32 @@ describe("CardGlow", () => {
       dispatchPointer(container, "pointermove", { clientX: 140, clientY: 80, pointerType: "touch" });
     });
     expect(glow.dataset.active).toBe("false");
+  });
+
+  it("does no pointer work in Lite and resumes when Full returns", async () => {
+    const rootDataset = document.documentElement.dataset;
+    rootDataset.effects = "lite";
+    await act(async () => root.render(createElement(CardGlow)));
+
+    const glow = container.querySelector<HTMLElement>(".vx-card-glow")!;
+    const geometry = vi.spyOn(container, "getBoundingClientRect");
+    const observer = new MutationObserver(() => {});
+    observer.observe(glow, { attributes: true });
+    try {
+      dispatchPointer(container, "pointermove", { clientX: 140, clientY: 80, pointerType: "mouse" });
+      dispatchPointer(container, "pointerleave");
+      expect(geometry).not.toHaveBeenCalled();
+      expect(observer.takeRecords()).toEqual([]);
+
+      await act(async () => { rootDataset.effects = "full"; });
+      dispatchPointer(container, "pointermove", { clientX: 140, clientY: 80, pointerType: "mouse" });
+      expect(glow.style.getPropertyValue("--vx-card-glow-x")).toBe("40px");
+
+      await act(async () => { rootDataset.effects = "lite"; });
+      expect(glow.dataset.active).toBe("false");
+    } finally {
+      observer.disconnect();
+      geometry.mockRestore();
+    }
   });
 });

@@ -64,6 +64,7 @@ export function MatrixDigits({
 
   return (
     <span className={cn("vx-matrix-digits", className)} data-matrix-animated="true">
+      <span className="sr-only">{text}</span>
       {chars.map((char, index) => {
         const slot = chars.length - 1 - index;
         const flipped = flippedSet.has(slot);
@@ -71,10 +72,10 @@ export function MatrixDigits({
           <span
             key={flipped ? `${slot}-${flipState.gen}` : `s-${slot}`}
             className="vx-matrix-digits__char"
+            aria-hidden="true"
+            data-char={char}
             data-flipped={flipped ? "true" : undefined}
-          >
-            {char}
-          </span>
+          />
         );
       })}
     </span>

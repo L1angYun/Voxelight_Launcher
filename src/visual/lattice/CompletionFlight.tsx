@@ -92,6 +92,13 @@ export function CompletionFlight({
   targetSelector?: string;
   enabled?: boolean;
 }) {
+  return enabled ? <ActiveCompletionFlight items={items} targetSelector={targetSelector} /> : null;
+}
+
+function ActiveCompletionFlight({ items, targetSelector }: {
+  items: readonly FlightTaskItem[];
+  targetSelector: string;
+}) {
   const [flights, setFlights] = useState<FlightInstance[]>([]);
   const previousStatusRef = useRef<Map<string, string>>(new Map());
   const activeCentersRef = useRef<Map<string, { x: number; y: number }>>(new Map());
@@ -117,9 +124,9 @@ export function CompletionFlight({
 
   useLayoutEffect(() => {
     const previous = previousStatusRef.current;
-    const newlyCompleted = enabled ? detectNewlyCompleted(previous, items) : [];
+    const newlyCompleted = detectNewlyCompleted(previous, items);
 
-    if (enabled && newlyCompleted.length > 0) {
+    if (newlyCompleted.length > 0) {
       const targetCenter = centerOfElement(document.querySelector(targetSelector));
       if (targetCenter) {
         const spawned: FlightInstance[] = [];
@@ -168,9 +175,9 @@ export function CompletionFlight({
     }
     previousStatusRef.current = nextStatus;
     activeCentersRef.current = nextCenters;
-  }, [enabled, items, targetSelector]);
+  }, [items, targetSelector]);
 
-  if (!enabled || flights.length === 0) return null;
+  if (flights.length === 0) return null;
 
   return (
     <div className="vx-completion-flight-layer" aria-hidden="true">

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { Instance } from "../../lib/launcher";
 import { CardGlow } from "../../components/ui/CardGlow";
@@ -24,6 +24,15 @@ export function RecentInstances({
   const listSeparator = /^(?:zh|ja)/i.test(locale) ? "、" : ", ";
   const [hovered, setHovered] = useState<string>();
   const [focused, setFocused] = useState<string>();
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const focusAfterSelection = useRef<string>(undefined);
+  useLayoutEffect(() => {
+    const requested = focusAfterSelection.current;
+    focusAfterSelection.current = undefined;
+    if (requested && requested === selectedId && document.activeElement === document.body) {
+      headingRef.current?.focus();
+    }
+  }, [selectedId]);
   if (instances.length < 2) return null;
   const recent = [...instances]
     .filter((instance) => instance.id !== selectedId)
@@ -33,7 +42,7 @@ export function RecentInstances({
   return (
     <section className="vx-recent" aria-labelledby="recent-instances-title">
       <div className="vx-section-heading">
-        <h2 id="recent-instances-title">{t("home:recentInstances")}</h2>
+        <h2 id="recent-instances-title" ref={headingRef} tabIndex={-1}>{t("home:recentInstances")}</h2>
       </div>
       <div className="vx-recent__grid">
         {recent.map((instance) => {
@@ -50,7 +59,10 @@ export function RecentInstances({
               data-instance-id={instance.id}
               data-visual-owner="lattice"
               data-running={running || undefined}
-              onClick={() => onSelect(instance.id)}
+              onClick={(event) => {
+                if (document.activeElement === event.currentTarget) focusAfterSelection.current = instance.id;
+                onSelect(instance.id);
+              }}
               onMouseEnter={() => setHovered(instance.id)}
               onMouseLeave={() => setHovered(undefined)}
               onFocus={(event) => setFocused(event.currentTarget.matches(":focus-visible") ? instance.id : undefined)}
@@ -64,6 +76,7 @@ export function RecentInstances({
               <span className="vx-recent-card__name" title={instance.name}>{instance.name}</span>
               <span className="vx-recent-card__meta">
                 {running ? <span className="vx-launch-console__status-dot" aria-hidden="true" /> : null}
+                {running ? <span className="sr-only">{t("home:running")}</span> : null}
                 <span className="vx-recent-card__summary">{metaText}</span>
               </span>
             </button>

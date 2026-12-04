@@ -199,6 +199,10 @@
 }
 .vx-launch-console__actions { display: flex; align-items: center; gap: var(--space-3); min-width: 0; }
 .vx-launch-console__launch-wrap { position: relative; flex: 1; min-width: 240px; max-width: 320px; height: 56px; border-radius: var(--radius-pill); overflow: hidden; color: var(--accent-foreground); transform: var(--jelly-matrix, matrix(1, 0, 0, 1, 0, 0)); transform-origin: 50% 50%; }
+.vx-launch-console__launch-wrap [data-launch-primary]:focus-visible {
+  outline-color: currentColor;
+  outline-offset: calc(var(--focus-ring-offset-inset) - var(--focus-ring-width));
+}
 .vx-launch-console__launch {
   position: relative;
   width: 100%;
@@ -556,7 +560,8 @@ to { opacity: 1; }
 }
 @media (forced-colors: active) {
   .vx-home__character-floor { display: none; }
-.vx-recent-card[aria-current="true"] { outline: 2px solid Highlight; }
+  .vx-recent-card[aria-current="true"] { outline: 2px solid Highlight; }
+  .vx-recent-card .vx-launch-console__status-dot { outline: 1px solid CanvasText; }
 }
 [data-reduced-transparency="true"] .vx-home::before,
 [data-high-contrast="true"] .vx-home::before {
@@ -588,5 +593,6 @@ to { opacity: 1; }
   }
   .vx-launch-console .vx-launch-console__launch { background: ButtonFace; color: ButtonText; border-color: ButtonText; }
   .vx-launch-console__launch-wrap .vx-button { color: ButtonText; }
+  .vx-launch-console__launch-wrap [data-launch-primary]:focus-visible { outline-color: Highlight; }
 }
 }

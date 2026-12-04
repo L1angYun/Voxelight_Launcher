@@ -155,6 +155,24 @@ afterEach(() => {
 });
 
 describe("library and instance details", () => {
+  it("returns focus to the More menu after closing Compare with Escape", async () => {
+    mockLauncher.data.instances = [instance, { ...instance, id: "second", name: "Second world" }];
+    await render(createElement(LibraryPage), "en-US");
+    const menu = container.querySelector<HTMLDetailsElement>(".vx-library-more")!;
+    const summary = menu.querySelector("summary")!;
+    menu.open = true;
+    const compare = [...menu.querySelectorAll("button")].find((button) => button.textContent === "Compare instances")!;
+    compare.focus();
+    await act(async () => compare.click());
+
+    const dialog = container.querySelector<HTMLDialogElement>(".vx-compare-dialog")!;
+    expect(menu.open).toBe(false);
+    expect(dialog.open).toBe(true);
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    await act(async () => document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+    expect(dialog.open).toBe(false);
+    expect(document.activeElement).toBe(summary);
+  });
   it("batches a large library without hiding search results or losing focus after drilling into a later card", async () => {
     mockLauncher.data.instances = Array.from({ length: 500 }, (_, i) => ({
       ...instance,

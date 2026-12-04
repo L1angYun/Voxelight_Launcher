@@ -89,6 +89,11 @@ export function CommandPalette({
   const filtered = useMemo(() => filterPaletteItems(items, query), [items, query]);
   const clampedIndex = filtered.length > 0 ? Math.min(activeIndex, filtered.length - 1) : -1;
   const activeItem = clampedIndex >= 0 ? filtered[clampedIndex] : undefined;
+  const activeOptionId = activeItem ? `${listId}-${activeItem.id}` : undefined;
+
+  useEffect(() => {
+    if (open && activeOptionId) document.getElementById(activeOptionId)?.scrollIntoView?.({ block: "nearest" });
+  }, [open, activeOptionId]);
 
   function runItem(item: CommandPaletteItem) {
     onOpenChange(false);
@@ -131,9 +136,9 @@ export function CommandPalette({
           type="search"
           className="vx-command-palette__input"
           role="combobox"
-          aria-expanded={true}
-          aria-controls={listId}
-          aria-activedescendant={activeItem ? `${listId}-${activeItem.id}` : undefined}
+          aria-expanded={Boolean(activeItem)}
+          aria-controls={activeItem ? listId : undefined}
+          aria-activedescendant={activeOptionId}
           aria-label={title}
           placeholder={placeholder}
           value={query}

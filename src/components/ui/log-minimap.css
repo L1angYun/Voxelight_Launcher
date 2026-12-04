@@ -33,6 +33,7 @@
 }
 
 .vx-log-minimap__cell[data-severity="warn"] {
+  margin-inline: 25%;
   background: var(--warning);
   opacity: 1;
 }
@@ -80,6 +81,12 @@
 
   .vx-log-minimap__viewport {
     border-color: CanvasText;
+    background: transparent;
+  }
+
+  .vx-log-minimap__cell:not([data-severity="empty"]) {
+    forced-color-adjust: none;
+    background: CanvasText;
   }
 }
 }

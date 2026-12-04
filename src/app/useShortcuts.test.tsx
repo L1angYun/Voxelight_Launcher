@@ -36,15 +36,17 @@ const originalScrollTo = HTMLElement.prototype.scrollTo;
 function Harness({
   onNavigate,
   onOpenAssistant,
+  onTogglePalette,
   implemented = new Set(allPages),
   search = true,
 }: {
   onNavigate: (page: NavigationPage) => void;
   onOpenAssistant?: () => void;
+  onTogglePalette?: () => void;
   implemented?: ReadonlySet<NavigationPage>;
   search?: boolean;
 }) {
-  const { helpOpen, setHelpOpen } = useShortcuts({ navigate: onNavigate, implemented, onOpenAssistant });
+  const { helpOpen, setHelpOpen } = useShortcuts({ navigate: onNavigate, implemented, onOpenAssistant, onTogglePalette });
   return (
     <div>
       {helpOpen ? (
@@ -136,6 +138,27 @@ afterEach(async () => {
 });
 
 describe("useShortcuts", () => {
+  it("suppresses browser printing in text fields and dialogs, including held Ctrl+P", async () => {
+    const onTogglePalette = vi.fn();
+    await render(<Harness onNavigate={vi.fn()} onTogglePalette={onTogglePalette} />);
+    container.querySelector<HTMLInputElement>('[aria-label="Text field"]')!.focus();
+    expect((await press({ key: "p", ctrlKey: true })).defaultPrevented).toBe(true);
+    expect(onTogglePalette).toHaveBeenCalledTimes(1);
+
+    const dialog = document.createElement("dialog");
+    dialog.open = true;
+    container.append(dialog);
+    expect((await press({ key: "p", ctrlKey: true })).defaultPrevented).toBe(true);
+    expect(onTogglePalette).toHaveBeenCalledTimes(1);
+
+    dialog.className = "vx-command-palette";
+    expect((await press({ key: "p", ctrlKey: true, repeat: true })).defaultPrevented).toBe(true);
+    expect(onTogglePalette).toHaveBeenCalledTimes(1);
+    expect((await press({ key: "p", ctrlKey: true })).defaultPrevented).toBe(true);
+    expect(onTogglePalette).toHaveBeenCalledTimes(2);
+    dialog.remove();
+  });
+
   it("navigates to implemented pages in registry order with Ctrl+number and opens Settings with Ctrl+,", async () => {
     const navigate = vi.fn();
     await render(<Harness onNavigate={navigate} />);

@@ -1,4 +1,4 @@
-import { useRef, type CSSProperties, type PointerEvent } from "react";
+import { useMemo, useRef, type CSSProperties, type PointerEvent } from "react";
 import { cn } from "../../lib/utils";
 import "./log-minimap.css";
 
@@ -59,7 +59,7 @@ export function LogMinimap({
 }) {
   const rootRef = useRef<HTMLDivElement>(null);
   const draggingRef = useRef(false);
-  const buckets = bucketLogLevels(levels);
+  const buckets = useMemo(() => bucketLogLevels(levels), [levels]);
   if (!buckets.length) return null;
 
   const span = Math.min(1, Math.max(0.08, Number.isFinite(viewportFraction) ? viewportFraction : 0.25));

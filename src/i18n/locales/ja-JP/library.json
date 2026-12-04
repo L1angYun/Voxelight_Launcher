@@ -440,6 +440,7 @@
     "selectHint": "比較するインスタンスを2〜3個選択してください。",
     "pinBaseline": "基準に固定",
     "baseline": "基準",
+    "differs": "基準と異なります",
     "fields": {
       "version": "Minecraft",
       "loader": "ローダー",
@@ -517,6 +518,7 @@
     },
     "warnings": {
       "linksSkipped": "元のインスタンス内のリンクはスキップされ、リンク先はコピーされませんでした。",
+      "unsupportedNamesSkipped": "対応していない名前のファイルやフォルダーはスキップされました。",
       "unsupportedComponents": "他のランチャーのローダーコンポーネントの一部を認識できませんでした。起動後にインスタンスを確認してください。",
       "other": "インポートは警告付きで完了しました。"
     },

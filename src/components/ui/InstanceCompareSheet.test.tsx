@@ -76,6 +76,7 @@ describe("InstanceCompareSheet", () => {
           closeLabel: "Close",
           pinBaselineLabel: "Pin baseline",
           baselineLabel: "Baseline",
+          differsLabel: "Differs from baseline",
           instances: columns,
           fields,
         }),
@@ -83,12 +84,16 @@ describe("InstanceCompareSheet", () => {
     });
 
     const pins = [...document.querySelectorAll<HTMLButtonElement>(".vx-compare-pin")];
+    const loaderCells = [...container.querySelectorAll("tbody tr:nth-child(2) td")];
+    const diffLabels = () => loaderCells.map((cell) => cell.querySelector(".sr-only")?.textContent?.trim());
     expect(pins).toHaveLength(3);
     expect(pins[0].getAttribute("aria-pressed")).toBe("true");
     expect(pins[1].getAttribute("aria-pressed")).toBe("false");
+    expect(diffLabels()).toEqual([undefined, "Differs from baseline", "Differs from baseline"]);
 
     await act(async () => pins[1].click());
     expect(pins[1].getAttribute("aria-pressed")).toBe("true");
     expect(pins[0].getAttribute("aria-pressed")).toBe("false");
+    expect(diffLabels()).toEqual(["Differs from baseline", undefined, "Differs from baseline"]);
   });
 });

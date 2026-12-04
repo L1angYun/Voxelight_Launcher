@@ -98,31 +98,28 @@ function AppShellContent() {
   const [tourRequested, setTourRequested] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [scenicMode, setScenicMode] = useState(false);
+  const paletteOpener = useRef<HTMLElement | null>(null);
+  const scenicExit = useRef<HTMLButtonElement>(null);
   const [customBackgroundShown, setCustomBackgroundShown] = useState(false);
   const [droppedPackPath, setDroppedPackPath] = useState<string | null>(null);
   const hasLeftHome = useRef(false);
   const mainRef = useRef<HTMLElement>(null);
   const downloadTasks = useDownloadTasks();
   const activeDownloadCount = downloadTasks?.activeCount ?? 0;
-  const downloadHistoryCount = downloadTasks?.history?.length ?? 0;
+  const activeDownloads = downloadTasks?.active;
+  const downloadHistory = downloadTasks?.history;
   const [downloadPulseKey, setDownloadPulseKey] = useState(0);
-  const prevActiveDownloadsRef = useRef(activeDownloadCount);
-  const prevDownloadHistoryRef = useRef(downloadHistoryCount);
+  const previousActiveDownloads = useRef(activeDownloads);
 
   useEffect(() => {
-    const prevActive = prevActiveDownloadsRef.current;
-    const prevHistory = prevDownloadHistoryRef.current;
-    prevActiveDownloadsRef.current = activeDownloadCount;
-    prevDownloadHistoryRef.current = downloadHistoryCount;
-    if (
-      prevActive > 0
-      && activeDownloadCount === 0
-      && downloadHistoryCount >= prevHistory
-      && downloadHistoryCount > 0
-    ) {
+    const previous = previousActiveDownloads.current;
+    previousActiveDownloads.current = activeDownloads;
+    if (!previous?.length || activeDownloadCount > 0) return;
+    const previousIds = new Set(previous.map((task) => task.id));
+    if (downloadHistory?.some((task) => task.status === "completed" && previousIds.has(task.id))) {
       setDownloadPulseKey((current) => current + 1);
     }
-  }, [activeDownloadCount, downloadHistoryCount]);
+  }, [activeDownloadCount, activeDownloads, downloadHistory]);
   const { bootstrapped, bootstrapFailed, data, reload, run, selectInstance, selectedInstance, selectVersion, activeAccount, accountAppearance, config, preparing, progress, running, gamePid } = useLauncher();
   const lumen = useLumen();
   const world = useMemo(() => deriveWorldState({ preparing, progress, running, gamePid }), [preparing, progress, running, gamePid]);
@@ -147,6 +144,17 @@ function AppShellContent() {
   useEffect(() => {
     if (!scenicAllowed && scenicMode) setScenicMode(false);
   }, [scenicAllowed, scenicMode]);
+  useEffect(() => {
+    if (!scenicActive) return;
+    const opener = paletteOpener.current;
+    const exit = scenicExit.current;
+    exit?.focus();
+    return () => {
+      if ((document.activeElement === document.body || document.activeElement === exit) && opener?.isConnected) {
+        opener.focus();
+      }
+    };
+  }, [scenicActive]);
 
   const worldExpectedWithoutIntro = page === "home" && bootstrapped && !introExpected && effects === "full" && !reducedMotion && !highContrast && !customBackgroundShown;
 
@@ -215,8 +223,9 @@ function AppShellContent() {
     });
   }
 
-  function navigate(nextPage: NavigationPage, fixedDirection?: number) {
+  function navigate(nextPage: NavigationPage, fixedDirection?: number, onCommit?: () => void) {
     if (nextPage === page) {
+      onCommit?.();
       setNavResetTick(tick => tick + 1);
       mainRef.current?.scrollTo({ top: 0, behavior: "auto" });
       return;
@@ -225,7 +234,10 @@ function AppShellContent() {
     navigationPending.current = true;
     void leaveGuard.requestLeave().then((allowed) => {
       navigationPending.current = false;
-      if (allowed) commitNavigation(nextPage, fixedDirection);
+      if (allowed) {
+        onCommit?.();
+        commitNavigation(nextPage, fixedDirection);
+      }
     });
   }
 
@@ -233,7 +245,10 @@ function AppShellContent() {
     navigate,
     implemented: implementedPages,
     onOpenAssistant: lumen.configured ? () => lumen.openLumen() : undefined,
-    onOpenPalette: () => setPaletteOpen(true),
+    onTogglePalette: () => {
+      if (!paletteOpen && document.activeElement instanceof HTMLElement) paletteOpener.current = document.activeElement;
+      setPaletteOpen(!paletteOpen);
+    },
   });
 
   const paletteItems = useMemo<CommandPaletteItem[]>(() => {
@@ -251,10 +266,7 @@ function AppShellContent() {
       label: instance.name,
       group: t("shell:palette.groups.instances"),
       keywords: `${instance.versionId} ${instance.loader ?? ""}`,
-      onRun: () => {
-        selectInstance(instance.id);
-        navigate("home");
-      },
+      onRun: () => navigate("home", undefined, () => selectInstance(instance.id)),
     }));
     const actionItems: CommandPaletteItem[] = [
       ...(lumen.configured ? [{
@@ -304,7 +316,7 @@ function AppShellContent() {
         setUpdateReview(current => ({ tick: (current?.tick ?? 0) + 1, visit: page === "settings" ? visit : visit + 1 }));
         navigate("settings");
       }} /> : null}
-      {shellReady ? <a className="vx-skip-link" href="#main-content">{t("shell:a11y.skipToContent")}</a> : null}
+      {shellReady ? <a className="vx-skip-link" href="#main-content" inert={scenicActive}>{t("shell:a11y.skipToContent")}</a> : null}
       <div className="vx-app-body" data-current-page={page} data-quiet-mode={quietMode === "none" ? undefined : quietMode} data-scenic={scenicActive ? "true" : undefined}>
         <AmbientLayer
           palette={ambientPalette}
@@ -346,13 +358,14 @@ function AppShellContent() {
           data-world-front="0" data-motion="reduced" data-paused="true" />}
         {shellReady ? <FloatingNav
           page={page}
+          inert={scenicActive}
           onNavigate={navigate}
           implemented={implementedPages}
           activeTaskCount={downloadTasks.activeCount}
           accountName={activeAccount?.username}
           accountSkinUrl={accountAppearance.skinUrl}
         /> : null}
-        {shellReady ? <main ref={mainRef} id="main-content" className="vx-app-main" data-current-page={page} tabIndex={-1}>
+        {shellReady ? <main ref={mainRef} id="main-content" className="vx-app-main" data-current-page={page} tabIndex={-1} inert={scenicActive}>
           {data.storage?.recovery ? <StorageRecoveryNotice storage={data.storage} /> : null}
           {bootstrapFailed ? <ErrorSurface variant="offline" className="vx-bootstrap-error vx-panel" role="alert"><p>{t("common:errors.bootstrapFailed")}</p>
             <Button onClick={() => void run("bootstrap", reload)}>{t("common:actions.retry")}</Button></ErrorSurface> : null}
@@ -384,7 +397,7 @@ function AppShellContent() {
         </main> : <div className="vx-bootstrap-state" aria-hidden="true"><LoadingStatus active>{""}</LoadingStatus></div>}
       </div>
       <WindowRim quietMode={quietMode} pulseKey={downloadPulseKey} />
-      <ScenicOverlay active={scenicActive} exitLabel={t("shell:scenic.exit")} onExit={() => setScenicMode(false)} />
+      <ScenicOverlay active={scenicActive} exitRef={scenicExit} exitLabel={t("shell:scenic.exit")} onExit={() => setScenicMode(false)} />
       {shellReady ? (
         <>
           <ShortcutHelp

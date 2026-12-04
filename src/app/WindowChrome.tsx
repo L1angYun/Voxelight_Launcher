@@ -6,7 +6,7 @@ import { ICON } from "../design/icons";
 import { getLauncherWindow } from "../lib/window";
 import "./shell.css";
 
-export function WindowChrome({ children }: { children?: ReactNode }) {
+export function WindowChrome({ children, inert }: { children?: ReactNode; inert?: boolean }) {
   const { t } = useTranslation();
   const [maximized, setMaximized] = useState(false);
   useEffect(() => {
@@ -38,6 +38,7 @@ export function WindowChrome({ children }: { children?: ReactNode }) {
   return (
     <header
       className="vx-window-chrome"
+      inert={inert}
       data-window-state={maximized ? "maximized" : "normal"}
       data-tauri-drag-region="deep"
     >

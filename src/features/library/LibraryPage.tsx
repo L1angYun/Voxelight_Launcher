@@ -362,7 +362,9 @@ export function LibraryPage({ navResetTick = 0 }: { navResetTick?: number }) {
                 <button
                   type="button"
                   onClick={(event) => {
-                    event.currentTarget.closest("details")?.removeAttribute("open");
+                    const menu = event.currentTarget.closest("details");
+                    menu?.querySelector("summary")?.focus();
+                    menu?.removeAttribute("open");
                     setCompareOpen(true);
                   }}
                 >
@@ -502,6 +504,7 @@ export function LibraryPage({ navResetTick = 0 }: { navResetTick?: number }) {
         closeLabel={t("common:actions.close")}
         pinBaselineLabel={t("library:compare.pinBaseline")}
         baselineLabel={t("library:compare.baseline")}
+        differsLabel={t("library:compare.differs")}
         instances={compareColumns}
         fields={compareFields}
       />

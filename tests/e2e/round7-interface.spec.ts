@@ -127,6 +127,49 @@ test("local resources can be deleted in a batch with confirmation and logs tab l
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
 
+test("log minimap separates warnings from errors with visible marks in forced colours", async ({ page }) => {
+  await installLauncherFixture(page, { language: "en-US", effects: "lite" });
+  await page.emulateMedia({ forcedColors: "active" });
+  await page.goto("/?next-ui");
+  await page.evaluate(() => {
+    const { __TAURI_INTERNALS__: internals } = window as unknown as {
+      __TAURI_INTERNALS__: { invoke: (name: string, args?: Record<string, unknown>) => Promise<unknown> };
+    };
+    const original = internals.invoke;
+    internals.invoke = (name, args) => name === "read_game_log"
+      ? Promise.resolve({
+        path: "C:\\SyntheticFixture\\logs\\latest.log",
+        lines: Array.from({ length: 24 }, (_, index) => ({
+          level: index % 2 ? "warn" : "error", message: `Fixture line ${index + 1}`,
+        })),
+        truncated: false,
+      }) : original(name, args);
+  });
+  await page.getByRole("button", { name: "Library", exact: true }).click();
+  await page.locator(".vx-instance-card").first().click();
+  await page.getByRole("tab", { name: "Logs", exact: true }).click();
+
+  const minimap = page.locator(".vx-log-minimap");
+  await expect(minimap).toBeVisible();
+  const marks = await minimap.evaluate((node) => {
+    const measure = (severity: string) => {
+      const cell = node.querySelector(`[data-severity="${severity}"]`)!;
+      return { width: cell.getBoundingClientRect().width, fill: getComputedStyle(cell).backgroundColor };
+    };
+    return {
+      warning: measure("warn"),
+      error: measure("error"),
+      background: getComputedStyle(node).backgroundColor,
+      viewport: getComputedStyle(node.querySelector(".vx-log-minimap__viewport")!).backgroundColor,
+    };
+  });
+  expect(marks.warning.width).toBeGreaterThan(0);
+  expect(marks.warning.width).toBeLessThan(marks.error.width);
+  expect(marks.warning.fill).not.toBe(marks.background);
+  expect(marks.error.fill).not.toBe(marks.background);
+  expect(marks.viewport).toMatch(/^rgba\(.*?, 0\)$/);
+});
+
 test("drag-and-drop imports mods in instance content, opens modpack import, and previews dropped skins", async ({ page }) => {
   await page.setViewportSize({ width: 1050, height: 720 });
   await installLauncherFixture(page);

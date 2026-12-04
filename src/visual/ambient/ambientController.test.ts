@@ -781,23 +781,35 @@ describe("AmbientLayer and AmbientOverlay", () => {
       ctrl.drawAt(1000);
 
       gradientColors.length = 0;
+      const originalSprite = mockCtx.drawImage.mock.calls.at(-1)?.[0];
       ctrl.updateConfig({ palette: endPalette });
+      mockCtx.drawImage.mockClear();
+      gradientColors.length = 0;
       ctrl.drawAt(1120);
-      expect(gradientColors[0]).toContain("rgba(120, 120, 120");
+      expect(gradientColors).toEqual([]);
+      expect(ctrl.sampleDominantColor({ left: 260, top: 200, width: 140, height: 100 })).toBe("#787878");
+      const midpointSprites = mockCtx.drawImage.mock.calls.map(([sprite]) => sprite);
+      const newSprite = midpointSprites[1];
+      expect(newSprite).toBeDefined();
+      expect(newSprite).not.toBe(originalSprite);
+      expect(midpointSprites).toEqual(Array.from({ length: 4 }, () => [originalSprite, newSprite]).flat());
 
-      gradientColors.length = 0;
+      mockCtx.drawImage.mockClear();
       ctrl.drawAt(1240);
-      expect(gradientColors[0]).toContain("rgba(240, 240, 240");
+      expect(gradientColors).toEqual([]);
+      expect(mockCtx.drawImage.mock.calls.map(([sprite]) => sprite)).toEqual(Array(4).fill(newSprite));
 
-      gradientColors.length = 0;
       ctrl.updateConfig({ theme: "light", palette: startPalette });
+      mockCtx.drawImage.mockClear();
       ctrl.drawAt(1300);
-      expect(gradientColors[0]).toContain("rgba(0, 0, 0");
+      expect(ctrl.sampleDominantColor({ left: 260, top: 200, width: 140, height: 100 })).toBe("#000000");
+      expect(mockCtx.drawImage).toHaveBeenCalledTimes(4);
 
-      gradientColors.length = 0;
       ctrl.updateConfig({ reducedMotion: true, palette: endPalette });
+      mockCtx.drawImage.mockClear();
       ctrl.drawAt(1360);
-      expect(gradientColors[0]).toContain("rgba(240, 240, 240");
+      expect(ctrl.sampleDominantColor({ left: 260, top: 200, width: 140, height: 100 })).toBe("#f0f0f0");
+      expect(mockCtx.drawImage).toHaveBeenCalledTimes(4);
     } finally {
       ctrl.dispose();
     }

@@ -254,8 +254,7 @@ export function createAmbientController(initialOptions: AmbientControllerConfig 
   let viewportWidth = Math.max(1, initialOptions.viewportWidth ?? 1280);
   let viewportHeight = Math.max(1, initialOptions.viewportHeight ?? 720);
   let canvas: HTMLCanvasElement | null = null;
-  let sprites: Array<HTMLCanvasElement | null> = [];
-  let cachedPaletteKey = "";
+  let sprites = new Map<string, HTMLCanvasElement | null>();
   let fpsTierIndex = 0;
   let slowFrameCount = 0;
   let lastDrawAt: number | null = null;
@@ -267,15 +266,19 @@ export function createAmbientController(initialOptions: AmbientControllerConfig 
   let rafId: number | null = null;
   const paletteBlender = createAmbientPaletteBlender();
 
-  function activePaletteAt(nowMs: number): AmbientPalette {
-    return paletteBlender.sample(nowMs, config.palette);
-  }
-
-  function ensureSprites(palette: AmbientPalette = config.palette) {
-    const key = palette.join("|");
-    if (key === cachedPaletteKey) return;
-    cachedPaletteKey = key;
-    sprites = palette.map((hex) => buildSprite(hex));
+  // Retain only the colours needed by the current palette and its fade origin.
+  function prepareSprites() {
+    if (!canvas || !config.enabled || config.highContrast) {
+      sprites.clear();
+      return;
+    }
+    const { from } = paletteBlender.sample(lastDrawAt ?? 0, config.palette);
+    const nextSprites = new Map<string, HTMLCanvasElement | null>();
+    for (const color of new Set([...config.palette, ...(from ?? [])])) {
+      const cached = sprites.get(color);
+      nextSprites.set(color, cached === undefined ? buildSprite(color) : cached);
+    }
+    sprites = nextSprites;
   }
 
   /** Returns true when the backing size changed, which also clears the bitmap. */
@@ -334,13 +337,12 @@ export function createAmbientController(initialOptions: AmbientControllerConfig 
 
   /** Paint one frame of the current config at `nowMs`. */
   function paint(nowMs: number) {
-    const drawPalette = activePaletteAt(nowMs);
-    ensureSprites(drawPalette);
+    const { palette, from, mix } = paletteBlender.sample(nowMs, config.palette);
     const fields = computeFieldStates(
       nowMs,
       viewportWidth,
       viewportHeight,
-      drawPalette === config.palette ? config : { ...config, palette: drawPalette },
+      palette === config.palette ? config : { ...config, palette },
       cachedPeakAlphas,
     );
     lastFields = fields;
@@ -354,14 +356,25 @@ export function createAmbientController(initialOptions: AmbientControllerConfig 
         ctx.clearRect(0, 0, canvas.width, canvas.height);
         ctx.globalCompositeOperation = "source-over";
         for (const field of fields) {
-          const sprite = sprites[field.index];
+          const color = config.palette[field.index];
+          const sprite = sprites.get(color);
           if (!sprite) continue;
+          const fromColor = from?.[field.index];
+          const fromSprite = fromColor && fromColor !== color ? sprites.get(fromColor) : null;
           ctx.save();
-          ctx.globalAlpha = field.alpha;
           ctx.translate(field.x * sx, field.y * sy);
           ctx.rotate(field.rotation);
           ctx.scale(field.rx * sx, field.ry * sy);
-          ctx.drawImage(sprite, -1, -1, 2, 2);
+          const nextAlpha = fromSprite ? field.alpha * mix : field.alpha;
+          if (fromSprite) {
+            // Compensate for source-over so the blend preserves the field's peak alpha.
+            ctx.globalAlpha = field.alpha * (1 - mix) / (1 - nextAlpha);
+            ctx.drawImage(fromSprite, -1, -1, 2, 2);
+          }
+          if (nextAlpha > 0) {
+            ctx.globalAlpha = nextAlpha;
+            ctx.drawImage(sprite, -1, -1, 2, 2);
+          }
           ctx.restore();
         }
       }
@@ -426,9 +439,9 @@ export function createAmbientController(initialOptions: AmbientControllerConfig 
     attachCanvas(nextCanvas) {
       const replaced = nextCanvas !== canvas;
       canvas = nextCanvas;
+      if (replaced) prepareSprites();
       if (canvas) {
         const resized = syncCanvasSize();
-        ensureSprites();
         if (replaced || resized) renderStill();
       }
     },
@@ -450,7 +463,7 @@ export function createAmbientController(initialOptions: AmbientControllerConfig 
       } else if (paletteChanged || !sameTheme || !canRunLoop()) {
         paletteBlender.snap();
       }
-      ensureSprites(lastDrawAt !== null ? activePaletteAt(lastDrawAt) : config.palette);
+      prepareSprites();
       if (!config.enabled || config.highContrast) {
         lastFields = [];
         clearCanvas();
@@ -598,7 +611,7 @@ export function createAmbientController(initialOptions: AmbientControllerConfig 
       running = false;
       cancelFrame();
       canvas = null;
-      sprites = [];
+      sprites.clear();
       lastFields = [];
     },
   };

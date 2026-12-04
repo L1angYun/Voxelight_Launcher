@@ -201,7 +201,7 @@ function TaskRow({
             {task.status === "running" ? stage : status}
           </p>
         </div>
-        <span className="sr-only">{status}</span>
+        {task.status === "running" ? <span className="sr-only">{status}</span> : null}
       </header>
 
       <div className="vx-task-row__progress">

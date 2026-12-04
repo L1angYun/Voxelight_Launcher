@@ -54,4 +54,28 @@ describe("ScenicOverlay", () => {
     });
     expect(onExit).toHaveBeenCalledTimes(3);
   });
+
+  it("ignores the palette activation key, held keys, and keys from another dialog or editor", async () => {
+    const onExit = vi.fn();
+    await act(async () => root.render(createElement(ScenicOverlay, { active: true, exitLabel: "Return", onExit })));
+
+    const activate = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+    activate.preventDefault();
+    window.dispatchEvent(activate);
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", repeat: true, bubbles: true }));
+
+    const dialog = document.createElement("dialog");
+    dialog.open = true;
+    const editor = document.createElement("input");
+    dialog.append(editor);
+    document.body.append(dialog);
+    try {
+      const space = new KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true });
+      editor.dispatchEvent(space);
+      expect(space.defaultPrevented).toBe(false);
+      expect(onExit).not.toHaveBeenCalled();
+    } finally {
+      dialog.remove();
+    }
+  });
 });

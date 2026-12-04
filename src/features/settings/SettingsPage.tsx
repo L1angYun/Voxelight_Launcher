@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FocusEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { RotateCcw, Save, SlidersHorizontal, Palette, Gamepad2, Coffee, Download, Bot, Info } from "lucide-react";
 import { useLauncher } from "../../app/controller/LauncherProvider";
@@ -97,6 +97,7 @@ export function SettingsPage({
   const [query, setQuery] = useState("");
   const [pendingTarget, setPendingTarget] = useState<SettingsEntry | null>(null);
   const layout = useRef<HTMLDivElement>(null);
+  const saveBar = useRef<HTMLDivElement>(null);
   const firstResult = useRef<HTMLButtonElement>(null);
   const revealed = useRef<HTMLElement | null>(null);
   const revealTimer = useRef<number | undefined>(undefined);
@@ -395,6 +396,25 @@ export function SettingsPage({
       ? <p className="vx-settings-notice" role="status">{saved}</p>
       : <p className="vx-settings-error" role="alert">{failed} {errorText(result.error)}</p>;
   }
+
+  function revealFocusedControl(event: FocusEvent<HTMLDivElement>) {
+    const bar = saveBar.current;
+    const target = event.target;
+    if (!bar || !(target instanceof HTMLElement) || bar.contains(target)) return;
+    const scroller = event.currentTarget.closest<HTMLElement>(".vx-app-main");
+    if (!scroller?.contains(target) || target.closest("dialog")) return;
+    // Tab can focus a control already inside the viewport but covered by the sticky bar.
+    requestAnimationFrame(() => {
+      if (document.activeElement !== target || !bar.isConnected) return;
+      const control = target.getBoundingClientRect();
+      const save = bar.getBoundingClientRect();
+      if (control.right <= save.left || control.left >= save.right) return;
+      const clearance = parseFloat(getComputedStyle(scroller).scrollPaddingBottom) || 0;
+      const overlap = control.bottom - Math.min(save.top, scroller.getBoundingClientRect().bottom) + clearance;
+      if (overlap > 0) scroller.scrollBy({ top: overlap, behavior: "instant" });
+    });
+  }
+
   const sectionProps = {
     config: draft,
     onChange,
@@ -406,7 +426,7 @@ export function SettingsPage({
   };
 
   return (
-    <PageShell className="vx-settings-page">
+    <PageShell className="vx-settings-page" onFocusCapture={revealFocusedControl}>
       <PageHeader title={t("settings:title")} description={t("settings:subtitle")} actions={
         dirty ? null : (
           <div className="vx-action-row vx-settings-save">
@@ -472,7 +492,7 @@ export function SettingsPage({
         </div>
       </div>
       {dirty ? (
-        <div className="vx-settings-sticky-save">
+        <div ref={saveBar} className="vx-settings-sticky-save">
           <p className="vx-settings-dirty" role="status">{t("settings:unsaved")}</p>
           <Button variant="ghost" icon={<RotateCcw size={15} />} disabled={saving} onClick={reset}>{t("settings:reset")}</Button>
           <Button variant="primary" icon={<Save size={15} />} loading={saving} onClick={() => void save()}>{t("settings:save")}</Button>

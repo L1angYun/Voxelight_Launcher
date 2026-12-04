@@ -134,6 +134,7 @@ test("picker keyboard exploration, cancellation, Tab and outside click keep focu
   await installLauncherFixture(page, { stress: true });
   await page.goto("/");
   const trigger = page.getByRole("combobox", { name: "Current instance", exact: true });
+  await expect(trigger).toHaveAccessibleDescription(/Christopher/);
   await trigger.focus();
   await trigger.press("j");
   await expect(page.locator('[role="option"][data-instance-id="short-instance"]')).toHaveAttribute("data-active", "true");
@@ -153,7 +154,11 @@ test("picker keyboard exploration, cancellation, Tab and outside click keep focu
   await trigger.press("Tab");
   await expect(trigger).toContainText("Switch instance");
   await expect(page.locator(".vx-home__console-name")).toHaveText("Jo");
+  await expect(trigger).toHaveAccessibleDescription("Jo");
   await expect(page.getByRole("button", { name: "Open folder", exact: true })).toBeFocused();
+  const recent = page.locator(".vx-recent-card").first();
+  await recent.press("Enter");
+  await expect(page.getByRole("heading", { name: "Recent instances" })).toBeFocused();
   await trigger.click();
   const settings = page.locator('button[data-page="settings"]');
   await settings.click();
@@ -220,11 +225,21 @@ test("one world canvas serves full and lite modes while real data points remain 
     await expect(current.locator(".vx-lattice-frame__dot")).toHaveCount(0);
     await expect(current.locator('.vx-recent-card[aria-current="true"]')).toHaveCount(0);
     await current.locator('button[data-page="downloads"]').click();
-    const progress = current.locator('[data-task-id="point-regression"] canvas.vx-lattice-progress');
+    const row = current.locator('[data-task-id="point-regression"]');
+    const progress = row.locator("canvas.vx-lattice-progress");
     await expect(progress).toBeVisible();
     await expect(progress).toHaveAttribute("aria-valuenow", "1024");
     await expect(progress).toHaveAttribute("aria-valuemax", "2048");
     await expect(progress).toHaveAttribute("aria-valuetext", "50%");
+    const percent = row.locator(".vx-matrix-digits");
+    await expect(percent).toHaveText("50%");
+    const glyphs = percent.locator(".vx-matrix-digits__char");
+    await expect(glyphs).toHaveCount(effects === "full" ? 3 : 0);
+    if (effects === "full") {
+      await expect(percent.locator(".sr-only")).toHaveText("50%");
+      expect(await glyphs.evaluateAll((chars) => chars.map((char) => getComputedStyle(char, "::before").content)))
+        .toEqual(['"5"', '"0"', '"%"']);
+    }
     await expect.poll(() => progress.evaluate((canvas: HTMLCanvasElement) => {
       const pixels = canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height).data;
       return pixels.some((value, index) => index % 4 === 3 && value > 0);

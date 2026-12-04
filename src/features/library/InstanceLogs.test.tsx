@@ -87,6 +87,7 @@ afterEach(() => {
   act(() => root.unmount());
   container.remove();
   vi.useRealTimers();
+  vi.restoreAllMocks();
   vi.clearAllMocks();
 });
 
@@ -136,6 +137,58 @@ describe("instance game log", () => {
     await setSearch("no such line");
     expect(container.querySelector(".vx-game-log__line")).toBeNull();
     expect(container.textContent).toContain("No log lines match the search or filter.");
+  });
+
+  it("updates the minimap on scroll without translating the filtered log rows again", async () => {
+    vi.useFakeTimers();
+    commandMock.mockResolvedValue({ ...gameLog, lines: Array(20).fill(lines[1]) });
+    const translate = vi.spyOn(i18n, "t");
+    await render(instanceLogs());
+    await act(async () => button("Warnings (20)")!.click());
+    const log = container.querySelector<HTMLElement>(".vx-game-log__lines")!;
+    const minimap = container.querySelector<HTMLElement>(".vx-log-minimap")!;
+    Object.defineProperties(log, {
+      scrollHeight: { value: 1000 },
+      clientHeight: { value: 100 },
+    });
+
+    const rowTranslations = () => translate.mock.calls.filter(([key]) => key === "library:gameLogLevel.warn");
+    expect(rowTranslations().length).toBeGreaterThan(0);
+    translate.mockClear();
+    await act(async () => {
+      log.scrollTop = 450;
+      log.dispatchEvent(new Event("scroll"));
+      vi.advanceTimersToNextFrame();
+    });
+
+    expect(minimap.style.getPropertyValue("--vx-minimap-top")).toBe("45.00%");
+    expect(rowTranslations()).toHaveLength(0);
+  });
+
+  it("batches drag moves into one log scroll at the latest pointer position", async () => {
+    vi.useFakeTimers();
+    commandMock.mockResolvedValue({ ...gameLog, lines: Array(20).fill(lines[1]) });
+    await render(instanceLogs());
+    const log = container.querySelector<HTMLElement>(".vx-game-log__lines")!;
+    const minimap = container.querySelector<HTMLElement>(".vx-log-minimap")!;
+    let scrollTop = 0;
+    const scrollTo = vi.fn((value: number) => { scrollTop = value; });
+    Object.defineProperties(log, {
+      scrollHeight: { value: 1000 },
+      clientHeight: { value: 100 },
+      scrollTop: { get: () => scrollTop, set: scrollTo },
+    });
+    vi.spyOn(minimap, "getBoundingClientRect").mockReturnValue(DOMRect.fromRect({ y: 100, height: 200 }));
+    await act(async () => {
+      minimap.dispatchEvent(new PointerEvent("pointerdown", { clientY: 140, bubbles: true }));
+      minimap.dispatchEvent(new PointerEvent("pointermove", { clientY: 180, bubbles: true }));
+      minimap.dispatchEvent(new PointerEvent("pointermove", { clientY: 260, bubbles: true }));
+      minimap.dispatchEvent(new PointerEvent("pointerup", { clientY: 260, bubbles: true }));
+      expect(scrollTo).not.toHaveBeenCalled();
+      vi.advanceTimersToNextFrame();
+    });
+    expect(scrollTo).toHaveBeenCalledExactlyOnceWith(720);
+    expect(minimap.style.getPropertyValue("--vx-minimap-top")).toBe("72.00%");
   });
 
   it("refreshes with the instance version and id", async () => {

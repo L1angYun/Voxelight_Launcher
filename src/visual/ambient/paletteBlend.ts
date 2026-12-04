@@ -37,7 +37,13 @@ export function blendAmbientPalette(from: AmbientPalette, to: AmbientPalette, t:
 export interface AmbientPaletteBlender {
   transitionTo: (next: AmbientPalette, nowMs: number, currentFallback: AmbientPalette) => void;
   snap: () => void;
-  sample: (nowMs: number, target: AmbientPalette) => AmbientPalette;
+  sample: (nowMs: number, target: AmbientPalette) => AmbientPaletteSample;
+}
+
+interface AmbientPaletteSample {
+  palette: AmbientPalette;
+  from: AmbientPalette | null;
+  mix: number;
 }
 
 /** Tracks cross-frame RGB palette interpolation for same-theme ambient transitions. */
@@ -52,22 +58,22 @@ export function createAmbientPaletteBlender(durationMs = AMBIENT_PALETTE_BLEND_M
     startMs = null;
   };
 
-  const sample = (nowMs: number, target: AmbientPalette): AmbientPalette => {
+  const sample = (nowMs: number, target: AmbientPalette): AmbientPaletteSample => {
     if (!fromPalette || !toPalette || startMs === null) {
-      return target;
+      return { palette: target, from: null, mix: 1 };
     }
     const elapsed = Math.max(0, nowMs - startMs);
     const t = clampUnit(elapsed / durationMs, 0, 1);
     if (t >= 1) {
       snap();
-      return target;
+      return { palette: target, from: null, mix: 1 };
     }
-    return blendAmbientPalette(fromPalette, toPalette, t);
+    return { palette: blendAmbientPalette(fromPalette, toPalette, t), from: fromPalette, mix: t };
   };
 
   return {
     transitionTo(next, nowMs, currentFallback) {
-      fromPalette = sample(nowMs, currentFallback);
+      fromPalette = sample(nowMs, currentFallback).palette;
       toPalette = next;
       startMs = nowMs;
     },

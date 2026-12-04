@@ -141,18 +141,43 @@ export function LauncherSuggestionList({
   onDismiss: (path: string) => void;
   busy?: boolean;
   showOrigin?: boolean;
-  /** Focused when dismissing the last row removes the only focusable one. */
+  /** Focused when removing a suggestion leaves no neighboring action. */
   fallbackFocus?: RefObject<HTMLElement | null>;
 }) {
   const { t } = useTranslation();
   const rows = useRef<Array<HTMLLIElement | null>>([]);
-  function dismissAt(index: number, path: string) {
-    const next = rows.current[index + 1] ?? rows.current[index - 1] ?? null;
-    const target = next?.querySelector<HTMLElement>(".vx-launcher-source__actions button")
-      ?? fallbackFocus?.current
-      ?? null;
-    onDismiss(path);
-    queueMicrotask(() => target?.focus());
+  const pendingFocus = useRef<{
+    row: HTMLLIElement;
+    neighbors: Array<HTMLLIElement | null | undefined>;
+    previousFocus: Element | null;
+  } | null>(null);
+  function rememberFocus(index: number) {
+    const row = rows.current[index];
+    if (!row) return;
+    pendingFocus.current = {
+      row,
+      neighbors: [rows.current[index + 1], rows.current[index - 1]],
+      previousFocus: document.activeElement,
+    };
+  }
+  function attachRow(index: number, row: HTMLLIElement | null) {
+    if (!row) return;
+    rows.current[index] = row;
+    return () => {
+      if (rows.current[index] === row) rows.current[index] = null;
+      const pending = pendingFocus.current;
+      if (pending?.row !== row) return;
+      // The ref also detaches on re-render. Only move focus after actual removal.
+      queueMicrotask(() => {
+        if (row.isConnected || pendingFocus.current !== pending) return;
+        pendingFocus.current = null;
+        if (document.activeElement !== document.body && document.activeElement !== pending.previousFocus) return;
+        const action = pending.neighbors
+          .map((neighbor) => neighbor?.querySelector<HTMLButtonElement>(".vx-launcher-source__actions button:not(:disabled)"))
+          .find((button) => button?.isConnected);
+        (action ?? fallbackFocus?.current)?.focus();
+      });
+    };
   }
   return (
     <ul className="vx-launcher-sources">
@@ -164,7 +189,7 @@ export function LauncherSuggestionList({
             className="vx-launcher-source"
             key={source.path}
             data-kind={source.kind}
-            ref={(node) => { rows.current[index] = node; }}
+            ref={(node) => attachRow(index, node)}
           >
             <span className="vx-launcher-source__icon" aria-hidden="true">
               {source.kind === "gameFolder" ? <FolderUp size={ICON.md} /> : <Boxes size={ICON.md} />}
@@ -184,7 +209,10 @@ export function LauncherSuggestionList({
             </span>
             <span className="vx-launcher-source__actions">
               {source.kind === "gameFolder" ? (
-                <Button variant="secondary" size="sm" disabled={busy} onClick={() => void onAdd(source)}>
+                <Button variant="secondary" size="sm" disabled={busy} onClick={(event) => {
+                  if (document.activeElement === event.currentTarget) rememberFocus(index);
+                  void onAdd(source);
+                }}>
                   {t("library:launcherSources.addFolder")}
                 </Button>
               ) : (
@@ -199,7 +227,10 @@ export function LauncherSuggestionList({
                 aria-label={t("library:launcherSources.dismiss", { name: label })}
                 title={t("library:launcherSources.dismiss", { name: label })}
                 disabled={busy}
-                onClick={() => dismissAt(index, source.path)}
+                onClick={() => {
+                  rememberFocus(index);
+                  onDismiss(source.path);
+                }}
               />
             </span>
           </li>

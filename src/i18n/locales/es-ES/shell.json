@@ -308,6 +308,7 @@
     "gameFolder.dataDirectory": "El directorio de datos del launcher no puede usarse como carpeta de juego. Elige otra carpeta.",
     "launcherSource.notFound": "La carpeta seleccionada no existe o no se puede leer.",
     "launcherSource.unsupported": "Esta carpeta no es una carpeta de juego de Minecraft ni una instancia de un iniciador compatible.",
+    "launcherSource.overlapsGameFolder": "La instancia de origen y una carpeta de juego configurada se solapan. Elige una carpeta de juego independiente antes de importar.",
     "launcherSource.insideData": "Esta carpeta está dentro de la carpeta de datos de Voxelight y no puede usarse como origen.",
     "launcherSource.requiresVersion": "El otro iniciador no guardó la versión de Minecraft. Escríbela antes de importar.",
     "launcherSource.requiresLoader": "El otro iniciador no guardó el cargador ni su versión. Elige el cargador y escribe su versión antes de importar.",

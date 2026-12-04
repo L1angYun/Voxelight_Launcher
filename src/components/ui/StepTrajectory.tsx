@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { cn } from "../../lib/utils";
 import "./step-trajectory.css";
 
@@ -103,12 +103,24 @@ export function StepTrajectory({
   summaryClassName?: string;
 }) {
   const [expanded, setExpanded] = useState(false);
+  const [expandedFrom, setExpandedFrom] = useState<string>();
+  const toggleFocus = useRef<HTMLButtonElement>(null);
+  const restoreToggleFocus = useRef(false);
+  useLayoutEffect(() => {
+    if (!restoreToggleFocus.current) return;
+    restoreToggleFocus.current = false;
+    toggleFocus.current?.focus();
+  }, [expanded]);
   if (steps.length === 0) return null;
 
+  const collapsedEntries = partitionTrajectorySteps(steps, collapseThreshold);
+  const firstCollapse = collapsedEntries.find((entry) => entry.kind === "collapsed");
+  const returnToggleId = collapsedEntries.some((entry) => entry.kind === "collapsed" && entry.id === expandedFrom)
+    ? expandedFrom : firstCollapse?.id;
   const entries: PartitionedTrajectoryEntry[] = expanded
     ? steps.map((step, index) => ({ kind: "step", step, index }))
-    : partitionTrajectorySteps(steps, collapseThreshold);
-  const canCollapse = expanded && partitionTrajectorySteps(steps, collapseThreshold).some((entry) => entry.kind === "collapsed");
+    : collapsedEntries;
+  const canCollapse = expanded && Boolean(firstCollapse);
   const outcome = trajectoryOutcome(steps);
 
   return (
@@ -125,10 +137,15 @@ export function StepTrajectory({
                 <span className="vx-step-trajectory__connector vx-step-trajectory__connector--full" />
               </span>
               <button
+                ref={entry.id === returnToggleId ? toggleFocus : undefined}
                 type="button"
                 className="vx-step-trajectory__toggle"
                 aria-expanded={false}
-                onClick={() => setExpanded(true)}
+                onClick={(event) => {
+                  restoreToggleFocus.current = document.activeElement === event.currentTarget;
+                  setExpandedFrom(entry.id);
+                  setExpanded(true);
+                }}
               >
                 {expandLabel(entry.count)}
               </button>
@@ -180,10 +197,14 @@ export function StepTrajectory({
         <li className="vx-step-trajectory__collapsed">
           <span className="vx-step-trajectory__rail vx-step-trajectory__rail--collapsed" aria-hidden="true" />
           <button
+            ref={toggleFocus}
             type="button"
             className="vx-step-trajectory__toggle"
             aria-expanded={true}
-            onClick={() => setExpanded(false)}
+            onClick={(event) => {
+              restoreToggleFocus.current = document.activeElement === event.currentTarget;
+              setExpanded(false);
+            }}
           >
             {collapseLabel}
           </button>

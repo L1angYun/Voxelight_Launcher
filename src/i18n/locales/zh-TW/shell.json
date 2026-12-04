@@ -308,6 +308,7 @@
     "gameFolder.dataDirectory": "啟動器自身的資料目錄不能作為遊戲資料夾。請選擇其他資料夾。",
     "launcherSource.notFound": "所選資料夾不存在或無法讀取。",
     "launcherSource.unsupported": "此資料夾不是 Minecraft 遊戲資料夾，也不是受支援啟動器的實例。",
+    "launcherSource.overlapsGameFolder": "來源實例與已設定的遊戲資料夾重疊。請先選擇獨立的遊戲資料夾，再匯入。",
     "launcherSource.insideData": "此資料夾位於 Voxelight 自己的資料目錄中，不能作為匯入來源。",
     "launcherSource.requiresVersion": "其他啟動器沒有儲存 Minecraft 版本，請在匯入前填寫。",
     "launcherSource.requiresLoader": "其他啟動器沒有儲存載入器或其版本，請選擇載入器並填寫版本後再匯入。",

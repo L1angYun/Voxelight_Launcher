@@ -440,6 +440,7 @@
     "selectHint": "選擇 2 至 3 個實例進行比較。",
     "pinBaseline": "設為基準",
     "baseline": "基準",
+    "differs": "與基準不同",
     "fields": {
       "version": "遊戲版本",
       "loader": "模組載入器",
@@ -517,6 +518,7 @@
     },
     "warnings": {
       "linksSkipped": "已略過來源實例中的連結，其目標未被複製。",
+      "unsupportedNamesSkipped": "已略過名稱不受支援的檔案和資料夾。",
       "unsupportedComponents": "其他啟動器中的部分載入器元件無法辨識，啟動後請檢查實例。",
       "other": "匯入完成，但有一則警告。"
     },

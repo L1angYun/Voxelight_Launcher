@@ -8,6 +8,7 @@ import { I18nextProvider } from "react-i18next";
 import { defaults, type Config } from "../lib/launcher";
 import type { LauncherContextValue } from "./controller/types";
 import { createLauncherI18n, type LauncherI18n } from "../i18n";
+import { publishIntroStage } from "../components/world/introStage";
 import { publishWorldAvailability } from "../components/world/worldAvailability";
 import { WORLD_INTRO_REPLAY_EVENT } from "../components/world/worldReplay";
 import { FirstRunTour } from "./FirstRunTour";
@@ -312,9 +313,17 @@ describe("FirstRunTour", () => {
     expect(document.activeElement).toBe(main);
   });
 
-  it("live-previews appearance changes, reverts them on Skip, and persists them on Finish", async () => {
+  it("keeps appearance previews across intro replay so Skip reverts and Finish persists them", async () => {
     const stub = installLauncher();
     await render(createElement(FirstRunTour));
+
+    async function replayIntro(reopen = false) {
+      await render(createElement(FirstRunTour, { reopen }));
+      await act(async () => publishIntroStage("word", "replay"));
+      expect(tour()).toBeNull();
+      await act(async () => publishIntroStage("off"));
+      expect(tour()).not.toBeNull();
+    }
 
     await click(tourButton("Massif"));
     expect(stub.setConfig).toHaveBeenCalledWith(expect.objectContaining({ worldScene: "massif" }));
@@ -322,13 +331,15 @@ describe("FirstRunTour", () => {
     // Re-clicking the active option must not churn preview state.
     await click(tourButton("Massif"));
     expect(stub.setConfig).toHaveBeenCalledTimes(callsAfterMassif);
+    await replayIntro();
     await click(tourButton("Skip"));
     expect(stub.setConfig).toHaveBeenLastCalledWith(expect.objectContaining({ worldScene: "horizon" }));
     expect(stub.saveConfig).not.toHaveBeenCalled();
 
     // Reopen and persist an appearance change + download source change on Finish.
     await render(createElement(FirstRunTour, { reopen: true }));
-    await click(tourButton("Solid"));
+    await click(tourButton("Massif"));
+    await replayIntro(true);
     await click(tourButton("Next"));
     await click(tourButton("Next"));
     await click(tourButton("BMCLAPI"));
@@ -337,8 +348,8 @@ describe("FirstRunTour", () => {
     await click(tourButton("Start using Voxelight"));
 
     expect(stub.saveConfig).toHaveBeenCalledWith(
-      expect.objectContaining({ worldMaterial: "solid" }),
-      { appearancePatch: { worldMaterial: "solid" } },
+      expect.objectContaining({ worldScene: "massif" }),
+      { appearancePatch: { worldScene: "massif" } },
     );
     expect(stub.saveConfig).toHaveBeenCalledWith(
       expect.objectContaining({ downloadSource: "bmclapi" }),

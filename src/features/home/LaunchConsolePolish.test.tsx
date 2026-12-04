@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, type ReactNode } from "react";
+import { act, useState, type ReactNode } from "react";
 import { readFileSync } from "node:fs";
 import { createRoot, type Root } from "react-dom/client";
 import { I18nextProvider } from "react-i18next";
@@ -50,6 +50,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   container.remove();
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -120,6 +121,27 @@ describe("launch console progress figure", () => {
 
     await act(async () => vi.advanceTimersByTime(120));
     expect(wrap().querySelector('[data-launch-content="idle"]')?.getAttribute("data-visibility")).toBe("visible");
+  });
+
+  it("pauses the running timer while hidden and catches up when visible", async () => {
+    vi.useFakeTimers();
+    let hidden = false;
+    vi.spyOn(document, "hidden", "get").mockImplementation(() => hidden);
+    await renderConsole("en-US", { running: true });
+    const status = () => container.querySelector(".vx-launch-console__status-text")?.textContent;
+    await act(async () => vi.advanceTimersByTime(1000));
+    expect(status()).toBe("Running for 0:01");
+
+    hidden = true;
+    await act(async () => document.dispatchEvent(new Event("visibilitychange")));
+    await act(async () => vi.advanceTimersByTime(5000));
+    expect(status()).toBe("Running for 0:01");
+
+    hidden = false;
+    await act(async () => document.dispatchEvent(new Event("visibilitychange")));
+    expect(status()).toBe("Running for 0:06");
+    await act(async () => vi.advanceTimersByTime(1000));
+    expect(status()).toBe("Running for 0:07");
   });
 });
 
@@ -207,13 +229,34 @@ describe("home identity during the world entrance", () => {
 });
 
 describe("recent instances", () => {
+  const base: Instance = { id: "a", name: "A", versionId: "1.21.1", gameDirectory: "C:\\Fixture",
+    createdAt: "2026-10-25T08:00:00Z", category: "", iconPath: null, notes: "", maxMemoryMb: null, javaPath: null,
+    jvmArguments: null, screenWidth: null, screenHeight: null, totalPlayTime: 0, loader: "vanilla", loaderVersion: "" };
+  const instances = [base, { ...base, id: "b", name: "B" }];
+
+  it("announces which recent instance is running and keeps its indicator visible in forced colors", async () => {
+    const i18n = createLauncherI18n("en-US", "en-US");
+    await i18n.initPromise;
+    await act(async () => root.render(<I18nextProvider i18n={i18n}>
+      <RecentInstances instances={[...instances, { ...base, id: "c", name: "C" }]} selectedId="a"
+        runningIds={new Set(["b"])} onSelect={() => {}} />
+    </I18nextProvider>));
+    expect(container.querySelector('[data-instance-id="b"] .sr-only')?.textContent).toBe("Running");
+    expect(container.querySelector('[data-instance-id="c"]')?.textContent).not.toContain("Running");
+
+    let outline: string | undefined;
+    homeSheet.walkAtRules("media", (rule) => {
+      if (rule.params !== "(forced-colors: active)") return;
+      rule.walkRules(".vx-recent-card .vx-launch-console__status-dot", (marker) => {
+        marker.walkDecls("outline", (declaration) => { outline = declaration.value; });
+      });
+    });
+    expect(outline).toContain("CanvasText");
+  });
+
   it("excludes the selected instance and renders InstanceGlyph inside the compact card", async () => {
     const i18n = createLauncherI18n("zh-CN", "zh-CN");
     await i18n.initPromise;
-    const base = { versionId: "1.21.1", gameDirectory: "C:\\Fixture", createdAt: "2026-10-25T08:00:00Z", category: "", iconPath: null,
-      notes: "", maxMemoryMb: null, javaPath: null, jvmArguments: null, screenWidth: null, screenHeight: null, totalPlayTime: 0,
-      loader: "vanilla", loaderVersion: "" } as unknown as Omit<Instance, "id" | "name">;
-    const instances = [{ ...base, id: "a", name: "A" }, { ...base, id: "b", name: "B" }] as Instance[];
     await act(async () => root.render(<I18nextProvider i18n={i18n}>
       <RecentInstances instances={instances} selectedId="a" onSelect={() => {}} />
     </I18nextProvider>));
@@ -221,5 +264,19 @@ describe("recent instances", () => {
     expect(container.querySelector('[data-instance-id="b"]')).not.toBeNull();
     const icon = container.querySelector(".vx-recent-card__icon .vx-instance-glyph");
     expect(icon).not.toBeNull();
+  });
+
+  it("keeps focus in Recent instances when the focused card is selected and removed", async () => {
+    const i18n = createLauncherI18n("en-US", "en-US");
+    await i18n.initPromise;
+    function Selection() {
+      const [selectedId, setSelectedId] = useState("a");
+      return <RecentInstances instances={instances} selectedId={selectedId} onSelect={setSelectedId} />;
+    }
+    await act(async () => root.render(<I18nextProvider i18n={i18n}><Selection /></I18nextProvider>));
+    const recent = container.querySelector<HTMLButtonElement>('[data-instance-id="b"]')!;
+    await act(async () => { recent.focus(); recent.click(); });
+    expect(recent.isConnected).toBe(false);
+    expect(document.activeElement).toBe(container.querySelector("#recent-instances-title"));
   });
 });

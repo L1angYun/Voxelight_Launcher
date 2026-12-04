@@ -204,6 +204,27 @@ it("uses observed RAF cadence for submission fallback when GPU timing is unavail
   await render(); await advance(2200, 10);
   expect(fake.setTier.mock.calls.at(-1)![0].dprCap).toBe(1.5);
 });
+it("starts and ends the world camera orbit when only the scenic prop changes", async () => {
+  await render({ material: "solid" });
+  await advance(1500);
+  const idleEye = [...fake.draw.mock.calls.at(-1)![0].eye];
+  await render({ material: "solid", scenic: true });
+  await advance(1500);
+  expect(fake.draw.mock.calls.at(-1)![0].eye[0]).not.toBeCloseTo(idleEye[0], 2);
+  await render({ material: "solid", scenic: false });
+  await advance(3500);
+  expect(fake.draw.mock.calls.at(-1)![0].eye[0]).toBeCloseTo(idleEye[0], 2);
+  expect(bridge.create).toHaveBeenCalledTimes(1);
+});
+it("keeps full quality when scenic submissions are intentionally throttled without GPU timings", async () => {
+  await render({ material: "solid", scenic: true });
+  await advance(9000, 60);
+  expect(fake.draw.mock.calls.length).toBeGreaterThan(100);
+  expect(fake.draw.mock.calls.length).toBeLessThan(300);
+  expect(fake.setTier.mock.calls.at(-1)![0].dprCap).toBe(1.5);
+  await render({ material: "solid", scenic: false });
+  expect(fake.setTier.mock.calls.at(-1)![0].dprCap).toBe(1.5);
+});
 it("downgrades from completed submission gaps when fences skip fast callbacks without GPU timings", async () => {
   let attempts = 0;
   fake.draw.mockImplementation(() => ({ cpuMs: 0, gpuMs: null, submitted: attempts++ % 6 === 0, pointsSubmitted: false }));

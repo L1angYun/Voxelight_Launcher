@@ -316,6 +316,7 @@ function JellyNavigationIndicator({
 
 export function FloatingNav({
   page,
+  inert,
   onNavigate,
   implemented,
   activeTaskCount = 0,
@@ -323,6 +324,7 @@ export function FloatingNav({
   accountSkinUrl,
 }: {
   page: NavigationPage;
+  inert?: boolean;
   onNavigate: (page: NavigationPage) => void;
   implemented: ReadonlySet<NavigationPage>;
   activeTaskCount?: number;
@@ -508,7 +510,7 @@ export function FloatingNav({
     );
   };
   return (
-    <WindowChrome>
+    <WindowChrome inert={inert}>
       <nav
         ref={navRef}
         className="vx-floating-nav"

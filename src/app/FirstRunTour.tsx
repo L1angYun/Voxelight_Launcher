@@ -86,7 +86,8 @@ export function FirstRunTour({
   const otherPatchRef = useRef<Partial<Config>>({});
   const prevTourCompleted = useRef(config.tourCompleted);
   const bodyId = useId();
-  const visible = bootstrapped && introStage === "off" && !dismissed && (reopen || !config.tourCompleted);
+  const tourOpen = bootstrapped && !dismissed && (reopen || !config.tourCompleted);
+  const visible = tourOpen && introStage === "off";
   const current = oobeSteps[step];
   const last = step === oobeSteps.length - 1;
   const isLumen = current.id === "lumen";
@@ -276,7 +277,7 @@ export function FirstRunTour({
   }, [config.tourCompleted]);
 
   useLayoutEffect(() => {
-    if (!visible) return;
+    if (!tourOpen) return;
     setStep(0);
     initialConfigRef.current = config;
     draftRef.current = config;
@@ -289,8 +290,8 @@ export function FirstRunTour({
     setJavaList(null);
     setMemoryOverview(null);
     setProxyReport(null);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- snapshot once when OOBE becomes visible
-  }, [visible]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- snapshot once per tour, including across intro replay
+  }, [tourOpen]);
 
   useEffect(() => {
     if (visible && step === 2 && javaList === null && desktop) {

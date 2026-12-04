@@ -1,6 +1,88 @@
 import { expect, test } from "@playwright/test";
 import { installLauncherFixture } from "./fixtures";
 
+test("keyboard palette navigation reveals the active option and preserves scenic focus", async ({ page }) => {
+  await installLauncherFixture(page, { language: "en-US", effects: "full", worldMaterial: "solid", instanceCount: 18 });
+  await page.goto("/");
+  const launch = page.locator("[data-launch-primary]");
+  await launch.focus();
+  await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
+  await page.keyboard.press("Control+p");
+  const palette = page.locator(".vx-command-palette");
+  const input = palette.getByRole("combobox");
+  await expect(input).toBeFocused();
+  const activeOptionVisible = () => input.evaluate(element => {
+    const active = document.getElementById(element.getAttribute("aria-activedescendant") ?? "");
+    const list = active?.parentElement;
+    if (!active || !list) return false;
+    const row = active.getBoundingClientRect();
+    const viewport = list.getBoundingClientRect();
+    return row.top >= viewport.top && row.bottom <= viewport.bottom;
+  });
+  for (const key of ["End", "Home", "ArrowUp", "ArrowDown"]) {
+    await page.keyboard.press(key);
+    await expect.poll(activeOptionVisible).toBe(true);
+  }
+  await input.fill("zzzzz-no-command");
+  await expect(input).toHaveAttribute("aria-expanded", "false");
+  await expect(input).not.toHaveAttribute("aria-controls", /.+/);
+  await input.fill("Scenic view");
+  await page.keyboard.press("Enter");
+  const exit = page.getByRole("button", { name: "Press Esc or click anywhere to return" });
+  await expect(exit).toBeFocused();
+  for (const selector of [".vx-window-chrome", ".vx-app-main", ".vx-skip-link"]) {
+    await expect(page.locator(selector)).toHaveAttribute("inert", "");
+  }
+
+  await page.keyboard.press("Control+p");
+  await expect(input).toBeFocused();
+  await page.keyboard.type("two words");
+  await expect(input).toHaveValue("two words");
+  await page.keyboard.press("Control+p");
+  await expect(exit).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(launch).toBeFocused();
+
+  await page.locator('[data-page="library"]').click();
+  await page.getByRole("searchbox", { name: "Search instances" }).focus();
+  await page.keyboard.press("Control+p");
+  await expect(input).toBeFocused();
+});
+
+test("a palette instance selection follows the Settings leave decision", async ({ page }) => {
+  await installLauncherFixture(page, {
+    language: "en-US", effects: "lite",
+    instances: [{ name: "Original instance" }, { name: "Replacement instance" }],
+  });
+  await page.goto("/");
+  const picker = page.locator(".vx-instance-picker__trigger");
+  await expect(picker).toContainText("Original instance");
+
+  async function dirtySettings() {
+    await page.locator('[data-page="settings"]').click();
+    await page.getByRole("textbox", { name: "Microsoft Client ID" }).fill("fixture-draft");
+    await expect(page.locator(".vx-settings-sticky-save")).toBeVisible();
+  }
+
+  async function chooseReplacement() {
+    await page.keyboard.press("Control+p");
+    await page.locator(".vx-command-palette__input").fill("Replacement instance");
+    await page.keyboard.press("Enter");
+    return page.getByRole("dialog", { name: "Unsaved changes" });
+  }
+
+  await dirtySettings();
+  await (await chooseReplacement()).getByRole("button", { name: "Stay" }).click();
+  await expect(page.getByRole("heading", { name: "Settings", exact: true })).toBeVisible();
+  await page.locator('[data-page="home"]').click();
+  await page.getByRole("dialog", { name: "Unsaved changes" }).getByRole("button", { name: "Discard" }).click();
+  await expect(picker).toContainText("Original instance");
+
+  await dirtySettings();
+  await (await chooseReplacement()).getByRole("button", { name: "Discard" }).click();
+  await expect(picker).toContainText("Replacement instance");
+});
+
 test("resource and world writes keep every command scoped to its selected instance", async ({ page }) => {
   await installLauncherFixture(page, {
     instances: [

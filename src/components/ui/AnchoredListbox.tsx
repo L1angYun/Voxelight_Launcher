@@ -102,6 +102,7 @@ export function AnchoredListbox({ value, onChange, onOpenChange, options, disabl
   const selectedIndex = options.findIndex((option) => option.value === value);
   const selected = options[selectedIndex];
   const triggerLabelText = triggerLabel ?? selected?.label ?? value;
+  const describedSelection = triggerLabel && selected ? selected.label : undefined;
   const triggerIconNode = triggerIcon ?? selected?.icon;
   const triggerMetaText = triggerLabel ? undefined : (showSelectedMetadata ? selected?.metadata : undefined);
   useLayoutEffect(() => {
@@ -222,7 +223,9 @@ export function AnchoredListbox({ value, onChange, onOpenChange, options, disabl
     onClick={(event) => openRef.current ? close(event.detail > 0) : openAt(selectedIndex, event.detail > 0)} onKeyDown={onKeyDown}
     onBlur={(event) => { if (openRef.current && !popupRef.current?.contains(event.relatedTarget as Node | null)) close(); }}>
     {triggerIconNode}<span className="vx-select__text" id={valueId}>
-      <span ref={triggerValueRef} className="vx-select__value" title={valueTruncated ? triggerLabelText : undefined}>{triggerLabelText}</span>
+      <span ref={triggerValueRef} className="vx-select__value" aria-hidden={describedSelection ? true : undefined}
+        title={valueTruncated ? triggerLabelText : undefined}>{triggerLabelText}</span>
+      {describedSelection ? <span className="sr-only">{describedSelection}</span> : null}
       {triggerMetaText ? <span ref={triggerMetaRef} className="vx-select__metadata" title={metaTruncated ? triggerMetaText : undefined}>{triggerMetaText}</span> : null}
     </span><ChevronDown className="vx-select__chevron" size={16} aria-hidden="true" />
   </button>;

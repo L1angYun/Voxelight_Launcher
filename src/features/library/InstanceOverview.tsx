@@ -75,7 +75,7 @@ export function InstanceOverview({
     });
   const isolated = instance.kind === "version" ? instance.isolated !== false : true;
   const effectiveJava = instance.javaPath || config?.javaPath || "";
-  const effectiveMemMode = instance.memoryMode ?? config?.memoryMode ?? "auto";
+  const effectiveMemMode = instance.memoryMode ?? (instance.maxMemoryMb != null ? "manual" : config?.memoryMode ?? "auto");
   const effectiveMaxMem = instance.maxMemoryMb ?? config?.maxMemoryMb ?? null;
   const preflightStatuses = evaluatePreflightStatuses({
     hasIssue: Boolean(instance.issue),

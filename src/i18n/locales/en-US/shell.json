@@ -308,6 +308,7 @@
     "gameFolder.dataDirectory": "The launcher's own data directory cannot be used as a game folder. Choose another folder.",
     "launcherSource.notFound": "The selected folder does not exist or cannot be read.",
     "launcherSource.unsupported": "This folder is not a Minecraft game folder or an instance of a supported launcher.",
+    "launcherSource.overlapsGameFolder": "The source instance overlaps a configured game folder. Choose a separate game folder before importing.",
     "launcherSource.insideData": "This folder is inside Voxelight's own data folder, so it cannot be used as a source.",
     "launcherSource.requiresVersion": "The other launcher did not store the Minecraft version. Enter it before importing.",
     "launcherSource.requiresLoader": "The other launcher did not store the loader or its version. Choose the loader and enter its version before importing.",

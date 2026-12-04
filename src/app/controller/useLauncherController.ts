@@ -329,7 +329,7 @@ export function useLauncherController(): LauncherContextValue {
         return command<GameStopResult>("stop_game", { gameId, force: true });
       });
       if (result?.status === "stopped") {
-        requestedStopGames.current.add(gameId);
+        if (!recentlyExitedGames.current.includes(gameId)) requestedStopGames.current.add(gameId);
         setRunningGames(games => games.filter(game => game.gameId !== gameId));
         setLastLaunched(game => game?.gameId === gameId ? undefined : game);
         showNotice("game.stopped");
@@ -412,10 +412,11 @@ export function useLauncherController(): LauncherContextValue {
       events<LogEntry>("launcher://log", (item) =>
         setLogs((previous) => [...previous.slice(-399), item]),
       ),
-      events<{ gameId: string; pid: number; code: number | null }>("launcher://game-exit", (result) => {
+      events<{ gameId: string; pid: number; code: number | null; requestedStop?: boolean }>("launcher://game-exit", (result) => {
         recentlyExitedGames.current = [...recentlyExitedGames.current.slice(-31), result.gameId];
         setLastLaunched(game => game?.gameId === result.gameId ? undefined : game);
-        const requestedStop = requestedStopGames.current.delete(result.gameId);
+        const locallyRequested = requestedStopGames.current.delete(result.gameId);
+        const requestedStop = result.requestedStop === true || locallyRequested;
         const name = resolveGameName(result.gameId);
         runningGameNames.current.delete(result.gameId);
         const crashed = result.code !== null && result.code !== 0 && !requestedStop;

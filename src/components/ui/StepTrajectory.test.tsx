@@ -89,14 +89,17 @@ describe("StepTrajectory", () => {
     expect(expandButton.textContent).toBe("Show 4 more steps");
     expect(expandButton.getAttribute("aria-expanded")).toBe("false");
 
+    expandButton.focus();
     await act(async () => expandButton.click());
     expect(container.querySelectorAll(".vx-step-trajectory__item")).toHaveLength(7);
 
     const collapseButton = container.querySelector<HTMLButtonElement>(".vx-step-trajectory__toggle")!;
     expect(collapseButton.textContent).toBe("Collapse steps");
     expect(collapseButton.getAttribute("aria-expanded")).toBe("true");
+    expect(document.activeElement).toBe(collapseButton);
 
     await act(async () => collapseButton.click());
     expect(container.querySelectorAll(".vx-step-trajectory__item")).toHaveLength(3);
+    expect(document.activeElement).toBe(container.querySelector(".vx-step-trajectory__toggle"));
   });
 });

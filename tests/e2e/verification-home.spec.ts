@@ -7,6 +7,41 @@ const nativeTest=test.extend({context:async({baseURL},use)=>{
  const context=await browser.newContext({baseURL,deviceScaleFactor:1});
  try{await use(context);}finally{await context.close();await browser.close();}
 }});
+
+for (const mode of ["lite", "reduced motion", "high contrast", "forced colours", "blocked"] as const) {
+ nativeTest(`Launch focus ring stays inside the control in ${mode}`, async ({ page }) => {
+  await page.emulateMedia({
+   reducedMotion: mode === "reduced motion" ? "reduce" : undefined,
+   contrast: mode === "high contrast" ? "more" : undefined,
+   forcedColors: mode === "forced colours" ? "active" : undefined,
+  });
+  await installLauncherFixture(page, {
+   theme: "light",
+   effects: mode === "lite" ? "lite" : "full",
+   instances: mode === "blocked" ? [{ issue: "metadataInvalid" }] : undefined,
+  });
+  await page.goto("/");
+  await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
+  const launch = page.locator("[data-launch-primary]");
+  await expect(launch).toHaveAttribute("aria-disabled", mode === "blocked" ? "true" : "false");
+  await page.locator(".vx-launch-console__folder button").focus();
+  await page.keyboard.press("Tab");
+  await expect(launch).toBeFocused();
+  const ring = await launch.evaluate(button => {
+   const style = getComputedStyle(button);
+   return {
+    visible: button.matches(":focus-visible"),
+    style: style.outlineStyle,
+    width: parseFloat(style.outlineWidth),
+    offset: parseFloat(style.outlineOffset),
+   };
+  });
+  expect(ring.visible).toBe(true);
+  expect(ring.style).toBe("solid");
+  expect(ring.width).toBeGreaterThanOrEqual(2);
+  expect(ring.offset).toBeLessThan(-ring.width);
+ });
+}
 for(const theme of ["dark","light"] as const)for(const width of [1050,1440]){
  nativeTest(`verification 4 ${theme} ${width}: unavailable character is centered with secondary text`,async({page},info)=>{
   await page.setViewportSize({width,height:width===1050?720:930});

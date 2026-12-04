@@ -28,7 +28,7 @@ export interface UseShortcutsOptions {
   navigate: (page: NavigationPage) => void;
   implemented: ReadonlySet<NavigationPage>;
   onOpenAssistant?: () => void;
-  onOpenPalette?: () => void;
+  onTogglePalette?: () => void;
 }
 
 export interface ShortcutsController {
@@ -72,22 +72,30 @@ function isPalette(event: KeyboardEvent): boolean {
   return !event.shiftKey && (event.key.toLocaleLowerCase() === "p" || event.code === "KeyP");
 }
 
-export function useShortcuts({ navigate, implemented, onOpenAssistant, onOpenPalette }: UseShortcutsOptions): ShortcutsController {
+export function useShortcuts({ navigate, implemented, onOpenAssistant, onTogglePalette }: UseShortcutsOptions): ShortcutsController {
   const [helpOpen, setHelpOpen] = useState(false);
   const navigateRef = useRef(navigate);
   const implementedRef = useRef(implemented);
   const assistantRef = useRef(onOpenAssistant);
-  const paletteRef = useRef(onOpenPalette);
+  const paletteRef = useRef(onTogglePalette);
   useEffect(() => {
     navigateRef.current = navigate;
     implementedRef.current = implemented;
     assistantRef.current = onOpenAssistant;
-    paletteRef.current = onOpenPalette;
+    paletteRef.current = onTogglePalette;
   });
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
-      if (event.defaultPrevented || event.altKey || event.metaKey || event.isComposing || event.keyCode === 229 || event.repeat) return;
+      if (event.defaultPrevented || event.altKey || event.metaKey || event.isComposing || event.keyCode === 229) return;
+      if (event.ctrlKey && isPalette(event) && paletteRef.current) {
+        event.preventDefault();
+        if (!event.repeat && !document.querySelector("dialog[open]:not(.vx-command-palette), .vx-tour__card")) {
+          paletteRef.current();
+        }
+        return;
+      }
+      if (event.repeat) return;
       // Native dialogs and the first-run OOBE own their keyboard handling, including Escape.
       if (document.querySelector("dialog[open], .vx-tour__card")) return;
 
@@ -116,14 +124,8 @@ export function useShortcuts({ navigate, implemented, onOpenAssistant, onOpenPal
           assistantRef.current();
           return;
         }
-        if (isPalette(event)) {
-          if (textEntry || !paletteRef.current) return;
-          event.preventDefault();
-          paletteRef.current();
-          return;
-        }
         if (isFind(event)) {
-          // Ctrl+F is the one shortcut that still works from a text field.
+          // Redirect the browser's find shortcut to the current page's search field.
           const main = document.querySelector("main");
           const search = main
             ? [...main.querySelectorAll<HTMLInputElement>('input[type="search"]')].find((input) => !input.disabled && isVisible(input))

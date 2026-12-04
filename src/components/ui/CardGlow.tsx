@@ -2,27 +2,43 @@ import { useEffect, useRef } from "react";
 import { cn } from "../../lib/utils";
 import "./card-glow.css";
 
-function isGlowDisabled(): boolean {
-  if (typeof document !== "undefined") {
-    const { dataset } = document.documentElement;
-    if (
-      dataset.effects === "lite"
-      || dataset.motion === "static"
-      || dataset.reducedMotion === "true"
-      || dataset.highContrast === "true"
-    ) {
-      return true;
-    }
+const glowListeners = new Set<(enabled: boolean) => void>();
+let glowEnabled = false;
+let stopWatchingGlow: (() => void) | undefined;
+
+function watchGlowAvailability(listener: (enabled: boolean) => void) {
+  if (!stopWatchingGlow) {
+    const root = document.documentElement;
+    const media = window.matchMedia?.("(hover: none), (pointer: coarse), (prefers-reduced-motion: reduce), (forced-colors: active)");
+    const update = () => {
+      const { dataset } = root;
+      const enabled = !media?.matches && dataset.effects !== "lite" && dataset.motion !== "static"
+        && dataset.reducedMotion !== "true" && dataset.highContrast !== "true";
+      if (enabled === glowEnabled) return;
+      glowEnabled = enabled;
+      for (const notify of glowListeners) notify(enabled);
+    };
+    const observer = new MutationObserver(update);
+    observer.observe(root, {
+      attributes: true,
+      attributeFilter: ["data-effects", "data-motion", "data-reduced-motion", "data-high-contrast"],
+    });
+    media?.addEventListener?.("change", update);
+    stopWatchingGlow = () => {
+      observer.disconnect();
+      media?.removeEventListener?.("change", update);
+    };
+    update();
   }
-  if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
-    if (
-      window.matchMedia("(hover: none), (pointer: coarse)").matches
-      || window.matchMedia("(prefers-reduced-motion: reduce)").matches
-    ) {
-      return true;
+  glowListeners.add(listener);
+  listener(glowEnabled);
+  return () => {
+    glowListeners.delete(listener);
+    if (glowListeners.size === 0) {
+      stopWatchingGlow?.();
+      stopWatchingGlow = undefined;
     }
-  }
-  return false;
+  };
 }
 
 /**
@@ -36,10 +52,6 @@ export function CardGlow({ className }: { className?: string }) {
     const el = ref.current;
     const parent = el?.parentElement;
     if (!el || !parent) return;
-    if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
-      if (window.matchMedia("(hover: none), (pointer: coarse)").matches) return;
-    }
-
     let rafId = 0;
     let pendingX = 0;
     let pendingY = 0;
@@ -51,15 +63,16 @@ export function CardGlow({ className }: { className?: string }) {
       el.dataset.active = "true";
     };
 
-    const handlePointerMove = (event: PointerEvent) => {
-      if (event.pointerType === "touch" || isGlowDisabled()) {
-        if (rafId) {
-          cancelAnimationFrame(rafId);
-          rafId = 0;
-        }
-        el.dataset.active = "false";
-        return;
+    const hideGlow = () => {
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
       }
+      if (el.dataset.active === "true") el.dataset.active = "false";
+    };
+
+    const handlePointerMove = (event: PointerEvent) => {
+      if (event.pointerType === "touch") return hideGlow();
       const rect = parent.getBoundingClientRect();
       pendingX = Math.round(event.clientX - rect.left);
       pendingY = Math.round(event.clientY - rect.top);
@@ -68,20 +81,22 @@ export function CardGlow({ className }: { className?: string }) {
       }
     };
 
-    const handlePointerLeave = () => {
-      if (rafId) {
-        cancelAnimationFrame(rafId);
-        rafId = 0;
-      }
-      el.dataset.active = "false";
-    };
-
-    parent.addEventListener("pointermove", handlePointerMove);
-    parent.addEventListener("pointerleave", handlePointerLeave);
-    return () => {
-      if (rafId) cancelAnimationFrame(rafId);
+    const detach = () => {
       parent.removeEventListener("pointermove", handlePointerMove);
-      parent.removeEventListener("pointerleave", handlePointerLeave);
+      parent.removeEventListener("pointerleave", hideGlow);
+      hideGlow();
+    };
+    const unsubscribe = watchGlowAvailability((enabled) => {
+      if (enabled) {
+        parent.addEventListener("pointermove", handlePointerMove);
+        parent.addEventListener("pointerleave", hideGlow);
+      } else {
+        detach();
+      }
+    });
+    return () => {
+      unsubscribe();
+      detach();
     };
   }, []);
 

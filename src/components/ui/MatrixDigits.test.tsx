@@ -9,6 +9,7 @@ let container: HTMLDivElement;
 
 describe("MatrixDigits", () => {
   beforeEach(() => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     container = document.createElement("div");
     document.body.appendChild(container);
     root = createRoot(container);
@@ -20,6 +21,7 @@ describe("MatrixDigits", () => {
     });
     container.remove();
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
 
   it("preserves exact plain textContent when static or animated", () => {
@@ -49,7 +51,17 @@ describe("MatrixDigits", () => {
       root.render(createElement(MatrixDigits, { text: "42%", animated: true }));
     });
     const flipped = [...container.querySelectorAll<HTMLElement>('.vx-matrix-digits__char[data-flipped="true"]')];
-    expect(flipped.map((node) => node.textContent)).toEqual(["2"]);
+    expect(flipped.map((node) => node.dataset.char)).toEqual(["2"]);
     expect(container.textContent).toBe("42%");
+  });
+
+  it("exposes an animated percent as one string and hides the individual glyphs from assistive technology", () => {
+    act(() => {
+      root.render(createElement(MatrixDigits, { text: "45%", animated: true }));
+    });
+    expect(container.querySelector(".sr-only")?.textContent).toBe("45%");
+    const glyphs = [...container.querySelectorAll<HTMLElement>(".vx-matrix-digits__char")];
+    expect(glyphs.every((glyph) => glyph.getAttribute("aria-hidden") === "true")).toBe(true);
+    expect(glyphs.map((glyph) => glyph.dataset.char).join("")).toBe("45%");
   });
 });

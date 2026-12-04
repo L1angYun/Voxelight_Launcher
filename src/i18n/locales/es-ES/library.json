@@ -443,6 +443,7 @@
     "selectHint": "Selecciona entre 2 y 3 instancias para comparar.",
     "pinBaseline": "Fijar referencia",
     "baseline": "Referencia",
+    "differs": "Difiere de la referencia",
     "fields": {
       "version": "Minecraft",
       "loader": "Cargador",
@@ -520,6 +521,7 @@
     },
     "warnings": {
       "linksSkipped": "Se omitieron los enlaces dentro de la instancia de origen; sus destinos no se copiaron.",
+      "unsupportedNamesSkipped": "Se omitieron los archivos y las carpetas cuyos nombres no son compatibles.",
       "unsupportedComponents": "No se reconocieron algunos componentes del cargador del otro iniciador. Revisa la instancia después de iniciarla.",
       "other": "La importación terminó con una advertencia."
     },

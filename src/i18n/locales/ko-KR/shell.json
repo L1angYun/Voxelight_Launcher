@@ -308,6 +308,7 @@
     "gameFolder.dataDirectory": "런처의 데이터 디렉터리는 게임 폴더로 사용할 수 없습니다. 다른 폴더를 선택하세요.",
     "launcherSource.notFound": "선택한 폴더가 없거나 읽을 수 없습니다.",
     "launcherSource.unsupported": "이 폴더는 Minecraft 게임 폴더도, 지원되는 런처의 인스턴스도 아닙니다.",
+    "launcherSource.overlapsGameFolder": "원본 인스턴스와 설정된 게임 폴더가 겹칩니다. 가져오기 전에 별도의 게임 폴더를 선택하세요.",
     "launcherSource.insideData": "이 폴더는 Voxelight 자체 데이터 폴더 안에 있어 가져오기 원본으로 사용할 수 없습니다.",
     "launcherSource.requiresVersion": "다른 런처에 Minecraft 버전이 저장되어 있지 않습니다. 가져오기 전에 입력하세요.",
     "launcherSource.requiresLoader": "다른 런처에 로더 또는 로더 버전이 저장되어 있지 않습니다. 로더를 선택하고 버전을 입력한 후 가져오세요.",

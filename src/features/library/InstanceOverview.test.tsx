@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nextProvider } from "react-i18next";
 import { createLauncherI18n } from "../../i18n";
-import { command, type Instance } from "../../lib/launcher";
+import { command, defaults, type Instance } from "../../lib/launcher";
 import { ConfirmContext, type ConfirmFn } from "../../components/ui/ConfirmDialog";
 import { InstanceOverview } from "./InstanceOverview";
 
@@ -19,7 +19,7 @@ vi.mock("../../lib/launcher", async (importOriginal) => ({
   desktop: true,
 }));
 vi.mock("../../app/controller/LauncherProvider", () => ({
-  useLauncher: () => ({ run: (_key: string, action: () => Promise<unknown>) => action() }),
+  useLauncher: () => ({ config: { ...defaults, memoryMode: "auto" }, run: (_key: string, action: () => Promise<unknown>) => action() }),
 }));
 vi.mock("../../app/AppearanceProvider", () => ({
   useAppearance: () => ({ effects: "lite", reducedMotion: true, reducedTransparency: false, highContrast: false }),
@@ -55,12 +55,12 @@ function recovery(kind?: "backup" | "packUpdate") {
 const button = (label: string) =>
   [...container.querySelectorAll<HTMLButtonElement>("button")].find((item) => item.textContent?.trim() === label);
 
-async function render() {
+async function render(row = instance) {
   const i18n = createLauncherI18n("en-US", "en-US");
   await i18n.initPromise;
   await act(async () => root.render(createElement(I18nextProvider, { i18n },
     createElement(ConfirmContext.Provider, { value: confirmMock },
-      createElement(InstanceOverview, { instance, onChanged: vi.fn(async () => {}) })))));
+      createElement(InstanceOverview, { instance: row, onChanged: vi.fn(async () => {}) })))));
 }
 
 beforeEach(() => {
@@ -80,6 +80,17 @@ afterEach(() => {
   act(() => root.unmount());
   container.remove();
   vi.restoreAllMocks();
+});
+
+it.each([
+  [undefined, "Below 2048 MB", "warn"],
+  ["auto", "Auto", "ok"],
+] as const)("reports the preflight memory status for a 1024 MB override with mode %s", async (memoryMode, detail, status) => {
+  await render({ ...instance, maxMemoryMb: 1024, memoryMode });
+  const memory = [...container.querySelectorAll<HTMLElement>(".vx-preflight__item")]
+    .find(item => item.querySelector(".vx-preflight__label")?.textContent === "Memory");
+  expect(memory?.querySelector(".vx-preflight__detail")?.textContent).toBe(detail);
+  expect(memory?.dataset.status).toBe(status);
 });
 
 describe("instance overview backups", () => {

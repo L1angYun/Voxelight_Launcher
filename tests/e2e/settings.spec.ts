@@ -58,6 +58,36 @@ async function openSettings(page: Page) {
   await expect(page.getByRole("heading", { name: "设置", exact: true })).toBeVisible();
 }
 
+test("Tab reveals the Settings control covered by the sticky save bar", async ({ page }) => {
+  await page.setViewportSize({ width: 1100, height: 620 });
+  await installLauncherFixture(page, {
+    language: "en-US", effects: "lite",
+    gameFolders: Array.from({ length: 5 }, (_, index) => ({
+      path: `C:\\SyntheticFixture\\folder-${index}`, label: `Folder ${index}`, active: index === 0,
+    })),
+  });
+  await page.goto("/");
+  await page.locator('[data-page="settings"]').click();
+  await page.locator(".vx-settings-nav").getByRole("button", { name: "Game", exact: true }).click();
+  const width = page.getByRole("spinbutton", { name: "Game window width" });
+  await width.fill("1601");
+  const bar = page.locator(".vx-settings-sticky-save");
+  await expect(bar).toBeVisible();
+  const isolation = page.getByRole("checkbox", { name: "Version isolation" });
+  await isolation.evaluate(element => element.focus({ preventScroll: true }));
+  await width.evaluate(input => {
+    const main = input.closest(".vx-app-main")!;
+    const save = main.querySelector(".vx-settings-sticky-save")!;
+    main.scrollTop += input.getBoundingClientRect().bottom - save.getBoundingClientRect().top - 8;
+  });
+  const overlap = () => width.evaluate(input => input.getBoundingClientRect().bottom
+    - document.querySelector(".vx-settings-sticky-save")!.getBoundingClientRect().top);
+  expect(await overlap()).toBeGreaterThan(0);
+  await page.keyboard.press("Tab");
+  await expect(width).toBeFocused();
+  await expect.poll(overlap).toBeLessThanOrEqual(-4);
+});
+
 test("appearance and language preview immediately and persist only on explicit save", async ({ page }) => {
   await installLauncherFixture(page);
   await mockSettings(page);

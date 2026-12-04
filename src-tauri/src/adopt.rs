@@ -14,7 +14,7 @@ use std::{
     fs,
     io::{BufReader, Read, Write},
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
@@ -62,11 +62,13 @@ const COPY_FILES: [&str; 2] = ["options.txt", "servers.dat"];
 /// Voxelight's own data folder, never in the source launcher's tree.
 pub(crate) const SOURCE_STATE_FILE: &str = "launcher-sources.json";
 const MAX_DISMISSED: usize = 1000;
+static DISMISS_LOCK: Mutex<()> = Mutex::new(());
 
 /// Coded failures. `errors.rs` turns each one into a translated message.
 pub(crate) const SOURCE_NOT_FOUND: &str = "launcherSource.notFound";
 pub(crate) const SOURCE_UNSUPPORTED: &str = "launcherSource.unsupported";
 pub(crate) const SOURCE_INSIDE_DATA: &str = "launcherSource.insideData";
+pub(crate) const SOURCE_OVERLAPS_GAME_FOLDER: &str = "launcherSource.overlapsGameFolder";
 pub(crate) const SOURCE_REQUIRES_VERSION: &str = "launcherSource.requiresVersion";
 pub(crate) const SOURCE_REQUIRES_LOADER_VERSION: &str = "launcherSource.requiresLoader";
 pub(crate) const SOURCE_CHANGED: &str = "launcherSource.changed";
@@ -196,13 +198,21 @@ fn open_regular(path: &Path) -> Result<fs::File, String> {
     #[cfg(windows)]
     {
         use std::os::windows::fs::OpenOptionsExt;
-        // FILE_FLAG_OPEN_REPARSE_POINT: open the link itself, never its target.
-        options.custom_flags(0x0020_0000);
+        // OPEN_REPARSE_POINT opens the link itself. BACKUP_SEMANTICS also
+        // lets us inspect the handle when the link is a directory junction.
+        options.custom_flags(0x0020_0000 | 0x0200_0000);
+    }
+    #[cfg(not(windows))]
+    if is_link_like(&fs::symlink_metadata(path).map_err(unavailable)?) {
+        return Err(SOURCE_LINKS.into());
     }
     let file = options.open(path).map_err(unavailable)?;
     let metadata = file.metadata().map_err(unavailable)?;
-    if is_link_like(&metadata) || !metadata.is_file() {
+    if is_link_like(&metadata) {
         return Err(SOURCE_LINKS.into());
+    }
+    if !metadata.is_file() {
+        return Err(unavailable("not a file"));
     }
     Ok(file)
 }
@@ -535,6 +545,12 @@ pub(crate) fn scan_launcher_sources(
     let mut out = Vec::new();
     let mut seen = HashSet::new();
     let configured = config.game_folder_roots();
+    let resolved_configured: Vec<PathBuf> = configured
+        .iter()
+        .take_while(|_| Instant::now() <= deadline)
+        .filter(|root| is_scannable_local_path(Path::new(root)))
+        .filter_map(|root| crate::processes::configured_game_root(Path::new(root)).ok())
+        .collect();
     let already_listed = |path: &Path| {
         let display = crate::storage::display_profile_path(path);
         configured
@@ -575,7 +591,7 @@ pub(crate) fn scan_launcher_sources(
         let Ok(root) = crate::processes::configured_game_root(&candidate) else {
             continue;
         };
-        if already_listed(&root) {
+        if already_listed(&root) || is_foreign_instance_tree(&root) {
             continue;
         }
         let key = suggestion_key(&root);
@@ -616,9 +632,9 @@ pub(crate) fn scan_launcher_sources(
         let Ok(root) = crate::processes::configured_game_root(&candidate) else {
             continue;
         };
-        if already_listed(&root) {
-            // Importing the game folder that is already active would write the
-            // install into the source launcher's instance.
+        if resolved_configured.iter().any(|configured| {
+            path_within(&root, configured) || path_within(configured, &root)
+        }) {
             continue;
         }
         let key = suggestion_key(&root);
@@ -875,6 +891,7 @@ fn curseforge_loader(base: &Value, game_version: Option<&str>) -> Option<(String
         .map(|(kind, _)| kind.clone())
         .or_else(|| loader_type.map(str::to_owned))?;
     let version = declared_version
+        .map(|version| strip_game_version(&version, game_version))
         .filter(|version| !version.is_empty())
         .or_else(|| from_name.and_then(|(_, version)| version));
     Some((kind, version))
@@ -957,7 +974,9 @@ fn modrinth_source(root: &Path) -> Result<LauncherSource, String> {
     let loader_version = metadata
         .loader_version
         .or(manifest.loader_version)
-        .and_then(LoaderVersionField::value);
+        .and_then(LoaderVersionField::value)
+        .map(|version| strip_game_version(&version, game_version.as_deref()))
+        .filter(|version| !version.is_empty());
     let needs_loader_version = loader.as_deref().is_some_and(|loader| loader != "vanilla")
         && loader_version.is_none();
     let requires_version = game_version.is_none() || loader.is_none() || needs_loader_version;
@@ -1018,6 +1037,51 @@ fn folder_is_empty(root: &Path) -> bool {
         .unwrap_or(false)
 }
 
+fn instance_container(root: &Path) -> Option<&Path> {
+    let parent = root.parent()?;
+    let named_instances = |path: &&Path| {
+        path.file_name().is_some_and(|name| name.eq_ignore_ascii_case("instances"))
+    };
+    if named_instances(&parent) {
+        return Some(parent);
+    }
+    if root.file_name().is_some_and(|name| {
+        name.eq_ignore_ascii_case("minecraft") || name.eq_ignore_ascii_case(".minecraft")
+    }) {
+        return parent.parent().filter(named_instances);
+    }
+    None
+}
+
+pub(crate) fn is_unversioned_instance_layout(root: &Path) -> bool {
+    instance_container(root).is_some()
+        && count_version_folders(root, Instant::now() + INSPECT_TIME_LIMIT) == 0
+}
+
+/// Known instance and launcher markers must not grant in-place access, even
+/// if a previous run has written a `versions` directory into that tree.
+pub(crate) fn is_foreign_instance_tree(root: &Path) -> bool {
+    let instance_marker = |path: &Path| {
+        ["instance.cfg", "instance.json", "minecraftinstance.json"]
+            .iter()
+            .any(|marker| path.join(marker).is_file())
+            || modrinth_profile_location(path)
+    };
+    instance_marker(root)
+        || root.parent().is_some_and(instance_marker)
+        || instance_container(root)
+            .and_then(Path::parent)
+            .and_then(Path::file_name)
+            .is_some_and(|name| {
+                [".ftba", "ATLauncher", "GDLauncher", "gdlauncher_carbon", "MultiMC", "PrismLauncher"]
+                    .iter()
+                    .any(|launcher| name.eq_ignore_ascii_case(launcher))
+            })
+        || ["prismlauncher.cfg", "multimc.cfg"]
+            .iter()
+            .any(|marker| root.join(marker).is_file())
+}
+
 fn curseforge_source_or_manual(root: &Path) -> Result<LauncherSource, String> {
     match curseforge_source(root) {
         Ok(source) => Ok(source),
@@ -1066,6 +1130,9 @@ fn classify_resolved(root: &Path, deadline: Instant) -> Result<LauncherSource, S
     if modrinth_profile_location(&root) {
         return Ok(manual_source(&root, LauncherSourceKind::Modrinth));
     }
+    if is_foreign_instance_tree(&root) {
+        return Err(SOURCE_UNSUPPORTED.into());
+    }
     let version_count = count_version_folders(&root, deadline);
     if version_count > 0 {
         let display = crate::storage::display_profile_path(&root);
@@ -1087,7 +1154,7 @@ fn classify_resolved(root: &Path, deadline: Instant) -> Result<LauncherSource, S
     // "Add folder…" still accepts a new or empty game folder. Suggestions use
     // the stricter version-count rule; a user's explicit pick may be an empty
     // folder the launcher will install into later.
-    if crate::path_grants::validate_game_folder_candidate(&root).is_ok() {
+    if folder_is_empty(&root) {
         let display = crate::storage::display_profile_path(&root);
         return Ok(LauncherSource {
             path: display.clone(),
@@ -1098,7 +1165,7 @@ fn classify_resolved(root: &Path, deadline: Instant) -> Result<LauncherSource, S
             loader: None,
             loader_version: None,
             version_count: 0,
-            empty: folder_is_empty(&root),
+            empty: true,
             requires_version: false,
             importable: false,
             warnings: Vec::new(),
@@ -1179,8 +1246,11 @@ fn save_dismissed(data_dir: &Path, dismissed: &BTreeSet<String>) -> Result<(), S
         dismissed: dismissed.iter().cloned().collect(),
     };
     let bytes = serde_json::to_vec_pretty(&value).map_err(|error| unavailable(error))?;
-    fs::write(&temporary, bytes).map_err(|error| unavailable(error))?;
-    fs::rename(&temporary, &path).map_err(|error| unavailable(error))
+    let result = fs::write(&temporary, bytes).and_then(|()| fs::rename(&temporary, &path));
+    if result.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    result.map_err(unavailable)
 }
 
 pub(crate) fn dismiss_suggestion(data_dir: &Path, path: &str) -> Result<(), String> {
@@ -1192,6 +1262,9 @@ pub(crate) fn dismiss_suggestion(data_dir: &Path, path: &str) -> Result<(), Stri
         .replace('\\', "/")
         .trim_end_matches('/')
         .to_ascii_lowercase();
+    let _lock = DISMISS_LOCK
+        .lock()
+        .map_err(|error| source_error(SOURCE_DISMISS_FAILED_PREFIX, error))?;
     let mut dismissed = load_dismissed(data_dir);
     if dismissed.len() >= MAX_DISMISSED && !dismissed.contains(&key) {
         return Err(SOURCE_TOO_MANY.into());
@@ -1262,7 +1335,12 @@ fn inventory_source(
     }
     let mut files = Vec::new();
     let mut total = 0u64;
-    let mut skipped_links = 0usize;
+    #[derive(Default)]
+    struct SkippedEntries {
+        links: bool,
+        unsupported_names: bool,
+    }
+    let mut skipped = SkippedEntries::default();
     let mut record = |path: &Path, relative: &str, _size: u64, files: &mut Vec<instances::FileRecord>| {
         if files.len() >= MAX_IMPORT_FILES {
             return Err(SOURCE_TOO_MANY.to_owned());
@@ -1288,7 +1366,7 @@ fn inventory_source(
         directory: &Path,
         depth: usize,
         files: &mut Vec<instances::FileRecord>,
-        skipped_links: &mut usize,
+        skipped: &mut SkippedEntries,
         state: Option<&crate::storage::LauncherState>,
         record: &mut dyn FnMut(&Path, &str, u64, &mut Vec<instances::FileRecord>) -> Result<(), String>,
     ) -> Result<(), String> {
@@ -1305,7 +1383,12 @@ fn inventory_source(
             let metadata = fs::symlink_metadata(&path).map_err(|error| unavailable(error))?;
             if is_link_like(&metadata) {
                 // Never follow a link out of the source instance.
-                *skipped_links += 1;
+                skipped.links = true;
+                continue;
+            }
+            let name = entry.file_name();
+            if name.to_str().is_none_or(|name| crate::storage::validate_id(name).is_err()) {
+                skipped.unsupported_names = true;
                 continue;
             }
             let relative = path
@@ -1317,11 +1400,11 @@ fn inventory_source(
                 .join("/");
             safe_join(root, &relative).map_err(|error| invalid_profile(error))?;
             if metadata.is_dir() {
-                visit(root, &path, depth + 1, files, skipped_links, state, &mut *record)?;
+                visit(root, &path, depth + 1, files, skipped, state, &mut *record)?;
             } else if metadata.is_file() {
                 record(&path, &relative, metadata.len(), files)?;
             } else {
-                *skipped_links += 1;
+                skipped.links = true;
             }
         }
         Ok(())
@@ -1332,11 +1415,11 @@ fn inventory_source(
             continue;
         };
         if is_link_like(&metadata) {
-            skipped_links += 1;
+            skipped.links = true;
             continue;
         }
         if metadata.is_dir() {
-            visit(root, &path, 0, &mut files, &mut skipped_links, state, &mut record)?;
+            visit(root, &path, 0, &mut files, &mut skipped, state, &mut record)?;
         }
     }
     for name in COPY_FILES {
@@ -1345,16 +1428,23 @@ fn inventory_source(
             continue;
         };
         if is_link_like(&metadata) || !metadata.is_file() {
-            skipped_links += 1;
+            skipped.links = true;
             continue;
         }
         record(&path, name, metadata.len(), &mut files)?;
     }
     files.sort_by(|left, right| left.relative.cmp(&right.relative));
+    let mut warnings = Vec::new();
+    if skipped.links {
+        warnings.push("linksSkipped".to_owned());
+    }
+    if skipped.unsupported_names {
+        warnings.push("unsupportedNamesSkipped".to_owned());
+    }
     Ok(SourceInventory {
         files,
         bytes: total,
-        warnings: (skipped_links > 0).then(|| vec!["linksSkipped".to_owned()]).unwrap_or_default(),
+        warnings,
     })
 }
 
@@ -1525,14 +1615,14 @@ pub(crate) async fn import_launcher_source_inner(
         crate::modpacks::dependencies(&deps).map_err(|error| invalid_profile(error))?;
     let config = state.snapshot()?.config;
     let root = crate::minecraft::require_install_root_stopped(state, &config)?;
-    let versions = safe_join(&root, "versions")?;
-    let source_root = resolve_root(source_path)?;
+    let source_root = resolve_root(Path::new(&source.path))?;
     // Refuse before `create_dir_all` or any install writes anything. The final
     // destination check below is only a backstop: by then the Minecraft client
     // and loader are already in the source tree.
-    if path_within(&root, &source_root) || path_within(&source_root, &versions) {
-        return Err(SOURCE_UNSUPPORTED.into());
+    if path_within(&root, &source_root) || path_within(&source_root, &root) {
+        return Err(SOURCE_OVERLAPS_GAME_FOLDER.into());
     }
+    let versions = safe_join(&root, "versions")?;
     let data_root = checked_absolute(Path::new(&source.game_data_path))
         .map_err(|_| SOURCE_LINKS.to_owned())?;
     tokio::fs::create_dir_all(&versions)
@@ -1589,7 +1679,7 @@ pub(crate) async fn import_launcher_source_inner(
     }
     // A destination inside the source would copy the copy into itself.
     if path_within(&final_dir, &source_root) || path_within(&source_root, &final_dir) {
-        return Err(SOURCE_UNSUPPORTED.into());
+        return Err(SOURCE_OVERLAPS_GAME_FOLDER.into());
     }
     let mut owned_stage = import_staging_directory(&root)?;
     let inventory_state = state.clone();
@@ -1712,16 +1802,21 @@ pub async fn list_launcher_sources(
     })
     .await
     .map_err(|error| AppError::internal(error.to_string()))?;
-    for entry in &suggestions {
-        let path = PathBuf::from(&entry.source.path);
-        let purpose = if entry.source.kind == LauncherSourceKind::GameFolder {
-            PathUse::GameDirectory
-        } else {
-            PathUse::LauncherSource
-        };
-        grants.grant_discovered(purpose, std::slice::from_ref(&path), &window)?;
-    }
+    grant_launcher_suggestions(&grants, &suggestions, window.label())?;
     Ok(suggestions)
+}
+
+fn grant_launcher_suggestions(
+    grants: &PathGrants,
+    suggestions: &[LauncherSuggestion],
+    window: &str,
+) -> AppResult<()> {
+    let paths: Vec<_> = suggestions
+        .iter()
+        .filter(|entry| entry.source.importable)
+        .map(|entry| PathBuf::from(&entry.source.path))
+        .collect();
+    grants.grant_launcher_sources(&paths, window)
 }
 
 /// What a picked folder is, before anything is added or copied.
@@ -1740,13 +1835,9 @@ pub async fn inspect_launcher_source(
         .await
         .map_err(|error| AppError::internal(error.to_string()))?
         .map_err(crate::errors::expected)?;
-    let known_path = PathBuf::from(&source.path);
-    let purpose = if source.kind == LauncherSourceKind::GameFolder {
-        PathUse::GameDirectory
-    } else {
-        PathUse::LauncherSource
-    };
-    grants.grant_discovered(purpose, std::slice::from_ref(&known_path), &window)?;
+    if source.importable {
+        grants.grant_launcher_sources(&[PathBuf::from(&source.path)], window.label())?;
+    }
     Ok(source)
 }
 
@@ -1771,6 +1862,18 @@ fn restore_import_grant(grants: &PathGrants, purpose: PathUse, path: PathBuf, wi
     grants.restore_labeled(purpose, path, window);
 }
 
+async fn authorize_import_path(
+    grants: &PathGrants,
+    path: &str,
+    window: &str,
+    confirm_source: impl std::future::Future<Output = AppResult<PathBuf>>,
+) -> AppResult<(PathUse, PathBuf)> {
+    match take_import_grant(grants, path, window) {
+        Ok(grant) => Ok(grant),
+        Err(_) => Ok((PathUse::LauncherSource, confirm_source.await?)),
+    }
+}
+
 /// Copy one instance of another launcher into a new version folder of the
 /// active game folder. The source tree is only read; it is never renamed,
 /// deleted or written.
@@ -1786,7 +1889,13 @@ pub async fn import_launcher_instance(
     loader: Option<String>,
     loader_version: Option<String>,
 ) -> AppResult<LauncherImportResult> {
-    let (purpose, resolved) = take_import_grant(&grants, &path, window.label())?;
+    let (purpose, resolved) = authorize_import_path(
+        &grants,
+        &path,
+        window.label(),
+        grants.choose_or_confirm(PathUse::LauncherSource, &path, &window, true),
+    )
+    .await?;
     let _operation = state.operation.lock().await;
     let target = crate::storage::display_profile_path(&resolved);
     let task = match state
@@ -2161,14 +2270,10 @@ mod tests {
         assert_eq!(source.kind, LauncherSourceKind::GameFolder);
         assert_eq!(source.path, shown(&pcl.join(".minecraft")));
 
-        // A folder with game data but no installed version is not empty; the
-        // dialog can suggest choosing the instance folder above it.
+        // Game data alone cannot distinguish a game root from an instance.
         let data_only = root.join("data-only");
         write(&data_only.join("mods/sodium.jar"), b"sodium");
-        let source = classify_source(&data_only, None).unwrap();
-        assert_eq!(source.kind, LauncherSourceKind::GameFolder);
-        assert_eq!(source.version_count, 0);
-        assert!(!source.empty);
+        assert_eq!(classify_source(&data_only, None).unwrap_err(), SOURCE_UNSUPPORTED);
 
         let random = root.join("random");
         fs::create_dir_all(&random).unwrap();
@@ -2207,6 +2312,57 @@ mod tests {
     }
 
     #[test]
+    fn unrecognized_instances_and_launcher_roots_are_not_game_folders() {
+        let root = test_root();
+        let atlauncher = root.join("ATLauncher/instances/Example");
+        write_json(&atlauncher.join("instance.json"), &json!({ "name": "Example" }));
+        fs::create_dir_all(atlauncher.join("mods")).unwrap();
+        fs::create_dir_all(atlauncher.join("saves")).unwrap();
+        let ftb = root.join(".ftba/instances/Example");
+        fs::create_dir_all(ftb.join("mods")).unwrap();
+        let generic_instance_data = root.join("custom-launcher/instances/Example/.minecraft");
+        fs::create_dir_all(generic_instance_data.join("saves")).unwrap();
+        let prism = root.join("PrismLauncher");
+        write(&prism.join("prismlauncher.cfg"), b"fixture");
+        for part in ["libraries", "assets", "logs"] {
+            fs::create_dir(prism.join(part)).unwrap();
+        }
+        for path in [&atlauncher, &ftb, &generic_instance_data, &prism] {
+            assert_eq!(classify_source(path, None).unwrap_err(), SOURCE_UNSUPPORTED);
+            assert!(crate::path_grants::validate_game_folder_candidate(path).is_err());
+        }
+        // An explicitly chosen standalone game folder can live under a
+        // directory named "instances" when it has real game profiles.
+        let standalone = root.join("custom-launcher/instances/Standalone");
+        version_folder(&standalone, "1.21.1");
+        assert!(crate::path_grants::validate_game_folder_candidate(&standalone).is_ok());
+        cleanup(&root);
+    }
+
+    #[test]
+    fn forge_profiles_use_the_loader_version_without_the_game_prefix() {
+        let root = test_root();
+        let modrinth = root.join("com.modrinth.theseus/profiles/Forge");
+        let curseforge = root.join("curseforge/Forge");
+        write_json(&modrinth.join("profile.json"), &json!({
+            "game_version": "1.20.1",
+            "loader": "forge",
+            "loader_version": { "id": "1.20.1-47.2.0" }
+        }));
+        write_json(&curseforge.join("minecraftinstance.json"), &json!({
+            "gameVersion": "1.20.1",
+            "baseModLoader": { "name": "forge-47.2.0", "forgeVersion": "1.20.1-47.2.0" }
+        }));
+        for path in [&modrinth, &curseforge] {
+            let source = classify_source(path, None).unwrap();
+            assert!(!source.requires_version);
+            assert_eq!(source.loader.as_deref(), Some("forge"));
+            assert_eq!(source.loader_version.as_deref(), Some("47.2.0"));
+        }
+        cleanup(&root);
+    }
+
+    #[test]
     fn scan_finds_known_game_folders_and_instances_read_only_and_bounded() {
         let root = test_root();
         let appdata = root.join("appdata");
@@ -2232,7 +2388,7 @@ mod tests {
             &json!({ "directories": [{ "id": "fixture", "path": hmcl_directories.to_string_lossy() }] }),
         );
         // A folder with versions but no JSON profile does not count.
-        fs::create_dir_all(appdata.join(".minecraft/versions/broken")).unwrap();
+        fs::create_dir_all(appdata.join(".hmcl/.minecraft/versions/broken")).unwrap();
         // Prism, Modrinth (both locations) and CurseForge instances
         let prism = prism_instance(&appdata, true);
         let modrinth = appdata.join("ModrinthApp/profiles/Modern");
@@ -2293,12 +2449,6 @@ mod tests {
         assert_eq!(current_entry.source.kind, LauncherSourceKind::Modrinth);
         assert!(current_entry.source.requires_version);
         assert!(current_entry.source.importable);
-        // The broken version folder did not make the official folder's count wrong.
-        assert_eq!(
-            suggestions.iter().find(|entry| entry.source.path == hmcl).unwrap().source.version_count,
-            1
-        );
-
         // Dismissal hides one, and an expired deadline yields no suggestions.
         let mut dismissed = BTreeSet::new();
         dismissed.insert(suggestion_key(&hmcl_legacy));
@@ -2307,6 +2457,45 @@ mod tests {
         let expired = scan_launcher_sources(&config, &known, &BTreeSet::new(), Instant::now() - Duration::from_secs(1));
         assert!(expired.is_empty(), "the scan deadline bounds the work");
         assert_eq!(before, tree_digest(&appdata));
+        cleanup(&root);
+    }
+
+    #[test]
+    fn scan_omits_an_instance_that_overlaps_a_configured_game_folder() {
+        let root = test_root();
+        let appdata = root.join("appdata");
+        let source = prism_instance(&appdata, true);
+        let known = KnownLocations { appdata: Some(appdata), userprofile: None };
+        for game in [source.join(".minecraft"), source.parent().unwrap().to_owned()] {
+            let config = Config {
+                game_directory: shown(&game),
+                ..Config::default()
+            };
+            let suggestions = scan_launcher_sources(
+                &config, &known, &BTreeSet::new(), Instant::now() + SCAN_TIME_LIMIT,
+            );
+            assert!(!suggestions.iter().any(|entry| entry.source.path == shown(&source)));
+        }
+        cleanup(&root);
+    }
+
+    #[test]
+    fn discovered_folders_do_not_authorize_writes() {
+        let root = test_root();
+        let appdata = root.join("appdata");
+        let game = appdata.join(".minecraft");
+        version_folder(&game, "1.21.1");
+        let instance = prism_instance(&appdata, true);
+        let known = KnownLocations { appdata: Some(appdata), userprofile: None };
+        let suggestions = scan_launcher_sources(
+            &Config::default(), &known, &BTreeSet::new(), Instant::now() + SCAN_TIME_LIMIT,
+        );
+        assert!(suggestions.iter().any(|entry| entry.source.path == shown(&game)));
+        let grants = PathGrants::default();
+        grant_launcher_suggestions(&grants, &suggestions, "main").unwrap();
+        assert!(grants.consume_labeled(PathUse::GameDirectory, &shown(&game), "main").is_err());
+        assert!(grants.consume_labeled(PathUse::GameDirectory, &shown(&instance), "main").is_err());
+        assert!(grants.consume_labeled(PathUse::LauncherSource, &shown(&instance), "main").is_ok());
         cleanup(&root);
     }
 
@@ -2326,6 +2515,34 @@ mod tests {
         // Corrupt state is ignored instead of failing the whole scan.
         write(&state.data_dir.join(SOURCE_STATE_FILE), b"not json");
         assert!(load_dismissed(&state.data_dir).is_empty());
+        cleanup(&root);
+    }
+
+    #[test]
+    fn concurrent_dismissals_are_all_saved() {
+        let root = test_root();
+        fs::create_dir_all(&root).unwrap();
+        let barrier = std::sync::Barrier::new(16);
+        std::thread::scope(|scope| {
+            for index in 0..16 {
+                let root = &root;
+                let barrier = &barrier;
+                scope.spawn(move || {
+                    barrier.wait();
+                    dismiss_suggestion(root, &format!("C:/test/source-{index}")).unwrap();
+                });
+            }
+        });
+        assert_eq!(load_dismissed(&root).len(), 16);
+        cleanup(&root);
+    }
+
+    #[test]
+    fn failed_dismissal_removes_the_temporary_file() {
+        let root = test_root();
+        fs::create_dir_all(root.join(SOURCE_STATE_FILE)).unwrap();
+        assert!(dismiss_suggestion(&root, "C:/test/source").is_err());
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
         cleanup(&root);
     }
 
@@ -2387,6 +2604,29 @@ mod tests {
         assert_eq!(second.instance.version_id, "Adopted Prism-2");
         assert!(game.join("versions/Adopted Prism-2/mods/sodium.jar").is_file());
         assert_eq!(fs::read(game.join("versions/Adopted Prism/mods/sodium.jar")).unwrap(), b"sodium");
+        assert_eq!(tree_digest(&source), before);
+        cleanup(&root);
+    }
+
+    #[test]
+    fn import_skips_unsupported_names_and_keeps_the_other_files() {
+        let root = test_root();
+        let state = game_state(&root);
+        let game = PathBuf::from(&state.snapshot().unwrap().config.game_directory);
+        let source = prism_instance(&root, true);
+        let filename = format!("{}.zip", "\u{6750}".repeat(60));
+        let relative = PathBuf::from("resourcepacks").join(filename);
+        write(&source.join(".minecraft").join(&relative), b"long filename");
+        let before = tree_digest(&source);
+        install_fabric(&game);
+
+        let result = block_on(import_launcher_source_inner(
+            None, &state, &source, None, None, None, None,
+        )).unwrap();
+        let imported = game.join("versions").join(&result.instance.version_id);
+        assert!(result.warnings.contains(&"unsupportedNamesSkipped".to_owned()));
+        assert_eq!(fs::read(imported.join("resourcepacks/pack.zip")).unwrap(), b"resource pack");
+        assert!(!imported.join(relative).exists());
         assert_eq!(tree_digest(&source), before);
         cleanup(&root);
     }
@@ -2482,14 +2722,27 @@ mod tests {
         let before = tree_digest(&source);
         let error = block_on(import_launcher_source_inner(None, &state, &source, None, None, None, None))
             .unwrap_err();
-        assert_eq!(error, SOURCE_UNSUPPORTED);
+        assert_eq!(error, "launcherSource.overlapsGameFolder");
         assert_eq!(tree_digest(&source), before, "the source tree was not written");
         assert!(!source.join("versions").exists(), "no client or loader was installed into the source");
+        drop(state);
+
+        // A picked Prism data folder refers to the enclosing instance. Writes
+        // to a sibling folder inside that instance are also out of bounds.
+        let sibling = source.join("other-game");
+        let state = game_state_with_game(&root, &sibling);
+        let before = tree_digest(&source);
+        let error = block_on(import_launcher_source_inner(
+            None, &state, &source.join(".minecraft"), None, None, None, None,
+        ))
+        .unwrap_err();
+        assert_eq!(error, "launcherSource.overlapsGameFolder");
+        assert_eq!(tree_digest(&source), before);
         cleanup(&root);
     }
 
     #[test]
-    fn a_file_swapped_for_a_link_after_inventory_is_refused_by_the_copy_handle() {
+    fn a_file_swapped_for_a_link_after_inventory_is_refused_before_copying() {
         let root = test_root();
         let state = game_state(&root);
         let source = prism_instance(&root, true);
@@ -2500,8 +2753,7 @@ mod tests {
         let target = data.join("mods/sodium.jar");
         fs::remove_file(&target).unwrap();
         if !make_file_link(&target, &outside) {
-            // File symlinks may require Developer Mode; the directory-link
-            // test still covers the same guard on such a runner.
+            // File symlinks may require Developer Mode on Windows.
             cleanup(&root);
             return;
         }
@@ -2514,6 +2766,24 @@ mod tests {
             .unwrap_err();
         assert_eq!(error, SOURCE_LINKS);
         assert!(!stage.join("mods/sodium.jar").exists(), "nothing from the link target may reach the stage");
+        cleanup(&root);
+    }
+
+    #[test]
+    fn opening_a_link_as_a_regular_file_refuses_it() {
+        let root = test_root();
+        let outside_file = root.join("outside.jar");
+        write(&outside_file, b"outside bytes");
+        let file_link = root.join("file-link.jar");
+        if make_file_link(&file_link, &outside_file) {
+            assert_eq!(open_regular(&file_link).unwrap_err(), SOURCE_LINKS);
+        }
+        let target_dir = root.join("directory");
+        fs::create_dir(&target_dir).unwrap();
+        assert!(open_regular(&target_dir).unwrap_err().starts_with(SOURCE_UNAVAILABLE_PREFIX));
+        let directory_link = root.join("directory-link");
+        assert!(make_directory_link(&directory_link, &target_dir));
+        assert_eq!(open_regular(&directory_link).unwrap_err(), SOURCE_LINKS);
         cleanup(&root);
     }
 
@@ -2539,6 +2809,32 @@ mod tests {
             take_import_grant(&grants, &path, "main").unwrap().0,
             PathUse::GameDirectory
         );
+        cleanup(&root);
+    }
+
+    #[test]
+    fn importing_without_a_live_source_grant_uses_native_confirmation() {
+        let root = test_root();
+        let source = prism_instance(&root, false);
+        let path = shown(&source);
+        let grants = PathGrants::default();
+
+        let approved = block_on(authorize_import_path(
+            &grants, &path, "main", async { Ok(resolve_root(&source).unwrap()) },
+        ))
+        .unwrap();
+        assert_eq!(approved, (PathUse::LauncherSource, resolve_root(&source).unwrap()));
+        let denied = block_on(authorize_import_path(&grants, &path, "main", async {
+            Err(AppError::new("storage.pathAuthorizationRequired"))
+        }));
+        assert_eq!(denied.unwrap_err().code, "storage.pathAuthorizationRequired");
+
+        grants.grant_launcher_sources(&[resolve_root(&source).unwrap()], "main").unwrap();
+        let existing = block_on(authorize_import_path(
+            &grants, &path, "main", async { panic!("an existing grant needs no native confirmation") },
+        ))
+        .unwrap();
+        assert_eq!(existing, approved);
         cleanup(&root);
     }
 
@@ -2716,11 +3012,12 @@ mod tests {
                 return true;
             }
             let status = std::process::Command::new("cmd")
+                .arg("/D")
                 .arg("/C")
                 .arg("mklink")
                 .arg("/J")
-                .arg(link)
-                .arg(target)
+                .arg(shown(link))
+                .arg(shown(target))
                 .stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::null())
                 .status();

@@ -645,4 +645,13 @@ describe("launcher controller", () => {
     act(() => listeners.get("launcher://game-exit")?.({ gameId: "stop-game", pid: 99, code: 1 }));
     expect(current.notice).toMatchObject({ kind: "info", code: "game.exitedNamed", params: { name: "合成测试世界", code: 1, requestedStop: true } });
   });
+
+  it("honours native requested-stop exits even when the controller hasn't received a stop result", async () => {
+    await render();
+    const game = { gameId: "native-stop", pid: 100, versionId: "1.21.1", instanceId: "fixture-world", gameDirectory: "C:\\SyntheticFixture\\world" };
+    act(() => listeners.get("launcher://games")?.([game]));
+    act(() => listeners.get("launcher://game-exit")?.({ gameId: game.gameId, pid: game.pid, code: 1, requestedStop: true }));
+    expect(current.notice).toMatchObject({ kind: "info", code: "game.exitedNamed", params: { code: 1, requestedStop: true } });
+    expect(commandMock).not.toHaveBeenCalledWith("stop_game", expect.anything());
+  });
 });

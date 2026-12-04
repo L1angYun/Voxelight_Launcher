@@ -440,6 +440,7 @@
     "selectHint": "选择 2 至 3 个实例进行对比。",
     "pinBaseline": "设为基准",
     "baseline": "基准",
+    "differs": "与基准不同",
     "fields": {
       "version": "游戏版本",
       "loader": "模组加载器",
@@ -517,6 +518,7 @@
     },
     "warnings": {
       "linksSkipped": "已跳过源实例中的链接，其目标未被复制。",
+      "unsupportedNamesSkipped": "已跳过名称不受支持的文件和文件夹。",
       "unsupportedComponents": "其他启动器中的部分加载器组件无法识别，启动后请检查实例。",
       "other": "导入完成，但有一条警告。"
     },

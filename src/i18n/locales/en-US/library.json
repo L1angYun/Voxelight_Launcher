@@ -443,6 +443,7 @@
     "selectHint": "Select 2 to 3 instances to compare.",
     "pinBaseline": "Pin baseline",
     "baseline": "Baseline",
+    "differs": "Differs from baseline",
     "fields": {
       "version": "Minecraft",
       "loader": "Mod loader",
@@ -520,6 +521,7 @@
     },
     "warnings": {
       "linksSkipped": "Links inside the source instance were skipped; their targets were not copied.",
+      "unsupportedNamesSkipped": "Files and folders with unsupported names were skipped.",
       "unsupportedComponents": "Some loader components in the other launcher were not recognized. Review the instance after launching it.",
       "other": "The import finished with a warning."
     },

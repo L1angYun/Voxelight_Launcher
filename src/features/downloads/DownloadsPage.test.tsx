@@ -142,6 +142,19 @@ afterEach(async () => {
 });
 
 describe("download task center", () => {
+  it("announces each active task status once when the stage line already shows it", async () => {
+    currentTasks = [
+      task({ id: "paused", status: "paused", stage: "download" }),
+      task({ id: "queued", status: "queued", stage: "queued" }),
+      task({ id: "running", status: "running", stage: "download" }),
+    ];
+    await render();
+
+    expect(article("paused").querySelector("header")?.textContent?.match(/Paused/g)).toEqual(["Paused"]);
+    expect(article("queued").querySelector("header")?.textContent?.match(/Queued/g)).toEqual(["Queued"]);
+    expect(article("running").querySelector("header .sr-only")?.textContent).toBe("Downloading");
+  });
+
   it("subscribes before reconciling and never revives a completed task from an old response", async () => {
     let bind!: () => void;
     const subscribed = new Promise<void>(resolve => { bind = resolve; });

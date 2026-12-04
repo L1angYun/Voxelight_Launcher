@@ -71,6 +71,7 @@ export function InstanceCompareSheet({
   closeLabel,
   pinBaselineLabel,
   baselineLabel,
+  differsLabel,
   instances,
   fields,
 }: {
@@ -82,6 +83,7 @@ export function InstanceCompareSheet({
   closeLabel: string;
   pinBaselineLabel: string;
   baselineLabel: string;
+  differsLabel: string;
   instances: readonly CompareInstanceColumn[];
   fields: readonly CompareFieldSpec[];
 }) {
@@ -193,6 +195,7 @@ export function InstanceCompareSheet({
                       data-diff={cell.diff ? "true" : undefined}
                     >
                       <span className="vx-compare-cell__value">{cell.value}</span>
+                      {cell.diff ? <span className="sr-only"> {differsLabel}</span> : null}
                     </td>
                   ))}
                 </tr>

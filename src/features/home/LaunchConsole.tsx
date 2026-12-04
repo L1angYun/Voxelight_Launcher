@@ -317,9 +317,20 @@ export function LaunchConsole({
     const parsedStart = runningGame?.startedAt ? Date.parse(runningGame.startedAt) : NaN;
     const origin = Number.isFinite(parsedStart) ? parsedStart : (runningOriginRef.current ?? Date.now());
     runningOriginRef.current = origin;
-    setNowMs(Date.now());
-    const interval = setInterval(() => setNowMs(Date.now()), 1000);
-    return () => clearInterval(interval);
+    let interval: number | undefined;
+    const tick = () => setNowMs(Date.now());
+    const syncVisibility = () => {
+      window.clearInterval(interval);
+      if (document.hidden) return;
+      tick();
+      interval = window.setInterval(tick, 1000);
+    };
+    document.addEventListener("visibilitychange", syncVisibility);
+    syncVisibility();
+    return () => {
+      document.removeEventListener("visibilitychange", syncVisibility);
+      window.clearInterval(interval);
+    };
   }, [running, runningGame?.startedAt]);
 
   // Keep status line updated smoothly when metric or running clock ticks.

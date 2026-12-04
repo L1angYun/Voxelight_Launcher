@@ -120,7 +120,7 @@ describe("CompletionFlight", () => {
     expect(container.querySelectorAll(".vx-completion-flight")).toHaveLength(2);
   });
 
-  it("renders nothing when disabled", async () => {
+  it("renders and measures nothing while disabled, even as queued or running items change", async () => {
     const target = document.createElement("button");
     target.setAttribute("data-page", "library");
     mockRect(target, 40, 20, 80, 32);
@@ -130,15 +130,19 @@ describe("CompletionFlight", () => {
     row.setAttribute("data-task-id", "t1");
     mockRect(row, 200, 120, 400, 50);
     fixture.append(row);
+    const measure = vi.spyOn(row, "getBoundingClientRect");
 
     await act(async () => {
       root.render(
         createElement(CompletionFlight, {
-          items: [{ id: "t1", status: "running" }],
+          items: [{ id: "t1", status: "queued" }],
           enabled: false,
         }),
       );
     });
+    await act(async () => root.render(createElement(CompletionFlight, {
+      items: [{ id: "t1", status: "running" }], enabled: false,
+    })));
     await act(async () => {
       root.render(
         createElement(CompletionFlight, {
@@ -147,6 +151,7 @@ describe("CompletionFlight", () => {
         }),
       );
     });
+    expect(measure).not.toHaveBeenCalled();
     expect(container.querySelector(".vx-completion-flight-layer")).toBeNull();
   });
 });

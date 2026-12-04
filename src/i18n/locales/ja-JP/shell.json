@@ -308,6 +308,7 @@
     "gameFolder.dataDirectory": "ランチャー自身のデータディレクトリはゲームフォルダーにできません。別のフォルダーを選んでください。",
     "launcherSource.notFound": "選択したフォルダーが存在しないか、読み取れません。",
     "launcherSource.unsupported": "このフォルダーは Minecraft のゲームフォルダーでも、対応ランチャーのインスタンスでもありません。",
+    "launcherSource.overlapsGameFolder": "インポート元のインスタンスが、設定済みのゲームフォルダーと重なっています。インポートする前に、別のゲームフォルダーを選択してください。",
     "launcherSource.insideData": "このフォルダーは Voxelight 自身のデータフォルダー内にあるため、取り込み元には使えません。",
     "launcherSource.requiresVersion": "他のランチャーに Minecraft のバージョンが保存されていません。インポート前に入力してください。",
     "launcherSource.requiresLoader": "他のランチャーにローダーまたはそのバージョンが保存されていません。ローダーを選び、バージョンを入力してからインポートしてください。",

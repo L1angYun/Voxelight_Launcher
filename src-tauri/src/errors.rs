@@ -179,6 +179,7 @@ pub fn expected(detail: impl Into<String>) -> AppError {
         crate::adopt::SOURCE_NOT_FOUND
             | crate::adopt::SOURCE_UNSUPPORTED
             | crate::adopt::SOURCE_INSIDE_DATA
+            | crate::adopt::SOURCE_OVERLAPS_GAME_FOLDER
             | crate::adopt::SOURCE_REQUIRES_VERSION
             | crate::adopt::SOURCE_REQUIRES_LOADER_VERSION
             | crate::adopt::SOURCE_CHANGED
@@ -1176,6 +1177,7 @@ mod tests {
             SOURCE_CHANGED, SOURCE_DISMISS_FAILED_PREFIX, SOURCE_INSIDE_DATA, SOURCE_INVALID_PROFILE_PREFIX,
             SOURCE_KEPT_FILES_PREFIX, SOURCE_KEPT_SEPARATOR, SOURCE_KEPT_STAGE_PREFIX, SOURCE_LINKS,
             SOURCE_NO_SPACE_PREFIX, SOURCE_NOT_FOUND, SOURCE_NOT_INSTANCE, SOURCE_REQUIRES_LOADER_VERSION,
+            SOURCE_OVERLAPS_GAME_FOLDER,
             SOURCE_REQUIRES_VERSION, SOURCE_TOO_LARGE_PREFIX, SOURCE_TOO_MANY, SOURCE_UNAVAILABLE_PREFIX,
             SOURCE_UNSUPPORTED,
         };
@@ -1183,6 +1185,7 @@ mod tests {
             (SOURCE_NOT_FOUND, "launcherSource.notFound"),
             (SOURCE_UNSUPPORTED, "launcherSource.unsupported"),
             (SOURCE_INSIDE_DATA, "launcherSource.insideData"),
+            (SOURCE_OVERLAPS_GAME_FOLDER, "launcherSource.overlapsGameFolder"),
             (SOURCE_REQUIRES_VERSION, "launcherSource.requiresVersion"),
             (SOURCE_REQUIRES_LOADER_VERSION, "launcherSource.requiresLoader"),
             (SOURCE_CHANGED, "launcherSource.changed"),

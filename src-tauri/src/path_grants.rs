@@ -42,7 +42,7 @@ impl PathUse {
 
     fn title(self) -> &'static str {
         match self {
-            Self::GameDirectory => "选择游戏文件夹或其他启动器的实例文件夹 / Choose a game folder or another launcher's instance folder",
+            Self::GameDirectory => "选择游戏数据目录 / Choose game data directory",
             Self::Java => "选择 Java 可执行文件 / Choose Java executable",
             Self::InstanceIcon => "选择实例图标 / Choose instance icon",
             Self::Skin => "选择 Minecraft 皮肤 / Choose Minecraft skin",
@@ -272,12 +272,11 @@ impl PathGrants {
         self.peek_at(purpose, value, window.label(), Instant::now())
     }
 
-    /// Approve paths this launcher itself discovered and showed to the user,
-    /// so adding one to the folder list (or importing it) needs no second
-    /// native picker. Such a grant is only minted for the exact paths the scan
-    /// returned; the ordinary save/import checks still validate the path.
-    pub(crate) fn grant_discovered(&self, purpose: PathUse, paths: &[PathBuf], window: &WebviewWindow) -> AppResult<()> {
-        self.insert_all(purpose, paths, window.label(), Instant::now())
+    /// Discovered instance paths are read-only sources for copy imports.
+    /// Adding a writable game directory requires a native confirmation.
+    pub(crate) fn grant_launcher_sources(&self, paths: &[PathBuf], window: &str) -> AppResult<()> {
+        if paths.is_empty() { return Ok(()); }
+        self.insert_all(PathUse::LauncherSource, paths, window, Instant::now())
     }
 
     /// Gives back a choice that an action used up but did not complete, so the
@@ -507,7 +506,9 @@ pub(crate) fn validate_game_folder_candidate(root: &Path) -> AppResult<()> {
     let empty = std::fs::read_dir(root)
         .map(|mut entries| entries.next().is_none())
         .unwrap_or(false);
-    if !has_versions && !looks_like_game_folder && !empty {
+    let foreign_instance = crate::adopt::is_foreign_instance_tree(root)
+        || (!empty && crate::adopt::is_unversioned_instance_layout(root));
+    if foreign_instance || (!has_versions && !looks_like_game_folder && !empty) {
         return Err(crate::errors::AppError::new(
             crate::errors::GAME_FOLDER_UNSUPPORTED,
         )
