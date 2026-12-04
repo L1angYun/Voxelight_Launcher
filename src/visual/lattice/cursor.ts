@@ -182,7 +182,7 @@ export function mountCursorHalo(container: HTMLElement): CursorHalo | null {
   canvas.dataset.haloPoints = String(CURSOR_HALO_POINT_COUNT);
   canvas.dataset.haloState = "inactive";
   canvas.style.cssText =
-    "position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:var(--z-cursor, 1000)";
+    "position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:var(--z-cursor)";
   let context: CanvasRenderingContext2D | null;
   try {
     context = canvas.getContext("2d");
@@ -215,6 +215,7 @@ export function mountCursorHalo(container: HTMLElement): CursorHalo | null {
   let ownedCard: HTMLElement | null = null;
   let savedFrame: SavedStyle | null = null;
   let savedOutline: SavedStyle | null = null;
+  let savedHalo: SavedStyle | null = null;
   let savedOwnership: string | null = null;
   let targetObserver: MutationObserver | null = null;
   const targetResize = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => schedule());
@@ -274,15 +275,31 @@ export function mountCursorHalo(container: HTMLElement): CursorHalo | null {
     );
   };
 
+  // The settled dots replace the native focus ring, and with it the contrast halo
+  // that backs the ring (global.css :focus-visible); a halo with no ring on it
+  // would read as a solid band round the control.
+  function claimNativeFocus(element: HTMLElement) {
+    savedOutline = saveStyle(element, "outline");
+    savedHalo = saveStyle(element, "--focus-halo-active");
+    element.style.setProperty("outline", "none");
+    element.style.setProperty("--focus-halo-active", "var(--shadow-none)");
+  }
+
+  function restoreNativeFocus() {
+    restoreStyle(savedOutline);
+    restoreStyle(savedHalo);
+    savedOutline = null;
+    savedHalo = null;
+  }
+
   function releaseOwnership() {
     restoreStyle(savedFrame);
-    restoreStyle(savedOutline);
+    restoreNativeFocus();
     if (ownedCard) {
       if (savedOwnership === null) delete ownedCard.dataset.haloOwned;
       else ownedCard.dataset.haloOwned = savedOwnership;
     }
     savedFrame = null;
-    savedOutline = null;
     ownedCard = null;
     savedOwnership = null;
   }
@@ -490,8 +507,7 @@ export function mountCursorHalo(container: HTMLElement): CursorHalo | null {
           6,
       )
     ) {
-      savedOutline = saveStyle(keyboardElement, "outline");
-      keyboardElement.style.setProperty("outline", "none");
+      claimNativeFocus(keyboardElement);
     }
     canvas.dataset.haloState = target
       ? keyboardElement
@@ -516,8 +532,7 @@ export function mountCursorHalo(container: HTMLElement): CursorHalo | null {
     pointerElement = event.target instanceof Element ? event.target : null;
     keyboardNavigation = false;
     keyboardElement = null;
-    restoreStyle(savedOutline);
-    savedOutline = null;
+    restoreNativeFocus();
     initialize(px, py);
     syncOpacity();
     setTarget(pointerOverLens() ? null : resolveTarget(pointerElement, "pointer"));
@@ -550,8 +565,7 @@ export function mountCursorHalo(container: HTMLElement): CursorHalo | null {
     if (!keyboardNavigation && !element.matches(":focus-visible")) return;
     const next = resolveTarget(element, "keyboard");
     if (!next) return;
-    restoreStyle(savedOutline);
-    savedOutline = null;
+    restoreNativeFocus();
     keyboardElement = element;
     syncOpacity();
     const bounds = next.getBoundingClientRect();
@@ -563,8 +577,7 @@ export function mountCursorHalo(container: HTMLElement): CursorHalo | null {
   function focusOut(event: FocusEvent) {
     if (event.target !== keyboardElement) return;
     keyboardElement = null;
-    restoreStyle(savedOutline);
-    savedOutline = null;
+    restoreNativeFocus();
     const next = event.relatedTarget;
     if (next instanceof HTMLElement && allowed()) {
       const nextTarget = resolveTarget(next, "keyboard");

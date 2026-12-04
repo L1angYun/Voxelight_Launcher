@@ -1,7 +1,7 @@
 @layer primitives {
 .vx-lattice-frame {
   position: absolute;
-  inset: calc(var(--lattice-outset, 3px) * -1);
+  inset: calc(var(--lattice-outset) * -1);
   z-index: 2;
   overflow: visible;
   border-radius: inherit;
@@ -14,10 +14,13 @@
   overflow: visible;
 }
 
+/* The frame draws the card's ring, so it also draws the contrast halo under it
+   (the card button hands both over, library-grid.css). */
 .vx-lattice-frame[data-focused="true"] {
   color: var(--accent-indicator);
-  outline: var(--focus-ring, 2px solid var(--accent-indicator));
-  outline-offset: calc(var(--focus-ring-offset, 2px) - var(--lattice-outset, 3px) + var(--focus-ring-width, 2px));
+  outline: var(--focus-ring);
+  outline-offset: calc(var(--focus-ring-offset) - var(--lattice-outset) + var(--focus-ring-width));
+  box-shadow: var(--focus-halo);
   opacity: 1;
 }
 .vx-lattice-frame[data-selected="true"] {
@@ -30,7 +33,7 @@
 canvas.vx-lattice-progress {
   display: block;
   width: 100%;
-  height: var(--lattice-progress-height, 32px);
+  height: var(--lattice-progress-height);
   min-width: 0;
 }
 }

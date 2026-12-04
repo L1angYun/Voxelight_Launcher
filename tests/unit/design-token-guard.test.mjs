@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { inspectStylesheet, compareSpacingBudget, repeatedSelectorLists } from "../../scripts/check-design-tokens.mjs";
+import { fileURLToPath } from "node:url";
+import { inspectStylesheet, compareSpacingBudget, compareMotionTierBaseline, compareFontSizeBaseline, repeatedSelectorLists,
+  alwaysDefinedTokens, definedTokenFallbacks, tokenUsage, inspectDesign } from "../../scripts/check-design-tokens.mjs";
 
 const inspect = (css, filename = "src/features/demo.css") => inspectStylesheet(css, filename);
 const has = (result, fragment) => result.errors.some(error => error.includes(fragment));
@@ -22,13 +24,18 @@ test("R3 font sizes use the five text steps; font shorthand delegates to type to
   for (const value of ["14px", "0.9rem", "90%", "var(--text-emblem-small)"])
     assert(has(inspect(`.a { font-size: ${value}; }`), "font-size must use a text token"), value);
   assert(has(inspect(".a { font: 600 14px/1.6 var(--font-ui); }"), "font shorthand must use a text token"));
-  assert(has(inspect(".a { font: var(--weight-regular) var(--text-body)/1.6 var(--font-ui); }"), "font shorthand must use a leading token"));
-  assert.deepEqual(inspect(".a { font: var(--weight-regular) var(--text-body)/var(--leading-body) var(--font-ui); }").errors, []);
+  assert(has(inspect(".a { font: var(--weight-regular) var(--text-body)/1.6 var(--font-ui); }"), "font shorthand must use an --lh-* line-height step"));
+  assert.deepEqual(inspect(".a { font: var(--weight-regular) var(--text-body)/var(--lh-body) var(--font-ui); }").errors, []);
+  // DL-01: the ratio leadings are gone; a shorthand takes an integer pixel step.
+  assert(has(inspect(".a { font: var(--weight-regular) var(--text-body)/var(--leading-body) var(--font-ui); }"), "--lh-* line-height step"));
 });
 
 test("R4—R6 line height, tracking and weight are tokenised", () => {
-  assert.deepEqual(inspect(".a { line-height: var(--leading-body); letter-spacing: var(--tracking-caps); font-weight: var(--weight-strong); } .b { line-height: inherit; letter-spacing: 0; }").errors, []);
+  assert.deepEqual(inspect(".a { line-height: var(--lh-body); letter-spacing: var(--tracking-caps); font-weight: var(--weight-strong); } .b { line-height: inherit; letter-spacing: 0; }").errors, []);
   assert(has(inspect(".a { line-height: 1.6; }"), "line-height"));
+  // DL-01: line heights are integer pixel steps; a ratio token no longer passes.
+  for (const value of ["var(--leading-body)", "var(--leading-snug)", "22px", "normal"])
+    assert(has(inspect(`.a { line-height: ${value}; }`), "--lh-* line-height step"), value);
   assert(has(inspect(".a { letter-spacing: .02em; }"), "letter-spacing"));
   assert(has(inspect(".a { font-weight: 600; }"), "font-weight"));
   assert.deepEqual(inspect("@font-face { font-family: Demo; font-weight: 400; }", "src/design/fonts.css").errors, []);
@@ -133,4 +140,153 @@ test("legacy guard coverage: pixel-encoded custom properties, quoted content and
 test("spacing and the real token file retain their scale values", () => {
   assert.deepEqual(inspect(":root { --space-half: 2px; --space-1: 4px; --space-8: 64px; --radius-md: 12px; --text-body: 14px; }", "src/design/tokens.css").errors, []);
   assert(has(inspect(":root { --space-1: 13px; }", "src/design/tokens.css"), "--space-1"));
+});
+
+test("R17 the base layer holds element resets only, never .vx- component rules (DL-01)", () => {
+  assert.deepEqual(inspect("@layer base { button { cursor: pointer; } .sr-only { margin: -1px; } :focus-visible { outline: var(--focus-ring); } }", "src/design/global.css").errors, []);
+  for (const css of [
+    "@layer base { .vx-dialog__header h2 { font: var(--type-title); } }",
+    "@layer base { .vx-button, button { cursor: pointer; } }",
+    "@layer base { @media (forced-colors: active) { .vx-toast { border-color: CanvasText; } } }",
+  ]) assert(has(inspect(css, "src/design/global.css"), "not @layer base"), css);
+  assert.deepEqual(inspect("@layer primitives { .vx-dialog .vx-dialog__header h2 { font: var(--type-title); } }", "src/design/overlays.css").errors, []);
+  assert.deepEqual(inspect("@layer overrides { @media (forced-colors: active) { .vx-button { border-color: ButtonBorder; } } }", "src/design/global.css").errors, []);
+});
+
+test("R18 motion-tier overrides outside tokens.css are reported against a baseline (DL-01)", () => {
+  const blocks = (css, filename = "src/features/demo.css") => inspectStylesheet(css, filename).motionOverrides;
+  assert.equal(blocks('[data-reduced-motion="true"] .a { transition: none; }').length, 1);
+  assert.equal(blocks("[data-reduced-motion='true'] .a, [data-effects=\"lite\"] .a { transition-duration: 0s; will-change: auto; }").length, 1);
+  assert.equal(blocks('.vx-home[data-motion-tier="none"] .a { animation: none !important; }').length, 1);
+  assert.equal(blocks('[data-high-contrast="true"] .a { animation: none; }').length, 1);
+  // Positive tiers, mixed declarations and the tier tokens themselves are not duplicates.
+  assert.deepEqual(blocks('[data-effects="full"] .a { transition: transform var(--duration-fast) var(--ease-out); }'), []);
+  assert.deepEqual(blocks('.a[data-returning="true"]:not([data-motion-tier="none"]) .b { animation: reveal var(--duration-fast) var(--ease-out); }'), []);
+  assert.deepEqual(blocks('[data-reduced-motion="true"] .a { display: none; animation: none; }'), []);
+  assert.deepEqual(blocks(':root[data-motion-tier="none"] { --duration-fast: 0s; transition: none; }', "src/design/tokens.css"), []);
+  // A scroll timeline keeps its explicit animation: none.
+  const scroll = "@supports (animation-timeline: view()) { .list > .row:nth-child(-n + 60) { animation: enter linear both; animation-timeline: view(); } } [data-reduced-motion=\"true\"] .row { animation: none; }";
+  assert.deepEqual(blocks(scroll), []);
+  assert.equal(blocks(scroll.replace("animation: none;", "transition: none;")).length, 1);
+  // Report mode: the recorded blocks pass, a new one fails.
+  const found = { "src/features/demo.css": ["src/features/demo.css:1: a", "src/features/demo.css:2: b"] };
+  assert.deepEqual(compareMotionTierBaseline(found, { "src/features/demo.css": 2 }), []);
+  assert.deepEqual(compareMotionTierBaseline({}, { "src/features/demo.css": 2 }), []);
+  assert.equal(compareMotionTierBaseline(found, { "src/features/demo.css": 1 }).length, 1);
+  assert.equal(compareMotionTierBaseline(found, {}).length, 1);
+});
+
+test("R4 and R11 accept the integer line-height steps and the focus halo composition (DL-01)", () => {
+  assert.deepEqual(inspect(".a { line-height: var(--lh-caption); } .b { font: var(--weight-strong) var(--text-subhead)/var(--lh-subhead) var(--font-ui); }").errors, []);
+  assert(has(inspect(".a { line-height: 20px; }"), "line-height"));
+  for (const value of ["var(--focus-halo-active)", "var(--button-shadow), var(--focus-halo-active, var(--shadow-none))", "var(--field-focus), var(--focus-halo-active, var(--shadow-none))"])
+    assert.deepEqual(inspect(`.a { box-shadow: ${value}; }`).errors, [], value);
+  assert(has(inspect(".a { box-shadow: var(--focus-halo-active, 0 0 0 4px black); }"), "box-shadow must use"));
+});
+test("R19 font-size pairs with a line height in the same rule, reported against a baseline (DL-01)", () => {
+  const rules = (css, filename = "src/features/demo.css") => inspectStylesheet(css, filename).unpairedFontSizes;
+  assert.equal(rules(".a { font-size: var(--text-caption); }").length, 1);
+  assert.match(rules(".a, .b { color: red; font-size: var(--text-caption); }")[0], /demo\.css:1: \.a, \.b$/);
+  // font: inherit takes the parent's pixel line height with the new size, so it does not pair.
+  assert.equal(rules(".a { font: inherit; font-size: var(--text-caption); }").length, 1);
+  // A line height elsewhere does not count: the pairing is per rule.
+  assert.equal(rules(".a { line-height: var(--lh-caption); } .a { font-size: var(--text-caption); }").length, 1);
+  assert.equal(rules("@media (max-width: 900px) { .a { font-size: var(--text-caption); } }").length, 1);
+  for (const css of [
+    ".a { font-size: var(--text-caption); line-height: var(--lh-caption); }",
+    ".a { line-height: var(--lh-caption); font-size: var(--text-caption); }",
+    ".a { font: var(--type-body); font-size: var(--text-caption); }",
+    ".a { font: var(--weight-strong) var(--text-subhead)/var(--lh-subhead) var(--font-ui); font-size: var(--text-title); }",
+    ".a { font: var(--type-meta); }",
+    ".a { line-height: var(--lh-body); }",
+    "@keyframes grow { from { font-size: var(--text-caption); } to { font-size: var(--text-body); } }",
+  ]) assert.deepEqual(rules(css), [], css);
+  // Report mode: the recorded rules pass, a new one fails with R19.
+  const found = { "src/features/demo.css": ["src/features/demo.css:1: .a", "src/features/demo.css:2: .b"] };
+  assert.deepEqual(compareFontSizeBaseline(found, { "src/features/demo.css": 2 }), []);
+  assert.deepEqual(compareFontSizeBaseline({}, { "src/features/demo.css": 2 }), []);
+  const errors = compareFontSizeBaseline(found, { "src/features/demo.css": 1 });
+  assert.equal(errors.length, 1);
+  assert.match(errors[0], /R19/);
+  assert.match(errors[0], /demo\.css:2: \.b/);
+  assert.equal(compareFontSizeBaseline(found).length, 1);
+  // The report never turns into an error on its own.
+  assert.deepEqual(inspect(".a { font-size: var(--text-caption); }").errors, []);
+});
+
+const ruleErrors = (result, rule) => result.errors.filter(error => error.includes(`(${rule})`));
+
+test("R20 one declaration per property and per token for a selector (DL-01)", () => {
+  assert.equal(ruleErrors(inspect(".a { color: var(--text-primary); color: var(--text-secondary); }"), "R20").length, 1);
+  assert.equal(ruleErrors(inspect(":root { --a: 1px; } :root { --a: 2px; }", "src/design/tokens.css"), "R20").length, 1);
+  assert.equal(ruleErrors(inspect('@layer tokens { [data-theme="light"] { --a: 1; } } @layer tokens { [data-theme="light"] { --a: 2; } }', "src/design/tokens.css"), "R20").length, 1);
+  assert.equal(ruleErrors(inspect(":root, .b { --a: 1; } .b { --a: 2; }", "src/design/tokens.css"), "R20").length, 1);
+  // Another theme, condition or selector is its own declaration, and ordinary properties may cascade.
+  for (const css of [
+    ':root { --a: 1px; } [data-theme="light"] { --a: 2px; }',
+    ":root { --a: 1px; } @media (max-width: 1179px) { :root { --a: 2px; } }",
+    ":root { --a: 1px; } @supports (width: round(1px, 1px)) { :root { --a: 2px; } }",
+    ":root { --a: 1px; } :root[data-motion-tier=\"none\"] { --a: 0s; }",
+    "html, body { min-height: 100%; } body { min-height: 100vh; }",
+    "@keyframes k { from { opacity: 0; } to { opacity: 1; } }",
+  ]) assert.deepEqual(ruleErrors(inspect(css, "src/design/tokens.css"), "R20"), [], css);
+});
+
+test("R21 a token tokens.css always defines takes no var() fallback (DL-01)", () => {
+  const defined = alwaysDefinedTokens('@layer tokens { :root { --a: 1px; --b: 2px; } [data-theme="light"] { --c: 3px; } @media (max-width: 9px) { :root { --d: 4px; } } }');
+  assert.deepEqual([...defined].sort(), ["--a", "--b"]);
+  const check = css => ruleErrors(inspectStylesheet(css, "src/features/demo.css", { definedTokens: defined }), "R21");
+  assert.equal(check(".x { width: var(--a, 1px); }").length, 1);
+  assert.equal(check(".x { color: var(--b, var(--a)); }").length, 1);
+  assert.equal(check(".x { width: calc(var(--a, 1px) + var(--b, 2px)); }").length, 2);
+  // Runtime and component variables, and tokens set only for a theme or a condition, keep their fallbacks.
+  assert.deepEqual(check(".x { width: var(--vx-local, var(--a)); height: var(--c, 3px); top: var(--d, 4px); }"), []);
+  // Without the token set (a single stylesheet in isolation) the rule does not run.
+  assert.deepEqual(ruleErrors(inspect(".x { width: var(--a, 1px); }"), "R21"), []);
+  assert.deepEqual(definedTokenFallbacks('canvas.style.cssText = "z-index:var(--a, 1000)";\nconst b = "var(--e, 1px)";', defined), [{ name: "--a", line: 1 }]);
+});
+
+test("R22 every declared token is read somewhere or marked @reserved (DL-01)", () => {
+  const tokensCss = [
+    ":root {",
+    "  --read: 1px;",
+    "  --chained: var(--read);",
+    "  --orphan: 2px;",
+    "  --trailing: 3px; /* @reserved: DL-05 rows. */",
+    "  --after-trailing: 4px;",
+    "  /* @reserved: DL-02 lattice. */",
+    "  --group-a: 5px;",
+    "  --group-b: 6px;",
+    "  /* Section */",
+    "  --after-group: 7px;",
+    "  --scripted: 8px;",
+    "  --transitioned: red;",
+    "  transition: --transitioned var(--read) linear;",
+    "}",
+    "/* spring-easing:start (generated) */",
+    ":root { --duration-generated: 1ms; }",
+    "/* spring-easing:end */",
+  ].join("\n");
+  const sources = [
+    { name: "src/a.css", text: ".a { width: var(--chained); }" },
+    { name: "src/a.ts", text: 'root.style.setProperty("--scripted", "1");' },
+  ];
+  const usage = tokenUsage(tokensCss, sources);
+  assert.equal(usage.declared, 10);
+  assert.deepEqual(usage.unused.map(({ name }) => name).sort(), ["--after-group", "--after-trailing", "--orphan"]);
+  assert.deepEqual(usage.unused.find(({ name }) => name === "--orphan").line, 4);
+  assert.deepEqual(usage.reserved.sort(), ["--group-a", "--group-b", "--trailing"]);
+  assert.deepEqual(usage.reservedButRead, []);
+  // A reserved token that gains a reader is reported (not failed), so the package that reads it need not edit tokens.css.
+  assert.deepEqual(tokenUsage(tokensCss, [...sources, { name: "src/b.css", text: ".b { gap: var(--group-a); }" }]).reservedButRead,
+    ["--group-a (read in src/b.css)"]);
+});
+
+test("the repository keeps one declaration per token, no dead fallbacks and no unread tokens (DL-01)", () => {
+  const result = inspectDesign(fileURLToPath(new URL("../../", import.meta.url)));
+  for (const rule of ["R20", "R21", "R22"]) assert.deepEqual(ruleErrors(result, rule), [], rule);
+  assert.ok(result.tokens.declared > 200);
+  // The pre-seeded tokens for later packages are reserved, not deleted.
+  for (const name of ["--weight-medium", "--lh-prose", "--mark-sm", "--glyph-lg", "--matrix-pitch", "--lattice-pitch-snap", "--glass-rim-inner", "--glass-blur-bar"])
+    assert.ok(result.tokens.reserved.includes(name), name);
 });

@@ -103,6 +103,7 @@
 .vx-update-dialog__notes-well .vx-markdown { max-inline-size: none; }
 
 .vx-update-dialog__notes-well:focus-visible {
+  --focus-halo-active: var(--focus-halo-inset);
   outline: var(--focus-ring);
   outline-offset: var(--focus-ring-offset-inset);
 }

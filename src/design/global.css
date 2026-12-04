@@ -8,9 +8,7 @@ body {
   min-height: 100vh;
   background: var(--world-ink);
   color: var(--text-primary);
-  font-family: var(--font-ui);
-  font-size: var(--text-body);
-  line-height: var(--leading-body);
+  font: var(--type-body);
   overflow: hidden;
   text-rendering: optimizeLegibility;
   font-optical-sizing: auto;
@@ -24,7 +22,15 @@ button:is(:disabled,[aria-disabled="true"]) { cursor: not-allowed; }
 
 button svg, a svg { flex-shrink: 0; }
 button, input, select, textarea { outline-offset: var(--focus-ring-offset); }
-:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-ring-offset); }
+/* The control focus mode (controls.css lists all three): the accent ring 2px outside the
+   box on a contrast halo, so the ring keeps 3:1 over ambient light and photos. A component
+   with its own box-shadow composes var(--focus-halo-active) into it. */
+:focus-visible {
+  --focus-halo-active: var(--focus-halo);
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+  box-shadow: var(--focus-halo-active);
+}
 /* Absolute optical stroke: a 12px icon and a 24px icon read the same weight. */
 svg.lucide { stroke-width: var(--icon-stroke); }
 svg.lucide :is(path, line, polyline, polygon, circle, rect, ellipse) { vector-effect: non-scaling-stroke; }
@@ -32,7 +38,7 @@ svg.lucide:is([width="12"], [width="14"]) { --icon-stroke: var(--icon-stroke-sma
 h1, h2, h3, h4, p, figure { margin: 0; }
 h1, h2, h3, h4, strong { overflow-wrap: anywhere; }
 :where(b, strong) { font-weight: var(--weight-strong); }
-:where(small) { font-size: var(--text-caption); line-height: inherit; }
+:where(small) { font-size: var(--text-caption); line-height: var(--lh-caption); }
 input, select, textarea {
   min-width: 0;
   min-height: var(--control-md);
@@ -50,6 +56,19 @@ input::placeholder, textarea::placeholder { color: var(--text-secondary); opacit
    control height for centering. */
 textarea { padding-block: var(--space-2); }
 input[type="checkbox"], input[type="radio"] { width: var(--check-size); height: var(--check-size); min-height: var(--check-size); flex-shrink: 0; margin: 0; padding: 0; accent-color: var(--accent-indicator); }
+/* Single focus ring on text fields: the border takes the ring colour and a
+   one-pixel ring hugs the field. Boxes, ranges and buttons keep the shared
+   outline ring. This stays an element rule in the base layer, so a primitive
+   or feature style for its own field still wins. */
+:is(input:not([type="range"], [type="checkbox"], [type="radio"], [type="color"], [type="button"], [type="submit"], [type="reset"]), select, textarea):focus {
+  border-color: var(--focus-ring-color);
+  box-shadow: var(--field-focus), var(--focus-halo-active, var(--shadow-none));
+  outline: var(--focus-ring-width) solid transparent;
+  outline-offset: var(--focus-ring-offset-inset);
+}
+:is(input:not([type="range"], [type="checkbox"], [type="radio"], [type="color"], [type="button"], [type="submit"], [type="reset"]), select, textarea):focus-visible {
+  --focus-halo-active: var(--focus-halo-field);
+}
 /*
  * Native range controls paint a white track on Windows that ignores the
  * surface tokens. Draw the track and thumb ourselves so dark, light and pink
@@ -79,8 +98,9 @@ input[type="range"]::-webkit-slider-thumb {
   background: var(--accent-indicator);
   box-shadow: var(--shadow-1);
 }
+/* A range is not a text field: no field focus shadow, only the shared ring and its halo. */
 input[type="range"]:focus { border-color: transparent; box-shadow: none; }
-input[type="range"]:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-ring-offset); }
+input[type="range"]:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-ring-offset); box-shadow: var(--focus-halo-active); }
 input[type="range"]:disabled { cursor: not-allowed; }
 input[type="color"] { padding: var(--space-1); }
 a { color: var(--accent-ink); text-underline-offset: 3px; }
@@ -98,95 +118,26 @@ a { color: var(--accent-ink); text-underline-offset: 3px; }
   white-space: nowrap;
   border: 0;
 }
-.vx-mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
-.vx-button {
-  display: inline-flex;
-  min-height: var(--control-md);
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-2);
-  padding-block: 0;
-  padding-inline: var(--space-4);
-  border: 1px solid transparent;
-  border-radius: var(--radius-pill);
-  font: var(--type-button);
-  white-space: nowrap;
-  transition: background-color var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out), transform var(--duration-spring-press) var(--ease-spring-press), box-shadow var(--duration-fast) var(--ease-out);
+@media (forced-colors: active) {
+  :is(input:not([type="range"], [type="checkbox"], [type="radio"], [type="color"], [type="button"], [type="submit"], [type="reset"]), select, textarea):focus {
+    outline-color: Highlight;
+  }
 }
-.vx-button:active:not(:disabled):not([aria-disabled="true"]) { transform: translateY(1px); }
-.vx-button--primary { background: var(--accent); color: var(--text-on-accent); box-shadow: var(--accent-edge); }
-.vx-button--primary:hover:not(:disabled):not([aria-disabled="true"]) { background: var(--accent-hover); }
-.vx-button--primary:active:not(:disabled):not([aria-disabled="true"]) { background: var(--accent-active); }
-.vx-button--secondary { background: var(--surface-control); color: var(--text-primary); border-color: var(--border-control); box-shadow: var(--edge-light); }
-.vx-button--secondary:hover:not(:disabled):not([aria-disabled="true"]) { background: var(--surface-control-hover); border-color: color-mix(in oklab, var(--text-primary) 36%, transparent); }
-.vx-button--secondary:active:not(:disabled):not([aria-disabled="true"]) { box-shadow: none; }
-.vx-button--ghost { background: transparent; color: var(--text-secondary); }
-.vx-button--ghost:hover:not(:disabled):not([aria-disabled="true"]) { background: var(--fill-hover); color: var(--text-primary); }
-.vx-button--tone-danger { color: var(--danger); }
-.vx-button--tone-danger.vx-button--primary { background: var(--danger-fill); color: var(--text-on-danger); border-color: transparent; box-shadow: none; }
-.vx-button--tone-danger.vx-button--primary:hover:not(:disabled):not([aria-disabled="true"]) { background: var(--danger-fill-hover); }
-.vx-button:is(:disabled,[aria-disabled="true"]) { opacity: var(--opacity-disabled); }
-/* A disabled primary is a neutral slot, not a translucent call to action. */
-.vx-button--primary:is(:disabled,[aria-disabled="true"]) { opacity: 1; background: var(--fill-selected); border-color: var(--border-subtle); color: var(--text-tertiary); box-shadow: none; }
-.vx-button--primary:is(:disabled,[aria-disabled="true"]):hover { background: var(--fill-selected); }
-.vx-button__icon { display: inline-flex; align-items: center; }
-.vx-dialog {
-  width: min(var(--dialog-width), calc(100vw - var(--space-6)));
-  max-height: min(760px, calc(100vh - var(--space-7)));
-  padding: var(--space-5);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-lg);
-  background: var(--surface-overlay);
-  color: var(--text-primary);
-  box-shadow: var(--shadow-5);
-}
-.vx-dialog::backdrop { background: var(--scrim-soft); backdrop-filter: blur(12px); }
-.vx-dialog__header { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-4); }
-.vx-dialog__header h2 { margin: 0; font: var(--type-title); }
-/* The heading takes initial focus for screen readers; it is not interactive. */
-.vx-dialog__header h2:focus { outline: none; }
-.vx-dialog__header p { margin: var(--space-2) 0 0; color: var(--text-secondary); font: var(--type-body); }
-.vx-dialog__body { margin-top: var(--space-5); overflow: auto; }
-.vx-dialog__footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-2); margin-top: var(--space-5); }
-.vx-field { display: grid; gap: var(--space-2); }
-.vx-field > label { font: var(--type-label); color: var(--text-primary); }
-.vx-field > p { margin: 0; color: var(--text-tertiary); font: var(--type-meta); }
-.vx-field > p[role="alert"] { color: var(--danger); }
-.vx-field input:not([type="checkbox"], [type="radio"]), .vx-field select, .vx-field textarea { width: 100%; }
-/* Single focus ring: the border takes the accent and the ring hugs the field. */
-input:focus, select:focus, textarea:focus { border-color: var(--accent-indicator); box-shadow: var(--field-focus); outline: 2px solid transparent; outline-offset: -2px; }
-.vx-empty { display: grid; justify-items: start; gap: var(--space-3); padding: var(--space-6) 0; }
-.vx-empty__icon { color: var(--text-tertiary); }
-.vx-empty h2 { margin: 0; font: var(--type-section); }
-.vx-empty p { max-width: var(--measure-short); margin: 0; color: var(--text-secondary); font: var(--type-body); }
-.vx-empty__action { margin-top: var(--space-1); }
-.vx-empty__actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
-.vx-empty--panel, .vx-empty[data-variant="panel"] { justify-items: center; text-align: center; padding: var(--space-7) var(--space-6); border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); background: var(--surface-panel); }
-.vx-empty--panel p, .vx-empty[data-variant="panel"] p { text-wrap: pretty; }
-.vx-empty--inline, .vx-empty[data-variant="inline"] { gap: var(--space-1); padding: var(--space-3) 0; }
-.vx-empty--inline h2, .vx-empty[data-variant="inline"] h2 { font: var(--type-body-strong); color: var(--text-secondary); }
-.vx-empty--inline p, .vx-empty[data-variant="inline"] p { font: var(--type-meta); color: var(--text-tertiary); }
-.vx-toast {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  max-width: min(520px, calc(100vw - var(--space-6)));
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
-  background: var(--surface-overlay);
-  color: var(--text-primary);
-  box-shadow: var(--shadow-3);
-  font: var(--type-body);
-}
-.vx-toast__icon { display: inline-flex; flex: none; }
-.vx-toast__body { flex: 1 1 auto; min-width: 0; color: var(--text-primary); overflow-wrap: anywhere; }
-/* The legacy ToastRegion renders an unclassed message span; keep it flexible. */
-.vx-toast > span:not([class]) { flex: 1 1 auto; min-width: 0; }
 }
 @layer overrides {
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { scroll-behavior: auto !important; transition-duration: 0s !important; animation-duration: 0s !important; animation-iteration-count: 1 !important; }
+/* The single motion fallback: the none tier (reduced motion, high contrast)
+   finishes every transition and animation at once. Scroll-driven animations
+   keep their own explicit `animation: none`, because a zero duration does not
+   stop a scroll timeline. */
+:root[data-motion-tier="none"],
+:root[data-motion-tier="none"] *,
+:root[data-motion-tier="none"] *::before,
+:root[data-motion-tier="none"] *::after,
+:root[data-motion-tier="none"] *::backdrop {
+  scroll-behavior: auto !important;
+  transition-duration: 0s !important;
+  animation-duration: 0s !important;
+  animation-iteration-count: 1 !important;
 }
 @media (forced-colors: active) {
  .vx-select__chevron, .vx-select__button > svg, .vx-window-chrome__brand svg, .vx-floating-nav__item > svg, .vx-discover-search > svg { forced-color-adjust: auto; color: CanvasText; }

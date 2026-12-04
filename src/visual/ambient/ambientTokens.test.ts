@@ -152,7 +152,8 @@ describe("ambient light above the light horizon ridge", () => {
     const statics = ambientRules.filter((rule) => rule.selector === ".vx-ambient__static")
       .flatMap((rule) => rule.declarations).filter(([name]) => name === "background").map(([, value]) => value);
     expect(statics.length).toBeGreaterThanOrEqual(2);
-    for (const value of statics) expect(value).toContain("ellipse 62% 54% at var(--ambient-anchor-1, 78% 24%)");
+    // DL-01 token hygiene: the anchor token is always defined, so it carries no fallback.
+    for (const value of statics) expect(value).toContain("ellipse 62% 54% at var(--ambient-anchor-1)");
   });
 
   it("keeps the light fields inside WP-01's 18-28% washes at the default intensity", () => {

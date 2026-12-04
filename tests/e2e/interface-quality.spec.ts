@@ -301,7 +301,7 @@ nativeTest("R2-27 create-dialog segmented tracks fit their actual option content
   for (const track of tracks) { expect(track.fill).toBe("false"); expect(Math.abs(track.width - track.contentWidth - track.insets)).toBeLessThanOrEqual(1); }
 });
 
-nativeTest("R2-16/21 small counts use meta typography and resource titles inherit line spacing", async ({ page }, info) => {
+nativeTest("R2-16/21 small counts use meta typography and resource titles keep whole-pixel line spacing", async ({ page }, info) => {
   await page.setViewportSize({ width: 1440, height: 930 });
   await prepare(page, { stress: true });
   await navigate(page, "multiplayer");
@@ -336,14 +336,16 @@ nativeTest("R2-16/21 small counts use meta typography and resource titles inheri
   const resource = await title.evaluate(element => {
     const style = getComputedStyle(element), parent = getComputedStyle(element.parentElement!);
     return { fontSize: style.fontSize, lineHeight: style.lineHeight, family: style.fontFamily,
-      parentFontSize: parent.fontSize, parentLineHeight: parent.lineHeight, parentFamily: parent.fontFamily };
+      parentFontSize: parent.fontSize, parentLineHeight: parent.lineHeight, parentFamily: parent.fontFamily,
+      step: getComputedStyle(document.documentElement).getPropertyValue("--lh-control").trim() };
   });
   await evidence(page, info, "typography-contract", { count, resource });
   expect.soft(resource.family).toBe(resource.parentFamily);
-  expect.soft(Number.isFinite(parseFloat(resource.lineHeight))).toBe(true);
-  expect.soft(parseFloat(resource.lineHeight)).toBeCloseTo(
-    parseFloat(resource.fontSize) * parseFloat(resource.parentLineHeight) / parseFloat(resource.parentFontSize), 5,
-  );
+  // DL-01: line heights are whole pixels. The title takes the body-strong
+  // composite's step instead of scaling the row's ratio.
+  expect.soft(resource.fontSize).toBe(resource.parentFontSize);
+  expect.soft(Number.isInteger(parseFloat(resource.lineHeight))).toBe(true);
+  expect.soft(resource.lineHeight).toBe(resource.step);
 });
 
 nativeTest("R2-09 forced colors retain field boundaries and system-colored chevrons on four pages", async ({ page }, info) => {

@@ -36,7 +36,7 @@
   background: var(--info-soft);
   color: var(--text-primary);
   font-size: var(--text-caption);
-  line-height: var(--leading-body);
+  line-height: var(--lh-caption);
 }
 
 .vx-assistant-bar {
@@ -105,7 +105,7 @@
   gap: var(--space-3);
   color: var(--text-secondary);
   font-size: var(--text-body);
-  line-height: var(--leading-body);
+  line-height: var(--lh-body);
 }
 
 .vx-assistant-empty p {
@@ -144,7 +144,7 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   font-size: var(--text-body);
-  line-height: var(--leading-body);
+  line-height: var(--lh-body);
   color: var(--text-primary);
 }
 
@@ -168,6 +168,7 @@
   background: var(--fill-hover);
   color: var(--text-secondary);
   font-size: var(--text-caption);
+  line-height: var(--lh-caption);
   justify-self: start;
 }
 
@@ -204,6 +205,7 @@
   flex: none;
   margin: 0;
   font-size: var(--text-caption);
+  line-height: var(--lh-caption);
   color: var(--text-secondary);
 }
 
@@ -242,6 +244,7 @@
   gap: var(--space-1);
   margin: 0;
   font-size: var(--text-caption);
+  line-height: var(--lh-caption);
 }
 
 .vx-assistant-approval__args > div {
@@ -268,11 +271,16 @@
   overflow-x: auto;
   font-family: var(--font-mono);
   font-size: var(--text-caption);
+  line-height: var(--lh-caption);
   color: var(--text-secondary);
 }
 
 .vx-assistant-approval h3:focus {
   outline: none;
+}
+/* The heading hands the focus halo to the card along with the ring. */
+.vx-assistant-approval h3:focus-visible {
+  --focus-halo-active: var(--shadow-none);
 }
 
 /* The heading is focusable for screen readers but not interactive, so the card
@@ -298,6 +306,7 @@
   align-items: center;
   gap: var(--space-1);
   font-size: var(--text-caption);
+  line-height: var(--lh-caption);
   color: var(--text-primary);
   cursor: pointer;
 }
@@ -325,6 +334,7 @@
 
 .vx-assistant-approval__details dt {
   font-size: var(--text-caption);
+  line-height: var(--lh-caption);
   color: var(--text-secondary);
 }
 
@@ -348,6 +358,7 @@
   border: 1px solid var(--warning-border);
   border-radius: var(--radius-sm);
   font-size: var(--text-caption);
+  line-height: var(--lh-caption);
   font-weight: var(--weight-regular);
   color: var(--warning);
 }
@@ -370,6 +381,7 @@
 
 .vx-assistant-approval__technical {
   font-size: var(--text-caption);
+  line-height: var(--lh-caption);
   color: var(--text-secondary);
 }
 
@@ -417,7 +429,7 @@
 
 .vx-assistant-composer textarea:focus-visible {
   border-color: var(--accent-indicator);
-  box-shadow: var(--field-focus);
+  box-shadow: var(--field-focus), var(--focus-halo-active, var(--shadow-none));
   outline: 2px solid transparent;
   outline-offset: -2px;
 }

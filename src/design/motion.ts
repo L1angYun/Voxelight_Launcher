@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 export type MotionTier = "full" | "fade" | "none";
 export const MOTION = {
-  duration: { exit: .08, enter: .18, content: .14, slow: .24, menuEnter: .14, menuExit: .08 },
+  // themeWave is the light/dark View Transition (the calmer 240 ms wave); ambient is the Lite
+  // palette cross-fade. The CSS --duration-* tokens are generated from this table.
+  duration: { exit: .08, enter: .18, content: .14, slow: .24, themeWave: .24, highlight: 1.5, ambient: .45 },
   delay: { characterMs: 80, loadingMs: 150, cancelGuardMs: 250, characterIdleMs: 1500 },
   overture: { flashStrength: 1.1, decayMs: 450, maxMs: 1400 },
   world: { frontStart: 30, thawMs: 1000, thawMinMs: 300, bandCells: 1.5 },
@@ -30,7 +32,7 @@ export const MOTION = {
   easeExit: [.4, 0, 1, 1] as const,
   easeInOut: [.45, 0, .55, 1] as const,
   page: { enterOffset: 10, exitOffset: 6 },
-  menu: { offset: 4, scale: .97 },
+  overlay: { offset: 8, scale: .98, menuOffset: 4, menuScale: .97 },
   toast: { offset: 8, dwellMs: 5000, errorDwellMs: 11000 },
   lens: {
     x: { stiffness: 340, damping: 30, pressedDamping: 34 },

@@ -32,8 +32,8 @@
   border: 1px solid transparent;
   background: transparent;
   box-shadow: var(--vx-lens-shadow);
-  -webkit-backdrop-filter: blur(8px) saturate(var(--glass-saturate, 1.65));
-  backdrop-filter: blur(8px) saturate(var(--glass-saturate, 1.65));
+  -webkit-backdrop-filter: blur(8px) saturate(var(--glass-saturate));
+  backdrop-filter: blur(8px) saturate(var(--glass-saturate));
 }
 .vx-glass-surface::before {
   content: "";
@@ -43,8 +43,8 @@
   pointer-events: none;
   border-radius: var(--vx-glass-radius, var(--radius-md));
   background:
-    linear-gradient(155deg, var(--glass-sheen-top, transparent) 0%, transparent 46%, var(--glass-sheen-bottom, transparent) 100%),
-    color-mix(in oklab, var(--glass-tint-color, var(--surface-panel)) calc(var(--vx-glass-tint, .24) * 100%), transparent);
+    linear-gradient(155deg, var(--glass-sheen-top) 0%, transparent 46%, var(--glass-sheen-bottom) 100%),
+    color-mix(in oklab, var(--glass-tint-color) calc(var(--vx-glass-tint, .24) * 100%), transparent);
   box-shadow: var(--glass-rim-highlight);
 }
 .vx-lens-reflection {
@@ -72,12 +72,12 @@
 .vx-glass-provider[data-glass-mode="lite"] .vx-glass-surface {
   border-color: color-mix(in srgb, var(--text-primary) 16%, transparent);
   box-shadow: var(--glass-edge);
-  -webkit-backdrop-filter: blur(8px) saturate(var(--glass-saturate, 1.65));
-  backdrop-filter: blur(8px) saturate(var(--glass-saturate, 1.65));
+  -webkit-backdrop-filter: blur(8px) saturate(var(--glass-saturate));
+  backdrop-filter: blur(8px) saturate(var(--glass-saturate));
 }
 [data-glass-mode="full"] .vx-glass-surface[data-glass-refraction="curvature"] {
-  -webkit-backdrop-filter: blur(var(--vx-lens-blur)) saturate(var(--glass-saturate, 1.65)) var(--vx-glass-refraction);
-  backdrop-filter: blur(var(--vx-lens-blur)) saturate(var(--glass-saturate, 1.65)) var(--vx-glass-refraction);
+  -webkit-backdrop-filter: blur(var(--vx-lens-blur)) saturate(var(--glass-saturate)) var(--vx-glass-refraction);
+  backdrop-filter: blur(var(--vx-lens-blur)) saturate(var(--glass-saturate)) var(--vx-glass-refraction);
 }
 }
 @layer overrides {

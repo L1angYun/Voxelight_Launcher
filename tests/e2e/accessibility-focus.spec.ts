@@ -64,15 +64,23 @@ function readKeyboardStation() {
   // R9 spec §3.2 single field ring: "0 0 0 1px <indicator>" computes as "<color> 0px 0px 0px 1px".
   // A ring layer is a solid spread: no offset and no blur. The library sort menu
   // draws its inner ring pixel with an inset layer of that kind instead of a border.
-  // Every layer is counted, parsed or not, so a second halo or spread layer
-  // (or one this parser cannot read) breaks the single ring.
+  // Every layer is counted, parsed or not, so a second spread layer (or one this
+  // parser cannot read) breaks the single ring. DL-01: the one exception is the
+  // focus halo, the contrast mat in --focus-halo-color that runs 1px past the ring;
+  // it is counted on its own.
+  const haloProbe = document.createElement("span"); haloProbe.style.color = "var(--focus-halo-color)";
+  document.body.append(haloProbe);
+  const haloRgba = rgba(getComputedStyle(haloProbe).color); haloProbe.remove();
   const shadowSource = !ownerCss || ownerCss.boxShadow === "none" ? [] : ownerCss.boxShadow.split(/,(?![^(]*\))/);
   const shadowLayers = shadowSource
     .map(layer => /^(.+?) (-?\d+(?:\.\d+)?)px (-?\d+(?:\.\d+)?)px (\d+(?:\.\d+)?)px (-?\d+(?:\.\d+)?)px( inset)?$/.exec(layer.trim()))
     .flatMap(match => match ? [{ color: match[1], x: Number(match[2]), y: Number(match[3]), blur: Number(match[4]),
       spread: Number(match[5]), inset: Boolean(match[6]) }] : []);
-  const ringLayer = (inset: boolean) => shadowLayers.find(layer => layer.inset === inset
-    && layer.x === 0 && layer.y === 0 && layer.blur === 0 && layer.spread > 0) ?? null;
+  const solidSpread = (layer: (typeof shadowLayers)[number]) => layer.x === 0 && layer.y === 0 && layer.blur === 0 && layer.spread > 0;
+  const haloLayers = shadowLayers.filter(layer => !layer.inset && solidSpread(layer)
+    && rgba(layer.color).every((channel, index) => channel === haloRgba[index]));
+  const ringLayer = (inset: boolean) => shadowLayers.find(layer => layer.inset === inset && solidSpread(layer)
+    && !haloLayers.includes(layer)) ?? null;
   const fieldRing = ringLayer(false), insetRing = ringLayer(true);
   return { at: performance.now(), tag: active?.tagName, id: active?.id, className: active?.className,
     label: active?.getAttribute("aria-label"), text: active?.textContent?.trim().slice(0, 120),
@@ -87,7 +95,7 @@ function readKeyboardStation() {
     ownerBoxShadow: ownerCss?.boxShadow, fieldRingRgba: fieldRing ? rgba(fieldRing.color) : null,
     fieldRingSpread: fieldRing ? fieldRing.spread : null,
     insetRingRgba: insetRing ? rgba(insetRing.color) : null, insetRingSpread: insetRing ? insetRing.spread : null,
-    shadowLayerCount: shadowSource.length,
+    shadowLayerCount: shadowSource.length, haloLayerCount: haloLayers.length, haloSpread: haloLayers[0]?.spread ?? null,
     ownerRadius: ownerCss ? parseFloat(ownerCss.borderTopLeftRadius) || 0 : 0,
     ownerVisible: (owner as HTMLElement | null)?.checkVisibility({ opacityProperty: true, visibilityProperty: true }),
     bounds: owner?.getBoundingClientRect().toJSON(), indicatorColor, indicatorRgba: rgba(indicatorColor),
@@ -217,9 +225,12 @@ async function tabTo(page: Page, target: Locator, evidence?: { info: TestInfo; p
           expect.soft(sample.fieldRingRgba, name + " single ring shadow").toEqual(sample.indicatorRgba);
           expect.soft(sample.fieldRingSpread, name + " single ring shadow").toBe(1);
           // Nothing else may be layered on the ring: only the outer spread, and
-          // the inset edge when there is no border.
-          expect.soft(sample.shadowLayerCount, name + " single ring shadow layers")
+          // the inset edge when there is no border. DL-01 adds at most one focus
+          // halo outside it, exactly 1px past the ring.
+          expect.soft(sample.shadowLayerCount - sample.haloLayerCount, name + " single ring shadow layers")
             .toBe(1 + (sample.ownerBorderWidth === "0px" ? 1 : 0));
+          expect.soft(sample.haloLayerCount, name + " focus halo layers").toBeLessThanOrEqual(1);
+          if (sample.haloLayerCount) expect.soft(sample.haloSpread, name + " focus halo spread").toBe(sample.fieldRingSpread! + 1);
         } else expect.soft(sample.ownerOutlineRgba, name + " visible CSS outline").toEqual(sample.indicatorRgba);
       }
       // A flat select surface and the version well paint only a field ring, so
@@ -259,8 +270,10 @@ async function outline(owner: Locator) {
     const rgba = [...context.getImageData(0, 0, 1, 1).data], rgb = rgba.slice(0, 3);
     context.fillStyle = indicatorColor; context.fillRect(0, 0, 1, 1);
     const indicatorRgba = [...context.getImageData(0, 0, 1, 1).data];
-    const fieldRing = /^(rgba?\([^)]*\)) 0px 0px 0px (\d+(?:\.\d+)?)px$/.exec(style.boxShadow);
+    // The field ring is the first layer; DL-01 may follow it with the focus halo alone.
+    const fieldRing = /^(rgba?\([^)]*\)) 0px 0px 0px (\d+(?:\.\d+)?)px(?:, rgba?\([^)]*\) 0px 0px 0px (\d+(?:\.\d+)?)px)?$/.exec(style.boxShadow);
     return { outlineColor: style.outlineColor, outlineStyle: style.outlineStyle,
+      fieldHaloSpread: fieldRing?.[3] ? parseFloat(fieldRing[3]) : null,
       outlineWidth: style.outlineWidth, outlineOffset: style.outlineOffset,
       rgb, rgba, indicatorColor, indicatorRgb: indicatorRgba.slice(0, 3), indicatorRgba,
       borderColor: style.borderTopColor, borderWidth: style.borderTopWidth, boxShadow: style.boxShadow,
@@ -298,6 +311,8 @@ async function inspectFocus(page: Page, owner: Locator, kind: "global" | "input"
     expect.soft(sample.borderWidth, name).toBe("1px");
     expect.soft(sample.fieldRingColor, `${name} field ring resolves indicator`).toBe(sample.indicatorColor);
     expect.soft(sample.fieldRingSpread, `${name} field ring spread`).toBe(1);
+    // DL-01 field focus mode: the halo, when drawn, runs 1px past the ring.
+    if (sample.fieldHaloSpread !== null) expect.soft(sample.fieldHaloSpread, `${name} focus halo spread`).toBe(2);
   } else {
     expect.soft(sample.outlineColor, `${name} resolves indicator`).toBe(sample.indicatorColor);
     expect.soft(sample.rgb, name).toEqual(sample.indicatorRgb);

@@ -34,6 +34,7 @@ import { StorageRecoveryNotice } from "./StorageRecoveryNotice";
 import { PageErrorBoundary } from "./PageErrorBoundary";
 import { MOTION, pageVariants } from "../design/motion";
 import { useMotionTier } from "../design/useMotionTier";
+import { useUiFontsReady } from "../design/uiFonts";
 import { navigationRegistry } from "./registry";
 import { useShortcuts, shortcutPages } from "./useShortcuts";
 import { ShortcutHelp } from "./ShortcutHelp";
@@ -129,7 +130,10 @@ function AppShellContent() {
   const [homeCommitted, setHomeCommitted] = useState(false);
   const [homeAnchorFrame, setHomeAnchorFrame] = useState(false);
   const [worldWaitExpired, setWorldWaitExpired] = useState(false);
-  const shellReady = appearanceResolved && (bootstrapped || Boolean(bootstrapFailed));
+  // DL-01: the first non-intro reveal waits for the two MiSans faces (300 ms at most). The
+  // intro covers the shell while they load, and a shell once shown never waits again.
+  const uiFontsReady = useUiFontsReady();
+  const [shellShown, setShellShown] = useState(false);
   const introExpected = bootstrapped && predictColdIntroEligible({
     page: page === "home" ? "home" : "content",
     phase: world.phase,
@@ -139,6 +143,8 @@ function AppShellContent() {
     highContrast,
     customBackgroundShown,
   });
+  const shellReady = appearanceResolved && (bootstrapped || Boolean(bootstrapFailed))
+    && (uiFontsReady || introExpected || shellShown);
   const scenicAllowed = page === "home" && effects !== "lite" && !highContrast && !customBackgroundShown && world.phase === "idle" && introStage === "off";
   const scenicActive = scenicMode && scenicAllowed;
   const pageRef = useRef(page);
@@ -251,6 +257,10 @@ function AppShellContent() {
   }, [tourAfterScenicExit]);
 
   const worldExpectedWithoutIntro = page === "home" && bootstrapped && !introExpected && effects === "full" && !reducedMotion && !highContrast && !customBackgroundShown;
+
+  useEffect(() => {
+    if (shellReady) setShellShown(true);
+  }, [shellReady]);
 
   useEffect(() => {
     if (!bootstrapped && !bootstrapFailed) return;

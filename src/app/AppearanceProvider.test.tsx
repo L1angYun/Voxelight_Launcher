@@ -149,6 +149,62 @@ describe("appearance and accessibility preferences", () => {
     expect(resolveEffects({ effects: "full", reducedMotion: false }).ambientMotion).toBe(true);
   });
 
+  it("writes the one motion tier the CSS keys off on <html> and follows live preference changes", () => {
+    const root = document.documentElement;
+    const full: Config = { ...defaults, theme: "dark", effects: "full" };
+    render(full, systemAppearance);
+    expect(root.dataset.motionTier).toBe("full");
+    render({ ...full, effects: "lite" }, systemAppearance);
+    expect(root.dataset.motionTier).toBe("fade");
+    render(full, { ...systemAppearance, advancedEffectsEnabled: false });
+    expect(root.dataset.motionTier).toBe("fade");
+    render(full, { ...systemAppearance, animationsEnabled: false });
+    expect(root.dataset.motionTier).toBe("none");
+    render(full, systemAppearance);
+    expect(root.dataset.motionTier).toBe("full");
+    for (const query of ["(prefers-contrast: more)", "(prefers-reduced-motion: reduce)"]) {
+      act(() => {
+        mediaMatches[query] = true;
+        mediaListeners.get(query)?.forEach((listener) => listener());
+      });
+      expect(root.dataset.motionTier, query).toBe("none");
+      act(() => {
+        mediaMatches[query] = false;
+        mediaListeners.get(query)?.forEach((listener) => listener());
+      });
+      expect(root.dataset.motionTier, query).toBe("full");
+    }
+  });
+
+  it("writes --dpr once and again only when the display scale changes (DL-01)", () => {
+    const html = document.documentElement;
+    const original = Object.getOwnPropertyDescriptor(window, "devicePixelRatio");
+    let ratio = 1.25;
+    Object.defineProperty(window, "devicePixelRatio", { configurable: true, get: () => ratio });
+    const setProperty = vi.spyOn(html.style, "setProperty");
+    const dprWrites = () => setProperty.mock.calls.filter(([name]) => name === "--dpr").map(([, value]) => value);
+    try {
+      render({ ...defaults, theme: "dark" }, systemAppearance);
+      expect(html.style.getPropertyValue("--dpr")).toBe("1.25");
+      expect(mediaListeners.get("(resolution: 1.25dppx)")?.size).toBe(1);
+      // A re-render (theme, accent, effects) does not write it again.
+      render({ ...defaults, theme: "light" }, systemAppearance);
+      expect(dprWrites()).toEqual(["1.25"]);
+
+      // Moving to a 150% display: the 1.25dppx query stops matching and the listener moves on.
+      ratio = 1.5;
+      act(() => { [...mediaListeners.get("(resolution: 1.25dppx)")!].forEach((listener) => listener()); });
+      expect(html.style.getPropertyValue("--dpr")).toBe("1.5");
+      expect(dprWrites()).toEqual(["1.25", "1.5"]);
+      expect(mediaListeners.get("(resolution: 1.25dppx)")?.size).toBe(0);
+      expect(mediaListeners.get("(resolution: 1.5dppx)")?.size).toBe(1);
+    } finally {
+      if (original) Object.defineProperty(window, "devicePixelRatio", original);
+      else delete (window as { devicePixelRatio?: number }).devicePixelRatio;
+      html.style.removeProperty("--dpr");
+    }
+  });
+
   it("resolves system theme, system accent, and native accessibility flags", () => {
     const config: Config = {
       ...defaults,

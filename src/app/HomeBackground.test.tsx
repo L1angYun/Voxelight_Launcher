@@ -710,8 +710,9 @@ describe("home-background styles", () => {
     expect(background).toContain("--background-dim");
 
     const imageDecls = declarationsFor(".vx-app-background__image");
-    expect(imageDecls.filter?.[0]).toContain("calc(var(--background-blur-px, 8) * 1px)");
-    expect(imageDecls.transform?.[0]).toContain("scale(calc(1 + var(--background-blur-px, 8) / 400))");
+    // DL-01 token hygiene: --background-blur-px is always defined, so it carries no fallback.
+    expect(imageDecls.filter?.[0]).toContain("calc(var(--background-blur-px) * 1px)");
+    expect(imageDecls.transform?.[0]).toContain("scale(calc(1 + var(--background-blur-px) / 400))");
 
     const chrome = declarationsFor(
       '.vx-app-body:has(> .vx-app-background[data-visible="true"]) .vx-window-chrome__bar',

@@ -21,8 +21,9 @@ describe("select trigger spacing", () => {
     // text width when its icon column grows from 18px to ICON.lg (20px).
     const trigger = declarations(".vx-select__button");
     expect(trigger).toMatch(/(?:^|[;\s])gap:\s*var\(--gap-related\);/);
-    expect(trigger).toMatch(/grid-template-columns:\s*minmax\(0,1fr\) var\(--icon-md, 16px\);/);
+    // DL-01 token hygiene: the icon tokens are always defined, so they carry no fallback.
+    expect(trigger).toMatch(/grid-template-columns:\s*minmax\(0,1fr\) var\(--icon-md\);/);
     expect(declarations('.vx-select__button[data-has-icon="true"]'))
-      .toMatch(/grid-template-columns:\s*var\(--icon-lg, 20px\) minmax\(0,1fr\) var\(--icon-md, 16px\);/);
+      .toMatch(/grid-template-columns:\s*var\(--icon-lg\) minmax\(0,1fr\) var\(--icon-md\);/);
   });
 });

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import {
@@ -81,7 +81,7 @@ function InstanceManageMenu({ label, title, removeLabel, onRemove, deleteLabel, 
   };
   useEffect(() => {
     if (open || !mounted) return;
-    const duration = motionDuration(tier, "menuExit") * 1000;
+    const duration = motionDuration(tier, "exit") * 1000;
     if (!duration) { setMounted(false); return; }
     const timeout = window.setTimeout(() => setMounted(false), duration);
     return () => window.clearTimeout(timeout);
@@ -140,8 +140,7 @@ function InstanceManageMenu({ label, title, removeLabel, onRemove, deleteLabel, 
     {mounted && portalRoot ? createPortal(<div ref={popupRef} id={id} popover="manual" className="vx-detail-manage__popover"
       data-open={open} inert={!open || undefined} aria-hidden={!open || undefined}
       style={{ position: "fixed", opacity: 1, left: placement?.left ?? 16, top: placement?.top ?? 16, width: placement?.width ?? 168,
-        maxHeight: placement?.maxHeight, visibility: placement ? "visible" : "hidden",
-        "--menu-enter": `${motionDuration(tier, "menuEnter")}s`, "--menu-exit": `${motionDuration(tier, "menuExit")}s` } as CSSProperties}
+        maxHeight: placement?.maxHeight, visibility: placement ? "visible" : "hidden" }}
       onKeyDown={(event) => {
         if (event.key !== "Tab") return;
         event.preventDefault();

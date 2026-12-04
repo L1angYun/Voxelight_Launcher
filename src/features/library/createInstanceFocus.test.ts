@@ -4,8 +4,9 @@ import { parse, type AtRule, type Node } from "postcss";
 import { describe, expect, it } from "vitest";
 
 // R9 ui-language-spec §3.2 single field ring: an indicator border, a 1px
-// --field-focus spread, and a transparent 2px outline inset by 2px. Box shadows
-// disappear in forced colors; the transparent outline is what stays visible.
+// --field-focus spread on the field-mode contrast halo (DL-01), and a transparent
+// 2px outline inset by 2px. Box shadows disappear in forced colors; the
+// transparent outline is what stays visible.
 // jsdom cannot paint :focus-visible, so the declared rules are checked here.
 function focusRule(file: string, selector: string) {
   const found: Record<string, string>[] = [];
@@ -28,7 +29,7 @@ describe("single field focus ring", () => {
   ])("%s keeps the forced-colors fallback outline on the painted ring", (file, selector) => {
     const ring = focusRule(file, selector);
     expect(ring["border-color"]).toBe("var(--accent-indicator)");
-    expect(ring["box-shadow"]).toMatch(/^var\(--field-focus(?:, 0 0 0 1px var\(--accent-indicator\))?\)$/);
+    expect(ring["box-shadow"]).toBe("var(--field-focus), var(--focus-halo-field)");
     expect(ring.outline).toBe("2px solid transparent");
     expect(ring["outline-offset"]).toMatch(/^var\(--focus-ring-offset-inset(?:, -2px)?\)$/);
   });

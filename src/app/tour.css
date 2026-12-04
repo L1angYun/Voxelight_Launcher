@@ -50,6 +50,8 @@
   box-shadow: var(--edge-light), inset 0 -1px 0 var(--border-subtle);
   color: var(--text-primary);
   font: var(--type-caption-strong);
+  /* A Latin key label keeps the Latin leading under the CJK caption. */
+  line-height: var(--lh-code);
   font-variant-numeric: tabular-nums;
   text-align: center;
 }
@@ -96,7 +98,7 @@
 .vx-tour__card:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-ring-offset); }
 /* Opening the card moves focus to its title for screen readers; the title is
    not an interactive control, so it draws no ring. */
-.vx-tour__heading:focus { outline: none; }
+.vx-tour__heading:focus { outline: none; --focus-halo-active: var(--shadow-none); }
 
 .vx-tour__head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
 .vx-oobe__brand { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }

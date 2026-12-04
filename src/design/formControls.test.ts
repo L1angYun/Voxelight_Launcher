@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 describe("form layout rules", () => {
   it("never stretches checkboxes or radios when fields fill a form", () => {
     const offenders: string[] = [];
-    for (const file of ["src/design/surfaces.css", "src/design/global.css"]) {
+    for (const file of ["src/design/surfaces.css", "src/design/global.css", "src/design/controls.css"]) {
       parse(readFileSync(file, "utf8")).walkRules((rule) => {
         const stretches = rule.nodes.some((node) => node.type === "decl" && node.prop === "width" && node.value === "100%");
         if (!stretches) return;
@@ -39,8 +39,13 @@ function rulesFor(file: string, selector: string): Context[] {
   });
   return found;
 }
-const base = (selector: string) => Object.assign({}, ...rulesFor("src/design/global.css", selector)
+const outsideMedia = (file: string, selector: string) => Object.assign({}, ...rulesFor(file, selector)
   .filter((rule) => !rule.media).map((rule) => rule.declarations)) as Record<string, string>;
+// Element resets live in global.css; the .vx- primitives moved out of the base
+// layer into controls.css and overlays.css (DL-01, cascade-layer fix).
+const base = (selector: string) => outsideMedia("src/design/global.css", selector);
+const controls = (selector: string) => outsideMedia("src/design/controls.css", selector);
+const overlays = (selector: string) => outsideMedia("src/design/overlays.css", selector);
 
 describe("shared field states", () => {
   it("dims every disabled field, including checkboxes and radios", () => {
@@ -62,10 +67,10 @@ describe("shared field states", () => {
   });
 
   it("sets IPs, ports and latency in the mono face with tabular figures", () => {
-    expect(base(".vx-mono")).toEqual({ "font-family": "var(--font-mono)", "font-variant-numeric": "tabular-nums" });
+    expect(controls(".vx-mono")).toEqual({ "font-family": "var(--font-mono)", "font-variant-numeric": "tabular-nums" });
   });
 
   it("keeps the dialog heading free of a focus ring when it takes initial focus", () => {
-    expect(base(".vx-dialog__header h2:focus").outline).toBe("none");
+    expect(overlays(".vx-dialog__header h2:focus")).toMatchObject({ outline: "none", "box-shadow": "none" });
   });
 });

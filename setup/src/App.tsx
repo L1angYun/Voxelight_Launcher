@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { I18nextProvider, useTranslation } from "react-i18next";
 import { buildAccentScale } from "../../src/design/accent";
+import { resolveMotionTier } from "../../src/design/motion";
 import { installFolderFromPicked } from "./browsePath";
 import { focusHeading } from "./focusHeading";
 import { createSetupI18n, resolveSetupLocale } from "./i18n";
@@ -136,7 +137,10 @@ function SetupShell({
     root.dataset.reducedMotion = String(reducedMotion);
     root.dataset.reducedTransparency = String(reducedTransparency);
     root.dataset.highContrast = String(highContrast);
-    root.dataset.effects = reducedMotion || reducedTransparency ? "lite" : "full";
+    const effects = reducedMotion || reducedTransparency ? "lite" : "full";
+    root.dataset.effects = effects;
+    // The shared tokens key every motion tier off this one attribute (DL-01).
+    root.dataset.motionTier = resolveMotionTier({ effects, reducedMotion, reducedTransparency, highContrast }).tier;
     root.style.setProperty("--accent", accentScale.base);
     root.style.setProperty("--accent-hover", accentScale.hover);
     root.style.setProperty("--accent-active", accentScale.active);

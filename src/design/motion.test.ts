@@ -2,6 +2,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parse, type AtRule, type Rule } from "postcss";
 import { describe, expect, it } from "vitest";
 import { MOTION, resolveMotionTier, pageVariants, motionDuration, identityTransition, sectionTransition } from "./motion";
 
@@ -15,15 +16,18 @@ interface SpringTokenCurve {
   peak: number;
   values: number[];
 }
+type MotionTimings = Record<string, string>;
 interface SpringGenerator {
   START_MARKER: string;
   END_MARKER: string;
   SPRING_TOKEN_SOURCES: { token: string; path: string[]; fallback: string }[];
+  TIMING_TOKEN_SOURCES: { token: string; path: string[]; scale: number; unit: string; calm?: boolean }[];
   readMotionSprings(source: string, filename?: string): MotionSprings;
+  readMotionTimings(source: string, filename?: string): MotionTimings;
   computeSpringToken(spring: SpringTuning): SpringTokenCurve;
-  buildSpringTokenBlock(springs: MotionSprings): string;
+  buildSpringTokenBlock(springs: MotionSprings, timings: MotionTimings): string;
   extractSpringTokenBlock(css: string): string;
-  checkSpringTokens(css: string, springs: MotionSprings): string[];
+  checkSpringTokens(css: string, springs: MotionSprings, timings: MotionTimings): string[];
 }
 
 // The generator is a plain Node ESM build script without a declaration file.
@@ -54,18 +58,25 @@ function linearValues(css: string, token: string): number[] {
   return value.slice("linear(".length, -1).split(",").map(point => Number(point.trim()));
 }
 
+// The generated block's rules keyed by selector (outside @supports and @media),
+// with each rule's declarations. The full tier is the plain :root rule.
+function generatedRules(css: string): Map<string, Map<string, string>> {
+  const rules = new Map<string, Map<string, string>>();
+  parse(springEasing.extractSpringTokenBlock(css)).walkRules((rule: Rule) => {
+    const parent = rule.parent;
+    const scope = parent?.type === "atrule" ? `@${(parent as AtRule).name} ${(parent as AtRule).params} ` : "";
+    const declarations = new Map<string, string>();
+    rule.walkDecls((declaration) => { declarations.set(declaration.prop, declaration.value); });
+    rules.set(scope + rule.selector.replace(/\s+/g, " "), declarations);
+  });
+  return rules;
+}
+
 function cssDurations() {
-  const css = readFileSync("src/design/tokens.css", "utf8");
-  const declarations = new Map(
-    [...css.matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g)].map((match) => [match[1], match[2].trim()]),
-  );
-  const resolve = (name: string, seen: Set<string> = new Set()): number | null => {
-    const value = declarations.get(name);
-    if (!value || seen.has(name)) return null;
-    const direct = /^(\d+(?:\.\d+)?)ms$/.exec(value);
-    if (direct) return Number(direct[1]);
-    const reference = /^var\((--[\w-]+)\)$/.exec(value);
-    return reference ? resolve(reference[1], new Set([...seen, name])) : null;
+  const root = generatedRules(tokensCss).get(":root")!;
+  const resolve = (name: string): number | null => {
+    const direct = /^(\d+(?:\.\d+)?)ms$/.exec(root.get(name) ?? "");
+    return direct ? Number(direct[1]) : null;
   };
   return { resolve };
 }
@@ -83,10 +94,29 @@ describe("CSS ↔ TypeScript motion durations", () => {
       expect(resolve(token), token).toBe(Math.round(seconds * 1000));
   });
 
-  it("merges the menu enter/exit into the content and exit steps", () => {
-    expect(MOTION.duration.menuEnter).toBe(MOTION.duration.content);
-    expect(MOTION.duration.menuExit).toBe(MOTION.duration.exit);
+  it("derives the effect, highlight and overlay tokens from MOTION as well", () => {
+    const { resolve } = cssDurations();
+    expect(resolve("--duration-theme-wave")).toBe(Math.round(MOTION.duration.themeWave * 1000));
+    expect(resolve("--duration-sweep")).toBe(MOTION.sweepMs);
+    expect(resolve("--duration-highlight")).toBe(Math.round(MOTION.duration.highlight * 1000));
+    expect(resolve("--duration-morph")).toBe(MOTION.launch.morphMs);
+    expect(resolve("--duration-ambient")).toBe(Math.round(MOTION.duration.ambient * 1000));
+    const root = generatedRules(tokensCss).get(":root")!;
+    expect(root.get("--overlay-offset")).toBe(`${MOTION.overlay.offset}px`);
+    expect(root.get("--overlay-offset-menu")).toBe(`${MOTION.overlay.menuOffset}px`);
+    expect(Number(root.get("--overlay-scale"))).toBe(MOTION.overlay.scale);
+    // Durations are written only by the generator: no hand-written duplicate outside it.
+    const outside = tokensCss.replace(springEasing.extractSpringTokenBlock(tokensCss), "");
+    expect(outside).not.toMatch(/--(?:duration-(?:exit|fast|normal|slow|theme-wave|sweep|highlight|morph|ambient)|overlay-(?:offset|scale)[\w-]*)\s*:/);
+  });
+
+  it("retires the menu enter/exit aliases in favour of the content and exit steps (DL-01)", () => {
+    expect(Object.keys(MOTION.duration)).not.toContain("menuEnter");
+    expect(Object.keys(MOTION.duration)).not.toContain("menuExit");
+    expect(Object.keys(MOTION)).not.toContain("menu");
     expect(tokensCss).not.toMatch(/--duration-menu-(?:enter|exit)\s*:/);
+    const aliases = sourceFiles(sourceDirectory).filter(file => /--menu-(?:enter|exit)\b|\bmenu(?:Enter|Exit)\b/.test(readFileSync(file, "utf8")));
+    expect(aliases).toEqual([]);
   });
 });
 
@@ -156,7 +186,8 @@ describe("frontend motion policy", () => {
 
 describe("spring easing tokens", () => {
   const springs = springEasing.readMotionSprings(motionSource);
-  const block = springEasing.buildSpringTokenBlock(springs);
+  const timings = springEasing.readMotionTimings(motionSource);
+  const block = springEasing.buildSpringTokenBlock(springs, timings);
 
   it("reads the shared spring parameters straight from motion.ts", () => {
     expect(springs).toEqual({
@@ -167,18 +198,33 @@ describe("spring easing tokens", () => {
   });
 
   it("keeps tokens.css in lockstep with motion.ts", () => {
-    expect(springEasing.checkSpringTokens(tokensCss, springs)).toEqual([]);
+    expect(springEasing.checkSpringTokens(tokensCss, springs, timings)).toEqual([]);
     expect(springEasing.extractSpringTokenBlock(tokensCss).replace(/\r\n/g, "\n")).toBe(block);
     const changed = { ...springs, identity: { ...springs.identity, stiffness: springs.identity.stiffness + 10 } };
-    expect(springEasing.checkSpringTokens(tokensCss, changed)).not.toEqual([]);
-    expect(springEasing.buildSpringTokenBlock(changed)).not.toBe(block);
+    expect(springEasing.checkSpringTokens(tokensCss, changed, timings)).not.toEqual([]);
+    expect(springEasing.buildSpringTokenBlock(changed, timings)).not.toBe(block);
+    // A duration edited in MOTION fails the check until the block is regenerated.
+    const slower = springEasing.readMotionTimings(motionSource.replace("exit: .08,", "exit: .09,"));
+    expect(slower["duration-exit"]).toBe("90ms");
+    expect(springEasing.checkSpringTokens(tokensCss, springs, slower)).not.toEqual([]);
+  });
+
+  it("reads every timing token straight from motion.ts", () => {
+    expect(timings).toMatchObject({
+      "duration-exit": "80ms", "duration-fast": "140ms", "duration-normal": "180ms", "duration-slow": "240ms",
+      // The theme wave token carries the 240 ms the View Transition has run since it was calmed.
+      "duration-theme-wave": "240ms", "duration-sweep": "360ms", "duration-highlight": "1500ms",
+      "duration-morph": "160ms", "duration-ambient": "450ms",
+      "overlay-offset": "8px", "overlay-offset-menu": "4px", "overlay-scale": "0.98",
+    });
+    expect(Object.keys(timings)).toEqual(springEasing.TIMING_TOKEN_SOURCES.map(source => source.token));
   });
 
   it("commits a cubic-bezier fallback before every linear() curve", () => {
     const supportsAt = block.indexOf("@supports (transition-timing-function: linear(0, 1))");
     expect(supportsAt).toBeGreaterThan(block.indexOf(":root {"));
     const fallbackRoot = block.slice(block.indexOf(":root {"), supportsAt);
-    const enhancedRoot = block.slice(supportsAt, block.indexOf("/* Lite and reduced-transparency", supportsAt));
+    const enhancedRoot = block.slice(supportsAt, block.indexOf("/* One motion-tier source", supportsAt));
     for (const { token } of springEasing.SPRING_TOKEN_SOURCES) {
       const fallbackAt = block.indexOf(`--ease-spring-${token}: cubic-bezier(`);
       const linearAt = block.indexOf(`--ease-spring-${token}: linear(`);
@@ -222,39 +268,38 @@ describe("spring easing tokens", () => {
     }
   });
 
-  it("drops springs to the flat ease-out and zero-duration tiers", () => {
-    const liteStart = block.indexOf('[data-effects="lite"]');
-    const liteEnd = block.indexOf("/* Static", liteStart);
-    const liteSelectors = block.slice(liteStart, block.indexOf("{", liteStart));
-    const liteRule = block.slice(liteStart, liteEnd);
-    expect(liteSelectors).toContain('[data-reduced-transparency="true"]');
+  it("drops springs to the flat ease-out and zero-duration tiers from the one motion-tier attribute", () => {
+    // DL-01: the tiers key off data-motion-tier on <html> only, not the four
+    // separate accessibility attributes.
+    expect(block).not.toMatch(/\[data-(?:effects|reduced-motion|reduced-transparency|high-contrast)/);
+    const rules = generatedRules(tokensCss);
+    const calm = rules.get(':root:is([data-motion-tier="fade"], [data-motion-tier="none"])')!;
+    const none = rules.get(':root[data-motion-tier="none"]')!;
+    const firstFrame = rules.get('@media (prefers-reduced-motion: reduce) :root:not([data-motion-tier])')!;
+    expect(calm && none && firstFrame).toBeTruthy();
+    const durationTokens = springEasing.TIMING_TOKEN_SOURCES.filter(source => source.token.startsWith("duration-"));
     for (const { token } of springEasing.SPRING_TOKEN_SOURCES) {
-      expect(liteRule).toContain(`--ease-spring-${token}: var(--ease-out);`);
+      // Fade keeps its short transitions on the flat ease-out curve.
+      expect(calm.get(`--ease-spring-${token}`)).toBe("var(--ease-out)");
+      expect(calm.has(`--duration-spring-${token}`)).toBe(false);
+      expect(none.get(`--duration-spring-${token}`)).toBe("0s");
+      expect(firstFrame.get(`--ease-spring-${token}`)).toBe("var(--ease-out)");
+      expect(firstFrame.get(`--duration-spring-${token}`)).toBe("0s");
     }
-
-    const staticStart = block.indexOf('[data-reduced-motion="true"]');
-    const staticEnd = block.indexOf("@media (prefers-reduced-motion: reduce)", staticStart);
-    const staticSelectors = block.slice(staticStart, block.indexOf("{", staticStart));
-    const staticRule = block.slice(staticStart, staticEnd);
-    expect(staticSelectors).toContain('[data-high-contrast="true"]');
-    expect(staticSelectors).toContain('[data-motion-tier="none"]');
-    for (const { token } of springEasing.SPRING_TOKEN_SOURCES) {
-      expect(staticRule).toContain(`--ease-spring-${token}: var(--ease-out);`);
-      expect(staticRule).toContain(`--duration-spring-${token}: 0s;`);
+    for (const source of durationTokens) {
+      const tier = source.calm ? calm : none;
+      expect(tier.get(`--${source.token}`), source.token).toBe("0s");
+      expect(firstFrame.get(`--${source.token}`), source.token).toBe("0s");
     }
-
-    const reducedMotionStart = block.indexOf("@media (prefers-reduced-motion: reduce)");
-    const reducedTransparencyStart = block.indexOf("@media (prefers-reduced-transparency: reduce)");
-    const reducedMotion = block.slice(reducedMotionStart, reducedTransparencyStart);
-    for (const { token } of springEasing.SPRING_TOKEN_SOURCES) {
-      expect(reducedMotion).toContain(`--duration-spring-${token}: 0s;`);
-    }
+    // Fade turns off only the sweep and the theme wave; it keeps everyday durations.
+    expect([...calm.keys()].filter(name => name.startsWith("--duration-")).sort())
+      .toEqual(["--duration-sweep", "--duration-theme-wave"]);
   });
 
   it("uses the spring tokens in the full-tier CSS transitions", () => {
-    const globalCss = readFileSync(join(designDirectory, "global.css"), "utf8");
+    const controlsCss = readFileSync(join(designDirectory, "controls.css"), "utf8");
     const listboxCss = readFileSync(join(sourceDirectory, "components/ui/AnchoredListbox.css"), "utf8");
-    expect(globalCss).toMatch(/\.vx-button\s*\{[^}]*transform var\(--duration-spring-press\) var\(--ease-spring-press\)/);
+    expect(controlsCss).toMatch(/\.vx-button\s*\{[^}]*transform var\(--duration-spring-press\) var\(--ease-spring-press\)/);
     expect(listboxCss).toMatch(/\[data-animate="true"\][^{]*\{[^}]*opacity var\(--duration-spring-enter\) var\(--ease-spring-enter\)/);
   });
 

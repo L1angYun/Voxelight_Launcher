@@ -119,20 +119,24 @@ function insideOverrides(rule: Rule): boolean {
 }
 
 it("fades the backdrop by opacity and never animates or overrides its blur outside the overrides layer", () => {
-  const sheet = parse(readFileSync("src/design/surfaces.css", "utf8"));
+  // The dialog rules moved from global.css and surfaces.css into overlays.css
+  // (DL-01). The blur belongs to the resting scrim alone: no open-state rule
+  // and no transition may touch it outside the overrides layer.
   const backdropFilters: string[] = [];
   const transitions: string[] = [];
-  sheet.walkRules((rule) => {
-    const paintsBackdrop = rule.selectors.some(selector => selector.includes("::backdrop"));
-    rule.walkDecls((declaration) => {
-      if (declaration.prop === "backdrop-filter" && paintsBackdrop && !insideOverrides(rule)) {
-        backdropFilters.push(`${rule.selector} { ${declaration.prop}: ${declaration.value} }`);
-      }
-      if (declaration.prop === "transition" && declaration.value.includes("backdrop-filter")) {
-        transitions.push(declaration.value);
-      }
+  for (const file of ["src/design/overlays.css", "src/design/surfaces.css", "src/design/global.css"]) {
+    parse(readFileSync(file, "utf8")).walkRules((rule) => {
+      const paintsBackdrop = rule.selectors.some(selector => selector.includes("::backdrop"));
+      rule.walkDecls((declaration) => {
+        if (declaration.prop === "backdrop-filter" && paintsBackdrop && !insideOverrides(rule)) {
+          backdropFilters.push(`${file}: ${rule.selector} { ${declaration.prop}: ${declaration.value} }`);
+        }
+        if (declaration.prop === "transition" && declaration.value.includes("backdrop-filter")) {
+          transitions.push(declaration.value);
+        }
+      });
     });
-  });
-  expect(backdropFilters).toEqual([]);
+  }
+  expect(backdropFilters).toEqual(["src/design/overlays.css: .vx-dialog::backdrop { backdrop-filter: blur(12px) }"]);
   expect(transitions).toEqual([]);
 });

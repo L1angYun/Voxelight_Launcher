@@ -685,7 +685,8 @@ describe("accounts and appearance", () => {
     expect(css).not.toMatch(/\.vx-account-login__panel input[^}]*border-radius/);
     expect(css).toContain(".vx-appearance-preview { overflow: hidden; }");
     expect(css).toContain(".vx-appearance-stage-tools { position: absolute; inset-block-start: var(--space-3); inset-inline-end: var(--space-3); z-index: 2; display: flex; gap: var(--space-1); }");
-    expect(css).toContain('.vx-appearance-stage-tools .vx-button[aria-pressed="true"] { background: var(--fill-pressed); box-shadow: none; color: var(--accent-ink); }');
+    // Pressed drops the button's own shadow but keeps the focus halo (DL-01).
+    expect(css).toContain('.vx-appearance-stage-tools .vx-button[aria-pressed="true"] { background: var(--fill-pressed); box-shadow: var(--focus-halo-active, var(--shadow-none)); color: var(--accent-ink); }');
   });
 
   it("reloads the removed row and explains when credential cleanup must be retried", async () => {

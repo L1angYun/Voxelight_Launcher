@@ -6,6 +6,8 @@
 .vx-create-dialog[open] { display: flex; }
 /* The install action closes the scrolling body with its own rule. */
 .vx-create-dialog .vx-dialog__footer { border-top: var(--rule); padding-top: var(--space-4); }
+/* At the smallest window the integer line heights leave the body 1px short in CJK; the footer gives it back. */
+@media (max-height: 760px) { .vx-create-dialog .vx-dialog__footer { padding-top: var(--space-3); } }
 .vx-create-dialog .vx-dialog__body { display: grid; flex: 1 1 auto; min-block-size: 0; gap: var(--space-4); padding: 0 var(--space-2) var(--space-2); margin-inline: calc(var(--space-2) * -1); margin-block-end: calc(var(--space-2) * -1); }
 .vx-create-dialog .vx-dialog__body > .vx-selection { justify-self: start; }
 /* M4 keeps the approved single-field gap while composing the shared spacing scale. */
@@ -17,9 +19,11 @@
 .vx-create-version-picker > .vx-segmented, .vx-create-version-picker > .vx-selection { justify-self: start; }
 .vx-create-version-tools { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, var(--field-width-md)); gap: var(--space-2); }
 /* A sunken well sized to the window, so the dialog rarely has to scroll around it;
-   at the smallest window half a row shows that the list scrolls. */
+   at the smallest window a cut-off third row shows that the list scrolls. The floor
+   is three rows so the instance name stays inside the body at 1050x720, under the
+   20px dialog title and the CJK line steps. */
 .vx-create-version-well {
-  --vx-version-list-height: clamp(calc(var(--row-sm) * 3.5), min(760px, 100vh - var(--space-7)) - 616px, 320px);
+  --vx-version-list-height: clamp(calc(var(--row-sm) * 3), min(760px, 100vh - var(--space-7)) - 616px, 320px);
   display: grid;
   min-width: 0;
   block-size: var(--vx-version-list-height);
@@ -30,9 +34,9 @@
   box-shadow: var(--edge-shade);
 }
 .vx-create-version-list { position: relative; min-height: 0; margin: 0; padding: var(--space-1); overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; list-style: none; }
-.vx-create-version-list:focus { outline: none; }
+.vx-create-version-list:focus { outline: none; --focus-halo-active: var(--shadow-none); }
 /* R9 spec §3.2 single field ring; the transparent outline is the forced-colors fallback. */
-.vx-create-version-well:has(.vx-create-version-list:focus-visible) { border-color: var(--accent-indicator); box-shadow: var(--field-focus); outline: 2px solid transparent; outline-offset: var(--focus-ring-offset-inset); }
+.vx-create-version-well:has(.vx-create-version-list:focus-visible) { border-color: var(--accent-indicator); box-shadow: var(--field-focus), var(--focus-halo-field); outline: 2px solid transparent; outline-offset: var(--focus-ring-offset-inset); }
 .vx-create-version-option {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto var(--icon-md);
@@ -50,7 +54,7 @@
 .vx-create-version-option__name { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
 .vx-create-version-option__id { overflow: hidden; font: var(--type-control); font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
 .vx-create-version-option__badge { flex: none; padding: 0 var(--space-2); border-radius: var(--radius-sm); background: var(--fill-selected); color: var(--text-secondary); font: var(--type-caption-strong); }
-.vx-create-version-option__badge[data-tone="success"] { background: var(--success-soft); color: var(--success-on-soft, var(--success)); }
+.vx-create-version-option__badge[data-tone="success"] { background: var(--success-soft); color: var(--success-on-soft); }
 .vx-create-version-option__date { color: var(--text-secondary); font: var(--type-meta); font-variant-numeric: tabular-nums; text-align: end; white-space: nowrap; }
 .vx-create-version-status { display: grid; place-items: center; padding: var(--space-4); text-align: center; }
 .vx-create-version-status > * { margin: 0; }

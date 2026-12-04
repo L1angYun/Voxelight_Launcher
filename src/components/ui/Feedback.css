@@ -3,8 +3,8 @@
   position: relative;
   display: grid;
   place-items: center;
-  width: var(--icon-tile, 40px);
-  height: var(--icon-tile, 40px);
+  width: var(--icon-tile);
+  height: var(--icon-tile);
   border-radius: var(--radius-sm);
   background: var(--fill-hover);
   color: var(--text-secondary);
@@ -21,36 +21,23 @@
     linear-gradient(var(--border-strong) 0 0) left bottom / 2px 2px no-repeat,
     linear-gradient(var(--border-strong) 0 0) right bottom / 2px 2px no-repeat;
 }
-.vx-empty--panel {
-  justify-items: center;
-  gap: var(--space-3);
-  padding: var(--space-7) var(--space-6);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-lg);
-  background: var(--surface-panel);
-  text-align: center;
-}
-.vx-empty--panel p {
-  max-width: var(--measure-short, 28em);
-}
+.vx-empty { display: grid; justify-items: start; gap: var(--space-3); padding: var(--space-6) 0; }
+.vx-empty__icon { color: var(--text-tertiary); }
+.vx-empty h2 { margin: 0; font: var(--type-section); }
+.vx-empty p { max-width: var(--measure-short); margin: 0; color: var(--text-secondary); font: var(--type-body); }
+.vx-empty__action { margin-top: var(--space-1); }
+.vx-empty__actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.vx-empty--panel { justify-items: center; gap: var(--space-3); padding: var(--space-7) var(--space-6); border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); background: var(--surface-panel); text-align: center; }
+.vx-empty--panel p { text-wrap: pretty; }
 /* Avoid double borders when an un-migrated caller already wraps EmptyState in a panel container. */
 :is(.vx-panel, .vx-network-empty, .vx-server-row--empty, .vx-dialog) .vx-empty--panel {
   padding: var(--space-6) var(--space-4);
   border: 0;
   background: transparent;
 }
-.vx-empty--inline {
-  justify-items: start;
-  gap: var(--space-1);
-  padding: var(--space-3) 0;
-  text-align: start;
-}
-.vx-empty--inline h2 {
-  color: var(--text-secondary);
-  font-size: var(--text-body);
-  font-weight: var(--weight-strong);
-  line-height: var(--leading-snug);
-}
+.vx-empty--inline { justify-items: start; gap: var(--space-1); padding: var(--space-3) 0; text-align: start; }
+.vx-empty--inline h2 { color: var(--text-secondary); font: var(--type-body-strong); }
+.vx-empty--inline p { color: var(--text-tertiary); font: var(--type-meta); }
 }
 @layer overrides {
 @media (forced-colors: active) {
