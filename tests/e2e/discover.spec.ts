@@ -76,7 +76,8 @@ test("modpack installation uses the shared create flow", async ({ page }) => {
   await page.goto("/?next-ui");
   await page.getByRole("button", { name: "探索", exact: true }).click();
   await page.getByRole("tab", { name: "整合包", exact: true }).click();
-  await page.getByRole("button", { name: /^安装到/ }).first().click();
+  // A modpack installs as a new instance, so its card names the pack rather than a target.
+  await page.getByRole("button", { name: /^安装整合包/ }).first().click();
   await expect(page.getByRole("dialog")).toBeVisible();
   await expect(page.getByRole("heading", { name: "安装整合包", exact: true })).toBeVisible();
   await expect.poll(async () => {

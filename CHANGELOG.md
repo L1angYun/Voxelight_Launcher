@@ -9,6 +9,54 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.7.0-beta.4] - 2026-12-04
+
+### Notes
+- **Gitee users: install this version manually once.** The Gitee repository moved to `gitee.com/L1angyun/Voxelight_Launcher`. 0.7.0-beta.3 only accepts updates from the old address, so its in-app update over Gitee refuses this release. Download the installer from the Gitee release page once; later updates work in the app again. Updates over GitHub are not affected.
+
+### Added
+- **Bring instances over from other launchers.** Voxelight finds game folders and instances of the official launcher, PCL, HMCL, TLauncher, BakaXL, Prism Launcher, MultiMC, the Modrinth App and the CurseForge app. A `.minecraft` folder is used in place as another game folder. An instance of Prism, MultiMC, Modrinth or CurseForge is copied into a new instance with the right version and loader, and its source is never changed. The picker is in the Library's Import menu, its empty state, the empty Home and Settings → Game.
+- **Command palette (Ctrl+P)** for pages, instances, shortcuts and Lumen.
+- **Compare instances**: pick two or three in the Library and see their version, loader, memory and other settings side by side, with differences marked.
+- **Instance overview** shows a launch readiness strip (files, account, Java, memory) and a compact spec plate.
+- **Game log minimap**: the log tab shows where errors and warnings are and jumps there on click or drag.
+- **Batch actions** in an instance's content show the total size of the selected files.
+- **Version series ruler** in Create instance jumps straight to a release series.
+- **Skin workshop lighting**: three stage lighting presets for the 3D preview.
+- **Scenic view**: hide the interface and watch the world (from the command palette; Esc or any click returns).
+- **Quiet state**: when the window loses focus or a game runs, the world pauses and the ambient light dims, which saves power.
+- Discover cards say how many of your instances a project fits.
+- Empty pages show small voxel drawings with a clear next step.
+
+### Changed
+- **The opening and Home are reworked.** The VOXELIGHT wordmark forms from the dot lattice and leaves in place, then the world, the character and the launch console come in one after another. Launch is ready about 1.4 s after the window appears. The launch console is one control from idle to running: it shows progress, the stage and cancel in place and never moves, and it changes between states with a short dissolve.
+- **The light theme world reads again.** Near ground is drawn as crisp dots, terrace edges as dotted contours and the distant ridges as a soft stippled tone, so the horizon stands out from the sky. The solid world is a paper model lit from above, with darker sides and creased block edges.
+- **Error pages are calm panels**: what went wrong, Retry, and the technical message folded away with a Copy button. Failed searches in Discover show the reason with Retry in place.
+- **Modpacks install as new instances.** The Discover modpack tab no longer filters by your selected instance's game version or shows fit hints, and the install dialog lets you choose the game folder when you have more than one. Create instance and Import modpack offer the same choice.
+- The theme change wave plays only when light and dark actually change, eases smoothly, and no longer shows an open menu over its first frame. Changing the accent colour cross-fades instead.
+- Toasts appear at the top right, below the window bar, instead of covering the recent instances.
+- Dialogs without a text field start with focus on their heading instead of a ringed close button.
+- Recent instances and the instance picker show the game version (`1.21.1 Fabric`) instead of the raw folder name.
+
+### Removed
+- Decorative effects that added noise rather than information: corner brackets and the pointer glow on cards, the fluted ribbon in the palette and compare sheet, the download rate oscilloscope and flipping digits, the download completion flight, the navigation trail, the window-rim completion sweep, the page-header and card scroll fades, the bottom scroll fade, the 2.5D skin pedestal, the latency radar (latency now shows on each server row) and the ignition wipe on the launch button.
+
+### Fixed
+- Keyboard focus stays on the launch console through launch, starting and running, and the launch button shows a focus ring in Lite, reduced motion, high contrast and forced colours.
+- The Lite home shows the character again instead of only its shadow.
+- The modpack dialog's "Include optional files" option no longer shows as an empty framed bar with a scrollbar; checkboxes in forms keep their size.
+- The status line no longer flashes "0 files checked" while preparing, and the elapsed time no longer jumps back to 0:00 when the game stops. A crash exit is reported as an error.
+- Dialog backdrops no longer lose their blur on close, range sliders are no longer bright white in dark mode, and disabled fields look disabled.
+- A running instance no longer offers Launch in the Library, and shows one status mark.
+- The Discover project drawer no longer jumps when loading ends and does not offer Install while it loads.
+- Confirmations for removing a server, an account or the download history name what they do.
+- The wardrobe no longer says there are no capes while the profile loads, and the auto-rotate toggle shows when it is on.
+- Lumen's approval cards stay fully visible, describe tools in your language and show no raw JSON.
+- The command palette stays anchored while you type, scrolls with the keyboard but not under the mouse, and Ctrl+P no longer opens the print preview.
+- Folder import: a folder that belongs to another launcher's instance is not offered for use in place, a discovered folder needs your confirmation before Voxelight writes to it, and a standalone game folder is no longer refused because of an unrelated file above it.
+- Choosing an instance in the palette while Settings has unsaved changes waits for your answer and keeps a valid selection.
+- Many smaller layout fixes for long Russian texts, the 1050 px window and high contrast.
+
 ## [0.7.0-beta.3] - 2026-11-28
 
 ### Added

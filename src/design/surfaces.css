@@ -24,6 +24,8 @@
 .vx-button.vx-button--icon .vx-button__label { position: absolute; }
 .vx-log-view, .vx-detail-section pre, .vx-managed-log { user-select: text; }
 .vx-toast-host { position: fixed; z-index: var(--z-toast); top: calc(var(--shell-height) + var(--space-3)); right: var(--space-5); bottom: auto; max-width: calc(100vw - var(--space-7)); pointer-events: none; }
+/* Over a dialog or drawer the top right holds its close button, so toasts there sit bottom right. */
+dialog .vx-toast-host { top: auto; bottom: var(--space-5); }
 .vx-toast-host .vx-toast { pointer-events: auto; }
 /* Floating E3 notification: 3px semantic starter bar + 16px semantic icon. */
 .vx-toast { border-inline-start: 3px solid var(--info); }
