@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
+import { parseColor, type Rgba } from "../../design/color";
+import { getColourSample, type ColourSample } from "../../design/colourStore";
 import type { RGB, WorldPalette } from "./types";
 
 export const WORLD_PALETTE_BLEND_SECONDS = 0.24;
@@ -73,4 +75,50 @@ export function createWorldPaletteBlender(
       return rendered;
     },
   };
+}
+
+function rgb01(color: string): RGB {
+  const { r, g, b }: Rgba = parseColor(color);
+  return [r / 255, g / 255, b / 255];
+}
+
+/** The theme's non-ambient world colours, supplied by the world scene once. */
+export interface WorldTokens {
+  ink: RGB;
+  point: RGB;
+  warm: RGB;
+  cold: RGB;
+}
+
+/** The dark theme's haze band; the light theme uses the paper ink. */
+const DARK_HAZE: RGB = [0.25, 0.27, 0.32];
+
+/**
+ * DL-10 switches the world palette from computed CSS to this store sample.
+ * It reads the same 450 ms OKLCH mix as the buttons, the ambient canvas and
+ * the glass rim, so a theme or accent change lands everywhere on one frame.
+ */
+export function worldPaletteFromColourSample(
+  sample: ColourSample,
+  tokens: WorldTokens,
+): WorldPalette {
+  const light = sample.theme === "light";
+  return {
+    light,
+    ink: tokens.ink,
+    point: tokens.point,
+    accent: rgb01(sample.scale.base),
+    haze: light ? tokens.ink : DARK_HAZE,
+    ambient: rgb01(sample.ambientPalette[0]),
+    warm: tokens.warm,
+    cold: tokens.cold,
+  };
+}
+
+/** Convenience for the world scene: sample the store at `nowMs`. */
+export function readWorldPaletteFromStore(
+  tokens: WorldTokens,
+  nowMs?: number,
+): WorldPalette {
+  return worldPaletteFromColourSample(getColourSample(nowMs), tokens);
 }

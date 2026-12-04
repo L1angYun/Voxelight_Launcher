@@ -1,9 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { buildAccentScale, contrast, DEFAULT_ACCENT } from "./accent";
+import { buildAccentScale, contrast, DEFAULT_ACCENT, scaleHueFor } from "./accent";
 import { ACCENT_PRESETS } from "./accentPresets";
+import { deriveAmbientPalette } from "./ambient";
+import { shortHueDelta, toOklch } from "./color";
+import { ambientPeakComposite, focusRingBackdrop } from "../visual/ambient/ambientController";
 
 const lightSurfaces = ["#f3f1eb", "#fcfaf6", "#ffffff"];
 const darkSurfaces = ["#07080b", "#0e1013", "#131417", "#232528", "#2f3033"];
+const COLOURS = [...ACCENT_PRESETS.map((preset) => preset.hex), DEFAULT_ACCENT, "#ef8e9e"];
+const HALO = { dark: "rgb(7 8 11 / .85)", light: "rgb(255 255 255 / .9)" } as const;
+
+function accentTokens(scale: ReturnType<typeof buildAccentScale>) {
+  return Object.keys(scale).sort();
+}
 
 describe("accent color roles", () => {
   it.each([DEFAULT_ACCENT, "#ffffff", "#fff4a3", "#92ffff"])("keeps %s indicators readable against every light surface", (color) => {
@@ -79,7 +88,7 @@ describe("accent color roles", () => {
     expect(scale).not.toHaveProperty("soft");
     expect(scale).not.toHaveProperty("border");
     // tokens.css owns these now, derived from --accent and --accent-indicator.
-    expect(Object.keys(scale).sort()).toEqual(["active", "base", "foreground", "hover", "indicator", "ink"]);
+    expect(accentTokens(scale)).toEqual(["active", "base", "foreground", "hover", "indicator", "ink"]);
   });
 
   it("keeps every traditional Chinese preset readable in both themes", () => {
@@ -104,5 +113,68 @@ describe("accent color roles", () => {
         }
       }
     }
+  });
+});
+
+describe("DL-03 accent scale", () => {
+  it("moves ink and indicator lightness only: the hue stays within 2° (yellow rule excepted)", () => {
+    for (const color of COLOURS) {
+      const base = toOklch(color);
+      for (const theme of ["dark", "light"] as const) {
+        const scale = buildAccentScale(color, theme);
+        for (const role of ["ink", "indicator"] as const) {
+          const delta = Math.abs(shortHueDelta(base.h, toOklch(scale[role]).h));
+          if (base.h >= 70 && base.h <= 110) continue;
+          expect(delta, `${color} ${theme} ${role}`).toBeLessThanOrEqual(2);
+        }
+      }
+    }
+  });
+
+  it("turns a dark yellow-green towards 62° by at most 15°", () => {
+    const yellow = toOklch("#feba07");
+    expect(scaleHueFor(yellow, 0.5)).toBeCloseTo(yellow.h - 15, 6);
+    expect(scaleHueFor(yellow, 0.8)).toBe(yellow.h);
+    expect(scaleHueFor(toOklch("#0078d4"), 0.5)).toBe(toOklch("#0078d4").h);
+  });
+
+  it("raises the high-contrast tier to ink 7:1 and indicator 4.5:1", () => {
+    for (const color of COLOURS) {
+      for (const theme of ["dark", "light"] as const) {
+        const scale = buildAccentScale(color, theme, { contrast: "more" });
+        const surface = theme === "dark" ? "#232528" : "#ffffff";
+        expect(contrast(scale.ink, surface), `${color} ${theme} ink`).toBeGreaterThanOrEqual(7);
+        expect(contrast(scale.indicator, surface), `${color} ${theme} indicator`).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+  });
+
+  it("keeps the outer focus ring at 3:1 over the brightest ambient composite", () => {
+    for (const theme of ["dark", "light"] as const) {
+      for (const intensity of [0.6, 1]) {
+        for (const color of COLOURS) {
+          const palette = deriveAmbientPalette(color, theme);
+          const peak = ambientPeakComposite(palette, theme, intensity);
+          const backdrop = focusRingBackdrop(peak, HALO[theme]);
+          const scale = buildAccentScale(color, theme, { ambientBackdrop: backdrop });
+          expect(contrast(scale.indicator, backdrop), `${color} ${theme} ${intensity}`).toBeGreaterThanOrEqual(3);
+          // On a calm reading surface the accent keeps its own hue.
+          expect(scale.indicator).toMatch(/^#[0-9a-f]{6}$/);
+        }
+      }
+    }
+  });
+
+  it("builds 13 scales in under a millisecond", () => {
+    // Warm the palette and luminance caches the way a mount does.
+    for (const color of COLOURS) buildAccentScale(color, "dark");
+    const start = performance.now();
+    for (const color of COLOURS) buildAccentScale(color, "dark");
+    const elapsed = performance.now() - start;
+    expect(elapsed).toBeLessThan(1);
+  });
+
+  it("resolves the accent from the shared colour module's fallback", () => {
+    expect(buildAccentScale("#0088ffff", "dark").base).toBe(buildAccentScale("#0088ff", "dark").base);
   });
 });

@@ -82,15 +82,21 @@ function brightness(hex: string): number {
  */
 const CALIBRATED_OPACITY = 0.9;
 const CALIBRATED_MAX_LIFT = 54.33 - 8.67;
-const READING_PAGE = '.vx-app-body:not([data-current-page="home"]) > .vx-ambient::after';
+const READING_PAGE = '.vx-app-body:not([data-current-page="home"]) > .vx-ambient[data-ambient-mode="static"]::after';
 
 describe("ambient light under reading pages", () => {
-  it("veils the dark light below the window chrome on every page except Home, keeping the layer's own opacity", () => {
-    const background = declaration(".vx-ambient::after", "background") ?? "";
+  it("paints the canvas path opaque and the static path veiled below the window chrome", () => {
+    // The canvas bakes the world ink and applies --ambient-opacity to the field
+    // alphas itself, so the element is a single opaque surface with no blend.
+    expect(declaration('.vx-ambient[data-ambient-mode="canvas"]', "opacity")).toBe("1");
+    expect(declaration(".vx-ambient", "mix-blend-mode")).toBeUndefined();
+    expect(declaration('.vx-ambient[data-ambient-mode="static"]', "mix-blend-mode")).toBe("screen");
+
+    const background = declaration('.vx-ambient[data-ambient-mode="static"]::after', "background") ?? "";
     expect(background).toMatch(/^linear-gradient\(to bottom, transparent var\(--shell-height\b/);
     expect(background).toContain("var(--ambient-reading-veil-color)");
     expect(token("--ambient-reading-veil-color", "dark")).toContain("rgb(0 0 0 / var(--ambient-reading-veil");
-    expect(declaration(".vx-ambient::after", "opacity")).toBe("0");
+    expect(declaration('.vx-ambient[data-ambient-mode="static"]::after', "opacity")).toBe("0");
     expect(declaration(READING_PAGE, "opacity")).toBe("1");
     // Spec 2.11.2: the layer keeps --ambient-opacity on every page; only the veil differs.
     const pageOpacityRules = ambientRules.filter((rule) => rule.selector.includes("data-current-page")
@@ -107,14 +113,46 @@ describe("ambient light under reading pages", () => {
     expect(veil).toBeGreaterThan(0);
     expect(veil).toBeLessThan(1);
     const brightestPage = ink + CALIBRATED_MAX_LIFT * (1 - veil);
-    // The card (the character preview) stays at least 3 levels above the page.
     expect(card - brightestPage).toBeGreaterThanOrEqual(3);
-    // The panel is not passed by more than one level, and only at that brightest phase.
     expect(brightestPage - panel).toBeLessThanOrEqual(1);
   });
 
   it("sets no veil in light themes, where multiply darkens the page under the surfaces", () => {
     expect(Number(token("--ambient-reading-veil", "light"))).toBe(0);
+  });
+});
+
+describe("Lite static field (DL-03)", () => {
+  it("drops the 72px blur, spans the viewport and carries the eased six-stop falloff", () => {
+    const staticRule = ambientRules.filter((rule) => rule.selector === ".vx-ambient__static");
+    expect(staticRule.length).toBeGreaterThan(0);
+    for (const rule of staticRule) {
+      expect(rule.declarations.some(([name]) => name === "filter")).toBe(false);
+    }
+    expect(declaration(".vx-ambient__static", "inset")).toBe("0");
+    const backgrounds = staticRule.flatMap((rule) => rule.declarations)
+      .filter(([name]) => name === "background").map(([, value]) => value);
+    expect(backgrounds.length).toBeGreaterThanOrEqual(2);
+    for (const value of backgrounds) {
+      for (const stop of [" * 100%), transparent) 0%", " * 72%), transparent) 32%", " * 26%), transparent) 62%", " * 6%), transparent) 85%", "transparent 100%"]) {
+        expect(value).toContain(stop);
+      }
+    }
+    // The retired blur token is documented rather than silently dropped; the
+    // token file belongs to DL-01 and cannot be pruned here.
+    expect(ambientCss).toContain("--ambient-static-blur");
+  });
+
+  it("uses a 64px display-resolution grain tile at roughly one 8-bit level", () => {
+    const before = ambientRules.find((rule) => rule.selector === ".vx-ambient::before");
+    expect(before).toBeDefined();
+    const backgroundSize = declaration(".vx-ambient::before", "background-size");
+    expect(backgroundSize).toBe("64px 64px");
+    const grainOpacity = declaration(".vx-ambient::before", "opacity") ?? "";
+    expect(grainOpacity).toContain("/ 5");
+    expect(Number(token("--ambient-grain-opacity", "dark")) / 5).toBeLessThanOrEqual(1 / 255 + 0.0005);
+    const image = before!.declarations.find(([name]) => name === "background-image")?.[1] ?? "";
+    expect(image).toContain("data:image/png;base64,");
   });
 });
 
@@ -140,7 +178,6 @@ describe("ambient light above the light horizon ridge", () => {
           highest[field.index] = Math.min(highest[field.index], y);
         }
       }
-      // Field 1 orbits the ridge line: it never rises above 38% of the viewport.
       expect(highest[1], `${width}: field 1`).toBeGreaterThanOrEqual(0.38 - 1e-9);
     }
   });
@@ -152,12 +189,10 @@ describe("ambient light above the light horizon ridge", () => {
     const statics = ambientRules.filter((rule) => rule.selector === ".vx-ambient__static")
       .flatMap((rule) => rule.declarations).filter(([name]) => name === "background").map(([, value]) => value);
     expect(statics.length).toBeGreaterThanOrEqual(2);
-    // DL-01 token hygiene: the anchor token is always defined, so it carries no fallback.
     for (const value of statics) expect(value).toContain("ellipse 62% 54% at var(--ambient-anchor-1)");
   });
 
   it("keeps the light fields inside WP-01's 18-28% washes at the default intensity", () => {
-    // WP-01: light fields read as soft but obvious washes, roughly 18-28% effective at their centres.
     const opacity = Number(token("--ambient-opacity", "light"));
     PEAK_ALPHA.light.forEach((_, index) => {
       const effective = Number(token(`--ambient-peak-${index}`, "light")) * 0.6 * opacity;
