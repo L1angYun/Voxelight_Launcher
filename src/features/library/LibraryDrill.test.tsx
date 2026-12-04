@@ -9,11 +9,11 @@ import { command, defaults, type Instance } from "../../lib/launcher";
 import type { LauncherContextValue } from "../../app/controller/types";
 import { resetViewState } from "../../app/viewState";
 import { ConfirmProvider } from "../../components/ui/ConfirmDialog";
+import { InstanceIconCacheProvider } from "../../components/InstanceIcon";
 import { LibraryPage } from "./LibraryPage";
 import { isolatedStylesheetCss } from "../../test/isolatedStylesheetCss";
 
 vi.mock("../../lib/launcher", async (original) => ({ ...await original<typeof import("../../lib/launcher")>(), command: vi.fn(), desktop: true }));
-vi.mock("@tauri-apps/api/core", async (original) => ({ ...await original<typeof import("@tauri-apps/api/core")>(), convertFileSrc: (path: string) => `asset://fixture/${path}` }));
 vi.mock("../../app/controller/LauncherProvider", () => ({ useLauncher: () => launcher }));
 vi.mock("../../app/AppearanceProvider", () => ({ useAppearance: () => ({ effects: fullMotion ? "full" : "lite", reducedMotion: !fullMotion, reducedTransparency: false, highContrast: false }) }));
 vi.mock("../../visual/glass/GlassSystem", () => ({ GlassSurface: ({ children, className }: { children: React.ReactNode; className?: string }) => <div className={`vx-glass-surface ${className ?? ""}`}>{children}</div> }));
@@ -22,6 +22,7 @@ vi.mock("../../visual/overture/OvertureProvider", () => ({ useOverture: () => ({
 const css = ["src/features/library/library-grid.css", "src/features/library/instance-detail.css"]
   .map(path => isolatedStylesheetCss(readFileSync(path, "utf8"), ["features", "overrides"])).join("\n");
 const commandMock = vi.mocked(command);
+const fixtureIcon = "data:image/png;base64,fixture";
 let launcher: LauncherContextValue;
 let root: Root;
 let main: HTMLElement;
@@ -59,7 +60,9 @@ function fixture(): LauncherContextValue {
 async function render(navResetTick = 0) {
   const i18n = createLauncherI18n("zh-CN", "zh-CN");
   await i18n.initPromise;
-  await act(async () => root.render(<I18nextProvider i18n={i18n}><ConfirmProvider><LibraryPage navResetTick={navResetTick} /></ConfirmProvider></I18nextProvider>));
+  await act(async () => root.render(<I18nextProvider i18n={i18n}><ConfirmProvider>
+    <InstanceIconCacheProvider><LibraryPage navResetTick={navResetTick} /></InstanceIconCacheProvider>
+  </ConfirmProvider></I18nextProvider>));
 }
 function button(label: string) {
   const found = [...main.querySelectorAll<HTMLButtonElement>("button")].find((element) => element.textContent?.trim() === label || element.getAttribute("aria-label") === label);
@@ -82,6 +85,7 @@ beforeEach(() => {
   commandMock.mockReset();
   commandMock.mockImplementation(async (name) => {
     if (name === "list_instance_backups") return { backups: [], warnings: [], recovery: null };
+    if (name === "read_instance_icon") return fixtureIcon;
     if (["list_local_resources", "list_worlds", "list_screenshots"].includes(name)) return [];
     if (name === "list_versions") return { latestRelease: "1.21.1", latestSnapshot: "", versions: [] };
     if (name === "install_version") return { versionId: "1.21.1", downloaded: 0, reused: 1 };
@@ -319,7 +323,7 @@ describe("library drill identity continuity", () => {
       identity: element.getAttribute("data-identity"),
       kind: element.getAttribute("data-identity-kind"),
       layoutId: element.getAttribute("data-layout-id"),
-      letter: element.querySelector(".vx-instance-identity__letter")?.textContent ?? null,
+      family: element.querySelector(".vx-instance-icon-tile")?.getAttribute("data-family") ?? null,
       icon: element.querySelector("img")?.getAttribute("src") ?? null,
     };
   }
@@ -328,7 +332,7 @@ describe("library drill identity continuity", () => {
     fullMotion = full;
     await render();
     const expected = { identity: "first-world", kind: "instance",
-      layoutId: full ? "instance-identity-first-world" : null, letter: "第", icon: null };
+      layoutId: full ? "instance-identity-first-world" : null, family: "vanilla", icon: null };
     expect(identitySnapshot(card().querySelector(".vx-instance-identity")!)).toEqual(expected);
     await openCard();
     expect(identitySnapshot(container.querySelector(".vx-detail-header .vx-instance-identity")!)).toEqual(expected);
@@ -341,7 +345,7 @@ describe("library drill identity continuity", () => {
     launcher.data.instances[0].iconPath = "first-world.png";
     await render();
     const expected = { identity: "first-world", kind: "instance", layoutId: "instance-identity-first-world",
-      letter: null, icon: "asset://fixture/first-world.png" };
+      family: null, icon: fixtureIcon };
     expect(identitySnapshot(card().querySelector(".vx-instance-identity")!)).toEqual(expected);
     await openCard();
     expect(identitySnapshot(container.querySelector(".vx-detail-header .vx-instance-identity")!)).toEqual(expected);
@@ -355,7 +359,7 @@ describe("library drill identity continuity", () => {
     launcher.data.instances[0].versionId = "1.21.1";
     await render();
     const expected = { identity: "first-world", kind: "instance", layoutId: "instance-identity-first-world",
-      letter: "第", icon: null };
+      family: "vanilla", icon: null };
     expect(identitySnapshot(card().querySelector(".vx-instance-identity")!)).toEqual(expected);
     await openCard();
     expect(identitySnapshot(container.querySelector(".vx-detail-header .vx-instance-identity")!)).toEqual(expected);

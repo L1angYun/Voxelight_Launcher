@@ -229,14 +229,7 @@ export function InstanceDetailPage({
           onClick={onBack}
         />
         <div className="vx-detail-header__identity">
-          <InstanceIdentity
-            placement="detail"
-            name={instance.name}
-            identity={instance.id}
-            iconPath={instance.iconPath}
-            loader={instance.loader}
-            versionId={instance.versionId}
-          />
+          <InstanceIdentity placement="detail" instance={instance} />
           <div>
             <h1 tabIndex={-1} title={instance.name}>{instance.name}</h1>
             <p className="vx-detail-header__meta">

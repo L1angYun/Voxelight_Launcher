@@ -1,18 +1,22 @@
 import { expect, test } from "@playwright/test";
-import { installLauncherFixture } from "./fixtures";
+import { fixtureInstanceIcon, installLauncherFixture } from "./fixtures";
 
 test("library opens instance details and preserves launch and management flows", async ({ page }) => {
-  await installLauncherFixture(page, { launchDelay: 6000 });
+  const iconPath = "C:\\SyntheticFixture\\world\\icon.png";
+  await installLauncherFixture(page, { instances: [{ iconPath }], instanceIcons: { [iconPath]: fixtureInstanceIcon }, launchDelay: 6000 });
   await page.goto("/");
   await page.getByRole("button", { name: "游戏库", exact: true }).click();
   await expect(page.getByRole("heading", { name: "游戏库", exact: true })).toBeVisible();
   const card = page.locator('[data-instance-id="fixture-world"]');
   await expect(card).toBeVisible();
+  await expect(card.locator(".vx-instance-icon-image")).toHaveJSProperty("naturalWidth", 1);
   await card.locator("[data-launch]").click();
   await expect(page.getByText("37%", { exact: true }).first()).toBeVisible({ timeout: 8000 });
   await page.getByRole("button", { name: "取消准备", exact: true }).click();
   await card.locator(".vx-instance-card__select").click();
   await expect(page.getByRole("heading", { name: "合成测试世界", exact: true })).toBeVisible();
+  await expect(page.locator(".vx-detail-header .vx-instance-icon-image")).toHaveAttribute("src", fixtureInstanceIcon);
+  await expect(page.locator(".vx-detail-header .vx-instance-icon-image")).toHaveJSProperty("naturalWidth", 1);
   await page.getByRole("tab", { name: "内容", exact: true }).click();
   await expect(page.getByText("此分类暂无资源", { exact: true })).toBeVisible();
   await page.getByRole("tab", { name: "世界", exact: true }).click();

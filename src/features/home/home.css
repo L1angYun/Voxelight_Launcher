@@ -187,7 +187,6 @@
 .vx-launch-console__selector-wrap { flex: 1; }
 .vx-launch-console__selector { display: flex; align-items: center; width: 100%; min-width: 0; min-height: 48px; border-radius: var(--radius-pill); }
 .vx-instance-picker__popover > .vx-listbox-surface { position: relative; inset-inline-start: -4px; width: calc(100% + 4px); }
-.vx-instance-picker__trigger .vx-instance-glyph { width: 18px; height: 18px; flex: 0 0 auto; }
 .vx-launch-console__folder {
   display: inline-flex;
   align-items: center;
@@ -398,7 +397,7 @@
 .vx-recent-card {
   position: relative;
   display: grid;
-  grid-template-columns: 24px minmax(0, 1fr);
+  grid-template-columns: var(--icon-xl) minmax(0, 1fr);
   grid-template-rows: auto auto;
   align-content: center;
   column-gap: var(--space-3);
@@ -424,7 +423,7 @@
   height: var(--icon-xl);
   color: var(--text-secondary);
 }
-.vx-recent-card__icon .vx-instance-glyph { width: var(--icon-xl); height: var(--icon-xl); flex: 0 0 auto; }
+.vx-recent-card__icon .vx-instance-icon { width: var(--icon-xl); height: var(--icon-xl); }
 .vx-recent-card__name { grid-column: 2; grid-row: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--type-body-strong); }
 .vx-recent-card__meta { grid-column: 2; grid-row: 2; display: flex; align-items: center; flex-wrap: nowrap; gap: var(--space-1); min-width: 0; overflow: hidden; color: var(--text-secondary); font: var(--type-meta); font-variant-numeric: tabular-nums; }
 .vx-recent-card__summary { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

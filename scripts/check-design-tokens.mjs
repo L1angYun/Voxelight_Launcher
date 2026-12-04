@@ -210,13 +210,10 @@ function colorLiteral(value, declaration, filename, selectors) {
     .filter(word => cssNamedColors.has(word));
   if (!hex.length && !functional.length && !named.length) return [];
   if (/mask(?:-image)?$/.test(declaration.prop) && hex.every(color => color.toLowerCase() === "#000")) return [];
-  // The voxel glyph palette is a component identity palette, not a page
-  // surface. It derives every face from --vx-glyph-base and is asserted by
-  // instanceGlyphs.test.tsx; keep it carved out of R9 as the spec's "glyph
-  // palette" exception.
-  if (filename === "src/features/library/library-grid.css"
+  // Preserve the component identity palette exception at its shared owner.
+  if (filename === "src/components/instance-icon.css"
     && declaration.prop.startsWith("--vx-glyph-")
-    && selectors.some(selector => selector.includes(".vx-instance-glyph"))) return [];
+    && selectors.some(selector => selector.includes(".vx-instance-icon-tile"))) return [];
   return [...hex, ...functional, ...named];
 }
 function colorMixException(declaration, filename, selectors) {
@@ -227,10 +224,6 @@ function colorMixException(declaration, filename, selectors) {
   // The ambient layer is a light field computed from the runtime ambient
   // palette; it is a visual-system surface, not a page-specific mix.
   if (filename === "src/visual/ambient/ambient.css") return true;
-  // Instance identity and voxel glyph palettes derive alpha borders and face
-  // shades from the per-instance --identity-color / --vx-glyph-base values.
-  if (filename === "src/features/library/library-grid.css"
-    && /\.(?:vx-instance-glyph|vx-instance-identity(?:__plane)?)/.test(selector)) return true;
   return false;
 }
 function shadowLayerAllowed(layer) {
@@ -377,7 +370,7 @@ export function inspectStylesheet(css, filename) {
       if (literals.length) errors.push(`${label}: colour literal outside tokens.css (${literals.join(", ")})`);
     }
     // R10: feature-layer color-mix is limited to the documented vignettes and
-    // the instance identity/glyph palette.
+    // the shared visual-system styles.
     if (featureDeclaration(declaration, filename) && /color-mix\(/i.test(declaration.value)
       && !colorMixException(declaration, filename, selectors))
       errors.push(`${label}: color-mix is not allowed in feature styles (${declaration.value})`);

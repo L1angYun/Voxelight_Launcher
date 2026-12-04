@@ -296,7 +296,7 @@ describe("recent instances", () => {
     expect(outline).toContain("CanvasText");
   });
 
-  it("excludes the selected instance and renders InstanceGlyph inside the compact card", async () => {
+  it("excludes the selected instance and renders the instance icon inside the compact card", async () => {
     const i18n = createLauncherI18n("zh-CN", "zh-CN");
     await i18n.initPromise;
     await act(async () => root.render(<I18nextProvider i18n={i18n}>
@@ -304,7 +304,7 @@ describe("recent instances", () => {
     </I18nextProvider>));
     expect(container.querySelector('[data-instance-id="a"]')).toBeNull();
     expect(container.querySelector('[data-instance-id="b"]')).not.toBeNull();
-    const icon = container.querySelector(".vx-recent-card__icon .vx-instance-glyph");
+    const icon = container.querySelector(".vx-recent-card__icon .vx-instance-icon-tile");
     expect(icon).not.toBeNull();
   });
 

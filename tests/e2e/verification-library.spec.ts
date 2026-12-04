@@ -223,18 +223,20 @@ nativeTest("R2-26 common names fit their actual scroll box without line-clamp hi
   }
 });
 
-nativeTest("R2-12 browser resolves the same identity ink through the library drill", async ({ page }, info) => {
+nativeTest("R2-12 the instance tile keeps its palette through the library drill", async ({ page }, info) => {
   await prepare(page); await navigate(page, "library");
   const read = () => page.locator('.vx-instance-identity[data-identity="fixture-world"]').evaluate(element => {
-    const css = getComputedStyle(element), probe = document.createElement("span");
-    probe.style.color = "var(--text-tertiary)"; document.body.append(probe);
-    const expected = getComputedStyle(probe).color; probe.remove();
-    return { color: css.color, expected, key: element.getAttribute("data-layout-id"), letter: element.textContent?.trim() };
+    const tile = element.querySelector(".vx-instance-icon-tile");
+    return {
+      family: tile?.getAttribute("data-family"),
+      fills: [...(tile?.querySelectorAll("path") ?? [])].map(path => getComputedStyle(path).fill),
+      key: element.getAttribute("data-layout-id"),
+    };
   });
   const card = await read(); await openFirstInstance(page); const detail = await read();
   await writeFile(info.outputPath("identity-resolved-color.json"), JSON.stringify({ card, detail }, null, 2));
-  expect(card.color).toMatch(/^rgb/); expect(card.color).toBe(card.expected);
-  expect(detail.color).toBe(detail.expected); expect(detail.color).toBe(card.color);
-  expect(card.key).toBe("instance-identity-fixture-world"); expect(detail.key).toBe(card.key);
-  expect(detail.letter).toBe(card.letter);
+  expect(card.family).toBe("vanilla");
+  expect(new Set(card.fills).size).toBeGreaterThan(1);
+  expect(card.key).toBe("instance-identity-fixture-world");
+  expect(detail).toEqual(card);
 });

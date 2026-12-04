@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { Instance } from "../../lib/launcher";
 import { LatticeFrame } from "../../visual/lattice/LatticeFrame";
-import { glyphLoader, glyphVersion, InstanceGlyph } from "../../components/InstanceGlyphs";
+import { InstanceIcon } from "../../components/InstanceIcon";
 import { instanceSummary } from "./instanceSummary";
 import { formatLastPlayed } from "./launchConsoleHelpers";
 import { cn } from "../../lib/utils";
@@ -69,7 +69,7 @@ export function RecentInstances({
             >
               <LatticeFrame signature={instance.id} hovered={hovered === instance.id} focused={focused === instance.id} selected={false} />
               <span className="vx-recent-card__icon" aria-hidden="true">
-                <InstanceGlyph loader={glyphLoader(instance.loader)} version={glyphVersion(instance.versionId)} />
+                <InstanceIcon instance={instance} />
               </span>
               <span className="vx-recent-card__name" title={instance.name}>{instance.name}</span>
               <span className="vx-recent-card__meta">

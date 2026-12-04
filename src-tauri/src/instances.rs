@@ -1624,6 +1624,11 @@ pub(crate) fn register_version_instance(
         }) {
             existing.hidden = false;
             existing.folder_missing_since = None;
+            if value.icon_path.is_some() && existing.icon_path.as_deref().is_none_or(|path| {
+                crate::instance_icon::pack_icon_relative(Path::new(&existing.game_directory), Path::new(path)).is_some()
+            }) {
+                existing.icon_path.clone_from(&value.icon_path);
+            }
             existing.game_directory.clone_from(&value.game_directory);
             existing.version_id.clone_from(&value.version_id);
             existing.name.clone_from(&value.name);
