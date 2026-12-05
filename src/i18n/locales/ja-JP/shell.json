@@ -1,4 +1,17 @@
 {
+  "topbar": {
+    "search": "検索",
+    "searchHint": "検索またはコマンドを実行",
+    "currentInstance": "現在のインスタンス",
+    "downloadsActive": "ダウンロード、{{count}} 件進行中",
+    "downloadsAttention": "ダウンロード、{{count}} 件要確認",
+    "downloadsDone": "ダウンロードが完了しました",
+    "account": "アカウント：{{name}}",
+    "signInAgain": "再ログイン"
+  },
+  "layer": {
+    "backTo": "{{page}}に戻る"
+  },
   "a11y": {
     "skipToContent": "メインコンテンツへスキップ"
   },
@@ -22,7 +35,8 @@
     },
     "keys": {
       "ctrl": "Ctrl",
-      "f1": "F1"
+      "f1": "F1",
+      "shift": "Shift"
     }
   },
   "scenic": {

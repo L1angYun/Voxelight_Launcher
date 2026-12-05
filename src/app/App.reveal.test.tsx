@@ -286,9 +286,12 @@ describe("download completion ceremony coordination", () => {
     expect(libraryBadge()).toBeNull();
     expect(libraryButton().dataset.arrivalPulse).toBeUndefined();
 
-    // Real running -> completed off Downloads triggers at 0ms.
+    // Off-page completion waits for the same arrival as the row flight.
     await update([makeTask("t-ok-1", "running")]);
     await update([makeTask("t-ok-1", "completed")]);
+    await act(async () => { vi.advanceTimersByTime(379); });
+    expect(pulse()).toBeNull();
+    await act(async () => { vi.advanceTimersByTime(1); });
     expect(pulse()).not.toBeNull();
     expect(libraryBadge()?.textContent).toBe("1");
     expect(libraryButton().dataset.arrivalPulse).toBe("true");
@@ -298,6 +301,7 @@ describe("download completion ceremony coordination", () => {
     await act(async () => { vi.advanceTimersByTime(200); });
     await update([makeTask("t-ok-1", "completed"), makeTask("t-ok-2", "running")]);
     await update([makeTask("t-ok-1", "completed"), makeTask("t-ok-2", "completed")]);
+    await act(async () => { vi.advanceTimersByTime(380); });
     expect(libraryBadge()?.textContent).toBe("2");
     expect(pulse()).toBe(pulseElBefore);
 
@@ -313,7 +317,7 @@ describe("download completion ceremony coordination", () => {
     const libraryButton = () => container.querySelector<HTMLButtonElement>('[data-page="library"]')!;
     const libraryBadge = () => libraryButton().querySelector(".vx-floating-nav__count");
 
-    await act(async () => { container.querySelector<HTMLButtonElement>('[data-page="downloads"]')!.click(); });
+    await act(async () => { container.querySelector<HTMLButtonElement>('[data-layer="downloads"]')!.click(); });
     await act(async () => { await Promise.resolve(); });
 
     await update([makeTask("t-dl", "running")]);

@@ -2,6 +2,7 @@
 import { chromium, expect, test, type Page, type TestInfo } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
 import { installLauncherFixture } from "./fixtures";
+import { openLayerPage } from "./helpers/navigation";
 
 const nativeTest = test.extend({
   context: async ({ baseURL }, use) => {
@@ -55,7 +56,7 @@ async function prepare(page: Page, theme: "dark" | "light", noAccount = false) {
   await expect(page.locator("html")).toHaveAttribute("data-reduced-transparency", "false");
   await expect(page.locator("html")).toHaveAttribute("data-high-contrast", "false");
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
-  await page.locator('.vx-floating-nav [data-page="accounts"]').click();
+  await openLayerPage(page, "accounts");
   await expect(page.locator('[data-page-stage="accounts"]')).toHaveCSS("opacity", "1");
 }
 

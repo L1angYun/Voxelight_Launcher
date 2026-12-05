@@ -1,12 +1,13 @@
 import { expect, test } from "@playwright/test";
 import { installLauncherFixture } from "./fixtures";
+import { openLayerPage } from "./helpers/navigation";
 
 test("legacy 64x32 skin renders both legs and invalid PNG recovers to the default preview", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await installLauncherFixture(page, { noAccount: true });
   await page.goto("/");
-  await page.locator('[data-page="accounts"]').click();
+  await openLayerPage(page, "accounts");
   await page.getByRole("tab", { name: "本地预览", exact: true }).click();
   const legacy = await page.evaluate(() => {
     const canvas = document.createElement("canvas");

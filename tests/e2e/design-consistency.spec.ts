@@ -2,6 +2,7 @@
 import { chromium, expect, test, type Locator, type Page } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
 import { installLauncherFixture } from "./fixtures";
+import { openLayerPage } from "./helpers/navigation";
 import { captureReadingSurface, readLargeReadingFills } from "./helpers/reading-surface-probe";
 
 const nativeTest = test.extend({
@@ -67,6 +68,7 @@ async function readDesign(page: Page, pageId: string) {
     const stage = document.querySelector<HTMLElement>(`[data-page-stage="${pageId}"]`)!;
     const heading = stage.querySelector<HTMLElement>("h1")!;
     const bounds = heading.getBoundingClientRect();
+    const titleGroup = heading.closest(".vx-page-header__title")?.getBoundingClientRect();
     const readingPlane = heading.closest<HTMLElement>(".vx-page-shell");
     const planeBounds = readingPlane?.getBoundingClientRect();
     const buttons = [...stage.querySelectorAll<HTMLElement>(".vx-button")].filter(shown).map(element => {
@@ -83,6 +85,7 @@ async function readDesign(page: Page, pageId: string) {
         border: css.borderTopWidth, borderStyle: css.borderTopStyle };
     });
     return { page: pageId, heading: { x: bounds.x, y: bounds.y, text: heading.textContent,
+      anchorX: titleGroup?.x ?? bounds.x,
       planeX: planeBounds?.x ?? null, planeWidth: planeBounds?.width ?? null,
       inset: planeBounds ? bounds.x - planeBounds.x : null }, buttons, surfaces,
       scrollWidth: document.documentElement.scrollWidth, viewport: innerWidth };
@@ -94,10 +97,9 @@ function checkDesign(row: Awaited<ReturnType<typeof readDesign>>) {
     const label = `${row.page}: ${button.classes} '${button.text}'`;
     expect.soft(button.height, label).toBe({ sm: 32, md: 38, lg: 56 }[button.size]);
     expect.soft(button.radius, label).toBe("999px");
-    // R9 icon scale (ui-language-spec §2.6/§3.1): sm ICON.sm 14, md ICON.md 16, lg ICON.lg 20.
-    if (button.icon) expect.soft(button.icon, label).toEqual({
-      width: { sm: 14, md: 16, lg: 20 }[button.size], height: { sm: 14, md: 16, lg: 20 }[button.size],
-    });
+    // The shared Menu trigger keeps its 16px glyph on either button size.
+    const glyph = button.classes.includes("vx-menu__trigger") ? 16 : { sm: 14, md: 16, lg: 20 }[button.size];
+    if (button.icon) expect.soft(button.icon, label).toEqual({ width: glyph, height: glyph });
   }
   for (const surface of row.surfaces) {
     // R9 radius scale (ui-language-spec §2.7): .vx-panel uses --radius-lg (16px), cards --radius-md (12px).
@@ -202,7 +204,7 @@ for (const theme of ["dark", "light"] as const) for (const width of [1050, 1440,
       }
     }
     await writeFile(info.outputPath("design-audit.json"), JSON.stringify({ theme, width, rows, fills, errors }, null, 2));
-    const headingXs = rows.filter(row => row.page !== "home").map(row => row.heading.x);
+    const headingXs = rows.filter(row => row.page !== "home").map(row => row.heading.anchorX);
     expect(headingXs).toHaveLength(6);
     expect(Math.max(...headingXs) - Math.min(...headingXs)).toBeLessThanOrEqual(.01);
     expect(errors).toEqual([]);
@@ -372,7 +374,8 @@ for (const theme of ["dark", "light"] as const) for (const mode of ["forced-colo
         return { page: id, expected, glass, chrome, panels };
       }, { id, mode });
       materials.push(material);
-      expect.soft(material.glass.length, `${mode}/${id}: actual visible glass`).toBeGreaterThan(0);
+      if (id === "accounts") expect.soft(material.glass.length, `${mode}/${id}: destination lens fades on layer pages`).toBe(0);
+      else expect.soft(material.glass.length, `${mode}/${id}: actual visible glass`).toBeGreaterThan(0);
       for (const surface of [...material.glass, material.chrome, ...material.panels]) {
         expect.soft(surface.rgba, `${mode}/${id}/${surface.classes}: opaque resolved fallback`).toEqual(material.expected);
         expect.soft(surface.rgba[3], `${mode}/${id}/${surface.classes}: opaque alpha`).toBe(255);
@@ -388,7 +391,7 @@ for (const theme of ["dark", "light"] as const) for (const mode of ["forced-colo
       expect.soft(row.buttons.map(button => ({ text: button.text, height: button.height, radius: button.radius, icon: button.icon })), `${id} button geometry`)
         .toEqual(previous.buttons.map(button => ({ text: button.text, height: button.height, radius: button.radius, icon: button.icon })));
     }
-    const headingXs = degraded.map(row => row.heading.x);
+    const headingXs = degraded.map(row => row.heading.anchorX);
     expect(Math.max(...headingXs) - Math.min(...headingXs)).toBeLessThanOrEqual(.01);
     await writeFile(info.outputPath("degraded-geometry.json"), JSON.stringify({ theme, mode, query, baseline, degraded, materials }, null, 2));
     await media?.detach();
@@ -396,7 +399,8 @@ for (const theme of ["dark", "light"] as const) for (const mode of ["forced-colo
 }
 
 async function navigate(page: Page, id: string) {
-  await page.locator(`.vx-floating-nav [data-page="${id}"]`).click();
+  if (id === "downloads" || id === "accounts") await openLayerPage(page, id);
+  else await page.locator(`.vx-floating-nav [data-page="${id}"]`).click();
   await expect(page.locator(`[data-page-stage="${id}"]`)).toHaveCSS("opacity", "1");
 }
 

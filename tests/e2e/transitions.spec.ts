@@ -55,7 +55,8 @@ type Harness = { start(params: TraceParams): void; actionComplete(): void; done(
 declare global { interface Window { __transitionHarness?: Harness } }
 
 const pageErrors = new WeakMap<Page, string[]>();
-const navSelector = (id: string) => 'nav button[data-page="' + id + '"]';
+const navSelector = (id: string) => id === "downloads" || id === "accounts"
+  ? `button[data-layer="${id}"]` : `nav button[data-page="${id}"]`;
 const softwareRenderer = (renderer: string) => /swiftshader|llvmpipe|softpipe|software|basic render/i.test(renderer);
 const identityTransform = (value: string | null) => !value || value === "none" || /^matrix\(1,\s*0,\s*0,\s*1,\s*0,\s*0\)$/.test(value);
 
@@ -217,7 +218,7 @@ async function installRecorder(page: Page) {
         current.inputFrameBaseline = lastNativeFrame ? { ...lastNativeFrame } : null;
       }
       current.lastInputAt = at;
-      current.inputs.push({ at, type: event.type, page: event.target.closest<HTMLElement>("button[data-page]")?.dataset.page ?? null,
+      current.inputs.push({ at, type: event.type, page: event.target.closest<HTMLElement>("button[data-page]")?.dataset.page ?? event.target.closest<HTMLElement>("button[data-layer]")?.dataset.layer ?? null,
         key: event instanceof KeyboardEvent ? event.key : null, trusted: event.isTrusted });
       commitSample();
     };
@@ -514,6 +515,8 @@ if (HARDWARE) {
     for (const [from, to] of [["home", "library"], ["library", "discover"], ["discover", "settings"], ["settings", "downloads"], ["downloads", "home"]]) {
       const measured = await capture(page, info, from + "-to-" + to, { trigger: navSelector(to) }, () => page.locator(navSelector(to)).click());
       expect(measured.contentAnimFrames, from + " to " + to + " must animate the actual page stage").toBeGreaterThan(0);
+      expect(measured.frames.every(frame => frame.stageOpacity !== null && frame.stageOpacity >= .35),
+        from + " to " + to + " keeps page content visible through the handoff").toBe(true);
       for (const frame of measured.frames) {
         if (!frame.lens || !frame.nav || !frame.logo) continue;
         expect(frame.lens.x).toBeGreaterThanOrEqual(frame.nav.x - .5);
@@ -532,7 +535,7 @@ if (HARDWARE) {
 
   test("transitions: rapid navigation keeps the last requested page", async ({ page }, info) => {
     await prepare(page);
-    const recorded = await capture(page, info, "rapid-latest-target", { trigger: "nav button[data-page]" }, async () => {
+    const recorded = await capture(page, info, "rapid-latest-target", { trigger: "nav button[data-page], button[data-layer]" }, async () => {
       // Trial-free dispatch: real sequential mouse presses, without waiting for each page animation.
       for (const id of ["library", "discover", "settings", "downloads", "home", "library"]) {
         const box = await page.locator(navSelector(id)).boundingBox();
@@ -559,7 +562,7 @@ if (HARDWARE) {
       let revisited = false;
       let revived = false;
       let intermediate = false;
-      const press = (route: string) => document.querySelector<HTMLButtonElement>(`nav button[data-page="${route}"]`)!.click();
+      const press = (route: string) => document.querySelector<HTMLButtonElement>(`button[data-page="${route}"], button[data-layer="${route}"]`)!.click();
       const observer = new MutationObserver(() => {
         intermediate ||= Boolean(main.querySelector('[data-page-stage="discover"]'));
         if (!revisited && outgoing.dataset.exiting === "true") {

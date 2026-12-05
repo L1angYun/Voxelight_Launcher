@@ -10,7 +10,7 @@ import { createLauncherI18n } from "../i18n";
 import { useShortcuts } from "./useShortcuts";
 import { AppShell } from "./App";
 
-const allPages: NavigationPage[] = ["home", "library", "discover", "multiplayer", "downloads", "accounts", "settings"];
+const allPages: NavigationPage[] = ["home", "library", "discover", "multiplayer", "settings", "downloads", "accounts"];
 
 const shellState = vi.hoisted(() => ({ launcher: null as unknown as LauncherContextValue }));
 vi.mock("./controller/LauncherProvider", () => ({ useLauncher: () => shellState.launcher }));
@@ -37,16 +37,18 @@ function Harness({
   onNavigate,
   onOpenAssistant,
   onTogglePalette,
+  onToggleQueue,
   implemented = new Set(allPages),
   search = true,
 }: {
   onNavigate: (page: NavigationPage) => void;
   onOpenAssistant?: () => void;
   onTogglePalette?: () => void;
+  onToggleQueue?: () => void;
   implemented?: ReadonlySet<NavigationPage>;
   search?: boolean;
 }) {
-  const { helpOpen, setHelpOpen } = useShortcuts({ navigate: onNavigate, implemented, onOpenAssistant, onTogglePalette });
+  const { helpOpen, setHelpOpen } = useShortcuts({ navigate: onNavigate, implemented, onOpenAssistant, onTogglePalette, onToggleQueue });
   return (
     <div>
       {helpOpen ? (
@@ -336,22 +338,21 @@ describe("useShortcuts", () => {
     expect(opened?.querySelector("h2")?.textContent).toBe("Keyboard shortcuts");
   });
 
-  it("opens the built-in assistant with Ctrl+K (including physical KeyK) outside text fields", async () => {
+  it("opens the palette and Lumen with distinct Ctrl+K and Ctrl+Shift+K bindings", async () => {
     const onOpenAssistant = vi.fn();
-    await render(<Harness onNavigate={() => {}} onOpenAssistant={onOpenAssistant} />);
+    const onTogglePalette = vi.fn();
+    const onToggleQueue = vi.fn();
+    await render(<Harness onNavigate={() => {}} onOpenAssistant={onOpenAssistant}
+      onTogglePalette={onTogglePalette} onToggleQueue={onToggleQueue} />);
+    container.querySelector<HTMLInputElement>('[aria-label="Text field"]')!.focus();
 
-    const event = await press({ key: "k", ctrlKey: true });
-    expect(event.defaultPrevented).toBe(true);
+    expect((await press({ key: "k", ctrlKey: true })).defaultPrevented).toBe(true);
+    expect(onTogglePalette).toHaveBeenCalledTimes(1);
+
+    expect((await press({ key: "K", code: "KeyK", ctrlKey: true, shiftKey: true })).defaultPrevented).toBe(true);
     expect(onOpenAssistant).toHaveBeenCalledTimes(1);
 
-    const cyrillic = await press({ key: "л", code: "KeyK", ctrlKey: true });
-    expect(cyrillic.defaultPrevented).toBe(true);
-    expect(onOpenAssistant).toHaveBeenCalledTimes(2);
-
-    const field = container.querySelector<HTMLInputElement>('input[aria-label="Text field"]')!;
-    field.focus();
-    const inText = await press({ key: "k", ctrlKey: true });
-    expect(inText.defaultPrevented).toBe(false);
-    expect(onOpenAssistant).toHaveBeenCalledTimes(2);
+    expect((await press({ key: "j", ctrlKey: true })).defaultPrevented).toBe(true);
+    expect(onToggleQueue).toHaveBeenCalledTimes(1);
   });
 });

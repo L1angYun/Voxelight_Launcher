@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import { chromium, expect, test, type Locator, type Page, type TestInfo } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
+import { openLayerPage } from "./helpers/navigation";
 import { installLauncherFixture } from "./fixtures";
 
 const nativeTest = test.extend({
@@ -63,7 +64,9 @@ async function prepare(page: Page, theme: Theme, effects: Effects) {
 }
 
 async function navigate(page: Page, id: typeof pageIds[number]) {
-  await page.locator(`.vx-floating-nav [data-page="${id}"]`).click();
+  // Downloads and Players are layer pages reached from the bar's cluster (L-01).
+  if (id === "downloads" || id === "accounts") await openLayerPage(page, id);
+  else await page.locator(`.vx-floating-nav [data-page="${id}"]`).click();
   await expect(page.locator(`[data-page-stage="${id}"]`)).toHaveCSS("opacity", "1");
 }
 

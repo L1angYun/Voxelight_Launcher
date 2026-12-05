@@ -20,7 +20,10 @@ describe("feature registries", () => {
       "logs",
       "settings",
     ]);
-    expect(navigationRegistry.ids()).not.toContain("comingSoon");
+    expect(navigationRegistry.ids()).toEqual(["home", "library", "discover", "multiplayer", "settings", "downloads", "accounts"]);
+    expect(navigationRegistry.get("settings")).toMatchObject({ placement: "primary", dividerBefore: true });
+    expect(navigationRegistry.enabled({}).filter((item) => item.placement === "layer").map(({ id }) => id))
+      .toEqual(["downloads", "accounts"]);
     expect(navigationRegistry.enabled({ multiplayer: false }).map((item) => item.id)).not.toContain(
       "multiplayer",
     );

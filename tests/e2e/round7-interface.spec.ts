@@ -196,7 +196,7 @@ test("drag-and-drop imports mods in instance content, opens modpack import, and 
   await expect(page.getByText("sodium.jar")).toBeVisible();
 
   // 3. Dropping a .png skin on Players previews it via read_skin_preview.
-  await navigation(page).getByRole("button", { name: "角色", exact: true }).click();
+  await page.locator('[data-layer="accounts"]').click();
   await expect(page.locator(".vx-accounts-page")).toBeVisible();
   await emit("launcher://file-drop", { mods: [], zips: [], modpacks: [], skins: ["C:\\Downloads\\hero.png"], unsupported: 0 });
   await expect(page.getByText("hero.png", { exact: true })).toBeVisible();
@@ -228,9 +228,13 @@ test("Lumen stays invisible until configured, wakes proactively on crash, and fa
   const emit = (event: string, payload: unknown) =>
     page.evaluate(([name, data]) => (window as unknown as { __VX_EMIT__: (e: string, p: unknown) => void }).__VX_EMIT__(name, data), [event, payload] as const);
 
-  // 1. Before configuring Lumen: Ctrl+K does nothing and F1 shortcut help does not mention Lumen.
+  // 1. Before configuring Lumen: Ctrl+K opens the command palette for everyone (L-01), but it
+  // offers no Lumen hand-off, and F1 shortcut help does not mention Lumen.
   await page.locator("main").click({ position: { x: 5, y: 5 } });
   await page.keyboard.press("Control+k");
+  await expect(page.locator("dialog[open]")).toHaveCount(1);
+  await expect(page.locator("dialog[open]")).not.toContainText("Lumen");
+  await page.keyboard.press("Escape");
   await expect(page.locator("dialog[open]")).toHaveCount(0);
   await page.keyboard.press("F1");
   const helpDialog = page.locator("dialog.vx-shortcuts-dialog[open]");
@@ -256,9 +260,10 @@ test("Lumen stays invisible until configured, wakes proactively on crash, and fa
   await page.getByRole("button", { name: "停止 MCP 服务", exact: true }).click();
   await expect(page.getByTestId("mcp-status-card")).toContainText("已停止");
 
-  // 3. Once configured: Ctrl+K opens Lumen and Controlled-mode approval executes.
+  // 3. Once configured: Ctrl+Shift+K opens Lumen (L-01; Ctrl+K is the command palette) and
+  // Controlled-mode approval executes.
   await page.locator("main").click({ position: { x: 5, y: 5 } });
-  await page.keyboard.press("Control+k");
+  await page.keyboard.press("Control+Shift+K");
   const dialog = page.getByRole("dialog", { name: "Lumen" });
   await expect(dialog).toBeVisible();
   await dialog.getByRole("textbox", { name: "发给 Lumen 的消息" }).fill("给我的实例添加一条备注");
@@ -290,7 +295,11 @@ test("Lumen stays invisible until configured, wakes proactively on crash, and fa
   await page.keyboard.press("Escape");
   await expect(oobe).toHaveCount(0);
   await page.locator("main").click({ position: { x: 5, y: 5 } });
+  // After the reset Lumen is unconfigured again: the palette opens without a Lumen hand-off.
   await page.keyboard.press("Control+k");
+  await expect(page.locator("dialog[open]")).toHaveCount(1);
+  await expect(page.locator("dialog[open]")).not.toContainText("Lumen");
+  await page.keyboard.press("Escape");
   await expect(page.locator("dialog[open]")).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });

@@ -2,6 +2,7 @@
 import { chromium, expect, test, type Page } from "@playwright/test";
 import { mkdir, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
+import { openLayerPage } from "./helpers/navigation";
 import { installLauncherFixture } from "./fixtures";
 import { selectValue } from "./select-helpers";
 import { captureTextContrast, type ContrastTarget, type WorldContrastReport } from "./helpers/world-contrast-probe";
@@ -199,7 +200,9 @@ appearanceTest.describe("review A appearance budgets", () => {
     const { ambient } = await excludeAmbientLight(page);
     const results = [];
     for (const id of ["library", "discover", "multiplayer", "downloads", "accounts", "settings"]) {
-      await page.locator(`.vx-floating-nav [data-page="${id}"]`).click(); await page.waitForTimeout(700);
+      if (id === "downloads" || id === "accounts") await openLayerPage(page, id);
+      else await page.locator(`.vx-floating-nav [data-page="${id}"]`).click();
+      await page.waitForTimeout(700);
       const metrics = worldAppearanceMetrics(decodePng(await page.screenshot({ path: info.outputPath(`content-${id}.png`), scale: "css" })), [7, 8, 11]);
       results.push({ page: id, ...metrics });
       expect.soft(metrics.title.fraction, `${id}: title band pixels brighter than 60/255`).toBeLessThan(.005);

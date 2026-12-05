@@ -1,4 +1,17 @@
 {
+  "topbar": {
+    "search": "搜索",
+    "searchHint": "搜索或运行命令",
+    "currentInstance": "当前实例",
+    "downloadsActive": "下载，{{count}} 个进行中",
+    "downloadsAttention": "下载，{{count}} 项需要处理",
+    "downloadsDone": "下载刚刚完成",
+    "account": "账号：{{name}}",
+    "signInAgain": "重新登录"
+  },
+  "layer": {
+    "backTo": "返回{{page}}"
+  },
   "a11y": {
     "skipToContent": "跳到主要内容"
   },
@@ -22,7 +35,8 @@
     },
     "keys": {
       "ctrl": "Ctrl",
-      "f1": "F1"
+      "f1": "F1",
+      "shift": "Shift"
     }
   },
   "scenic": {

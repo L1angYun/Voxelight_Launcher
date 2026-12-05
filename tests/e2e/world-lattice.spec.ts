@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import { expect, test, type Page } from "@playwright/test";
 import { installLauncherFixture } from "./fixtures";
+import { openLayerPage } from "./helpers/navigation";
 import { changedPixels, withWorldView, worldStructure } from "./helpers/world-image";
 import { selectValue } from "./select-helpers";
 import { writeFile } from "node:fs/promises";
@@ -502,7 +503,7 @@ test("launch state: launching from the library drives the shared world across na
   await expect(page.locator(".vx-launch-status")).toContainText("37%");
   await expect(scene).toHaveAttribute("data-world-phase", "preparing");
   await expect.poll(async () => Number(await scene.getAttribute("data-world-front"))).toBeGreaterThan(0);
-  await page.locator('button[data-page="downloads"]').click();
+  await openLayerPage(page, "downloads");
   await expect(page.locator(".vx-downloads-page")).toBeVisible();
   await expect(scene).toHaveAttribute("data-world-phase", "preparing");
   await expect(scene).toHaveAttribute("data-world-phase", "running", { timeout: 8000 });

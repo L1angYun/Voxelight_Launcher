@@ -1,10 +1,11 @@
 export type CapabilityMap = Record<string, unknown>;
-export type NavigationPlacement = "primary" | "utility" | "contextual";
+export type NavigationPlacement = "primary" | "layer" | "contextual";
 
 export interface RegistryItem<Id extends string = string> {
   id: Id;
   labelKey: string;
   placement?: NavigationPlacement;
+  dividerBefore?: boolean;
   capability?: string;
   when?: (capabilities: CapabilityMap) => boolean;
 }
@@ -44,9 +45,9 @@ export const navigationRegistry = createRegistry([
   { id: "library", labelKey: "navigation.library", placement: "primary" },
   { id: "discover", labelKey: "navigation.discover", placement: "primary" },
   { id: "multiplayer", labelKey: "navigation.multiplayer", placement: "primary", capability: "multiplayer" },
-  { id: "downloads", labelKey: "navigation.downloads", placement: "utility" },
-  { id: "accounts", labelKey: "navigation.accounts", placement: "utility" },
-  { id: "settings", labelKey: "navigation.settings", placement: "utility" },
+  { id: "settings", labelKey: "navigation.settings", placement: "primary", dividerBefore: true },
+  { id: "downloads", labelKey: "navigation.downloads", placement: "layer" },
+  { id: "accounts", labelKey: "navigation.accounts", placement: "layer" },
 ] as const);
 
 export const instanceTabRegistry = createRegistry([

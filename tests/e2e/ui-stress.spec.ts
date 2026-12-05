@@ -1,11 +1,17 @@
 import { expect, test, type Page } from "@playwright/test";
 import { installLauncherFixture } from "./fixtures";
+import { openLayerPage } from "./helpers/navigation";
+
+async function openPage(page: Page, id: string) {
+  if (id === "downloads" || id === "accounts") await openLayerPage(page, id);
+  else await page.locator(`[data-page="${id}"]`).click();
+}
 
 const pageIds = ["home", "library", "discover", "multiplayer", "downloads", "accounts", "settings"] as const;
 
 async function navigate(page: Page, id: typeof pageIds[number]) {
-  await page.locator(`[data-page="${id}"]`).click();
-  await expect(page.locator(`[data-page="${id}"]`)).toHaveAttribute("aria-current", "page");
+  await openPage(page, id);
+  await expect(page.locator(`[data-page="${id}"], [data-layer="${id}"]`)).toHaveAttribute("aria-current", "page");
   const ready = {
     home: "text=Christopher Alexander Montgomery III",
     library: "text=Christopher Alexander Montgomery III",
@@ -57,10 +63,13 @@ async function expectKeyboardFocus(page: Page) {
   const focus = await page.evaluate(() => {
     const element = document.activeElement as HTMLElement | null;
     if (!element) return { name: "", outline: "" };
-      const labels = "labels" in element && element.labels ? Array.from(element.labels as NodeListOf<HTMLLabelElement>).map((label) => label.textContent).join(" ") : "";
+    const labels = "labels" in element && element.labels ? Array.from(element.labels as NodeListOf<HTMLLabelElement>).map((label) => label.textContent).join(" ") : "";
+    const ring = element.matches(".vx-select__button")
+      ? element.closest(".vx-launch-console__selector-wrap") ?? element.closest(".vx-jelly-control, .vx-select--glass")
+      : null;
     return {
       name: element.getAttribute("aria-label") || element.textContent || element.getAttribute("title") || labels || element.getAttribute("placeholder") || "",
-      outline: getComputedStyle(element).outlineStyle,
+      outline: getComputedStyle(ring ?? element).outlineStyle,
     };
   });
   expect(focus.name.trim()).not.toBe("");
@@ -68,6 +77,7 @@ async function expectKeyboardFocus(page: Page) {
 }
 
 test("200% pseudo-locale and schema-backed worst-case data stay usable at every supported width", async ({ page }) => {
+  test.setTimeout(90_000);
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await installLauncherFixture(page, { stress: true, modrinthSearch: { hits: [{
@@ -97,6 +107,12 @@ test("200% pseudo-locale and schema-backed worst-case data stay usable at every 
     await page.setViewportSize({ width, height: width === 1050 ? 720 : width === 1440 ? 930 : 1080 });
     for (const id of pageIds) {
       await navigate(page, id);
+      const chrome = page.locator(".vx-window-chrome__bar");
+      const overlaps = await chrome.locator("button").evaluateAll(buttons => {
+        const bounds = buttons.map(button => button.getBoundingClientRect());
+        return bounds.some((rect, index) => index > 0 && rect.left < bounds[index - 1].right - .5);
+      });
+      expect(overlaps, `Top-bar targets overlap at ${width}px on ${id} with expanded labels`).toBe(false);
       await expectUsable(page);
     }
   }
@@ -107,6 +123,7 @@ test("200% pseudo-locale and schema-backed worst-case data stay usable at every 
     return launch.left < controls.right && launch.right > controls.left && launch.top < controls.bottom && launch.bottom > controls.top;
   });
   expect(overlap).toBe(false);
+  await expect(page.locator(".vx-home h1")).toBeFocused();
   await expectKeyboardFocus(page);
   expect(errors).toEqual([]);
 });
@@ -116,8 +133,8 @@ test("empty accounts, instances, resources and tasks keep one useful state and n
   await page.setViewportSize({ width: 1050, height: 720 });
   await page.goto("/?next-ui");
   for (const id of pageIds) {
-    await page.locator(`[data-page="${id}"]`).click();
-    await expect(page.locator(`[data-page="${id}"]`)).toHaveAttribute("aria-current", "page");
+    await openPage(page, id);
+    await expect(page.locator(`[data-page="${id}"], [data-layer="${id}"]`)).toHaveAttribute("aria-current", "page");
     await expectUsable(page);
     expect(await page.locator(".vx-empty").count()).toBeLessThanOrEqual(1);
   }
@@ -127,7 +144,7 @@ test("the maximum download history scrolls to its last task", async ({ page }) =
   await installLauncherFixture(page, { stress: true });
   await page.setViewportSize({ width: 1050, height: 720 });
   await page.goto("/?next-ui");
-  await page.locator('[data-page="downloads"]').click();
+  await openLayerPage(page, "downloads");
   await expect(page.locator('[data-task-id="task-long"]')).toBeVisible();
   const history = page.locator(".vx-task-section--history");
   const historyRows = history.locator("[data-task-id]");
@@ -162,7 +179,7 @@ for (const theme of ["dark", "light"] as const) {
       await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
       await expect(page.locator("html")).toHaveAttribute("data-effects", effects);
       for (const id of ["home", "library", "downloads"] as const) {
-        await page.locator(`[data-page="${id}"]`).click();
+        await openPage(page, id);
         await expectUsable(page);
       }
       await expectKeyboardFocus(page);
@@ -195,7 +212,7 @@ test("reduced motion, reduced transparency and high contrast keep the saved qual
   await expect(page.locator("html")).toHaveAttribute("data-effects", "full");
   await expect(page.locator("[data-launch-primary]")).toBeVisible();
   for (const id of pageIds) {
-    await page.locator(`[data-page="${id}"]`).click();
+    await openPage(page, id);
     await expectUsable(page);
   }
 });

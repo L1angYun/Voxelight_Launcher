@@ -4,9 +4,10 @@ import { installLauncherFixture } from "./fixtures";
 test("floating navigation labels and native window actions remain visible at both desktop sizes", async ({ page }) => {
   await installLauncherFixture(page);
   await page.goto("/");
+  await expect(page.locator("[data-layer]")).toHaveCount(2);
   for (const width of [1050, 1440]) {
     await page.setViewportSize({ width, height: width === 1050 ? 720 : 930 });
-    for (const id of ["home", "library", "discover", "multiplayer", "downloads", "accounts", "settings"]) {
+    for (const id of ["home", "library", "discover", "multiplayer", "settings"]) {
       const item = page.locator(`button[data-page="${id}"]`);
       await expect(item).toBeVisible();
       await expect(item.locator(".vx-floating-nav__label")).toBeVisible();

@@ -2,6 +2,7 @@
 import { chromium, expect, test, type Page } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
 import { installLauncherFixture } from "./fixtures";
+import { openLayerPage } from "./helpers/navigation";
 
 const nativeTest = test.extend({
   context: async ({ baseURL }, use) => {
@@ -50,7 +51,7 @@ async function prepare(page: Page, builtin: boolean, savedOverride = "") {
     };
   }, { builtin, savedOverride });
   await page.goto("/");
-  await page.locator('button[data-page="accounts"]').click();
+  await openLayerPage(page, "accounts");
   await page.getByRole("button", { name: "添加账号", exact: true }).click();
   await expect(page.getByRole("button", { name: startLabel, exact: true })).toBeVisible();
 }

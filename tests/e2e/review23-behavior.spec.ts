@@ -2,6 +2,7 @@
 import { chromium, expect, test, type Page } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
 import { installLauncherFixture } from "./fixtures";
+import { openLayerPage } from "./helpers/navigation";
 
 const nativeTest = test.extend({
   context: async ({ baseURL }, use) => {
@@ -48,7 +49,7 @@ async function authlibSelection(page: Page) {
   }, profiles);
   await page.goto("/");
   await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
-  await page.locator('.vx-floating-nav [data-page="accounts"]').click();
+  await openLayerPage(page, "accounts");
   await expect(page.locator('[data-page-stage="accounts"]')).toHaveCSS("opacity", "1");
   await page.getByRole("button", { name: "添加账号", exact: true }).click();
   await page.getByRole("tab", { name: "第三方认证", exact: true }).click();

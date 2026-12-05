@@ -23,7 +23,7 @@ const CONTROLS = [
   "textarea:not([disabled])",
   "[data-halo]",
 ].join(",");
-const BLOCKED = "[data-no-halo],[inert]";
+const BLOCKED = "[data-no-halo],[data-no-cursor-halo],[inert]";
 // The same controls without the :not([disabled]) filters, to notice unavailable ones.
 const CONTROLS_ANY = CONTROLS.replace(/:not\(\[disabled\]\)/g, "");
 const HOVER_BLOCKED = "[data-selected],[aria-current='page']";
@@ -281,7 +281,7 @@ export function mountCursorHalo(container: HTMLElement): CursorHalo | null {
     const control = pointerElement?.closest(CONTROLS_ANY);
     return !(control instanceof HTMLElement && surface.contains(control));
   };
-  const pointerOverLens = () => Boolean(pointerElement?.closest("[data-visual-owner='lens']"))
+  const pointerOverLens = () => Boolean(pointerElement?.closest("[data-visual-owner='lens'],[data-no-cursor-halo]"))
     || pointerOverUnavailable()
     || pointerOverProtectedSurface();
 

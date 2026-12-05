@@ -1,4 +1,18 @@
 {
+  "topbar": {
+    "search": "Search",
+    "searchHint": "Search or run a command",
+    "currentInstance": "Current instance",
+    "downloadsActive": "Downloads, {{count}} active",
+    "downloadsAttention": "Downloads, {{count}} need attention",
+    "downloadsDone": "Downloads, just completed",
+    "account": "Account: {{name}}",
+    "signInAgain": "Sign in again",
+    "downloadsAttention_one": "Downloads, {{count}} needs attention"
+  },
+  "layer": {
+    "backTo": "Back to {{page}}"
+  },
   "a11y": {
     "skipToContent": "Skip to main content"
   },
@@ -22,7 +36,8 @@
     },
     "keys": {
       "ctrl": "Ctrl",
-      "f1": "F1"
+      "f1": "F1",
+      "shift": "Shift"
     }
   },
   "scenic": {
