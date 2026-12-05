@@ -119,7 +119,7 @@ test("R3-3 a selected Fabric target stays one click and searches with the real g
     return search?.gameVersion === "1.21.1" && search?.loader === "fabric";
   }).toBe(true);
   expect(await searches()).toEqual(expect.arrayContaining([
-    expect.objectContaining({ offset: 0, limit: 24, gameVersion: "1.21.1", loader: "fabric" }),
+    expect.objectContaining({ offset: 0, limit: 20, gameVersion: "1.21.1", loader: "fabric" }),
   ]));
   expect((await searches()).every(search => search.gameVersion !== "fabric-loader-0.16.9-1.21.1")).toBe(true);
   await install(page);

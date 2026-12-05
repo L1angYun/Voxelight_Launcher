@@ -35,6 +35,7 @@ function dispatchPointer(
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
   open.mockReset(); install.mockReset();
   container = document.createElement("div"); document.body.append(container); root = createRoot(container);
   sheet = document.createElement("style");
@@ -51,10 +52,11 @@ async function render(
   gameVersion?: string,
   targetLoader?: string | null,
   instances: readonly FittableInstance[] = [],
+  extra: { bound?: boolean; added?: boolean; installing?: boolean } = {},
 ) {
   const i18n = createLauncherI18n("en-US", "en-US"); await i18n.initPromise;
   await act(async () => root.render(<I18nextProvider i18n={i18n}><ProjectCard project={value} gameVersion={gameVersion} targetLoader={targetLoader}
-    instances={instances} targetName="Fixture world" selected={selected} onOpen={open} onInstall={install} /></I18nextProvider>));
+    instances={instances} targetName="Fixture world" selected={selected} onOpen={open} onInstall={install} {...extra} /></I18nextProvider>));
 }
 
 /** Declarations of the discover.css rules (also inside @media) whose selector list contains `selector`. */
@@ -162,12 +164,13 @@ it("carries a passive glow layer without binding a pointer listener on the card"
   expect(glow.dataset.active).toBe("false");
 });
 
-it("shows a compatibility badge for the target version instead of every snapshot version", async () => {
+it("shows the target compatibility mark instead of every snapshot version", async () => {
   await render(false, { ...project, versions: ["1.21.1", "1.20.6", "1.20.1", "1.19.4"] }, "1.21.1");
   const card = container.querySelector<HTMLElement>("article")!;
   const badge = card.querySelector<HTMLElement>(".vx-project-card__compatibility")!;
   expect(badge.dataset.compatible).toBe("true");
-  expect(badge.textContent).toBe("Works with 1.21.1");
+  expect(badge.textContent).toBe("Fits Fixture world");
+  expect(badge.querySelector(".vx-status-mark")?.getAttribute("data-state")).toBe("ok");
   expect(card.querySelector(".vx-project-card__versions")).toBeNull();
   expect(card.textContent).not.toContain("1.20.6");
   expect(card.querySelector(".vx-project-card__downloads .lucide-arrow-down-to-line")).not.toBeNull();
@@ -179,7 +182,7 @@ it("states when the project has no version for the target", async () => {
   const badge = container.querySelector<HTMLElement>(".vx-project-card__compatibility")!;
   expect(badge.dataset.compatible).toBe("false");
   expect(badge.textContent).toBe("No 1.21.1 version");
-  expect(badge.querySelector("svg")).toBeNull();
+  expect(badge.querySelector(".vx-status-mark")?.getAttribute("data-state")).toBe("unknown");
 });
 
 it("keeps a Package tile behind a loading project icon, with the edge ring drawn above the icon", async () => {
@@ -235,43 +238,60 @@ it("does not promise a fit for a mod on a target that cannot load mods", async (
     await render(false, project, "1.21.1", loader);
     const badge = container.querySelector<HTMLElement>(".vx-project-card__compatibility")!;
     expect(badge.dataset.compatible).toBe("false");
-    expect(badge.textContent).toBe("Vanilla cannot load mods");
-    expect(badge.querySelector("svg")).toBeNull();
+    expect(badge.textContent).toBe("Needs a mod loader");
+    expect(badge.querySelector(".vx-status-mark")?.getAttribute("data-state")).toBe("warning");
   }
-  // Resource packs fit a vanilla target by game version alone; a mod loader target keeps the check.
+  // Resource packs fit a vanilla target by game version alone; a mod loader target keeps the success mark.
   await render(false, { ...project, project_type: "resourcepack" }, "1.21.1", null);
-  expect(container.querySelector(".vx-project-card__compatibility")?.textContent).toBe("Works with 1.21.1");
+  expect(container.querySelector(".vx-project-card__compatibility")?.textContent).toBe("Fits Fixture world");
   await render(false, project, "1.21.1", "fabric");
   const badge = container.querySelector<HTMLElement>(".vx-project-card__compatibility")!;
   expect(badge.dataset.compatible).toBe("true");
-  expect(badge.querySelector(".lucide-circle-check")).not.toBeNull();
+  expect(badge.querySelector(".vx-status-mark")?.getAttribute("data-state")).toBe("ok");
 });
 
-it("shows how many local instances fit a search result card and omits it for modpacks or empty instance lists", async () => {
+it("lists the local instances that fit in the compatibility tooltip", async () => {
   const instances: FittableInstance[] = [
     { id: "alpha", name: "Alpha", versionId: "1.21.1-fabric", gameVersion: "1.21.1", loader: "fabric" },
     { id: "beta", name: "Beta", versionId: "1.21.1-fabric-2", gameVersion: "1.21.1", loader: "fabric" },
     { id: "forge", name: "Forge", versionId: "1.21.1-forge", gameVersion: "1.21.1", loader: "forge" },
   ];
   await render(false, { ...project, loaders: ["fabric"] }, "1.21.1", "fabric", instances);
-  const fits = container.querySelector<HTMLElement>(".vx-project-card__fits");
-  expect(fits).not.toBeNull();
-  expect(fits?.textContent).toBe("Fits 2 instances");
-  expect(fits?.title).toBe("Alpha, Beta");
+  const badge = container.querySelector<HTMLElement>(".vx-project-card__compatibility")!;
+  expect(badge.textContent).toBe("Fits Fixture world");
+  expect(badge.title).toBe("Alpha, Beta");
 
   await render(false, { ...project, project_type: "modpack", loaders: ["fabric"] }, "1.21.1", "fabric", instances);
-  expect(container.querySelector(".vx-project-card__fits")).toBeNull();
+  expect(container.querySelector(".vx-project-card__compatibility")).toBeNull();
 
   await render(false, { ...project, loaders: ["fabric"] }, "1.21.1", "fabric", []);
-  expect(container.querySelector(".vx-project-card__fits")).toBeNull();
+  expect(container.querySelector<HTMLElement>(".vx-project-card__compatibility")?.title).toBe("Fits Fixture world");
 });
 
-it("shows no target compatibility or fitting instances on a modpack, which installs as a new instance", async () => {
+it("shows no target compatibility on a modpack, which installs as a new instance", async () => {
   const modpack: ResourceProject = { ...project, project_type: "modpack", title: "Fixture pack", versions: ["1.20.1"] };
   const fitting: FittableInstance = { id: "a", name: "World A", versionId: "1.20.1", gameVersion: "1.20.1", loader: null } as FittableInstance;
   await render(false, modpack, "1.21.1", "fabric", [fitting]);
   expect(container.querySelector(".vx-project-card__compatibility")).toBeNull();
-  expect(container.querySelector(".vx-project-card__fits")).toBeNull();
-  const install = Array.from(container.querySelectorAll("button")).find(button => button.textContent === "Install")!;
-  expect(install.getAttribute("aria-label")).toBe("Install modpack Fixture pack");
+  const install = Array.from(container.querySelectorAll("button")).find(button => button.textContent === "New instance")!;
+  expect(install.getAttribute("aria-label")).toBe("Create a new instance for Fixture pack");
+});
+
+it("offers Add and Added in bound mode and keeps the inline progress inside the action column", async () => {
+  await render(false, project, "1.21.1", "fabric", [], { bound: true });
+  const add = container.querySelector<HTMLButtonElement>(".vx-project-card__install")!;
+  expect(add.textContent).toBe("Add");
+  expect(add.getAttribute("aria-label")).toBe("Add Fixture project to Fixture world");
+  expect(add.classList.contains("vx-button--ghost")).toBe(true);
+
+  await render(false, project, "1.21.1", "fabric", [], { bound: true, added: true });
+  const added = container.querySelector<HTMLButtonElement>(".vx-project-card__install")!;
+  expect(added.textContent).toBe("Added");
+  expect(added.disabled).toBe(true);
+  expect(added.querySelector(".lucide-check")).not.toBeNull();
+
+  await render(false, project, "1.21.1", "fabric", [], { bound: true, installing: true });
+  const installing = container.querySelector<HTMLElement>(".vx-project-card__action-stack > .vx-lattice-progress-host")!;
+  expect(installing).not.toBeNull();
+  expect(installing.querySelector(".vx-lattice-progress")).not.toBeNull();
 });

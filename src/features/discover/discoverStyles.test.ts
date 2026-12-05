@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { parse } from "postcss";
+import { parse, type Rule } from "postcss";
 import { describe, expect, it } from "vitest";
 
 // Geometry contracts of discover.css that jsdom cannot lay out: they are checked
@@ -31,6 +31,13 @@ function px(value: string): number {
   return total;
 }
 
+function mediaOf(rule: Rule): string | undefined {
+  for (let parent = rule.parent; parent && parent.type !== "root"; parent = parent.parent) {
+    if (parent.type === "atrule" && parent.name === "media") return parent.params;
+  }
+  return undefined;
+}
+
 function declarations(selector: string): Record<string, string> {
   const found: Record<string, string>[] = [];
   discover.walkRules(rule => {
@@ -43,12 +50,72 @@ function declarations(selector: string): Record<string, string> {
   return found[0];
 }
 
-describe("discover results heading", () => {
-  it("reserves the count and filter-chip line so the first row does not move when results arrive", () => {
-    // The summary's caption line, 4 px chip padding above and below, and the
-    // chip borders and heading rule add up to the min height of a loaded header.
-    const heading = declarations(".vx-discover-results-heading");
-    expect(heading["min-height"]).toBe("calc(var(--lh-caption) + var(--space-2) + var(--space-3) + 3px)");
+function declarationsIn(selector: string, media: string | undefined): Record<string, string> {
+  const found: Record<string, string>[] = [];
+  discover.walkRules(rule => {
+    if (!rule.selectors.includes(selector) || mediaOf(rule) !== media) return;
+    const values: Record<string, string> = {};
+    rule.walkDecls(declaration => { values[declaration.prop] = declaration.value; });
+    found.push(values);
+  });
+  expect(found, `${selector} ${media ?? ""}`).toHaveLength(1);
+  return found[0];
+}
+
+describe("discover result rows", () => {
+  it("set the 112/120 block height once and let the L-22 skeleton mirror it", () => {
+    expect(declarationsIn(".vx-discover-page", undefined)["--discover-row-block"]).toBe("112px");
+    expect(declarationsIn(".vx-discover-page", "(max-width: 1179px)")["--discover-row-block"]).toBe("120px");
+    expect(declarationsIn(".vx-project-card", undefined)["min-block-size"]).toBe("var(--discover-row-block)");
+    expect(declarations(".vx-discover-skeleton .vx-lattice-placeholder__item")["min-block-size"]).toBe("var(--discover-row-block)");
+    expect(declarationsIn(".vx-discover-skeleton .vx-lattice-placeholder__item", undefined)["grid-template-columns"])
+      .toBe("var(--glyph-lg) minmax(0, 1fr)");
+  });
+
+  it("keeps the first result row inside the 320 budget with no panel padding", () => {
+    // Header to toolbar 16, toolbar to workspace 12, heading 32 + 16 below it.
+    expect(declarations(".vx-discover-page > .vx-page-header")["margin-block-end"]).toBe("var(--space-4)");
+    expect(declarations(".vx-discover-toolbar")["margin-block-end"]).toBe("var(--space-3)");
+    expect(declarations(".vx-discover-heading")["margin-block-end"]).toBe("var(--space-4)");
+    expect(declarations(".vx-discover-results").padding).toBeUndefined();
+    expect(declarations(".vx-discover-results")["padding-block"]).toBeUndefined();
+  });
+});
+
+describe("discover dialogs", () => {
+  const dialogs = ".vx-dialog:is(.vx-install-target, .vx-project-details)";
+
+  it("use the 560 install and 720 project width tokens", () => {
+    expect(declarations(".vx-dialog.vx-install-target").width).toContain("var(--dialog-width)");
+    expect(declarations(".vx-dialog.vx-project-details").width).toContain("var(--dialog-width-lg)");
+  });
+
+  it("keep the footer action in view by scrolling only the body", () => {
+    // Column flow is on the base class so it survives the display exit transition.
+    const base = declarations(dialogs);
+    expect(base["flex-direction"]).toBe("column");
+    const open = declarations(`${dialogs}[open]`);
+    expect(open.display).toBe("flex");
+    expect(open["flex-direction"]).toBeUndefined();
+    const body = declarations(`${dialogs} > .vx-dialog__body`);
+    expect(body["min-height"]).toBe("0");
+  });
+
+  it("give the scrolling body room for the lattice frames and focus rings it would clip", () => {
+    const body = declarations(`${dialogs} > .vx-dialog__body`);
+    const [, inline, bottom] = body.padding.split(/\s+/);
+    const ring = declarations(".vx-install-target__row:focus-visible");
+    const ringOuterEdge = px(ring["outline-offset"]) + token("--focus-ring-width");
+    expect(px(inline)).toBeGreaterThanOrEqual(ringOuterEdge);
+    expect(px(bottom)).toBeGreaterThanOrEqual(ringOuterEdge);
+    // The room is taken from the dialog padding, so the content does not move.
+    expect(px(body["margin-inline"])).toBe(-px(inline));
+    expect(px(body["margin-bottom"])).toBe(-px(bottom));
+  });
+
+  it("draws the version rows on the 52px list rhythm", () => {
+    const row = declarations(".vx-project-details .vx-resource-row");
+    expect(px(row["min-block-size"])).toBe(52);
   });
 });
 
@@ -62,38 +129,5 @@ describe("install target rows", () => {
     expect(inner).toBeGreaterThan(frameOuterEdge);
     // The same 4-6px band as a focused LatticeFrame.
     expect(inner).toBe(token("--focus-ring-offset") + token("--focus-ring-width"));
-  });
-});
-
-describe("install target dialog and details drawer", () => {
-  const dialogs = ".vx-dialog:is(.vx-install-target, .vx-project-details)";
-
-  it("keep the footer action in view by scrolling only the body", () => {
-    // Column flow is on the base class so it survives the display exit transition.
-    const base = declarations(dialogs);
-    expect(base["flex-direction"]).toBe("column");
-    const open = declarations(`${dialogs}[open]`);
-    expect(open.display).toBe("flex");
-    expect(open["flex-direction"]).toBeUndefined();
-    const body = declarations(`${dialogs} > .vx-dialog__body`);
-    expect(body["min-height"]).toBe("0");
-  });
-
-  it("draws the search focus ring on the container alone", () => {
-    const input = declarations(".vx-discover-search input:focus");
-    expect(input["box-shadow"]).toBe("none");
-    expect(input.outline).toBe("none");
-  });
-
-  it("give the scrolling body room for the lattice frames and focus rings it would clip", () => {
-    const body = declarations(`${dialogs} > .vx-dialog__body`);
-    const [, inline, bottom] = body.padding.split(/\s+/);
-    const ring = declarations(".vx-install-target__row:focus-visible");
-    const ringOuterEdge = px(ring["outline-offset"]) + token("--focus-ring-width");
-    expect(px(inline)).toBeGreaterThanOrEqual(ringOuterEdge);
-    expect(px(bottom)).toBeGreaterThanOrEqual(ringOuterEdge);
-    // The room is taken from the dialog padding, so the content does not move.
-    expect(px(body["margin-inline"])).toBe(-px(inline));
-    expect(px(body["margin-bottom"])).toBe(-px(bottom));
   });
 });

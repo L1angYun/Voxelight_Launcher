@@ -61,6 +61,38 @@ export function projectDeclaredLoaders(
   return out;
 }
 
+export type ProjectTargetFit =
+  | { state: "fits" }
+  | { state: "needsLoader"; loader: string | null }
+  | { state: "needsVersion"; version: string }
+  | { state: "unknown" };
+
+/**
+ * One compatibility answer for a search row: the target's game version and
+ * loader against the project's declared release versions. It mirrors the
+ * target planner's two hard rules (a mod needs a mod loader, and the game
+ * version must be declared) and also names a different declared loader so the
+ * row can say "Needs Forge" instead of claiming the project fits Fabric.
+ */
+export function projectTargetFit(
+  project: Pick<ResourceProject, "project_type" | "versions" | "loaders" | "categories">,
+  gameVersion: string | undefined,
+  targetLoader: string | null | undefined,
+): ProjectTargetFit {
+  if (!gameVersion) return { state: "unknown" };
+  const games = new Set(project.versions.map(normalized));
+  const game = normalized(gameVersion);
+  if (!games.has(game)) return { state: "needsVersion", version: gameVersion };
+  if (normalized(project.project_type) !== "mod") return { state: "fits" };
+  // An unresolved target loader is unknown, not vanilla: do not invent a loader requirement.
+  if (targetLoader === undefined) return { state: "fits" };
+  const loader = normalized(targetLoader ?? "");
+  const declared = projectDeclaredLoaders(project);
+  if (!loader || loader === "vanilla") return { state: "needsLoader", loader: declared[0] ?? null };
+  if (declared.length > 0 && !declared.includes(loader)) return { state: "needsLoader", loader: declared[0] };
+  return { state: "fits" };
+}
+
 /**
  * Estimate which existing instances fit a Discover search result project using
  * its declared game versions and (for mods) declared mod loaders.

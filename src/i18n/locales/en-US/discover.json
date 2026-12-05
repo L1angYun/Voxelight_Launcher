@@ -1,32 +1,53 @@
 {
   "title": "Discover",
-  "subtitle": "Find content compatible with the current instance.",
+  "subtitle": "Find mods, packs, shaders and resource packs for your instances.",
   "search": "Search resources",
   "searchPlaceholder": "Search mods, resource packs, shaders, or modpacks…",
   "source": "Source",
+  "sourceMissing": "Add a CurseForge API key in Settings to search CurseForge.",
+  "vanillaNotice": "No mod loader. Mods need Fabric, Forge or NeoForge.",
+  "openSettings": "Open settings",
+  "openProxySettings": "Open proxy settings",
+  "openDownloadSettings": "Open download settings",
+  "railLabel": "Discover filters",
+  "filterTitle": "Filters",
   "typeLabel": "Content type",
   "type": {
-    "mod": "Mod",
-    "resourcepack": "Resource pack",
-    "shader": "Shader",
-    "modpack": "Modpack"
+    "mod": "Mods",
+    "resourcepack": "Resource packs",
+    "shader": "Shaders",
+    "modpack": "Modpacks"
   },
-  "target": "Install into",
+  "installTo": "Install to",
+  "chooseWhenInstalling": "Choose when installing",
+  "matchInstance": "Match this instance",
+  "anyVersion": "Any game version",
+  "anyLoader": "Any loader",
+  "clearFilters": "Clear filters",
   "versionDirectory": "Selected version",
   "details": "View details",
   "install": "Install",
   "installLatest": "Install latest compatible",
   "installLatestInto": "Install latest compatible into {{name}}",
-  "compatibleWith": "Works with {{version}}",
+  "newInstance": "New instance",
+  "newInstanceNamed": "Create a new instance for {{name}}",
+  "add": "Add",
+  "added": "Added",
+  "addNamed": "Add {{name}} to {{target}}",
+  "installing": "Installing…",
   "noVersionFor": "No {{version}} version",
   "installVersion": "Install version {{version}}",
   "installVersionNotice": "Installing a different version may replace the installed version. Required dependencies are resolved separately.",
   "noResults": "No resources found",
   "noResultsDescription": "Try another keyword or content type.",
+  "noResultsFor": "No results for “{{query}}”",
+  "noResultsDescriptionQuery": "Try a shorter name, or remove a filter.",
   "noDescription": "No description provided for this project.",
   "authorUnknown": "Unknown author",
   "versions": "Compatible versions",
   "noVersions": "No compatible versions for the current instance",
+  "showMore": "Show more",
+  "showLess": "Show less",
   "sortLabel": "Sort by",
   "sort": {
     "relevance": "Relevance",
@@ -40,25 +61,23 @@
   },
   "results": {
     "showing": "Showing {{shown}}",
-    "showingOf": "Showing {{shown}} of {{total}}"
+    "count": "{{shown}} of {{total}}",
+    "earlier": "Showing earlier results"
   },
-  "filtersLabel": "Active filters",
   "filter": {
-    "type": "Type: {{value}}",
     "gameVersion": "Version: {{value}}",
-    "loader": "Loader: {{value}}",
-    "sort": "Sort: {{value}}"
+    "loader": "Loader: {{value}}"
   },
-  "loadMore": "Load more",
+  "loadMore": "Show {{count}} more",
   "loadMoreVersions": "Load more versions",
   "fits": {
-    "count_one": "Fits {{count}} instance",
-    "count_other": "Fits {{count}} instances",
-    "none": "Fits no instance",
+    "label": "Fits {{name}}",
     "more": ", and {{count}} more",
     "onlyMine": "Only versions for my instances",
     "empty": "No versions fit your instances."
   },
+  "needs": "Needs {{loader}}",
+  "needsLoader": "Needs a mod loader",
   "dependencies": "Dependencies",
   "noDependencies": "No dependencies declared for this project",
   "dependency": {
@@ -66,13 +85,19 @@
     "optional": "Optional",
     "incompatible": "Incompatible",
     "embedded": "Embedded",
-    "unknown": "Unknown relationship"
+    "unknown": "Unknown relationship",
+    "unnamed": "Unnamed project"
   },
   "external": "Open project page",
+  "installCount_one": "Install {{count}} project",
+  "installCount_other": "Install {{count}} projects",
+  "alsoDeps_one": "Also installs {{count}} required dependency",
+  "alsoDeps_other": "Also installs {{count}} required dependencies",
   "installTarget": {
     "newInstance": "New instance",
     "title": "Choose install location for {{title}}",
     "compatible": "Compatible locations",
+    "compatibleCount": "{{compatible}} of {{total}} compatible",
     "incompatible": "Incompatible ({{count}})",
     "installInto": "Install into {{name}}",
     "createAndInstall": "Create and install",
@@ -129,9 +154,11 @@
   "importCurseforgeZip": "Import a CurseForge ZIP instead",
   "curseforgeZipRequired": "Choose a CurseForge modpack ZIP file.",
   "versionDirectoryTarget": "Selected version ({{version}})",
-  "installModpackNamed": "Install modpack {{name}}",
   "modpackDestination": {
     "title": "Installs as a new instance",
     "note": "A modpack brings its own game version, loader and mods, so it does not go into an existing instance. You choose the game folder when you install it."
-  }
+  },
+  "browsingFor": "Browsing content for {{name}}",
+  "backTo": "Back to {{name}}",
+  "locked": "Filters are locked to this instance."
 }

@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Check, ChevronRight } from "lucide-react";
+import { Check, ChevronRight, Folder } from "lucide-react";
 import { ExternalLink } from "../../components/ui/ExternalLink";
 import { command } from "../../lib/launcher";
 import { normalizeError } from "../../lib/errors";
@@ -12,6 +12,7 @@ import { Dialog } from "../../components/ui/Dialog";
 import { EmptyState } from "../../components/ui/Feedback";
 import { Field } from "../../components/ui/Field";
 import { LoadingStatus } from "../../components/ui/LoadingStatus";
+import { Notice } from "../../components/ui/Notice";
 import { Segmented } from "../../components/ui/Segmented";
 import { Select } from "../../components/ui/Select";
 import { ICON } from "../../design/icons";
@@ -32,7 +33,7 @@ export function InstallTargetDialog({ flow, onClose, onInstall, onCreate, onCanc
   onDownloads?: () => void;
 }) {
   const { t, i18n } = useTranslation();
-  const { resourceProgress, manifest, selectedVersionId, selectedInstance } = useLauncher();
+  const { resourceProgress, manifest, selectedVersionId, selectedInstance, data } = useLauncher();
   const progress = flow?.taskId && resourceProgress?.taskId === flow.taskId ? resourceProgress : null;
   const id = useId();
   const [choice, setChoice] = useState("");
@@ -76,6 +77,12 @@ export function InstallTargetDialog({ flow, onClose, onInstall, onCreate, onCanc
   // target, or else the only compatible one.
   const manualTarget = compatible.find(target => target.versionId === selectedVersionId && (target.instanceId ?? undefined) === selectedInstance?.id)
     ?? (compatible.length === 1 ? compatible[0] : undefined);
+  const requiredDependencies = flow?.requiredDependencies ?? 0;
+  const totalProjects = requiredDependencies + 1;
+  const folders = data.config.gameFolders ?? [];
+  const activeFolder = folders.find(folder => folder.active);
+  const folderLabel = activeFolder?.label ?? t("library:gameFolder");
+  const folderPath = activeFolder?.path ?? data.config.gameDirectory;
 
   useEffect(() => {
     if (!flow) return;
@@ -128,6 +135,9 @@ export function InstallTargetDialog({ flow, onClose, onInstall, onCreate, onCanc
     : undefined);
   const shaderWarning = flow.resourceType === "shader";
   const ready = flow.status === "choose" && !unsupported;
+  const primaryLabel = row
+    ? requiredDependencies > 0 ? t("discover:installCount", { count: totalProjects }) : t("discover:installTarget.installInto", { name: row.name })
+    : requiredDependencies > 0 ? t("discover:installCount", { count: totalProjects }) : t("discover:installTarget.createAndInstall");
   const footer = working ? <>
     {onDownloads ? <Button variant="ghost" onClick={() => { onClose(); onDownloads(); }}>{t("discover:installTarget.downloads")}</Button> : null}
     <Button variant="ghost" disabled={cancelling} onClick={() => void cancel()}>{t("discover:installTarget.cancel")}</Button>
@@ -135,14 +145,14 @@ export function InstallTargetDialog({ flow, onClose, onInstall, onCreate, onCanc
     : manual && flow.status === "choose" ? <ExternalLink url={manualUrl} variant="primary">{t("discover:installTarget.manual.open")}</ExternalLink>
     : ready && (row || suggestion) ? <Button variant="primary" disabled={!row && (!loaderReady || !name.trim() || name.trim().length > 80 || !gameVersion)}
       onClick={() => row ? void onInstall(row) : void onCreate({ loader, gameVersion, loaderVersion: loader === "vanilla" ? undefined : loaderState.selected, name: name.trim() })}>
-      {row ? t("discover:installTarget.installInto", { name: row.name }) : t("discover:installTarget.createAndInstall")}
+      {primaryLabel}
     </Button> : undefined;
 
   return <Dialog open={flow.open && flow.status !== "resolving"} onOpenChange={open => { if (!open) onClose(); }}
     title={t("discover:installTarget.title", { title: flow.project.title })} className="vx-install-target" footer={footer}>
     <LoadingStatus active={flow.status === "resolving"}>{t("common:status.loading")}</LoadingStatus>
-    {flow.error ? <p role="alert">{errorText(flow.error.code, t, flow.error.params)}</p> : null}
-    {actionError ? <p role="alert">{actionError}</p> : null}
+    {flow.error ? <Notice tone="danger" live="alert">{errorText(flow.error.code, t, flow.error.params)}</Notice> : null}
+    {actionError ? <Notice tone="danger" live="alert">{actionError}</Notice> : null}
     {flow.status === "curseforge" ? <p>{t("discover:installTarget.curseforge")}</p> : null}
     {manual ? <section className="vx-install-target__section" role="note">
       <h3>{t("discover:installTarget.manual.title")}</h3>
@@ -159,7 +169,7 @@ export function InstallTargetDialog({ flow, onClose, onInstall, onCreate, onCanc
     {flow.plan && !unsupported && !manual ? <>
       <div inert={working || undefined}>
         {options.length ? <section className="vx-install-target__section">
-          <h3>{t("discover:installTarget.compatible")}</h3>
+          <h3>{t("discover:installTarget.compatibleCount", { compatible: compatible.length, total: compatible.length + incompatible.length })}</h3>
           {/* "New instance" is the last option of the same radio group, so the
               arrow keys move through every place the resource can go. */}
           <div role="radiogroup" aria-label={t("discover:installTarget.compatible")} className="vx-install-target__rows">
@@ -182,6 +192,11 @@ export function InstallTargetDialog({ flow, onClose, onInstall, onCreate, onCanc
             })}
           </div>
           {choice === "create" && suggestion ? <div className="vx-install-target__create">
+            <div className="vx-install-target__folder" role="group" aria-label={t("library:installFolder")}>
+              <span className="vx-install-target__folder-label"><Folder size={ICON.sm} aria-hidden="true" />{t("library:installFolder")}</span>
+              <strong title={folderPath}>{folderLabel}</strong>
+              <small title={folderPath}>{folderPath}</small>
+            </div>
             <Field label={t("library:loader")}><Segmented semantic="toggle" label={t("library:loader")} value={loader} onChange={changeLoader}
               options={matrix.map(entry => ({ value: entry.loader, label: loaderDisplayName(entry.loader, t) }))} /></Field>
             <Field label={t("discover:installTarget.gameVersion")}><Select aria-label={t("discover:installTarget.gameVersion")} value={gameVersion} onChange={setGameVersion}
@@ -199,9 +214,11 @@ export function InstallTargetDialog({ flow, onClose, onInstall, onCreate, onCanc
             <p className="vx-install-target__summary">{t("discover:installTarget.summary", { loader: loaderDisplayName(loader, t), loaderVersion: loader === "vanilla" ? "" : loaderState.selected, gameVersion, title: flow.project.title })}</p>
           </div> : null}
         </section> : null}
+        {requiredDependencies > 0 ? <p className="vx-install-target__deps" role="status">{t("discover:alsoDeps", { count: requiredDependencies })}</p> : null}
         {incompatible.length ? <details className="vx-install-target__section">
           <summary><ChevronRight size={ICON.sm} aria-hidden="true" />{t("discover:installTarget.incompatible", { count: incompatible.length })}</summary>
-          <div className="vx-install-target__rows">{incompatible.map(target => <div className="vx-install-target__row" key={rowKey(target)} aria-disabled="true">
+          <div className="vx-install-target__rows">{incompatible.map(target => <div className="vx-install-target__row" key={rowKey(target)} aria-disabled="true"
+            title={t("discover:installTarget.reason." + (target.reason ?? "metadataMissing"))}>
             <strong>{target.name}</strong><span className="vx-install-target__meta"><span>{target.gameVersion}</span><span>{loaderDisplayName(target.loader, t)}</span></span>
             <small>{t("discover:installTarget.reason." + (target.reason ?? "metadataMissing"))}</small>
           </div>)}</div>
