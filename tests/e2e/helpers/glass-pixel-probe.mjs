@@ -196,6 +196,11 @@ export async function probeGlassRefraction(page, outputDirectory, selector = ".v
     });
     const style = document.createElement("style");
     style.textContent = `.vx-glass-canvas { visibility:hidden!important; }
+      /* The bar's own tint/frost layer sits between the stripes and the lens
+         (WindowChrome.tsx, shell.css). Leave it in place and the light frost
+         blurs and tints the stripes to levels that never cross 128, so the
+         probe finds no edges. Isolate the lens from the bar material. */
+      .vx-window-chrome__material { visibility:hidden!important; }
       .vx-floating-nav__group { visibility:hidden!important; }
       [data-vx-probe-glass]::before,[data-vx-probe-glass]::after { display:none!important; }
       [data-vx-probe-glass] > :not(.vx-liquid-filter-defs):not(.vx-glass-surface__optic) { visibility:hidden!important; }`;

@@ -163,6 +163,8 @@ test("supplement: the actual commandbar switches grid to list and back with capt
   await expect(page.locator(".vx-instance-sheet--grid article[data-instance-id]")).toHaveCount(3);
   for (const [mode, name, index] of [["list", "列表视图", 2], ["grid", "网格视图", 1]] as const) {
     const trigger = `.vx-library-commandbar .vx-library-view > button:nth-child(${index})`;
+    // L-05 moved the listing into Workspace > .vx-library-main; the SectionPanel
+    // there remounts and fades when the view (grid/list) changes.
     const trace = await capture(page, info, `library-${mode}`, ".vx-library-main > .vx-section-panel", trigger,
       () => toolbar.getByRole("button", { name, exact: true }).click(), frame => frame.mode === mode && frame.opacity > .01 && frame.opacity < .99);
     await expect(toolbar.getByRole("button", { name, exact: true })).toHaveAttribute("aria-pressed", "true");

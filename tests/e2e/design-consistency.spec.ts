@@ -97,8 +97,9 @@ function checkDesign(row: Awaited<ReturnType<typeof readDesign>>) {
     const label = `${row.page}: ${button.classes} '${button.text}'`;
     expect.soft(button.height, label).toBe({ sm: 32, md: 38, lg: 56 }[button.size]);
     expect.soft(button.radius, label).toBe("999px");
-    // The shared Menu trigger keeps its 16px glyph on either button size.
-    const glyph = button.classes.includes("vx-menu__trigger") ? 16 : { sm: 14, md: 16, lg: 20 }[button.size];
+    // R9 icon scale: every button size keeps its own glyph step, including the
+    // small Menu triggers (a sm trigger is a small icon button, 14px).
+    const glyph = { sm: 14, md: 16, lg: 20 }[button.size];
     if (button.icon) expect.soft(button.icon, label).toEqual({ width: glyph, height: glyph });
   }
   for (const surface of row.surfaces) {
@@ -388,8 +389,13 @@ for (const theme of ["dark", "light"] as const) for (const mode of ["forced-colo
       expect.soft(row.heading.inset, `${id} heading inset`).toBe(previous.heading.inset);
       expect.soft(row.heading.planeWidth, `${id} reading width`).toBe(previous.heading.planeWidth);
       expect.soft(row.heading.y, `${id} heading y`).toBe(previous.heading.y);
-      expect.soft(row.buttons.map(button => ({ text: button.text, height: button.height, radius: button.radius, icon: button.icon })), `${id} button geometry`)
-        .toEqual(previous.buttons.map(button => ({ text: button.text, height: button.height, radius: button.radius, icon: button.icon })));
+      // Forced colors pins the card More trigger visible on purpose
+      // (library-grid.css, @media (forced-colors: active) .vx-instance-card__more);
+      // the baseline shows it only on hover or focus, so it is not a geometry change.
+      const buttonGeometry = (value: typeof row) => value.buttons
+        .filter(button => mode !== "forced-colors" || !button.classes.includes("vx-instance-card__more"))
+        .map(button => ({ text: button.text, height: button.height, radius: button.radius, icon: button.icon }));
+      expect.soft(buttonGeometry(row), `${id} button geometry`).toEqual(buttonGeometry(previous));
     }
     const headingXs = degraded.map(row => row.heading.anchorX);
     expect(Math.max(...headingXs) - Math.min(...headingXs)).toBeLessThanOrEqual(.01);
