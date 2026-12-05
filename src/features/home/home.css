@@ -1,125 +1,548 @@
 @layer features {
-/* A compact lower launch console leaves the character and horizon open. */
+/* Home is a stage, not a reading page: the dock and the character share one
+   open world, and the hotbar is the bottom twin of the window bar. Every
+   measurement below is feature-local; the shared scales stay untouched. */
 .vx-home {
-  --home-rail: clamp(296px,21vw,400px);
+  --home-dock-w: 376px;
+  --home-col-gap: var(--space-6);
+  --home-page-block: var(--space-6);
+  --home-dock-pad: 16px;
+  --home-dock-h: 264px;
+  --home-capsule-h: 52px;
+  --home-hotbar-bottom: var(--space-5);
+  --home-hotbar-shift: 0px;
+  --home-hotbar-pad: 6px;
+  --home-hotbar-gap: 6px;
+  --home-hotbar-slot: 56px;
+  --home-character-height: clamp(280px, 46dvh, 460px);
+  /* Pre-L-03 horizontal place: the open stage's centre moved right when the dock
+     grew from the old rail, so the character keeps its old x by this offset. */
+  --home-character-shift: -37px;
+  /* The island's top centre, as a share of the open stage. The world projects
+     this seat for the character; the percentage is only the no-canvas fallback. */
+  --home-island-top: 66%;
   position: relative;
   height: calc(100dvh - var(--shell-height, 82px));
   min-height: 0;
   color: var(--text-primary);
-  --home-character-height: clamp(280px,46dvh,460px);
-  --home-preview-block: 0px;
-}
-.vx-home::before {
-  content: "";
-  position: absolute;
-  inset: 0 auto 0 0;
-  width: calc(max(40px, (100% - 1280px) / 2) + var(--home-rail) + 300px);
-  pointer-events: none;
-  background: linear-gradient(90deg,
-    color-mix(in srgb, var(--world-ink) calc(var(--home-scrim-opacity) * 100%), transparent) 0,
-    color-mix(in srgb, var(--world-ink) calc(var(--home-scrim-opacity) * 95%), transparent) calc(100% - 340px),
-    color-mix(in srgb, var(--world-ink) calc(var(--home-scrim-opacity) * 86%), transparent) calc(100% - 295px),
-    color-mix(in srgb, var(--world-ink) calc(var(--home-scrim-opacity) * 72%), transparent) calc(100% - 250px),
-    color-mix(in srgb, var(--world-ink) calc(var(--home-scrim-opacity) * 53%), transparent) calc(100% - 205px),
-    color-mix(in srgb, var(--world-ink) calc(var(--home-scrim-opacity) * 33%), transparent) calc(100% - 160px),
-    color-mix(in srgb, var(--world-ink) calc(var(--home-scrim-opacity) * 16%), transparent) calc(100% - 110px),
-    color-mix(in srgb, var(--world-ink) calc(var(--home-scrim-opacity) * 5%), transparent) calc(100% - 55px),
-    transparent);
-}
-.vx-home:not([data-effects="lite"])::before {
-  content: none;
 }
 .vx-home__layout {
   position: relative;
   display: grid;
-  grid-template-columns: var(--home-rail) minmax(0, 1fr);
-  grid-template-rows: minmax(0, 1fr) auto;
-  gap: var(--space-6);
-  width: min(calc(100% - 80px), 1280px);
+  grid-template-columns: var(--home-dock-w) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  column-gap: var(--home-col-gap);
+  width: min(100%, var(--content-max));
   height: 100%;
   margin-inline: auto;
-  padding-block: var(--space-6);
+  padding: var(--home-page-block) var(--page-gutter);
 }
 .vx-home__stage {
   position: relative;
   grid-column: 1;
-  grid-row: 1 / 3;
+  grid-row: 1;
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
-  gap: 0;
   min-width: 0;
-  padding: 0;
 }
-.vx-home__identity { min-width: 0; transition: opacity var(--duration-exit) var(--ease-out); }
-.vx-home:has(.vx-instance-picker__trigger:focus-visible) .vx-home__identity { transition: none; }
+.vx-home__identity {
+  position: relative;
+  z-index: 1;
+  min-width: 0;
+  margin-block-end: var(--space-4);
+  transition: opacity var(--duration-exit) var(--ease-out);
+}
 .vx-home__identity[data-picker-open="true"] { opacity: 0; }
-.vx-home__console-name {
-  user-select: text;
+/* DL-09 #4: the full-height scrim is gone. A local ellipse keeps the display
+   title readable where the world is brightest; nothing else is dimmed. */
+.vx-home__identity::before {
+  content: "";
+  position: absolute;
+  z-index: 0;
+  inset: calc(var(--space-6) * -1) calc(var(--space-7) * -1);
+  border-radius: 50%;
+  background: radial-gradient(ellipse at 30% 52%, var(--scrim-strong), transparent 72%);
+  filter: blur(var(--space-3));
+  opacity: calc(var(--home-scrim-opacity) * 1);
+  pointer-events: none;
+}
+.vx-home__title-swap {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  min-width: 0;
+}
+.vx-home__title-line {
   display: -webkit-box;
+  grid-area: 1 / 1;
+  min-width: 0;
+  overflow: hidden;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
-  overflow: hidden;
-  margin: 0 0 var(--space-1);
-  font: var(--type-display);
-  letter-spacing: var(--tracking-heading);
   overflow-wrap: anywhere;
 }
+.vx-home__title-swap[data-swap="true"] .vx-home__title-line[data-swap="out"] {
+  animation: vx-home-title-out var(--duration-fast) var(--ease-exit) both;
+}
+.vx-home__title-swap[data-swap="true"] .vx-home__title-line[data-swap="in"] {
+  animation: vx-home-title-in var(--duration-slow) var(--ease-out) both;
+}
+@keyframes vx-home-title-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+@keyframes vx-home-title-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.vx-home__console-name {
+  margin: 0;
+  font: var(--type-display);
+  letter-spacing: var(--tracking-heading);
+  user-select: text;
+}
+.vx-home__dock-wrap { min-width: 0; }
+.vx-home__dock {
+  --vx-glass-radius: var(--radius-lg);
+  display: block;
+  width: 100%;
+  min-height: var(--home-dock-h);
+  border-radius: var(--radius-lg);
+}
+.vx-home__dock-inner {
+  display: flex;
+  min-height: var(--home-dock-h);
+  padding: var(--home-dock-pad);
+  flex-direction: column;
+  min-width: 0;
+}
+.vx-home__dock-inner--empty { justify-content: center; gap: var(--space-3); }
+.vx-home__dock-notice {
+  margin-block-end: var(--space-3);
+  max-height: calc(var(--space-8) * 1.875);
+  overflow: hidden;
+  animation: vx-home-notice-in var(--duration-fast) var(--ease-out) both;
+}
+@keyframes vx-home-notice-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.vx-home__crash-line {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+}
+.vx-home__empty.vx-empty { align-items: flex-start; padding: 0; text-align: start; }
+.vx-home__empty.vx-empty > h2 { font: var(--type-section); }
+.vx-home__empty-actions {
+  display: flex;
+  width: 100%;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+.vx-home__empty-actions > .vx-button:first-child { width: 100%; }
+.vx-home__empty-status {
+  margin: 0;
+  color: var(--text-secondary);
+  font: var(--type-meta);
+}
+
+/* The dock's rows: 22 + 12 + 48 + 8 + 48 + 12 + 52 + 12 + 18. The account row
+   was added 2026-12-05, which is why the dock is 264 high. */
+.vx-launch-console { display: flex; min-width: 0; flex-direction: column; }
+.vx-launch-console__meta { height: calc(var(--lh-body)); margin: 0 0 var(--space-3); }
 .vx-home__meta {
   display: flex;
-  flex-wrap: wrap;
   align-items: baseline;
-  gap: var(--space-2) var(--space-4);
+  gap: var(--space-4);
+  height: var(--lh-body);
+  margin: 0;
   padding: 0;
-  margin: 0 0 var(--space-5);
   list-style: none;
   color: var(--text-secondary);
   font: var(--type-body);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
 }
-:root:not([data-theme="light"]) .vx-home__meta {
+.vx-home__meta > li { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.vx-launch-console__picker { margin: 0 0 var(--space-2); }
+.vx-home__picker-row { display: flex; align-items: center; gap: var(--space-2); height: var(--control-two-line); }
+.vx-home__picker-wrap { flex: 1 1 auto; min-width: 0; height: 100%; }
+.vx-home__picker-glass { display: flex; align-items: center; height: 100%; border-radius: var(--radius-pill); }
+.vx-home__picker {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  height: 100%;
+  padding-inline: var(--space-3);
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-primary);
+  font: var(--type-body-strong);
+  text-align: start;
+}
+.vx-home__picker[aria-disabled="true"] { cursor: default; }
+.vx-home__picker-icon {
+  display: grid;
+  place-items: center;
+  width: var(--icon-xl);
+  height: var(--icon-xl);
+  flex: none;
+}
+.vx-home__picker-icon .vx-instance-icon { width: var(--icon-xl); height: var(--icon-xl); }
+.vx-home__picker-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vx-home__folder {
+  display: grid;
+  place-items: center;
+  width: var(--control-two-line);
+  height: var(--control-two-line);
+  border-radius: var(--radius-pill);
+  flex: none;
+}
+.vx-launch-console__account { margin: 0 0 var(--space-3); }
+.vx-home__account-wrap { width: 100%; }
+.vx-home__account-glass { width: 100%; height: var(--control-two-line); border-radius: var(--radius-pill); }
+/* The dock is a glass panel itself. A glass control nested inside it starts a
+   second backdrop root: its lens filter then samples the world behind the
+   panel instead of the bright panel, which is why the picker, the folder and
+   the account row turned into grey slabs in the light theme. Keep their light
+   glass fill, rim and glint, but let the dock panel be their backdrop. */
+[data-theme="light"] .vx-home__dock :is(.vx-home__picker-glass, .vx-home__folder, .vx-home__account-glass),
+[data-theme="light"] .vx-home__dock :is(.vx-home__picker-glass, .vx-home__folder, .vx-home__account-glass) > .vx-glass-surface__optic {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+.vx-home__account {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  height: 100%;
+  padding-inline: var(--space-3) var(--space-4);
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-primary);
+  text-align: start;
+}
+.vx-home__account-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: var(--type-body-strong);
+}
+.vx-home__account-type { flex: none; color: var(--text-secondary); font: var(--type-meta); }
+.vx-home__account-renew {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  flex: none;
+  color: var(--text-secondary);
+  font: var(--type-meta);
+}
+.vx-home__account-chevron { margin-inline-start: auto; flex: none; color: var(--text-secondary); }
+.vx-home__account-avatar {
+  display: grid;
+  place-items: center;
+  width: var(--icon-xl);
+  height: var(--icon-xl);
+  border-radius: var(--radius-sm);
+  background: var(--fill-hover);
+  color: var(--text-secondary);
+  flex: none;
+}
+
+/* The capsule is one real glass control: the C tint lives on a cross-fading
+   layer over the control glass, so track and running stay in the same family
+   and the surface can follow the world clock without a gradient transition. */
+.vx-launch-console__actions { height: var(--home-capsule-h); margin: 0 0 var(--space-3); }
+.vx-launch-console__launch-wrap {
+  position: relative;
+  width: 100%;
+  height: var(--home-capsule-h);
+  border-radius: var(--radius-pill);
+  color: var(--accent-foreground);
+  transform: var(--jelly-matrix, matrix(1, 0, 0, 1, 0, 0));
+  transform-origin: 50% 50%;
+}
+.vx-launch-console__launch-wrap[data-focus="true"] {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+  box-shadow: var(--focus-halo);
+}
+.vx-launch-console__launch-wrap .vx-button:focus-visible { outline: none; box-shadow: none; }
+.vx-launch-console__launch-wrap .vx-button:active:not(:disabled):not([aria-disabled="true"]) { transform: none; }
+.vx-launch-console__launch-wrap[data-state="hover"] > .vx-launch-console__launch { filter: brightness(1.04); }
+.vx-launch-console__launch-wrap[data-state="pressed"] > .vx-launch-console__launch { filter: brightness(.97); }
+.vx-launch-console__launch {
+  display: block;
+  width: 100%;
+  height: var(--home-capsule-h);
+  border-radius: var(--radius-pill);
+  overflow: hidden;
+  background: transparent;
+  color: inherit;
+  filter: none;
+  transition: filter var(--duration-fast) var(--ease-out);
+  pointer-events: none;
+}
+.vx-launch-console__tint {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border-radius: var(--radius-pill);
+  pointer-events: none;
+}
+.vx-launch-console__tint--track { background: var(--surface-control); }
+.vx-launch-console__tint--running {
+  background: linear-gradient(var(--accent-soft), var(--accent-soft)), var(--surface-control-hover);
+}
+.vx-launch-console__tint--legacy { background: var(--surface-card); }
+.vx-launch-console__tint--blocked { background: var(--fill-selected); }
+.vx-launch-console__launch[data-surface-state="track"] .vx-launch-console__tint--legacy { background: var(--fill-selected); }
+.vx-launch-console__fill {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: var(--accent-soft);
+  transform-origin: left center;
+  transform: scaleX(0);
+  opacity: 1;
+  pointer-events: none;
+  transition: transform var(--duration-slow) var(--ease-out), opacity var(--duration-fast) var(--ease-out);
+}
+.vx-launch-console__fill[data-visible="false"] { opacity: 0; }
+.vx-launch-console__lattice {
+  position: absolute;
+  inset-inline: var(--space-5) var(--space-7);
+  bottom: var(--space-3);
+  z-index: 2;
+  height: calc(var(--lattice-pitch-fine) * 2);
+  display: flex;
+  align-items: flex-end;
+  opacity: var(--opacity-decor-strong);
+  pointer-events: none;
+}
+.vx-launch-console__lattice .vx-lattice-progress-host { width: 100%; }
+.vx-launch-console__frontier {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(var(--launch-progress) * 100%);
+  z-index: 1;
+  width: var(--lattice-pitch-fine);
+  background-image: radial-gradient(circle, var(--accent-indicator) 1px, transparent 1.25px);
+  background-size: var(--lattice-pitch-fine) var(--lattice-pitch-fine);
+  opacity: 0;
+  pointer-events: none;
+}
+.vx-launch-console__ignition {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  border-radius: var(--radius-pill);
+  background: linear-gradient(90deg, transparent 0%, transparent 28%, var(--accent-soft) 86%, transparent 100%);
+  pointer-events: none;
+  will-change: transform, opacity;
+  animation: vx-launch-ignition var(--duration-slow) var(--ease-out) both;
+}
+@keyframes vx-launch-ignition {
+  from { opacity: 0; transform: translateX(-62%); }
+  18% { opacity: 1; }
+  to { opacity: 0; transform: translateX(62%); }
+}
+.vx-launch-console__ignition::after {
+  content: "";
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: var(--lattice-pitch-fine);
+  background-image: radial-gradient(circle, var(--accent-indicator) 1.5px, transparent 1.75px);
+  background-size: var(--lattice-pitch-fine) var(--lattice-pitch-fine);
+  opacity: var(--opacity-decor-strong);
+}
+[data-theme="light"] .vx-launch-console__ignition::after { opacity: var(--opacity-decor); }
+.vx-launch-console__content {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  border-radius: inherit;
+  opacity: 1;
+  transition: opacity var(--duration-fast) var(--ease-out);
+}
+.vx-launch-console__content[data-visibility="hidden"] { opacity: 0; pointer-events: none; transition: none; }
+.vx-launch-console__content[data-visibility="exiting"] {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--duration-exit) var(--ease-exit);
+}
+.vx-launch-console__content[inert] { pointer-events: none; }
+.vx-launch-console__launch-wrap .vx-button[data-launch-primary] {
+  width: 100%;
+  background: transparent;
+  color: var(--accent-foreground);
+  box-shadow: none;
+  transition: background var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out), transform var(--duration-fast) var(--ease-out), opacity var(--duration-fast) var(--ease-out);
+}
+.vx-launch-console__launch-wrap .vx-button[data-launch-primary] .vx-button__icon { color: inherit; }
+.vx-launch-console__launch-wrap .vx-button[data-launch-primary]:hover:not(:disabled):not([aria-disabled="true"]) {
+  background: transparent;
+  color: var(--accent-foreground);
+}
+.vx-launch-console__launch-wrap .vx-button:is(:disabled, [aria-disabled="true"]) { opacity: 1; cursor: default; }
+.vx-launch-console__launch-wrap[data-blocked="true"] .vx-button[data-launch-primary] { color: var(--text-secondary); }
+.vx-launch-console__preparing {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: 100%;
+  padding-inline: var(--space-5) var(--space-3);
   color: var(--text-primary);
 }
-.vx-home__meta > li { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
-.vx-home__console-wrap { min-width: 0; width: var(--home-rail); }
-.vx-home__stage:has(.vx-home__empty) { gap: var(--space-4); }
-.vx-home__stage:has(.vx-home__empty) .vx-home__console-name { margin-block-end: 0; }
-.vx-home .vx-home__empty.vx-empty { display: grid; gap: var(--space-4); padding: 0; text-align: start; }
-.vx-home__empty > p { margin: 0; color: var(--text-secondary); font: var(--type-body); }
-.vx-home__empty .vx-empty__actions { display: flex; gap: var(--space-2); flex-wrap: wrap; inline-size: max-content; max-inline-size: calc(100vw - var(--page-gutter) * 2); }
+.vx-launch-console__spinner { flex: 0 0 auto; color: var(--accent-ink); }
+.vx-launch-console__stage {
+  flex: 1 1 auto;
+  order: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: var(--type-body-strong);
+  color: var(--text-primary);
+}
+.vx-launch-console__progress-text {
+  flex: 0 1 auto;
+  order: 2;
+  min-width: 0;
+  /* Below the Downloads page's `lg` dot readout the percentage is a normal UI
+     figure: tabular numerals at 600 read far better than a 24 px dot glyph. */
+  font: var(--type-body-strong);
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+  color: var(--text-primary);
+}
+/* Keep Cancel before the conditional percent figure in the DOM so React never
+   recreates (and blurs) it when starting drops the figure; flex order places it
+   visually at the trailing edge. */
+.vx-launch-console__preparing .vx-button--icon { flex: 0 0 auto; order: 3; color: var(--text-secondary); }
+.vx-launch-console__preparing .vx-button--icon:hover:not(:disabled):not([aria-disabled="true"]) {
+  color: var(--text-primary);
+  background: var(--fill-hover);
+}
+.vx-launch-console__running {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  height: 100%;
+  padding-inline: var(--space-5) var(--space-3);
+  color: var(--text-primary);
+}
+.vx-launch-console__running-label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  font: var(--type-body-strong);
+  color: var(--text-primary);
+}
+.vx-launch-console__running-actions { display: inline-flex; align-items: center; gap: var(--space-1); flex: none; }
+.vx-launch-console__running .vx-button { flex: 0 0 auto; width: auto; }
+.vx-launch-console__other { margin: 0 0 var(--space-2); }
+.vx-launch-console__other-line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--control-sm);
+  color: var(--text-secondary);
+  font: var(--type-meta);
+  animation: vx-home-notice-in var(--duration-fast) var(--ease-out) both;
+}
+.vx-launch-console__other-line > span:not(.vx-status-mark) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vx-launch-console__other-line .vx-button { margin-inline-start: auto; flex: none; }
+.vx-launch-console__status-line {
+  min-height: calc(var(--lh-caption));
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  opacity: 1;
+  transition: opacity var(--duration-fast) var(--ease-out);
+}
+.vx-launch-console__status-line[data-visibility="hidden"] {
+  opacity: 0;
+  transition: opacity var(--duration-exit) var(--ease-exit);
+}
+.vx-launch-console__status-text {
+  display: block;
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: var(--type-meta);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+.vx-launch-console__status-line[data-wrap="true"] .vx-launch-console__status-text {
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.vx-launch-console__busy { margin: 0; color: var(--text-secondary); }
+.vx-launch-console__status-link {
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent-ink);
+  font: var(--type-meta);
+  text-decoration: underline;
+  text-underline-offset: var(--space-half);
+}
+.vx-launch-console__status-link:hover { color: var(--accent-hover); }
 
-/* A separate row gives the floating controls space above every canvas size. */
+/* Character: the feet rest on the island's projected top centre. The world
+   publishes that point (`vx:island-top`, viewport px); `--home-feet-x/y` are the
+   same point in this column's coordinates. The panel is translated up by 84% of
+   its height because its feet marker sits 16% above the panel bottom. With no
+   published point yet, the old framing's seat is the fallback. */
 .vx-home__char-col {
   position: relative;
   grid-column: 2;
   grid-row: 1;
-  align-self: center;
-  justify-self: center;
-  display: grid;
-  grid-template-rows: 56px minmax(0, 1fr) auto;
-  width: min(100%, 480px);
   min-width: 0;
+  min-height: 0;
   isolation: isolate;
 }
-.vx-home__animation-controls {
-  position: relative;
-  z-index: 3;
-  display: grid;
-  justify-self: center;
-  align-self: center;
-  width: min(100%, 180px);
-  min-height: 48px;
-  grid-area: 1 / 2;
-  transform: translateY(calc((var(--home-character-height) + var(--home-preview-block)) * -.5 - 4px));
+.vx-home__island-seat {
+  position: absolute;
+  left: calc(50% + var(--home-character-shift));
+  top: var(--home-island-top);
+  width: 2px;
+  height: 2px;
+  opacity: 0;
+  pointer-events: none;
 }
 .vx-home__character-panel {
-  position: relative;
-  z-index: 1;
-  width: 100%;
+  position: absolute;
+  left: var(--home-feet-x, calc(50% + var(--home-character-shift)));
+  top: var(--home-feet-y, var(--home-island-top));
+  width: min(100%, 480px);
   height: var(--home-character-height);
   min-width: 0;
   overflow: visible;
-  grid-row: 2;
+  transform: translate(-50%, -84%);
 }
 .vx-home__character-panel[data-character-reveal="on"] { opacity: 0; }
 .vx-home__character-panel[data-character-reveal="on"]:has(.vx-character-canvas[data-character-state="ready"]) {
@@ -139,22 +562,22 @@
   background: radial-gradient(ellipse, var(--fill-selected), transparent 70%);
 }
 .vx-home__preview-source {
+  position: absolute;
+  top: calc(var(--home-feet-y, var(--home-island-top)) + var(--space-2));
+  right: 0;
+  z-index: 2;
   display: flex;
-  justify-self: center;
   max-width: 100%;
-  justify-content: center;
   align-items: baseline;
   gap: var(--space-2);
-  margin: var(--space-5) 0 0;
-  padding: 0 var(--space-4);
+  margin: 0;
+  padding: var(--space-1) var(--space-3);
   border-radius: var(--radius-pill);
   background: var(--surface-card);
   color: var(--text-secondary);
   font: var(--type-meta);
-  text-align: center;
   overflow-wrap: anywhere;
-  grid-row: 3;
-  border: 1px solid var(--border-subtle);
+  pointer-events: none;
 }
 .vx-home__preview-source svg { flex: 0 0 auto; align-self: center; }
 .vx-character-placeholder {
@@ -179,314 +602,122 @@
 .vx-character-placeholder > svg { color: var(--text-tertiary); }
 .vx-character-placeholder strong { font: var(--type-body-strong); }
 
-.vx-launch-console { display: grid; gap: var(--space-3); min-width: 0; }
-.vx-launch-console__context { min-width: 0; }
-.vx-launch-console__instance { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
-.vx-jelly-control { min-width: 0; }
-.vx-jelly-control > .vx-glass-surface { transform: var(--jelly-matrix, matrix(1, 0, 0, 1, 0, 0)); transform-origin: 50% 50%; }
-.vx-launch-console__selector-wrap { flex: 1; }
-.vx-launch-console__selector { display: flex; align-items: center; width: 100%; min-width: 0; min-height: 48px; border-radius: var(--radius-pill); }
-.vx-instance-picker__popover > .vx-listbox-surface { position: relative; inset-inline-start: -4px; width: calc(100% + 4px); }
-.vx-launch-console__folder {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: 0 0 auto;
-  width: var(--control-two-line);
-  height: var(--control-two-line);
-  border-radius: var(--radius-pill);
-}
-.vx-launch-console__actions { display: flex; align-items: center; gap: var(--space-3); min-width: 0; }
-.vx-launch-console__launch-wrap { position: relative; flex: 1; min-width: 240px; max-width: 320px; height: 56px; border-radius: var(--radius-pill); color: var(--accent-foreground); transform: var(--jelly-matrix, matrix(1, 0, 0, 1, 0, 0)); transform-origin: 50% 50%; }
-.vx-launch-console__launch-wrap [data-launch-primary]:focus-visible {
-  outline: var(--focus-ring);
-  outline-offset: var(--focus-ring-offset);
-}
-.vx-launch-console__launch {
-  position: relative;
-  width: 100%;
-  height: 56px;
-  border-radius: var(--radius-pill);
-  overflow: hidden;
-  background: var(--accent);
-  color: var(--accent-foreground);
-  box-shadow: none;
-  pointer-events: none;
-  transition: background var(--duration-morph) var(--ease-out), box-shadow var(--duration-morph) var(--ease-out), color var(--duration-morph) var(--ease-out);
-}
-.vx-launch-console__launch[data-surface-state="track"] {
-  background: var(--fill-selected);
-  color: var(--text-primary);
-  box-shadow: inset 0 0 0 1px var(--border-subtle);
-}
-.vx-launch-console__launch[data-surface-state="running"] {
-  background: var(--surface-card);
-  color: var(--text-primary);
-  box-shadow: inset 0 0 0 1px var(--border-subtle), var(--shadow-1);
-}
-.vx-launch-console__fill {
+.vx-home__animation-controls {
   position: absolute;
-  inset: 0;
-  background: var(--accent-soft);
-  transform-origin: left center;
-  transform: scaleX(0);
-  opacity: 0;
-  pointer-events: none;
-  transition: transform var(--duration-slow) var(--ease-out), opacity var(--duration-fast) var(--ease-out);
+  left: 50%;
+  bottom: 100%;
+  z-index: 3;
+  width: min(100%, 180px);
+  min-height: var(--control-two-line);
+  margin-bottom: var(--space-2);
+  transform: translateX(-50%);
 }
-.vx-launch-console__fill[data-visible="true"] { opacity: 1; }
-.vx-launch-console__dots {
+/* Hotbar: a real bar-level GlassSurface (same level, rim and refraction as the
+   window bar), md radius, circular slots. It is centred over the open stage
+   right of the dock so the two never overlap at 1050. */
+.vx-home-hotbar {
   position: absolute;
-  inset-inline: var(--space-5) var(--control-lg);
-  bottom: calc(var(--space-1) + var(--space-half));
-  height: calc(var(--lattice-pitch-fine) * 2);
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity var(--duration-fast) var(--ease-out);
-}
-.vx-launch-console__dots[data-visible="true"] { opacity: 1; }
-.vx-launch-console__dots-track,
-.vx-launch-console__dots-fill {
-  position: absolute;
-  inset: 0;
-  background-size: var(--lattice-pitch-fine) var(--lattice-pitch-fine);
-  background-position: 0 0;
-}
-.vx-launch-console__dots-track {
-  background-image: radial-gradient(circle, var(--border-strong) 1px, transparent 1.25px);
-  opacity: var(--opacity-decor);
-}
-.vx-launch-console__dots-fill {
-  background-image: radial-gradient(circle, var(--accent-indicator) 1px, transparent 1.25px);
-  clip-path: inset(0 calc((1 - var(--launch-dot-fill, 0)) * 100%) 0 0);
-}
-.vx-launch-console__ignition {
-  position: absolute;
-  inset: 0;
-  z-index: 1;
-  border-radius: var(--radius-pill);
-  background: linear-gradient(90deg, transparent 0%, transparent 28%, var(--accent-soft) 86%, transparent 100%);
-  pointer-events: none;
-  will-change: transform, opacity;
-}
-.vx-launch-console__ignition::after {
-  content: "";
-  position: absolute;
-  inset: 0 0 0 auto;
-  width: var(--lattice-pitch-fine);
-  background-image: radial-gradient(circle, var(--accent-indicator) 1.5px, transparent 1.75px);
-  background-size: var(--lattice-pitch-fine) var(--lattice-pitch-fine);
-  opacity: var(--opacity-decor-strong);
-}
-[data-theme="light"] .vx-launch-console__ignition::after {
-  opacity: var(--opacity-decor);
-}
-.vx-launch-console__content {
-  position: absolute;
-  inset: 0;
-  z-index: 2;
-  border-radius: var(--radius-pill);
+  left: calc(50% + var(--home-hotbar-shift));
+  bottom: var(--home-hotbar-bottom);
+  z-index: 4;
+  /* Centring uses `translate`, not `transform`, so the intro's translateY
+     transition can run without dropping the horizontal centring. */
+  translate: -50% 0;
   opacity: 1;
-  transition: opacity var(--duration-fast) var(--ease-out);
+  visibility: visible;
+  /* step-start applies visibility at 0%, so opening is instant while the
+     opacity still fades in. A duration token keeps the shorthand valid for the
+     design-token guard, which only accepts literal zero in the longhands. */
+  transition: opacity var(--duration-slow) var(--ease-out), visibility var(--duration-exit) step-start;
 }
-.vx-launch-console__content[data-visibility="hidden"] {
+.vx-home-hotbar[data-visible="false"] {
   opacity: 0;
+  visibility: hidden;
   pointer-events: none;
-  transition: none;
+  /* step-end holds the visible value until the fade ends, then hides. The
+     outgoing state's transition owns the hide, so the base step-start never
+     delays the close. */
+  transition: opacity var(--duration-exit) var(--ease-out), visibility var(--duration-exit) step-end;
 }
-.vx-launch-console__content[data-visibility="exiting"] {
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity var(--duration-exit) var(--ease-exit);
+.vx-home-hotbar__bar {
+  border-radius: var(--radius-md);
+  padding: var(--home-hotbar-pad);
 }
-.vx-launch-console__content[inert] { pointer-events: none; }
-.vx-launch-console__launch-wrap .vx-button[data-launch-primary] {
-  width: 100%;
-  background: transparent;
-  color: var(--accent-foreground);
-  /* No shadow of its own (the capsule below paints the accent); the focus halo still shows. */
-  box-shadow: var(--focus-halo-active, var(--shadow-none));
-  transition: background var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out), transform var(--duration-fast) var(--ease-out), opacity var(--duration-fast) var(--ease-out);
-}
-.vx-launch-console__launch-wrap .vx-button[data-launch-primary] .vx-button__icon { color: inherit; }
-.vx-launch-console__launch-wrap .vx-button[data-launch-primary]:hover:not(:disabled):not([aria-disabled="true"]) { background: transparent; color: var(--accent-foreground); }
-.vx-launch-console__launch-wrap .vx-button:active:not(:disabled):not([aria-disabled="true"]) { transform: none; }
-/* The accent fill sets the contrast; dimming the label would push white-on-accent
-   (4.5:1 at the Windows blue fallback) below the readable limit. The short guard
-   state only changes the pointer. */
-.vx-launch-console__launch-wrap .vx-button:is(:disabled,[aria-disabled="true"]) { opacity: 1; cursor: default; }
-/* A launch blocked by another operation is not the primary action for now:
-   it keeps its 56px block on a neutral fill, with the label at the secondary
-   text step (above 4.5:1 in both themes) rather than dimmed. */
-.vx-launch-console__launch-wrap[data-blocked="true"] > .vx-launch-console__launch { background: var(--fill-selected); box-shadow: inset 0 0 0 1px var(--border-subtle); }
-.vx-launch-console__launch-wrap[data-blocked="true"] .vx-button[data-launch-primary] { color: var(--text-secondary); }
-.vx-launch-console__preparing {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  height: 100%;
-  padding-inline: var(--space-5) var(--space-3);
-  color: var(--text-primary);
-}
-.vx-launch-console__spinner { flex: 0 0 auto; color: var(--accent-ink); }
-.vx-launch-console__stage {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font: var(--type-body-strong);
-  color: var(--text-primary);
-}
-.vx-launch-console__progress-text {
-  flex: 0 1 auto;
-  min-width: 0;
-  font: var(--type-matrix);
-  font-variant-numeric: tabular-nums;
-  text-align: end;
-  color: var(--text-primary);
-}
-.vx-launch-console__preparing .vx-button--icon { flex: 0 0 auto; color: var(--text-secondary); }
-.vx-launch-console__preparing .vx-button--icon:hover:not(:disabled):not([aria-disabled="true"]) {
-  color: var(--text-primary);
-  background: var(--fill-hover);
-}
-.vx-launch-console__running {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  height: var(--control-lg);
-  padding-inline: var(--space-5) var(--space-3);
-  color: var(--text-primary);
-}
-.vx-launch-console__running-label {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-width: 0;
-  font: var(--type-body-strong);
-  color: var(--text-primary);
-}
-.vx-launch-console__status-dot {
-  display: inline-block;
-  width: var(--space-2);
-  height: var(--space-2);
-  background: var(--success);
-  flex: 0 0 auto;
-  align-self: center;
-}
-.vx-launch-console__running .vx-button { flex: 0 0 auto; width: auto; }
-.vx-launch-console__status-line {
-  min-height: calc(var(--space-4) + var(--space-1));
-  display: flex;
-  align-items: center;
-  min-width: 0;
-  opacity: 1;
-  transition: opacity var(--duration-fast) var(--ease-out);
-}
-.vx-launch-console__status-line[data-visibility="hidden"] {
-  opacity: 0;
-  transition: opacity var(--duration-exit) var(--ease-exit);
-}
-.vx-launch-console__status-text {
-  display: block;
-  min-width: 0;
-  width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font: var(--type-meta);
-  font-variant-numeric: tabular-nums;
-  color: var(--text-secondary);
-}
-.vx-launch-console__status-line[data-wrap="true"] .vx-launch-console__status-text {
-  white-space: normal;
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-}
-.vx-launch-console__busy { margin: 0; color: var(--text-secondary); }
-
-.vx-home__recent { grid-column: 2; grid-row: 2; min-width: 0; container-type: inline-size; }
-.vx-recent { display: grid; gap: var(--space-2); }
-.vx-recent .vx-section-heading h2 { margin: 0; color: var(--text-tertiary); font: var(--type-caption-strong); }
-.vx-recent__grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-3); }
-@container (max-width: 999px) {
-  .vx-recent-card:nth-child(n + 4) { display: none; }
-}
-@container (min-width: 1000px) {
-  .vx-recent__grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-}
-.vx-recent-card {
+.vx-home-hotbar__slots { display: flex; align-items: center; gap: var(--home-hotbar-gap); }
+.vx-home-hotbar__slot {
   position: relative;
   display: grid;
-  grid-template-columns: var(--icon-xl) minmax(0, 1fr);
-  grid-template-rows: auto auto;
-  align-content: center;
-  column-gap: var(--space-3);
-  row-gap: var(--space-half);
-  min-width: 0;
-  height: var(--row-lg);
-  padding: 0 var(--space-4);
-  border: none;
-  border-radius: var(--radius-md);
-  background: var(--surface-panel);
-  box-shadow: var(--shadow-1), var(--focus-halo-active, var(--shadow-none));
-  color: var(--text-primary);
-  text-align: start;
-}
-.vx-recent-card__icon {
-  grid-column: 1;
-  grid-row: 1 / 3;
-  align-self: center;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: var(--icon-xl);
-  height: var(--icon-xl);
+  place-items: center;
+  width: var(--home-hotbar-slot);
+  height: var(--home-hotbar-slot);
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--fill-hover);
+  box-shadow: inset 0 0 0 1px var(--border-subtle);
   color: var(--text-secondary);
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-out), box-shadow var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
 }
-.vx-recent-card__icon .vx-instance-icon { width: var(--icon-xl); height: var(--icon-xl); }
-.vx-recent-card__name { grid-column: 2; grid-row: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--type-body-strong); }
-.vx-recent-card__meta { grid-column: 2; grid-row: 2; display: flex; align-items: center; flex-wrap: nowrap; gap: var(--space-1); min-width: 0; overflow: hidden; color: var(--text-secondary); font: var(--type-meta); font-variant-numeric: tabular-nums; }
-.vx-recent-card__summary { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.vx-recent-card:hover { background: var(--surface-card-hover); }
+.vx-home-hotbar__slot[data-current="true"] {
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 2px var(--accent-indicator);
+  color: var(--text-primary);
+}
+.vx-home-hotbar__slot:hover { background: var(--fill-selected); color: var(--text-primary); }
+.vx-home-hotbar__slot[data-current="true"]:hover { background: var(--accent-soft); }
+.vx-home-hotbar__slot--create { background: transparent; box-shadow: none; color: var(--text-tertiary); }
+.vx-home-hotbar__slot--create:hover { background: var(--fill-hover); color: var(--text-primary); }
+.vx-home-hotbar__glyph { display: grid; place-items: center; width: var(--glyph-md); height: var(--glyph-md); }
+.vx-home-hotbar__glyph .vx-instance-icon { width: var(--glyph-md); height: var(--glyph-md); }
+.vx-home-hotbar__tip {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + var(--space-2));
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: 100%;
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-pill);
+  background: var(--surface-overlay);
+  box-shadow: var(--shadow-3);
+  color: var(--text-primary);
+  font: var(--type-meta);
+  white-space: nowrap;
+  transform: translateX(-50%);
+  pointer-events: none;
+  animation: vx-home-notice-in var(--duration-fast) var(--ease-out) both;
+}
+.vx-home-hotbar__tip-name { max-width: 180px; overflow: hidden; text-overflow: ellipsis; }
+.vx-home-hotbar__tip-meta { color: var(--text-secondary); }
+.vx-home-hotbar__tip .vx-kbd { flex: none; }
 
-@media (hover: hover) {
-  .vx-launch-console__launch-wrap:has([data-launch-primary]:hover:not([aria-disabled="true"])) > .vx-launch-console__launch { background: var(--accent-hover); }
-}
-
-@media (max-width: 1179px) {
-  .vx-home__layout { column-gap: var(--space-5); row-gap: var(--space-5); padding-block: var(--space-5); }
-  .vx-home__stage { padding: 0; }
-  .vx-recent__grid { gap: var(--space-2); }
-}
-@media (max-height: 760px) and (min-width: 901px) {
-  .vx-home__layout { padding-block: var(--space-5); }
-  .vx-home { --home-character-height: 310px; }
-}
 .vx-home[data-motion-tier="none"] :where(.vx-home__layout, .vx-home__layout *) { animation: none !important; transition: none !important; }
 .vx-home[data-motion-tier="fade"] .spin { animation: none !important; }
 .vx-home[data-motion-tier="fade"] .vx-button:active { transform: none; }
-.vx-home[data-effects="lite"] .vx-launch-console__launch-wrap .vx-button { transition: none; }
-.vx-home[data-returning="true"]:not([data-motion-tier="none"]) :is(.vx-home__console-name, .vx-home__meta, .vx-home__empty, .vx-home__preview-source, .vx-home__recent) {
+.vx-home[data-returning="true"]:not([data-motion-tier="none"]) :is(.vx-home__console-name, .vx-home__meta, .vx-home__empty, .vx-home__preview-source, .vx-home-hotbar) {
   animation: vx-home-content-reveal var(--duration-fast) var(--ease-out) both;
 }
 @keyframes vx-home-content-reveal {
-from { opacity: 0; }
-to { opacity: 1; }
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
+
+/* Cold-start staging keeps the same three regions as the final composition. */
 :root[data-world-intro-mode="cold"]:is([data-world-intro-stage="pending"], [data-world-intro-stage="word"], [data-world-intro-stage="world"]) .vx-home__character-panel {
   opacity: 0;
   visibility: hidden;
   transition: none;
 }
-:root[data-world-intro-mode="cold"]:is([data-world-intro-stage="pending"], [data-world-intro-stage="word"], [data-world-intro-stage="world"]) :is(.vx-home__identity, .vx-home__console-wrap, .vx-home__recent) {
+:root[data-world-intro-mode="cold"]:is([data-world-intro-stage="pending"], [data-world-intro-stage="word"], [data-world-intro-stage="world"]) :is(.vx-home__identity, .vx-home__dock-wrap, .vx-home-hotbar) {
   opacity: 0;
   visibility: hidden;
   transform: translateY(var(--space-3));
   transition: none;
+}
+:root:is([data-world-intro-mode="cold"], [data-world-intro-mode="replay"]):is([data-world-intro-stage="pending"], [data-world-intro-stage="word"], [data-world-intro-stage="world"], [data-world-intro-stage="character"]) .vx-home__preview-source {
+  visibility: hidden;
 }
 :root[data-world-intro-mode="cold"][data-world-intro-stage="character"] .vx-home__character-panel {
   opacity: 1;
@@ -495,18 +726,13 @@ to { opacity: 1; }
   transition-duration: var(--duration-slow), 0s;
   transition-timing-function: var(--ease-out), linear;
 }
-:root[data-world-intro-mode="cold"][data-world-intro-stage="character"] :is(.vx-home__identity, .vx-home__console-wrap, .vx-home__recent) {
+:root[data-world-intro-mode="cold"][data-world-intro-stage="character"] :is(.vx-home__identity, .vx-home__dock-wrap, .vx-home-hotbar) {
   opacity: 0;
   visibility: hidden;
   transform: translateY(var(--space-3));
   transition: none;
 }
-/* Cold-start warm-up: the character canvas and the glass dock stay in the paint
-   tree at opacity 0 while the wordmark is dim/sweeping/holding. Their first
-   layout, texture upload and compositor layer therefore happen under the
-   wordmark, not inside the first fall frame. The console rule still animates
-   opacity in from 0 at its own stage. */
-:root[data-home-warm="true"][data-world-intro="on"][data-world-intro-mode="cold"] :is(.vx-home__character-panel, .vx-home__identity, .vx-home__console-wrap, .vx-home__recent) {
+:root[data-home-warm="true"][data-world-intro="on"][data-world-intro-mode="cold"] :is(.vx-home__character-panel, .vx-home__identity, .vx-home__dock-wrap, .vx-home-hotbar) {
   visibility: visible;
   pointer-events: none;
   will-change: opacity;
@@ -518,7 +744,7 @@ to { opacity: 1; }
   transition-duration: var(--duration-slow), 0s;
   transition-timing-function: var(--ease-out), linear;
 }
-:root[data-world-intro-mode="cold"][data-world-intro-stage="console"] :is(.vx-home__identity:not([data-picker-open="true"]), .vx-home__console-wrap) {
+:root[data-world-intro-mode="cold"][data-world-intro-stage="console"] :is(.vx-home__identity:not([data-picker-open="true"]), .vx-home__dock-wrap) {
   opacity: 1;
   visibility: visible;
   transform: translateY(0);
@@ -526,7 +752,7 @@ to { opacity: 1; }
   transition-duration: var(--duration-spring-enter), var(--duration-spring-enter), 0s;
   transition-timing-function: var(--ease-spring-enter), var(--ease-spring-enter), linear;
 }
-:root[data-world-intro-mode="cold"][data-world-intro-stage="console"] .vx-home__recent {
+:root[data-world-intro-mode="cold"][data-world-intro-stage="console"] .vx-home-hotbar {
   opacity: 1;
   visibility: visible;
   transform: translateY(0);
@@ -549,7 +775,7 @@ to { opacity: 1; }
   transition-duration: var(--duration-slow), 0s;
   transition-timing-function: var(--ease-out), linear;
 }
-:root[data-world-intro-stage="skip"] :is(.vx-home__character-panel, .vx-home__identity:not([data-picker-open="true"]), .vx-home__console-wrap, .vx-home__recent) {
+:root[data-world-intro-stage="skip"] :is(.vx-home__identity:not([data-picker-open="true"]), .vx-home__dock-wrap, .vx-home-hotbar) {
   opacity: 1;
   visibility: visible;
   transform: translateY(0);
@@ -557,18 +783,57 @@ to { opacity: 1; }
   transition-duration: var(--duration-normal), var(--duration-normal), 0s;
   transition-timing-function: var(--ease-out), var(--ease-out), linear;
 }
-:root[data-world-intro-mode="cold"]:is([data-world-intro-stage="pending"], [data-world-intro-stage="word"], [data-world-intro-stage="world"], [data-world-intro-stage="character"]) .vx-home[data-motion-tier="fade"] :is(.vx-home__identity, .vx-home__console-wrap, .vx-home__recent) {
+:root[data-world-intro-stage="skip"] .vx-home__character-panel {
+  opacity: 1;
+  visibility: visible;
+  transition-property: opacity, visibility;
+  transition-duration: var(--duration-normal), 0s;
+  transition-timing-function: var(--ease-out), linear;
+}
+:root[data-world-intro-mode="cold"]:is([data-world-intro-stage="pending"], [data-world-intro-stage="word"], [data-world-intro-stage="world"], [data-world-intro-stage="character"]) .vx-home[data-motion-tier="fade"] :is(.vx-home__identity, .vx-home__dock-wrap, .vx-home-hotbar) {
   transform: none;
 }
 :root[data-world-intro-stage="character"] .vx-home[data-motion-tier="fade"] .vx-home__character-panel,
-:root[data-world-intro-stage="console"] .vx-home[data-motion-tier="fade"] :is(.vx-home__character-panel, .vx-home__identity:not([data-picker-open="true"]), .vx-home__console-wrap, .vx-home__recent) {
+:root[data-world-intro-stage="console"] .vx-home[data-motion-tier="fade"] .vx-home__character-panel {
+  transition-property: opacity, visibility;
+  transition-duration: var(--duration-fast), 0s;
+  transition-timing-function: var(--ease-out), linear;
+  transition-delay: 0s;
+}
+:root[data-world-intro-stage="console"] .vx-home[data-motion-tier="fade"] :is(.vx-home__identity:not([data-picker-open="true"]), .vx-home__dock-wrap, .vx-home-hotbar) {
   transform: none;
   transition-property: opacity, visibility;
   transition-duration: var(--duration-fast), 0s;
   transition-timing-function: var(--ease-out), linear;
   transition-delay: 0s;
 }
-.vx-home:has(.vx-home__preview-source) { --home-preview-block: calc(var(--space-5) + var(--lh-caption) + 2px); }
+
+@media (max-width: 1179px) {
+  .vx-home {
+    --home-dock-w: 336px;
+    --home-col-gap: var(--space-5);
+    --home-page-block: var(--space-5);
+    --home-character-shift: -20px;
+    --home-island-top: 65%;
+    --home-hotbar-bottom: var(--space-4);
+    --home-hotbar-shift: 180px;
+  }
+  .vx-home__console-name { font: var(--type-heading); }
+  .vx-home__title-line { -webkit-line-clamp: 1; }
+}
+/* The 1180-1199 band still has the wide dock but only just clears it when the
+   hotbar is centred over the whole window; follow the character column here so
+   the two surfaces never touch. */
+@media (min-width: 1180px) and (max-width: 1199px) {
+  .vx-home { --home-hotbar-shift: 204px; }
+}
+@media (max-height: 760px) and (min-width: 901px) {
+  .vx-home {
+    --home-page-block: var(--space-5);
+    /* Pre-L-03 compact stage: the same 480 x 310 character box as the R10 build. */
+    --home-character-height: 310px;
+  }
+}
 }
 @layer overrides {
 [data-reduced-motion="true"] .vx-home__identity,
@@ -577,46 +842,48 @@ to { opacity: 1; }
 [data-reduced-motion="true"] .vx-launch-console__ignition,
 [data-reduced-transparency="true"] .vx-launch-console__ignition,
 [data-high-contrast="true"] .vx-launch-console__ignition { display: none; }
+[data-effects="lite"] .vx-home__dock,
+[data-effects="lite"] .vx-home-hotbar__bar,
+[data-high-contrast="true"] .vx-home__dock,
+[data-high-contrast="true"] .vx-home-hotbar__bar {
+  background: var(--surface-overlay);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+[data-effects="lite"] .vx-home__dock::before,
+[data-effects="lite"] .vx-home-hotbar__bar::before,
+[data-high-contrast="true"] .vx-home__dock::before,
+[data-high-contrast="true"] .vx-home-hotbar__bar::before { display: none; }
+[data-high-contrast="true"] .vx-launch-console__launch {
+  background: ButtonFace;
+  color: ButtonText;
+  border-color: ButtonText;
+}
+[data-high-contrast="true"] .vx-launch-console__tint { display: none; }
+[data-high-contrast="true"] .vx-launch-console__launch-wrap .vx-button,
+[data-high-contrast="true"] .vx-launch-console__launch :is(.vx-launch-console__stage, .vx-launch-console__progress-text, .vx-launch-console__running-label) {
+  color: ButtonText;
+}
+[data-high-contrast="true"] .vx-launch-console__launch-wrap[data-focus="true"] { outline-color: Highlight; }
 @media (prefers-reduced-motion: reduce) {
   .vx-home__layout, .vx-home__layout *, .vx-home__layout *::before, .vx-home__layout *::after { animation: none !important; transition: none !important; }
   .vx-launch-console__ignition { display: none; }
 }
 @media (forced-colors: active) {
   .vx-home__character-floor { display: none; }
-  .vx-recent-card[aria-current="true"] { outline: 2px solid Highlight; }
-  .vx-recent-card .vx-launch-console__status-dot { outline: 1px solid CanvasText; }
-}
-[data-reduced-transparency="true"] .vx-home::before,
-[data-high-contrast="true"] .vx-home::before {
-  content: "";
-  position: absolute;
-  inset: 0 auto 0 0;
-  pointer-events: none;
-  background: var(--world-ink);
-  width: calc(max(40px, (100% - 1280px) / 2) + var(--home-rail) + 24px);
-}
-@media (prefers-reduced-transparency: reduce) {
-  .vx-home::before {
-    content: "";
-    position: absolute;
-    inset: 0 auto 0 0;
-    pointer-events: none;
-    background: var(--world-ink);
-    width: calc(max(40px, (100% - 1280px) / 2) + var(--home-rail) + 24px);
+  .vx-home__dock,
+  .vx-home-hotbar__bar { background: Canvas; border-color: CanvasText; }
+  .vx-home__dock::before,
+  .vx-home-hotbar__bar::before { display: none; }
+  .vx-home-hotbar__slot[data-current="true"] { outline: 2px solid Highlight; }
+  .vx-home-hotbar__slot .vx-status-mark { outline: 1px solid CanvasText; }
+  .vx-launch-console__launch { background: ButtonFace; color: ButtonText; border-color: ButtonText; }
+  .vx-launch-console__tint { display: none; }
+  .vx-launch-console__launch-wrap .vx-button,
+  .vx-launch-console__launch :is(.vx-launch-console__stage, .vx-launch-console__progress-text, .vx-launch-console__running-label) {
+    color: ButtonText;
   }
-}
-@media (forced-colors: active) {
-  .vx-home::before {
-    content: "";
-    position: absolute;
-    inset: 0 auto 0 0;
-    pointer-events: none;
-    background: Canvas;
-    width: calc(max(40px, (100% - 1280px) / 2) + var(--home-rail) + 24px);
-  }
-  .vx-launch-console .vx-launch-console__launch { background: ButtonFace; color: ButtonText; border-color: ButtonText; }
-  .vx-launch-console__launch-wrap .vx-button { color: ButtonText; }
-  .vx-launch-console__launch-wrap [data-launch-primary]:focus-visible { outline-color: Highlight; }
+  .vx-launch-console__launch-wrap[data-focus="true"] { outline-color: Highlight; }
   .vx-launch-console__ignition { display: none; }
 }
 }

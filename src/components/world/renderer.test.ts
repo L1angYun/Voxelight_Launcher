@@ -409,6 +409,25 @@ describe("WebGL renderer boundary", () => {
     r.dispose(); expect(t.live.size).toBe(0);
   });
 
+  it("projects the island seat's top centre for the character to stand on", () => {
+    const t = mount({ float: true }); const r = t.renderer!;
+    r.resize(1440, 930, 1);
+    const seat: [number, number] = [.2264, -.3591];
+    r.setIslandSeat(seat);
+    r.draw(frame(), 0);
+    expect(r.islandTop).not.toBeNull();
+    expect(r.islandTop!.x).toBeCloseTo((seat[0] * .5 + .5) * 1440, 6);
+    expect(r.islandTop!.y).toBeCloseTo((.5 - seat[1] * .5) * 930, 6);
+    // A seat change rebuilds the island around the new point, and the next draw
+    // publishes that point instead of the old one.
+    r.setIslandSeat([.1, -.3]);
+    expect(r.islandTop).toBeNull();
+    r.draw(frame(), 0);
+    expect(r.islandTop!.x).toBeCloseTo((.1 * .5 + .5) * 1440, 6);
+    expect(r.islandTop!.y).toBeCloseTo((.5 + .3 * .5) * 930, 6);
+    r.dispose(); expect(t.live.size).toBe(0);
+  });
+
   it("sends flash and paper ink to rendering and suppresses flash in static policy", () => {
     const t = mount({ float: true }); const r = t.renderer!;
     r.draw({ ...frame(), flash: 1.1, paperInk: .12 }, .016);

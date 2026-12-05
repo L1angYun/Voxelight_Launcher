@@ -410,15 +410,26 @@ test("launch state: home preparation follows real 37% progress and cancellation 
   await expect(page.getByText("37%", { exact: true })).toBeVisible();
   const progress = page.locator(".vx-launch-console__progress-text");
   await expect(progress).toHaveText("37%");
-  const typography = await progress.evaluate(async element => {
+  const typography = await progress.evaluate(element => {
     const style = getComputedStyle(element);
-    const faces = await document.fonts.load(`${style.fontWeight} ${style.fontSize} "Doto"`, "37%");
-    return { family: style.fontFamily, size: parseFloat(style.fontSize), loaded: faces.length, statuses: faces.map(face => face.status) };
+    const probe = document.createElement("span");
+    probe.style.fontFamily = "var(--font-ui)";
+    document.body.append(probe);
+    const uiFamily = getComputedStyle(probe).fontFamily;
+    probe.remove();
+    return {
+      family: style.fontFamily, uiFamily, size: parseFloat(style.fontSize), weight: style.fontWeight,
+      numeric: style.fontVariantNumeric, matrix: element.hasAttribute("data-matrix") || Boolean(element.querySelector(".vx-matrix-digits")),
+    };
   });
-  expect(typography.family).toContain("Doto");
-  expect(typography.size).toBeGreaterThanOrEqual(15);
-  expect(typography.loaded).toBeGreaterThan(0);
-  expect(typography.statuses.every(status => status === "loaded")).toBe(true);
+  // Below the Downloads page's `lg` dot readout the capsule uses the UI face:
+  // tabular numerals at 600, not a 14 px Doto glyph.
+  expect(typography.family).not.toContain("Doto");
+  expect(typography.family).toBe(typography.uiFamily);
+  expect(typography.size).toBe(14);
+  expect(typography.weight).toBe("600");
+  expect(typography.numeric).toBe("tabular-nums");
+  expect(typography.matrix).toBe(false);
   await expect(scene).toHaveAttribute("data-world-phase", "preparing");
   await expect.poll(async () => Number(await scene.getAttribute("data-world-front"))).toBeGreaterThan(0);
   await expect.poll(async () => {

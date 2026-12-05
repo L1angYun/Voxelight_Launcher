@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // @vitest-environment jsdom
-import { act, type ReactNode } from "react";
+import { act, type HTMLAttributes, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { I18nextProvider } from "react-i18next";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -14,9 +14,9 @@ vi.mock("../../app/AppearanceProvider", () => ({ useAppearance: () => ({
   effects: "full", reducedMotion: false, reducedTransparency: false, highContrast: false,
 }) }));
 vi.mock("../../visual/glass/GlassSystem", () => ({
-  GlassSurface: ({ className, children }: { className?: string; children?: ReactNode }) => <div className={className}>{children}</div>,
+  GlassSurface: ({ className, children, style, variant: _variant, ...rest }: HTMLAttributes<HTMLDivElement> & { variant?: string }) =>
+    <div className={`vx-glass-surface ${className ?? ""}`} style={style} {...rest}>{children}</div>,
 }));
-vi.mock("./InstancePicker", () => ({ InstancePicker: () => <button>Instance picker</button> }));
 
 let root: Root, container: HTMLDivElement;
 let renderer: { press: ReturnType<typeof vi.fn>; shock: ReturnType<typeof vi.fn> };
@@ -30,7 +30,7 @@ beforeEach(() => {
   renderer = { press: vi.fn(), shock: vi.fn() };
   world.create.mockReturnValue({ ...renderer, capabilities: { webgl2: true, floatTargets: true },
     material: "solid", melt: 0, release: vi.fn(), resize: vi.fn(), setTier: vi.fn(), setPalette: vi.fn(),
-    setAnchor: vi.fn(), setPointer: vi.fn(), dispose: vi.fn(), pollFrameComplete: vi.fn(() => true),
+    setAnchor: vi.fn(), setIslandSeat: vi.fn(), islandTop: null, setPointer: vi.fn(), dispose: vi.fn(), pollFrameComplete: vi.fn(() => true),
     draw: vi.fn(() => ({ cpuMs: 1, gpuMs: null, submitted: true, pointsSubmitted: true })),
   });
   container = document.createElement("div"); document.body.append(container); root = createRoot(container);
@@ -53,8 +53,8 @@ it("keeps a running launch pill's bare area out of the actual world's press and 
   async function render(running: boolean) {
     await act(async () => root.render(<I18nextProvider i18n={i18n}>
       <WorldScene phase={running ? "running" : "idle"} fraction={null} page="home" scene="horizon" material="lattice" />
-      <LaunchConsole instances={[]} pickerOpen={false} onPickerOpenChange={() => {}} onSelectInstance={() => {}}
-        onLaunch={async () => {}} onStop={async () => {}} onCancel={async () => {}} onOpenFolder={() => {}}
+      <LaunchConsole
+        onLaunch={async () => {}} onStop={async () => {}} onCancel={async () => {}}
         busy="" preparing={false} running={running} progress={null} />
       <div data-testid="blank-world" />
     </I18nextProvider>));
@@ -75,7 +75,8 @@ it("keeps a running launch pill's bare area out of the actual world's press and 
   await tap(bare);
   expect(renderer.press).not.toHaveBeenCalled();
   expect(renderer.shock).not.toHaveBeenCalled();
-  expect(container.querySelector('.vx-launch-console__launch')?.classList.contains("vx-glass-surface")).toBe(false);
+  // The capsule is a real control-glass surface; the C tint is layered inside.
+  expect(container.querySelector('.vx-launch-console__launch')?.classList.contains("vx-glass-surface")).toBe(true);
 });
 
 it("triggers ignition beneath the label on idle -> preparing without leaking world press/shock", async () => {
@@ -84,8 +85,8 @@ it("triggers ignition beneath the label on idle -> preparing without leaking wor
   async function renderPhase(preparing: boolean) {
     await act(async () => root.render(<I18nextProvider i18n={i18n}>
       <WorldScene phase={preparing ? "preparing" : "idle"} fraction={preparing ? 0.25 : null} page="home" scene="horizon" material="lattice" />
-      <LaunchConsole instances={[]} pickerOpen={false} onPickerOpenChange={() => {}} onSelectInstance={() => {}}
-        onLaunch={async () => {}} onStop={async () => {}} onCancel={async () => {}} onOpenFolder={() => {}}
+      <LaunchConsole
+        onLaunch={async () => {}} onStop={async () => {}} onCancel={async () => {}}
         busy="" preparing={preparing} running={false}
         progress={preparing ? { taskId: "launch-1", operation: "launch", versionId: "1.21.1", stage: "assets", completed: 25, total: 100, bytesCompleted: 0, bytesTotal: 0, message: "" } : null} />
     </I18nextProvider>));

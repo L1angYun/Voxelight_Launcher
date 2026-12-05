@@ -24,7 +24,7 @@ test("browser preview without native IPC fails honestly and keeps the empty stat
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "No instances yet", exact: true })).toBeInViewport();
-  await expect(page.locator(".vx-home__empty > p")).toHaveText("Create an instance to start playing.");
+  await expect(page.locator(".vx-home__empty > p")).toHaveText("Create one to start playing, or bring over what you already have.");
   await expect(page.getByText("Use the desktop app for this action.", { exact: true }).first()).toBeVisible();
   await expect(page.getByRole("button", { name: "Create instance", exact: true })).toBeVisible();
   expect(errors).toEqual([]);

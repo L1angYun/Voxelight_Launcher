@@ -62,7 +62,7 @@
 .vx-tour[data-present="false"] { pointer-events: none; }
 /* The card owns the screen while it is open: the Home dock and Recent step
    back completely. Visibility also removes them from the tab order. */
-:root:has(.vx-tour) :is(.vx-home__stage, .vx-home__recent) { visibility: hidden; }
+:root:has(.vx-tour) :is(.vx-home__stage, .vx-home-hotbar, .vx-home__recent) { visibility: hidden; }
 
 .vx-tour__card {
   --tour-top: calc(var(--shell-height, 82px) + var(--space-5));

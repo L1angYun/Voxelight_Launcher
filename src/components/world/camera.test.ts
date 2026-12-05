@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import { describe, expect, it } from "vitest";
-import { groundHit, makeCamera, type Camera, type Vec3 } from "./camera";
+import { groundHit, makeCamera, projectPoint, type Camera, type Vec3 } from "./camera";
 import { WORLD_PRESETS } from "./presets";
 
 function project(camera: Camera, point: Vec3): Vec3 {
@@ -48,6 +48,22 @@ describe("world camera geometry", () => {
     expect(groundHit(makeCamera([0, 10, 0], [0, 20, -10], 36, 1), 1, 0, 0)).toBeNull();
     expect(groundHit(makeCamera([0, 10, 0], [0, 10, -10], 36, 1), 1, 0, 0)).toBeNull();
     expect(groundHit(makeCamera([0, -10, 0], [0, -20, -10], 36, 1), 1, 0, 0, 0)).toBeNull();
+  });
+
+  it("projects the island top centre back to the ray that placed it", () => {
+    const camera = makeCamera([-6, 14, 37], [2, 13, -40], 36, 1440 / 930);
+    for (const ndc of [[.2264, -.3591], [-.15, -.42], [.4, -.2]] as [number, number][]) {
+      const origin = groundHit(camera, 1440 / 930, ndc[0], ndc[1])!;
+      const projected = projectPoint(camera, 1440 / 930, [origin[0], 3, origin[1]])!;
+      expect(projected[0]).toBeCloseTo(ndc[0], 8);
+      expect(projected[1]).toBeCloseTo(ndc[1], 8);
+    }
+  });
+
+  it("rejects points on or behind the eye plane", () => {
+    const camera = makeCamera([0, 10, 10], [0, 0, 0], 60, 2);
+    expect(projectPoint(camera, 2, [0, 10, 10])).toBeNull();
+    expect(projectPoint(camera, 2, [0, 10, 40])).toBeNull();
   });
 
   it("uses aspect and screen coordinates in pointer ray projection", () => {

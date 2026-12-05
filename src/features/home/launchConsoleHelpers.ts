@@ -3,8 +3,101 @@ import type { TFunction } from "i18next";
 import { formatBytes, formatNumber } from "../../i18n/format";
 import { resolveLocale } from "../../i18n";
 import type { Progress } from "../../lib/launcher";
+import { MOTION, type MotionTier } from "../../design/motion";
 
 export type ConsolePhase = "idle" | "preparing" | "starting" | "running";
+
+/**
+ * The L-24 capsule edge vocabulary. The CSS side only needs opacity on the
+ * surface tints, so the whole edge is described by one timing object: the
+ * surface duration follows the world where the world is the event, and the
+ * content swap follows it on the same frame clock.
+ */
+export type LaunchEdgeKind = "launch" | "running" | "stop" | "exit" | "cancel" | "stage";
+
+export interface LaunchEdge {
+  kind: LaunchEdgeKind;
+  /** Accent/track/running tint cross-fade, in milliseconds. */
+  surfaceMs: number;
+  surfaceEase: string;
+  surfaceDelayMs: number;
+  /** Old content leaves over this window. */
+  outMs: number;
+  /** New content waits this long, then enters. */
+  inAtMs: number;
+  inMs: number;
+  /** The status line stays legible through the same window. */
+  statusOutMs: number;
+}
+
+const EASE_IN_OUT = "cubic-bezier(0.45, 0, 0.55, 1)";
+const EASE_WORLD = "cubic-bezier(0.22, 1, 0.36, 1)";
+const EASE_OUT = "cubic-bezier(0.23, 1, 0.32, 1)";
+
+function edge(kind: LaunchEdgeKind, values: Omit<LaunchEdge, "kind" | "surfaceEase"> & { surfaceEase?: string }): LaunchEdge {
+  return { kind, ...values, surfaceEase: values.surfaceEase ?? EASE_IN_OUT };
+}
+
+/**
+ * Resolve one phase edge. `stopRequested` only selects the 80 ms lead the world
+ * takes after a self-exit; Stop starts with the thaw.
+ */
+export function resolveLaunchEdge(
+  previous: ConsolePhase,
+  next: ConsolePhase,
+  tier: MotionTier,
+  stopRequested = false,
+): LaunchEdge | null {
+  if (previous === next) return null;
+  const fade = tier === "fade";
+  const none = tier === "none";
+  if (none) return edge("stage", { surfaceMs: 0, surfaceEase: EASE_OUT, surfaceDelayMs: 0, outMs: 0, inAtMs: 0, inMs: 0, statusOutMs: 0 });
+  if (fade) return edge("stage", { surfaceMs: 240, surfaceEase: EASE_OUT, surfaceDelayMs: 0, outMs: 80, inAtMs: 80, inMs: 140, statusOutMs: 80 });
+
+  const preparing = (phase: ConsolePhase) => phase === "preparing" || phase === "starting";
+  if (preparing(previous) && preparing(next)) {
+    return edge("stage", { surfaceMs: 0, surfaceDelayMs: 0, outMs: 120, inAtMs: 80, inMs: 200, statusOutMs: 120 });
+  }
+  if (previous === "idle" && preparing(next)) {
+    return edge("launch", { surfaceMs: 360, surfaceDelayMs: 0, outMs: 120, inAtMs: 120, inMs: 200, statusOutMs: 120 });
+  }
+  if (previous === "preparing" && next === "running") {
+    return edge("running", {
+      surfaceMs: MOTION.world.settleMs, surfaceEase: EASE_WORLD, surfaceDelayMs: 0,
+      outMs: 120, inAtMs: 160, inMs: 240, statusOutMs: 120,
+    });
+  }
+  if (previous === "starting" && next === "running") {
+    return edge("running", {
+      surfaceMs: MOTION.world.settleMs, surfaceEase: EASE_WORLD, surfaceDelayMs: 0,
+      outMs: 120, inAtMs: 160, inMs: 240, statusOutMs: 120,
+    });
+  }
+  if (previous === "running" && next === "idle") {
+    return edge(stopRequested ? "stop" : "exit", {
+      surfaceMs: 560, surfaceDelayMs: stopRequested ? 0 : 80,
+      outMs: 120, inAtMs: 240, inMs: 240, statusOutMs: 160,
+    });
+  }
+  if (preparing(previous) && next === "idle") {
+    // The thaw from this phase is max(300, 1000 x front / frontMax), clamped
+    // to 300..480 ms; 420 is its fixture-independent middle.
+    return edge("cancel", { surfaceMs: 420, surfaceDelayMs: 0, outMs: 120, inAtMs: 200, inMs: 240, statusOutMs: 160 });
+  }
+  if (previous === "running" && preparing(next)) {
+    return edge("running", {
+      surfaceMs: MOTION.world.settleMs, surfaceEase: EASE_WORLD, surfaceDelayMs: 0,
+      outMs: 120, inAtMs: 160, inMs: 240, statusOutMs: 120,
+    });
+  }
+  return edge("stage", { surfaceMs: 360, surfaceDelayMs: 0, outMs: 120, inAtMs: 120, inMs: 200, statusOutMs: 120 });
+}
+
+/** Inline transition for the tint layers; `none` when no edge is in flight. */
+export function tintTransition(edge: LaunchEdge | null): string {
+  if (!edge || edge.surfaceMs <= 0) return "none";
+  return `opacity ${edge.surfaceMs}ms ${edge.surfaceEase} ${edge.surfaceDelayMs}ms`;
+}
 
 export interface ProgressSnapshot {
   percent: number | null;

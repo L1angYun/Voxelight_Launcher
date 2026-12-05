@@ -20,6 +20,14 @@ const GLASS_OWNERS = new Set([
   "src/app/FloatingNav.tsx:vx-floating-nav__indicator",
   "src/features/home/LaunchConsole.tsx:vx-launch-console__selector",
   "src/features/home/LaunchConsole.tsx:vx-launch-console__folder",
+  // L-03: the capsule is a control-glass surface with the C tint layered over
+  // it, and Home's dock, picker, account row and hotbar are bar/control owners.
+  "src/features/home/LaunchConsole.tsx:vx-launch-console__launch",
+  "src/features/home/HomePage.tsx:vx-home__dock",
+  "src/features/home/HomePage.tsx:vx-home__picker-glass",
+  "src/features/home/HomePage.tsx:vx-home__account-glass",
+  "src/features/home/HomePage.tsx:vx-home__folder",
+  "src/features/home/HomeHotbar.tsx:vx-home-hotbar__bar",
   "src/components/ui/AnchoredListbox.tsx:{className}",
   "src/components/ui/AnchoredListbox.tsx:vx-listbox-surface",
   "src/components/ui/Menu.tsx:{surfaceClass}",
@@ -28,7 +36,7 @@ const GLASS_OWNERS = new Set([
   "src/components/InstanceSwitcher.tsx:vx-launcher-popover__surface",
   "src/components/ui/ToastProvider.tsx:{className}",
 ]);
-const GLASS_TRIGGERS = new Set(["src/features/home/InstancePicker.tsx", "src/features/home/HomeAnimationSelector.tsx"]);
+const GLASS_TRIGGERS = new Set(["src/features/home/HomeAnimationSelector.tsx"]);
 
 test("GlassSurface is only used by chrome-tier owners", () => {
   const found = source.flatMap(({ path, rel }) => glassSurfaceOwners(rel, read(path)));

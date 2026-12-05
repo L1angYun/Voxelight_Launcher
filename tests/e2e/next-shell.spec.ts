@@ -49,3 +49,52 @@ test("empty state opens the create dialog without duplicating its message", asyn
   await expect(page.getByRole("dialog")).toBeVisible();
   await expect(page.getByRole("heading", { name: "创建实例", exact: true })).toBeVisible();
 });
+
+test("dock account row opens the shared popover above it, switches both owners and restores focus", async ({ page }) => {
+  await page.setViewportSize({ width: 1050, height: 720 });
+  await installLauncherFixture(page, { language: "en-US", theme: "light" });
+  await page.goto("/");
+  await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
+
+  const row = page.locator("[data-home-account]");
+  const chip = page.locator(".vx-topbar__account");
+  await expect(row).toBeVisible();
+  await expect(row).toHaveAttribute("aria-label", "Launch as CyanFixture, switch account");
+  await expect(chip).toHaveAttribute("aria-label", "Account: CyanFixture");
+
+  await row.click();
+  const popover = page.locator(".vx-account-popup:popover-open");
+  await expect(popover).toBeVisible();
+  await expect(popover.getByRole("dialog", { name: "Accounts", exact: true })).toBeVisible();
+
+  const rowBox = (await row.boundingBox())!;
+  const popoverBox = (await popover.boundingBox())!;
+  // The account row is the anchor: the panel opens upward, stays above the
+  // row's top edge and remains fully inside the 1050x720 viewport.
+  expect(popoverBox.y + popoverBox.height).toBeLessThan(rowBox.y);
+  expect(popoverBox.x).toBeGreaterThanOrEqual(0);
+  expect(popoverBox.y).toBeGreaterThanOrEqual(0);
+  expect(popoverBox.x + popoverBox.width).toBeLessThanOrEqual(1050);
+  expect(popoverBox.y + popoverBox.height).toBeLessThanOrEqual(720);
+
+  // Choosing another account updates the dock row and the top-bar chip in the
+  // same state commit; sampling both labels at once proves they move together.
+  await popover.getByRole("button", { name: /AmberFixture/ }).click();
+  await expect(popover).toHaveCount(0);
+  await expect(page.locator(".vx-account-popup")).toHaveCount(0);
+  await expect.poll(async () => ({
+    row: await row.getAttribute("aria-label"),
+    chip: await chip.getAttribute("aria-label"),
+  })).toEqual({
+    row: "Launch as AmberFixture, switch account",
+    chip: "Account: AmberFixture",
+  });
+  await expect(row).toContainText("AmberFixture");
+
+  await row.click();
+  await expect(page.locator(".vx-account-popup:popover-open")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".vx-account-popup:popover-open")).toHaveCount(0);
+  await expect(row).toBeFocused();
+  await expect(row).toHaveAttribute("aria-expanded", "false");
+});

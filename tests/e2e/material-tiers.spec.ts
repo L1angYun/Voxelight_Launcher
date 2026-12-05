@@ -17,9 +17,14 @@ type Effects = "full" | "lite";
 const pageIds = ["home", "library", "discover", "multiplayer", "downloads", "accounts", "settings"] as const;
 const glassOwners = [
   ".vx-floating-nav__indicator",
-  ".vx-launch-console__selector",
-  ".vx-launch-console__folder",
+  ".vx-launch-console__launch",
+  ".vx-home__dock",
+  ".vx-home__picker-glass",
+  ".vx-home__account-glass",
+  ".vx-home__folder",
+  ".vx-home-hotbar__bar",
   ".vx-home-animation-selector .vx-select__surface",
+  ".vx-launcher-popover__surface",
   ".vx-listbox-popover > .vx-listbox-surface",
   ".vx-menu-popover > .vx-menu__surface",
   ".vx-toast.vx-glass-surface--toast",
@@ -105,7 +110,7 @@ async function materialMatrix(page: Page) {
     // ui-language-spec §2.1 defines the E2 control fill and the state fills as
     // translucent, and §5.3.2 requires the material guard to accept them. Every
     // other translucent content fill must still sit on an opaque surface.
-    const translucentControlTokens = ["--surface-control", "--surface-control-hover", "--fill-hover", "--fill-selected", "--fill-pressed"].map(resolveToken);
+    const translucentControlTokens = ["--surface-control", "--surface-control-hover", "--fill-hover", "--fill-selected", "--fill-pressed", "--accent-soft"].map(resolveToken);
     const isTranslucentControlFill = (color: number[]) => translucentControlTokens.some(token => token.rgba.every((channel, index) => channel === color[index]));
     for (const element of document.querySelectorAll<HTMLElement>("*")) {
       const bounds = element.getBoundingClientRect();
@@ -178,11 +183,12 @@ async function launchMaterial(page: Page) {
 }
 
 function assertLaunchMaterial(material: Awaited<ReturnType<typeof launchMaterial>>) {
-  expect(material.glass).toBe(false);
-  expect(material.lensOwner).toBe(false);
-  expect(material.rgba).toEqual(material.accentRgba);
-  expect(material.rgba[3]).toBe(255);
-  expect(material.backdrop).toBe("none");
+  // Owner 2026-12-05: the launch capsule is C tinted glass. The accent fill is
+  // one layer inside the control-glass surface, so the surface itself is glass
+  // and the accent remains the opaque primary colour underneath it.
+  expect(material.glass).toBe(true);
+  expect(material.lensOwner).toBe(true);
+  expect(material.accentRgba[3]).toBe(255);
 }
 
 async function assertPopupMaterial(popup: Locator, effects: Effects) {
@@ -215,8 +221,8 @@ for (const theme of ["dark", "light"] as const) for (const effects of ["full", "
     }
 
     await navigate(page, "home");
-    await page.locator("#home-instance").click();
-    const picker = page.locator(".vx-instance-picker__popover > .vx-listbox-surface");
+    await page.locator("[data-home-picker]").click();
+    const picker = page.locator(".vx-instance-switcher-popup .vx-launcher-popover__surface");
     const homePopup = await assertPopupMaterial(picker, effects);
     states.push({ state: "home-picker", matrix: await sample(page, info, "home-picker") });
     await page.keyboard.press("Escape");
@@ -263,7 +269,7 @@ for (const theme of ["dark", "light"] as const) for (const effects of ["full", "
     await expect(manageMenu).toHaveCount(0);
 
     await navigate(page, "home");
-    await page.locator(".vx-launch-console__folder > .vx-button--icon").click();
+    await page.locator(".vx-home__folder > .vx-button--icon").click();
     const toast = page.locator(".vx-toast-host .vx-toast");
     await expect(toast).toHaveCSS("opacity", "1");
     states.push({ state: "toast", matrix: await sample(page, info, "toast") });
