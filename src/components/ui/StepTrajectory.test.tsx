@@ -85,6 +85,12 @@ describe("StepTrajectory", () => {
     const list = container.querySelector<HTMLOListElement>("ol.vx-step-trajectory")!;
     expect(list.dataset.outcome).toBe("complete");
     expect(container.querySelectorAll(".vx-step-trajectory__item")).toHaveLength(3);
+    // The status is carried by visible text, not by the node colour alone.
+    // The [ok] glyph is aria-hidden decoration for high contrast, so read the
+    // label span rather than the wrapper's whole textContent.
+    expect([...container.querySelectorAll(".vx-step-trajectory__status")].map((node) =>
+      node.querySelector(".vx-step-trajectory__hc-glyph + span")?.textContent))
+      .toEqual(["ok", "ok", "ok"]);
 
     const expandButton = container.querySelector<HTMLButtonElement>(".vx-step-trajectory__toggle")!;
     expect(expandButton.textContent).toBe("Show 4 more steps");
@@ -110,5 +116,13 @@ describe("StepTrajectory", () => {
     expect(block).toContain("opacity:");
     expect(block).not.toContain("scale(");
     expect(block).not.toContain("transform");
+  });
+
+  it("draws the 2px timeline and the four status shapes from tokens", () => {
+    const css = readFileSync("src/components/ui/step-trajectory.css", "utf8");
+    expect(css).toMatch(/\.vx-step-trajectory__connector \{[^}]*border-inline-start: 2px dotted var\(--border-strong\);/);
+    expect(css).toMatch(/\.vx-step-trajectory__item\[data-step-status="ok"\] \.vx-step-trajectory__node \{[^}]*background: var\(--success\);/);
+    expect(css).toMatch(/\.vx-step-trajectory__item\[data-step-status="warn"\] \.vx-step-trajectory__node \{[^}]*transform: rotate\(45deg\) scale\(\.85\);/);
+    expect(css).toMatch(/\.vx-step-trajectory__item\[data-step-status="error"\] \.vx-step-trajectory__node \{[^}]*background: var\(--danger\);/);
   });
 });

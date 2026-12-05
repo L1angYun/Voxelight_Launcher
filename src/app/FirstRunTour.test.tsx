@@ -219,7 +219,7 @@ describe("FirstRunTour", () => {
     stub.bootstrapped = true;
     await render(createElement(FirstRunTour));
     expect(tour()).not.toBeNull();
-    expect(tour()?.textContent).toContain("1 of 5");
+    expect(tour()?.textContent).toContain("Step 1 of 5");
     expect(tour()?.getAttribute("data-tour-total")).toBe("5");
 
     stub.config = { ...stub.config, tourCompleted: true };
@@ -231,23 +231,23 @@ describe("FirstRunTour", () => {
     const stub = installLauncher();
     await render(createElement(FirstRunTour));
 
-    expect(tour()?.textContent).toContain("1 of 5");
+    expect(tour()?.textContent).toContain("Step 1 of 5");
     await click(tourButton("Next"));
-    expect(tour()?.textContent).toContain("2 of 5");
+    expect(tour()?.textContent).toContain("Step 2 of 5");
     await click(tourButton("Back"));
-    expect(tour()?.textContent).toContain("1 of 5");
+    expect(tour()?.textContent).toContain("Step 1 of 5");
 
     await click(tourButton("Next"));
     await click(tourButton("Next"));
-    expect(tour()?.textContent).toContain("3 of 5");
+    expect(tour()?.textContent).toContain("Step 3 of 5");
     await click(tourButton("Next"));
-    expect(tour()?.textContent).toContain("4 of 5");
+    expect(tour()?.textContent).toContain("Step 4 of 5");
     expect(tour()?.textContent).toContain("Lumen");
     expect(tour()?.textContent).toContain("You bring your own API key");
     expect(tour()?.textContent).toContain("read-only by default");
     expect(tour()?.textContent).toContain("always asks before making a change");
     await click(tourButton("Next"));
-    expect(tour()?.textContent).toContain("5 of 5");
+    expect(tour()?.textContent).toContain("Step 5 of 5");
     await click(tourButton("Start using Voxelight"));
 
     expect(tour()).toBeNull();
@@ -266,7 +266,7 @@ describe("FirstRunTour", () => {
     await click(tourButton("Next"));
     await click(tourButton("Next"));
     const card = tour()!;
-    expect(card.textContent).toContain("4 of 5");
+    expect(card.textContent).toContain("Step 4 of 5");
     expect(card.querySelector('[role="status"][aria-live="polite"]')?.textContent).toContain("Meet Lumen");
     const setUp = tourButton("Set up now");
     expect(setUp.disabled).toBe(false);
@@ -288,20 +288,20 @@ describe("FirstRunTour", () => {
     await click(tourButton("Next"));
     await click(tourButton("Next"));
     await click(tourButton("Next"));
-    expect(tour()?.textContent).toContain("4 of 5");
+    expect(tour()?.textContent).toContain("Step 4 of 5");
     // A press on Next leaves focus on it, and the same button becomes Finish.
     const next = tourButton("Next");
     next.focus();
     await click(next);
 
-    expect(tour()?.textContent).toContain("5 of 5");
+    expect(tour()?.textContent).toContain("Step 5 of 5");
     expect(onSetUpLumen).not.toHaveBeenCalled();
     expect(stub.setTourCompleted).not.toHaveBeenCalled();
     expect(tourButton("Start using Voxelight")).toBe(next);
     expect(document.activeElement).toBe(tourButton("Start using Voxelight"));
   });
 
-  it("hides Skip on the final step while keeping Back, Finish and Escape", async () => {
+  it("hides Skip and ignores Escape on the final step while keeping Back and Finish", async () => {
     const stub = installLauncher();
     await render(createElement(FirstRunTour));
     await click(tourButton("Next"));
@@ -310,12 +310,17 @@ describe("FirstRunTour", () => {
     await click(tourButton("Next"));
 
     const card = tour()!;
-    expect(card.textContent).toContain("5 of 5");
+    expect(card.textContent).toContain("Step 5 of 5");
     expect([...card.querySelectorAll("button")].some((button) => button.textContent?.trim() === "Skip")).toBe(false);
     expect(tourButton("Back").disabled).toBe(false);
     expect(tourButton("Start using Voxelight")).toBeDefined();
 
+    // Esc cannot discard the appearance choice on the last step.
     await pressKey("Escape");
+    expect(tour()).not.toBeNull();
+    expect(stub.setTourCompleted).not.toHaveBeenCalled();
+
+    await click(tourButton("Start using Voxelight"));
     expect(tour()).toBeNull();
     expect(stub.setTourCompleted).toHaveBeenCalledWith(true);
   });
@@ -326,7 +331,7 @@ describe("FirstRunTour", () => {
     await click(tourButton("Next"));
     await click(tourButton("Next"));
     await click(tourButton("Next"));
-    expect(tour()?.textContent).toContain("4 of 5");
+    expect(tour()?.textContent).toContain("Step 4 of 5");
     expect(tour()?.contains(document.activeElement)).toBe(true);
     expect(tourButton("Set up now").tabIndex).toBe(0);
 
@@ -439,17 +444,35 @@ describe("FirstRunTour", () => {
     expect(document.activeElement).toBe(tourButton("Next"));
   });
 
-  it("anchors the card by its top edge with a stable minimum height below the window chrome", () => {
+  it("anchors the 560 card on the reading-page left edge with a fixed header and footer", () => {
     const card = tourDeclarations(".vx-tour__card");
-    expect(card["--tour-top"]).toBe("max(clamp(24px, 10vh, 96px), calc(var(--shell-height, 82px) + var(--space-3)))");
-    expect(card["min-block-size"]).toBe("min(560px, var(--tour-room))");
+    expect(card["--tour-top"]).toBe("calc(var(--shell-height, 82px) + var(--space-5))");
+    expect(card["--tour-gutter"]).toBe("max(var(--space-5), calc((100vw - var(--content-max)) / 2 + var(--space-6)))");
+    expect(card["--tour-room"]).toBe("calc(100dvh - var(--tour-top) - var(--space-5))");
+    expect(card.width).toBe("min(560px, calc(100vw - var(--space-6)))");
+    expect(card["min-block-size"]).toBe("min(440px, var(--tour-room))");
     expect(card["max-height"]).toBe("var(--tour-room)");
-    const centred = tourDeclarations('.vx-tour__card[data-position="centred"]');
-    expect(centred.top).toBe("var(--tour-top)");
-    expect(centred.translate).toBe("-50% 0");
-    // The actions row sits on the bottom edge of the fixed-height card.
-    expect(tourDeclarations(".vx-tour__actions")["margin-top"]).toBe("auto");
+    expect(card["inset-block-start"]).toBe("var(--tour-top)");
+    expect(card["inset-inline-start"]).toBe("var(--tour-gutter)");
+    expect(tourDeclarations(".vx-tour__head")["block-size"]).toBe("var(--space-7)");
+    expect(tourDeclarations(".vx-tour__scroll").overflow).toBe("auto");
+    // The footer sits on the card's bottom edge, outside the scrolling body.
+    expect(tourDeclarations(".vx-tour__actions")["block-size"]).toBe("var(--space-8)");
     expect(tourDeclarations(".vx-tour__heading:focus").outline).toBe("none");
+    // The dock and Recent step back so the card cannot overlap them at 1050.
+    const raw = readFileSync("src/app/tour.css", "utf8").replace(/\s+/g, " ");
+    expect(raw).toContain(":root:has(.vx-tour) :is(.vx-home__stage, .vx-home__recent) { visibility: hidden; }");
+  });
+
+  it("separates the step-1 telemetry items with hairlines and composes the shared well", () => {
+    expect(tourDeclarations(".vx-oobe__telemetry > span + span")).toMatchObject({
+      "padding-inline-start": "var(--space-2)",
+      "border-inline-start": "1px solid var(--border-subtle)",
+    });
+    expect(tourDeclarations(".vx-oobe__panel").background).toBeUndefined();
+    const source = readFileSync("src/app/FirstRunTour.tsx", "utf8");
+    expect(source).toContain('className="vx-oobe__panel vx-well"');
+    expect(source).not.toContain("Later");
   });
 
   it("keeps static summaries neutral and draws pixel squares instead of dots", () => {
@@ -458,10 +481,32 @@ describe("FirstRunTour", () => {
       expect(chip.background, selector).toBe("var(--fill-hover)");
       expect(chip.border, selector).toBe("1px solid var(--border-subtle)");
     }
+    expect(tourDeclarations(".vx-oobe__chip")["border-radius"]).toBe("var(--radius-pill)");
     expect(tourDeclarations(".vx-oobe__dot")["border-radius"]).toBe("0");
     expect(tourDeclarations(".vx-oobe__lumen-points li::before")["border-radius"]).toBe("0");
     // Doto is not used below 20px.
     expect(tourDeclarations(".vx-oobe__wordmark").font).toBe("var(--type-caption-strong)");
+  });
+
+  it("lists the five destinations and the three bar layers with the bar's icons", async () => {
+    installLauncher();
+    await render(createElement(FirstRunTour));
+    await click(tourButton("Next"));
+    await click(tourButton("Next"));
+    await click(tourButton("Next"));
+    await click(tourButton("Next"));
+
+    const card = tour()!;
+    expect([...card.querySelectorAll("[data-tour-destination]")].map((row) => row.getAttribute("data-tour-destination")))
+      .toEqual(["home", "library", "discover", "multiplayer", "settings"]);
+    expect([...card.querySelectorAll("[data-tour-layer]")].map((row) => row.getAttribute("data-tour-layer")))
+      .toEqual(["search", "downloads", "accounts"]);
+    for (const label of ["Home", "Library", "Discover", "Multiplayer", "Settings", "Search", "Downloads", "Players"]) {
+      expect(card.textContent).toContain(label);
+    }
+    // Globe is the bar's own Discover icon, not a second compass idiom.
+    expect(card.querySelector('[data-tour-destination="discover"] svg')?.getAttribute("class") ?? "").toContain("lucide-globe");
+    expect(card.querySelector(".vx-oobe__map-group + .vx-oobe__map-group h3")?.textContent).toBe("Bar shortcuts");
   });
 
   it("does not pull focus away from page controls the user can still use", async () => {
@@ -491,7 +536,7 @@ describe("FirstRunTour", () => {
     });
 
     expect(back.disabled).toBe(true);
-    expect(tour()?.textContent).toContain("1 of 5");
+    expect(tour()?.textContent).toContain("Step 1 of 5");
     expect(document.activeElement).toBe(tourButton("Next"));
   });
 
@@ -501,12 +546,12 @@ describe("FirstRunTour", () => {
     const card = tour()!;
     const live = card.querySelector<HTMLElement>('[role="status"][aria-live="polite"]');
     expect(live).not.toBeNull();
-    expect(live?.textContent).toContain("1 of 5");
+    expect(live?.textContent).toContain("Step 1 of 5");
     expect(live?.textContent).toContain("Shape your Voxelight space");
     expect(card.getAttribute("aria-describedby")).toBe(card.querySelector(".vx-tour__body")?.id);
 
     await click(tourButton("Next"));
-    expect(live?.textContent).toContain("2 of 5");
+    expect(live?.textContent).toContain("Step 2 of 5");
     expect(live?.textContent).toContain("Player identity");
   });
 
@@ -533,7 +578,7 @@ describe("FirstRunTour", () => {
     await click(showTourAgain(dialog));
 
     expect(tour()).not.toBeNull();
-    expect(tour()?.textContent).toContain("1 of 5");
+    expect(tour()?.textContent).toContain("Step 1 of 5");
     expect(dialog.hasAttribute("open")).toBe(false);
     await act(async () => {
       await new Promise((resolve) => window.setTimeout(resolve, 0));
@@ -563,13 +608,23 @@ describe("FirstRunTour", () => {
     expect(document.activeElement).not.toBe(launch);
   });
 
-  it("names each orientation card exactly like the navigation item it points at", async () => {
+  it("names the five destinations and three bar layers without separator dots in every locale", async () => {
     for (const locale of ["en-US", "zh-CN", "zh-TW", "ja-JP", "ko-KR", "ru-RU", "es-ES"] as const) {
       const local = createLauncherI18n(locale, locale);
       await local.initPromise;
-      for (const step of ["library", "discover", "downloads", "settings"] as const) {
-        expect(local.t(`shell:tour.steps.${step}.title`), `${locale} ${step}`)
-          .toBe(local.t(`navigation.${step}`));
+      for (const step of ["home", "library", "discover", "multiplayer", "settings"] as const) {
+        expect(local.t(`navigation.${step}`), `${locale} ${step}`).not.toBe("");
+        expect(local.t(`shell:tour.steps.${step}.body`), `${locale} ${step} body`).not.toBe("");
+        expect(local.t(`shell:tour.steps.${step}.body`), `${locale} ${step} body`).not.toContain("·");
+        expect(local.exists(`shell:tour.steps.${step}.title`), `${locale} ${step} title`).toBe(false);
+      }
+      for (const item of ["search", "downloads", "accounts"] as const) {
+        expect(local.t(`shell:tour.steps.${item}.body`), `${locale} ${item} body`).not.toBe("");
+        expect(local.t(`shell:tour.steps.${item}.body`), `${locale} ${item} body`).not.toContain("·");
+      }
+      for (const key of ["shell:tour.destinations", "shell:tour.barLayers"] as const) {
+        expect(local.t(key), `${locale} ${key}`).not.toBe("");
+        expect(local.t(key), `${locale} ${key}`).not.toContain("·");
       }
     }
   });

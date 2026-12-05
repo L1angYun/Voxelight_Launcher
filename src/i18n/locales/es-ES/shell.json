@@ -69,7 +69,7 @@
   },
   "tour": {
     "title": "Te damos la bienvenida a Voxelight",
-    "step": "{{current}} de {{total}}",
+    "step": "Paso {{current}} de {{total}}",
     "announcement": "Paso {{current}} de {{total}}: {{title}}. {{body}}",
     "back": "Atrás",
     "next": "Siguiente",
@@ -127,25 +127,35 @@
       },
       "ready": {
         "title": "Todo listo",
-        "body": "Aquí encontrarás todo en Voxelight. Puedes volver a abrir esta configuración inicial en cualquier momento con F1."
+        "body": "Aquí tienes los cinco destinos y los tres accesos de la barra de Voxelight. Puedes volver a abrir esta configuración inicial en cualquier momento con F1."
       }
     },
+    "destinations": "Cinco destinos",
+    "barLayers": "Accesos de la barra",
     "steps": {
+      "home": {
+        "body": "Tu dock de inicio, instancias recientes y el mundo."
+      },
       "library": {
-        "title": "Biblioteca",
         "body": "Tus instancias y versiones."
       },
       "discover": {
-        "title": "Explorar",
         "body": "Encuentra mods, modpacks y más."
       },
-      "downloads": {
-        "title": "Descargas",
-        "body": "Progreso e historial de descargas."
+      "multiplayer": {
+        "body": "Servidores, mundos LAN y comprobaciones de red."
       },
       "settings": {
-        "title": "Ajustes",
         "body": "Java, memoria y apariencia."
+      },
+      "search": {
+        "body": "Busca o ejecuta comandos con Ctrl K."
+      },
+      "downloads": {
+        "body": "Progreso e historial de descargas."
+      },
+      "accounts": {
+        "body": "Cuentas, skins y taller de skins."
       }
     }
   },
@@ -369,9 +379,18 @@
   },
   "assistant": {
     "title": "Lumen",
-    "description": "Asistente integrado de Voxelight para diagnosticar fallos y gestionar instancias, mods, mundos, descargas y servidores con tu propia clave de API de IA.",
+    "ready": "Listo",
     "notConfigured": "Modelo sin configurar",
-    "configure": "Configurar",
+    "configure": "Configurar Lumen",
+    "composerLocked": "Aprueba o rechaza la acción de arriba para continuar.",
+    "contextPage": "Página: {{page}}",
+    "contextInstance": "Instancia: {{name}}",
+    "permission": {
+      "readOnly": "Solo lectura",
+      "controlled": "Pregunta antes de cambiar",
+      "fullAccess": "Acceso completo"
+    },
+    "jumpToLatest": "Ir al más reciente",
     "toolCount_one": "{{count}} herramienta",
     "toolCount_other": "{{count}} herramientas",
     "tools": {

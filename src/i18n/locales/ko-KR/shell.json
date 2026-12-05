@@ -126,25 +126,35 @@
       },
       "ready": {
         "title": "모든 준비가 완료되었습니다",
-        "body": "Voxelight의 주요 영역을 확인해 보세요. 언제든지 F1 키를 눌러 이 초기 설정을 다시 열 수 있습니다."
+        "body": "Voxelight의 다섯 개 목적지와 세 개의 바 바로가기를 확인해 보세요. 언제든지 F1 키를 눌러 이 초기 설정을 다시 열 수 있습니다."
       }
     },
+    "destinations": "다섯 개 목적지",
+    "barLayers": "바 바로가기",
     "steps": {
+      "home": {
+        "body": "실행 독, 최근 인스턴스, 라이브 월드."
+      },
       "library": {
-        "title": "라이브러리",
         "body": "내 인스턴스와 설치된 버전을 관리합니다."
       },
       "discover": {
-        "title": "탐색",
         "body": "모드, 모드팩 등 다양한 콘텐츠를 찾습니다."
       },
-      "downloads": {
-        "title": "다운로드",
-        "body": "다운로드 진행률과 기록을 확인합니다."
+      "multiplayer": {
+        "body": "서버, LAN 월드, 네트워크 점검."
       },
       "settings": {
-        "title": "설정",
         "body": "Java, 메모리 및 외관을 조정합니다."
+      },
+      "search": {
+        "body": "Ctrl K로 검색하거나 명령을 실행하세요."
+      },
+      "downloads": {
+        "body": "다운로드 진행률과 기록을 확인합니다."
+      },
+      "accounts": {
+        "body": "계정, 스킨, 스킨 작업실."
       }
     }
   },
@@ -368,9 +378,18 @@
   },
   "assistant": {
     "title": "Lumen",
-    "description": "본인의 AI API 키를 사용해 충돌 진단, 인스턴스, 모드, 월드, 다운로드, 서버 관리를 돕는 Voxelight 내장 어시스턴트입니다.",
+    "ready": "준비됨",
     "notConfigured": "모델이 설정되지 않음",
-    "configure": "설정하기",
+    "configure": "Lumen 설정",
+    "composerLocked": "계속하려면 위 작업을 승인하거나 거부하세요.",
+    "contextPage": "페이지: {{page}}",
+    "contextInstance": "인스턴스: {{name}}",
+    "permission": {
+      "readOnly": "읽기 전용",
+      "controlled": "변경 전 확인",
+      "fullAccess": "전체 액세스"
+    },
+    "jumpToLatest": "최신으로 이동",
     "toolCount": "도구 {{count}}개",
     "tools": {
       "list_instances": "인스턴스 목록",

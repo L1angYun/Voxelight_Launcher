@@ -2,7 +2,7 @@ import { useOverlayGlass } from "../visual/glass/glassContext";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { afterOverlayExit } from "./modalPresence";
 import { useTranslation } from "react-i18next";
-import { Compass, Cpu, Download, FolderOpen, Layers, Library, Radar, RefreshCw, RotateCcw, Settings, Sparkles, UserPlus } from "lucide-react";
+import { Cpu, Download, FolderOpen, Globe, Layers, Library, Play, Radar, RefreshCw, RotateCcw, Search, Settings, Sparkles, UserPlus, UserRound, Users } from "lucide-react";
 import { Button } from "../components/ui/Button";
 import { Segmented } from "../components/ui/Segmented";
 import { Select } from "../components/ui/Select";
@@ -34,11 +34,18 @@ const oobeSteps = [
   { id: "ready", titleKey: "shell:tour.oobe.ready.title", bodyKey: "shell:tour.oobe.ready.body" },
 ] as const;
 
-const orientationItems = [
-  { id: "library", icon: Library, titleKey: "shell:tour.steps.library.title", bodyKey: "shell:tour.steps.library.body" },
-  { id: "discover", icon: Compass, titleKey: "shell:tour.steps.discover.title", bodyKey: "shell:tour.steps.discover.body" },
-  { id: "downloads", icon: Download, titleKey: "shell:tour.steps.downloads.title", bodyKey: "shell:tour.steps.downloads.body" },
-  { id: "settings", icon: Settings, titleKey: "shell:tour.steps.settings.title", bodyKey: "shell:tour.steps.settings.body" },
+const destinationItems = [
+  { id: "home", icon: Play },
+  { id: "library", icon: Library },
+  { id: "discover", icon: Globe },
+  { id: "multiplayer", icon: Users },
+  { id: "settings", icon: Settings },
+] as const;
+
+const barLayerItems = [
+  { id: "search", icon: Search },
+  { id: "downloads", icon: Download },
+  { id: "accounts", icon: UserRound },
 ] as const;
 
 function focusable(card: HTMLElement): HTMLElement[] {
@@ -329,6 +336,18 @@ export function FirstRunTour({
     };
   }, [visible]);
 
+  // The step body is keyed so each step replays its entrance, which also
+  // remounts the heading. If focus was resting there it is dropped to <body>
+  // or a detached node; return it to the new heading so a step change never
+  // leaves the card.
+  useLayoutEffect(() => {
+    if (!visible) return;
+    const active = document.activeElement;
+    if (active && active !== document.body && active !== document.documentElement && active.isConnected) return;
+    const target = headingRef.current?.isConnected ? headingRef.current : cardRef.current;
+    target?.focus({ preventScroll: true });
+  }, [step, visible]);
+
   useLayoutEffect(() => {
     if (!focusNextAfterBack.current) return;
     focusNextAfterBack.current = false;
@@ -341,7 +360,9 @@ export function FirstRunTour({
       if (event.defaultPrevented) return;
       if (event.key === "Escape") {
         event.preventDefault();
-        skipRef.current();
+        // The last step owns an appearance choice that Skip can no longer
+        // discard: Esc finishes nothing, and the footer's primary is the way out.
+        if (step < oobeSteps.length - 1) skipRef.current();
         return;
       }
       if (event.key !== "Tab") return;
@@ -385,7 +406,7 @@ export function FirstRunTour({
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [visible]);
+  }, [visible, step]);
 
   if (!presenting) return null;
 
@@ -404,6 +425,31 @@ export function FirstRunTour({
     paused: worldPaused,
   });
 
+  const destinationLabels = {
+    home: t("common:navigation.home"),
+    library: t("common:navigation.library"),
+    discover: t("common:navigation.discover"),
+    multiplayer: t("common:navigation.multiplayer"),
+    settings: t("common:navigation.settings"),
+  } as const;
+  const destinationBodies = {
+    home: t("shell:tour.steps.home.body"),
+    library: t("shell:tour.steps.library.body"),
+    discover: t("shell:tour.steps.discover.body"),
+    multiplayer: t("shell:tour.steps.multiplayer.body"),
+    settings: t("shell:tour.steps.settings.body"),
+  } as const;
+  const barLayerLabels = {
+    search: t("shell:topbar.search"),
+    downloads: t("common:navigation.downloads"),
+    accounts: t("common:navigation.accounts"),
+  } as const;
+  const barLayerBodies = {
+    search: t("shell:tour.steps.search.body"),
+    downloads: t("shell:tour.steps.downloads.body"),
+    accounts: t("shell:tour.steps.accounts.body"),
+  } as const;
+
   return (
     <div className="vx-tour" data-present={visible} inert={!visible || undefined} aria-hidden={!visible || undefined}>
       <div
@@ -415,7 +461,6 @@ export function FirstRunTour({
         aria-describedby={bodyId}
         tabIndex={-1}
         data-motion-tier={tier}
-        data-position="centred"
         data-tour-step={step + 1}
         data-tour-total={oobeSteps.length}
       >
@@ -439,17 +484,7 @@ export function FirstRunTour({
           {last ? null : <Button variant="ghost" size="sm" onClick={skip}>{t("shell:tour.skip")}</Button>}
         </div>
 
-        <div className="vx-oobe__rail" aria-hidden="true">
-          {oobeSteps.map((item, index) => (
-            <span
-              key={item.id}
-              className="vx-oobe__rail-segment"
-              data-state={index < step ? "done" : index === step ? "active" : "pending"}
-            />
-          ))}
-        </div>
-
-        <div className="vx-tour__scroll">
+        <div className="vx-tour__scroll" key={current.id}>
         <div className="vx-oobe__header">
           <h2 ref={headingRef} className="vx-tour__heading" tabIndex={-1}>{t(current.titleKey)}</h2>
           <p className="vx-tour__body" id={bodyId}>{t(current.bodyKey)}</p>
@@ -563,7 +598,7 @@ export function FirstRunTour({
 
         {step === 1 ? (
           <div className="vx-oobe__stack">
-            <div className="vx-oobe__panel">
+            <div className="vx-oobe__panel vx-well">
               <span className="vx-oobe__label">{t("shell:tour.oobe.account.existing")}</span>
               {accounts.length > 0 ? (
                 <div className="vx-oobe__chips">
@@ -630,7 +665,7 @@ export function FirstRunTour({
             </div>
 
             <div className="vx-oobe__env-grid">
-              <div className="vx-oobe__panel">
+              <div className="vx-oobe__panel vx-well">
                 <div className="vx-oobe__panel-head">
                   <span className="vx-oobe__label">
                     <Cpu size={14} aria-hidden="true" />
@@ -653,7 +688,7 @@ export function FirstRunTour({
                 </p>
               </div>
 
-              <div className="vx-oobe__panel">
+              <div className="vx-oobe__panel vx-well">
                 <span className="vx-oobe__label">
                   <Layers size={14} aria-hidden="true" />
                   {t("shell:tour.oobe.environment.memoryTitle")}
@@ -670,7 +705,7 @@ export function FirstRunTour({
             </div>
 
             {proxyReport ? (
-              <div className="vx-oobe__panel">
+              <div className="vx-oobe__panel vx-well">
                 <div className="vx-oobe__panel-head">
                   <span className="vx-oobe__label">
                     <Radar size={14} aria-hidden="true" />
@@ -717,7 +752,7 @@ export function FirstRunTour({
 
         {isLumen ? (
           <div className="vx-oobe__stack">
-            <div className="vx-oobe__panel">
+            <div className="vx-oobe__panel vx-well">
               <span className="vx-oobe__label">
                 <Sparkles size={14} aria-hidden="true" />
                 {t("shell:assistant.title")}
@@ -749,18 +784,48 @@ export function FirstRunTour({
               <span className="vx-oobe__chip">{t(`shell:tour.oobe.environment.sources.${draft.downloadSource}`)}</span>
             </div>
             <div className="vx-oobe__map">
-              {orientationItems.map((item) => {
-                const Icon = item.icon;
-                return (
-                  <article key={item.id} className="vx-oobe__map-card">
-                    <div className="vx-oobe__map-head">
-                      <Icon size={16} aria-hidden="true" />
-                      <h3>{t(item.titleKey)}</h3>
-                    </div>
-                    <p>{t(item.bodyKey)}</p>
-                  </article>
-                );
-              })}
+              <section className="vx-oobe__map-group" aria-labelledby="tour-map-destinations">
+                <h3 id="tour-map-destinations" className="vx-oobe__map-heading">
+                  {t("shell:tour.destinations")}
+                </h3>
+                <ul className="vx-oobe__map-list">
+                  {destinationItems.map((item) => {
+                    const Icon = item.icon;
+                    return (
+                      <li key={item.id} className="vx-oobe__map-item" data-tour-destination={item.id}>
+                        <span className="vx-oobe__map-icon" aria-hidden="true">
+                          <Icon size={16} />
+                        </span>
+                        <span className="vx-oobe__map-text">
+                          <span className="vx-oobe__map-title">{destinationLabels[item.id]}</span>
+                          <span className="vx-oobe__map-body">{destinationBodies[item.id]}</span>
+                        </span>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </section>
+              <section className="vx-oobe__map-group" aria-labelledby="tour-map-bar">
+                <h3 id="tour-map-bar" className="vx-oobe__map-heading">
+                  {t("shell:tour.barLayers")}
+                </h3>
+                <ul className="vx-oobe__map-list">
+                  {barLayerItems.map((item) => {
+                    const Icon = item.icon;
+                    return (
+                      <li key={item.id} className="vx-oobe__map-item" data-tour-layer={item.id}>
+                        <span className="vx-oobe__map-icon" aria-hidden="true">
+                          <Icon size={16} />
+                        </span>
+                        <span className="vx-oobe__map-text">
+                          <span className="vx-oobe__map-title">{barLayerLabels[item.id]}</span>
+                          <span className="vx-oobe__map-body">{barLayerBodies[item.id]}</span>
+                        </span>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </section>
             </div>
           </div>
         ) : null}
