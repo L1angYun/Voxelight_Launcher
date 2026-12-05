@@ -193,7 +193,7 @@ it("keeps a Lite notification still on entry", async () => {
     expect(transform === "" || transform === "none").toBe(true);
   });
 });
-it("anchors the notification host to the top-right under the window chrome", () => {
+it("anchors the notification host to the bottom-right of every page", () => {
   const declarations: Record<string, string> = {};
   parse(readFileSync("src/design/overlays.css", "utf8")).walkRules((rule) => {
     // Read the base placement, not a media-query variant of it.
@@ -201,7 +201,7 @@ it("anchors the notification host to the top-right under the window chrome", () 
     if (!rule.selectors.some(selector => selector.trim() === ".vx-toast-host")) return;
     rule.walkDecls((declaration) => { declarations[declaration.prop] = declaration.value; });
   });
-  expect(declarations.top).toBe("calc(var(--shell-height) + var(--space-3))");
+  expect(declarations.top).toBe("auto");
   expect(declarations.right).toBe("var(--space-5)");
-  expect(declarations.bottom).toBe("auto");
+  expect(declarations.bottom).toBe("var(--space-5)");
 });

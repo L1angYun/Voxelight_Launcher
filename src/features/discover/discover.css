@@ -210,6 +210,10 @@
   align-items: center;
   padding: 0 var(--space-3);
   border-inline-start-width: 0;
+  /* The chip sits straight on the page stage, so the info tint is an image
+     layer over an opaque card surface instead of a translucent content fill. */
+  background-image: linear-gradient(var(--notice-bg) 0 0);
+  background-color: var(--surface-card);
   transition: opacity var(--duration-normal) var(--ease-out);
 }
 .vx-discover-vanilla .vx-notice__icon { block-size: var(--lh-caption); }

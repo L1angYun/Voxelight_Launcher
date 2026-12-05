@@ -91,18 +91,18 @@
 .vx-dialog__error { margin-block-start: var(--gap-related); }
 .vx-dialog__footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-2); margin-top: var(--space-5); }
 
-.vx-toast-host { position: fixed; z-index: var(--z-toast); top: calc(var(--shell-height) + var(--space-3)); right: var(--space-5); bottom: auto; max-width: calc(100vw - var(--space-7)); pointer-events: none; }
-/* Over a dialog or drawer the top right holds its close button, so toasts there sit bottom right. */
-dialog .vx-toast-host { top: auto; bottom: var(--space-5); }
+/* Bottom right on every page, including over a dialog: clear of the page
+   header actions and of the Home dock and hotbar, with the window edge inset
+   by the same space as the dialog host always used. */
+.vx-toast-host { position: fixed; z-index: var(--z-toast); top: auto; right: var(--space-5); bottom: var(--space-5); max-width: calc(100vw - var(--space-7)); pointer-events: none; }
 .vx-toast-host .vx-toast { pointer-events: auto; }
 /* Keep a departing toast at the host corner while a replacement enters. */
 .vx-toast-host > .vx-toast[data-present="false"] {
   position: absolute;
-  inset: 0 0 auto auto;
+  inset: auto 0 0 auto;
   width: max-content;
   pointer-events: none;
 }
-dialog .vx-toast-host > .vx-toast[data-present="false"] { inset-block: auto 0; }
 /* Floating E3 notification: semantic starter bar and icon. */
 .vx-toast {
   display: flex;

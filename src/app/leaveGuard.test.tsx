@@ -167,6 +167,36 @@ function PageWithOwnSave({
   }, "Save page");
 }
 
+/** The page save runs while a typed credential still needs a prompt. */
+function OwnSaveWithTyped(props: Parameters<typeof PageWithOwnSave>[0]) {
+  const [page, setPage] = useState<NavigationPage>("settings");
+  const [typed, setTyped] = useState(true);
+  const { requestLeave } = useLeaveGuardController();
+  useLeaveGuard(typed, {
+    save: async () => {
+      setTyped(false);
+      return { ok: true };
+    },
+    discard: () => setTyped(false),
+  });
+  async function navigate(next: NavigationPage) {
+    if (await requestLeave()) setPage(next);
+  }
+  return (
+    <>
+      {page === "settings" ? (
+        <>
+          <PageWithOwnSave {...props} />
+          <span data-testid="typed">typed</span>
+        </>
+      ) : (
+        <div data-testid="library-page">Library</div>
+      )}
+      <button type="button" data-testid="nav-library" onClick={() => void navigate("library")}>Library nav</button>
+    </>
+  );
+}
+
 function OwnSaveHarness(props: Parameters<typeof PageWithOwnSave>[0]) {
   const [page, setPage] = useState<NavigationPage>("settings");
   const { requestLeave } = useLeaveGuardController();
@@ -439,7 +469,7 @@ describe("leave guard", () => {
     expect(container.querySelector('[data-testid="library-page"]')).not.toBeNull();
   });
 
-  it("waits for a save the page already started and leaves once it succeeds, without offering Discard", async () => {
+  it("waits out a save the page already started and leaves once it succeeds, without asking", async () => {
     const pending = deferred<LeaveGuardSaveResult>();
     const save = vi.fn(async () => ({ ok: true }) as const);
     const discard = vi.fn();
@@ -447,14 +477,8 @@ describe("leave guard", () => {
     await click(container.querySelector<HTMLButtonElement>('[data-testid="page-save"]')!);
     await click(container.querySelector<HTMLButtonElement>('[data-testid="nav-library"]')!);
 
-    const prompt = dialog()!;
-    expect(prompt).not.toBeNull();
-    expect(prompt.textContent).toContain("Your changes are still being saved.");
-    expect(namedButton(prompt, "Discard").disabled).toBe(true);
-    expect(namedButton(prompt, "Save").disabled).toBe(true);
-    expect(namedButton(prompt, "Stay").disabled).toBe(false);
-    await click(namedButton(prompt, "Discard"));
-    expect(discard).not.toHaveBeenCalled();
+    expect(dialog()).toBeNull();
+    expect(container.querySelector('[data-testid="library-page"]')).toBeNull();
 
     await act(async () => pending.resolve({ ok: true }));
 
@@ -508,7 +532,7 @@ describe("leave guard", () => {
     await click(container.querySelector<HTMLButtonElement>('[data-testid="page-save"]')!);
     await click(container.querySelector<HTMLButtonElement>('[data-testid="nav-library"]')!);
 
-    expect(dialog()?.textContent).toContain("Your changes are still being saved.");
+    expect(dialog()).toBeNull();
     expect(container.querySelector('[data-testid="library-page"]')).toBeNull();
 
     await act(async () => pending.resolve({ ok: true }));
@@ -517,14 +541,18 @@ describe("leave guard", () => {
     expect(container.querySelector('[data-testid="library-page"]')).not.toBeNull();
   });
 
-  it("keeps the page when the user stays while the page's own save runs", async () => {
+  it("keeps the page when the user stays on a prompt opened for typed text while the page's own save runs", async () => {
     const pending = deferred<LeaveGuardSaveResult>();
-    await render(createElement(LeaveGuardProvider, null, createElement(OwnSaveHarness, {
+    await render(createElement(LeaveGuardProvider, null, createElement(OwnSaveWithTyped, {
       pendingSave: pending.promise, save: async () => ({ ok: true }), discard: () => {},
     })));
     await click(container.querySelector<HTMLButtonElement>('[data-testid="page-save"]')!);
     await click(container.querySelector<HTMLButtonElement>('[data-testid="nav-library"]')!);
-    await click(namedButton(dialog()!, "Stay"));
+
+    const prompt = dialog()!;
+    expect(prompt).not.toBeNull();
+    expect(prompt.textContent).toContain("Your changes are still being saved.");
+    await click(namedButton(prompt, "Stay"));
     expect(dialog()).toBeNull();
 
     await act(async () => pending.resolve({ ok: true }));

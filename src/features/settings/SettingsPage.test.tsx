@@ -685,7 +685,7 @@ describe("auto-save", () => {
     expect(leftSettings()).toBe(true);
   });
 
-  it("waits for a pending save before leaving", async () => {
+  it("flushes a coalesced save before leaving without asking", async () => {
     const running = deferred<Config>();
     saveConfigMock.mockImplementationOnce(async (next) => {
       await running.promise;
@@ -695,11 +695,10 @@ describe("auto-save", () => {
     await click("Appearance");
     await toggle("Sound effects");
     await attemptLeave();
-    expect(leaveDialog()).not.toBeNull();
-    await act(async () => dialogButton("Save").click());
+    // The 400 ms coalesce had not run yet: the leave guard starts it silently.
+    expect(leaveDialog()).toBeNull();
     expect(saveConfigMock).toHaveBeenCalledTimes(1);
     expect(leftSettings()).toBe(false);
-    expect(leaveDialog()).not.toBeNull();
     await act(async () => running.resolve(mockLauncher.config));
     await settle();
     expect(leaveDialog()).toBeNull();

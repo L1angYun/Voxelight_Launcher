@@ -15,7 +15,9 @@ import { Dialog } from "../components/ui/Dialog";
 /**
  * A page can register a leave guard while it holds unsaved work. The shell asks
  * `requestLeave()` before it changes pages; the guard only blocks when at least
- * one registered page section reports itself as dirty or is still saving.
+ * one registered page section reports itself as dirty or is still saving. When
+ * every blocker can supply a save without asking, the guard waits for it and
+ * re-checks instead of showing the Save/Discard/Stay prompt.
  *
  * A page that swaps parts of itself (Settings sections) wraps them in a
  * `LeaveGuardScope`. Their registrations still guard leaving the page, and the
@@ -36,8 +38,9 @@ export interface LeaveGuardActions {
   /** Revert the page's draft. Called only after the user chooses Discard. */
   discard: () => void;
   /**
-   * The page's own save that is still running, if any. Leaving waits for its
-   * real outcome, and Discard is not offered while it runs.
+   * The page's own save that is still running, if any. A page may also start a
+   * coalesced save here when the leave guard asks, so a pending auto-save is
+   * flushed silently instead of prompting. Leaving waits for its real outcome.
    */
   running?: () => Promise<LeaveGuardSaveOutcome> | null;
 }
@@ -96,7 +99,7 @@ export function LeaveGuardProvider({ children }: { children?: ReactNode }) {
   // True while the prompt waits for a save the page started itself.
   const [waiting, setWaiting] = useState(false);
   const [error, setError] = useState<{ message?: string } | null>(null);
-  const [recheck, setRecheck] = useState<LeaveRequest | null>(null);
+  const [recheck, setRecheck] = useState<{ request: LeaveRequest; message?: string } | null>(null);
   const [kind, setKind] = useState<LeaveKind>("page");
   const pending = useRef<LeaveRequest | null>(null);
   const everything = useCallback<RegistrationSource>(() => registrations.current, []);
@@ -136,16 +139,29 @@ export function LeaveGuardProvider({ children }: { children?: ReactNode }) {
       return;
     }
     // Decide only after the pages have rendered what that save left behind.
-    setRecheck(request);
+    setRecheck({ request });
   }, []);
 
-  const openPrompt = useCallback((request: LeaveRequest, candidates: LeaveGuardRegistration[]) => {
-    const running = candidates
+  // Wait for saves that need no user choice (a coalesced auto-save, or one the
+  // page started itself) without showing a prompt, then re-check what remains.
+  const waitSilently = useCallback(async (request: LeaveRequest, running: Promise<LeaveGuardSaveOutcome>[]) => {
+    const outcomes = await Promise.all(running.map((promise) => settle(() => promise)));
+    if (pending.current !== request) return;
+    const failure = outcomes.find((outcome) => !outcome.ok);
+    setRecheck({ request, message: failure && !failure.ok ? failure.message : undefined });
+  }, []);
+
+  const openPrompt = useCallback((request: LeaveRequest, candidates: LeaveGuardRegistration[], options: {
+    running?: Promise<LeaveGuardSaveOutcome>[];
+    message?: string;
+  } = {}) => {
+    const running = options.running ?? candidates
       .map((registration) => registration.running())
       .filter((promise): promise is Promise<LeaveGuardSaveOutcome> => promise !== null);
     setOpen(true);
     setSaving(running.length > 0);
     setWaiting(running.length > 0);
+    setError(options.message ? { message: options.message } : null);
     if (running.length) void waitForRunning(request, running);
   }, [waitForRunning]);
 
@@ -167,9 +183,19 @@ export function LeaveGuardProvider({ children }: { children?: ReactNode }) {
     pending.current = request;
     setError(null);
     setKind(leaveKind);
-    openPrompt(request, candidates);
+    const running = candidates
+      .map((registration) => registration.running())
+      .filter((save): save is Promise<LeaveGuardSaveOutcome> => save !== null);
+    // When every blocker can save without asking, flush silently. A failed
+    // save, an invalid field or an unsaved credential leaves a blocker without
+    // a running save, and only then does the Save/Discard/Stay prompt open.
+    if (running.length === candidates.length) {
+      void waitSilently(request, running);
+      return promise;
+    }
+    openPrompt(request, candidates, { running });
     return promise;
-  }, [blocking, openPrompt]);
+  }, [blocking, openPrompt, waitSilently]);
 
   const requestLeave = useCallback(
     (): Promise<boolean> => requestLeaveWithin(everything, "page"),
@@ -177,15 +203,25 @@ export function LeaveGuardProvider({ children }: { children?: ReactNode }) {
   );
 
   useEffect(() => {
-    if (!recheck || pending.current !== recheck) return;
+    if (!recheck || pending.current !== recheck.request) return;
+    const { request, message } = recheck;
     setRecheck(null);
-    const candidates = blocking(recheck.source);
+    const candidates = blocking(request.source);
     if (!candidates.length) {
       finish(true);
       return;
     }
-    openPrompt(recheck, candidates);
-  }, [blocking, finish, openPrompt, recheck]);
+    const running = candidates
+      .map((registration) => registration.running())
+      .filter((save): save is Promise<LeaveGuardSaveOutcome> => save !== null);
+    // A page can schedule one more coalesced save while its previous one was
+    // landing; flush that silently too instead of asking for it.
+    if (running.length === candidates.length) {
+      void waitSilently(request, running);
+      return;
+    }
+    openPrompt(request, candidates, { running, message });
+  }, [blocking, finish, openPrompt, recheck, waitSilently]);
 
   function stay() {
     // Staying never cancels a save the page started itself; it only keeps the page.

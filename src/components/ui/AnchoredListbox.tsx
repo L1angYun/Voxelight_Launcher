@@ -48,6 +48,36 @@ function readLength(style: CSSStyleDeclaration, token: string, fallback: number)
   return Number.parseFloat(style.getPropertyValue(token)) || fallback;
 }
 
+/**
+ * Calls `position` once per frame until the trigger's rect has been unchanged
+ * for two frames, capped at 400 ms. ResizeObserver does not fire for transform
+ * animations, so this keeps a popup at its gap while the trigger rises into
+ * place (the Home dock's entry). Returns the frame canceller.
+ */
+export function followTriggerRect(readTrigger: () => HTMLElement | null, position: () => void): () => void {
+  let frame: number | undefined;
+  let stableFrames = 0;
+  let previous: { left: number; top: number; right: number; bottom: number } | null = null;
+  const startedAt = performance.now();
+  const follow = () => {
+    const trigger = readTrigger();
+    if (!trigger) return;
+    const rect = trigger.getBoundingClientRect();
+    const unchanged = previous !== null
+      && rect.left === previous.left && rect.top === previous.top
+      && rect.right === previous.right && rect.bottom === previous.bottom;
+    stableFrames = unchanged ? stableFrames + 1 : 0;
+    previous = { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom };
+    position();
+    if (stableFrames >= 2 || performance.now() - startedAt >= 400) return;
+    frame = requestAnimationFrame(follow);
+  };
+  if (typeof requestAnimationFrame === "function") frame = requestAnimationFrame(follow);
+  return () => {
+    if (frame !== undefined) cancelAnimationFrame(frame);
+  };
+}
+
 export function useAnchoredPopup({ triggerRef, count, row, minimumWidth = 280, align = "start", onClose, onExit }: AnchorOptions) {
   const { tier } = useMotionTier();
   const popupRef = useRef<HTMLDivElement>(null);
@@ -157,7 +187,11 @@ export function useAnchoredPopup({ triggerRef, count, row, minimumWidth = 280, a
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(position);
     if (triggerRef.current) observer?.observe(triggerRef.current);
     if (scrollRef.current) observer?.observe(scrollRef.current);
+    // A menu can open while its trigger is still rising into place (the Home
+    // dock's entry); keep the popup at its gap for the rest of the rise.
+    const stopFollowing = followTriggerRect(() => triggerRef.current, position);
     return () => {
+      stopFollowing();
       document.removeEventListener("pointerdown", outside, true);
       window.removeEventListener("resize", position);
       window.removeEventListener("scroll", scroll, true);
