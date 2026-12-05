@@ -226,6 +226,7 @@ function glBoundary(options: { float?: boolean; failFragment?: string } = {}) {
     uniform1i: noOp,
     uniform2f: noOp,
     uniform3fv: noOp,
+    uniform4f: noOp,
     uniformMatrix4fv: noOp,
     createTexture: () => create("texture"),
     deleteTexture: remove,

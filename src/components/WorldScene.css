@@ -18,7 +18,10 @@
   opacity: var(--opacity-lattice-world-light);
 }
 .vx-app-body:has([data-page-stage]:not([inert]) .vx-page-header) > .world-scene[data-world-tier="css"]::before {
-  --quiet-band-end: calc(var(--shell-height) + var(--space-6) + var(--lh-heading) + var(--space-2) + var(--lh-body) * 2);
+  /* WorldScene measures the real header; the formula is only the pre-measure
+     fallback for the first paint. The property is host-local and written once
+     per header geometry, never on the pointer path. */
+  --quiet-band-end: var(--world-quiet-band-end, calc(var(--shell-height) + var(--space-6) + var(--lh-heading) + var(--space-2) + var(--lh-body) * 2));
   --dot-quiet-mask: linear-gradient(
     rgb(0 0 0 / var(--lattice-quiet-strength)) var(--quiet-band-end),
     black calc(var(--quiet-band-end) + var(--space-4))

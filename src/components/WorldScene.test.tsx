@@ -6,6 +6,10 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { WorldScene } from "./WorldScene";
 import { useWorldPaused } from "./world/worldAvailability";
 import type { WorldDrawMetrics } from "./world/renderer";
+import { buildAccentScale } from "../design/accent";
+import { deriveAmbientPalette } from "../design/ambient";
+import { publishColourState, resetColourStoreForTests } from "../design/colourStore";
+import { getWorldCapability, resetWorldCapabilityForTests } from "./world/worldCapability";
 
 const bridge = vi.hoisted(() => ({ create: vi.fn() }));
 vi.mock("./world/renderer", () => ({ createWorldRenderer: bridge.create }));
@@ -17,9 +21,9 @@ let hidden = false;
 const media = new Map<string, { matches: boolean; listeners: Set<() => void> }>();
 const inputs = { phase: "idle" as const, fraction: null, page: "home" as const, scene: "horizon" as const, material: "lattice" as const };
 function renderer() {
-  return { capabilities: { webgl2: true as const, floatTargets: true }, material: "solid" as const,
+  return { capabilities: { webgl2: true as const, floatTargets: true, hardware: true }, material: "solid" as const,
     melt: 0, frontMax: 165, press: vi.fn(), release: vi.fn(), shock: vi.fn(),
-    resize: vi.fn(), setTier: vi.fn(), setPalette: vi.fn(), setAnchor: vi.fn(), setIslandSeat: vi.fn(),
+    resize: vi.fn(), setTier: vi.fn(), setPalette: vi.fn(), setAnchor: vi.fn(), setIslandSeat: vi.fn(), setQuietBand: vi.fn(),
     islandTop: null as { x: number; y: number } | null, setPointer: vi.fn(),
     draw: vi.fn((_frame: any, _dt: number): WorldDrawMetrics => ({ cpuMs: 2, gpuMs: null, submitted: true, pointsSubmitted: true })),
     pollFrameComplete: vi.fn(() => true), prewarmSlice: vi.fn((_slice: number) => "done" as const), dispose: vi.fn() };
@@ -38,6 +42,7 @@ async function advance(milliseconds = 1000, fps = 60) {
 const scene = () => container.querySelector<HTMLElement>(".world-scene")!;
 beforeEach(() => {
   vi.clearAllMocks(); now = 1000; sequence = 0; frames = new Map(); hidden = false; media.clear();
+  resetColourStoreForTests(); resetWorldCapabilityForTests();
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => { frames.set(++sequence, callback); return sequence; });
   vi.stubGlobal("cancelAnimationFrame", (id: number) => frames.delete(id));
@@ -55,6 +60,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount()); container.remove();
   document.documentElement.removeAttribute("data-theme"); document.documentElement.style.cssText = "";
+  resetColourStoreForTests(); resetWorldCapabilityForTests();
   vi.restoreAllMocks(); vi.unstubAllGlobals();
 });
 it("falls back to CSS without WebGL2 and keeps one inert canvas", async () => {
@@ -138,10 +144,23 @@ it("measures the island seat separately and publishes its projected top", async 
     seat.remove();
   }
 });
-it("a paused scene requests no frames and resumes the same renderer", async () => {
-  await render({ paused: true }); expect(frames.size).toBe(0); expect(fake.draw).not.toHaveBeenCalled();
-  await render({ paused: false }); expect(frames.size).toBeGreaterThan(0);
-  await advance(100); expect(fake.draw).toHaveBeenCalled(); expect(bridge.create).toHaveBeenCalledTimes(1);
+it("submits one still after a pause opens, then draws nothing until it resumes", async () => {
+  await render({ page: "content" }); await advance(100);
+  fake.draw.mockClear();
+  await render({ page: "content", paused: true });
+  expect(frames.size).toBe(1);
+  await advance(20);
+  expect(fake.draw).toHaveBeenCalledTimes(1);
+  expect(scene().dataset.paused).toBe("true");
+  const framesAfterPause = Number(scene().dataset.worldFrames);
+  await advance(500);
+  expect(fake.draw).toHaveBeenCalledTimes(1);
+  expect(Number(scene().dataset.worldFrames)).toBe(framesAfterPause);
+  expect(frames.size).toBe(0);
+  await render({ page: "content", paused: false });
+  await advance(100);
+  expect(fake.draw.mock.calls.length).toBeGreaterThan(1);
+  expect(scene().dataset.paused).toBe("false");
 });
 it("updates phase and progress through the fast path and draws the first transition frame on rAF", async () => {
   // Consume the cold intro and return to a settled Home before measuring the launch.
@@ -182,6 +201,8 @@ it("wakes a paused world for a phase change and re-pauses only after the transit
   await render({ phase: "running" }); await advance(5000);
   expect(scene().dataset.worldSettled).toBe("true");
   await render({ phase: "running", paused: true });
+  expect(frames.size).toBe(1);
+  await advance(20);
   expect(frames.size).toBe(0);
   fake.draw.mockClear();
   await render({ phase: "idle", paused: true });
@@ -224,35 +245,65 @@ it("disposes its renderer and cancels all pending frames on unmount", async () =
   expect(fake.dispose).toHaveBeenCalledTimes(1); expect(frames.size).toBe(0);
   for (const value of media.values()) expect(value.listeners.size).toBe(0);
 });
-it("reads the live palette without recreating the context", async () => {
-  await render(); const first = fake.setPalette.mock.calls.at(-1)![0];
-  await act(async () => { document.documentElement.dataset.theme = "light"; document.documentElement.style.setProperty("--accent", "#cc3366"); });
+it("reads the palette from the colour store without recreating the context", async () => {
+  await render({ page: "content" }); const first = fake.setPalette.mock.calls.at(-1)![0];
+  const scale = buildAccentScale("#cc3366", "light");
+  await act(async () => {
+    document.documentElement.dataset.theme = "light";
+    publishColourState({ scale, ambientPalette: deriveAmbientPalette("#cc3366", "light"), theme: "light" });
+  });
+  await advance(520);
   const next = fake.setPalette.mock.calls.at(-1)![0];
   expect(next.light).toBe(true); expect(next.accent).toEqual([.8, .2, .4]);
   expect(first.light).toBe(false); expect(bridge.create).toHaveBeenCalledTimes(1);
 });
-it("re-reads the world accent once the root accent transition settles", async () => {
-  // The root eases the registered --accent, so a style mutation samples it mid-transition.
-  let accent = "#0078d4";
-  const computed = window.getComputedStyle.bind(window);
-  vi.stubGlobal("getComputedStyle", (element: Element, pseudo?: string | null) => {
-    const style = computed(element, pseudo);
-    return { getPropertyValue: (name: string) => (name === "--accent" ? accent : style.getPropertyValue(name)) };
+
+it("rebuilds the palette from the store target when the accent changes", async () => {
+  await render({ page: "content" });
+  const first = fake.setPalette.mock.calls.at(-1)![0].accent;
+  const scale = buildAccentScale("#cc3366", "dark");
+  await act(async () => {
+    publishColourState({ scale, ambientPalette: deriveAmbientPalette("#cc3366", "dark"), theme: "dark" });
   });
-  await render();
-  expect(fake.setPalette.mock.calls.at(-1)![0].accent).toEqual([0, 120 / 255, 212 / 255]);
-  accent = "#cc3366";
-  const settle = (target: EventTarget, propertyName: string) => {
-    const event = new Event("transitionend", { bubbles: true });
-    Object.defineProperty(event, "propertyName", { value: propertyName });
-    target.dispatchEvent(event);
-  };
-  const calls = fake.setPalette.mock.calls.length;
-  await act(async () => { settle(container, "--accent"); settle(document.documentElement, "opacity"); });
-  expect(fake.setPalette).toHaveBeenCalledTimes(calls);
-  await act(async () => settle(document.documentElement, "--accent"));
-  expect(fake.setPalette.mock.calls.at(-1)![0].accent).toEqual([.8, .2, .4]);
+  await advance(520);
+  const next = fake.setPalette.mock.calls.at(-1)![0].accent;
+  expect(next).toEqual([.8, .2, .4]);
+  expect(next).not.toEqual(first);
   expect(bridge.create).toHaveBeenCalledTimes(1);
+});
+it("publishes the measured page header as the shader and CSS calm band", async () => {
+  const header = document.createElement("header");
+  header.className = "vx-page-header";
+  header.getBoundingClientRect = () => new DOMRect(112, 106, 1216, 66);
+  document.body.append(header);
+  try {
+    await render({ page: "content", station: "library", reducedMotion: true });
+    expect(fake.setQuietBand).toHaveBeenLastCalledWith({ x: 112, y: 106, width: 1216, height: 66 });
+    expect(scene().style.getPropertyValue("--world-quiet-band-end")).toBe("188.0px");
+    expect(scene().dataset.worldStation).toBe("library");
+  } finally { header.remove(); }
+});
+
+it("publishes the world capability for the glass probe and tracks context loss", async () => {
+  await render();
+  expect(getWorldCapability()).toMatchObject({ webgl2: true, hardware: true, floatTargets: true, contextLost: false, rendererAvailable: true });
+  await act(async () => callbacks.onLost());
+  expect(getWorldCapability()).toMatchObject({ webgl2: true, contextLost: true, rendererAvailable: false });
+  await act(async () => callbacks.onRestored());
+  expect(getWorldCapability()).toMatchObject({ contextLost: false, rendererAvailable: true });
+  expect(scene().dataset.worldContextLost).toBe("false");
+});
+
+it("moves the camera to a new page station without disturbing the particle field", async () => {
+  await render({ page: "content", station: "library" }); await advance(300);
+  const before = scene().dataset.worldCamera;
+  expect(scene().dataset.worldStation).toBe("library");
+  await render({ page: "content", station: "downloads" });
+  expect(scene().dataset.worldStation).toBe("downloads");
+  await advance(2600);
+  expect(scene().dataset.worldCamera).not.toBe(before);
+  expect(scene().dataset.worldMorph).toBe("0.00");
+  expect(scene().dataset.worldActive).toBe("false");
 });
 it("switches accessibility policy to a static frame without remounting", async () => {
   await render(); await advance(100); const query = media.get("(prefers-reduced-motion: reduce)")!;
@@ -307,7 +358,7 @@ it("marks an in-flight scene morph separately from either settled terrain", asyn
 it("downgrades after two real seconds even when physical simulation dt is capped", async () => {
   fake.draw.mockReturnValue({ cpuMs: 20, gpuMs: 20, submitted: true, pointsSubmitted: true });
   await render(); await advance(2100, 10);
-  expect(fake.setTier.mock.calls.at(-1)![0].dprCap).toBe(1);
+  expect(fake.setTier.mock.calls.at(-1)![0].dprCap).toBe(1.5);
 });
 it("snaps static scene, page and running targets without adding animation frames", async () => {
   await render({ reducedMotion: true });
@@ -320,7 +371,7 @@ it("snaps static scene, page and running targets without adding animation frames
 it("uses observed RAF cadence for submission fallback when GPU timing is unavailable", async () => {
   fake.draw.mockReturnValue({ cpuMs: 0, gpuMs: null, submitted: true, pointsSubmitted: true });
   await render(); await advance(2200, 10);
-  expect(fake.setTier.mock.calls.at(-1)![0].dprCap).toBe(1.5);
+  expect(fake.setTier.mock.calls.at(-1)![0].dprCap).toBe(2);
 });
 it("starts and ends the world camera orbit when only the scenic prop changes", async () => {
   await render({ material: "solid" });
@@ -339,20 +390,20 @@ it("keeps full quality when scenic submissions are intentionally throttled witho
   await advance(9000, 60);
   expect(fake.draw.mock.calls.length).toBeGreaterThan(100);
   expect(fake.draw.mock.calls.length).toBeLessThan(300);
-  expect(fake.setTier.mock.calls.at(-1)![0].dprCap).toBe(1.5);
+  expect(fake.setTier.mock.calls.at(-1)![0].dprCap).toBe(2);
   await render({ material: "solid", scenic: false });
-  expect(fake.setTier.mock.calls.at(-1)![0].dprCap).toBe(1.5);
+  expect(fake.setTier.mock.calls.at(-1)![0].dprCap).toBe(2);
 });
 it("downgrades from completed submission gaps when fences skip fast callbacks without GPU timings", async () => {
   let attempts = 0;
   fake.draw.mockImplementation(() => ({ cpuMs: 0, gpuMs: null, submitted: attempts++ % 6 === 0, pointsSubmitted: false }));
   await render({ page: "content" });
   await advance(1980, 100);
-  expect(fake.setTier.mock.calls.at(-1)![0].dprCap).toBe(1.5);
+  expect(fake.setTier.mock.calls.at(-1)![0].dprCap).toBe(2);
   await advance(120, 100);
-  expect(fake.setTier.mock.calls.at(-1)![0].dprCap).toBe(1.5);
+  expect(fake.setTier.mock.calls.at(-1)![0].dprCap).toBe(2);
   await advance(2200, 100);
-  expect(fake.setTier.mock.calls.at(-1)![0].dprCap).toBe(1);
+  expect(fake.setTier.mock.calls.at(-1)![0].dprCap).toBe(1.5);
   expect(scene().dataset.worldBudgetSource).toBe("submission");
 });
 it("keeps 60Hz submission fallback at full quality through one skipped presentation every 90 frames", async () => {
@@ -364,12 +415,12 @@ it("keeps 60Hz submission fallback at full quality through one skipped presentat
       for (const [id, callback] of [...frames]) if (frames.delete(id)) callback(now);
     }
   });
-  expect(fake.setTier.mock.calls.at(-1)![0].dprCap).toBe(1.5);
+  expect(fake.setTier.mock.calls.at(-1)![0].dprCap).toBe(2);
 });
 it("keeps steady 50Hz submission fallback at full quality for ten seconds", async () => {
   fake.draw.mockReturnValue({ cpuMs: 2, gpuMs: null, submitted: true, pointsSubmitted: true });
   await render({ page: "content" }); await advance(10000, 50);
-  expect(fake.setTier.mock.calls.at(-1)![0].dprCap).toBe(1.5);
+  expect(fake.setTier.mock.calls.at(-1)![0].dprCap).toBe(2);
 });
 it("prefers actual GPU timings and does not treat sleep as a blocked submission", async () => {
   let attempts = 0;
@@ -378,13 +429,13 @@ it("prefers actual GPU timings and does not treat sleep as a blocked submission"
     return { cpuMs: 0, gpuMs: submitted ? 2 : null, submitted, pointsSubmitted: submitted };
   });
   await render({ page: "content" }); await advance(4200, 100);
-  expect(fake.setTier.mock.calls.at(-1)![0].dprCap).toBe(1.5);
+  expect(fake.setTier.mock.calls.at(-1)![0].dprCap).toBe(2);
   fake.draw.mockReturnValue({ cpuMs: 0, gpuMs: null, submitted: true, pointsSubmitted: true });
   await act(async () => { hidden = true; document.dispatchEvent(new Event("visibilitychange")); });
   now += 30000;
   await act(async () => { hidden = false; document.dispatchEvent(new Event("visibilitychange")); });
   await advance(500, 100);
-  expect(fake.setTier.mock.calls.at(-1)![0].dprCap).toBe(1.5);
+  expect(fake.setTier.mock.calls.at(-1)![0].dprCap).toBe(2);
 });
 it("renders every available full-policy RAF callback without an idle frame cap", async () => {
   await render();
@@ -448,9 +499,12 @@ it("does not poll a backpressured frame while paused or hidden", async () => {
   await render();
   fake.draw.mockReturnValue({ cpuMs: 0, gpuMs: null, submitted: false, pointsSubmitted: false });
   await advance(50); await render({ paused: true });
-  expect(frames.size).toBe(0);
+  expect(frames.size).toBe(1);
   const count = fake.draw.mock.calls.length; await advance(200);
-  expect(fake.draw.mock.calls.length).toBe(count);
+  // One still attempt serves the pause; a rejected submission is not retried
+  // behind the modal.
+  expect(fake.draw.mock.calls.length).toBe(count + 1);
+  expect(frames.size).toBe(0);
   await render();
   await act(async () => { hidden = true; document.dispatchEvent(new Event("visibilitychange")); });
   expect(frames.size).toBe(0);

@@ -28,9 +28,10 @@ beforeEach(() => {
     addEventListener() {}, removeEventListener() {} }));
   Object.defineProperty(document, "hidden", { configurable: true, value: false });
   renderer = { press: vi.fn(), shock: vi.fn() };
-  world.create.mockReturnValue({ ...renderer, capabilities: { webgl2: true, floatTargets: true },
-    material: "solid", melt: 0, release: vi.fn(), resize: vi.fn(), setTier: vi.fn(), setPalette: vi.fn(),
-    setAnchor: vi.fn(), setIslandSeat: vi.fn(), islandTop: null, setPointer: vi.fn(), dispose: vi.fn(), pollFrameComplete: vi.fn(() => true),
+  world.create.mockReturnValue({ ...renderer, capabilities: { webgl2: true, floatTargets: true, hardware: true },
+    material: "solid", melt: 0, frontMax: 165, release: vi.fn(), resize: vi.fn(), setTier: vi.fn(), setPalette: vi.fn(),
+    setAnchor: vi.fn(), setIslandSeat: vi.fn(), setQuietBand: vi.fn(), islandTop: null, setPointer: vi.fn(), dispose: vi.fn(), pollFrameComplete: vi.fn(() => true),
+    prewarmSlice: vi.fn(() => "done" as const),
     draw: vi.fn(() => ({ cpuMs: 1, gpuMs: null, submitted: true, pointsSubmitted: true })),
   });
   container = document.createElement("div"); document.body.append(container); root = createRoot(container);

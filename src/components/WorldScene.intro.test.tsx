@@ -18,7 +18,7 @@ const inputs = { phase: "idle" as const, fraction: null, page: "home" as const, 
 
 function renderer() {
   return {
-    capabilities: { webgl2: true as const, floatTargets: true },
+    capabilities: { webgl2: true as const, floatTargets: true, hardware: true },
     material: "lattice" as const,
     melt: 0,
     press: vi.fn(),
@@ -29,6 +29,7 @@ function renderer() {
     setPalette: vi.fn(),
     setAnchor: vi.fn(),
     setIslandSeat: vi.fn(),
+    setQuietBand: vi.fn(),
     islandTop: null as { x: number; y: number } | null,
     setPointer: vi.fn(),
     draw: vi.fn((_frame: any, _dt: number): WorldDrawMetrics => ({ cpuMs: 1, gpuMs: 1, submitted: true, pointsSubmitted: true })),
@@ -240,6 +241,40 @@ it("follows the cold-start stage boundaries and ends one console span after the 
   expect(container.querySelector(".world-scene__wordmark")).toBeNull();
 });
 
+it("reveals the console at t0 + console start on the wall clock while the visual clock is held", async () => {
+  // A renderer that never completes a frame keeps the start-up probe warming,
+  // so the director holds the wordmark's visual clock at the gate.
+  const gate = MOTION.intro.leaveStartMs - 1;
+  fake.draw.mockReturnValue({ cpuMs: 1, gpuMs: null, submitted: false, pointsSubmitted: false });
+  await render();
+  await frame(0);
+  const scene = () => container.querySelector<HTMLElement>(".world-scene")!;
+  expect(document.documentElement.dataset.worldIntroStage).toBe("word");
+
+  // Reach the gate one millisecond before the director sees it, then cross it:
+  // the visual clock stops there while the wall clock keeps running.
+  await advance(gate - 3);
+  await frame(3);
+  await frame(1);
+  expect(document.documentElement.dataset.worldIntroStage).toBe("word");
+  expect(scene().dataset.worldStartup).not.toBe("ready");
+  expect(Number(scene().dataset.worldWordmarkTime)).toBe(gate);
+
+  await advance(MOTION.intro.consoleStartMs - 12 - (gate + 1));
+  expect(document.documentElement.dataset.worldIntroStage).toBe("word");
+  expect(Number(scene().dataset.worldWordmarkTime)).toBe(gate);
+
+  // The console is due 1360 ms after t0 on the wall clock, not after the held
+  // visual clock; the launch control must not wait for the wordmark. The hold
+  // releases at the same boundary even though the startup probe is not ready.
+  await frame(12);
+  expect(document.documentElement.dataset.worldIntroStage).toBe("console");
+  expect(Number(scene().dataset.worldWordmarkTime)).toBeGreaterThan(gate);
+  expect(Number(scene().dataset.worldWordmarkTime)).toBeLessThan(MOTION.intro.consoleStartMs);
+  expect(scene().dataset.worldStartup).not.toBe("ready");
+  expect(document.documentElement.dataset.worldIntro).toBe("on");
+});
+
 it("starts a compressed finish at the 2400 ms deadline and ends it without another animation frame", async () => {
   await render();
   await frame(0);
@@ -448,6 +483,36 @@ it.each([
   expect(container.querySelector<HTMLElement>(".world-scene")?.dataset.worldWordmark).toBe("off");
 });
 
+it("keeps the Lite static wordmark through a palette event and lets it leave on its own clock", async () => {
+  const store = await import("../design/colourStore");
+  await render({ effects: "lite" });
+  await frame();
+  const scene = () => container.querySelector<HTMLElement>(".world-scene")!;
+  const wordmark = () => container.querySelector<HTMLElement>(".vx-wordmark-fallback");
+  expect(scene().dataset.worldWordmarkPhase).toBe("static");
+  expect(wordmark()).not.toBeNull();
+
+  // The appearance provider publishes palette/ambient changes in the first
+  // second after mount; a Lite update must not tear the calm wordmark down and
+  // publish "done" one frame after it appeared.
+  await react.act(async () => { store.setAmbientBackdrop("#8899aa"); });
+  await frame();
+  expect(wordmark()?.dataset.phase).toBe("static");
+  expect(scene().dataset.worldWordmark).toBe("on");
+  expect(scene().dataset.worldWordmarkPhase).toBe("static");
+  expect(scene().dataset.worldWordmarkLit).toBe("125");
+
+  // Its own hold and fade still own the ending (900 + 280 ms).
+  await react.act(async () => {
+    now += 1200;
+    vi.advanceTimersByTime(1200);
+  });
+  expect(wordmark()).toBeNull();
+  expect(scene().dataset.worldWordmark).toBe("off");
+  expect(scene().dataset.worldWordmarkPhase).toBe("done");
+  await react.act(async () => { store.resetColourStoreForTests(); });
+});
+
 it("high contrast uses the text-colour wordmark and no sweep", async () => {
   document.documentElement.dataset.highContrast = "true";
   await render();
@@ -473,6 +538,20 @@ it("ends immediately when the renderer is unavailable or solid-only", async () =
   bridge.create.mockImplementation((_canvas, handlers) => { callbacks = handlers; return fake; });
   await render();
   expect(document.documentElement.dataset.worldIntro).toBe("off");
+});
+it("keeps the intro on its clock when a modal pauses the world", async () => {
+  await render();
+  await frame();
+  expect(document.documentElement.dataset.worldIntro).toBe("on");
+  const before = container.querySelector<HTMLElement>(".world-scene")?.dataset.worldWordmarkTime ?? "0";
+  await render({ paused: true });
+  await advance(240);
+  const after = Number(container.querySelector<HTMLElement>(".world-scene")?.dataset.worldWordmarkTime ?? 0);
+  expect(after).toBeGreaterThan(Number(before));
+  expect(document.documentElement.dataset.worldIntro).toBe("on");
+  // The world renders while the shot is in flight; only after it lands does
+  // the paused still apply.
+  expect(container.querySelector<HTMLElement>(".world-scene")?.dataset.paused).toBe("false");
 });
 it("queues the idle shader prewarm only once the cold intro is over", async () => {
   const request = vi.fn((_callback: IdleRequestCallback, _options?: IdleRequestOptions) => 1);

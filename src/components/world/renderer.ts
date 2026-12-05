@@ -17,14 +17,19 @@ export interface WorldDrawMetrics {
   /** The points pass and final composite were submitted without a rendering failure. */
   pointsSubmitted: boolean;
 }
+/** A CSS-pixel rectangle in the world host, measured from its top-left. */
+export interface QuietBand {
+  x: number; y: number; width: number; height: number;
+}
 export interface WorldRenderer {
-  readonly capabilities: { webgl2: true; floatTargets: boolean };
+  readonly capabilities: { webgl2: true; floatTargets: boolean; hardware: boolean };
   readonly material: WorldMaterial;
   readonly melt: number;
   readonly frontMax: number;
   resize(cssWidth: number, cssHeight: number, dpr: number): void;
   setTier(tier: Tier): void;
-  setPalette(palette: WorldPalette): void;
+  /** `immediate` snaps to a sample the colour store has already eased. */
+  setPalette(palette: WorldPalette, immediate?: boolean): void;
   setAnchor(ndc: [number, number]): void;
   /** The world point the island is built around, in NDC. Home's seat, not the feet. */
   setIslandSeat(ndc: [number, number] | null): void;
@@ -34,6 +39,8 @@ export interface WorldRenderer {
   press(ndc: [number, number]): void;
   release(): void;
   shock(ndc: [number, number]): void;
+  /** The page header's calm zone, in CSS px of the host; dots there stay <=35%. */
+  setQuietBand(rect: QuietBand | null): void;
   draw(frame: WorldFrame, dtSeconds: number): WorldDrawMetrics;
   /** Nonblocking completion check; never submits another frame. */
   pollFrameComplete(): boolean;
@@ -98,7 +105,23 @@ const DEFAULT_PALETTE: WorldPalette = {
   accent: [0, 120 / 255, 212 / 255], haze: [.25, .27, .32],
   ambient: [.25, .27, .32], warm: DEFAULT_WARM, cold: DEFAULT_COLD, light: false,
 };
-const DEFAULT_TIER: Tier = { kind: "animated", particleSide: 256, grid: 160, dprCap: 1.5, forceSolid: false };
+const DEFAULT_TIER: Tier = { kind: "animated", particleSide: 256, grid: 160, dprCap: 2, forceSolid: false };
+
+/**
+ * The CSS lattice tokens are read once per renderer: the point pitch is the
+ * 22 px macro field and the dot is its 2 px cell. At device scale the pitch is
+ * rounded to an integer device-pixel step so DPR 1.25/1.5/2 never leaves a
+ * partial dot cell (DL-10 / LAT-02).
+ */
+function cssPx(name: string, fallback: number): number {
+  if (typeof document === "undefined" || typeof getComputedStyle !== "function") return fallback;
+  try {
+    const value = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue(name));
+    return Number.isFinite(value) && value > 0 ? value : fallback;
+  } catch {
+    return fallback;
+  }
+}
 
 function computeVisibleRadius(origin: readonly [number, number]): number {
   const half = SPAN / 2;
@@ -130,9 +153,23 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
   catch { return null; }
   if (!context) return null;
   const gl = context;
-  const capabilities: { webgl2: true; floatTargets: boolean } = { webgl2: true, floatTargets: false };
+  let hardware = true;
+  try {
+    const debug = gl.getExtension("WEBGL_debug_renderer_info");
+    if (debug) {
+      const name = String(gl.getParameter(debug.UNMASKED_RENDERER_WEBGL));
+      hardware = !/swiftshader|llvmpipe|software|basic render/i.test(name);
+    }
+  } catch {
+    // A driver without debug renderer info is treated as hardware: the context
+    // itself was created, and the glass probe already did its own hardware test.
+  }
+  const capabilities: { webgl2: true; floatTargets: boolean; hardware: boolean } = { webgl2: true, floatTargets: false, hardware };
   const paletteBlender = createWorldPaletteBlender(DEFAULT_PALETTE, DEFAULT_WARM, DEFAULT_COLD);
+  const dotPitchCss = cssPx("--lattice-pitch", 22);
+  const dotSizeCss = cssPx("--lattice-dot-size", 2);
   let palette = DEFAULT_PALETTE, tier = { ...DEFAULT_TIER };
+  let quietBand: QuietBand | null = null;
   let hasDrawnPalette = false;
   let core: CoreResources | null = null, field: FieldResources | null = null, surface: SurfaceResources | null = null;
   let bloom: BloomResources | null = null;
@@ -435,6 +472,9 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
   function scalar(p: Program, name: string, value: number) { gl.uniform1f(uniform(p, name), value); }
   function vector2(p: Program, name: string, value: readonly [number, number]) { gl.uniform2f(uniform(p, name), value[0], value[1]); }
   function vector3(p: Program, name: string, value: RGB) { gl.uniform3fv(uniform(p, name), value); }
+  function vector4(p: Program, name: string, value: readonly [number, number, number, number]) {
+    gl.uniform4f(uniform(p, name), value[0], value[1], value[2], value[3]);
+  }
   function bind(p: Program, name: string, texture: WebGLTexture, unit = 0) {
     gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, texture); gl.uniform1i(uniform(p, name), unit);
   }
@@ -575,8 +615,23 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
 
     fullscreen(c.sky, s.drawFramebuffer, s.width, s.height);
     gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    const deviceScaleX = s.width / cssWidth, deviceScaleY = s.height / cssHeight;
+    // Integer device-pixel pitch: a 22 CSS px cell is 28 device px at DPR 1.25,
+    // 33 at 1.5 and 44 at 2 (or the area-capped scale), never a fractional edge.
+    const dotPitch = Math.max(1, Math.round(dotPitchCss * deviceScaleX));
+    const dotRadius = Math.max(1, Math.round(dotSizeCss * deviceScaleX)) * .5;
+    const quiet = quietBand
+      ? [
+        quietBand.x * deviceScaleX,
+        quietBand.y * deviceScaleY,
+        (quietBand.x + quietBand.width) * deviceScaleX,
+        (quietBand.y + quietBand.height) * deviceScaleY,
+      ] as const
+      : [0, 0, 0, 0] as const;
     vector3(c.sky, "uHaze", haze); vector3(c.sky, "uInk", active.ink); vector3(c.sky, "uPoint", active.point);
-    scalar(c.sky, "uHorizon", frame.horizon); scalar(c.sky, "uDots", lat * frame.runDim); scalar(c.sky, "uDotPx", 22 * (s.width / cssWidth));
+    scalar(c.sky, "uHorizon", frame.horizon); scalar(c.sky, "uDots", lat * frame.runDim);
+    scalar(c.sky, "uDotPitch", dotPitch); scalar(c.sky, "uDotR", dotRadius);
+    vector4(c.sky, "uQuietBand", quiet);
     scalar(c.sky, "uCanvasH", s.height); scalar(c.sky, "uLight", Number(active.light));
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.enable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK); gl.frontFace(gl.CCW);
@@ -665,14 +720,15 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
       if (!particleMaterialAllowed()) clearInteraction();
       if (!lost && !terminal && !disposed) try { replaceTargets(); } catch { fail(); }
     },
-    setPalette(next) {
-      paletteBlender.setTarget(next, hasDrawnPalette && tier.kind === "animated");
+    setPalette(next, immediate = false) {
+      paletteBlender.setTarget(next, !immediate && hasDrawnPalette && tier.kind === "animated");
       palette = next;
       paletteDirty = true;
     },
     get islandTop() { return islandTop ? { ...islandTop } : null; },
     setAnchor(ndc) { anchor = [...ndc]; },
     setIslandSeat(ndc) { islandSeat = ndc ? [...ndc] : null; islandTop = null; },
+    setQuietBand(rect) { quietBand = rect ? { ...rect } : null; },
     setPointer(ndc) { pointer = ndc ? [...ndc] : null; pointerMovedAt = performance.now(); },
     press(ndc) {
       if (!particleMaterialAllowed() || lost || terminal || disposed) return;
