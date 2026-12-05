@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   extractVersionSeries,
@@ -74,6 +76,11 @@ describe("VersionRuler", () => {
     expect(buttons).toHaveLength(3);
     expect(buttons[0].getAttribute("aria-pressed")).toBe("true");
     expect(buttons[1].getAttribute("aria-pressed")).toBe("false");
+    // One toolbar stop: the selected series owns Tab, the rest are arrow targets.
+    expect(buttons.map((button) => button.tabIndex)).toEqual([0, -1, -1]);
+    // Beta.5 removed the weight bars: the ruler is series ticks only.
+    expect(container.querySelector(".vx-version-ruler__bar")).toBeNull();
+    expect(container.querySelectorAll(".vx-version-ruler__tick [aria-hidden='true']")).toHaveLength(0);
 
     await act(async () => {
       buttons[1].click();
@@ -92,6 +99,14 @@ describe("VersionRuler", () => {
     });
     expect(document.activeElement).toBe(buttons[2]);
     expect(onSelect).toHaveBeenLastCalledWith(series[2]);
+  });
+
+  it("keeps its horizontal scrollbar visible and 42 px tall instead of hiding it", () => {
+    const css = readFileSync(resolve(process.cwd(), "src/components/ui/version-ruler.css"), "utf8");
+    expect(css).not.toContain("scrollbar-width: none");
+    expect(css).toContain("scrollbar-width: thin");
+    expect(css).toContain("block-size: calc(var(--control-sm) + var(--space-2) + var(--space-half))");
+    expect(css).not.toContain(".vx-version-ruler__bar");
   });
 
   it("renders nothing when fewer than two series exist", async () => {

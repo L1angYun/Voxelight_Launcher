@@ -78,15 +78,15 @@ async function open(isOpen = true) {
 }
 const onOpenChange = vi.fn();
 const onInstalled = vi.fn();
-/** Gives the list rows of 36px in a 72px box, laid out only while its dialog is open. */
+/** Gives the list rows of 44px in an 88px box, laid out only while its dialog is open. */
 function layOutList() {
   const element = list()!;
   const shown = () => Boolean(element.closest("dialog")?.open);
-  Object.defineProperty(element, "clientHeight", { configurable: true, get: () => shown() ? 72 : 0 });
+  Object.defineProperty(element, "clientHeight", { configurable: true, get: () => shown() ? 88 : 0 });
   Object.defineProperty(element, "scrollTop", { configurable: true, writable: true, value: 0 });
   rows().forEach((row, index) => {
-    Object.defineProperty(row, "offsetTop", { configurable: true, get: () => shown() ? index * 36 : 0 });
-    Object.defineProperty(row, "offsetHeight", { configurable: true, get: () => shown() ? 36 : 0 });
+    Object.defineProperty(row, "offsetTop", { configurable: true, get: () => shown() ? index * 44 : 0 });
+    Object.defineProperty(row, "offsetHeight", { configurable: true, get: () => shown() ? 44 : 0 });
   });
   return element;
 }
@@ -97,7 +97,7 @@ const rows = () => [...list()!.querySelectorAll<HTMLElement>('[role="option"]')]
 const picked = () => rows().find(row => row.getAttribute("aria-selected") === "true");
 const press = (key: string) => act(async () => { list()!.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })); });
 const button = (label: string) => [...container.querySelectorAll<HTMLButtonElement>("button")].find(item => item.textContent?.startsWith(label))!;
-const install = () => container.querySelector<HTMLButtonElement>(".vx-dialog__footer button")!;
+const primary = (mode = "version") => container.querySelector<HTMLButtonElement>(`.vx-dialog__footer [data-create-primary="${mode}"]`)!;
 async function search(text: string) {
   const input = container.querySelector<HTMLInputElement>('input[type="search"][id$="-create-version-search"]')!;
   await act(async () => {
@@ -113,7 +113,9 @@ beforeEach(() => {
   launcher = fixture();
   commandMock.mockReset();
   commandMock.mockImplementation(async (name, args) => {
-    if (name === "list_versions") return manifest;
+    // The backend answers with the launcher's manifest, so a test that replaces
+    // `launcher.manifest` also changes what the dialog's refresh request sees.
+    if (name === "list_versions") return launcher.manifest ?? manifest;
     if (name === "suggest_instance_name") return args?.gameVersion as string;
     if (name === "create_game_instance") return { ...instance, versionId: args?.gameVersion as string };
     return null;
@@ -178,7 +180,7 @@ describe("create instance version list", () => {
     await act(async () => rows().find(row => row.dataset.value === "1.20.4")!.click());
     expect(picked()?.dataset.value).toBe("1.20.4");
     expect(list()!.getAttribute("aria-activedescendant")).toBe(picked()!.id);
-    await act(async () => install().click());
+    await act(async () => primary().click());
     expect(commandMock).toHaveBeenCalledWith("create_game_instance", expect.objectContaining({ gameVersion: "1.20.4", loader: "vanilla" }));
   });
 
@@ -186,7 +188,7 @@ describe("create instance version list", () => {
     await open();
     const element = layOutList();
     await press("End");
-    expect(element.scrollTop).toBe(7 * 36 + 36 - 72);
+    expect(element.scrollTop).toBe(7 * 44 + 44 - 88);
     await press("Home");
     expect(element.scrollTop).toBe(0);
   });
@@ -195,7 +197,7 @@ describe("create instance version list", () => {
     await open();
     const element = layOutList();
     await press("End");
-    expect(element.scrollTop).toBe(216);
+    expect(element.scrollTop).toBe(264);
     // The wheel scrolls back up to browse; then a log line or a progress event
     // hands the dialog a new launcher context and it renders again.
     element.scrollTop = 0;
@@ -210,14 +212,14 @@ describe("create instance version list", () => {
     await open();
     const element = layOutList();
     await press("End");
-    expect(element.scrollTop).toBe(216);
+    expect(element.scrollTop).toBe(264);
     await open(false);
     // A hidden list loses its scroll position.
     element.scrollTop = 0;
     await open(true);
     await nextFrame();
     expect(picked()?.dataset.value).toBe("1.20.1");
-    expect(element.scrollTop).toBe(216);
+    expect(element.scrollTop).toBe(264);
   });
 
   it("names the list with the field's visible label, which moves focus to the list", async () => {
@@ -263,11 +265,11 @@ describe("create instance version list", () => {
     const well = container.querySelector(".vx-create-version-well")!;
     expect(well.getAttribute("data-empty")).toBe("true");
     expect(well.querySelector('[role="status"]')?.textContent).toBe("No versions match the search.");
-    expect(install().disabled).toBe(true);
+    expect(primary().disabled).toBe(true);
     await search("1.20");
     expect(rows().map(row => row.dataset.value)).toEqual(["1.20.6", "1.20.4", "1.20.1"]);
     expect(picked()?.dataset.value).toBe("1.20.6");
-    expect(install().disabled).toBe(false);
+    expect(primary().disabled).toBe(false);
   });
 
   it("shows a failed version request with its retry where the list would be", async () => {
@@ -280,9 +282,104 @@ describe("create instance version list", () => {
     });
     await open();
     const well = container.querySelector(".vx-create-version-well")!;
-    expect(well.querySelector('[role="alert"]')?.textContent).toBe("Could not load Minecraft versions.");
+    expect(well.querySelector('[role="alert"]')?.textContent).toContain("Could not load Minecraft versions.");
     await act(async () => button("Retry").click());
     expect(attempts).toBe(2);
     expect(picked()?.dataset.value).toBe("1.21.4");
+  });
+});
+
+describe("create instance beta.5 layout", () => {
+  it("composes a two-column body with the folder, name and summary left and the version list right", async () => {
+    await open();
+    const dialog = container.querySelector<HTMLDialogElement>("dialog.vx-create-dialog")!;
+    const columns = [...dialog.querySelectorAll<HTMLElement>(".vx-create-column")];
+    expect(columns).toHaveLength(2);
+    expect(columns[0].querySelector('input[id$="-create-instance-name"]')).not.toBeNull();
+    expect(columns[0].querySelector(".vx-create-summary")).not.toBeNull();
+    expect(columns[1].querySelector('[role="listbox"]')).not.toBeNull();
+    const form = dialog.querySelector("form")!;
+    const panel = dialog.querySelector('[role="tabpanel"]')!;
+    expect(panel).toBe(columns[1]);
+    expect(panel.getAttribute("aria-labelledby")).toBe(container.querySelector('[role="tab"][aria-selected="true"]')!.id);
+    // The footer sits outside the scrolling body, Cancel before the primary.
+    const footer = dialog.querySelector(".vx-dialog__footer")!;
+    const footerButtons = [...footer.querySelectorAll("button")];
+    expect(footerButtons[0].textContent).toBe("Cancel");
+    expect(footerButtons[1]).toBe(primary());
+    expect(primary().getAttribute("form")).toBe(form.id);
+    expect(columns[0].querySelector(".vx-create-summary")?.textContent).toContain("1.21.4");
+    expect(columns[0].querySelector(".vx-create-summary")?.textContent).toContain("Vanilla");
+  });
+
+  it("puts the initial focus on the version list, where the arrow keys work", async () => {
+    await open();
+    expect(document.activeElement).toBe(list());
+    expect(list()!.hasAttribute("data-dialog-autofocus")).toBe(true);
+  });
+
+  it("shows a read-only current-folder row for one folder and choice cards for three", async () => {
+    await open();
+    expect(container.querySelectorAll(".vx-create-folder-row")).toHaveLength(1);
+    expect(container.querySelectorAll(".vx-create-folder-choice")).toHaveLength(0);
+
+    const config = {
+      ...launcher.data.config,
+      gameDirectory: "C:\\Games\\Main\\.minecraft",
+      gameFolders: [
+        { path: "C:\\Games\\Main\\.minecraft", label: "Main", active: true },
+        { path: "C:\\Games\\Second\\.minecraft", label: "Second", active: false },
+        { path: "C:\\Games\\Third\\.minecraft", label: "Third", active: false },
+      ],
+    };
+    launcher = { ...launcher, data: { ...launcher.data, config } };
+    await open(false);
+    await open(true);
+    expect(container.querySelectorAll(".vx-create-folder-row")).toHaveLength(0);
+    const cards = [...container.querySelectorAll<HTMLButtonElement>(".vx-create-folder-choice")];
+    expect(cards).toHaveLength(3);
+    expect(cards[0].getAttribute("aria-checked")).toBe("true");
+    expect(cards[0].textContent).toContain("Current");
+    expect(cards[1].getAttribute("aria-checked")).toBe("false");
+  });
+
+  it("filters the curated April Fools ids out of Snapshots", async () => {
+    launcher.manifest = {
+      latestRelease: "1.21.4",
+      latestSnapshot: "24w14a",
+      versions: [
+        at("24w14potato", "snapshot", "2024-04-01T11:07:19+00:00"),
+        at("24w14a", "snapshot", "2024-04-03T12:49:39+00:00"),
+        at("25w14craftmine", "snapshot", "2025-04-01T15:50:09+00:00"),
+        at("1.21.4", "release", "2024-12-03T10:00:00Z"),
+      ],
+    };
+    await open();
+    await act(async () => button("April Fools").click());
+    expect(rows().map(row => row.dataset.value)).toEqual(["25w14craftmine", "24w14potato"]);
+    await act(async () => button("Snapshots").click());
+    expect(rows().map(row => row.dataset.value)).toEqual(["24w14a"]);
+  });
+
+  it("never submits on Enter, submits on Ctrl+Enter, and closes when the request is accepted", async () => {
+    await open();
+    const name = container.querySelector<HTMLInputElement>('[id$="-create-instance-name"]')!;
+    await act(async () => {
+      name.focus();
+      name.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    });
+    expect(commandMock.mock.calls.some(([commandName]) => commandName === "create_game_instance")).toBe(false);
+
+    const ctrlEnter = new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true, cancelable: true });
+    await act(async () => {
+      name.dispatchEvent(ctrlEnter);
+      for (let tick = 0; tick < 6; tick++) await Promise.resolve();
+    });
+    expect(ctrlEnter.defaultPrevented).toBe(true);
+    expect(commandMock).toHaveBeenCalledWith("create_game_instance", expect.objectContaining({
+      gameVersion: "1.21.4", loader: "vanilla", loaderVersion: "",
+    }));
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+    expect(onInstalled).toHaveBeenCalled();
   });
 });

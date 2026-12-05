@@ -1,39 +1,233 @@
 @layer features {
-/* The install action stays in view at the smallest window; the fields scroll above it,
-   and the body keeps room for focus rings that its scroll box would otherwise clip. */
-/* Column flow lives on the base class so the 140ms `display` exit keeps it after `[open]` is removed. */
-.vx-create-dialog { flex-direction: column; }
+/* The beta.5 create dialog: 800 x 640, a 64 px header, a two-column body with
+   the footer outside the scroll box. The left column owns the game folder, the
+   name and the summary; the right column owns the version list or the pack
+   source. Layout values are feature-local custom properties. */
+.vx-create-dialog {
+  --create-height: min(640px, calc(100dvh - var(--space-7) - var(--space-6)));
+  /* The dialog primitive's 1px border sits inside the design's 24px gutter;
+     23px padding keeps the content edge exactly 24px from the dialog edge. */
+  --create-pad: calc(var(--space-5) - 1px);
+  --create-left: calc(var(--space-8) * 4 + var(--space-6) + var(--space-2));
+  --create-right: calc(var(--space-8) * 6 + var(--space-7));
+  --create-summary: calc(var(--space-8) + var(--space-7) + var(--space-2));
+  --create-list: calc(var(--space-8) * 3 + var(--space-7));
+  --create-drop: calc(var(--space-8) * 2 + var(--space-7) + var(--space-1));
+  --create-folder-list: calc(var(--row-lg) * 4 + var(--space-3) * 3 + var(--space-2));
+  flex-direction: column;
+  inline-size: min(var(--dialog-width-xl), calc(100vw - var(--space-6)));
+  block-size: var(--create-height);
+  max-block-size: calc(100dvh - var(--space-6));
+  padding: 0;
+  overflow: hidden;
+}
 .vx-create-dialog[open] { display: flex; }
-/* The install action closes the scrolling body with its own rule. */
-.vx-create-dialog .vx-dialog__footer { border-top: var(--rule); padding-top: var(--space-4); }
-/* At the smallest window the integer line heights leave the body 1px short in CJK; the footer gives it back. */
-@media (max-height: 760px) { .vx-create-dialog .vx-dialog__footer { padding-top: var(--space-3); } }
-.vx-create-dialog .vx-dialog__body { display: grid; flex: 1 1 auto; min-block-size: 0; gap: var(--space-4); padding: 0 var(--space-2) var(--space-2); margin-inline: calc(var(--space-2) * -1); margin-block-end: calc(var(--space-2) * -1); }
-.vx-create-dialog .vx-dialog__body > .vx-selection { justify-self: start; }
-/* M4 keeps the approved single-field gap while composing the shared spacing scale. */
-.vx-create-panel > .vx-form-stack { gap: calc(var(--space-4) + var(--space-1)); }
-.vx-create-project { margin: 0; color: var(--text-primary); font: var(--type-body-strong); }
-.vx-create-loader-group { min-width: 0; }
-/* Type chips, then search and sort, then the list they narrow. */
-.vx-create-version-picker { display: grid; gap: var(--space-2); min-width: 0; }
-.vx-create-version-picker > .vx-segmented, .vx-create-version-picker > .vx-selection { justify-self: start; }
-.vx-create-version-tools { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, var(--field-width-md)); gap: var(--space-2); }
-/* A sunken well sized to the window, so the dialog rarely has to scroll around it;
-   at the smallest window a cut-off third row shows that the list scrolls. The floor
-   is three rows so the instance name stays inside the body at 1050x720, under the
-   20px dialog title and the CJK line steps. */
-.vx-create-version-well {
-  --vx-version-list-height: clamp(calc(var(--row-sm) * 3), min(760px, 100vh - var(--space-7)) - 616px, 320px);
+
+/* Header 64: title and description share the row with the 32 px close. */
+.vx-create-dialog .vx-dialog__header {
+  flex: none;
+  align-items: center;
+  gap: var(--space-4);
+  block-size: var(--space-8);
+  padding: 0 var(--create-pad);
+}
+.vx-create-dialog .vx-dialog__header > div { min-width: 0; }
+.vx-create-dialog .vx-dialog__header h2 { font: var(--type-title); }
+.vx-create-dialog .vx-dialog__header p {
+  max-inline-size: 100%;
+  margin: 0;
+  overflow: hidden;
+  color: var(--text-secondary);
+  font: var(--type-body);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.vx-create-dialog .vx-dialog__header [data-dialog-close] { margin-block-start: 0; }
+
+/* The body is the only scroll box; the footer never leaves the viewport. */
+.vx-create-dialog .vx-dialog__body {
+  flex: 1 1 auto;
+  min-block-size: 0;
+  margin: 0;
+  padding: var(--space-5) var(--create-pad);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  /* The 296 + 24 + 432 columns exactly fill the 752 px content box. A classic
+     scrollbar would take 15 px from that and clip the right column, so the
+     dialog body scrolls without a visible track (the version well keeps its
+     own visible scrollbar). */
+  scrollbar-width: none;
+}
+.vx-create-dialog .vx-dialog__body::-webkit-scrollbar { display: none; }
+.vx-create-dialog .vx-dialog__error { flex: none; margin: var(--space-2) var(--create-pad) 0; }
+.vx-create-dialog .vx-dialog__footer { flex: none; display: block; margin: 0; padding: 0; }
+
+.vx-create-form { display: block; min-width: 0; }
+.vx-create-columns {
   display: grid;
+  grid-template-columns: var(--create-left) var(--create-right);
+  align-items: start;
+  gap: var(--space-5);
   min-width: 0;
-  block-size: var(--vx-version-list-height);
-  max-block-size: min(320px, 40vh);
+}
+.vx-create-column { display: grid; align-content: start; gap: var(--space-4); min-width: 0; }
+.vx-create-column--left .vx-create-modes { inline-size: 100%; }
+
+/* 72 px footer: summary on the leading edge, actions on the trailing one. */
+.vx-create-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  min-block-size: calc(var(--space-7) + var(--space-5));
+  padding: var(--space-3) var(--create-pad);
+  border-top: var(--rule);
+}
+.vx-create-footer__summary {
+  display: -webkit-box;
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  color: var(--text-secondary);
+  font: var(--type-meta);
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.vx-create-footer__summary > span { margin-inline-end: var(--space-3); }
+.vx-create-footer__summary > span:last-child { margin-inline-end: 0; }
+.vx-create-footer__summary .vx-create-footer__switch { color: var(--text-tertiary); }
+.vx-create-footer__actions {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+/* Game folder: a read-only 56 px row for one folder, choice cards when the
+   user keeps several. Four cards are visible before the list scrolls. */
+.vx-create-folder-group,
+.vx-create-loader-group {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.vx-create-folder-group > legend,
+.vx-create-loader-group > legend {
+  padding: 0;
+  color: var(--text-primary);
+  font: var(--type-label);
+}
+.vx-create-folder-list {
+  display: grid;
+  gap: var(--space-2);
+  max-block-size: var(--create-folder-list);
+  padding: var(--space-1);
+  margin: calc(var(--space-1) * -1);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.vx-create-folder-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-3);
+  min-block-size: var(--row-lg);
+  padding: 0 var(--space-3);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
   background: var(--surface-sunken);
   box-shadow: var(--edge-shade);
 }
-.vx-create-version-list { position: relative; min-height: 0; margin: 0; padding: var(--space-1); overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; list-style: none; }
+.vx-create-folder-row__icon { display: grid; place-items: center; color: var(--text-tertiary); }
+.vx-create-folder-row__body { display: grid; gap: var(--space-half); min-width: 0; }
+.vx-create-folder-row__body strong,
+.vx-create-folder-row__body small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.vx-create-folder-row__body strong { color: var(--text-primary); font: var(--type-body-strong); }
+.vx-create-folder-row__body small { color: var(--text-tertiary); font: var(--type-meta); }
+.vx-create-folder-choice {
+  min-block-size: var(--row-lg);
+  padding: var(--space-1) var(--space-3);
+  align-items: center;
+}
+.vx-create-folder-choice .vx-choice-card__body { gap: 0; }
+.vx-create-folder-choice .vx-choice-card__title,
+.vx-create-folder-choice .vx-choice-card__description {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.vx-create-folder-choice .vx-choice-card__description { color: var(--text-tertiary); }
+
+/* The summary well keeps one height across modes so the left column never jumps. */
+.vx-create-summary-panel { min-width: 0; }
+.vx-create-summary {
+  display: grid;
+  align-content: start;
+  min-block-size: var(--create-summary);
+  padding: var(--space-3) var(--space-4);
+}
+.vx-create-summary dl { display: grid; gap: var(--space-1); margin: 0; }
+.vx-create-summary dl > div {
+  display: grid;
+  grid-template-columns: 6em minmax(0, 1fr);
+  gap: var(--space-2);
+  align-items: baseline;
+  min-width: 0;
+}
+.vx-create-summary dt { color: var(--text-tertiary); font: var(--type-meta); }
+.vx-create-summary dd {
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  color: var(--text-primary);
+  font: var(--type-control);
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Version column: type, search, sort, the series ruler and the list. */
+.vx-create-categories { max-inline-size: 100%; }
+.vx-create-version-tools {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--field-width-sm);
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.vx-create-sort { inline-size: var(--field-width-sm); min-width: 0; }
+.vx-create-version-field { min-width: 0; }
+.vx-create-version-well {
+  display: grid;
+  min-width: 0;
+  block-size: var(--create-list);
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-sunken);
+  box-shadow: var(--edge-shade);
+}
+.vx-create-version-list {
+  position: relative;
+  min-height: 0;
+  margin: 0;
+  padding: var(--space-1);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  list-style: none;
+}
 .vx-create-version-list:focus { outline: none; --focus-halo-active: var(--shadow-none); }
 /* R9 spec §3.2 single field ring; the transparent outline is the forced-colors fallback. */
 .vx-create-version-well:has(.vx-create-version-list:focus-visible) { border-color: var(--accent-indicator); box-shadow: var(--field-focus), var(--focus-halo-field); outline: 2px solid transparent; outline-offset: var(--focus-ring-offset-inset); }
@@ -42,41 +236,232 @@
   grid-template-columns: minmax(0, 1fr) auto var(--icon-md);
   align-items: center;
   gap: var(--space-3);
-  min-height: var(--row-sm);
+  min-height: var(--row-md);
   padding: 0 var(--space-3);
   border-radius: var(--radius-sm);
   color: var(--text-primary);
   cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
 }
 .vx-create-version-option[aria-selected="true"] { background: var(--fill-selected); }
-.vx-create-version-option[aria-selected="true"] .vx-create-version-option__id { font-weight: var(--weight-strong); }
-.vx-create-version-option > [data-selected-mark] { color: var(--accent-ink); }
 .vx-create-version-option__name { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
-.vx-create-version-option__id { overflow: hidden; font: var(--type-control); font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
-.vx-create-version-option__badge { flex: none; padding: 0 var(--space-2); border-radius: var(--radius-sm); background: var(--fill-selected); color: var(--text-secondary); font: var(--type-caption-strong); }
+.vx-create-version-option__id {
+  overflow: hidden;
+  color: var(--text-primary);
+  font: var(--type-control);
+  font-weight: var(--weight-strong);
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.vx-create-version-option__badge {
+  flex: none;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--fill-selected);
+  color: var(--text-secondary);
+  font: var(--type-caption-strong);
+}
 .vx-create-version-option__badge[data-tone="success"] { background: var(--success-soft); color: var(--success-on-soft); }
-.vx-create-version-option__date { color: var(--text-secondary); font: var(--type-meta); font-variant-numeric: tabular-nums; text-align: end; white-space: nowrap; }
-.vx-create-version-status { display: grid; place-items: center; padding: var(--space-4); text-align: center; }
+.vx-create-version-option__date {
+  color: var(--text-secondary);
+  font: var(--type-meta);
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+  white-space: nowrap;
+}
+.vx-create-version-option > [data-selected-mark] {
+  opacity: 1;
+  transition: opacity var(--duration-fast) var(--ease-out);
+}
+@starting-style {
+  .vx-create-version-option > [data-selected-mark] { opacity: 0; }
+}
+.vx-create-version-status {
+  display: grid;
+  align-content: start;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  text-align: start;
+}
 .vx-create-version-status > * { margin: 0; }
-.vx-create-loader-slot { display: grid; grid-template-rows: 0fr; margin-block-start: 0; transition: grid-template-rows var(--duration-normal) var(--ease-out), margin-block-start var(--duration-normal) var(--ease-out); }
-.vx-create-loader-slot[data-expanded="true"] { grid-template-rows: 1fr; margin-block-start: calc(var(--space-4) + var(--space-1)); }
-.vx-create-loader-slot__content { position: relative; min-block-size: 0; overflow: hidden; padding: 0 var(--space-2); margin: 0 calc(var(--space-2) * -1); }
+.vx-create-version-status .vx-notice { margin: 0; }
+.vx-create-version-skeleton { padding: var(--space-1) var(--space-2); }
+
+/* Loader choices are one compact card row; the version field opens below it. */
+.vx-create-loader-choices { gap: var(--space-1); }
+.vx-create-loader-choice {
+  min-block-size: var(--control-md);
+  padding: 0 var(--space-2);
+  align-items: center;
+}
+.vx-create-loader-choice .vx-choice-card__body { gap: 0; }
+.vx-create-loader-choice .vx-choice-card__title { font: var(--type-control); }
+/* The loader row is content-sized: a check that mounts would widen its card
+   and reflow the row, so the flat selection fill carries the state here. */
+.vx-create-loader-choice .vx-choice-card__check { display: none; }
+.vx-create-folder-choice .vx-choice-card__check {
+  opacity: 1;
+  transition: opacity var(--duration-fast) var(--ease-out);
+}
+@starting-style {
+  .vx-create-folder-choice .vx-choice-card__check { opacity: 0; }
+}
+.vx-create-loader-hint {
+  margin: 0;
+  min-block-size: var(--lh-caption);
+  color: var(--text-secondary);
+  font: var(--type-meta);
+  overflow-wrap: anywhere;
+}
+.vx-create-loader-slot {
+  display: grid;
+  grid-template-rows: 0fr;
+  margin-block-start: 0;
+  transition: grid-template-rows var(--duration-normal) var(--ease-out), margin-block-start var(--duration-normal) var(--ease-out);
+}
+.vx-create-loader-slot[data-expanded="true"] { grid-template-rows: 1fr; margin-block-start: var(--space-2); }
+.vx-create-loader-slot__content {
+  position: relative;
+  min-block-size: 0;
+  overflow: hidden;
+  padding: 0 var(--space-2);
+  margin: 0 calc(var(--space-2) * -1);
+}
 /* Give the focus outline room only while the slot is open; bottom padding
    otherwise paints a strip of the label even when the grid track is 0fr. */
-.vx-create-loader-slot[data-expanded="true"] > .vx-create-loader-slot__content { padding-block-end: var(--space-2); margin-block-end: calc(var(--space-2) * -1); }
-.vx-create-loader-status { position: absolute; inset-inline-start: calc(var(--space-2) + var(--space-3)); inset-block-end: calc(var(--space-2) + var(--space-3)); margin: 0; color: var(--text-secondary); font: var(--type-body); pointer-events: none; }
-.vx-create-panel:not([data-section-motion="full"]) .vx-create-loader-slot { transition: none; }
-.vx-check-row { display: flex; align-items: flex-start; gap: var(--space-2); }
+.vx-create-loader-slot[data-expanded="true"] > .vx-create-loader-slot__content {
+  padding-block-end: var(--space-2);
+  margin-block-end: calc(var(--space-2) * -1);
+}
+/* Focus scrolling keeps the field ring above the body's clip edge. */
+.vx-create-loader-slot .vx-select__button { scroll-margin-block: var(--space-3); }
+.vx-create-loader-status {
+  position: absolute;
+  inset-inline-start: calc(var(--space-2) + var(--space-3));
+  inset-block-end: calc(var(--space-2) + var(--space-3));
+  margin: 0;
+  color: var(--text-secondary);
+  font: var(--type-body);
+  pointer-events: none;
+}
+.vx-create-loader-note { display: grid; gap: var(--space-2); }
+
+/* Import mode: a real drop target, the picked file and the optional key. */
+.vx-create-drop {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: var(--space-3);
+  min-block-size: var(--create-drop);
+  padding: var(--space-5);
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--surface-sunken);
+  box-shadow: var(--edge-shade);
+  text-align: center;
+  transition: border-color var(--duration-fast) var(--ease-out), background-color var(--duration-fast) var(--ease-out);
+}
+.vx-create-drop[data-active] { border-color: var(--accent-indicator); background: var(--fill-hover); }
+.vx-create-drop__glyph { color: var(--text-tertiary); }
+.vx-create-drop p { margin: 0; color: var(--text-secondary); font: var(--type-body); }
+.vx-create-file {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-3);
+  min-block-size: var(--row-lg);
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-card);
+  opacity: 1;
+  transition: opacity var(--duration-fast) var(--ease-out);
+}
+@starting-style {
+  .vx-create-file { opacity: 0; }
+}
+.vx-create-file__glyph { display: grid; place-items: center; color: var(--text-secondary); }
+.vx-create-file__body { display: grid; gap: var(--space-half); min-width: 0; }
+.vx-create-file__body strong,
+.vx-create-file__body small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vx-create-file__body strong { color: var(--text-primary); font: var(--type-body-strong); }
+.vx-create-file__body small { color: var(--text-tertiary); font: var(--type-meta); }
+.vx-create-note {
+  margin: 0;
+  color: var(--text-secondary);
+  font: var(--type-meta);
+  overflow-wrap: anywhere;
+}
+.vx-create-advanced {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+  color: var(--text-secondary);
+  font: var(--type-meta);
+}
+.vx-create-advanced > summary {
+  display: flex;
+  align-items: center;
+  min-block-size: var(--control-sm);
+  color: var(--text-secondary);
+  font: var(--type-control);
+  cursor: pointer;
+}
+.vx-create-advanced > summary:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-ring-offset); }
+.vx-create-advanced .vx-field { margin-block-start: var(--space-2); }
+
+/* Modpack mode: the project head, the version select and the optional files. */
+.vx-create-project {
+  display: grid;
+  grid-template-columns: var(--glyph-lg) minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-3);
+  min-block-size: var(--space-8);
+}
+.vx-create-project__icon {
+  display: grid;
+  place-items: center;
+  inline-size: var(--glyph-lg);
+  block-size: var(--glyph-lg);
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  background: var(--surface-sunken);
+  box-shadow: var(--edge-shade);
+  color: var(--text-secondary);
+}
+.vx-create-project__icon img { inline-size: 100%; block-size: 100%; object-fit: cover; image-rendering: pixelated; }
+.vx-create-project h3 {
+  margin: 0;
+  overflow: hidden;
+  color: var(--text-primary);
+  font: var(--type-body-strong);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.vx-create-project p { margin: 0; color: var(--text-tertiary); font: var(--type-meta); }
+.vx-create-pack-skeleton { padding: var(--space-1) var(--space-2); }
+.vx-check-row { display: flex; align-items: flex-start; gap: var(--space-2); color: var(--text-primary); font: var(--type-label); }
 .vx-check-row input { margin-top: var(--space-1); }
 .vx-muted { color: var(--text-secondary); }
 }
+
 @layer overrides {
 @media (hover: hover) and (pointer: fine) {
 .vx-create-version-option:not([aria-selected="true"]):hover { background: var(--fill-hover); }
 }
+@media (max-width: 900px) {
+.vx-dialog.vx-create-dialog { block-size: auto; max-block-size: calc(100dvh - var(--space-6)); }
+.vx-create-dialog .vx-create-columns { grid-template-columns: minmax(0, 1fr); }
+.vx-create-dialog .vx-create-version-well { block-size: min(var(--create-list), 40dvh); }
+}
 @media (forced-colors: active) {
 .vx-create-version-option[aria-selected="true"] { outline: 2px solid Highlight; outline-offset: var(--focus-ring-offset-inset); }
 .vx-create-version-well:has(.vx-create-version-list:focus-visible) { outline: 2px solid Highlight; }
+.vx-create-folder-row,
+.vx-create-file,
+.vx-create-drop { border-color: ButtonBorder; }
 }
 @media (prefers-reduced-motion: reduce) {
 .vx-create-loader-slot { transition: none; }
