@@ -91,11 +91,48 @@ describe("active task list in full motion", () => {
     const percent = container.querySelector(".vx-task-row__percent");
     expect(percent?.querySelector(".vx-matrix-digits")).not.toBeNull();
     expect(percent?.querySelector(".vx-matrix-digits")?.getAttribute("data-size")).toBe("lg");
+    expect(percent?.querySelectorAll(".sr-only")).toHaveLength(1);
     expect(percent?.querySelector(".sr-only")?.textContent).toBe("50%");
     const scope = container.querySelector(".vx-rate-oscilloscope");
     expect(scope).not.toBeNull();
     expect(scope?.getAttribute("aria-hidden")).toBe("true");
     expect(scope?.querySelectorAll("rect").length).toBeLessThanOrEqual(20);
     expect(container.querySelector(".vx-task-row__rate")?.textContent).toContain("1 MiB/s");
+    // The stage line is the one visible status; there is no second status cell
+    // on an active row.
+    expect(container.querySelector(".vx-task-row__stage")?.textContent).toContain("Downloading files");
+  });
+
+  it("renders the history row as one table line with a single task identity", async () => {
+    const i18n = createLauncherI18n("en-US", "en-US");
+    await i18n.initPromise;
+    await act(async () => root.render(
+      createElement(I18nextProvider, { i18n }, createElement(TaskList, {
+        tasks: [{
+          ...task("done"),
+          status: "failed",
+          stage: "failed",
+          bytesCompleted: 2048,
+          bytesTotal: 2048,
+          retryable: true,
+        }],
+        rates: {},
+        busyTaskId: null,
+        onAction: vi.fn(),
+        compact: true,
+      })),
+    ));
+    const row = container.querySelector<HTMLElement>(".vx-task-row--history")!;
+    expect(row).not.toBeNull();
+    expect(row.querySelector(".vx-task-row__name h3")?.textContent).toBe("done");
+    expect(row.querySelector(".vx-task-row__kind")?.textContent).toBe("Game installation");
+    expect(row.querySelector(".vx-task-row__size")?.textContent).toBe("2 KiB / 2 KiB");
+    expect(row.querySelector(".vx-task-row__finished")?.textContent).toBeTruthy();
+    expect(row.querySelector(".vx-task-row__status")?.textContent).toContain("Failed");
+    expect(row.querySelectorAll(".vx-lattice-progress")).toHaveLength(0);
+    expect(row.querySelectorAll(".vx-rate-oscilloscope")).toHaveLength(0);
+    expect(row.querySelectorAll("button")).toHaveLength(1);
+    expect(row.querySelector("button")?.getAttribute("aria-label")).toBe("Retry: Game installation: done");
+    expect(row.getAttribute("tabindex")).toBe("-1");
   });
 });

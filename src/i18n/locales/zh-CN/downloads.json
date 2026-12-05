@@ -80,11 +80,13 @@
     "sizePending": "等待大小信息",
     "percent": "{{percent}}%",
     "rate": "{{rate}}/秒",
+    "leftSeconds": "剩余 {{seconds}} 秒",
+    "leftMinutes": "剩余 {{minutes}} 分钟",
     "unknownShort": "总量未知"
   },
   "empty": {
-    "title": "还没有下载任务",
-    "description": "游戏与内容下载会显示在这里。",
+    "title": "当前没有下载任务",
+    "description": "从探索或游戏库安装的内容会显示在这里。",
     "activeTitle": "当前没有活动任务",
     "activeDescription": "排队中的下载会在这里显示真实字节进度。",
     "historyTitle": "暂无任务历史",
@@ -104,7 +106,13 @@
       "alreadyRetried": "此任务已经重试过，请在新的任务上操作。"
     }
   },
-  "subtitle": "查看进行中的任务和下载历史。",
+  "summary": "{{active}} 个进行中，{{attention}} 项需要处理",
+  "pauseAll": "全部暂停",
+  "attention": "需要处理",
+  "attentionCount": "{{count}} 项需要处理",
+  "details": "详情",
+  "queueError": "无法读取下载队列，请稍后重试。",
+  "totalSpeed": "总速度 {{rate}}/秒",
   "historyFilter": "筛选下载历史",
   "historyFilters": {
     "all": "全部",
@@ -112,12 +120,11 @@
     "completed": "已完成"
   },
   "showMore": "显示更多",
-  "historyFiles": "文件：{{count}}",
   "refresh": "刷新",
   "retryFailed": "重试失败任务",
   "clearUnfinished": "清理未完成",
   "retryFailedNotice_other": "已排队 {{count}} 个任务，跳过 {{skipped}} 个。",
-  "clearConfirm_other": "清理 {{count}} 个失败或已取消的任务，并删除它们保留的下载分片？已暂停或被中断的任务仍可继续使用的分片会保留。",
+  "clearTitle_other": "清理 {{count}} 个未完成的下载？",
   "clearConfirmTitle": "清理未完成的任务？",
   "clearConfirmAction": "清理",
   "clearNotice_other": "已清理 {{count}} 个任务，释放 {{bytes}}。"

@@ -80,11 +80,13 @@
     "sizePending": "サイズ取得中",
     "percent": "{{percent}}%",
     "rate": "{{rate}}/秒",
+    "leftSeconds": "残り {{seconds}} 秒",
+    "leftMinutes": "残り {{minutes}} 分",
     "unknownShort": "合計不明"
   },
   "empty": {
-    "title": "ダウンロードタスクがありません",
-    "description": "ゲームやコンテンツのダウンロードがここに表示されます。",
+    "title": "ダウンロード中のタスクはありません",
+    "description": "探索またはライブラリからインストールしたコンテンツがここに表示されます。",
     "activeTitle": "進行中のタスクはありません",
     "activeDescription": "待機中・実行中のダウンロードの進捗がここに表示されます。",
     "historyTitle": "タスク履歴がありません",
@@ -104,7 +106,13 @@
       "alreadyRetried": "このタスクはすでに再試行されています。新しいタスクを操作してください。"
     }
   },
-  "subtitle": "進行中のタスクとダウンロード履歴を確認します。",
+  "summary": "進行中 {{active}} 件、対応が必要 {{attention}} 件",
+  "pauseAll": "すべて一時停止",
+  "attention": "対応が必要",
+  "attentionCount": "対応が必要 {{count}} 件",
+  "details": "詳細",
+  "queueError": "ダウンロードキューを読み込めませんでした。しばらくしてから再試行してください。",
+  "totalSpeed": "合計速度 {{rate}}/秒",
   "historyFilter": "履歴を絞り込む",
   "historyFilters": {
     "all": "すべて",
@@ -112,12 +120,11 @@
     "completed": "完了"
   },
   "showMore": "さらに表示",
-  "historyFiles": "ファイル数：{{count}}",
   "refresh": "更新",
   "retryFailed": "失敗したタスクを再試行",
   "clearUnfinished": "未完了タスクを消去",
   "retryFailedNotice_other": "{{count}} 件のタスクをキューに追加しました（{{skipped}} 件スキップ）。",
-  "clearConfirm_other": "失敗またはキャンセル済みのタスク {{count}} 件を消去しますか？保持されている一時ファイルも削除されます（一時停止中または中断されたタスクが再開に使えるものは残します）。",
+  "clearTitle_other": "未完了のダウンロード {{count}} 件を消去しますか？",
   "clearConfirmTitle": "未完了のタスクを消去しますか？",
   "clearConfirmAction": "消去",
   "clearNotice_other": "{{count}} 件のタスクを消去し、{{bytes}} を解放しました。"

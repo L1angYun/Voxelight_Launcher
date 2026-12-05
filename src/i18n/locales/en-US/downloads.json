@@ -80,11 +80,13 @@
     "sizePending": "Size pending",
     "percent": "{{percent}}%",
     "rate": "{{rate}}/s",
+    "leftSeconds": "{{seconds}}s left",
+    "leftMinutes": "{{minutes}} min left",
     "unknownShort": "unknown total"
   },
   "empty": {
-    "title": "No download tasks yet",
-    "description": "Game and content downloads will appear here.",
+    "title": "Nothing is downloading",
+    "description": "Content you install from Discover or the Library appears here.",
     "activeTitle": "No active tasks",
     "activeDescription": "Queued downloads will appear here with their real byte progress.",
     "historyTitle": "No task history",
@@ -104,7 +106,13 @@
       "alreadyRetried": "This task was already retried. Use the newer task instead."
     }
   },
-  "subtitle": "Review active tasks and download history.",
+  "summary": "{{active}} active, {{attention}} need attention",
+  "pauseAll": "Pause all",
+  "attention": "Needs attention",
+  "attentionCount": "{{count}} need attention",
+  "details": "Details",
+  "queueError": "Couldn't read the download queue. Retry in a moment.",
+  "totalSpeed": "Total speed {{rate}}/s",
   "historyFilter": "Filter history",
   "historyFilters": {
     "all": "All",
@@ -112,14 +120,13 @@
     "completed": "Completed"
   },
   "showMore": "Show more",
-  "historyFiles": "Files: {{count}}",
   "refresh": "Refresh",
   "retryFailed": "Retry failed",
   "clearUnfinished": "Clear unfinished",
   "retryFailedNotice_one": "Queued {{count}} task; {{skipped}} skipped.",
   "retryFailedNotice_other": "Queued {{count}} tasks; {{skipped}} skipped.",
-  "clearConfirm_one": "Clear 1 failed or cancelled task? Its kept partial files will be deleted, unless a paused or interrupted task can still resume them.",
-  "clearConfirm_other": "Clear {{count}} failed or cancelled tasks? Their kept partial files will be deleted, unless a paused or interrupted task can still resume them.",
+  "clearTitle_one": "Clear 1 unfinished download?",
+  "clearTitle_other": "Clear {{count}} unfinished downloads?",
   "clearConfirmTitle": "Clear unfinished tasks?",
   "clearConfirmAction": "Clear",
   "clearNotice_one": "Removed {{count}} task; freed {{bytes}}.",
