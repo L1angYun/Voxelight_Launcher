@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { instancesFitting, instancesFittingProject, type FittableInstance } from "./versionFits";
+import { instancesFitting, instancesFittingProject, projectTargetFit, type FittableInstance } from "./versionFits";
 import type { ResourceVersion } from "./types";
 
 const fabricProfile = "fabric-loader-0.16.9-1.21.1";
@@ -150,5 +150,42 @@ describe("instancesFittingProject", () => {
       versions: ["1.21.1"],
       loaders: ["fabric"],
     }, [fabric])).toEqual([]);
+  });
+});
+
+describe("projectTargetFit", () => {
+  const mod = (versions: string[], loaders: string[]) => ({
+    project_type: "mod", versions, loaders,
+  });
+
+  it("fits when the target's game version and loader are both declared", () => {
+    expect(projectTargetFit(mod(["1.21.1"], ["fabric"]), "1.21.1", "fabric")).toEqual({ state: "fits" });
+  });
+
+  it("names the loader a vanilla target would need", () => {
+    expect(projectTargetFit(mod(["1.21.1"], ["fabric", "neoforge"]), "1.21.1", null))
+      .toEqual({ state: "needsLoader", loader: "fabric" });
+    expect(projectTargetFit(mod(["1.21.1"], []), "1.21.1", "vanilla"))
+      .toEqual({ state: "needsLoader", loader: null });
+  });
+
+  it("names the different loader a mod would need", () => {
+    expect(projectTargetFit(mod(["1.21.1"], ["forge"]), "1.21.1", "fabric"))
+      .toEqual({ state: "needsLoader", loader: "forge" });
+    // No declared loader information keeps the old optimistic behaviour.
+    expect(projectTargetFit(mod(["1.21.1"], []), "1.21.1", "fabric")).toEqual({ state: "fits" });
+    // An unresolved target loader is unknown, not vanilla.
+    expect(projectTargetFit(mod(["1.21.1"], ["forge"]), "1.21.1", undefined)).toEqual({ state: "fits" });
+  });
+
+  it("does not claim a fit for a missing game version and stays unknown without a target", () => {
+    expect(projectTargetFit(mod(["1.20.1"], ["fabric"]), "1.21.1", "fabric"))
+      .toEqual({ state: "needsVersion", version: "1.21.1" });
+    expect(projectTargetFit(mod(["1.21.1"], ["fabric"]), undefined, "fabric")).toEqual({ state: "unknown" });
+  });
+
+  it("ignores the loader for resource packs and shaders", () => {
+    const pack = { project_type: "resourcepack", versions: ["1.21.1"], loaders: ["vanilla"] };
+    expect(projectTargetFit(pack, "1.21.1", null)).toEqual({ state: "fits" });
   });
 });

@@ -1,6 +1,6 @@
 import { useTranslation } from "react-i18next";
 import { useEffect, useRef, useState } from "react";
-import { ArrowDownToLine, Download } from "lucide-react";
+import { ArrowDownToLine, Check, Download } from "lucide-react";
 import { ExternalLink } from "../../components/ui/ExternalLink";
 import type { ResourceProject } from "../../lib/launcher";
 import type { ResourceProjectDetails, ResourceSource, ResourceVersion } from "./types";
@@ -9,6 +9,7 @@ import { Button } from "../../components/ui/Button";
 import { Dialog } from "../../components/ui/Dialog";
 import { EmptyState } from "../../components/ui/Feedback";
 import { LoadingStatus } from "../../components/ui/LoadingStatus";
+import { Notice } from "../../components/ui/Notice";
 import { LatticePlaceholder } from "../../visual/lattice/LatticePlaceholder";
 import { SectionPanel } from "../../components/ui/SectionPanel";
 import { ICON } from "../../design/icons";
@@ -33,6 +34,7 @@ export function ProjectDetailsDrawer({
   versionsHasMore = false,
   versionsLoading = false,
   versionsError = "",
+  added = false,
 }: {
   project?: ResourceProject;
   details?: ResourceProjectDetails;
@@ -49,9 +51,14 @@ export function ProjectDetailsDrawer({
   versionsHasMore?: boolean;
   versionsLoading?: boolean;
   versionsError?: string;
+  /** The bound instance already has this project. */
+  added?: boolean;
 }) {
   const { t, i18n } = useTranslation();
   const [fittingProject, setFittingProject] = useState<string>();
+  const [descriptionOpen, setDescriptionOpen] = useState(false);
+  const [descriptionOverflow, setDescriptionOverflow] = useState(false);
+  const descriptionRef = useRef<HTMLParagraphElement>(null);
   const snapshot = useRef<{ project: ResourceProject; details?: ResourceProjectDetails; loading: boolean; error: string; source: ResourceSource; targetName: string; hasTarget: boolean; versionsHasMore: boolean; versionsLoading: boolean; versionsError: string } | undefined>(undefined);
   const current = project ? { project, details, loading, error, source, targetName, hasTarget, versionsHasMore, versionsLoading, versionsError } : undefined;
   if (current) snapshot.current = current;
@@ -59,7 +66,15 @@ export function ProjectDetailsDrawer({
   // through Dialog.onOpenChange. Reset the filter for every open/close so it
   // defaults to off when a project is opened again.
   const openProjectKey = project ? `${source}:${project.project_id}` : undefined;
-  useEffect(() => { setFittingProject(undefined); }, [openProjectKey]);
+  useEffect(() => { setFittingProject(undefined); setDescriptionOpen(false); setDescriptionOverflow(false); }, [openProjectKey]);
+  const described = (current ?? snapshot.current)?.project.description;
+  // The dialog opens in its own passive effect (child before parent), so this
+  // passive effect can measure the clamped copy with a real client height.
+  useEffect(() => {
+    const node = descriptionRef.current;
+    if (!node || !described || !node.clientHeight) { setDescriptionOverflow(false); return; }
+    setDescriptionOverflow(node.scrollHeight > node.clientHeight + 1);
+  }, [described, openProjectKey]);
   const view = current ?? snapshot.current;
   if (!view) return null;
   const shown = view.project;
@@ -76,17 +91,11 @@ export function ProjectDetailsDrawer({
     const remaining = version.gameVersions.length - 3;
     return remaining > 0 ? `${shownGames} +${remaining}` : shownGames;
   };
-  const fittingTitle = (matches: readonly FittableInstance[]) => {
-    if (!matches.length) return undefined;
-    const names = matches.slice(0, 5).map(instance => instance.name);
-    const remaining = matches.length - names.length;
-    return remaining > 0
-      ? `${names.join(", ")}${t("discover:fits.more", { count: remaining })}`
-      : names.join(", ");
-  };
   const external = shown.external_url || (view.source === "curseforge"
     ? `https://www.curseforge.com/projects/${shown.project_id}`
     : `https://modrinth.com/${shown.project_type}/${shown.slug}`);
+  const description = shown.description || t("discover:noDescription");
+  const installedAction = <Button variant="ghost" icon={<Check size={ICON.md} />} disabled aria-label={t("discover:added")}>{t("discover:added")}</Button>;
   return (
     <Dialog
       open={Boolean(project)}
@@ -94,7 +103,7 @@ export function ProjectDetailsDrawer({
       title={shown.title}
       closeLabel={t("common:actions.close")}
       className="vx-project-details"
-      footer={<><ExternalLink url={external} variant="ghost">{t("discover:external")}</ExternalLink><Button variant="primary" icon={<Download size={ICON.md} />} disabled={view.loading} aria-label={t("discover:installLatestInto", { name: view.targetName })} onClick={onInstall}>{installLabel}</Button></>}
+      footer={<><ExternalLink url={external} variant="ghost">{t("discover:external")}</ExternalLink>{added ? installedAction : <Button variant="primary" icon={<Download size={ICON.md} />} disabled={view.loading} aria-label={t("discover:installLatestInto", { name: view.targetName })} onClick={onInstall}>{installLabel}</Button>}</>}
     >
       <div className="vx-project-details__hero">
         <ProjectArt iconUrl={shown.icon_url} className="vx-project-details__art" />
@@ -103,62 +112,66 @@ export function ProjectDetailsDrawer({
           <p className="vx-project-details__downloads" title={t("downloads:title")}><ArrowDownToLine size={ICON.xs} aria-hidden="true" />{formatNumber(shown.downloads, i18n.language, { notation: "compact" })}</p>
         </div>
       </div>
-      <div className="vx-project-details__target"><Download size={ICON.md} aria-hidden="true" /><span>{t("discover:target")}</span><strong>{view.targetName}</strong></div>
-      <p className="vx-project-details__description">{shown.description || t("discover:noDescription")}</p>
-      <LoadingStatus active={view.loading}>{t("common:status.loading")}</LoadingStatus>
-      <LatticePlaceholder active={view.loading && !view.details} rows={3} variant="row" />
-      {view.error ? <p role="alert">{view.error}</p> : null}
-      {view.details ? (
-        <SectionPanel selectionKey={projectKey}>
-          <section className="vx-project-details__section">
-            <h2>{t("discover:versions")}</h2>
-            {hasPinnedInstall && view.source === "modrinth" && versions.length > 0 ? <p className="vx-project-details__notice">{t("discover:installVersionNotice")}</p> : null}
-            {hasPinnedInstall && versions.length ? <label className="vx-project-details__version-filter">
-              <input type="checkbox" checked={onlyFitting} onChange={event => setFittingProject(event.target.checked ? projectKey : undefined)} />
-              <span>{t("discover:fits.onlyMine")}</span>
-            </label> : null}
-            {versions.length ? (visibleVersions.length ? <div className="vx-resource-list">{visibleVersions.map((version) => {
-              const matches = fitted(version);
-              const title = fittingTitle(matches);
-              return (
-                <div className="vx-resource-row" key={version.id}>
-                  <div>
-                    <strong>{version.name || version.versionNumber}</strong>
-                    {version.gameVersions.length || version.loaders.length ? <small className="vx-project-details__version-meta">
-                      {version.gameVersions.length ? <span className="vx-project-details__game-versions" title={version.gameVersions.join(listSeparator)}>{gameVersionSummary(version)}</span> : null}
-                      {version.loaders.length ? <span className="vx-project-details__loaders">{version.loaders.map(loader => loaderDisplayName(loader, t)).join(listSeparator)}</span> : null}
-                    </small> : null}
-                    {hasPinnedInstall ? <small className="vx-project-details__fits" data-fits={matches.length ? "true" : "false"} title={title}>
-                      {matches.length ? t("discover:fits.count", { count: matches.length }) : t("discover:fits.none")}
-                    </small> : null}
-                  </div>
-                  <small>{formatDate(version.datePublished, i18n.language)}</small>
-                  {hasPinnedInstall ? <Button variant="secondary" size="sm"
-                    disabled={view.hasTarget && !version.compatible}
-                    aria-label={t("discover:installVersion", { version: version.name || version.versionNumber || version.id })}
-                    onClick={() => onInstallVersion(version.id)}>{t("discover:install")}</Button> : null}
+      <div className="vx-project-details__description-block">
+        <p ref={descriptionRef} className="vx-project-details__description" data-open={descriptionOpen ? "true" : undefined}>{description}</p>
+        {descriptionOverflow || descriptionOpen ? (
+          <Button variant="ghost" size="sm" className="vx-project-details__description-toggle" aria-expanded={descriptionOpen} onClick={() => setDescriptionOpen(open => !open)}>
+            {descriptionOpen ? t("discover:showLess") : t("discover:showMore")}
+          </Button>
+        ) : null}
+      </div>
+      <LoadingStatus active={view.loading} visuallyHidden>{t("common:status.loading")}</LoadingStatus>
+      {view.error ? <Notice tone="danger" live="alert" className="vx-project-details__error">{view.error}</Notice> : null}
+      <section className="vx-project-details__section">
+        <h3>{t("discover:versions")}</h3>
+        {hasPinnedInstall && view.source === "modrinth" && versions.length > 0 ? <p className="vx-project-details__notice">{t("discover:installVersionNotice")}</p> : null}
+        {hasPinnedInstall && versions.length ? <label className="vx-project-details__version-filter">
+          <input type="checkbox" checked={onlyFitting} onChange={event => setFittingProject(event.target.checked ? projectKey : undefined)} />
+          <span>{t("discover:fits.onlyMine")}</span>
+        </label> : null}
+        <SectionPanel selectionKey={view.loading ? "loading" : projectKey} className="vx-project-details__versions-body">
+          {view.loading ? <LatticePlaceholder active rows={3} variant="row" /> : versions.length ? (visibleVersions.length ? <div className="vx-resource-list">{visibleVersions.map((version) => {
+            const rowTitle = version.name || version.versionNumber || version.id;
+            return (
+              <div className="vx-resource-row vx-project-details__version-row" key={version.id}>
+                <div className="vx-project-details__version-copy">
+                  <strong title={rowTitle}>{rowTitle}</strong>
+                  {version.gameVersions.length || version.loaders.length ? <small className="vx-project-details__version-meta">
+                    {version.gameVersions.length ? <span className="vx-project-details__game-versions" title={version.gameVersions.join(listSeparator)}>{gameVersionSummary(version)}</span> : null}
+                    {version.loaders.length ? <span className="vx-project-details__loaders" title={version.loaders.join(listSeparator)}>{version.loaders.map(loader => loaderDisplayName(loader, t)).join(listSeparator)}</span> : null}
+                  </small> : null}
                 </div>
-              );
-            })}</div> : <p className="vx-project-details__version-empty" role="status">{t("discover:fits.empty")}</p>) : <EmptyState graphic="voxel" title={t("discover:noVersions")} />}
-            {view.versionsHasMore ? (
-              <div className="vx-project-details__more">
-                <Button variant="secondary" size="sm" onClick={onLoadMoreVersions} disabled={view.versionsLoading}>
-                  {view.versionsLoading ? t("common:status.loading") : t("discover:loadMoreVersions")}
-                </Button>
-                {view.versionsError ? <p role="alert">{errorText(view.versionsError, t)}</p> : null}
+                <small className="vx-project-details__date">{formatDate(version.datePublished, i18n.language)}</small>
+                {hasPinnedInstall ? added
+                  ? <Button variant="ghost" size="sm" icon={<Check size={ICON.sm} />} disabled aria-label={t("discover:added")}>{t("discover:added")}</Button>
+                  : <Button variant="secondary" size="sm"
+                    disabled={view.hasTarget && !version.compatible}
+                    aria-label={t("discover:installVersion", { version: rowTitle })}
+                    onClick={() => onInstallVersion(version.id)}>{t("discover:install")}</Button>
+                  : null}
               </div>
-            ) : null}
-          </section>
-          <section className="vx-project-details__section">
-            <h2>{t("discover:dependencies")}</h2>
-            {view.details.dependencies.length ? <div className="vx-resource-list">{view.details.dependencies.map((dependency) => (
-              <div className="vx-resource-row" key={`${dependency.projectId}-${dependency.kind}`}>
-                <div><strong>{dependency.name || dependency.projectId}</strong>{dependency.name ? null : <small>{dependency.projectId}</small>}</div>
-                <span className="vx-dependency-kind" data-kind={dependency.kind}>{t(`discover:dependency.${dependency.kind}`)}</span>
-              </div>
-            ))}</div> : <EmptyState title={t("discover:noDependencies")} />}
-          </section>
+            );
+          })}</div> : <p className="vx-project-details__version-empty" role="status">{t("discover:fits.empty")}</p>) : <EmptyState graphic="voxel" title={t("discover:noVersions")} />}
         </SectionPanel>
+        {view.versionsHasMore ? (
+          <div className="vx-project-details__more">
+            <Button variant="secondary" size="sm" onClick={onLoadMoreVersions} disabled={view.versionsLoading}>
+              {view.versionsLoading ? t("common:status.loading") : t("discover:loadMoreVersions")}
+            </Button>
+            {view.versionsError ? <Notice tone="danger" live="alert">{errorText(view.versionsError, t)}</Notice> : null}
+          </div>
+        ) : null}
+      </section>
+      {view.details ? (
+        <section className="vx-project-details__section">
+          <h3>{t("discover:dependencies")}</h3>
+          {view.details.dependencies.length ? <div className="vx-resource-list">{view.details.dependencies.map((dependency) => (
+            <div className="vx-resource-row" key={`${dependency.projectId}-${dependency.kind}`}>
+              <div><strong>{dependency.name || t("discover:dependency.unnamed")}</strong></div>
+              <span className="vx-dependency-kind" data-kind={dependency.kind}>{t(`discover:dependency.${dependency.kind}`)}</span>
+            </div>
+          ))}</div> : <EmptyState variant="inline" title={t("discover:noDependencies")} />}
+        </section>
       ) : null}
     </Dialog>
   );

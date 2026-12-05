@@ -1,38 +1,51 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Box, Download, Layers3, Package, Search, Sparkles } from "lucide-react";
+import { ArrowLeft, Box, Folder, Layers3, Lock, Package, Sparkles } from "lucide-react";
 import { command, type Instance } from "../../lib/launcher";
 import { useLauncher } from "../../app/controller/LauncherProvider";
 import { useOverture } from "../../visual/overture/OvertureProvider";
 import { Button } from "../../components/ui/Button";
 import { useCardGlowContainer } from "../../components/ui/CardGlow";
+import { Chip } from "../../components/ui/Chip";
 import { Select } from "../../components/ui/Select";
 import { EmptyState } from "../../components/ui/Feedback";
 import { ErrorBanner } from "../../components/ui/ErrorSurface";
+import { LoadingStatus } from "../../components/ui/LoadingStatus";
+import { Notice } from "../../components/ui/Notice";
+import { PageHeader, PageShell } from "../../components/ui/PageShell";
+import { PageToolbar } from "../../components/ui/PageToolbar";
+import { Rail, Workspace } from "../../components/ui/Workspace";
+import { SectionHeading } from "../../components/ui/SectionHeading";
+import { SearchField } from "../../components/ui/SearchField";
+import { SectionPanel } from "../../components/ui/SectionPanel";
+import { Segmented } from "../../components/ui/Segmented";
+import { InstanceIcon } from "../../components/InstanceIcon";
+import { LatticePlaceholder } from "../../visual/lattice/LatticePlaceholder";
 import { ICON } from "../../design/icons";
 import { useMotionTier } from "../../design/useMotionTier";
+import { useToast } from "../../components/ui/ToastProvider";
+import { formatNumber } from "../../i18n/format";
+import { errorText, loaderDisplayName } from "../../lib/formatters";
 import { ProjectCard } from "./ProjectCard";
 import { ProjectDetailsDrawer } from "./ProjectDetailsDrawer";
 import { CreateInstanceDialog } from "../library/CreateInstanceDialog";
-import { DISCOVER_RESULT_LIMIT, DISCOVER_SORTS, useDiscover, type DiscoverSort } from "./useDiscover";
+import { DISCOVER_PAGE_SIZE, DISCOVER_RESULT_LIMIT, DISCOVER_SORTS, useDiscover, type DiscoverLoaderFilter, type DiscoverSort } from "./useDiscover";
 import { InstallTargetDialog } from "./InstallTargetDialog";
-import { PageHeader, PageShell } from "../../components/ui/PageShell";
-import { Segmented } from "../../components/ui/Segmented";
-import { SectionPanel } from "../../components/ui/SectionPanel";
-import { LoadingStatus } from "../../components/ui/LoadingStatus";
-import { LatticePlaceholder } from "../../visual/lattice/LatticePlaceholder";
-import { useToast } from "../../components/ui/ToastProvider";
-import { errorText, loaderDisplayName } from "../../lib/formatters";
-import { formatNumber } from "../../i18n/format";
 import type { ResourceContext } from "./types";
 import type { FittableInstance } from "./versionFits";
 import "./discover.css";
 
-const resourceTypes = ["mod", "resourcepack", "shader", "modpack"] as const;
+const resourceTypes = ["modpack", "mod", "resourcepack", "shader"] as const;
 const resourceIcons = { mod: Box, resourcepack: Layers3, shader: Sparkles, modpack: Package };
+const loaderFilterValues = ["vanilla", "fabric", "forge", "neoforge", "quilt"] as const;
 
 function instanceContextKey(instance: Instance) {
   return `${instance.id}\u0000${instance.versionId}`;
+}
+
+/** The last folder segment is the chip label; the full path stays in the tooltip. */
+function folderName(path: string) {
+  return path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
 }
 
 /**
@@ -68,21 +81,30 @@ function useInstanceContexts(instances: readonly Instance[]): Record<string, Res
   return contexts;
 }
 
-export function DiscoverPage({ onDownloads }: { onDownloads?: () => void }) {
+export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, onDownloads }: {
+  boundInstanceId?: string;
+  onOpenInstance?: (instanceId: string, tab?: "overview" | "content" | "worlds" | "logs" | "settings") => void;
+  onOpenSettings?: () => void;
+  onDownloads?: () => void;
+}) {
   const { t, i18n } = useTranslation();
   const { tier } = useMotionTier();
-  const { data, selectedVersionId, selectedInstance, selectInstance, selectVersion } = useLauncher();
+  const { data, manifest, selectedVersionId, selectedInstance, selectInstance } = useLauncher();
   const { play } = useOverture();
   const instanceContexts = useInstanceContexts(data.instances);
+  const boundInstance = boundInstanceId ? data.instances.find(instance => instance.id === boundInstanceId) : undefined;
   const fittableInstances = useMemo<FittableInstance[]>(() => data.instances.map((instance) => {
-    const context = instanceContexts[instanceContextKey(instance)];
-    return { id: instance.id, name: instance.name, versionId: instance.versionId, gameVersion: context?.gameVersion, loader: context?.loader };
+    const itemContext = instanceContexts[instanceContextKey(instance)];
+    return { id: instance.id, name: instance.name, versionId: instance.versionId, gameVersion: itemContext?.gameVersion, loader: itemContext?.loader };
   }), [data.instances, instanceContexts]);
   const { notify } = useToast();
-  const targetLabelId = useId();
-  const sourceLabelId = useId();
+  const targetHeadingId = useId();
+  const versionLabelId = useId();
+  const loaderLabelId = useId();
   const [creating, setCreating] = useState(false);
+  const [curseforgeConfigured, setCurseforgeConfigured] = useState<boolean | undefined>(undefined);
   const discover = useDiscover({
+    boundInstance,
     onNotice: (code, params) => {
       notify({ message: t("discover:notice." + code, params), kind: "success" });
       if (code === "resourceInstalledNew" || code === "resourceInstalledNewWithDependencies") {
@@ -99,6 +121,8 @@ export function DiscoverPage({ onDownloads }: { onDownloads?: () => void }) {
     versionsHasMore, versionsLoading, versionsError, loadMoreVersions,
     modpack, closeModpack, loadProject, closeProject, installProject, installed,
     targetFlow, closeTarget, installInto, createAndInstall, cancelInstall, context,
+    matchInstance, setMatchInstance, gameVersion, setGameVersion, loader, setLoader, clearFilters,
+    installingKey, isInstalled,
   } = discover;
   const resultsRef = useRef<HTMLElement>(null);
   useCardGlowContainer(resultsRef, tier === "full");
@@ -113,20 +137,84 @@ export function DiscoverPage({ onDownloads }: { onDownloads?: () => void }) {
   const lastModpack = useRef<typeof modpack>(undefined);
   if (createOpen) lastModpack.current = modpack;
   const displayedModpack = createOpen ? modpack : lastModpack.current;
-  const targetName = selectedInstance?.name || (selectedVersionId ? t("discover:versionDirectoryTarget", { version: selectedVersionId }) : t("discover:versionDirectory"));
+  const targetInstance = boundInstance ?? selectedInstance;
+  const targetVersionId = boundInstance?.versionId ?? selectedVersionId;
+  const targetName = targetInstance?.name || (targetVersionId ? t("discover:versionDirectoryTarget", { version: context?.gameVersion ?? targetVersionId }) : t("discover:versionDirectory"));
   const sortOptions = DISCOVER_SORTS[source].map(value => ({ value, label: t("discover:sort." + value) }));
   const reachableTotal = total !== undefined ? Math.min(total, DISCOVER_RESULT_LIMIT) : undefined;
   const countText = !loading && !error
     ? reachableTotal !== undefined
-      ? t("discover:results.showingOf", { shown: formatNumber(resources.length, i18n.language), total: formatNumber(reachableTotal, i18n.language) })
-      : t("discover:results.showing", { shown: formatNumber(resources.length, i18n.language) })
+      ? t("discover:results.count", { shown: formatNumber(resources.length, i18n.language), total: formatNumber(reachableTotal, i18n.language) })
+      : resources.length ? t("discover:results.showing", { shown: formatNumber(resources.length, i18n.language) }) : ""
     : "";
-  const activeFilters = [
-    t("discover:filter.type", { value: t("discover:type." + resourceType) }),
-    context?.gameVersion && resourceType !== "modpack" ? t("discover:filter.gameVersion", { value: context.gameVersion }) : "",
-    resourceType === "mod" && context?.loader ? t("discover:filter.loader", { value: loaderDisplayName(context.loader, t) }) : "",
-    t("discover:filter.sort", { value: t("discover:sort." + sort) }),
+  const chips = matchInstance || resourceType === "modpack" ? [] : [
+    gameVersion ? t("discover:filter.gameVersion", { value: gameVersion }) : "",
+    loader ? t("discover:filter.loader", { value: loaderDisplayName(loader, t) }) : "",
   ].filter(Boolean);
+  const contextLoader = context ? (context.loader ?? "vanilla") : "";
+  const shownGameVersion = matchInstance || boundInstance ? context?.gameVersion ?? "" : gameVersion;
+  const shownLoader = matchInstance || boundInstance ? contextLoader : loader;
+  const lockedFilters = Boolean(boundInstance) || matchInstance;
+  // `get_resource_context` resolves to a context or rejects; a missing answer
+  // still leaves the browsing UI usable instead of dereferencing nothing.
+  const vanillaTarget = resourceType === "mod" && context != null && (!context.loader || context.loader.toLowerCase() === "vanilla");
+  const headingActions = vanillaTarget || chips.length ? (
+    <div className="vx-discover-heading__actions">
+      {vanillaTarget ? <Notice className="vx-discover-vanilla" tone="info" live="off">{t("discover:vanillaNotice")}</Notice> : null}
+      {chips.length ? <div className="vx-discover-heading__chips">{chips.map(chip => <Chip key={chip} label={chip} />)}</div> : null}
+    </div>
+  ) : undefined;
+  const availableTypes = boundInstance ? resourceTypes.filter(value => value !== "modpack") : resourceTypes;
+  const trimmedQuery = query.trim();
+
+  useEffect(() => {
+    let current = true;
+    void command<{ curseforgeConfigured?: boolean }>("get_service_status").then(value => {
+      if (current && typeof value?.curseforgeConfigured === "boolean") setCurseforgeConfigured(value.curseforgeConfigured);
+    }).catch(() => {});
+    return () => { current = false; };
+  }, []);
+  useEffect(() => {
+    if (curseforgeConfigured === false && source === "curseforge") setSource("modrinth");
+  }, [curseforgeConfigured, setSource, source]);
+  useEffect(() => {
+    if (boundInstance && resourceType === "modpack") setResourceType("mod");
+  }, [boundInstance, resourceType, setResourceType]);
+  // Typing searches after a 300ms pause; Enter and the trailing button search at once.
+  useEffect(() => {
+    const next = query.trim();
+    if (next === search) return;
+    const timer = window.setTimeout(() => setSearch(next), 300);
+    return () => window.clearTimeout(timer);
+  }, [query, search, setSearch]);
+
+  const versionOptions = useMemo(() => {
+    const options = [{ value: "", label: t("discover:anyVersion") }];
+    const seen = new Set([""]);
+    for (const version of manifest?.versions ?? []) {
+      if (seen.has(version.id)) continue;
+      seen.add(version.id);
+      options.push({ value: version.id, label: version.id });
+    }
+    if (context?.gameVersion && !seen.has(context.gameVersion)) {
+      options.push({ value: context.gameVersion, label: context.gameVersion });
+    }
+    return options;
+  }, [context?.gameVersion, manifest?.versions, t]);
+  const loaderOptions = [
+    { value: "", label: t("discover:anyLoader") },
+    ...loaderFilterValues.map(value => ({ value, label: loaderDisplayName(value, t) })),
+  ];
+  const instanceOptions = data.instances.map((instance) => {
+    const resolved = instanceContexts[instanceContextKey(instance)];
+    const loaderName = loaderDisplayName(resolved?.loader ?? instance.loader, t);
+    return {
+      value: instance.id,
+      label: instance.name,
+      metadata: `${resolved?.gameVersion ?? instance.versionId}  ${loaderName}`,
+      icon: <InstanceIcon instance={instance} />,
+    };
+  });
 
   async function installedWithOverture(versionId: string, instanceId?: string) {
     await installed(versionId, instanceId);
@@ -134,101 +222,172 @@ export function DiscoverPage({ onDownloads }: { onDownloads?: () => void }) {
     play({ id: "discover-instance-installed-" + (instanceId ?? versionId) + "-" + Date.now(), kind: "instance-installed", targetId: instanceId });
   }
 
+  const boundBanner = boundInstance ? (
+    <div className="vx-discover-bound">
+      <Button variant="ghost" size="sm" icon={<ArrowLeft size={ICON.sm} />} title={t("discover:backTo", { name: boundInstance.name })}
+        onClick={() => onOpenInstance?.(boundInstance.id, "content")}>
+        {t("discover:backTo", { name: boundInstance.name })}
+      </Button>
+      <span className="vx-discover-bound__icon"><InstanceIcon instance={boundInstance} /></span>
+      <span className="vx-discover-bound__title" title={t("discover:browsingFor", { name: boundInstance.name })}>{t("discover:browsingFor", { name: boundInstance.name })}</span>
+      <Chip className="vx-discover-bound__folder" title={boundInstance.gameDirectory} label={<><Folder size={ICON.sm} aria-hidden="true" />{folderName(boundInstance.gameDirectory)}</>} />
+      <span className="vx-discover-bound__lock"><Lock size={ICON.sm} aria-hidden="true" />{t("discover:locked")}</span>
+    </div>
+  ) : null;
+  const searchField = (
+    <form role="search" className="vx-discover-search-form" onSubmit={(event) => { event.preventDefault(); setSearch(trimmedQuery); }}>
+      <SearchField
+        size="lg"
+        label={t("discover:search")}
+        placeholder={t("discover:searchPlaceholder")}
+        value={query}
+        onChange={setQuery}
+        onSubmit={() => setSearch(trimmedQuery)}
+        trailing={<Button type="submit" variant="ghost" size="sm">{t("common:actions.search")}</Button>}
+      />
+    </form>
+  );
+  const targetControl = boundInstance ? (
+    <div className="vx-discover-current" role="group" aria-label={t("discover:installTo")}>
+      <InstanceIcon instance={boundInstance} />
+      <span className="vx-discover-current__copy">
+        <strong>{boundInstance.name}</strong>
+        <small>{[context?.gameVersion ?? boundInstance.versionId, loaderDisplayName(contextLoader || boundInstance.loader, t)].filter(Boolean).join("  ")}</small>
+      </span>
+      <Lock size={ICON.sm} aria-hidden="true" />
+    </div>
+  ) : resourceType === "modpack" ? (
+    <div className="vx-discover-modpack-target">
+      <p><Package size={ICON.md} aria-hidden="true" /><strong>{t("discover:modpackDestination.title")}</strong></p>
+      <small>{t("discover:modpackDestination.note")}</small>
+    </div>
+  ) : (
+    <div className="vx-discover-target">
+      <Select aria-labelledby={targetHeadingId} aria-label={t("discover:installTo")} value={selectedInstance?.id ?? ""} onChange={(id) => {
+        if (id) selectInstance(id);
+        else selectInstance(undefined);
+      }} options={[
+        { value: "", label: t("discover:chooseWhenInstalling") },
+        ...instanceOptions,
+      ]} />
+      <label className="vx-discover-match">
+        <input type="checkbox" checked={matchInstance} onChange={(event) => setMatchInstance(event.target.checked)} />
+        <span>{t("discover:matchInstance")}</span>
+      </label>
+      {resourceType === "shader" ? <p className="vx-discover-warning" role="note">{t("discover:installTarget.shaderWarning")}</p> : null}
+    </div>
+  );
 
   return (
     <PageShell className="vx-discover-page">
       <PageHeader title={t("discover:title")} description={t("discover:subtitle")} />
-      <div className="vx-discover-workspace vx-workspace">
-        <aside className="vx-discover-catalog" aria-label={t("discover:typeLabel")}>
-          {resourceType === "modpack" ? (
-            <div className="vx-discover-destination vx-panel" data-modpack="">
-              <p className="vx-discover-destination__title"><Package size={ICON.md} aria-hidden="true" />{t("discover:modpackDestination.title")}</p>
-              <p className="vx-discover-destination__note">{t("discover:modpackDestination.note")}</p>
-            </div>
-          ) : <div className="vx-discover-destination vx-panel">
-            <div className="vx-discover-target">
-              <span id={targetLabelId}><Download size={ICON.md} aria-hidden="true" />{t("discover:target")}</span>
-              {/* The visible label names the trigger; aria-label still names the popup listbox. */}
-              <Select aria-labelledby={targetLabelId} aria-label={t("discover:target")} value={selectedInstance?.id ?? ""} onChange={(id) => {
-                if (id) selectInstance(id);
-                else selectVersion(selectedVersionId);
-              }} options={[
-                { value: "", label: t("discover:versionDirectory"), metadata: selectedVersionId },
-                ...data.instances.map((instance) => ({ value: instance.id, label: instance.name, metadata: instance.versionId })),
-              ]} />
-            </div>
-            <dl className="vx-discover-context">
-              <div><dt>{t("library:version")}</dt><dd>{context?.gameVersion || "—"}</dd></div>
-              <div><dt>{t("library:loader")}</dt><dd>{context ? loaderDisplayName(context.loader, t) : "—"}</dd></div>
-            </dl>
-            {!selectedVersionId ? <Button variant="secondary" onClick={() => setCreating(true)}>{t("library:createInstance")}</Button> : null}
-            {resourceType === "shader" ? <p className="vx-install-target__warning" role="note">{t("discover:installTarget.shaderWarning")}</p> : null}
-          </div>}
-          <div className="vx-discover-source"><span id={sourceLabelId}>{t("discover:source")}</span>
-            <Select
-              aria-labelledby={sourceLabelId}
-              aria-label={t("discover:source")}
-              value={source}
-              onChange={(v) => setSource(v as typeof source)}
+      {boundBanner}
+      <PageToolbar className="vx-discover-toolbar" search={searchField}
+        filters={<Select className="vx-discover-sort" aria-label={t("discover:sortLabel")} value={sort} onChange={(value) => setSort(value as DiscoverSort)} options={sortOptions} />} />
+      {error ? <ErrorBanner className="vx-discover-error" message={errorText(error, t)}
+        actions={<>
+          <Button size="sm" onClick={() => setSearch(search)} disabled={loading}>{t("common:actions.retry")}</Button>
+          {onOpenSettings ? <Button size="sm" variant="ghost" onClick={onOpenSettings}>{t("discover:openProxySettings")}</Button> : null}
+        </>} /> : null}
+      <Workspace className="vx-discover-workspace">
+        <Rail className="vx-discover-rail" label={t("discover:railLabel")}>
+          <section className="vx-discover-rail-block">
+            <SectionHeading id={targetHeadingId} variant="overline" title={t("discover:installTo")} />
+            {targetControl}
+          </section>
+          <div className="vx-discover-rail-rule" role="presentation" />
+          <section className="vx-discover-rail-block">
+            <SectionHeading variant="overline" title={t("discover:source")} />
+            <Segmented className="vx-discover-source" semantic="toggle" fill label={t("discover:source")} value={source} onChange={(value) => setSource(value as typeof source)}
               options={[
                 { value: "modrinth", label: "Modrinth" },
-                { value: "curseforge", label: "CurseForge" },
-              ]}
-            />
-          </div>
-          <Segmented className="vx-discover-types" semantic="tabs" orientation="vertical"
-            label={t("discover:typeLabel")} value={resourceType} onChange={setResourceType}
-            idPrefix="discover-type" panelId="discover-results"
-            options={resourceTypes.map((value) => {
-              const Icon = resourceIcons[value];
-              return { value, icon: <Icon size={ICON.md} aria-hidden="true" />, label: t("discover:type." + value) };
-            })} />
-        </aside>
-        <section ref={resultsRef} className="vx-discover-results vx-panel" id="discover-results" role="tabpanel" aria-labelledby={"discover-type-" + resourceType}>
-          <div className="vx-discover-search-lens">
-            <form className="vx-discover-search" onSubmit={(event) => { event.preventDefault(); setSearch(query.trim()); }} role="search">
-              <Search size={ICON.lg} aria-hidden="true" />
-              <input type="search" aria-label={t("discover:search")} value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t("discover:searchPlaceholder")} />
-              <Button variant="primary" type="submit">{t("common:actions.search")}</Button>
-            </form>
-          </div>
-          <div className="vx-discover-toolbar">
-            <label className="vx-discover-sort">
-              <span>{t("discover:sortLabel")}</span>
-              <Select aria-label={t("discover:sortLabel")} value={sort} onChange={(value) => setSort(value as DiscoverSort)} options={sortOptions} />
-            </label>
-          </div>
-          <div className="vx-discover-results-heading">
-            <h2>{t("discover:type." + resourceType)}</h2>
-            {countText ? (
-              <div className="vx-discover-results-summary">
-                <span className="vx-discover-count" aria-live="polite">{countText}</span>
-                <ul className="vx-discover-active-filters" aria-label={t("discover:filtersLabel")}>
-                  {activeFilters.map(filter => <li key={filter}>{filter}</li>)}
-                </ul>
+                { value: "curseforge", label: "CurseForge", disabled: curseforgeConfigured === false },
+              ]} />
+            {curseforgeConfigured === false ? <div className="vx-discover-source-hint">
+              <p>{t("discover:sourceMissing")}</p>
+              {onOpenSettings ? <Button variant="ghost" size="sm" onClick={onOpenSettings}>{t("discover:openSettings")}</Button> : null}
+            </div> : null}
+          </section>
+          <div className="vx-discover-rail-rule" role="presentation" />
+          <section className="vx-discover-rail-block">
+            <SectionHeading variant="overline" title={t("discover:typeLabel")} />
+            <Segmented className="vx-discover-types" semantic="tabs" orientation="vertical"
+              label={t("discover:typeLabel")} value={resourceType} onChange={setResourceType}
+              idPrefix="discover-type" panelId="discover-results"
+              options={availableTypes.map((value) => {
+                const Icon = resourceIcons[value];
+                const count = value === resourceType && reachableTotal !== undefined ? formatNumber(reachableTotal, i18n.language) : undefined;
+                return {
+                  value,
+                  icon: <Icon size={ICON.md} aria-hidden="true" />,
+                  label: <>{t("discover:type." + value)}{count ? <span className="vx-discover-type-count">{count}</span> : null}</>,
+                };
+              })} />
+          </section>
+          {resourceType !== "modpack" ? <>
+            <div className="vx-discover-rail-rule" role="presentation" />
+            <section className="vx-discover-rail-block">
+              <SectionHeading variant="overline" title={t("discover:filterTitle")} />
+              <div className="vx-discover-filter">
+                <span id={versionLabelId}>{t("discover:installTarget.gameVersion")}</span>
+                <Select aria-labelledby={versionLabelId} aria-label={t("discover:installTarget.gameVersion")} value={shownGameVersion} disabled={lockedFilters}
+                  onChange={setGameVersion} options={versionOptions} />
               </div>
-            ) : null}
-          </div>
-          <LoadingStatus active={loading} visuallyHidden={loading && resources.length === 0} className="vx-discover-feedback">{t("common:status.loading")}</LoadingStatus>
-          <LatticePlaceholder active={loading && resources.length === 0} rows={4} variant="media" />
-          {error ? <ErrorBanner className="vx-discover-error" message={errorText(error, t)}
-            actions={<Button size="sm" onClick={() => setSearch(search)} disabled={loading}>{t("common:actions.retry")}</Button>} /> : null}
-          {!loading && !error && resources.length === 0 ? <EmptyState graphic="blueprint" title={t("discover:noResults")} description={t("discover:noResultsDescription")} /> : null}
+              <div className="vx-discover-filter">
+                <span id={loaderLabelId}>{t("library:loader")}</span>
+                <Select aria-labelledby={loaderLabelId} aria-label={t("library:loader")} value={shownLoader} disabled={lockedFilters}
+                  onChange={(value) => setLoader(value as DiscoverLoaderFilter)} options={loaderOptions} />
+              </div>
+              {boundInstance ? null : <Button variant="ghost" size="sm" disabled={matchInstance && !gameVersion && !loader} onClick={clearFilters}>{t("discover:clearFilters")}</Button>}
+            </section>
+          </> : null}
+        </Rail>
+        <section ref={resultsRef} className="vx-discover-results" id="discover-results" role="tabpanel" aria-labelledby={"discover-type-" + resourceType}>
+          <SectionHeading className="vx-discover-heading" as="h2" title={t("discover:type." + resourceType)}
+            count={countText || undefined} actions={headingActions} />
+          {error && resources.length ? <p className="vx-discover-earlier" role="status">{t("discover:results.earlier")}</p> : null}
+          <LoadingStatus active={loading} visuallyHidden>{t("common:status.loading")}</LoadingStatus>
+          {!loading && !error && resources.length === 0 ? <EmptyState graphic="blueprint"
+            title={trimmedQuery ? t("discover:noResultsFor", { query: trimmedQuery }) : t("discover:noResults")}
+            description={trimmedQuery ? t("discover:noResultsDescriptionQuery") : t("discover:noResultsDescription")}
+            action={<div className="vx-action-row">
+              <Button variant="secondary" size="sm" onClick={() => { setQuery(""); setSearch(""); clearFilters(); }}>{t("discover:clearFilters")}</Button>
+              {onOpenSettings ? <Button variant="ghost" size="sm" onClick={onOpenSettings}>{t("discover:openDownloadSettings")}</Button> : null}
+            </div>} /> : null}
           <SectionPanel selectionKey={resultKey} className="vx-project-grid" aria-busy={loading} inert={loading || stale}>
-            {resources.map((project) => <ProjectCard key={source + "-" + project.project_id} project={project} targetName={targetName} gameVersion={context?.gameVersion} targetLoader={context ? context.loader : undefined} instances={fittableInstances} selected={selectedProject?.project_id === project.project_id} onOpen={() => void loadProject(project)} onInstall={() => void installProject(project)} />)}
+            {resources.map((project) => {
+              const key = `${source}:${project.project_id}`;
+              const added = Boolean(boundInstance) && isInstalled(project);
+              return <ProjectCard key={source + "-" + project.project_id} project={project} targetName={targetName} gameVersion={context?.gameVersion} targetLoader={context ? context.loader : undefined} instances={fittableInstances}
+                selected={selectedProject?.project_id === project.project_id} bound={Boolean(boundInstance)} added={added} installing={installingKey === key}
+                onOpen={() => void loadProject(project)} onInstall={() => void installProject(project)} />;
+            })}
           </SectionPanel>
-          {!loading && !error && resources.length && (hasMore || loadMoreError) ? (
+          {/* The skeleton sits after the empty list so its first row shares the
+              list's top edge; it unmounts when the real rows arrive. */}
+          {loading && resources.length === 0 ? <LatticePlaceholder className="vx-discover-skeleton" active rows={6} variant="media" /> : null}
+          {resources.length ? (
             <div className="vx-discover-load-more">
               {hasMore ? <Button variant="secondary" onClick={() => void loadMore()} disabled={loadingMore}>
-                {loadingMore ? t("common:status.loading") : t("discover:loadMore")}
+                {loadingMore ? t("common:status.loading") : t("discover:loadMore", { count: DISCOVER_PAGE_SIZE })}
               </Button> : null}
               {loadMoreError ? <ErrorBanner className="vx-discover-error" message={errorText(loadMoreError, t)}
                 actions={<Button size="sm" onClick={() => void loadMore()} disabled={loadingMore}>{t("common:actions.retry")}</Button>} /> : null}
+              {!error ? <p className="vx-discover-load-more__count">
+                {total !== undefined
+                  ? t("discover:results.count", { shown: formatNumber(resources.length, i18n.language), total: formatNumber(Math.min(total, DISCOVER_RESULT_LIMIT), i18n.language) })
+                  : t("discover:results.showing", { shown: formatNumber(resources.length, i18n.language) })}
+              </p> : null}
             </div>
           ) : null}
         </section>
-      </div>
-      <ProjectDetailsDrawer source={source} project={selectedProject} details={details} loading={detailsLoading} error={detailsError ? errorText(detailsError, t) : ""} targetName={targetName} hasTarget={Boolean(selectedVersionId)} instances={fittableInstances} versionsHasMore={versionsHasMore} versionsLoading={versionsLoading} versionsError={versionsError} onLoadMoreVersions={() => void loadMoreVersions()} onInstall={() => selectedProject && installProject(selectedProject)} onInstallVersion={versionId => { if (selectedProject) void installProject(selectedProject, versionId); }} onClose={closeProject} />
+      </Workspace>
+      <ProjectDetailsDrawer source={source} project={selectedProject} details={details} loading={detailsLoading}
+        error={detailsError ? errorText(detailsError, t) : ""} targetName={targetName} hasTarget={Boolean(targetVersionId)}
+        instances={fittableInstances} versionsHasMore={versionsHasMore} versionsLoading={versionsLoading} versionsError={versionsError}
+        added={selectedProject ? Boolean(boundInstance) && isInstalled(selectedProject) : false}
+        onLoadMoreVersions={() => void loadMoreVersions()} onInstall={() => selectedProject && installProject(selectedProject)}
+        onInstallVersion={versionId => { if (selectedProject) void installProject(selectedProject, versionId); }} onClose={closeProject} />
       <InstallTargetDialog flow={targetFlow} onClose={closeTarget} onInstall={installInto} onCreate={createAndInstall} onCancel={cancelInstall}
         onCreateInstance={() => setCreating(true)} onDownloads={onDownloads} />
       <CreateInstanceDialog

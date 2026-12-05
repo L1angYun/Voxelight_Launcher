@@ -1,9 +1,16 @@
 {
   "title": "探索",
-  "subtitle": "尋找與目前實例相容的內容。",
+  "subtitle": "為你的實例尋找模組、整合包、光影和資源包。",
   "search": "搜尋資源",
   "searchPlaceholder": "搜尋模組、資源包、光影或整合包…",
   "source": "來源",
+  "sourceMissing": "在設定中加入 CurseForge API 金鑰後即可搜尋 CurseForge。",
+  "vanillaNotice": "沒有模組載入器。模組需要 Fabric、Forge 或 NeoForge。",
+  "openSettings": "開啟設定",
+  "openProxySettings": "開啟代理設定",
+  "openDownloadSettings": "開啟下載設定",
+  "railLabel": "探索篩選",
+  "filterTitle": "篩選",
   "typeLabel": "內容類型",
   "type": {
     "mod": "模組",
@@ -11,22 +18,36 @@
     "shader": "光影",
     "modpack": "整合包"
   },
-  "target": "安裝至",
+  "installTo": "安裝至",
+  "chooseWhenInstalling": "安裝時再選",
+  "matchInstance": "與此實例一致",
+  "anyVersion": "任意遊戲版本",
+  "anyLoader": "任意載入器",
+  "clearFilters": "清除篩選",
   "versionDirectory": "所選版本",
   "details": "檢視詳情",
   "install": "安裝",
   "installLatest": "安裝最新相容版",
   "installLatestInto": "安裝最新相容版至{{name}}",
-  "compatibleWith": "適用於 {{version}}",
+  "newInstance": "新建實例",
+  "newInstanceNamed": "為 {{name}} 新建實例",
+  "add": "加入",
+  "added": "已加入",
+  "addNamed": "將 {{name}} 加入{{target}}",
+  "installing": "正在安裝…",
   "noVersionFor": "無 {{version}} 版本",
   "installVersion": "安裝版本 {{version}}",
   "installVersionNotice": "安裝其他版本可能會取代現有版本。必要的前置相依項目仍會分開解析。",
   "noResults": "找不到相關資源",
   "noResultsDescription": "請嘗試其他關鍵字或切換資源類型。",
+  "noResultsFor": "找不到「{{query}}」",
+  "noResultsDescriptionQuery": "請嘗試更短的關鍵字，或移除一個篩選條件。",
   "noDescription": "此專案尚未提供描述。",
   "authorUnknown": "作者未知",
   "versions": "相容版本",
   "noVersions": "目前實例沒有相容版本",
+  "showMore": "顯示更多",
+  "showLess": "收合",
   "sortLabel": "排序方式",
   "sort": {
     "relevance": "相關度",
@@ -40,24 +61,23 @@
   },
   "results": {
     "showing": "顯示 {{shown}} 項",
-    "showingOf": "顯示 {{shown}} 項，共 {{total}} 項"
+    "count": "顯示 {{shown}} 項，共 {{total}} 項",
+    "earlier": "正在顯示先前的結果"
   },
-  "filtersLabel": "目前篩選",
   "filter": {
-    "type": "類型：{{value}}",
     "gameVersion": "遊戲版本：{{value}}",
-    "loader": "載入器：{{value}}",
-    "sort": "排序：{{value}}"
+    "loader": "載入器：{{value}}"
   },
-  "loadMore": "載入更多",
+  "loadMore": "再顯示 {{count}} 項",
   "loadMoreVersions": "載入更多版本",
   "fits": {
-    "count": "適用於 {{count}} 個實例",
-    "none": "適用於 0 個實例",
+    "label": "適用於{{name}}",
     "more": "，另有 {{count}} 個",
     "onlyMine": "僅顯示適用於我的實例的版本",
     "empty": "沒有適用於你的實例的版本。"
   },
+  "needs": "需要 {{loader}}",
+  "needsLoader": "需要模組載入器",
   "dependencies": "相依項目",
   "noDependencies": "此專案未宣告相依項目",
   "dependency": {
@@ -65,13 +85,17 @@
     "optional": "選用",
     "incompatible": "不相容",
     "embedded": "內嵌",
-    "unknown": "未知關係"
+    "unknown": "未知關係",
+    "unnamed": "未命名專案"
   },
   "external": "開啟專案頁面",
+  "installCount": "安裝 {{count}} 個專案",
+  "alsoDeps": "同時安裝 {{count}} 個必要相依項目",
   "installTarget": {
     "newInstance": "新建實例",
     "title": "選擇 {{title}} 的安裝位置",
     "compatible": "相容的安裝位置",
+    "compatibleCount": "{{compatible}} / {{total}} 個位置相容",
     "incompatible": "不相容 ({{count}})",
     "installInto": "安裝至{{name}}",
     "createAndInstall": "建立並安裝",
@@ -126,9 +150,11 @@
   "importCurseforgeZip": "改為匯入 CurseForge ZIP",
   "curseforgeZipRequired": "請選擇 CurseForge 整合包 ZIP 檔案。",
   "versionDirectoryTarget": "所選版本（{{version}}）",
-  "installModpackNamed": "安裝整合包 {{name}}",
   "modpackDestination": {
     "title": "安裝為新的實例",
     "note": "整合包自帶遊戲版本、載入器和模組，因此不會裝進現有實例。安裝時可以選擇遊戲資料夾。"
-  }
+  },
+  "browsingFor": "正在為 {{name}} 瀏覽內容",
+  "backTo": "返回 {{name}}",
+  "locked": "篩選已鎖定至此實例。"
 }

@@ -1,75 +1,275 @@
 @layer features {
-.vx-discover-catalog { display: grid; gap: var(--space-5); min-width: 0; min-height: 400px; }
-.vx-discover-destination { padding: var(--space-4); }
-.vx-discover-destination[data-modpack] { display: grid; gap: var(--space-2); }
-.vx-discover-destination__title { display: flex; align-items: center; gap: var(--space-2); margin: 0; color: var(--text-primary); font: var(--type-label); font-weight: var(--weight-strong); }
-.vx-discover-destination__note { margin: 0; color: var(--text-secondary); font: var(--type-meta); text-wrap: pretty; }
-.vx-discover-target { display: grid; gap: var(--space-3); min-width: 0; }
-.vx-discover-target > span { display: flex; align-items: center; gap: var(--space-2); color: var(--text-secondary); font: var(--type-label); }
-.vx-discover-context { display: grid; gap: var(--space-2); margin: var(--space-4) 0 0; font: var(--type-meta); }
-.vx-discover-context > div { display: flex; justify-content: space-between; gap: var(--space-3); }
-.vx-discover-context dt { color: var(--text-secondary); }
-.vx-discover-context dd { margin: 0; overflow-wrap: anywhere; text-align: right; font-variant-numeric: tabular-nums; }
-.vx-discover-destination > .vx-button { margin-top: var(--space-4); width: 100%; }
-.vx-dialog.vx-install-target { width: min(var(--dialog-width-lg), calc(100vw - var(--space-7))); }
-/* Column flow lives on the base class so the 140ms `display` exit keeps it after `[open]` is removed. */
-.vx-dialog:is(.vx-install-target, .vx-project-details) { flex-direction: column; }
-.vx-dialog:is(.vx-install-target, .vx-project-details)[open] { display: flex; }
-/* The body scrolls between the fixed title and the footer action, so the install action never
-   scrolls away. Its inline room keeps the lattice frames and focus rings inside the clip box. */
-.vx-dialog:is(.vx-install-target, .vx-project-details) > .vx-dialog__body { min-height: 0; padding: 0 var(--space-2) var(--space-2); margin-inline: calc(var(--space-2) * -1); margin-bottom: calc(var(--space-2) * -1); }
-.vx-install-target__section + .vx-install-target__section { margin-top: var(--space-5); }
-.vx-install-target__section h3, .vx-install-target__section summary { margin: 0 0 var(--space-3); color: var(--text-secondary); font: var(--type-label); }
-.vx-install-target__section summary { display: flex; align-items: center; gap: var(--space-1); cursor: pointer; list-style: none; }
-.vx-install-target__section summary::-webkit-details-marker { display: none; }
-.vx-install-target__section summary > svg { flex: 0 0 auto; transition: transform var(--duration-fast) var(--ease-out); }
-.vx-install-target__section[open] > summary > svg { transform: rotate(90deg); }
-.vx-install-target__rows { display: grid; gap: var(--space-2); }
-.vx-install-target__row { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--space-1) var(--space-3); width: 100%; padding: var(--space-4); text-align: start; background: var(--surface-control); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); color: var(--text-primary); transition: background-color var(--duration-fast) var(--ease-out); }
-.vx-install-target__row > :is(strong, .vx-install-target__meta, small) { grid-column: 1; }
-/* Same 4-6px band as a focused LatticeFrame, outside the 1-3px dotted selected frame (spec 2.9). */
-.vx-install-target__row:focus-visible { outline-offset: calc(var(--focus-ring-offset) + var(--focus-ring-width)); }
-.vx-install-target__check { grid-column: 2; grid-row: 1 / span 2; color: var(--text-primary); visibility: hidden; }
-.vx-install-target__row[aria-checked="true"] .vx-install-target__check { visibility: visible; }
-.vx-install-target__row[aria-disabled="true"] { color: var(--text-secondary); }
-.vx-install-target__row strong { font: var(--type-section); overflow-wrap: anywhere; }
-.vx-install-target__row span, .vx-install-target__row small { font: var(--type-meta); overflow-wrap: anywhere; }
-.vx-install-target__meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2); }
-.vx-install-target__meta > span:last-child { color: var(--text-secondary); }
-.vx-install-target__create { display: grid; gap: var(--space-4); margin-top: var(--space-4); }
-.vx-install-target__summary, .vx-install-target__warning { margin: var(--space-3) 0 0; color: var(--text-secondary); font: var(--type-body); overflow-wrap: anywhere; }
-.vx-discover-source { display: grid; gap: var(--space-2); color: var(--text-secondary); font: var(--type-label); }
-.vx-discover-types { display: flex; flex-direction: column; align-items: stretch; }
-.vx-discover-types > button { min-height: var(--row-md); }
-.vx-discover-results { min-width: 0; padding: var(--space-5); min-height: 400px; }
-.vx-discover-search-lens { margin: calc(var(--space-1) * -1) calc(var(--space-1) * -1) 0; border: 1px solid var(--border-strong); border-radius: var(--radius-md); }
-.vx-discover-search { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-2) var(--space-3) var(--space-2) var(--space-5); }
-.vx-discover-search > svg { color: var(--text-secondary); flex: 0 0 auto; }
-.vx-discover-search input { flex: 1; width: 0; border: 0; background: transparent; padding-inline: 0; font: var(--type-control); min-height: var(--control-md); }
-.vx-discover-search:has(input:focus-visible) { outline: var(--focus-ring); outline-offset: var(--focus-ring-offset); box-shadow: var(--focus-halo); }
-/* The container draws the single focus ring; the field must not add the global field shadow inside it. */
-.vx-discover-search input:focus { box-shadow: none; outline: none; }
-.vx-discover-search input:focus-visible { box-shadow: none; outline: none; }
-.vx-discover-search input::placeholder { color: var(--text-tertiary); font: var(--type-control); }
-/* Before results, the heading has no count or filter chips. The chips add one
-   caption line, 4 px of vertical padding and a 1 px border per side; with the
-   heading's own bottom padding and rule that is 6 px in zh (4 px in en).
-   Reserving that block keeps the first row at y 442 when results arrive. */
-.vx-discover-results-heading { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: var(--space-4); margin: var(--space-5) 0 var(--space-2); padding: 0 var(--space-1) var(--space-3); border-bottom: var(--rule); min-height: calc(var(--lh-caption) + var(--space-2) + var(--space-3) + 3px); }
-.vx-discover-results-heading h2 { margin: 0; font: var(--type-section); }
-.vx-discover-toolbar { display: flex; justify-content: flex-end; margin-top: var(--space-3); }
-.vx-discover-sort { display: grid; gap: var(--space-1); min-width: var(--field-width-sm); color: var(--text-secondary); font: var(--type-meta); }
-.vx-discover-results-summary { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-2); }
-.vx-discover-count { color: var(--text-secondary); font: var(--type-meta); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.vx-discover-active-filters { display: flex; flex-wrap: wrap; gap: var(--space-1); margin: 0; padding: 0; list-style: none; }
-.vx-discover-active-filters li { padding: var(--space-1) var(--space-2); border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); background: var(--surface-control); color: var(--text-tertiary); font: var(--type-meta); }
-.vx-discover-load-more { display: grid; justify-items: center; gap: var(--space-2); padding-top: var(--space-5); }
-.vx-discover-load-more .vx-button { min-width: 160px; }
+/* Discover: one 248 filter rail and one result list. The page header and
+   toolbar use the reading-plane rhythm; the result rows keep the 112/120
+   geometry the L-22 skeleton mirrors. Layout values are local properties. */
+.vx-discover-page {
+  --discover-row-block: 112px;
+  --discover-sort-w: 160px;
+}
+
+.vx-discover-page > .vx-page-header { margin-block-end: var(--space-4); }
+.vx-discover-toolbar { align-items: center; margin-block-end: var(--space-3); }
+.vx-discover-search-form { min-width: 0; margin: 0; }
+.vx-discover-search-form .vx-search-field { inline-size: 100%; }
+.vx-discover-sort { flex: none; inline-size: var(--discover-sort-w); }
+.vx-discover-workspace { min-width: 0; }
+.vx-discover-error { margin-block-end: var(--gap-group); }
+
+/* Bound mode: a 52px strip names the instance and the locked filters. */
+.vx-discover-bound {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-block-size: calc(var(--space-7) + var(--space-1));
+  margin-block-end: var(--space-4);
+  padding-inline: var(--space-4);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-panel);
+  transition: opacity var(--duration-normal) var(--ease-out);
+}
+
+.vx-discover-bound > .vx-button {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-inline-size: 34%;
+}
+
+.vx-discover-bound > .vx-button .vx-button__label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vx-discover-bound__icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  inline-size: var(--icon-xl);
+  block-size: var(--icon-xl);
+}
+
+.vx-discover-bound__icon .vx-instance-icon { inline-size: 100%; block-size: 100%; }
+
+.vx-discover-bound__title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-primary);
+  font: var(--type-body-strong);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vx-discover-bound__folder { flex: 0 1 auto; min-width: 0; overflow: hidden; }
+.vx-discover-bound__folder .vx-chip__label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.vx-discover-bound__lock {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-secondary);
+  font: var(--type-meta);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@starting-style {
+  .vx-discover-bound { opacity: 0; }
+}
+
+/* Rail: four sibling sections on one heading level and one left edge. */
+.vx-discover-rail {
+  display: grid;
+  gap: var(--space-2);
+  align-content: start;
+  max-block-size: calc(100dvh - var(--shell-height) - var(--space-6));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+.vx-discover-rail-block { display: grid; gap: var(--space-1); min-width: 0; padding-inline: var(--space-1); }
+.vx-discover-rail .vx-section-heading { margin-block-end: 0; }
+.vx-discover-rail .vx-section-heading__row { min-block-size: var(--lh-caption); }
+.vx-discover-rail-rule { border-top: var(--rule); margin-block: var(--space-1); }
+
+.vx-discover-target { display: grid; gap: var(--space-2); min-width: 0; }
+.vx-discover-target .vx-select { inline-size: 100%; }
+.vx-discover-current {
+  display: grid;
+  grid-template-columns: var(--icon-xl) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-2);
+  min-block-size: var(--control-two-line);
+  padding-inline: var(--space-2);
+  color: var(--text-secondary);
+}
+
+.vx-discover-current .vx-instance-icon { inline-size: var(--icon-xl); block-size: var(--icon-xl); }
+.vx-discover-current__copy { display: grid; min-width: 0; }
+.vx-discover-current__copy strong { overflow: hidden; color: var(--text-primary); font: var(--type-body-strong); text-overflow: ellipsis; white-space: nowrap; }
+.vx-discover-current__copy small { overflow: hidden; color: var(--text-secondary); font: var(--type-meta); text-overflow: ellipsis; white-space: nowrap; }
+.vx-discover-current > svg { color: var(--text-tertiary); }
+
+.vx-discover-modpack-target { display: grid; gap: var(--space-1); min-width: 0; }
+.vx-discover-modpack-target p { display: flex; align-items: center; gap: var(--space-2); margin: 0; color: var(--text-primary); font: var(--type-body-strong); }
+.vx-discover-modpack-target small { color: var(--text-secondary); font: var(--type-meta); overflow-wrap: anywhere; }
+
+.vx-discover-match {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  min-width: 0;
+  color: var(--text-secondary);
+  font: var(--type-meta);
+}
+
+.vx-discover-match input { flex: none; margin: 0; }
+.vx-discover-warning { margin: 0; color: var(--text-secondary); font: var(--type-meta); overflow-wrap: anywhere; }
+
+/* Pressables in the rail are pills; the type list reads as four 44px rows. */
+.vx-discover-source,
+.vx-discover-types { --vx-selection-item-radius: var(--radius-pill); border-radius: var(--radius-pill); }
+.vx-discover-source > button { justify-content: center; }
+.vx-discover-source > button:disabled { color: var(--text-tertiary); cursor: not-allowed; }
+.vx-discover-types {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-1);
+  inline-size: 100%;
+  padding: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  box-shadow: none;
+}
+.vx-discover-types > button { min-height: var(--row-md); justify-content: flex-start; padding-inline: var(--space-3); }
+.vx-discover-types .vx-selection__label { flex: 1 1 auto; justify-content: flex-start; }
+.vx-discover-type-count {
+  margin-inline-start: auto;
+  color: var(--text-tertiary);
+  font: var(--type-meta);
+  font-variant-numeric: tabular-nums;
+}
+
+.vx-discover-source-hint {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-1);
+  min-width: 0;
+  transition: opacity var(--duration-normal) var(--ease-out);
+}
+.vx-discover-source-hint p { margin: 0; color: var(--text-secondary); font: var(--type-meta); overflow-wrap: anywhere; }
+@starting-style {
+  .vx-discover-source-hint { opacity: 0; }
+}
+
+.vx-discover-filter {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+  color: var(--text-secondary);
+  font: var(--type-meta);
+}
+.vx-discover-filter .vx-select { inline-size: 100%; }
+.vx-discover-filter .vx-select__button:disabled { opacity: 1; color: var(--text-tertiary); cursor: not-allowed; }
+
+/* Results: no panel padding, so the heading starts at the workspace edge and
+   the first row lands at 32 + 16 below it. */
+.vx-discover-results { display: grid; align-content: start; min-width: 0; }
+.vx-discover-heading { margin-block-end: var(--space-4); padding-inline: var(--space-4); }
+.vx-discover-heading .vx-section-heading__row { align-items: center; }
+.vx-discover-heading .vx-section-heading__count { color: var(--text-tertiary); font: var(--type-meta); font-variant-numeric: tabular-nums; }
+.vx-discover-heading .vx-section-heading__actions { flex: 0 1 auto; min-width: 0; max-inline-size: 100%; }
+.vx-discover-heading__actions {
+  display: flex;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  min-width: 0;
+  max-inline-size: 100%;
+}
+.vx-discover-heading__chips { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-1); min-width: 0; }
+.vx-discover-earlier {
+  margin: 0 0 var(--space-2);
+  padding-inline: var(--space-4);
+  color: var(--text-secondary);
+  font: var(--type-meta);
+  transition: opacity var(--duration-normal) var(--ease-out);
+}
+/* The vanilla warning is a compact info chip on the heading line, so it never
+   pushes the first result row below its measured top edge. */
+.vx-discover-vanilla {
+  min-block-size: var(--space-6);
+  max-inline-size: 100%;
+  align-items: center;
+  padding: 0 var(--space-3);
+  border-inline-start-width: 0;
+  transition: opacity var(--duration-normal) var(--ease-out);
+}
+.vx-discover-vanilla .vx-notice__icon { block-size: var(--lh-caption); }
+.vx-discover-vanilla .vx-notice__body {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-primary);
+  font: var(--type-meta);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@starting-style {
+  .vx-discover-earlier,
+  .vx-discover-vanilla { opacity: 0; }
+}
+
+/* The L-22 skeleton keeps its dot field; its row boxes follow the real rows. */
+.vx-discover-skeleton .vx-lattice-placeholder__item {
+  --lattice-placeholder-body-x: calc(var(--glyph-lg) + var(--space-4));
+  grid-template-columns: var(--glyph-lg) minmax(0, 1fr);
+  align-items: start;
+  gap: var(--space-4);
+  min-block-size: var(--discover-row-block);
+  padding: var(--space-3) var(--space-4);
+}
+.vx-discover-skeleton .vx-lattice-placeholder__icon {
+  inline-size: var(--glyph-lg);
+  block-size: var(--glyph-lg);
+  border-radius: var(--radius-sm);
+}
+.vx-discover-skeleton .vx-lattice-placeholder__title-line { block-size: var(--lh-subhead); }
+.vx-discover-skeleton .vx-lattice-placeholder__description { margin: 0; }
+.vx-discover-skeleton .vx-lattice-placeholder__chips { block-size: var(--lh-caption); }
+.vx-discover-skeleton .vx-lattice-placeholder__chip { block-size: var(--lh-caption); }
+
+.vx-discover-load-more { display: grid; justify-items: center; gap: var(--space-2); padding-block: var(--space-5); }
+.vx-discover-load-more .vx-button { min-width: calc(var(--space-8) + var(--space-7)); }
+.vx-discover-load-more__count { margin: 0; color: var(--text-tertiary); font: var(--type-meta); font-variant-numeric: tabular-nums; }
+
+/* Result row: 112 at 1440, 120 at 1050. The body keeps the 24 + 44 + 18
+   reading rhythm; the 12px block padding lands a two-line row at 114. */
+.vx-project-grid { display: grid; gap: 0; min-width: 0; }
+.vx-project-card {
+  position: relative;
+  display: grid;
+  grid-template-columns: var(--glyph-lg) minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--space-4);
+  min-width: 0;
+  min-block-size: var(--discover-row-block);
+  padding: var(--space-3) var(--space-4);
+  border-bottom: var(--rule-dotted);
+  border-radius: var(--radius-md);
+  background: transparent;
+  isolation: isolate;
+  transition: background-color var(--duration-fast) var(--ease-out);
+}
+.vx-project-card:last-child { border-bottom: 0; }
 .vx-project-card:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-ring-offset); }
-.vx-discover-feedback { padding: var(--space-5) var(--space-1); color: var(--text-secondary); font: var(--type-body); }
-.vx-discover-error { margin-block: var(--space-4); }
-.vx-project-grid { display: grid; gap: 0; }
-.vx-project-card { position: relative; display: grid; grid-template-columns: var(--icon-tile-lg) minmax(0, 1fr) auto; align-items: start; gap: var(--space-4); min-width: 0; padding: var(--space-5) var(--space-3); border-bottom: var(--rule-dotted); border-radius: 0; background: transparent; isolation: isolate; transition: background-color var(--duration-fast) var(--ease-out); }
+
 /* WP-FX4: result cards condense 8 px into the reading plane as they enter the
    viewport. The 0.94 floor prevents the old gray-card defect; the 60-item cap
    bounds the number of live view timelines. */
@@ -84,67 +284,251 @@
     animation-range: entry 0% entry 22%;
   }
 }
-.vx-project-card__art { position: relative; display: grid; place-items: center; width: var(--icon-tile-lg); height: var(--icon-tile-lg); overflow: hidden; color: var(--text-secondary); border-radius: var(--radius-md); background: var(--surface-control); }
-.vx-project-card__art img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-.vx-project-card__body { min-width: 0; }
-.vx-project-card__identity { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); align-items: baseline; }
-.vx-project-card__identity h3 { margin: 0; font: var(--type-section); overflow-wrap: anywhere; }
-.vx-project-card__identity > span { color: var(--text-tertiary); font: var(--type-meta); overflow-wrap: anywhere; }
-.vx-project-card__description { display: -webkit-box; overflow: hidden; margin: var(--space-2) 0 var(--space-3); color: var(--text-secondary); font: var(--type-body); overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
-.vx-project-card__meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); color: var(--text-tertiary); font: var(--type-meta); font-variant-numeric: tabular-nums; }
-.vx-project-card__downloads, .vx-project-card__compatibility, .vx-project-card__fits { display: inline-flex; align-items: center; gap: var(--space-1); }
+
+.vx-project-card__art {
+  position: relative;
+  display: grid;
+  place-items: center;
+  inline-size: var(--glyph-lg);
+  block-size: var(--glyph-lg);
+  overflow: hidden;
+  color: var(--text-secondary);
+  border-radius: var(--radius-sm);
+  background: var(--surface-control);
+}
+.vx-project-card__art img { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; object-fit: cover; }
+.vx-project-card__art::after,
+.vx-project-details__art::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius-sm);
+  box-shadow: inset 0 0 0 1px var(--border-subtle);
+  pointer-events: none;
+}
+.vx-project-card__art[data-loaded="true"] > svg,
+.vx-project-details__art[data-loaded="true"] > svg { visibility: hidden; }
+
+.vx-project-card__body { display: grid; min-width: 0; }
+.vx-project-card__identity { display: flex; align-items: baseline; gap: var(--space-2); min-block-size: var(--lh-subhead); min-width: 0; }
+.vx-project-card__identity h3 {
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  color: var(--text-primary);
+  font: var(--type-section);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.vx-project-card__identity > span {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-tertiary);
+  font: var(--type-meta);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.vx-project-card__description {
+  display: -webkit-box;
+  overflow: hidden;
+  margin: 0 0 var(--space-1);
+  color: var(--text-secondary);
+  font: var(--type-body);
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.vx-project-card__meta {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-block-size: var(--lh-caption);
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-tertiary);
+  font: var(--type-meta);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.vx-project-card__downloads,
+.vx-project-card__loaders,
+.vx-project-card__compatibility { display: inline-flex; align-items: center; gap: var(--space-1); min-width: 0; }
+.vx-project-card__downloads,
+.vx-project-card__loaders { flex: none; }
+.vx-project-card__compatibility { flex: 0 1 auto; overflow: hidden; color: var(--text-secondary); text-overflow: ellipsis; }
+.vx-project-card__compatibility > span { overflow: hidden; text-overflow: ellipsis; }
 .vx-project-card__compatibility[data-compatible="true"] { color: var(--success); }
-.vx-project-card__compatibility[data-compatible="false"] { color: var(--text-tertiary); }
-.vx-project-card__fits { color: var(--text-secondary); }
-.vx-project-card__actions { display: grid; justify-items: stretch; gap: var(--space-1); }
-.vx-project-card__actions .vx-button--secondary { position: relative; z-index: 1; }
+
+.vx-project-card__action-stack { display: grid; align-content: start; gap: var(--space-1); min-width: 0; }
+.vx-project-card__actions { display: flex; align-items: center; gap: var(--space-1); min-width: 0; }
+.vx-project-card__actions .vx-button { flex: none; }
+.vx-project-card__install { position: relative; z-index: 1; }
 .vx-project-card__details::after { content: ""; position: absolute; inset: 0; z-index: 0; }
+.vx-project-card__details .vx-button__icon,
+.vx-project-card__details .vx-button__label { position: relative; z-index: 1; }
 .vx-project-card__details.vx-button:active { transform: none; }
+.vx-project-card__action-stack > .vx-lattice-progress-host {
+  block-size: calc(var(--space-1) + var(--space-half));
+  transition: opacity var(--duration-fast) var(--ease-out);
+}
+@starting-style {
+  .vx-project-card__action-stack > .vx-lattice-progress-host { opacity: 0; }
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .vx-project-card:not(.is-selected):hover { background: var(--fill-hover); }
+  /* The card fill is the Details hover; the install control keeps its own
+     boundary instead of showing two highlights at once. */
+  .vx-project-card:not(.is-selected):has(.vx-project-card__install:hover) { background: transparent; }
+  .vx-project-card__details.vx-button--ghost:hover { background: transparent; }
+}
+
+/* Install dialog (560) and project dialog (720). The body scrolls between
+   the fixed header and footer, so the primary action never moves. */
+.vx-dialog.vx-install-target { width: min(var(--dialog-width), calc(100vw - var(--space-7))); }
 .vx-dialog.vx-project-details { width: min(var(--dialog-width-lg), calc(100vw - var(--space-7))); }
-.vx-project-details__hero { display: grid; grid-template-columns: 48px minmax(0, 1fr); align-items: center; gap: var(--space-4); margin-bottom: var(--space-4); }
-.vx-project-details__art { position: relative; display: grid; place-items: center; width: 48px; height: 48px; overflow: hidden; color: var(--text-secondary); border-radius: var(--radius-md); background: var(--surface-sunken); }
-.vx-project-details__art img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-/* The edge ring sits above the icon; the Package glyph hides once the icon has loaded. */
-.vx-project-card__art::after, .vx-project-details__art::after { content: ""; position: absolute; inset: 0; border-radius: var(--radius-md); box-shadow: inset 0 0 0 1px var(--border-subtle); pointer-events: none; }
-.vx-project-card__art[data-loaded="true"] > svg, .vx-project-details__art[data-loaded="true"] > svg { visibility: hidden; }
+.vx-dialog:is(.vx-install-target, .vx-project-details) { flex-direction: column; }
+.vx-dialog:is(.vx-install-target, .vx-project-details)[open] { display: flex; }
+.vx-dialog:is(.vx-install-target, .vx-project-details) > .vx-dialog__body {
+  min-height: 0;
+  padding: 0 var(--space-2) var(--space-2);
+  margin-inline: calc(var(--space-2) * -1);
+  margin-bottom: calc(var(--space-2) * -1);
+}
+.vx-dialog:is(.vx-install-target, .vx-project-details) > .vx-dialog__header { min-block-size: var(--space-8); }
+.vx-dialog:is(.vx-install-target, .vx-project-details) > .vx-dialog__footer {
+  padding-block-start: var(--space-4);
+  border-top: var(--rule);
+}
+.vx-install-target .vx-notice { margin-block-end: var(--space-3); }
+.vx-install-target__section + .vx-install-target__section { margin-top: var(--space-5); }
+.vx-install-target__section h3,
+.vx-install-target__section summary {
+  margin: 0 0 var(--space-3);
+  color: var(--text-secondary);
+  font: var(--type-label);
+}
+.vx-install-target__section summary { display: flex; align-items: center; gap: var(--space-1); cursor: pointer; list-style: none; }
+.vx-install-target__section summary::-webkit-details-marker { display: none; }
+.vx-install-target__section summary > svg { flex: 0 0 auto; transition: transform var(--duration-fast) var(--ease-out); }
+.vx-install-target__section[open] > summary > svg { transform: rotate(90deg); }
+.vx-install-target__rows { display: grid; gap: var(--space-2); }
+.vx-install-target__row {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  width: 100%;
+  padding: var(--space-3) var(--space-4);
+  text-align: start;
+  background: var(--surface-control);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  color: var(--text-primary);
+  transition: background-color var(--duration-fast) var(--ease-out);
+}
+.vx-install-target__row > :is(strong, .vx-install-target__meta, small) { grid-column: 1; }
+.vx-install-target__row:focus-visible { outline-offset: calc(var(--focus-ring-offset) + var(--focus-ring-width)); }
+.vx-install-target__check { grid-column: 2; grid-row: 1 / span 2; color: var(--text-primary); visibility: hidden; }
+.vx-install-target__row[aria-checked="true"] .vx-install-target__check { visibility: visible; }
+.vx-install-target__row[aria-disabled="true"] { color: var(--text-secondary); }
+.vx-install-target__row strong { font: var(--type-section); overflow-wrap: anywhere; }
+.vx-install-target__row span,
+.vx-install-target__row small { font: var(--type-meta); overflow-wrap: anywhere; }
+.vx-install-target__meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2); }
+.vx-install-target__meta > span:last-child { color: var(--text-secondary); }
+.vx-install-target__create { display: grid; gap: var(--space-3); margin-top: var(--space-4); }
+.vx-install-target__folder {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-sunken);
+}
+.vx-install-target__folder-label { display: flex; align-items: center; gap: var(--space-1); color: var(--text-secondary); font: var(--type-meta); }
+.vx-install-target__folder strong { color: var(--text-primary); font: var(--type-body-strong); overflow-wrap: anywhere; }
+.vx-install-target__folder small { color: var(--text-tertiary); font: var(--type-meta); overflow-wrap: anywhere; }
+.vx-install-target__summary,
+.vx-install-target__warning { margin: var(--space-3) 0 0; color: var(--text-secondary); font: var(--type-body); overflow-wrap: anywhere; }
+.vx-install-target__deps { margin: var(--space-3) 0 0; color: var(--text-secondary); font: var(--type-meta); }
+
+/* Project dialog: description above the versions; only the versions block
+   swaps to a skeleton, so its top edge never moves while loading. */
+.vx-project-details__hero {
+  display: grid;
+  grid-template-columns: var(--glyph-lg) minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-4);
+  min-block-size: var(--space-8);
+  margin-block-end: var(--space-3);
+}
+.vx-project-details__art {
+  position: relative;
+  display: grid;
+  place-items: center;
+  inline-size: var(--glyph-lg);
+  block-size: var(--glyph-lg);
+  overflow: hidden;
+  color: var(--text-secondary);
+  border-radius: var(--radius-sm);
+  background: var(--surface-sunken);
+}
+.vx-project-details__art img { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; object-fit: cover; }
 .vx-project-details__identity { min-width: 0; }
 .vx-project-details__author { margin: 0; color: var(--text-primary); font: var(--type-body-strong); overflow-wrap: anywhere; }
 .vx-project-details__downloads { display: flex; align-items: center; gap: var(--space-1); margin: var(--space-1) 0 0; color: var(--text-secondary); font: var(--type-meta); font-variant-numeric: tabular-nums; }
-.vx-project-details__target { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding: var(--space-3) 0 var(--space-4); margin-bottom: var(--space-5); border-bottom: var(--rule); font: var(--type-body); }
-.vx-project-details__target > span { color: var(--text-secondary); }
-.vx-project-details__description { margin: 0 0 var(--space-3); color: var(--text-secondary); font: var(--type-body); overflow-wrap: anywhere; }
+.vx-project-details__description-block { display: grid; justify-items: start; gap: var(--space-1); margin-block-end: var(--space-4); }
+.vx-project-details__description { margin: 0; color: var(--text-secondary); font: var(--type-body); overflow-wrap: anywhere; }
+.vx-project-details__description:not([data-open]) {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+}
+.vx-project-details__description-toggle { margin-inline-start: calc(var(--space-1) * -1); }
+.vx-project-details__error { margin-block-end: var(--space-4); }
 .vx-project-details__section { margin-top: var(--gap-section); }
-.vx-project-details__section h2 { margin: 0 0 var(--space-3); font: var(--type-section); }
-.vx-project-details .vx-resource-row { display: flex; align-items: center; gap: var(--space-4); padding: var(--space-3) 0; border-bottom: var(--rule-dotted); }
-.vx-project-details .vx-resource-row > div { flex: 1 1 auto; min-width: 0; }
-.vx-project-details .vx-resource-row strong { display: block; font: var(--type-body-strong); overflow-wrap: anywhere; }
-.vx-project-details .vx-resource-row small { display: block; margin-top: var(--space-1); color: var(--text-secondary); font: var(--type-meta); overflow-wrap: anywhere; }
-.vx-project-details .vx-resource-row > small { margin: 0; color: var(--text-tertiary); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.vx-project-details .vx-resource-row .vx-project-details__version-meta { display: flex; flex-wrap: wrap; gap: 0 var(--space-3); }
-.vx-project-details__loaders { color: var(--text-tertiary); }
+.vx-project-details__section:first-of-type { margin-top: 0; }
+.vx-project-details__section h3 { margin: 0 0 var(--space-3); color: var(--text-primary); font: var(--type-section); }
 .vx-project-details__notice { margin: 0 0 var(--space-3); color: var(--text-secondary); font: var(--type-meta); }
 .vx-project-details__version-filter { display: flex; align-items: center; gap: var(--space-2); margin: 0 0 var(--space-3); color: var(--text-secondary); font: var(--type-meta); cursor: pointer; }
-.vx-project-details__version-filter input { margin: 0; }
-.vx-project-details .vx-resource-row .vx-project-details__fits { color: var(--text-tertiary); }
-.vx-project-details .vx-resource-row .vx-project-details__fits[data-fits="true"] { color: var(--text-secondary); }
+.vx-project-details__version-filter input { flex: none; margin: 0; }
+.vx-project-details__versions-body { min-width: 0; }
+.vx-project-details .vx-resource-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: var(--space-3);
+  min-block-size: calc(var(--space-7) + var(--space-1));
+  padding-block: var(--space-1);
+  border-bottom: var(--rule-dotted);
+}
+.vx-project-details .vx-resource-row:last-child { border-bottom: 0; }
+.vx-project-details .vx-resource-row > div { min-width: 0; }
+.vx-project-details .vx-resource-row > div > strong { overflow-wrap: anywhere; }
+.vx-project-details__version-copy { display: grid; min-width: 0; }
+.vx-project-details__version-copy strong { overflow: hidden; color: var(--text-primary); font: var(--type-body-strong); text-overflow: ellipsis; white-space: nowrap; }
+.vx-project-details__version-meta { display: flex; flex-wrap: nowrap; gap: 0 var(--space-3); min-width: 0; margin-top: var(--space-half); color: var(--text-secondary); font: var(--type-meta); font-variant-numeric: tabular-nums; }
+.vx-project-details__version-meta > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vx-project-details__date { color: var(--text-tertiary); font: var(--type-meta); white-space: nowrap; }
+.vx-project-details__version-row .vx-button { flex: none; }
 .vx-project-details__version-empty { margin: var(--space-3) 0 0; color: var(--text-secondary); font: var(--type-body); }
-.vx-dependency-kind { display: inline-flex; flex-wrap: wrap; align-items: baseline; flex: 0 0 auto; gap: var(--space-1); color: var(--text-secondary); font: var(--type-meta); }
+.vx-project-details__more { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); padding-top: var(--space-3); }
+.vx-project-details .vx-notice { margin-block-start: var(--space-2); }
+.vx-dependency-kind { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1); color: var(--text-secondary); font: var(--type-meta); }
 .vx-dependency-kind[data-kind="required"] { color: var(--text-primary); }
 .vx-dependency-kind[data-kind="incompatible"] { color: var(--danger); }
-.vx-project-details__more { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); padding-top: var(--space-3); }
-.vx-project-details__more [role="alert"] { margin: 0; color: var(--danger); font: var(--type-meta); }
-@media (hover: hover) and (pointer: fine) {
-  .vx-project-card:not(.is-selected):hover { background: var(--fill-hover); }
-  /* The stretched ::after makes the whole card hover the Details button; the card fill is the
-     hover state, so the button keeps only its text colour change instead of a second pill. */
-  .vx-project-card__details.vx-button--ghost:hover { background: transparent; }
-  .vx-install-target__row:not([aria-disabled="true"]):hover { background: var(--surface-control-hover); }
-}
+
 @media (max-width: 1179px) {
-  .vx-project-card { grid-template-columns: var(--space-7) minmax(0, 1fr) auto; gap: var(--space-3); padding-inline: var(--space-2); }
-  .vx-project-card__art { width: var(--space-7); height: var(--space-7); }
+  .vx-discover-page { --discover-row-block: 120px; --discover-sort-w: 140px; }
+  .vx-project-card__actions { flex-direction: column; align-items: stretch; }
+  .vx-project-card__actions .vx-button { inline-size: 100%; }
 }
 }
+
 @layer overrides {
 /* WP-FX4 (Trap 3): scroll timelines ignore a global duration reset. */
 [data-reduced-motion="true"] .vx-project-card,
@@ -159,6 +543,6 @@
 }
 @media (forced-colors: active) {
   .vx-project-card { animation: none; }
-  .vx-discover-search:has(input:focus-visible) { outline-color: Highlight; }
+  .vx-discover-bound { border-color: CanvasText; }
 }
 }

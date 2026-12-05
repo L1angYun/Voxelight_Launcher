@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { command, type ResourceProject } from "../../lib/launcher";
+import { command, type Instance, type ResourceProject } from "../../lib/launcher";
 import { useDiscover } from "./useDiscover";
 import type { ResourceProjectDetails, ResourceVersion, ResourceVersionPage } from "./types";
 
@@ -16,6 +16,7 @@ const second: ResourceProject = { ...project, project_id: "second-mod", title: "
 const fresh: ResourceProject = { ...project, project_id: "fresh-mod", title: "Fresh mod" };
 const more: ResourceProject = { ...project, project_id: "more-mod", title: "More mod" };
 let current: ReturnType<typeof useDiscover>;
+let options: Parameters<typeof useDiscover>[0];
 let root: Root;
 let container: HTMLDivElement;
 const searchMock = vi.fn<(name: string, args: Record<string, unknown>) => Promise<Page>>();
@@ -30,7 +31,7 @@ function version(id: string): ResourceVersion {
 function projectDetails(project: ResourceProject, versions: ResourceVersion[], hasMoreVersions = false): ResourceProjectDetails {
   return { project, versions, dependencies: [], hasMoreVersions };
 }
-function Harness() { current = useDiscover(); return null; }
+function Harness() { current = useDiscover(options); return null; }
 function deferredPage() {
   let resolve!: (value: Page) => void;
   let reject!: (cause: unknown) => void;
@@ -55,6 +56,7 @@ function lastSearch() {
 }
 
 beforeEach(() => {
+  options = {};
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   searchMock.mockReset().mockResolvedValue(page([project], 1));
   detailsMock.mockReset().mockResolvedValue(projectDetails(project, [version("v1")]));
@@ -81,7 +83,7 @@ it("searches the first page with the active sort and bounded page size", async (
   expect(current.resources).toEqual([project]);
   expect(lastSearch()).toEqual(["search_modrinth", expect.objectContaining({
     query: "", resourceType: "mod", gameVersion: "1.21.1", loader: "fabric",
-    offset: 0, limit: 24, sort: "relevance",
+    offset: 0, limit: 20, sort: "relevance",
   })]);
 });
 
@@ -97,7 +99,7 @@ it("appends the next page, updates the total, and hides load more at the end", a
   expect(current.resources).toEqual([project, second, fresh, more]);
   expect(current.total).toBe(4);
   expect(current.hasMore).toBe(false);
-  expect(lastSearch()).toEqual(["search_modrinth", expect.objectContaining({ offset: 2, limit: 24, sort: "relevance" })]);
+  expect(lastSearch()).toEqual(["search_modrinth", expect.objectContaining({ offset: 2, limit: 20, sort: "relevance" })]);
 });
 
 it("uses the next card as the focus target after appending", async () => {
@@ -268,10 +270,10 @@ it("uses the raw source offset and drops projects that are already shown", async
   await act(async () => { await current.loadMore(); });
   expect(current.resources.map(item => item.project_id)).toEqual(["old-mod", "second-mod", "fresh-mod"]);
   expect(current.focusId).toBe("fresh-mod");
-  expect(lastSearch()).toEqual(["search_modrinth", expect.objectContaining({ offset: 3, limit: 24 })]);
+  expect(lastSearch()).toEqual(["search_modrinth", expect.objectContaining({ offset: 3, limit: 20 })]);
 
   await act(async () => { await current.loadMore(); });
-  expect(lastSearch()).toEqual(["search_modrinth", expect.objectContaining({ offset: 5, limit: 24 })]);
+  expect(lastSearch()).toEqual(["search_modrinth", expect.objectContaining({ offset: 5, limit: 20 })]);
 });
 
 it("stops at the 10000 result window and requests only the remaining rows", async () => {
@@ -385,4 +387,51 @@ it("does not filter modpacks by the target instance's game version", async () =>
   await flush();
   const [, args] = lastSearch()!;
   expect(args).toEqual(expect.objectContaining({ resourceType: "modpack", gameVersion: undefined, loader: undefined }));
+});
+
+it("unlocks the game version and loader filters and applies each to a fresh first page", async () => {
+  await render();
+  await act(async () => current.setMatchInstance(false));
+  await flush();
+  expect(current.gameVersion).toBe("1.21.1");
+  expect(current.loader).toBe("fabric");
+  expect(lastSearch()).toEqual(["search_modrinth", expect.objectContaining({ gameVersion: "1.21.1", loader: "fabric", offset: 0 })]);
+  await act(async () => current.setGameVersion("1.20.1"));
+  await flush();
+  expect(lastSearch()).toEqual(["search_modrinth", expect.objectContaining({ gameVersion: "1.20.1", loader: "fabric", offset: 0 })]);
+  await act(async () => current.setLoader("forge"));
+  await flush();
+  expect(lastSearch()).toEqual(["search_modrinth", expect.objectContaining({ gameVersion: "1.20.1", loader: "forge", offset: 0 })]);
+  await act(async () => current.clearFilters());
+  await flush();
+  expect(current.matchInstance).toBe(true);
+  expect(lastSearch()).toEqual(["search_modrinth", expect.objectContaining({ gameVersion: "1.21.1", loader: "fabric", offset: 0 })]);
+});
+
+it("installs a bound instance's row directly and remembers it as added", async () => {
+  options = { boundInstance: {
+    id: "fixture", name: "Fixture", versionId: "1.21.1", gameDirectory: "C:\\Fixture",
+    createdAt: "2026-01-01T00:00:00Z", category: "", notes: "", totalPlayTime: 0,
+    iconPath: null, loader: "fabric", loaderVersion: "0.16.9",
+  } as Instance };
+  const dispatched = vi.mocked(command).getMockImplementation()!;
+  vi.mocked(command).mockImplementation(async (name, args) => {
+    if (name === "resolve_resource_targets") return {
+      projectId: "old-mod", title: "Old mod", projectType: "mod", manifestUnavailable: false,
+      targets: [{ kind: "instance", instanceId: "fixture", versionId: "1.21.1", name: "Fixture",
+        gameVersion: "1.21.1", loader: "fabric", compatible: true }],
+    };
+    if (name === "reserve_resource_task") return "bound-task";
+    if (name === "install_resource") return { name: "Old mod", fileName: "old.jar", path: "fixture/old.jar" };
+    return dispatched(name, args);
+  });
+  await render();
+  expect(current.installingKey).toBeUndefined();
+  await act(async () => { await current.installProject(project); });
+  await flush();
+  expect(command).toHaveBeenCalledWith("install_resource", {
+    projectId: "old-mod", versionId: "1.21.1", instanceId: "fixture", resourceType: "mod", taskId: "bound-task",
+  });
+  expect(current.isInstalled(project)).toBe(true);
+  expect(current.installingKey).toBeUndefined();
 });

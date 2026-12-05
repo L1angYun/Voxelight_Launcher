@@ -420,8 +420,8 @@ function AppShellContent() {
     }
   }
 
-  function onOpenInstance(instanceId: string) {
-    openIntent({ type: "instance", instanceId });
+  function onOpenInstance(instanceId: string, tab?: InstanceDetailRequest["tab"]) {
+    openIntent({ type: "instance", instanceId, tab });
   }
 
   function backFromLayer() {
@@ -582,7 +582,7 @@ function AppShellContent() {
           >
             {page === "home" ? <HomePage returning={hasLeftHome.current} onCommitted={() => setHomeCommitted(true)} onDownloads={() => navigate("downloads", 1)} /> : null}
             {page === "library" ? <LibraryPage {...{ detailRequest, onOpenInstance, onBrowseContent: (id: string) => openIntent({ type: "discover", boundInstanceId: id }) }} navResetTick={navResetTick} onDownloads={() => navigate("downloads", 1)} /> : null}
-            {page === "discover" ? <DiscoverPage {...{ boundInstanceId, onOpenInstance }} onDownloads={() => navigate("downloads", 1)} /> : null}
+            {page === "discover" ? <DiscoverPage {...{ boundInstanceId, onOpenInstance }} onOpenSettings={() => navigate("settings")} onDownloads={() => navigate("downloads", 1)} /> : null}
             {page === "multiplayer" ? <MultiplayerPage /> : null}
             {page === "downloads" ? <DownloadsPage model={downloadTasks} onNavigate={navigate} onFlightArrive={onLibraryArrival} /> : null}
             {page === "accounts" ? <AccountsPage /> : null}

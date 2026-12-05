@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { command, type ResourceProject } from "../../lib/launcher";
+import { command, type Instance, type ResourceProject } from "../../lib/launcher";
 import { useLauncher } from "../../app/controller/LauncherProvider";
 import { normalizeError, type LauncherError } from "../../lib/errors";
 import type { DiscoverType, ResourceContext, ResourceCreateRequest, ResourceInstallResult, ResourceInstanceResult, ResourceProjectDetails, ResourceSource, ResourceTargetFlow, ResourceTargetPlan, ResourceTaskTarget, ResourceVersionPage, TargetRow } from "./types";
@@ -7,7 +7,9 @@ import type { DiscoverType, ResourceContext, ResourceCreateRequest, ResourceInst
 const targetErrors = new Set(["resource.loaderRequired", "resource.noCompatibleVersion", "resource.versionMissing"]);
 
 /** One search request; the backend caps limits at 50. */
-const SEARCH_PAGE_SIZE = 24;
+const SEARCH_PAGE_SIZE = 20;
+/** The row count the results footer offers in "Show 20 more". */
+export const DISCOVER_PAGE_SIZE = SEARCH_PAGE_SIZE;
 /** Both sources index at most this many search results. */
 export const DISCOVER_RESULT_LIMIT = 10_000;
 
@@ -39,13 +41,17 @@ interface DiscoverResult {
   nextOffset?: number;
   hasMore: boolean;
   context?: ResourceContext;
+  /** The game version and loader the source was asked for; the next page uses the same pair. */
+  searchGameVersion?: string;
+  searchLoader?: string;
 }
 
 async function fetchSearchPage(request: {
   source: ResourceSource;
   query: string;
   resourceType: DiscoverType;
-  context?: ResourceContext;
+  gameVersion?: string;
+  loader?: string;
   sort: DiscoverSort;
   offset: number;
   limit: number;
@@ -54,8 +60,8 @@ async function fetchSearchPage(request: {
     query: request.query,
     resourceType: request.resourceType,
     // A modpack brings its own game version and loader; the target instance does not filter it.
-    gameVersion: request.resourceType === "modpack" ? undefined : request.context?.gameVersion,
-    loader: request.resourceType === "mod" ? request.context?.loader ?? undefined : undefined,
+    gameVersion: request.resourceType === "modpack" ? undefined : request.gameVersion,
+    loader: request.resourceType === "mod" ? request.loader : undefined,
     offset: request.offset,
     limit: request.limit,
     sort: request.sort,
@@ -94,8 +100,24 @@ function filePin(flow: ResourceTargetFlow) {
 }
 
 interface DiscoverFeedback { error: LauncherError; kind: "info" | "error"; retry?: () => void }
-export function useDiscover(callbacks: { onNotice?: (code: string, params?: Record<string, unknown>) => void; onFeedback?: (feedback: DiscoverFeedback) => void } = {}) {
+interface DiscoverOptions {
+  onNotice?: (code: string, params?: Record<string, unknown>) => void;
+  onFeedback?: (feedback: DiscoverFeedback) => void;
+  /** Browsing one instance's Content tab: the target is fixed and matching is locked. */
+  boundInstance?: Instance;
+}
+
+const loaderFilterValues = ["vanilla", "fabric", "forge", "neoforge", "quilt"] as const;
+export type DiscoverLoaderFilter = typeof loaderFilterValues[number] | "";
+
+export function useDiscover(callbacks: DiscoverOptions = {}) {
   const { selectedVersionId, selectedInstance, run, reload, selectInstance, selectVersion } = useLauncher();
+  const boundInstance = callbacks.boundInstance;
+  const bound = Boolean(boundInstance);
+  const targetInstance = boundInstance ?? selectedInstance;
+  const targetInstanceId = targetInstance?.id;
+  // A bound instance names its own version profile; otherwise the picker's version wins.
+  const targetVersionId = boundInstance ? boundInstance.versionId : selectedVersionId;
   const [source, updateSource] = useState<ResourceSource>("modrinth");
   const [resourceType, updateResourceType] = useState<DiscoverType>("mod");
   const [query, setQuery] = useState("");
@@ -103,6 +125,9 @@ export function useDiscover(callbacks: { onNotice?: (code: string, params?: Reco
   const [retryNonce, setRetryNonce] = useState(0);
   const [rawSort, updateSort] = useState<DiscoverSort>(DEFAULT_SORT.modrinth);
   const sort = DISCOVER_SORTS[source].includes(rawSort) ? rawSort : DEFAULT_SORT[source];
+  const [matchInstance, updateMatchInstance] = useState(true);
+  const [gameVersion, updateGameVersion] = useState("");
+  const [loader, updateLoader] = useState<DiscoverLoaderFilter>("");
   const [result, setResult] = useState<DiscoverResult>({ key: "", items: [], hasMore: false });
   const [requestState, setRequestState] = useState({ key: "", pending: true, error: "" });
   const [notice, setNotice] = useState("");
@@ -121,6 +146,8 @@ export function useDiscover(callbacks: { onNotice?: (code: string, params?: Reco
   const closeModpack = useCallback(() => setModpack(undefined), []);
   const [targetFlow, setTargetFlow] = useState<ResourceTargetFlow>();
   const [resolvedContext, setResolvedContext] = useState<{ key: string; value?: ResourceContext }>();
+  const [installed, setInstalled] = useState<ReadonlySet<string>>(() => new Set());
+  const [installingKey, setInstallingKey] = useState<string>();
   const searchGeneration = useRef(0);
   const pageGeneration = useRef(0);
   const detailGeneration = useRef(0);
@@ -131,8 +158,11 @@ export function useDiscover(callbacks: { onNotice?: (code: string, params?: Reco
   /** The raw index after the version hits received, not the shown row count. */
   const versionsNextOffset = useRef(0);
   const activeInstall = useRef<InstallRequest>(undefined);
-  const contextKey = JSON.stringify([source, resourceType, search, sort, selectedVersionId, selectedInstance?.id]);
-  const selectionKey = JSON.stringify([selectedVersionId, selectedInstance?.id]);
+  /** Project-level required dependency counts, shared by the install dialog and the details request. */
+  const dependencyCounts = useRef<Map<string, number>>(new Map());
+  const filterKey = bound ? "bound" : matchInstance ? "match" : `${gameVersion}\u0000${loader}`;
+  const contextKey = JSON.stringify([source, resourceType, search, sort, targetVersionId, targetInstanceId, filterKey]);
+  const selectionKey = JSON.stringify([targetVersionId, targetInstanceId]);
   const latestContext = useRef(contextKey);
   latestContext.current = contextKey;
   const blocked = useRef(true);
@@ -144,27 +174,61 @@ export function useDiscover(callbacks: { onNotice?: (code: string, params?: Reco
   const hasMore = result.key === contextKey && result.source === source && result.hasMore;
   const selectedProject = selection?.key === contextKey ? selection.project : undefined;
   const context = resolvedContext?.key === selectionKey ? resolvedContext.value : undefined;
+  const installedKey = useCallback((project: ResourceProject, projectSource: ResourceSource, instanceId?: string) =>
+    `${instanceId ?? ""}:${projectSource}:${project.project_id}`, []);
   function reportFeedback(value: DiscoverFeedback) { setFeedback(value); callbacks.onFeedback?.(value); }
   function reportNotice(code: string, params?: Record<string, unknown>) { setNotice(code); callbacks.onNotice?.(code, params); }
+  function restartSearch() { blocked.current = true; ++targetGeneration.current; ++pageGeneration.current; }
 
   const setSource = useCallback((next: ResourceSource) => {
     if (next !== source) {
-      blocked.current = true; ++targetGeneration.current; ++pageGeneration.current; updateSource(next);
+      restartSearch();
+      updateSource(next);
       updateSort(current => DISCOVER_SORTS[next].includes(current) ? current : DEFAULT_SORT[next]);
     }
   }, [source]);
   const setSort = useCallback((next: DiscoverSort) => {
     if (next !== sort && DISCOVER_SORTS[source].includes(next)) {
-      blocked.current = true; ++targetGeneration.current; ++pageGeneration.current; updateSort(next);
+      restartSearch();
+      updateSort(next);
     }
   }, [sort, source]);
   const setResourceType = useCallback((next: DiscoverType) => {
-    if (next !== resourceType) { blocked.current = true; ++targetGeneration.current; ++pageGeneration.current; updateResourceType(next); }
+    if (next !== resourceType) { restartSearch(); updateResourceType(next); }
   }, [resourceType]);
   const setSearch = useCallback((next: string) => {
-    blocked.current = true; ++targetGeneration.current; ++pageGeneration.current;
+    restartSearch();
     if (next !== search) updateSearch(next); else setRetryNonce(nonce => nonce + 1);
   }, [search]);
+  /** Unlocks the filters and seeds them with the target's resolved values. */
+  const setMatchInstance = useCallback((next: boolean) => {
+    if (next === matchInstance) return;
+    restartSearch();
+    if (!next) {
+      const inherited = (context?.loader ?? "vanilla").toLowerCase();
+      updateGameVersion(context?.gameVersion ?? "");
+      updateLoader((loaderFilterValues as readonly string[]).includes(inherited) ? inherited as DiscoverLoaderFilter : "vanilla");
+    }
+    updateMatchInstance(next);
+  }, [context, matchInstance]);
+  const setGameVersionFilter = useCallback((next: string) => {
+    if (matchInstance && !bound) return;
+    if (next === gameVersion) return;
+    restartSearch();
+    updateGameVersion(next);
+  }, [bound, gameVersion, matchInstance]);
+  const setLoaderFilter = useCallback((next: DiscoverLoaderFilter) => {
+    if (matchInstance && !bound) return;
+    if (next === loader) return;
+    restartSearch();
+    updateLoader(next);
+  }, [bound, loader, matchInstance]);
+  const clearFilters = useCallback(() => {
+    restartSearch();
+    updateMatchInstance(true);
+    updateGameVersion("");
+    updateLoader("");
+  }, []);
   const clearNotice = useCallback(() => setNotice(""), []);
   const clearFeedback = useCallback(() => setFeedback(undefined), []);
   const clearFocus = useCallback(() => setFocusId(undefined), []);
@@ -195,28 +259,38 @@ export function useDiscover(callbacks: { onNotice?: (code: string, params?: Reco
     const current = () => request === searchGeneration.current && latestContext.current === contextKey;
     void (async () => {
       let value: ResourceContext | undefined;
-      if (selectedVersionId) {
-        try { value = await command<ResourceContext>("get_resource_context", { versionId: selectedVersionId, instanceId: selectedInstance?.id }); }
+      if (targetVersionId) {
+        try { value = await command<ResourceContext>("get_resource_context", { versionId: targetVersionId, instanceId: targetInstanceId }); }
         catch { /* A missing target must not block browsing. */ }
       }
       if (!current()) return;
       setResolvedContext({ key: selectionKey, value });
-      const page = await fetchSearchPage({ source, query: search, resourceType, context: value, sort, offset: 0, limit: SEARCH_PAGE_SIZE });
+      // Matching keeps the source query on the target's resolved pair; unlocked filters use their own values.
+      const searchGameVersion = bound || matchInstance ? value?.gameVersion ?? "" : gameVersion;
+      const selectedLoader = bound || matchInstance ? value?.loader ?? "vanilla" : loader;
+      // Vanilla is shown as the target's loader, but it is not a Modrinth facet:
+      // searching for it would return no mods at all. Without the facet the rows
+      // can say which ones need a loader instead.
+      const searchLoader = selectedLoader && selectedLoader.toLowerCase() !== "vanilla" ? selectedLoader : "";
+      const page = await fetchSearchPage({
+        source, query: search, resourceType, sort, offset: 0, limit: SEARCH_PAGE_SIZE,
+        gameVersion: searchGameVersion || undefined,
+        loader: searchLoader || undefined,
+      });
       if (current()) setResult({
         key: contextKey, source, items: page.hits, total: page.totalHits,
         nextOffset: page.nextOffset ?? page.hits.length,
         hasMore: pageHasMore(page, 0, SEARCH_PAGE_SIZE), context: value,
+        searchGameVersion: searchGameVersion || undefined,
+        searchLoader: searchLoader || undefined,
       });
     })().catch(cause => {
-      if (current()) {
-        setResult({ key: contextKey, source, items: [], total: undefined, hasMore: false });
-        setRequestState({ key: contextKey, pending: false, error: normalizeError(cause).code });
-      }
+      if (current()) setRequestState({ key: contextKey, pending: false, error: normalizeError(cause).code });
     }).finally(() => {
       if (current()) { blocked.current = false; setRequestState(current => ({ ...current, pending: false })); }
     });
     return () => { ++searchGeneration.current; ++pageGeneration.current; };
-  }, [closeProject, contextKey, resourceType, retryNonce, search, selectedInstance?.id, selectedVersionId, selectionKey, sort, source]);
+  }, [bound, closeProject, contextKey, gameVersion, loader, matchInstance, resourceType, retryNonce, search, selectionKey, sort, source, targetInstanceId, targetVersionId]);
 
   const loadMore = useCallback(async () => {
     if (loading || loadingMoreRef.current) return;
@@ -230,7 +304,11 @@ export function useDiscover(callbacks: { onNotice?: (code: string, params?: Reco
     setLoadingMore(true);
     setLoadMoreError("");
     try {
-      const page = await fetchSearchPage({ source, query: search, resourceType, context: result.context, sort, offset, limit });
+      const page = await fetchSearchPage({
+        source, query: search, resourceType, sort, offset, limit,
+        gameVersion: result.searchGameVersion,
+        loader: result.searchLoader,
+      });
       if (request !== pageGeneration.current || latestContext.current !== key) return;
       const nextOffset = page.nextOffset ?? offset + page.hits.length;
       const seen = new Set(result.items.map(project => project.project_id));
@@ -263,6 +341,22 @@ export function useDiscover(callbacks: { onNotice?: (code: string, params?: Reco
   const canUseProject = useCallback((project: ResourceProject) => !blocked.current
     && latestContext.current === contextKey && result.key === contextKey && result.items.includes(project), [contextKey, result]);
 
+  const requiredDependencyCount = useCallback(async (project: ResourceProject): Promise<number | undefined> => {
+    const key = `${source}:${project.project_id}`;
+    const cached = dependencyCounts.current.get(key);
+    if (cached !== undefined) return cached;
+    try {
+      const value = await command<ResourceProjectDetails>(source === "modrinth" ? "get_modrinth_project_details" : "get_curseforge_project_details", {
+        projectId: project.project_id, versionId: targetVersionId || undefined, instanceId: targetInstanceId, resourceType,
+      });
+      const count = value.dependencies.filter(dependency => dependency.kind === "required").length;
+      dependencyCounts.current.set(key, count);
+      return count;
+    } catch {
+      return undefined;
+    }
+  }, [resourceType, source, targetInstanceId, targetVersionId]);
+
   const loadProject = useCallback(async (project: ResourceProject) => {
     if (!canUseProject(project)) return;
     ++targetGeneration.current;
@@ -275,20 +369,21 @@ export function useDiscover(callbacks: { onNotice?: (code: string, params?: Reco
     const request = ++detailGeneration.current;
     setDetailsLoading(true);
     try {
-      const result = await command<ResourceProjectDetails>(source === "modrinth" ? "get_modrinth_project_details" : "get_curseforge_project_details", {
-        projectId: project.project_id, versionId: selectedVersionId || undefined, instanceId: selectedInstance?.id, resourceType,
+      const value = await command<ResourceProjectDetails>(source === "modrinth" ? "get_modrinth_project_details" : "get_curseforge_project_details", {
+        projectId: project.project_id, versionId: targetVersionId || undefined, instanceId: targetInstanceId, resourceType,
       });
       if (request === detailGeneration.current && latestContext.current === contextKey) {
-        versionsNextOffset.current = result.versions.length;
-        setDetails(result);
-        setVersionsHasMore(Boolean(result.hasMoreVersions));
+        versionsNextOffset.current = value.versions.length;
+        setDetails(value);
+        setVersionsHasMore(Boolean(value.hasMoreVersions));
+        dependencyCounts.current.set(`${source}:${project.project_id}`, value.dependencies.filter(dependency => dependency.kind === "required").length);
       }
     } catch (cause) {
       if (request === detailGeneration.current && latestContext.current === contextKey) setDetailsError(normalizeError(cause).code);
     } finally {
       if (request === detailGeneration.current && latestContext.current === contextKey) setDetailsLoading(false);
     }
-  }, [canUseProject, contextKey, resourceType, selectedInstance?.id, selectedVersionId, source]);
+  }, [canUseProject, contextKey, resourceType, source, targetInstanceId, targetVersionId]);
 
   const loadMoreVersions = useCallback(async () => {
     if (!selectedProject || !details || !versionsHasMore || versionsLoadingRef.current) return;
@@ -302,7 +397,7 @@ export function useDiscover(callbacks: { onNotice?: (code: string, params?: Reco
     setVersionsError("");
     try {
       const page = await command<ResourceVersionPage>(source === "modrinth" ? "get_modrinth_project_versions" : "get_curseforge_project_versions", {
-        projectId: selectedProject.project_id, versionId: selectedVersionId || undefined, instanceId: selectedInstance?.id, resourceType, offset,
+        projectId: selectedProject.project_id, versionId: targetVersionId || undefined, instanceId: targetInstanceId, resourceType, offset,
       });
       if (request !== detailGeneration.current || token !== versionsGeneration.current || latestContext.current !== key) return;
       const added = page.versions.filter(version => !details.versions.some(shown => shown.id === version.id));
@@ -331,15 +426,25 @@ export function useDiscover(callbacks: { onNotice?: (code: string, params?: Reco
         setVersionsLoading(false);
       }
     }
-  }, [contextKey, details, resourceType, selectedInstance?.id, selectedProject, selectedVersionId, source, versionsHasMore]);
+  }, [contextKey, details, resourceType, selectedProject, source, targetInstanceId, targetVersionId, versionsHasMore]);
 
   async function resolveTargets(flow: ResourceTargetFlow, trySelected: boolean, key = contextKey) {
     const plan = await command<ResourceTargetPlan>("resolve_resource_targets", { ...{ source: flow.source, projectId: flow.project.project_id, resourceType: flow.resourceType }, ...filePin(flow) });
     if (targetGeneration.current !== flow.id || latestContext.current !== key) return;
     const next = { ...flow, plan, status: "choose" as const, open: true, error: undefined };
-    const selected = plan.targets.find(row => row.compatible && row.versionId === selectedVersionId && (row.instanceId ?? undefined) === selectedInstance?.id);
-    if (trySelected && selected && !plan.manualOnly) await executeInstall(next, selected);
-    else setTargetFlow(next);
+    const selected = bound
+      ? plan.targets.find(row => row.compatible && (row.instanceId ?? undefined) === targetInstanceId)
+      : plan.targets.find(row => row.compatible && row.versionId === selectedVersionId && (row.instanceId ?? undefined) === selectedInstance?.id);
+    if (trySelected && selected && !plan.manualOnly) { await executeInstall(next, selected); return; }
+    if (bound && !plan.manualOnly) {
+      // A bound Content tab has no target picker: say why the item cannot go there.
+      reportFeedback({ error: normalizeError({ code: "resource.noCompatibleVersion" }), kind: "error" });
+      setTargetFlow(undefined);
+      return;
+    }
+    const required = await requiredDependencyCount(flow.project);
+    if (targetGeneration.current !== flow.id || latestContext.current !== key) return;
+    setTargetFlow({ ...next, requiredDependencies: required });
   }
 
   function reserveInstall(flow: ResourceTargetFlow, target: ResourceTaskTarget) {
@@ -387,21 +492,28 @@ export function useDiscover(callbacks: { onNotice?: (code: string, params?: Reco
     const pin = filePin(flow);
     const request = reserveInstall(flow, { mode: "existing", versionId: row.versionId, instanceId: row.instanceId ?? undefined, ...pin });
     const flowContext = latestContext.current;
+    const installScope = targetInstanceId ?? "";
+    setInstallingKey(`${flow.source}:${flow.project.project_id}`);
     setTargetFlow(current => current?.id === flow.id ? { ...flow, taskId: undefined, open: current.open && current.status !== "resolving", status: "installing" } : current);
     await run("resource.install", async () => {
       try {
         const taskId = await reservedId(request);
-        const installed = await command<ResourceInstallResult | null>(flow.source === "modrinth" ? "install_resource" : "install_curseforge_resource", {
+        const installedResource = await command<ResourceInstallResult | null>(flow.source === "modrinth" ? "install_resource" : "install_curseforge_resource", {
           projectId: flow.project.project_id, versionId: row.versionId, instanceId: row.instanceId ?? undefined, resourceType: flow.resourceType, taskId, ...pin,
         });
         if (row.instanceId) selectInstance(row.instanceId); else selectVersion(row.versionId);
-        const dependencies = installed?.dependencyCount ?? 0;
-        if (installed?.alreadyInstalled) {
+        setInstalled(current => {
+          const next = new Set(current);
+          next.add(installedKey(flow.project, flow.source, installScope));
+          return next;
+        });
+        const dependencies = installedResource?.dependencyCount ?? 0;
+        if (installedResource?.alreadyInstalled) {
           reportNotice("resourceAlreadyInstalled");
         } else if (dependencies > 0) {
           reportNotice("resourceInstalledWithDependencies", {
             count: dependencies,
-            changed: installed?.changedCount ?? dependencies + 1,
+            changed: installedResource?.changedCount ?? dependencies + 1,
           });
         } else {
           reportNotice("resourceInstalled");
@@ -424,7 +536,10 @@ export function useDiscover(callbacks: { onNotice?: (code: string, params?: Reco
           }
         } else reportFeedback({ error, kind: error.code === "download.cancelled" ? "info" : "error" });
         setTargetFlow(current => current?.id === flow.id && current.status === "installing" ? { ...current, status: "choose" } : current);
-      } finally { if (activeInstall.current === request) activeInstall.current = undefined; }
+      } finally {
+        setInstallingKey(undefined);
+        if (activeInstall.current === request) activeInstall.current = undefined;
+      }
     });
   }
 
@@ -435,8 +550,12 @@ export function useDiscover(callbacks: { onNotice?: (code: string, params?: Reco
       (!/^[1-9]\d*$/.test(pinnedVersionId) || Number(pinnedVersionId) > 0xffff_ffff)) return;
     const flow: ResourceTargetFlow = { id: ++targetGeneration.current, open: true, status: "resolving", source, resourceType, project, pinnedVersionId };
     if (source === "curseforge" && pinnedVersionId === undefined) {
-      if (!selectedVersionId) { setTargetFlow({ ...flow, status: "curseforge", error: normalizeError({ code: "resource.versionMissing" }) }); return; }
-      await executeInstall(flow, { kind: selectedInstance ? "instance" : "version", instanceId: selectedInstance?.id, versionId: selectedVersionId, name: selectedInstance?.name ?? selectedVersionId, gameVersion: context?.gameVersion ?? "", loader: context?.loader ?? null, compatible: true });
+      if (!targetVersionId) { setTargetFlow({ ...flow, status: "curseforge", error: normalizeError({ code: "resource.versionMissing" }) }); return; }
+      await executeInstall(flow, {
+        kind: targetInstance ? "instance" : "version", instanceId: targetInstance?.id,
+        versionId: targetVersionId, name: targetInstance?.name ?? targetVersionId,
+        gameVersion: context?.gameVersion ?? "", loader: context?.loader ?? null, compatible: true,
+      });
       return;
     }
     setTargetFlow(flow);
@@ -449,19 +568,26 @@ export function useDiscover(callbacks: { onNotice?: (code: string, params?: Reco
   async function createAndInstall(creation: ResourceCreateRequest) {
     const flow = targetFlow;
     if (!flow || activeInstall.current) return;
+    const installScope = targetInstanceId ?? "";
     const target = { ...creation, ...filePin(flow) };
     const request = reserveInstall(flow, { mode: "create", ...target });
     setTargetFlow({ ...flow, taskId: undefined, status: "creating", error: undefined });
+    setInstallingKey(`${flow.source}:${flow.project.project_id}`);
     await run("resource.install", async () => {
       try {
         const taskId = await reservedId(request);
-        const result = await command<ResourceInstanceResult>("create_instance_for_resource", { source: flow.source, projectId: flow.project.project_id, resourceType: flow.resourceType, ...target, taskId });
-        await reload(); selectVersion(result.instance.versionId); selectInstance(result.instance.id);
-        const dependencies = result.install?.dependencyCount ?? 0;
+        const value = await command<ResourceInstanceResult>("create_instance_for_resource", { source: flow.source, projectId: flow.project.project_id, resourceType: flow.resourceType, ...target, taskId });
+        await reload(); selectVersion(value.instance.versionId); selectInstance(value.instance.id);
+        setInstalled(current => {
+          const next = new Set(current);
+          next.add(installedKey(flow.project, flow.source, installScope));
+          return next;
+        });
+        const dependencies = value.install?.dependencyCount ?? 0;
         if (dependencies > 0) {
           reportNotice("resourceInstalledNewWithDependencies", {
             count: dependencies,
-            changed: result.install?.changedCount ?? dependencies + 1,
+            changed: value.install?.changedCount ?? dependencies + 1,
           });
         } else {
           reportNotice("resourceInstalledNew");
@@ -493,20 +619,29 @@ export function useDiscover(callbacks: { onNotice?: (code: string, params?: Reco
           reportFeedback({ error, kind: error.code === "download.cancelled" ? "info" : "error" });
           setTargetFlow(current => current?.id === flow.id ? { ...current, status: "choose" } : current);
         }
-      } finally { if (activeInstall.current === request) activeInstall.current = undefined; }
+      } finally {
+        setInstallingKey(undefined);
+        if (activeInstall.current === request) activeInstall.current = undefined;
+      }
     });
   }
 
-  const installed = useCallback(async (versionId: string, instanceId?: string) => {
+  const installedNow = useCallback((project: ResourceProject) =>
+    installed.has(installedKey(project, source, targetInstanceId)), [installed, installedKey, source, targetInstanceId]);
+
+  const completed = useCallback(async (versionId: string, instanceId?: string) => {
     await reload();
     if (instanceId) selectInstance(instanceId); else selectVersion(versionId);
     closeModpack(); reportNotice("instanceInstalled");
   }, [closeModpack, reload, selectInstance, selectVersion]);
 
   return { source, setSource, resourceType, setResourceType, query, setQuery, search, setSearch,
-    sort, setSort, resources, loading, loadingMore, loadMore, loadMoreError, hasMore, total, focusId, clearFocus,
+    sort, setSort, matchInstance, setMatchInstance, gameVersion, setGameVersion: setGameVersionFilter,
+    loader, setLoader: setLoaderFilter, clearFilters,
+    resources, loading, loadingMore, loadMore, loadMoreError, hasMore, total, focusId, clearFocus,
     stale, resultKey: result.key, error, notice, feedback, clearFeedback, context,
     selectedProject, details, detailsLoading, detailsError, versionsHasMore, versionsLoading, versionsError, loadMoreVersions,
     modpack, closeModpack, targetFlow, closeTarget, installInto, createAndInstall, cancelInstall,
-    loadProject, closeProject, installProject, installed, clearNotice };
+    loadProject, closeProject, installProject, installed: completed, clearNotice,
+    installingKey, isInstalled: installedNow };
 }

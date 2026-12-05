@@ -1,6 +1,5 @@
 import { expect, test } from "@playwright/test";
 import { installLauncherFixture } from "./fixtures";
-import { selectValue } from "./select-helpers";
 
 const project = {
   project_id: "sodium",
@@ -36,6 +35,7 @@ function mockRemote(page: import("@playwright/test").Page) {
         }).__appearanceFixtures.calls.push({ name, args });
         return result;
       };
+      if (name === "get_service_status") return record({ curseforgeConfigured: true, microsoftConfigured: false });
       if (name === "get_modrinth_project_details" || name === "get_curseforge_project_details") return record(details);
       if (name === "install_resource" || name === "install_curseforge_resource") return record({ name: "Sodium", fileName: "sodium.jar", path: "fixture/sodium.jar" });
       if (name === "list_modpack_versions") return record([{ id: "pack-1", name: "Pack 1", versionNumber: "1.0", gameVersions: ["1.21.1"], loaders: ["fabric"], datePublished: "2026-01-01" }]);
@@ -63,8 +63,71 @@ test("discovery shows real details, installs into the selected instance, and swi
   const calls = await page.evaluate(() => (window as unknown as { __appearanceFixtures: { calls: { name: string; args?: Record<string, unknown> }[] } }).__appearanceFixtures.calls);
   expect(calls.some((call) => call.name === "install_resource" && call.args?.projectId === "sodium" && call.args?.instanceId === "fixture-world")).toBe(true);
   await page.getByRole("dialog", { name: "Sodium", exact: true }).getByRole("button", { name: "关闭", exact: true }).click();
-  await selectValue(page, "来源", "curseforge");
+  await page.getByRole("button", { name: "CurseForge", exact: true }).click();
   await expect(page.getByText("Sodium", { exact: true }).first()).toBeVisible();
+});
+
+test("results keep the 112/120 row rhythm and start above 320 with no solid primary", async ({ page }) => {
+  await installLauncherFixture(page, {
+    instanceLoader: "fabric",
+    modrinthSearch: { hits: [project], totalHits: 1 },
+  });
+  await mockRemote(page);
+  await page.goto("/");
+  await page.getByRole("button", { name: "探索", exact: true }).click();
+  await expect(page.locator(".vx-project-card")).toHaveCount(1);
+  for (const [width, height, rowHeight] of [[1440, 930, 112], [1050, 720, 120]] as const) {
+    await page.setViewportSize({ width, height });
+    await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+    const geometry = await page.evaluate(() => {
+      const rect = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
+      return {
+        rowTop: rect(".vx-project-card").top,
+        rowHeight: rect(".vx-project-card").height,
+        railWidth: rect(".vx-discover-rail").width,
+        primaries: document.querySelectorAll(".vx-discover-results .vx-button--primary").length,
+      };
+    });
+    expect(geometry.rowTop).toBeLessThanOrEqual(320);
+    expect(Math.abs(geometry.rowHeight - rowHeight)).toBeLessThanOrEqual(2);
+    expect(Math.abs(geometry.railWidth - 248)).toBeLessThanOrEqual(1);
+    expect(geometry.primaries).toBe(0);
+  }
+});
+
+test("a failed search keeps earlier rows and Retry restores results", async ({ page }) => {
+  await installLauncherFixture(page, {
+    instanceLoader: "fabric",
+    modrinthSearch: { hits: [project], totalHits: 1 },
+  });
+  await mockRemote(page);
+  await page.addInitScript(() => {
+    const internals = (window as unknown as {
+      __TAURI_INTERNALS__: { invoke: (name: string, args?: Record<string, unknown>) => Promise<unknown> };
+    }).__TAURI_INTERNALS__;
+    const original = internals.invoke;
+    internals.invoke = (name, args) => {
+      if (name === "search_modrinth" && (window as unknown as { __failDiscoverSearch?: boolean }).__failDiscoverSearch) {
+        return Promise.reject({ code: "discover.modrinthUnreachable" });
+      }
+      return original(name, args);
+    };
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "探索", exact: true }).click();
+  await expect(page.locator('[data-project-id="sodium"]')).toBeVisible();
+  await page.evaluate(() => { (window as unknown as { __failDiscoverSearch?: boolean }).__failDiscoverSearch = true; });
+  // The top bar search (§4.4 line 476) and the Discover toolbar search (§3.5 line 306)
+  // are both named "搜索"; scope the page's fields and submit button to #main-content.
+  await page.locator("#main-content").getByRole("searchbox", { name: "搜索资源" }).fill("iris");
+  await page.locator("#main-content").getByRole("button", { name: "搜索", exact: true }).click();
+  await expect(page.getByText("无法连接 Modrinth，请检查网络后重试。", { exact: true })).toBeVisible();
+  await expect(page.locator('[data-project-id="sodium"]')).toBeVisible();
+  await expect(page.getByText("正在显示之前的结果", { exact: true })).toBeVisible();
+  await page.evaluate(() => { (window as unknown as { __failDiscoverSearch?: boolean }).__failDiscoverSearch = false; });
+  await page.getByRole("button", { name: "重试", exact: true }).click();
+  await expect(page.getByText("正在显示之前的结果", { exact: true })).toHaveCount(0);
+  await expect(page.locator('[data-project-id="sodium"]')).toBeVisible();
 });
 
 test("modpack installation uses the shared create flow", async ({ page }) => {
@@ -76,8 +139,8 @@ test("modpack installation uses the shared create flow", async ({ page }) => {
   await page.goto("/?next-ui");
   await page.getByRole("button", { name: "探索", exact: true }).click();
   await page.getByRole("tab", { name: "整合包", exact: true }).click();
-  // A modpack installs as a new instance, so its card names the pack rather than a target.
-  await page.getByRole("button", { name: /^安装整合包/ }).first().click();
+  // A modpack installs as a new instance, so its row action creates one instead of naming a target.
+  await page.locator('[data-project-id="sodium"] .vx-project-card__actions button').first().click();
   await expect(page.getByRole("dialog")).toBeVisible();
   await expect(page.getByRole("heading", { name: "安装整合包", exact: true })).toBeVisible();
   await expect.poll(async () => {
@@ -110,7 +173,9 @@ test("empty results and remote failure stay distinct", async ({ page }) => {
   await page.getByRole("button", { name: "探索", exact: true }).click();
   await expect(page.getByText("没有找到相关资源", { exact: true })).toBeVisible();
   await page.evaluate(() => { (window as unknown as { __failDiscoverSearch?: boolean }).__failDiscoverSearch = true; });
-  await page.getByRole("searchbox", { name: "搜索资源" }).fill("sodium");
-  await page.getByRole("button", { name: "搜索", exact: true }).click();
+  // The top bar search (§4.4 line 476) and the Discover toolbar search (§3.5 line 306)
+  // are both named "搜索"; scope the page's fields and submit button to #main-content.
+  await page.locator("#main-content").getByRole("searchbox", { name: "搜索资源" }).fill("sodium");
+  await page.locator("#main-content").getByRole("button", { name: "搜索", exact: true }).click();
   await expect(page.getByText("无法连接 Modrinth，请检查网络后重试。", { exact: true })).toBeVisible();
 });

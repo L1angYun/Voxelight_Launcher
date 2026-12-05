@@ -98,5 +98,7 @@ export interface ResourceTargetFlow {
   pinnedVersionId?: string;
   plan?: ResourceTargetPlan;
   taskId?: string;
+  /** Required dependencies the install will also resolve; shown before the primary action. */
+  requiredDependencies?: number;
   error?: LauncherError;
 }
