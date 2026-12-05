@@ -372,14 +372,6 @@
     from { opacity: 0; }
     to { opacity: 1; }
   }
-  /* Library overflow menu: hidden instances live here, not in the folder list. */
-  .vx-library-more { position: relative; }
-  .vx-library-more > summary { display: grid; place-items: center; inline-size: var(--control-sm); block-size: var(--control-sm); border-radius: var(--radius-sm); color: var(--text-secondary); cursor: pointer; list-style: none; }
-  .vx-library-more > summary::-webkit-details-marker { display: none; }
-  .vx-library-more > summary:hover { background: var(--fill-hover); color: var(--text-primary); }
-  .vx-library-more__menu { position: absolute; inset-block-start: calc(100% + var(--space-2)); inset-inline-end: 0; z-index: var(--z-popover); min-inline-size: 14rem; padding: var(--space-1); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); background: var(--surface-overlay); box-shadow: var(--shadow-4); }
-  .vx-library-more__menu button { inline-size: 100%; min-block-size: var(--row-sm); padding: 0 var(--space-3); border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text-primary); font: var(--type-control); text-align: start; cursor: pointer; }
-  .vx-library-more__menu button:hover { background: var(--fill-hover); }
   /* Hidden instances read as one list: dotted rules between rows, no nested boxes. */
   .vx-hidden-instances { display: grid; margin: 0; padding: 0; list-style: none; }
   .vx-hidden-instances li { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); min-block-size: var(--row-lg); border-bottom: var(--rule-dotted); }

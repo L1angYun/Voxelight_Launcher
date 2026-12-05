@@ -18,7 +18,7 @@ function fixtureGuard(t, content, filename = "src/features/demo/Demo.tsx") {
     mkdirSync(dirname(target), { recursive: true });
     writeFileSync(target, text);
   };
-  write("src/components/ui/AnchoredListbox.tsx", '<SelectSurface glass variant="dialog" className="vx-listbox-surface" />');
+  write("src/components/ui/AnchoredListbox.tsx", '<GlassSurface variant="menu" className="vx-listbox-surface vx-overlay-motion" />');
   // The owner guard also requires the translucent control and state fills.
   write("src/design/tokens.css", ":root { --surface-panel: #fff; --surface-control: rgb(255 255 255 / .72); --surface-control-hover: rgb(255 255 255 / .82); --fill-hover: rgb(32 35 40 / .05); --fill-selected: rgb(32 35 40 / .08); --fill-pressed: rgb(32 35 40 / .12); }");
   write(filename, content);

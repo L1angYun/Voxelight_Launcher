@@ -20,7 +20,8 @@ const glassOwners = [
   ".vx-launch-console__folder",
   ".vx-home-animation-selector .vx-select__surface",
   ".vx-listbox-popover > .vx-listbox-surface",
-  ".vx-detail-manage__popover > .vx-detail-manage__menu",
+  ".vx-menu-popover > .vx-menu__surface",
+  ".vx-toast.vx-glass-surface--toast",
 ];
 
 nativeTest.afterEach(async ({ page }, info) => {
@@ -239,7 +240,7 @@ for (const theme of ["dark", "light"] as const) for (const effects of ["full", "
 
     await page.locator('.vx-instance-card[data-instance-id="fixture-world"] .vx-instance-card__select').click();
     await expect(page.locator(".vx-detail-workspace")).toHaveCSS("opacity", "1");
-    await page.locator(".vx-detail-manage > summary").click();
+    await page.locator(".vx-detail-manage").click();
     const manageMenu = page.locator(".vx-detail-manage__popover > .vx-detail-manage__menu");
     const managePopup = await assertPopupMaterial(manageMenu, effects);
     expect(managePopup.stageAncestor, "management glass is portalled beyond the page Backdrop Root").toBeNull();
@@ -255,7 +256,7 @@ for (const theme of ["dark", "light"] as const) for (const effects of ["full", "
     states.push({ state: "toast", matrix: await sample(page, info, "toast") });
     const toastMaterial = await toast.evaluate(element => ({ background: getComputedStyle(element).backgroundColor,
       backdrop: getComputedStyle(element).backdropFilter, glass: element.classList.contains("vx-glass-surface") }));
-    expect(toastMaterial.glass).toBe(false); expect(toastMaterial.backdrop).toBe("none");
+    expect(toastMaterial.glass).toBe(true); expect(toastMaterial.backdrop).toBe("none");
     await writeFile(info.outputPath("material-matrix.json"), JSON.stringify({ theme, effects, launch,
       popups: { homePopup, settingsPopup, createPopup, managePopup }, toastMaterial, states, errors }, null, 2));
     expect(errors).toEqual([]);

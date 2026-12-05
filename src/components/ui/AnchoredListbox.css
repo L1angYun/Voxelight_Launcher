@@ -60,7 +60,8 @@
   font-variant-numeric: tabular-nums;
 }
 .vx-select__chevron, .vx-select__button > svg { color: var(--text-secondary); }
-.vx-listbox-popover {
+.vx-anchored-popup {
+  --overlay-offset: var(--overlay-offset-menu);
   inset: auto;
   z-index: var(--z-popover);
   margin: 0;
@@ -68,27 +69,25 @@
   border: 0;
   overflow: visible;
   background: transparent;
-  isolation: isolate;
   color: var(--text-primary);
   font-family: var(--font-ui);
+  transition: display var(--duration-exit) var(--ease-exit) allow-discrete, overlay var(--duration-exit) var(--ease-exit) allow-discrete;
 }
-.vx-listbox-popover::backdrop { background: transparent; pointer-events: none; }
+.vx-anchored-popup[data-placement="top"] { --overlay-offset: calc(-1 * var(--overlay-offset-menu)); }
+.vx-anchored-popup[data-present="true"] { transition-duration: var(--duration-fast); transition-timing-function: var(--ease-spring-enter); }
+.vx-anchored-popup[data-present="false"] { pointer-events: none; }
+.vx-anchored-popup::backdrop { background: transparent; pointer-events: none; }
+.vx-anchored-popup > .vx-overlay-motion { transform-origin: var(--popup-origin); }
+.vx-anchored-popup__scroll {
+  position: relative;
+  max-block-size: max(0px, calc(var(--popup-max-height) - 2 * var(--space-2) - 2px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
 .vx-listbox-surface.vx-glass-surface {
-  --vx-glass-radius: var(--radius-xl);
-  --vx-lens-shadow: var(--shadow-4);
   --vx-listbox-option-radius: calc(var(--radius-xl) - var(--space-2));
-  padding: var(--space-2);
-  border-radius: var(--radius-xl);
-  opacity: 1;
-  transition: none;
 }
-/* Fade the filter owner itself; its positioning ancestor stays opaque. */
-.vx-listbox-popover[data-animate="true"] > .vx-listbox-surface { transition: opacity var(--duration-spring-enter) var(--ease-spring-enter); }
-.vx-listbox-popover[data-present="false"] > .vx-listbox-surface { opacity: 0; transition-duration: var(--duration-exit); transition-timing-function: var(--ease-exit); }
-@starting-style {
-.vx-listbox-popover[data-animate="true"] > .vx-listbox-surface { opacity: 0; }
-}
-.vx-select__listbox { position: relative; margin: 0; padding: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; list-style: none; }
+.vx-select__listbox { margin: 0; padding: 0; scrollbar-gutter: stable; list-style: none; }
 .vx-select__option {
   display: grid;
   grid-template-columns: minmax(0,1fr) var(--icon-md);

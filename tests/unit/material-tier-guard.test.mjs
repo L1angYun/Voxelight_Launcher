@@ -3,6 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative, sep } from "node:path";
+import { parse } from "postcss";
 import { glassSurfaceOwners } from "../../scripts/glass-surface-owners.mjs";
 const root = process.env.VX_ROOT ?? process.cwd();
 const walk = (dir) => readdirSync(dir).flatMap((name) => {
@@ -20,7 +21,9 @@ const GLASS_OWNERS = new Set([
   "src/features/home/LaunchConsole.tsx:vx-launch-console__selector",
   "src/features/home/LaunchConsole.tsx:vx-launch-console__folder",
   "src/components/ui/AnchoredListbox.tsx:{className}",
-  "src/features/library/InstanceDetailPage.tsx:vx-detail-manage__menu",
+  "src/components/ui/AnchoredListbox.tsx:vx-listbox-surface",
+  "src/components/ui/Menu.tsx:{surfaceClass}",
+  "src/components/ui/ToastProvider.tsx:{className}",
 ]);
 const GLASS_TRIGGERS = new Set(["src/features/home/InstancePicker.tsx", "src/features/home/HomeAnimationSelector.tsx"]);
 
@@ -36,22 +39,25 @@ test("only home chrome selectors opt their trigger into glass", () => {
 
 test("listbox popups are always glass, independent of the trigger material", () => {
   const text = read(join(root, "src/components/ui/AnchoredListbox.tsx"));
-  assert.match(text, /<SelectSurface glass(?:=\{true\})? variant="dialog" className="vx-listbox-surface"/);
+  assert.match(text, /<GlassSurface variant="menu" className="vx-listbox-surface vx-overlay-motion"/);
 });
 
-test("backdrop-filter is declared only by the glass system and the dialog scrim", () => {
+test("backdrop filters belong to the glass system and approved overlays", () => {
   const ALLOWED = new Set(["src/visual/glass/glass.css"]);
   const offenders = [];
   for (const { path, rel } of styles) {
     if (ALLOWED.has(rel)) continue;
-    for (const rule of read(path).matchAll(/([^{}]+)\{([^{}]*)\}/g)) for (const decl of rule[2].matchAll(/(?:-webkit-)?backdrop-filter\s*:\s*([^;]+)/g)) {
-      if (decl[1].trim() === "none") continue;
-      if (
-        rel === "src/design/overlays.css"
-        && /^\.vx-dialog(?:\[open\])?::backdrop$/.test(rule[1].trim())
-      ) continue;
-      offenders.push(`${rel}: ${rule[1].trim()} { backdrop-filter: ${decl[1].trim()} }`);
-    }
+    parse(read(path)).walkDecls(/^(?:-webkit-)?backdrop-filter$/, decl => {
+      if (decl.value === "none") return;
+      const selector = decl.parent.selector;
+      if (rel === "src/design/overlays.css") {
+        if (selector === ".vx-dialog::backdrop" && decl.value === "blur(12px)") return;
+        const frosted = [decl.parent, decl.parent.parent].some(rule =>
+          rule?.type === "rule" && rule.selector.includes('[data-overlay-material="frosted"][data-effects="full"]'));
+        if (frosted && /(?:\.vx-tour__card|\.vx-toast|\.vx-detail-drawer)$/.test(selector)) return;
+      }
+      offenders.push(`${rel}: ${selector} { backdrop-filter: ${decl.value} }`);
+    });
   }
   assert.deepEqual(offenders, []);
 });

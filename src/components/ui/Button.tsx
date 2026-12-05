@@ -46,9 +46,9 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
 });
 
 export const IconButton = forwardRef<HTMLButtonElement, ButtonProps & { label: string; icon: ReactNode }>(
-  function IconButton({ label, icon, ...props }, ref) {
+  function IconButton({ label, icon, title = label, ...props }, ref) {
     return (
-      <Button {...props} className={cn("vx-button--icon", props.className)} ref={ref} variant={props.variant ?? "ghost"} icon={icon} aria-label={label} title={label}>
+      <Button {...props} className={cn("vx-button--icon", props.className)} ref={ref} variant={props.variant ?? "ghost"} icon={icon} aria-label={label} title={title}>
         <span className="sr-only">{label}</span>
       </Button>
     );

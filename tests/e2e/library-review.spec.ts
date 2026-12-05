@@ -157,9 +157,10 @@ for (const width of [1280, 1050]) test(`library commandbar: 38px fields keep 12p
       inner: [...root.querySelectorAll(".vx-library-view > button")].map(read) };
   });
   await writeFile(info.outputPath("toolbar-geometry.json"), JSON.stringify(measured, null, 2));
-  expect(measured.controls).toHaveLength(6);
+  expect(measured.controls).toHaveLength(7);
   for (const control of measured.controls) {
-    expect(control.height, control.className).toBe(38);
+    const overflow = control.className.split(" ").includes("vx-menu__trigger");
+    expect(control.height, control.className).toBe(overflow ? 32 : 38);
     expect(control.radius, control.className).toBe(control.className.split(" ").includes("vx-button") ? "999px" : "12px");
     expect(control.x).toBeGreaterThanOrEqual(0);
     expect(control.right).toBeLessThanOrEqual(width);

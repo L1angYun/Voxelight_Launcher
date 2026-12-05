@@ -397,6 +397,7 @@ export function CreateInstanceDialog({
       open={isOpen}
       onOpenChange={onOpenChange}
       title={title}
+      error={error}
       description={description}
       closeLabel={t("common:actions.close")}
       className="vx-create-dialog"
@@ -414,7 +415,6 @@ export function CreateInstanceDialog({
         idPrefix={`${modeId}-mode`} panelId={`${modeId}-panel`}
         options={[{ value: "version", label: t("library:versionMode") }, { value: "import", label: t("library:importMode") }]} />
         : <p className="vx-create-project">{projectName}</p>}
-      {error ? <p role="alert">{error}</p> : null}
       <SectionPanel selectionKey={mode} className="vx-create-panel" role={!projectName ? "tabpanel" : undefined}
         id={`${modeId}-panel`} aria-labelledby={!projectName ? `${modeId}-mode-${mode}` : undefined}>
       {mode === "version" ? (

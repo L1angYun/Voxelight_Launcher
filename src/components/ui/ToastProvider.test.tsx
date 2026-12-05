@@ -7,7 +7,6 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Dialog } from "./Dialog";
 import { notifyDialogLayer, ToastProvider, useToast } from "./ToastProvider";
-import { MOTION } from "../../design/motion";
 
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 const appearance = vi.hoisted(() => ({ effects: "lite", reducedMotion: true }));
@@ -121,7 +120,8 @@ it("starts a fresh entrance when an existing notification moves into a dialog", 
   await act(async () => {
     flushSync(() => notifyDialogLayer(dialog, true));
     const notification = dialog.querySelector<HTMLElement>(".vx-toast")!;
-    expect(notification.style.opacity).toBe("0");
+    expect(notification.classList.contains("vx-overlay-motion")).toBe(true);
+    expect(notification.dataset.present).toBe("true");
   });
   expect(document.querySelectorAll(".vx-toast")).toHaveLength(1);
   expect(document.activeElement).toBe(node.querySelector("#selected-tab"));
@@ -176,13 +176,14 @@ it("names notification dismissal separately and leaves its hosting dialog open",
   expect(dialog.open).toBe(true);
   expect(dialog.querySelector(".vx-toast")).toBeNull();
 });
-it("drops a Full-tier notification in from under the window chrome", async () => {
+it("marks a Full-tier notification for the shared CSS entrance", async () => {
   appearance.effects = "full"; appearance.reducedMotion = false;
   await act(async () => {
     flushSync(() => node.querySelector<HTMLButtonElement>("#notify")!.click());
     const notification = document.querySelector<HTMLElement>(".vx-toast")!;
-    expect(notification.style.opacity).toBe("0");
-    expect(notification.style.transform).toBe(`translateY(-${MOTION.toast.offset}px)`);
+    expect(notification.classList.contains("vx-overlay-motion")).toBe(true);
+    expect(notification.dataset.present).toBe("true");
+    expect(notification.style.transform).toBe("");
   });
 });
 it("keeps a Lite notification still on entry", async () => {

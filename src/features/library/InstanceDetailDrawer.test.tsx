@@ -452,7 +452,8 @@ describe("InstanceDetailDrawer (FX-14)", () => {
     await render();
     await openCard("alpha");
     const drawer = container.querySelector<HTMLElement>(".vx-detail-drawer")!;
-    const summary = drawer.querySelector<HTMLElement>(".vx-detail-manage summary")!;
+    const summary = drawer.querySelector<HTMLButtonElement>(".vx-detail-manage")!;
+    vi.spyOn(summary, "getBoundingClientRect").mockReturnValue(new DOMRect(900, 160, 38, 38));
 
     await act(async () => summary.click());
     const removeBtn = [...main.querySelectorAll<HTMLButtonElement>(".vx-detail-manage__menu button")]
@@ -539,9 +540,10 @@ describe("InstanceDetailDrawer (FX-14)", () => {
     expect(container.querySelector(".vx-library-page")).not.toBeNull();
 
     // Compare dialog remains outside the inert library stage and works cleanly.
-    const menu = container.querySelector<HTMLDetailsElement>(".vx-library-more")!;
-    menu.open = true;
-    const compareBtn = [...menu.querySelectorAll("button")].find((btn) => btn.textContent?.includes("对比实例"))!;
+    const menu = container.querySelector<HTMLButtonElement>(".vx-library-more")!;
+    vi.spyOn(menu, "getBoundingClientRect").mockReturnValue(new DOMRect(900, 160, 38, 38));
+    await act(async () => menu.click());
+    const compareBtn = [...main.querySelectorAll<HTMLButtonElement>("[role=menuitem]")].find((btn) => btn.textContent?.includes("对比实例"))!;
     await act(async () => compareBtn.click());
     const compareDialog = container.querySelector<HTMLDialogElement>(".vx-compare-dialog")!;
     expect(compareDialog.open).toBe(true);

@@ -12,6 +12,7 @@ import type { AmbientPalette } from "../../design/ambientPresets";
 import { setAmbientBackdrop, useColourSnapshot } from "../../design/colourStore";
 import type { EffectsLevel } from "../../lib/launcher";
 import { getLauncherWindow } from "../../lib/window";
+import { useModalPresence } from "../../app/modalPresence";
 import {
   ambientPeakComposite,
   createAmbientController,
@@ -134,6 +135,7 @@ export function AmbientLayer({
   const [readingPage, setReadingPage] = useState<boolean>(currentPageIsReading);
   const [tokens, setTokens] = useState<AmbientTokens>(() => readAmbientTokens(theme));
 
+  const modalPresent = useModalPresence() > 0;
   const isCanvasMode = enabled && !highContrast && effects === "full" && !reducedMotion;
   const shouldPause =
     !isCanvasMode || customBackgroundActive || gameRunning || quiet || hidden || minimized;
@@ -160,6 +162,7 @@ export function AmbientLayer({
     readingPage,
     isCanvasMode,
     shouldPause,
+    modalPresent,
   });
   latestRef.current = {
     enabled,
@@ -175,6 +178,7 @@ export function AmbientLayer({
     readingPage,
     isCanvasMode,
     shouldPause,
+    modalPresent,
   };
 
   function syncController(controller: AmbientController) {
@@ -204,7 +208,7 @@ export function AmbientLayer({
       if (typeof window !== "undefined") {
         controller.resize(window.innerWidth, window.innerHeight);
       }
-      controller.setPaused(latest.shouldPause);
+      controller.setPaused(latest.shouldPause || latest.modalPresent);
       if (!latest.shouldPause) {
         controller.start();
       } else {
@@ -357,6 +361,12 @@ export function AmbientLayer({
     resolvedPalette[2],
     resolvedPalette[3],
   ]);
+
+  // A modal holds the last painted frame. Keep its palette and canvas
+  // configuration intact so opening and closing do not resample the glass.
+  useEffect(() => {
+    controllerRef.current?.setPaused(latestRef.current.shouldPause || modalPresent);
+  }, [modalPresent]);
 
   if (!enabled || highContrast) {
     return null;

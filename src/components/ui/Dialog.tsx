@@ -2,6 +2,9 @@ import { useCallback, useEffect, useId, useRef, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { X } from "lucide-react";
 import { IconButton } from "./Button";
+import { Notice } from "./Notice";
+import { setDialogPresence } from "../../app/modalPresence";
+import { useOverlayGlass } from "../../visual/glass/glassContext";
 import { cn } from "../../lib/utils";
 import { notifyDialogLayer } from "./ToastProvider";
 import { SelectionProjectionContext } from "./SelectionMark";
@@ -39,6 +42,7 @@ export interface DialogProps {
   closeLabel?: string;
   children?: ReactNode;
   footer?: ReactNode;
+  error?: ReactNode;
   className?: string;
 }
 
@@ -50,10 +54,12 @@ export function Dialog({
   closeLabel,
   children,
   footer,
+  error,
   className,
 }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const { t } = useTranslation();
+  useOverlayGlass(ref, "sheet", open);
   const previousFocus = useRef<HTMLElement | null>(null);
   const titleId = useId();
   const descriptionId = useId();
@@ -83,6 +89,7 @@ export function Dialog({
       previousFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       if (typeof dialog.showModal === "function") dialog.showModal();
       else dialog.setAttribute("open", "");
+      setDialogPresence(dialog, true);
       notifyDialogLayer(dialog, true);
       focusFirst(dialog);
       return;
@@ -93,6 +100,7 @@ export function Dialog({
         dialog.removeAttribute("open");
         dialog.dispatchEvent(new Event("close"));
       }
+      setDialogPresence(dialog, false);
       notifyDialogLayer(dialog, false);
     }
   }, [focusFirst, open]);
@@ -100,7 +108,10 @@ export function Dialog({
   useEffect(() => {
     const dialog = ref.current;
     return () => {
-      if (dialog) notifyDialogLayer(dialog, false);
+      if (dialog) {
+        setDialogPresence(dialog, false, true);
+        notifyDialogLayer(dialog, false);
+      }
       if (dialog?.open && typeof dialog.close === "function") dialog.close();
       if (previousFocus.current?.isConnected) previousFocus.current.focus();
     };
@@ -148,7 +159,7 @@ export function Dialog({
     <SelectionProjectionContext.Provider value={false}>
     <dialog
       ref={ref}
-      className={cn("vx-dialog", className)}
+      className={cn("vx-dialog vx-overlay-motion vx-overlay-surface", className)}
       aria-labelledby={titleId}
       aria-describedby={paragraphIds.length ? paragraphIds.join(" ") : undefined}
       tabIndex={-1}
@@ -160,7 +171,10 @@ export function Dialog({
         // Native close events are queued: StrictMode or a rapid reopen may
         // already have returned this same dialog to the top layer.
         if (ref.current?.open) return;
-        if (ref.current) notifyDialogLayer(ref.current, false);
+        if (ref.current) {
+          setDialogPresence(ref.current, false);
+          notifyDialogLayer(ref.current, false);
+        }
         // The native close already restored focus, or another surface (the
         // first-run tour reopening from this dialog) has claimed it. Only
         // restore when the browser left focus on the body or inside us.
@@ -180,6 +194,7 @@ export function Dialog({
         <IconButton label={closeLabel ?? t("common:a11y.closeDialog")} icon={<X size={18} />} data-dialog-close="true" onClick={() => onOpenChange(false)} />
       </div>
       {children != null ? <div className="vx-dialog__body">{children}</div> : null}
+      {error ? <Notice tone="danger" className="vx-dialog__error">{error}</Notice> : null}
       {footer ? <div className="vx-dialog__footer">{footer}</div> : null}
     </dialog>
     </SelectionProjectionContext.Provider>

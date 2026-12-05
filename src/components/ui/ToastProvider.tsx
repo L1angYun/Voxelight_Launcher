@@ -1,11 +1,13 @@
-import { createContext, forwardRef, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import { useTranslation } from "react-i18next";
 import { CircleAlert, CircleCheck, Info, TriangleAlert, X } from "lucide-react";
 import { Button, IconButton } from "./Button";
 import { ICON } from "../../design/icons";
-import { motionDuration, MOTION, type MotionTier } from "../../design/motion";
+import { MOTION } from "../../design/motion";
+import { GlassSurface } from "../../visual/glass/GlassSystem";
+import { useGlassProviderAvailable } from "../../visual/glass/glassContext";
+import { afterOverlayExit } from "../../app/modalPresence";
 import { useMotionTier } from "../../design/useMotionTier";
 
 export type ToastKind = "info" | "success" | "warning" | "error";
@@ -20,30 +22,39 @@ export function notifyDialogLayer(dialog: HTMLDialogElement, open: boolean) {
   document.dispatchEvent(new CustomEvent(layerEvent, { detail: { dialog, open } }));
 }
 
-const Notification = forwardRef<HTMLDivElement, {
-  toast: ToastEntry; tier: MotionTier; dismissLabel: string; dismiss: (id?: string, revision?: number) => void;
-}>(function Notification({ toast, tier, dismissLabel, dismiss }, ref) {
-  const present = useIsPresent();
+function Notification({ toast, present, dismissLabel, dismiss }: {
+  toast: ToastEntry; present: boolean; dismissLabel: string; dismiss: (id?: string, revision?: number) => void;
+}) {
+  const glass = useGlassProviderAvailable();
   const kind = toast.kind ?? "info";
   const KindIcon = TOAST_ICONS[kind];
-  return <motion.div ref={ref} className={`vx-toast vx-toast--${kind}`}
-    role={present ? kind === "error" ? "alert" : "status" : undefined} aria-atomic="true"
-    inert={!present || undefined} aria-hidden={!present || undefined}
-    initial={{ opacity: 0, transform: tier === "full" ? `translateY(-${MOTION.toast.offset}px)` : "none" }}
-    animate={{ opacity: 1, transform: "none" }}
-    exit={{ opacity: 0, transform: tier === "full" ? `translateY(-${MOTION.toast.offset}px)` : "none",
-      transition: { duration: motionDuration(tier, "exit"), ease: MOTION.easeExit } }}
-    transition={{ duration: motionDuration(tier, "enter"), ease: MOTION.ease }}>
+  const className = `vx-toast vx-toast--${kind} vx-overlay-motion`;
+  const attributes = {
+    role: present ? kind === "error" ? "alert" : "status" : undefined,
+    "aria-atomic": true,
+    "aria-hidden": !present || undefined,
+    inert: !present || undefined,
+    "data-present": present,
+  };
+  const content = <>
     <span className="vx-toast__icon" aria-hidden="true"><KindIcon size={ICON.md} /></span>
-    <span className="vx-toast__body">{toast.message}</span>{toast.action ? <Button size="sm" variant="ghost" disabled={!present} onClick={() => { dismiss(toast.id, toast.revision); toast.action?.onClick(); }}>{toast.action.label}</Button> : null}<IconButton label={dismissLabel} icon={<X size={ICON.md} />} disabled={!present}
+    <span className="vx-toast__body">{toast.message}</span>
+    {toast.action ? <Button size="sm" variant="ghost" disabled={!present}
+      onClick={() => { dismiss(toast.id, toast.revision); toast.action?.onClick(); }}>{toast.action.label}</Button> : null}
+    <IconButton label={dismissLabel} icon={<X size={ICON.md} />} disabled={!present}
       onClick={() => dismiss(toast.id, toast.revision)} />
-  </motion.div>;
-});
+  </>;
+  return glass
+    ? <GlassSurface variant="toast" overlayRim className={className} {...attributes}>{content}</GlassSurface>
+    : <div className={className} {...attributes}>{content}</div>;
+}
 
 export function ToastProvider({ children }: { children?: ReactNode }) {
   const { t } = useTranslation();
   const { tier } = useMotionTier();
-  const [toast, setToast] = useState<ToastEntry | null>(null);
+  const [{ toast, leaving }, setToasts] = useState<{ toast: ToastEntry | null; leaving: ToastEntry | null }>({
+    toast: null, leaving: null,
+  });
   const [host, setHost] = useState<{ element: HTMLElement; id: number } | null>(null);
   const root = useRef<HTMLDivElement>(null);
   const serial = useRef(0);
@@ -53,18 +64,34 @@ export function ToastProvider({ children }: { children?: ReactNode }) {
   const notify = useCallback((next: ToastMessage) => {
     // Revisions renew the dwell timer; a logical notification keeps its DOM and focus.
     const revision = ++serial.current;
-    setToast({ ...next, id: next.id ?? `toast-${revision}`, revision });
+    const entry = { ...next, id: next.id ?? `toast-${revision}`, revision };
+    current.current = entry;
+    setToasts(previous => ({
+      toast: entry,
+      leaving: previous.toast && previous.toast.id !== entry.id ? previous.toast
+        : previous.leaving?.id !== entry.id ? previous.leaving : null,
+    }));
   }, []);
   const dismiss = useCallback((id?: string, revision?: number) => {
     const active = current.current;
     if ((id && active?.id !== id) || (revision !== undefined && active?.revision !== revision)) return;
-    setToast(null); active?.onDismiss?.();
+    if (!active) return;
+    current.current = null;
+    setToasts({ toast: null, leaving: active });
+    active.onDismiss?.();
   }, []);
   useEffect(() => {
     if (!toast) return;
     const timer = setTimeout(() => dismiss(toast.id, toast.revision), toast.kind === "error" ? MOTION.toast.errorDwellMs : MOTION.toast.dwellMs);
     return () => clearTimeout(timer);
   }, [dismiss, toast]);
+  useLayoutEffect(() => {
+    if (!leaving || !host) return;
+    const departing = host.element.querySelector<HTMLElement>(".vx-toast[data-present='false']") ?? host.element;
+    return afterOverlayExit(departing, () => {
+      setToasts(previous => previous.leaving === leaving ? { ...previous, leaving: null } : previous);
+    }, tier === "none" ? 0 : undefined);
+  }, [host, leaving, tier]);
   useLayoutEffect(() => {
     const layers: HTMLDialogElement[] = [...document.querySelectorAll<HTMLDialogElement>("dialog[open]")];
     const update = (event?: Event) => {
@@ -85,9 +112,9 @@ export function ToastProvider({ children }: { children?: ReactNode }) {
     return () => document.removeEventListener(layerEvent, update);
   }, []);
   return <ToastContext.Provider value={{ notify, dismiss }}>{children}<div ref={root} className="vx-toast-root" />
-    {host ? createPortal(<div className="vx-toast-host" data-no-world-hover><AnimatePresence mode="popLayout" anchorX="right" anchorY="top">
-      {toast ? <Notification key={`${host.id}:${toast.id}`} toast={toast} tier={tier} dismiss={dismiss}
-        dismissLabel={t("common:a11y.dismissNotification")} /> : null}
-    </AnimatePresence></div>, host.element) : null}
+    {host ? createPortal(<div className="vx-toast-host" data-no-world-hover>
+      {[leaving, toast].map(entry => entry ? <Notification key={`${host.id}:${entry.id}`} toast={entry}
+        present={entry === toast} dismiss={dismiss} dismissLabel={t("common:a11y.dismissNotification")} /> : null)}
+    </div>, host.element) : null}
   </ToastContext.Provider>;
 }

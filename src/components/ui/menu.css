@@ -1,0 +1,23 @@
+@layer primitives {
+.vx-menu__trigger.vx-button--icon { flex: none; border-radius: var(--radius-pill); }
+.vx-menu__trigger .vx-button__icon > svg { inline-size: var(--icon-md); block-size: var(--icon-md); }
+.vx-menu {
+  display: grid;
+  --menu-item-radius: calc(var(--radius-xl) - var(--space-2));
+}
+.vx-menu__item {
+  min-inline-size: 0;
+  min-block-size: var(--row-sm);
+  padding-inline: var(--space-3);
+  border-radius: var(--menu-item-radius);
+  color: var(--text-primary);
+  font: var(--type-control);
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.vx-menu__item:is(:hover, :focus-visible) { background: var(--fill-hover); }
+.vx-menu__item:focus-visible { outline-offset: var(--focus-ring-offset-inset); }
+.vx-menu__item[data-tone="danger"] { color: var(--danger); }
+.vx-menu__item[data-tone="danger"]:is(:hover, :focus-visible) { background: var(--danger-soft); }
+.vx-menu__item:disabled { opacity: var(--opacity-disabled); }
+}

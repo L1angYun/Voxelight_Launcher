@@ -192,8 +192,8 @@ describe("InstancePicker", () => {
     expect(Number.parseFloat(popup.style.left)).toBeGreaterThanOrEqual(16);
     expect(Number.parseFloat(popup.style.left) + Number.parseFloat(popup.style.width)).toBeLessThanOrEqual(1034);
     expect(Number.parseFloat(popup.style.top)).toBeGreaterThanOrEqual(16);
-    expect(Number.parseFloat(popup.style.top) + Number.parseFloat(popup.style.maxHeight)).toBeLessThanOrEqual(704);
-    expect(Number.parseFloat(listbox()!.style.maxHeight)).toBeLessThan(40 * 60);
+    expect(Number.parseFloat(popup.style.top) + Number.parseFloat(popup.style.getPropertyValue("--popup-max-height"))).toBeLessThanOrEqual(704);
+    expect(listbox()!.classList.contains("vx-anchored-popup__scroll")).toBe(true);
   });
 
   it("repositions on viewport changes and closes without focusing when the anchor scrolls away", async () => {
@@ -220,7 +220,7 @@ describe("InstancePicker", () => {
       return this.getAttribute("role") === "option" ? 60 : 0;
     });
     vi.spyOn(Element.prototype, "clientHeight", "get").mockImplementation(function (this: HTMLElement) {
-      return this.getAttribute("role") === "listbox" ? Number.parseFloat(this.style.maxHeight) : 0;
+      return this.getAttribute("role") === "listbox" ? Number.parseFloat(this.closest<HTMLElement>("[popover]")!.style.getPropertyValue("--popup-max-height")) - 18 : 0;
     });
     await render(Array.from({ length: 40 }, (_, index) => instance(String(index), `World ${index}`)), "39");
     await press("ArrowDown");
@@ -235,6 +235,7 @@ describe("InstancePicker", () => {
 
   it("commits immediately and makes exiting pointer options inert before their transition finishes", async () => {
     mockEffects = "full";
+    vi.useFakeTimers();
     await render();
     await act(async () => trigger().dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 })));
     const option = listbox()!.querySelector<HTMLElement>('[data-instance-id="beta"]')!;
@@ -243,12 +244,14 @@ describe("InstancePicker", () => {
       expect(onSelect).toHaveBeenCalledExactlyOnceWith("beta");
       expect(trigger().getAttribute("aria-expanded")).toBe("false");
       expect(listbox()).toBeNull();
-      // Inspect the exit commit before the test MotionConfig completes it.
+      // Inspect the exit commit while the CSS surface is still mounted.
       const exiting = document.querySelector(".vx-instance-picker__popover");
       expect(exiting?.getAttribute("aria-hidden")).toBe("true");
       expect(exiting?.hasAttribute("inert")).toBe(true);
     });
+    await act(async () => vi.advanceTimersByTimeAsync(80));
     expect(document.querySelector(".vx-instance-picker__popover")).toBeNull();
+    vi.useRealTimers();
   });
 
   it("keeps the glass positioning ancestor opaque throughout a pointer entrance", async () => {

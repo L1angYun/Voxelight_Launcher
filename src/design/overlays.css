@@ -1,9 +1,44 @@
 /* Overlay primitives: the dialog and the toast. They sit in the primitives
    layer (not base), so the dialog heading and toast bar win over page-level
    heading rules by specificity instead of by mount position. */
+@layer tokens {
+  :root {
+    --overlay-popup-max-height: 360px;
+    --overlay-toast-stripe: 3px;
+  }
+}
 @layer primitives {
+/* Opacity and displacement share the same clock, including interrupted exits. */
+.vx-overlay-motion {
+  --overlay-tucked: translateY(var(--overlay-offset)) scale(var(--overlay-scale));
+  --duration-overlay: var(--duration-exit);
+  --ease-overlay: var(--ease-exit);
+  opacity: 0;
+  transform: var(--overlay-tucked);
+  transition:
+    opacity var(--duration-overlay) var(--ease-overlay),
+    transform var(--duration-overlay) var(--ease-overlay),
+    display var(--duration-overlay) var(--ease-overlay) allow-discrete,
+    overlay var(--duration-overlay) var(--ease-overlay) allow-discrete;
+}
+.vx-overlay-motion:is([open], [data-present="true"]),
+.vx-anchored-popup[data-present="true"] > .vx-overlay-motion {
+  --duration-overlay: var(--duration-fast);
+  --ease-overlay: var(--ease-spring-enter);
+  opacity: 1;
+  transform: none;
+}
+@starting-style {
+  .vx-overlay-motion:is([open], [data-present="true"]),
+  .vx-anchored-popup[data-present="true"] > .vx-overlay-motion {
+    opacity: 0;
+    transform: var(--overlay-tucked);
+  }
+}
+:root:is([data-motion-tier="fade"], [data-motion-tier="none"]) .vx-overlay-motion {
+  --overlay-tucked: none;
+}
 .vx-dialog {
-  --dialog-tucked: translateY(var(--overlay-offset)) scale(var(--overlay-scale));
   width: min(var(--dialog-width), calc(100vw - var(--space-6)));
   max-height: min(760px, calc(100vh - var(--space-7)));
   padding: var(--space-5);
@@ -12,26 +47,25 @@
   background: var(--surface-overlay);
   color: var(--text-primary);
   box-shadow: var(--shadow-5);
-  opacity: 0;
-  transform: var(--dialog-tucked);
-  transition: opacity var(--duration-exit) var(--ease-exit), transform var(--duration-exit) var(--ease-exit), display var(--duration-exit) var(--ease-exit) allow-discrete, overlay var(--duration-exit) var(--ease-exit) allow-discrete;
 }
-.vx-dialog[open] { opacity: 1; transform: none; transition-duration: var(--duration-normal); transition-timing-function: var(--ease-out); }
 .vx-dialog::backdrop {
-  /* The resting scrim owns the blur; only its opacity animates, so Chromium
-     never drops the blur on the first exit frame. */
+  /* Only the scrim blurs the world behind a native dialog. */
   background: var(--scrim-soft);
   backdrop-filter: blur(12px);
   opacity: 0;
-  transition: opacity var(--duration-exit) var(--ease-exit), display var(--duration-exit) var(--ease-exit) allow-discrete, overlay var(--duration-exit) var(--ease-exit) allow-discrete;
+  transition:
+    opacity var(--duration-exit) var(--ease-exit),
+    display var(--duration-exit) var(--ease-exit) allow-discrete,
+    overlay var(--duration-exit) var(--ease-exit) allow-discrete;
 }
-.vx-dialog[open]::backdrop { opacity: 1; transition-duration: var(--duration-normal); transition-timing-function: var(--ease-out); }
+.vx-dialog[open]::backdrop {
+  opacity: 1;
+  transition-duration: var(--duration-fast);
+  transition-timing-function: var(--ease-spring-enter);
+}
 @starting-style {
-  .vx-dialog[open] { opacity: 0; transform: var(--dialog-tucked); }
   .vx-dialog[open]::backdrop { opacity: 0; }
 }
-/* The fade tier keeps the dialog in place and only fades it. */
-:root[data-motion-tier="fade"] .vx-dialog { --dialog-tucked: none; }
 .vx-dialog__header { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-4); }
 /* Two classes keep the dialog title at the title step wherever the dialog is
    mounted, including inside a page shell that sizes its own h2 headings. */
@@ -47,13 +81,22 @@
   margin-block-start: calc((var(--lh-title) - var(--control-sm)) / 2);
 }
 .vx-dialog__body { margin-top: var(--gap-group); overflow: auto; }
+.vx-dialog__error { margin-block-start: var(--gap-related); }
 .vx-dialog__footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-2); margin-top: var(--space-5); }
 
 .vx-toast-host { position: fixed; z-index: var(--z-toast); top: calc(var(--shell-height) + var(--space-3)); right: var(--space-5); bottom: auto; max-width: calc(100vw - var(--space-7)); pointer-events: none; }
 /* Over a dialog or drawer the top right holds its close button, so toasts there sit bottom right. */
 dialog .vx-toast-host { top: auto; bottom: var(--space-5); }
 .vx-toast-host .vx-toast { pointer-events: auto; }
-/* Floating E3 notification: 3px semantic starter bar + 16px semantic icon. */
+/* Keep a departing toast at the host corner while a replacement enters. */
+.vx-toast-host > .vx-toast[data-present="false"] {
+  position: absolute;
+  inset: 0 0 auto auto;
+  width: max-content;
+  pointer-events: none;
+}
+dialog .vx-toast-host > .vx-toast[data-present="false"] { inset-block: auto 0; }
+/* Floating E3 notification: semantic starter bar and icon. */
 .vx-toast {
   display: flex;
   align-items: center;
@@ -61,7 +104,7 @@ dialog .vx-toast-host { top: auto; bottom: var(--space-5); }
   max-width: min(520px, calc(100vw - var(--space-6)));
   padding: var(--space-3) var(--space-4);
   border: 1px solid var(--border-subtle);
-  border-inline-start: 3px solid var(--info);
+  border-inline-start: var(--overlay-toast-stripe) solid var(--info);
   border-radius: var(--radius-md);
   background: var(--surface-overlay);
   color: var(--text-primary);
@@ -80,4 +123,69 @@ dialog .vx-toast-host { top: auto; bottom: var(--space-5); }
 .vx-toast__body { flex: 1 1 auto; min-width: 0; color: var(--text-primary); overflow-wrap: anywhere; }
 /* The legacy ToastRegion renders an unclassed message span; keep it flexible. */
 .vx-toast > span:not([class]) { flex: 1 1 auto; min-width: 0; }
+}
+
+@layer overrides {
+:root .vx-toast.vx-glass-surface {
+  border-color: var(--border-subtle);
+  border-inline-start-width: var(--overlay-toast-stripe);
+  border-inline-start-color: var(--toast-stripe, var(--info));
+  background: var(--surface-overlay);
+  box-shadow: var(--shadow-3);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+.vx-toast.vx-glass-surface::before { display: none; }
+.vx-toast--success { --toast-stripe: var(--success); }
+.vx-toast--warning { --toast-stripe: var(--warning); }
+.vx-toast--error { --toast-stripe: var(--danger); }
+
+:root[data-overlay-material="frosted"] :is(.vx-overlay-surface, .vx-toast, .vx-detail-drawer) {
+  --overlay-rim-color: color-mix(in oklab, var(--accent-indicator) 54%, var(--vx-overlay-rim-tint, var(--accent-indicator)));
+  --edge-overlay-rim: inset 0 1px 0 color-mix(in oklab, var(--overlay-rim-color) 58%, transparent), var(--glass-rim-inner);
+}
+@media (prefers-reduced-transparency: no-preference) and (forced-colors: none) {
+  :root[data-overlay-material="frosted"][data-effects="full"]:where(:not([data-reduced-transparency="true"], [data-high-contrast="true"])) {
+    --overlay-text-tertiary: color-mix(in oklab, var(--text-tertiary) 20%, var(--text-secondary));
+    & .vx-overlay-surface {
+      background: color-mix(in oklab, var(--surface-overlay) 80%, transparent);
+      border-color: var(--glass-rim-outer);
+      box-shadow: var(--edge-overlay-rim), var(--shadow-5);
+    }
+    /* The tour has no modal scrim of its own. */
+    & .vx-tour__card {
+      background: color-mix(in oklab, var(--surface-overlay) 86%, transparent);
+      backdrop-filter: blur(var(--glass-blur-frosted)) saturate(var(--glass-saturate));
+    }
+    & .vx-toast {
+      --overlay-toast-blur: var(--space-4);
+      --overlay-toast-saturate: 1.4;
+      --overlay-toast-tint: 86%;
+      background: color-mix(in oklab, var(--surface-overlay) var(--overlay-toast-tint), transparent);
+      border-color: var(--glass-rim-outer);
+      border-inline-start-color: var(--toast-stripe, var(--info));
+      box-shadow: var(--edge-overlay-rim), var(--shadow-3);
+      -webkit-backdrop-filter: blur(var(--overlay-toast-blur)) saturate(var(--overlay-toast-saturate));
+      backdrop-filter: blur(var(--overlay-toast-blur)) saturate(var(--overlay-toast-saturate));
+    }
+    & :is(.vx-overlay-surface, .vx-toast, .vx-detail-drawer) {
+      --text-tertiary: var(--overlay-text-tertiary);
+    }
+  }
+}
+}
+@layer overrides {
+  :root[data-overlay-material="frosted"] .vx-detail-drawer {
+    background: var(--surface-overlay);
+  }
+  @media (prefers-reduced-transparency: no-preference) and (forced-colors: none) {
+    :root[data-overlay-material="frosted"][data-effects="full"]:where(:not([data-reduced-transparency="true"], [data-high-contrast="true"])) .vx-detail-drawer {
+      --vx-sheet-tint: max(.8, var(--vx-glass-tint, var(--vx-sheet-min-tint)));
+      background: color-mix(in oklab, var(--surface-overlay) calc(var(--vx-sheet-tint) * 100%), transparent);
+      border-color: var(--glass-rim-outer);
+      border-start-start-radius: var(--vx-sheet-radius);
+      box-shadow: var(--edge-overlay-rim), var(--shadow-overlay-sheet);
+      backdrop-filter: blur(var(--vx-sheet-blur)) saturate(var(--glass-saturate));
+    }
+  }
 }
