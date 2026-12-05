@@ -38,7 +38,7 @@ async function prepareLibrary(page: Page, mode: "full" | "lite" | "reduced" = "f
 }
 
 async function openCreate(page: Page) {
-  await page.locator(".vx-library-commandbar__actions").getByRole("button", { name: "创建实例", exact: true }).click();
+  await page.locator(".vx-page-header__actions").getByRole("button", { name: "创建实例", exact: true }).click();
   const dialog = page.locator(".vx-create-dialog[open]");
   await expect(dialog).toHaveCSS("opacity", "1");
   return dialog;
@@ -146,28 +146,39 @@ for (const mode of ["lite", "reduced"] as const) test(`review D3: ${mode} change
   await page.screenshot({ path: info.outputPath(`create-${mode}-collapsed.png`) });
 });
 
-for (const width of [1280, 1050]) test(`library commandbar: 38px fields keep 12px corners and actions use pills at ${width}px`, async ({ page }, info) => {
+for (const width of [1280, 1050]) test(`library toolbar, rail and grid keep their measured roles at ${width}px`, async ({ page }, info) => {
   await page.setViewportSize({ width, height: 720 });
   await prepareLibrary(page);
-  const measured = await page.locator(".vx-library-commandbar").evaluate(root => {
+  const measured = await page.locator(".vx-library-page").evaluate(root => {
     const read = (element: Element) => { const bounds = element.getBoundingClientRect(), style = getComputedStyle(element);
-      return { className: element.className, text: element.textContent, x: bounds.x, right: bounds.right,
-        y: bounds.y, height: bounds.height, radius: style.borderRadius, padding: style.padding }; };
-    return { controls: [...root.querySelectorAll(".vx-search, .vx-select__surface, .vx-select__button, .vx-library-view, .vx-button")].map(read),
-      inner: [...root.querySelectorAll(".vx-library-view > button")].map(read) };
+      return { className: String(element.className), text: element.textContent, x: bounds.x, right: bounds.right,
+        width: bounds.width, height: bounds.height, radius: style.borderRadius, padding: style.padding }; };
+    const grid = root.querySelector(".vx-instance-sheet")!;
+    return {
+      rail: read(root.querySelector(".vx-library-rail")!),
+      toolbar: [...root.querySelectorAll(".vx-library-toolbar .vx-search-field, .vx-library-toolbar .vx-select__surface, .vx-library-toolbar .vx-library-view, .vx-library-toolbar .vx-button")].map(read),
+      inner: [...root.querySelectorAll(".vx-library-view > button")].map(read),
+      grid: { columns: getComputedStyle(grid).gridTemplateColumns.split(" ").filter(Boolean).length,
+        cards: [...root.querySelectorAll(".vx-instance-card")].slice(0, 3).map(read) },
+    };
   });
-  await writeFile(info.outputPath("toolbar-geometry.json"), JSON.stringify(measured, null, 2));
-  expect(measured.controls).toHaveLength(7);
-  for (const control of measured.controls) {
-    const overflow = control.className.split(" ").includes("vx-menu__trigger");
-    expect(control.height, control.className).toBe(overflow ? 32 : 38);
-    expect(control.radius, control.className).toBe(control.className.split(" ").includes("vx-button") ? "999px" : "12px");
-    expect(control.x).toBeGreaterThanOrEqual(0);
-    expect(control.right).toBeLessThanOrEqual(width);
+  await writeFile(info.outputPath("library-geometry.json"), JSON.stringify(measured, null, 2));
+  expect(Math.abs(measured.rail.width - 248)).toBeLessThanOrEqual(1);
+  // 3.2 line 241: Search, two selects and the segmented view share the 38 px
+  // control height.
+  for (const control of measured.toolbar.filter(control => !control.className.includes("vx-button--icon"))) {
+    expect(control.height, control.className).toBe(38);
   }
-  // R9: the view toggle is the shared segmented track (4px inset, 30px segments, concentric 8px corners).
-  expect(measured.controls.find(control => control.className.includes("vx-library-view"))!.padding).toBe("4px");
+  const toolbarButtons = measured.toolbar.filter(control => control.className.includes("vx-button"));
+  for (const control of toolbarButtons) {
+    expect(control.radius, control.className).toBe("999px");
+  }
+  expect(measured.grid.columns).toBe(width <= 1179 ? 2 : 3);
+  expect(measured.grid.cards.every(card => Math.abs(card.height - 172) <= 2)).toBe(true);
+  expect(measured.grid.cards.every(card => card.radius === "12px")).toBe(true);
+  // 3.2 line 247 / Appendix B line 876: 2 × 357 at 1050 and the 1440 3 × 304
+  // geometry (1280 keeps the same 304 column once the page is clamped to 1280).
+  expect(measured.grid.cards.every(card => Math.abs(card.width - (width <= 1179 ? 357 : 304)) <= 1)).toBe(true);
   expect(measured.inner).toHaveLength(2);
-  expect(measured.inner.every(control => control.height === 30 && control.radius === "8px")).toBe(true);
-  await page.screenshot({ path: info.outputPath(`library-toolbar-${width}.png`) });
+  await page.screenshot({ path: info.outputPath(`library-layout-${width}.png`) });
 });

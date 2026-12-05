@@ -14,14 +14,15 @@ async function openDetail(page: Page, id = "fixture-world") {
 
 /** Computed stroke colours of the newest arc and of an unlit track dot ring. */
 const strokes = (page: Page) => page.evaluate(() => {
-  const arc = document.querySelector<SVGCircleElement>('.vx-instance-rings__arc[data-newest="true"]')!;
-  const track = document.querySelector<SVGCircleElement>(".vx-instance-rings__track")!;
+  const scope = document.querySelector(".vx-detail-workspace") ?? document;
+  const arc = scope.querySelector<SVGCircleElement>('.vx-instance-rings__arc[data-newest="true"]')!;
+  const track = scope.querySelector<SVGCircleElement>(".vx-instance-rings__track")!;
   return { arc: getComputedStyle(arc).stroke, track: getComputedStyle(track).stroke };
 });
 
 test("play rings: a played instance shows one 40 px instrument beside an unchanged playtime line", async ({ page }) => {
   await openDetail(page);
-  const rings = page.getByRole("img", { name: "Played 13 h 0 min in the last 8 weeks", exact: true });
+  const rings = page.locator(".vx-detail-workspace").getByRole("img", { name: "Played 13 h 0 min in the last 8 weeks", exact: true });
   await expect(rings).toBeVisible();
   await expect(rings).toHaveAttribute("title", "Played 13 h 0 min in the last 8 weeks");
   await expect(rings.locator(".vx-instance-rings__track")).toHaveCount(8);
@@ -65,17 +66,18 @@ test("play rings: a played instance shows one 40 px instrument beside an unchang
   await expect(page.locator(".vx-detail-workspace")).toHaveCSS("opacity", "1");
   // FX-14: the instance opens in a drawer with its own h1 over the receding Library h1.
   await expect(page.locator(".vx-detail-drawer").getByRole("heading", { level: 1 })).toContainText("002");
-  await expect(page.locator(".vx-instance-rings")).toHaveCount(0);
+  await expect(page.locator(".vx-detail-workspace .vx-instance-rings")).toHaveCount(0);
 });
 
 test("play rings: the current week draws once and a window refocus never replays it", async ({ page }) => {
   await openDetail(page);
-  const rings = page.locator(".vx-instance-rings");
+  const rings = page.locator(".vx-detail-workspace .vx-instance-rings");
   await expect(rings).toBeVisible();
   // The single draw ends and React drops its flag.
   await expect(rings).not.toHaveAttribute("data-drawing", /.*/);
   const running = () => page.evaluate(() =>
-    document.querySelector<SVGCircleElement>('.vx-instance-rings__arc[data-newest="true"]')!.getAnimations().length);
+    (document.querySelector(".vx-detail-workspace") ?? document)
+      .querySelector<SVGCircleElement>('.vx-instance-rings__arc[data-newest="true"]')!.getAnimations().length);
   expect(await running()).toBe(0);
 
   await page.evaluate(() => window.dispatchEvent(new Event("blur")));
@@ -93,8 +95,8 @@ for (const mode of ["high contrast", "forced colours"] as const) {
     await page.emulateMedia(mode === "high contrast" ? { contrast: "more" } : { forcedColors: "active" });
     await openDetail(page);
     await expect(page.locator("html")).toHaveAttribute("data-high-contrast", "true");
-    await expect(page.locator(".vx-instance-rings")).toBeVisible();
-    await expect(page.locator(".vx-instance-rings")).not.toHaveAttribute("data-drawing", /.*/);
+    await expect(page.locator(".vx-detail-workspace .vx-instance-rings")).toBeVisible();
+    await expect(page.locator(".vx-detail-workspace .vx-instance-rings")).not.toHaveAttribute("data-drawing", /.*/);
     const { arc, track } = await strokes(page);
     expect(arc).not.toBe(track);
     if (mode === "forced colours") {

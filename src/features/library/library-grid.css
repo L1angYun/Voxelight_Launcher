@@ -1,419 +1,391 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 @layer features {
-  .vx-instance-card.is-running .vx-instance-card__state {
-    color: var(--accent-ink);
+  /* The Library is a folder rail plus one card/list column. Feature-local
+     properties hold the measured sizes; spacing, colour, radii, type and motion
+     all come from the shared tokens. */
+  .vx-library-page {
+    /* Spec §2.6 line 174: the reading plane is 1216 wide at 1440 and 1002 at
+       1050 (32 / 24 px gutter). The app scroll container reserves a stable
+       scrollbar gutter, so 100% is 15 px short at 1050; span the window up to
+       the 1280 content max instead. The gutter padding keeps every control
+       clear of the scrollbar. */
+    width: min(100vw, var(--content-max));
+    --vx-library-strip-h: 40px; --vx-library-card-h: 172px; --vx-library-list-h: 64px;
+    --vx-library-empty-h: 360px; --vx-library-folder-icon: 20px;
+    --vx-library-list-loader-w: 120px; --vx-library-list-version-w: 120px;
+    --vx-library-list-playtime-w: 100px; --vx-library-list-date-w: 140px;
+    --vx-library-list-status-w: 40px; --vx-library-select-w: var(--field-width-sm);
   }
-  /* The card's lattice frame draws the ring; the button hands it the halo too. */
-  .vx-instance-card__select:focus-visible {
-    outline: none;
-    --focus-halo-active: var(--shadow-none);
+
+  /* Rail */
+  .vx-library-rail { padding: var(--space-2); min-width: 0; }
+  .vx-library-rail__heading { margin: 0; padding: var(--space-2) var(--space-2) var(--space-3); }
+  .vx-library-folder-list { gap: var(--space-1); }
+  .vx-library-folder { min-block-size: var(--row-lg); }
+  .vx-library-folder .vx-rail-list__button {
+    gap: var(--space-2); padding: var(--space-2); min-block-size: var(--row-lg); color: var(--text-secondary);
   }
-  .vx-instance-card[data-identity-flight] {
-    position: relative;
-    z-index: 2;
+  .vx-library-folder .vx-rail-list__icon {
+    inline-size: var(--vx-library-folder-icon); block-size: var(--vx-library-folder-icon); color: var(--text-tertiary);
   }
-  .vx-instance-card__identity {
-    display: grid;
-    place-items: center;
-    min-width: 0;
-  }
-  .vx-instance-card__technical > span,
-  .vx-instance-card__path-head {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .vx-instance-card__technical > span:first-child,
-  .vx-instance-card__path > svg,
-  .vx-instance-card__playtime svg {
-    flex: none;
-  }
-  .vx-instance-card__runtime {
-    color: var(--text-tertiary);
-  }
-  .vx-instance-card__path > span {
-    overflow: hidden;
-    min-width: 0;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .vx-instance-card__path > time {
-    flex: none;
-    white-space: nowrap;
-  }
-  .vx-instance-card.is-running .vx-instance-card__state::before {
-    width: 6px;
-    height: 6px;
-    flex: none;
-    border-radius: 0;
-    background: currentColor;
-    content: "";
-  }
-  .vx-instance-identity[data-layout-id] {
-    position: relative;
-    z-index: 3;
-  }
-  .vx-inline-notice {
-    margin: 0;
-    color: var(--text-primary);
-    font: var(--type-body);
-  }
-  [data-effects="full"] .vx-instance-card { transition: background-color var(--duration-fast) var(--ease-out); }
-  [data-effects="full"] .vx-instance-card__open { transition: opacity var(--duration-fast) var(--ease-out); }
-  .vx-library-commandbar > .vx-library-folder-select {
-    grid-column: 1 / -1;
-    width: min(360px, 100%);
-    justify-self: start;
-  }
-  .vx-library-commandbar {
-    display: grid;
-    grid-template-columns: minmax(180px, 1fr) auto auto;
-    align-items: center;
-    gap: var(--space-2);
-    min-width: 0;
-    margin: 0 0 var(--space-4);
-    padding: var(--space-2);
-  }
-  /* One focus ring around the whole field, matching Discover's search; the input draws none of its own. */
-  .vx-library-page .vx-search {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-    min-width: 0;
-    block-size: var(--control-md);
-    padding: 0 var(--inset-control);
-    border: 1px solid var(--border-strong);
-    border-radius: var(--radius-md);
-    background: var(--surface-control);
-    color: var(--text-tertiary);
-  }
-  .vx-library-page .vx-search:has(input:focus-visible) {
-    outline: var(--focus-ring);
-    outline-offset: var(--focus-ring-offset);
-    box-shadow: var(--focus-halo);
-    color: var(--accent-ink);
-  }
-  .vx-library-page .vx-search input {
-    width: 100%;
-    min-height: 0;
-    block-size: 100%;
-    padding: 0;
-    border: 0;
-    border-radius: 0;
-    background: transparent;
-    color: var(--text-primary);
-    font: var(--type-control);
-  }
-  .vx-library-page .vx-search input:focus {
-    box-shadow: none;
-    outline: none;
-  }
-  .vx-library-commandbar__tools {
-    display: flex;
-    min-width: 0;
-    align-items: center;
-    gap: var(--space-2);
-  }
-  /* An empty folder hides search, sort and view; the actions keep the right edge. */
-  .vx-library-commandbar__actions {
-    display: flex;
-    grid-column: -2;
-    min-width: 0;
-    align-items: center;
-    gap: var(--space-2);
-  }
-  .vx-library-commandbar[data-empty] > .vx-library-commandbar__tools { justify-self: end; }
-  /* The sort menu matches the 38px search field: its edge is drawn inside, not added. */
-  .vx-library-commandbar .vx-select--flat .vx-select__surface { border: 0; box-shadow: inset 0 0 0 1px var(--border-strong); }
-  .vx-library-commandbar .vx-select--flat:has(.vx-select__button:focus-visible) .vx-select__surface { box-shadow: inset 0 0 0 1px var(--accent-indicator), var(--field-focus), var(--focus-halo-field); }
-  .vx-library-commandbar__tools > .vx-library-sort-select {
-    width: var(--field-width-sm);
-    flex: 0 0 var(--field-width-sm);
-  }
-  .vx-instance-sheet {
-    display: grid;
-    align-items: stretch;
-    grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
-    gap: var(--space-3);
-  }
-  .vx-instance-card__select {
-    position: relative;
-    z-index: 3;
-    display: grid;
-    align-items: center;
-    width: 100%;
-    color: var(--text-primary);
-    text-align: left;
-    grid-template-columns: 60px minmax(0, 1fr) var(--icon-md);
-    gap: var(--space-3);
-    min-height: 132px;
-    padding: var(--space-4) var(--space-4) var(--space-3);
-    border-radius: var(--radius-sm);
-  }
-  .vx-instance-card__information {
-    display: grid;
-    align-content: center;
-    min-width: 0;
-    gap: var(--space-1);
-  }
-  .vx-instance-card__name {
-    font: var(--type-section);
-    overflow: hidden;
-    color: var(--text-primary);
-    letter-spacing: 0;
-    text-overflow: ellipsis;
-    display: -webkit-box;
-    white-space: normal;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-  }
-  .vx-instance-card__technical {
-    font: var(--type-meta);
-    display: flex;
-    align-items: center;
-    min-width: 0;
-    color: var(--text-secondary);
+  .vx-library-folder[data-current] .vx-rail-list__icon { color: var(--text-primary); }
+  .vx-library-folder .vx-rail-list__text { gap: 0; }
+  .vx-library-folder .vx-rail-list__title { font: var(--type-body-strong); }
+  .vx-library-folder .vx-rail-list__meta { color: var(--text-tertiary); font: var(--type-meta); }
+  .vx-library-folder__count {
+    flex: none; margin-inline-start: auto; color: var(--text-tertiary); font: var(--type-meta);
     font-variant-numeric: tabular-nums;
-    gap: var(--space-2);
   }
-  .vx-instance-card__path {
-    font: var(--type-meta);
-    display: flex;
-    align-items: center;
-    min-width: 0;
-    color: var(--text-tertiary);
-    gap: var(--space-1);
+  .vx-library-folder__current {
+    display: inline-flex; align-items: center; gap: var(--space-half); flex: none; color: var(--accent-ink);
   }
-  /* Opens the detail in place; it shows only where the pointer or keyboard focus is. */
-  .vx-instance-card__open {
-    align-self: start;
-    display: grid;
-    place-items: center;
-    width: var(--icon-md);
-    height: var(--icon-md);
-    color: var(--text-tertiary);
-    opacity: 0;
+  .vx-library-folder__actions { padding-inline-end: 0; }
+  .vx-library-folder[data-busy] .vx-rail-list__button { cursor: progress; }
+  .vx-library-folder[data-drop-target] {
+    outline: var(--focus-ring); outline-offset: calc(var(--focus-ring-offset) * -1);
   }
-  .vx-instance-card:hover .vx-instance-card__open,
-  .vx-instance-card__select:focus-visible .vx-instance-card__open { opacity: 1; }
-  .vx-instance-card__footer {
-    position: relative;
-    z-index: 3;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-4);
-    min-width: 0;
-    min-height: var(--row-md);
-    padding: 0 var(--space-4) var(--space-3) calc(var(--space-8) + var(--space-5));
+  .vx-library-folder[data-dragging] { opacity: var(--opacity-disabled); }
+  .vx-library-folder-motion { min-width: 0; }
+  .vx-library-rail__divider { margin: var(--space-2) var(--space-1); border-top: var(--rule); }
+  .vx-library-rail__label {
+    margin: 0; padding: var(--space-2) var(--space-2) var(--space-1);
+    color: var(--text-tertiary); font: var(--type-caption-strong);
+    letter-spacing: var(--tracking-caps); text-transform: uppercase;
   }
-  .vx-instance-card__state {
-    font: var(--type-meta);
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-2);
-    min-width: 0;
-    color: var(--text-secondary);
+  .vx-library-views, .vx-library-add { display: grid; gap: var(--space-half); min-width: 0; }
+  .vx-library-rail__action {
+    display: flex; align-items: center; gap: var(--space-3); inline-size: 100%;
+    min-block-size: var(--row-md); padding: 0 var(--space-2); border: 0; border-radius: var(--radius-md);
+    background: transparent; color: var(--text-secondary); font: var(--type-body); text-align: start;
+    transition: background-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
   }
-  .vx-instance-card__issue { font: var(--type-caption-strong); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--danger); }
-  .vx-instance-card__footer .vx-instance-card__launch {
-    flex: none;
-    margin-left: auto;
-    color: var(--text-primary);
-    border-color: transparent;
-    background: var(--fill-hover);
-    /* No shadow of its own; the focus halo still shows under the ring. */
-    box-shadow: var(--focus-halo-active, var(--shadow-none));
+  .vx-library-rail__action-icon {
+    display: inline-grid; place-items: center; inline-size: var(--vx-library-folder-icon);
+    block-size: var(--vx-library-folder-icon); flex: none; color: var(--text-tertiary);
   }
-  .vx-instance-card__footer .vx-instance-card__launch:hover:not(:disabled) {
-    background: var(--fill-selected);
+  .vx-library-rail__action[data-selected] {
+    background: var(--fill-selected); color: var(--text-primary); font-weight: var(--weight-strong);
   }
-  .vx-instance-identity {
-    position: relative;
-    display: grid;
-    place-items: center;
-    isolation: isolate;
-    color: var(--text-tertiary);
-    width: 56px;
-    height: 64px;
+  .vx-library-rail__action[data-selected] .vx-library-rail__action-icon { color: var(--text-primary); }
+
+  /* Header, toolbar and strip */
+  /* The page header owns 66 px and leaves 24 px to the toolbar, so the whole
+     reading plane starts on the same 8 px rhythm as the other pages. */
+  .vx-library-page .vx-page-header { margin-block-end: var(--space-5); }
+  .vx-library-commandbar__actions {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end;
+    gap: var(--space-2); min-width: 0;
   }
-  .vx-instance-card__identity .vx-instance-icon { width: var(--space-7); height: var(--space-7); }
-  .vx-instance-sheet--list {
-    grid-template-columns: 1fr;
-    gap: var(--space-2);
+  /* The Import menu keeps the solved DL-06 popup and trigger; its label is the
+     aria-label the menu already announces, so the text adds no duplicate name. */
+  .vx-library-import.vx-menu__trigger {
+    inline-size: auto; width: auto; min-inline-size: 0; gap: var(--space-1);
+    padding-inline: var(--space-3); border: 1px solid var(--border-control);
+    background: var(--surface-control); color: var(--text-primary);
   }
-  .vx-instance-sheet--list .vx-instance-card {
-    min-height: 96px;
-    grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-rows: 1fr;
+  .vx-library-import::after {
+    content: attr(aria-label); font: var(--type-button); white-space: nowrap;
   }
-  .vx-instance-sheet--list .vx-instance-card__select {
-    grid-template-columns: 52px minmax(0, 1fr) var(--icon-md);
-    gap: var(--space-3);
-    min-height: 96px;
-    padding: var(--space-3) var(--space-4);
+  .vx-library-toolbar { align-items: center; }
+  .vx-library-toolbar .vx-page-toolbar__search { flex-basis: 280px; }
+  .vx-library-toolbar .vx-select { inline-size: var(--vx-library-select-w); min-inline-size: 0; flex: none; }
+  /* Spec §3.2 line 241: the search, both selects, the segmented view and the
+     32 px icon buttons share the 38 px toolbar row. The flat select's 1 px
+     border sits inside that height, so the button itself contributes 36 px. */
+  .vx-library-toolbar .vx-select__button { min-block-size: var(--row-sm); }
+  .vx-library-toolbar .vx-library-view {
+    inline-size: calc(var(--space-8) + var(--space-3)); flex: none;
   }
-  .vx-instance-sheet--list .vx-instance-card__information {
-    grid-template-columns: minmax(0, 1fr);
-    gap: var(--space-1);
+  .vx-library-toolbar .vx-library-view > button {
+    flex: 1 1 0; justify-content: center; padding-inline: 0;
   }
-  .vx-instance-sheet--list .vx-instance-card__name {
-    display: block;
-    white-space: nowrap;
+  .vx-library-strip-slot {
+    display: grid; grid-template-rows: 0fr; opacity: 0;
+    transition: grid-template-rows var(--duration-fast) var(--ease-out),
+      opacity var(--duration-fast) var(--ease-out);
   }
-  .vx-instance-sheet--list .vx-instance-identity,
-  .vx-instance-sheet--list .vx-instance-create__mark {
-    width: 48px;
-    height: 54px;
+  .vx-library-strip-slot[data-open] { grid-template-rows: 1fr; opacity: 1; }
+  .vx-library-strip-slot__inner { overflow: hidden; min-block-size: 0; }
+  .vx-running-strip {
+    display: flex; align-items: center; justify-content: space-between; gap: var(--space-3);
+    min-block-size: var(--vx-library-strip-h); margin-block-end: var(--gap-group);
+    padding: 0 var(--space-3); border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md); background: var(--surface-panel);
   }
-  .vx-instance-sheet--list .vx-instance-card__identity .vx-instance-icon { width: var(--space-6); height: var(--space-6); }
-  .vx-instance-sheet--list .vx-instance-card__footer {
-    min-width: 190px;
-    padding: var(--space-3) var(--space-4);
+  .vx-running-strip__state { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+  .vx-running-strip__label {
+    overflow: hidden; color: var(--text-primary); font: var(--type-body-strong);
+    text-overflow: ellipsis; white-space: nowrap;
   }
-  @media (hover: hover) and (pointer: fine) {
-    .vx-instance-card:hover { background: var(--surface-card-hover); }
+  .vx-running-strip__elapsed {
+    flex: none; color: var(--text-tertiary); font: var(--type-meta); font-variant-numeric: tabular-nums;
   }
+  .vx-running-strip__actions { display: flex; flex: none; align-items: center; gap: var(--space-2); }
+  .vx-library-error { margin-block-end: var(--gap-group); }
+
+  /* Workspace, groups and grid */
+  .vx-library-workspace { min-width: 0; }
+  .vx-library-main {
+    display: grid; align-content: start; gap: var(--space-4); min-width: 0;
+  }
+  .vx-library-listing { min-width: 0; }
+  .vx-library-group + .vx-library-group { margin-block-start: var(--space-5); }
+  .vx-library-group__heading { margin-block-end: var(--space-3); }
+  .vx-instance-sheet {
+    display: grid; align-items: stretch;
+    grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+    gap: var(--space-4); min-width: 0;
+  }
+  .vx-instance-sheet--list { grid-template-columns: minmax(0, 1fr); gap: var(--space-2); }
+  .vx-library-more-row { display: flex; justify-content: center; margin-block-start: var(--space-4); }
+
+  /* Card, grid */
   .vx-instance-card {
-    position: relative;
-    display: grid;
-    min-width: 0;
-    isolation: isolate;
-    overflow: visible;
-    grid-template-rows: minmax(0, 1fr) auto;
-    min-height: 178px;
-    background: var(--surface-card);
-    border: 1px solid var(--border-subtle);
-    border-radius: var(--radius-md);
+    position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: minmax(0, 1fr) auto; block-size: var(--vx-library-card-h);
+    min-width: 0; isolation: isolate; overflow: visible;
+    border: 1px solid var(--border-subtle); border-radius: var(--radius-md); background: var(--surface-card);
   }
   [data-theme="light"] .vx-instance-card { box-shadow: var(--shadow-1); }
-  .vx-instance-card__secondary-line {
-    display: flex;
-    align-items: center;
-    gap: var(--space-3);
-    min-width: 0;
+  .vx-instance-card__select {
+    position: relative; z-index: 2; grid-column: 1 / -1; grid-row: 1;
+    display: grid; grid-template-columns: var(--glyph-lg) minmax(0, 1fr);
+    grid-template-rows: calc(var(--lh-subhead) * 2) var(--lh-caption) var(--lh-control);
+    column-gap: var(--space-3); row-gap: var(--space-1); align-items: start;
+    inline-size: 100%; min-width: 0; padding: var(--space-4) var(--space-4) 0;
+    border: 0; border-radius: var(--radius-md); background: transparent;
+    color: var(--text-primary); text-align: start; cursor: pointer;
   }
-  .vx-instance-card__secondary-line .vx-instance-card__path { flex: 1; }
+  .vx-instance-card__select:focus-visible { outline: none; --focus-halo-active: var(--shadow-none); }
+  .vx-instance-card__identity {
+    grid-column: 1; grid-row: 1; display: grid; place-items: center;
+    inline-size: var(--glyph-lg); block-size: var(--glyph-lg); min-width: 0;
+  }
+  .vx-instance-card__identity .vx-instance-icon { inline-size: var(--glyph-lg); block-size: var(--glyph-lg); }
+  .vx-instance-card__name {
+    grid-column: 2; grid-row: 1; display: -webkit-box; min-width: 0;
+    padding-inline-end: var(--space-6); overflow: hidden; color: var(--text-primary);
+    font: var(--type-section); letter-spacing: 0; overflow-wrap: anywhere;
+    -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+  }
+  .vx-instance-card__versionline {
+    grid-column: 2; grid-row: 2; display: flex; align-items: center; gap: var(--space-2);
+    min-width: 0; color: var(--text-secondary); font: var(--type-meta); font-variant-numeric: tabular-nums;
+  }
+  .vx-instance-card__version {
+    flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .vx-instance-card__loader {
+    flex: none; max-inline-size: 55%; overflow: hidden; color: var(--text-tertiary);
+    text-overflow: ellipsis; white-space: nowrap;
+  }
+  .vx-instance-card__meta {
+    grid-column: 2; grid-row: 3; display: flex; align-items: center; gap: var(--space-3);
+    min-width: 0; color: var(--text-tertiary); font: var(--type-meta); font-variant-numeric: tabular-nums;
+  }
+  .vx-instance-card__date {
+    display: inline-flex; align-items: center; gap: var(--space-1); min-width: 0; flex: 0 1 auto;
+  }
+  .vx-instance-card__date time { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .vx-instance-card__playtime {
-    font: var(--type-meta);
-    display: inline-flex;
-    flex: none;
-    align-items: center;
-    gap: var(--space-1);
-    color: var(--text-tertiary);
-    font-variant-numeric: tabular-nums;
+    display: inline-flex; align-items: center; gap: var(--space-1); min-width: 0; flex: none;
   }
-  .vx-instance-card--create { min-height: 178px; }
-  .vx-instance-create__select {
-    width: 100%;
-    min-height: 100%;
+  .vx-instance-card__rings {
+    display: inline-grid; place-items: center; flex: none; inline-size: 20px; block-size: 20px;
   }
-  .vx-instance-create__mark {
-    position: relative;
-    display: grid;
-    width: 56px;
-    height: 64px;
-    place-items: center;
-    border-radius: var(--radius-sm);
-    background: var(--fill-hover);
-    color: var(--text-secondary);
+  .vx-instance-card__rings .vx-instance-rings,
+  .vx-instance-card__rings .vx-instance-rings__svg { inline-size: 100%; block-size: 100%; }
+  .vx-instance-card__check {
+    position: absolute; inset-block-start: var(--space-2); inset-inline-start: var(--space-2);
+    z-index: 4; display: grid; place-items: center; padding: var(--space-half);
+    border: 1px solid var(--border-control); border-radius: var(--radius-sm); background: var(--surface-card);
   }
-  .vx-instance-create__mark i {
-    position: absolute;
-    width: 3px;
-    height: 3px;
-    background: currentColor;
-    opacity: var(--opacity-decor);
+  .vx-instance-card__check input { inline-size: var(--check-size); block-size: var(--check-size); margin: 0; }
+  .vx-instance-card__more {
+    position: absolute; inset-block-start: var(--space-2); inset-inline-end: var(--space-2);
+    z-index: 4; opacity: 0; transition: opacity var(--duration-fast) var(--ease-out);
   }
-  .vx-instance-create__mark i:nth-of-type(1) {
-    top: 7px;
-    left: 8px;
+  .vx-instance-card:hover .vx-instance-card__more,
+  .vx-instance-card:focus-within .vx-instance-card__more { opacity: 1; }
+  .vx-instance-card__footer {
+    position: relative; z-index: 3; grid-column: 1 / -1; grid-row: 2;
+    display: flex; align-items: center; justify-content: space-between; gap: var(--space-3);
+    min-width: 0; min-block-size: var(--space-6); padding: 0 var(--space-4) var(--space-2);
   }
-  .vx-instance-create__mark i:nth-of-type(2) {
-    top: 7px;
-    right: 8px;
+  .vx-instance-card__status {
+    display: inline-flex; align-items: center; gap: var(--space-2); min-width: 0;
+    overflow: hidden; color: var(--text-secondary); font: var(--type-meta);
   }
-  .vx-instance-create__mark i:nth-of-type(3) {
-    right: 8px;
-    bottom: 7px;
+  .vx-instance-card__status-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .vx-instance-card__status--problem { color: var(--danger); }
+  .vx-instance-card__elapsed {
+    flex: none; color: var(--text-tertiary); font-variant-numeric: tabular-nums;
   }
-  .vx-instance-create__mark i:nth-of-type(4) {
-    bottom: 7px;
-    left: 8px;
+  .vx-instance-card__actions { display: inline-flex; flex: none; align-items: center; gap: var(--space-2); }
+  .vx-instance-card__launch {
+    color: var(--text-primary); border-color: transparent; background: var(--fill-hover);
   }
-  .vx-instance-create__description {
-    font: var(--type-meta);
-    color: var(--text-tertiary);
+  .vx-instance-card__launch:hover:not(:disabled) { background: var(--fill-selected); }
+  .vx-instance-card[data-running] { border-color: var(--border-strong); }
+  .vx-instance-card[data-drawer-current] {
+    outline: var(--focus-ring); outline-offset: calc(var(--focus-ring-offset) * -1);
   }
-  .vx-instance-sheet--create .vx-instance-card--create { max-width: 560px; }
-  /* The hover-only chevron stays out: a reveal without a fill would flash it in and drop it again. */
-  .vx-library-page[data-drill-return] :is(.vx-page-header, .vx-library-commandbar > .vx-search, .vx-library-commandbar__actions,
-  .vx-library-view, .vx-instance-card__information, .vx-instance-card__footer, .vx-library-empty) {
-    animation: vx-library-content-reveal var(--vx-drill-content-duration) var(--ease-out);
+
+  /* Card, list */
+  .vx-instance-card--list {
+    grid-template-columns:
+      var(--glyph-md) minmax(0, 1fr) var(--vx-library-list-loader-w)
+      var(--vx-library-list-version-w) var(--vx-library-list-playtime-w)
+      var(--vx-library-list-date-w) var(--vx-library-list-status-w) auto var(--control-sm);
+    grid-template-rows: minmax(0, 1fr); align-items: center;
+    block-size: var(--vx-library-list-h); padding-inline: var(--space-3); column-gap: var(--space-3);
   }
-  .vx-instance-card__path-value {
-    display: flex;
-    min-width: 0;
-    overflow: hidden;
-    flex: 1;
+  .vx-instance-card--list .vx-instance-card__select {
+    grid-column: 1 / 7; grid-row: 1; display: grid; grid-template-columns: subgrid;
+    grid-template-rows: minmax(0, 1fr); grid-auto-flow: column;
+    align-items: center; padding: 0; border-radius: var(--radius-md);
   }
-  .vx-instance-card__path-tail {
-    flex: 0 0 auto;
-    max-width: 70%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+  .vx-instance-card--list .vx-instance-card__identity {
+    grid-column: 1; inline-size: var(--glyph-md); block-size: var(--glyph-md);
   }
-  @media (max-width: 1179px) {
-    .vx-library-commandbar { grid-template-columns: minmax(170px, 1fr) auto auto; }
+  .vx-instance-card--list .vx-instance-card__identity .vx-instance-icon {
+    inline-size: var(--glyph-md); block-size: var(--glyph-md);
   }
-  @keyframes vx-library-content-reveal {
-    from { opacity: 0; }
-    to { opacity: 1; }
+  .vx-instance-card--list .vx-instance-card__name {
+    grid-column: 2; display: block; padding-inline-end: 0; overflow: hidden;
+    font: var(--type-body-strong); text-overflow: ellipsis; white-space: nowrap;
   }
-  /* Hidden instances read as one list: dotted rules between rows, no nested boxes. */
+  .vx-instance-card--list .vx-instance-card__loader {
+    grid-column: 3; display: flex; align-items: center; gap: var(--space-1); min-width: 0;
+    overflow: hidden; color: var(--text-secondary); font: var(--type-meta);
+    text-overflow: ellipsis; white-space: nowrap;
+  }
+  .vx-instance-card--list .vx-instance-card__version {
+    grid-column: 4; display: flex; align-items: center; gap: var(--space-1); min-width: 0;
+    overflow: hidden; color: var(--text-secondary); font: var(--type-meta);
+    text-overflow: ellipsis; white-space: nowrap;
+  }
+  .vx-instance-card--list .vx-instance-card__playtime {
+    grid-column: 5; display: flex; align-items: center; gap: var(--space-1); min-width: 0;
+    overflow: hidden; color: var(--text-secondary); font: var(--type-meta);
+    text-overflow: ellipsis; white-space: nowrap;
+  }
+  .vx-instance-card--list .vx-instance-card__date {
+    grid-column: 6; display: flex; align-items: center; gap: var(--space-1); min-width: 0;
+    overflow: hidden; color: var(--text-secondary); font: var(--type-meta);
+    text-overflow: ellipsis; white-space: nowrap;
+  }
+  .vx-instance-card--list .vx-instance-card__status-cell {
+    grid-column: 7; grid-row: 1; display: grid; place-items: center; min-width: 0;
+  }
+  .vx-instance-card--list .vx-instance-card__status-label,
+  .vx-instance-card--list .vx-instance-card__elapsed { display: none; }
+  .vx-instance-card--list .vx-instance-card__actions--list { grid-column: 8; grid-row: 1; justify-self: end; }
+  .vx-instance-card--list .vx-instance-card__more {
+    position: static; grid-column: 9; grid-row: 1; justify-self: end; opacity: 1;
+  }
+  .vx-instance-card--list .vx-instance-card__check {
+    inset-block-start: var(--space-half); inset-inline-start: var(--space-half);
+  }
+
+  /* Empty, no results, skeleton */
+  .vx-library-empty-panel {
+    display: grid; place-items: center; min-block-size: var(--vx-library-empty-h); padding: var(--space-6);
+  }
+  .vx-library-empty-actions {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--space-2);
+  }
+  .vx-library-no-results { padding: var(--space-6) 0; }
+  .vx-library-skeleton { min-width: 0; }
+  .vx-instance-card--skeleton {
+    --icon-tile-lg: var(--glyph-lg); overflow: hidden; padding: var(--space-4);
+  }
+  .vx-instance-card--skeleton .vx-lattice-placeholder__item {
+    padding: 0; border-bottom: 0; grid-template-columns: var(--glyph-lg) minmax(0, 1fr);
+    gap: var(--space-3);
+  }
+  .vx-instance-card--skeleton .vx-lattice-placeholder__chips { display: none; }
+
+  /* Dialogs */
+  .vx-library-dialog-path {
+    margin: var(--space-2) 0 0; color: var(--text-tertiary); font: var(--type-meta); overflow-wrap: anywhere;
+  }
+  .vx-library-remove-choice {
+    display: grid; gap: var(--space-2); margin: 0; padding: 0; border: 0;
+  }
+  .vx-library-remove-choice legend {
+    margin-block-end: var(--space-1); color: var(--text-primary); font: var(--type-label);
+  }
+  .vx-library-remove-choice label {
+    display: flex; align-items: center; gap: var(--space-2);
+    color: var(--text-secondary); font: var(--type-body);
+  }
   .vx-hidden-instances { display: grid; margin: 0; padding: 0; list-style: none; }
-  .vx-hidden-instances li { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); min-block-size: var(--row-lg); border-bottom: var(--rule-dotted); }
+  .vx-hidden-instances li {
+    display: flex; align-items: center; justify-content: space-between; gap: var(--space-3);
+    min-block-size: var(--row-lg); border-bottom: var(--rule-dotted);
+  }
   .vx-hidden-instances li:last-child { border-bottom: 0; }
   .vx-hidden-instances span { display: grid; min-inline-size: 0; }
   .vx-hidden-instances strong { font: var(--type-body-strong); }
   .vx-hidden-instances small { color: var(--text-tertiary); font: var(--type-meta); }
-  .vx-instance-isolation { justify-self: start; }
-}
-@layer overrides {
-  @media (forced-colors: active) {
-    .vx-library-page .vx-search:has(input:focus-visible) { outline-color: Highlight; }
+  .vx-library-page[data-drill-return] :is(
+    .vx-page-header, .vx-instance-card__name, .vx-instance-card__versionline,
+    .vx-instance-card__footer, .vx-library-empty-panel
+  ) { animation: vx-library-content-reveal var(--vx-drill-content-duration) var(--ease-out); }
+  @keyframes vx-library-content-reveal {
+    from { opacity: 0; }
+    to { opacity: 1; }
   }
-  [data-effects="lite"] .vx-instance-card,
-  [data-effects="lite"] .vx-instance-card__open,
-  [data-reduced-motion="true"] .vx-instance-card,
-  [data-reduced-motion="true"] .vx-instance-card__open {
-    transition: none;
+
+  @media (max-width: 1179px) {
+    .vx-library-page {
+      --vx-library-select-w: 140px;
+      --vx-library-list-playtime-w: calc(var(--space-8) + var(--space-4));
+      --vx-library-list-date-w: 0px;
+    }
+    .vx-library-toolbar .vx-page-toolbar__search { flex-basis: 240px; }
+    .vx-instance-card--list {
+      grid-template-columns:
+        var(--glyph-md) minmax(0, 1fr) var(--vx-library-list-loader-w)
+        var(--vx-library-list-version-w) var(--vx-library-list-playtime-w)
+        var(--vx-library-list-status-w) auto var(--control-sm);
+      column-gap: var(--space-2);
+    }
+    .vx-instance-card--list .vx-instance-card__select { grid-column: 1 / 6; grid-template-columns: subgrid; }
+    .vx-instance-card--list .vx-instance-card__date { display: none; }
+    .vx-instance-card--list .vx-instance-card__status-cell { grid-column: 6; }
+    .vx-instance-card--list .vx-instance-card__actions--list { grid-column: 7; }
+    .vx-instance-card--list .vx-instance-card__more { grid-column: 8; }
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .vx-instance-card:hover { background: var(--surface-card-hover); }
+  }
+}
+
+@layer overrides {
+  [data-high-contrast="true"] .vx-instance-card,
+  [data-high-contrast="true"] .vx-library-empty-panel,
+  [data-high-contrast="true"] .vx-running-strip {
+    border-color: var(--text-primary); background: var(--surface-overlay);
+  }
+  [data-high-contrast="true"] .vx-instance-card[data-drawer-current] { outline: 2px solid var(--text-primary); }
+  [data-reduced-transparency="true"] .vx-instance-card,
+  [data-reduced-transparency="true"] .vx-running-strip,
+  [data-reduced-transparency="true"] .vx-fluid-tray--sticky { background: var(--surface-overlay); }
+  @media (forced-colors: active) {
+    .vx-instance-card, .vx-library-empty-panel, .vx-running-strip,
+    .vx-library-rail .vx-rail-list__item, .vx-library-rail__action {
+      border-color: CanvasText; background: Canvas;
+    }
+    .vx-instance-card:focus-within, .vx-library-folder[data-current] {
+      outline: 2px solid Highlight; outline-offset: calc(var(--focus-ring-offset) * -1);
+    }
+    .vx-instance-card__more { opacity: 1; }
+    .vx-library-folder__current { color: CanvasText; }
   }
   @media (prefers-reduced-motion: reduce) {
-    .vx-instance-card,
-    .vx-instance-card__open {
-      transition: none;
-    }
-  }
-  @media (prefers-contrast: more), (forced-colors: active) {
-    .vx-library-commandbar {
-      background: Canvas;
-    }
-    .vx-instance-card {
-      border-color: var(--text-secondary);
-      background: Canvas;
-    }
-    .vx-instance-card:focus-within {
-      outline: 2px solid Highlight;
-      outline-offset: -2px;
-    }
-    .vx-instance-card__select:focus-visible { outline: none; }
-    .vx-instance-card__open { opacity: 1; }
-  }
-  [data-reduced-transparency="true"] .vx-instance-card,
-  [data-high-contrast="true"] .vx-instance-card {
-    background: var(--surface-overlay);
+    .vx-library-strip-slot, .vx-instance-card__more, .vx-library-rail__action { transition: none; }
   }
 }

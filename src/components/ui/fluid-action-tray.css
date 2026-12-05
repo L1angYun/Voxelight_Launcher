@@ -1,4 +1,41 @@
 @layer primitives {
+/* The Library selection tray is one 56 px bar: the page's md radius and
+   surface, sticky above the bottom inset, with no translateY entrance. */
+.vx-fluid-tray--sticky {
+  position: sticky;
+  inset-block-end: var(--space-4);
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-block-size: var(--row-lg);
+  margin-block-start: var(--space-4);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-panel);
+  box-shadow: var(--shadow-3);
+}
+
+.vx-fluid-tray--sticky .vx-fluid-tray__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+@starting-style {
+  .vx-fluid-tray--sticky {
+    opacity: 0;
+  }
+}
+
+.vx-fluid-tray--sticky {
+  transition: opacity var(--duration-fast) var(--ease-out);
+}
+
 .vx-fluid-tray__summary {
   display: inline-flex;
   align-items: baseline;

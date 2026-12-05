@@ -12,6 +12,10 @@ import { LatticeFrame } from "./LatticeFrame";
 import { readFileSync } from "node:fs";
 import { isolatedStylesheetCss } from "../../test/isolatedStylesheetCss";
 
+vi.mock("../../app/AppearanceProvider", () => ({
+  useAppearance: () => ({ effects: "full", reducedMotion: false, reducedTransparency: false, highContrast: false }),
+}));
+
 let root: Root;
 let container: HTMLDivElement;
 let scheduled: FrameRequestCallback[];
@@ -98,7 +102,20 @@ const project: ResourceProject = {
   icon_url: null, downloads: 1200, author: "Author", project_type: "mod", versions: ["1.21.1"],
 };
 const recipes = [
-  ["instance", (selected: boolean) => createElement(InstanceCard, { instance, selected, onOpen: vi.fn(), onLaunch: vi.fn() })],
+  ["instance", (selected: boolean) => createElement(InstanceCard, {
+    instance,
+    current: selected,
+    onOpen: vi.fn(),
+    onLaunch: vi.fn(),
+    onStop: vi.fn(),
+    onCancel: vi.fn(),
+    onLogs: vi.fn(),
+    onOpenFolder: vi.fn(),
+    onHide: vi.fn(),
+    onRecycle: vi.fn(),
+    onActivate: vi.fn(),
+    onToggle: vi.fn(),
+  })],
   ["project", (selected: boolean) => createElement(ProjectCard, { project, selected, targetName: "Alpha", onOpen: vi.fn(), onInstall: vi.fn() })],
   ["standalone card", (selected: boolean) => createElement("article", { "data-visual-owner": "lattice" }, createElement(LatticeFrame, { selected, signature: "alpha" }))],
 ] as const;

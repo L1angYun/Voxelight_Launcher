@@ -21,22 +21,29 @@ export function FluidActionTray({
   empty,
   statusText,
   sizeLabel,
+  sticky = false,
   className,
   children,
 }: {
   empty: boolean;
   statusText: string;
   sizeLabel?: string;
+  /** The Library's page-level tray stays in view at the bottom of its column. */
+  sticky?: boolean;
   className?: string;
   children?: ReactNode;
 }) {
   return (
-    <div className={cn("vx-resource-batch vx-fluid-tray", className)} data-empty={empty}>
+    <div
+      className={cn("vx-resource-batch", "vx-fluid-tray", sticky && "vx-fluid-tray--sticky", className)}
+      data-empty={empty}
+      data-sticky={sticky || undefined}
+    >
       <div className="vx-fluid-tray__summary">
         <span role="status">{statusText}</span>
         {!empty && sizeLabel ? <span className="vx-fluid-tray__size">{sizeLabel}</span> : null}
       </div>
-      <div className="vx-resource-batch__actions" aria-hidden={empty || undefined}>
+      <div className="vx-resource-batch__actions vx-fluid-tray__actions" aria-hidden={empty || undefined} inert={empty || undefined}>
         {children}
       </div>
     </div>

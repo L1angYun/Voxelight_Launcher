@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Check } from "lucide-react";
 import { Dialog } from "./Dialog";
 import "./fluted-surface.css";
@@ -9,6 +9,8 @@ export type CompareFieldKey = "version" | "loader" | "playtime" | "lastPlayed" |
 export interface CompareInstanceColumn {
   id: string;
   name: string;
+  /** Instance glyph for the stacked column head; decorative. */
+  icon?: ReactNode;
   values: Record<CompareFieldKey, string>;
 }
 
@@ -32,6 +34,17 @@ export interface ComputedCompareRow {
 
 const MAX_COMPARE_COLUMNS = 3;
 const MIN_COMPARE_COLUMNS = 2;
+
+function preferredIds(
+  instances: readonly CompareInstanceColumn[],
+  initialSelection?: readonly string[],
+): string[] {
+  const valid = initialSelection
+    ?.filter((id) => instances.some((item) => item.id === id))
+    .slice(0, MAX_COMPARE_COLUMNS) ?? [];
+  if (valid.length >= MIN_COMPARE_COLUMNS) return valid;
+  return instances.slice(0, Math.min(MAX_COMPARE_COLUMNS, instances.length)).map((item) => item.id);
+}
 
 /** Builds comparison rows and flags values that differ from the pinned baseline column. */
 export function computeCompareRows(
@@ -75,6 +88,7 @@ export function InstanceCompareSheet({
   differsLabel,
   instances,
   fields,
+  initialSelection,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -87,17 +101,24 @@ export function InstanceCompareSheet({
   differsLabel: string;
   instances: readonly CompareInstanceColumn[];
   fields: readonly CompareFieldSpec[];
+  /** The tray's 2-3 selected instances; the sheet still offers every column. */
+  initialSelection?: readonly string[];
 }) {
-  const [selectedIds, setSelectedIds] = useState<string[]>(() =>
-    instances.slice(0, Math.min(MAX_COMPARE_COLUMNS, instances.length)).map((item) => item.id),
+  const [selectedIds, setSelectedIds] = useState<string[]>(
+    () => preferredIds(instances, initialSelection),
   );
-  const [baselineId, setBaselineId] = useState<string | undefined>(() => instances[0]?.id);
+  const [baselineId, setBaselineId] = useState<string | undefined>(
+    () => initialSelection?.[0] ?? instances[0]?.id,
+  );
 
   useEffect(() => {
     if (!open) return;
     const validIds = new Set(instances.map((item) => item.id));
+    const preferred = initialSelection
+      ?.filter((id) => validIds.has(id)).slice(0, MAX_COMPARE_COLUMNS) ?? [];
     setSelectedIds((current) => {
-      const preserved = current.filter((id) => validIds.has(id)).slice(0, MAX_COMPARE_COLUMNS);
+      const source = preferred.length >= MIN_COMPARE_COLUMNS ? preferred : current;
+      const preserved = source.filter((id) => validIds.has(id)).slice(0, MAX_COMPARE_COLUMNS);
       if (preserved.length >= MIN_COMPARE_COLUMNS) return preserved;
       const next = [...preserved];
       for (const item of instances) {
@@ -106,7 +127,11 @@ export function InstanceCompareSheet({
       }
       return next;
     });
-  }, [open, instances]);
+    setBaselineId((current) => {
+      if (current && validIds.has(current)) return current;
+      return preferred[0] ?? instances[0]?.id;
+    });
+  }, [initialSelection, instances, open]);
 
   const activeColumns = selectedIds
     .map((id) => instances.find((item) => item.id === id))
@@ -169,6 +194,7 @@ export function InstanceCompareSheet({
                   return (
                     <th key={col.id} scope="col">
                       <div className="vx-compare-col-head">
+                        {col.icon ? <span className="vx-compare-col-icon" aria-hidden="true">{col.icon}</span> : null}
                         <span className="vx-compare-col-name" title={col.name}>
                           {col.name}
                         </span>

@@ -186,23 +186,26 @@ afterEach(() => {
 });
 
 describe("library and instance details", () => {
-  it("returns focus to the More menu after closing Compare with Escape", async () => {
+  it("returns focus to the tray's Compare action after closing the sheet with Escape", async () => {
     mockLauncher.data.instances = [instance, { ...instance, id: "second", name: "Second world" }];
     await render(createElement(LibraryPage), "en-US");
-    const summary = container.querySelector<HTMLButtonElement>(".vx-library-more")!;
-    vi.spyOn(summary, "getBoundingClientRect").mockReturnValue(new DOMRect(900, 160, 38, 38));
-    await act(async () => summary.click());
-    const compare = [...document.querySelectorAll<HTMLButtonElement>("[role=menuitem]")].find((button) => button.textContent === "Compare instances")!;
+    const selectMode = [...container.querySelectorAll<HTMLButtonElement>("button")]
+      .find((button) => button.getAttribute("aria-label") === "Select")!;
+    await act(async () => selectMode.click());
+    const cards = [...container.querySelectorAll<HTMLButtonElement>(".vx-instance-card__select")];
+    await act(async () => { cards[0].click(); cards[1].click(); });
+    const compare = [...container.querySelectorAll<HTMLButtonElement>("button")]
+      .find((button) => button.textContent === "Compare")!;
+    expect(compare.disabled).toBe(false);
     compare.focus();
     await act(async () => compare.click());
 
     const dialog = container.querySelector<HTMLDialogElement>(".vx-compare-dialog")!;
-    expect(summary.getAttribute("aria-expanded")).toBe("false");
     expect(dialog.open).toBe(true);
     expect(dialog.contains(document.activeElement)).toBe(true);
     await act(async () => document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
     expect(dialog.open).toBe(false);
-    expect(document.activeElement).toBe(summary);
+    expect(document.activeElement).toBe(compare);
   });
   it("batches a large library without hiding search results or losing focus after drilling into a later card", async () => {
     mockLauncher.data.instances = Array.from({ length: 500 }, (_, i) => ({
@@ -338,43 +341,42 @@ describe("library and instance details", () => {
     mockLauncher.busy = "instance.install";
     mockLauncher.progress = { taskId: "separate-install", operation: "install", stage: "assets", completed: 3, total: 10, bytesCompleted: 0, bytesTotal: 0, versionId: "1.21.1", message: "fixture" };
     await render(createElement(LibraryPage));
+    expect(container.querySelector(".vx-running-strip")).toBeNull();
     expect(container.querySelector(".vx-launch-status")).toBeNull();
     expect(container.textContent).not.toContain("取消准备");
   });
 
-  it("keeps the final directory segment separately visible with an accessible directory prefix", async () => {
+  it("keeps the PCL version line instead of a raw folder id", async () => {
     const directoryInstance = { ...mockLauncher.data.instances[0],
       gameDirectory: "C:\\Long parent directory\\Another long component\\Final-world", lastPlayed: undefined };
     mockLauncher.data.instances = [directoryInstance]; mockLauncher.selectedInstance = directoryInstance;
     await render(createElement(LibraryPage));
-    const path = container.querySelector<HTMLElement>(".vx-instance-card__path")!;
-    expect(path.querySelector(".vx-instance-card__path-tail")?.textContent).toBe("Final-world");
-    expect(path.querySelector(".vx-instance-card__path-head")?.textContent).toBe("C:\\Long parent directory\\Another long component\\");
-    expect(path.hasAttribute("aria-label")).toBe(false);
-    expect(path.querySelector(".sr-only")?.textContent).toContain("目录");
-    expect(path.title).toBe(mockLauncher.data.instances[0].gameDirectory);
+    const versionLine = container.querySelector<HTMLElement>(".vx-instance-card__versionline")!;
+    expect(versionLine.textContent).toContain("1.21.1");
+    expect(versionLine.textContent).toContain("原版");
+    expect(versionLine.textContent).not.toContain("Final-world");
+    expect(versionLine.getAttribute("title")).toContain("1.21.1");
   });
-  it("keeps the last-played date on one line while the label stays available to screen readers", async () => {
+  it("keeps the date on one line without a visible last-played prefix", async () => {
     const played = { ...instance, lastPlayed: "2026-12-03T08:00:00Z" };
     mockLauncher.data.instances = [played];
     mockLauncher.selectedInstance = played;
     await render(createElement(LibraryPage));
-    const path = container.querySelector<HTMLElement>('[data-instance-id="fixture-world"] .vx-instance-card__path')!;
-    expect(path.querySelector("time")?.getAttribute("datetime")).toBe(played.lastPlayed);
-    const label = path.querySelector(".sr-only")!;
-    expect(label.className).toContain("sr-only");
-    expect(label.textContent).toBe("最近游玩: ");
-    // The date itself never wraps; the Russian label cannot push it onto a second line.
+    const date = container.querySelector<HTMLElement>('[data-instance-id="fixture-world"] .vx-instance-card__date')!;
+    expect(date.querySelector("time")?.getAttribute("datetime")).toBe(played.lastPlayed);
+    expect(date.textContent).not.toContain("最近游玩");
+    // The date itself never wraps; long Russian dates cannot push it onto a second line.
     const gridCss = readFileSync(join(process.cwd(), "src/features/library/library-grid.css"), "utf8");
-    expect(gridCss).toMatch(/\.vx-instance-card__path > time\s*\{[^}]*flex:\s*none;[^}]*white-space:\s*nowrap;/);
+    expect(gridCss).toMatch(/\.vx-instance-card__date time\s*\{[^}]*white-space:\s*nowrap;/);
   });
   it("shows the running state on a card instead of a launch action", async () => {
-    mockLauncher.running = [{ gameId: "fixture-game", pid: 4242, versionId: "1.21.1", instanceId: "fixture-world" }];
+    mockLauncher.running = [{ gameId: "fixture-game", pid: 4242, versionId: "1.21.1", instanceId: "fixture-world", startedAt: "2026-12-03T08:00:00Z" }];
     await render(createElement(LibraryPage));
     const card = container.querySelector<HTMLElement>('[data-instance-id="fixture-world"]')!;
     expect(card.dataset.running).toBe("true");
     expect(card.querySelector("[data-launch]")).toBeNull();
     expect(card.textContent).toContain("正在运行");
+    expect(card.querySelectorAll(".vx-status-mark")).toHaveLength(1);
   });
   it("offers Stop instead of Launch in the detail header of a running instance", async () => {
     // The running instance is not the selected one, so Stop must name its own game.
@@ -397,17 +399,19 @@ describe("library and instance details", () => {
     expect(idle.some((button) => button.textContent === "启动游戏")).toBe(true);
     expect(idle.some((button) => button.textContent === "停止")).toBe(false);
   });
-  it("does not repeat a running game as a floating preparation capsule", async () => {
-    mockLauncher.gamePid = 4242;
+  it("uses one strip for the running game and no floating preparation capsule", async () => {
+    mockLauncher.running = [{ gameId: "fixture-game", pid: 4242, versionId: "1.21.1", instanceId: "fixture-world", startedAt: "2026-12-03T08:00:00Z" }];
     mockLauncher.preparing = false;
     await render(createElement(LibraryPage));
+    expect(container.querySelectorAll(".vx-running-strip")).toHaveLength(1);
     expect(container.querySelector(".vx-launch-status")).toBeNull();
-    expect(container.textContent).not.toContain("取消准备");
-    // Preparation keeps the capsule, with its progress and cancel action.
+    // Preparing keeps the same strip, with Cancel instead of Stop.
+    mockLauncher.running = [];
     mockLauncher.preparing = true;
+    mockLauncher.selectedInstance = mockLauncher.data.instances[0];
     await render(createElement(LibraryPage));
-    expect(container.querySelector(".vx-launch-status")).not.toBeNull();
-    expect(container.textContent).toContain("准备中");
+    expect(container.querySelectorAll(".vx-running-strip")).toHaveLength(1);
+    expect(container.textContent).toContain("取消");
   });
   it("announces current instance on its focusable select button", async () => {
     await render(createElement(LibraryPage));
@@ -1456,7 +1460,7 @@ describe("library and instance details", () => {
     expect(container.childElementCount).toBe(0);
   });
 
-  it("composes the collection as a command bar and identity-driven instance sheet", async () => {
+  it("composes the page as a folder rail, a toolbar and an identity-driven grid", async () => {
     expect(instanceTabRegistry.ids()).toEqual(["overview", "content", "worlds", "logs", "settings"]);
     await render(createElement(LibraryPage));
     const card = container.querySelector<HTMLElement>('[data-instance-id="fixture-world"]')!;
@@ -1465,42 +1469,42 @@ describe("library and instance details", () => {
     expect(card.querySelectorAll(".vx-lattice-frame__dot")).toHaveLength(0);
     expect(card.querySelector(':scope > .vx-lattice-frame[data-selected="true"]')).not.toBeNull();
     expect(card.querySelector("svg[data-selected-mark]")).toBeNull();
-    expect(card.querySelector(".vx-instance-card__path")?.getAttribute("title")).toBe(instance.gameDirectory);
     expect(card.querySelector(".vx-instance-card__name")?.getAttribute("title")).toBe(instance.name);
-    const technical = card.querySelector(".vx-instance-card__technical")!;
+    const technical = card.querySelector(".vx-instance-card__versionline")!;
     const technicalItems = [...technical.querySelectorAll(":scope > span")].map((item) => item.textContent);
     expect(technical.getAttribute("title")).toContain("1.21.1");
-    expect(technicalItems).toEqual(["1.21.1", "原版"]);
+    expect(technicalItems).toEqual(["正式版 1.21.1", "原版"]);
     expect(technical.textContent).not.toContain("·");
     expect(card.textContent).not.toContain("可启动");
-    expect(container.querySelector(".vx-library-commandbar")).not.toBeNull();
+    expect(container.querySelector(".vx-library-rail")).not.toBeNull();
+    expect(container.querySelector(".vx-library-toolbar")).not.toBeNull();
     // Ctrl+F focuses the first visible input[type="search"] in main.
-    expect(container.querySelector<HTMLInputElement>(".vx-library-commandbar input")?.type).toBe("search");
+    expect(container.querySelector<HTMLInputElement>(".vx-library-toolbar input")?.type).toBe("search");
     expect(container.querySelector(".vx-instance-sheet")).not.toBeNull();
-    // The command bar's primary button is the one way to create once instances exist.
+    // The header primary button is the one way to create once instances exist.
     expect(container.querySelector("[data-create-instance]")).toBeNull();
-    // Opening a card stays inside the launcher: a chevron, never an external-link arrow.
-    expect(card.querySelector(".lucide-arrow-up-right")).toBeNull();
-    expect(card.querySelector(".vx-instance-card__open .lucide-chevron-right")).not.toBeNull();
+    expect(container.querySelectorAll(".vx-page-header__actions [data-variant='primary']")).toHaveLength(1);
     expect(container.querySelector(".vx-instance-grid")).toBeNull();
     expect(card.querySelector(".vx-lattice-frame")?.getAttribute("data-signature")).toBe("fixture-world");
     expect(card.querySelector(".vx-lattice-frame")?.getAttribute("data-state")).toBe("selected");
   });
 
-  it("keeps only the create card and the actions in an empty game folder", async () => {
+  it("keeps one primary empty panel without a create tile", async () => {
     mockLauncher.data.instances = [];
     await render(createElement(LibraryPage), "en-US");
-    const tile = container.querySelector("[data-create-instance]")!;
-    expect(tile).not.toBeNull();
-    expect(tile.querySelector(".lucide-arrow-up-right")).toBeNull();
-    // Nothing to search, sort or switch views over.
-    const bar = container.querySelector(".vx-library-commandbar")!;
-    expect(bar.querySelector('input[type="search"]')).toBeNull();
-    expect(bar.querySelector(".vx-library-sort-select")).toBeNull();
-    expect(bar.querySelector(".vx-library-view")).toBeNull();
-    expect(bar.querySelector(".vx-library-more")).not.toBeNull();
-    expect([...bar.querySelectorAll(".vx-library-commandbar__actions button")].map(button => button.textContent))
-      .toEqual(["Import modpack", "Create instance"]);
+    expect(container.querySelector("[data-create-instance]")).toBeNull();
+    expect(container.querySelector(".vx-instance-card")).toBeNull();
+    // The folder rail stays; the header primary hides so the panel owns it.
+    expect(container.querySelector(".vx-library-rail")).not.toBeNull();
+    expect([...container.querySelectorAll(".vx-page-header__actions [data-variant='primary']")]).toHaveLength(0);
+    const empty = container.querySelector<HTMLElement>(".vx-library-empty-panel")!;
+    expect(empty).not.toBeNull();
+    const primaries = [...empty.querySelectorAll<HTMLElement>("[data-variant='primary']")];
+    expect(primaries).toHaveLength(1);
+    expect(primaries[0].textContent).toBe("Create instance");
+    const buttons = [...empty.querySelectorAll<HTMLButtonElement>("button")].map((button) => button.textContent);
+    expect(buttons).toEqual(["Create instance", "Import modpack", "Import from another launcher"]);
+    expect(container.querySelector('.vx-library-toolbar input[type="search"]')).toBeNull();
   });
 
   it("opens the detail view and calls content, world, and diagnostic APIs in its context", async () => {
@@ -1663,7 +1667,7 @@ describe("library and instance details", () => {
     commandMock.mockImplementation(base);
   });
 
-  it("shows hidden instances in the library overflow menu and restores one", async () => {
+  it("opens hidden instances from the rail view and restores one", async () => {
     const hidden = { ...instance, id: "hidden-world", name: "隐藏世界", hidden: true };
     const baseHidden = commandMock.getMockImplementation()!;
     commandMock.mockImplementation(async (name, args) => {
@@ -1672,10 +1676,9 @@ describe("library and instance details", () => {
       return baseHidden(name, args);
     });
     await render(createElement(LibraryPage));
-    const menu = container.querySelector<HTMLButtonElement>(".vx-library-more")!;
-    vi.spyOn(menu, "getBoundingClientRect").mockReturnValue(new DOMRect(900, 160, 38, 38));
-    await act(async () => menu.click());
-    await act(async () => Array.from(document.querySelectorAll<HTMLButtonElement>("[role=menuitem]")).find((button) => button.textContent === "显示隐藏的实例")!.click());
+    const view = [...container.querySelectorAll<HTMLButtonElement>(".vx-library-rail__action")]
+      .find((button) => button.textContent === "已隐藏")!;
+    await act(async () => view.click());
     expect(document.body.textContent).toContain("隐藏世界");
     await act(async () => Array.from(document.querySelectorAll("button")).find((button) => button.textContent === "恢复")!.click());
     expect(commandMock).toHaveBeenCalledWith("restore_instance", { instanceId: "hidden-world" });
@@ -1704,25 +1707,28 @@ describe("library and instance details", () => {
     expect(onChanged).toHaveBeenCalled();
   });
 
-  it("switches the active game folder from the library selector", async () => {
+  it("switches the active game folder from the rail", async () => {
     const other = "D:\\OtherGame";
     mockLauncher.config = {
       ...mockLauncher.config,
+      gameDirectory: "C:\\SyntheticFixture",
       gameFolders: [
         { path: "C:\\SyntheticFixture", label: "", active: true },
         { path: other, label: "PCL", active: false },
       ],
     };
     mockLauncher.data.config = mockLauncher.config;
+    commandMock.mockImplementation(async (name, args) => {
+      if (name === "set_active_game_folder") return { ...mockLauncher.config, gameDirectory: other };
+      if (name === "list_download_tasks") return { revision: 1, tasks: [] };
+      return null;
+    });
     await render(createElement(LibraryPage));
-    const selector = container.querySelector<HTMLButtonElement>('[role="combobox"][aria-label="游戏文件夹"]')!;
-    expect(selector).not.toBeNull();
-    giveBackupSelectBounds(selector);
-    await act(async () => selector.click());
-    const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')]
-      .find((candidate) => candidate.textContent?.includes("PCL"));
-    expect(option).not.toBeUndefined();
-    await act(async () => option!.click());
+    const row = [...container.querySelectorAll<HTMLButtonElement>(".vx-library-folder .vx-rail-list__button")]
+      .find((button) => button.textContent?.includes("PCL"))!;
+    expect(row).not.toBeUndefined();
+    expect(row.getAttribute("aria-current")).not.toBe("true");
+    await act(async () => row.click());
     expect(commandMock).toHaveBeenCalledWith("set_active_game_folder", { path: other });
     expect(mockLauncher.reload).toHaveBeenCalled();
   });

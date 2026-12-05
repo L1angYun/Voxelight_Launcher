@@ -188,7 +188,11 @@ describe("the empty library", () => {
     });
     await render();
     await settle();
-    expect(container.textContent).toContain("Bring your instances with you");
+    expect(container.textContent).toContain("This game folder is empty");
+    expect(container.textContent).toContain("Import from another launcher");
+    await act(async () => button("Import from another launcher").click());
+    await settle();
+    expect(container.textContent).toContain("Bring over another launcher's instances");
     expect(container.textContent).toContain("Version folders found: 3");
     expect(container.textContent).toContain("Minecraft game folder");
     expect(container.textContent).not.toContain("·");
@@ -200,10 +204,21 @@ describe("the empty library", () => {
       ]),
     }), { preserveAppearance: true });
     // From the empty Library the added folder becomes active so its instances
-    // replace the empty state, and the list is rescanned so the row disappears.
+    // replace the empty state. Adding from the import dialog is one step: it
+    // closes instead of opening the rail's folder-name dialog. Both dialogs
+    // stay mounted, so only the open state is asserted, not the absence of a
+    // label somewhere in the closed DOM.
     expect(commandMock).toHaveBeenCalledWith("set_active_game_folder", { path: official.source.path });
+    const importDialog = container.querySelector<HTMLDialogElement>("dialog.vx-launcher-import-dialog")!;
+    expect(importDialog.hasAttribute("open")).toBe(false);
+    expect(container.querySelector("dialog[open]")).toBeNull();
+    // Opening it again rescans, and the folder added a moment ago is no longer
+    // offered as a suggestion, so its "Add game folder" action is gone.
+    await act(async () => button("Import from another launcher").click());
+    await settle();
     expect(scans).toBeGreaterThanOrEqual(2);
-    expect(container.textContent).not.toContain("Add game folder");
+    expect(importDialog.hasAttribute("open")).toBe(true);
+    expect(importDialog.textContent).not.toContain("Add game folder");
   });
 
   it("keeps the result view open when an import has warnings", async () => {
@@ -217,6 +232,8 @@ describe("the empty library", () => {
       throw new Error(`unexpected command ${name}`);
     });
     await render();
+    await settle();
+    await act(async () => button("Import from another launcher").click());
     await settle();
     await act(async () => button("Import…").click());
     await settle();
@@ -235,7 +252,10 @@ describe("the empty library", () => {
   it("opens the same picker from the empty state", async () => {
     await render();
     await settle();
-    await act(async () => button("From another launcher…").click());
+    const launcherButtons = [...container.querySelectorAll<HTMLButtonElement>("button")]
+      .filter((candidate) => candidate.textContent?.trim() === "Import from another launcher");
+    expect(launcherButtons.length).toBeGreaterThan(0);
+    await act(async () => launcherButtons.at(-1)!.click());
     await settle();
     expect(container.textContent).toContain("Bring over another launcher's instances");
   });
@@ -253,7 +273,7 @@ describe("the empty library", () => {
     }) as unknown as LauncherContextValue["run"];
     await render();
     await settle();
-    await act(async () => button("From another launcher…").click());
+    await act(async () => button("Import from another launcher").click());
     await settle();
     const dialog = container.querySelector<HTMLDialogElement>("dialog.vx-launcher-import-dialog")!;
     const add = Array.from(dialog.querySelectorAll<HTMLButtonElement>("button"))
@@ -282,7 +302,7 @@ describe("the empty library", () => {
     }) as unknown as LauncherContextValue["run"];
     await render();
     await settle();
-    await act(async () => button("From another launcher…").click());
+    await act(async () => button("Import from another launcher").click());
     await settle();
     const dialog = container.querySelector<HTMLDialogElement>("dialog.vx-launcher-import-dialog")!;
     const add = Array.from(dialog.querySelectorAll<HTMLButtonElement>("button"))

@@ -300,6 +300,8 @@ pub fn run() {
             commands::set_instance_isolation,
             commands::set_active_game_folder,
             commands::open_game_folder,
+            commands::list_game_folder_counts,
+            commands::remove_game_folder_settings,
             adopt::list_launcher_sources,
             adopt::inspect_launcher_source,
             adopt::import_launcher_instance,

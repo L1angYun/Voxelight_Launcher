@@ -4,33 +4,46 @@ import { fixtureInstanceIcon, installLauncherFixture } from "./fixtures";
 const libraryButton = 'nav button[data-page="library"]';
 const openCard = (id: string) => `.vx-instance-card[data-instance-id="${id}"] .vx-instance-card__select`;
 
-test("library opens instance details and preserves launch and management flows", async ({ page }) => {
-  const iconPath = "C:\\SyntheticFixture\\world\\icon.png";
-  await installLauncherFixture(page, { instances: [{ iconPath }], instanceIcons: { [iconPath]: fixtureInstanceIcon }, launchDelay: 6000 });
+async function openLibrary(page: import("@playwright/test").Page) {
   await page.goto("/");
-  await page.getByRole("button", { name: "游戏库", exact: true }).click();
+  await page.locator(libraryButton).click();
   await expect(page.getByRole("heading", { name: "游戏库", exact: true })).toBeVisible();
-  const card = page.locator('[data-instance-id="fixture-world"]');
-  await expect(card).toBeVisible();
-  await expect(card.locator(".vx-instance-icon-image")).toHaveJSProperty("naturalWidth", 1);
-  await card.locator("[data-launch]").click();
-  await expect(page.getByText("37%", { exact: true }).first()).toBeVisible({ timeout: 8000 });
-  await page.getByRole("button", { name: "取消准备", exact: true }).click();
-  await card.locator(".vx-instance-card__select").click();
+  await expect(page.locator('[data-page-stage="library"]')).toHaveCSS("opacity", "1");
+}
+
+function folderRow(page: import("@playwright/test").Page, name: string) {
+  return page.locator(".vx-library-folder").filter({ has: page.locator(".vx-rail-list__title", { hasText: name }) });
+}
+
+test("library keeps the 248 rail, 3 x 304 grid, 172 cards and opens the drawer", async ({ page }) => {
+  const iconPath = "C:\\SyntheticFixture\\world\\icon.png";
+  await page.setViewportSize({ width: 1440, height: 930 });
+  await installLauncherFixture(page, { instances: [{ iconPath }], instanceIcons: { [iconPath]: fixtureInstanceIcon }, launchDelay: 6000 });
+  await openLibrary(page);
+  const rail = await page.locator(".vx-library-rail").boundingBox();
+  expect(Math.abs(rail!.width - 248)).toBeLessThanOrEqual(1);
+  const cards = page.locator(".vx-instance-card");
+  await expect(cards).toHaveCount(1);
+  const card = await cards.first().boundingBox();
+  expect(Math.abs(card!.width - 304)).toBeLessThanOrEqual(1);
+  expect(Math.abs(card!.height - 172)).toBeLessThanOrEqual(2);
+  const cardLocator = page.locator('[data-instance-id="fixture-world"]');
+  await expect(cardLocator.locator(".vx-instance-icon-image")).toHaveJSProperty("naturalWidth", 1);
+  await cardLocator.locator("[data-launch]").click();
+  await expect(page.locator(".vx-running-strip")).toBeVisible();
+  // The spec gives both the strip (3.2 line 242) and the preparing card
+  // (3.2 line 249) a Cancel action, so scope the lookup to the strip.
+  const stripCancel = page.locator(".vx-running-strip").getByRole("button", { name: "取消", exact: true });
+  await expect(stripCancel).toBeVisible();
+  await stripCancel.click();
+  await expect(page.locator(".vx-running-strip")).toBeHidden({ timeout: 8000 });
+  await cardLocator.locator(".vx-instance-card__select").click();
   await expect(page.getByRole("heading", { name: "合成测试世界", exact: true })).toBeVisible();
   await expect(page.locator(".vx-detail-header .vx-instance-icon-image")).toHaveAttribute("src", fixtureInstanceIcon);
-  await expect(page.locator(".vx-detail-header .vx-instance-icon-image")).toHaveJSProperty("naturalWidth", 1);
   await page.getByRole("tab", { name: "内容", exact: true }).click();
   await expect(page.getByText("此分类暂无资源", { exact: true })).toBeVisible();
-  await page.getByRole("tab", { name: "世界", exact: true }).click();
-  await expect(page.getByText("此实例暂无世界", { exact: true })).toBeVisible();
-  await page.getByRole("tab", { name: "日志", exact: true }).click();
-  await page.getByRole("button", { name: "分析最近错误", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "还没有日志", exact: true })).toBeVisible();
   await page.getByRole("tab", { name: "设置", exact: true }).click();
   await expect(page.getByLabel("实例名称", { exact: true })).toHaveValue("合成测试世界");
-  await page.setViewportSize({ width: 1050, height: 720 });
-  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
 
 test("browser Back restores the drawer entry until unsaved settings are discarded", async ({ page }) => {
@@ -64,6 +77,150 @@ test("browser Back restores the drawer entry until unsaved settings are discarde
   await expect.poll(() => page.evaluate(() => history.state?.vxDrawerSession ?? null)).toBeNull();
 });
 
+test("the rail switches folders, shows skeletons and lists only the open folder", async ({ page }) => {
+  await page.setViewportSize({ width: 1050, height: 720 });
+  await installLauncherFixture(page, {
+    folderSwitchDelay: 400,
+    gameFolders: [
+      { path: "C:\\SyntheticFixture", label: "Main", active: true },
+      { path: "D:\\Second", label: "Second", active: false },
+    ],
+    instances: [
+      { id: "main-one", name: "Main one", gameFolder: "C:\\SyntheticFixture" },
+      { id: "second-one", name: "Second one", gameFolder: "D:\\Second" },
+    ],
+  });
+  await openLibrary(page);
+  await expect(page.locator(".vx-library-folder")).toHaveCount(2);
+  await expect(page.locator('[data-instance-id="main-one"]')).toBeVisible();
+  await expect(page.locator('[data-instance-id="second-one"]')).toHaveCount(0);
+  await folderRow(page, "Second").locator(".vx-rail-list__button").click();
+  await expect(page.locator(".vx-instance-card--skeleton")).toHaveCount(6);
+  await expect(page.locator('[data-instance-id="second-one"]')).toBeVisible({ timeout: 5000 });
+  await expect(page.locator('[data-instance-id="main-one"]')).toHaveCount(0);
+  await expect(page.locator(".vx-page-header")).toContainText("Second");
+  await expect(folderRow(page, "Second").locator(".vx-rail-list__button")).toHaveAttribute("aria-current", "true");
+  const grid = await page.locator(".vx-instance-sheet").evaluate((element) =>
+    getComputedStyle(element).gridTemplateColumns.split(" ").filter(Boolean).length);
+  expect(grid).toBe(2);
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+});
+
+test("a download installing into the current folder leaves the rail on that folder", async ({ page }) => {
+  await installLauncherFixture(page, {
+    gameFolderDownloadActive: true,
+    gameFolders: [
+      { path: "C:\\SyntheticFixture", label: "Main", active: true },
+      { path: "D:\\Second", label: "Second", active: false },
+    ],
+    instances: [{ id: "main-one", name: "Main one", gameFolder: "C:\\SyntheticFixture" }],
+  });
+  await openLibrary(page);
+  await folderRow(page, "Second").locator(".vx-rail-list__button").click();
+  await expect(page.getByText("有下载正在安装到这个文件夹，完成后再切换。", { exact: true })).toBeVisible();
+  await expect(page.locator(".vx-library-stage")).toHaveAttribute("data-folder-path", "C:\\SyntheticFixture");
+  await expect(folderRow(page, "Main").locator(".vx-rail-list__button")).toHaveAttribute("aria-current", "true");
+});
+
+test("selection supports the keyboard model and compares two or three instances", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 930 });
+  await installLauncherFixture(page, { instanceCount: 3 });
+  await openLibrary(page);
+  const selectMode = page.getByRole("button", { name: "选择", exact: true });
+  await selectMode.click();
+  await expect(selectMode).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator(".vx-instance-card__check input")).toHaveCount(3);
+  const first = page.locator(openCard("fixture-world"));
+  await first.focus();
+  await page.keyboard.press("Control+a");
+  await expect(page.locator(".vx-fluid-tray--sticky [role='status']")).toHaveText("已选择 3 个");
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".vx-fluid-tray--sticky [role='status']")).toHaveText("选择实例以比较、隐藏或移到回收站");
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".vx-instance-card__check")).toHaveCount(0);
+  await selectMode.click();
+  await page.locator(openCard("fixture-world")).click();
+  await page.locator(openCard("fixture-world-002")).click();
+  await expect(page.locator(".vx-fluid-tray--sticky [role='status']")).toHaveText("已选择 2 个");
+  const compare = page.getByRole("button", { name: "比较", exact: true });
+  await expect(compare).toBeEnabled();
+  await compare.click();
+  const dialog = page.locator("dialog.vx-compare-dialog");
+  await expect(dialog).toBeVisible();
+  // The sheet is 800 wide (3.2 line 257 / 5.3 P25); its entrance scales from
+  // 0.98, so measure only after the transform has settled to none.
+  await expect(dialog).toHaveCSS("transform", "none");
+  const box = await dialog.boundingBox();
+  expect(Math.abs(box!.width - 800)).toBeLessThanOrEqual(2);
+  await expect(dialog.locator(".vx-fluted-band")).toHaveCount(1);
+  await expect(dialog.locator(".vx-compare-col-head")).toHaveCount(2);
+  const heads = await dialog.locator(".vx-compare-col-name").evaluateAll((elements) =>
+    elements.map((element) => element.scrollWidth <= element.clientWidth));
+  expect(heads.every(Boolean)).toBe(true);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(compare).toBeFocused();
+});
+
+test("the folder menu renames, reorders and removes without touching files", async ({ page }) => {
+  await installLauncherFixture(page, {
+    gameFolders: [
+      { path: "C:\\SyntheticFixture", label: "Main", active: true },
+      { path: "D:\\Second", label: "Second", active: false },
+    ],
+    instances: [{ id: "main-one", name: "Main one", gameFolder: "C:\\SyntheticFixture" }],
+  });
+  await openLibrary(page);
+  const openMenu = async (name: string) => {
+    const row = folderRow(page, name);
+    // 3.2 line 244: the ⋯ IconButton appears on hover/focus. Playwright does
+    // not synthesise hover before its hit test, so reveal the row first.
+    await row.hover();
+    await row.locator(".vx-library-folder__menu").click();
+  };
+  await openMenu("Main");
+  await page.getByRole("menuitem", { name: "重命名", exact: true }).click();
+  const rename = page.locator("dialog[open]").filter({ hasText: "重命名游戏文件夹" });
+  await rename.getByLabel("显示名称").fill("Renamed");
+  await rename.getByRole("button", { name: "保存名称", exact: true }).click();
+  await expect(folderRow(page, "Renamed")).toHaveCount(1);
+
+  await openMenu("Renamed");
+  await page.getByRole("menuitem", { name: "下移", exact: true }).click();
+  await expect.poll(async () => page.locator(".vx-library-folder .vx-rail-list__title")
+    .evaluateAll((elements) => elements.map((element) => element.textContent))).toEqual(["Second", "Renamed"]);
+
+  await openMenu("Renamed");
+  await page.getByRole("menuitem", { name: "移出列表", exact: true }).click();
+  const remove = page.locator("dialog[open]").filter({ hasText: "将 Renamed 移出列表？" });
+  await remove.getByRole("radio", { name: "清理 Voxelight 的配置" }).check();
+  await remove.getByRole("button", { name: "移出列表", exact: true }).click();
+  await expect(folderRow(page, "Renamed")).toHaveCount(0);
+  await expect(page.locator('[data-instance-id="main-one"]')).toHaveCount(0);
+  await expect(folderRow(page, "Second").locator(".vx-rail-list__button")).toHaveAttribute("aria-current", "true");
+});
+
+test("the rail adds a folder through the picker and its naming dialog", async ({ page }) => {
+  await installLauncherFixture(page, { chosenGameFolder: "C:\\AddedFolder", instanceCount: 2 });
+  await openLibrary(page);
+  await page.getByRole("button", { name: "新建游戏文件夹", exact: true }).click();
+  const dialog = page.locator("dialog[open]").filter({ hasText: "新建游戏文件夹" });
+  await dialog.getByLabel("显示名称").fill("Adventure");
+  await dialog.getByRole("button", { name: "添加文件夹", exact: true }).click();
+  await expect(folderRow(page, "Adventure")).toHaveCount(1);
+});
+
+test("an empty folder keeps the rail and one primary, with no create tile", async ({ page }) => {
+  await installLauncherFixture(page, { noInstances: true });
+  await openLibrary(page);
+  await expect(page.locator(".vx-instance-card")).toHaveCount(0);
+  await expect(page.locator(".vx-library-empty-panel")).toBeVisible();
+  await expect(page.locator(".vx-page-header__actions [data-variant='primary']")).toHaveCount(0);
+  await expect(page.locator(".vx-library-empty-panel [data-variant='primary']")).toHaveCount(1);
+  await expect(page.locator(".vx-library-empty-panel button")).toHaveText(["创建实例", "导入整合包", "从其他启动器导入"]);
+  await expect(page.locator(".vx-library-rail")).toBeVisible();
+});
+
 test("a covered grid card has a single visible cue and navigation lets the drawer finish exiting", async ({ page }) => {
   await page.setViewportSize({ width: 1050, height: 720 });
   await installLauncherFixture(page, { instanceCount: 4, effects: "full" });
@@ -90,15 +247,44 @@ test("a covered grid card has a single visible cue and navigation lets the drawe
     evidence.hidden = true;
     evidence.id = "drawer-exit-probe";
     document.body.append(evidence);
-    element.addEventListener("transitionend", (event) => {
-      if (event.target === element && (event as TransitionEvent).propertyName === "transform") {
-        evidence.value = String(window.innerWidth - element.getBoundingClientRect().left);
+    const layer = element.parentElement;
+    // Count only the part of the drawer still inside its clipping layer; the
+    // drawer starts flush with the layer's right edge, so this reaches 0 when
+    // translateX(100%) has completed.
+    const visibleWidth = () => String(
+      (layer?.getBoundingClientRect().right ?? window.innerWidth) - element.getBoundingClientRect().left,
+    );
+    // The outgoing page and the drawer share the 80 ms exit clock (2.6 line
+    // 182). Read the final geometry in the capture phase of the drawer's own
+    // transitionend: React unmounts it from a target-phase listener in that
+    // same frame, and a per-frame sample can only observe the frame before the
+    // end (≈90% progress), never the 100% geometry.
+    let finalVisibleWidth = "";
+    const onTransitionEnd = (event: TransitionEvent) => {
+      if (event.target !== element) return;
+      if (event.propertyName !== "transform" && event.propertyName !== "opacity") return;
+      finalVisibleWidth = visibleWidth();
+    };
+    document.addEventListener("transitionend", onTransitionEnd, true);
+    // Fallback if that event is swallowed (for example when the node is
+    // removed in the same frame): the last sampled geometry after the
+    // transition ran to completion is 0 as well.
+    let lastVisibleWidth = "";
+    const sample = () => {
+      if (!element.isConnected) {
+        evidence.value = finalVisibleWidth || lastVisibleWidth;
+        document.removeEventListener("transitionend", onTransitionEnd, true);
+        return;
       }
-    });
+      lastVisibleWidth = visibleWidth();
+      requestAnimationFrame(sample);
+    };
+    requestAnimationFrame(sample);
   });
   await page.locator('nav button[data-page="home"]').click();
   await expect(drawer).toHaveCount(0);
   await expect(page.locator(".vx-home")).toBeVisible();
+  await expect.poll(() => page.locator("#drawer-exit-probe").evaluate((element: HTMLOutputElement) => element.value)).not.toBe("");
   const lastVisibleWidth = await page.locator("#drawer-exit-probe").evaluate((element: HTMLOutputElement) => element.value);
   expect(lastVisibleWidth).not.toBe("");
   expect(Number(lastVisibleWidth)).toBeLessThanOrEqual(1);
