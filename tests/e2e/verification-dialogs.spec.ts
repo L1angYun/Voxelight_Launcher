@@ -170,7 +170,8 @@ for (const theme of ["dark", "light"] as const) for (const width of [1050, 1440]
     await page.keyboard.press("Enter");
     await expect(choice).toBeDisabled();
     const disabled = await choice.evaluate(element => {
-      const probe = document.createElement("span"); probe.style.color = "var(--text-tertiary)"; document.body.append(probe);
+      // The tertiary colour of the row's own surface: frosted overlays lift it for legibility.
+      const probe = document.createElement("span"); probe.style.color = "var(--text-tertiary)"; (element.closest("dialog") ?? document.body).append(probe);
       const token = getComputedStyle(probe).color; probe.remove();
       const css = getComputedStyle(element);
       return { color: css.color, token, cursor: css.cursor, opacity: css.opacity };
