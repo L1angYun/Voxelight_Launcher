@@ -129,8 +129,9 @@ test("local previews expose their source and pause offscreen without changing ac
   await expect(preview).toHaveAttribute("data-visible", "false");
   await page.evaluate(() => {
     document.querySelector("[data-test-spacer]")?.remove();
-    document.querySelector("main")!.scrollTo({ top: 0 });
   });
+  // The preview sits below the fold of a 300 px window; bring it back instead of assuming where the page top puts it.
+  await preview.scrollIntoViewIfNeeded();
   await expect(preview).toHaveAttribute("data-visible", "true");
   await page.locator('[data-page="home"]').click();
   await expect(page.locator(".vx-home__char-col .vx-character-canvas")).toHaveAttribute("data-skin-url", skins.classic);

@@ -99,10 +99,10 @@
 .vx-account-profile-choice { display: block; width: 100%; min-width: 0; padding: var(--space-3) var(--space-4); border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); background: var(--surface-card); color: var(--text-primary); text-align: start; font-size: var(--text-body); line-height: var(--lh-body); }
 .vx-account-profile-choice > span { display: grid; min-width: 0; gap: var(--space-1); overflow-wrap: anywhere; }
 .vx-account-profile-choice:hover:not(:disabled) { background: var(--fill-hover); }
-.vx-account-profile-choice:disabled { color: var(--text-tertiary); }
-/* Match Button's disabled cue; forced colors retain native GrayText at full opacity. */
-@media (forced-colors: none) {
-  .vx-account-profile-choice:disabled { opacity: var(--opacity-disabled); }
+/* The shared disabled rung (design/states.css): tertiary text, subtle border, no fill, no element opacity. */
+.vx-account-profile-choice:disabled { opacity: 1; color: var(--text-tertiary); border-color: var(--border-subtle); background: transparent; cursor: not-allowed; }
+@media (forced-colors: active) {
+  .vx-account-profile-choice:disabled { color: GrayText; border-color: GrayText; }
 }
 .vx-account-profile-choice:focus-visible { outline-offset: calc(-1 * var(--space-1)); --focus-halo-active: var(--focus-halo-inset); }
 .vx-account-profiles strong, .vx-account-profiles small { display: block; }

@@ -63,7 +63,8 @@ test("play rings: a played instance shows one 40 px instrument beside an unchang
   await page.locator('.vx-floating-nav [data-page="library"]').click();
   await page.locator('.vx-instance-card[data-instance-id="fixture-world-002"] .vx-instance-card__select').click();
   await expect(page.locator(".vx-detail-workspace")).toHaveCSS("opacity", "1");
-  await expect(page.getByRole("heading", { level: 1 })).toContainText("002");
+  // FX-14: the instance opens in a drawer with its own h1 over the receding Library h1.
+  await expect(page.locator(".vx-detail-drawer").getByRole("heading", { level: 1 })).toContainText("002");
   await expect(page.locator(".vx-instance-rings")).toHaveCount(0);
 });
 

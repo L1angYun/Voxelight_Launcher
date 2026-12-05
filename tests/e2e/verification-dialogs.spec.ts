@@ -229,9 +229,10 @@ for (const theme of ["dark", "light"] as const) for (const mode of ["contrast-mo
       const systemProbe = document.createElement("span");
       systemProbe.style.cssText = "color: GrayText; forced-color-adjust: none; display: none";
       document.body.append(sharedButton, systemProbe);
-      const sharedOpacity = getComputedStyle(sharedButton).opacity, grayText = getComputedStyle(systemProbe).color;
+      const sharedOpacity = getComputedStyle(sharedButton).opacity, sharedColor = getComputedStyle(sharedButton).color;
+      const grayText = getComputedStyle(systemProbe).color;
       sharedButton.remove(); systemProbe.remove();
-      return { sharedOpacity, grayText,
+      return { sharedOpacity, sharedColor, grayText,
         media: { contrastMore: matchMedia("(prefers-contrast: more)").matches, forcedColors: matchMedia("(forced-colors: active)").matches },
         rows: elements.map(element => { const css = getComputedStyle(element); return {
           color: css.color, opacity: css.opacity, cursor: css.cursor, forcedColorAdjust: css.forcedColorAdjust,
@@ -246,8 +247,10 @@ for (const theme of ["dark", "light"] as const) for (const mode of ["contrast-mo
     for (const row of state.rows) {
       expect.soft(row.cursor).toBe("not-allowed");
       if (mode === "contrast-more") {
-        expect.soft(state.sharedOpacity).toBe("0.48");
-        expect.soft(row.opacity, "profile rows use the shared Button disabled opacity even when high-contrast colors collapse").toBe(state.sharedOpacity);
+        // DL-05 state ladder: disabled is a colour rung, never element opacity.
+        expect.soft(state.sharedOpacity).toBe("1");
+        expect.soft(row.opacity, "profile rows follow the shared Button disabled rung: no element opacity").toBe(state.sharedOpacity);
+        expect.soft(row.color, "profile rows take the shared Button disabled colour in high contrast").toBe(state.sharedColor);
       } else {
         expect.soft(row.forcedColorAdjust).toBe("auto");
         expect.soft(row.opacity, "system disabled text stays at its native opacity").toBe("1");
