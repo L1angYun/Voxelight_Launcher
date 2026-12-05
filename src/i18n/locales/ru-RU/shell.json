@@ -1,4 +1,30 @@
 {
+  "instanceSwitcher": {
+    "search": "Поиск экземпляров",
+    "manageFolders": "Управление папками",
+    "recent": "Недавние",
+    "regular": "Обычные",
+    "lessUsed": "Редко используемые",
+    "aprilFools": "Первое апреля",
+    "problems": "С проблемами",
+    "noResults": "Совпадений нет",
+    "empty": "В этой папке нет экземпляров",
+    "viewDetails": "Открыть сведения",
+    "wait": "Дождитесь завершения подготовки"
+  },
+  "queuePopover": {
+    "openDownloads": "Открыть загрузки",
+    "attention": "Требуют внимания",
+    "done": "Завершённые",
+    "empty": "Загрузок нет",
+    "pauseAll": "Приостановить все",
+    "open": "Открыть",
+    "taskStatus": "{{name}}: {{status}}"
+  },
+  "accountPopover": {
+    "otherAccounts": "Другие аккаунты",
+    "manage": "Управление аккаунтами и скинами"
+  },
   "topbar": {
     "search": "Поиск",
     "searchHint": "Найти или выполнить команду",

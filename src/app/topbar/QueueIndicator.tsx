@@ -1,46 +1,96 @@
+import { lazy, Suspense, useEffect, useId, useRef, useState } from "react";
 import { Download } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "../../components/ui/Button";
 import { StatusMark } from "../../components/ui/StatusMark";
+import { useMotionTier } from "../../design/useMotionTier";
+import { CompletionFlight } from "../../visual/lattice/CompletionFlight";
 import { LatticeProgress } from "../../visual/lattice/LatticeProgress";
 import type { DownloadTask } from "../../features/downloads/useDownloadTasks";
 
-export function QueueIndicator({ activeCount, attentionCount, progress, recentlyCompleted, selected, onOpen, flightOrigins }: {
+const QueuePopover = lazy(() => import("./QueuePopover").then(module => ({ default: module.QueuePopover })));
+
+export function QueueIndicator({
+  activeCount, attentionCount, progress, recentlyCompleted, selected, onOpen, onBrowse, onOpenInstance,
+  flightEnabled, tasks, onLibraryArrival,
+}: {
   activeCount: number;
   attentionCount: number;
   progress?: Pick<DownloadTask, "bytesCompleted" | "bytesTotal" | "completed" | "total" | "status">;
   recentlyCompleted: boolean;
   selected: boolean;
   onOpen: () => void;
-  flightOrigins?: readonly string[];
+  onBrowse: () => void;
+  onOpenInstance: (id: string) => void;
+  flightEnabled?: boolean;
+  tasks: readonly DownloadTask[];
+  onLibraryArrival?: () => void;
 }) {
   const { t } = useTranslation();
+  const { tier } = useMotionTier();
+  const anchorRef = useRef<HTMLButtonElement>(null);
+  const id = useId();
+  const [open, setOpen] = useState(false);
+  const [used, setUsed] = useState(false);
+  function toggle() {
+    setUsed(true);
+    setOpen(current => !current);
+  }
+  useEffect(() => {
+    const shortcut = (event: KeyboardEvent) => {
+      const key = event.key.toLowerCase();
+      if (event.defaultPrevented || !event.ctrlKey || event.altKey || event.metaKey || event.shiftKey
+        || event.isComposing || (key !== "j" && event.code !== "KeyJ")) return;
+      // The shell's window listener also handles shortcuts. Consume Ctrl+J here
+      // before it reaches that listener, including when a modal owns the keys.
+      event.preventDefault();
+      if (event.repeat || anchorRef.current?.closest("[inert]") || document.querySelector("dialog[open], .vx-tour__card, .vx-detail-drawer-layer[data-state='open']")) return;
+      toggle();
+    };
+    document.addEventListener("keydown", shortcut);
+    return () => document.removeEventListener("keydown", shortcut);
+  }, []);
   const bytes = Boolean(progress && progress.bytesTotal > 0);
   const completed = (bytes ? progress?.bytesCompleted : progress?.completed) ?? 0;
   const total = (bytes ? progress?.bytesTotal : progress?.total) ?? 0;
   const status = attentionCount ? "attention" : activeCount ? "active" : recentlyCompleted ? "done" : "idle";
+  const [lastWork, setLastWork] = useState({ count: activeCount, progress });
+  if (activeCount > 0 && (lastWork.count !== activeCount || lastWork.progress !== progress)) setLastWork({ count: activeCount, progress });
+  const displayProgress = activeCount > 0 ? progress : lastWork.progress;
+  const displayBytes = activeCount > 0 ? bytes : Boolean(displayProgress && displayProgress.bytesTotal > 0);
+  const displayedCount = activeCount || lastWork.count;
   const label = status === "attention" ? t("shell:topbar.downloadsAttention", { count: attentionCount })
     : status === "active" ? t("shell:topbar.downloadsActive", { count: activeCount })
     : status === "done" ? t("shell:topbar.downloadsDone") : t("common:navigation.downloads");
 
-  return (
-    <Button className="vx-bar-control vx-topbar__queue" variant="ghost" data-layer="downloads" data-tour-anchor="downloads"
-      data-queue-state={status} data-has-work={activeCount > 0 ? "" : undefined} icon={<Download />}
+  return <>
+    <Button ref={anchorRef} className="vx-bar-control vx-topbar__queue" variant="ghost" data-layer="downloads" data-tour-anchor="downloads"
+      data-queue-state={status} data-has-work={activeCount > 0 ? "" : undefined} data-slide={tier === "full"} icon={<Download />}
       aria-current={selected ? "page" : undefined} aria-keyshortcuts="Control+6 Control+J" aria-label={label} title={label}
-      onClick={onOpen}>
-      {status === "attention" || status === "done" ? (
-        <StatusMark className="vx-topbar__marker" state={status === "attention" ? "error" : "ok"} size="sm" />
-      ) : status === "active" ? (
-        <span className="vx-topbar__count vx-topbar__marker" aria-hidden="true">{activeCount > 99 ? "99+" : activeCount}</span>
-      ) : null}
-      {activeCount > 0 ? (
-        <span className="vx-topbar__progress" aria-hidden="true">
-          <LatticeProgress variant="compact" completed={completed} total={total} unit={bytes ? "bytes" : "items"}
-            label={label} status={progress?.status === "paused" ? "paused" : "active"} />
+      aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? id : undefined} onClick={toggle}>
+      <span className="vx-topbar__marker vx-topbar__marker-motion" data-visible={status === "attention"} aria-hidden="true">
+        <StatusMark state="error" size="sm" />
+      </span>
+      <span className="vx-topbar__marker vx-topbar__marker-motion" data-visible={status === "done"} aria-hidden="true">
+        <StatusMark state="ok" size="sm" />
+      </span>
+      <span className="vx-topbar__count vx-topbar__marker-motion" data-visible={status === "active"} aria-hidden="true">
+        <span key={displayedCount}>{displayedCount > 99 ? "99+" : displayedCount}</span>
+      </span>
+      <span className="vx-topbar__progress" data-visible={activeCount > 0} aria-hidden="true">
+        {lastWork.count > 0 || activeCount > 0 ? <LatticeProgress variant="compact"
+          completed={activeCount > 0 ? completed : (displayBytes ? displayProgress?.bytesCompleted : displayProgress?.completed) ?? 0}
+          total={activeCount > 0 ? total : (displayBytes ? displayProgress?.bytesTotal : displayProgress?.total) ?? 0}
+          unit={displayBytes ? "bytes" : "items"} label={label} status={displayProgress?.status === "paused" ? "paused" : "active"} /> : null}
         </span>
-      ) : null}
-      {flightOrigins?.map((id) => <span key={id} className="vx-topbar__flight-origin"
-        data-task-id={id} aria-hidden="true" />)}
     </Button>
-  );
+    {used ? <Suspense fallback={null}>
+      <QueuePopover anchorRef={anchorRef} id={id} open={open} onOpenChange={setOpen} tasks={tasks}
+        onOpenDownloads={onOpen} onBrowse={onBrowse} onOpenInstance={onOpenInstance} />
+    </Suspense> : null}
+    {tier === "full" && <div className="vx-topbar-flight" hidden={!flightEnabled} aria-hidden="true">
+      <CompletionFlight enabled={flightEnabled === true} items={tasks}
+        fallbackOriginSelector='[data-layer="downloads"]' onArrive={onLibraryArrival} />
+    </div>}
+  </>;
 }

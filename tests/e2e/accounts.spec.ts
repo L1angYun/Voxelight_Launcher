@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { installLauncherFixture } from "./fixtures";
+import { openLayerPage } from "./helpers/navigation";
 import { selectValue } from "./select-helpers";
 
 const device = {
@@ -53,8 +54,9 @@ function mockAccountCommands(page: Page) {
 
 async function openAccounts(page: Page) {
   await page.goto("/?next-ui");
-  // Players is a layer page opened from the account chip in the bar (L-01).
-  await page.locator('[data-layer="accounts"]').click();
+  // Players is a layer page opened from the account chip in the bar. L-02 made
+  // the chip a popover opener, so the page shortcut is the stable page entry.
+  await openLayerPage(page, "accounts");
   await expect(page.getByRole("heading", { name: "角色", exact: true })).toBeVisible();
 }
 

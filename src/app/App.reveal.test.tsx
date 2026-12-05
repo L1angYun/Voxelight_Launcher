@@ -317,7 +317,12 @@ describe("download completion ceremony coordination", () => {
     const libraryButton = () => container.querySelector<HTMLButtonElement>('[data-page="library"]')!;
     const libraryBadge = () => libraryButton().querySelector(".vx-floating-nav__count");
 
-    await act(async () => { container.querySelector<HTMLButtonElement>('[data-layer="downloads"]')!.click(); });
+    await act(async () => {
+      // L-02: the bar's downloads chip opens the task layer; Ctrl+6 is the page path.
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "6", code: "Digit6", ctrlKey: true, bubbles: true }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
     await act(async () => { await Promise.resolve(); });
 
     await update([makeTask("t-dl", "running")]);

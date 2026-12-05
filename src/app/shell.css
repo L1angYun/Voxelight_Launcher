@@ -147,22 +147,72 @@ input, textarea, [contenteditable="true"] { user-select: text; }
   overflow: hidden;
   visibility: hidden;
 }
-/* One marker slot and one count style for every bar item. */
-.vx-floating-nav__count,
+/* Reserve the text's natural width inside a track that can collapse to zero. */
+.vx-floating-nav__count-slot,
+.vx-topbar__count {
+  display: inline-grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-inline-size: 0;
+  opacity: 1;
+  transform: scale(1);
+  transition: grid-template-columns var(--duration-slow) var(--ease-out),
+    margin-inline-start var(--duration-slow) var(--ease-out),
+    opacity var(--duration-slow) var(--ease-out),
+    transform var(--duration-slow) var(--ease-out);
+  pointer-events: none;
+}
+.vx-floating-nav__count-slot[data-visible="false"],
+.vx-topbar__count[data-visible="false"] {
+  grid-template-columns: minmax(0, 0fr);
+  opacity: 0;
+  transform: scale(.6);
+}
+.vx-floating-nav__count-slot[data-visible="false"] {
+  margin-inline-start: calc(-1 * var(--space-1));
+}
+.vx-floating-nav__count-slot[data-visible="true"][data-handoff] {
+  transition-delay: calc(var(--duration-slow) / 2);
+}
 .vx-topbar__count {
   position: absolute;
   inset-block-start: var(--space-half);
   inset-inline-end: var(--space-half);
-  display: inline-grid;
-  min-inline-size: 18px;
+}
+.vx-floating-nav__count-slot > span,
+.vx-topbar__count > span {
+  display: grid;
   block-size: 18px;
+  min-inline-size: 0;
   place-items: center;
-  padding-inline: var(--space-1);
+  overflow: hidden;
   border-radius: var(--radius-sm);
   background: var(--text-primary);
   color: var(--surface-panel);
   font: var(--type-meta);
   font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.vx-floating-nav__count-slot > span::after,
+.vx-topbar__count > span::after {
+  content: "";
+  inline-size: 18px;
+  block-size: 0;
+}
+:root[data-motion-tier="fade"] :is(.vx-floating-nav__count-slot, .vx-topbar__count) {
+  position: absolute;
+  inset-block-start: var(--space-half);
+  inset-inline-end: var(--space-half);
+  grid-template-columns: minmax(0, 1fr);
+  transform: none;
+  transition-property: opacity;
+}
+@media (forced-colors: active) {
+  :is(.vx-floating-nav__count-slot, .vx-topbar__count) > span {
+    background: Canvas;
+    color: CanvasText;
+    outline: 1px solid CanvasText;
+    outline-offset: -1px;
+  }
 }
 .vx-floating-nav__indicator-slot {
   position: absolute;

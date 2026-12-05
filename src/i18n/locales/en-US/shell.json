@@ -1,4 +1,30 @@
 {
+  "instanceSwitcher": {
+    "search": "Search instances",
+    "manageFolders": "Manage folders",
+    "recent": "Recent",
+    "regular": "Regular",
+    "lessUsed": "Less used",
+    "aprilFools": "April Fools",
+    "problems": "Has problems",
+    "noResults": "No matching instances",
+    "empty": "No instances in this folder",
+    "viewDetails": "View details",
+    "wait": "Wait for preparation to finish"
+  },
+  "queuePopover": {
+    "openDownloads": "Open Downloads",
+    "attention": "Needs attention",
+    "done": "Done",
+    "empty": "Nothing is downloading",
+    "pauseAll": "Pause all",
+    "open": "Open",
+    "taskStatus": "{{name}}: {{status}}"
+  },
+  "accountPopover": {
+    "otherAccounts": "Other accounts",
+    "manage": "Manage accounts and skins"
+  },
   "topbar": {
     "search": "Search",
     "searchHint": "Search or run a command",

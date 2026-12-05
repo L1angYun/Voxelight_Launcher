@@ -1,4 +1,30 @@
 {
+  "instanceSwitcher": {
+    "search": "インスタンスを検索",
+    "manageFolders": "フォルダーを管理",
+    "recent": "最近使用",
+    "regular": "通常",
+    "lessUsed": "使用頻度が低い",
+    "aprilFools": "エイプリルフール",
+    "problems": "問題あり",
+    "noResults": "一致するインスタンスがありません",
+    "empty": "このフォルダーにインスタンスはありません",
+    "viewDetails": "詳細を表示",
+    "wait": "準備が完了するまでお待ちください"
+  },
+  "queuePopover": {
+    "openDownloads": "ダウンロードを開く",
+    "attention": "要確認",
+    "done": "完了",
+    "empty": "ダウンロードはありません",
+    "pauseAll": "すべて一時停止",
+    "open": "開く",
+    "taskStatus": "{{name}}：{{status}}"
+  },
+  "accountPopover": {
+    "otherAccounts": "ほかのアカウント",
+    "manage": "アカウントとスキンを管理"
+  },
   "topbar": {
     "search": "検索",
     "searchHint": "検索またはコマンドを実行",

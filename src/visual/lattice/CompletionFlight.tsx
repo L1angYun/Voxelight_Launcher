@@ -93,11 +93,13 @@ function findActiveTaskRow(id: string): Element | null {
 export function CompletionFlight({
   items,
   targetSelector = '[data-page="library"]',
+  fallbackOriginSelector,
   enabled = true,
   onArrive,
 }: {
   items: readonly FlightTaskItem[];
   targetSelector?: string;
+  fallbackOriginSelector?: string;
   enabled?: boolean;
   onArrive?: () => void;
 }) {
@@ -159,7 +161,8 @@ export function CompletionFlight({
         for (const id of newlyCompleted.slice(-MAX_FLIGHTS)) {
           const originCenter =
             centerOfElement(findActiveTaskRow(id))
-            ?? activeCentersRef.current.get(id);
+            ?? activeCentersRef.current.get(id)
+            ?? (fallbackOriginSelector ? centerOfElement(document.querySelector(fallbackOriginSelector)) : null);
           if (!originCenter) continue;
           const vector = computeFlightVector(originCenter, targetCenter);
           if (!vector) continue;
@@ -226,7 +229,7 @@ export function CompletionFlight({
       }
       activeCentersRef.current = nextCenters;
     }
-  }, [enabled, items, targetSelector]);
+  }, [enabled, fallbackOriginSelector, items, targetSelector]);
 
   if (!enabled || flights.length === 0) return null;
 

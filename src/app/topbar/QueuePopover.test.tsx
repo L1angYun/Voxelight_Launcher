@@ -1,0 +1,200 @@
+// @vitest-environment jsdom
+import { act, useRef, useState, type ReactNode } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { I18nextProvider } from "react-i18next";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createLauncherI18n } from "../../i18n";
+import type { DownloadTask, DownloadTasksModel } from "../../features/downloads/useDownloadTasks";
+import type { Instance } from "../../lib/launcher";
+import { QueuePopover } from "./QueuePopover";
+
+vi.mock("../AppearanceProvider", () => ({
+  useAppearance: () => ({ effects: "lite", reducedMotion: true, reducedTransparency: false, highContrast: false }),
+  useOptionalAppearance: () => ({ effects: "lite", reducedMotion: true, reducedTransparency: false, highContrast: false }),
+}));
+vi.mock("../../visual/glass/GlassSystem", () => ({
+  GlassSurface: ({ children, className }: { children: ReactNode; className?: string }) =>
+    <div className={className}>{children}</div>,
+}));
+const downloadsState = vi.hoisted(() => ({ model: null as DownloadTasksModel | null }));
+vi.mock("../../features/downloads/useDownloadTasks", async importOriginal => {
+  const actual = await importOriginal<typeof import("../../features/downloads/useDownloadTasks")>();
+  return { ...actual, useDownloadTasks: () => downloadsState.model };
+});
+const launcherState = vi.hoisted(() => ({ data: { instances: [] as Instance[] } }));
+vi.mock("../controller/LauncherProvider", () => ({ useLauncher: () => launcherState }));
+
+let anchor = { x: 900, y: 24, width: 44, height: 44 };
+let root: Root;
+let container: HTMLDivElement;
+let actMock = vi.fn();
+let openDownloads = vi.fn();
+let browse = vi.fn();
+let openInstance = vi.fn();
+
+function task(id: string, status: string, patch: Partial<DownloadTask> = {}): DownloadTask {
+  return {
+    id, kind: "install", target: "fixture-world", displayTarget: id, label: id, status,
+    stage: status === "running" ? "download" : status, completed: 5, total: 10, bytesCompleted: 0, bytesTotal: 0,
+    message: "", createdAt: "2026-12-04T12:00:00Z", updatedAt: "2026-12-04T12:00:01Z", ...patch,
+  };
+}
+
+function instance(id: string): Instance {
+  return {
+    id, name: id, versionId: "1.21.1", gameDirectory: `C:\\games\\${id}`, createdAt: "2026-10-25T08:00:00Z",
+    category: "", iconPath: null, notes: "", maxMemoryMb: null, javaPath: null, jvmArguments: null,
+    screenWidth: null, screenHeight: null, totalPlayTime: 0, loader: "vanilla", loaderVersion: "",
+  };
+}
+
+function model(active: DownloadTask[], history: DownloadTask[], patch: Partial<DownloadTasksModel> = {}): DownloadTasksModel {
+  return {
+    tasks: [...active, ...history], active, history, rates: {}, activeCount: active.length,
+    busyTaskId: null, bulkBusy: false, loading: false, error: null,
+    act: actMock as DownloadTasksModel["act"],
+    retryFailed: vi.fn(), clearUnfinished: vi.fn(), refresh: vi.fn(), ...patch,
+  };
+}
+
+function Harness({ tasks }: { tasks: readonly DownloadTask[] }) {
+  const anchorRef = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(true);
+  return <>
+    <button ref={anchorRef} type="button" data-testid="opener" aria-expanded={open}
+      onClick={() => setOpen(current => !current)}>Open queue</button>
+    <QueuePopover anchorRef={anchorRef} id="queue" open={open} onOpenChange={setOpen} tasks={tasks}
+      onOpenDownloads={openDownloads} onBrowse={browse} onOpenInstance={openInstance} />
+  </>;
+}
+
+async function render(tasks: readonly DownloadTask[]) {
+  const i18n = createLauncherI18n("en-US", "en-US");
+  await i18n.initPromise;
+  await act(async () => root.render(<I18nextProvider i18n={i18n}><Harness tasks={tasks} /></I18nextProvider>));
+}
+
+function opener() {
+  return container.querySelector<HTMLButtonElement>('[data-testid="opener"]')!;
+}
+
+function dialog() {
+  return document.querySelector<HTMLElement>('[role="dialog"]');
+}
+
+async function click(element: Element | null | undefined) {
+  expect(element).toBeTruthy();
+  await act(async () => { (element as HTMLElement).click(); });
+}
+
+function button(label: string) {
+  return [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')]
+    .find(element => element.textContent?.trim() === label);
+}
+
+async function press(key: string) {
+  await act(async () => {
+    dialog()!.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+  });
+}
+
+beforeEach(() => {
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  anchor = { x: 900, y: 24, width: 44, height: 44 };
+  Object.defineProperty(window, "innerWidth", { configurable: true, value: 1440 });
+  Object.defineProperty(window, "innerHeight", { configurable: true, value: 930 });
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    if (this.dataset.testid === "opener") return new DOMRect(anchor.x, anchor.y, anchor.width, anchor.height);
+    return new DOMRect();
+  });
+  actMock = vi.fn().mockResolvedValue(undefined);
+  openDownloads = vi.fn();
+  browse = vi.fn();
+  openInstance = vi.fn();
+  launcherState.data = { instances: [instance("inst")] };
+  downloadsState.model = model([], []);
+  container = document.createElement("div");
+  container.className = "vx-glass-provider";
+  container.dataset.glassMode = "lite";
+  document.body.append(container);
+  root = createRoot(container);
+});
+
+afterEach(async () => {
+  await act(async () => root.unmount());
+  document.querySelectorAll(".vx-anchored-popup").forEach(element => element.remove());
+  container.remove();
+  vi.restoreAllMocks();
+});
+
+describe("QueuePopover", () => {
+  it("shows three active rows, the attention group and the last three completed tasks", async () => {
+    const active = [task("A", "running"), task("B", "running"), task("C", "queued"), task("D", "paused")];
+    const history = [
+      task("E", "failed", { error: "Fixture failure", retryable: true }),
+      task("F", "completed"), task("G", "completed"), task("H", "completed"), task("I", "completed"),
+    ];
+    downloadsState.model = model(active, history);
+    await render([...active, ...history]);
+
+    expect(dialog()).not.toBeNull();
+    expect(dialog()!.textContent).toContain("Downloads");
+    expect(dialog()!.textContent).toContain("Active");
+    expect(dialog()!.textContent).toContain("Needs attention");
+    expect(dialog()!.textContent).toContain("Done");
+    expect(document.querySelectorAll("[data-queue-task]")).toHaveLength(3);
+    expect(document.querySelectorAll(".vx-queue-popup__attention-row")).toHaveLength(1);
+    expect(document.querySelectorAll(".vx-queue-popup__done-row")).toHaveLength(3);
+    expect(dialog()!.querySelectorAll(".vx-lattice-progress-host")).toHaveLength(3);
+    expect(dialog()!.querySelector(".vx-status-mark[data-state='error']")).not.toBeNull();
+  });
+
+  it("pauses every running task and leaves queued or paused rows alone", async () => {
+    const active = [task("A", "running"), task("B", "running"), task("C", "queued"), task("D", "paused")];
+    downloadsState.model = model(active, []);
+    await render(active);
+
+    await click(button("Pause all"));
+    expect(actMock.mock.calls.map(call => [call[0].id, call[1]])).toEqual([["A", "pause"], ["B", "pause"]]);
+  });
+
+  it("retries attention rows and opens the instance for a completed task", async () => {
+    const history = [
+      task("E", "failed", { error: "Fixture failure", retryable: true }),
+      task("H", "completed", { target: "inst", displayTarget: "Fixture instance" }),
+    ];
+    downloadsState.model = model([], history);
+    await render(history);
+
+    await click(button("Retry"));
+    expect(actMock.mock.calls[0]?.[0]?.id).toBe("E");
+    expect(actMock.mock.calls[0]?.[1]).toBe("retry");
+
+    await click(button("Open"));
+    expect(openInstance).toHaveBeenCalledWith("inst");
+    expect(opener().getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(opener());
+  });
+
+  it("shows the empty state and sends Browse content to the shell", async () => {
+    await render([]);
+    expect(dialog()!.textContent).toContain("Nothing is downloading");
+    await click(button("Browse content"));
+    expect(browse).toHaveBeenCalledTimes(1);
+  });
+
+  it("closes with Escape or Open Downloads and returns focus to the indicator", async () => {
+    downloadsState.model = model([task("A", "running")], []);
+    await render([task("A", "running")]);
+
+    await press("Escape");
+    expect(opener().getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(opener());
+
+    await click(opener());
+    await click(button("Open Downloads"));
+    expect(openDownloads).toHaveBeenCalledTimes(1);
+    expect(opener().getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(opener());
+  });
+});

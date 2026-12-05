@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { installLauncherFixture } from "./fixtures";
+import { openLayerPage } from "./helpers/navigation";
 import type { DownloadTask } from "../../src/features/downloads/useDownloadTasks";
 
 function task(overrides: Partial<DownloadTask> = {}): DownloadTask {
@@ -80,7 +81,9 @@ function mockTasks(page: Page, initialTasks: DownloadTask[]) {
 
 async function openDownloads(page: Page) {
   await page.goto("/?next-ui");
-  await page.getByRole("navigation", { name: "主导航" }).getByRole("button", { name: /^下载/ }).click();
+  // L-01 moved Downloads out of the destination nav; L-02 made its chip a
+  // popover opener, so the page is reached by its shortcut.
+  await openLayerPage(page, "downloads");
   await expect(page.getByRole("heading", { name: "下载", exact: true })).toBeVisible();
 }
 

@@ -181,6 +181,34 @@ describe("CompletionFlight", () => {
     expect(rowSpy).toHaveBeenCalledTimes(1);
   });
 
+  it("uses the indicator as the fallback origin and ignores failure, cancellation, and initial history", async () => {
+    vi.useFakeTimers();
+    const onArrive = vi.fn();
+    const indicator = document.createElement("button");
+    indicator.dataset.layer = "downloads";
+    mockRect(indicator, 900, 19, 44, 44);
+    const target = document.createElement("button");
+    target.dataset.page = "library";
+    mockRect(target, 320, 19, 92, 44);
+    fixture.append(indicator, target);
+    const items = [
+      { id: "success", status: "queued" }, { id: "failure", status: "running" },
+      { id: "cancel", status: "running" }, { id: "history", status: "completed" },
+    ];
+    const render = (snapshot: typeof items) => act(async () => {
+      root.render(<CompletionFlight items={snapshot} fallbackOriginSelector='[data-layer="downloads"]' onArrive={onArrive} />);
+    });
+    await render(items);
+    expect(container.querySelectorAll(".vx-completion-flight")).toHaveLength(0);
+    await render(items.map(item => ({ ...item, status: item.id === "failure" ? "failed" : item.id === "cancel" ? "cancelled" : "completed" })));
+    const flights = container.querySelectorAll<HTMLElement>(".vx-completion-flight");
+    expect(flights).toHaveLength(1);
+    expect(flights[0].style.getPropertyValue("--flight-x")).toBe("922px");
+    expect(flights[0].style.getPropertyValue("--flight-y")).toBe("41px");
+    await act(async () => vi.advanceTimersByTime(380));
+    expect(onArrive).toHaveBeenCalledOnce();
+  });
+
   it("renders nothing when disabled and keeps completion-flight.css free of @layer visual or static selectors", async () => {
     const target = document.createElement("button");
     target.setAttribute("data-page", "library");

@@ -21,7 +21,6 @@ import { clamp, jellyMatrix, Spring } from "../visual/glass/jelly";
 import { LensTrail } from "../visual/lattice/LensTrail";
 import { MOTION } from "../design/motion";
 import { ICON } from "../design/icons";
-import { CompletionFlight } from "../visual/lattice/CompletionFlight";
 import type { DownloadTask } from "../features/downloads/useDownloadTasks";
 import type { Instance } from "../lib/launcher";
 import { isLayerPage, type DestinationPage, type NavigationPage } from "./navigation";
@@ -31,6 +30,8 @@ import { QueueIndicator } from "./topbar/QueueIndicator";
 import { AccountChip } from "./topbar/AccountChip";
 import "./shell.css";
 import "./topbar/topbar.css";
+
+const NO_TASKS: readonly DownloadTask[] = [];
 
 export type { NavigationPage } from "./navigation";
 
@@ -372,13 +373,13 @@ export function FloatingNav({
   onOpenInstance,
   onSearch,
   onLibraryArrival,
-  flightTasks = [],
+  flightTasks = NO_TASKS,
   flightEnabled,
 }: {
   page: NavigationPage;
   destination: DestinationPage;
   inert?: boolean;
-  onNavigate: (page: NavigationPage) => void;
+  onNavigate: (page: NavigationPage, direction?: number, onCommit?: () => void) => void;
   implemented: ReadonlySet<NavigationPage>;
   activeTaskCount?: number;
   attentionTaskCount?: number;
@@ -406,6 +407,16 @@ export function FloatingNav({
   const [dragPage, setDragPage] = useState<NavigationPage>();
   const [highlightPage, setHighlightPage] = useState<NavigationPage | null>(() => isLayerPage(page) ? null : page);
   const [libraryArrivalPulsing, setLibraryArrivalPulsing] = useState(false);
+  const [badge, setBadge] = useState({ library: libraryBadgeCount, active: activeTaskCount, displayed: libraryBadgeCount, handoff: false });
+  if (badge.library !== libraryBadgeCount || badge.active !== activeTaskCount) {
+    const startingHandoff = badge.active > 0 && activeTaskCount === 0 && badge.library === 0 && libraryBadgeCount > 0;
+    setBadge({
+      library: libraryBadgeCount,
+      active: activeTaskCount,
+      displayed: libraryBadgeCount || badge.displayed,
+      handoff: libraryBadgeCount > 0 && (startingHandoff || badge.handoff),
+    });
+  }
   const pageRef = useRef(page);
   pageRef.current = page;
   const previousPageRef = useRef(page);
@@ -680,22 +691,25 @@ export function FloatingNav({
       >
         <Icon key={id === "library" ? libraryArrivalKey : undefined} size={ICON.md} aria-hidden="true" />
         <span className="vx-floating-nav__label" data-label={label}>{label}</span>
-        {id === "library" && libraryBadgeCount > 0 ? <span className="vx-floating-nav__count" aria-hidden="true">{libraryBadgeCount}</span> : null}
+        {id === "library" ? <span className="vx-floating-nav__count-slot" data-visible={libraryBadgeCount > 0}
+          data-handoff={badge.handoff || undefined} aria-hidden="true">
+          <span key={badge.displayed} className={libraryBadgeCount > 0 ? "vx-floating-nav__count" : undefined}
+            aria-hidden="true">{badge.displayed > 99 ? "99+" : badge.displayed}</span>
+        </span> : null}
       </button>
       </Fragment>
     );
   };
   return (
     <WindowChrome inert={inert} cluster={<>
-      <InstanceAnchor instance={selectedInstance} visible={page !== "home"} onOpen={() => {
-        if (selectedInstance) onOpenInstance(selectedInstance.id);
-        else onNavigate("library");
-      }} />
+      <InstanceAnchor instance={selectedInstance} visible={page !== "home"} onViewDetails={onOpenInstance}
+        preparing={flightTasks.some(task => task.kind === "launch" && ["queued", "running", "paused"].includes(task.status))}
+        onManageFolders={onCommit => onNavigate("library", undefined, onCommit)} onDownloads={() => onNavigate("downloads")} />
       <SearchTrigger onOpen={onSearch} />
       {implemented.has("downloads") ? <QueueIndicator activeCount={activeTaskCount} attentionCount={attentionTaskCount}
         progress={taskProgress} recentlyCompleted={recentlyCompleted} selected={page === "downloads"}
-        onOpen={() => onNavigate("downloads")}
-        flightOrigins={flightEnabled ? flightTasks.filter((task) => task.status === "running" || task.status === "queued").map((task) => task.id) : undefined} /> : null}
+        onOpen={() => onNavigate("downloads")} onBrowse={() => onNavigate("discover")} onOpenInstance={onOpenInstance}
+        tasks={flightTasks} flightEnabled={flightEnabled} onLibraryArrival={onLibraryArrival} /> : null}
       {implemented.has("accounts") ? <AccountChip name={accountName} skinUrl={accountSkinUrl}
         renewalNeeded={accountRenewalNeeded} selected={page === "accounts"} onOpen={() => onNavigate("accounts")} /> : null}
     </>}>
@@ -746,9 +760,6 @@ export function FloatingNav({
           onSettled={settledHighlight}
         />
       </nav>
-      <div className="vx-topbar-flight" hidden={!flightEnabled} aria-hidden="true">
-        <CompletionFlight enabled={flightEnabled === true && !staticMotion} items={flightTasks} onArrive={onLibraryArrival} />
-      </div>
     </WindowChrome>
   );
 }
