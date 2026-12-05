@@ -129,7 +129,8 @@
 
 /* Opaque card fill: the page's dot grid must not read through the row text.
    The compact row keeps the whole readout + progress + meta stack within the
-   185 px budget, so three running cards fit in one 1440x930 first screen. */
+   188 px budget (the lg matrix readout is 32 px), so three running cards fit
+   in one 1440x930 first screen. */
 .vx-task-row {
   position: relative;
   display: grid;
@@ -248,7 +249,15 @@
 }
 
 .vx-task-row__percent {
+  /* L-17: the lg matrix readout is three monospace glyphs wide (six cells each,
+     4 px pitch) and eight rows tall. Reserving that box, bottom-aligned, keeps
+     the Lite and reduced-motion Doto text on the same baseline as the dots. */
+  display: inline-flex;
   flex: none;
+  align-items: flex-end;
+  justify-content: flex-end;
+  min-inline-size: calc(var(--matrix-pitch-lg) * 6 * 3);
+  min-block-size: calc(var(--matrix-pitch-lg) * 8);
   color: var(--text-primary);
   font: var(--type-matrix);
   font-variant-numeric: tabular-nums;

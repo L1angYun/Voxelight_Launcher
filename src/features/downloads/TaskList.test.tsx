@@ -90,6 +90,7 @@ describe("active task list in full motion", () => {
     ));
     const percent = container.querySelector(".vx-task-row__percent");
     expect(percent?.querySelector(".vx-matrix-digits")).not.toBeNull();
+    expect(percent?.querySelector(".vx-matrix-digits")?.getAttribute("data-size")).toBe("lg");
     expect(percent?.querySelector(".sr-only")?.textContent).toBe("50%");
     const scope = container.querySelector(".vx-rate-oscilloscope");
     expect(scope).not.toBeNull();

@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { parse, type Rule } from "postcss";
 import { describe, expect, it } from "vitest";
+import { MATRIX_READOUT } from "../../visual/lattice/grammar";
 
 const css = readFileSync("src/features/downloads/downloads.css", "utf8");
 const tokens = readFileSync("src/design/tokens.css", "utf8");
@@ -108,7 +109,19 @@ describe("downloads stylesheet", () => {
     expect(declarationMap(".vx-task-row__percent").get("font")).toBe("var(--type-matrix)");
   });
 
-  it("keeps the active card under 185 px so three running cards fit the first screen", () => {
+  it("reserves the large dot-readout box so the Lite text keeps the layout", () => {
+    const percent = declarationMap(".vx-task-row__percent");
+    expect(percent.get("display")).toBe("inline-flex");
+    expect(percent.get("align-items")).toBe("flex-end");
+    expect(percent.get("justify-content")).toBe("flex-end");
+    // Three six-cell glyphs wide, eight rows tall, at the lg 4 px pitch.
+    expect(percent.get("min-inline-size")).toBe("calc(var(--matrix-pitch-lg) * 6 * 3)");
+    expect(percent.get("min-block-size")).toBe("calc(var(--matrix-pitch-lg) * 8)");
+    expect(MATRIX_READOUT.lg.pitch * 6 * 3).toBe(72);
+    expect(MATRIX_READOUT.lg.pitch * 8).toBe(32);
+  });
+
+  it("keeps the active card within the 188 px budget so three running cards fit the first screen", () => {
     const row = declarationMap(".vx-task-row");
     expect(row.get("padding")).toBe("var(--space-3) var(--space-4)");
     expect(row.get("gap")).toBe("var(--space-2)");
@@ -124,14 +137,17 @@ describe("downloads stylesheet", () => {
       token("--control-sm"),
       sectionLine + token("--space-1") + token("--space-5"),
     );
+    // L-17: the lg matrix readout is 8 rows at the 4 px pitch (32 px) and is
+    // taller than the 24 px bytes line, so it sets the readout height.
+    const readout = Math.max(sectionLine, MATRIX_READOUT.lg.pitch * 8);
     // Readout + lattice field + meta row, with two 8 px gaps.
-    const progress = sectionLine + token("--lattice-progress-height") + metaLine + token("--space-2") * 2;
+    const progress = readout + token("--lattice-progress-height") + metaLine + token("--space-2") * 2;
     const card = token("--space-3") * 2 // vertical padding
       + 2 // top and bottom border
       + token("--space-2") // one grid row gap (message row only exists when shown)
       + header
       + progress;
-    expect(card).toBeLessThanOrEqual(185);
+    expect(card).toBeLessThanOrEqual(188);
   });
 
   it("reserves the accent for the progress field and oscilloscope and keeps label text neutral", () => {
