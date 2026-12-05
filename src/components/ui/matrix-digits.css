@@ -1,19 +1,55 @@
+@layer tokens {
+/* L-17: tokens.css is frozen for this round, so the large readout's cell pair
+   lives with the component. It derives from the base pair (one extra pixel in
+   pitch and dot); focusAndSeedTokens.test.ts checks both pairs against the TS
+   geometry in visual/lattice/grammar.ts. */
+:root {
+  --matrix-pitch-lg: calc(var(--matrix-pitch) + 1px);
+  --matrix-dot-lg: calc(var(--matrix-dot) + 1px);
+}
+}
+
 @layer primitives {
 .vx-matrix-digits {
   display: inline-flex;
+  align-items: flex-start;
+  /* Eight Doto rows. The line box is fixed so a fractional DPR cannot grow the
+     row; the device-snapped regular SVG may overhang by under three CSS pixels. */
+  block-size: calc(var(--matrix-pitch) * 8);
   font-variant-numeric: tabular-nums;
+}
+
+.vx-matrix-digits[data-size="lg"] {
+  block-size: calc(var(--matrix-pitch-lg) * 8);
 }
 
 .vx-matrix-digits__visual {
   display: inline-flex;
+  align-items: flex-start;
 }
 
 .vx-matrix-digits__char {
   display: inline-block;
 }
 
+.vx-matrix-digits__glyph {
+  display: block;
+}
+
+/* Non-ASCII or a localized numeral system falls back to the real string, still
+   inside the aria-hidden visual layer; the atomic sr-only readout is unchanged.
+   Bottom-align it so its baseline lands on the last cap row, as the dots do. */
+.vx-matrix-digits[data-matrix="false"] {
+  align-items: flex-end;
+}
+
+.vx-matrix-digits__fallback {
+  white-space: pre;
+}
+
 /* FX8: a two-step vertical settle with a single accent flash at the start.
-   The tint is shorter than the flip so the digit lands back on its own colour. */
+   The tint is shorter than the flip so the digit lands back on its own colour.
+   The SVG dots take the flash through currentColor. */
 @keyframes vx-matrix-digit-flip {
   from {
     opacity: var(--opacity-decor);

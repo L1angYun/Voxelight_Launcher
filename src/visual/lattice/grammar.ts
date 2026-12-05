@@ -2,6 +2,22 @@ export const LATTICE = { macro: 22, card: 8, fine: 6, dot: 2 } as const;
 export const LATTICE_POINT_BUDGET = 64;
 export const LATTICE_CONTOUR_OUTSET_PX = 3;
 
+/**
+ * Doto cell geometry in CSS px for the two matrix readouts. `pitch` is the
+ * block grid; `dot` is its 1x reference size, while the renderer keeps exactly
+ * one device pixel of gap at every DPR (dotDp = pitchDp - 1). The regular pair
+ * mirrors --matrix-pitch / --matrix-dot in tokens.css; the large pair is
+ * declared with the component in matrix-digits.css (tokens.css is frozen this
+ * round) as one pixel more in pitch and dot. focusAndSeedTokens.test.ts keeps
+ * every value below and both CSS pairs in step.
+ */
+export const MATRIX_READOUT = {
+  md: { pitch: 3, dot: 2 },
+  lg: { pitch: 4, dot: 3 },
+} as const;
+
+export type MatrixReadoutSize = keyof typeof MATRIX_READOUT;
+
 export function devicePitch(css: number, dpr: number): number {
   return Math.round(css * dpr) / dpr;
 }

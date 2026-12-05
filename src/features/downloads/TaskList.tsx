@@ -238,14 +238,12 @@ function TaskRow({
           </div>
           {percentText !== null ? (
             <strong className="vx-task-row__percent">
-              {fullMotion ? (
-                <MatrixDigits
-                  text={percentText}
-                  animated={task.status === "running"}
-                />
-              ) : (
-                percentText
-              )}
+              {/* Every tier draws the same dot readout (L-17 acceptance); calm tiers get it static. */}
+              <MatrixDigits
+                text={percentText}
+                animated={fullMotion && task.status === "running"}
+                size="lg"
+              />
             </strong>
           ) : null}
         </div>
