@@ -67,8 +67,18 @@ async function navigate(page: Page, id: typeof pageIds[number]) {
   await expect(page.locator(`[data-page-stage="${id}"]`)).toHaveCSS("opacity", "1");
 }
 
+// The frosted overlay material (DL-06, chosen 2026-12-05) makes dialogs, toasts,
+// the instance drawer and onboarding cards material owners in the Full tier;
+// Lite, reduced transparency and high contrast keep them opaque ink.
+const frostedOverlayOwners = [".vx-overlay-surface", ".vx-toast", ".vx-detail-drawer", ".vx-tour__card"];
+
 async function materialMatrix(page: Page) {
-  return page.evaluate(glassOwners => {
+  return page.evaluate(({ baseOwners, frostedOwners }) => {
+    const root = document.documentElement.dataset;
+    const frosted = root.overlayMaterial === "frosted" && root.effects === "full" && root.reducedTransparency !== "true"
+      && root.highContrast !== "true" && !matchMedia("(prefers-reduced-transparency: reduce)").matches
+      && !matchMedia("(forced-colors: active)").matches;
+    const glassOwners = frosted ? [...baseOwners, ...frostedOwners] : baseOwners;
     const canvas = document.createElement("canvas"); canvas.width = canvas.height = 1;
     const context = canvas.getContext("2d", { willReadFrequently: true })!;
     const colors = new Map<string, number[]>();
@@ -138,7 +148,7 @@ async function materialMatrix(page: Page) {
     const tokens = ["--surface-panel", "--surface-card", "--surface-overlay", "--surface-sunken"].map(resolveToken);
     return { theme: document.documentElement.dataset.theme, effects: document.documentElement.dataset.effects,
       rows, glassSurfaces, tokens, translucentControlTokens, violations };
-  }, glassOwners);
+  }, { baseOwners: glassOwners, frostedOwners: frostedOverlayOwners });
 }
 
 async function sample(page: Page, info: TestInfo, name: string) {
@@ -256,7 +266,8 @@ for (const theme of ["dark", "light"] as const) for (const effects of ["full", "
     states.push({ state: "toast", matrix: await sample(page, info, "toast") });
     const toastMaterial = await toast.evaluate(element => ({ background: getComputedStyle(element).backgroundColor,
       backdrop: getComputedStyle(element).backdropFilter, glass: element.classList.contains("vx-glass-surface") }));
-    expect(toastMaterial.glass).toBe(true); expect(toastMaterial.backdrop).toBe("none");
+    expect(toastMaterial.glass).toBe(true);
+    if (effects === "full") expect(toastMaterial.backdrop).toMatch(/blur\(/); else expect(toastMaterial.backdrop).toBe("none");
     await writeFile(info.outputPath("material-matrix.json"), JSON.stringify({ theme, effects, launch,
       popups: { homePopup, settingsPopup, createPopup, managePopup }, toastMaterial, states, errors }, null, 2));
     expect(errors).toEqual([]);

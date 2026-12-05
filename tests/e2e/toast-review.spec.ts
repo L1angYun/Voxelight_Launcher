@@ -249,17 +249,25 @@ function assertToastMaterial(value: Awaited<ReturnType<typeof toastMaterial>>, t
   expect(value.media.reducedTransparency).toBe(mode === "reduced-transparency");
   expect(value.media.contrastMore).toBe(mode === "contrast-more");
   expect(value.media.forcedColors).toBe(mode === "forced-colors");
-  expect.soft(value.rgba[3], `${value.host} Toast background is solid: ${value.background}`).toBe(255);
+  // Full tier: the frosted overlay material (DL-06): a lightly translucent ink over
+  // a backdrop blur. Lite, reduced transparency and high contrast stay opaque ink.
+  if (mode === "default") {
+    expect.soft(value.rgba[3], `${value.host} frosted Toast keeps at least 80% ink: ${value.background}`).toBeGreaterThanOrEqual(204);
+    expect.soft(value.rgba[3], `${value.host} frosted Toast is translucent: ${value.background}`).toBeLessThan(255);
+    expect.soft(value.backdropFilter, `${value.host} frosted Toast blurs its backdrop`).toMatch(/blur\(/);
+  } else {
+    expect.soft(value.rgba[3], `${value.host} Toast background is solid: ${value.background}`).toBe(255);
+    expect.soft(value.backdropFilter, `${value.host} Toast has no backdrop blur`).toBe("none");
+  }
   expect.soft(value.opacity, `${value.host} Toast is fully entered`).toBe(1);
   expect.soft(value.effectiveOpacity, `${value.host} Toast has no translucent ancestor`).toBe(1);
-  expect.soft(value.backdropFilter, `${value.host} Toast has no backdrop blur`).toBe("none");
   expect.soft(value.beforeBackdropFilter, `${value.host} Toast ::before has no backdrop blur`).toBe("none");
   expect.soft(value.afterBackdropFilter, `${value.host} Toast ::after has no backdrop blur`).toBe("none");
 }
 
 for (const theme of ["dark", "light"] as const) {
   for (const mode of ["default", "lite", "reduced-transparency", "contrast-more", "forced-colors"] as const) {
-    test(`Toast material ${theme}/${mode}: root and modal notifications stay opaque without backdrop blur`, async ({ page }, info) => {
+    test(`Toast material ${theme}/${mode}: root and modal notifications keep their tier's material`, async ({ page }, info) => {
       await page.emulateMedia({ reducedMotion: "no-preference", contrast: mode === "contrast-more" ? "more" : "no-preference",
         forcedColors: mode === "forced-colors" ? "active" : "none" });
       // Keep this session alive through navigation, both captures and assertions.
