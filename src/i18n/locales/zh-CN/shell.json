@@ -24,19 +24,23 @@
     "or": "或",
     "groups": {
       "navigation": "导航",
-      "general": "通用"
+      "general": "通用",
+      "layers": "层级页面"
     },
     "actions": {
       "goTo": "前往{{page}}",
       "palette": "打开指令面板",
       "assistant": "打开 Lumen",
       "search": "聚焦页面搜索框",
-      "help": "显示键盘快捷键"
+      "help": "显示键盘快捷键",
+      "taskLayer": "显示任务浮层"
     },
     "keys": {
       "ctrl": "Ctrl",
       "f1": "F1",
-      "shift": "Shift"
+      "shift": "Shift",
+      "enter": "Enter",
+      "esc": "Esc"
     }
   },
   "scenic": {
@@ -51,7 +55,15 @@
     "groups": {
       "navigation": "导航",
       "instances": "实例",
+      "settings": "设置",
       "actions": "操作"
+    },
+    "askLumen": "问 Lumen：“{{query}}”",
+    "noResults": "没有找到“{{query}}”",
+    "hints": {
+      "select": "选择",
+      "run": "运行",
+      "close": "关闭"
     }
   },
   "tour": {

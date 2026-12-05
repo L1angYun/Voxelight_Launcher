@@ -25,19 +25,23 @@
     "or": "o",
     "groups": {
       "navigation": "Navegación",
-      "general": "General"
+      "general": "General",
+      "layers": "Capas"
     },
     "actions": {
       "goTo": "Ir a {{page}}",
       "palette": "Abrir paleta de comandos",
       "assistant": "Abrir Lumen",
       "search": "Enfocar la búsqueda de la página",
-      "help": "Mostrar atajos de teclado"
+      "help": "Mostrar atajos de teclado",
+      "taskLayer": "Mostrar la capa de tareas"
     },
     "keys": {
       "ctrl": "Ctrl",
       "f1": "F1",
-      "shift": "Mayús"
+      "shift": "Mayús",
+      "enter": "Enter",
+      "esc": "Esc"
     }
   },
   "scenic": {
@@ -52,7 +56,15 @@
     "groups": {
       "navigation": "Navegación",
       "instances": "Instancias",
+      "settings": "Ajustes",
       "actions": "Acciones"
+    },
+    "askLumen": "Preguntar a Lumen: «{{query}}»",
+    "noResults": "No hay resultados para «{{query}}»",
+    "hints": {
+      "select": "Seleccionar",
+      "run": "Ejecutar",
+      "close": "Cerrar"
     }
   },
   "tour": {
