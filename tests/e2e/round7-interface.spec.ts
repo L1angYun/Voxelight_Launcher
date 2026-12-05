@@ -46,13 +46,14 @@ test("settings search opens the section and focuses the setting at the smallest 
   await installLauncherFixture(page);
   await page.goto("/?next-ui");
   await navigation(page).getByRole("button", { name: "设置", exact: true }).click();
-  const search = page.getByRole("searchbox", { name: "搜索设置" });
+  const search = page.getByRole("combobox", { name: "搜索设置" });
   await search.fill("内存");
-  await expect(page.getByRole("button", { name: /内存分配/ })).toBeVisible();
+  await expect(page.getByRole("option", { name: "内存分配", exact: true })).toBeVisible();
   await search.press("Enter");
   await expect(search).toHaveValue("");
-  const focused = await page.evaluate(() => document.activeElement?.closest("[data-settings-target]")?.getAttribute("data-settings-target"));
-  expect(focused).toBe("java-memory-mode");
+  await expect.poll(async () => page.evaluate(() =>
+    document.activeElement?.closest("[data-settings-target]")?.getAttribute("data-settings-target"),
+  )).toBe("java-memory-mode");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
 
@@ -246,11 +247,17 @@ test("Lumen stays invisible until configured, wakes proactively on crash, and fa
   // 2. Configure Lumen model, encrypted key, Controlled mode, and verify local MCP in Settings → Lumen & MCP.
   await navigation(page).getByRole("button", { name: "设置", exact: true }).click();
   await page.getByRole("button", { name: "Lumen 与 MCP", exact: true }).click();
+  const saveStatus = page.locator(".vx-settings-save-status__label");
+  // Settings auto-saves. A choice writes after the coalesce delay; a text field
+  // writes on blur. Both confirm in the rail before the next edit.
+  await page.getByRole("button", { name: "受控", exact: true }).click();
+  await expect(saveStatus).toHaveText("已保存", { timeout: 700 });
   await page.getByRole("textbox", { name: "模型名称" }).fill("gpt-4o-mini");
+  await page.keyboard.press("Tab");
+  await expect(saveStatus).toHaveText("已保存", { timeout: 700 });
   await page.getByLabel("Lumen API Key").fill("sk-synthetic-fixture-key");
   await page.getByRole("button", { name: "保存密钥", exact: true }).click();
   await expect(page.getByText("Lumen API Key 已加密保存。")).toBeVisible();
-  await page.getByRole("button", { name: "受控", exact: true }).click();
   await expect.poll(async () => page.evaluate(async () => (await (window as unknown as {
     __TAURI_INTERNALS__: { invoke: (command: string) => Promise<{ config: Record<string, unknown> }> };
   }).__TAURI_INTERNALS__.invoke("bootstrap")).config), { timeout: 5000 }).toMatchObject({

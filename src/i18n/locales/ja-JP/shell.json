@@ -24,19 +24,23 @@
     "or": "または",
     "groups": {
       "navigation": "ナビゲーション",
-      "general": "全般"
+      "general": "全般",
+      "layers": "レイヤーページ"
     },
     "actions": {
       "goTo": "{{page}}へ移動",
       "palette": "コマンドパレットを開く",
       "assistant": "Lumen を開く",
       "search": "ページ内の検索欄にフォーカス",
-      "help": "キーボードショートカットを表示"
+      "help": "キーボードショートカットを表示",
+      "taskLayer": "タスクレイヤーを表示"
     },
     "keys": {
       "ctrl": "Ctrl",
       "f1": "F1",
-      "shift": "Shift"
+      "shift": "Shift",
+      "enter": "Enter",
+      "esc": "Esc"
     }
   },
   "scenic": {
@@ -51,7 +55,15 @@
     "groups": {
       "navigation": "ナビゲーション",
       "instances": "インスタンス",
+      "settings": "設定",
       "actions": "アクション"
+    },
+    "askLumen": "Lumen に聞く：「{{query}}」",
+    "noResults": "「{{query}}」に一致する結果はありません",
+    "hints": {
+      "select": "選択",
+      "run": "実行",
+      "close": "閉じる"
     }
   },
   "tour": {

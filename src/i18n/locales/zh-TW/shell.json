@@ -24,19 +24,23 @@
     "or": "或",
     "groups": {
       "navigation": "導覽",
-      "general": "一般"
+      "general": "一般",
+      "layers": "分層頁面"
     },
     "actions": {
       "goTo": "前往{{page}}",
       "palette": "開啟指令面板",
       "assistant": "開啟 Lumen",
       "search": "聚焦頁面搜尋欄",
-      "help": "顯示鍵盤快速鍵"
+      "help": "顯示鍵盤快速鍵",
+      "taskLayer": "顯示任務浮層"
     },
     "keys": {
       "ctrl": "Ctrl",
       "f1": "F1",
-      "shift": "Shift"
+      "shift": "Shift",
+      "enter": "Enter",
+      "esc": "Esc"
     }
   },
   "scenic": {
@@ -51,7 +55,15 @@
     "groups": {
       "navigation": "導覽",
       "instances": "實例",
+      "settings": "設定",
       "actions": "操作"
+    },
+    "askLumen": "問 Lumen：「{{query}}」",
+    "noResults": "找不到「{{query}}」",
+    "hints": {
+      "select": "選擇",
+      "run": "執行",
+      "close": "關閉"
     }
   },
   "tour": {

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
 import { act, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { I18nextProvider } from "react-i18next";
@@ -18,19 +19,27 @@ async function render(element: ReactNode) {
   await act(async () => root.render(createElement(I18nextProvider, { i18n }, element)));
 }
 
-async function renderHelp(props: { implemented?: ReadonlySet<NavigationPage>; showAssistant?: boolean; canShowTour?: boolean } = {}) {
+async function renderHelp(props: {
+  implemented?: ReadonlySet<NavigationPage>;
+  showAssistant?: boolean;
+  showPalette?: boolean;
+  showTaskLayer?: boolean;
+  canShowTour?: boolean;
+} = {}) {
   await render(createElement(ShortcutHelp, {
     open: true,
     onOpenChange: () => {},
     onShowTour: () => {},
     implemented: props.implemented ?? allPages,
     showAssistant: props.showAssistant,
+    showPalette: props.showPalette,
+    showTaskLayer: props.showTaskLayer,
     canShowTour: props.canShowTour,
   }));
   return document.querySelector<HTMLDialogElement>("dialog.vx-shortcuts-dialog")!;
 }
 
-function group(dialog: HTMLElement, id: "navigation" | "general") {
+function group(dialog: HTMLElement, id: "navigation" | "layers" | "general") {
   return dialog.querySelector<HTMLElement>(`[data-shortcut-group="${id}"]`);
 }
 
@@ -51,6 +60,12 @@ beforeEach(async () => {
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
+  HTMLDialogElement.prototype.showModal ??= function showModal() {
+    this.open = true;
+  };
+  HTMLDialogElement.prototype.close ??= function close() {
+    this.open = false;
+  };
 });
 
 afterEach(async () => {
@@ -60,64 +75,80 @@ afterEach(async () => {
 });
 
 describe("ShortcutHelp", () => {
-  it("groups shortcuts under Navigation and General headings", async () => {
-    const dialog = await renderHelp();
+  it("groups destinations, layers and global keys under one heading level", async () => {
+    const dialog = await renderHelp({ showPalette: true, showAssistant: true });
     expect(dialog.querySelector("h2")?.textContent).toBe("Keyboard shortcuts");
-    const navigation = group(dialog, "navigation")!, general = group(dialog, "general")!;
+    const navigation = group(dialog, "navigation")!, layers = group(dialog, "layers")!, general = group(dialog, "general")!;
     expect(navigation.querySelector("h3")?.textContent).toBe("Navigation");
+    expect(layers.querySelector("h3")?.textContent).toBe("Layers");
     expect(general.querySelector("h3")?.textContent).toBe("General");
-    expect(navigation.getAttribute("aria-labelledby")).toBe(navigation.querySelector("h3")?.id);
-    expect(general.getAttribute("aria-labelledby")).toBe(general.querySelector("h3")?.id);
-    expect(navigation.compareDocumentPosition(general) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    for (const section of [navigation, layers, general]) {
+      expect(section.querySelectorAll("h3")).toHaveLength(1);
+      expect(section.getAttribute("aria-labelledby")).toBe(section.querySelector("h3")?.id);
+    }
+    expect(document.querySelectorAll("dialog.vx-shortcuts-dialog h3")).toHaveLength(3);
+    expect(navigation.compareDocumentPosition(layers) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(layers.compareDocumentPosition(general) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(rows(navigation).map((row) => row.querySelector("dt")?.textContent)).toEqual([
-      // Spec L-01: Ctrl+1–5 are the five destinations (Settings last), Ctrl+6/7 the two layer pages.
-      "Go to Home", "Go to Library", "Go to Discover", "Go to Multiplayer", "Go to Settings", "Go to Downloads", "Go to Players",
+      "Go to Home", "Go to Library", "Go to Discover", "Go to Multiplayer", "Go to Settings",
+    ]);
+    expect(rows(layers).map((row) => row.querySelector("dt")?.textContent)).toEqual([
+      "Go to Downloads", "Go to Players",
     ]);
     expect(rows(general).map((row) => row.querySelector("dt")?.textContent)).toEqual([
-      "Focus the page search", "Show keyboard shortcuts",
+      "Open command palette", "Open Lumen", "Show the task layer", "Focus the page search", "Show keyboard shortcuts",
     ]);
   });
 
-  it("lists Settings once with Ctrl+5 or Ctrl+, and help once with ? or F1", async () => {
-    const dialog = await renderHelp();
+  it("lists Settings once with Ctrl+5 or Ctrl+, and no old Ctrl+P palette shortcut", async () => {
+    const dialog = await renderHelp({ showPalette: true });
     const all = rows(dialog);
-    expect(all).toHaveLength(9);
     const settings = all.filter((row) => row.textContent?.includes("Go to Settings"));
     expect(settings).toHaveLength(1);
     expect(combos(settings[0])).toEqual(["Ctrl+5", "Ctrl+,"]);
-    // The action is the term and its keys the definition, in reading order.
     expect(settings[0].querySelector("dt")?.textContent).toBe("Go to Settings");
     expect(settings[0].querySelectorAll("dd .vx-shortcut-help__combo")).toHaveLength(2);
     expect(settings[0].querySelector(".vx-shortcut-help__or")?.textContent).toBe("or");
+
+    const palette = all.filter((row) => row.textContent?.includes("Open command palette"));
+    expect(palette).toHaveLength(1);
+    expect(combos(palette[0])).toEqual(["Ctrl+K"]);
+    expect(dialog.textContent).not.toContain("Ctrl+P");
+
     const help = all.filter((row) => row.textContent?.includes("Show keyboard shortcuts"));
     expect(help).toHaveLength(1);
     expect(combos(help[0])).toEqual(["?", "F1"]);
-    // Single-shortcut rows have no alternative word.
     expect(all[0].querySelector(".vx-shortcut-help__or")).toBeNull();
     expect(combos(all[0])).toEqual(["Ctrl+1"]);
   });
 
-  it("hides Lumen until it is configured, then lists Ctrl+K under General", async () => {
+  it("shows Ctrl+J for the task layer and Ctrl+Shift+K only when Lumen is configured", async () => {
     let dialog = await renderHelp({ canShowTour: false });
     expect(dialog.textContent).not.toContain("Lumen");
     const showAgain = [...dialog.querySelectorAll<HTMLButtonElement>("button")]
       .find((candidate) => candidate.textContent?.trim() === "Open welcome setup");
     expect(showAgain?.disabled).toBe(true);
+    let general = rows(group(dialog, "general")!);
+    expect(general.map((row) => row.querySelector("dt")?.textContent)).toEqual([
+      "Show the task layer", "Focus the page search", "Show keyboard shortcuts",
+    ]);
+    expect(combos(general[0])).toEqual(["Ctrl+J"]);
 
-    dialog = await renderHelp({ showAssistant: true });
-    const general = rows(group(dialog, "general")!);
-    expect(general).toHaveLength(3);
-    expect(general[0].textContent).toContain("Open Lumen");
-    expect(combos(general[0])).toEqual(["Ctrl+K"]);
-    expect(rows(dialog)).toHaveLength(10);
+    dialog = await renderHelp({ showAssistant: true, showTaskLayer: false });
+    general = rows(group(dialog, "general")!);
+    expect(general.map((row) => row.querySelector("dt")?.textContent)).toEqual([
+      "Open Lumen", "Focus the page search", "Show keyboard shortcuts",
+    ]);
+    expect(combos(general[0])).toEqual(["Ctrl+Shift+K"]);
   });
 
-  it("keeps Ctrl+number rows aligned with a compacted implemented-page list", async () => {
+  it("numbers pages from the registry when only some pages are implemented", async () => {
     let dialog = await renderHelp({ implemented: new Set<NavigationPage>(["home", "settings"]) });
     let navigation = rows(group(dialog, "navigation")!);
     expect(navigation.map((row) => row.querySelector("dt")?.textContent)).toEqual(["Go to Home", "Go to Settings"]);
     expect(combos(navigation[0])).toEqual(["Ctrl+1"]);
-    expect(combos(navigation[1])).toEqual(["Ctrl+2", "Ctrl+,"]);
+    expect(combos(navigation[1])).toEqual(["Ctrl+5", "Ctrl+,"]);
+    expect(group(dialog, "layers")).toBeNull();
 
     // Without a Settings page there is no Ctrl+, alternative anywhere.
     dialog = await renderHelp({ implemented: new Set<NavigationPage>(["home", "library"]) });
@@ -126,13 +157,34 @@ describe("ShortcutHelp", () => {
     expect(dialog.querySelector(".vx-shortcut-help")?.textContent).not.toContain(",");
   });
 
-  it("translates the group headings and the alternative word in all seven locales without separator dots", async () => {
+  it("uses the shared keycap primitive and focuses the heading on open", async () => {
+    const dialog = await renderHelp();
+    expect(dialog.querySelector("h2")?.textContent).toBe("Keyboard shortcuts");
+    expect(document.activeElement).toBe(dialog.querySelector("h2"));
+    const caps = [...dialog.querySelectorAll("kbd")];
+    expect(caps.length).toBeGreaterThan(0);
+    expect(caps.every((cap) => cap.classList.contains("vx-kbd"))).toBe(true);
+  });
+
+  it("gives the footer a rule and the dialog the 720 width", () => {
+    const css = readFileSync("src/components/ui/command-palette.css", "utf8").replace(/\s+/g, " ");
+    expect(css).toContain("width: min(var(--dialog-width-lg), calc(100vw - var(--space-6)));");
+    expect(css).toContain("border-top: var(--rule);");
+  });
+
+  it("translates the groups and alternative word in all seven locales without separator dots", async () => {
     const english = createLauncherI18n("en-US", "en-US");
     await english.initPromise;
     for (const locale of locales) {
       const local = createLauncherI18n(locale, locale);
       await local.initPromise;
-      for (const key of ["shell:shortcuts.or", "shell:shortcuts.groups.navigation", "shell:shortcuts.groups.general"]) {
+      for (const key of [
+        "shell:shortcuts.or",
+        "shell:shortcuts.groups.navigation",
+        "shell:shortcuts.groups.layers",
+        "shell:shortcuts.groups.general",
+        "shell:shortcuts.actions.taskLayer",
+      ]) {
         const text = local.t(key);
         expect(text.trim(), `${locale} ${key}`).not.toBe("");
         expect(text, `${locale} ${key}`).not.toBe(key);
@@ -143,8 +195,13 @@ describe("ShortcutHelp", () => {
       }
       // A group heading must not read as the name of a page listed beneath it.
       const pageNames = [...allPages].map((page) => local.t(`navigation.${page}`));
-      for (const key of ["shell:shortcuts.groups.navigation", "shell:shortcuts.groups.general"])
+      for (const key of [
+        "shell:shortcuts.groups.navigation",
+        "shell:shortcuts.groups.layers",
+        "shell:shortcuts.groups.general",
+      ]) {
         expect(pageNames, `${locale} ${key} collides with a page name`).not.toContain(local.t(key));
+      }
     }
   });
 
@@ -153,6 +210,7 @@ describe("ShortcutHelp", () => {
     await i18n.initPromise;
     const dialog = await renderHelp();
     expect(group(dialog, "navigation")?.querySelector("h3")?.textContent).toBe("Навигация");
+    expect(group(dialog, "layers")?.querySelector("h3")?.textContent).toBe("Слои");
     expect(group(dialog, "general")?.querySelector("h3")?.textContent).toBe("Общие");
     const settings = rows(dialog).find((row) => row.textContent?.includes("Настройки"))!;
     expect(settings.querySelector(".vx-shortcut-help__or")?.textContent).toBe("или");
