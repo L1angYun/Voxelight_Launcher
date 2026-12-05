@@ -400,6 +400,7 @@ export function HomePage({ returning = false, onCommitted, onDownloads }: { retu
           onPointerMove={onCharPointerMove}
         >
           <section ref={characterPanelRef} className="vx-home__character-panel" aria-label={previewLabel}
+            inert={introHidden || undefined}
             data-character-reveal={returning && tier !== "none" && !previewUnavailable ? "on" : "off"}
             onPointerMove={onPillZonePointerMove}
             onPointerLeave={onPillZonePointerLeave}>

@@ -27,6 +27,10 @@
 /* The new scene owns its exposure; the old wall's global opacity is obsolete. */
 .vx-app-body > .world-scene.vx-global-scene[data-world-tier] { opacity: 1; filter: none; }
 .world-scene__canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; pointer-events: none; }
+/* The masked full-screen canvas keeps its compositor layer while it is hidden
+   and through the reveal, so the fall only animates opacity; the layer is
+   released once the world is shown. */
+.world-scene:not([data-world-tier="css"]):is([data-world-reveal="hidden"], [data-world-reveal="reveal"]) > .world-scene__canvas { will-change: opacity; }
 .vx-app-body[data-current-page="home"] > .world-scene:not([data-world-tier="css"]) > .world-scene__canvas {
   mask-image: radial-gradient(
     ellipse 760px 560px at 0% 100%,

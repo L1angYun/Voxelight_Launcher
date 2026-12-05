@@ -106,10 +106,10 @@ function VisualProviders({ children }: { children?: ReactNode }) {
 }
 
 function AppearanceBridge({ children }: { children?: ReactNode }) {
-  const { config } = useLauncher();
+  const { config, bootstrapped } = useLauncher();
   const system = useSystemAppearance();
   return (
-    <AppearanceProvider config={config} systemAppearance={system.value} resolved={system.resolved}>
+    <AppearanceProvider config={config} systemAppearance={system.value} resolved={system.resolved} bootstrapped={bootstrapped}>
       <VisualProviders>{children}</VisualProviders>
     </AppearanceProvider>
   );

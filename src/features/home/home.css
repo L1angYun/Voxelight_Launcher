@@ -501,6 +501,16 @@ to { opacity: 1; }
   transform: translateY(var(--space-3));
   transition: none;
 }
+/* Cold-start warm-up: the character canvas and the glass dock stay in the paint
+   tree at opacity 0 while the wordmark is dim/sweeping/holding. Their first
+   layout, texture upload and compositor layer therefore happen under the
+   wordmark, not inside the first fall frame. The console rule still animates
+   opacity in from 0 at its own stage. */
+:root[data-home-warm="true"][data-world-intro="on"][data-world-intro-mode="cold"] :is(.vx-home__character-panel, .vx-home__identity, .vx-home__console-wrap, .vx-home__recent) {
+  visibility: visible;
+  pointer-events: none;
+  will-change: opacity;
+}
 :root[data-world-intro-mode="cold"][data-world-intro-stage="console"] .vx-home__character-panel {
   opacity: 1;
   visibility: visible;

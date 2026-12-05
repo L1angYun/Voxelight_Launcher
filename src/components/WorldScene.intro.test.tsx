@@ -3,6 +3,7 @@
 import type { Root } from "react-dom/client";
 import type { WorldDrawMetrics } from "./world/renderer";
 import { WORLD_INTRO_REPLAY_EVENT } from "./world/worldReplay";
+import { INTRO_FINISH_MS } from "./world/worldDirector";
 import { MOTION } from "../design/motion";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
@@ -45,6 +46,74 @@ async function frame(milliseconds = 16) {
     now += milliseconds;
     for (const [id, callback] of [...frames]) if (frames.delete(id)) callback(now);
   });
+}
+
+/** Advanced the director's visual clock in real 60 Hz frames, never one leap. */
+async function advance(milliseconds: number) {
+  let remaining = milliseconds;
+  while (remaining > 0) {
+    const step = Math.min(16, remaining);
+    await frame(step);
+    remaining -= step;
+  }
+}
+
+interface FinishSample {
+  time: number;
+  phase: string;
+  lit: number;
+  landed: number;
+  visible: number;
+  intro: string;
+  stage: string;
+  reveal: string;
+}
+
+/** Advances both the real clock and the finish timer, one 60 Hz frame at a time. */
+async function advanceFinish(milliseconds: number): Promise<FinishSample[]> {
+  const samples: FinishSample[] = [];
+  let remaining = milliseconds;
+  while (remaining > 0) {
+    const step = Math.min(16, remaining);
+    await react.act(async () => {
+      now += step;
+      for (const [id, callback] of [...frames]) if (frames.delete(id)) callback(now);
+      vi.advanceTimersByTime(step);
+    });
+    const scene = container.querySelector<HTMLElement>(".world-scene")!;
+    samples.push({
+      time: Number(scene.dataset.worldWordmarkTime ?? 0),
+      phase: scene.dataset.worldWordmarkPhase ?? "off",
+      lit: Number(scene.dataset.worldWordmarkLit ?? 0),
+      landed: Number(scene.dataset.worldWordmarkLanded ?? 0),
+      visible: Number(scene.dataset.worldWordmarkVisible ?? 0),
+      intro: document.documentElement.dataset.worldIntro ?? "off",
+      stage: document.documentElement.dataset.worldIntroStage ?? "off",
+      reveal: scene.dataset.worldReveal ?? "hidden",
+    });
+    remaining -= step;
+  }
+  return samples;
+}
+
+function expectSeveralFrames(samples: FinishSample[], fromMs: number) {
+  const visible = samples.filter((sample) => sample.time > fromMs);
+  expect(visible.length).toBeGreaterThanOrEqual(8);
+  for (let index = 1; index < visible.length; index++) {
+    expect(visible[index].time).toBeGreaterThanOrEqual(visible[index - 1].time);
+  }
+  expect(new Set(visible.map((sample) => sample.phase)).size).toBeGreaterThan(1);
+  expect(visible.some((sample) => sample.landed > 0)).toBe(true);
+}
+
+/** The compressed finish is still running near its end and is over after it. */
+async function advanceFullFinish(): Promise<FinishSample[]> {
+  const samples = await advanceFinish(INTRO_FINISH_MS - 32);
+  expect(document.documentElement.dataset.worldIntro).toBe("on");
+  const rest = await advanceFinish(64);
+  samples.push(...rest);
+  expect(document.documentElement.dataset.worldIntro).toBe("off");
+  return samples;
 }
 
 beforeEach(async () => {
@@ -94,8 +163,12 @@ it("survives StrictMode setup, creates a 2D wordmark canvas, and plays only once
   expect(document.documentElement.dataset.worldIntro).toBe("on");
   expect(document.documentElement.dataset.worldIntroStage).toBe("word");
   expect(container.querySelector(".world-scene__wordmark")).not.toBeNull();
-  // No supplement keyframes or GPU word targets are sent to the 3D renderer.
-  expect(fake.draw.mock.calls.every(([drawn]) => !drawn.introActive && !drawn.morph.toWord && !drawn.morph.fromWord)).toBe(true);
+  // The wordmark runs on the director's visual clock and sends no old GPU morph
+  // targets; the only new frame data is the intro clock the 2D painter reads.
+  expect(fake.draw.mock.calls.every(([drawn]) => !drawn.morph.toWord && !drawn.morph.fromWord)).toBe(true);
+  expect(fake.draw.mock.calls.some(([drawn]) => drawn.introActive)).toBe(true);
+  expect(container.querySelector<HTMLElement>(".world-scene")?.dataset.worldWordmark).toBe("on");
+  expect(container.querySelector<HTMLElement>(".world-scene")?.dataset.worldWordmarkPhase).toBe("dim");
 
   await react.act(async () => root.unmount());
   expect(document.documentElement.dataset.worldIntro).toBe("off");
@@ -114,16 +187,38 @@ it("follows the cold-start stage boundaries and ends one console span after the 
   await frame(0);
   expect(document.documentElement.dataset.worldIntroStage).toBe("word");
   expect(container.querySelector<HTMLElement>(".world-scene")?.dataset.worldReveal).toBe("hidden");
+  const scene = () => container.querySelector<HTMLElement>(".world-scene")!;
 
-  await frame(MOTION.intro.worldStartMs);
+  await advance(MOTION.intro.restMs + 40);
+  expect(scene().dataset.worldWordmarkPhase).toBe("sweep");
+  expect(document.documentElement.dataset.worldIntroStage).toBe("word");
+  // The start-up probes must be ready while the wordmark is still dim/sweeping:
+  // the first fall frame may not be the one that pays for the renderer,
+  // character canvas or dock first frame.
+  expect(scene().dataset.worldStartup).toBe("ready");
+  expect(scene().dataset.worldStartupBeforeFall).toBe("true");
+
+  await advance(MOTION.intro.sweepMs);
+  expect(scene().dataset.worldWordmarkPhase).toBe("hold");
+  expect(scene().dataset.worldWordmarkLit).toBe("125");
+
+  await advance(MOTION.intro.leaveStartMs - MOTION.intro.restMs - 40 - MOTION.intro.sweepMs);
+  expect(document.documentElement.dataset.worldIntroStage).toBe("word");
+  // The normal path must show the fall in real frames: the world rise starts on
+  // the same visual frame as the Doto fall, not after it.
+  expect(scene().dataset.worldWordmarkPhase).toBe("fall");
+  expect(scene().dataset.worldReveal).toBe("reveal");
+
+  await advance(MOTION.intro.worldStartMs - MOTION.intro.leaveStartMs);
   expect(document.documentElement.dataset.worldIntroStage).toBe("world");
   expect(container.querySelector<HTMLElement>(".world-scene")?.dataset.worldReveal).toBe("reveal");
 
-  await frame(MOTION.intro.characterStartMs - MOTION.intro.worldStartMs);
+  await advance(MOTION.intro.characterStartMs - MOTION.intro.worldStartMs);
   expect(document.documentElement.dataset.worldIntroStage).toBe("character");
 
-  await frame(MOTION.intro.consoleStartMs - MOTION.intro.characterStartMs);
+  await advance(MOTION.intro.consoleStartMs - MOTION.intro.characterStartMs);
   expect(document.documentElement.dataset.worldIntroStage).toBe("console");
+  expect(scene().dataset.worldWordmarkLanded).toBe("125");
 
   // The next frame is the first one after the console stage was painted; the
   // console's reveal span (endMs - consoleStartMs) is timed from there.
@@ -136,9 +231,14 @@ it("follows the cold-start stage boundaries and ends one console span after the 
   await frame(1);
   expect(document.documentElement.dataset.worldIntro).toBe("off");
   expect(document.documentElement.dataset.worldIntroStage).toBeUndefined();
+  // The launch flag closed on schedule; the last cooling cells may still be
+  // painted by the tail, but they may never hold the flag.
+  expect(container.querySelector(".world-scene__wordmark")).not.toBeNull();
+  await advance(400);
+  expect(container.querySelector(".world-scene__wordmark")).toBeNull();
 });
 
-it("ends by the 2400 ms real-time deadline even without another animation frame", async () => {
+it("starts a compressed finish at the 2400 ms deadline and ends it without another animation frame", async () => {
   await render();
   await frame(0);
   expect(document.documentElement.dataset.worldIntro).toBe("on");
@@ -146,8 +246,84 @@ it("ends by the 2400 ms real-time deadline even without another animation frame"
     now += MOTION.intro.deadlineMs;
     vi.advanceTimersByTime(MOTION.intro.deadlineMs);
   });
+  // The deadline reveals the console but never swaps the shot: the wordmark is
+  // still mounted while the compressed finish plays.
+  expect(document.documentElement.dataset.worldIntro).toBe("on");
+  expect(document.documentElement.dataset.worldIntroStage).toBe("console");
+  expect(container.querySelector(".world-scene__wordmark")).not.toBeNull();
+  await react.act(async () => {
+    vi.advanceTimersByTime(INTRO_FINISH_MS + 34);
+  });
   expect(document.documentElement.dataset.worldIntro).toBe("off");
   expect(container.querySelector(".world-scene__wordmark")).toBeNull();
+});
+
+it("plays a compressed fall from a mid-hold deadline over the fixed span", async () => {
+  await render();
+  await frame(0);
+  await advance(700);
+  const scene = container.querySelector<HTMLElement>(".world-scene")!;
+  expect(scene.dataset.worldWordmarkPhase).toBe("hold");
+  expect(document.documentElement.dataset.worldIntroStage).toBe("word");
+
+  await react.act(async () => {
+    now += MOTION.intro.deadlineMs;
+    vi.advanceTimersByTime(MOTION.intro.deadlineMs);
+  });
+  expect(document.documentElement.dataset.worldIntroStage).toBe("console");
+  expect(scene.dataset.worldReveal).toBe("reveal");
+  expect(scene.dataset.worldWordmarkPhase).toBe("hold");
+
+  const samples = await advanceFullFinish();
+  expectSeveralFrames(samples, 700);
+  expect(samples.some((sample) => sample.phase === "fall")).toBe(true);
+  expect(samples.filter((sample) => sample.intro === "on").length).toBeGreaterThan(8);
+  expect(scene.dataset.worldWordmarkVisible).toBe("0");
+});
+
+it("lights the rest of a mid-sweep wordmark before the deadline fall instead of popping it", async () => {
+  await render();
+  await frame(0);
+  await advance(300);
+  const scene = container.querySelector<HTMLElement>(".world-scene")!;
+  expect(scene.dataset.worldWordmarkPhase).toBe("sweep");
+  const litAtDeadline = Number(scene.dataset.worldWordmarkLit);
+  expect(litAtDeadline).toBeGreaterThan(0);
+  expect(litAtDeadline).toBeLessThan(125);
+
+  await react.act(async () => {
+    now += MOTION.intro.deadlineMs;
+    vi.advanceTimersByTime(MOTION.intro.deadlineMs);
+  });
+  expect(document.documentElement.dataset.worldIntroStage).toBe("console");
+
+  const samples = await advanceFullFinish();
+  expectSeveralFrames(samples, 300);
+  expect(samples.some((sample) => sample.phase === "sweep")).toBe(true);
+  const lit = samples.map((sample) => sample.lit).filter((value) => value > 0);
+  for (let index = 1; index < lit.length; index++) expect(lit[index]).toBeGreaterThanOrEqual(lit[index - 1]);
+  expect(Math.max(...samples.map((sample) => sample.lit))).toBe(125);
+  // Every cell lands instead of disappearing where it stood.
+  expect(samples.some((sample) => sample.landed === 125)).toBe(true);
+});
+
+it("skips from the hold into the same compressed fall, never a one-frame swap", async () => {
+  await render();
+  await frame(0);
+  await advance(700);
+  const scene = container.querySelector<HTMLElement>(".world-scene")!;
+  expect(scene.dataset.worldWordmarkPhase).toBe("hold");
+  await react.act(async () => {
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  });
+  expect(document.documentElement.dataset.worldIntroStage).toBe("skip");
+  expect(document.documentElement.dataset.worldIntro).toBe("on");
+  expect(scene.dataset.worldWordmarkPhase).toBe("hold");
+
+  const samples = await advanceFullFinish();
+  expectSeveralFrames(samples, 700);
+  expect(samples.some((sample) => sample.phase === "fall")).toBe(true);
+  expect(samples.filter((sample) => sample.intro === "on").length).toBeGreaterThan(8);
 });
 
 it("drops a pending cold start if t0 is not reached within 800 ms", async () => {
@@ -182,15 +358,13 @@ it("skips on pointerdown and on non-modifier keydown while ignoring modifier key
   });
   expect(document.documentElement.dataset.worldIntroStage).toBe("word");
 
-  // Non-modifier key triggers skip -> off over 180 ms.
+  // Non-modifier key triggers the compressed finish, not a one-frame swap.
   await react.act(async () => {
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
   });
   expect(document.documentElement.dataset.worldIntroStage).toBe("skip");
-  await react.act(async () => {
-    now += MOTION.intro.skipMs;
-    vi.advanceTimersByTime(MOTION.intro.skipMs);
-  });
+  const samples = await advanceFinish(INTRO_FINISH_MS + 48);
+  expectSeveralFrames(samples, 0);
   expect(document.documentElement.dataset.worldIntro).toBe("off");
 });
 
@@ -207,10 +381,8 @@ it("skips on a blank pointerdown without delaying or consuming control clicks", 
   });
   expect(clicked).toHaveBeenCalledOnce();
   expect(document.documentElement.dataset.worldIntroStage).toBe("skip");
-  await react.act(async () => {
-    now += MOTION.intro.skipMs;
-    vi.advanceTimersByTime(MOTION.intro.skipMs);
-  });
+  const samples = await advanceFinish(INTRO_FINISH_MS + 48);
+  expectSeveralFrames(samples, 0);
   expect(document.documentElement.dataset.worldIntro).toBe("off");
 });
 
@@ -231,6 +403,8 @@ it("replays in mode='replay' without changing into cold mode", async () => {
     now += MOTION.intro.deadlineMs;
     vi.advanceTimersByTime(MOTION.intro.deadlineMs);
   });
+  expect(document.documentElement.dataset.worldIntroStage).toBe("console");
+  await advanceFinish(INTRO_FINISH_MS + 48);
   expect(document.documentElement.dataset.worldIntro).toBe("off");
   expect(document.documentElement.dataset.worldIntroMode).toBeUndefined();
 });
@@ -246,6 +420,43 @@ it.each([
   await frame();
   expect(document.documentElement.dataset.worldIntro).toBe("off");
   expect(container.querySelector(".world-scene__wordmark")).toBeNull();
+});
+
+it.each([
+  { label: "Lite", props: { effects: "lite" as const } },
+  { label: "reduced motion", props: { reducedMotion: true } },
+])("$label shows the static Doto wordmark and never a second canvas", async ({ props }) => {
+  await render(props);
+  await frame();
+  const fallback = container.querySelector<HTMLElement>(".vx-wordmark-fallback");
+  expect(fallback).not.toBeNull();
+  expect(container.querySelector(".world-scene__wordmark")).toBeNull();
+  expect(fallback!.dataset.tone).toBe("lit");
+  expect(fallback!.querySelectorAll(".vx-wordmark-fallback__dot")).toHaveLength(125);
+  expect(container.querySelector<HTMLElement>(".world-scene")?.dataset.worldWordmarkMode).toBe("static");
+  expect(container.querySelector<HTMLElement>(".world-scene")?.dataset.worldWordmarkPhase).toBe("static");
+  expect(container.querySelector<HTMLElement>(".world-scene")?.dataset.worldWordmarkLit).toBe("125");
+  expect(document.documentElement.dataset.worldIntro).toBe("off");
+
+  await react.act(async () => {
+    now += 1200;
+    vi.advanceTimersByTime(1200);
+  });
+  expect(container.querySelector(".vx-wordmark-fallback")).toBeNull();
+  expect(container.querySelector<HTMLElement>(".world-scene")?.dataset.worldWordmark).toBe("off");
+});
+
+it("high contrast uses the text-colour wordmark and no sweep", async () => {
+  document.documentElement.dataset.highContrast = "true";
+  await render();
+  await frame();
+  const fallback = container.querySelector<HTMLElement>(".vx-wordmark-fallback");
+  expect(fallback).not.toBeNull();
+  expect(fallback!.dataset.tone).toBe("text");
+  expect(container.querySelectorAll(".vx-wordmark-fallback__dot[data-tone='text']")).toHaveLength(125);
+  expect(container.querySelector<HTMLElement>(".world-scene")?.dataset.worldWordmarkTone).toBe("text");
+  expect(container.querySelector<HTMLElement>(".world-scene")?.dataset.worldWordmarkFront).toBeUndefined();
+  delete document.documentElement.dataset.highContrast;
 });
 
 it("ends immediately when the renderer is unavailable or solid-only", async () => {
@@ -268,7 +479,7 @@ it("queues the idle shader prewarm only once the cold intro is over", async () =
   await render();
   await frame(0);
   expect(document.documentElement.dataset.worldIntroStage).toBe("word");
-  await frame(MOTION.intro.worldStartMs);
+  await advance(MOTION.intro.worldStartMs);
   await frame(16);
   expect(document.documentElement.dataset.worldIntroStage).toBe("world");
   // Home frames were accepted during the wordmark and the reveal, but no idle
@@ -278,6 +489,12 @@ it("queues the idle shader prewarm only once the cold intro is over", async () =
   await react.act(async () => {
     now += MOTION.intro.deadlineMs;
     vi.advanceTimersByTime(MOTION.intro.deadlineMs);
+  });
+  expect(document.documentElement.dataset.worldIntro).toBe("on");
+  expect(document.documentElement.dataset.worldIntroStage).toBe("console");
+  expect(request).not.toHaveBeenCalled();
+  await react.act(async () => {
+    vi.advanceTimersByTime(INTRO_FINISH_MS + 34);
   });
   expect(document.documentElement.dataset.worldIntro).toBe("off");
   expect(request).toHaveBeenCalledTimes(1);

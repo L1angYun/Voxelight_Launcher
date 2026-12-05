@@ -1,0 +1,27 @@
+@layer features {
+  /*
+   * L-21 calm-tier wordmark: static Doto dots on the world, faded out over the
+   * revealed world. No canvas, no WebGL, no animation frame of its own. The
+   * opacities come from the motion-tier duration tokens, so reduced motion and
+   * high contrast remove it without a transition.
+   */
+  .vx-wordmark-fallback {
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    pointer-events: none;
+    opacity: 1;
+    transition: opacity var(--duration-slow) var(--ease-out);
+  }
+
+  .vx-wordmark-fallback[data-leaving="true"] {
+    opacity: 0;
+  }
+
+  .vx-wordmark-fallback__dot {
+    position: absolute;
+    display: block;
+    border-radius: 50%;
+    forced-color-adjust: none;
+  }
+}

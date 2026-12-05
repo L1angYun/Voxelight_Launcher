@@ -18,6 +18,7 @@ import { useDaylightAmbient } from "../design/useDaylightAmbient";
 import { publishColourState, useColourSnapshot } from "../design/colourStore";
 import { runThemeWaveTransition } from "../design/themeTransition";
 import { resolveMotionTier } from "../design/motion";
+import { persistResolvedTheme, resolveEarlyTheme } from "./earlyTheme";
 
 export const defaultSystemAppearance: SystemAppearance = {
   accentColor: DEFAULT_ACCENT,
@@ -109,11 +110,14 @@ export function AppearanceProvider({
   config,
   systemAppearance = defaultSystemAppearance,
   resolved = true,
+  bootstrapped = true,
   children,
 }: {
   config: Config;
   systemAppearance?: SystemAppearance;
   resolved?: boolean;
+  /** The real config (including the explicit theme) has arrived from bootstrap. */
+  bootstrapped?: boolean;
   children?: ReactNode;
 }) {
   const systemLight = useMedia("(prefers-color-scheme: light)");
@@ -121,7 +125,17 @@ export function AppearanceProvider({
   const reducedTransparencyMedia = useMedia("(prefers-reduced-transparency: reduce)");
   const forcedColors = useMedia("(forced-colors: active)");
   const moreContrast = useMedia("(prefers-contrast: more)");
-  const resolvedTheme = config.theme === "system" ? (systemLight ? "light" : "dark") : config.theme;
+  // Until the native system-appearance answer lands, `matchMedia` can still
+  // report the WebView's light default on a dark machine. The inline boot script
+  // resolved the last stored theme (or prefers-color-scheme) before first paint;
+  // trust that value, not a possibly stale media query, for the first frames.
+  const [earlyTheme] = useState(() => resolveEarlyTheme({
+    current: typeof document === "undefined" ? undefined : document.documentElement.dataset.theme,
+  }));
+  const themeReady = resolved && bootstrapped;
+  const resolvedTheme = config.theme === "system"
+    ? (themeReady ? (systemLight ? "light" : "dark") : earlyTheme)
+    : config.theme;
   const reducedMotion = reducedMotionMedia || !systemAppearance.animationsEnabled;
   const reducedTransparency =
     reducedTransparencyMedia || !systemAppearance.advancedEffectsEnabled;
@@ -220,6 +234,9 @@ export function AppearanceProvider({
   useLayoutEffect(() => {
     const root = document.documentElement;
     root.dataset.theme = resolvedTheme;
+    // Do not poison the next boot with the pre-bootstrap fallback: only a theme
+    // resolved against the real config is worth remembering.
+    if (bootstrapped && resolved) persistResolvedTheme(resolvedTheme);
     root.dataset.overlayMaterial = OVERLAY_MATERIAL;
     root.dataset.effects = config.effects;
     root.dataset.reducedMotion = String(reducedMotion);
@@ -227,7 +244,7 @@ export function AppearanceProvider({
     root.dataset.highContrast = String(highContrast);
     root.dataset.motionTier = tier;
     root.dataset.accentSource = config.accentSource;
-  }, [config.accentSource, config.effects, highContrast, reducedMotion, reducedTransparency, resolvedTheme, tier]);
+  }, [bootstrapped, config.accentSource, config.effects, highContrast, reducedMotion, reducedTransparency, resolved, resolvedTheme, tier]);
 
   // The accent tokens go into a constructed `@layer tokens` stylesheet instead
   // of the root's inline style. Inline styles outrank every layer, which used

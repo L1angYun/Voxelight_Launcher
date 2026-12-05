@@ -7,6 +7,7 @@ import { defaults, type Config, type SystemAppearance } from "../lib/launcher";
 import type { AppearanceContextValue } from "./AppearanceProvider";
 import { buildAccentScale, contrast, DEFAULT_ACCENT } from "../design/accent";
 import { getColourSnapshot, resetColourStoreForTests } from "../design/colourStore";
+import { RESOLVED_THEME_STORAGE_KEY } from "./earlyTheme";
 
 let root: Root;
 let container: HTMLDivElement;
@@ -35,12 +36,12 @@ function Harness() {
   return null;
 }
 
-function render(config: Config, system: SystemAppearance) {
+function render(config: Config, system: SystemAppearance, resolved = true, bootstrapped = true) {
   act(() => {
     root.render(
       createElement(
         AppearanceProvider,
-        { config, systemAppearance: system },
+        { config, systemAppearance: system, resolved, bootstrapped },
         createElement(Harness),
       ),
     );
@@ -61,9 +62,26 @@ const systemAppearance: SystemAppearance = {
   locale: "en-US",
 };
 
+/** The node test environment has no Web Storage: a memory Storage, as in daylightAmbient.test.ts. */
+function createMemoryStorage(): Storage {
+  const store = new Map<string, string>();
+  return {
+    get length() { return store.size; },
+    clear() { store.clear(); },
+    getItem(key: string) { return store.has(key) ? store.get(key)! : null; },
+    key(index: number) { return Array.from(store.keys())[index] ?? null; },
+    removeItem(key: string) { store.delete(key); },
+    setItem(key: string, value: string) { store.set(key, String(value)); },
+  };
+}
+const memoryStorage = createMemoryStorage();
+
 beforeEach(() => {
+  vi.stubGlobal("localStorage", memoryStorage);
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   resetColourStoreForTests();
+  window.localStorage.clear();
+  document.documentElement.removeAttribute("data-theme");
   mediaMatches = { "(prefers-color-scheme: light)": true };
   mediaListeners = new Map();
   Object.defineProperty(window, "matchMedia", {
@@ -139,6 +157,27 @@ describe("appearance and accessibility preferences", () => {
     setSystemLight(false);
     expect(current.resolvedTheme).toBe("dark");
     expect(document.documentElement.dataset.theme).toBe("dark");
+  });
+
+  it("uses the stored early theme until settings arrive and records every resolved change", () => {
+    window.localStorage.setItem(RESOLVED_THEME_STORAGE_KEY, "dark");
+    // The WebView media query still says light and the system-appearance IPC may
+    // already have returned; the real config/bootstrap has not. The latest
+    // resolved theme still owns the first frames.
+    render({ ...defaults, theme: "system" }, systemAppearance, true, false);
+    expect(current.resolvedTheme).toBe("dark");
+    expect(document.documentElement.dataset.theme).toBe("dark");
+    expect(window.localStorage.getItem(RESOLVED_THEME_STORAGE_KEY)).toBe("dark");
+
+    render({ ...defaults, theme: "system" }, systemAppearance, true, true);
+    expect(current.resolvedTheme).toBe("light");
+    expect(document.documentElement.dataset.theme).toBe("light");
+    expect(window.localStorage.getItem(RESOLVED_THEME_STORAGE_KEY)).toBe("light");
+
+    render({ ...defaults, theme: "dark" }, systemAppearance, true, true);
+    expect(current.resolvedTheme).toBe("dark");
+    expect(document.documentElement.dataset.theme).toBe("dark");
+    expect(window.localStorage.getItem(RESOLVED_THEME_STORAGE_KEY)).toBe("dark");
   });
 
   it("updates a system theme in both directions without remounting", () => {
