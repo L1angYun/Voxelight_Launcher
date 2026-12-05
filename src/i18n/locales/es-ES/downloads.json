@@ -80,11 +80,13 @@
     "sizePending": "Tamaño pendiente",
     "percent": "{{percent}}%",
     "rate": "{{rate}}/s",
+    "leftSeconds": "Quedan {{seconds}} s",
+    "leftMinutes": "Quedan {{minutes}} min",
     "unknownShort": "total desconocido"
   },
   "empty": {
-    "title": "Aún no hay tareas de descarga",
-    "description": "Aquí aparecerán las descargas de juegos y contenido.",
+    "title": "No se está descargando nada",
+    "description": "El contenido que instales desde Explorar o la biblioteca aparecerá aquí.",
     "activeTitle": "No hay tareas activas",
     "activeDescription": "Las descargas en cola aparecerán aquí con su progreso real en bytes.",
     "historyTitle": "Sin historial de tareas",
@@ -104,7 +106,13 @@
       "alreadyRetried": "Esta tarea ya se reintentó. Usa la tarea más reciente."
     }
   },
-  "subtitle": "Revisa las tareas activas y el historial de descargas.",
+  "summary": "{{active}} activas, {{attention}} requieren atención",
+  "pauseAll": "Pausar todo",
+  "attention": "Requieren atención",
+  "attentionCount": "{{count}} requieren atención",
+  "details": "Detalles",
+  "queueError": "No se pudo leer la cola de descargas. Vuelve a intentarlo en un momento.",
+  "totalSpeed": "Velocidad total {{rate}}/s",
   "historyFilter": "Filtrar historial",
   "historyFilters": {
     "all": "Todas",
@@ -112,14 +120,13 @@
     "completed": "Completadas"
   },
   "showMore": "Mostrar más",
-  "historyFiles": "Archivos: {{count}}",
   "refresh": "Actualizar",
   "retryFailed": "Reintentar fallidas",
   "clearUnfinished": "Limpiar inacabadas",
   "retryFailedNotice_one": "Se puso {{count}} tarea en cola; {{skipped}} omitidas.",
   "retryFailedNotice_other": "Se pusieron {{count}} tareas en cola; {{skipped}} omitidas.",
-  "clearConfirm_one": "¿Limpiar 1 tarea fallida o cancelada? Se eliminarán sus archivos parciales conservados, salvo los que una tarea pausada o interrumpida aún pueda reanudar.",
-  "clearConfirm_other": "¿Limpiar {{count}} tareas fallidas o canceladas? Se eliminarán sus archivos parciales conservados, salvo los que una tarea pausada o interrumpida aún pueda reanudar.",
+  "clearTitle_one": "¿Limpiar 1 descarga sin terminar?",
+  "clearTitle_other": "¿Limpiar {{count}} descargas sin terminar?",
   "clearConfirmTitle": "¿Limpiar las tareas inacabadas?",
   "clearConfirmAction": "Limpiar",
   "clearNotice_one": "Se eliminó {{count}} tarea; se liberaron {{bytes}}.",

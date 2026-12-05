@@ -1,10 +1,20 @@
 import { useId, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
 import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import {
+  Archive,
+  Boxes,
+  CircleUserRound,
+  Coffee,
+  Copy,
+  Download,
+  Package,
   Pause,
   Play,
   RotateCcw,
+  Rocket,
+  Server,
   X,
 } from "lucide-react";
 import {
@@ -12,10 +22,12 @@ import {
   downloadStageRegistry,
   type Registry,
 } from "../../app/registry";
-import { Button } from "../../components/ui/Button";
+import { Badge } from "../../components/ui/Badge";
+import { IconButton } from "../../components/ui/Button";
 import { MatrixDigits } from "../../components/ui/MatrixDigits";
 import { RateOscilloscope } from "../../components/ui/RateOscilloscope";
 import { StatusWeave, type StatusWeaveKind } from "../../components/ui/StatusWeave";
+import { ICON } from "../../design/icons";
 import { MOTION, motionDuration, type MotionTier } from "../../design/motion";
 import { useMotionTier } from "../../design/useMotionTier";
 import { LatticeProgress } from "../../visual/lattice/LatticeProgress";
@@ -27,7 +39,7 @@ import {
   type DownloadTaskAction,
 } from "./useDownloadTasks";
 
-function registeredLabel(registry: Registry, id: string): string {
+export function registeredLabel(registry: Registry, id: string): string {
   return registry.get(registry.ids().includes(id) ? id : "unknown").labelKey;
 }
 
@@ -57,7 +69,44 @@ const actionIcons = {
   retry: RotateCcw,
 };
 
-function safeTargetLabel(task: DownloadTask): string {
+/** One icon per task family, because the row's kind is read before its text. */
+const kindIcons: Record<string, typeof Download> = {
+  install: Download,
+  resource: Boxes,
+  modpack: Package,
+  java: Coffee,
+  server: Server,
+  launch: Rocket,
+  loader: Package,
+  clone: Copy,
+  backup: Archive,
+  restore: Archive,
+  "modpack-update": Package,
+  "modpack-update-plan": Package,
+  export: Package,
+  "world-backup": Archive,
+  "world-import": Archive,
+  "local-resource-import": Boxes,
+  "resource-check": Boxes,
+  "resource-update": Boxes,
+  "server-install": Server,
+  "server-import": Server,
+  "server-start": Server,
+  "default-skin": CircleUserRound,
+  "instance-create": Copy,
+  "launcher-import": Package,
+};
+
+function KindIcon({ kind }: { kind: string }) {
+  const Icon = kindIcons[kind] ?? Download;
+  return (
+    <span className="vx-task-row__kind-icon" aria-hidden="true">
+      <Icon size={ICON.md} />
+    </span>
+  );
+}
+
+export function safeTargetLabel(task: DownloadTask): string {
   if (task.kind === "default-skin") {
     return task.target.toLowerCase() === "alex" ? "Alex" : task.target.toLowerCase() === "steve" ? "Steve" : "";
   }
@@ -66,6 +115,25 @@ function safeTargetLabel(task: DownloadTask): string {
   const leaf = target.split(/[\\/]/).filter(Boolean).at(-1) ?? "";
   if (/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(leaf) || /^[0-9a-f]{32}$/i.test(leaf)) return "";
   return leaf === "." || leaf === ".." || /^[a-z]:$/i.test(leaf) ? "" : leaf;
+}
+
+/** The row's visible name; the kind badge carries the kind instead of repeating it. */
+export function downloadTaskName(task: DownloadTask, kind: string): string {
+  return safeTargetLabel(task) || kind;
+}
+
+/** The full "kind: target" sentence used for tooltips and accessible labels. */
+export function downloadTaskTitle(task: DownloadTask, kind: string, t: TFunction): string {
+  const target = safeTargetLabel(task);
+  return target ? t("downloads:taskTitle", { kind, target }) : kind;
+}
+
+function remainingLabel(seconds: number, locale: string): { unit: "seconds" | "minutes"; value: string } {
+  const rounded = Math.max(1, Math.round(seconds));
+  if (rounded >= 60) {
+    return { unit: "minutes", value: formatNumber(Math.max(1, Math.round(rounded / 60)), locale) };
+  }
+  return { unit: "seconds", value: formatNumber(rounded, locale) };
 }
 
 function TaskRow({
@@ -90,11 +158,12 @@ function TaskRow({
 }) {
   const { t, i18n } = useTranslation();
   const titleId = useId();
+  const kindId = useId();
   const kind = t(registeredLabel(downloadKindRegistry, task.kind), {
     ns: "downloads",
   });
-  const target = safeTargetLabel(task);
-  const title = target ? t("downloads:taskTitle", { kind, target }) : kind;
+  const name = downloadTaskName(task, kind);
+  const title = downloadTaskTitle(task, kind, t);
   const stage = t(registeredLabel(downloadStageRegistry, task.stage), {
     ns: "downloads",
   });
@@ -170,29 +239,60 @@ function TaskRow({
           total: filesTotal,
         })
       : t("downloads:progress.byteLabelUnknown", { completed: bytesCompleted });
+  const bytesText = bytesTotalKnown
+    ? `${bytesCompleted} / ${bytesTotal}`
+    : safeBytesCompleted > 0
+      ? t("downloads:progress.bytesCompleted", { completed: bytesCompleted })
+      : t("downloads:progress.sizePending");
+  const filesText = fileTotalKnown
+    ? t("downloads:progress.files", {
+        completed: filesCompleted,
+        total: filesTotal,
+      })
+    : t("downloads:progress.completedUnknown", { completed: filesCompleted });
+  const runningRate = task.status === "running" && rate !== undefined && Number.isFinite(rate) && rate > 0
+    ? rate
+    : undefined;
+  const remaining = runningRate && bytesTotalKnown && safeBytesCompleted < task.bytesTotal
+    ? remainingLabel((task.bytesTotal - safeBytesCompleted) / runningRate, i18n.language)
+    : null;
   const actions = taskActions(task.status, task.retryable);
-  const actionButtons = actions.map(action => {
+  const actionButtons = actions.filter((action) => !compact || action === "retry").map(action => {
     const Icon = actionIcons[action], label = t(`common:actions.${action}`);
-    return <Button key={action} variant="ghost" size="sm" icon={<Icon />}
-      loading={busyTaskId === task.id} disabled={busyTaskId !== null} aria-label={`${label}: ${title}`}
-      onClick={() => onAction(task, action)}>{label}</Button>;
+    return <IconButton key={action} variant="ghost" size="sm" icon={<Icon />}
+      loading={busyTaskId === task.id} disabled={busyTaskId !== null}
+      label={`${label}: ${title}`} onClick={() => onAction(task, action)} />;
   });
+  // A queued task becomes running before its first progress event, so that
+  // snapshot still carries the pre-run "queued" stage. A running task must not
+  // claim it is waiting in the queue; show its status until a real stage lands.
+  const stageText = task.status === "running" && stageKnown && task.stage !== "queued"
+    ? stage
+    : status;
+  const historySize = bytesTotalKnown
+    ? task.status === "completed"
+      ? bytesTotal
+      : `${bytesCompleted} / ${bytesTotal}`
+    : safeBytesCompleted > 0
+      ? bytesCompleted
+      : "—";
 
   if (compact) return <article className="vx-task-row vx-task-row--history"
     data-task-id={task.id} data-status={task.status} data-stage={task.stage}
     data-bytes-completed={task.bytesCompleted} data-bytes-total={task.bytesTotal} data-progress-basis={progressBasis}
-    data-visual-owner="lattice" aria-busy={busyTaskId === task.id || undefined} aria-labelledby={titleId}>
-    <header className="vx-task-row__header"><h3 id={titleId} title={title}>{title}</h3></header>
+    data-visual-owner="lattice" aria-busy={busyTaskId === task.id || undefined}
+    aria-labelledby={`${titleId} ${kindId}`} tabIndex={-1}>
+    <div className="vx-task-row__name"><h3 id={titleId} title={title}>{name}</h3></div>
+    <span className="vx-task-row__kind" id={kindId} title={kind}>{kind}</span>
+    <span className="vx-task-row__size">{historySize}</span>
+    <time className="vx-task-row__finished" dateTime={task.updatedAt}>{formatDate(task.updatedAt, i18n.language)}</time>
     <span className="vx-task-row__status" data-status={task.status}><StatusIcon status={task.status} />{status}</span>
-    <span className="vx-task-row__summary">{bytesTotalKnown ? `${bytesCompleted} / ${bytesTotal}`
-      : safeBytesCompleted > 0 ? bytesCompleted : t("downloads:historyFiles", { count: safeFilesCompleted })}</span>
-    <time dateTime={task.updatedAt}>{formatDate(task.updatedAt, i18n.language)}</time>
-    <div className="vx-task-row__actions">{actionButtons}</div>
+    <span className="vx-task-row__actions">{actionButtons}</span>
   </article>;
 
   return (
     <article
-      className="vx-task-row"
+      className="vx-task-row vx-well"
       data-task-id={leaving ? undefined : task.id}
       data-status={task.status}
       data-stage={task.stage}
@@ -201,52 +301,18 @@ function TaskRow({
       data-progress-basis={progressBasis}
       data-visual-owner="lattice"
       aria-busy={busyTaskId === task.id || undefined}
-      aria-labelledby={titleId}
+      aria-labelledby={`${titleId} ${kindId}`}
     >
       <header className="vx-task-row__header">
-        <div className="vx-task-row__identity">
-          <h3 id={titleId} title={title}>
-            {title}
-          </h3>
-          <p className="vx-task-row__stage" data-status={task.status}>
-            <StatusIcon status={task.status} />
-            {task.status === "running" && stageKnown ? stage : status}
-          </p>
-        </div>
-        {task.status === "running" && stageKnown ? <span className="sr-only">{status}</span> : null}
-        {actions.length ? <div className="vx-task-row__actions">{actionButtons}</div> : <span />}
+        <KindIcon kind={task.kind} />
+        <h3 id={titleId} className="vx-task-row__title" title={title}>{name}</h3>
+        <Badge id={kindId} className="vx-task-row__kind" title={kind}>
+          <span className="vx-task-row__kind-label">{kind}</span>
+        </Badge>
+        <div className="vx-task-row__actions">{actionButtons}</div>
       </header>
 
       <div className="vx-task-row__progress">
-        <div className="vx-task-row__readout">
-          <div className="vx-task-row__bytes-block">
-            {bytesTotalKnown ? (
-              <strong className="vx-task-row__bytes">
-                {bytesCompleted} / {bytesTotal}
-              </strong>
-            ) : safeBytesCompleted > 0 ? (
-              <strong className="vx-task-row__bytes">
-                {t("downloads:progress.bytesCompleted", {
-                  completed: bytesCompleted,
-                })}
-              </strong>
-            ) : (
-              <strong className="vx-task-row__bytes">
-                {t("downloads:progress.sizePending")}
-              </strong>
-            )}
-          </div>
-          {percentText !== null ? (
-            <strong className="vx-task-row__percent">
-              {/* Every tier draws the same dot readout (L-17 acceptance); calm tiers get it static. */}
-              <MatrixDigits
-                text={percentText}
-                animated={fullMotion && task.status === "running"}
-                size="lg"
-              />
-            </strong>
-          ) : null}
-        </div>
         <LatticeProgress
           completed={progressCompleted}
           total={progressTotal}
@@ -255,48 +321,44 @@ function TaskRow({
           unit={progressBasis === "bytes" ? "bytes" : "items"}
           animated={animated}
         />
-        <div className="vx-task-row__meta">
-          <span className="vx-task-row__stage-copy">
-            {fileTotalKnown
-              ? t("downloads:progress.files", {
-                  completed: filesCompleted,
-                  total: filesTotal,
-                })
-              : t("downloads:progress.completedUnknown", {
-                  completed: filesCompleted,
-                })}
-          </span>
-          {rate !== undefined &&
-          Number.isFinite(rate) &&
-          rate > 0 &&
-          task.status === "running" ? (
-            <>
-              <span className="vx-task-row__rate">
-                {t("downloads:progress.rate", {
-                  rate: formatBytes(rate, i18n.language),
-                })}
-              </span>
-              {fullMotion ? (
-                <RateOscilloscope rate={rate} animated={fullMotion} />
-              ) : null}
-            </>
-          ) : null}
-          <time className="vx-task-row__updated" dateTime={task.updatedAt}>
-            {formatDate(task.updatedAt, i18n.language)}
-          </time>
-        </div>
+        {percentText !== null ? (
+          <strong className="vx-task-row__percent">
+            {/* Every tier draws the same dot readout (L-17 acceptance); calm tiers get it static. */}
+            <MatrixDigits
+              text={percentText}
+              animated={fullMotion && task.status === "running"}
+              size="lg"
+            />
+          </strong>
+        ) : null}
+        {runningRate !== undefined && fullMotion ? (
+          <RateOscilloscope rate={runningRate} animated={fullMotion} />
+        ) : null}
       </div>
 
-      {task.status === "failed" ? (
-        <p className="vx-task-row__message">
-          {t("downloads:errors.taskFailed")}
-        </p>
-      ) : null}
-      {task.status === "interrupted" ? (
-        <p className="vx-task-row__message">
-          {t(task.retryable ? "downloads:interruptedDescription" : "downloads:interruptedNoRetry")}
-        </p>
-      ) : null}
+      <div className="vx-task-row__meta">
+        <span className="vx-task-row__bytes">{bytesText}</span>
+        <span className="vx-task-row__files">{filesText}</span>
+        {runningRate !== undefined ? (
+          <span className="vx-task-row__rate">
+            {t("downloads:progress.rate", {
+              rate: formatBytes(runningRate, i18n.language),
+            })}
+          </span>
+        ) : null}
+        {remaining?.unit === "seconds" ? (
+          <span className="vx-task-row__remaining">
+            {t("downloads:progress.leftSeconds", { seconds: remaining.value })}
+          </span>
+        ) : remaining?.unit === "minutes" ? (
+          <span className="vx-task-row__remaining">
+            {t("downloads:progress.leftMinutes", { minutes: remaining.value })}
+          </span>
+        ) : null}
+        <span className="vx-task-row__stage" data-status={task.status}>
+          <StatusIcon status={task.status} />{stageText}
+        </span>
+      </div>
     </article>
   );
 }
@@ -332,8 +394,11 @@ export function TaskList({
       leaving={leaving}
     />
   );
-  // The history list is a subgrid, so its rows must stay direct children.
-  if (compact) return <div className="vx-task-list">{tasks.map((task, index) => row(task, index))}</div>;
+  // History rows sit in a wrapper that carries the mount fade; the row itself
+  // stays the single table line owned by the task.
+  if (compact) return <div className="vx-task-list vx-task-list--history">{tasks.map((task, index) => (
+    <div className="vx-task-list__history-item" key={task.id}>{row(task, index)}</div>
+  ))}</div>;
   const exit = taskRowExit(tier);
   const slots = tasks.map((task, index) => (
     <TaskRowSlot key={task.id} exit={exit}>

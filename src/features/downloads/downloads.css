@@ -1,169 +1,100 @@
 @layer features {
-.vx-downloads-error {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-2);
-  margin: 0 0 var(--space-4);
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--border-subtle);
-  border-inline-start: 3px solid var(--danger-border);
-  border-radius: var(--radius-sm);
-  background: var(--danger-soft);
-  color: var(--text-primary);
-  font: var(--type-control);
+/* Downloads: one active panel of 144 px wells, one attention queue and one
+   full-bleed history table. Every value below is a layout decision of this
+   page, so geometry lives in feature-local custom properties. */
+.vx-downloads-page {
+  --downloads-row-height: 144px;
+  --downloads-progress-row: 40px;
+  --downloads-progress-height: 20px;
+  --downloads-attention-row: 72px;
+  --downloads-history-head: 56px;
+  --downloads-history-row-compact: calc(var(--row-md) + var(--space-1));
+  --downloads-empty-height: 320px;
+  --downloads-kind-column: 120px;
+  --downloads-size-column: 96px;
+  --downloads-finished-column: 140px;
+  --downloads-status-column: 96px;
+  --downloads-more-column: var(--control-sm);
+  --downloads-name-min: 160px;
+  --downloads-name-min-compact: 140px;
 }
 
-.vx-downloads-error::before {
-  width: 7px;
-  height: 7px;
-  flex: none;
-  margin-top: 0.46em;
-  background: var(--danger);
-  content: "";
-  rotate: 45deg;
+.vx-downloads-stack {
+  display: grid;
+  gap: var(--gap-group);
+  min-width: 0;
 }
 
+.vx-downloads-error,
 .vx-downloads-notice {
-  margin: 0;
+  margin-block-end: var(--gap-group);
+}
+
+/* Active: a panel of sunken wells, not a stack of cards. */
+.vx-downloads-active {
+  display: grid;
+  gap: 0;
+  min-width: 0;
+}
+
+.vx-downloads-active .vx-section-heading {
+  margin-block-end: var(--space-2);
+}
+
+.vx-downloads-total-rate {
   color: var(--text-secondary);
-  font: var(--type-control);
-}
-
-.vx-downloads-empty { width: 100%; }
-
-.vx-task-center {
-  display: grid;
-  gap: var(--space-5);
-  min-width: 0;
-}
-
-.vx-task-section {
-  display: grid;
-  gap: var(--space-2);
-  min-width: 0;
-  padding: var(--space-4) var(--space-5);
-}
-
-.vx-task-section--history {
-  gap: var(--space-1);
-}
-
-.vx-task-section__heading {
-  display: flex;
-  flex-wrap: wrap;
-  min-height: var(--space-5);
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--space-4);
-}
-
-.vx-task-section__heading h2 {
-  margin: 0;
-  color: var(--text-primary);
-  font: var(--type-section);
-}
-
-.vx-task-section__heading > span {
-  color: var(--text-tertiary);
   font: var(--type-meta);
   font-variant-numeric: tabular-nums;
 }
 
-.vx-task-history-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.vx-task-section--history .vx-empty--inline {
-  border-top: var(--rule-dotted);
-}
-
-.vx-task-list {
-  display: grid;
-  gap: var(--space-2);
-  min-width: 0;
-}
-
-/* WP-FX4: the first 60 cards rise 8 px into the reading plane as they enter
-   the viewport. 0.94 -> 1 keeps every intermediate frame readable; the cap
-   bounds the number of live view timelines. */
-@supports (animation-timeline: view()) {
-  @keyframes vx-download-row-enter {
-    from {
-      /* The token guard allows 0/1/var()/calc(); this is exactly 0.94. */
-      opacity: calc(1 - 0.06);
-      transform: translateY(var(--space-2));
-    }
-    to {
-      opacity: 1;
-      transform: none;
-    }
-  }
-
-  .vx-task-list > .vx-task-row-slot:nth-child(-n + 60) > .vx-task-row,
-  .vx-task-list > .vx-task-row--history:nth-child(-n + 60) {
-    animation: vx-download-row-enter linear both;
-    animation-timeline: view();
-    animation-range: entry 0% entry 22%;
-  }
-}
-
-/* Active cards sit in slots that own the space below them, so a finished
-   card and its spacing collapse together. The list's negative end margin
-   cancels the last slot's spacing. */
 .vx-task-section--active .vx-task-list {
   gap: 0;
-  margin-block-end: calc(var(--space-2) * -1);
+  margin-block-end: calc(var(--space-3) * -1);
 }
 
 .vx-task-row-slot {
   min-width: 0;
-  padding-block-end: var(--space-2);
+  padding-block-end: var(--space-3);
 }
 
 .vx-task-row-slot[data-exiting="true"] {
   overflow: hidden;
 }
 
-/* Opaque card fill: the page's dot grid must not read through the row text.
-   The compact row keeps the whole readout + progress + meta stack within the
-   188 px budget (the lg matrix readout is 32 px), so three running cards fit
-   in one 1440x930 first screen. */
+/* One row is 16 padding + 32 header + 8 + 40 progress + 8 + 22 meta + 16
+   padding; the two spare pixels keep the 144 px readout on whole pixels. */
 .vx-task-row {
-  position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-areas:
-    "header"
-    "progress";
+  grid-template-rows: var(--control-sm) var(--downloads-progress-row) minmax(var(--lh-body), auto);
   gap: var(--space-2);
+  min-block-size: var(--downloads-row-height);
   min-width: 0;
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
-  background: var(--surface-card);
-}
-
-[data-theme="light"] .vx-task-row {
-  box-shadow: var(--shadow-1);
+  padding: var(--space-4);
+  color: var(--text-primary);
 }
 
 .vx-task-row__header {
-  grid-area: header;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: start;
-  gap: var(--space-4);
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: center;
+  column-gap: var(--space-2);
+  min-block-size: var(--control-sm);
   min-width: 0;
 }
 
-.vx-task-row__identity {
-  min-width: 0;
+.vx-task-row__kind-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  inline-size: var(--icon-xl);
+  block-size: var(--icon-xl);
+  border-radius: var(--radius-sm);
+  background: var(--fill-hover);
+  color: var(--text-secondary);
 }
 
-.vx-task-row__identity h3 {
+.vx-task-row__title {
   margin: 0;
   overflow: hidden;
   color: var(--text-primary);
@@ -172,22 +103,87 @@
   white-space: nowrap;
 }
 
+.vx-task-row__kind {
+  min-width: 0;
+  max-inline-size: 22ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vx-task-row__kind-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vx-task-row__actions {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.vx-task-row__progress {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: var(--space-4);
+  min-block-size: var(--downloads-progress-row);
+  min-width: 0;
+}
+
+/* The active row's field is three dot rows at the fine pitch: 20 px, not the
+   default 32 px reading strip. */
+.vx-task-row__progress .vx-lattice-progress-host {
+  block-size: var(--downloads-progress-height);
+  min-inline-size: 0;
+}
+
+.vx-task-row__percent {
+  /* L-17: the lg matrix readout is three monospace glyphs wide (six cells each,
+     4 px pitch) and eight rows tall. Reserving that box, bottom-aligned, keeps
+     the Lite and reduced-motion Doto text on the same baseline as the dots. */
+  display: inline-flex;
+  flex: none;
+  align-items: flex-end;
+  justify-content: flex-end;
+  min-inline-size: calc(var(--matrix-pitch-lg) * 6 * 3);
+  min-block-size: calc(var(--matrix-pitch-lg) * 8);
+  color: var(--text-primary);
+  font: var(--type-matrix);
+  font-variant-numeric: tabular-nums;
+}
+
+.vx-task-row__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-half) var(--space-3);
+  min-width: 0;
+  color: var(--text-secondary);
+  font: var(--type-meta);
+  font-variant-numeric: tabular-nums;
+}
+
+.vx-task-row__meta > span {
+  overflow-wrap: anywhere;
+}
+
 .vx-task-row__stage {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
-  min-height: var(--space-5);
-  margin: var(--space-1) 0 0;
-  padding: var(--space-half) var(--space-1);
-  border-radius: var(--radius-sm);
-  background: var(--fill-hover);
-  color: var(--text-tertiary);
-  font: var(--type-meta);
+  color: var(--text-secondary);
 }
 
 .vx-task-row__stage svg {
-  width: var(--icon-sm);
-  height: var(--icon-sm);
+  flex: none;
+  inline-size: var(--icon-sm);
+  block-size: var(--icon-sm);
 }
 
 .vx-task-row__stage[data-status="running"] {
@@ -211,115 +207,228 @@
   color: var(--success);
 }
 
-.vx-task-row__progress {
-  grid-area: progress;
-  display: grid;
-  gap: var(--space-2);
-  min-width: 0;
-}
-
-.vx-task-row__progress .vx-lattice-progress {
-  justify-self: stretch;
-}
-
-.vx-task-row__readout {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: var(--space-5);
-  min-width: 0;
-}
-
-.vx-task-row__bytes-block {
-  display: grid;
-  min-width: 0;
-}
-
-.vx-task-row__bytes {
-  overflow-wrap: anywhere;
-  color: var(--text-primary);
-  font: var(--type-section);
-  font-variant-numeric: tabular-nums;
-}
-
-.vx-task-row__stage-copy {
-  color: var(--text-tertiary);
-  font: var(--type-meta);
-  font-variant-numeric: tabular-nums;
-}
-
-.vx-task-row__percent {
-  /* L-17: the lg matrix readout is three monospace glyphs wide (six cells each,
-     4 px pitch) and eight rows tall. Reserving that box, bottom-aligned, keeps
-     the Lite and reduced-motion Doto text on the same baseline as the dots. */
-  display: inline-flex;
-  flex: none;
-  align-items: flex-end;
-  justify-content: flex-end;
-  min-inline-size: calc(var(--matrix-pitch-lg) * 6 * 3);
-  min-block-size: calc(var(--matrix-pitch-lg) * 8);
-  color: var(--text-primary);
-  font: var(--type-matrix);
-  font-variant-numeric: tabular-nums;
-}
-
-.vx-task-row__meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-1) var(--space-2);
-  min-width: 0;
-  color: var(--text-tertiary);
-  font: var(--type-meta);
-  font-variant-numeric: tabular-nums;
-}
-
-.vx-task-row__meta > span {
-  overflow-wrap: anywhere;
-}
-
+.vx-task-row__bytes,
 .vx-task-row__rate {
   color: var(--text-secondary);
 }
 
-.vx-task-row__updated {
-  margin-inline-start: auto;
+.vx-task-row__files {
   color: var(--text-tertiary);
-  font: var(--type-meta);
-  font-variant-numeric: tabular-nums;
 }
 
-.vx-task-row__message {
-  grid-column: 1;
+.vx-task-row__remaining {
+  color: var(--text-secondary);
+}
+
+/* Needs attention: one Notice per task, its cause visible without opening it. */
+.vx-downloads-attention {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+  padding: var(--space-1) var(--page-panel-inset, var(--inset-panel));
+  overflow: hidden;
+}
+
+.vx-downloads-attention .vx-section-heading {
+  margin-block-end: 0;
+}
+
+.vx-downloads-attention__rows {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.vx-downloads-attention__row {
+  min-block-size: var(--downloads-attention-row);
+  align-items: center;
+}
+
+.vx-downloads-attention__cause {
   margin: 0;
+  font: var(--type-meta);
+}
+
+/* History: a full-bleed table inside one panel. Header and rows share the
+   content inset of the active panel, so the page keeps one left edge. */
+.vx-downloads-history {
+  padding: 0;
+  overflow: hidden;
+}
+
+.vx-downloads-history__heading {
+  margin-block-end: 0;
+  padding-inline: var(--page-panel-inset, var(--inset-panel));
+}
+
+.vx-downloads-history__heading .vx-section-heading__row {
+  min-block-size: var(--downloads-history-head);
+  align-items: center;
+}
+
+.vx-task-list--history {
+  gap: 0;
+  min-width: 0;
+  /* Four pixels below the last row keep its action focus halo inside the
+     panel's clipped rounded edge. */
+  padding-block-end: var(--space-1);
+}
+
+/* The wrapper carries the mount fade, so the calm-tier rule that disables the
+   active cards' scroll entrance cannot remove a Lite fade on the history. */
+.vx-task-list__history-item {
+  min-width: 0;
+  animation: vx-download-row-in var(--duration-normal) var(--ease-out) both;
+}
+
+.vx-task-row--history {
+  grid-template-columns: minmax(var(--downloads-name-min), 1fr) var(--downloads-kind-column)
+    var(--downloads-size-column) var(--downloads-finished-column)
+    var(--downloads-status-column) var(--downloads-more-column);
+  grid-template-rows: auto;
+  gap: var(--space-3);
+  align-items: center;
+  min-block-size: var(--row-md);
+  padding-block: 0;
+  padding-inline: var(--page-panel-inset, var(--inset-panel));
+  border: 0;
+  border-top: var(--rule-dotted);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+/* A row inserted by a finish or a filter change fades in instead of appearing
+   in one frame. Calm tiers zero the duration token, so it lands at once. */
+@keyframes vx-download-row-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.vx-task-row__name {
+  min-width: 0;
+}
+
+.vx-task-row__name h3 {
+  margin: 0;
+  overflow: hidden;
+  color: var(--text-primary);
+  font: var(--type-body-strong);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vx-task-row--history > .vx-task-row__kind {
   color: var(--text-secondary);
   font: var(--type-meta);
 }
 
-.vx-task-row[data-status="failed"] .vx-task-row__message,
-.vx-task-row[data-status="interrupted"] .vx-task-row__message {
+.vx-task-row--history > .vx-task-row__size,
+.vx-task-row--history > .vx-task-row__finished {
+  justify-self: end;
+  color: var(--text-tertiary);
+  font: var(--type-meta);
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+  white-space: nowrap;
+}
+
+.vx-task-row__status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  color: var(--text-secondary);
+  font: var(--type-meta);
+  white-space: nowrap;
+}
+
+.vx-task-row__status svg {
+  flex: none;
+  inline-size: var(--icon-sm);
+  block-size: var(--icon-sm);
+}
+
+.vx-task-row__status[data-status="failed"] {
   color: var(--danger);
 }
 
-.vx-task-row__actions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: var(--space-1);
+.vx-task-row__status[data-status="interrupted"] {
+  color: var(--warning);
 }
 
-.vx-task-section--history .vx-task-row--history { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; grid-template-areas: none; align-items: center; gap: var(--space-3); height: var(--row-lg); min-height: var(--row-lg); padding: 0 var(--space-2); border: 0; border-top: var(--rule-dotted); border-radius: 0; background: transparent; box-shadow: none; }
-.vx-task-row--history > .vx-task-row__header { display: block; grid-area: auto; min-width: 0; }
-.vx-task-row--history h3 { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--text-primary); font: var(--type-meta); }
-.vx-task-row--history > .vx-task-row__status { display: inline-flex; align-items: center; gap: var(--space-1); white-space: nowrap; color: var(--text-secondary); font: var(--type-meta); }
-.vx-task-row--history > .vx-task-row__status[data-status="failed"] { color: var(--danger); }
-.vx-task-row--history > .vx-task-row__status[data-status="completed"] { color: var(--success); }
-.vx-task-row--history > .vx-task-row__summary, .vx-task-row--history > time { white-space: nowrap; color: var(--text-tertiary); font: var(--type-meta); }
-.vx-task-row--history > .vx-task-row__actions { grid-area: auto; flex-wrap: nowrap; }
-.vx-task-history-filters { margin-inline-start: auto; }
-.vx-task-history-more { justify-self: start; margin-top: var(--space-3); }
-.vx-task-section--history .vx-task-list { grid-template-columns: minmax(160px,1fr) auto minmax(70px,auto) auto auto; gap: 0 var(--space-3); }
+.vx-task-row__status[data-status="completed"] {
+  color: var(--success);
 }
+
+.vx-task-row--history > .vx-task-row__actions {
+  flex-wrap: nowrap;
+}
+
+.vx-downloads-history__empty,
+.vx-downloads-history__more {
+  padding: var(--space-3) var(--page-panel-inset, var(--inset-panel));
+}
+
+.vx-downloads-history__empty .vx-empty--inline {
+  padding: 0;
+}
+
+/* Empty and loading states keep the page's single primary and its geometry. */
+.vx-downloads-empty {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: center;
+  min-block-size: var(--downloads-empty-height);
+}
+
+.vx-downloads-skeleton {
+  padding: var(--space-4);
+}
+
+/* WP-FX4: the first 60 active cards rise 8 px into the reading plane as they
+   enter the viewport. 0.94 -> 1 keeps every intermediate frame readable; the
+   cap bounds the number of live view timelines. The history table is a list of
+   rows, not cards, and uses its own mount fade. */
+@supports (animation-timeline: view()) {
+  @keyframes vx-download-row-enter {
+    from {
+      /* The token guard allows 0/1/var()/calc(); this is exactly 0.94. */
+      opacity: calc(1 - 0.06);
+      transform: translateY(var(--space-2));
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+
+  .vx-task-list > .vx-task-row-slot:nth-child(-n + 60) > .vx-task-row {
+    animation: vx-download-row-enter linear both;
+    animation-timeline: view();
+    animation-range: entry 0% entry 22%;
+  }
+}
+
+@media (max-width: 1179px) {
+  /* The finished date is the first column to go; the size stays. */
+  .vx-task-row--history {
+    grid-template-columns: minmax(var(--downloads-name-min-compact), 1fr) var(--downloads-kind-column)
+      var(--downloads-size-column) var(--downloads-status-column)
+      var(--downloads-more-column);
+    min-block-size: var(--downloads-history-row-compact);
+  }
+
+  .vx-task-row--history > .vx-task-row__finished {
+    display: none;
+  }
+}
+}
+
 @layer overrides {
 /* WP-FX4: a scroll timeline ignores the global duration reset, so every calm
    tier disables the entrance explicitly. */
@@ -336,22 +445,12 @@
   }
 }
 
-[data-reduced-motion="true"] .vx-task-row__stage {
-  transition: none;
-}
+@media (forced-colors: active) {
+  .vx-task-row--history {
+    border-top: 1px solid CanvasText;
+  }
 
-[data-reduced-transparency="true"] .vx-task-row,
-[data-reduced-transparency="true"] .vx-task-section,
-[data-reduced-transparency="true"] .vx-downloads-empty,
-[data-high-contrast="true"] .vx-task-row,
-[data-high-contrast="true"] .vx-task-section,
-[data-high-contrast="true"] .vx-downloads-empty {
-  background: var(--surface-overlay);
-}
-
-@media (prefers-contrast: more), (forced-colors: active) {
-  .vx-task-row,
-  .vx-downloads-empty {
+  .vx-task-row__kind-icon {
     border: 1px solid CanvasText;
     background: Canvas;
   }

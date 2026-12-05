@@ -1,9 +1,11 @@
 import { readFileSync } from "node:fs";
-import { parse, type Rule } from "postcss";
+import { parse, type AtRule, type Rule } from "postcss";
 import { describe, expect, it } from "vitest";
 import { MATRIX_READOUT } from "../../visual/lattice/grammar";
 
 const css = readFileSync("src/features/downloads/downloads.css", "utf8");
+const taskListSource = readFileSync("src/features/downloads/TaskList.tsx", "utf8");
+const pageSource = readFileSync("src/features/downloads/DownloadsPage.tsx", "utf8");
 const tokens = readFileSync("src/design/tokens.css", "utf8");
 const sheet = parse(css);
 
@@ -23,11 +25,31 @@ function rulesFor(selector: string): Rule[] {
   return found;
 }
 
+function baseRule(selector: string): Rule {
+  const found = rulesFor(selector).find(rule => {
+    for (let node = rule.parent; node && node.type !== "root"; node = node.parent) {
+      if (node.type === "atrule" && node.name === "media") return false;
+    }
+    return true;
+  });
+  if (!found) throw new Error(`missing base rule ${selector}`);
+  return found;
+}
+
 function declarationMap(selector: string): Map<string, string> {
   const found = new Map<string, string>();
   for (const rule of rulesFor(selector)) {
     for (const [property, value] of declarations(rule)) found.set(property, value);
   }
+  return found;
+}
+
+function mediaRules(maxWidth: number): Rule[] {
+  const found: Rule[] = [];
+  sheet.walkAtRules("media", (rule: AtRule) => {
+    if (!rule.params.includes(`max-width: ${maxWidth}px`)) return;
+    rule.walkRules(child => { found.push(child as Rule); });
+  });
   return found;
 }
 
@@ -65,51 +87,42 @@ describe("downloads stylesheet", () => {
     expect(selectors.some(selector => /\.vx-downloads-empty::after/.test(selector))).toBe(false);
   });
 
-  it("gives a task row one elevation token instead of a three-layer shadow", () => {
-    const shadows: string[] = [];
-    sheet.walkDecls("box-shadow", declaration => { shadows.push(declaration.value); });
-    for (const value of shadows) expect(value).toMatch(/^(?:var\(--[\w-]+\)|none)$/);
-    const rowShadows: string[] = [];
-    sheet.walkRules(rule => {
-      if (rule.selectors.some(selector => /^\[data-theme="light"\] \.vx-task-row$/.test(selector)))
-        rule.walkDecls("box-shadow", declaration => { rowShadows.push(declaration.value); });
-    });
-    expect(rowShadows).toEqual(["var(--shadow-1)"]);
+  it("keeps the active row on the shared well surface and gives it the 144 px spec height", () => {
+    const page = declarationMap(".vx-downloads-page");
+    expect(page.get("--downloads-row-height")).toBe("144px");
+    expect(page.get("--downloads-progress-row")).toBe("40px");
+    expect(page.get("--downloads-progress-height")).toBe("20px");
+
+    const row = baseRule(".vx-task-row");
+    const declared = declarations(row);
+    expect(declared.get("min-block-size")).toBe("var(--downloads-row-height)");
+    expect(declared.get("padding")).toBe("var(--space-4)");
+    expect(declared.get("grid-template-rows")).toBe(
+      "var(--control-sm) var(--downloads-progress-row) minmax(var(--lh-body), auto)",
+    );
+    expect(declared.get("gap")).toBe("var(--space-2)");
+
+    // 16 + 32 + 8 + 40 + 8 + 22 + 16 = 142; the minimum rounds the row to 144
+    // and stays well inside the 176 px ceiling at 1050.
+    const content = token("--space-4") * 2 + token("--control-sm")
+      + Number.parseFloat(page.get("--downloads-progress-row")!)
+      + token("--lh-body") + token("--space-2") * 2;
+    expect(content).toBe(142);
+    expect(Number.parseFloat(page.get("--downloads-row-height")!)).toBe(content + 2);
+    expect(Number.parseFloat(page.get("--downloads-row-height")!)).toBeLessThanOrEqual(176);
+
+    expect(taskListSource).toMatch(/className="vx-task-row vx-well"/);
+    expect(taskListSource).not.toContain("vx-task-row--card");
   });
 
-  it("clips an active card slot only while it collapses, so the resting card keeps its shadow", () => {
-    const slot = declarationMap(".vx-task-row-slot");
-    expect(slot.has("overflow")).toBe(false);
-    expect(slot.get("padding-block-end")).toBe("var(--space-2)");
-    expect(declarationMap('.vx-task-row-slot[data-exiting="true"]').get("overflow")).toBe("hidden");
-    const list = declarationMap(".vx-task-section--active .vx-task-list");
-    expect(list.get("gap")).toBe("0");
-    expect(list.get("margin-block-end")).toBe("calc(var(--space-2) * -1)");
-  });
+  it("draws the progress strip at three dot rows and keeps the readout box reserved", () => {
+    const progress = baseRule(".vx-task-row__progress");
+    expect(declarations(progress).get("grid-template-columns")).toBe("minmax(0, 1fr) auto auto");
+    expect(declarations(progress).get("min-block-size")).toBe("var(--downloads-progress-row)");
+    expect(declarations(baseRule(".vx-task-row__progress .vx-lattice-progress-host")).get("block-size"))
+      .toBe("var(--downloads-progress-height)");
+    expect(Number.parseFloat(declarationMap(".vx-downloads-page").get("--downloads-progress-height")!)).toBe(20);
 
-  it("paints task rows on the opaque card fill so the background grid cannot bleed through", () => {
-    const backgrounds: string[] = [];
-    sheet.walkRules(rule => {
-      if (rule.selectors.length === 1 && rule.selectors[0] === ".vx-task-row")
-        rule.walkDecls("background", declaration => { backgrounds.push(declaration.value); });
-    });
-    expect(backgrounds).toEqual(["var(--surface-card)"]);
-  });
-
-  it("gives the in-page error banner a soft fill with a 3px danger side bar", () => {
-    const banner = declarationMap(".vx-downloads-error");
-    expect(banner.get("border")).toBe("1px solid var(--border-subtle)");
-    expect(banner.get("border-inline-start")).toBe("3px solid var(--danger-border)");
-    expect(banner.get("background")).toBe("var(--danger-soft)");
-  });
-
-  it("sets type only from tokens and keeps Doto for the large percentage", () => {
-    expect(css).not.toMatch(/(?:^|[;{\s])(?:font-size|line-height|font-family):/m);
-    expect(css).not.toMatch(/var\(--(?:hairline|surface-solid|bg-base|text-(?:xs|sm|md|lg|xl)|text-transfer-volume)\)/);
-    expect(declarationMap(".vx-task-row__percent").get("font")).toBe("var(--type-matrix)");
-  });
-
-  it("reserves the large dot-readout box so the Lite text keeps the layout", () => {
     const percent = declarationMap(".vx-task-row__percent");
     expect(percent.get("display")).toBe("inline-flex");
     expect(percent.get("align-items")).toBe("flex-end");
@@ -119,45 +132,117 @@ describe("downloads stylesheet", () => {
     expect(percent.get("min-block-size")).toBe("calc(var(--matrix-pitch-lg) * 8)");
     expect(MATRIX_READOUT.lg.pitch * 6 * 3).toBe(72);
     expect(MATRIX_READOUT.lg.pitch * 8).toBe(32);
+    expect(percent.get("font")).toBe("var(--type-matrix)");
   });
 
-  it("keeps the active card within the 188 px budget so three running cards fit the first screen", () => {
-    const row = declarationMap(".vx-task-row");
-    expect(row.get("padding")).toBe("var(--space-3) var(--space-4)");
-    expect(row.get("gap")).toBe("var(--space-2)");
-    expect(css).not.toContain(".vx-task-row__footer");
-    expect(css).toMatch(/grid-template-areas:\s*"header"\s*"progress";/);
-
-    // DL-01: --type-section and --type-meta carry the integer --lh-subhead and
-    // --lh-caption steps instead of a ratio of the font size.
-    const sectionLine = token("--lh-subhead");
-    const metaLine = token("--lh-caption");
-    // Header: the action row (32 px) or title + stage chip (24 + 4 + 24).
-    const header = Math.max(
-      token("--control-sm"),
-      sectionLine + token("--space-1") + token("--space-5"),
-    );
-    // L-17: the lg matrix readout is 8 rows at the 4 px pitch (32 px) and is
-    // taller than the 24 px bytes line, so it sets the readout height.
-    const readout = Math.max(sectionLine, MATRIX_READOUT.lg.pitch * 8);
-    // Readout + lattice field + meta row, with two 8 px gaps.
-    const progress = readout + token("--lattice-progress-height") + metaLine + token("--space-2") * 2;
-    const card = token("--space-3") * 2 // vertical padding
-      + 2 // top and bottom border
-      + token("--space-2") // one grid row gap (message row only exists when shown)
-      + header
-      + progress;
-    expect(card).toBeLessThanOrEqual(188);
-  });
-
-  it("reserves the accent for the progress field and oscilloscope and keeps label text neutral", () => {
-    expect(declarationMap('.vx-task-row__stage[data-status="running"]').get("color")).toBe("var(--text-secondary)");
-    expect(declarationMap(".vx-task-row__rate").get("color")).toBe("var(--text-secondary)");
-    expect(declarationMap(".vx-task-row__percent").get("color")).toBe("var(--text-primary)");
+  it("reserves the accent for the progress field and the oscilloscope only", () => {
     expect(css).not.toMatch(/var\(--accent/);
+    expect(css).not.toContain("--accent-indicator");
+    // The two allowed carriers are the shared instruments, never a row colour.
+    expect(taskListSource).toContain("<LatticeProgress");
+    expect(taskListSource).toContain("<RateOscilloscope");
+    expect(taskListSource).not.toMatch(/variant="primary"/);
+    expect(declarationMap('.vx-task-row__stage[data-status="running"]').get("color")).toBe("var(--text-secondary)");
+    expect(declarationMap(".vx-task-row__bytes").get("color")).toBe("var(--text-secondary)");
+    expect(declarationMap(".vx-task-row__percent").get("color")).toBe("var(--text-primary)");
   });
 
-  it("restores a readout-preserving view() entrance for the first 60 cards", () => {
+  it("keeps the status and stage text visible instead of colour-only", () => {
+    const stage = declarationMap(".vx-task-row__stage");
+    expect(stage.get("display")).toBe("inline-flex");
+    expect(stage.has("background")).toBe(false);
+    expect(stage.has("border-radius")).toBe(false);
+    expect(declarationMap(".vx-task-row__status").get("display")).toBe("inline-flex");
+    expect(taskListSource).toMatch(/\{stageText\}/);
+    expect(taskListSource).toMatch(/\{status\}<\/span>/);
+  });
+
+  it("paints the history header and rows on one left edge and keeps the table columns", () => {
+    const page = declarationMap(".vx-downloads-page");
+    expect(page.get("--downloads-kind-column")).toBe("120px");
+    expect(page.get("--downloads-size-column")).toBe("96px");
+    expect(page.get("--downloads-finished-column")).toBe("140px");
+    expect(page.get("--downloads-status-column")).toBe("96px");
+
+    const heading = baseRule(".vx-downloads-history__heading");
+    expect(declarations(heading).get("margin-block-end")).toBe("0");
+    expect(declarations(heading).get("padding-inline")).toBe("var(--page-panel-inset, var(--inset-panel))");
+    expect(declarations(baseRule(".vx-downloads-history__heading .vx-section-heading__row")).get("min-block-size"))
+      .toBe("var(--downloads-history-head)");
+    expect(page.get("--downloads-history-head")).toBe("56px");
+    expect(page.get("--downloads-history-row-compact")).toBe("calc(var(--row-md) + var(--space-1))");
+    expect(token("--row-md") + token("--space-1")).toBe(48);
+
+    const row = declarations(baseRule(".vx-task-row--history"));
+    expect(row.get("grid-template-columns")).toContain("var(--downloads-name-min)");
+    expect(row.get("grid-template-columns")).toContain("var(--downloads-kind-column)");
+    expect(row.get("grid-template-columns")).toContain("var(--downloads-size-column)");
+    expect(row.get("grid-template-columns")).toContain("var(--downloads-finished-column)");
+    expect(row.get("grid-template-columns")).toContain("var(--downloads-status-column)");
+    expect(row.get("grid-template-columns")).toContain("var(--downloads-more-column)");
+    expect(row.get("min-block-size")).toBe("var(--row-md)");
+    expect(row.get("padding-inline")).toBe("var(--page-panel-inset, var(--inset-panel))");
+    expect(declarationMap(".vx-task-list__history-item").get("animation"))
+      .toBe("vx-download-row-in var(--duration-normal) var(--ease-out) both");
+    expect(declarationMap(".vx-downloads-attention").get("padding")).toBe(
+      "var(--space-1) var(--page-panel-inset, var(--inset-panel))",
+    );
+    expect(page.get("--downloads-more-column")).toBe("var(--control-sm)");
+  });
+
+  it("hides the finished date and grows the row to 48 at 1050", () => {
+    const rules = mediaRules(1179);
+    const row = rules.find(rule => rule.selectors.includes(".vx-task-row--history"));
+    const found = declarations(row!);
+    expect(found.get("min-block-size")).toBe("var(--downloads-history-row-compact)");
+    expect(found.get("grid-template-columns")).not.toContain("--downloads-finished-column");
+    const hidden = rules.find(rule => rule.selectors.includes(".vx-task-row--history > .vx-task-row__finished"));
+    expect(declarations(hidden!).get("display")).toBe("none");
+  });
+
+  it("keeps the attention queue at 72 px with a visible cause", () => {
+    expect(declarationMap(".vx-downloads-page").get("--downloads-attention-row")).toBe("72px");
+    expect(declarationMap(".vx-downloads-attention__row").get("min-block-size"))
+      .toBe("var(--downloads-attention-row)");
+    expect(declarationMap(".vx-downloads-attention__cause").get("font")).toBe("var(--type-meta)");
+    expect(css).toContain("vx-downloads-attention__cause");
+    expect(pageSource).toContain("vx-downloads-attention__cause");
+  });
+
+  it("fades inserted history rows on mount and reduces to zero duration in calm tiers", () => {
+    const frames = new Map<string, Map<string, string>>();
+    sheet.walkAtRules("keyframes", atRule => {
+      if (atRule.params.trim() !== "vx-download-row-in") return;
+      atRule.walkRules(frame => { frames.set(frame.selector, declarations(frame as Rule)); });
+    });
+    expect([...frames.get("from")!.keys()]).toEqual(["opacity"]);
+    expect(frames.get("from")!.get("opacity")).toBe("0");
+    expect([...frames.get("to")!.keys()]).toEqual(["opacity"]);
+    expect(frames.get("to")!.get("opacity")).toBe("1");
+    // The mount fade uses the shared duration tokens, which are 0 s in the
+    // reduced-motion and high-contrast tiers; Lite keeps the 180 ms fade.
+    expect(css).toContain(".vx-task-list__history-item {");
+    expect(declarationMap(".vx-task-list__history-item").get("animation"))
+      .toBe("vx-download-row-in var(--duration-normal) var(--ease-out) both");
+  });
+
+  it("uses only role radii and no raw colour or font literals", () => {
+    const radii: string[] = [];
+    sheet.walkDecls("border-radius", declaration => { radii.push(declaration.value); });
+    expect(new Set(radii)).toEqual(new Set(["0", "var(--radius-sm)"]));
+
+    expect(css).not.toMatch(/(?:^|[;{\s])(?:font-size|line-height|font-family):/m);
+    expect(css).not.toMatch(/var\(--(?:hairline|surface-solid|bg-base|text-(?:xs|sm|md|lg|xl))\)/);
+    expect(css).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/i);
+
+    const shadows: string[] = [];
+    sheet.walkDecls("box-shadow", declaration => { shadows.push(declaration.value); });
+    expect(shadows).toEqual(["none"]);
+    expect(taskListSource).toContain("vx-task-row--history");
+    expect(css).toContain("border-top: var(--rule-dotted)");
+  });
+
+  it("restores the view() entrance for the first 60 active cards only", () => {
     const animated: { rule: Rule; declarations: Map<string, string> }[] = [];
     sheet.walkRules(rule => {
       const found = declarations(rule);
@@ -168,6 +253,9 @@ describe("downloads stylesheet", () => {
     expect(entry.get("animation-timeline")).toBe("view()");
     expect(entry.get("animation-range")).toBe("entry 0% entry 22%");
     expect(entry.get("animation")).toBe("vx-download-row-enter linear both");
+    expect(rule.selectors).toEqual([
+      ".vx-task-list > .vx-task-row-slot:nth-child(-n + 60) > .vx-task-row",
+    ]);
     expect(rule.selectors.every(selector => selector.includes(":nth-child(-n + 60)"))).toBe(true);
     expect(insideSupport(rule, "animation-timeline: view()")).toBe(true);
     expect(insideLayer(rule, "features")).toBe(true);
@@ -185,17 +273,18 @@ describe("downloads stylesheet", () => {
     expect(frames.get("to")!.get("transform")).toBe("none");
   });
 
-  it("disables the entrance in Lite, reduced motion, reduced transparency and high contrast", () => {
+  it("disables the active scroll entrance in Lite, reduced motion, reduced transparency and high contrast", () => {
     for (const state of [
       '[data-effects="lite"]',
       '[data-reduced-motion="true"]',
       '[data-reduced-transparency="true"]',
       '[data-high-contrast="true"]',
     ]) {
-      const off = rulesFor(`${state} .vx-task-row`)
+      const selector = `${state} .vx-task-row`;
+      const off = rulesFor(selector)
         .filter(rule => insideLayer(rule, "overrides"))
         .some(rule => (declarations(rule).get("animation") ?? "").split(/\s+/).includes("none"));
-      expect(off, `${state} must disable the card entrance in overrides`).toBe(true);
+      expect(off, `${state} must disable the active card entrance in overrides`).toBe(true);
     }
     let mediaOff = false;
     sheet.walkAtRules("media", atRule => {
@@ -214,5 +303,10 @@ describe("downloads stylesheet", () => {
   it("stays inside the five declared cascade layers and has no dead motion selector", () => {
     expect(css).not.toMatch(/@layer\s+(?:visual|components)\b/);
     expect(css).not.toContain('[data-motion="static"]');
+    // The old hand-rolled banner is now the shared ErrorBanner.
+    expect([...declarationMap(".vx-downloads-error").keys()]).toEqual(["margin-block-end"]);
+    expect(pageSource).toContain("<ErrorBanner");
+    expect(pageSource).toContain("<Notice");
+    expect(pageSource).not.toContain('role="alert"');
   });
 });

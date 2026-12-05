@@ -9,7 +9,7 @@ import { resetViewState } from "../../app/viewState";
 import { createLauncherI18n } from "../../i18n";
 import { ConfirmContext, type ConfirmFn } from "../../components/ui/ConfirmDialog";
 import { DownloadsPage } from "./DownloadsPage";
-import { TaskList, taskRowExit } from "./TaskList";
+import { taskRowExit } from "./TaskList";
 import {
   taskActions,
   useDownloadTasks,
@@ -86,7 +86,11 @@ function article(id: string): HTMLElement {
 
 function queryButton(scope: ParentNode, label: string): HTMLButtonElement | null {
   return Array.from(scope.querySelectorAll<HTMLButtonElement>("button"))
-    .find((candidate) => candidate.textContent?.trim() === label) ?? null;
+    .find((candidate) => {
+      const text = candidate.textContent?.trim();
+      const accessible = candidate.getAttribute("aria-label");
+      return text === label || accessible === label || accessible?.startsWith(`${label}: `) === true;
+    }) ?? null;
 }
 
 function button(scope: ParentNode, label: string): HTMLButtonElement {
@@ -159,9 +163,10 @@ describe("download task center", () => {
     ];
     await render();
 
-    expect(article("paused").querySelector("header")?.textContent?.match(/Paused/g)).toEqual(["Paused"]);
-    expect(article("queued").querySelector("header")?.textContent?.match(/Queued/g)).toEqual(["Queued"]);
-    expect(article("running").querySelector("header .sr-only")?.textContent).toBe("Downloading");
+    expect(article("paused").textContent?.match(/Paused/g)).toEqual(["Paused"]);
+    expect(article("queued").textContent?.match(/Queued/g)).toEqual(["Queued"]);
+    expect(article("running").querySelector(".vx-task-row__stage")?.textContent).toBe("Downloading files");
+    expect(article("running").querySelector(".vx-task-row__status")).toBeNull();
   });
 
   it("subscribes before reconciling and never revives a completed task from an old response", async () => {
@@ -200,13 +205,17 @@ describe("download task center", () => {
     expect(article("departed").dataset.status).toBe("completed");
   });
 
-  it("provides an explicit refresh with an empty history", async () => {
+  it("provides an explicit refresh that catches a missed event", async () => {
+    currentTasks = [task({ id: "old", status: "completed", stage: "complete" })];
     await render();
-    expect(container.textContent).toContain("No download tasks yet");
-    currentTasks = [task({ id: "missed-event", status: "completed", stage: "complete" })];
+    currentTasks = [
+      currentTasks[0],
+      task({ id: "missed-event", status: "completed", stage: "complete" }),
+    ];
     ++revision;
     await act(async () => button(container, "Refresh").click());
     expect(article("missed-event").dataset.status).toBe("completed");
+    expect(article("old").dataset.status).toBe("completed");
   });
 
   it("hides empty character-preview rows while keeping real history rows", async () => {
@@ -219,10 +228,12 @@ describe("download task center", () => {
       }),
     ];
     await render();
-    expect(article("server-01").querySelector("h3")?.textContent).toBe("Server installation: 1.21.1");
+    expect(article("server-01").querySelector("h3")?.textContent).toBe("1.21.1");
+    expect(article("server-01").querySelector(".vx-task-row__kind")?.textContent).toBe("Server installation");
     expect(article("server-01").querySelector(".vx-task-row__stage")?.textContent).toBe("Verifying the server JAR");
     expect(container.querySelector('[data-task-id="skin-empty"]')).toBeNull();
-    expect(container.querySelector('[data-task-id="skin-recorded"] h3')?.textContent).toBe("Character preview: Steve");
+    expect(container.querySelector('[data-task-id="skin-recorded"] h3')?.textContent).toBe("Steve");
+    expect(container.querySelector('[data-task-id="skin-recorded"] .vx-task-row__kind')?.textContent).toBe("Character preview");
     expect(container.querySelector('[aria-label="1 in history"]')).not.toBeNull();
   });
 
@@ -246,7 +257,7 @@ describe("download task center", () => {
         createElement(ConfirmContext.Provider, { value: confirmMock }, createElement(DownloadsPage, { model }))));
     });
     expect(container.querySelector('[data-task-id="skin-empty"]')).toBeNull();
-    expect(container.textContent).toContain("No download tasks yet");
+    expect(container.textContent).toContain("Nothing is downloading");
   });
 
   it("uses a filename for local imports and does not display an opaque instance ID", async () => {
@@ -255,7 +266,8 @@ describe("download task center", () => {
       task({ id: "sample-copy", kind: "backup", target: "55349e6e-2571-4a12-bcfc-e337ee5ab6c6", label: "Sky town", status: "completed" }),
     ];
     await render();
-    expect(article("local-source").querySelector("h3")?.textContent).toBe("Modpack installation: Coast pack.mrpack");
+    expect(article("local-source").querySelector("h3")?.textContent).toBe("Coast pack.mrpack");
+    expect(article("local-source").querySelector(".vx-task-row__kind")?.textContent).toBe("Modpack installation");
     expect(article("local-source").textContent).not.toContain("SyntheticFixture");
     expect(article("sample-copy").querySelector("h3")?.textContent).toBe("Instance backup");
     expect(article("sample-copy").textContent).not.toContain("55349e6e");
@@ -492,7 +504,7 @@ describe("download task center", () => {
     expect(row.querySelector(".vx-task-row__status")).toBeNull();
     expect(row.querySelectorAll(".vx-task-row__stage svg")).toHaveLength(1);
     expect(row.querySelector(".vx-task-row__progress .vx-lattice-progress")).not.toBeNull();
-    expect(container.querySelector(".vx-task-center")).not.toBeNull();
+    expect(container.querySelector(".vx-downloads-stack")).not.toBeNull();
     expect(container.querySelector(".vx-task-card")).toBeNull();
   });
 
@@ -504,7 +516,7 @@ describe("download task center", () => {
     expect(stage.textContent).toContain("Downloading");
     expect(stage.textContent).not.toContain("Unknown stage");
     // The visible line is already the status, so it is not announced twice.
-    expect(row.querySelector("header .sr-only")).toBeNull();
+    expect(Array.from(row.querySelectorAll(".vx-task-row__stage .sr-only")).every(node => !node.textContent?.includes("Downloading"))).toBe(true);
   });
 
   it("shows a paused task's paused status instead of its stale downloading stage", async () => {
@@ -563,31 +575,88 @@ describe("download task center", () => {
 
   it("uses one purposeful empty state when no tasks exist", async () => {
     await render();
-    expect(container.textContent).toContain("No download tasks yet");
+    expect(container.textContent).toContain("Nothing is downloading");
     expect(container.querySelectorAll(".vx-empty")).toHaveLength(1);
   });
 
   it("leads an empty task center to Discover or to installing a game version", async () => {
     navigateSpy.mockReset();
     await render();
-    const empty = container.querySelector<HTMLElement>(".vx-downloads-empty.vx-empty--panel");
+    const empty = container.querySelector<HTMLElement>(".vx-downloads-empty .vx-empty--panel");
     expect(empty).not.toBeNull();
     expect(empty!.querySelector(".vx-empty__icon.vx-icon-tile svg")).not.toBeNull();
     const browse = button(empty!, "Browse content");
     const install = button(empty!, "Install a game version");
     expect(browse.dataset.variant).toBe("primary");
-    expect(install.dataset.variant).toBe("ghost");
+    expect(install.dataset.variant).toBe("secondary");
     await act(async () => browse.click());
     await act(async () => install.click());
     expect(navigateSpy.mock.calls).toEqual([["discover"], ["library"]]);
   });
 
   it("refreshes from a labelled icon button in the page header", async () => {
+    currentTasks = [task({ id: "running" })];
     await render();
-    const refresh = container.querySelector<HTMLButtonElement>(".vx-page-header__actions button");
+    const refresh = container.querySelector<HTMLButtonElement>('.vx-page-header__actions button[aria-label="Refresh"]');
     expect(refresh?.classList.contains("vx-button--icon")).toBe(true);
     expect(refresh?.getAttribute("aria-label")).toBe("Refresh");
     expect(refresh?.getAttribute("title")).toBe("Refresh");
+  });
+
+  it("hides the header actions on the empty state, which owns the one primary", async () => {
+    await render();
+    expect(container.querySelector(".vx-page-header__actions")).toBeNull();
+    expect(container.querySelector(".vx-empty--panel [data-variant='primary']")).not.toBeNull();
+  });
+
+  it("summarizes active and attention work and pauses every running task", async () => {
+    currentTasks = [
+      task({ id: "one" }),
+      task({ id: "two" }),
+      task({ id: "failed", status: "failed", stage: "failed" }),
+    ];
+    await render();
+    expect(container.querySelector(".vx-page-header__text p")?.textContent).toBe("2 active, 1 need attention");
+    const pauseAll = button(container.querySelector(".vx-page-header__actions")!, "Pause all");
+    expect(pauseAll.getAttribute("aria-busy")).toBeNull();
+    await act(async () => pauseAll.click());
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+    expect(commandMock).toHaveBeenCalledWith("set_download_paused", { taskId: "one", paused: true });
+    expect(commandMock).toHaveBeenCalledWith("set_download_paused", { taskId: "two", paused: true });
+    expect(article("one").textContent).toContain("Paused");
+    expect(article("two").textContent).toContain("Paused");
+  });
+
+  it("puts failures in Needs attention with a visible cause and a retry", async () => {
+    currentTasks = [
+      task({ id: "failed", status: "failed", stage: "failed", retryable: true }),
+      task({ id: "interrupted", status: "interrupted", stage: "interrupted", retryable: false }),
+    ];
+    await render();
+    const attention = container.querySelector(".vx-downloads-attention")!;
+    expect(attention.querySelector(".vx-section-heading__title")?.textContent).toBe("Needs attention");
+    expect(attention.querySelectorAll(".vx-downloads-attention__row")).toHaveLength(2);
+    expect(attention.textContent).toContain("The task did not complete");
+    expect(attention.textContent).toContain("The launcher closed before this task finished.");
+    expect(button(attention.querySelector('[data-attention-task-id="failed"]')!, "Retry")).not.toBeNull();
+    expect(queryButton(attention.querySelector('[data-attention-task-id="interrupted"]')!, "Retry")).toBeNull();
+    expect(attention.querySelectorAll("[data-task-id]")).toHaveLength(0);
+    expect(container.querySelectorAll('[data-task-id="failed"]')).toHaveLength(1);
+  });
+
+  it("reveals the matching history row from Details even through a filter", async () => {
+    currentTasks = [
+      task({ id: "failed", status: "failed", stage: "failed" }),
+      task({ id: "done", status: "completed", stage: "complete" }),
+    ];
+    await render();
+    await act(async () => button(container.querySelector(".vx-task-section--history")!, "Completed").click());
+    const attention = container.querySelector(".vx-downloads-attention")!;
+    await act(async () => button(attention, "Details").click());
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    const history = container.querySelector(".vx-task-section--history")!;
+    expect(button(history, "All").getAttribute("aria-pressed")).toBe("true");
+    expect(document.activeElement).toBe(article("failed"));
   });
 
   it("uses the shared inline empty state for an idle active section", async () => {
@@ -623,16 +692,15 @@ describe("download task center", () => {
       task({ id: "again", kind: "loader", status: "interrupted", stage: "interrupted", retryable: true }),
       task({ id: "final", kind: "export", status: "interrupted", stage: "interrupted", retryable: false }),
     ];
-    // History rows are compact; the full row is the one that carries the description.
-    const i18n = createLauncherI18n("en-US", "en-US");
-    await i18n.initPromise;
-    await act(async () => {
-      root.render(createElement(I18nextProvider, { i18n }, createElement(TaskList, {
-        tasks: currentTasks, rates: {}, busyTaskId: null, onAction: () => undefined,
-      })));
-    });
-    expect(article("again").querySelector(".vx-task-row__message")?.textContent).toBe("The launcher closed before this task finished. Retry to reuse verified files.");
-    expect(article("final").querySelector(".vx-task-row__message")?.textContent).toBe("The launcher closed before this task finished.");
+    await render();
+    const attention = container.querySelector(".vx-downloads-attention")!;
+    expect(attention.querySelector('[data-attention-task-id="again"] .vx-downloads-attention__cause')?.textContent)
+      .toBe("The launcher closed before this task finished. Retry to reuse verified files.");
+    const final = attention.querySelector('[data-attention-task-id="final"]')!;
+    expect(final.querySelector(".vx-notice__title")?.textContent).toBe("Modpack export: 1.21.1");
+    expect(final.querySelector(".vx-downloads-attention__cause")?.textContent)
+      .toBe("The launcher closed before this task finished.");
+    expect(queryButton(final, "Retry")).toBeNull();
   });
 
   it("shows a localized expected error when a retry target no longer exists", async () => {
@@ -655,7 +723,7 @@ describe("download task center", () => {
     ];
     await render();
     const history = () => container.querySelector<HTMLElement>(".vx-task-section--history")!;
-    expect(queryButton(history(), "Retry failed")).toBeNull();
+    expect(queryButton(container, "Retry failed")).toBeNull();
     expect(queryButton(history(), "Clear unfinished")).not.toBeNull();
 
     currentTasks = [
@@ -664,7 +732,7 @@ describe("download task center", () => {
       task({ id: "cancelled", status: "cancelled", stage: "cancelled", retryable: true }),
     ];
     await act(async () => listeners.get("launcher://tasks")?.({ revision: ++revision, tasks: currentTasks }));
-    expect(queryButton(history(), "Retry failed")).not.toBeNull();
+    expect(queryButton(container, "Retry failed")).not.toBeNull();
     expect(queryButton(history(), "Clear unfinished")).not.toBeNull();
     const clear = button(history(), "Clear unfinished");
     expect(clear.dataset.variant).toBe("ghost");
@@ -672,7 +740,8 @@ describe("download task center", () => {
 
     currentTasks = [task({ id: "only-cancelled", status: "cancelled", stage: "cancelled" })];
     await act(async () => listeners.get("launcher://tasks")?.({ revision: ++revision, tasks: currentTasks }));
-    expect(queryButton(history(), "Retry failed")).toBeNull();
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+    expect(queryButton(container, "Retry failed")).toBeNull();
     expect(queryButton(history(), "Clear unfinished")).not.toBeNull();
   });
 
@@ -689,7 +758,7 @@ describe("download task center", () => {
       return normal(name, args);
     });
     commandMock.mockClear();
-    await act(async () => button(container.querySelector(".vx-task-section--history")!, "Retry failed").click());
+    await act(async () => button(container, "Retry failed").click());
     expect(commandMock).toHaveBeenCalledWith("retry_failed_downloads");
     expect(commandMock).toHaveBeenCalledWith("list_download_tasks");
     expect(container.textContent).toContain("Queued 2 tasks");

@@ -80,11 +80,13 @@
     "sizePending": "等待大小資訊",
     "percent": "{{percent}}%",
     "rate": "{{rate}}/秒",
+    "leftSeconds": "剩餘 {{seconds}} 秒",
+    "leftMinutes": "剩餘 {{minutes}} 分鐘",
     "unknownShort": "總量未知"
   },
   "empty": {
-    "title": "還沒有下載任務",
-    "description": "遊戲與內容下載會顯示在這裡。",
+    "title": "目前沒有下載任務",
+    "description": "從探索或遊戲庫安裝的內容會顯示在這裡。",
     "activeTitle": "目前沒有進行中的任務",
     "activeDescription": "排隊中的下載會在這裡顯示實際位元組進度。",
     "historyTitle": "尚無任務歷史",
@@ -104,7 +106,13 @@
       "alreadyRetried": "此任務已經重試過，請在新的任務上操作。"
     }
   },
-  "subtitle": "檢視進行中的任務與下載歷史。",
+  "summary": "{{active}} 個進行中，{{attention}} 項需要處理",
+  "pauseAll": "全部暫停",
+  "attention": "需要處理",
+  "attentionCount": "{{count}} 項需要處理",
+  "details": "詳細資料",
+  "queueError": "無法讀取下載佇列，請稍後再試。",
+  "totalSpeed": "總速度 {{rate}}/秒",
   "historyFilter": "篩選下載歷史",
   "historyFilters": {
     "all": "全部",
@@ -112,12 +120,11 @@
     "completed": "已完成"
   },
   "showMore": "顯示更多",
-  "historyFiles": "檔案：{{count}}",
   "refresh": "重新整理",
   "retryFailed": "重試失敗任務",
   "clearUnfinished": "清除未完成",
   "retryFailedNotice_other": "已將 {{count}} 個任務加入佇列，略過 {{skipped}} 個。",
-  "clearConfirm_other": "清除 {{count}} 個失敗或已取消的任務，並刪除其保留的下載暫存檔？已暫停或被中斷的任務仍可繼續使用的暫存檔會保留。",
+  "clearTitle_other": "清除 {{count}} 個未完成的下載？",
   "clearConfirmTitle": "清除未完成的任務？",
   "clearConfirmAction": "清除",
   "clearNotice_other": "已清除 {{count}} 個任務，釋放 {{bytes}}。"
