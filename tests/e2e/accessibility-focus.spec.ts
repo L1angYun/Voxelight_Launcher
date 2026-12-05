@@ -46,7 +46,7 @@ function readKeyboardStation() {
   // R9 spec §3.2: a flat select paints its single field ring on its surface,
   // and the create dialog's version list on its well, not on the focused
   // element itself; read the ring where it is painted.
-  const owner = active?.closest(".vx-launch-console__selector-wrap")
+  const owner = active?.closest(".vx-search-field")
     ?? active?.closest(".vx-select--flat")?.querySelector(":scope > .vx-select__surface")
     ?? active?.closest(".vx-create-version-well")
     ?? active?.closest(".vx-search,.vx-discover-search,.vx-select")
@@ -110,10 +110,16 @@ type KeyboardStation = ReturnType<typeof readKeyboardStation>;
 // colors. Such a station is measured just outside that shadow.
 const fieldRingStation = (value: KeyboardStation) => value.ownerOutlineStyle !== "none"
   && parseFloat(value.ownerOutlineWidth!) > 0 && value.ownerOutlineRgba[3] === 0;
+// The shared SearchField paints its focus on the field wrapper instead of an
+// outline: a 1px indicator border plus the 1px --field-focus shadow and the
+// 2px halo (search-field.css). The 1px spread tells it apart from the 5px
+// control-mode halo that a plain button carries.
+const fieldRingOwner = (value: KeyboardStation) => value.fieldRingSpread === 1
+  && parseFloat(value.ownerBorderWidth ?? "0") > 0;
 // The painted field ring runs from its inner edge (border, or inset layer) to
 // the outer end of its spread.
 const ringEdgeWidth = (value: KeyboardStation) => parseFloat(value.ownerBorderWidth ?? "0") || (value.insetRingSpread ?? 0);
-const stationRing = (value: KeyboardStation) => fieldRingStation(value) && value.fieldRingSpread !== null
+const stationRing = (value: KeyboardStation) => (fieldRingStation(value) || fieldRingOwner(value)) && value.fieldRingSpread !== null
   ? { offset: "0px", width: value.fieldRingSpread + "px",
     ring: { inner: ringEdgeWidth(value), outer: value.fieldRingSpread, radius: value.ownerRadius } }
   : { offset: value.ownerOutlineOffset!, width: value.ownerOutlineWidth! };
@@ -185,11 +191,21 @@ async function sampleAdjacentFocus<T>(page: Page, screenshot: string, initial: T
   }) };
 }
 
+/** The SearchField fades its 1px ring in over --duration-fast; read it settled. */
+async function settleFocusRing(page: Page) {
+  await page.evaluate(async () => {
+    await Promise.all((document.activeElement?.closest(".vx-search-field")?.getAnimations() ?? [])
+      .filter(animation => animation instanceof CSSTransition)
+      .map(animation => animation.finished.catch(() => undefined)));
+  });
+}
+
 async function tabTo(page: Page, target: Locator, evidence?: { info: TestInfo; path: string }) {
   const visited: VisitedStation[] = [];
   for (let index = 0; index < 60; index++) {
     await page.keyboard.press("Tab");
     await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+    await settleFocusRing(page);
     const initial = await page.evaluate(readKeyboardStation);
     if (evidence) {
       const name = evidence.path + "-tab-" + String(index).padStart(2, "0");
@@ -240,7 +256,7 @@ async function tabTo(page: Page, target: Locator, evidence?: { info: TestInfo; p
         expect.soft(fieldRingStation(before) && before.fieldRingSpread !== null, name + " field ring owner").toBe(true);
       // A field ring is painted, not only declared: its 2px band (inner edge
       // plus spread) reads as the indicator on both straight sides.
-      if (fieldRingStation(before)) {
+      if (fieldRingStation(before) || fieldRingOwner(before)) {
         expect.soft(ring, name + " painted ring sampled").not.toBeNull();
         for (const side of ring ?? []) {
           expect.soft(side.columns.length, name + "/" + side.side + " painted ring columns").toBeGreaterThan(0);
@@ -286,7 +302,8 @@ async function outline(owner: Locator) {
   });
 }
 
-async function inspectFocus(page: Page, owner: Locator, kind: "global" | "input" | "lattice" | "composite", name: string, info: TestInfo) {
+async function inspectFocus(page: Page, owner: Locator, kind: "global" | "input" | "lattice" | "composite" | "field", name: string, info: TestInfo) {
+  await settleFocusRing(page);
   const initial = await outline(owner);
   const screenshot = info.outputPath(`${name}.png`);
   if (kind === "lattice") {
@@ -311,7 +328,7 @@ async function inspectFocus(page: Page, owner: Locator, kind: "global" | "input"
   }
   // R9 spec §3.2: a field's single ring is its 1px indicator border plus a 1px
   // --field-focus shadow, so its adjacent surface lies just outside that shadow.
-  const captured = await sampleAdjacentFocus(page, screenshot, initial, () => outline(owner), value => (kind === "input"
+  const captured = await sampleAdjacentFocus(page, screenshot, initial, () => outline(owner), value => (kind === "input" || kind === "field"
     ? { bounds: value.bounds, offset: "0px", width: (value.fieldRingSpread ?? 0) + "px", foreground: value.indicatorRgb }
     : { bounds: value.bounds, offset: value.outlineOffset, width: value.outlineWidth, foreground: value.rgb }),
   value => [value.focusVisible, value.indicatorColor]);
@@ -322,21 +339,31 @@ async function inspectFocus(page: Page, owner: Locator, kind: "global" | "input"
   expect.soft(sample.bounds.width, name).toBeGreaterThan(0);
   expect.soft(sample.bounds.height, name).toBeGreaterThan(0);
   expect.soft(sample.focusVisible, name).toBe(true);
-  expect.soft(sample.outlineStyle, name).toBe("solid");
-  expect.soft(sample.outlineWidth, name).toBe("2px");
-  if (kind === "input") {
-    // The outline stays only as the transparent forced-colors fallback.
-    expect.soft(sample.outlineOffset, `${name} fallback outline offset`).toBe("-2px");
-    expect.soft(sample.rgba, `${name} fallback outline is transparent`).toEqual([0, 0, 0, 0]);
-    expect.soft(sample.borderColor, `${name} focused input border`).toBe(sample.indicatorColor);
-    expect.soft(sample.borderWidth, name).toBe("1px");
+  if (kind === "field") {
+    // Beta.5 §5.1: the shared SearchField draws focus as the field ring on its
+    // wrapper (search-field.css), not as the 2px control outline.
+    expect.soft(sample.borderColor, `${name} field ring border`).toBe(sample.indicatorColor);
+    expect.soft(sample.borderWidth, `${name} field ring border width`).toBe("1px");
     expect.soft(sample.fieldRingColor, `${name} field ring resolves indicator`).toBe(sample.indicatorColor);
     expect.soft(sample.fieldRingSpread, `${name} field ring spread`).toBe(1);
-    // DL-01 field focus mode: the halo, when drawn, runs 1px past the ring.
-    if (sample.fieldHaloSpread !== null) expect.soft(sample.fieldHaloSpread, `${name} focus halo spread`).toBe(2);
+    expect.soft(sample.fieldHaloSpread, `${name} focus halo spread`).toBe(2);
   } else {
-    expect.soft(sample.outlineColor, `${name} resolves indicator`).toBe(sample.indicatorColor);
-    expect.soft(sample.rgb, name).toEqual(sample.indicatorRgb);
+    expect.soft(sample.outlineStyle, name).toBe("solid");
+    expect.soft(sample.outlineWidth, name).toBe("2px");
+    if (kind === "input") {
+      // The outline stays only as the transparent forced-colors fallback.
+      expect.soft(sample.outlineOffset, `${name} fallback outline offset`).toBe("-2px");
+      expect.soft(sample.rgba, `${name} fallback outline is transparent`).toEqual([0, 0, 0, 0]);
+      expect.soft(sample.borderColor, `${name} focused input border`).toBe(sample.indicatorColor);
+      expect.soft(sample.borderWidth, name).toBe("1px");
+      expect.soft(sample.fieldRingColor, `${name} field ring resolves indicator`).toBe(sample.indicatorColor);
+      expect.soft(sample.fieldRingSpread, `${name} field ring spread`).toBe(1);
+      // DL-01 field focus mode: the halo, when drawn, runs 1px past the ring.
+      if (sample.fieldHaloSpread !== null) expect.soft(sample.fieldHaloSpread, `${name} focus halo spread`).toBe(2);
+    } else {
+      expect.soft(sample.outlineColor, `${name} resolves indicator`).toBe(sample.indicatorColor);
+      expect.soft(sample.rgb, name).toEqual(sample.indicatorRgb);
+    }
   }
   expect.soft(after.bounds, `${name} screenshot geometry`).toEqual(sample.bounds);
   for (const edge of edges) {
@@ -357,12 +384,14 @@ for (const mode of ["full", "lite", "reduced"] as const) {
     await page.goto("/");
     await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
     await page.evaluate(() => document.fonts.ready.then(() => undefined));
-    const homeTabs = await tabTo(page, page.locator(".vx-instance-picker__trigger"), { info, path: `home-${mode}` });
-    const home = await inspectFocus(page, page.locator(".vx-launch-console__selector-wrap"), "composite", `focus-home-light-${mode}`, info);
+    // L-03: the dock's instance picker is the switcher trigger and owns the ring.
+    const homeTabs = await tabTo(page, page.locator(".vx-home__picker"), { info, path: `home-${mode}` });
+    const home = await inspectFocus(page, page.locator(".vx-home__picker"), "composite", `focus-home-light-${mode}`, info);
     await page.locator('.vx-floating-nav [data-page="library"]').click();
     await expect(page.locator('[data-page-stage="library"]')).toHaveCSS("opacity", "1");
-    const libraryTabs = await tabTo(page, page.locator(".vx-library-page .vx-search input"), { info, path: `library-${mode}` });
-    const library = await inspectFocus(page, page.locator(".vx-library-page .vx-search"), "composite", `focus-library-light-${mode}`, info);
+    // L-05: the Library toolbar search is the shared SearchField primitive.
+    const libraryTabs = await tabTo(page, page.locator(".vx-library-page .vx-search-field__input"), { info, path: `library-${mode}` });
+    const library = await inspectFocus(page, page.locator(".vx-library-page .vx-search-field"), "field", `focus-library-light-${mode}`, info);
     const extraTabs = [], contracts = [];
     for (const [id, selected] of [["fixture-world", true], ["fixture-world-002", false]] as const) {
       const card = page.locator(`.vx-instance-card[data-instance-id="${id}"]`);
@@ -388,16 +417,28 @@ for (const mode of ["full", "lite", "reduced"] as const) {
     extraTabs.push({ target: "global", visited: await tabTo(page, close, { info, path: `global-${mode}` }) });
     contracts.push(await inspectFocus(page, close, "global", `focus-global-${mode}`, info));
     const surfaces = [[243, 241, 235], [250, 249, 245], [234, 231, 224]];
-    const samples = [home, library].map(value => ({ ...value, contrasts: surfaces.map(surface => contrast(value.rgb, surface)) }));
+    // A field-ring sample is the SearchField's 1px indicator border/shadow; a
+    // composite sample is the control outline. Both must keep 3:1 on the page.
+    const samples = [home, library].map(value => ({ ...value,
+      contrasts: surfaces.map(surface => contrast(value.kind === "field" ? value.indicatorRgb : value.rgb, surface)) }));
     await writeFile(info.outputPath("keyboard-focus.json"), JSON.stringify({ mode, homeTabs, libraryTabs, extraTabs, contracts, surfaces, samples }, null, 2));
     for (const sample of samples) {
       expect(sample.focusVisible).toBe(true);
-      expect(sample.outlineStyle).toBe("solid");
-      expect(sample.outlineWidth).toBe("2px");
-      expect(sample.rgb).not.toEqual([180, 241, 122]);
       expect(sample.indicator).not.toBe("");
-      expect(sample.outlineColor).toBe(sample.indicatorColor);
-      expect(sample.rgb).toEqual(sample.indicatorRgb);
+      if (sample.kind === "field") {
+        // §7.4: the accessibility assertion is replaced, not deleted.
+        expect(sample.borderColor).toBe(sample.indicatorColor);
+        expect(sample.borderWidth).toBe("1px");
+        expect(sample.fieldRingColor).toBe(sample.indicatorColor);
+        expect(sample.fieldRingSpread).toBe(1);
+        expect(sample.fieldHaloSpread).toBe(2);
+      } else {
+        expect(sample.outlineStyle).toBe("solid");
+        expect(sample.outlineWidth).toBe("2px");
+        expect(sample.rgb).not.toEqual([180, 241, 122]);
+        expect(sample.outlineColor).toBe(sample.indicatorColor);
+        expect(sample.rgb).toEqual(sample.indicatorRgb);
+      }
       for (const ratio of sample.contrasts) expect(ratio).toBeGreaterThanOrEqual(3);
     }
   });

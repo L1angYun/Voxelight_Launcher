@@ -2,6 +2,7 @@
 import { chromium, expect, test, type Page } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
 import { installLauncherFixture } from "./fixtures";
+import { openLayerPage } from "./helpers/navigation";
 
 const nativeTest = test.extend({
   context: async ({ baseURL }, use) => {
@@ -33,12 +34,10 @@ async function prepare(page: Page, width = 1440, stress = false, overrides: { la
 }
 async function navigate(page: Page, destination: string) {
   // beta.5 keeps the five destinations in [data-page]. Downloads and Players
-  // are the queue indicator and the account chip behind them (2.4 lines
-  // 152-154; 4.3 lines 453-454), and expose data-layer instead.
-  const control = destination === "downloads" ? ".vx-topbar__queue"
-    : destination === "accounts" ? ".vx-topbar__account"
-      : `.vx-floating-nav [data-page="${destination}"]`;
-  await page.locator(control).click();
+  // are layer pages (2.1 lines 95-96), so Ctrl+6/7 opens them; the cluster
+  // controls only open their popovers (2.4).
+  if (destination === "downloads" || destination === "accounts") await openLayerPage(page, destination);
+  else await page.locator(`.vx-floating-nav [data-page="${destination}"]`).click();
   const stage = page.locator(`[data-page-stage="${destination}"]`);
   await expect(stage).toHaveCSS("opacity", "1");
   await expect.poll(() => stage.evaluate(element => {
@@ -100,8 +99,12 @@ for (const width of [1050, 1150, 1440]) {
 
 nativeTest("R2-17 zh dark Discover selectors expose matching surfaces and Settings field borders", async ({ page }, info) => {
   await prepare(page); await navigate(page, "discover");
-  const surfaces = page.locator(".vx-discover-target .vx-select__surface, .vx-discover-source .vx-select__surface");
+  // Beta.5 §3.5: Source is a Segmented, not a Select. The two enabled Selects
+  // are Install to and the toolbar Sort (game version and loader are locked by
+  // "Match this instance" and legitimately paint differently).
+  const surfaces = page.locator(".vx-discover-target .vx-select__surface, .vx-discover-sort .vx-select__surface");
   await expect(surfaces).toHaveCount(2);
+  await expect(page.locator(".vx-discover-source")).toHaveAttribute("role", "group");
   await expect(page.locator(".vx-discover-page .vx-select--embedded")).toHaveCount(0);
   const styles = await surfaces.evaluateAll(elements => elements.map(element => {
     const css = getComputedStyle(element);
@@ -172,14 +175,16 @@ nativeTest("R2-14 server entity h2 uses 20px while R2-16 sections use 16px", asy
       const shown = (element: Element) => element.checkVisibility({ opacityProperty: true, visibilityProperty: true })
         && element.getBoundingClientRect().width > 0 && element.getBoundingClientRect().height > 0;
       // The LAN worlds title is a sibling of the saved-server list, so both use
-      // the section level (16px); the server detail name is an entity (20px).
-      // A global Settings section header is also deliberately 20/28
-      // (LAYOUT-beta5 §3.9 line 383: h2 --type-title), not a 16px section.
+      // the section level (16px); the server detail and account names are
+      // entities (20px). A global Settings section header is also deliberately
+      // 20/28 (LAYOUT-beta5 §3.9 line 383: h2 --type-title). The Discover rail
+      // uses SectionHeading variant="overline" (12/18 labels), not sections.
       const h2 = [...stage.querySelectorAll("h2")].filter(shown).map(element => ({
         text: element.textContent, size: parseFloat(getComputedStyle(element).fontSize),
-        role: (element.matches(".vx-server-row__copy h2") ? "entity"
+        role: (element.matches(".vx-server-row__copy h2, .vx-account-identity h2") ? "entity"
           : element.matches(".vx-settings-section > header > h2") ? "settings"
-            : "section") as "entity" | "settings" | "section",
+            : element.matches('.vx-section-heading[data-variant="overline"] h2') ? "overline"
+              : "section") as "entity" | "settings" | "overline" | "section",
       }));
       const large = [...stage.querySelectorAll("*")].filter(element => shown(element)
         && [...element.childNodes].some(node => node.nodeType === Node.TEXT_NODE && node.textContent?.trim())
@@ -199,7 +204,7 @@ nativeTest("R2-14 server entity h2 uses 20px while R2-16 sections use 16px", asy
   for (const row of rows) {
     expect.soft(row.large, `${row.page} 28px text`).toHaveLength(1);
     expect.soft(row.large[0]?.tag, row.page).toBe("H1");
-    for (const heading of row.h2) expect.soft(heading.size, `${row.page}/${heading.text}`).toBe({ entity: 20, settings: 20, section: 16 }[heading.role]);
+    for (const heading of row.h2) expect.soft(heading.size, `${row.page}/${heading.text}`).toBe({ entity: 20, settings: 20, overline: 12, section: 16 }[heading.role]);
     if (row.page === "multiplayer") expect.soft(row.h2.filter(heading => heading.role === "section"), "multiplayer sibling section titles").toHaveLength(2);
   }
   expect(detail.length).toBeGreaterThan(0);

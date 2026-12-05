@@ -184,9 +184,10 @@ nativeTest("R2-14 English 1050 server details use a two-line title and the share
 });
 
 // R9 moved the multiplayer view tabs into the page header actions (ui-language-spec
-// §4.6.3), so the multiplayer content now begins with its tab panel.
-const sections = { library: ".vx-library-commandbar", discover: ".vx-discover-workspace", multiplayer: '.vx-multiplayer-page [role="tabpanel"]',
-  downloads: ".vx-task-center", accounts: ".vx-accounts-layout", settings: ".vx-settings-layout" } as const;
+// §4.6.3), so the multiplayer content now begins with its tab panel. Beta.5
+// §2.6: the first content element of every reading page starts at y=196.
+const sections = { library: ".vx-library-commandbar", discover: ".vx-discover-toolbar", multiplayer: '.vx-multiplayer-page [role="tabpanel"]',
+  downloads: ".vx-downloads-active", accounts: ".vx-accounts-workspace", settings: ".vx-settings-workspace" } as const;
 for (const locale of ["zh-CN", "en-US"] as const) for (const width of [1050, 1440]) nativeTest(`R2-15 ${locale} ${width} content pages align and the multiplayer tabs wrap at 1050`, async ({ page }, info) => {
   await page.setViewportSize({ width, height: width === 1050 ? 720 : 930 }); await prepare(page, { locale, stress: true });
   const rows = [];
@@ -196,7 +197,9 @@ for (const locale of ["zh-CN", "en-US"] as const) for (const width of [1050, 144
     const result = await page.locator(selector).evaluate(element => ({ top: element.getBoundingClientRect().top,
       description: document.querySelector('[data-page-stage]:not([inert]) .vx-page-header__text p')?.textContent }));
     let accountHeadings: number[] | undefined;
-    if (id === "accounts") accountHeadings = await page.locator("#account-list-title,#appearance-panel-title").evaluateAll(elements => elements.map(element => element.getBoundingClientRect().y));
+    // L-10 replaced the two titled panels with the shared Workspace: the
+    // accounts rail and the appearance main column must start on one line.
+    if (id === "accounts") accountHeadings = await page.locator(".vx-accounts-rail,.vx-accounts-main").evaluateAll(elements => elements.map(element => element.getBoundingClientRect().y));
     if (id === "multiplayer") multiplayerHeader = await page.locator(".vx-multiplayer-page .vx-page-header").evaluate(element => {
       const text = element.querySelector(".vx-page-header__text")!.getBoundingClientRect();
       const actions = element.querySelector(".vx-page-header__actions")!.getBoundingClientRect();
@@ -234,7 +237,8 @@ nativeTest("R2-18 two hundred real fixture tasks retain counts in compact paged 
   });
   await evidence(page, info, "downloads-200", result);
   expect(result.fullyVisible).toBeGreaterThanOrEqual(8); expect(result.pageHeight).toBeLessThan(4000);
-  for (const row of result.rows) expect.soft(row.height).toBe(56);
+  // Beta.5 §3.6: history rows are 44 at 1440 and wider (48 only at 1050).
+  for (const row of result.rows) expect.soft(row.height).toBe(44);
   expect(result.headingX[0]).toBe(result.headingX[1]); await expect(history.locator(".vx-lattice-progress")).toHaveCount(0);
   await history.getByRole("button", { name: "Show more", exact: true }).click(); await expect(rows).toHaveCount(60);
   await history.getByRole("button", { name: "Failed", exact: true }).click(); await expect(rows).toHaveCount(1);
@@ -289,23 +293,33 @@ nativeTest("R2-25 keyboard traversal reaches recent instances before the single 
   await expect(page.getByRole("combobox", { name: "Animation mode", exact: true })).toHaveCount(1);
 });
 
-nativeTest("R2-26 English wide cards retain the final directory segment and two-line names", async ({ page }, info) => {
+nativeTest("R2-26 English wide cards retain the PCL version line and two-line names", async ({ page }, info) => {
   await page.setViewportSize({ width: 1920, height: 1080 });
-  // Stress the parent path while retaining a normal directory basename; the
-  // separate stress matrix records the exceptionally long basename fixture.
-  await prepare(page, { stress: true, libraryDirectory: "C:\\SyntheticFixture\\instances\\a-long-parent-directory-with-several-components\\shared-world" });
+  await prepare(page, { stress: true });
   await navigate(page, "library");
   const result = await page.locator('.vx-instance-card[data-instance-id="long-instance"]').evaluate(element => {
-    const name = element.querySelector<HTMLElement>(".vx-instance-card__name")!, tail = element.querySelector<HTMLElement>(".vx-instance-card__path-tail")!;
-    const path = element.querySelector<HTMLElement>(".vx-instance-card__path")!, style = getComputedStyle(name);
-    return { title: name.title, nameHeight: name.getBoundingClientRect().height, lineHeight: parseFloat(style.lineHeight),
-      tail: tail.textContent, tailWidth: tail.clientWidth, tailScrollWidth: tail.scrollWidth,
-      pathTitle: path.title, forbiddenLabel: path.hasAttribute("aria-label") };
+    const name = element.querySelector<HTMLElement>(".vx-instance-card__name")!;
+    const version = element.querySelector<HTMLElement>(".vx-instance-card__versionline")!;
+    const versionText = version.querySelector<HTMLElement>(".vx-instance-card__version")!;
+    const loader = version.querySelector<HTMLElement>(".vx-instance-card__loader")!;
+    const style = getComputedStyle(name);
+    return { title: name.title, nameText: name.textContent, nameHeight: name.getBoundingClientRect().height,
+      lineHeight: parseFloat(style.lineHeight),
+      versionText: versionText.textContent, loaderText: loader.textContent, versionTitle: version.title,
+      versionWidth: version.clientWidth, versionScrollWidth: version.scrollWidth,
+      pathCount: element.querySelectorAll(".vx-instance-card__path").length };
   });
-  await evidence(page, info, "library-long-path", result);
+  await evidence(page, info, "library-long-version", result);
+  // Beta.5 §3.2: name 16/24 600 clamped to two lines, then the PCL version line
+  // ("Release 1.21.1" plus the loader, never the folder path); full text in title.
   expect(result.nameHeight).toBeLessThanOrEqual(result.lineHeight * 2 + .01);
-  expect(result.tail).toBe(result.pathTitle.split(/[\\/]/).at(-1));
-  expect(result.tailScrollWidth).toBeLessThanOrEqual(result.tailWidth); expect(result.forbiddenLabel).toBe(false);
+  expect(result.title).toBe(result.nameText);
+  expect.soft(result.versionText).toBe("Release 1.21.1");
+  expect.soft(result.loaderText).toMatch(/Fabric/);
+  expect.soft(result.versionTitle).toContain("Release 1.21.1");
+  expect.soft(result.versionTitle).toContain("0.16.9");
+  expect.soft(result.versionScrollWidth).toBeLessThanOrEqual(result.versionWidth);
+  expect.soft(result.pathCount, "the card no longer shows a folder path").toBe(0);
 });
 
 nativeTest("R2-27 create-dialog segmented tracks fit their actual option content", async ({ page }, info) => {
