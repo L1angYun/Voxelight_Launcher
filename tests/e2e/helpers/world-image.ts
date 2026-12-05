@@ -6,7 +6,10 @@ import { decodePng, type DecodedPng } from "./glass-pixel-probe.mjs";
 export async function withWorldView<T>(page: Page, run: (capture: (path?: string) => Promise<DecodedPng>) => Promise<T>): Promise<T> {
   const style = await page.addStyleTag({ content: `
     .vx-window-chrome, .vx-window-chrome *, .vx-app-main, .vx-app-main *, .vx-skip-link,
-    .vx-glass-canvas, .vx-cursor-halo, .vx-toast-host, .vx-toast-host * { visibility: hidden !important; }
+    .vx-glass-canvas, .vx-cursor-halo, .vx-toast-host, .vx-toast-host *,
+    .vx-glass-surface, .vx-glass-surface *, .vx-glass-surface__optic { visibility: hidden !important; }
+    /* Glass is foreground: its optic layer (DL-04) syncs after the first pointer move. */
+    .vx-glass-surface, .vx-glass-surface__optic { backdrop-filter: none !important; }
     .world-scene { background-image: none !important; }
   ` });
   try {
