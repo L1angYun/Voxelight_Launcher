@@ -189,15 +189,15 @@ describe("library and instance details", () => {
   it("returns focus to the More menu after closing Compare with Escape", async () => {
     mockLauncher.data.instances = [instance, { ...instance, id: "second", name: "Second world" }];
     await render(createElement(LibraryPage), "en-US");
-    const menu = container.querySelector<HTMLDetailsElement>(".vx-library-more")!;
-    const summary = menu.querySelector("summary")!;
-    menu.open = true;
-    const compare = [...menu.querySelectorAll("button")].find((button) => button.textContent === "Compare instances")!;
+    const summary = container.querySelector<HTMLButtonElement>(".vx-library-more")!;
+    vi.spyOn(summary, "getBoundingClientRect").mockReturnValue(new DOMRect(900, 160, 38, 38));
+    await act(async () => summary.click());
+    const compare = [...document.querySelectorAll<HTMLButtonElement>("[role=menuitem]")].find((button) => button.textContent === "Compare instances")!;
     compare.focus();
     await act(async () => compare.click());
 
     const dialog = container.querySelector<HTMLDialogElement>(".vx-compare-dialog")!;
-    expect(menu.open).toBe(false);
+    expect(summary.getAttribute("aria-expanded")).toBe("false");
     expect(dialog.open).toBe(true);
     expect(dialog.contains(document.activeElement)).toBe(true);
     await act(async () => document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
@@ -1592,11 +1592,9 @@ describe("library and instance details", () => {
       return base(name, args);
     });
     await render(createElement(InstanceDetailPage, { instance: version, onBack: vi.fn(), onChanged: vi.fn(async () => {}), onLaunch: vi.fn() }));
-    const disclosure = container.querySelector<HTMLDetailsElement>(".vx-detail-manage")!;
-    const summary = disclosure.querySelector<HTMLElement>("summary")!;
+    const summary = container.querySelector<HTMLButtonElement>(".vx-detail-manage")!;
     vi.spyOn(summary, "getBoundingClientRect").mockReturnValue(new DOMRect(900, 160, 38, 38));
     await act(async () => { summary.click(); });
-    await act(async () => { disclosure.open = true; disclosure.dispatchEvent(new Event("toggle")); });
     const menu = document.querySelector<HTMLElement>(".vx-detail-manage__menu");
     expect(menu, document.body.innerHTML).not.toBeNull();
     await act(async () => Array.from(menu!.querySelectorAll("button")).find((button) => button.textContent === "删除实例文件夹")!.click());
@@ -1613,11 +1611,9 @@ describe("library and instance details", () => {
       return base(name, args);
     });
     await render(createElement(InstanceDetailPage, { instance: version, onBack: vi.fn(), onChanged: vi.fn(async () => {}), onLaunch: vi.fn() }));
-    const secondDisclosure = container.querySelector<HTMLDetailsElement>(".vx-detail-manage")!;
-    const secondSummary = secondDisclosure.querySelector<HTMLElement>("summary")!;
+    const secondSummary = container.querySelector<HTMLButtonElement>(".vx-detail-manage")!;
     vi.spyOn(secondSummary, "getBoundingClientRect").mockReturnValue(new DOMRect(900, 160, 38, 38));
     await act(async () => { secondSummary.click(); });
-    await act(async () => { secondDisclosure.open = true; secondDisclosure.dispatchEvent(new Event("toggle")); });
     const secondMenu = document.querySelector<HTMLElement>(".vx-detail-manage__menu");
     await act(async () => Array.from(secondMenu!.querySelectorAll("button")).find((button) => button.textContent === "删除实例文件夹")!.click());
     expect(document.body.textContent).toContain("1.21.1-Fabric");
@@ -1638,11 +1634,9 @@ describe("library and instance details", () => {
     await render(createElement(InstanceDetailPage, {
       instance: version, onBack: vi.fn(), onChanged: vi.fn(async () => {}), onLaunch: vi.fn(),
     }));
-    const disclosure = container.querySelector<HTMLDetailsElement>(".vx-detail-manage")!;
-    const summary = disclosure.querySelector<HTMLElement>("summary")!;
+    const summary = container.querySelector<HTMLButtonElement>(".vx-detail-manage")!;
     vi.spyOn(summary, "getBoundingClientRect").mockReturnValue(new DOMRect(900, 160, 38, 38));
     await act(async () => { summary.click(); });
-    await act(async () => { disclosure.open = true; disclosure.dispatchEvent(new Event("toggle")); });
     const menu = document.querySelector<HTMLElement>(".vx-detail-manage__menu");
     await act(async () => Array.from(menu!.querySelectorAll("button")).find((button) => button.textContent === "删除实例文件夹")!.click());
     await act(async () => document.querySelector<HTMLButtonElement>("[data-delete-recycle]")!.click());
@@ -1678,8 +1672,10 @@ describe("library and instance details", () => {
       return baseHidden(name, args);
     });
     await render(createElement(LibraryPage));
-    await act(async () => container.querySelector<HTMLElement>(".vx-library-more summary")!.click());
-    await act(async () => Array.from(container.querySelectorAll("button")).find((button) => button.textContent === "显示隐藏的实例")!.click());
+    const menu = container.querySelector<HTMLButtonElement>(".vx-library-more")!;
+    vi.spyOn(menu, "getBoundingClientRect").mockReturnValue(new DOMRect(900, 160, 38, 38));
+    await act(async () => menu.click());
+    await act(async () => Array.from(document.querySelectorAll<HTMLButtonElement>("[role=menuitem]")).find((button) => button.textContent === "显示隐藏的实例")!.click());
     expect(document.body.textContent).toContain("隐藏世界");
     await act(async () => Array.from(document.querySelectorAll("button")).find((button) => button.textContent === "恢复")!.click());
     expect(commandMock).toHaveBeenCalledWith("restore_instance", { instanceId: "hidden-world" });

@@ -79,13 +79,14 @@ describe("home animation selector", () => {
     expect(trigger().textContent).toContain("Run");
   });
 
-  it.each(["lite", "reduced motion"])("keeps pointer-opened selection static under %s", async policy => {
+  it.each(["lite", "reduced motion"])("keeps a keyboard-accessible glass listbox under %s", async policy => {
     appearance.effects = policy === "lite" ? "lite" : "full";
     appearance.reducedMotion = policy === "reduced motion";
     await render("en-US");
     await act(async () => trigger().dispatchEvent(new MouseEvent("click", { detail: 1, bubbles: true })));
     const popup = document.querySelector<HTMLElement>('.vx-listbox-popover');
-    expect(popup?.dataset.animate).toBe("false");
+    expect(popup?.dataset.present).toBe("true");
+    expect(popup?.querySelector(".vx-overlay-motion")).not.toBeNull();
     expect(document.querySelectorAll('[role="option"]')).toHaveLength(3);
   });
 });

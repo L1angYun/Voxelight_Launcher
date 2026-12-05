@@ -73,7 +73,7 @@ for (const theme of ["dark", "light"] as const) for (const effects of ["full", "
         } else {
           await page.locator('.vx-instance-card[data-instance-id="fixture-world"] .vx-instance-card__select').click();
           await expect(page.locator(".vx-detail-workspace")).toHaveCSS("opacity", "1");
-          await page.locator(".vx-detail-manage > summary").click();
+          await page.locator(".vx-detail-manage").click();
         }
       }
       const selector = scenario === "manage" ? ".vx-detail-manage__menu" : '.vx-listbox-popover[data-present="true"] > .vx-listbox-surface';

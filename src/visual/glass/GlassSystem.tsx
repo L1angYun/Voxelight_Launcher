@@ -1,6 +1,5 @@
 import {
   Fragment,
-  createContext,
   useCallback,
   useContext,
   useEffect,
@@ -11,7 +10,6 @@ import {
   useState,
   type CSSProperties,
   type ReactNode,
-  type RefObject,
 } from "react";
 import {
   lensBoundaryPath,
@@ -53,9 +51,11 @@ import {
 import { subscribeAmbientState } from "../ambient/ambientController";
 import type { GlassMode, GlassOptics, GlassQuality, GlassVariant } from "./types";
 import { cn } from "../../lib/utils";
+import { GlassContext, useOverlayGlass, type GlassContextValue, type RegisteredSurface, type RegisteredTintTarget } from "./glassContext";
 import "./glass.css";
 
 export { prewarmGlassMap, setBackdropLuminanceProvider };
+export { useGlassTint } from "./glassContext";
 export type { BackdropLuminanceProvider };
 
 export interface GlassColourSnapshot {
@@ -77,32 +77,6 @@ export function setGlassColourSource(source: GlassColourSource | null): void {
 
 const DYNAMIC_INSET_PX = 3;
 const PUBLISHER_REACH = 4;
-
-interface RegisteredSurface {
-  element: HTMLElement;
-  variant: GlassVariant;
-  level: GlassLevelSpec;
-  active: boolean;
-  syncOptics?: (optics?: GlassOptics) => void;
-}
-
-interface RegisteredTintTarget {
-  element: HTMLElement;
-  level: GlassLevelSpec;
-}
-
-interface GlassContextValue {
-  register: (id: string, surface: RegisteredSurface) => void;
-  unregister: (id: string) => void;
-  registerTintTarget: (id: string, target: RegisteredTintTarget) => void;
-  unregisterTintTarget: (id: string) => void;
-  syncSurfaceRim: (element: HTMLElement) => void;
-  refractionEnabled: boolean;
-  mode: GlassMode;
-  theme: "dark" | "light";
-}
-
-const GlassContext = createContext<GlassContextValue | null>(null);
 
 function hasLiveOpticsHost(element: HTMLElement): boolean {
   let node: HTMLElement | null = element;
@@ -384,12 +358,12 @@ export function GlassProvider({
       applyTintToElement(surface.element, surface.level);
     }
     for (const target of tintTargetsRef.current.values()) {
-      applyTintToElement(target.element, target.level);
+      if (target.overlay !== "rim") applyTintToElement(target.element, target.level);
     }
   }, [applyTintToElement]);
 
-  const syncSurfaceRim = useCallback((element: HTMLElement) => {
-    if (!glintActive) {
+  const syncSurfaceRim = useCallback((element: HTMLElement, overlay = false) => {
+    if (!glintActive && !overlay) {
       syncSurfaceRimTint(element, null, null);
       return;
     }
@@ -401,12 +375,22 @@ export function GlassProvider({
     );
     const rimTint = computeRimTint(samples, themeNow);
     const lightHighlight = themeNow === "light" ? computeLightHighlightTint(samples) : null;
-    syncSurfaceRimTint(element, rimTint, lightHighlight);
+    if (overlay) {
+      const tint = lightHighlight ?? rimTint;
+      if (element.style.getPropertyValue("--vx-overlay-rim-tint") !== tint) {
+        element.style.setProperty("--vx-overlay-rim-tint", tint);
+      }
+    } else {
+      syncSurfaceRimTint(element, rimTint, lightHighlight);
+    }
   }, [glintActive]);
 
   const syncAllRimTints = useCallback(() => {
     for (const surface of surfacesRef.current.values()) {
       syncSurfaceRim(surface.element);
+    }
+    for (const target of tintTargetsRef.current.values()) {
+      if (target.overlay) syncSurfaceRim(target.element, true);
     }
   }, [syncSurfaceRim]);
 
@@ -493,8 +477,9 @@ export function GlassProvider({
 
   const registerTintTarget = useCallback((id: string, target: RegisteredTintTarget) => {
     tintTargetsRef.current.set(id, target);
-    applyTintToElement(target.element, target.level);
-  }, [applyTintToElement]);
+    if (target.overlay !== "rim") applyTintToElement(target.element, target.level);
+    if (target.overlay) syncSurfaceRim(target.element, true);
+  }, [applyTintToElement, syncSurfaceRim]);
 
   const unregisterTintTarget = useCallback((id: string) => {
     tintTargetsRef.current.delete(id);
@@ -694,46 +679,20 @@ export function GlassProvider({
   );
 }
 
-/**
- * Tint-only registration hook (e.g. for FloatingNav's frosted bar ::before layer,
- * without adding SVG refraction filters).
- */
-export function useGlassTint(
-  ref: RefObject<HTMLElement | null>,
-  variant: GlassVariant = "bar",
-): void {
-  const generatedId = useId();
-  const targetId = `glass-tint-${generatedId}`;
-  const context = useContext(GlassContext);
-  const level = resolveGlassLevel(variant);
-
-  useLayoutEffect(() => {
-    const element = ref.current;
-    if (!element || !context) return;
-    context.registerTintTarget(targetId, { element, level });
-    const observer =
-      typeof ResizeObserver === "undefined"
-        ? null
-        : new ResizeObserver(() => context.registerTintTarget(targetId, { element, level }));
-    observer?.observe(element);
-    return () => {
-      observer?.disconnect();
-      context.unregisterTintTarget(targetId);
-    };
-  }, [context, level, ref, targetId]);
-}
-
 export function GlassSurface({
   id,
   variant = "lens",
   active = true,
+  overlayRim = false,
   className,
   style,
   children,
-}: {
+  ...attributes
+}: Omit<React.HTMLAttributes<HTMLDivElement>, "id"> & {
   id?: string;
   variant?: GlassVariant;
   active?: boolean;
+  overlayRim?: boolean;
   className?: string;
   style?: CSSProperties;
   children?: ReactNode;
@@ -742,6 +701,7 @@ export function GlassSurface({
   const surfaceId = id ?? `glass-${generatedId}`;
   const elementRef = useRef<HTMLDivElement>(null);
   const level = resolveGlassLevel(variant);
+  useOverlayGlass(elementRef, variant, overlayRim);
 
   const [measurement, setMeasurement] = useState<{
     shape: CurvatureGeometry;
@@ -812,7 +772,7 @@ export function GlassSurface({
 
   useLayoutEffect(() => {
     const element = elementRef.current;
-    if (!element || !context.refractionEnabled) {
+    if (!element || !context.refractionEnabled || level.filterTier === "none") {
       setMeasurement(null);
       return;
     }
@@ -877,7 +837,7 @@ export function GlassSurface({
 
   useLayoutEffect(() => {
     const element = elementRef.current;
-    if (!element) return;
+    if (!element || overlayRim) return;
     const surface: RegisteredSurface = {
       element,
       variant,
@@ -899,7 +859,7 @@ export function GlassSurface({
       observer?.disconnect();
       context.unregister(surfaceId);
     };
-  }, [active, context, level, surfaceId, variant]);
+  }, [active, context, level, overlayRim, surfaceId, variant]);
 
   const theme = context.theme;
 
@@ -907,6 +867,7 @@ export function GlassSurface({
 
   return (
     <div
+      {...attributes}
       ref={elementRef}
       className={cn("vx-glass-surface", `vx-glass-surface--${variant}`, className)}
       style={{
@@ -916,7 +877,7 @@ export function GlassSurface({
       data-glass-variant={variant}
       data-glass-level={level.name}
       data-glass-dynamic={isDynamic ? "true" : "false"}
-      data-visual-owner="lens"
+      data-visual-owner={overlayRim ? "overlay" : "lens"}
       data-glass-refraction={image ? "curvature" : "none"}
     >
       {image && shape ? (

@@ -4,6 +4,7 @@ import { resolveAmbientPalette } from "../../design/ambient";
 import type { AmbientPalette } from "../../design/ambientPresets";
 import type { EffectsLevel } from "../../lib/launcher";
 import { getLauncherWindow } from "../../lib/window";
+import { useModalPresence } from "../../app/modalPresence";
 import {
   createAmbientController,
   notifyAmbientStateChanged,
@@ -73,6 +74,7 @@ export function AmbientLayer({
   );
   const [minimized, setMinimized] = useState(false);
 
+  const modalPresent = useModalPresence() > 0;
   const isCanvasMode = enabled && !highContrast && effects === "full" && !reducedMotion;
   const shouldPause =
     !isCanvasMode || customBackgroundActive || gameRunning || quiet || hidden || minimized;
@@ -87,6 +89,7 @@ export function AmbientLayer({
     customBackgroundActive,
     isCanvasMode,
     shouldPause,
+    modalPresent,
   });
   latestRef.current = {
     enabled,
@@ -98,6 +101,7 @@ export function AmbientLayer({
     customBackgroundActive,
     isCanvasMode,
     shouldPause,
+    modalPresent,
   };
 
   function syncController(controller: AmbientController) {
@@ -121,7 +125,7 @@ export function AmbientLayer({
       if (typeof window !== "undefined") {
         controller.resize(window.innerWidth, window.innerHeight);
       }
-      controller.setPaused(latest.shouldPause);
+      controller.setPaused(latest.shouldPause || latest.modalPresent);
       if (!latest.shouldPause) {
         controller.start();
       } else {
@@ -217,6 +221,12 @@ export function AmbientLayer({
     isCanvasMode,
     shouldPause,
   ]);
+
+  // A modal holds the last painted frame. Keep its palette and canvas
+  // configuration intact so opening and closing do not resample the glass.
+  useEffect(() => {
+    controllerRef.current?.setPaused(latestRef.current.shouldPause || modalPresent);
+  }, [modalPresent]);
 
   if (!enabled || highContrast) {
     return null;

@@ -1,3 +1,5 @@
+import { useOverlayGlass } from "../../visual/glass/glassContext";
+import { sheet } from "../../visual/glass/levels";
 import {
   startTransition,
   useCallback,
@@ -45,9 +47,7 @@ const ARROW_BLOCKED_SELECTOR = [
 const BLOCKING_OVERLAY_SELECTOR = [
   "dialog[open]",
   "[popover]:popover-open",
-  ".vx-detail-manage[open]",
-  '.vx-detail-manage__popover[data-open="true"]',
-  '.vx-listbox-popover[data-present="true"]',
+  '.vx-anchored-popup[data-present="true"]',
 ].join(", ");
 
 function hasBlockingOverlay(): boolean {
@@ -56,7 +56,7 @@ function hasBlockingOverlay(): boolean {
   } catch {
     // Fallback for test environments that do not implement `:popover-open`.
     return Boolean(document.querySelector(
-      'dialog[open], .vx-detail-manage[open], .vx-detail-manage__popover[data-open="true"], .vx-listbox-popover[data-present="true"]',
+      'dialog[open], .vx-anchored-popup[data-present="true"]',
     ));
   }
 }
@@ -130,6 +130,7 @@ export function InstanceDetailDrawer({
 
   const [mounted, setMounted] = useState(() => open && Boolean(instance));
   const [portalTarget, setPortalTarget] = useState<HTMLElement | null>(null);
+  useOverlayGlass(drawerRef, "sheet", mounted && Boolean(instance || snapshotRef.current), true, portalTarget);
   useLayoutEffect(() => {
     openRef.current = open;
     // An interrupted switch can render ahead of the user. Exit with the
@@ -429,6 +430,12 @@ export function InstanceDetailDrawer({
           aria-modal="true"
           aria-labelledby={titleId}
           className="vx-detail-drawer"
+          style={{
+            "--vx-sheet-min-tint": Math.min(sheet.tint.dark[0], sheet.tint.light[0]),
+            "--vx-sheet-blur": sheet.blur,
+            "--vx-sheet-radius": sheet.radius,
+            "--shadow-overlay-sheet": sheet.shadow,
+          } as React.CSSProperties}
           tabIndex={-1}
           onKeyDown={processKeyDown}
         >

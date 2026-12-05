@@ -4,7 +4,6 @@ import { useTranslation } from "react-i18next";
 import {
   Grid2X2,
   List,
-  MoreHorizontal,
   Plus,
   RotateCcw,
   Search,
@@ -19,6 +18,7 @@ import type { LauncherImportResult, LauncherSource } from "../../lib/launcherSou
 import { Button } from "../../components/ui/Button";
 import { useCardGlowContainer } from "../../components/ui/CardGlow";
 import { EmptyState } from "../../components/ui/Feedback";
+import { MenuButton, MenuItem } from "../../components/ui/Menu";
 import { Select } from "../../components/ui/Select";
 import { PageShell, PageHeader } from "../../components/ui/PageShell";
 import { Segmented } from "../../components/ui/Segmented";
@@ -675,27 +675,10 @@ export function LibraryPage({
             options={[{value:"grid",label:<span className="sr-only">{t("library:gridView")}</span>,icon:<Grid2X2 size={ICON.md} />},
               {value:"list",label:<span className="sr-only">{t("library:listView")}</span>,icon:<List size={ICON.md} />}]} />
           </> : null}
-          <details className="vx-library-more">
-            <summary aria-label={t("library:moreActions")} title={t("library:moreActions")}>
-              <MoreHorizontal size={ICON.md} aria-hidden="true" />
-            </summary>
-            <div className="vx-library-more__menu">
-              <button type="button" onClick={() => void openHidden()}>{t("library:showHiddenInstances")}</button>
-              {folderInstances.length >= 2 ? (
-                <button
-                  type="button"
-                  onClick={(event) => {
-                    const menu = event.currentTarget.closest("details");
-                    menu?.querySelector("summary")?.focus();
-                    menu?.removeAttribute("open");
-                    setCompareOpen(true);
-                  }}
-                >
-                  {t("library:compare.action")}
-                </button>
-              ) : null}
-            </div>
-          </details>
+          <MenuButton className="vx-library-more" minimumWidth={224} label={t("library:moreActions")}>
+            <MenuItem onSelect={() => void openHidden()}>{t("library:showHiddenInstances")}</MenuItem>
+            {folderInstances.length >= 2 ? <MenuItem onSelect={() => setCompareOpen(true)}>{t("library:compare.action")}</MenuItem> : null}
+          </MenuButton>
           {hiddenError ? <span role="alert">{hiddenError}</span> : null}
         </div>
         <div className="vx-library-commandbar__actions">

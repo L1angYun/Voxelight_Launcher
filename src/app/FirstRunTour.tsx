@@ -1,5 +1,6 @@
+import { useOverlayGlass } from "../visual/glass/glassContext";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { motion } from "motion/react";
+import { afterOverlayExit } from "./modalPresence";
 import { useTranslation } from "react-i18next";
 import { Compass, Cpu, Download, FolderOpen, Layers, Library, Radar, RefreshCw, RotateCcw, Settings, Sparkles, UserPlus } from "lucide-react";
 import { Button } from "../components/ui/Button";
@@ -64,6 +65,7 @@ export function FirstRunTour({
   const { stage: introStage } = useIntroStage();
   const [step, setStep] = useState(0);
   const [dismissed, setDismissed] = useState(false);
+  const [present, setPresent] = useState(false);
   const [draft, setDraft] = useState<Config>(config);
   const [offlineName, setOfflineName] = useState("");
   const [accountBusy, setAccountBusy] = useState(false);
@@ -88,6 +90,21 @@ export function FirstRunTour({
   const bodyId = useId();
   const tourOpen = bootstrapped && !dismissed && (reopen || !config.tourCompleted);
   const visible = tourOpen && introStage === "off";
+  const presenting = visible || (present && introStage === "off");
+  useOverlayGlass(cardRef, "sheet", presenting);
+  useLayoutEffect(() => {
+    if (visible) {
+      setPresent(true);
+      return;
+    }
+    const card = cardRef.current;
+    if (!card) {
+      setPresent(false);
+      return;
+    }
+    document.querySelector<HTMLElement>("main")?.focus({ preventScroll: true });
+    return afterOverlayExit(card, () => setPresent(false), tier === "none" ? 0 : undefined);
+  }, [tier, visible]);
   const current = oobeSteps[step];
   const last = step === oobeSteps.length - 1;
   const isLumen = current.id === "lumen";
@@ -370,7 +387,7 @@ export function FirstRunTour({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [visible]);
 
-  if (!visible) return null;
+  if (!presenting) return null;
 
   const gb = new Intl.NumberFormat(i18n.language, { maximumFractionDigits: 1 });
   const highestJava = javaList && javaList.length > 0
@@ -388,10 +405,11 @@ export function FirstRunTour({
   });
 
   return (
-    <div className="vx-tour">
-      <motion.div
+    <div className="vx-tour" data-present={visible} inert={!visible || undefined} aria-hidden={!visible || undefined}>
+      <div
         ref={cardRef}
-        className="vx-tour__card"
+        className="vx-tour__card vx-overlay-surface vx-overlay-motion"
+        data-present={visible}
         role="dialog"
         aria-label={t("shell:tour.title")}
         aria-describedby={bodyId}
@@ -400,9 +418,6 @@ export function FirstRunTour({
         data-position="centred"
         data-tour-step={step + 1}
         data-tour-total={oobeSteps.length}
-        initial={tier === "none" ? false : { opacity: 0 }}
-        animate={{ opacity: 1 }}
-        transition={{ duration: tier === "none" ? 0 : 0.18 }}
       >
         <span className="sr-only" role="status" aria-live="polite" aria-atomic="true">
           {t("shell:tour.announcement", {
@@ -764,7 +779,7 @@ export function FirstRunTour({
             {last ? t("shell:tour.finish") : t("shell:tour.next")}
           </Button>
         </div>
-      </motion.div>
+      </div>
     </div>
   );
 }

@@ -298,9 +298,9 @@ describe("spring easing tokens", () => {
 
   it("uses the spring tokens in the full-tier CSS transitions", () => {
     const controlsCss = readFileSync(join(designDirectory, "controls.css"), "utf8");
-    const listboxCss = readFileSync(join(sourceDirectory, "components/ui/AnchoredListbox.css"), "utf8");
+    const overlaysCss = readFileSync(join(designDirectory, "overlays.css"), "utf8");
     expect(controlsCss).toMatch(/\.vx-button\s*\{[^}]*transform var\(--duration-spring-press\) var\(--ease-spring-press\)/);
-    expect(listboxCss).toMatch(/\[data-animate="true"\][^{]*\{[^}]*opacity var\(--duration-spring-enter\) var\(--ease-spring-enter\)/);
+    expect(overlaysCss).toMatch(/\.vx-anchored-popup\[data-present="true"\] > \.vx-overlay-motion\s*\{[^}]*--duration-overlay:\s*var\(--duration-fast\);[^}]*--ease-overlay:\s*var\(--ease-spring-enter\);/);
   });
 
   it("never writes spring tokens to the runtime root", () => {

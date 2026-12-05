@@ -393,6 +393,10 @@ describe("HomePage", () => {
       else if (dismissal === "selection") document.querySelector<HTMLElement>('[role="option"][data-instance-id="fixture-world"]')!.click();
       else picker.click();
     });
+    // The outside click leaves the surface visible for its CSS exit.
+    if (dismissal === "outside") {
+      await vi.waitFor(() => expect(console.dataset.pickerOpen).toBe("false"));
+    }
     expect(console.dataset.pickerOpen).toBe("false");
     expect(Number(getComputedStyle(identity).opacity || 1)).toBe(1);
   });

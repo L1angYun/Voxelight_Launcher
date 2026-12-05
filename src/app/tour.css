@@ -57,6 +57,7 @@
 }
 
 .vx-tour { position: fixed; inset: 0; z-index: var(--z-tour); pointer-events: auto; }
+.vx-tour[data-present="false"] { pointer-events: none; }
 /* The first-run card has no scrim so the world behind it reacts live; the home column steps back so the card never half-covers it. */
 :root:has(.vx-tour) .vx-home__stage { visibility: hidden; }
 /* The card is anchored by its top edge and keeps one minimum height, so the
@@ -93,7 +94,8 @@
   padding: var(--space-half);
   margin: calc(-1 * var(--space-half));
 }
-.vx-tour__card[data-position="centred"] { left: 50%; top: var(--tour-top); transform: translateX(-50%); }
+.vx-tour__card[data-present="false"] { pointer-events: none; }
+.vx-tour__card[data-position="centred"] { left: 50%; top: var(--tour-top); translate: -50% 0; }
 .vx-tour__card:focus { outline: none; }
 .vx-tour__card:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-ring-offset); }
 /* Opening the card moves focus to its title for screen readers; the title is
@@ -303,7 +305,6 @@
 @layer overrides {
 [data-high-contrast="true"] .vx-tour__card { border-color: var(--text-primary); box-shadow: none; }
 [data-high-contrast="true"] .vx-shortcut-help kbd { border-color: var(--text-primary); }
-[data-reduced-motion="true"] .vx-tour__card { transition: none; }
 @media (forced-colors: active) {
   .vx-tour__card { background: Canvas; color: CanvasText; border-color: CanvasText; box-shadow: none; }
   .vx-tour__count, .vx-tour__body, .vx-oobe__muted { color: CanvasText; }

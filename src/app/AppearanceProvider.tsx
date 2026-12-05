@@ -1,3 +1,4 @@
+import { OVERLAY_MATERIAL } from "./overlayMaterial";
 import {
   createContext,
   useCallback,
@@ -145,6 +146,7 @@ export function AppearanceProvider({
   useLayoutEffect(() => {
     const root = document.documentElement;
     root.dataset.theme = resolvedTheme;
+    root.dataset.overlayMaterial = OVERLAY_MATERIAL;
     root.dataset.effects = config.effects;
     root.dataset.reducedMotion = String(reducedMotion);
     root.dataset.reducedTransparency = String(reducedTransparency);

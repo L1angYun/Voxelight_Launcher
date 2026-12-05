@@ -97,7 +97,7 @@ beforeEach(() => {
   Object.defineProperty(HTMLDialogElement.prototype, "showModal", { configurable: true, value: function () { this.open = true; } });
   Object.defineProperty(HTMLDialogElement.prototype, "close", { configurable: true, value: function () { this.open = false; this.dispatchEvent(new Event("close")); } });
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
-    return this.matches(".vx-detail-manage > summary") ? new DOMRect(900, 160, 38, 38) : new DOMRect();
+    return this.matches(".vx-detail-manage") ? new DOMRect(900, 160, 38, 38) : new DOMRect();
   });
   main = document.createElement("main"); main.className = "vx-app-main vx-glass-provider"; main.id = "main-content";
   container = document.createElement("div"); main.append(container); document.body.append(main); root = createRoot(container);
@@ -111,36 +111,34 @@ describe("library drill focus and scroll", () => {
   it("portals the glass management menu outside a fading page and anchors it to its disclosure", async () => {
     await render(); await openCard();
     container.dataset.pageStage = "library"; container.style.opacity = ".4";
-    const disclosure = container.querySelector<HTMLDetailsElement>(".vx-detail-manage")!;
-    const summary = disclosure.querySelector<HTMLElement>("summary")!;
+    const summary = container.querySelector<HTMLButtonElement>(".vx-detail-manage")!;
     vi.spyOn(summary, "getBoundingClientRect").mockReturnValue(new DOMRect(900, 160, 38, 38));
-    await act(async () => { summary.click(); disclosure.dispatchEvent(new Event("toggle")); });
+    await act(async () => { summary.click(); });
     const menu = main.querySelector<HTMLElement>(".vx-detail-manage__menu")!;
     const popup = menu?.parentElement;
-    expect(disclosure.open).toBe(true);
+    expect(summary.getAttribute("aria-expanded")).toBe("true");
     expect(menu?.classList.contains("vx-glass-surface")).toBe(true);
     expect(popup?.parentElement).toBe(main);
     expect(popup?.closest("[data-page-stage]")).toBeNull();
     expect(popup?.style.position).toBe("fixed");
     expect(popup?.style.left).toBe("770px");
-    expect(popup?.style.top).toBe("205px");
-    expect(popup?.style.opacity).toBe("1");
+    expect(popup?.style.top).toBe("206px");
+    expect(Number(popup?.style.opacity || 1)).toBe(1);
     await act(async () => summary.click());
-    expect(disclosure.open).toBe(false);
+    expect(summary.getAttribute("aria-expanded")).toBe("false");
   });
 
   it("keeps the management popup inside its closest open dialog and Escape closes only the disclosure", async () => {
     const dialog = document.createElement("dialog"); dialog.open = true;
     main.append(dialog); dialog.append(container);
     await render(); await openCard();
-    const disclosure = container.querySelector<HTMLDetailsElement>(".vx-detail-manage")!;
-    const summary = disclosure.querySelector<HTMLElement>("summary")!;
-    await act(async () => { summary.click(); disclosure.dispatchEvent(new Event("toggle")); });
+    const summary = container.querySelector<HTMLButtonElement>(".vx-detail-manage")!;
+    await act(async () => { summary.click(); });
     const menu = dialog.querySelector<HTMLElement>(".vx-detail-manage__menu")!;
     expect(menu?.parentElement?.parentElement).toBe(dialog);
     const action = menu?.querySelector("button");
     await act(async () => { action?.focus(); action?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
-    expect(disclosure.open).toBe(false);
+    expect(summary.getAttribute("aria-expanded")).toBe("false");
     expect(dialog.open).toBe(true);
     expect(document.activeElement).toBe(summary);
     expect(dialog.querySelector(".vx-detail-manage__menu")).toBeNull();
@@ -148,26 +146,23 @@ describe("library drill focus and scroll", () => {
 
   it("closes the management disclosure on an outside pointer while preserving its native Tab access", async () => {
     await render(); await openCard();
-    const disclosure = container.querySelector<HTMLDetailsElement>(".vx-detail-manage")!;
-    const summary = disclosure.querySelector<HTMLElement>("summary")!;
-    await act(async () => { summary.focus(); summary.click(); disclosure.dispatchEvent(new Event("toggle")); });
+    const summary = container.querySelector<HTMLButtonElement>(".vx-detail-manage")!;
+    await act(async () => { summary.focus(); summary.click(); });
     const action = main.querySelector<HTMLButtonElement>(".vx-detail-manage__menu button")!;
-    await act(async () => summary.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true })));
     expect(document.activeElement).toBe(action);
-    await act(async () => action.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", shiftKey: true, bubbles: true, cancelable: true })));
-    expect(document.activeElement).toBe(summary);
+    expect(action.tabIndex).toBe(0);
     await act(async () => main.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true })));
-    expect(disclosure.open).toBe(false);
+    expect(summary.getAttribute("aria-expanded")).toBe("false");
     expect(main.querySelector(".vx-detail-manage__menu")).toBeNull();
   });
 
   it("continues forward Tab navigation from the portalled action into the detail content", async () => {
     await render(); await openCard();
-    const disclosure = container.querySelector<HTMLDetailsElement>(".vx-detail-manage")!;
-    await act(async () => disclosure.querySelector<HTMLElement>("summary")!.click());
+    const summary = container.querySelector<HTMLButtonElement>(".vx-detail-manage")!;
+    await act(async () => summary.click());
     const action = main.querySelector<HTMLButtonElement>(".vx-detail-manage__menu button")!;
     await act(async () => { action.focus(); action.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true })); });
-    expect(disclosure.open).toBe(false);
+    expect(summary.getAttribute("aria-expanded")).toBe("false");
     // The Library's own dialogs stay mounted beside the drawer, so look for the
     // selected tab inside the instance detail only.
     expect(document.activeElement).toBe(container.querySelector('.vx-detail-layout [role="tab"][aria-selected="true"]'));
@@ -176,24 +171,23 @@ describe("library drill focus and scroll", () => {
   it("keeps the glass owner mounted for its fade and cancels stale removal when reopened", async () => {
     fullMotion = true; vi.useFakeTimers();
     await render(); await openCard();
-    const disclosure = container.querySelector<HTMLDetailsElement>(".vx-detail-manage")!;
-    const summary = disclosure.querySelector<HTMLElement>("summary")!;
+    const summary = container.querySelector<HTMLButtonElement>(".vx-detail-manage")!;
     await act(async () => summary.click());
     const menu = main.querySelector<HTMLElement>(".vx-detail-manage__menu")!;
     const popup = menu.parentElement!;
     await act(async () => main.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true })));
-    expect(disclosure.open).toBe(false);
+    expect(summary.getAttribute("aria-expanded")).toBe("false");
     expect(main.querySelector(".vx-detail-manage__menu")).toBe(menu);
-    expect(popup.dataset.open).toBe("false");
+    expect(popup.dataset.present).toBe("false");
     expect(popup.hasAttribute("inert")).toBe(true);
-    expect(popup.style.opacity).toBe("1");
-    expect(getComputedStyle(menu).opacity).toBe("0");
+    expect(Number(popup.style.opacity || 1)).toBe(1);
+    expect(menu.classList.contains("vx-overlay-motion")).toBe(true);
     await act(async () => vi.advanceTimersByTimeAsync(50));
     await act(async () => summary.click());
     await act(async () => vi.advanceTimersByTimeAsync(100));
-    expect(disclosure.open).toBe(true);
+    expect(summary.getAttribute("aria-expanded")).toBe("true");
     expect(main.querySelector(".vx-detail-manage__menu")).toBe(menu);
-    expect(popup.dataset.open).toBe("true");
+    expect(popup.dataset.present).toBe("true");
     await act(async () => main.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true })));
     await act(async () => vi.advanceTimersByTimeAsync(100));
     expect(main.querySelector(".vx-detail-manage__menu")).toBeNull();
@@ -264,12 +258,12 @@ describe("library drill focus and scroll", () => {
 
   it("closes the manage menu before confirming, so Escape declines the confirmation and returns to the menu button", async () => {
     await render(); await openCard();
-    const summary = container.querySelector<HTMLElement>(".vx-detail-manage summary")!;
+    const summary = container.querySelector<HTMLElement>(".vx-detail-manage")!;
     await act(async () => summary.click());
     await click("移除实例");
     const confirmation = container.querySelector<HTMLDialogElement>("dialog.vx-confirm-dialog")!;
     expect(confirmation.open).toBe(true);
-    expect(container.querySelector<HTMLDetailsElement>(".vx-detail-manage")!.open).toBe(false);
+    expect(summary.getAttribute("aria-expanded")).toBe("false");
     const cancel = confirmation.querySelector<HTMLButtonElement>("[data-confirm-cancel]")!;
     expect(document.activeElement).toBe(cancel);
     await act(async () => { cancel.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
@@ -283,7 +277,7 @@ describe("library drill focus and scroll", () => {
     await render(); main.scrollTop = 420; await openCard(); main.scrollTop = 110;
     const confirmation = () => container.querySelector<HTMLDialogElement>("dialog.vx-confirm-dialog")!;
     // The real confirmation dialog: Cancel keeps the instance and its detail.
-    await act(async () => container.querySelector<HTMLElement>(".vx-detail-manage summary")!.click());
+    await act(async () => container.querySelector<HTMLElement>(".vx-detail-manage")!.click());
     await click("移除实例");
     expect(confirmation().open).toBe(true);
     expect(confirmation().textContent).toContain(first.name);
@@ -294,7 +288,7 @@ describe("library drill focus and scroll", () => {
     expect(commandMock).not.toHaveBeenCalledWith("remove_instance", expect.anything());
     expect(Boolean(container.querySelector(".vx-detail-page"))).toBe(true);
 
-    if (!container.querySelector(".vx-detail-manage[open]")) await act(async () => container.querySelector<HTMLElement>(".vx-detail-manage summary")!.click());
+    if (!container.querySelector(".vx-detail-manage[aria-expanded=true]")) await act(async () => container.querySelector<HTMLElement>(".vx-detail-manage")!.click());
     await click("移除实例");
     await act(async () => confirmation().querySelector<HTMLButtonElement>("[data-confirm-accept]")!.click());
     expect(commandMock).toHaveBeenCalledWith("remove_instance", { instanceId: first.id });

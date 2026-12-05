@@ -7,6 +7,7 @@ import { I18nextProvider } from "react-i18next";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createLauncherI18n } from "../../i18n";
 import { Dialog } from "./Dialog";
+import { modalPresence } from "../../app/modalPresence";
 import { Segmented } from "./Segmented";
 
 vi.mock("../../app/AppearanceProvider", () => ({ useAppearance: () => ({ effects: "lite", reducedMotion: true }) }));
@@ -139,4 +140,49 @@ it("fades the backdrop by opacity and never animates or overrides its blur outsi
   }
   expect(backdropFilters).toEqual(["src/design/overlays.css: .vx-dialog::backdrop { backdrop-filter: blur(12px) }"]);
   expect(transitions).toEqual([]);
+});
+
+it("renders the error as one danger announcement before the footer", async () => {
+  const i18n = createLauncherI18n("en-US", "en-US"); await i18n.initPromise;
+  await act(async () => root.render(<I18nextProvider i18n={i18n}>
+    <Dialog open title="Create instance" onOpenChange={() => {}} error="Choose a different name" footer={<button>Retry</button>}>
+      <label>Name <input /></label>
+    </Dialog>
+  </I18nextProvider>));
+  const [notice] = container.querySelectorAll('[role="alert"]');
+  expect(container.querySelectorAll('[role="alert"]')).toHaveLength(1);
+  expect(notice.textContent).toBe("Choose a different name");
+  expect(notice.getAttribute("data-tone")).toBe("danger");
+  expect(notice.nextElementSibling).toBe(container.querySelector(".vx-dialog__footer"));
+});
+
+it("keeps modal presence through exit and cancels a stale exit when reopened", async () => {
+  vi.useFakeTimers();
+  const i18n = createLauncherI18n("en-US", "en-US");
+  const subscribe = vi.fn();
+  const unsubscribe = modalPresence.subscribe(subscribe);
+  try {
+    const render = async (first: boolean, second: boolean) => {
+      await act(async () => root.render(<I18nextProvider i18n={i18n}>
+        <Dialog open={first} title="First" onOpenChange={() => {}} />
+        <Dialog open={second} title="Second" onOpenChange={() => {}} />
+      </I18nextProvider>));
+    };
+    await render(true, true);
+    expect(modalPresence.getSnapshot()).toBe(2);
+    await render(false, true);
+    await vi.advanceTimersByTimeAsync(79);
+    expect(modalPresence.getSnapshot()).toBe(2);
+    await render(true, false);
+    await vi.advanceTimersByTimeAsync(80);
+    expect(modalPresence.getSnapshot()).toBe(1);
+    await render(false, false);
+    expect(modalPresence.getSnapshot()).toBe(1);
+    await vi.advanceTimersByTimeAsync(80);
+    expect(modalPresence.getSnapshot()).toBe(0);
+    expect(subscribe).toHaveBeenCalledTimes(4);
+  } finally {
+    unsubscribe();
+    vi.useRealTimers();
+  }
 });

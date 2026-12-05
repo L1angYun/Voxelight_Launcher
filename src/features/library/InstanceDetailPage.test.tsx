@@ -12,6 +12,8 @@ import { InstanceDetailPage } from "./InstanceDetailPage";
 const read = (name: string) => readFileSync(join(process.cwd(), "src/features/library", name), "utf8");
 const detailCss = read("instance-detail.css");
 const logCss = read("game-log.css");
+const menuCss = readFileSync("src/components/ui/menu.css", "utf8");
+const glassCss = readFileSync("src/visual/glass/glass.css", "utf8");
 const rule = (css: string, selector: string) => {
   const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   return new RegExp(`(?:^|[\\s,}])${escaped}\\s*\\{([^}]*)\\}`, "m").exec(css)?.[1] ?? "";
@@ -79,14 +81,12 @@ describe("instance detail styles", () => {
     const aliases = /var\(--(?:hairline|surface-hover|surface-solid|bg-base|text-xs|text-sm|text-2xl|shadow-raised|vx-lens-radius-menu)[,)]/;
     expect(detailCss).not.toMatch(aliases);
     expect(logCss).not.toMatch(aliases);
-    expect(rule(detailCss, ".vx-detail-manage__menu.vx-glass-surface")).toMatch(/border-radius:\s*var\(--radius-xl\);/);
     expect(rule(logCss, ".vx-game-log__line")).toMatch(/font:\s*var\(--type-code\);/);
     expect(rule(detailCss, ".vx-log-view")).toMatch(/font:\s*var\(--type-code\);/);
   });
 
-  it("keeps the manage-menu motion fixed and the switch selection neutral", () => {
-    expect(detailCss).toMatch(/\[data-motion-tier="none"\]\s+\.vx-detail-manage__menu\.vx-glass-surface\s*\{\s*transition-duration:\s*0s/);
-    expect(detailCss).toMatch(/@media \(prefers-reduced-motion: reduce\)[\s\S]*?\.vx-detail-manage__menu/);
+  it("delegates manage-menu motion to the shared overlay and keeps the switch selection neutral", () => {
+    expect(detailCss).not.toContain(".vx-detail-manage__menu");
     const checked = rule(detailCss, '.vx-switch[aria-checked="true"] .vx-switch__track');
     expect(checked).toMatch(/background:\s*var\(--text-primary\)/);
     expect(checked).not.toMatch(/--accent/);
@@ -116,16 +116,16 @@ describe("instance detail styles", () => {
   });
 
   it("matches the manage menu glass radius to its rounded surface", () => {
-    const menu = rule(detailCss, ".vx-detail-manage__menu.vx-glass-surface");
+    const menu = rule(glassCss, ".vx-glass-surface--dialog");
     expect(menu).toMatch(/--vx-glass-radius:\s*var\(--radius-xl\);/);
     expect(menu).toMatch(/border-radius:\s*var\(--radius-xl\);/);
   });
 
   it("keeps the remove action neutral and the delete action destructive in the manage menu", () => {
-    const menuButton = rule(detailCss, ".vx-detail-manage__menu button");
+    const menuButton = rule(menuCss, ".vx-menu__item");
     expect(menuButton).toMatch(/color:\s*var\(--text-primary\);/);
     expect(menuButton).not.toMatch(/var\(--danger\)/);
-    const destructive = rule(detailCss, ".vx-detail-manage__menu button.vx-destructive");
+    const destructive = rule(menuCss, '.vx-menu__item[data-tone="danger"]');
     expect(destructive).toMatch(/color:\s*var\(--danger\);/);
   });
 

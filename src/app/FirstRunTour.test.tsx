@@ -446,7 +446,7 @@ describe("FirstRunTour", () => {
     expect(card["max-height"]).toBe("var(--tour-room)");
     const centred = tourDeclarations('.vx-tour__card[data-position="centred"]');
     expect(centred.top).toBe("var(--tour-top)");
-    expect(centred.transform).toBe("translateX(-50%)");
+    expect(centred.translate).toBe("-50% 0");
     // The actions row sits on the bottom edge of the fixed-height card.
     expect(tourDeclarations(".vx-tour__actions")["margin-top"]).toBe("auto");
     expect(tourDeclarations(".vx-tour__heading:focus").outline).toBe("none");
