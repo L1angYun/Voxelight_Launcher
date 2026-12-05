@@ -51,6 +51,57 @@ function easeOut(t: number): number {
   return cubicBezierY(t, x1, y1, x2, y2);
 }
 
+/**
+ * The capped visual clock can lag the wall clock on a slow frame. The deadline and
+ * a user skip must never cut the wordmark off, so the remaining intro plays as one
+ * short finish driven by real time. The fall keeps the largest share of the span;
+ * if the sweep is still running, the first share lights the remaining cells before
+ * the same fall. Every segment is eased with the app's --ease-out curve.
+ */
+export const INTRO_FINISH_MS = 440;
+const INTRO_SWEEP_END_MS = MOTION.intro.restMs + 40 + MOTION.intro.sweepMs;
+const INTRO_FALL_START_MS = MOTION.intro.leaveStartMs;
+const INTRO_FALL_END_MS = MOTION.intro.leaveStartMs + MOTION.intro.leaveStaggerMs + MOTION.intro.leaveDotMs;
+
+export function compressedIntroTime(fromMs: number, toMs: number, progress: number): number {
+  const start = Math.max(0, Number.isFinite(fromMs) ? fromMs : 0);
+  const end = Math.max(start + 1, Number.isFinite(toMs) ? toMs : start + 1);
+  if (!(progress > 0)) return start;
+  if (progress >= 1) return end;
+  // The fall owns 72% of the wall-clock finish: even a deadline that arrives in
+  // the middle of the sweep still gives the cells ~317 ms of real frames to
+  // travel into the terrain. The sweep/hold prelude and the final fade are
+  // deliberately short; the console is usable from the start of the finish.
+  const boundaries: Array<{ at: number; weight: number }> = [
+    { at: INTRO_SWEEP_END_MS, weight: .10 },
+    { at: INTRO_FALL_START_MS, weight: .06 },
+    { at: INTRO_FALL_END_MS, weight: .72 },
+    { at: end, weight: .12 },
+  ];
+  const segments: Array<{ from: number; to: number; weight: number }> = [];
+  let cursor = start;
+  for (const boundary of boundaries) {
+    if (boundary.at <= cursor) continue;
+    if (boundary.at >= end && boundary !== boundaries[boundaries.length - 1]) break;
+    segments.push({ from: cursor, to: Math.min(boundary.at, end), weight: boundary.weight });
+    cursor = Math.min(boundary.at, end);
+    if (cursor >= end) break;
+  }
+  if (cursor < end) segments.push({ from: cursor, to: end, weight: .16 });
+  if (!segments.length) return end;
+  const total = segments.reduce((sum, segment) => sum + segment.weight, 0);
+  let remaining = progress;
+  for (const segment of segments) {
+    const share = segment.weight / total;
+    if (remaining <= share || segment === segments[segments.length - 1]) {
+      const local = share <= 0 ? 1 : Math.min(1, remaining / share);
+      return segment.from + (segment.to - segment.from) * easeOut(local);
+    }
+    remaining -= share;
+  }
+  return end;
+}
+
 function smoothstep(edge0: number, edge1: number, value: number): number {
   const t = Math.max(0, Math.min(1, (value - edge0) / Math.max(1e-9, edge1 - edge0)));
   return t * t * (3 - 2 * t);
@@ -71,6 +122,32 @@ export interface WorldInputs {
 export interface CameraOffset {
   dolly?: number;
 }
+export type WorldIntroMode = "cold" | "replay";
+
+/**
+ * The L-21 intro timeline, advanced on the same capped visual clock as the world.
+ * `timeMs` is visual time: a main-thread stall freezes it instead of fast-forwarding
+ * the sweep. The wordmark painter reads only this frame, never `performance.now()`.
+ */
+export interface WorldIntroFrame {
+  active: boolean;
+  mode: WorldIntroMode | null;
+  timeMs: number;
+  /** 0..1 across the left-to-right light sweep. */
+  sweep: number;
+  /** 0..1 after the last cell starts falling. */
+  fall: number;
+  /** 0..1 user skip fade. */
+  skip: number;
+}
+export const IDLE_INTRO_FRAME: WorldIntroFrame = Object.freeze({
+  active: false,
+  mode: null,
+  timeMs: 0,
+  sweep: 0,
+  fall: 0,
+  skip: 0,
+});
 export interface WorldFrame {
   page: WorldPage; flash: number; paperInk: number; pointGain: number; home: number;
   eye: Vec3; at: Vec3; fov: number; profile: number; mask: number; lat: number; island: number;
@@ -79,6 +156,7 @@ export interface WorldFrame {
   ring: number; ringAmp: number;
   morph: { start: number; dur: number; toWord: boolean; fromWord: boolean; transit: number };
   glyph: WorldGlyphFrame;
+  intro: WorldIntroFrame;
   introTime: number; introActive: boolean; settled: boolean; active: boolean;
 }
 export interface WorldDirector {
@@ -89,8 +167,22 @@ export interface WorldDirector {
   interruptGlyph(): void;
   /** Resolve a static policy immediately, without advancing simulation time. */
   snap(): WorldFrame;
-  beginIntro(): void;
+  beginIntro(mode?: WorldIntroMode): void;
   replayIntro(): void;
+  skipIntro(): void;
+  /**
+   * Hold the visual intro clock at `ms` (null releases it). The cold-start
+   * startup probe uses this to keep the lit wordmark in its hold while the
+   * renderer, character canvas and dock finish their first frame, so the fall
+   * never runs inside their start-up stall. The deadline/skip finish ignores it.
+   */
+  holdIntroAt(ms: number | null): void;
+  /**
+   * Deadline or skip: play the rest of the intro as one compressed, eased finish on
+   * the wall clock (`now`), then let the caller end it. Returns false when no intro
+   * is running. `toMs` defaults to the end of the wordmark fall.
+   */
+  beginIntroFinish(now: number, toMs: number, spanMs?: number): boolean;
   endIntro(): void;
   /** All clock values use monotonic milliseconds, like performance.now(). */
   noteInteraction(now: number): void;
@@ -110,6 +202,7 @@ function sceneValues(input: WorldInputs) {
   };
 }
 const approach = (value: number, target: number, amount: number) => Math.abs(value - target) < 1e-6 ? target : value + (target - value) * amount;
+const clamp01 = (value: number) => Math.min(1, Math.max(0, value));
 
 /** Computes a gentle sinusoidal idle orbit eye position around the focus target. */
 export function applyScenicOrbit(eye: Vec3, at: Vec3, simTime: number): Vec3 {
@@ -144,6 +237,7 @@ export function createWorldDirector(initial: WorldInputs): WorldDirector {
     ringAmp: inputs.phase === "preparing" ? 1 : 0,
     morph: { start: -1, dur: .001, toWord: false, fromWord: false, transit: 0 },
     glyph: { ...IDLE_GLYPH_FRAME },
+    intro: { ...IDLE_INTRO_FRAME },
     introTime: 0,
     introActive: false,
     settled: false,
@@ -174,6 +268,20 @@ export function createWorldDirector(initial: WorldInputs): WorldDirector {
   let glyphStartedAt: number | null = null;
   let glyphInterruptAt: number | null = null;
   let glyphInterruptGlow = 1;
+  let introMode: WorldIntroMode | null = null;
+  let introTime = 0;
+  let introSeeded = false;
+  let introSkipAt: number | null = null;
+  // Set only while the caller's cold-start probes are not yet ready. It never
+  // rewinds and never applies to the wall-clock finish.
+  let introHoldAt: number | null = null;
+  // A compressed finish replaces the visual-clock advance with a wall-clock one:
+  // deadline/skip may arrive after less visual time than the timeline needs on a
+  // slow frame, and it must never be cut off.
+  let introFinishStartedAt: number | null = null;
+  let introFinishFrom = 0;
+  let introFinishTo = 0;
+  let introFinishSpan = INTRO_FINISH_MS;
 
   function clearGlyph() {
     glyphPhase = "idle";
@@ -217,12 +325,58 @@ export function createWorldDirector(initial: WorldInputs): WorldDirector {
   }
 
   function endIntro() {
+    introMode = null;
+    introTime = 0;
+    introSeeded = false;
+    introSkipAt = null;
+    introHoldAt = null;
+    introFinishStartedAt = null;
+    introFinishFrom = 0;
+    introFinishTo = 0;
+    introFinishSpan = INTRO_FINISH_MS;
     frame.introActive = false;
     frame.introTime = 0;
+    frame.intro = { ...IDLE_INTRO_FRAME };
+  }
+
+  function beginIntro(mode: WorldIntroMode = "cold") {
+    // A cold start belongs to the idle Home lattice. A replay is explicit and may
+    // run over Settings or the tour (the old replay contract), so only cold is
+    // restricted to Home; every other moving surface rejects both.
+    if (inputs.phase !== "idle" || inputs.material !== "lattice" || inputs.scenic) return;
+    if (mode === "cold" && inputs.page !== "home") return;
+    introMode = mode;
+    introTime = 0;
+    introSeeded = false;
+    introSkipAt = null;
+    introHoldAt = null;
+    introFinishStartedAt = null;
+    introFinishFrom = 0;
+    introFinishTo = 0;
+    introFinishSpan = INTRO_FINISH_MS;
+    frame.introActive = true;
+    frame.introTime = 0;
+    frame.intro = { active: true, mode, timeMs: 0, sweep: 0, fall: 0, skip: 0 };
+  }
+
+  function beginIntroFinish(now: number, toMs: number, spanMs = INTRO_FINISH_MS): boolean {
+    if (!introMode || introFinishStartedAt !== null) return false;
+    introFinishFrom = introTime;
+    introFinishTo = Math.max(introTime, Number.isFinite(toMs) ? toMs : introTime);
+    introFinishStartedAt = Number.isFinite(now) ? now : clock ?? 0;
+    introFinishSpan = Math.max(1, Number.isFinite(spanMs) ? spanMs : INTRO_FINISH_MS);
+    introSkipAt = null;
+    introHoldAt = null;
+    return true;
+  }
+
+  function skipIntro() {
+    if (!introMode) return;
+    introSkipAt = introTime;
   }
 
   function snapshot(): WorldFrame {
-    return { ...frame, eye: [...frame.eye], at: [...frame.at], morph: { ...frame.morph }, glyph: { ...frame.glyph } };
+    return { ...frame, eye: [...frame.eye], at: [...frame.at], morph: { ...frame.morph }, glyph: { ...frame.glyph }, intro: { ...frame.intro } };
   }
 
   return {
@@ -312,6 +466,9 @@ export function createWorldDirector(initial: WorldInputs): WorldDirector {
       const pageChanged = inputs.page !== next.page;
       const appearanceChanged = inputs.scene !== next.scene || inputs.material !== next.material;
       const compositionChanged = pageChanged || appearanceChanged;
+      // A page, scene, material, phase or scenic change always ends the intro: the
+      // wordmark belongs to the untouched idle Home, not to a world already moving.
+      if (compositionChanged || next.phase !== "idle" || next.scenic) endIntro();
       if (next.phase === "idle" && inputs.phase !== "idle") {
         retreatAt = null;
         retreatFrom = frame.cry;
@@ -379,8 +536,13 @@ export function createWorldDirector(initial: WorldInputs): WorldDirector {
       inputs = { ...next };
       frame.page = inputs.page;
     },
-    beginIntro() {},
-    replayIntro() {},
+    beginIntro,
+    replayIntro() { beginIntro("replay"); },
+    skipIntro,
+    holdIntroAt(ms) {
+      introHoldAt = ms !== null && Number.isFinite(ms) ? Math.max(0, ms) : null;
+    },
+    beginIntroFinish,
     endIntro,
     noteInteraction(now) {
       if (inputs.phase === "running") return;
@@ -392,6 +554,34 @@ export function createWorldDirector(initial: WorldInputs): WorldDirector {
       if (clock === null) clock = Number.isFinite(now) ? Math.max(0, now) : 0;
       else clock += visualDt * 1000;
       if (flashPending) { flashAt = clock; flashPending = false; }
+      // L-21: the intro normally advances on the same capped visual clock as every
+      // world scalar. The first step after beginIntro only seeds it (0 ms), so a late
+      // frame does not swallow the dim wordmark. A deadline/skip switches the intro
+      // to the compressed wall-clock finish so it cannot be cut off.
+      if (introMode !== null) {
+        if (introFinishStartedAt !== null) {
+          const finishNow = Number.isFinite(now) ? now : introFinishStartedAt + introFinishSpan;
+          const progress = clamp01((finishNow - introFinishStartedAt) / Math.max(1, introFinishSpan));
+          introTime = compressedIntroTime(introFinishFrom, introFinishTo, progress);
+          introSeeded = true;
+        } else if (introSeeded) {
+          const next = introTime + visualDt * 1000;
+          introTime = introHoldAt !== null && introTime <= introHoldAt && next > introHoldAt
+            ? introHoldAt
+            : next;
+        } else introSeeded = true;
+        const skip = introSkipAt === null ? 0 : clamp01((introTime - introSkipAt) / Math.max(1, MOTION.intro.skipMs));
+        frame.introTime = introTime;
+        frame.introActive = true;
+        frame.intro = {
+          active: true,
+          mode: introMode,
+          timeMs: introTime,
+          sweep: clamp01((introTime - MOTION.intro.restMs - 40) / Math.max(1, MOTION.intro.sweepMs)),
+          fall: clamp01((introTime - MOTION.intro.leaveStartMs) / Math.max(1, MOTION.intro.leaveStaggerMs + MOTION.intro.leaveDotMs)),
+          skip,
+        };
+      }
       const flashElapsed = flashAt === null ? Infinity : clock - flashAt;
       frame.flash = flashElapsed < MOTION.overture.maxMs - 1e-6
         ? MOTION.overture.flashStrength * smoothstep(0, MOTION.world.flashAttackMs, flashElapsed)
@@ -534,14 +724,15 @@ export function createWorldDirector(initial: WorldInputs): WorldDirector {
       const scalarSettling = scalarKeys.some(key => Math.abs(frame[key] - target[key]) > .001)
         || Math.abs(frame.timeScale - (inputs.phase === "running" ? .12 : 1)) > .001
         || Math.abs(push - (inputs.phase === "preparing" ? 1 : 0)) > .001;
-      frame.active = inputs.phase === "running" ? !frame.settled :
+      frame.active = introMode !== null ||
+        (inputs.phase === "running" ? !frame.settled :
         orbiting ||
         scalarSettling ||
         frame.glyph.active ||
         frame.cry > 0 ||
         frame.ringAmp > 0 || frame.charge > 0 ||
         eyeSprings.some(isMoving) || atSprings.some(isMoving) ||
-        clock - compositionAt < 2000 || clock - lastInteraction < 1000;
+        clock - compositionAt < 2000 || clock - lastInteraction < 1000);
       return snapshot();
     },
   };

@@ -707,3 +707,253 @@ test("30 page cycles and 10 scene/material changes retain one context without GP
       .toBe(baseline.persistentListeners[key] ?? 0);
   expect(errors).toEqual([]);
 });
+
+interface WordmarkSample {
+  at: number;
+  intro: string;
+  stage: string | null;
+  mode: string | null;
+  phase: string | null;
+  lit: number;
+  visible: number;
+  landed: number;
+  front: number | null;
+  time: number;
+  cells: number;
+  tone: string | null;
+  fallAt: number;
+  holdMs: number;
+  startup: string | null;
+  startupRenderer: string | null;
+  startupCharacter: string | null;
+  startupDock: string | null;
+  startupBeforeFall: string | null;
+  startupWarm: string | null;
+  worldFallAt: number;
+}
+
+interface CalmWordmarkSample {
+  at: number;
+  mode: string | null;
+  phase: string | null;
+  lit: number;
+  visible: number;
+  tone: string | null;
+  intro: string;
+  tier: string | null;
+}
+
+appearanceTest.describe("L-21 light-sweep wordmark", () => {
+  for (const theme of ["dark", "light"] as const) {
+    for (const [width, height] of [[1440, 930], [1050, 720]] as const) {
+      appearanceTest(`${theme} ${width}x${height}: the Doto wordmark sweeps, holds and lands into the world`, async ({ page }) => {
+        appearanceTest.setTimeout(90_000);
+        const directory = resolve(evidence, `l21-wordmark-${theme}-${width}x${height}`);
+        await mkdir(directory, { recursive: true });
+        await page.setViewportSize({ width, height });
+        // The machine theme matches the fixture theme, so the boot-time fallback
+        // and the stored resolved theme agree on the first painted frame.
+        await page.emulateMedia({ reducedMotion: "no-preference", contrast: "no-preference", colorScheme: theme });
+        await installLauncherFixture(page, { theme, effects: "full", worldScene: "horizon", worldMaterial: "lattice" });
+        await page.addInitScript(() => {
+          type Sample = {
+            at: number; intro: string; stage: string | null; mode: string | null; phase: string | null;
+            lit: number; visible: number; landed: number; front: number | null; time: number; cells: number;
+            tone: string | null; fallAt: number; holdMs: number; startup: string | null;
+            startupRenderer: string | null; startupCharacter: string | null; startupDock: string | null;
+            startupBeforeFall: string | null; startupWarm: string | null; worldFallAt: number;
+          };
+          const host = window as unknown as { __wordmarkSamples?: Sample[]; __wordmarkDoneAt?: number };
+          const samples: Sample[] = [];
+          host.__wordmarkSamples = samples;
+          const started = performance.now();
+          const read = (value: string | undefined) => value === undefined || value === "" ? null : Number(value);
+          let stopped = false;
+          const tick = () => {
+            if (stopped) return;
+            const scene = document.querySelector<HTMLElement>(".vx-global-scene");
+            const html = document.documentElement;
+            if (scene) {
+              const mode = scene.dataset.worldWordmarkMode ?? null;
+              if (mode === "cold" || mode === "replay" || html.dataset.worldIntro === "on") {
+                samples.push({
+                  at: performance.now(), intro: html.dataset.worldIntro ?? "off", stage: html.dataset.worldIntroStage ?? null,
+                  mode, phase: scene.dataset.worldWordmarkPhase ?? null,
+                  lit: read(scene.dataset.worldWordmarkLit) ?? -1, visible: read(scene.dataset.worldWordmarkVisible) ?? -1,
+                  landed: read(scene.dataset.worldWordmarkLanded) ?? -1, front: read(scene.dataset.worldWordmarkFront),
+                  time: read(scene.dataset.worldWordmarkTime) ?? -1, cells: read(scene.dataset.worldWordmarkCells) ?? -1,
+                  tone: scene.dataset.worldWordmarkTone ?? null,
+                  fallAt: read(scene.dataset.worldWordmarkFallAt) ?? -1, holdMs: read(scene.dataset.worldWordmarkHoldMs) ?? -1,
+                  startup: scene.dataset.worldStartup ?? null,
+                  startupRenderer: scene.dataset.worldStartupRenderer ?? null,
+                  startupCharacter: scene.dataset.worldStartupCharacter ?? null,
+                  startupDock: scene.dataset.worldStartupDock ?? null,
+                  startupBeforeFall: scene.dataset.worldStartupBeforeFall ?? null,
+                  startupWarm: scene.dataset.worldStartupWarm ?? null,
+                  worldFallAt: read(scene.dataset.worldFallAt) ?? -1,
+                });
+              }
+              // The launch flag closes while the last cells may still be in
+              // their tail; keep sampling until the painter itself is off so
+              // the landing assertion sees the whole shot.
+              if (html.dataset.worldIntro === "off" && scene.dataset.worldWordmark !== "on"
+                && samples.some(sample => sample.intro === "on")) {
+                stopped = true;
+                host.__wordmarkDoneAt = performance.now();
+                return;
+              }
+            }
+            if (performance.now() - started < 6000) requestAnimationFrame(tick);
+          };
+          requestAnimationFrame(tick);
+        });
+
+        const cdp = await page.context().newCDPSession(page);
+        const frames: { timestamp: number; data: string }[] = [];
+        const acknowledgements: Promise<unknown>[] = [];
+        let failures: string[] = [];
+        const onFrame = (frame: { data: string; sessionId: number; metadata?: { timestamp?: number } }) => {
+          const timestamp = frame.metadata?.timestamp;
+          if (timestamp !== undefined && Number.isFinite(timestamp)) frames.push({ timestamp, data: frame.data });
+          acknowledgements.push(cdp.send("Page.screencastFrameAck", { sessionId: frame.sessionId }).catch(error => failures.push(String(error))));
+        };
+        try {
+          cdp.on("Page.screencastFrame", onFrame);
+          await cdp.send("Page.startScreencast", { format: "png", everyNthFrame: 1 });
+          await page.goto("/", { waitUntil: "commit" });
+          await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off", { timeout: 8000 });
+          await page.waitForFunction(() => (window as unknown as { __wordmarkDoneAt?: number }).__wordmarkDoneAt !== undefined, null, { timeout: 3000 });
+          await page.waitForTimeout(120);
+        } finally {
+          await cdp.send("Page.stopScreencast").catch(() => {});
+          cdp.off("Page.screencastFrame", onFrame);
+          await Promise.allSettled(acknowledgements);
+          await cdp.detach().catch(() => {});
+        }
+
+        const samples = await page.evaluate(() => (window as unknown as { __wordmarkSamples?: WordmarkSample[] }).__wordmarkSamples ?? []);
+        const timing = await page.evaluate(() => {
+          const samples = (window as unknown as { __wordmarkSamples?: WordmarkSample[] }).__wordmarkSamples ?? [];
+          const on = samples.filter(sample => sample.intro === "on");
+          return { origin: performance.timeOrigin, firstOnAt: on[0]?.at ?? null, lastOnAt: on.at(-1)?.at ?? null };
+        });
+        const active = samples.filter(sample => sample.intro === "on" && (sample.mode === "cold" || sample.mode === "replay"));
+        // The wordmark may finish its landing in the tail after the launch flag
+        // has already closed; that tail is still part of the one shot.
+        const wholeShot = samples.filter(sample => sample.mode === "cold" || sample.mode === "replay");
+        expect(active.length, "the intro is sampled on real animation frames").toBeGreaterThan(25);
+        const cells = Math.max(...active.map(sample => sample.cells));
+        expect(cells, "the wordmark is built from Doto's 125 lit VOXELIGHT cells").toBe(125);
+        expect(active.filter(sample => sample.time < 1500).every(sample => sample.visible > 0), "no wordmark frame is blank").toBe(true);
+        expect(Math.max(...active.map(sample => sample.lit))).toBe(cells);
+        const full = active.find(sample => sample.lit === cells);
+        expect(full, "the fully lit wordmark is observable").toBeTruthy();
+        expect(active[0].fallAt - full!.time, "the fully lit wordmark holds at least 400 ms")
+          .toBeGreaterThanOrEqual(400 - 17);
+        expect(active[0].holdMs).toBeGreaterThanOrEqual(400);
+        expect(wholeShot.some(sample => sample.landed === cells), "every lit cell lands in the shot").toBe(true);
+        const fronts = active.map(sample => sample.front).filter((front): front is number => front !== null && Number.isFinite(front));
+        expect(fronts.length).toBeGreaterThan(5);
+        for (let index = 1; index < fronts.length; index++) expect(fronts[index]).toBeGreaterThanOrEqual(fronts[index - 1] - .01);
+        expect(fronts.at(-1)!).toBeGreaterThan(fronts[0]);
+        expect([...new Set(wholeShot.map(sample => sample.phase))]).toEqual(expect.arrayContaining(["sweep", "hold", "fall"]));
+        // The fall must already follow a fully warmed renderer, character
+        // canvas/skin and dock; otherwise the first fall frame pays for their
+        // first paint and the viewer sees a cut.
+        const fall = wholeShot.find(sample => sample.phase === "fall");
+        expect(fall, "the fall is observed").toBeTruthy();
+        expect(fall!.startup, "start-up work finished before fall").toBe("ready");
+        expect(fall!.startupBeforeFall).toBe("true");
+        expect(fall!.startupRenderer).toBe("ready");
+        expect(fall!.startupCharacter).toBe("ready");
+        expect(fall!.startupDock).toBe("ready");
+        expect(active.some(sample => sample.phase === "hold" && sample.startupWarm === "on"),
+          "the Home first frame is painted under the still-lit wordmark").toBe(true);
+        expect(fall!.worldFallAt, "the world-rise trigger shares the fall frame").toBeGreaterThanOrEqual(0);
+        const firstOn = samples.find(sample => sample.intro === "on");
+        const off = samples.find(sample => sample.intro === "off" && sample.at >= (firstOn?.at ?? 0));
+        expect(off, "the intro reaches off").toBeTruthy();
+        expect(off!.at - active[0].at, "launch-ready stays inside today's budget").toBeLessThanOrEqual(2000);
+        expect(active.at(-1)!.time).toBeLessThanOrEqual(1700);
+
+        expect(failures).toEqual([]);
+        const composited = frames.filter(frame => timing.firstOnAt !== null &&
+          frame.timestamp * 1000 >= timing.origin + timing.firstOnAt - 100 &&
+          (timing.lastOnAt === null || frame.timestamp * 1000 <= timing.origin + timing.lastOnAt + 100));
+        expect(composited.length, "CDP delivered real compositor frames").toBeGreaterThan(25);
+        const step = Math.max(1, Math.floor(composited.length / 12));
+        const picks = composited.filter((_frame, index) => index % step === 0).slice(0, 12);
+        for (const [index, frame] of picks.entries()) {
+          const relative = Math.round(frame.timestamp * 1000 - (timing.origin + (timing.firstOnAt ?? 0)));
+          await writeFile(resolve(directory, `frame-${String(index).padStart(2, "0")}-${relative}ms.png`), Buffer.from(frame.data, "base64"));
+        }
+        await writeFile(resolve(directory, "frames.json"), JSON.stringify({
+          theme, viewport: { width, height }, mode: "cold", onAt: timing.origin + (timing.firstOnAt ?? 0),
+          frames: composited.map(frame => Math.round(frame.timestamp * 1000 - (timing.origin + (timing.firstOnAt ?? 0)))),
+          savedFrames: picks.length, samples,
+        }, null, 2));
+      });
+    }
+  }
+
+  const calmCases = [
+    { label: "Lite", effects: "lite" as const, media: { reducedMotion: "no-preference" as const, contrast: "no-preference" as const }, tone: "lit" },
+    { label: "reduced motion", effects: "full" as const, media: { reducedMotion: "reduce" as const, contrast: "no-preference" as const }, tone: "lit" },
+    { label: "high contrast", effects: "full" as const, media: { reducedMotion: "no-preference" as const, contrast: "more" as const }, tone: "text" },
+  ];
+  for (const variant of calmCases) {
+    appearanceTest(`${variant.label}: a static lit Doto wordmark fades into the world`, async ({ page }) => {
+      appearanceTest.setTimeout(60_000);
+      const directory = resolve(evidence, `l21-wordmark-${variant.label.replace(/\s+/g, "-")}`);
+      await mkdir(directory, { recursive: true });
+      await page.setViewportSize({ width: 1440, height: 930 });
+      await page.emulateMedia(variant.media);
+      await installLauncherFixture(page, { theme: "dark", effects: variant.effects, worldScene: "horizon", worldMaterial: "lattice" });
+      await page.addInitScript(() => {
+        type Sample = {
+          at: number; mode: string | null; phase: string | null; lit: number; visible: number;
+          tone: string | null; intro: string; tier: string | null;
+        };
+        const samples: Sample[] = [];
+        (window as unknown as { __calmWordmarkSamples?: Sample[] }).__calmWordmarkSamples = samples;
+        const started = performance.now();
+        const tick = () => {
+          const scene = document.querySelector<HTMLElement>(".vx-global-scene");
+          if (scene) {
+            const number = (value: string | undefined) => value === undefined || value === "" ? -1 : Number(value);
+            samples.push({
+              at: performance.now(), mode: scene.dataset.worldWordmarkMode ?? null,
+              phase: scene.dataset.worldWordmarkPhase ?? null,
+              lit: number(scene.dataset.worldWordmarkLit), visible: number(scene.dataset.worldWordmarkVisible),
+              tone: scene.dataset.worldWordmarkTone ?? null,
+              intro: document.documentElement.dataset.worldIntro ?? "off",
+              tier: scene.dataset.worldTier ?? null,
+            });
+          }
+          if (performance.now() - started < 3500) requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+      });
+      await page.goto("/", { waitUntil: "commit" });
+      await page.waitForFunction(() => (window as unknown as { __calmWordmarkSamples?: CalmWordmarkSample[] }).__calmWordmarkSamples
+        ?.some(sample => sample.mode === "static" && sample.lit === 125), null, { timeout: 5000 });
+      await page.screenshot({ path: resolve(directory, "static-wordmark.png"), scale: "css" });
+      await expect(page.locator("[data-launch-primary]")).toBeVisible();
+      await page.waitForTimeout(1600);
+      const samples = await page.evaluate(() => (window as unknown as { __calmWordmarkSamples?: CalmWordmarkSample[] }).__calmWordmarkSamples ?? []);
+      const staticSamples = samples.filter(sample => sample.mode === "static");
+      const litSamples = staticSamples.filter(sample => sample.phase === "static" || sample.phase === "leaving");
+      expect(litSamples.length, "the static wordmark is sampled").toBeGreaterThan(5);
+      expect(litSamples.every(sample => sample.lit === 125 && sample.visible === 125), "the static wordmark is fully lit").toBe(true);
+      expect(litSamples.every(sample => sample.tone === variant.tone), `tone is ${variant.tone}`).toBe(true);
+      expect(staticSamples.some(sample => sample.phase === "done"), "the static wordmark fades away").toBe(true);
+      expect(samples.some(sample => sample.mode === "cold"), "calm tiers never run the swept wordmark").toBe(false);
+      expect(samples.every(sample => sample.intro === "off"), "the calm wordmark never blocks the Home console").toBe(true);
+      await expect(page.locator(".vx-wordmark-fallback")).toHaveCount(0);
+      await expect(page.locator(".world-scene__wordmark")).toHaveCount(0);
+      if (variant.label === "Lite") await expect(page.locator(".vx-global-scene")).toHaveAttribute("data-world-tier", "css");
+      else await expect(page.locator(".vx-global-scene")).toHaveAttribute("data-world-tier", "static");
+      await writeFile(resolve(directory, "samples.json"), JSON.stringify({ variant: variant.label, samples }, null, 2));
+    });
+  }
+});

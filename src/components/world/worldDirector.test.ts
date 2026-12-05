@@ -1,6 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import { describe, expect, it } from "vitest";
-import { createWorldDirector, FRONT_MAX, type WorldInputs } from "./worldDirector";
+import { MOTION } from "../../design/motion";
+import {
+  compressedIntroTime,
+  createWorldDirector,
+  FRONT_MAX,
+  INTRO_FINISH_MS,
+  type WorldInputs,
+} from "./worldDirector";
 
 const initial: WorldInputs = { phase: "idle", fraction: null, page: "home", scene: "horizon", material: "lattice" };
 
@@ -496,9 +503,8 @@ describe("crystal world director", () => {
     expect(midMaterial.lat).toBeGreaterThan(0);
     expect(midMaterial.lat).toBeLessThan(1);
 
-    // Switching back to lattice never restarts the intro and keeps camera continuous.
+    // Switching back to lattice never restarts the intro by itself and keeps camera continuous.
     time.director.setInputs({ ...initial, material: "lattice" });
-    time.director.beginIntro();
     const backToLattice = time.advance(.1);
     expect(backToLattice.introActive).toBe(false);
     expect(backToLattice.morph.transit).toBe(0);
@@ -526,15 +532,125 @@ describe("crystal world director", () => {
     expect(reversed.morph.transit).toBe(0);
   });
 
-  it("keeps beginIntro and replayIntro as clean no-ops when scene preview options change", () => {
+  it("starts the intro on Home idle lattice and ends it when the look or page changes", () => {
     const time = timeline();
     time.director.beginIntro();
-    expect(time.advance(.3).introActive).toBe(false);
+    expect(time.director.step(0, time.now).intro).toMatchObject({
+      active: true, mode: "cold", timeMs: 0, sweep: 0, fall: 0, skip: 0,
+    });
+    expect(time.advance(.3).introActive).toBe(true);
+
     time.director.setInputs({ ...initial, scene: "massif" });
-    expect(time.advance(.016)).toMatchObject({ introActive: false, morph: { transit: 0, toWord: false, fromWord: false } });
-    time.director.setInputs({ ...initial, scene: "horizon" });
+    const sceneChanged = time.advance(.016);
+    expect(sceneChanged.introActive).toBe(false);
+    expect(sceneChanged.morph.transit).toBe(0);
+
+    time.director.setInputs(initial);
     time.director.beginIntro();
-    expect(time.advance(.05).introActive).toBe(false);
+    expect(time.advance(.05).introActive).toBe(true);
+
+    time.director.endIntro();
+    expect(time.director.step(0, time.now)).toMatchObject({
+      introActive: false, intro: { active: false, mode: null, timeMs: 0 },
+    });
+  });
+
+  it("advances the intro on the capped visual clock, never with a stall", () => {
+    const time = timeline();
+    time.director.beginIntro();
+    const start = time.director.step(0, time.now);
+    expect(start.intro.timeMs).toBe(0);
+
+    // A 30 s frame may move the intro by at most one 1/30 s visual step.
+    const afterStall = time.wake(30, 30000);
+    expect(afterStall.intro.timeMs).toBeLessThanOrEqual(1000 / 30 + 1e-6);
+    expect(afterStall.intro.timeMs).toBeGreaterThan(0);
+
+    const fullSweep = time.advance((MOTION.intro.restMs + 40 + MOTION.intro.sweepMs) / 1000 - afterStall.intro.timeMs / 1000);
+    expect(fullSweep.intro.sweep).toBeCloseTo(1, 5);
+    const holdStart = fullSweep.intro.timeMs;
+    const beforeFall = time.advance((MOTION.intro.leaveStartMs - MOTION.intro.restMs - 40 - MOTION.intro.sweepMs) / 1000);
+    expect(beforeFall.intro.fall).toBeLessThan(.05);
+    expect(beforeFall.intro.timeMs - holdStart).toBeGreaterThanOrEqual(400);
+    const landed = time.advance((MOTION.intro.leaveStaggerMs + MOTION.intro.leaveDotMs) / 1000);
+    expect(landed.intro.fall).toBeCloseTo(1, 5);
+  });
+
+  it("holds the visual clock at the startup gate and releases it without rewinding", () => {
+    const time = timeline();
+    time.director.beginIntro();
+    time.advance(.4);
+    const gate = time.frame.intro.timeMs + 40;
+    time.director.holdIntroAt(gate);
+    const held = time.advance(.2);
+    expect(held.intro.timeMs).toBeCloseTo(gate, 5);
+    time.director.holdIntroAt(null);
+    const released = time.advance(.1);
+    expect(released.intro.timeMs).toBeGreaterThan(held.intro.timeMs);
+  });
+
+  it("compresses the remaining sweep, fall and fade into one monotonic eased finish", () => {
+    const target = MOTION.intro.leaveStartMs + MOTION.intro.leaveStaggerMs + MOTION.intro.leaveDotMs + 400;
+    const sweepEnd = MOTION.intro.restMs + 40 + MOTION.intro.sweepMs;
+    expect(compressedIntroTime(300, target, 0)).toBe(300);
+    expect(compressedIntroTime(300, target, 1)).toBe(target);
+    // 10% of the finish lights the rest of a mid-sweep word; the fall then owns
+    // 72% of the wall-clock span, so even a compressed fall keeps ~317 ms.
+    expect(compressedIntroTime(300, target, .10)).toBeCloseTo(sweepEnd, 6);
+    expect(compressedIntroTime(300, target, .16)).toBeCloseTo(MOTION.intro.leaveStartMs, 6);
+    expect(INTRO_FINISH_MS * .72).toBeGreaterThanOrEqual(300);
+    let previous = 300;
+    for (let progress = .05; progress <= 1.0001; progress += .05) {
+      const next = compressedIntroTime(300, target, Math.min(1, progress));
+      expect(next).toBeGreaterThan(previous);
+      previous = next;
+    }
+    // From the hold there is no sweep left: the same span still reaches every
+    // landing and the fade, and it starts exactly where the visual clock stopped.
+    expect(compressedIntroTime(700, target, 0)).toBe(700);
+    expect(compressedIntroTime(700, target, 1)).toBe(target);
+  });
+
+  it("drives the finish on the wall clock while the visual clock lags", () => {
+    const time = timeline();
+    time.director.beginIntro();
+    time.advance(.7);
+    const from = time.frame.intro.timeMs;
+    const target = MOTION.intro.leaveStartMs + MOTION.intro.leaveStaggerMs + MOTION.intro.leaveDotMs + 400;
+    expect(time.director.beginIntroFinish(time.now, target)).toBe(true);
+    expect(time.director.step(0, time.now).intro.timeMs).toBe(from);
+    const half = time.advance(INTRO_FINISH_MS / 2000);
+    expect(half.intro.timeMs).toBeCloseTo(compressedIntroTime(from, target, .5), 4);
+    const done = time.advance(INTRO_FINISH_MS / 2000);
+    expect(done.intro.timeMs).toBeCloseTo(target, 4);
+    expect(time.director.step(0, time.now).intro.timeMs).toBeCloseTo(target, 4);
+  });
+
+  it("fades the intro on skip and keeps its state off after a snap", () => {
+    const time = timeline();
+    time.director.beginIntro();
+    time.advance(.2);
+    time.director.skipIntro();
+    const early = time.advance(.06);
+    expect(early.intro.skip).toBeGreaterThan(.2);
+    const faded = time.advance(MOTION.intro.skipMs / 1000);
+    expect(faded.intro.skip).toBe(1);
+    expect(time.director.snap()).toMatchObject({
+      introActive: false, intro: { active: false, mode: null, timeMs: 0, skip: 0 },
+    });
+  });
+
+  it("never starts the intro on content, solid or scenic surfaces", () => {
+    for (const inputs of [
+      { ...initial, page: "content" as const },
+      { ...initial, material: "solid" as const },
+      { ...initial, phase: "preparing" as const, fraction: 0 },
+      { ...initial, scenic: true },
+    ]) {
+      const time = timeline(inputs);
+      time.director.beginIntro();
+      expect(time.advance(.2).introActive).toBe(false);
+    }
   });
 
   it("caps simulation steps and prevents negative or nonfinite time from poisoning the frame", () => {
