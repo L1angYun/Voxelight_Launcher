@@ -50,11 +50,44 @@ export const TIMING_TOKEN_SOURCES = [
   { token: "duration-highlight", path: ["duration", "highlight"], scale: 1000, unit: "ms" },
   { token: "duration-morph", path: ["launch", "morphMs"], scale: 1, unit: "ms" },
   { token: "duration-ambient", path: ["duration", "ambient"], scale: 1000, unit: "ms" },
+  // The world settle follows MOTION.world.settleMs. It is deliberately not a
+  // `calm` token: the fade tier also contains reduced transparency, where the
+  // world keeps animating, so shortening it there would split the sky from the
+  // terrain again. The static (Lite) ambient path uses its own 240 ms fade.
+  { token: "duration-world", path: ["world", "settleMs"], scale: 1, unit: "ms" },
   { token: "overlay-offset", path: ["overlay", "offset"], scale: 1, unit: "px" },
   { token: "overlay-offset-menu", path: ["overlay", "menuOffset"], scale: 1, unit: "px",
     note: "@reserved: the shared menu offset (DL-06); dialogs keep --overlay-offset." },
   { token: "overlay-scale", path: ["overlay", "scale"], scale: 1, unit: "" },
 ];
+
+// The world settle is the same continuous exponential the director uses for
+// exposure, bloom and runDim: 1 - e^(-rate * t), normalised at the settle
+// horizon. The ambient sky transitions on this exact sampled curve, so a world
+// stall shifts the sky and the terrain together. A cubic-bezier fallback keeps
+// older WebView2 builds on the same shape.
+export const WORLD_EASE_TOKEN = "ease-world";
+export const WORLD_EASE_FALLBACK = "cubic-bezier(0.22, 1, 0.36, 1)";
+const WORLD_EASE_STEPS = 16;
+
+function formatWorldEaseNumber(value) {
+  const clamped = Math.min(1, Math.max(0, value));
+  if (Math.abs(clamped - 1) < 0.0005) return "1";
+  const text = clamped.toFixed(3).replace(/0+$/, "").replace(/\.$/, "");
+  return text === "-0" ? "0" : text;
+}
+
+export function worldSettleLinear(rate, settleMs) {
+  if (!(rate > 0) || !(settleMs > 0)) throw new Error("The world settle needs a positive rate and duration");
+  const spanSeconds = settleMs / 1000;
+  const total = 1 - Math.exp(-rate * spanSeconds);
+  const values = [];
+  for (let step = 0; step <= WORLD_EASE_STEPS; step += 1) {
+    const progress = step / WORLD_EASE_STEPS;
+    values.push(step === WORLD_EASE_STEPS ? 1 : (1 - Math.exp(-rate * spanSeconds * progress)) / total);
+  }
+  return `linear(${values.map(formatWorldEaseNumber).join(", ")})`;
+}
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 const MOTION_PATH = resolve(ROOT, "src/design/motion.ts");
@@ -137,6 +170,17 @@ export function readMotionTimings(sourceText, filename = "motion.ts") {
     const resolved = Number(value.text) * scale;
     return [token, `${unit === "ms" ? Math.round(resolved) : resolved}${unit}`];
   }));
+}
+
+/** Read the world settle constants that back --duration-world / --ease-world. */
+export function readMotionWorld(sourceText, filename = "motion.ts") {
+  const motion = readMotion(sourceText, filename);
+  const world = valueAt(motion, ["world"]);
+  if (!ts.isObjectLiteralExpression(world)) throw new Error("MOTION.world must be an object literal in motion.ts");
+  const settleMs = numberProperty(world, "settleMs", "MOTION.world");
+  const settleRate = numberProperty(world, "settleRate", "MOTION.world");
+  if (!(settleMs > 0) || !(settleRate > 0)) throw new Error("MOTION.world.settleMs and settleRate must be positive");
+  return { settleMs, settleRate };
 }
 
 function springAtPath(springs, path) {
@@ -224,8 +268,9 @@ export function computeSpringToken(spring) {
   };
 }
 
-export function buildSpringTokenBlock(springs, timings) {
+export function buildSpringTokenBlock(springs, timings, world) {
   if (!timings) throw new Error("buildSpringTokenBlock needs the MOTION timings (readMotionTimings)");
+  if (!world) throw new Error("buildSpringTokenBlock needs the MOTION world settle (readMotionWorld)");
   const curves = SPRING_TOKEN_SOURCES.map(source => {
     const tuning = springAtPath(springs, source.path);
     return { ...source, ...computeSpringToken(tuning) };
@@ -245,6 +290,8 @@ export function buildSpringTokenBlock(springs, timings) {
     if (source.note) lines.push(`  /* ${source.note} */`);
     lines.push(`  --${source.token}: ${source.value};`);
   }
+  lines.push(`  /* MOTION.world settle: rate ${world.settleRate}/s over ${world.settleMs} ms; the sampled form below replaces this fallback. */`);
+  lines.push(`  --${WORLD_EASE_TOKEN}: ${WORLD_EASE_FALLBACK};`);
   for (const curve of curves) {
     const capped = curve.damping !== curve.sourceDamping
       ? `, damping raised from ${curve.sourceDamping} to ${curve.damping} for the 2% overshoot limit`
@@ -260,12 +307,14 @@ export function buildSpringTokenBlock(springs, timings) {
   for (const curve of curves) {
     lines.push(`    --ease-spring-${curve.token}: linear(${curve.values.map(formatNumber).join(", ")});`);
   }
+  lines.push(`    --${WORLD_EASE_TOKEN}: ${worldSettleLinear(world.settleRate, world.settleMs)};`);
   lines.push("  }");
   lines.push("}");
   lines.push("/* One motion-tier source: AppearanceProvider writes data-motion-tier on <html>. */");
   lines.push("/* Fade (Lite, reduced transparency) keeps the short ease-out transitions and drops the */");
   lines.push("/* spring curves, sweeps and the theme wave; none (reduced motion, high contrast) also */");
-  lines.push("/* zeroes every duration. */");
+  lines.push("/* zeroes every duration. --duration-world is deliberately not calmed: reduced transparency */");
+  lines.push("/* still animates the world, and Lite's static ambient keeps its own --duration-slow fade. */");
   lines.push(':root:is([data-motion-tier="fade"], [data-motion-tier="none"]) {');
   for (const source of durations.filter(source => source.calm)) lines.push(`  --${source.token}: 0s;`);
   for (const curve of curves) lines.push(`  --ease-spring-${curve.token}: var(--ease-out);`);
@@ -313,8 +362,8 @@ function firstDifference(expected, actual) {
   return "generated block differs only by line endings";
 }
 
-export function checkSpringTokens(css, springs, timings) {
-  const expected = buildSpringTokenBlock(springs, timings);
+export function checkSpringTokens(css, springs, timings, world) {
+  const expected = buildSpringTokenBlock(springs, timings, world);
   let actual;
   try {
     actual = extractSpringTokenBlock(css);
@@ -345,15 +394,16 @@ function main() {
   const motionSource = readFileSync(MOTION_PATH, "utf8");
   const springs = readMotionSprings(motionSource, MOTION_PATH);
   const timings = readMotionTimings(motionSource, MOTION_PATH);
+  const world = readMotionWorld(motionSource, MOTION_PATH);
   if (write) {
     const css = readFileSync(TOKENS_PATH, "utf8");
-    const next = replaceSpringTokenBlock(css, buildSpringTokenBlock(springs, timings));
+    const next = replaceSpringTokenBlock(css, buildSpringTokenBlock(springs, timings, world));
     writeFileSync(TOKENS_PATH, next);
     console.log("Spring easing tokens regenerated in src/design/tokens.css.");
     return;
   }
   if (check) {
-    const errors = checkSpringTokens(readFileSync(TOKENS_PATH, "utf8"), springs, timings);
+    const errors = checkSpringTokens(readFileSync(TOKENS_PATH, "utf8"), springs, timings, world);
     if (errors.length) {
       console.error(errors.join("\n"));
       process.exitCode = 1;
@@ -362,7 +412,7 @@ function main() {
     console.log("Spring easing tokens match src/design/motion.ts.");
     return;
   }
-  console.log(buildSpringTokenBlock(springs, timings));
+  console.log(buildSpringTokenBlock(springs, timings, world));
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main();

@@ -449,6 +449,7 @@ function AppShellContent() {
           material={config.worldMaterial}
           effects={effects}
           reducedMotion={reducedMotion || highContrast}
+          starting={world.starting}
           paused={customBackgroundShown || quietMode === "unfocused"}
           ambientTint={ambientPalette[0]}
           homeCommitted={homeCommitted}

@@ -52,6 +52,13 @@ const { loadSkin, loadCape, viewers, MockViewer, viewerBackend } = vi.hoisted(()
     dispose = vi.fn(() => {
       this.disposed = true;
       this._disposed = true;
+      // The real SkinViewer cancels its pending draw loop here. Mirroring that
+      // keeps a viewer unmounted inside a test from leaving a stray frame in
+      // the queue of the next mount (the frame-partition test remounts).
+      if (this.animationID !== null) {
+        window.cancelAnimationFrame(this.animationID);
+        this.animationID = null;
+      }
     });
     resetCameraPose = vi.fn();
   }
@@ -255,6 +262,9 @@ describe("CharacterCanvas", () => {
     const viewer = viewers[0];
     const stride = viewer.animation!;
     const player = viewer.playerObject;
+    // Let the 250 ms amplitude ramp reach full stride before sampling the
+    // steady gait; the manual progress below only checks the pose formula.
+    stride.update(player, .3);
     // Independently calculated from vanilla's .6662 limb phase, 1:1.4 arm/leg
     // amplitudes and .05 arm bob at 20 ticks/sec, starting with neutral legs.
     for (const [progress, leftLeg, rightLeg, leftArm, rightArm, spread] of [
@@ -354,19 +364,135 @@ describe("CharacterCanvas", () => {
     expect(scheduledFrames.size).toBe(0);
   });
 
+  it("cross-fades the captured pose into the new animation on a mode change", async () => {
+    await render({ skinUrl: "skin.png", animation: "walk", headPointer: { x: 1, y: 1 }, label: "Preview" });
+    const viewer = viewers[0];
+    const player = viewer.playerObject;
+    for (let frame = 0; frame < 30; frame += 1) viewer.animation!.update(player, 1 / 60);
+    const captured = {
+      leg: player.skin.leftLeg.rotation.x,
+      headY: player.skin.head.rotation.y,
+    };
+    expect(Math.abs(captured.leg)).toBeGreaterThan(.05);
+    expect(captured.headY).toBeGreaterThan(.4);
+
+    await render({ skinUrl: "skin.png", animation: "run", headPointer: { x: 1, y: 1 }, label: "Preview" });
+    // The switch frame keeps the live skeleton instead of resetting it.
+    expect(player.skin.leftLeg.rotation.x).toBeCloseTo(captured.leg, 6);
+    expect(player.skin.head.rotation.y).toBeCloseTo(captured.headY, 6);
+
+    // 300 ms covers the 220 ms cross-fade and the 250 ms amplitude ramp. Sample
+    // once more with a zero delta: upstream evaluates the pose before it adds
+    // the frame delta, so this reads the pose at the final progress.
+    for (let frame = 0; frame < 18; frame += 1) viewer.animation!.update(player, 1 / 60);
+    viewer.animation!.update(player, 0);
+    const progress = viewer.animation!.progress;
+    expect(player.skin.leftLeg.rotation.x).toBeCloseTo(-Math.cos(progress * 20 * .6662 + Math.PI / 2) * 1.4, 6);
+    expect(player.skin.head.rotation.x).toBeCloseTo(0, 6);
+    expect(player.skin.head.rotation.y).toBeCloseTo(0, 6);
+  });
+
+  it("cross-fades idle into walk at launch start", async () => {
+    await render({ skinUrl: "skin.png", animation: "idle", headPointer: { x: 1, y: -1 }, label: "Preview" });
+    const viewer = viewers[0];
+    const player = viewer.playerObject;
+    for (let frame = 0; frame < 90; frame += 1) viewer.animation!.update(player, 1 / 60);
+    const tracked = { x: player.skin.head.rotation.x, y: player.skin.head.rotation.y };
+    expect(tracked.x).toBeCloseTo(-.35, 2);
+    expect(tracked.y).toBeCloseTo(.55, 2);
+
+    await render({ skinUrl: "skin.png", animation: "walk", headPointer: { x: 1, y: -1 }, label: "Preview" });
+    expect(player.skin.head.rotation.x).toBeCloseTo(tracked.x, 6);
+    expect(player.skin.head.rotation.y).toBeCloseTo(tracked.y, 6);
+    for (let frame = 0; frame < 15; frame += 1) viewer.animation!.update(player, 1 / 60);
+    // The walk keeps tracking the same pointer through the blend.
+    expect(player.skin.head.rotation.y).toBeGreaterThan(.4);
+  });
+
+  it("eases the run speed toward the world's slow motion and ramps the stride in", async () => {
+    await render({ skinUrl: "skin.png", animation: "run", tieRunToWorld: true, label: "Preview" });
+    const viewer = viewers[0];
+    const player = viewer.playerObject;
+    expect(viewer.animation!.speed).toBe(1);
+
+    // 100 ms: the stride grows from 0 over 250 ms and the speed has started easing.
+    viewer.animation!.update(player, .1);
+    viewer.animation!.update(player, 0);
+    const progress = viewer.animation!.progress;
+    expect(viewer.animation!.speed).toBeLessThan(1);
+    expect(viewer.animation!.speed).toBeGreaterThan(.85);
+    expect(player.skin.leftLeg.rotation.x).toBeCloseTo(
+      -Math.cos(progress * 20 * .6662 + Math.PI / 2) * 1.4 * .352, 6);
+
+    // The 250 ms amplitude ramp is complete; only the world-matched speed eases.
+    viewer.animation!.update(player, .2);
+    viewer.animation!.update(player, 0);
+    const ramped = viewer.animation!.progress;
+    expect(player.skin.leftLeg.rotation.x).toBeCloseTo(
+      -Math.cos(ramped * 20 * .6662 + Math.PI / 2) * 1.4, 6);
+
+    // 95% of the slow-motion change lands at MOTION.world.settleMs (1250 ms).
+    for (let frame = 0; frame < 48; frame += 1) viewer.animation!.update(player, .02);
+    expect(viewer.animation!.speed).toBeLessThan(.45);
+    expect(viewer.animation!.speed).toBeGreaterThan(.39);
+    for (let frame = 0; frame < 100; frame += 1) viewer.animation!.update(player, .02);
+    expect(viewer.animation!.speed).toBeCloseTo(.4, 2);
+  });
+
+  it("blends the running pose to idle for 300 ms before pausing at rest", async () => {
+    await render({ skinUrl: "skin.png", animation: "walk", label: "Preview" });
+    const viewer = viewers[0];
+    const player = viewer.playerObject;
+    for (let frame = 0; frame < 30; frame += 1) viewer.animation!.update(player, 1 / 60);
+    const runningPose = player.skin.leftLeg.rotation.x;
+    expect(Math.abs(runningPose)).toBeGreaterThan(.05);
+
+    await render({ skinUrl: "skin.png", animation: "idle", paused: true, label: "Preview" });
+    // The app requested pause, but the rest blend is still on screen.
+    expect(viewer.renderPaused).toBe(false);
+    expect(player.skin.leftLeg.rotation.x).toBeCloseTo(runningPose, 6);
+    for (let frame = 0; frame < 17; frame += 1) viewer.animation!.update(player, 1 / 60);
+    expect(viewer.renderPaused).toBe(false);
+    await act(async () => {
+      viewer.animation!.update(player, 1 / 60);
+      await Promise.resolve();
+    });
+    expect(viewer.renderPaused).toBe(true);
+    expect(player.skin.leftLeg.rotation.x).toBeCloseTo(0, 6);
+    expect(scheduledFrames.size).toBe(0);
+  });
+
   it("keeps the same grounded pose across different frame partitions at equal elapsed time", async () => {
+    const samples: { progress: number; leftLeg: number; rightLeg: number; leftArm: number; rightArm: number }[] = [];
     for (const intervals of [[150], [25, 25, 50, 50]]) {
-      await render({ skinUrl: "skin.png", animation: "idle", label: "Preview" });
+      act(() => root.unmount());
+      container.remove();
+      container = document.createElement("div");
+      document.body.append(container);
+      root = createRoot(container);
       await render({ skinUrl: "skin.png", animation: "run", label: "Preview" });
-      const viewer = viewers[0];
+      const viewer = viewers.at(-1)!;
       advanceFrame(0);
       for (const interval of intervals) advanceFrame(interval);
       // Upstream evaluates the pose before adding delta; sample the resulting progress.
       advanceFrame(0);
-      expect(viewer.animation!.progress).toBeCloseTo(0.15);
-      expect(viewer.playerObject.skin.leftLeg.rotation.x).toBeCloseTo(1.2738307975);
-      expect(viewer.playerObject.skin.rightLeg.rotation.x).toBeCloseTo(-1.2738307975);
-      expect(viewer.playerObject.skin.leftArm.rotation.x).toBeCloseTo(-.9198616060);
+      samples.push({
+        progress: viewer.animation!.progress,
+        leftLeg: viewer.playerObject.skin.leftLeg.rotation.x,
+        rightLeg: viewer.playerObject.skin.rightLeg.rotation.x,
+        leftArm: viewer.playerObject.skin.leftArm.rotation.x,
+        rightArm: viewer.playerObject.skin.rightArm.rotation.x,
+      });
+    }
+    // This run is not tied to the world, so equal elapsed time lands on the
+    // same progress whatever the frame partition. The 250 ms amplitude ramp
+    // is half done at 150 ms, so the pose carries that gain.
+    const gain = .6 * .6 * (3 - 2 * .6); // smoothstep(150 / 250)
+    for (const sample of samples) {
+      expect(sample.progress).toBeCloseTo(.15, 6);
+      expect(sample.leftLeg).toBeCloseTo(-Math.cos(sample.progress * 20 * .6662 + Math.PI / 2) * 1.4 * gain, 6);
+      expect(sample.rightLeg).toBeCloseTo(-sample.leftLeg, 6);
+      expect(sample.leftArm).toBeCloseTo(-sample.rightArm, 6);
     }
   });
 
@@ -390,7 +516,8 @@ describe("CharacterCanvas", () => {
     advanceFrame(0);
     advanceFrame(100);
     advanceFrame(50);
-    expect(stride.progress).toBeCloseTo(0.15);
+    const played = stride.progress;
+    expect(played).toBeCloseTo(.15);
 
     await render({ skinUrl: "skin.png", animation: "run", paused: true, label: "Preview" });
     expect(scheduledFrames.size).toBe(0);
@@ -398,28 +525,40 @@ describe("CharacterCanvas", () => {
     await render({ skinUrl: "skin.png", animation: "run", paused: false, label: "Preview" });
     advanceFrame(0);
     expect(viewer.animation).toBe(stride);
-    expect(stride.progress).toBeCloseTo(0.15);
+    expect(stride.progress).toBeCloseTo(played, 6);
     advanceFrame(100);
-    expect(stride.progress).toBeCloseTo(0.25);
+    expect(stride.progress).toBeCloseTo(.25);
   });
 
   it("clears running joint offsets when repeatedly switching to walking and idle", async () => {
     for (let repeat = 0; repeat < 3; repeat += 1) {
       await render({ skinUrl: "skin.png", animation: "run", label: "Preview" });
       const viewer = viewers[0];
+      // From the second repeat on, the previous mode is idle. Let the 220 ms
+      // idle -> run pose blend land before sampling: sampling mid-blend would
+      // carry a residual idle head pitch into the run pose, and the next mode
+      // switch would legitimately hold that captured pose instead of neutral.
+      viewer.animation!.update(viewer.playerObject, .24);
       viewer.animation!.update(viewer.playerObject, 0.1);
       viewer.animation!.update(viewer.playerObject, 0);
-      expect(Math.abs(viewer.playerObject.skin.leftLeg.rotation.x)).toBeGreaterThan(.1);
+      const runPose = viewer.playerObject.skin.leftLeg.rotation.x;
+      expect(Math.abs(runPose)).toBeGreaterThan(.1);
       await render({ skinUrl: "skin.png", animation: "walk", label: "Preview" });
       expect(viewer.animation).toBeInstanceOf(WalkingAnimation);
       expect(viewer.animation!.progress).toBe(0);
+      // A mode switch now holds the old pose for the 220 ms cross-fade instead
+      // of snapping the skeleton to neutral.
+      expect(viewer.playerObject.skin.leftLeg.rotation.x).toBeCloseTo(runPose, 6);
       expect(viewer.playerObject.position.length()).toBe(0);
       expect(viewer.playerObject.rotation.x).toBe(0);
       expect(viewer.playerObject.rotation.z).toBe(0);
       expect(viewer.playerObject.skin.head.rotation.x).toBe(0);
+      // Let the walk blend land, then the 300 ms rest blend returns to neutral.
+      for (let frame = 0; frame < 14; frame += 1) viewer.animation!.update(viewer.playerObject, 1 / 60);
       await render({ skinUrl: "skin.png", animation: "idle", label: "Preview" });
-      expect(viewer.playerObject.skin.leftLeg.rotation.x).toBe(0);
-      expect(viewer.playerObject.skin.rightLeg.rotation.x).toBe(0);
+      for (let frame = 0; frame < 18; frame += 1) viewer.animation!.update(viewer.playerObject, 1 / 60);
+      expect(viewer.playerObject.skin.leftLeg.rotation.x).toBeCloseTo(0, 6);
+      expect(viewer.playerObject.skin.rightLeg.rotation.x).toBeCloseTo(0, 6);
       expect(viewer.playerObject.position.length()).toBe(0);
     }
   });
@@ -437,13 +576,13 @@ describe("CharacterCanvas", () => {
     await render({ skinUrl: "skin.png", animation, paused: true, label: "Preview" });
     expect(viewer.renderPaused).toBe(true);
     expect(viewer.animation).toBe(stride);
-    expect(viewer.animation?.progress).toBe(0.125);
+    expect(viewer.animation?.progress).toBeCloseTo(0.125);
 
     await render({ skinUrl: "skin.png", animation, paused: false, label: "Preview" });
     expect(viewer.renderPaused).toBe(false);
     expect(viewer.animation).toBe(stride);
     viewer.animation!.update(player, 0.125);
-    expect(viewer.animation?.progress).toBe(0.25);
+    expect(viewer.animation?.progress).toBeCloseTo(0.25);
     expect(player.skin.leftLeg.rotation.x).not.toBe(legRotation);
   });
 

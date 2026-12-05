@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { FunctionAnimation, IdleAnimation, WalkingAnimation, SkinViewer as WebGLSkinViewer } from "skinview3d";
+import { FunctionAnimation, IdleAnimation, WalkingAnimation, SkinViewer as WebGLSkinViewer, type PlayerObject } from "skinview3d";
 import type { BufferGeometry, Material, Object3D } from "three";
 import { CapeTextureLoader, SkinTextureLoader, type SkinModel } from "../../components/skinTexture";
+import { MOTION } from "../../design/motion";
 import { cn } from "../../lib/utils";
 import { stepHeadAnglesInto, type HeadAngles, type HeadPointer } from "./headTracking";
 import { applySkinLighting, type SkinLightingPreset } from "./lightingPresets";
@@ -12,6 +13,110 @@ export type CharacterAnimation = "idle" | "walk" | "run" | "none";
 
 const STILL_SAMPLE_SIZE = 32;
 const STILL_CAPTURE_RETRIES = 3;
+// A mode change cross-fades from the captured pose over 220 ms (MOTION.ease);
+// the rest wind-down to idle takes 300 ms and only then pauses rendering.
+const POSE_BLEND_MS = 220;
+const REST_BLEND_MS = 300;
+// groundedRun reaches full stride amplitude in 250 ms instead of starting at
+// full swing. The run then joins the world's slow motion, easing to ~.4.
+const RUN_AMPLITUDE_MS = 250;
+const RUN_SPEED_FLOOR = .4;
+
+interface JointPose { x: number; y: number; z: number }
+
+interface CharacterPose {
+  head: JointPose;
+  body: JointPose;
+  leftArm: JointPose;
+  rightArm: JointPose;
+  leftLeg: JointPose;
+  rightLeg: JointPose;
+  cape: JointPose;
+  position: JointPose;
+  rotation: JointPose;
+}
+
+function jointPose(node: { rotation: { x: number; y: number; z: number } }): JointPose {
+  return { x: node.rotation.x, y: node.rotation.y, z: node.rotation.z };
+}
+
+/** Capture every joint the character animations write, so a mode change can blend from it. */
+function capturePose(player: PlayerObject): CharacterPose {
+  return {
+    head: jointPose(player.skin.head),
+    body: jointPose(player.skin.body),
+    leftArm: jointPose(player.skin.leftArm),
+    rightArm: jointPose(player.skin.rightArm),
+    leftLeg: jointPose(player.skin.leftLeg),
+    rightLeg: jointPose(player.skin.rightLeg),
+    cape: jointPose(player.cape),
+    position: { x: player.position.x, y: player.position.y, z: player.position.z },
+    rotation: jointPose(player),
+  };
+}
+
+/** skinview3d's animation setter resets the skeleton; re-arm the same neutral base per frame. */
+function resetPose(player: PlayerObject) {
+  player.resetJoints();
+  player.position.set(0, 0, 0);
+  player.rotation.set(0, 0, 0);
+}
+
+function blendNumber(from: number, to: number, weight: number): number {
+  return from + (to - from) * weight;
+}
+
+function writeJoint(node: { rotation: { x: number; y: number; z: number } }, from: JointPose, to: JointPose, weight: number) {
+  node.rotation.x = blendNumber(from.x, to.x, weight);
+  node.rotation.y = blendNumber(from.y, to.y, weight);
+  node.rotation.z = blendNumber(from.z, to.z, weight);
+}
+
+function applyPoseBlend(player: PlayerObject, from: CharacterPose, to: CharacterPose, weight: number) {
+  writeJoint(player.skin.head, from.head, to.head, weight);
+  writeJoint(player.skin.body, from.body, to.body, weight);
+  writeJoint(player.skin.leftArm, from.leftArm, to.leftArm, weight);
+  writeJoint(player.skin.rightArm, from.rightArm, to.rightArm, weight);
+  writeJoint(player.skin.leftLeg, from.leftLeg, to.leftLeg, weight);
+  writeJoint(player.skin.rightLeg, from.rightLeg, to.rightLeg, weight);
+  writeJoint(player.cape, from.cape, to.cape, weight);
+  player.position.set(
+    blendNumber(from.position.x, to.position.x, weight),
+    blendNumber(from.position.y, to.position.y, weight),
+    blendNumber(from.position.z, to.position.z, weight),
+  );
+  player.rotation.set(
+    blendNumber(from.rotation.x, to.rotation.x, weight),
+    blendNumber(from.rotation.y, to.rotation.y, weight),
+    blendNumber(from.rotation.z, to.rotation.z, weight),
+  );
+}
+
+/** Evaluate a CSS cubic-bezier at x. The curve is monotone for MOTION.ease. */
+function cubicBezierEase(progress: number, [x1, y1, x2, y2]: readonly [number, number, number, number]): number {
+  const x = Math.min(1, Math.max(0, progress));
+  if (x === 0 || x === 1) return x;
+  const cx = 3 * x1;
+  const bx = 3 * (x2 - x1) - cx;
+  const ax = 1 - cx - bx;
+  const cy = 3 * y1;
+  const by = 3 * (y2 - y1) - cy;
+  const ay = 1 - cy - by;
+  const sample = (t: number, a: number, b: number, c: number) => ((a * t + b) * t + c) * t;
+  let low = 0;
+  let high = 1;
+  for (let step = 0; step < 12; step += 1) {
+    const mid = (low + high) / 2;
+    if (sample(mid, ax, bx, cx) < x) low = mid;
+    else high = mid;
+  }
+  return sample((low + high) / 2, ay, by, cy);
+}
+
+function smoothstep01(progress: number): number {
+  const t = Math.min(1, Math.max(0, progress));
+  return t * t * (3 - 2 * t);
+}
 
 /** True when a captured still has at least one painted pixel. A frame read
   before the character reached the drawing buffer is fully transparent. */
@@ -31,21 +136,24 @@ function stillShowsPixels(still: HTMLCanvasElement): boolean {
   return false;
 }
 
-function groundedRun() {
+function groundedRun(amplitude: { value: number }) {
   return new FunctionAnimation((player, progress) => {
     // Original grounded, empty-handed gait: phase .6662 per tick, arm/leg
     // amplitudes 1 and 1.4. A steady full stride advances at 20 ticks/second.
+    // The gain ramps the swing in without popping the legs to full stride.
     const ticks = progress * 20;
+    const gain = amplitude.value;
     const swing = Math.cos(ticks * .6662 + Math.PI / 2);
     const armBob = Math.sin(ticks * .067) * .05;
     const armSpread = Math.cos(ticks * .09) * .05 + .05;
-    player.skin.leftLeg.rotation.x = -swing * 1.4;
-    player.skin.rightLeg.rotation.x = swing * 1.4;
-    player.skin.leftArm.rotation.x = swing - armBob;
-    player.skin.rightArm.rotation.x = -swing + armBob;
+    player.skin.leftLeg.rotation.x = -swing * 1.4 * gain;
+    player.skin.rightLeg.rotation.x = swing * 1.4 * gain;
+    player.skin.leftArm.rotation.x = (swing - armBob) * gain;
+    player.skin.rightArm.rotation.x = (-swing + armBob) * gain;
     // skinview3d's up axis reverses the original model's outward z rotation.
-    player.skin.leftArm.rotation.z = armSpread;
-    player.skin.rightArm.rotation.z = -armSpread;
+    // Keep the neutral arm spread underneath the ramped swing.
+    player.skin.leftArm.rotation.z = .05 + (armSpread - .05) * gain;
+    player.skin.rightArm.rotation.z = -.05 - (armSpread - .05) * gain;
     // There is no world velocity to drive cape physics in a stationary preview.
     player.cape.rotation.x = Math.PI * .06 + Math.sin(progress * 2) * .01;
   });
@@ -89,6 +197,7 @@ export function CharacterCanvas({
   resetToken = 0,
   deferMs = 0,
   freeze = false,
+  tieRunToWorld = false,
   lighting = "celadon",
 }: {
   skinUrl?: string | null;
@@ -112,6 +221,9 @@ export function CharacterCanvas({
   /** Keep the last fully loaded frame as a plain 2D image and release the WebGL viewer.
     Used where the scene is static anyway (Lite / reduced motion), so no GPU context stays resident. */
   freeze?: boolean;
+  /** Ease a running stride toward the world's slow motion (Home hero). Skin
+    Workshop previews keep the full stride. */
+  tieRunToWorld?: boolean;
   /** Traditional stage lighting rig for Skin Workshop views. */
   lighting?: SkinLightingPreset;
 }) {
@@ -159,6 +271,21 @@ export function CharacterCanvas({
   const mode = reducedMotion ? "none" : animation;
   const shouldAutoRotate = autoRotate && interactive && !reducedMotion;
   const playbackPaused = paused || !visible || (mode === "none" && !shouldAutoRotate);
+  // The mode effect reads the live playback state without re-creating an
+  // animation when only a pause/visibility toggle changes.
+  const pausedRef = useRef(paused);
+  pausedRef.current = paused;
+  const visibleRef = useRef(visible);
+  visibleRef.current = visible;
+  const playbackPausedRef = useRef(playbackPaused);
+  playbackPausedRef.current = playbackPaused;
+  const tieRunToWorldRef = useRef(tieRunToWorld);
+  tieRunToWorldRef.current = tieRunToWorld;
+  const appliedModeRef = useRef<CharacterAnimation | null>(null);
+  const appliedViewerRef = useRef<WebGLSkinViewer | null>(null);
+  // True only while the app asked to pause but the 300 ms rest blend is still
+  // playing its final frames; rendering pauses when it lands.
+  const restBlendActiveRef = useRef(false);
 
   useEffect(() => {
     canvasRef.current?.setAttribute("aria-label", label);
@@ -431,20 +558,25 @@ export function CharacterCanvas({
 
   useEffect(() => {
     if (!viewer || viewer.disposed) return;
-    // Assigning animation resets the pose and clock; pause separately to retain the stride.
-    const next = mode === "walk" ? new WalkingAnimation() : mode === "run" ? groundedRun() : mode === "idle" ? new IdleAnimation() : null;
+    // A rebuilt viewer starts a fresh skeleton: there is no pose to blend from.
+    const previous = appliedViewerRef.current === viewer ? appliedModeRef.current : null;
+    appliedViewerRef.current = viewer;
+    appliedModeRef.current = mode;
+    restBlendActiveRef.current = false;
+
+    // Assigning animation resets the pose and clock; the wrapper below restores
+    // the captured pose on the first frame and cross-fades to the new output.
+    const runAmplitude = { value: 0 };
+    const next = mode === "walk" ? new WalkingAnimation() : mode === "run" ? groundedRun(runAmplitude) : mode === "idle" ? new IdleAnimation() : null;
     if (mode === "run" || mode === "none") {
       headAnglesRef.current.x = 0;
       headAnglesRef.current.y = 0;
     }
     if (next) {
+      const animation = next;
       let frameDelta = 0;
-      const baseUpdate = next.update.bind(next);
-      next.update = (player, deltaTime) => {
-        frameDelta = deltaTime;
-        baseUpdate(player, deltaTime);
-      };
-      next.addAnimation((player) => {
+      const baseUpdate = animation.update.bind(animation);
+      animation.addAnimation((player) => {
         const head = player.skin.head;
         if (mode === "run") {
           headAnglesRef.current.x = 0;
@@ -460,10 +592,65 @@ export function CharacterCanvas({
         head.rotation.x = angles.x;
         head.rotation.y = angles.y;
       });
+
+      const previousActive = previous !== null && previous !== "none" && previous !== mode;
+      const resting = mode === "idle" && (previous === "walk" || previous === "run");
+      // At rest the app requests paused=true in the same commit as the idle
+      // switch, so the blend is allowed to finish before rendering pauses.
+      const wantsRestPause = resting && pausedRef.current && visibleRef.current;
+      const poseBlend = previousActive && visibleRef.current && (!playbackPausedRef.current || wantsRestPause);
+      const fromPose = poseBlend ? capturePose(viewer.playerObject) : null;
+      const blendMs = resting ? REST_BLEND_MS : POSE_BLEND_MS;
+      let blendElapsed = 0;
+      let runElapsed = 0;
+      let blendDone = false;
+      if (wantsRestPause) {
+        restBlendActiveRef.current = true;
+        // The app asked to pause in this commit, but the rest blend still needs
+        // frames; the completion below pauses again once it has landed.
+        viewer.renderPaused = false;
+      }
+
+      animation.update = (player, deltaTime) => {
+        const delta = Number.isFinite(deltaTime) ? Math.max(0, deltaTime) : 0;
+        frameDelta = delta;
+        // skinview3d animations only write the joints they own. Sampling from
+        // a neutral base keeps untouched joints (e.g. idle legs) out of the
+        // target pose instead of letting the previous blend leak in.
+        resetPose(player);
+        if (mode === "run") {
+          // Keep approaching the floor after settleMs; that time only marks 95%.
+          runElapsed += delta * 1000;
+          runAmplitude.value = smoothstep01(runElapsed / RUN_AMPLITUDE_MS);
+          animation.speed = tieRunToWorldRef.current
+            ? 1 - (1 - RUN_SPEED_FLOOR) * (1 - Math.exp(-MOTION.world.settleRate * runElapsed / 1000))
+            : 1;
+        }
+        baseUpdate(player, deltaTime);
+        // Once the cross-fade lands, the target pose is already the output;
+        // only keep sampling while the blend is still moving.
+        if (!fromPose || blendDone) return;
+        const toPose = capturePose(player);
+        blendElapsed = Math.min(blendMs, blendElapsed + delta * 1000);
+        applyPoseBlend(player, fromPose, toPose, cubicBezierEase(blendElapsed / blendMs, MOTION.ease));
+        if (!blendDone && blendElapsed >= blendMs) {
+          blendDone = true;
+          if (wantsRestPause) {
+            restBlendActiveRef.current = false;
+            // draw() re-arms its animation frame after update() returns, so
+            // pause on the microtask: the last blended frame still reaches
+            // the screen and the next requested frame is cancelled.
+            queueMicrotask(() => {
+              if (!viewer.disposed && playbackPausedRef.current && visibleRef.current) viewer.renderPaused = true;
+            });
+          }
+        }
+      };
     }
     viewer.animation = next;
     // Show the selected mode immediately, including a static native frame in
-    // lite mode. A zero delta neither starts a clock nor advances the stride.
+    // lite mode. A zero delta keeps the pose at the blend origin (or at the
+    // new animation's first frame when there is nothing to blend from).
     next?.update(viewer.playerObject, 0);
     viewer.render();
   }, [viewer, mode]);
@@ -471,9 +658,10 @@ export function CharacterCanvas({
   useEffect(() => {
     if (!viewer || viewer.disposed) return;
     viewer.autoRotate = shouldAutoRotate;
-    viewer.renderPaused = playbackPaused;
+    // A rest blend owns the loop until its last frame; visibility still pauses it.
+    viewer.renderPaused = playbackPaused && !(restBlendActiveRef.current && visible);
     if (!viewer.renderPaused) viewer.render();
-  }, [viewer, shouldAutoRotate, playbackPaused]);
+  }, [viewer, shouldAutoRotate, playbackPaused, visible]);
 
   useEffect(() => {
     if (!viewer || viewer.disposed) return;

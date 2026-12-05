@@ -6,7 +6,19 @@ export const MOTION = {
   duration: { exit: .08, enter: .18, content: .14, slow: .24, themeWave: .24, highlight: 1.5, ambient: .45 },
   delay: { characterMs: 80, loadingMs: 150, cancelGuardMs: 250, characterIdleMs: 1500 },
   overture: { flashStrength: 1.1, decayMs: 450, maxMs: 1400 },
-  world: { frontStart: 30, thawMs: 1000, thawMinMs: 300, bandCells: 1.5 },
+  world: {
+    frontStart: 30, thawMs: 1000, thawMinMs: 300, bandCells: 1.5,
+    // The launch frontier eases 0 -> frontStart over this window before progress takes over.
+    frontGrowMs: 420,
+    // The running flash attacks over 90 ms, then decays with overture.decayMs.
+    flashAttackMs: 90,
+    // One settle vocabulary for exposure, bloom, runDim, timeScale and the crystal approach:
+    // exp rate 2.4/s, 95% landed at 1250 ms.
+    settleMs: 1250, settleRate: 2.4,
+    // One charge breath matches the console's starting dots pulse, and repeats slowly while
+    // the JVM boots so the world never freezes through a long start.
+    startingBreathMs: 1200,
+  },
   intro: {
     // The word forms by 540 ms, one light sweep runs to 900 ms, the dots leave by 1220 ms, and the
     // world rises only once the last dots are in their final fade. Launch is ready at about 1.4 s.

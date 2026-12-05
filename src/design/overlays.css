@@ -28,6 +28,13 @@
   opacity: 1;
   transform: none;
 }
+/* Toasts land around focal moments. A calm 240 ms ease-out rise reads as part of
+   the scene; the front-loaded spring reads as a pop. Tiers come from the tokens
+   (fade keeps 240 ms, reduced motion zeroes it). */
+.vx-toast-host .vx-overlay-motion[data-present="true"] {
+  --duration-overlay: var(--duration-slow);
+  --ease-overlay: var(--ease-out);
+}
 @starting-style {
   .vx-overlay-motion:is([open], [data-present="true"]),
   .vx-anchored-popup[data-present="true"] > .vx-overlay-motion {

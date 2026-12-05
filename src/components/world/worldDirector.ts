@@ -46,8 +46,27 @@ function easeInOut(t: number): number {
   return cubicBezierY(t, x1, y1, x2, y2);
 }
 
+function easeOut(t: number): number {
+  const [x1, y1, x2, y2] = MOTION.ease;
+  return cubicBezierY(t, x1, y1, x2, y2);
+}
+
+function smoothstep(edge0: number, edge1: number, value: number): number {
+  const t = Math.max(0, Math.min(1, (value - edge0) / Math.max(1e-9, edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
+
+// One visual clock accumulates at most one 30 Hz step. A paused tab or a main-thread
+// stall therefore freezes the transition instead of fast-forwarding every approach,
+// thaw and phase envelope in a single frame (C8b / real exit).
+const VISUAL_STEP_SECONDS = 1 / 30;
+const RUNNING_FILL_MS = 600;
+
 export interface WorldInputs {
-  phase: WorldPhase; fraction: number | null; page: WorldPage; scene: WorldSceneId; material: WorldMaterial; scenic?: boolean;
+  phase: WorldPhase; fraction: number | null; page: WorldPage; scene: WorldSceneId; material: WorldMaterial;
+  scenic?: boolean;
+  /** Download finished, JVM booting: the world holds its frontier and breathes. */
+  starting?: boolean;
 }
 export interface CameraOffset {
   dolly?: number;
@@ -56,7 +75,8 @@ export interface WorldFrame {
   page: WorldPage; flash: number; paperInk: number; pointGain: number; home: number;
   eye: Vec3; at: Vec3; fov: number; profile: number; mask: number; lat: number; island: number;
   exposure: number; fogD: number; bloom: number; horizon: number; runDim: number; dim: number;
-  front: number; frontMax: number; cry: number; thaw: number; charge: number; timeScale: number; simTime: number; ring: number;
+  front: number; frontMax: number; cry: number; thaw: number; charge: number; timeScale: number; simTime: number;
+  ring: number; ringAmp: number;
   morph: { start: number; dur: number; toWord: boolean; fromWord: boolean; transit: number };
   glyph: WorldGlyphFrame;
   introTime: number; introActive: boolean; settled: boolean; active: boolean;
@@ -115,12 +135,13 @@ export function createWorldDirector(initial: WorldInputs): WorldDirector {
     flash: 0,
     front: inputs.phase === "preparing" ? FRONT_START : 0,
     frontMax,
-    cry: 0,
+    cry: inputs.phase === "preparing" ? FRONT_START : 0,
     thaw: 0,
-    charge: 0,
+    charge: inputs.phase === "preparing" ? 1 : 0,
     timeScale: 1,
     simTime: 0,
-    ring: 0,
+    ring: inputs.phase === "preparing" ? FRONT_START : 0,
+    ringAmp: inputs.phase === "preparing" ? 1 : 0,
     morph: { start: -1, dur: .001, toWord: false, fromWord: false, transit: 0 },
     glyph: { ...IDLE_GLYPH_FRAME },
     introTime: 0,
@@ -128,12 +149,19 @@ export function createWorldDirector(initial: WorldInputs): WorldDirector {
     settled: false,
     active: false,
   };
+  // The director runs on a visual clock, not wall time. Phase timestamps are seeded on the
+  // first step that observes the new phase, exactly like retreatAt already was (C8a/C8b).
   let clock: number | null = null;
   let preparationTarget = inputs.phase === "preparing" ? FRONT_START : 0;
+  let prepAt: number | null = null;
+  // Simulation time when the frontier started growing: the growth envelope runs on the
+  // capped frame clock, so a stall at the click cannot swallow half of it in one frame.
+  let prepSim: number | null = null;
   let runningAt: number | null = null;
-  let flashAt: number | null = null, flashPending = false;
+  let startingAt: number | null = null;
+  let flashAt: number | null = null, flashPending = false, ringPending = false;
   let runningFrom = 0;
-  let retreatAt: number | null = null, retreatFrom = 0, retreatStart = 0;
+  let retreatAt: number | null = null, retreatFrom = 0, retreatStart = 0, retreatCharge = 0;
   let push = 0;
   let lastInteraction = -Infinity;
   let compositionAt = -Infinity;
@@ -224,13 +252,16 @@ export function createWorldDirector(initial: WorldInputs): WorldDirector {
     },
     triggerGlyph(family, now) {
       if (inputs.page !== "home" || inputs.phase !== "idle" || inputs.material !== "lattice" || inputs.scenic) return false;
-      const effectiveNow = now !== undefined && Number.isFinite(now) ? Math.max(clock ?? now, now) : (clock ?? 0);
-      if (effectiveNow - lastGlyphTriggerAt < GLYPH_TIMING.cooldownMs) return false;
-      lastGlyphTriggerAt = effectiveNow;
+      const requestNow = now !== undefined && Number.isFinite(now) ? Math.max(clock ?? now, now) : (clock ?? 0);
+      if (requestNow - lastGlyphTriggerAt < GLYPH_TIMING.cooldownMs) return false;
+      lastGlyphTriggerAt = requestNow;
       glyphSeq += 1;
       glyphFamily = family;
       glyphPhase = "gather";
-      glyphStartedAt = now !== undefined && Number.isFinite(now) ? effectiveNow : clock;
+      // The lifecycle runs on the visual clock; it freezes with the world rather than
+      // finishing behind a pause. Before the first step there is no visual time yet, so the
+      // request's own monotonic timestamp seeds the flight instead of being discarded.
+      glyphStartedAt = clock ?? (now !== undefined && Number.isFinite(now) ? Math.max(0, now) : 0);
       glyphInterruptAt = null;
       glyphInterruptGlow = 1;
       syncGlyphFrame(0);
@@ -253,13 +284,24 @@ export function createWorldDirector(initial: WorldInputs): WorldDirector {
       frame.eye = cameraEye.map((value, index) => value + (cameraAt[index] - value) * push * .09 * (index === 1 ? .4 : 1)) as Vec3;
       frame.at = [...cameraAt];
       if (inputs.phase === "preparing") {
-        if (inputs.fraction !== null && Number.isFinite(inputs.fraction)) preparationTarget = Math.max(preparationTarget, progressRadius(inputs.fraction, frontMax));
+        // The static tier and an initial preparing state resolve immediately to the island
+        // frontier, including when the total is unknown.
+        const reached = inputs.fraction !== null && Number.isFinite(inputs.fraction)
+          ? progressRadius(inputs.fraction, frontMax) : FRONT_START;
+        preparationTarget = Math.max(preparationTarget, FRONT_START, reached);
         frame.front = preparationTarget; frame.cry = preparationTarget;
       } else { frame.front = inputs.phase === "running" ? frontMax : 0; frame.cry = frame.front; }
       frame.thaw = 0;
-      if (inputs.phase === "idle") { retreatAt = clock; retreatFrom = 0; retreatStart = 0; }
+      if (inputs.phase === "idle") { retreatAt = clock; retreatFrom = 0; retreatStart = 0; retreatCharge = 0; }
+      prepAt = inputs.phase === "preparing" ? clock : null;
+      prepSim = null;
+      runningAt = inputs.phase === "running" ? clock : null;
+      runningFrom = frame.front;
+      ringPending = false;
+      startingAt = null;
       frame.frontMax = frontMax;
       frame.ring = inputs.phase === "preparing" ? frame.front : 0;
+      frame.ringAmp = inputs.phase === "preparing" ? 1 : 0;
       frame.charge = inputs.phase === "preparing" ? 1 : 0;
       frame.timeScale = inputs.phase === "running" ? .12 : 1;
       frame.active = false; frame.settled = inputs.phase === "running";
@@ -274,28 +316,51 @@ export function createWorldDirector(initial: WorldInputs): WorldDirector {
         retreatAt = null;
         retreatFrom = frame.cry;
         retreatStart = Math.max(0, Math.min(retreatFrom, frame.island));
+        retreatCharge = Math.max(0, Math.min(1, frame.charge));
         frame.thaw = retreatFrom > 0 ? retreatStart : 0;
+        // Keep the current amplitude: a settled running ring is at 0, so the thaw
+        // edge lights up over the first frames instead of popping on at the commit.
+        if (retreatFrom > 0) frame.ring = frame.thaw;
       } else if (next.phase !== "idle") {
         retreatAt = null;
         retreatFrom = 0;
         retreatStart = 0;
+        retreatCharge = 0;
         frame.thaw = 0;
       }
       if (next.phase === "preparing" && inputs.phase !== "preparing") {
-        preparationTarget = FRONT_START;
-        frame.front = FRONT_START;
-        frame.cry = FRONT_START;
+        // The frontier grows from where the world stands (0 from idle) over frontGrowMs;
+        // nothing is seeded at FRONT_START, so no crystallised disk pops on the commit.
+        prepAt = null;
+        prepSim = null;
+        preparationTarget = Math.max(frame.front, 0);
+        startingAt = null;
         frame.thaw = 0;
-        frame.charge = 0;
-      } else if (next.phase !== "preparing") preparationTarget = 0;
+        if (inputs.phase === "idle") frame.charge = 0;
+        frame.ring = frame.front;
+        frame.ringAmp = 1;
+      } else if (next.phase !== "preparing") {
+        preparationTarget = 0;
+        prepAt = null;
+        prepSim = null;
+        startingAt = null;
+      }
       if (next.phase === "running" && inputs.phase !== "running") {
-        runningAt = clock;
+        // runningAt, the flash and the ring hold are all seeded on the first step after
+        // the commit, on the same visual frame as the rest of the transition.
+        runningAt = null;
         runningFrom = frame.front;
         frame.thaw = 0;
-        if (inputs.phase === "preparing" && next.page === "home") {
-          flashAt = clock; flashPending = clock === null;
+        frame.ring = frame.front;
+        ringPending = inputs.phase === "preparing" && next.page === "home";
+        if (ringPending) {
+          frame.ringAmp = 1;
+          flashPending = true;
+        } else {
+          frame.ringAmp = 0;
+          flashAt = null; flashPending = false; frame.flash = 0;
         }
-      } else if (next.phase !== "running") runningAt = null;
+      } else if (next.phase !== "running") { runningAt = null; ringPending = false; }
       if (next.phase !== "running" || next.page !== "home") { flashAt = null; flashPending = false; frame.flash = 0; }
       if (compositionChanged) {
         // Page transitions release the field with a sweep; in-place appearance
@@ -318,23 +383,26 @@ export function createWorldDirector(initial: WorldInputs): WorldDirector {
     replayIntro() {},
     endIntro,
     noteInteraction(now) {
-      if (inputs.phase !== "running" && Number.isFinite(now)) lastInteraction = Math.max(clock ?? now, now);
+      if (inputs.phase === "running") return;
+      lastInteraction = clock ?? (Number.isFinite(now) ? now : 0);
     },
     step(dtSeconds, now) {
       const dt = Number.isFinite(dtSeconds) ? Math.max(0, Math.min(.05, dtSeconds)) : 0;
-      const previousClock = clock;
-      clock = Number.isFinite(now) ? Math.max(clock ?? now, now) : (clock ?? 0) + dt * 1000;
-      const statusDt = previousClock === null ? dt : Math.max(0, (clock - previousClock) / 1000);
+      const visualDt = Math.min(dt, VISUAL_STEP_SECONDS);
+      if (clock === null) clock = Number.isFinite(now) ? Math.max(0, now) : 0;
+      else clock += visualDt * 1000;
       if (flashPending) { flashAt = clock; flashPending = false; }
       const flashElapsed = flashAt === null ? Infinity : clock - flashAt;
       frame.flash = flashElapsed < MOTION.overture.maxMs - 1e-6
-        ? MOTION.overture.flashStrength * Math.exp(-flashElapsed / MOTION.overture.decayMs) : 0;
+        ? MOTION.overture.flashStrength * smoothstep(0, MOTION.world.flashAttackMs, flashElapsed)
+          * Math.exp(-Math.max(0, flashElapsed - MOTION.world.flashAttackMs) / MOTION.overture.decayMs)
+        : 0;
       if (pendingComposition) { compositionAt = clock; pendingComposition = false; }
       const target = sceneValues(inputs);
       if (inputs.phase === "running") { target.exposure = .3; target.bloom = .1; target.runDim = .3; }
-      // Material and exposure follow wall time; only particle physics and the
-      // camera integrator retain the stall cap below.
-      const amount = 1 - Math.exp(-statusDt * 2.4);
+      // One settle vocabulary for every scalar on the visual clock, so a stall or a paused
+      // stretch never fast-forwards the world (C8b).
+      const amount = 1 - Math.exp(-visualDt * MOTION.world.settleRate);
       for (const key of scalarKeys) frame[key] = approach(frame[key], target[key], amount);
       const baseEye = applyDolly(target.eye, target.at, cameraDolly);
       const orbiting = Boolean(inputs.scenic) && inputs.phase === "idle" && inputs.page === "home";
@@ -347,25 +415,56 @@ export function createWorldDirector(initial: WorldInputs): WorldDirector {
       push = approach(push, inputs.phase === "preparing" ? 1 : 0, 1 - Math.exp(-dt * 1.3));
       frame.eye = cameraEye.map((value, index) => value + (cameraAt[index] - value) * push * .09 * (index === 1 ? .4 : 1)) as Vec3;
       frame.at = [...cameraAt];
-      frame.timeScale = inputs.phase === "running" ? .12 : 1;
+      frame.timeScale = approach(frame.timeScale, inputs.phase === "running" ? .12 : 1, amount);
       frame.simTime += dt;
       frame.frontMax = frontMax;
       if (inputs.phase === "preparing") {
+        prepAt ??= clock;
+        prepSim ??= frame.simTime;
         const fraction = inputs.fraction;
-        const reached = fraction !== null && Number.isFinite(fraction)
-          ? progressRadius(fraction, frontMax)
-          : Math.min(progressRadius(.15, frontMax), preparationTarget + (frontMax - FRONT_START) * .02 * statusDt);
+        let reached: number;
+        if (inputs.starting) reached = frontMax;
+        else if (fraction !== null && Number.isFinite(fraction)) reached = progressRadius(fraction, frontMax);
+        else reached = Math.min(progressRadius(.15, frontMax), preparationTarget + (frontMax - FRONT_START) * .02 * visualDt);
         preparationTarget = Math.max(preparationTarget, reached);
-        frame.front = approach(frame.front, preparationTarget, 1 - Math.exp(-statusDt * 2.4));
+        const growElapsed = Math.max(0, (frame.simTime - prepSim) * 1000);
+        const growing = growElapsed < MOTION.world.frontGrowMs - 1e-6;
+        // The envelope is applied after the approach, so the frontier really reaches FRONT_START
+        // on frontGrowMs. It eases in and out: the front-loaded ease-out put half the island
+        // down in the first frames and read as a pop.
+        const envelope = FRONT_START * easeInOut(Math.min(1, growElapsed / MOTION.world.frontGrowMs));
+        const approachTarget = growing ? Math.max(frame.front, Math.min(preparationTarget, envelope)) : preparationTarget;
+        frame.front = approach(frame.front, approachTarget, amount);
+        if (growing) frame.front = Math.max(frame.front, envelope);
+        // The envelope lands exactly on the island once it has run its course.
+        else frame.front = Math.max(frame.front, Math.min(preparationTarget, FRONT_START));
         frame.cry = Math.max(frame.cry, frame.front);
         frame.thaw = 0;
+        frame.ring = frame.front;
+        frame.ringAmp = approach(frame.ringAmp, 1, 1 - Math.exp(-visualDt * 8));
+        if (inputs.starting) {
+          startingAt ??= clock;
+          const period = Math.max(1, MOTION.world.startingBreathMs);
+          const cycle = (Math.max(0, clock - startingAt) % period) / period;
+          const rising = cycle <= .5;
+          const eased = easeInOut(rising ? cycle * 2 : (cycle - .5) * 2);
+          frame.charge = rising ? 1 - .45 * eased : .55 + .45 * eased;
+        } else {
+          startingAt = null;
+          frame.charge = Math.min(1, frame.charge + visualDt * 2);
+        }
       } else if (inputs.phase === "running") {
         runningAt ??= clock;
-        const elapsed = clock - runningAt;
-        const fraction = elapsed >= 600 - 1e-6 ? 1 : Math.max(0, elapsed / 600);
+        const elapsed = Math.max(0, clock - runningAt);
+        const fraction = elapsed >= RUNNING_FILL_MS - 1e-6 ? 1 : elapsed / RUNNING_FILL_MS;
         frame.front = runningFrom + (frontMax - runningFrom) * fraction;
         frame.cry = Math.max(frame.cry, frame.front);
         frame.thaw = 0;
+        // A launched world holds the lit band at the frontier it reached and lets it dissolve
+        // with the flash; a direct or already-running world has no ring at all.
+        frame.ring = ringPending ? runningFrom : 0;
+        frame.ringAmp = ringPending ? 1 - smoothstep(0, MOTION.overture.decayMs, elapsed) : 0;
+        frame.charge = Math.max(0, frame.charge - visualDt * .5);
       } else {
         if (retreatFrom > 0) {
           retreatAt ??= clock;
@@ -373,22 +472,35 @@ export function createWorldDirector(initial: WorldInputs): WorldDirector {
           const p = (clock - retreatAt) >= duration - 1e-6 ? 1 : Math.max(0, (clock - retreatAt) / duration);
           if (p >= 1) {
             retreatFrom = 0;
+            retreatCharge = 0;
             frame.cry = 0;
             frame.thaw = 0;
             frame.front = 0;
+            frame.ring = 0;
+            frame.ringAmp = 0;
+            frame.charge = 0;
           } else {
+            // The ring rides the thaw edge and fades with the same eased p, so the melt has a
+            // lit edge in both themes and neither the band nor the charge cuts at the end.
+            const eased = easeInOut(p);
             frame.cry = retreatFrom;
-            frame.thaw = retreatStart + (retreatFrom - retreatStart) * easeInOut(p);
+            frame.thaw = retreatStart + (retreatFrom - retreatStart) * eased;
+            frame.ring = frame.thaw;
+            // The edge lights up over the first ~100 ms when the exit starts from a settled
+            // running ring, then rides the thaw down with the same eased p.
+            frame.ringAmp = approach(frame.ringAmp, 1 - eased, 1 - Math.exp(-visualDt * 12));
+            frame.charge = retreatCharge * (1 - eased);
           }
         } else {
+          retreatCharge = 0;
           frame.cry = 0;
           frame.thaw = 0;
           frame.front = 0;
+          frame.ring = 0;
+          frame.ringAmp = 0;
+          frame.charge = 0;
         }
       }
-      frame.charge = inputs.phase === "preparing" ? Math.min(1, frame.charge + dt * 2)
-        : Math.max(0, frame.charge - dt * (inputs.phase === "running" ? .5 : 1.2));
-      frame.ring = inputs.phase === "preparing" ? frame.front : 0;
       if (glyphPhase !== "idle") {
         if (glyphPhase === "interrupt") {
           glyphInterruptAt ??= clock;
@@ -415,11 +527,19 @@ export function createWorldDirector(initial: WorldInputs): WorldDirector {
         }
       }
       frame.settled = inputs.phase === "running" && frame.front === frontMax &&
-        Math.abs(frame.exposure - .3) < .001 && Math.abs(frame.bloom - .1) < .001 && Math.abs(frame.runDim - .3) < .001 && frame.charge === 0 && frame.flash === 0;
+        Math.abs(frame.exposure - .3) < .001 && Math.abs(frame.bloom - .1) < .001 && Math.abs(frame.runDim - .3) < .001 &&
+        Math.abs(frame.timeScale - .12) < .001 && frame.charge === 0 && frame.flash === 0 && frame.ringAmp === 0;
+      // The transition is still moving while any settle scalar or the camera push approaches
+      // its target; wake/frame activity must not end before the world has landed.
+      const scalarSettling = scalarKeys.some(key => Math.abs(frame[key] - target[key]) > .001)
+        || Math.abs(frame.timeScale - (inputs.phase === "running" ? .12 : 1)) > .001
+        || Math.abs(push - (inputs.phase === "preparing" ? 1 : 0)) > .001;
       frame.active = inputs.phase === "running" ? !frame.settled :
         orbiting ||
+        scalarSettling ||
         frame.glyph.active ||
         frame.cry > 0 ||
+        frame.ringAmp > 0 || frame.charge > 0 ||
         eyeSprings.some(isMoving) || atSprings.some(isMoving) ||
         clock - compositionAt < 2000 || clock - lastInteraction < 1000;
       return snapshot();

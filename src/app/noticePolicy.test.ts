@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { noticeVisible } from "./noticePolicy";
 
 describe("noticeVisible", () => {
-  it("suppresses launch, stop, and normal/requested exit notices on Home", () => {
+  it("suppresses launch, stop, cancel, and normal/requested exit notices on Home", () => {
     expect(noticeVisible("game.launched", undefined, "home")).toBe(false);
     expect(noticeVisible("game.launchedNamed", { name: "1.21.1" }, "home")).toBe(false);
     expect(noticeVisible("game.stopped", undefined, "home")).toBe(false);
@@ -11,13 +11,16 @@ describe("noticeVisible", () => {
     expect(noticeVisible("game.exitedNamed", { name: "1.21.1", code: 0 }, "home")).toBe(false);
     expect(noticeVisible("game.exitedNamed", { name: "1.21.1", code: 1, requestedStop: true }, "home")).toBe(false);
     expect(noticeVisible("game.exited", { code: "—" }, "home")).toBe(false);
+    // The home launch console shows the cancellation in place.
+    expect(noticeVisible("preparation.cancelRequested", undefined, "home")).toBe(false);
   });
 
-  it("shows launch, normal exit, and stop notices on non-home pages", () => {
+  it("shows launch, normal exit, stop, and cancel notices on non-home pages", () => {
     expect(noticeVisible("game.launched", undefined, "library")).toBe(true);
     expect(noticeVisible("game.launchedNamed", { name: "1.21.1" }, "downloads")).toBe(true);
     expect(noticeVisible("game.stopped", undefined, "library")).toBe(true);
     expect(noticeVisible("game.exitedNamed", { name: "1.21.1", code: 0 }, "settings")).toBe(true);
+    expect(noticeVisible("preparation.cancelRequested", undefined, "downloads")).toBe(true);
   });
 
   it("always shows crashes and unrequested non-zero exits on every page", () => {

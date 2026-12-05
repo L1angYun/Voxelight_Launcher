@@ -8,6 +8,7 @@ import { MOTION, resolveMotionTier, pageVariants, motionDuration, identityTransi
 
 type SpringTuning = { stiffness: number; damping: number };
 type MotionSprings = { identity: SpringTuning; section: SpringTuning; press: SpringTuning };
+type MotionWorld = { settleMs: number; settleRate: number };
 interface SpringTokenCurve {
   stiffness: number;
   sourceDamping: number;
@@ -24,10 +25,11 @@ interface SpringGenerator {
   TIMING_TOKEN_SOURCES: { token: string; path: string[]; scale: number; unit: string; calm?: boolean }[];
   readMotionSprings(source: string, filename?: string): MotionSprings;
   readMotionTimings(source: string, filename?: string): MotionTimings;
+  readMotionWorld(source: string, filename?: string): MotionWorld;
   computeSpringToken(spring: SpringTuning): SpringTokenCurve;
-  buildSpringTokenBlock(springs: MotionSprings, timings: MotionTimings): string;
+  buildSpringTokenBlock(springs: MotionSprings, timings: MotionTimings, world: MotionWorld): string;
   extractSpringTokenBlock(css: string): string;
-  checkSpringTokens(css: string, springs: MotionSprings, timings: MotionTimings): string[];
+  checkSpringTokens(css: string, springs: MotionSprings, timings: MotionTimings, world: MotionWorld): string[];
 }
 
 // The generator is a plain Node ESM build script without a declaration file.
@@ -107,7 +109,8 @@ describe("CSS ↔ TypeScript motion durations", () => {
     expect(Number(root.get("--overlay-scale"))).toBe(MOTION.overlay.scale);
     // Durations are written only by the generator: no hand-written duplicate outside it.
     const outside = tokensCss.replace(springEasing.extractSpringTokenBlock(tokensCss), "");
-    expect(outside).not.toMatch(/--(?:duration-(?:exit|fast|normal|slow|theme-wave|sweep|highlight|morph|ambient)|overlay-(?:offset|scale)[\w-]*)\s*:/);
+    expect(outside).not.toMatch(/--(?:duration-(?:exit|fast|normal|slow|theme-wave|sweep|highlight|morph|ambient|world)|overlay-(?:offset|scale)[\w-]*)\s*:/);
+    expect(outside).not.toMatch(/--ease-world\s*:/);
   });
 
   it("retires the menu enter/exit aliases in favour of the content and exit steps (DL-01)", () => {
@@ -138,6 +141,16 @@ describe("frontend motion policy", () => {
   it("centralizes notification dwell times and the free cursor radius", () => {
     expect(MOTION.toast).toMatchObject({ dwellMs: 5000, errorDwellMs: 11000 });
     expect(MOTION.cursor).toMatchObject({ radiusPx: 18 });
+  });
+  it("keeps one world settle vocabulary and the launch/starting world beats", () => {
+    expect(MOTION.world).toMatchObject({
+      frontGrowMs: 420, flashAttackMs: 90, settleMs: 1250, settleRate: 2.4,
+      startingBreathMs: 1200,
+    });
+    // The rate really is the 95% point the choreography quotes.
+    expect(Math.exp(-MOTION.world.settleRate * MOTION.world.settleMs / 1000)).toBeCloseTo(.05, 3);
+    // The console pulse and the world breath are one token in time.
+    expect(MOTION.launch.startingPulseMs).toBe(MOTION.world.startingBreathMs);
   });
   it("returns production durations and springs independently of the test runner", () => {
     for (const tier of ["full", "fade"] as const) {
@@ -187,7 +200,8 @@ describe("frontend motion policy", () => {
 describe("spring easing tokens", () => {
   const springs = springEasing.readMotionSprings(motionSource);
   const timings = springEasing.readMotionTimings(motionSource);
-  const block = springEasing.buildSpringTokenBlock(springs, timings);
+  const world = springEasing.readMotionWorld(motionSource);
+  const block = springEasing.buildSpringTokenBlock(springs, timings, world);
 
   it("reads the shared spring parameters straight from motion.ts", () => {
     expect(springs).toEqual({
@@ -198,15 +212,19 @@ describe("spring easing tokens", () => {
   });
 
   it("keeps tokens.css in lockstep with motion.ts", () => {
-    expect(springEasing.checkSpringTokens(tokensCss, springs, timings)).toEqual([]);
+    expect(springEasing.checkSpringTokens(tokensCss, springs, timings, world)).toEqual([]);
     expect(springEasing.extractSpringTokenBlock(tokensCss).replace(/\r\n/g, "\n")).toBe(block);
     const changed = { ...springs, identity: { ...springs.identity, stiffness: springs.identity.stiffness + 10 } };
-    expect(springEasing.checkSpringTokens(tokensCss, changed, timings)).not.toEqual([]);
-    expect(springEasing.buildSpringTokenBlock(changed, timings)).not.toBe(block);
+    expect(springEasing.checkSpringTokens(tokensCss, changed, timings, world)).not.toEqual([]);
+    expect(springEasing.buildSpringTokenBlock(changed, timings, world)).not.toBe(block);
     // A duration edited in MOTION fails the check until the block is regenerated.
     const slower = springEasing.readMotionTimings(motionSource.replace("exit: .08,", "exit: .09,"));
     expect(slower["duration-exit"]).toBe("90ms");
-    expect(springEasing.checkSpringTokens(tokensCss, springs, slower)).not.toEqual([]);
+    expect(springEasing.checkSpringTokens(tokensCss, springs, slower, world)).not.toEqual([]);
+    // The world settle constants are read from the same table as the springs.
+    const quicker = springEasing.readMotionWorld(motionSource.replace("settleRate: 2.4,", "settleRate: 2.6,"));
+    expect(quicker.settleRate).toBe(2.6);
+    expect(springEasing.checkSpringTokens(tokensCss, springs, timings, quicker)).not.toEqual([]);
   });
 
   it("reads every timing token straight from motion.ts", () => {
@@ -214,10 +232,33 @@ describe("spring easing tokens", () => {
       "duration-exit": "80ms", "duration-fast": "140ms", "duration-normal": "180ms", "duration-slow": "240ms",
       // The theme wave token carries the 240 ms the View Transition has run since it was calmed.
       "duration-theme-wave": "240ms", "duration-sweep": "360ms", "duration-highlight": "1500ms",
-      "duration-morph": "160ms", "duration-ambient": "450ms",
+      "duration-morph": "160ms", "duration-ambient": "450ms", "duration-world": "1250ms",
       "overlay-offset": "8px", "overlay-offset-menu": "4px", "overlay-scale": "0.98",
     });
     expect(Object.keys(timings)).toEqual(springEasing.TIMING_TOKEN_SOURCES.map(source => source.token));
+  });
+
+  it("writes the world settle duration and the exact exponential linear() curve from MOTION", () => {
+    expect(MOTION.world.settleMs).toBe(1250);
+    expect(MOTION.world.settleRate).toBe(2.4);
+    expect(world).toEqual({ settleMs: 1250, settleRate: 2.4 });
+    const root = generatedRules(tokensCss).get(":root")!;
+    expect(root.get("--duration-world")).toBe("1250ms");
+    expect(root.get("--ease-world")).toBe("cubic-bezier(0.22, 1, 0.36, 1)");
+    const enhanced = generatedRules(tokensCss).get('@supports (transition-timing-function: linear(0, 1)) :root')!;
+    const curve = enhanced.get("--ease-world")!;
+    expect(curve).toMatch(/^linear\(/);
+    const values = curve.slice("linear(".length, -1).split(",").map(point => Number(point.trim()));
+    expect(values).toHaveLength(17);
+    expect(values[0]).toBe(0);
+    expect(values.at(-1)).toBe(1);
+    const total = 1 - Math.exp(-MOTION.world.settleRate * (MOTION.world.settleMs / 1000));
+    values.forEach((value, index) => {
+      const progress = index / (values.length - 1);
+      expect(value).toBeCloseTo((1 - Math.exp(-MOTION.world.settleRate * (MOTION.world.settleMs / 1000) * progress)) / total, 3);
+    });
+    expect(world).toEqual(springEasing.readMotionWorld(motionSource));
+    expect(block).toContain("--ease-world: linear(");
   });
 
   it("commits a cubic-bezier fallback before every linear() curve", () => {
@@ -301,6 +342,14 @@ describe("spring easing tokens", () => {
     const overlaysCss = readFileSync(join(designDirectory, "overlays.css"), "utf8");
     expect(controlsCss).toMatch(/\.vx-button\s*\{[^}]*transform var\(--duration-spring-press\) var\(--ease-spring-press\)/);
     expect(overlaysCss).toMatch(/\.vx-anchored-popup\[data-present="true"\] > \.vx-overlay-motion\s*\{[^}]*--duration-overlay:\s*var\(--duration-fast\);[^}]*--ease-overlay:\s*var\(--ease-spring-enter\);/);
+  });
+
+  it("gives toasts a calm 240 ms ease-out entrance on every tier", () => {
+    const overlaysCss = readFileSync(join(designDirectory, "overlays.css"), "utf8");
+    const toast = /\.vx-toast-host \.vx-overlay-motion\[data-present="true"\]\s*\{[^}]*--duration-overlay:\s*var\(--duration-slow\);[^}]*--ease-overlay:\s*var\(--ease-out\);/;
+    expect(overlaysCss).toMatch(toast);
+    // The generic overlay entrance (dialogs, anchored popups) keeps its spring.
+    expect(overlaysCss).toMatch(/\.vx-overlay-motion:is\(\[open\], \[data-present="true"\]\),\s*\.vx-anchored-popup\[data-present="true"\] > \.vx-overlay-motion\s*\{[^}]*--ease-overlay:\s*var\(--ease-spring-enter\);/);
   });
 
   it("never writes spring tokens to the runtime root", () => {

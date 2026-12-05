@@ -460,10 +460,13 @@
   --duration-highlight: 1500ms;
   --duration-morph: 160ms;
   --duration-ambient: 450ms;
+  --duration-world: 1250ms;
   --overlay-offset: 8px;
   /* @reserved: the shared menu offset (DL-06); dialogs keep --overlay-offset. */
   --overlay-offset-menu: 4px;
   --overlay-scale: 0.98;
+  /* MOTION.world settle: rate 2.4/s over 1250 ms; the sampled form below replaces this fallback. */
+  --ease-world: cubic-bezier(0.22, 1, 0.36, 1);
   /* MOTION.identity 380/36; 300ms, peak 0.04%. */
   --duration-spring-enter: 300ms;
   --ease-spring-enter: cubic-bezier(0.22, 1, 0.36, 1);
@@ -479,12 +482,14 @@
     --ease-spring-enter: linear(0, 0.0181, 0.0607, 0.1192, 0.187, 0.2594, 0.3326, 0.4043, 0.4727, 0.5367, 0.5956, 0.6492, 0.6975, 0.7405, 0.7786, 0.812, 0.8411, 0.8664, 0.8882, 0.9068, 0.9227, 0.9362, 0.9476, 0.9572, 0.9652, 0.9719, 0.9774, 0.982, 0.9857, 0.9888, 0.9913, 1);
     --ease-spring-section: linear(0, 0.0198, 0.0662, 0.1293, 0.2017, 0.2781, 0.3547, 0.4288, 0.4988, 0.5636, 0.6226, 0.6758, 0.7231, 0.7648, 0.8013, 0.833, 0.8604, 0.8838, 0.9038, 0.9207, 0.935, 0.9469, 0.9569, 0.9652, 0.9721, 0.9777, 0.9823, 0.9861, 0.9891, 0.9916, 0.9935, 1);
     --ease-spring-press: linear(0, 0.0151, 0.052, 0.1046, 0.1679, 0.2376, 0.3105, 0.3839, 0.4558, 0.5246, 0.5895, 0.6495, 0.7043, 0.7538, 0.7979, 0.8368, 0.8706, 0.8998, 0.9246, 0.9455, 0.9628, 0.977, 0.9885, 0.9975, 1.0044, 1.0096, 1.0133, 1.0158, 1.0173, 1.0179, 1.018, 1);
+    --ease-world: linear(0, 0.18, 0.329, 0.453, 0.555, 0.64, 0.711, 0.769, 0.818, 0.858, 0.891, 0.919, 0.941, 0.96, 0.976, 0.989, 1);
   }
 }
 /* One motion-tier source: AppearanceProvider writes data-motion-tier on <html>. */
 /* Fade (Lite, reduced transparency) keeps the short ease-out transitions and drops the */
 /* spring curves, sweeps and the theme wave; none (reduced motion, high contrast) also */
-/* zeroes every duration. */
+/* zeroes every duration. --duration-world is deliberately not calmed: reduced transparency */
+/* still animates the world, and Lite's static ambient keeps its own --duration-slow fade. */
 :root:is([data-motion-tier="fade"], [data-motion-tier="none"]) {
   --duration-theme-wave: 0s;
   --duration-sweep: 0s;
@@ -500,6 +505,7 @@
   --duration-highlight: 0s;
   --duration-morph: 0s;
   --duration-ambient: 0s;
+  --duration-world: 0s;
   --duration-spring-enter: 0s;
   --duration-spring-section: 0s;
   --duration-spring-press: 0s;
@@ -516,6 +522,7 @@
     --duration-highlight: 0s;
     --duration-morph: 0s;
     --duration-ambient: 0s;
+    --duration-world: 0s;
     --ease-spring-enter: var(--ease-out);
     --duration-spring-enter: 0s;
     --ease-spring-section: var(--ease-out);

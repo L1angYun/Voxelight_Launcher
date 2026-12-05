@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import type { AmbientPalette } from "../../design/ambientPresets";
+import { MOTION } from "../../design/motion";
 import { ANCHORS, DRIFT_ORBIT_PERIODS_S, LIGHT_ANCHORS, PEAK_ALPHA, computeFieldStates } from "./ambientController";
 
 const ambientDirectory = fileURLToPath(new URL(".", import.meta.url));
@@ -63,6 +64,14 @@ function token(name: string, theme: "dark" | "light"): string {
 function declaration(selector: string, property: string): string | undefined {
   return ambientRules.filter((rule) => rule.selector === selector)
     .flatMap((rule) => rule.declarations).filter(([name]) => name === property).at(-1)?.[1];
+}
+
+function normalizedSelector(rule: Rule): string {
+  return rule.selector.replace(/\s+/g, " ").trim();
+}
+
+function declarationsOf(rule: Rule | undefined): Map<string, string> {
+  return new Map(rule?.declarations ?? []);
 }
 
 function brightness(hex: string): number {
@@ -199,5 +208,73 @@ describe("ambient light above the light horizon ridge", () => {
       expect(effective, `light field ${index}`).toBeGreaterThanOrEqual(0.18);
       expect(effective, `light field ${index}`).toBeLessThanOrEqual(0.28);
     });
+  });
+});
+
+describe("ambient on the world clock", () => {
+  it("keeps the canvas quiet change on the world settle curve and the static fade at 240 ms", () => {
+    const canvas = ambientRules.find((rule) => normalizedSelector(rule) === '.vx-ambient[data-ambient-mode="canvas"]');
+    const canvasDeclarations = declarationsOf(canvas);
+    expect(canvasDeclarations.get("opacity")).toBe("1");
+    expect(canvasDeclarations.get("transition")).toBe("opacity var(--duration-ambient) var(--ease-out)");
+
+    const quiet = ambientRules.filter((rule) => {
+      const selector = normalizedSelector(rule);
+      return selector.includes('.vx-app-body[data-quiet-mode="running"] > .vx-ambient[data-ambient-mode="canvas"]')
+        && selector.includes('.vx-app-body:not([data-quiet-mode]) > .vx-ambient[data-ambient-mode="canvas"]');
+    });
+    expect(quiet).toHaveLength(1);
+    expect(normalizedSelector(quiet[0])).not.toContain('[data-ambient-mode="static"]');
+    const quietDeclarations = declarationsOf(quiet[0]);
+    expect(quietDeclarations.get("transition-duration")).toBe("var(--duration-world)");
+    expect(quietDeclarations.get("transition-timing-function")).toBe("var(--ease-world)");
+    // The fade is look-neutral: the quiet endpoint stays today's double-applied
+    // opacity; the optional light-theme A/B is a separate owner decision.
+    expect(declaration(".vx-app-body[data-quiet-mode] > .vx-ambient", "opacity"))
+      .toBe("calc(var(--ambient-opacity) * var(--ambient-quiet-opacity))");
+
+    // The static path keeps the existing 240 ms fade; the world curve never
+    // reaches it, so Lite behaves exactly as before.
+    const staticRule = ambientRules.find((rule) => normalizedSelector(rule) === '.vx-ambient[data-ambient-mode="static"]');
+    expect(declarationsOf(staticRule).get("transition")).toBe("opacity var(--duration-slow) var(--ease-out)");
+    // The reduced-motion override stays the final word over both paths.
+    const reduced = ambientRules.find((rule) => normalizedSelector(rule) === '[data-reduced-motion="true"] .vx-ambient');
+    expect(declarationsOf(reduced).get("transition")).toBe("none");
+  });
+
+  it("generates --duration-world and the exact exponential --ease-world from MOTION", () => {
+    for (const theme of ["dark", "light"] as const) {
+      expect(Number.parseFloat(token("--duration-world", theme)), theme).toBe(MOTION.world.settleMs);
+    }
+    const supportsRule = readRules(tokensCss).find((rule) =>
+      rule.conditional && rule.selector === ":root"
+      && rule.declarations.some(([name]) => name === "--ease-world"));
+    expect(supportsRule).toBeDefined();
+    const curve = declarationsOf(supportsRule).get("--ease-world")!;
+    expect(curve).toMatch(/^linear\(/);
+    const values = curve.slice("linear(".length, -1).split(",").map((point) => Number(point.trim()));
+    expect(values).toHaveLength(17);
+    expect(values[0]).toBe(0);
+    expect(values.at(-1)).toBe(1);
+    const spanSeconds = MOTION.world.settleMs / 1000;
+    const total = 1 - Math.exp(-MOTION.world.settleRate * spanSeconds);
+    values.forEach((value, index) => {
+      const progress = index / (values.length - 1);
+      expect(value).toBeCloseTo((1 - Math.exp(-MOTION.world.settleRate * spanSeconds * progress)) / total, 3);
+    });
+  });
+
+  it("zeroes the world duration only in the none tier and keeps it animated for reduced transparency", () => {
+    const rules = readRules(tokensCss);
+    const none = rules.find((rule) => rule.selector === ':root[data-motion-tier="none"]');
+    expect(declarationsOf(none).get("--duration-world")).toBe("0s");
+    // The fade tier also means reduced transparency, where the world still
+    // moves. It must not shorten or replace the world curve (C1 correction b).
+    const calm = rules.find((rule) => rule.selector === ':root:is([data-motion-tier="fade"], [data-motion-tier="none"])');
+    const calmDeclarations = declarationsOf(calm);
+    expect(calmDeclarations.has("--duration-world")).toBe(false);
+    expect(calmDeclarations.has("--ease-world")).toBe(false);
+    const firstFrame = rules.find((rule) => rule.selector === ":root:not([data-motion-tier])");
+    expect(declarationsOf(firstFrame).get("--duration-world")).toBe("0s");
   });
 });

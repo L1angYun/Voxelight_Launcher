@@ -451,6 +451,7 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
   function crystalUniforms(p: Program, frame: WorldFrame, lat: number, origin: [number, number], band: number) {
     scalar(p, "uLat", lat); scalar(p, "uCry", frame.cry); scalar(p, "uThaw", frame.thaw); scalar(p, "uBand", band);
     scalar(p, "uIsland", frame.island); scalar(p, "uMelt", meltAmount); scalar(p, "uMask", frame.mask);
+    scalar(p, "uRingAmp", frame.ringAmp);
     vector2(p, "uOrigin", origin); vector2(p, "uMeltAt", meltAt);
   }
   function syncGlyphTexture(p: ParticleResources, frame: WorldFrame, camera: Camera, aspect: number): WebGLTexture | null {
@@ -550,7 +551,8 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
     fullscreen(c.terrain, to.framebuffer, f.grid, f.grid);
     bind(c.terrain, "uPrev", from.texture);
     scalar(c.terrain, "uT", terrainTime); scalar(c.terrain, "uProfile", frame.profile);
-    scalar(c.terrain, "uFront", animated ? frame.ring : 0); scalar(c.terrain, "uBand", band); scalar(c.terrain, "uPtrOn", pointerStrength);
+    scalar(c.terrain, "uFront", animated ? frame.ring : 0); scalar(c.terrain, "uRingAmp", animated ? frame.ringAmp : 0);
+    scalar(c.terrain, "uBand", band); scalar(c.terrain, "uPtrOn", pointerStrength);
     scalar(c.terrain, "uDecay", pointerInteractive ? Math.pow(.16, dt) : 0); scalar(c.terrain, "uN", f.grid); scalar(c.terrain, "uSpan", SPAN);
     vector2(c.terrain, "uPtr", hit ?? [99999, 99999]); vector2(c.terrain, "uOrigin", origin as [number, number]);
     vector2(c.terrain, "uOffset", OFFSET); vector2(c.terrain, "uSunXZ", [SUN[0] / SUN_XZ_LENGTH, SUN[2] / SUN_XZ_LENGTH]);
@@ -568,7 +570,7 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
     gl.bindVertexArray(c.cubes); gl.useProgram(c.voxel.program);
     bind(c.voxel, "uField", to.texture); gl.uniformMatrix4fv(uniform(c.voxel, "uVP"), false, camera.viewProj);
     scalar(c.voxel, "uN", f.grid); scalar(c.voxel, "uSpan", SPAN); crystalUniforms(c.voxel, frame, lat, origin, band);
-    scalar(c.voxel, "uFront", frame.front); scalar(c.voxel, "uCharge", frame.charge);
+    scalar(c.voxel, "uFront", frame.ring); scalar(c.voxel, "uCharge", frame.charge);
     vector2(c.voxel, "uOffset", OFFSET);
     vector3(c.voxel, "uEye", frame.eye); vector3(c.voxel, "uAccent", active.accent); vector3(c.voxel, "uSun", SUN);
     vector3(c.voxel, "uHaze", haze); vector3(c.voxel, "uInk", active.ink); vector3(c.voxel, "uPoint", active.point);

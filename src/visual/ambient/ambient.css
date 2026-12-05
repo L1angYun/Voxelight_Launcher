@@ -5,9 +5,10 @@
 }
 
 /* The canvas path bakes the world ink and the light into one opaque bitmap
-   (DL-03): no mix-blend-mode and no CSS opacity means no separate compositing
-   surface. The Lite/static path still has to composite four gradients, so it
-   keeps the screen (dark) / multiply (light) blend and the layer opacity. */
+   (DL-03): no mix-blend-mode and no separate compositing surface at rest. Only
+   the quiet factor uses the layer's opacity, on the world clock. The Lite/static
+   path still has to composite four gradients, so it keeps the screen (dark) /
+   multiply (light) blend and the layer opacity. */
 .vx-ambient {
   position: fixed;
   inset: 0;
@@ -18,6 +19,10 @@
 
 .vx-ambient[data-ambient-mode="canvas"] {
   opacity: 1;
+  /* The canvas bakes the field light into one opaque bitmap; the only
+     composited value here is the quiet factor. Keep a transition on the layer
+     so entering window-blur quiet still takes the existing 450 ms. */
+  transition: opacity var(--duration-ambient) var(--ease-out);
 }
 
 .vx-ambient[data-ambient-mode="static"] {
@@ -32,6 +37,19 @@
 
 .vx-app-body[data-quiet-mode] > .vx-ambient {
   opacity: calc(var(--ambient-opacity) * var(--ambient-quiet-opacity));
+}
+
+/* The sky is the world's ambient light, so the game's quiet change rides the
+   world settle curve: the run-dim fade and the terrain's exposure/runDim answer
+   one clock. Both directions are scoped to the canvas path; the static path
+   above keeps its 240 ms fade, and reduced motion/high contrast still remove
+   every transition in the overrides layer. A focus return from window-blur
+   quiet therefore also takes the world curve; the transitions meant to stay
+   instant (card glow, rim pulse, lattice suspend) never select .vx-ambient. */
+.vx-app-body[data-quiet-mode="running"] > .vx-ambient[data-ambient-mode="canvas"],
+.vx-app-body:not([data-quiet-mode]) > .vx-ambient[data-ambient-mode="canvas"] {
+  transition-duration: var(--duration-world);
+  transition-timing-function: var(--ease-world);
 }
 
 /* A 64×64 display-resolution blue-noise tile (void-and-cluster, 50% coverage).

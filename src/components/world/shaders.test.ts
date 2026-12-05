@@ -7,7 +7,9 @@ import { CRYSTAL_GLSL, POINT_FRAGMENT, POINT_VERTEX, SIMULATION_FRAGMENT } from 
 
 // The vertex shader with its light-theme branch and light-only helpers removed. Any edit to
 // the dark path changes this hash; light-branch edits do not.
-const DARK_ONLY_POINT_SHA256 = "0df2d40cf648196ce4cc37aeca9d34f486b84375f7a07eb0a712eef9d7850322";
+// C8b: the ring band now rides uRingAmp so the running/idle phase edges fade instead of
+// cutting. That is the only intentional dark-path change; the rest is byte-identical.
+const DARK_ONLY_POINT_SHA256 = "64760233c2715046c248b6557d48d48131e317358edf46caed565d6e926baf05";
 
 function darkOnly(vertex: string) {
   const start = vertex.indexOf("  if (uLight > .5) {");
