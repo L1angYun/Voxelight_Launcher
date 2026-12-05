@@ -184,12 +184,15 @@ test("R2-10 light lens selector has a readable left boundary against its adjacen
     return { bounds: element.getBoundingClientRect().toJSON(), clip: (element as HTMLElement).style.clipPath,
       shadow: css.boxShadow, inline: element.getAttribute("style"), matchedRules,
       secondary: css.getPropertyValue("--text-secondary"), raised: css.getPropertyValue("--shadow-3"),
-      variant: element.getAttribute("data-glass-variant"), backdrop: css.backdropFilter,
+      variant: element.getAttribute("data-glass-variant"),
+      // DL-04: a dynamic lens refracts in its optic child, a static one on the surface itself.
+      backdrop: getComputedStyle(element.querySelector(":scope > .vx-glass-surface__optic") ?? element).backdropFilter,
       dispersion: Number(css.getPropertyValue("--vx-lens-dispersion")),
       refraction: Number(css.getPropertyValue("--vx-lens-refraction")),
       boundary: css.getPropertyValue("--vx-lens-boundary"), borderStrong: css.getPropertyValue("--border-strong"),
       glassControlBoundary: css.getPropertyValue("--glass-control-boundary"),
-      boundaryStrokeWidth: element.querySelector("[data-vx-boundary]")?.getAttribute("stroke-width") };
+      boundaryStrokeWidth: element.querySelector("[data-vx-boundary]")?.getAttribute("stroke-width"),
+      boundaryStroke: element.querySelector("[data-vx-boundary]") ? getComputedStyle(element.querySelector("[data-vx-boundary]")!).stroke : null };
   });
   const image = decodePng(await page.screenshot({ path: info.outputPath("light-selector-boundary.png"), scale: "css" }));
   const pixel = (x: number, y: number) => {
@@ -201,12 +204,13 @@ test("R2-10 light lens selector has a readable left boundary against its adjacen
   const contrast = (a: number[], b: number[]) => {
     const x = luminance(a), y = luminance(b); return (Math.max(x, y) + .05) / (Math.min(x, y) + .05);
   };
-  const r = geometry.bounds, radius = (r.height - 6) / 2, rows = [];
-  // The current material silhouette has a 3px inset. Inspect the fixed middle
-  // nine rows of its left arc, away from icons/text; retain every edge pixel.
+  const r = geometry.bounds, radius = r.height / 2, rows = [];
+  // DL-04: the material silhouette is flush with the layout box (the optic is outset 3px and
+  // insets its contour by the same 3px). Inspect the fixed middle nine rows of its left arc,
+  // away from icons/text; retain every edge pixel.
   for (let dy = -4; dy <= 4; dy++) {
     const y = Math.round(r.y + r.height / 2 + dy);
-    const edgeX = r.x + 3 + radius - Math.sqrt(radius ** 2 - dy ** 2);
+    const edgeX = r.x + radius - Math.sqrt(radius ** 2 - dy ** 2);
     // A 22px background lattice dot can land on a single reference pixel;
     // the adjacent background is the per-channel median of the five pixels
     // ending at the former single reference (edge - 3px).
@@ -223,7 +227,7 @@ test("R2-10 light lens selector has a readable left boundary against its adjacen
   expect(geometry.variant).toBe("control");
   expect(geometry.backdrop).toMatch(/url\(/);
   expect(geometry.refraction).toBe(.9);
-  expect(geometry.dispersion).toBe(.65);
+  expect(geometry.dispersion).toBe(1.15); // DL-04 level table: small lenses show visible dispersion
   expect(geometry.boundaryStrokeWidth).toBe("2");
   // Owner requirement (round 2, R2-10): the left boundary contrasts at least
   // 2.5:1 with its adjacent background. R9 ui-language-spec §2.8 moved this
@@ -233,7 +237,10 @@ test("R2-10 light lens selector has a readable left boundary against its adjacen
   // stroke and the inset edge, in every row.
   expect(geometry.boundary).toBe("rgb(72 76 82 / .65)");
   expect(geometry.boundary).toBe(geometry.glassControlBoundary);
-  expect(geometry.shadow).toMatch(/^rgba\(72, 76, 82, 0\.65\) 0px 0px 0px 1px inset, /);
+  // DL-04: one rim grammar. A full-mode refracting control draws this boundary once, on its SVG contour
+  // (the contour resolves to the same colour); the redundant CSS inset line is gone, only the drop shadow stays.
+  expect(geometry.shadow).not.toContain("inset");
+  expect(geometry.boundaryStroke).toBe("rgba(72, 76, 82, 0.65)");
   for (const row of rows) expect.soft(row.maximumContrast, `left edge row ${row.dy}`).toBeGreaterThanOrEqual(2.5);
 });
 
@@ -317,9 +324,10 @@ test("review C: the real cursor canvas fades over a lens and restores keyboard f
       document.addEventListener("pointermove", () => {
         const start = performance.now(), rows: { at: number; alpha: number; state: string | undefined }[] = [];
         const canvas = document.querySelector<HTMLCanvasElement>(".vx-cursor-halo")!, context = canvas.getContext("2d")!;
-        const ratio = canvas.width / innerWidth;
+        // The cursor canvas is a small canvas that follows the pointer (lattice grammar), so its whole
+        // surface is the cursor; it no longer spans the viewport.
         const sample = (now: number) => {
-          const pixels = context.getImageData(Math.floor((x - 40) * ratio), 0, Math.ceil(80 * ratio), Math.ceil(180 * ratio)).data;
+          const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
           let alpha = 0;
           for (let index = 3; index < pixels.length; index += 4) alpha = Math.max(alpha, pixels[index]);
           rows.push({ at: Math.max(0, now - start), alpha, state: canvas.dataset.haloState });

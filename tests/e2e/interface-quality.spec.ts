@@ -31,7 +31,8 @@ for (const theme of ["dark", "light"] as const) nativeTest(`curvature ${theme}: 
   const indicator = page.locator(".vx-floating-nav__indicator");
   await expect(page.locator(".vx-floating-nav")).toHaveAttribute("data-motion-settled", "true");
   await expect(indicator).toHaveAttribute("data-glass-refraction", "curvature");
-  await expect(indicator).toHaveCSS("backdrop-filter", /url\(/);
+  // DL-04: a dynamic lens refracts in its optic child (the surface keeps its layout box).
+  await expect(indicator.locator(":scope > .vx-glass-surface__optic")).toHaveCSS("backdrop-filter", /url\(/);
   const result = await probeGlassRefraction(page, info.outputPath("refraction"));
   expect(result.maxEdgeShift).toBeGreaterThanOrEqual(2);
   expect(result.maxCenterShift).toBeLessThanOrEqual(1);

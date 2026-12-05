@@ -55,10 +55,11 @@ test("liquid SVG filters are mounted and all seven pages survive navigation", as
   const ownFilter = slider.locator(':scope > svg.vx-liquid-filter-defs filter[id^="vx-liquid-refraction-"]');
   await expect(ownFilter).toHaveCount(1);
   const filterId = await ownFilter.getAttribute("id");
+  // DL-04: a dynamic lens refracts in its optic child (the surface keeps its layout box).
   await expect
     .poll(() =>
       slider.evaluate(
-        (element) => getComputedStyle(element).backdropFilter,
+        (element) => getComputedStyle(element.querySelector(":scope > .vx-glass-surface__optic") ?? element).backdropFilter,
       ),
     )
     .toContain(filterId!);

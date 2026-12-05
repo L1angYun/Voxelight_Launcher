@@ -131,7 +131,6 @@ export function subscribeGlassCapability({
   let currentHighContrast = highContrast;
   let worldContextLost = worldCapabilitySource?.isContextLost?.() ?? false;
   let lastEmitted: GlassMode | null = null;
-  let worldCanvas: HTMLCanvasElement | null = null;
 
   const emit = (next: GlassMode) => {
     if (disposed || next === lastEmitted) return;
@@ -169,36 +168,30 @@ export function subscribeGlassCapability({
     });
   };
 
-  const onWorldLost = () => {
+  // The world canvas is created (and replaced) after the provider mounts, and context events do not
+  // bubble, so listen on the document in the capture phase instead of binding one canvas element.
+  const isWorldCanvas = (event: Event) =>
+    event.target instanceof HTMLCanvasElement && event.target.classList.contains("world-scene__canvas");
+  const onWorldLost = (event: Event) => {
+    if (!isWorldCanvas(event)) return;
     worldContextLost = true;
     evaluate();
   };
-  const onWorldRestored = () => {
+  const onWorldRestored = (event: Event) => {
+    if (!isWorldCanvas(event)) return;
     worldContextLost = false;
     evaluate();
   };
-
-  const bindWorldCanvas = () => {
-    if (typeof document === "undefined") return;
-    const candidate = document.querySelector<HTMLCanvasElement>(".world-scene__canvas");
-    if (candidate === worldCanvas) return;
-    if (worldCanvas) {
-      worldCanvas.removeEventListener("webglcontextlost", onWorldLost);
-      worldCanvas.removeEventListener("webglcontextrestored", onWorldRestored);
-    }
-    worldCanvas = candidate;
-    if (worldCanvas) {
-      worldCanvas.addEventListener("webglcontextlost", onWorldLost);
-      worldCanvas.addEventListener("webglcontextrestored", onWorldRestored);
-    }
-  };
+  if (typeof document !== "undefined") {
+    document.addEventListener("webglcontextlost", onWorldLost, true);
+    document.addEventListener("webglcontextrestored", onWorldRestored, true);
+  }
 
   const unsubscribeWorldSource = worldCapabilitySource?.subscribe?.(() => {
     worldContextLost = worldCapabilitySource?.isContextLost?.() ?? false;
     evaluate();
   });
 
-  bindWorldCanvas();
   evaluate();
 
   return {
@@ -206,16 +199,14 @@ export function subscribeGlassCapability({
       currentEffects = next.effects;
       currentReducedTransparency = next.reducedTransparency ?? false;
       currentHighContrast = next.highContrast ?? false;
-      bindWorldCanvas();
       evaluate();
     },
     dispose() {
       disposed = true;
       unsubscribeWorldSource?.();
-      if (worldCanvas) {
-        worldCanvas.removeEventListener("webglcontextlost", onWorldLost);
-        worldCanvas.removeEventListener("webglcontextrestored", onWorldRestored);
-        worldCanvas = null;
+      if (typeof document !== "undefined") {
+        document.removeEventListener("webglcontextlost", onWorldLost, true);
+        document.removeEventListener("webglcontextrestored", onWorldRestored, true);
       }
     },
   };
