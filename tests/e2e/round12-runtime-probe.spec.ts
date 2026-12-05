@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { installLauncherFixture } from "./fixtures";
+import { openLayerPage } from "./helpers/navigation";
 
 test("all launcher pages remain reachable with a single crystal world behind them", async ({ page }, testInfo) => {
   await installLauncherFixture(page);
@@ -35,7 +36,10 @@ test("all launcher pages remain reachable with a single crystal world behind the
     ["accounts", ".vx-accounts-page"],
     ["settings", ".vx-settings-page"],
   ] as const) {
-    await page.locator(`[data-page="${id}"]`).click();
+    // Downloads and Players are layer chips (Ctrl+6/7) since L-01; only the
+    // five destinations are destination buttons.
+    if (id === "downloads" || id === "accounts") await openLayerPage(page, id);
+    else await page.locator(`[data-page="${id}"]`).click();
     await expect(page.locator(selector)).toBeInViewport();
     await expect(scene.locator("canvas")).toHaveCount(1);
     expect(await canvas.evaluate((element, original) => element === original, originalCanvas)).toBe(true);

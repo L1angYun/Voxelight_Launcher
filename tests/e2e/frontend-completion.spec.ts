@@ -110,14 +110,17 @@ test("completion: scrolled content stays below the floating navigation at minimu
 
 test("completion: the first home intro frame leaves navigation visible and reveals launch by completion", async ({ page }, info) => {
   await page.addInitScript(() => {
-    const probe = window as unknown as { __firstHomeVisibility?: { navigation: boolean[]; stageOpacity?: string; stage?: string } };
+    const probe = window as unknown as { __firstHomeVisibility?: { navigation: boolean[]; layers: boolean[]; stageOpacity?: string; stage?: string } };
     const observer = new MutationObserver(() => {
       if (probe.__firstHomeVisibility || document.documentElement?.dataset.worldIntro !== "on") return;
       const navigation = [...document.querySelectorAll<HTMLElement>(".vx-floating-nav button[data-page]")];
-      if (navigation.length < 7) return;
+      // L-01 keeps five destinations and moves Downloads and Players to layer chips.
+      const layers = [...document.querySelectorAll<HTMLElement>(".vx-window-chrome [data-layer]")];
+      if (navigation.length < 5 || layers.length < 2) return;
       const stage = document.querySelector('[data-page-stage="home"]');
       probe.__firstHomeVisibility = {
         navigation: navigation.map((item) => item.checkVisibility({ opacityProperty: true, visibilityProperty: true })),
+        layers: layers.map((item) => item.checkVisibility({ opacityProperty: true, visibilityProperty: true })),
         stageOpacity: stage ? getComputedStyle(stage).opacity : undefined,
         stage: document.documentElement?.dataset.worldIntroStage,
       };
@@ -127,9 +130,12 @@ test("completion: the first home intro frame leaves navigation visible and revea
   });
   await prepare(page);
   await expect.poll(() => page.evaluate(() => (window as unknown as { __firstHomeVisibility?: unknown }).__firstHomeVisibility)).toBeTruthy();
-  const measured = await page.evaluate(() => (window as unknown as { __firstHomeVisibility: { navigation: boolean[]; stageOpacity?: string; stage?: string } }).__firstHomeVisibility);
+  const measured = await page.evaluate(() => (window as unknown as { __firstHomeVisibility: { navigation: boolean[]; layers: boolean[]; stageOpacity?: string; stage?: string } }).__firstHomeVisibility);
   await writeFile(info.outputPath("first-home-visibility.json"), JSON.stringify(measured, null, 2));
+  expect(measured.navigation, "the five destination buttons are on the first intro frame").toHaveLength(5);
+  expect(measured.layers, "the Downloads and Players layer chips are on the first intro frame").toHaveLength(2);
   expect(measured.navigation.every(Boolean)).toBe(true);
+  expect(measured.layers.every(Boolean)).toBe(true);
   await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
   await expect(page.locator("button[data-launch-primary]")).toBeVisible();
 });
@@ -280,9 +286,16 @@ test("completion: the appearance sound checkbox sits on one row with its label",
 test("completion: Discover names a vanilla target in the interface language", async ({ page }) => {
   await prepare(page);
   await navigate(page, "discover");
-  const context = page.locator(".vx-discover-context");
-  await expect(context).toBeVisible();
-  await expect(context).not.toContainText("Vanilla");
+  // L-08 moved the target into the rail's "Install to" block and states the
+  // missing loader once above the results.
+  const target = page.locator(".vx-discover-rail .vx-discover-target");
+  await expect(target).toBeVisible();
+  await expect(target).not.toContainText("Vanilla");
+  await expect(target.getByRole("combobox", { name: "安装到", exact: true })).toContainText("原版");
+  const vanilla = page.locator(".vx-discover-vanilla");
+  await expect(vanilla).toHaveCount(1);
+  await expect(vanilla).toContainText("没有模组加载器");
+  await expect(vanilla).not.toContainText("Vanilla");
 });
 
 test("completion: the first-run card never half-covers the home column", async ({ page }) => {

@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { installLauncherFixture } from "./fixtures";
+import { openLayerPage } from "./helpers/navigation";
 import { changedPixels, withWorldView } from "./helpers/world-image";
 
 test("full effects animate the real crystal world and remain usable after pointer blur", async ({
@@ -73,7 +74,10 @@ test("liquid SVG filters are mounted and all seven pages survive navigation", as
     ["settings", ".vx-settings-page"],
     ["home", ".vx-home"],
   ] as const) {
-    await page.locator(`[data-page="${id}"]`).click();
+    // Downloads and Players are layer chips (Ctrl+6/7) since L-01; only the
+    // five destinations are destination buttons.
+    if (id === "downloads" || id === "accounts") await openLayerPage(page, id);
+    else await page.locator(`[data-page="${id}"]`).click();
     await expect(page.locator(selector)).toBeInViewport();
     const chrome = (await page.locator(".vx-window-chrome").boundingBox())!;
     await expect

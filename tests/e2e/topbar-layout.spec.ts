@@ -109,6 +109,11 @@ test("navigation, layer history, focus and command shortcuts", async ({ page }) 
   await page.getByRole("button", { name: "Back to Settings" }).click();
   await expect(page.locator("[data-page=settings]")).toHaveAttribute("aria-current", "page");
   await expect(lens).toHaveAttribute("data-visible", "true");
+  // Wait for the Settings stage to arrive (AnimatePresence mode="wait" after the
+  // accounts exit) and take its h1 focus before opening the task layer: a late
+  // arrival focus would otherwise blur and close the popover.
+  await expect(page.locator('[data-page-stage="settings"][data-exiting="false"]')).toBeVisible();
+  await expect(page.locator('[data-page-stage="settings"] h1')).toBeFocused();
 
   const download = page.locator("[data-layer=downloads]");
   // L-02: the bar indicator opens the task layer; its "Open Downloads" action

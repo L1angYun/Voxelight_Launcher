@@ -769,15 +769,24 @@ appearanceTest.describe("L-21 light-sweep wordmark", () => {
           const started = performance.now();
           const read = (value: string | undefined) => value === undefined || value === "" ? null : Number(value);
           let stopped = false;
+          let sawIntroOn = false;
+          let recordedIntroOff = false;
           const tick = () => {
             if (stopped) return;
             const scene = document.querySelector<HTMLElement>(".vx-global-scene");
             const html = document.documentElement;
             if (scene) {
               const mode = scene.dataset.worldWordmarkMode ?? null;
-              if (mode === "cold" || mode === "replay" || html.dataset.worldIntro === "on") {
+              const intro = html.dataset.worldIntro ?? "off";
+              if (intro === "on") sawIntroOn = true;
+              // The nominal timeline closes the launch flag after WORDMARK_FADE_END_MS
+              // without a tail: disposeWordmark() turns the painter off in the same
+              // frame, so record one terminal sample regardless of the wordmark mode.
+              const terminalOff = intro === "off" && sawIntroOn && !recordedIntroOff;
+              if (mode === "cold" || mode === "replay" || intro === "on" || terminalOff) {
+                if (terminalOff) recordedIntroOff = true;
                 samples.push({
-                  at: performance.now(), intro: html.dataset.worldIntro ?? "off", stage: html.dataset.worldIntroStage ?? null,
+                  at: performance.now(), intro, stage: html.dataset.worldIntroStage ?? null,
                   mode, phase: scene.dataset.worldWordmarkPhase ?? null,
                   lit: read(scene.dataset.worldWordmarkLit) ?? -1, visible: read(scene.dataset.worldWordmarkVisible) ?? -1,
                   landed: read(scene.dataset.worldWordmarkLanded) ?? -1, front: read(scene.dataset.worldWordmarkFront),
@@ -796,8 +805,7 @@ appearanceTest.describe("L-21 light-sweep wordmark", () => {
               // The launch flag closes while the last cells may still be in
               // their tail; keep sampling until the painter itself is off so
               // the landing assertion sees the whole shot.
-              if (html.dataset.worldIntro === "off" && scene.dataset.worldWordmark !== "on"
-                && samples.some(sample => sample.intro === "on")) {
+              if (html.dataset.worldIntro === "off" && scene.dataset.worldWordmark !== "on" && sawIntroOn) {
                 stopped = true;
                 host.__wordmarkDoneAt = performance.now();
                 return;

@@ -50,6 +50,10 @@ async function assertControlsAboveCanvas(page: Page) {
 
 async function assertCompleteLaunch(page: Page, button: Locator) {
   await expect(button).toBeVisible();
+  // L-21's warm-up keeps the dock visibility:visible at opacity 0 with
+  // pointer-events:none during the cold intro, so hit-test only once the intro
+  // has actually handed control to the console.
+  await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
   const box = (await button.boundingBox())!;
   const viewport = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
   // Rounded Lens clipping changes IntersectionObserver's area ratio even when

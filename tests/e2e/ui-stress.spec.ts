@@ -108,8 +108,11 @@ test("200% pseudo-locale and schema-backed worst-case data stay usable at every 
     for (const id of pageIds) {
       await navigate(page, id);
       const chrome = page.locator(".vx-window-chrome__bar");
+      // The Home instance anchor is always mounted but display:none, and reports
+      // a 0,0,0,0 rect; only rendered buttons participate in the neighbour check.
       const overlaps = await chrome.locator("button").evaluateAll(buttons => {
-        const bounds = buttons.map(button => button.getBoundingClientRect());
+        const bounds = buttons.filter(button => button.getClientRects().length > 0)
+          .map(button => button.getBoundingClientRect());
         return bounds.some((rect, index) => index > 0 && rect.left < bounds[index - 1].right - .5);
       });
       expect(overlaps, `Top-bar targets overlap at ${width}px on ${id} with expanded labels`).toBe(false);
