@@ -425,6 +425,20 @@ export function useMultiplayer() {
     "serverSaved",
   ) : Promise.resolve(undefined);
 
+  // The backend replaces one row in place when it receives the index and the
+  // snapshot it was read from; an edited bookmark never moves or duplicates.
+  const editServer = (bookmark: ServerEntry, name: string, address: string) => hasBookmark(bookmark) ? runServerAction(
+    `edit-${bookmark.index}`,
+    () => command<ServerEntry[]>("save_server", {
+      ...target,
+      entry: { name, address, hideAddress: bookmark.hideAddress },
+      index: bookmark.index,
+      expected: { index: bookmark.index, snapshot: bookmark.snapshot },
+    }),
+    publishUpdatedList,
+    "serverUpdated",
+  ) : Promise.resolve(undefined);
+
   const removeServer = (bookmark: ServerEntry) => hasBookmark(bookmark) ? runServerAction(
     "remove-server",
     () => command<ServerEntry[]>("remove_server", {
@@ -554,6 +568,7 @@ export function useMultiplayer() {
     refreshServers: () => currentActivity.current?.environment === environment ? undefined : refreshServers(),
     refreshManaged,
     saveServer,
+    editServer,
     removeServer,
     pingServer,
     discoverLan,

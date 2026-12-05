@@ -4,8 +4,11 @@ import { describe, expect, it } from "vitest";
 
 const css = readFileSync("src/features/multiplayer/multiplayer.css", "utf8");
 const sheet = parse(css);
+const workspaceCss = readFileSync("src/components/ui/workspace.css", "utf8");
+const listboxCss = readFileSync("src/components/ui/AnchoredListbox.css", "utf8");
+const serverListSource = readFileSync("src/features/multiplayer/ServerList.tsx", "utf8");
 
-/** The unconditional declarations for `selector` exactly as written in one of its rule's selector lists. */
+/** The unconditional declarations for `selector` in one of its rule's selector lists. */
 function declarations(selector: string): Map<string, string> {
   const found = new Map<string, string>();
   sheet.walkRules((rule: Rule) => {
@@ -17,190 +20,255 @@ function declarations(selector: string): Map<string, string> {
   return found;
 }
 
+/** Declarations for a selector under a matching @container or @media block. */
+function conditionalDeclarations(selector: string, name: "container" | "media", fragment: RegExp): Map<string, string> {
+  const found = new Map<string, string>();
+  sheet.walkAtRules(name, atRule => {
+    if (!fragment.test(atRule.params)) return;
+    atRule.walkRules(rule => {
+      if (!rule.selectors.map(item => item.replace(/\s+/g, " ").trim()).includes(selector)) return;
+      rule.walkDecls(declaration => { found.set(declaration.prop, declaration.value); });
+    });
+  });
+  return found;
+}
+
 describe("multiplayer stylesheet", () => {
-  it("sets the saved-server count in the UI face as a small tabular figure, not Doto", () => {
-    const count = declarations(".vx-server-inventory__count");
-    expect(count.get("font")).toBe("var(--type-meta)");
-    expect(count.get("font-variant-numeric")).toBe("tabular-nums");
-    expect(count.get("color")).toBe("var(--text-tertiary)");
-    expect(css).not.toMatch(/--font-matrix|--text-matrix-count/);
+  it("gives the page the radar, unchecked block, console and players geometry the layout specifies", () => {
+    const page = declarations(".vx-multiplayer-page");
+    // 64 + 32 = 96; 64 * 3 + 48 = 240; 64 + 32 = 96; 32 + 12 = 44; 48 + 32 = 80.
+    expect(page.get("--mp-unchecked")).toBe("calc(var(--space-8) + var(--space-6))");
+    expect(page.get("--mp-console")).toBe("calc(var(--space-8) * 3 + var(--space-7))");
+    expect(page.get("--mp-console-empty")).toBe("calc(var(--space-8) + var(--space-6))");
+    expect(page.get("--mp-path")).toBe("calc(var(--space-6) + var(--space-3))");
+    expect(page.get("--mp-managed-head")).toBe("calc(var(--space-7) + var(--space-6))");
+    expect(page.get("--mp-detail-head")).toBe("calc(var(--space-7) + var(--space-5))");
+    expect(page.get("--mp-player-cell")).toBe("10px");
+    expect(page.get("--mp-radar-idle")).toBe("calc(var(--space-6) + var(--space-3))");
+    expect(page.get("--mp-radar-active")).toBe("calc(var(--space-8) + var(--space-6) + var(--space-2))");
+    expect(page.get("--mp-form-max")).toBe("480px");
+    expect(declarations('.vx-latency-radar[data-state="active"]').get("block-size")).toBe("var(--mp-radar-active)");
+    expect(declarations('.vx-latency-radar[data-state="active"] .vx-latency-radar__header').get("display")).toBe("none");
+    expect(declarations('.vx-latency-radar[data-state="active"] .vx-latency-radar__stage').get("block-size")).toBe("100%");
+    expect(declarations(".vx-server-radar").get("margin-bottom")).toBe("var(--space-5)");
   });
 
-  it("separates LAN discovery with a rule and a label-level title", () => {
-    expect(declarations(".vx-lan-section").get("border-top")).toBe("var(--rule)");
-    const title = declarations(".vx-lan-section > header h2");
-    expect(title.get("font")).toBe("var(--type-label)");
-    expect(title.get("color")).toBe("var(--text-secondary)");
-    expect(declarations(".vx-server-inventory > h2").get("font")).toBe("var(--type-section)");
-  });
-
-  it("lets a toolbar wrap with its actions kept on the trailing edge", () => {
-    expect(declarations(".vx-multiplayer-toolbar").get("flex-wrap")).toBe("wrap");
-    expect(declarations(".vx-multiplayer-toolbar > p").get("flex")).toBe("1 1 320px");
-    expect(declarations(".vx-multiplayer-toolbar > .vx-action-row").get("margin-inline-start")).toBe("auto");
-  });
-
-  it("keeps the environment label beside its select instead of stacking the toolbar", () => {
-    const label = declarations(".vx-multiplayer-toolbar > label");
-    expect(label.get("white-space")).toBe("nowrap");
-    expect(label.has("flex-wrap")).toBe(false);
-    expect(declarations(".vx-multiplayer-toolbar > label > .vx-select").get("min-width")).toBe("var(--field-width-md)");
-  });
-
-  it("sets removing a bookmark apart at the bottom of the server detail", () => {
-    expect(declarations(".vx-server-row").get("grid-template-rows")).toBe("auto minmax(0, 1fr) auto");
-    expect(declarations(".vx-server-row__management").get("border-top")).toBe("var(--rule)");
-    expect(declarations(".vx-server-row.vx-server-row--empty").get("grid-template-rows")).toBe("none");
-  });
-
-  it("never breaks a managed status word across lines", () => {
-    const state = declarations(".vx-managed-state");
-    expect(state.get("white-space")).toBe("nowrap");
-    expect(state.get("flex")).toBe("none");
-  });
-
-  it("sizes the managed list like every rail and only fills an item on hover or selection", () => {
-    expect(declarations(".vx-managed-layout").get("grid-template-columns")).toBe("var(--rail-w) minmax(0, 1fr)");
-    const rail = declarations(".vx-managed-list");
-    expect(rail.get("background")).toBe("var(--surface-panel)");
-    expect(rail.get("border")).toBe("var(--rule)");
+  it("puts the radar above a 248 rail and never lets the rail or LAN rows grow past it", () => {
+    expect(workspaceCss).toContain("grid-template-columns: var(--rail-w) minmax(0, 1fr)");
+    const rail = declarations(".vx-server-inventory");
+    expect(rail.get("display")).toBe("grid");
+    expect(rail.get("gap")).toBe("var(--space-3)");
+    expect(rail.get("min-width")).toBe("0");
+    expect(rail.get("border")).toBe("1px solid var(--border-subtle)");
     expect(rail.get("border-radius")).toBe("var(--radius-lg)");
-    expect(declarations(".vx-managed-list button").get("background")).toBe("transparent");
-    expect(declarations(".vx-managed-list button:hover").get("background")).toBe("var(--fill-hover)");
-    expect(declarations(".vx-managed-list button[aria-current='true']").get("background")).toBe("var(--fill-selected)");
+    expect(rail.get("background")).toBe("var(--surface-panel)");
+
+    const lan = declarations(".vx-lan-row");
+    expect(lan.get("display")).toBe("grid");
+    // The LAN row now has the same leading icon slot as a rail row, so its
+    // title starts on the same inset as the saved and managed rows.
+    expect(lan.get("grid-template-columns")).toBe("var(--icon-md) minmax(0, 1fr)");
+    expect(lan.get("column-gap")).toBe("var(--space-2)");
+    expect(lan.get("min-height")).toBe("var(--row-lg)");
+    // A LAN row is a list row like a saved row: same 12px curve and no resting
+    // fill that would read as selected next to it.
+    expect(lan.get("border-radius")).toBe("var(--radius-md)");
+    expect(lan.get("background")).toBe("transparent");
+    expect(declarations(".vx-lan-row:hover").get("background")).toBe("var(--fill-hover)");
+    expect(declarations(".vx-lan-row:focus-within").get("background")).toBe("var(--fill-hover)");
+    expect(declarations(".vx-lan-row__icon").get("display")).toBe("grid");
+    expect(declarations(".vx-lan-row__icon").get("color")).toBe("var(--text-tertiary)");
+    expect(declarations(".vx-lan-row__copy").get("min-width")).toBe("0");
+    expect(declarations(".vx-lan-row__copy strong").get("text-overflow")).toBe("ellipsis");
+    const lanTitle = declarations(".vx-lan-row__title");
+    expect(lanTitle.get("display")).toBe("flex");
+    expect(lanTitle.get("gap")).toBe("var(--space-2)");
+    expect(declarations(".vx-lan-row__title .vx-button").get("flex")).toBe("none");
   });
 
-  it("keeps managed and saved-server form labels on the body style", () => {
-    for (const selector of [".vx-server-form label", ".vx-managed-create label", ".vx-managed-fields > label:not(.vx-managed-checkbox)"]) {
-      const label = declarations(selector);
-      expect(label.get("font"), selector).toBe("var(--type-body)");
-      expect(label.get("color"), selector).toBe("var(--text-primary)");
-    }
+  it("uses one section level for the sibling LAN and saved headings", () => {
+    expect(declarations(".vx-lan-heading .vx-section-heading__title").has("font")).toBe(false);
+    expect(declarations(".vx-saved-heading .vx-section-heading__title").has("font")).toBe(false);
+    expect(declarations(".vx-lan-heading").get("margin-bottom")).toBe("0");
+    expect(declarations(".vx-saved-heading").get("margin-bottom")).toBe("0");
+    // A long localized title wraps in its own track and never pushes the scan
+    // button onto a second band.
+    const lanRow = declarations(".vx-lan-heading .vx-section-heading__row");
+    expect(lanRow.get("display")).toBe("grid");
+    expect(lanRow.get("grid-template-columns")).toBe("minmax(0, 1fr) auto");
+    expect(lanRow.get("align-items")).toBe("start");
+    expect(lanRow.get("column-gap")).toBe("var(--space-2)");
+    expect(declarations(".vx-lan-heading .vx-section-heading__actions").get("margin-inline-start")).toBe("0");
+    // (32 - 24) / 2 = 4: the first title line centres on the 32px scan button.
+    expect(declarations(".vx-lan-heading .vx-section-heading__title-group").get("padding-block-start")).toBe("var(--space-1)");
   });
 
-  it("keeps the import dialog in column flow while its display transitions closed", () => {
-    expect(declarations(".vx-import-dialog").get("flex-direction")).toBe("column");
-    expect(declarations(".vx-import-dialog[open]").get("display")).toBe("flex");
-    expect(declarations(".vx-import-dialog[open]").has("flex-direction")).toBe(false);
+  it("puts saved latency at the end of the title line and gives the address its own line", () => {
+    const title = declarations(".vx-server-rail .vx-rail-list__title");
+    expect(title.get("display")).toBe("flex");
+    expect(declarations(".vx-server-rail__latency").get("margin-inline-start")).toBe("auto");
+    expect(declarations(".vx-server-rail__latency").get("font")).toBe("var(--type-meta)");
+    expect(declarations(".vx-server-rail__address").get("display")).toBe("block");
+    expect(declarations(".vx-server-rail .vx-rail-list__meta").has("display")).toBe(false);
+    // 248 rail - 2 border - 16 rail inset - 16 row inset - 16 icon - 8 gap = 190,
+    // enough for a 26-character host:port at the 12px mono step.
+    expect(declarations(".vx-server-rail .vx-rail-list__button").get("padding-inline")).toBe("var(--space-2)");
+    expect(declarations(".vx-server-rail .vx-rail-list__button").get("gap")).toBe("var(--space-2)");
+    expect(declarations(".vx-server-rail .vx-rail-list__icon").get("inline-size")).toBe("var(--icon-md)");
+    // The managed rail uses the same compact inset and icon box, so switching
+    // tabs never shifts the row titles by 12px.
+    expect(declarations(".vx-managed-rail .vx-rail-list__button").get("padding-inline")).toBe("var(--space-2)");
+    expect(declarations(".vx-managed-rail .vx-rail-list__button").get("gap")).toBe("var(--space-2)");
+    expect(declarations(".vx-managed-rail .vx-rail-list__icon").get("inline-size")).toBe("var(--icon-md)");
+    expect(declarations(".vx-managed-rail .vx-rail-list__icon").get("block-size")).toBe("var(--icon-md)");
   });
 
-  it("outlines the current saved-server and managed-server rows in forced colors", () => {
-    expect(css).toMatch(/@media \(forced-colors: active\) \{[\s\S]*\.vx-server-addresses button\[aria-current="true"\],\s*\.vx-managed-list button\[aria-current="true"\] \{\s*outline: 2px solid Highlight;\s*outline-offset: -2px;/);
+  it("keeps the environment select compact and 260 wide without changing other selects", () => {
+    const environment = declarations(".vx-multiplayer-environment .vx-select");
+    expect(environment.get("flex")).toBe("none");
+    expect(environment.get("inline-size")).toBe("calc(var(--rail-w) + var(--space-3))");
+    expect(listboxCss).toContain(".vx-select[data-compact] { block-size: var(--control-md); }");
+    expect(listboxCss).toContain(".vx-select[data-compact] .vx-select__text { display: flex;");
+    expect(serverListSource).toContain("compact");
   });
 
-  it("draws status markers as pixels: filled, hollow or a diamond, never a dot", () => {
-    expect(css).not.toMatch(/border-radius:\s*50%/);
-    expect(declarations(".vx-managed-list__status i").get("border-radius")).toBe("0");
-    expect(declarations(".vx-managed-list__status[data-state='running'] i").get("background")).toBe("var(--success)");
-    expect(declarations(".vx-managed-list__status[data-state='stopped'] i").get("background")).toBe("transparent");
-    expect(declarations(".vx-managed-list__status[data-state='error'] i").get("transform")).toContain("rotate(45deg)");
-    expect(declarations(".vx-server-address-state[data-state='offline']").get("background")).toBe("transparent");
+  it("builds the detail head at 72, the unchecked block at 96 and a 20-cell 10x10 player grid", () => {
+    expect(declarations(".vx-server-row__header").get("min-height")).toBe("var(--mp-detail-head)");
+    expect(declarations(".vx-server-row__header").get("grid-template-columns")).toBe("var(--glyph-lg) minmax(0, 1fr) auto");
+    expect(declarations(".vx-server-row__state").get("margin-top")).toBe("var(--space-1)");
+    // The detail header keeps one visible status line, so the shape is never
+    // the only carrier of state and the 18px line keeps the header at 72.
+    expect(serverListSource).toContain('label={bandLabel(band)} hideLabel={false}');
+    expect(declarations(".vx-server-unchecked").get("min-height")).toBe("var(--mp-unchecked)");
+    expect(declarations(".vx-server-unchecked p").get("flex")).toBe("1 1 16em");
+    expect(declarations(".vx-server-row__motd").get("-webkit-line-clamp")).toBe("2");
+    expect(declarations(".vx-server-row__version").get("min-height")).toBe("var(--lh-body)");
+    const grid = declarations(".vx-server-players__grid");
+    expect(grid.get("grid-template-columns")).toBe("repeat(10, var(--mp-player-cell))");
+    expect(grid.get("gap")).toBe("var(--space-half)");
+    expect(declarations(".vx-server-players__grid > span").get("inline-size")).toBe("var(--mp-player-cell)");
+    expect(declarations(".vx-server-players__body").get("display")).toBe("flex");
+    expect(declarations(".vx-server-players__body").get("gap")).toBe("var(--space-2)");
+    expect(declarations(".vx-server-players__head").has("justify-content")).toBe(false);
   });
 
-  it("aligns the 4-state server markers with latency-radar.css and uses --duration-sweep", () => {
-    const radarCss = readFileSync("src/components/ui/latency-radar.css", "utf8");
-    const radarSheet = parse(radarCss);
-    const radarDecls = (selector: string): Map<string, string> => {
-      const found = new Map<string, string>();
-      radarSheet.walkRules((rule: Rule) => {
-        if (!rule.selectors.map(item => item.replace(/\s+/g, " ").trim()).includes(selector)) return;
-        rule.walkDecls(declaration => { found.set(declaration.prop, declaration.value); });
-      });
-      return found;
-    };
-
-    for (const state of ["good", "slow", "offline", "unknown"]) {
-      const railDecl = declarations(`.vx-server-address-state[data-state='${state}']`);
-      const dotDecl = radarDecls(`.vx-latency-radar__dot[data-state="${state}"]`);
-      expect(dotDecl.get("background"), state).toBe(railDecl.get("background"));
-      if (railDecl.has("transform")) {
-        expect(dotDecl.get("transform"), state).toBe(railDecl.get("transform"));
-      }
-      if (railDecl.has("box-shadow")) {
-        expect(dotDecl.get("box-shadow"), state).toBe(railDecl.get("box-shadow"));
-      }
-    }
-
-    expect(radarCss).toContain("--duration-sweep");
-    expect(radarCss).not.toContain('data-motion="static"');
-    expect(css).not.toMatch(/\.vx-latency-radar/);
+  it("shares one latency classifier and one StatusMark mapping between the radar, the rail and the detail", () => {
+    expect(serverListSource).toContain("classifyLatency(currentStatus?.online, currentStatus?.latencyMs)");
+    expect(serverListSource).toContain("classifyLatency(ping?.online, ping?.latencyMs)");
+    expect(serverListSource).toContain("latencyBandToStatus(band)");
+    expect(serverListSource).toContain("latencyBandToStatus(itemBand)");
+    expect(serverListSource).toContain("status.offline");
+    expect(serverListSource).toContain("status.online");
+    expect(serverListSource).toContain("status.unknown");
   });
 
-  it("sets the per-row latency apart from the server name without reserving an unchecked value", () => {
-    const latency = declarations(".vx-server-address-latency");
-    expect(latency.get("display")).toBe("inline-flex");
-    expect(latency.get("align-items")).toBe("center");
-    expect(latency.get("gap")).toBe("var(--space-1)");
-    expect(latency.get("white-space")).toBe("nowrap");
-    expect(latency.get("font")).toBe("var(--type-meta)");
-    expect(latency.get("font-variant-numeric")).toBe("tabular-nums");
+  it("sizes the managed workbench head, path well and console wells", () => {
+    const head = declarations(".vx-managed-workbench__head");
+    expect(head.get("min-height")).toBe("var(--mp-managed-head)");
+    expect(head.get("display")).toBe("grid");
+    expect(head.get("grid-template-columns")).toBe("minmax(0, 1fr) auto");
+    expect(declarations(".vx-managed-workbench__identity").get("grid-row")).toBe("1 / span 2");
+    const eulaBlock = declarations(".vx-managed-eula-block");
+    expect(eulaBlock.get("grid-column")).toBe("2");
+    expect(eulaBlock.get("grid-row")).toBe("1");
+    // One left edge per column: the reason, the consent row and the Start
+    // button all start where the actions row starts, not right-aligned.
+    expect(eulaBlock.get("justify-self")).toBe("start");
+    expect(eulaBlock.get("display")).toBe("grid");
+    expect(eulaBlock.get("gap")).toBe("var(--space-1)");
+    expect(declarations(".vx-managed-eula-block .vx-managed-start-reason").get("margin")).toBe("0");
+    expect(declarations(".vx-managed-workbench__head .vx-managed-workbench__actions").get("grid-row")).toBe("2");
+    expect(declarations(".vx-managed-workbench__actions").get("justify-self")).toBe("end");
+    expect(declarations(".vx-managed-start-reason").get("font")).toBe("var(--type-meta)");
+    expect(declarations(".vx-managed-start-reason").get("color")).toBe("var(--text-secondary)");
+    // The compact header row (<=1179) keeps EULA leading and actions trailing
+    // in row 2 instead of stacking them into three rows.
+    expect(conditionalDeclarations(".vx-managed-workbench__head", "media", /max-width:\s*1179px/).get("grid-template-columns")).toBe("minmax(0, 1fr) auto");
+    expect(conditionalDeclarations(".vx-managed-eula-block", "media", /max-width:\s*1179px/).get("grid-column")).toBe("1");
+    expect(conditionalDeclarations(".vx-managed-eula-block", "media", /max-width:\s*1179px/).get("grid-row")).toBe("2");
+    // An accepted-only block is one quiet line: centre it on the action row.
+    expect(conditionalDeclarations(".vx-managed-eula-block:has(> .vx-managed-eula-accepted)", "media", /max-width:\s*1179px/).get("align-self")).toBe("center");
+    expect(conditionalDeclarations(".vx-managed-workbench__head .vx-managed-workbench__actions", "media", /max-width:\s*1179px/).get("grid-column")).toBe("2");
+    expect(conditionalDeclarations(".vx-managed-workbench__head .vx-managed-workbench__actions", "media", /max-width:\s*1179px/).get("grid-row")).toBe("2");
+    const railHeading = declarations(".vx-managed-rail__heading .vx-section-heading__row");
+    expect(railHeading.get("display")).toBe("grid");
+    expect(railHeading.get("grid-template-columns")).toBe("minmax(0, 1fr) auto");
+    const titleGroup = declarations(".vx-managed-rail__heading .vx-section-heading__title-group");
+    expect(titleGroup.get("display")).toBe("block");
+    // (32 - 24) / 2 = 4: the first title line centres on the 32px Add button.
+    expect(titleGroup.get("padding-block-start")).toBe("var(--space-1)");
+    expect(declarations(".vx-managed-rail__heading .vx-section-heading__title").get("display")).toBe("inline");
+    expect(declarations(".vx-managed-rail__heading .vx-section-heading__count").get("display")).toBe("inline");
+    expect(declarations(".vx-managed-rail__heading .vx-section-heading__count").get("margin-inline-start")).toBe("var(--space-2)");
+    expect(declarations(".vx-managed-rail__heading .vx-section-heading__actions").get("flex")).toBe("none");
+    expect(declarations(".vx-managed-rail__heading .vx-section-heading__actions").get("margin-inline-start")).toBe("0");
+    expect(declarations(".vx-managed-path").get("block-size")).toBe("var(--mp-path)");
+    const log = declarations(".vx-managed-log");
+    expect(log.get("block-size")).toBe("var(--mp-console)");
+    expect(log.get("font")).toBe("var(--type-code)");
+    expect(declarations(".vx-managed-console__empty").get("block-size")).toBe("var(--mp-console-empty)");
+    expect(declarations(".vx-managed-console__empty").get("display")).toBe("grid");
   });
 
-  it("keeps the LAN rows inside the 248px server rail", () => {
-    expect(declarations(".vx-server-inventory").get("grid-template-columns")).toBe("minmax(0, 1fr)");
-    expect(declarations(".vx-lan-section").get("min-width")).toBe("0");
-    const row = declarations(".vx-lan-row");
-    expect(row.get("display")).toBe("grid");
-    expect(row.get("grid-template-columns")).toBe("minmax(0, 1fr)");
-    expect(row.get("border-radius")).toBe("var(--radius-sm)");
-    expect(row.get("background")).toBe("var(--fill-hover)");
-    expect(declarations(".vx-lan-row > .vx-button").get("justify-self")).toBe("start");
-    expect(declarations(".vx-lan-row strong").get("overflow-wrap")).toBe("anywhere");
-  });
-
-  it("spaces the managed overview as one grid and keeps the EULA link out of its label", () => {
-    const overview = declarations(".vx-managed-overview");
-    expect(overview.get("display")).toBe("grid");
-    expect(overview.get("gap")).toBe("var(--space-3)");
-    expect(declarations(".vx-managed-overview > header").has("margin-bottom")).toBe(false);
-    expect(declarations(".vx-managed-console > header").get("margin-bottom")).toBe("var(--space-3)");
+  it("makes the EULA the current step and quiets it once accepted", () => {
     const eula = declarations(".vx-managed-eula");
     expect(eula.get("display")).toBe("flex");
     expect(eula.get("flex-wrap")).toBe("wrap");
-    expect(eula.get("gap")).toBe("var(--space-1) var(--space-2)");
-    expect(eula.get("font")).toBe("var(--type-control)");
+    expect(eula.get("gap")).toBe("var(--space-2) var(--space-4)");
+    expect(declarations(".vx-managed-overview").get("gap")).toBe("var(--space-3)");
+    expect(eula.get("font")).toBe("var(--type-meta)");
+    // The consent label is a control, not a caption, so it outranks ghost
+    // actions in the stopped header's greyscale hierarchy.
+    expect(declarations(".vx-managed-checkbox").get("font")).toBe("var(--type-control)");
+    expect(declarations(".vx-managed-checkbox").get("color")).toBe("var(--text-primary)");
+    const accepted = declarations(".vx-managed-eula-accepted");
+    expect(accepted.get("font")).toBe("var(--type-meta)");
+    expect(accepted.get("color")).toBe("var(--text-tertiary)");
+    expect(declarations(".vx-managed-eula-accepted a").get("color")).toBe("var(--text-tertiary)");
+    expect(declarations(".vx-managed-runtime__field input").get("inline-size")).toBe("var(--field-width-number)");
   });
 
-  it("draws an unknown process state as the same grey diamond on both rails, never the running square", () => {
-    for (const selector of [".vx-managed-list__status[data-state='unknown'] i", ".vx-managed-state[data-state='unknown'] i"]) {
-      const marker = declarations(selector);
-      expect(marker.get("transform"), selector).toBe(declarations(".vx-server-address-state[data-state='unknown']").get("transform"));
-      expect(marker.get("transform"), selector).toContain("rotate(45deg)");
-      expect(marker.has("background"), selector).toBe(false);
-    }
-    expect(declarations(".vx-managed-list__status i").get("background")).toBe("var(--text-tertiary)");
+  it("keeps both forms on one feature-local measure and puts the managed create form in the workbench column", () => {
+    expect(declarations(".vx-server-form__fields").get("max-inline-size")).toBe("var(--mp-form-max)");
+    expect(declarations(".vx-managed-create__fields").get("max-inline-size")).toBe("var(--mp-form-max)");
+    expect(declarations(".vx-managed-create").has("margin-bottom")).toBe(false);
   });
 
-  it("gives in-page banners a soft fill with a 3px semantic side bar", () => {
-    for (const [selector, tone] of [[".vx-multiplayer-error", "danger"], [".vx-multiplayer-notice", "success"], [".vx-multiplayer-inline-notice", "warning"]]) {
-      const banner = declarations(selector);
-      expect(banner.get("border"), selector).toBe("1px solid var(--border-subtle)");
-      expect(banner.get("border-inline-start"), selector).toBe(`3px solid var(--${tone}-border)`);
-      expect(banner.get("background"), selector).toBe(`var(--${tone}-soft)`);
-      expect(banner.has("border-color"), selector).toBe(false);
-    }
+  it("lays the network report out as three wells above 900 and one column below it", () => {
+    // The connectivity well may size to content, but no wider than one rail
+    // plus the panel inset, so ru cannot outrank the two data wells.
+    expect(declarations(".vx-network-grid").get("grid-template-columns"))
+      .toBe("minmax(0, 1fr) fit-content(calc(var(--rail-w) + var(--space-5))) minmax(0, 1fr)");
+    expect(conditionalDeclarations(".vx-network-grid", "container", /max-width:\s*900px/).get("grid-template-columns")).toBe("minmax(0, 1fr)");
+    expect(conditionalDeclarations(".vx-network-grid", "media", /max-width:\s*900px/).get("grid-template-columns")).toBe("minmax(0, 1fr)");
+    expect(declarations(".vx-network-well").get("display")).toBe("grid");
+    expect(declarations(".vx-network-empty .vx-empty--panel").get("padding")).toBe("0");
+    expect(declarations(".vx-network-privacy").get("font")).toBe("var(--type-meta)");
   });
 
-  it("drops the page banner margin for both banners inside the import dialog", () => {
-    expect(declarations(".vx-import-dialog .vx-multiplayer-error").get("margin")).toBe("0");
-    expect(declarations(".vx-import-dialog .vx-multiplayer-inline-notice").get("margin")).toBe("0");
-  });
-
-  it("turns the settings chevron with the fold", () => {
-    expect(declarations(".vx-managed-section__chevron[data-open='true']").get("rotate")).toBe("180deg");
-    expect(declarations(".vx-managed-section__toggle:hover").get("background")).toBe("var(--fill-hover)");
-  });
-
-  it("keeps the network empty state framed as one panel", () => {
-    const empty = declarations(".vx-network-empty");
-    expect(empty.get("border")).toBe("1px solid var(--border-subtle)");
-    expect(empty.get("background")).toBe("var(--surface-panel)");
+  it("shows the NAT verdict once, centers its mark, and gives address values one body line", () => {
+    expect(declarations(".vx-network-verdict").get("grid-template-columns")).toBe("minmax(0, 1fr)");
+    expect(declarations(".vx-network-verdict .vx-notice__icon").get("display")).toBe("none");
+    const row = declarations(".vx-network-verdict__row");
+    expect(row.get("display")).toBe("flex");
+    expect(row.get("align-items")).toBe("center");
+    expect(declarations(".vx-network-kv dd.vx-mono").get("font")).toBe("var(--type-body)");
+    expect(declarations(".vx-network-kv dd.vx-mono").get("font-family")).toBe("var(--font-mono)");
+    expect(declarations(".vx-network-address-row strong").get("font")).toBe("var(--type-meta)");
+    expect(declarations(".vx-network-address-row code").get("font")).toBe("var(--type-body)");
+    expect(declarations(".vx-network-address-row code").get("font-family")).toBe("var(--font-mono)");
+    expect(declarations(".vx-network-address-row__value").get("display")).toBe("flex");
+    expect(declarations(".vx-network-address-row .vx-button").get("flex")).toBe("none");
   });
 
   it("uses only current tokens: no ad-hoc mixes, raw type sizes or retired aliases", () => {
     expect(css).not.toMatch(/color-mix\(/);
     expect(css).not.toMatch(/(?:^|[;{\s])(?:font-size|line-height):/m);
     expect(css).not.toMatch(/var\(--(?:hairline|surface-hover|selection-fill|surface-solid|bg-base|bg-raised|text-(?:xs|sm|md|lg|xl))\)/);
-    expect(declarations(".vx-server-population__cells > i[data-occupied='true']").get("background")).not.toContain("--accent");
+    expect(css).not.toMatch(/@layer\s+(?!tokens|base|primitives|features|overrides)/);
+    expect(css).not.toContain('data-motion="static"');
+    // Spacing stays on the shared 2–4–8–12–16–24–32–48–64 scale.
+    expect(css).not.toMatch(/(?:padding|margin)(?:-[\w-]+)?\s*:\s*[^;{}]*\d+px/);
+    expect(css).not.toMatch(/(?:row-|column-)?gap\s*:\s*[^;{}]*\d+px/);
   });
 });

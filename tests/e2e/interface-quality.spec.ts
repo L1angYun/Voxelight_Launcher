@@ -180,22 +180,37 @@ nativeTest("R2-14 English 1050 server details use a two-line title and the share
 // §4.6.3), so the multiplayer content now begins with its tab panel.
 const sections = { library: ".vx-library-commandbar", discover: ".vx-discover-workspace", multiplayer: '.vx-multiplayer-page [role="tabpanel"]',
   downloads: ".vx-task-center", accounts: ".vx-accounts-layout", settings: ".vx-settings-layout" } as const;
-for (const locale of ["zh-CN", "en-US"] as const) for (const width of [1050, 1440]) nativeTest(`R2-15 ${locale} ${width} six content pages begin together`, async ({ page }, info) => {
+for (const locale of ["zh-CN", "en-US"] as const) for (const width of [1050, 1440]) nativeTest(`R2-15 ${locale} ${width} content pages align and the multiplayer tabs wrap at 1050`, async ({ page }, info) => {
   await page.setViewportSize({ width, height: width === 1050 ? 720 : 930 }); await prepare(page, { locale, stress: true });
   const rows = [];
+  let multiplayerHeader: { actionsTop: number; textBottom: number } | undefined;
   for (const [id, selector] of Object.entries(sections)) {
     await navigate(page, id); await expect(page.locator(selector)).toBeVisible();
     const result = await page.locator(selector).evaluate(element => ({ top: element.getBoundingClientRect().top,
       description: document.querySelector('[data-page-stage]:not([inert]) .vx-page-header__text p')?.textContent }));
     let accountHeadings: number[] | undefined;
     if (id === "accounts") accountHeadings = await page.locator("#account-list-title,#appearance-panel-title").evaluateAll(elements => elements.map(element => element.getBoundingClientRect().y));
+    if (id === "multiplayer") multiplayerHeader = await page.locator(".vx-multiplayer-page .vx-page-header").evaluate(element => {
+      const text = element.querySelector(".vx-page-header__text")!.getBoundingClientRect();
+      const actions = element.querySelector(".vx-page-header__actions")!.getBoundingClientRect();
+      return { actionsTop: actions.top, textBottom: text.bottom };
+    });
     rows.push({ id, selector, ...result, accountHeadings });
     await page.screenshot({ path: info.outputPath(`${locale}-${width}-${id}.png`), scale: "css" });
   }
   await writeFile(info.outputPath("content-origins.json"), JSON.stringify(rows, null, 2));
   for (const row of rows) expect.soft(row.description, `${row.id} description`).toBeTruthy();
-  const positions = rows.map(row => row.top);
-  expect(Math.max(...positions) - Math.min(...positions)).toBeLessThanOrEqual(2);
+  const aligned = rows.filter(row => !(width === 1050 && row.id === "multiplayer")).map(row => row.top);
+  expect(Math.max(...aligned) - Math.min(...aligned)).toBeLessThanOrEqual(2);
+  if (width === 1050) {
+    // §3.8: the three view tabs wrap under the title at 1050, so this header is taller.
+    expect(multiplayerHeader!.actionsTop).toBeGreaterThan(multiplayerHeader!.textBottom);
+    expect(rows.find(row => row.id === "multiplayer")!.top).toBeGreaterThan(Math.max(...aligned) + 30);
+  } else {
+    const positions = rows.map(row => row.top);
+    expect(Math.max(...positions) - Math.min(...positions)).toBeLessThanOrEqual(2);
+    expect(multiplayerHeader!.actionsTop).toBeLessThan(multiplayerHeader!.textBottom);
+  }
   const accountHeadings = rows.find(row => row.id === "accounts")!.accountHeadings!;
   expect(accountHeadings).toHaveLength(2); expect(accountHeadings[0]).toBe(accountHeadings[1]);
 });
@@ -247,7 +262,7 @@ nativeTest("R2-24 empty servers retain a single explanation in the 380px detail 
   const result = await empty.evaluate(element => ({ height: element.getBoundingClientRect().height,
     border: getComputedStyle(element).borderTopWidth, borderStyle: getComputedStyle(element).borderTopStyle }));
   await evidence(page, info, "server-empty", result);
-  await expect(page.getByText("No saved servers", { exact: true })).toHaveCount(1);
+  await expect(page.getByText("No servers saved", { exact: true })).toHaveCount(1);
   expect(result.height).toBe(380); expect(result.border).toBe("1px"); expect(result.borderStyle).toBe("solid");
 });
 
@@ -306,7 +321,7 @@ nativeTest("R2-16/21 small counts use meta typography and resource titles keep w
   await page.setViewportSize({ width: 1440, height: 930 });
   await prepare(page, { stress: true });
   await navigate(page, "multiplayer");
-  const count = await page.locator(".vx-server-inventory > h2 > span").evaluate(element => {
+  const count = await page.locator(".vx-server-rail__saved .vx-section-heading__count").evaluate(element => {
     const style = getComputedStyle(element);
     const probe = document.createElement("span"); probe.style.display = "none";
     probe.style.color = "var(--text-tertiary)"; probe.style.fontFamily = "var(--font-ui)"; document.body.append(probe);

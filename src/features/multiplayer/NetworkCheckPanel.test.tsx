@@ -169,6 +169,13 @@ describe("NetworkCheckPanel", () => {
     expect(container.textContent).toContain("Global public IPv6");
     expect(container.textContent).toContain("[2409:8a00:1234::42]:25565");
     expect(container.textContent).toContain("198.51.100.42:25565");
+    // One verdict sentence and one StatusMark, then exactly three report wells.
+    const verdict = container.querySelector(".vx-network-verdict");
+    expect(verdict?.querySelectorAll(".vx-status-mark")).toHaveLength(1);
+    const summary = "Endpoint-independent mapping (Cone NAT): the same external port is reused across STUN servers.";
+    expect(container.textContent!.split(summary)).toHaveLength(2);
+    expect(container.querySelectorAll(".vx-network-grid > .vx-network-well")).toHaveLength(3);
+    expect(container.querySelectorAll(".vx-network-reach .vx-status-mark")).toHaveLength(3);
     // The check time is shown in the user's zone with hours and minutes, not only a UTC date.
     expect(container.querySelector(".vx-network-footer")?.textContent).toMatch(/\d{1,2}:\d{2}/);
   });
@@ -192,6 +199,20 @@ describe("NetworkCheckPanel", () => {
     await act(async () => copyButtons[0].click());
     expect(navigator.clipboard.writeText).toHaveBeenCalledWith("[2409:8a00:1234::42]:25570");
     expect(container.textContent).toContain("Copied");
+  });
+
+  it("keeps each direct-connect Copy at the end of its address value line", async () => {
+    await renderPage();
+    await act(async () => findButton("Network check").click());
+    await act(async () => findButton("Run network check").click());
+    const rows = [...container.querySelectorAll<HTMLElement>(".vx-network-address-row")];
+    expect(rows).toHaveLength(2);
+    for (const row of rows) {
+      const value = row.querySelector(".vx-network-address-row__value")!;
+      expect(value.querySelector("code")?.textContent).toBeTruthy();
+      expect(value.querySelector("button")?.textContent?.trim()).toBe("Copy");
+      expect(row.querySelector("strong")?.parentElement).toBe(row);
+    }
   });
 
   it("shows a tunnel warning and no direct address when a TUN handles the probes", async () => {
@@ -267,13 +288,13 @@ describe("NetworkCheckPanel", () => {
     const run = [...(empty?.querySelectorAll<HTMLButtonElement>("button") ?? [])]
       .find((candidate) => candidate.textContent?.trim() === "Run network check");
     expect(run?.dataset.variant).toBe("primary");
-    expect(container.querySelector(".vx-network-check > .vx-multiplayer-toolbar")).toBeNull();
+    expect(container.querySelector(".vx-network-check > .vx-network-results")).toBeNull();
     expect(container.textContent).not.toContain(description);
 
     await act(async () => run!.click());
-    const toolbar = container.querySelector(".vx-network-check > .vx-multiplayer-toolbar");
-    expect(toolbar?.textContent).toContain(description);
-    expect(toolbar?.textContent).toContain("Run again");
+    const panel = container.querySelector(".vx-network-check > .vx-network-results .vx-network-panel");
+    expect(panel?.querySelector(".vx-network-panel__titles")?.textContent).toContain(description);
+    expect(panel?.textContent).toContain("Run again");
     expect(container.querySelector(".vx-network-empty")).toBeNull();
   });
 });

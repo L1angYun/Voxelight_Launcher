@@ -158,6 +158,18 @@ async function click(label: string, scope: ParentNode = container) {
   await act(async () => button(scope, label).click());
 }
 
+async function openServerMenu() {
+  await act(async () => button(container, "More server actions").click());
+  const menu = document.querySelector<HTMLElement>('[role="menu"]');
+  if (!menu) throw new Error("Missing server menu");
+  return menu;
+}
+
+async function chooseServerMenu(label: string) {
+  const menu = await openServerMenu();
+  await act(async () => button(menu, label).click());
+}
+
 async function fill(label: string, value: string) {
   const input = container.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`);
   if (!input) throw new Error(`Missing input: ${label}`);
@@ -209,7 +221,9 @@ beforeEach(() => {
   Object.defineProperty(HTMLDialogElement.prototype, "showModal", { configurable: true, value: function () { this.open = true; } });
   Object.defineProperty(HTMLDialogElement.prototype, "close", { configurable: true, value: function () { this.open = false; this.dispatchEvent(new Event("close")); } });
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
-    return this.getAttribute("role") === "combobox" ? new DOMRect(24, 120, 260, 48) : new DOMRect();
+    return this.getAttribute("role") === "combobox" || this.getAttribute("aria-haspopup") === "menu"
+      ? new DOMRect(24, 120, 260, 48)
+      : new DOMRect();
   });
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   mockLauncher = fixture();
@@ -232,6 +246,14 @@ beforeEach(() => {
   commandMock.mockImplementation(async (name, args) => {
     if (name === "list_servers") return servers;
     if (name === "save_server") {
+      const entryIndex = args?.index;
+      const entry = args?.entry as ServerEntry | undefined;
+      if (typeof entryIndex === "number" && entry) {
+        servers = servers.map((server, index) => index === entryIndex
+          ? { ...server, name: entry.name, address: entry.address, snapshot: "edited-" + index }
+          : server);
+        return servers;
+      }
       servers = [
         ...servers.map((server) => ({ ...server, snapshot: "saved-" + server.index })),
         { index: 1, name: "Added server", address: "added.example.invalid", hideAddress: false, snapshot: "saved-1" },
@@ -375,7 +397,7 @@ describe("multiplayer", () => {
       return Promise.reject({ code: "server.snapshotChanged", params: {} });
     });
     await render();
-    await click("Remove server");
+    await chooseServerMenu("Remove server");
     expect(container.querySelector(".vx-server-row__copy h2")?.textContent).toBe("Bookmark updated");
     expect(container.querySelector("[role=alert]")?.textContent).toContain("No bookmark was modified");
     expect(commandMock.mock.calls.filter(([name]) => name === "list_servers")).toHaveLength(2);
@@ -385,7 +407,7 @@ describe("multiplayer", () => {
     servers[0].name = "A very long server name that remains available when the visible title is clamped";
     await render();
     expect(container.querySelector(".vx-server-row__copy h2")?.getAttribute("title")).toBe(servers[0].name);
-    expect(container.querySelector(".vx-server-addresses strong")?.getAttribute("title")).toBe(servers[0].name);
+    expect(container.querySelector(".vx-server-rail .vx-rail-list__title span")?.getAttribute("title")).toBe(servers[0].name);
     const address = container.querySelector(".vx-server-row__copy p")!;
     expect(address.textContent).toBe(servers[0].address);
     expect(address.querySelectorAll("wbr").length).toBeGreaterThan(1);
@@ -398,22 +420,36 @@ describe("multiplayer", () => {
     const title = empty!.querySelector('h2,h3,strong')!.textContent!;
     expect(container.textContent!.split(title)).toHaveLength(2);
   });
-  it("offers one create-server action when the managed inventory is empty", async () => {
+  it("offers the empty managed primary plus the rail add, and opens the create form", async () => {
     const normal = commandMock.getMockImplementation()!;
     commandMock.mockImplementation(async (name, args) => name === "list_managed_servers" ? [] : normal(name, args));
     await render();
     await click("Managed servers");
     const create = [...container.querySelectorAll<HTMLButtonElement>("button")].filter(button => button.textContent?.trim() === "Create server");
     expect(create).toHaveLength(1);
+    expect(create[0].dataset.variant).toBe("primary");
+    const railAdd = button(container.querySelector(".vx-managed-rail")!, "Add");
+    expect(railAdd.dataset.variant).toBe("secondary");
     await act(async () => create[0].click());
-    expect(container.querySelector(".vx-managed-create")).not.toBeNull();
+    const workspace = container.querySelector(".vx-managed-workspace")!;
+    const form = workspace.querySelector(".vx-managed-create");
+    expect(form).not.toBeNull();
+    expect(form?.parentElement).toBe(workspace);
+    expect(container.querySelector(".vx-managed-servers > .vx-managed-create")).toBeNull();
+    expect(workspace.querySelector(".vx-managed-empty")).toBeNull();
+    await click("Cancel", form!);
+    expect(container.querySelector(".vx-managed-create")).toBeNull();
+    expect(container.querySelector(".vx-managed-empty")).not.toBeNull();
+    expect(document.activeElement).toBe(railAdd);
   });
-  it("offers one add-server action in the empty inventory and opens its form", async () => {
+  it("offers the toolbar add and the empty-state primary, and opens the add form", async () => {
     servers = [];
     await render();
     const add = [...container.querySelectorAll<HTMLButtonElement>("button")].filter((candidate) => candidate.textContent?.trim() === "Add server");
-    expect(add).toHaveLength(1);
-    await act(async () => add[0].click());
+    expect(add).toHaveLength(2);
+    const primary = add.filter(candidate => candidate.dataset.variant === "primary");
+    expect(primary).toHaveLength(1);
+    await act(async () => primary[0].click());
     expect(container.querySelector('input[aria-label="Server name"]')).not.toBeNull();
     expect(container.querySelector('input[aria-label="Server address"]')).not.toBeNull();
   });
@@ -423,9 +459,13 @@ describe("multiplayer", () => {
     const row = container.querySelector('[data-server-address="play.example.invalid:25565"]')!;
     expect(row.textContent).toContain("Not checked");
     expect(row.textContent).not.toContain("Online");
+    const stateLabel = row.querySelector(".vx-server-row__state .vx-status-mark__label")!;
+    expect(stateLabel.textContent).toBe("Not checked");
+    expect(stateLabel.classList.contains("sr-only")).toBe(false);
     await click("Check status", row);
     expect(row.textContent).toContain("Online");
     expect(row.textContent).toContain("42 ms");
+    expect(stateLabel.textContent).toBe("Online");
     await click("Join", row);
     expect(mockLauncher.launchMultiplayer).toHaveBeenCalledWith("version-1.21.1", "play.example.invalid:25565");
   });
@@ -436,16 +476,16 @@ describe("multiplayer", () => {
       { index: 1, name: "Second server", address: "second.example.invalid:25565", hideAddress: false, snapshot: "fixture-1" },
     ];
     await render();
-    const rail = container.querySelector<HTMLButtonElement>(".vx-server-addresses button")!;
+    const rail = container.querySelector<HTMLButtonElement>(".vx-server-rail .vx-rail-list__button")!;
     // An unchecked row shows no number and reserves no room for one.
-    expect(rail.querySelector(".vx-server-address-latency__value")).toBeNull();
+    expect(rail.querySelector(".vx-server-rail__latency")).toBeNull();
     expect(rail.textContent).not.toContain("42 ms");
     const radar = container.querySelector<HTMLElement>(".vx-latency-radar")!;
     expect(radar.dataset.state).toBe("idle");
 
     await click("Check status", container.querySelector('[data-server-address="play.example.invalid:25565"]')!);
     expect(rail.textContent).toContain("42 ms");
-    expect(rail.querySelector(".vx-server-address-state")?.getAttribute("data-state")).toBe("good");
+    expect(rail.querySelector(".vx-status-mark")?.getAttribute("data-state")).toBe("good");
     expect(radar.dataset.state).toBe("active");
     expect(radar.textContent).toContain("Fixture server");
     expect(radar.textContent).toContain("42 ms");
@@ -470,14 +510,14 @@ describe("multiplayer", () => {
     });
     // Cancelling the confirmation keeps the server.
     confirmMock.mockResolvedValueOnce(false);
-    await click("Remove server");
-    expect(confirmMock).toHaveBeenCalledWith(expect.stringContaining("Fixture server"), {
+    await chooseServerMenu("Remove server");
+    expect(confirmMock).toHaveBeenCalledWith("The previous server list will be backed up.", {
       tone: "danger",
-      title: "Remove this server?",
+      title: "Remove Fixture server?",
       confirmLabel: "Remove",
     });
     expect(commandMock).not.toHaveBeenCalledWith("remove_server", expect.anything());
-    await click("Remove server");
+    await chooseServerMenu("Remove server");
     expect(confirmMock).toHaveBeenCalledTimes(2);
     expect(commandMock).toHaveBeenCalledWith("remove_server", {
       versionId: "1.21.1",
@@ -485,6 +525,26 @@ describe("multiplayer", () => {
       index: 0,
       expected: { index: 0, snapshot: "saved-0" },
     });
+  });
+
+  it("edits a saved server in place with its snapshot, instead of appending a duplicate", async () => {
+    await render();
+    await chooseServerMenu("Edit server");
+    const form = container.querySelector<HTMLFormElement>(".vx-server-form")!;
+    expect(form.querySelector<HTMLInputElement>('input[aria-label="Server name"]')?.value).toBe("Fixture server");
+    expect(form.querySelector<HTMLInputElement>('input[aria-label="Server address"]')?.value).toBe("play.example.invalid:25565");
+    await fill("Server name", "Renamed server");
+    await click("Save server", form);
+    expect(commandMock).toHaveBeenCalledWith("save_server", {
+      versionId: "1.21.1",
+      instanceId: "version-1.21.1",
+      entry: { name: "Renamed server", address: "play.example.invalid:25565", hideAddress: false },
+      index: 0,
+      expected: { index: 0, snapshot: "fixture-0" },
+    });
+    expect(container.querySelector(".vx-server-row__copy h2")?.textContent).toBe("Renamed server");
+    expect(container.querySelector(".vx-multiplayer-feedback .vx-notice--success")?.textContent).toBe("Server updated.");
+    expect(container.querySelector(".vx-server-form")).toBeNull();
   });
 
   it("lists, saves and joins with the selected instance even when another record shares its version", async () => {
@@ -522,7 +582,7 @@ describe("multiplayer", () => {
     await render();
     // A version-only choice without a visible record has no servers.dat to show.
     expect(commandMock).not.toHaveBeenCalledWith("list_servers", expect.anything());
-    expect(container.textContent).toContain("Choose a game environment before saving or joining a server.");
+    expect(container.textContent).toContain("Choose a game environment to see servers and LAN worlds.");
 
     const trigger = container.querySelector<HTMLButtonElement>('[role="combobox"][aria-label="Game environment"]')!;
     await act(async () => trigger.click());
@@ -542,23 +602,144 @@ describe("multiplayer", () => {
     expect(container.textContent).toContain("No LAN worlds found");
   });
 
+  it("uses an icon-only Join named after the LAN world and leaves the full address on its own line", async () => {
+    await render();
+    const normal = commandMock.getMockImplementation()!;
+    commandMock.mockImplementation(async (name, args) => name === "discover_lan"
+      ? [{ motd: "Alice's world", address: "192.168.1.25:54321", port: 54321 }]
+      : normal(name, args));
+    await click("Discover LAN");
+    const row = container.querySelector(".vx-lan-row")!;
+    const join = row.querySelector("button")!;
+    expect(join.getAttribute("aria-label")).toBe("Join Alice's world");
+    expect(join.querySelector("svg.lucide-play")).not.toBeNull();
+    expect(row.querySelector(".vx-lan-row__title")?.contains(join)).toBe(true);
+    expect(row.querySelector(".vx-lan-row__address")?.textContent).toBe("192.168.1.25:54321");
+    expect(row.querySelector(".vx-lan-row__address")?.getAttribute("title")).toBe("192.168.1.25:54321");
+  });
+
+  it("puts saved-server latency at the end of the title line and the address on its own line", async () => {
+    await render();
+    const detail = container.querySelector('[data-server-address="play.example.invalid:25565"]')!;
+    await click("Check status", detail);
+    const row = container.querySelector<HTMLButtonElement>(".vx-server-rail .vx-rail-list__button")!;
+    const title = row.querySelector(".vx-rail-list__title")!;
+    expect(title.querySelector(".vx-server-rail__latency")?.textContent).toBe("42 ms");
+    expect(row.querySelector(".vx-rail-list__meta")?.querySelector(".vx-server-rail__latency")).toBeNull();
+    expect(row.querySelector(".vx-rail-list__meta")?.textContent).toBe("play.example.invalid:25565");
+  });
+
+  it("puts +N immediately after the player cells instead of at the far end", async () => {
+    await render();
+    const detail = container.querySelector('[data-server-address="play.example.invalid:25565"]')!;
+    const normal = commandMock.getMockImplementation()!;
+    commandMock.mockImplementation(async (name, args) => name === "ping_server"
+      ? { online: true, latencyMs: 42, version: "1.21.1", playersOnline: 27, playersMax: 100, description: "Fixture MOTD" }
+      : normal(name, args));
+    await click("Check status", detail);
+    const body = container.querySelector(".vx-server-players__body")!;
+    expect(body.querySelector(".vx-server-players__grid")?.nextElementSibling?.classList.contains("vx-server-players__extra")).toBe(true);
+    expect(body.querySelector(".vx-server-players__extra")?.textContent).toBe("+7");
+  });
+
   it("cannot start a managed server until EULA is explicitly accepted", async () => {
     await render();
     await click("Managed servers");
-    const current = container.querySelector<HTMLButtonElement>('.vx-managed-list [aria-current="true"]');
+    const current = container.querySelector<HTMLButtonElement>('.vx-managed-list [aria-selected="true"]');
     expect(current).not.toBeNull();
     expect(current?.textContent).toContain("Synthetic server");
     expect(current?.hasAttribute("aria-pressed")).toBe(false);
     current!.focus(); expect(document.activeElement).toBe(current);
-    expect(container.querySelector(".vx-managed-detail h2")?.textContent).toBe("Synthetic server");
+    expect(container.querySelector(".vx-managed-workbench h2")?.textContent).toBe("Synthetic server");
     const start = button(container, "Start server");
     expect(start.disabled).toBe(true);
     expect(commandMock).not.toHaveBeenCalledWith("start_managed_server", expect.anything());
     const eula = container.querySelector<HTMLInputElement>('input[aria-label="Accept the Minecraft EULA"]')!;
     await act(async () => eula.click());
     expect(commandMock).toHaveBeenCalledWith("set_managed_server_eula", { serverId: managed.id, accepted: true });
+    // Accepting removes the checkbox; focus moves to the action it unlocks,
+    // never to <body>.
+    expect(document.activeElement).toBe(button(container, "Start server"));
     await click("Start server");
     expect(commandMock).toHaveBeenCalledWith("start_managed_server", { serverId: managed.id });
+  });
+
+  it("shows the EULA as the current step, describes Start, and never pairs Start with Stop", async () => {
+    await render();
+    await click("Managed servers");
+    const head = container.querySelector(".vx-managed-workbench__head")!;
+    const block = head.querySelector(".vx-managed-eula-block")!;
+    const reason = block.querySelector(".vx-managed-start-reason")!;
+    expect(reason.textContent).toBe("Read and explicitly accept the Minecraft EULA before starting this server.");
+    // The reason sentence owns the only EULA link; the consent row is just the
+    // checkbox and its label.
+    expect(reason.querySelector("a")?.textContent).toBe("Minecraft EULA");
+    const start = button(head, "Start server");
+    expect(start.getAttribute("aria-describedby")).toBe(reason.id);
+    const eula = block.querySelector(".vx-managed-eula")!;
+    expect(eula.querySelector("a")).toBeNull();
+    // The reason sits directly above its remedy in the same column, and the
+    // consent row precedes the header actions in reading order.
+    expect(reason.nextElementSibling).toBe(eula);
+    const actions = head.querySelector(".vx-managed-workbench__actions")!;
+    expect(eula.compareDocumentPosition(actions) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect([...actions.querySelectorAll("button")].some((candidate) => candidate.textContent?.trim() === "Save and stop")).toBe(false);
+    await act(async () => eula.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
+    expect(container.querySelector(".vx-managed-start-reason")).toBeNull();
+    expect(button(head, "Start server").hasAttribute("aria-describedby")).toBe(false);
+    const accepted = head.querySelector(".vx-managed-eula-accepted");
+    expect(accepted?.textContent).toContain("Accepted");
+    expect(accepted?.querySelector("a")?.textContent).toBe("Minecraft EULA");
+    expect(head.querySelector(".vx-managed-eula")).toBeNull();
+  });
+
+  it("replaces Start with Save and stop while the process is alive", async () => {
+    managed = { ...managedFixture(), status: "running", pid: 12345, eulaAccepted: true };
+    await render();
+    await click("Managed servers");
+    const actions = container.querySelector(".vx-managed-workbench__actions")!;
+    expect([...actions.querySelectorAll("button")].some((candidate) => candidate.textContent?.trim() === "Start server")).toBe(false);
+    expect(button(actions, "Save and stop").dataset.variant).toBe("secondary");
+    // A running server keeps the accepted EULA as one quiet line, not a
+    // disabled checked checkbox in the current-step slot.
+    expect(container.querySelector(".vx-managed-eula")).toBeNull();
+    expect(container.querySelector(".vx-managed-eula-accepted")?.textContent).toContain("Minecraft EULA");
+  });
+
+  it("uses a secondary small Add button for the managed rail and drops the duplicate toolbar description", async () => {
+    await render();
+    await click("Managed servers");
+    const add = button(container.querySelector(".vx-managed-rail")!, "Add");
+    expect(add.dataset.variant).toBe("secondary");
+    expect(add.classList.contains("vx-button--sm")).toBe(true);
+    expect(container.querySelector(".vx-managed-description")).toBeNull();
+  });
+
+  it("opens the managed create form in the workbench column and restores the workbench on cancel", async () => {
+    await render();
+    await click("Managed servers");
+    const rail = container.querySelector(".vx-managed-rail")!;
+    const add = button(rail, "Add");
+    await click("Add", rail);
+    const workspace = container.querySelector(".vx-managed-workspace")!;
+    const form = workspace.querySelector<HTMLFormElement>(".vx-managed-create")!;
+    expect(form).not.toBeNull();
+    expect(form.parentElement).toBe(workspace);
+    expect(workspace.querySelector(".vx-managed-workbench")).toBeNull();
+    expect(rail.querySelector(".vx-managed-create")).toBeNull();
+    expect(add.getAttribute("aria-expanded")).toBe("true");
+    await click("Cancel", form);
+    expect(container.querySelector(".vx-managed-create")).toBeNull();
+    expect(workspace.querySelector(".vx-managed-workbench")).not.toBeNull();
+    expect(document.activeElement).toBe(add);
+  });
+
+  it("keeps the detail status under the address inside the copy column", async () => {
+    await render();
+    const header = container.querySelector(".vx-server-row__header")!;
+    const copy = header.querySelector(".vx-server-row__copy")!;
+    expect(copy.querySelector(".vx-server-row__state")).not.toBeNull();
+    expect([...header.children].some((child) => child.classList.contains("vx-server-row__state"))).toBe(false);
   });
 
   it("preserves managed stop, console commands and live logs", async () => {
@@ -600,7 +781,7 @@ describe("multiplayer", () => {
       name === "list_managed_servers" ? [managed, second] : normal(name, args));
     await render();
     await click("Managed servers");
-    const rows = () => [...container.querySelectorAll<HTMLButtonElement>(".vx-managed-list button")];
+    const rows = () => [...container.querySelectorAll<HTMLButtonElement>(".vx-managed-list .vx-rail-list__button")];
     expect(rows()).toHaveLength(2);
     await click("Server settings");
     await fill("Port", "25570");
@@ -613,12 +794,12 @@ describe("multiplayer", () => {
       cancelLabel: "Stay",
       tone: "danger",
     });
-    expect(rows()[0].getAttribute("aria-current")).toBe("true");
+    expect(rows()[0].getAttribute("aria-selected")).toBe("true");
     expect(container.querySelector<HTMLInputElement>('input[aria-label="Port"]')?.value).toBe("25570");
 
     await act(async () => rows()[1].click());
     expect(confirmMock).toHaveBeenCalledTimes(2);
-    expect(rows()[1].getAttribute("aria-current")).toBe("true");
+    expect(rows()[1].getAttribute("aria-selected")).toBe("true");
     expect(container.querySelector<HTMLInputElement>('input[aria-label="Port"]')?.value).toBe("25566");
     expect(commandMock).not.toHaveBeenCalledWith("update_managed_server", expect.anything());
   });
@@ -630,15 +811,15 @@ describe("multiplayer", () => {
       name === "list_managed_servers" ? [managed, second] : normal(name, args));
     await render();
     await click("Managed servers");
-    await act(async () => container.querySelectorAll<HTMLButtonElement>(".vx-managed-list button")[1].click());
+    await act(async () => container.querySelectorAll<HTMLButtonElement>(".vx-managed-list .vx-rail-list__button")[1].click());
     expect(confirmMock).not.toHaveBeenCalled();
-    expect(container.querySelector(".vx-managed-list button[aria-current='true']")?.textContent).toContain("Second server");
+    expect(container.querySelector(".vx-managed-list button[aria-selected='true']")?.textContent).toContain("Second server");
   });
 
   it("creates without accepting EULA or starting automatically", async () => {
     await render();
     await click("Managed servers");
-    await click("Create server");
+    await click("Add");
     await fill("Server name", "Created server");
     await click("Install server");
     expect(commandMock).toHaveBeenCalledWith("create_managed_server", {
@@ -685,7 +866,7 @@ describe("multiplayer", () => {
       : normal(name, args));
     await render();
     const scope = await openImport();
-    expect(scope.textContent).toContain("The launcher cannot verify imported server software.");
+    expect(scope.textContent).toContain("Voxelight can't verify third-party server files.");
     await click("Choose JAR…", scope);
     expect(commandMock).toHaveBeenCalledWith("choose_launcher_path", { purpose: "serverJar", suggestedName: undefined });
     expect(commandMock).toHaveBeenCalledWith("inspect_server_import", { kind: "jar", path: pickedPath });
@@ -699,10 +880,10 @@ describe("multiplayer", () => {
       request: { kind: "jar", path: pickedPath, name: "Paper 1.21.4", versionId: "1.21.4", jar: "paper.jar" },
     });
     expect(container.querySelector("dialog.vx-import-dialog[open]")).toBeNull();
-    const selected = container.querySelector<HTMLButtonElement>(".vx-managed-list [aria-current='true']");
+    const selected = container.querySelector<HTMLButtonElement>(".vx-managed-list [aria-selected='true']");
     expect(selected?.textContent).toContain("Paper 1.21.4");
     expect(selected?.textContent).toContain("Paper 1.21.4");
-    expect(container.querySelector(".vx-multiplayer-notice")?.textContent).toBe("Server imported. Review and accept the EULA before starting.");
+    expect(container.querySelector(".vx-multiplayer-feedback .vx-notice--success")?.textContent).toBe("Server imported. Review and accept the EULA before starting.");
     expect(commandMock.mock.calls.filter(([name]) => name === "inspect_server_import"), "a fresh choice is not looked at twice").toHaveLength(1);
   });
 
@@ -841,18 +1022,18 @@ describe("multiplayer", () => {
     commandMock.mockImplementation(async (name, args) => name === "list_managed_servers" ? [vanilla, imported] : normal(name, args));
     await render();
     await click("Managed servers");
-    const rows = [...container.querySelectorAll<HTMLButtonElement>(".vx-managed-list button")];
+    const rows = [...container.querySelectorAll<HTMLButtonElement>(".vx-managed-list .vx-rail-list__button")];
     expect(rows).toHaveLength(2);
-    expect(rows[0].textContent).toContain("1.21.1:25565");
+    expect(rows[0].textContent).toContain("0.0.0.0:25565");
     expect(rows[0].textContent).not.toContain("Paper");
-    expect(rows[1].textContent).toContain("Paper 1.21.4");
-    const listMeta = rows[1].querySelector(".vx-managed-list__meta")!;
-    expect([...listMeta.querySelectorAll(":scope > span")].map((item) => item.textContent)).toEqual(["Paper", "1.21.4", ":25565"]);
+    expect(rows[1].textContent).toContain("Paper server");
+    const listMeta = rows[1].querySelector(".vx-rail-list__meta")!;
+    expect([...listMeta.querySelectorAll(":scope > span")].map((item) => item.textContent)).toEqual(["0.0.0.0:25565", "Stopped"]);
     expect(listMeta.textContent).not.toContain("·");
     await act(async () => rows[1].click());
     const overview = container.querySelector(".vx-managed-overview header p")!;
     expect(overview.textContent).toContain("Paper 1.21.4");
-    expect([...overview.querySelectorAll(":scope > span")].map((item) => item.textContent)).toEqual(["Paper", "1.21.4", "Java 21"]);
+    expect([...overview.querySelectorAll(":scope > span")].map((item) => item.textContent)).toEqual(["Stopped", "0.0.0.0:25565", "Paper", "1.21.4", "Java 21"]);
     expect(overview.textContent).not.toContain("·");
   });
 
@@ -863,7 +1044,7 @@ describe("multiplayer", () => {
     await render();
     await click("Managed servers");
     expect(button(container, "Start server").disabled).toBe(true);
-    expect(container.querySelector(".vx-managed-error")?.textContent).toBe("The imported server's JAR is missing from its folder. Import the server again.");
+    expect(container.querySelector(".vx-notice--danger")?.textContent).toBe("The imported server's JAR is missing from its folder. Import the server again.");
     expect(container.textContent).not.toContain("Install and start");
   });
 
@@ -909,7 +1090,7 @@ describe("multiplayer", () => {
     commandMock.mockImplementation(async (name, args) => name === "list_managed_servers" ? [missingArgs] : normal(name, args));
     await act(async () => button(container.querySelector(".vx-multiplayer-toolbar")!, "Refresh").click());
     expect(button(container, "Start server").disabled).toBe(true);
-    expect(container.querySelector(".vx-managed-error")?.textContent).toBe(
+    expect(container.querySelector(".vx-notice--danger")?.textContent).toBe(
       "The imported server's win_args.txt arguments file is missing from its folder. Import the server again.",
     );
   });
@@ -920,7 +1101,7 @@ describe("multiplayer", () => {
     commandMock.mockImplementation(async (name, args) => name === "list_managed_servers" ? [unknown] : normal(name, args));
     await render();
     await click("Managed servers");
-    expect(container.querySelector(".vx-managed-list button")?.textContent).toContain("Imported server 1.21.1");
+    expect(container.querySelector(".vx-managed-list .vx-rail-list__title")?.textContent).toContain("Synthetic server");
     expect(container.querySelector(".vx-managed-overview header p")?.textContent).toContain("Imported server 1.21.1");
     expect(container.querySelector(".vx-managed-overview header p")?.textContent).not.toContain("Vanilla");
   });
@@ -941,14 +1122,14 @@ describe("multiplayer", () => {
     await act(async () => eula.click());
     expect(container.textContent).toContain("Another server or download operation is still running.");
     const scope = await openImport();
-    expect(scope.querySelector(".vx-multiplayer-error"), "an earlier page error is not repeated").toBeNull();
+    expect(scope.querySelector(".vx-notice--danger"), "an earlier page error is not repeated").toBeNull();
     await click("Choose JAR…", scope);
-    expect(scope.querySelector('[role="alert"]')?.textContent).toBe("The server folder contains links, junctions or special files, so it cannot be imported.");
+    expect(scope.querySelector(".vx-notice--danger")?.textContent).toBe("The server folder contains links, junctions or special files, so it cannot be imported.");
     inspectError = null;
     await click("Choose JAR…", scope);
-    expect(scope.querySelector(".vx-multiplayer-error")).toBeNull();
+    expect(scope.querySelector(".vx-notice--danger")).toBeNull();
     await click("Import", scope);
-    expect(scope.querySelector(".vx-multiplayer-error")?.textContent).toContain("sets view-distance to a value the launcher cannot manage");
+    expect(scope.querySelector(".vx-notice--danger")?.textContent).toContain("sets view-distance to a value the launcher cannot manage");
     expect(container.querySelector("dialog.vx-import-dialog[open]")).not.toBeNull();
     // The launcher gives the choice back: the form stays for another try.
     expect(scope.querySelector(".vx-path")?.textContent).toBe(pickedPath);
@@ -962,10 +1143,10 @@ describe("multiplayer", () => {
       return normal(name, args);
     });
     const reopened = await openImport();
-    expect(reopened.querySelector(".vx-multiplayer-error")).toBeNull();
+    expect(reopened.querySelector(".vx-notice--danger")).toBeNull();
     await click("Choose JAR…", reopened);
     // A launcher-wide code is worded from the shell's texts.
-    expect(reopened.querySelector(".vx-multiplayer-error")?.textContent).toBe("Choose or approve this exact path in the native dialog before continuing.");
+    expect(reopened.querySelector(".vx-notice--danger")?.textContent).toBe("Choose or approve this exact path in the native dialog before continuing.");
   });
 
   it("a lapsed choice clears the form so the path is chosen again", async () => {
@@ -979,7 +1160,7 @@ describe("multiplayer", () => {
     const scope = await openImport();
     await click("Choose JAR…", scope);
     await click("Import", scope);
-    expect(scope.querySelector(".vx-multiplayer-error")?.textContent).toBe("Choose or approve this exact path in the native dialog before continuing.");
+    expect(scope.querySelector(".vx-notice--danger")?.textContent).toBe("Choose or approve this exact path in the native dialog before continuing.");
     expect(scope.querySelector(".vx-path")).toBeNull();
     expect(scope.querySelector('input[aria-label="Server name"]')).toBeNull();
   });
@@ -1012,7 +1193,7 @@ describe("multiplayer", () => {
     expect(scope.querySelector(".vx-path")?.textContent).toBe(pickedPath);
     expect(button(container.querySelector(".vx-multiplayer-toolbar")!, "Import server").disabled).toBe(true);
     await act(async () => pending.reject({ code: "server.importChanged", params: {} }));
-    expect(scope.querySelector(".vx-multiplayer-error")?.textContent).toContain("If it is running, stop it");
+    expect(scope.querySelector(".vx-notice--danger")?.textContent).toContain("If it is running, stop it");
   });
 
   it("offers the latest release when the cached list does not name it yet", async () => {
@@ -1064,7 +1245,7 @@ describe("multiplayer", () => {
     it("keeps a listed address on one clipped line and its full text in the title", async () => {
       servers[0].address = "ops@sub.department.region.example.co.uk:25565";
       await render();
-      const listed = container.querySelector(".vx-server-addresses small")!;
+      const listed = container.querySelector(".vx-server-rail__address")!;
       expect(listed.textContent).toBe(servers[0].address);
       expect(listed.querySelectorAll("wbr")).toHaveLength(0);
       expect(listed.getAttribute("title")).toBe(servers[0].address);
@@ -1073,7 +1254,7 @@ describe("multiplayer", () => {
 
     it("marks the saved-server count for the small tabular figure style", async () => {
       await render();
-      expect(container.querySelector(".vx-server-inventory > h2 > .vx-server-inventory__count")?.textContent).toBe("1");
+      expect(container.querySelector(".vx-server-rail__saved .vx-section-heading__count")?.textContent).toBe("1");
     });
 
     it("keeps Join as the one primary action once a server is saved and Add while the list is empty", async () => {
@@ -1087,13 +1268,18 @@ describe("multiplayer", () => {
       expect(primaries()).toEqual(["Add server"]);
     });
 
-    it("hands the one primary action to Save server while the add form is open", async () => {
+    it("replaces the detail with the add form and hands it the one primary", async () => {
       await render();
+      const detail = container.querySelector(".vx-server-detail")!;
       await click("Add server");
-      expect(container.querySelector(".vx-server-form")).not.toBeNull();
+      const form = detail.querySelector(".vx-server-form");
+      expect(form).not.toBeNull();
+      expect(detail.querySelector(".vx-server-row")).toBeNull();
       expect(primaries()).toEqual(["Save server"]);
-      expect(button(container.querySelector(".vx-server-row__actions")!, "Join").dataset.variant).toBe("secondary");
-      await click("Cancel", container.querySelector(".vx-server-form")!);
+      await click("Cancel", form!);
+      expect(detail.querySelector(".vx-server-form")).toBeNull();
+      expect(detail.querySelector(".vx-server-row")).not.toBeNull();
+      expect(button(detail, "Join").dataset.variant).toBe("primary");
       expect(primaries()).toEqual(["Join"]);
     });
 
@@ -1116,10 +1302,12 @@ describe("multiplayer", () => {
       expect(button(container, "Save settings").dataset.variant).toBe("secondary");
     });
 
-    it("frames the managed toolbar as a panel", async () => {
+    it("frames the managed toolbar as a page toolbar, not a second panel", async () => {
       await render();
       await click("Managed servers");
-      expect(container.querySelector(".vx-managed-servers > .vx-multiplayer-toolbar")?.classList.contains("vx-panel")).toBe(true);
+      const toolbar = container.querySelector(".vx-managed-servers > .vx-multiplayer-toolbar");
+      expect(toolbar?.classList.contains("vx-page-toolbar")).toBe(true);
+      expect(toolbar?.classList.contains("vx-panel")).toBe(false);
     });
 
     it("marks stop with a stop icon instead of an empty square", async () => {
@@ -1131,19 +1319,17 @@ describe("multiplayer", () => {
       expect(stop.querySelector("svg.lucide-square")).toBeNull();
     });
 
-    it("folds server settings behind a title row whose chevron follows the fold", async () => {
+    it("folds the advanced server settings behind the Settings action", async () => {
       await render();
       await click("Managed servers");
       const toggle = button(container, "Server settings");
-      const chevron = () => toggle.querySelector(".vx-managed-section__chevron");
       expect(toggle.getAttribute("aria-expanded")).toBe("false");
-      expect(chevron()).not.toBeNull();
-      expect(chevron()?.hasAttribute("data-open")).toBe(false);
       await act(async () => toggle.click());
       expect(toggle.getAttribute("aria-expanded")).toBe("true");
-      expect(chevron()?.getAttribute("data-open")).toBe("true");
       const body = document.getElementById(toggle.getAttribute("aria-controls") ?? "");
-      expect(body?.querySelector('input[aria-label="Port"]')).not.toBeNull();
+      expect(body?.querySelector('input[aria-label="MOTD"]')).not.toBeNull();
+      // The memory and port fields stay on the workbench and are not folded away.
+      expect(container.querySelector('input[aria-label="Port"]')).not.toBeNull();
     });
 
     it("hints the expected player name format", async () => {
@@ -1153,27 +1339,28 @@ describe("multiplayer", () => {
       expect(container.querySelector('input[aria-label="Player name"]')?.getAttribute("placeholder")).toBe("e.g. Steve");
     });
 
-    it("keeps the EULA link outside its checkbox label", async () => {
+    it("keeps the EULA link in the reason and out of the consent row", async () => {
       await render();
       await click("Managed servers");
       const eula = container.querySelector<HTMLElement>(".vx-managed-eula")!;
       const label = eula.querySelector<HTMLLabelElement>("label.vx-managed-checkbox")!;
       expect(label.textContent).toBe("I have read and accept");
       expect(label.querySelector("a")).toBeNull();
-      expect(eula.querySelector("a")?.textContent).toBe("Minecraft EULA");
+      expect(eula.querySelector("a")).toBeNull();
+      expect(container.querySelector(".vx-managed-start-reason a")?.textContent).toBe("Minecraft EULA");
     });
 
-    it("pairs each managed status text with a pixel marker of its state", async () => {
+    it("pairs each managed status text with the shared pixel marker", async () => {
       managed = { ...managedFixture(), status: "running", pid: 12345, eulaAccepted: true };
       await render();
       await click("Managed servers");
-      const listed = container.querySelector('.vx-managed-list [aria-current="true"] .vx-managed-list__status');
+      const listed = container.querySelector('.vx-managed-list [aria-selected="true"] .vx-status-mark');
       expect(listed?.getAttribute("data-state")).toBe("running");
-      expect(listed?.querySelector('i[aria-hidden="true"]')).not.toBeNull();
-      expect(listed?.textContent).toContain("Running");
-      const header = container.querySelector(".vx-managed-overview .vx-managed-state");
+      expect(listed?.querySelector(".vx-status-mark__glyph")).not.toBeNull();
+      expect(container.querySelector('.vx-managed-list [aria-selected="true"]')?.textContent).toContain("Running");
+      const header = container.querySelector(".vx-managed-overview .vx-status-mark");
       expect(header?.getAttribute("data-state")).toBe("running");
-      expect(header?.querySelector('i[aria-hidden="true"]')).not.toBeNull();
+      expect(header?.querySelector(".vx-status-mark__glyph")).not.toBeNull();
     });
 
     it("gives the empty managed workbench an icon tile and its next steps", async () => {
@@ -1181,7 +1368,7 @@ describe("multiplayer", () => {
       commandMock.mockImplementation(async (name, args) => name === "list_managed_servers" ? [] : normal(name, args));
       await render();
       await click("Managed servers");
-      const empty = container.querySelector(".vx-managed-layout > .vx-empty--panel");
+      const empty = container.querySelector(".vx-managed-workspace > .vx-empty--panel");
       expect(empty?.querySelector(".vx-empty__icon.vx-icon-tile svg")).not.toBeNull();
       expect(button(empty!, "Create server").dataset.variant).toBe("primary");
     });
