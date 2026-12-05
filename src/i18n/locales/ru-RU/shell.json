@@ -1,4 +1,17 @@
 {
+  "topbar": {
+    "search": "Поиск",
+    "searchHint": "Найти или выполнить команду",
+    "currentInstance": "Текущий экземпляр",
+    "downloadsActive": "Загрузки: активных — {{count}}",
+    "downloadsAttention": "Загрузки: требуют внимания — {{count}}",
+    "downloadsDone": "Загрузки завершены",
+    "account": "Аккаунт: {{name}}",
+    "signInAgain": "Войти снова"
+  },
+  "layer": {
+    "backTo": "Назад: {{page}}"
+  },
   "a11y": {
     "skipToContent": "Перейти к основному содержимому"
   },
@@ -22,7 +35,8 @@
     },
     "keys": {
       "ctrl": "Ctrl",
-      "f1": "F1"
+      "f1": "F1",
+      "shift": "Shift"
     }
   },
   "scenic": {

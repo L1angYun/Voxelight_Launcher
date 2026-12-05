@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import { mkdir, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { installLauncherFixture } from "./fixtures";
+import { openLayerPage } from "./helpers/navigation";
 import { decodePng, probeGlassRefraction } from "./helpers/glass-pixel-probe.mjs";
 import { captureWorld, worldStructure } from "./helpers/world-image";
 import { evidenceDirectory } from "./helpers/evidence-directory";
@@ -28,7 +29,8 @@ for (const theme of ["dark", "light"] as const) {
       await mkdir(evidence, { recursive: true });
       const measurements: Array<{ page: string; region: string; changedPixels: number; range: number; edges: number }> = [];
       for (const [id, selector] of pages) {
-        await page.locator(`button[data-page="${id}"]`).click();
+        if (id === "downloads" || id === "accounts") await openLayerPage(page, id);
+        else await page.locator(`button[data-page="${id}"]`).click();
         await expect(page.locator(selector)).toBeInViewport();
         const structure = worldStructure(await captureWorld(page, resolve(evidence, `world-${theme}-${id}-${width}.png`)));
         // An opaque CSS fill, a smooth sky gradient, or a blank WebGL draw cannot
@@ -67,9 +69,11 @@ for (const theme of ["dark", "light"] as const) {
 
 test("the selected navigation slider refracts the real backdrop outside the entire bar", async ({ page }) => {
   await installLauncherFixture(page);
-  await page.goto("/");
+  // Pins the clear track; the light frost default is covered by the WindowChrome unit test.
+  await page.goto("/?bar-material=clear");
   await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
   const bar = page.locator(".vx-window-chrome__bar");
+  await expect(bar).toHaveAttribute("data-bar-material", "clear");
   await expect(bar).not.toHaveClass(/vx-glass-surface/);
   await expect(bar).toHaveCSS("backdrop-filter", "none");
   const slider = page.locator(".vx-floating-nav__indicator");
@@ -162,7 +166,7 @@ test("picker keyboard exploration, cancellation, Tab and outside click keep focu
   await trigger.click();
   const settings = page.locator('button[data-page="settings"]');
   await settings.click();
-  await expect(settings).toBeFocused();
+  await expect(page.locator(".vx-settings-page h1")).toBeFocused();
   await expect(page.locator(".vx-instance-picker__popover")).toHaveCount(0);
 });
 
@@ -224,7 +228,7 @@ test("one world canvas serves full and lite modes while real data points remain 
     await expect(current.locator(".vx-recent-card .vx-lattice-frame")).toHaveCount(1);
     await expect(current.locator(".vx-lattice-frame__dot")).toHaveCount(0);
     await expect(current.locator('.vx-recent-card[aria-current="true"]')).toHaveCount(0);
-    await current.locator('button[data-page="downloads"]').click();
+    await openLayerPage(current, "downloads");
     const row = current.locator('[data-task-id="point-regression"]');
     // Animated progress paints a canvas; static motion (and Lite) draws the same field as SVG dots.
     const progress = row.locator('.vx-lattice-progress[role="progressbar"]');
@@ -289,7 +293,8 @@ for (const mode of ["lite", "reduced-motion", "reduced-transparency", "high-cont
     const trigger = page.getByRole("combobox", { name: "当前实例", exact: true });
     await trigger.click();
     await expect(page.getByRole("listbox")).toBeVisible();
-    await expect(page.locator(".vx-instance-picker__popover")).toHaveAttribute("data-animate", "false");
+    const surface = page.locator(".vx-instance-picker__popover > .vx-listbox-surface");
+    await expect(surface).toHaveCSS("transform", "none");
     if (mode === "reduced-transparency" || mode === "high-contrast") {
       const material = page.locator(".vx-instance-picker__popover > .vx-listbox-surface");
       await expect(material).toHaveCSS("backdrop-filter", "none");

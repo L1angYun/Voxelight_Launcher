@@ -6,9 +6,10 @@ test("the default entry is the complete new UI with every navigation owner", asy
   page.on("pageerror", (error) => errors.push(error.message));
   await installLauncherFixture(page);
   await page.goto("/");
+  await expect(page.locator("[data-layer]")).toHaveCount(2);
   await expect(page.locator(".vx-home__console-name")).toHaveText("合成测试世界");
   await expect(page.locator(".vx-home__console-name")).toBeInViewport();
-  for (const id of ["home", "library", "discover", "multiplayer", "downloads", "accounts", "settings"]) {
+  for (const id of ["home", "library", "discover", "multiplayer", "settings"]) {
     await expect(page.locator(`[data-page="${id}"]`)).toHaveCount(1);
   }
   await expect(page.locator(".sidebar")).toHaveCount(0);

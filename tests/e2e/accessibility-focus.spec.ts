@@ -2,6 +2,7 @@
 import { chromium, expect, test, type Locator, type Page, type TestInfo } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
 import { installLauncherFixture } from "./fixtures";
+import { openLayerPage } from "./helpers/navigation";
 import { decodePng } from "./helpers/glass-pixel-probe.mjs";
 import { focusEdgeSamples } from "./helpers/focus-edge-sampling";
 import { captureFocusFrame, installFocusHaloPaintProbe } from "./helpers/focus-halo-capture";
@@ -437,7 +438,7 @@ nativeTest("R2-01 en light 1050 downloads completed columns have three-to-one co
   await installLauncherFixture(page, { theme: "light", stress: true });
   await page.goto("/");
   await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
-  await page.locator('.vx-floating-nav [data-page="downloads"]').click();
+  await openLayerPage(page, "downloads");
   await expect(page.locator('[data-page-stage="downloads"]')).toHaveCSS("opacity", "1");
   // The first half of the active task is genuinely complete. Inspect its solid
   // columns; terminal history rows may later have no progress visualization.

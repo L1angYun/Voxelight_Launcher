@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { installLauncherFixture } from "./fixtures";
+import { openLayerPage } from "./helpers/navigation";
 import { selectValue } from "./select-helpers";
 
 async function fixtureSkins(page: Page) {
@@ -9,7 +10,7 @@ async function fixtureSkins(page: Page) {
 }
 
 async function openAccounts(page: Page) {
-  await page.locator('[data-page="accounts"]').click();
+  await openLayerPage(page, "accounts");
   await expect(page.getByRole("heading", { name: "角色", exact: true })).toBeVisible();
 }
 

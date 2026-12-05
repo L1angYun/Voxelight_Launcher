@@ -59,14 +59,30 @@ describe("window chrome navigation track", () => {
     ));
   }
 
-  it("registers only the selected capsule as glass, leaving its exterior track clear", async () => {
+  it("defaults to the light frost and registers only the selected capsule as glass", async () => {
     await render("zh-CN", <GlassSurface variant="control" className="vx-floating-nav__indicator" />);
     const track = container.querySelector<HTMLElement>(".vx-window-chrome__bar")!;
     expect(track.classList.contains("vx-glass-surface")).toBe(false);
     expect(track.getAttribute("data-glass-variant")).toBeNull();
+    expect(track.dataset.barMaterial).toBe("light");
     expect(container.querySelector(".vx-glass-provider")?.getAttribute("data-glass-surface-count")).toBe("1");
-    expect(track.querySelectorAll(".vx-glass-surface")).toHaveLength(1);
+    // The light frost adds its decorative material layer; the selected capsule stays the only registered glass.
+    expect(track.querySelector(".vx-window-chrome__material")).not.toBeNull();
+    expect(track.querySelectorAll(".vx-glass-surface:not(.vx-window-chrome__material)")).toHaveLength(1);
     expect(track.querySelector(".vx-floating-nav__indicator")?.getAttribute("data-visual-owner")).toBe("lens");
+  });
+
+  it.each(["clear", "frosted", "invalid"])("limits the material preview switch to recognized options (%s)", async (material) => {
+    window.history.replaceState(null, "", `?bar-material=${material}`);
+    try {
+      await render("en-US", <GlassSurface variant="control" className="vx-floating-nav__indicator" />);
+      const bar = container.querySelector<HTMLElement>(".vx-window-chrome__bar")!;
+      expect(bar.dataset.barMaterial).toBe(material === "invalid" ? "light" : material);
+      expect(Boolean(bar.querySelector(".vx-window-chrome__material"))).toBe(material !== "clear");
+      expect(container.querySelector(".vx-glass-provider")?.getAttribute("data-glass-surface-count")).toBe("1");
+    } finally {
+      window.history.replaceState(null, "", window.location.pathname);
+    }
   });
 
   it.each([
@@ -100,8 +116,8 @@ describe("window chrome navigation track", () => {
   it("draws the brand mark at the lg icon size and the window controls at the sm control size", async () => {
     await render();
     const mark = container.querySelector(".vx-window-chrome__brand svg")!;
-    expect(mark.getAttribute("width")).toBe("20");
-    expect(mark.getAttribute("height")).toBe("20");
+    expect(mark.getAttribute("width")).toBe("24");
+    expect(mark.getAttribute("height")).toBe("24");
     expect(mark.getAttribute("stroke-width")).toBe("2");
     const controls = [...container.querySelectorAll<HTMLButtonElement>(".vx-window-chrome__controls .vx-button")];
     expect(controls).toHaveLength(3);
@@ -140,7 +156,7 @@ describe("shell stylesheets", () => {
     const close = declarations(shell, ".vx-window-chrome__controls .vx-button:last-child:hover", /hover: hover/);
     expect(close.background).toBe("var(--danger-fill)");
     expect(close.color).toBe("var(--text-on-danger)");
-    expect(declarations(shell, ".vx-floating-nav__avatar").width).toBe("var(--icon-lg)");
+    expect(declarations(shell, ".vx-window-chrome__controls").gap).toBe("var(--space-1)");
   });
 
   it("uses tokens instead of ad hoc colour mixes and retired aliases", () => {

@@ -32,6 +32,8 @@ for (const [width, height] of [[1440, 930], [1050, 720]]) {
       await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
       const settings = (await page.locator(".vx-settings-nav").boundingBox())!;
       const chrome = (await page.locator(".vx-window-chrome__bar").boundingBox())!;
+      expect(chrome.y).toBe(12);
+      expect(chrome.height).toBe(58);
       measurements.push({ section: (await tab.textContent())!.trim(), settingsHeight: settings.height, globalHeight: chrome.height,
         settingsY: settings.y, scrollTop: await main.evaluate(element => element.scrollTop) });
       await page.screenshot({ path: resolve(evidence, `settings-section-${index}-${width}.png`) });

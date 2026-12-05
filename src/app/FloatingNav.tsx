@@ -1,20 +1,19 @@
 import {
+  Fragment,
   useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
-  type CSSProperties,
   type MutableRefObject,
   type PointerEvent as ReactPointerEvent,
   type RefObject,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { Download, Globe, Play, Library, Settings, UserRound, Users } from "lucide-react";
-import { navigationRegistry, type NavigationPlacement, type RegistryItem } from "./registry";
+import { Globe, Play, Library, Settings, Users } from "lucide-react";
+import { navigationRegistry, type RegistryItem } from "./registry";
 import { cn } from "../lib/utils";
-import { PlayerAvatar } from "../components/PlayerAvatar";
 import { WindowChrome } from "./WindowChrome";
 import { useAppearance } from "./AppearanceProvider";
 import { GlassSurface } from "../visual/glass/GlassSystem";
@@ -22,9 +21,18 @@ import { clamp, jellyMatrix, Spring } from "../visual/glass/jelly";
 import { LensTrail } from "../visual/lattice/LensTrail";
 import { MOTION } from "../design/motion";
 import { ICON } from "../design/icons";
+import { CompletionFlight } from "../visual/lattice/CompletionFlight";
+import type { DownloadTask } from "../features/downloads/useDownloadTasks";
+import type { Instance } from "../lib/launcher";
+import { isLayerPage, type DestinationPage, type NavigationPage } from "./navigation";
+import { SearchTrigger } from "./topbar/SearchTrigger";
+import { InstanceAnchor } from "./topbar/InstanceAnchor";
+import { QueueIndicator } from "./topbar/QueueIndicator";
+import { AccountChip } from "./topbar/AccountChip";
 import "./shell.css";
+import "./topbar/topbar.css";
 
-export type NavigationPage = "home" | "library" | "discover" | "multiplayer" | "downloads" | "accounts" | "settings";
+export type { NavigationPage } from "./navigation";
 
 const NAV_INDICATOR_SPRING = MOTION.lens;
 
@@ -33,12 +41,12 @@ const icons: Record<string, typeof Play> = {
   library: Library,
   discover: Globe,
   multiplayer: Users,
-  downloads: Download,
-  accounts: UserRound,
   settings: Settings,
 };
 
 type IndicatorRect = { x: number; y: number; width: number; height: number };
+type NavigationGeometry = { nav: DOMRect; items: Map<string, DOMRect> };
+const jellyPose = ["matrix", "bend-x", "bend-y", "energy", "press", "stretch", "heading", "radius"];
 
 function sameIndicatorRect(left: IndicatorRect | null, right: IndicatorRect): boolean {
   return left !== null && Math.abs(left.x - right.x) < 0.5 && Math.abs(left.y - right.y) < 0.5
@@ -47,18 +55,24 @@ function sameIndicatorRect(left: IndicatorRect | null, right: IndicatorRect): bo
 
 function JellyNavigationIndicator({
   activeId,
+  visible,
   itemRefs,
   navRef,
+  geometryRef,
   staticMotion,
   dragging,
   pressRef,
+  onSettled,
 }: {
   activeId: string;
+  visible: boolean;
   itemRefs: MutableRefObject<Map<string, HTMLButtonElement>>;
   navRef: RefObject<HTMLElement | null>;
+  geometryRef: MutableRefObject<NavigationGeometry | null>;
   staticMotion: boolean;
   dragging: boolean;
   pressRef: MutableRefObject<(pressed: boolean) => void>;
+  onSettled: (id: string) => void;
 }) {
   const indicatorRef = useRef<HTMLDivElement>(null);
   const target = useRef<IndicatorRect | null>(null);
@@ -68,6 +82,7 @@ function JellyNavigationIndicator({
   const snapNextMeasure = useRef(false);
   const previousTime = useRef(0);
   const initialized = useRef(false);
+  const wasVisible = useRef(visible);
   const measuredActiveId = useRef<string | null>(null);
   const angle = useRef(0);
   const navigationSize = useRef({ width: 0, height: 0 });
@@ -95,6 +110,10 @@ function JellyNavigationIndicator({
     const x = clamp(springs.x.value, overspill, Math.max(overspill, navigationSize.current.width - rect.width - overspill));
     const y = clamp(springs.y.value, 0, Math.max(0, navigationSize.current.height - rect.height));
     indicator.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+    if (staticMotion || !Object.values(springs).some((spring) => spring.moving) && pressure === 0) {
+      for (const property of jellyPose) indicator.style.removeProperty(`--jelly-${property}`);
+      return;
+    }
     indicator.style.setProperty("--jelly-matrix", matrix.css);
     indicator.style.setProperty("--jelly-bend-x", `${springs.bendX.value}px`);
     indicator.style.setProperty("--jelly-bend-y", `${springs.bendY.value}px`);
@@ -107,10 +126,11 @@ function JellyNavigationIndicator({
 
   const setSettled = useCallback((settled: boolean) => {
     navRef.current?.setAttribute("data-motion-settled", String(settled));
-  }, [navRef]);
+    if (settled) onSettled(activeId);
+  }, [activeId, navRef, onSettled]);
 
   const start = useCallback(() => {
-    if (staticMotion || frame.current !== null || typeof requestAnimationFrame === "undefined") return;
+    if (!visible || staticMotion || frame.current !== null || typeof requestAnimationFrame === "undefined") return;
     setSettled(false);
     previousTime.current = 0;
     const tick = (now: number) => {
@@ -145,7 +165,7 @@ function JellyNavigationIndicator({
       }
     };
     frame.current = requestAnimationFrame(tick);
-  }, [paint, setSettled, springs, staticMotion]);
+  }, [paint, setSettled, springs, staticMotion, visible]);
 
   useEffect(() => {
     pressRef.current = (pressed: boolean) => {
@@ -162,18 +182,24 @@ function JellyNavigationIndicator({
 
   const readRect = useCallback((): IndicatorRect | null => {
     const nav = navRef.current;
-    const item = itemRefs.current.get(activeId);
-    if (!nav || !item) return null;
-    const navBounds = nav.getBoundingClientRect();
+    if (!nav) return null;
+    if (!dragging) {
+      geometryRef.current = {
+        nav: nav.getBoundingClientRect(),
+        items: new Map([...itemRefs.current].map(([id, item]) => [id, item.getBoundingClientRect()])),
+      };
+    }
+    const navBounds = geometryRef.current?.nav;
+    const bounds = geometryRef.current?.items.get(activeId);
+    if (!navBounds || !bounds) return null;
     navigationSize.current = { width: navBounds.width, height: navBounds.height };
-    const bounds = item.getBoundingClientRect();
     return {
       x: bounds.left - navBounds.left,
       y: bounds.top - navBounds.top,
       width: bounds.width,
       height: bounds.height,
     };
-  }, [activeId, itemRefs, navRef]);
+  }, [activeId, dragging, geometryRef, itemRefs, navRef]);
 
   const measure = useCallback((snap = false) => {
     const rect = readRect();
@@ -213,7 +239,7 @@ function JellyNavigationIndicator({
     snapNextMeasure.current ||= snap;
     measureFramesRemaining.current = frames;
     setSettled(false);
-    if (typeof requestAnimationFrame === "undefined") {
+    if (staticMotion || typeof requestAnimationFrame === "undefined") {
       measureRef.current(snapNextMeasure.current);
       snapNextMeasure.current = false;
       return;
@@ -230,12 +256,25 @@ function JellyNavigationIndicator({
       snapNextMeasure.current = false;
     };
     measureFrame.current = requestAnimationFrame(settleLayout);
-  }, [setSettled]);
+  }, [setSettled, staticMotion]);
 
   useLayoutEffect(() => {
+    const entering = visible && !wasVisible.current;
+    wasVisible.current = visible;
+    if (!visible || entering) {
+      if (frame.current !== null) cancelAnimationFrame(frame.current);
+      if (measureFrame.current !== null) cancelAnimationFrame(measureFrame.current);
+      frame.current = null;
+      measureFrame.current = null;
+      snapNextMeasure.current = false;
+      springs.press.snap(0);
+      if (entering) measureRef.current(true);
+      else setSettled(true);
+      return;
+    }
     if (!dragging) scheduleMeasure(false, measuredActiveId.current !== null && measuredActiveId.current !== activeId
       ? MOTION.lens.navigationFrames : MOTION.lens.settleFrames);
-  }, [activeId, dragging, scheduleMeasure, staticMotion]);
+  }, [activeId, dragging, scheduleMeasure, setSettled, springs, staticMotion, visible]);
 
   useEffect(() => {
     // Button callback refs are reattached after child layout effects, so drag
@@ -306,7 +345,7 @@ function JellyNavigationIndicator({
       className={cn("vx-floating-nav__indicator-slot", staticMotion && "is-static")}
       data-active-id={activeId}
       data-dragging={dragging ? "true" : "false"}
-      style={{ "--jelly-matrix": "matrix(1, 0, 0, 1, 0, 0)" } as CSSProperties}
+      data-visible={visible}
       aria-hidden="true"
     >
       <GlassSurface variant="control" className="vx-floating-nav__indicator" />
@@ -316,46 +355,87 @@ function JellyNavigationIndicator({
 
 export function FloatingNav({
   page,
+  destination,
   inert,
   onNavigate,
   implemented,
   activeTaskCount = 0,
+  attentionTaskCount = 0,
+  taskProgress,
+  recentlyCompleted = false,
   libraryBadgeCount = 0,
   libraryArrivalKey = 0,
   accountName,
   accountSkinUrl,
+  accountRenewalNeeded,
+  selectedInstance,
+  onOpenInstance,
+  onSearch,
+  onLibraryArrival,
+  flightTasks = [],
+  flightEnabled,
 }: {
   page: NavigationPage;
+  destination: DestinationPage;
   inert?: boolean;
   onNavigate: (page: NavigationPage) => void;
   implemented: ReadonlySet<NavigationPage>;
   activeTaskCount?: number;
+  attentionTaskCount?: number;
+  taskProgress?: DownloadTask;
+  recentlyCompleted?: boolean;
   libraryBadgeCount?: number;
   libraryArrivalKey?: number;
   accountName?: string;
-  accountSkinUrl?: string;
+  accountSkinUrl?: string | null;
+  accountRenewalNeeded?: boolean;
+  selectedInstance?: Instance;
+  onOpenInstance: (id: string) => void;
+  onSearch: () => void;
+  onLibraryArrival?: () => void;
+  flightTasks?: readonly DownloadTask[];
+  flightEnabled?: boolean;
 }) {
   const { t } = useTranslation();
   const { effects, reducedMotion, reducedTransparency, highContrast } = useAppearance();
   const navRef = useRef<HTMLElement>(null);
+  const geometryRef = useRef<NavigationGeometry | null>(null);
   const itemRefs = useRef(new Map<string, HTMLButtonElement>());
   const pressRef = useRef<(pressed: boolean) => void>(() => {});
   const [hoveredPage, setHoveredPage] = useState<NavigationPage>();
   const [dragPage, setDragPage] = useState<NavigationPage>();
+  const [highlightPage, setHighlightPage] = useState<NavigationPage | null>(() => isLayerPage(page) ? null : page);
   const [libraryArrivalPulsing, setLibraryArrivalPulsing] = useState(false);
+  const pageRef = useRef(page);
+  pageRef.current = page;
+  const previousPageRef = useRef(page);
+  const highlightTimerRef = useRef<number | null>(null);
   const dragRef = useRef<{
     pointerId: number;
     startX: number;
     target: NavigationPage;
     moved: boolean;
+    top: number;
+    bottom: number;
+    items: { id: NavigationPage; bounds: DOMRect }[];
   } | null>(null);
   const suppressClickRef = useRef(false);
   const suppressClickTimer = useRef<number | null>(null);
   const prevLibraryArrivalKeyRef = useRef(0);
   const libraryArrivalTimerRef = useRef<number | null>(null);
-  const items = navigationRegistry.enabled({}).filter((item) => implemented.has(item.id as NavigationPage));
-  const group = (placement: NavigationPlacement) => items.filter((item) => item.placement === placement);
+  const items = navigationRegistry.enabled({}).filter((item) => implemented.has(item.id));
+  const destinations = items.filter((item) => item.placement === "primary");
+  const layerPage = isLayerPage(page);
   const staticMotion = reducedMotion || reducedTransparency || highContrast || effects === "lite";
+  // The lens owns the "current" look: a destination label only turns current when
+  // the lens settles on it, so travel never shows a second highlight.
+  const settledHighlight = useCallback((id: string) => {
+    const current = pageRef.current;
+    // A layer -> destination mount settles immediately; the label still waits
+    // for the midpoint of the lens fade-in (the layer effect owns that switch).
+    if (isLayerPage(previousPageRef.current) || isLayerPage(current) || id !== current) return;
+    setHighlightPage(current);
+  }, []);
 
   useEffect(() => () => {
     if (suppressClickTimer.current !== null) window.clearTimeout(suppressClickTimer.current);
@@ -363,7 +443,61 @@ export function FloatingNav({
       window.clearTimeout(libraryArrivalTimerRef.current);
       libraryArrivalTimerRef.current = null;
     }
+    if (highlightTimerRef.current !== null) {
+      window.clearTimeout(highlightTimerRef.current);
+      highlightTimerRef.current = null;
+    }
   }, []);
+
+  useLayoutEffect(() => {
+    const previous = previousPageRef.current;
+    previousPageRef.current = page;
+    if (highlightTimerRef.current !== null) {
+      window.clearTimeout(highlightTimerRef.current);
+      highlightTimerRef.current = null;
+    }
+    const snaps = staticMotion || typeof requestAnimationFrame === "undefined";
+    if (previous === page) {
+      if (snaps) setHighlightPage(isLayerPage(page) ? null : page);
+      return;
+    }
+    const previousLayer = isLayerPage(previous);
+    const nextLayer = isLayerPage(page);
+    const halfFade = MOTION.duration.exit * 500;
+    if (!previousLayer && nextLayer) {
+      // Hold the outgoing destination through the first half of the lens fade.
+      setHighlightPage(previous);
+      if (snaps) {
+        setHighlightPage(null);
+        return;
+      }
+      highlightTimerRef.current = window.setTimeout(() => {
+        highlightTimerRef.current = null;
+        setHighlightPage(null);
+      }, halfFade);
+    } else if (previousLayer && !nextLayer) {
+      // On return, the destination turns current at the midpoint of the fade-in.
+      setHighlightPage(null);
+      if (snaps) {
+        setHighlightPage(page);
+        return;
+      }
+      highlightTimerRef.current = window.setTimeout(() => {
+        highlightTimerRef.current = null;
+        setHighlightPage(page);
+      }, halfFade);
+    } else {
+      // Destination to destination: hold every label at rest until the lens
+      // settles on the target; layer-to-layer keeps no destination current.
+      setHighlightPage(snaps && !nextLayer ? page : null);
+    }
+    return () => {
+      if (highlightTimerRef.current !== null) {
+        window.clearTimeout(highlightTimerRef.current);
+        highlightTimerRef.current = null;
+      }
+    };
+  }, [page, staticMotion]);
 
   useEffect(() => {
     const prevKey = prevLibraryArrivalKeyRef.current;
@@ -391,18 +525,14 @@ export function FloatingNav({
     }
   }, [libraryArrivalKey, staticMotion]);
 
-  function pageAtPointer(clientX: number, clientY: number): NavigationPage | undefined {
-    const nav = navRef.current;
-    if (!nav) return undefined;
-    const navBounds = nav.getBoundingClientRect();
-    if (clientY < navBounds.top - 18 || clientY > navBounds.bottom + 18) return undefined;
+  function pageAtPointer(drag: NonNullable<typeof dragRef.current>, clientX: number, clientY: number): NavigationPage | undefined {
+    if (clientY < drag.top - 18 || clientY > drag.bottom + 18) return undefined;
     let closest: NavigationPage | undefined;
     let closestDistance = Number.POSITIVE_INFINITY;
-    for (const [id, item] of itemRefs.current) {
-      const bounds = item.getBoundingClientRect();
+    for (const { id, bounds } of drag.items) {
       const distance = Math.abs(clientX - (bounds.left + bounds.width / 2));
       if (distance < closestDistance) {
-        closest = id as NavigationPage;
+        closest = id;
         closestDistance = distance;
       }
     }
@@ -434,11 +564,16 @@ export function FloatingNav({
     pressRef.current(true);
     if (event.button !== 0 || !item.classList.contains("is-active") || dragRef.current) return;
     const targetPage = item.dataset.page as NavigationPage;
+    const geometry = geometryRef.current;
+    if (!geometry) return;
     dragRef.current = {
       pointerId: event.pointerId,
       startX: event.clientX,
       target: targetPage,
       moved: false,
+      top: geometry.nav.top,
+      bottom: geometry.nav.bottom,
+      items: [...geometry.items].map(([id, bounds]) => ({ id: id as NavigationPage, bounds })),
     };
     event.currentTarget.dataset.dragging = "true";
     setDragPage(targetPage);
@@ -457,7 +592,7 @@ export function FloatingNav({
       drag.moved = true;
       event.preventDefault();
     }
-    const next = pageAtPointer(event.clientX, event.clientY);
+    const next = pageAtPointer(drag, event.clientX, event.clientY);
     if (!next || next === drag.target) return;
     drag.target = next;
     setDragPage(next);
@@ -485,7 +620,7 @@ export function FloatingNav({
     if (!drag.moved) {
       // Native pointer capture can retarget click to the nav instead of its
       // button. Commit this tap here, and suppress any duplicate button click.
-      const bounds = itemRefs.current.get(drag.target)?.getBoundingClientRect();
+      const bounds = drag.items.find((item) => item.id === drag.target)?.bounds;
       if (bounds && event.clientX >= bounds.left && event.clientX <= bounds.right &&
         event.clientY >= bounds.top && event.clientY <= bounds.bottom) onNavigate(drag.target);
       return;
@@ -493,26 +628,27 @@ export function FloatingNav({
     if (drag.target !== page) onNavigate(drag.target);
   }
 
-  const renderItem = (item: RegistryItem) => {
-    const id = item.id as NavigationPage;
+  const renderItem = (item: RegistryItem<NavigationPage>) => {
+    const { id } = item;
     const Icon = icons[item.id] ?? Play;
     const active = id === page;
-    const activityLabel = id === "downloads" && activeTaskCount > 0
-      ? ` ${t("downloads:activeCount", { count: activeTaskCount })}`
-      : id === "library" && libraryBadgeCount > 0
-        ? ` (${libraryBadgeCount})`
-        : "";
+    const highlighted = id === highlightPage;
+    const label = t(item.labelKey);
+    const activityLabel = id === "library" && libraryBadgeCount > 0 ? ` (${libraryBadgeCount})` : "";
     return (
+      <Fragment key={id}>
+        {item.dividerBefore ? <span className="vx-floating-nav__divider" aria-hidden="true" /> : null}
       <button
-        key={item.id}
         ref={(node) => {
           if (node) itemRefs.current.set(item.id, node);
           else itemRefs.current.delete(item.id);
         }}
         type="button"
         className={cn(
+          "vx-bar-control",
           "vx-floating-nav__item",
           active && "is-active",
+          highlighted && "is-highlight",
           hoveredPage === id && "is-hovered",
           dragPage === id && !active && "is-drag-target",
         )}
@@ -520,8 +656,9 @@ export function FloatingNav({
         data-tour-anchor={id}
         data-arrival-pulse={id === "library" && libraryArrivalPulsing && !staticMotion ? "true" : undefined}
         aria-current={active ? "page" : undefined}
-        aria-label={`${t(item.labelKey)}${activityLabel}`}
-        title={id === "accounts" && accountName ? `${t(item.labelKey)}: ${accountName}` : t(item.labelKey)}
+        aria-label={label + activityLabel}
+        aria-keyshortcuts={`Control+${navigationRegistry.ids().indexOf(id) + 1}`}
+        title={label}
         onClick={(event) => {
           if (suppressClickRef.current) {
             event.preventDefault();
@@ -541,17 +678,27 @@ export function FloatingNav({
         onKeyUp={() => pressRef.current(false)}
         onBlur={() => pressRef.current(false)}
       >
-        {id === "accounts" ? (
-          <span className="vx-floating-nav__avatar" aria-hidden="true"><PlayerAvatar skinUrl={accountSkinUrl} username={accountName} size={ICON.lg} /></span>
-        ) : <Icon key={id === "library" ? libraryArrivalKey : undefined} size={ICON.md} aria-hidden="true" />}
-        <span className="vx-floating-nav__label">{t(item.labelKey)}</span>
-        {id === "downloads" && activeTaskCount > 0 ? <span className="vx-floating-nav__count" aria-hidden="true">{activeTaskCount}</span> : null}
+        <Icon key={id === "library" ? libraryArrivalKey : undefined} size={ICON.md} aria-hidden="true" />
+        <span className="vx-floating-nav__label" data-label={label}>{label}</span>
         {id === "library" && libraryBadgeCount > 0 ? <span className="vx-floating-nav__count" aria-hidden="true">{libraryBadgeCount}</span> : null}
       </button>
+      </Fragment>
     );
   };
   return (
-    <WindowChrome inert={inert}>
+    <WindowChrome inert={inert} cluster={<>
+      <InstanceAnchor instance={selectedInstance} visible={page !== "home"} onOpen={() => {
+        if (selectedInstance) onOpenInstance(selectedInstance.id);
+        else onNavigate("library");
+      }} />
+      <SearchTrigger onOpen={onSearch} />
+      {implemented.has("downloads") ? <QueueIndicator activeCount={activeTaskCount} attentionCount={attentionTaskCount}
+        progress={taskProgress} recentlyCompleted={recentlyCompleted} selected={page === "downloads"}
+        onOpen={() => onNavigate("downloads")}
+        flightOrigins={flightEnabled ? flightTasks.filter((task) => task.status === "running" || task.status === "queued").map((task) => task.id) : undefined} /> : null}
+      {implemented.has("accounts") ? <AccountChip name={accountName} skinUrl={accountSkinUrl}
+        renewalNeeded={accountRenewalNeeded} selected={page === "accounts"} onOpen={() => onNavigate("accounts")} /> : null}
+    </>}>
       <nav
         ref={navRef}
         className="vx-floating-nav"
@@ -581,22 +728,27 @@ export function FloatingNav({
       >
         <LensTrail
           activeId={page}
-          orderedIds={items.map((item) => item.id)}
+          orderedIds={destinations.map((item) => item.id)}
           itemRefs={itemRefs}
           navRef={navRef}
-          enabled={!staticMotion}
+          enabled={!staticMotion && !layerPage}
         />
+        <div className="vx-floating-nav__group">{destinations.map(renderItem)}</div>
         <JellyNavigationIndicator
-          activeId={dragPage ?? page}
+          activeId={dragPage ?? destination}
+          visible={!layerPage}
           itemRefs={itemRefs}
           navRef={navRef}
+          geometryRef={geometryRef}
           staticMotion={staticMotion}
           dragging={dragPage !== undefined}
           pressRef={pressRef}
+          onSettled={settledHighlight}
         />
-        <div className="vx-floating-nav__group">{group("primary").map(renderItem)}</div>
-        {group("utility").length ? <div className="vx-floating-nav__group vx-floating-nav__group--utility">{group("utility").map(renderItem)}</div> : null}
       </nav>
+      <div className="vx-topbar-flight" hidden={!flightEnabled} aria-hidden="true">
+        <CompletionFlight enabled={flightEnabled === true && !staticMotion} items={flightTasks} onArrive={onLibraryArrival} />
+      </div>
     </WindowChrome>
   );
 }

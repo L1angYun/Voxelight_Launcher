@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import { useTranslation } from "react-i18next";
 import { AppProviders } from "./AppProviders";
@@ -36,9 +36,12 @@ import { MOTION, pageVariants } from "../design/motion";
 import { useMotionTier } from "../design/useMotionTier";
 import { useUiFontsReady } from "../design/uiFonts";
 import { navigationRegistry } from "./registry";
-import { useShortcuts, shortcutPages } from "./useShortcuts";
+import { useShortcuts } from "./useShortcuts";
 import { ShortcutHelp } from "./ShortcutHelp";
-import { CommandPalette, type CommandPaletteItem } from "../components/ui/CommandPalette";
+import { CommandPalette } from "../components/ui/CommandPalette";
+import { paletteItems } from "./paletteItems";
+import { createLayerHistory, isLayerPage, PageBackContext, type InstanceDetailRequest, type NavigationIntent } from "./navigation";
+import { detectNewlyCompleted } from "../visual/lattice/CompletionFlight";
 import { ScenicOverlay } from "../components/ui/ScenicOverlay";
 import { FirstRunTour } from "./FirstRunTour";
 import { FileDropProvider, useFileDrop, type DroppedFiles } from "./FileDropContext";
@@ -70,11 +73,41 @@ function LauncherNoticeBridge({ introActive, page }: { introActive: boolean; pag
   return null;
 }
 
-function PageStage({ page, direction, firstHome = false, children }: { page: NavigationPage; direction: number; firstHome?: boolean; children: ReactNode }) {
+function PageStage({ page, direction, firstHome = false, restoreFocus, children }: {
+  page: NavigationPage; direction: number; firstHome?: boolean; restoreFocus: HTMLElement | null; children: ReactNode;
+}) {
   const present = useIsPresent();
   const { tier } = useMotionTier();
-  return <motion.div className="vx-page-stage" data-page-stage={page} data-motion-tier={tier} data-exiting={!present}
-    inert={!present} custom={direction} variants={pageVariants(tier, page === "home")}
+  const stageRef = useRef<HTMLDivElement>(null);
+  const variants = pageVariants(tier, page === "home");
+  // Wait mode replaces the DOM after the exit. Keep text and surfaces visible
+  // at that handoff while retaining the same offsets, curves and durations.
+  const handoffOpacity = .35;
+  const stageVariants = {
+    ...variants,
+    enter: (next: number) => {
+      const pose = variants.enter(next);
+      return { ...pose, opacity: Math.max(handoffOpacity, pose.opacity) };
+    },
+    exit: (next: number) => {
+      const pose = variants.exit(next);
+      return { ...pose, opacity: Math.max(handoffOpacity, pose.opacity) };
+    },
+  };
+  useLayoutEffect(() => {
+    if (firstHome) return;
+    if (restoreFocus?.isConnected && !restoreFocus.closest("[inert]")) {
+      restoreFocus.focus({ preventScroll: true });
+      if (document.activeElement === restoreFocus) return;
+    }
+    const main = stageRef.current?.closest("main");
+    const title = stageRef.current?.querySelector<HTMLElement>("h1");
+    if (title && !title.hasAttribute("tabindex")) title.tabIndex = -1;
+    const target = title ?? main;
+    target?.focus({ preventScroll: true });
+  }, [firstHome, restoreFocus]);
+  return <motion.div ref={stageRef} className="vx-page-stage" data-page-stage={page} data-motion-tier={tier} data-exiting={!present}
+    inert={!present} custom={direction} variants={stageVariants}
     initial={firstHome ? false : "enter"} animate="ready" exit="exit">
     {children}
   </motion.div>;
@@ -92,9 +125,12 @@ export function AppShell() {
 
 function AppShellContent() {
   const { t } = useTranslation();
-  const [{ page, direction, visit }, setNavigation] = useState<{
-    page: NavigationPage; direction: number; visit: number;
-  }>({ page: "home", direction: 1, visit: 0 });
+  const [{ page, direction, visit, restoreFocus }, setNavigation] = useState<{
+    page: NavigationPage; direction: number; visit: number; restoreFocus: HTMLElement | null;
+  }>({ page: "home", direction: 1, visit: 0, restoreFocus: null });
+  const [layerHistory] = useState(createLayerHistory);
+  const [detailRequest, setDetailRequest] = useState<InstanceDetailRequest>();
+  const [boundInstanceId, setBoundInstanceId] = useState<string>();
   const [navResetTick, setNavResetTick] = useState(0);
   const [assistantSettingsFocus, setAssistantSettingsFocus] = useState<{ tick: number; visit: number } | null>(null);
   const [tourRequested, setTourRequested] = useState(false);
@@ -110,6 +146,7 @@ function AppShellContent() {
   const scenicExit = useRef<HTMLButtonElement>(null);
   const [customBackgroundShown, setCustomBackgroundShown] = useState(false);
   const [droppedPackPath, setDroppedPackPath] = useState<string | null>(null);
+  const [createRequested, setCreateRequested] = useState(false);
   const hasLeftHome = useRef(false);
   const mainRef = useRef<HTMLElement>(null);
   const downloadTasks = useDownloadTasks();
@@ -118,7 +155,9 @@ function AppShellContent() {
   const [downloadPulseKey, setDownloadPulseKey] = useState(0);
   const [libraryArrivalKey, setLibraryArrivalKey] = useState(0);
   const [libraryUnseenCount, setLibraryUnseenCount] = useState(0);
+  const [recentlyCompleted, setRecentlyCompleted] = useState(false);
   const prevTaskStatusesRef = useRef<Map<string, string>>(new Map());
+  const recentCompletionTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastCompletionPulseAtRef = useRef(-Infinity);
   const completionTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
   const { bootstrapped, bootstrapFailed, data, reload, run, selectInstance, selectedInstance, selectVersion, activeAccount, accountAppearance, config, preparing, progress, running, gamePid } = useLauncher();
@@ -161,6 +200,7 @@ function AppShellContent() {
     return () => {
       for (const timer of timers) clearTimeout(timer);
       timers.clear();
+      if (recentCompletionTimer.current !== null) clearTimeout(recentCompletionTimer.current);
     };
   }, []);
 
@@ -168,41 +208,44 @@ function AppShellContent() {
     if (page === "library") setLibraryUnseenCount(0);
   }, [page]);
 
+  function onLibraryArrival() {
+    if (tierRef.current !== "full" || quietModeRef.current !== "none" || scenicActiveRef.current) return;
+    const now = performance.now();
+    if (now - lastCompletionPulseAtRef.current < 800) return;
+    lastCompletionPulseAtRef.current = now;
+    setLibraryArrivalKey((current) => current + 1);
+    setDownloadPulseKey((current) => current + 1);
+  }
+
   useEffect(() => {
-    const prevStatuses = prevTaskStatusesRef.current;
-    let newlyCompletedCount = 0;
-    for (const task of downloadTaskList) {
-      const prevStatus = prevStatuses.get(task.id);
-      if ((prevStatus === "running" || prevStatus === "queued") && task.status === "completed") {
-        newlyCompletedCount += 1;
-      }
-    }
+    const newlyCompletedCount = detectNewlyCompleted(prevTaskStatusesRef.current, downloadTaskList).length;
     prevTaskStatusesRef.current = new Map(downloadTaskList.map((task) => [task.id, task.status]));
     if (newlyCompletedCount === 0) return;
 
-    const deliverCompletion = (count: number) => {
+    if (recentCompletionTimer.current !== null) clearTimeout(recentCompletionTimer.current);
+    setRecentlyCompleted(true);
+    recentCompletionTimer.current = setTimeout(() => {
+      recentCompletionTimer.current = null;
+      setRecentlyCompleted(false);
+    }, 10_000);
+
+    const deliverCompletion = () => {
       if (pageRef.current !== "library") {
-        setLibraryUnseenCount((current) => current + count);
+        setLibraryUnseenCount((current) => current + newlyCompletedCount);
       }
-      if (tierRef.current === "full" && quietModeRef.current === "none" && !scenicActiveRef.current) {
-        const now = performance.now();
-        if (now - lastCompletionPulseAtRef.current >= 800) {
-          lastCompletionPulseAtRef.current = now;
-          setLibraryArrivalKey((current) => current + 1);
-          setDownloadPulseKey((current) => current + 1);
-        }
-      }
+      if (animated) onLibraryArrival();
     };
 
-    if (pageRef.current === "downloads" && tierRef.current === "full") {
+    const animated = tierRef.current === "full" && quietModeRef.current === "none" && !scenicActiveRef.current;
+    if (animated) {
       const delayMs = Math.max(0, MOTION.flightMs - 40);
       const timer = setTimeout(() => {
         completionTimersRef.current.delete(timer);
-        deliverCompletion(newlyCompletedCount);
+        deliverCompletion();
       }, delayMs);
       completionTimersRef.current.add(timer);
     } else {
-      deliverCompletion(newlyCompletedCount);
+      deliverCompletion();
     }
   }, [downloadTaskList]);
   useEffect(() => {
@@ -315,90 +358,130 @@ function AppShellContent() {
   const leaveGuard = useLeaveGuardController();
   const navigationPending = useRef(false);
 
-  function commitNavigation(nextPage: NavigationPage, fixedDirection?: number) {
+  function commitNavigation(nextPage: NavigationPage, fixedDirection?: number, opener: HTMLElement | null = null) {
     if (nextPage !== "home") hasLeftHome.current = true;
+    if (mainRef.current?.contains(document.activeElement) || document.activeElement === document.body) {
+      mainRef.current?.focus({ preventScroll: true });
+    }
     const order = navigationRegistry.ids();
-    // Key each visit, not just each route: in wait mode an outgoing stage
-    // must finish its exit even when the route is requested again meanwhile.
+    // Each visit gets its own key, even if the same route is requested again
+    // while the outgoing stage is still playing its exit.
     setNavigation(current => current.page === nextPage ? current : {
       page: nextPage,
-      direction: fixedDirection ?? (order.indexOf(nextPage) >= order.indexOf(current.page) ? 1 : -1),
+      direction: fixedDirection ?? (isLayerPage(nextPage) || order.indexOf(nextPage) >= order.indexOf(current.page) ? 1 : -1),
       visit: current.visit + 1,
+      restoreFocus: opener,
     });
   }
 
-  function navigate(nextPage: NavigationPage, fixedDirection?: number, onCommit?: () => void) {
-    if (nextPage === page) {
-      onCommit?.();
+  function navigate(nextPage: NavigationPage, fixedDirection?: number, onCommit?: () => void, restoreOpener = false) {
+    if (navigationPending.current) return;
+    if (nextPage === page && !onCommit) {
       setNavResetTick(tick => tick + 1);
-      mainRef.current?.scrollTo({ top: 0, behavior: "auto" });
+      mainRef.current?.scrollTo?.({ top: 0, behavior: "auto" });
       return;
     }
-    if (navigationPending.current) return;
+    const active = document.activeElement;
+    const opener = active instanceof HTMLElement && active !== document.body && !active.closest("dialog")
+      ? active : paletteOpener.current;
     navigationPending.current = true;
-    void leaveGuard.requestLeave().then((allowed) => {
-      navigationPending.current = false;
-      if (allowed) {
+    void (async () => {
+      try {
+        if (!await leaveGuard.requestLeave()) {
+          if (restoreOpener) layerHistory.restore();
+          return;
+        }
+        const returnFocus = restoreOpener ? layerHistory.entry?.opener ?? null : null;
+        if (isLayerPage(nextPage)) {
+          if (!isLayerPage(page)) layerHistory.enter(page, opener);
+        } else if (isLayerPage(page)) {
+          await layerHistory.leave();
+        }
+        if (nextPage !== "library") setDetailRequest(undefined);
+        if (nextPage !== "discover" || !onCommit) setBoundInstanceId(undefined);
         onCommit?.();
-        commitNavigation(nextPage, fixedDirection);
+        commitNavigation(nextPage, fixedDirection, returnFocus);
+      } finally {
+        navigationPending.current = false;
       }
-    });
+    })();
+  }
+
+  function openIntent(intent: NavigationIntent) {
+    if (intent.type === "instance") {
+      navigate("library", undefined, () => setDetailRequest(current => ({
+        instanceId: intent.instanceId,
+        tab: intent.tab,
+        presentation: intent.presentation,
+        requestId: (current?.requestId ?? 0) + 1,
+      })));
+    } else {
+      navigate("discover", undefined, () => setBoundInstanceId(intent.boundInstanceId));
+    }
+  }
+
+  function onOpenInstance(instanceId: string) {
+    openIntent({ type: "instance", instanceId });
+  }
+
+  function backFromLayer() {
+    if (!isLayerPage(page) || !layerHistory.entry) return false;
+    navigate(layerHistory.entry.destination, -1, undefined, true);
+    return true;
+  }
+
+  const browserBack = useRef(() => {});
+  browserBack.current = () => {
+    if (!isLayerPage(page) || !layerHistory.entry || layerHistory.ownsEntry()) return;
+    if (document.querySelector("dialog[open], .vx-tour__card") || navigationPending.current) {
+      layerHistory.restore();
+      if (paletteOpen) setPaletteOpen(false);
+      return;
+    }
+    backFromLayer();
+  };
+  useEffect(() => {
+    const handlePop = () => browserBack.current();
+    window.addEventListener("popstate", handlePop);
+    return () => window.removeEventListener("popstate", handlePop);
+  }, []);
+
+  function openPalette() {
+    if (document.activeElement instanceof HTMLElement) paletteOpener.current = document.activeElement;
+    setPaletteOpen(true);
   }
 
   const shortcuts = useShortcuts({
     navigate,
     implemented: implementedPages,
-    onOpenAssistant: lumen.configured ? () => lumen.openLumen() : undefined,
-    onTogglePalette: () => {
-      if (!paletteOpen && document.activeElement instanceof HTMLElement) paletteOpener.current = document.activeElement;
-      setPaletteOpen(!paletteOpen);
+    onOpenAssistant: lumen.configured ? () => {
+      setPaletteOpen(false);
+      lumen.openLumen();
+    } : undefined,
+    onTogglePalette: () => { if (paletteOpen) setPaletteOpen(false); else openPalette(); },
+    onToggleQueue: () => {
+      setPaletteOpen(false);
+      if (page === "downloads") backFromLayer();
+      else navigate("downloads");
     },
+    onCreate: shellReady && (page === "home" || page === "library") ? () => setCreateRequested(true) : undefined,
+    onBack: backFromLayer,
   });
 
-  const paletteItems = useMemo<CommandPaletteItem[]>(() => {
-    const ctrl = t("shell:shortcuts.keys.ctrl");
-    const pageItems: CommandPaletteItem[] = shortcutPages(implementedPages).map((item, index) => ({
-      id: `nav:${item.id}`,
-      label: t("shell:shortcuts.actions.goTo", { page: t(item.labelKey) }),
-      group: t("shell:palette.groups.navigation"),
-      keywords: item.id,
-      shortcut: [ctrl, String(index + 1)],
-      onRun: () => navigate(item.id),
-    }));
-    const instanceItems: CommandPaletteItem[] = (data.instances ?? []).map((instance) => ({
-      id: `instance:${instance.id}`,
-      label: instance.name,
-      group: t("shell:palette.groups.instances"),
-      keywords: `${instance.versionId} ${instance.loader ?? ""}`,
-      onRun: () => navigate("home", undefined, () => setPendingInstanceSelection(instance.id)),
-    }));
-    const actionItems: CommandPaletteItem[] = [
-      ...(lumen.configured ? [{
-        id: "action:lumen",
-        label: t("shell:shortcuts.actions.assistant"),
-        group: t("shell:palette.groups.actions"),
-        keywords: "lumen ai",
-        shortcut: [ctrl, "K"],
-        onRun: () => lumen.openLumen(),
-      }] : []),
-      ...(scenicAllowed ? [{
-        id: "action:scenic",
-        label: t("shell:scenic.enter"),
-        group: t("shell:palette.groups.actions"),
-        keywords: "scenic world view orbit",
-        onRun: () => setScenicMode(true),
-      }] : []),
-      {
-        id: "action:help",
-        label: t("shell:shortcuts.actions.help"),
-        group: t("shell:palette.groups.actions"),
-        keywords: "shortcuts help f1",
-        shortcut: ["?"],
-        onRun: () => shortcuts.setHelpOpen(true),
-      },
-    ];
-    return [...pageItems, ...instanceItems, ...actionItems];
-  }, [data.instances, lumen, scenicAllowed, selectInstance, shortcuts, t]);
+  const commands = paletteItems({
+    t,
+    implemented: implementedPages,
+    instances: data.instances ?? [],
+    onNavigate: navigate,
+    onSelectInstance: (id) => navigate("home", undefined, () => setPendingInstanceSelection(id)),
+    onOpenAssistant: lumen.configured ? () => lumen.openLumen() : undefined,
+    onScenic: scenicAllowed ? () => setScenicMode(true) : undefined,
+    onHelp: () => shortcuts.setHelpOpen(true),
+  });
+  const destination = !isLayerPage(page) ? page : layerHistory.entry?.destination ?? "home";
+  const layerBack = isLayerPage(page)
+    ? { label: t("shell:layer.backTo", { page: t(navigationRegistry.get(destination).labelKey) }), goBack: backFromLayer }
+    : null;
 
   const handleUnhandledDrop = (files: DroppedFiles) => {
     const key = files.mods.length > 0
@@ -459,14 +542,25 @@ function AppShellContent() {
           data-world-front="0" data-motion="reduced" data-paused="true" />}
         {shellReady ? <FloatingNav
           page={page}
+          destination={destination}
           inert={scenicActive}
           onNavigate={navigate}
+          onSearch={openPalette}
+          onOpenInstance={onOpenInstance}
+          selectedInstance={selectedInstance}
+          attentionTaskCount={downloadTaskList.filter((task) => task.status === "failed" || task.status === "interrupted").length}
+          taskProgress={downloadTasks.active?.[0]}
+          recentlyCompleted={recentlyCompleted}
+          flightTasks={downloadTaskList}
+          flightEnabled={page !== "downloads" && tier === "full" && quietMode === "none" && !scenicActive}
+          onLibraryArrival={onLibraryArrival}
           implemented={implementedPages}
           activeTaskCount={downloadTasks.activeCount}
           libraryBadgeCount={libraryUnseenCount}
           libraryArrivalKey={libraryArrivalKey}
           accountName={activeAccount?.username}
           accountSkinUrl={accountAppearance.skinUrl}
+          accountRenewalNeeded={activeAccount?.expiresAt != null && activeAccount.expiresAt * 1000 <= Date.now()}
         /> : null}
         {shellReady ? <main ref={mainRef} id="main-content" className="vx-app-main" data-current-page={page} tabIndex={-1} inert={scenicActive}>
           {data.storage?.recovery ? <StorageRecoveryNotice storage={data.storage} /> : null}
@@ -474,7 +568,8 @@ function AppShellContent() {
             actions={<Button size="sm" onClick={() => void run("bootstrap", reload)}>{t("common:actions.retry")}</Button>} /> : null}
           <AnimatePresence mode="wait" initial={false} custom={direction}
             onExitComplete={() => mainRef.current?.scrollTo?.({ top: 0, behavior: "auto" })}>
-          <PageStage key={visit} page={page} direction={direction} firstHome={page === "home" && !hasLeftHome.current}>
+          <PageStage key={visit} page={page} direction={direction} restoreFocus={restoreFocus} firstHome={page === "home" && !hasLeftHome.current}>
+          <PageBackContext.Provider value={layerBack}>
           <PageErrorBoundary
             page={page}
             title={t("common:errorPanel.pageTitle")}
@@ -485,18 +580,20 @@ function AppShellContent() {
             copiedLabel={t("common:errorPanel.copied")}
           >
             {page === "home" ? <HomePage returning={hasLeftHome.current} onCommitted={() => setHomeCommitted(true)} onDownloads={() => navigate("downloads", 1)} /> : null}
-            {page === "library" ? <LibraryPage navResetTick={navResetTick} onDownloads={() => navigate("downloads", 1)} /> : null}
-            {page === "discover" ? <DiscoverPage onDownloads={() => navigate("downloads", 1)} /> : null}
+            {page === "library" ? <LibraryPage {...{ detailRequest, onOpenInstance, onBrowseContent: (id: string) => openIntent({ type: "discover", boundInstanceId: id }) }} navResetTick={navResetTick} onDownloads={() => navigate("downloads", 1)} /> : null}
+            {page === "discover" ? <DiscoverPage {...{ boundInstanceId, onOpenInstance }} onDownloads={() => navigate("downloads", 1)} /> : null}
             {page === "multiplayer" ? <MultiplayerPage /> : null}
-            {page === "downloads" ? <DownloadsPage model={downloadTasks} onNavigate={navigate} /> : null}
+            {page === "downloads" ? <DownloadsPage model={downloadTasks} onNavigate={navigate} onFlightArrive={onLibraryArrival} /> : null}
             {page === "accounts" ? <AccountsPage /> : null}
             {page === "settings" ? (
               <SettingsPage
+                {...{ onOpenInstance }}
                 focusAssistant={assistantSettingsFocus?.visit === visit ? assistantSettingsFocus.tick : 0}
                 onOpenAssistant={lumen.configured ? () => lumen.openLumen() : undefined}
               />
             ) : null}
           </PageErrorBoundary>
+          </PageBackContext.Provider>
           </PageStage>
           </AnimatePresence>
         </main> : <div className="vx-bootstrap-state" aria-hidden="true"><LoadingStatus active>{""}</LoadingStatus></div>}
@@ -533,7 +630,7 @@ function AppShellContent() {
             placeholder={t("shell:palette.placeholder")}
             emptyLabel={t("shell:palette.empty")}
             closeLabel={t("common:a11y.closeDialog")}
-            items={paletteItems}
+            items={commands}
           />
           <FirstRunTour
             reopen={tourRequested}
@@ -565,11 +662,15 @@ function AppShellContent() {
           onConsumeWake={lumen.consumeWakeRequest}
         />
       ) : null}
-      {droppedPackPath ? (
+      {droppedPackPath || createRequested ? (
         <CreateInstanceDialog
           open
-          onOpenChange={(open) => { if (!open) setDroppedPackPath(null); }}
-          initialMode="import"
+          onOpenChange={(open) => {
+            if (open) return;
+            setDroppedPackPath(null);
+            setCreateRequested(false);
+          }}
+          initialMode={droppedPackPath ? "import" : "version"}
           initialPackPath={droppedPackPath}
           onDownloads={() => navigate("downloads", 1)}
           onInstalled={async (versionId, instanceId) => {
@@ -577,6 +678,7 @@ function AppShellContent() {
             if (instanceId) selectInstance(instanceId);
             else selectVersion(versionId);
             setDroppedPackPath(null);
+            setCreateRequested(false);
           }}
         />
       ) : null}

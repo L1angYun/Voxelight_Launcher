@@ -7,6 +7,7 @@ import { I18nextProvider } from "react-i18next";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createLauncherI18n, type LauncherI18n } from "../i18n";
 import { FloatingNav, type NavigationPage } from "./FloatingNav";
+import { isLayerPage } from "./navigation";
 
 const appearanceState = vi.hoisted(() => ({
   effects: "full" as "full" | "lite",
@@ -30,18 +31,18 @@ const allPages = new Set<NavigationPage>([
   "library",
   "discover",
   "multiplayer",
+  "settings",
   "downloads",
   "accounts",
-  "settings",
 ]);
 const pageOrder: NavigationPage[] = [
   "home",
   "library",
   "discover",
   "multiplayer",
+  "settings",
   "downloads",
   "accounts",
-  "settings",
 ];
 
 let i18n: LauncherI18n;
@@ -82,13 +83,18 @@ function makeRect(left: number, top: number, width: number, height: number): DOM
 }
 
 async function renderNav(props: Partial<Parameters<typeof FloatingNav>[0]> & { page?: NavigationPage } = {}) {
+  const page = props.page ?? "home";
   const fullProps: Parameters<typeof FloatingNav>[0] = {
-    page: props.page ?? "home",
+    page,
+    destination: isLayerPage(page) ? "library" : page,
+    onOpenInstance: () => {},
+    onSearch: () => {},
     onNavigate: props.onNavigate ?? (() => {}),
     implemented: props.implemented ?? allPages,
     activeTaskCount: props.activeTaskCount ?? 0,
     libraryBadgeCount: props.libraryBadgeCount ?? 0,
     libraryArrivalKey: props.libraryArrivalKey ?? 0,
+    ...props,
   };
   await act(async () => {
     root.render(createElement(I18nextProvider, { i18n }, createElement(FloatingNav, fullProps)));
@@ -129,8 +135,9 @@ describe("floating nav highlight", () => {
     await act(async () => root.unmount());
     container.remove();
     HTMLElement.prototype.getBoundingClientRect = originalGetBoundingClientRect;
-    vi.useRealTimers();
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
   });
 
   it("shows only the lens on the destination while the lens is still moving", () => {
@@ -143,9 +150,40 @@ describe("floating nav highlight", () => {
       }
       rules.push({ media, transparent: rule.nodes.some((node) => node.type === "decl" && node.prop === "background-color" && node.value === "transparent") });
     });
-    // Outside the hover media query, and more specific than `.is-hovered:hover`, so the
+    // Outside the hover media query, and more specific than `.vx-bar-control:hover`, so the
     // pointer's hover fill never shows as a second highlight under the travelling lens.
     expect(rules).toEqual([{ media: null, transparent: true }]);
+  });
+
+  it("clears the outgoing label while the lens travels", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("requestAnimationFrame", () => 1);
+    vi.stubGlobal("cancelAnimationFrame", () => {});
+    await renderNav({ page: "home" });
+    expect(container.querySelector('[data-page="home"]')?.classList.contains("is-highlight")).toBe(true);
+    await renderNav({ page: "settings" });
+    expect(container.querySelectorAll(".vx-floating-nav__item.is-highlight")).toHaveLength(0);
+  });
+
+  it("switches the destination label at the midpoint of the layer lens fade", async () => {
+    vi.useFakeTimers();
+    await renderNav({ page: "library" });
+    const library = () => container.querySelector<HTMLElement>('[data-page="library"]')!;
+    expect(library().classList.contains("is-highlight")).toBe(true);
+
+    await renderNav({ page: "downloads" });
+    expect(library().classList.contains("is-highlight")).toBe(true);
+    await act(async () => { vi.advanceTimersByTime(39); });
+    expect(library().classList.contains("is-highlight")).toBe(true);
+    await act(async () => { vi.advanceTimersByTime(1); });
+    expect(library().classList.contains("is-highlight")).toBe(false);
+
+    await renderNav({ page: "library" });
+    expect(library().classList.contains("is-highlight")).toBe(false);
+    await act(async () => { vi.advanceTimersByTime(39); });
+    expect(library().classList.contains("is-highlight")).toBe(false);
+    await act(async () => { vi.advanceTimersByTime(1); });
+    expect(library().classList.contains("is-highlight")).toBe(true);
   });
 
   it("renders LensTrail as the first child inside <nav> on multi-item jumps", async () => {
@@ -155,16 +193,29 @@ describe("floating nav highlight", () => {
     expect(nav).not.toBeNull();
     expect(nav?.querySelector(".vx-lens-trail-layer")).toBeNull();
 
-    await renderNav({ page: "downloads" });
+    await renderNav({ page: "settings" });
     const trail = nav?.firstElementChild;
     expect(trail?.classList.contains("vx-lens-trail-layer")).toBe(true);
-    expect(trail?.nextElementSibling?.classList.contains("vx-floating-nav__indicator-slot")).toBe(true);
+    expect(nav?.querySelectorAll(".vx-floating-nav__indicator-slot")).toHaveLength(1);
     expect(trail?.querySelectorAll(".vx-lens-trail__dot").length).toBeGreaterThan(0);
 
     await act(async () => {
       vi.advanceTimersByTime(360);
     });
     expect(nav?.querySelector(".vx-lens-trail-layer")).toBeNull();
+  });
+
+  it("hides the existing lens on layer pages and marks the layer chip", async () => {
+    await renderNav({ page: "library" });
+    const lens = container.querySelector<HTMLElement>(".vx-floating-nav__indicator-slot")!;
+    await renderNav({ page: "downloads" });
+    expect(lens.dataset.activeId).toBe("library");
+    expect(lens.dataset.visible).toBe("false");
+    expect(container.querySelector(".vx-lens-trail-layer")).toBeNull();
+    expect(container.querySelector('[data-layer="downloads"]')?.getAttribute("aria-current")).toBe("page");
+    await renderNav({ page: "library" });
+    expect(lens.dataset.visible).toBe("true");
+    expect(container.querySelector(".vx-floating-nav__indicator-slot")).toBe(lens);
   });
 
   it("renders libraryBadgeCount > 0 on [data-page='library'] and appends count to aria-label", async () => {

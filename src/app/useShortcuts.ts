@@ -29,6 +29,9 @@ export interface UseShortcutsOptions {
   implemented: ReadonlySet<NavigationPage>;
   onOpenAssistant?: () => void;
   onTogglePalette?: () => void;
+  onToggleQueue?: () => void;
+  onCreate?: () => void;
+  onBack?: () => boolean;
 }
 
 export interface ShortcutsController {
@@ -38,13 +41,7 @@ export interface ShortcutsController {
 
 /** The registry order shared by the number shortcuts and the help dialog. */
 export function shortcutPages(implemented: ReadonlySet<NavigationPage>): RegistryItem<NavigationPage>[] {
-  return navigationRegistry.enabled({})
-    .filter((item) => implemented.has(item.id as NavigationPage))
-    .map((item) => ({ ...item, id: item.id as NavigationPage }));
-}
-
-function implementedPages(implemented: ReadonlySet<NavigationPage>): NavigationPage[] {
-  return shortcutPages(implemented).map((item) => item.id);
+  return navigationRegistry.enabled({}).filter((item) => implemented.has(item.id));
 }
 
 function digitShortcut(event: KeyboardEvent): number | undefined {
@@ -60,73 +57,96 @@ function isComma(event: KeyboardEvent): boolean {
   return !event.shiftKey && (event.key === "," || event.code === "Comma");
 }
 
-function isFind(event: KeyboardEvent): boolean {
-  return !event.shiftKey && (event.key.toLocaleLowerCase() === "f" || event.code === "KeyF");
+function matchesKey(event: KeyboardEvent, key: string): boolean {
+  return event.key.toLowerCase() === key || event.code === `Key${key.toUpperCase()}`;
 }
 
-function isAssistant(event: KeyboardEvent): boolean {
-  return !event.shiftKey && (event.key.toLocaleLowerCase() === "k" || event.code === "KeyK");
-}
-
-function isPalette(event: KeyboardEvent): boolean {
-  return !event.shiftKey && (event.key.toLocaleLowerCase() === "p" || event.code === "KeyP");
-}
-
-export function useShortcuts({ navigate, implemented, onOpenAssistant, onTogglePalette }: UseShortcutsOptions): ShortcutsController {
+export function useShortcuts(options: UseShortcutsOptions): ShortcutsController {
   const [helpOpen, setHelpOpen] = useState(false);
-  const navigateRef = useRef(navigate);
-  const implementedRef = useRef(implemented);
-  const assistantRef = useRef(onOpenAssistant);
-  const paletteRef = useRef(onTogglePalette);
-  useEffect(() => {
-    navigateRef.current = navigate;
-    implementedRef.current = implemented;
-    assistantRef.current = onOpenAssistant;
-    paletteRef.current = onTogglePalette;
-  });
+  const optionsRef = useRef(options);
+  useEffect(() => { optionsRef.current = options; });
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
-      if (event.defaultPrevented || event.altKey || event.metaKey || event.isComposing || event.keyCode === 229) return;
-      if (event.ctrlKey && isPalette(event) && paletteRef.current) {
+      if (event.defaultPrevented || event.metaKey || event.isComposing || event.keyCode === 229) return;
+      const { navigate, implemented, onOpenAssistant, onTogglePalette, onToggleQueue, onCreate, onBack } = optionsRef.current;
+      const modal = document.querySelector("dialog[open]:not(.vx-command-palette), .vx-tour__card");
+      const drawer = document.querySelector(".vx-detail-drawer-layer[data-state='open']");
+      const k = matchesKey(event, "k");
+      const paletteAction = event.shiftKey ? (k ? onOpenAssistant ?? onTogglePalette : undefined)
+        : (k || matchesKey(event, "p") ? onTogglePalette : undefined);
+      if (event.ctrlKey && !event.altKey && paletteAction) {
         event.preventDefault();
-        if (!event.repeat && !document.querySelector("dialog[open]:not(.vx-command-palette), .vx-tour__card")) {
-          paletteRef.current();
-        }
+        if (!event.repeat && !modal) paletteAction();
         return;
       }
       if (event.repeat) return;
-      // Native dialogs and the first-run OOBE own their keyboard handling, including Escape.
-      if (document.querySelector("dialog[open], .vx-tour__card")) return;
+      if (event.ctrlKey && !event.altKey && !event.shiftKey && matchesKey(event, "j") && onToggleQueue) {
+        event.preventDefault();
+        if (!modal && !drawer) onToggleQueue();
+        return;
+      }
+      const dialog = document.querySelector("dialog[open]");
+      if (dialog || modal) {
+        if (event.ctrlKey && !event.altKey && event.key === "Enter") {
+          const form = dialog?.querySelector("form");
+          const submit = form && Array.from(form.elements).find((element): element is HTMLButtonElement =>
+            element instanceof HTMLButtonElement && element.type === "submit" && !element.disabled);
+          if (form && submit) {
+            event.preventDefault();
+            form.requestSubmit(submit);
+          }
+        }
+        return;
+      }
+
+      if (!event.ctrlKey && !event.shiftKey && (event.key === "Escape" && !event.altKey
+        || event.altKey && event.key === "ArrowLeft")) {
+        if (onBack?.()) event.preventDefault();
+        else if (event.altKey && drawer && window.history.state?.vxDrawerSession) {
+          event.preventDefault();
+          window.history.back();
+        }
+        return;
+      }
+      if (event.altKey) return;
 
       const textEntry = isTextEntry(event.target);
-      const pages = implementedPages(implementedRef.current);
 
       if (event.ctrlKey) {
         const digit = digitShortcut(event);
         if (digit !== undefined) {
-          if (textEntry) return;
-          const page = pages[digit - 1];
-          if (!page) return;
+          if (textEntry || drawer) return;
+          const page = navigationRegistry.ids()[digit - 1];
+          if (!page || !implemented.has(page)) return;
           event.preventDefault();
-          navigateRef.current(page);
+          navigate(page);
           return;
         }
         if (isComma(event)) {
-          if (textEntry || !pages.includes("settings")) return;
+          if (textEntry || drawer || !implemented.has("settings")) return;
           event.preventDefault();
-          navigateRef.current("settings");
+          navigate("settings");
           return;
         }
-        if (isAssistant(event)) {
-          if (textEntry || !assistantRef.current) return;
+        if (!event.shiftKey && matchesKey(event, "n") && !textEntry && !drawer && onCreate) {
           event.preventDefault();
-          assistantRef.current();
+          onCreate();
           return;
         }
-        if (isFind(event)) {
+        if (!event.shiftKey && matchesKey(event, "s")) {
+          const form = (drawer ?? document.querySelector("main"))?.querySelector<HTMLFormElement>(
+            "form:has(.vx-detail-savebar__status:not(:empty))",
+          );
+          if (form && isVisible(form)) {
+            event.preventDefault();
+            form.requestSubmit();
+          }
+          return;
+        }
+        if (!event.shiftKey && matchesKey(event, "f")) {
           // Redirect the browser's find shortcut to the current page's search field.
-          const main = document.querySelector("main");
+          const main = drawer ?? document.querySelector("main");
           const search = main
             ? [...main.querySelectorAll<HTMLInputElement>('input[type="search"]')].find((input) => !input.disabled && isVisible(input))
             : undefined;
@@ -138,7 +158,7 @@ export function useShortcuts({ navigate, implemented, onOpenAssistant, onToggleP
         return;
       }
 
-      if (event.ctrlKey || textEntry) return;
+      if (textEntry) return;
       if (event.key === "?" || event.key === "F1") {
         event.preventDefault();
         setHelpOpen(true);

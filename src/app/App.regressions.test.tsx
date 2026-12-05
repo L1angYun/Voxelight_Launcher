@@ -335,7 +335,7 @@ describe("palette selection after a saved game-folder switch", () => {
       "the initial active folder did not select its instance",
     );
 
-    await pressKey("7", { ctrlKey: true });
+    await pressKey("5", { ctrlKey: true });
     await waitFor(() => Boolean(container.textContent?.includes("Settings fixture")), "Settings did not open");
     await act(async () => {
       buttonWithText("Change active folder")!.click();

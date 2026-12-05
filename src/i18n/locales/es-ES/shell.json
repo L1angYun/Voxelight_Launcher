@@ -1,4 +1,18 @@
 {
+  "topbar": {
+    "search": "Buscar",
+    "searchHint": "Busca o ejecuta un comando",
+    "currentInstance": "Instancia actual",
+    "downloadsActive": "Descargas, {{count}} en curso",
+    "downloadsAttention": "Descargas, {{count}} requieren atención",
+    "downloadsDone": "Descargas, finalizadas recientemente",
+    "account": "Cuenta: {{name}}",
+    "signInAgain": "Iniciar sesión de nuevo",
+    "downloadsAttention_one": "Descargas, {{count}} requiere atención"
+  },
+  "layer": {
+    "backTo": "Volver a {{page}}"
+  },
   "a11y": {
     "skipToContent": "Ir al contenido principal"
   },
@@ -22,7 +36,8 @@
     },
     "keys": {
       "ctrl": "Ctrl",
-      "f1": "F1"
+      "f1": "F1",
+      "shift": "Mayús"
     }
   },
   "scenic": {

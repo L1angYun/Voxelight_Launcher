@@ -564,7 +564,7 @@ describe("leave guard", () => {
     const main = container.querySelector<HTMLElement>("main")!;
     expect(main.dataset.currentPage).toBe("home");
 
-    await press({ key: "7", ctrlKey: true });
+    await press({ key: "5", ctrlKey: true });
     expect(main.dataset.currentPage).toBe("settings");
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 30)); });
     expect(container.querySelector('[data-test-page="settings"]')).not.toBeNull();

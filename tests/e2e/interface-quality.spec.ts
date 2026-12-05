@@ -2,6 +2,7 @@
 import { chromium, expect, test, type Page, type TestInfo } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
 import { installLauncherFixture } from "./fixtures";
+import { openLayerPage } from "./helpers/navigation";
 import { decodePng, probeGlassRefraction } from "./helpers/glass-pixel-probe.mjs";
 
 const nativeTest = test.extend({
@@ -99,7 +100,13 @@ async function prepare(page: Page, options: FixtureOptions & { locale?: "zh-CN" 
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
 }
 async function navigate(page: Page, id: string) {
-  await page.locator(`.vx-floating-nav [data-page="${id}"]`).click();
+  if (id === "downloads" || id === "accounts") await openLayerPage(page, id);
+  else {
+    await page.locator(`.vx-floating-nav [data-page="${id}"]`).click();
+    // The destination label and its accent icon turn current only when the lens
+    // settles, so probes below must read a settled bar.
+    await expect(page.locator(`.vx-floating-nav [data-page="${id}"].is-highlight`)).toHaveCount(1);
+  }
   await expect(page.locator(`[data-page-stage="${id}"]`)).toHaveCSS("opacity", "1");
 }
 async function evidence(page: Page, info: TestInfo, name: string, metrics: unknown) {

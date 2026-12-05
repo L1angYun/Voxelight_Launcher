@@ -1,4 +1,17 @@
 {
+  "topbar": {
+    "search": "검색",
+    "searchHint": "검색하거나 명령 실행",
+    "currentInstance": "현재 인스턴스",
+    "downloadsActive": "다운로드 {{count}}개 진행 중",
+    "downloadsAttention": "다운로드 {{count}}개 확인 필요",
+    "downloadsDone": "다운로드 완료",
+    "account": "계정: {{name}}",
+    "signInAgain": "다시 로그인"
+  },
+  "layer": {
+    "backTo": "{{page}}(으)로 돌아가기"
+  },
   "a11y": {
     "skipToContent": "본문으로 건너뛰기"
   },
@@ -22,7 +35,8 @@
     },
     "keys": {
       "ctrl": "Ctrl",
-      "f1": "F1"
+      "f1": "F1",
+      "shift": "Shift"
     }
   },
   "scenic": {

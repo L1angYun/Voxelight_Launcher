@@ -53,7 +53,8 @@ function mockAccountCommands(page: Page) {
 
 async function openAccounts(page: Page) {
   await page.goto("/?next-ui");
-  await page.getByRole("navigation", { name: "主导航" }).getByRole("button", { name: "角色", exact: true }).click();
+  // Players is a layer page opened from the account chip in the bar (L-01).
+  await page.locator('[data-layer="accounts"]').click();
   await expect(page.getByRole("heading", { name: "角色", exact: true })).toBeVisible();
 }
 

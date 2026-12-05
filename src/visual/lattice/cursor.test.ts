@@ -445,6 +445,23 @@ describe("Lattice cursor halo", () => {
     ).toBe(true);
   });
 
+  it("suppresses the pointer pool over chrome that opts out of the cursor halo", () => {
+    const header = document.createElement("header");
+    header.dataset.noCursorHalo = "";
+    const button = document.createElement("button");
+    button.textContent = "Search";
+    box(button, 10, 10, 200, 44);
+    header.append(button);
+    document.body.append(header);
+    halo = mountCursorHalo(document.body);
+    pointer(document.body, 100, 100);
+    frame(0);
+    pointer(button, 100, 30);
+    frame(60);
+    frame(200);
+    expect(circles.filter(point => point.alpha > 0)).toHaveLength(0);
+  });
+
   it("fades the pointer pool over a Lens within 120 ms and keeps it idle while hidden", () => {
     const { label } = lens();
     halo = mountCursorHalo(document.body);

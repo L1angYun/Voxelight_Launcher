@@ -6,12 +6,13 @@
      They stay above 0 so text contrast and the page anchor never disappear. */
   --opacity-header-scroll: .88;
   --opacity-card-entry: .94;
+  --page-panel-inset: var(--inset-panel);
   padding: var(--space-6) var(--page-gutter);
   padding-block-end: var(--space-7);
 }
 .vx-page-header { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: var(--space-4) var(--space-5); margin: 0 0 var(--space-6); padding: 0; }
 .vx-page-header__text { min-width: 0; min-block-size: calc(var(--lh-heading) + var(--space-2) + var(--lh-body)); }
-.vx-page-shell h2 { font: var(--type-section); }
+.vx-page-header__title { display: flex; align-items: center; gap: var(--space-2); }
 .vx-page-header h1 { margin: 0; font: var(--type-heading); letter-spacing: var(--tracking-heading); }
 .vx-page-header h1:focus:not(:focus-visible) { outline: none; }
 .vx-page-header__text > p { max-width: var(--measure-prose); margin-top: var(--space-2); color: var(--text-secondary); font: var(--type-body); }
@@ -33,6 +34,11 @@
 }
 .vx-workspace { display: grid; grid-template-columns: var(--rail-w) minmax(0,1fr); align-items: start; gap: var(--space-5); min-width: 0; }
 .vx-panel { border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); background: var(--surface-panel); }
+:where(.vx-page-shell) .vx-panel,
+.vx-section-panel[data-inset] { padding: var(--page-panel-inset, var(--inset-panel)); }
+@media (max-width: 1179px) {
+  .vx-page-shell { --page-panel-inset: var(--space-4); }
+}
 .vx-card { border: 1px solid var(--border-subtle); border-radius: var(--radius-md); background: var(--surface-card); }
 [data-theme="light"] .vx-card { box-shadow: var(--shadow-1); }
 .vx-log-view, .vx-detail-section pre, .vx-managed-log { user-select: text; }

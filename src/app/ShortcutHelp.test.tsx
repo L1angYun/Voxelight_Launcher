@@ -70,20 +70,21 @@ describe("ShortcutHelp", () => {
     expect(general.getAttribute("aria-labelledby")).toBe(general.querySelector("h3")?.id);
     expect(navigation.compareDocumentPosition(general) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(rows(navigation).map((row) => row.querySelector("dt")?.textContent)).toEqual([
-      "Go to Play", "Go to Library", "Go to Discover", "Go to Multiplayer", "Go to Downloads", "Go to Players", "Go to Settings",
+      // Spec L-01: Ctrl+1–5 are the five destinations (Settings last), Ctrl+6/7 the two layer pages.
+      "Go to Home", "Go to Library", "Go to Discover", "Go to Multiplayer", "Go to Settings", "Go to Downloads", "Go to Players",
     ]);
     expect(rows(general).map((row) => row.querySelector("dt")?.textContent)).toEqual([
       "Focus the page search", "Show keyboard shortcuts",
     ]);
   });
 
-  it("lists Settings once with Ctrl+7 or Ctrl+, and help once with ? or F1", async () => {
+  it("lists Settings once with Ctrl+5 or Ctrl+, and help once with ? or F1", async () => {
     const dialog = await renderHelp();
     const all = rows(dialog);
     expect(all).toHaveLength(9);
     const settings = all.filter((row) => row.textContent?.includes("Go to Settings"));
     expect(settings).toHaveLength(1);
-    expect(combos(settings[0])).toEqual(["Ctrl+7", "Ctrl+,"]);
+    expect(combos(settings[0])).toEqual(["Ctrl+5", "Ctrl+,"]);
     // The action is the term and its keys the definition, in reading order.
     expect(settings[0].querySelector("dt")?.textContent).toBe("Go to Settings");
     expect(settings[0].querySelectorAll("dd .vx-shortcut-help__combo")).toHaveLength(2);
@@ -114,7 +115,7 @@ describe("ShortcutHelp", () => {
   it("keeps Ctrl+number rows aligned with a compacted implemented-page list", async () => {
     let dialog = await renderHelp({ implemented: new Set<NavigationPage>(["home", "settings"]) });
     let navigation = rows(group(dialog, "navigation")!);
-    expect(navigation.map((row) => row.querySelector("dt")?.textContent)).toEqual(["Go to Play", "Go to Settings"]);
+    expect(navigation.map((row) => row.querySelector("dt")?.textContent)).toEqual(["Go to Home", "Go to Settings"]);
     expect(combos(navigation[0])).toEqual(["Ctrl+1"]);
     expect(combos(navigation[1])).toEqual(["Ctrl+2", "Ctrl+,"]);
 

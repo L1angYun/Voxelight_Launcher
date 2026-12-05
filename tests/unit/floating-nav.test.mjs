@@ -12,7 +12,7 @@ import ts from "typescript";
 // Only external UI/provider boundaries are replaced; React and DOM effects run.
 const projectRoot = resolve(import.meta.dirname, "../..");
 const dom = new JSDOM("<!doctype html><html><body></body></html>");
-for (const name of ["window", "document", "HTMLElement", "Element", "Event", "MouseEvent"]) {
+for (const name of ["window", "document", "HTMLElement", "Element", "Event", "MouseEvent", "MutationObserver"]) {
   globalThis[name] = name === "window" ? dom.window : name === "document" ? dom.window.document : dom.window[name];
 }
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -26,7 +26,7 @@ let now;
 let observers;
 let geometry;
 let pointerCapture;
-const pageIds = ["home", "library", "discover", "multiplayer", "downloads", "accounts", "settings"];
+const pageIds = ["home", "library", "discover", "multiplayer", "settings", "downloads", "accounts"];
 
 function loadSource(file, cache = new Map()) {
   if (cache.has(file)) return cache.get(file).exports;
@@ -37,7 +37,8 @@ function loadSource(file, cache = new Map()) {
     if (specifier.endsWith(".css")) return {};
     if (specifier === "react-i18next") return { useTranslation: () => ({ t: (key) => key }) };
     if (specifier.endsWith("/AppearanceProvider")) return { useAppearance: () => appearance };
-    if (specifier.endsWith("/WindowChrome")) return { WindowChrome: ({ children }) => children };
+    if (specifier.endsWith("/WindowChrome")) return { WindowChrome: ({ children, cluster }) => createElement("header", {}, children, cluster) };
+    if (specifier.endsWith("/InstanceAnchor")) return { InstanceAnchor: () => null };
     if (specifier.endsWith("/PlayerAvatar")) return { PlayerAvatar: () => null };
     if (specifier.endsWith("/glass/GlassSystem")) {
       return { GlassSurface: ({ className, children }) => createElement("div", { className }, children) };
@@ -133,6 +134,7 @@ beforeEach(() => {
     targets = new Set();
     constructor(callback) { this.callback = callback; observers.add(this); }
     observe(target) { this.targets.add(target); }
+    unobserve(target) { this.targets.delete(target); }
     disconnect() { this.targets.clear(); observers.delete(this); }
   };
   container = document.createElement("div");
@@ -149,7 +151,8 @@ afterEach(() => {
 
 async function render(page = "settings", props = {}) {
   await act(async () => root.render(createElement(FloatingNav, {
-    page, implemented: new Set(pageIds), onNavigate() {}, ...props,
+    page, destination: page === "downloads" || page === "accounts" ? "library" : page,
+    implemented: new Set(pageIds), onNavigate() {}, onSearch() {}, onOpenInstance() {}, ...props,
   })));
 }
 
@@ -212,8 +215,8 @@ test("repositions the indicator when full/lite/reduced-motion preferences change
     await render();
     flush();
     assert.equal(slot().style.width, "72px");
-    assert.equal(slot().style.transform, "translate3d(600px, 0px, 0)");
-    assert.equal(slot().style.getPropertyValue("--jelly-matrix"), "matrix(1.0000, 0.0000, 0.0000, 1.0000, 0, 0)");
+    assert.equal(slot().style.transform, "translate3d(400px, 0px, 0)");
+    assert.equal(slot().style.getPropertyValue("--jelly-matrix"), "");
     assert.equal(nav().dataset.motionSettled, "true");
   }
 });
@@ -240,21 +243,21 @@ for (const preference of ["reducedTransparency", "highContrast"]) {
     appearance = { effects: "full", reducedMotion: false, [preference]: true };
     await render("settings");
     advance(4);
-    assert.equal(slot().style.transform, "translate3d(600px, 0px, 0)");
-    assert.equal(slot().style.getPropertyValue("--jelly-energy"), "0.0000");
-    assert.equal(slot().style.getPropertyValue("--jelly-press"), "0.0000");
+    assert.equal(slot().style.transform, "translate3d(400px, 0px, 0)");
+    assert.equal(slot().style.getPropertyValue("--jelly-energy"), "");
+    assert.equal(slot().style.getPropertyValue("--jelly-press"), "");
     flush();
     assert.equal(nav().dataset.motionSettled, "true");
   });
 }
 
-test("keeps one elastic capsule while dragging from primary to utility navigation", async () => {
+test("keeps one elastic capsule while dragging across the Settings divider", async () => {
   const navigations = [];
   await render("home", { onNavigate: (next) => navigations.push(next) });
   flush();
   const indicator = slot();
   dispatchPointer("pointerdown", 236, item("home"));
-  dispatchPointer("pointermove", 836);
+  dispatchPointer("pointermove", 636);
   advance(6);
   assert.equal(slot(), indicator);
   assert.equal(slot().dataset.activeId, "settings");
@@ -263,7 +266,7 @@ test("keeps one elastic capsule while dragging from primary to utility navigatio
   assert.ok(Number(slot().style.getPropertyValue("--jelly-energy")) > 0);
   assert.notEqual(slot().style.getPropertyValue("--jelly-bend-x"), "0px");
   const heldPressure = Number(slot().style.getPropertyValue("--jelly-press"));
-  dispatchPointer("pointerup", 836);
+  dispatchPointer("pointerup", 636);
   assert.deepEqual(navigations, ["settings"]);
   assert.equal(pointerCapture.active.size, 0);
   await render("settings", { onNavigate: (next) => navigations.push(next) });
@@ -272,7 +275,7 @@ test("keeps one elastic capsule while dragging from primary to utility navigatio
   assert.ok(releasedPressure > 0 && releasedPressure < heldPressure,
     "committing the selected page must let pressure spring back rather than snapping it away");
   flush();
-  assert.equal(slot().style.getPropertyValue("--jelly-press"), "0.0000");
+  assert.equal(slot().style.getPropertyValue("--jelly-press"), "");
 });
 
 test("drags the active indicator with pointer capture and navigates once on release", async () => {
@@ -281,6 +284,7 @@ test("drags the active indicator with pointer capture and navigates once on rele
   flush();
   const indicator = slot();
   geometry.items.library.width = 104;
+  notify(item("library"));
 
   dispatchPointer("pointerdown", 236, item("home"));
   assert.equal(nav().dataset.dragging, "true");
@@ -337,19 +341,17 @@ test("an unmoved press released outside its original item does not navigate", as
   assert.deepEqual(navigations, []);
 });
 
-test("ignores content reflows and follows active item resizing inside an unchanged nav", async () => {
-  await render("downloads");
+test("fades the retained lens on layers without moving it or scheduling motion", async () => {
+  await render("library");
   flush();
-  notify(nav());
-  advance();
-  assert.equal(frames.size, 0, "an unchanged nav notification should not restart measurement");
-  geometry.items.downloads.width = 104;
+  const position = slot().style.transform;
   await render("downloads", { activeTaskCount: 12 });
-  notify(item("downloads"));
-  flush();
-  assert.equal(slot().style.width, "104px");
-  assert.equal(slot().style.getPropertyValue("--jelly-energy"), "0.0000");
-  assert.equal(nav().dataset.motionSettled, "true");
+  assert.equal(slot().dataset.visible, "false");
+  assert.equal(slot().style.transform, position);
+  assert.equal(frames.size, 0);
+  await render("library");
+  assert.equal(slot().dataset.visible, "true");
+  assert.equal(slot().style.transform, position);
 });
 
 test("follows active-item movement caused by sibling resizing without a nav resize", async () => {
@@ -360,7 +362,7 @@ test("follows active-item movement caused by sibling resizing without a nav resi
   notify(item("home"));
   flush();
   assert.equal(slot().style.transform, "translate3d(128px, 0px, 0)");
-  assert.equal(slot().style.getPropertyValue("--jelly-energy"), "0.0000");
+  assert.equal(slot().style.getPropertyValue("--jelly-energy"), "");
 });
 
 test("keeps genuine navigation elastic and snaps layout updates during an active spring", async () => {
@@ -370,27 +372,27 @@ test("keeps genuine navigation elastic and snaps layout updates during an active
   advance(8);
   assert.ok(Number(slot().style.getPropertyValue("--jelly-energy")) > 0, "actual page navigation should stretch");
   geometry.navWidth = 900;
-  geometry.items.settings.x = 650;
+  geometry.items.settings.x = 450;
   notify(nav());
   advance(4);
-  assert.equal(slot().style.transform, "translate3d(650px, 0px, 0)");
-  assert.equal(slot().style.getPropertyValue("--jelly-energy"), "0.0000");
+  assert.equal(slot().style.transform, "translate3d(450px, 0px, 0)");
+  assert.equal(slot().style.getPropertyValue("--jelly-energy"), "");
   flush();
-  assert.equal(slot().style.getPropertyValue("--jelly-energy"), "0.0000");
+  assert.equal(slot().style.getPropertyValue("--jelly-energy"), "");
 });
 
 test("coalesces repeated layout notifications until the last geometry settles", async () => {
   await render();
   flush();
-  for (const x of [610, 620, 630]) {
+  for (const x of [410, 420, 430]) {
     geometry.navWidth += 10;
     geometry.items.settings.x = x;
     notify(nav());
     advance();
   }
   advance(4);
-  assert.equal(slot().style.transform, "translate3d(630px, 0px, 0)");
-  assert.equal(slot().style.getPropertyValue("--jelly-energy"), "0.0000");
+  assert.equal(slot().style.transform, "translate3d(430px, 0px, 0)");
+  assert.equal(slot().style.getPropertyValue("--jelly-energy"), "");
   flush();
 });
 
@@ -402,7 +404,7 @@ test("uses the current active page when animation frames are unavailable", async
   try {
     await render("home");
     await render("settings");
-    assert.equal(slot().style.transform, "translate3d(600px, 0px, 0)");
+    assert.equal(slot().style.transform, "translate3d(400px, 0px, 0)");
   } finally {
     globalThis.requestAnimationFrame = requestFrame;
     globalThis.cancelAnimationFrame = cancelFrame;

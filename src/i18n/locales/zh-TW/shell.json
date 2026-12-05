@@ -1,4 +1,17 @@
 {
+  "topbar": {
+    "search": "搜尋",
+    "searchHint": "搜尋或執行指令",
+    "currentInstance": "目前實例",
+    "downloadsActive": "下載，{{count}} 個進行中",
+    "downloadsAttention": "下載，{{count}} 項需要處理",
+    "downloadsDone": "下載剛剛完成",
+    "account": "帳號：{{name}}",
+    "signInAgain": "重新登入"
+  },
+  "layer": {
+    "backTo": "返回{{page}}"
+  },
   "a11y": {
     "skipToContent": "跳至主要內容"
   },
@@ -22,7 +35,8 @@
     },
     "keys": {
       "ctrl": "Ctrl",
-      "f1": "F1"
+      "f1": "F1",
+      "shift": "Shift"
     }
   },
   "scenic": {
