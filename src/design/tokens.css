@@ -75,6 +75,10 @@
   --text-primary: #efede9;
   --text-secondary: #b6b4b0;
   --text-tertiary: #9b9995;
+  /* Disabled text is a colour rung, never element opacity. Measured on the two
+     dark reading surfaces: 3.91:1 on --surface-panel and 4.11:1 on
+     --surface-sunken. */
+  --text-disabled: #73716d;
   --text-on-danger: #ffffff;
   /* 线 */
   --border-subtle: rgb(237 233 224 / .12);
@@ -358,6 +362,8 @@
   --text-primary: #202328;
   --text-secondary: #484c52;
   --text-tertiary: #5c6065;
+  /* Light rung: 3.80:1 on --surface-panel, 3.51:1 on --surface-sunken. */
+  --text-disabled: #7d8085;
   --border-subtle: rgb(32 35 40 / .14);
   --border-strong: rgb(32 35 40 / .28);
   --border-control: rgb(32 35 40 / .50);
@@ -543,6 +549,7 @@
   --text-primary: #ffffff;
   --text-secondary: #d9d7d4;
   --text-tertiary: #b9b7b4;
+  --text-disabled: var(--text-tertiary);
   --border-subtle: var(--text-secondary);
   --border-strong: var(--text-primary);
   --border-control: var(--border-strong);
@@ -557,6 +564,7 @@
   --text-primary: #000000;
   --text-secondary: #2b2e33;
   --text-tertiary: #45484d;
+  --text-disabled: var(--text-tertiary);
   --fill-selected: rgb(32 35 40 / .16);
 }
 [data-reduced-transparency="true"] {
@@ -572,6 +580,7 @@
     --text-primary: CanvasText;
     --text-secondary: CanvasText;
     --text-tertiary: GrayText;
+    --text-disabled: GrayText;
     --border-subtle: ButtonBorder;
     --border-strong: ButtonBorder;
     --border-control: ButtonBorder;

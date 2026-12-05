@@ -134,7 +134,7 @@
 .vx-discover-source,
 .vx-discover-types { --vx-selection-item-radius: var(--radius-pill); border-radius: var(--radius-pill); }
 .vx-discover-source > button { justify-content: center; }
-.vx-discover-source > button:disabled { color: var(--text-tertiary); cursor: not-allowed; }
+.vx-discover-source > button:disabled { color: var(--text-disabled); cursor: not-allowed; }
 .vx-discover-types {
   display: flex;
   flex-direction: column;
@@ -175,7 +175,7 @@
   font: var(--type-meta);
 }
 .vx-discover-filter .vx-select { inline-size: 100%; }
-.vx-discover-filter .vx-select__button:disabled { opacity: 1; color: var(--text-tertiary); cursor: not-allowed; }
+.vx-discover-filter .vx-select__button:disabled { opacity: 1; color: var(--text-disabled); cursor: not-allowed; }
 
 /* Results: no panel padding, so the heading starts at the workspace edge and
    the first row lands at 32 + 16 below it. */
@@ -437,7 +437,7 @@
 .vx-install-target__row:focus-visible { outline-offset: calc(var(--focus-ring-offset) + var(--focus-ring-width)); }
 .vx-install-target__check { grid-column: 2; grid-row: 1 / span 2; color: var(--text-primary); visibility: hidden; }
 .vx-install-target__row[aria-checked="true"] .vx-install-target__check { visibility: visible; }
-.vx-install-target__row[aria-disabled="true"] { color: var(--text-secondary); }
+.vx-install-target__row[aria-disabled="true"] { color: var(--text-disabled); }
 .vx-install-target__row strong { font: var(--type-section); overflow-wrap: anywhere; }
 .vx-install-target__row span,
 .vx-install-target__row small { font: var(--type-meta); overflow-wrap: anywhere; }

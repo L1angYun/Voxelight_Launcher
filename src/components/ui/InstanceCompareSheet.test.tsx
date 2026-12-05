@@ -148,7 +148,9 @@ describe("InstanceCompareSheet", () => {
     expect(pressed).toMatch(/opacity:\s*1;/);
     expect(compareCss).toMatch(/\.vx-compare-chip\[aria-pressed="true"\] > svg\s*\{[^}]*color:\s*var\(--accent-ink\);/);
     const dimmed = /\.vx-compare-chip:not\(\[aria-pressed="true"\]\):disabled\s*\{([^}]*)\}/.exec(compareCss)?.[1] ?? "";
-    expect(dimmed).toMatch(/opacity:\s*var\(--opacity-disabled\);/);
+    // L-23: disabled text is a colour rung, never element opacity.
+    expect(dimmed).toMatch(/color:\s*var\(--text-disabled\);/);
+    expect(dimmed).toMatch(/opacity:\s*1;/);
   });
 
   it("stacks an icon above each column name and starts from the tray's picked columns", async () => {

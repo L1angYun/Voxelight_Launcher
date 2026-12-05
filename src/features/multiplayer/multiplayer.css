@@ -147,7 +147,7 @@
   inline-size: var(--glyph-lg);
   block-size: var(--glyph-lg);
   overflow: hidden;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-sm);
   background: var(--surface-sunken);
   box-shadow: var(--edge-shade);
   color: var(--text-secondary);
@@ -400,7 +400,7 @@
 }
 
 @layer overrides {
-.vx-multiplayer-page .vx-select__button:disabled { opacity: 1; color: var(--text-tertiary); }
+.vx-multiplayer-page .vx-select__button:disabled { opacity: 1; color: var(--text-disabled); }
 .vx-multiplayer-page .vx-select:has(.vx-select__button:disabled) .vx-select__surface { border-color: var(--border-subtle); }
 [data-high-contrast="true"] .vx-server-radar[data-state="active"] { block-size: auto; padding: var(--space-2) var(--space-4); }
 

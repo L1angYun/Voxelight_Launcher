@@ -21,6 +21,9 @@ export const SURFACE_ROLE_BASELINE = {
   // glass "sheet" level in levels.ts, which removes this entry.
   "src/features/library/instance-detail-drawer.css": 1,
   "src/features/multiplayer/multiplayer.css": 3,
+  // The primitive gallery is a test page that draws two stand-alone menu panels
+  // (L-23 radius roles: lg for the container); it is not product UI.
+  "src/test/primitive-gallery.css": 2,
 };
 
 function isFeatureRule(rule, relPath) {

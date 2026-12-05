@@ -121,7 +121,7 @@
   min-block-size: var(--space-7);
   padding: var(--space-2) var(--space-3);
   border: 1px solid var(--info-border);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   background: var(--info-soft);
   color: var(--text-primary);
   font: var(--type-meta);
@@ -216,7 +216,7 @@
   gap: var(--space-2);
   justify-self: start;
   padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-pill);
   background: var(--fill-hover);
   color: var(--text-secondary);
   font: var(--type-meta);
@@ -435,7 +435,7 @@
 .vx-assistant-approval__unconfirmed {
   padding: 0 var(--space-1);
   border: 1px solid var(--warning-border);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-pill);
   color: var(--warning);
   font: var(--type-meta);
   font-weight: var(--weight-regular);

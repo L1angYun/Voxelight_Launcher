@@ -98,6 +98,7 @@ export function LibraryRail({
     <Rail className="vx-library-rail" label={t("library:folders")}>
       <SectionHeading
         className="vx-library-rail__heading"
+        variant="overline"
         title={t("library:folders")}
         count={folders.length}
       />

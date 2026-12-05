@@ -84,18 +84,18 @@
 .vx-search-field:has(input:disabled) {
   opacity: 1;
   border-color: var(--border-subtle);
-  color: var(--text-tertiary);
+  color: var(--text-disabled);
   cursor: not-allowed;
 }
 
 .vx-search-field[data-disabled="true"] .vx-search-field__input,
 .vx-search-field__input:disabled {
   opacity: 1;
-  color: var(--text-tertiary);
+  color: var(--text-disabled);
 }
 
 .vx-search-field__input:disabled::placeholder {
-  color: var(--text-tertiary);
+  color: var(--text-disabled);
   opacity: 1;
 }
 }

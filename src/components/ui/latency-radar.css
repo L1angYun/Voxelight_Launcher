@@ -158,7 +158,7 @@
   max-width: calc(100% / var(--vx-radar-count, 1) - var(--space-2));
   padding: var(--space-half) var(--space-2);
   border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-pill);
   background: var(--surface-panel);
   color: var(--text-primary);
   font: var(--type-meta);
@@ -227,7 +227,7 @@
   gap: var(--space-1);
   padding: var(--space-1) var(--space-2);
   border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-pill);
   background: var(--surface-panel);
   color: var(--text-primary);
   font: var(--type-meta);

@@ -14,7 +14,9 @@ export interface SectionHeadingProps {
   className?: string;
 }
 
-/** Section header with optional count, description, trailing actions, and bottom rule. */
+/** Section header with optional count, description, trailing actions, and bottom rule.
+ * `default` is the section title; `overline` is the small rail/group label.
+ * Sibling sections in one column share one variant. */
 export function SectionHeading({
   title,
   count,

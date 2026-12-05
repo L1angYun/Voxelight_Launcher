@@ -1,8 +1,14 @@
 @layer primitives {
+/* A menu panel is a large container (lg 16) and its rows are nested inside it:
+   the surface's 8 px padding leaves at most 8 px, so the rows use sm 6. */
+.vx-menu-popover > .vx-glass-surface--menu {
+  --vx-glass-radius: var(--radius-lg);
+  border-radius: var(--radius-lg);
+}
 .vx-menu__trigger.vx-button--icon { flex: none; border-radius: var(--radius-pill); }
 .vx-menu {
   display: grid;
-  --menu-item-radius: calc(var(--radius-xl) - var(--space-2));
+  --menu-item-radius: var(--radius-sm);
 }
 .vx-menu__item {
   min-inline-size: 0;
@@ -18,5 +24,5 @@
 .vx-menu__item:focus-visible { outline-offset: var(--focus-ring-offset-inset); }
 .vx-menu__item[data-tone="danger"] { color: var(--danger); }
 .vx-menu__item[data-tone="danger"]:is(:hover, :focus-visible) { background: var(--danger-soft); }
-.vx-menu__item:disabled { opacity: var(--opacity-disabled); }
+.vx-menu__item:disabled { opacity: 1; color: var(--text-disabled); }
 }

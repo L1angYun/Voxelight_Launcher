@@ -39,7 +39,12 @@
   box-shadow: var(--focus-halo);
 }
 .vx-jelly-control > .vx-glass-surface .vx-select--embedded:has(.vx-select__button:focus-visible) { outline: none; }
-.vx-select__button:disabled { opacity: var(--opacity-disabled); cursor: not-allowed; }
+.vx-select__button:disabled {
+  opacity: 1;
+  color: var(--text-disabled);
+  cursor: not-allowed;
+}
+.vx-select:has(.vx-select__button:disabled) .vx-select__surface { border-color: var(--border-subtle); }
 .vx-select__button[aria-expanded="true"] .vx-select__chevron { transform: rotate(180deg); }
 .vx-select__text { display: grid; gap: var(--space-half); min-width: 0; }
 .vx-select__value {
@@ -84,8 +89,11 @@
   overflow-y: auto;
   overscroll-behavior: contain;
 }
+/* The listbox is a popover (lg 16); its 8 px padding nests sm 6 option rows. */
 .vx-listbox-surface.vx-glass-surface {
-  --vx-listbox-option-radius: calc(var(--radius-xl) - var(--space-2));
+  --vx-glass-radius: var(--radius-lg);
+  border-radius: var(--radius-lg);
+  --vx-listbox-option-radius: var(--radius-sm);
 }
 .vx-select__listbox { margin: 0; padding: 0; scrollbar-gutter: stable; list-style: none; }
 .vx-select__option {
@@ -109,18 +117,26 @@
 .vx-select__option[data-active="true"] { background: var(--fill-hover); }
 .vx-select__option[aria-selected="true"] { background: var(--fill-selected); font-weight: var(--weight-strong); }
 .vx-select__option[aria-selected="true"] > [data-selected-mark] { color: var(--accent-ink); }
-.vx-select__option[aria-disabled="true"] { opacity: var(--opacity-disabled); cursor: not-allowed; }
+.vx-select__option[aria-disabled="true"] { opacity: 1; color: var(--text-disabled); cursor: not-allowed; }
 .vx-select__option[data-version-directory] { margin-top: var(--space-1); }
 .vx-select-flat-surface {
   background: var(--surface-control);
   border: 1px solid var(--border-control);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-pill);
 }
 .vx-select--flat .vx-select__surface {
   transform: none;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-pill);
   background: var(--surface-control);
   border-color: var(--border-control);
+}
+/* A select opens a menu, so it is a pressable pill at every size; on light
+   surfaces it keeps the same control boundary as the glass controls. Forced
+   colours keep the system border. */
+@media (forced-colors: none) {
+  [data-theme="light"] :is(.vx-select-flat-surface, .vx-select--flat .vx-select__surface) {
+    border-color: var(--glass-control-boundary);
+  }
 }
 .vx-select--flat .vx-select__button {
   min-height: var(--control-md);
