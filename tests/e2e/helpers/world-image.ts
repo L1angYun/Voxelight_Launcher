@@ -8,7 +8,7 @@ export async function withWorldView<T>(page: Page, run: (capture: (path?: string
     .vx-window-chrome, .vx-window-chrome *, .vx-app-main, .vx-app-main *, .vx-skip-link,
     .vx-glass-canvas, .vx-cursor-halo, .vx-toast-host, .vx-toast-host *,
     .vx-glass-surface, .vx-glass-surface *, .vx-glass-surface__optic { visibility: hidden !important; }
-    /* Glass is foreground: its optic layer (DL-04) syncs after the first pointer move. */
+    /* Glass is foreground; its glint turns toward the pointer, so it would change a world-only capture. */
     .vx-glass-surface, .vx-glass-surface__optic { backdrop-filter: none !important; }
     .world-scene { background-image: none !important; }
   ` });
