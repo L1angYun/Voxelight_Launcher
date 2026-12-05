@@ -6,7 +6,7 @@ import { ICON } from "../design/icons";
 import { loaderDisplayName, loaderText } from "../lib/formatters";
 import { GlassSurface } from "../visual/glass/GlassSystem";
 import { InstanceIcon } from "./InstanceIcon";
-import { AnchoredPopup, useAnchoredPopup } from "./ui/AnchoredListbox";
+import { AnchoredPopup, followTriggerRect, useAnchoredPopup } from "./ui/AnchoredListbox";
 import { Button } from "./ui/Button";
 import { EmptyState } from "./ui/Feedback";
 import { ListRow } from "./ui/ListRow";
@@ -78,7 +78,11 @@ export function useLauncherPopover({
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(position);
     observer?.observe(anchor);
     if (placement === "above" && contentRef.current) observer?.observe(contentRef.current);
+    // The launcher panels position themselves instead of using the hook's
+    // placement, so they must follow the rising Home dock here too.
+    const stopFollowing = followTriggerRect(() => anchorRef.current, position);
     return () => {
+      stopFollowing();
       window.removeEventListener("resize", position);
       window.removeEventListener("scroll", position, true);
       observer?.disconnect();

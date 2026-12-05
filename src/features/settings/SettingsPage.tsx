@@ -110,8 +110,10 @@ export function SettingsReturnBar({ name, onBack }: { name: string; onBack?: () 
  * - ranges preview while dragging and save when the drag ends;
  * - credentials stay explicit in their sections and keep their own leave guards.
  *
- * A failed or pending save keeps the draft and registers with the page leave
- * guard. Success shows "Saved" in the rail status for two seconds.
+ * A failed save, an invalid field or an unsaved credential keeps the draft and
+ * registers with the page leave guard; a coalesced save that has not run yet
+ * is flushed silently when a leave is requested. Success shows "Saved" in the
+ * rail status for two seconds.
  */
 export function SettingsPage({
   reviewUpdates = 0,
@@ -153,6 +155,7 @@ export function SettingsPage({
   const savedRef = useRef(launcherData.config);
   const runningRef = useRef<Promise<LeaveGuardSaveResult> | null>(null);
   const saveTimer = useRef<number | undefined>(undefined);
+  const saveTimerPending = useRef(false);
   const savedTimer = useRef<number | undefined>(undefined);
   const changeSource = useRef<HTMLElement | null>(null);
   const lastTextField = useRef<HTMLInputElement | null>(null);
@@ -241,6 +244,7 @@ export function SettingsPage({
 
   const clearSaveTimers = useCallback(() => {
     window.clearTimeout(saveTimer.current);
+    saveTimerPending.current = false;
     window.clearTimeout(savedTimer.current);
   }, []);
 
@@ -249,6 +253,7 @@ export function SettingsPage({
     return () => {
       mounted.current = false;
       window.clearTimeout(saveTimer.current);
+      saveTimerPending.current = false;
       window.clearTimeout(savedTimer.current);
       clearFieldAssociation(invalidField.current);
     };
@@ -427,6 +432,7 @@ export function SettingsPage({
 
   const save = useCallback((): Promise<LeaveGuardSaveResult> => {
     window.clearTimeout(saveTimer.current);
+    saveTimerPending.current = false;
     const blocked = pendingBlocker();
     if (blocked) return Promise.resolve(blocked);
     const running = runningRef.current;
@@ -449,7 +455,11 @@ export function SettingsPage({
 
   const scheduleSave = useCallback((delay = 400) => {
     window.clearTimeout(saveTimer.current);
-    saveTimer.current = window.setTimeout(() => { void save(); }, delay);
+    saveTimerPending.current = true;
+    saveTimer.current = window.setTimeout(() => {
+      saveTimerPending.current = false;
+      void save();
+    }, delay);
   }, [save]);
 
   const discard = useCallback(() => {
@@ -536,10 +546,27 @@ export function SettingsPage({
     return () => window.clearTimeout(timer);
   }, [actionNotice]);
 
+  const fieldErrorRef = useRef(fieldError);
+  fieldErrorRef.current = fieldError;
+
+  // A coalesced auto-save that has not run yet can be flushed silently by the
+  // leave guard, so navigation never asks about a change the page is about to
+  // save. An invalid field still prompts; typed credentials register their own
+  // guard and have no flushable save here, so they still prompt too.
+  const flushPendingSave = useCallback(() => {
+    if (runningRef.current) return runningRef.current;
+    if (!saveTimerPending.current || fieldErrorRef.current || invalidField.current) return null;
+    // Credentials live outside the config draft and register in the section
+    // scope; when one is typed or saving, the leave guard must ask, so do not
+    // write the config behind that prompt.
+    if (sectionGuard.blocked()) return null;
+    return save();
+  }, [save, sectionGuard]);
+
   useLeaveGuard(dirty || phase === "saving" || phase === "error" || fieldError !== null, {
     save,
     discard,
-    running: () => runningRef.current,
+    running: flushPendingSave,
   });
 
   // --- field events -------------------------------------------------------

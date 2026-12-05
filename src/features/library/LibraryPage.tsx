@@ -1160,7 +1160,7 @@ export function LibraryPage({
           >
             <SectionPanel
               className="vx-library-listing"
-              selectionKey={`${config.gameDirectory}\u0000${model.groupBy}\u0000${model.filter}`}
+              selectionKey={`${config.gameDirectory}\u0000${model.groupBy}\u0000${model.filter}\u0000${model.view}`}
               aria-busy={model.busyPath !== null || undefined}
             >
               {listing}

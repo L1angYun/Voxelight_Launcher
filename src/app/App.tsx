@@ -41,6 +41,7 @@ import { ShortcutHelp } from "./ShortcutHelp";
 import { CommandPalette } from "../components/ui/CommandPalette";
 import { paletteItems } from "./paletteItems";
 import { createLayerHistory, isLayerPage, PageBackContext, type InstanceDetailRequest, type NavigationIntent } from "./navigation";
+import { focusPageArrival } from "./arrivalFocus";
 import { detectNewlyCompleted } from "../visual/lattice/CompletionFlight";
 import { ScenicOverlay } from "../components/ui/ScenicOverlay";
 import { FirstRunTour } from "./FirstRunTour";
@@ -96,15 +97,9 @@ function PageStage({ page, direction, firstHome = false, restoreFocus, children 
   };
   useLayoutEffect(() => {
     if (firstHome) return;
-    if (restoreFocus?.isConnected && !restoreFocus.closest("[inert]")) {
-      restoreFocus.focus({ preventScroll: true });
-      if (document.activeElement === restoreFocus) return;
-    }
-    const main = stageRef.current?.closest("main");
-    const title = stageRef.current?.querySelector<HTMLElement>("h1");
-    if (title && !title.hasAttribute("tabindex")) title.tabIndex = -1;
-    const target = title ?? main;
-    target?.focus({ preventScroll: true });
+    // A popover opened during the page transition owns focus; the late arrival
+    // focus must not dismiss it.
+    focusPageArrival(stageRef.current, restoreFocus);
   }, [firstHome, restoreFocus]);
   return <motion.div ref={stageRef} className="vx-page-stage" data-page-stage={page} data-motion-tier={tier} data-exiting={!present}
     inert={!present} custom={direction} variants={stageVariants}

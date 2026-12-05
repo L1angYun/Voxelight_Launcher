@@ -5,7 +5,7 @@ import { writeFile } from "node:fs/promises";
 test.use({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1, channel: "chromium", launchOptions: { args: ["--use-angle=d3d11"] } });
 
 type ToastFrame = {
-  text: string; opacity: number; right: number; top: number; layoutTop: number;
+  text: string; opacity: number; right: number; bottom: number; layoutBottom: number;
   role: string | null; hidden: boolean; inert: boolean; closeEnabled: boolean; host: "dialog" | "root";
   animations: { duration: number | string; easing: string }[];
 };
@@ -37,7 +37,7 @@ async function traceClick(page: Page, trigger: string, duration = 360, activate?
             const translateY = style.transform === "none" ? 0 : new DOMMatrixReadOnly(style.transform).m42;
             // R9 WP-02 puts a 16px kind icon before the message, so read the message body itself.
             return { text: toast.querySelector(".vx-toast__body")!.textContent!, opacity: Number(style.opacity),
-              right: rect.right, top: rect.top, layoutTop: rect.top - translateY,
+              right: rect.right, bottom: rect.bottom, layoutBottom: rect.bottom - translateY,
               role: toast.getAttribute("role"), hidden: toast.getAttribute("aria-hidden") === "true", inert: toast.inert,
               closeEnabled: !toast.querySelector<HTMLButtonElement>("button")!.disabled,
               animations: toast.getAnimations().map(animation => ({ duration: durationValue(animation.effect?.getTiming().duration),
@@ -100,7 +100,7 @@ test("M3 fixed-id replacement updates the focused notification in place and pres
   }
   expect(frames.flatMap(frame => frame.toasts).every(toast => !toast.inert && !toast.hidden && toast.closeEnabled)).toBe(true);
   expect.soft(Math.max(...replacements.map(toast => Math.abs(toast.right - original.right))), "replacement right edge stays fixed while its text shrinks").toBeLessThan(1.5);
-  expect.soft(Math.max(...replacements.map(toast => Math.abs(toast.layoutTop - original.layoutTop))), "replacement top edge stays fixed").toBeLessThan(1.5);
+  expect.soft(Math.max(...replacements.map(toast => Math.abs(toast.layoutBottom - original.layoutBottom))), "replacement bottom edge stays fixed").toBeLessThan(1.5);
   await expect(page.locator(".vx-toast")).toHaveCount(1);
   await page.evaluate(() => {
     const callback = (window as unknown as { staleInfoTimer?: () => void }).staleInfoTimer;
