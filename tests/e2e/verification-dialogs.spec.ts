@@ -178,7 +178,8 @@ for (const theme of ["dark", "light"] as const) for (const width of [1050, 1440]
     await writeFile(info.outputPath("authlib-disabled.json"), JSON.stringify({ beforeColor: focus.color, ...disabled }, null, 2));
     await page.screenshot({ path: info.outputPath("authlib-disabled.png"), scale: "css" });
     expect.soft(disabled.color).toBe(disabled.token); expect.soft(disabled.color).not.toBe(focus.color);
-    expect.soft(disabled.opacity).toBe("0.48");
+    // DL-05 state ladder: a disabled row turns to the tertiary text colour; it is never faded.
+    expect.soft(disabled.opacity).toBe("1");
     expect.soft(disabled.cursor).toBe("not-allowed");
     await choice.evaluate(element => (element as HTMLButtonElement).click());
     const calls = await page.evaluate(() => (window as unknown as { __appearanceFixtures: { calls: { name: string }[] } }).__appearanceFixtures.calls);
