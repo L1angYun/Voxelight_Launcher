@@ -1,4 +1,30 @@
 {
+  "instanceSwitcher": {
+    "search": "搜尋執行個體",
+    "manageFolders": "管理資料夾",
+    "recent": "最近使用",
+    "regular": "一般",
+    "lessUsed": "較少使用",
+    "aprilFools": "愚人節",
+    "problems": "有問題",
+    "noResults": "沒有符合的執行個體",
+    "empty": "此資料夾沒有執行個體",
+    "viewDetails": "查看詳細資料",
+    "wait": "請等待準備完成"
+  },
+  "queuePopover": {
+    "openDownloads": "開啟下載頁面",
+    "attention": "需要處理",
+    "done": "已完成",
+    "empty": "沒有下載工作",
+    "pauseAll": "全部暫停",
+    "open": "開啟",
+    "taskStatus": "{{name}}：{{status}}"
+  },
+  "accountPopover": {
+    "otherAccounts": "其他帳號",
+    "manage": "管理帳號與外觀"
+  },
   "topbar": {
     "search": "搜尋",
     "searchHint": "搜尋或執行指令",

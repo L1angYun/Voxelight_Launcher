@@ -85,7 +85,10 @@
   inline-size: var(--row-md);
   padding: 0;
 }
-.vx-topbar__queue[data-has-work] > .vx-button__icon { transform: translateY(calc(-1 * var(--space-1))); }
+.vx-topbar__queue > .vx-button__icon {
+  transition: transform var(--duration-slow) var(--ease-out), color var(--duration-exit) var(--ease-out);
+}
+.vx-topbar__queue[data-slide="true"][data-has-work] > .vx-button__icon { transform: translateY(calc(-1 * var(--space-1))); }
 .vx-topbar__queue > .vx-button__label { position: absolute; inset: 0; pointer-events: none; }
 /* Layer pages: the lens fades out, so the chip's fill crossfades in over the
    same --duration-exit and the icon takes the destination accent. */
@@ -108,6 +111,23 @@
   inset-block-start: var(--space-half);
   inset-inline-end: var(--space-half);
 }
+.vx-topbar__marker-motion {
+  pointer-events: none;
+}
+.vx-topbar__marker-motion:not(.vx-topbar__count),
+.vx-topbar__progress {
+  opacity: 0;
+  transition: opacity var(--duration-exit) var(--ease-exit);
+}
+.vx-topbar__marker-motion:not(.vx-topbar__count)[data-visible="true"],
+.vx-topbar__progress[data-visible="true"] {
+  opacity: 1;
+  transition: opacity var(--duration-fast) var(--ease-out);
+}
+.vx-topbar__queue .vx-topbar__marker-motion:not(.vx-topbar__count)[data-visible="true"] {
+  transition-delay: calc(var(--duration-slow) / 2);
+}
+.vx-topbar__queue .vx-topbar__count[data-visible="true"] { transition-delay: var(--duration-exit); }
 .vx-topbar__progress {
   position: absolute;
   inset-inline-start: 50%;
@@ -123,7 +143,8 @@
 }
 /* The avatar sits in the optical centre of the circle. */
 .vx-topbar__account .vx-button__label { display: flex; }
-.vx-topbar__account .vx-button__label > span { display: grid; place-items: center; }
+.vx-topbar__avatar { display: grid; place-items: center; }
+.vx-topbar__avatar > span { grid-area: 1 / 1; display: grid; place-items: center; }
 /* The avatar chip has no icon to tint, so its current state is the inset ring
    idiom from LAYOUT §3.1. The pseudo-element carries the accent so the selected
    rule itself only fades the ring in over the lens fade-out. */
@@ -138,9 +159,59 @@
   transition: opacity var(--duration-exit) var(--ease-out);
 }
 .vx-topbar__account[aria-current="page"]::after { opacity: 1; }
-.vx-topbar__flight-origin { position: absolute; inset: 0; }
-.vx-window-chrome__bar > .vx-topbar-flight { position: absolute; }
+.vx-topbar-flight { position: absolute; }
 .vx-topbar-flight .vx-completion-flight { --flight-arc: -12px !important; }
+
+.vx-queue-popup__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding-inline-start: var(--space-2);
+  min-block-size: 48px;
+}
+.vx-queue-popup__body > div > .vx-section-heading {
+  padding: var(--space-2) var(--space-2) var(--space-1);
+}
+.vx-queue-popup__body > div + div { margin-block-start: var(--space-1); }
+.vx-queue-popup__active-row {
+  display: grid;
+  align-content: center;
+  min-block-size: 64px;
+  padding-inline: var(--space-2);
+  padding-block-end: var(--space-1);
+}
+.vx-queue-popup__body .vx-list-row { padding: var(--space-1) var(--space-2); }
+.vx-queue-popup__active-row .vx-list-row { padding-inline: 0; min-block-size: 48px; }
+.vx-queue-popup__active-row .vx-lattice-progress-host { block-size: var(--lattice-pitch-fine-snap); }
+.vx-queue-popup__attention-row { min-block-size: 64px; }
+.vx-queue-popup__body :is(.vx-list-row__title, .vx-list-row__description, .vx-list-row__title > span, .vx-list-row__description > span) {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.vx-queue-popup__body .vx-list-row__meta { color: var(--text-secondary); }
+.vx-queue-popup__footer { min-block-size: 48px; }
+.vx-account-popup__current .vx-list-row__body,
+.vx-account-popup__choices .vx-list-row__body { gap: 0; }
+.vx-account-popup__current,
+.vx-account-popup__choices .vx-list-row__button { padding: var(--space-1) var(--space-2); }
+.vx-account-popup__choices .vx-list-row__button { min-block-size: 48px; }
+.vx-account-popup__choices {
+  list-style: none;
+  padding: var(--space-1) 0 0;
+  margin: 0;
+  border-block-start: var(--rule-dotted);
+}
+.vx-account-popup__footer { padding-block: var(--space-1); }
+.vx-account-popup__footer .vx-button:last-child .vx-button__label {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.vx-account-popup__renew .vx-button__label { white-space: normal; }
+.vx-account-popup__empty,
+.vx-launcher-popover__error { margin: var(--space-2); }
 
 @container vx-chrome (width < 1232px) {
   .vx-topbar__search.vx-button { justify-content: center; inline-size: var(--row-md); padding: 0; }

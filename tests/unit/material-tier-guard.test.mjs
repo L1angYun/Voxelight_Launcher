@@ -23,6 +23,9 @@ const GLASS_OWNERS = new Set([
   "src/components/ui/AnchoredListbox.tsx:{className}",
   "src/components/ui/AnchoredListbox.tsx:vx-listbox-surface",
   "src/components/ui/Menu.tsx:{surfaceClass}",
+  // L-02: the shared bar popovers (switcher, task layer, account layer) live on
+  // GLASS_LEVELS.menu through the one launcher popover surface.
+  "src/components/InstanceSwitcher.tsx:vx-launcher-popover__surface",
   "src/components/ui/ToastProvider.tsx:{className}",
 ]);
 const GLASS_TRIGGERS = new Set(["src/features/home/InstancePicker.tsx", "src/features/home/HomeAnimationSelector.tsx"]);

@@ -1,4 +1,30 @@
 {
+  "instanceSwitcher": {
+    "search": "搜索实例",
+    "manageFolders": "管理文件夹",
+    "recent": "最近使用",
+    "regular": "常规",
+    "lessUsed": "不常用",
+    "aprilFools": "愚人节",
+    "problems": "有问题",
+    "noResults": "没有匹配的实例",
+    "empty": "此文件夹没有实例",
+    "viewDetails": "查看详情",
+    "wait": "请等待准备完成"
+  },
+  "queuePopover": {
+    "openDownloads": "打开下载页",
+    "attention": "需要处理",
+    "done": "已完成",
+    "empty": "没有下载任务",
+    "pauseAll": "全部暂停",
+    "open": "打开",
+    "taskStatus": "{{name}}：{{status}}"
+  },
+  "accountPopover": {
+    "otherAccounts": "其他账号",
+    "manage": "管理账号和皮肤"
+  },
   "topbar": {
     "search": "搜索",
     "searchHint": "搜索或运行命令",

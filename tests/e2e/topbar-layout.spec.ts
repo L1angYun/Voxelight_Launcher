@@ -111,14 +111,18 @@ test("navigation, layer history, focus and command shortcuts", async ({ page }) 
   await expect(lens).toHaveAttribute("data-visible", "true");
 
   const download = page.locator("[data-layer=downloads]");
+  // L-02: the bar indicator opens the task layer; its "Open Downloads" action
+  // is the page entry and keeps the indicator as the layer-history opener.
   await download.click();
+  await expect(page.locator(".vx-queue-popup:popover-open")).toBeVisible();
+  await page.getByRole("button", { name: "Open Downloads", exact: true }).click();
   await expect(page.locator('.vx-downloads-page h1')).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(download).toBeFocused();
   await expect(page.locator("[data-page=settings]")).toHaveAttribute("aria-current", "page");
 
   await page.keyboard.press("Control+j");
-  await expect(download).toHaveAttribute("aria-current", "page");
+  await expect(page.locator(".vx-queue-popup:popover-open")).toBeVisible();
   await page.keyboard.press("Control+j");
   await expect(page.locator("[data-page=settings]")).toHaveAttribute("aria-current", "page");
   await openLayerPage(page, "accounts");

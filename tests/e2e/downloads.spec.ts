@@ -81,6 +81,8 @@ function mockTasks(page: Page, initialTasks: DownloadTask[]) {
 
 async function openDownloads(page: Page) {
   await page.goto("/?next-ui");
+  // L-01 moved Downloads out of the destination nav; L-02 made its chip a
+  // popover opener, so the page is reached by its shortcut.
   await openLayerPage(page, "downloads");
   await expect(page.getByRole("heading", { name: "下载", exact: true })).toBeVisible();
 }

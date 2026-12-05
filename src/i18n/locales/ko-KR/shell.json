@@ -1,4 +1,30 @@
 {
+  "instanceSwitcher": {
+    "search": "인스턴스 검색",
+    "manageFolders": "폴더 관리",
+    "recent": "최근 사용",
+    "regular": "일반",
+    "lessUsed": "덜 사용함",
+    "aprilFools": "만우절",
+    "problems": "문제 있음",
+    "noResults": "일치하는 인스턴스가 없습니다",
+    "empty": "이 폴더에 인스턴스가 없습니다",
+    "viewDetails": "세부 정보 보기",
+    "wait": "준비가 끝날 때까지 기다려 주세요"
+  },
+  "queuePopover": {
+    "openDownloads": "다운로드 열기",
+    "attention": "확인 필요",
+    "done": "완료",
+    "empty": "다운로드 작업이 없습니다",
+    "pauseAll": "모두 일시 정지",
+    "open": "열기",
+    "taskStatus": "{{name}}: {{status}}"
+  },
+  "accountPopover": {
+    "otherAccounts": "다른 계정",
+    "manage": "계정 및 스킨 관리"
+  },
   "topbar": {
     "search": "검색",
     "searchHint": "검색하거나 명령 실행",

@@ -1,4 +1,30 @@
 {
+  "instanceSwitcher": {
+    "search": "Buscar instancias",
+    "manageFolders": "Gestionar carpetas",
+    "recent": "Recientes",
+    "regular": "Normales",
+    "lessUsed": "Poco usadas",
+    "aprilFools": "Bromas de abril",
+    "problems": "Con problemas",
+    "noResults": "No hay coincidencias",
+    "empty": "No hay instancias en esta carpeta",
+    "viewDetails": "Ver detalles",
+    "wait": "Espera a que termine la preparación"
+  },
+  "queuePopover": {
+    "openDownloads": "Abrir descargas",
+    "attention": "Requieren atención",
+    "done": "Completadas",
+    "empty": "No hay descargas",
+    "pauseAll": "Pausar todas",
+    "open": "Abrir",
+    "taskStatus": "{{name}}: {{status}}"
+  },
+  "accountPopover": {
+    "otherAccounts": "Otras cuentas",
+    "manage": "Gestionar cuentas y aspectos"
+  },
   "topbar": {
     "search": "Buscar",
     "searchHint": "Busca o ejecuta un comando",

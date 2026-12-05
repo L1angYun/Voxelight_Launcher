@@ -513,7 +513,15 @@ if (HARDWARE) {
   test("transitions: page five route changes animate real content and keep the lens inside navigation", async ({ page }, info) => {
     await prepare(page);
     for (const [from, to] of [["home", "library"], ["library", "discover"], ["discover", "settings"], ["settings", "downloads"], ["downloads", "home"]]) {
-      const measured = await capture(page, info, from + "-to-" + to, { trigger: navSelector(to) }, () => page.locator(navSelector(to)).click());
+      // L-02: layer chips open their layer now, so Downloads is entered through
+      // the task layer's "Open Downloads" action. The route transition is the same.
+      const trigger = to === "downloads"
+        ? async () => {
+            await page.locator(navSelector(to)).click();
+            await page.locator(".vx-queue-popup__header button").click();
+          }
+        : () => page.locator(navSelector(to)).click();
+      const measured = await capture(page, info, from + "-to-" + to, { trigger: navSelector(to) }, trigger);
       expect(measured.contentAnimFrames, from + " to " + to + " must animate the actual page stage").toBeGreaterThan(0);
       expect(measured.frames.every(frame => frame.stageOpacity !== null && frame.stageOpacity >= .35),
         from + " to " + to + " keeps page content visible through the handoff").toBe(true);
@@ -541,6 +549,9 @@ if (HARDWARE) {
         const box = await page.locator(navSelector(id)).boundingBox();
         expect(box).not.toBeNull();
         await page.mouse.click(box!.x + box!.width / 2, box!.y + box!.height / 2);
+        // L-02: the Downloads chip opens its task layer. Keep the trusted input
+        // above, then enter the page with the page shortcut before moving on.
+        if (id === "downloads") await page.keyboard.press("Control+6");
       }
     });
     expect(recorded.inputs.map(input => input.page)).toEqual(["library", "discover", "settings", "downloads", "home", "library"]);
@@ -562,7 +573,17 @@ if (HARDWARE) {
       let revisited = false;
       let revived = false;
       let intermediate = false;
-      const press = (route: string) => document.querySelector<HTMLButtonElement>(`button[data-page="${route}"], button[data-layer="${route}"]`)!.click();
+      const press = (route: string) => {
+        if (route === "downloads" || route === "accounts") {
+          window.dispatchEvent(new KeyboardEvent("keydown", {
+            key: route === "downloads" ? "6" : "7",
+            code: route === "downloads" ? "Digit6" : "Digit7",
+            ctrlKey: true, bubbles: true, cancelable: true,
+          }));
+          return;
+        }
+        document.querySelector<HTMLButtonElement>(`button[data-page="${route}"], button[data-layer="${route}"]`)!.click();
+      };
       const observer = new MutationObserver(() => {
         intermediate ||= Boolean(main.querySelector('[data-page-stage="discover"]'));
         if (!revisited && outgoing.dataset.exiting === "true") {

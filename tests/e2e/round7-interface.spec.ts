@@ -198,6 +198,7 @@ test("drag-and-drop imports mods in instance content, opens modpack import, and 
 
   // 3. Dropping a .png skin on Players previews it via read_skin_preview.
   await page.locator('[data-layer="accounts"]').click();
+  await page.getByRole("button", { name: "管理账号与皮肤", exact: true }).click();
   await expect(page.locator(".vx-accounts-page")).toBeVisible();
   await emit("launcher://file-drop", { mods: [], zips: [], modpacks: [], skins: ["C:\\Downloads\\hero.png"], unsupported: 0 });
   await expect(page.getByText("hero.png", { exact: true })).toBeVisible();

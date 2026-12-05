@@ -1,0 +1,105 @@
+@layer features {
+.vx-launcher-popover__surface.vx-glass-surface {
+  --vx-glass-radius: var(--radius-lg);
+  border-radius: var(--radius-lg);
+}
+[data-theme="light"] .vx-launcher-popover__surface.vx-glass-surface {
+  border-color: var(--glass-control-boundary);
+}
+.vx-launcher-popover {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  max-block-size: max(0px, calc(var(--popup-max-height) - 2 * var(--space-2) - 2px));
+  overflow: hidden;
+  outline: none;
+}
+.vx-launcher-popover__body {
+  min-block-size: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+.vx-launcher-popover__footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: end;
+  align-items: center;
+  min-block-size: var(--row-md);
+  gap: var(--space-1);
+  border-block-start: var(--rule-dotted);
+}
+.vx-instance-switcher__search {
+  padding: var(--space-1);
+}
+.vx-instance-switcher-popup .vx-section-heading {
+  min-block-size: var(--row-sm);
+  padding-inline: var(--space-2);
+  display: grid;
+  align-items: center;
+  min-inline-size: 0;
+  margin-block: 0;
+}
+.vx-instance-switcher-popup .vx-section-heading__title {
+  overflow-wrap: anywhere;
+}
+.vx-instance-switcher__group + .vx-instance-switcher__group {
+  margin-block-start: var(--space-1);
+}
+.vx-instance-switcher__option {
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  outline-offset: var(--focus-ring-offset-inset);
+  transition: background-color var(--duration-fast) var(--ease-out);
+}
+.vx-instance-switcher__option:is(:hover, :focus-visible) { background: var(--fill-hover); }
+.vx-instance-switcher__option .vx-list-row {
+  min-block-size: 48px;
+  padding-block: var(--space-1);
+}
+.vx-instance-switcher__glyph,
+.vx-instance-switcher__glyph > .vx-instance-icon {
+  inline-size: var(--glyph-sm);
+  block-size: var(--glyph-sm);
+  border-radius: var(--radius-sm);
+}
+.vx-instance-switcher__glyph { overflow: hidden; display: grid; }
+.vx-instance-switcher__metadata {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+.vx-instance-switcher__metadata > span { min-inline-size: 0; }
+.vx-instance-switcher__option .vx-list-row__title,
+.vx-instance-switcher__metadata > span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.vx-instance-switcher__option .vx-list-row__meta { gap: var(--space-2); }
+.vx-instance-switcher__check {
+  color: var(--accent-ink);
+  opacity: 0;
+  transition: opacity var(--duration-fast) var(--ease-out);
+}
+.vx-instance-switcher__option[aria-selected="true"] .vx-instance-switcher__check { opacity: 1; }
+}
+
+@layer overrides {
+[data-high-contrast="true"] .vx-launcher-popover__surface.vx-glass-surface,
+[data-glass-mode="fallback"] .vx-launcher-popover__surface.vx-glass-surface {
+  box-shadow: var(--shadow-4);
+}
+/* Lite and reduced transparency keep the menu readable as a solid surface. */
+:root[data-effects="lite"] .vx-launcher-popover__surface.vx-glass-surface,
+.vx-glass-provider[data-glass-mode="lite"] .vx-launcher-popover__surface.vx-glass-surface {
+  background: var(--surface-overlay);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: var(--shadow-4);
+}
+@media (forced-colors: active) {
+  .vx-glass-provider .vx-launcher-popover__surface.vx-glass-surface { border-color: CanvasText; }
+  .vx-instance-switcher__check { color: Highlight; }
+}
+}
