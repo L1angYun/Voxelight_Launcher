@@ -33,11 +33,11 @@ function active() { return document.getElementById(trigger().getAttribute("aria-
 async function key(value: string) {
   await act(async () => trigger().dispatchEvent(new KeyboardEvent("keydown", { key: value, bubbles: true, cancelable: true })));
 }
-async function render({ choices = options, disabled = false, dialog = false, material, showSelectedMetadata }: { choices?: SelectOption[]; disabled?: boolean; dialog?: boolean; material?: "flat" | "glass"; showSelectedMetadata?: boolean } = {}) {
+async function render({ choices = options, disabled = false, dialog = false, material, showSelectedMetadata, compact }: { choices?: SelectOption[]; disabled?: boolean; dialog?: boolean; material?: "flat" | "glass"; showSelectedMetadata?: boolean; compact?: boolean } = {}) {
   const i18n = createLauncherI18n("en-US", "en-US");
   await i18n.initPromise;
   const control = createElement(MotionConfig, { skipAnimations: appearance.effects !== "full", reducedMotion: appearance.reducedMotion ? "always" : "never" },
-    createElement(Select, { id: "source", "aria-label": "Game download source", value: "official", options: choices, onChange, onOpenChange: openChanges, disabled, material, showSelectedMetadata }));
+    createElement(Select, { id: "source", "aria-label": "Game download source", value: "official", options: choices, onChange, onOpenChange: openChanges, disabled, material, showSelectedMetadata, compact }));
   await act(async () => root.render(createElement(I18nextProvider, { i18n }, dialog
     ? createElement(Dialog, { open: true, onOpenChange: dialogChanges, title: "Install" }, control)
     : createElement("div", { style: { overflow: "hidden", transform: "translateX(0)" } }, control))));
@@ -188,6 +188,17 @@ describe("shared Select", () => {
     expect(trigger().textContent).toBe("Official onlyMojang");
     await render({ choices, showSelectedMetadata: false });
     expect(trigger().textContent).toBe("Official only");
+    await act(async () => trigger().click());
+    expect(listbox()?.textContent).toContain("Mojang");
+  });
+
+  it("keeps the compact closed control on one line with its metadata trailing", async () => {
+    const choices: SelectOption[] = [{ value: "official", label: "Official only", metadata: "Mojang" }, { value: "auto", label: "Automatic" }];
+    await render({ choices, compact: true });
+    expect(container.querySelector(".vx-select")?.hasAttribute("data-compact")).toBe(true);
+    expect(trigger().querySelector(".vx-select__text")?.textContent).toBe("Official onlyMojang");
+    expect(trigger().querySelector(".vx-select__value")?.textContent).toBe("Official only");
+    expect(trigger().querySelector(".vx-select__metadata")?.textContent).toBe("Mojang");
     await act(async () => trigger().click());
     expect(listbox()?.textContent).toContain("Mojang");
   });

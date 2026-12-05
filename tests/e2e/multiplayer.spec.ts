@@ -116,9 +116,16 @@ test("real status queries and direct join preserve the selected address", async 
   await openMultiplayer(page);
   const row = page.locator('[data-server-address="play.example.invalid:25565"]');
   await expect(row).toContainText("尚未查询");
+  const stateLabel = row.locator(".vx-server-row__state .vx-status-mark__label");
+  await expect(stateLabel).toHaveText("尚未查询");
+  const headerHeight = () => page.locator(".vx-server-row__header").evaluate((head) => head.getBoundingClientRect().height);
+  const before = await headerHeight();
   await row.getByRole("button", { name: "查询状态", exact: true }).click();
   await expect(row).toContainText("在线");
   await expect(row).toContainText("42 ms");
+  await expect(stateLabel).toHaveText("在线");
+  // The status line (mark + label) is always visible now, so the header keeps one height: 74.
+  expect([before, await headerHeight()]).toEqual([74, 74]);
   await row.getByRole("button", { name: "加入", exact: true }).click();
   await expect.poll(async () => (await calls(page)).some((call) => call.name === "launch_game" && call.args?.serverAddress === "play.example.invalid:25565"
     && call.args?.instanceId === "fixture-world" && call.args?.versionId === "1.21.1")).toBe(true);
@@ -155,6 +162,12 @@ test("switching A to B to C prevents a stale bookmark action and late B display"
   });
   const environmentSelect = page.getByRole("combobox", { name: "游戏环境", exact: true });
   const environmentMenu = page.getByRole("listbox", { name: "游戏环境", exact: true });
+  const environmentBox = (await page.locator(".vx-multiplayer-environment .vx-select").boundingBox())!;
+  expect(Math.round(environmentBox.width)).toBe(260);
+  expect(Math.round(environmentBox.height)).toBe(38);
+  expect(await page.locator(".vx-multiplayer-toolbar").evaluate((toolbar) => toolbar.getBoundingClientRect().height)).toBe(38);
+  await expect(environmentSelect.locator(".vx-select__value")).toHaveText("联机环境 A");
+  await expect(environmentSelect.locator(".vx-select__metadata")).toHaveText("1.21.1");
   const environmentOption = (name: string) => environmentMenu.getByRole("option").filter({ has: page.getByTitle(name, { exact: true }) });
   await environmentSelect.click();
   // Instances are offered by name with their version as metadata; bare versions are not environments.
@@ -182,13 +195,26 @@ test("add, remove and empty LAN discovery keep separate outcomes", async ({ page
   await installLauncherFixture(page);
   await mockMultiplayer(page);
   await openMultiplayer(page);
+  await page.waitForTimeout(500);
+  const layoutTops = () => page.evaluate(() => ({
+    radar: document.querySelector(".vx-server-radar")!.getBoundingClientRect().top,
+    rail: document.querySelector(".vx-server-inventory")!.getBoundingClientRect().top,
+    workspace: document.querySelector(".vx-server-workspace")!.getBoundingClientRect().top,
+  }));
+  const beforeForm = await layoutTops();
   await page.getByRole("button", { name: "添加服务器", exact: true }).click();
+  await expect(page.locator(".vx-server-detail .vx-server-form")).toHaveCount(1);
+  expect(await layoutTops()).toEqual(beforeForm);
+  expect((await page.locator(".vx-server-form__fields").boundingBox())!.width).toBeLessThanOrEqual(480);
   await page.getByRole("textbox", { name: "服务器名称", exact: true }).fill("Added server");
   await page.getByRole("textbox", { name: "服务器地址", exact: true }).fill("added.example.invalid");
   await page.getByRole("button", { name: "保存服务器", exact: true }).click();
-  await page.locator('[data-server-address="play.example.invalid:25565"]').getByRole("button", { name: "移除服务器", exact: true }).click();
-  await page.getByRole("dialog", { name: "移除服务器？", exact: true }).getByRole("button", { name: "移除", exact: true }).click();
-  await page.getByRole("button", { name: "搜索局域网", exact: true }).click();
+  await expect(page.locator(".vx-server-detail .vx-server-form")).toHaveCount(0);
+  const listed = page.locator('[data-server-address="play.example.invalid:25565"]');
+  await listed.getByRole("button", { name: "更多服务器操作", exact: true }).click();
+  await page.getByRole("menuitem", { name: "移除服务器", exact: true }).click();
+  await page.getByRole("dialog", { name: "移除 Fixture server？", exact: true }).getByRole("button", { name: "移除", exact: true }).click();
+  await page.locator(".vx-lan-section").getByRole("button", { name: "搜索局域网", exact: true }).click();
   await expect(page.getByText("当前网络中没有发现局域网世界。", { exact: true })).toBeVisible();
   const recorded = await calls(page);
   expect(recorded.some((call) => call.name === "save_server")).toBe(true);
@@ -213,14 +239,258 @@ test("LAN worlds and saved-server rows stay inside the 248px rail at the smalles
   await page.getByRole("button", { name: "搜索局域网", exact: true }).click();
   const lanRows = page.locator(".vx-lan-row");
   await expect(lanRows).toHaveCount(2);
+  const lanJoin = lanRows.first().getByRole("button");
+  await expect(lanJoin).toHaveAttribute("aria-label", "加入 CyanFixture - 新的世界名称很长很长");
+  await expect(lanJoin.locator("svg.lucide-play")).toHaveCount(1);
+  // A LAN row now leads with the same world glyph slot as a saved row.
+  await expect(lanRows.first().locator(".vx-lan-row__icon svg")).toHaveCount(1);
+  const titleEdges = await page.evaluate(() => ({
+    lan: document.querySelector(".vx-lan-row__copy strong")!.getBoundingClientRect().left,
+    saved: document.querySelector(".vx-server-rail .vx-rail-list__title")!.getBoundingClientRect().left,
+  }));
+  expect(Math.abs(titleEdges.lan - titleEdges.saved)).toBeLessThanOrEqual(1);
+  const address = page.locator(".vx-server-rail__address").first();
+  expect(await address.evaluate((element) => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+  const detailHead = await page.locator(".vx-server-row__header").evaluate((head) => ({
+    height: head.getBoundingClientRect().height,
+    statusInCopy: Boolean(head.querySelector(".vx-server-row__copy .vx-server-row__state")),
+    stateLabel: head.querySelector(".vx-server-row__state .vx-status-mark__label")?.textContent,
+    stateLabelHidden: head.querySelector(".vx-server-row__state .vx-status-mark__label")?.classList.contains("sr-only"),
+  }));
+  expect(detailHead.statusInCopy).toBe(true);
+  expect(detailHead.height).toBe(74);
+  expect(detailHead.stateLabel).toBe("尚未查询");
+  expect(detailHead.stateLabelHidden).toBe(false);
   const edge = await page.locator(".vx-server-inventory").evaluate((inventory) => inventory.getBoundingClientRect().right);
-  const rows = page.locator(".vx-lan-row, .vx-server-addresses button");
+  const rows = page.locator(".vx-lan-row, .vx-server-rail .vx-rail-list__button");
   const count = await rows.count();
   expect(count).toBe(3);
   for (let index = 0; index < count; index += 1) {
     const right = await rows.nth(index).evaluate((row) => row.getBoundingClientRect().right);
     expect(right).toBeLessThanOrEqual(edge + 1);
   }
+});
+
+test("the radar spans the page above the 248 rail and the unchecked detail stays 96 high", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 930 });
+  await installLauncherFixture(page);
+  await mockMultiplayer(page);
+  await openMultiplayer(page);
+  await expect(page.locator(".vx-server-unchecked")).toBeVisible();
+  const idle = await page.evaluate(() => {
+    const box = (selector: string) => document.querySelector(selector)!.getBoundingClientRect().toJSON();
+    return {
+      radar: box(".vx-latency-radar"),
+      workspace: box(".vx-server-workspace"),
+      rail: box(".vx-server-inventory"),
+      detail: box(".vx-server-row"),
+      unchecked: box(".vx-server-unchecked"),
+    };
+  });
+  expect(Math.abs(idle.radar.x - idle.workspace.x)).toBeLessThanOrEqual(1);
+  expect(Math.abs(idle.radar.width - idle.workspace.width)).toBeLessThanOrEqual(1);
+  expect(Math.round(idle.rail.width)).toBe(248);
+  expect(Math.round(idle.detail.width)).toBe(944);
+  expect(idle.unchecked.height).toBe(96);
+  expect(idle.radar.height).toBe(44);
+
+  await page.locator('[data-server-address="play.example.invalid:25565"]').getByRole("button", { name: "查询状态", exact: true }).click();
+  await expect(page.locator(".vx-server-players__grid")).toBeVisible();
+  const checked = await page.evaluate(() => {
+    const cells = [...document.querySelectorAll<HTMLElement>(".vx-server-players__grid > span")].map((cell) => cell.getBoundingClientRect().toJSON());
+    return {
+      cells: cells.length,
+      width: cells[0]?.width,
+      height: cells[0]?.height,
+      rows: new Set(cells.map((cell) => Math.round(cell.y))).size,
+      gap: Math.round(cells[1].x - cells[0].right),
+      stage: document.querySelector<HTMLElement>(".vx-latency-radar__stage")!.getBoundingClientRect().height,
+    };
+  });
+  expect(checked.cells).toBe(20);
+  expect(checked.width).toBe(10);
+  expect(checked.height).toBe(10);
+  expect(checked.rows).toBe(2);
+  expect(checked.gap).toBe(2);
+  expect(checked.stage).toBe(104);
+  expect(await page.locator(".vx-latency-radar").evaluate((radar) => radar.getBoundingClientRect().height)).toBe(104);
+});
+
+test("high-contrast radar chips remain real buttons that select a server", async ({ page }) => {
+  await installLauncherFixture(page);
+  await mockMultiplayer(page);
+  await openMultiplayer(page);
+  await page.getByRole("button", { name: "添加服务器", exact: true }).click();
+  await page.getByRole("textbox", { name: "服务器名称", exact: true }).fill("Second server");
+  await page.getByRole("textbox", { name: "服务器地址", exact: true }).fill("second.example.invalid:25565");
+  await page.getByRole("button", { name: "保存服务器", exact: true }).click();
+
+  await page.locator('[data-server-address="play.example.invalid:25565"]').getByRole("button", { name: "查询状态", exact: true }).click();
+  await page.locator(".vx-server-rail .vx-rail-list__button").filter({ hasText: "Second server" }).click();
+  await page.locator('[data-server-address="second.example.invalid:25565"]').getByRole("button", { name: "查询状态", exact: true }).click();
+  await expect(page.locator(".vx-latency-radar")).toHaveAttribute("data-state", "active");
+
+  await page.evaluate(() => document.documentElement.setAttribute("data-high-contrast", "true"));
+  const chips = page.locator(".vx-latency-radar__hc-chip");
+  await expect(chips).toHaveCount(2);
+  await expect(chips.first()).toBeVisible();
+  await chips.filter({ hasText: "Fixture server" }).click();
+  await expect(page.locator('[data-server-address="play.example.invalid:25565"]')).toBeVisible();
+  await expect(chips.filter({ hasText: "Fixture server" })).toHaveAttribute("aria-pressed", "true");
+  expect(await chips.first().evaluate((chip) => chip.getAttribute("aria-hidden"))).toBeNull();
+});
+
+test("a stopped managed server keeps the EULA link in the reason and the consent label at the control step", async ({ page }) => {
+  await installLauncherFixture(page);
+  await mockMultiplayer(page);
+  await openMultiplayer(page);
+  await page.getByRole("tab", { name: "服务端管理", exact: true }).click();
+  await expect(page.locator(".vx-managed-console__empty")).toBeVisible();
+  expect(await page.locator(".vx-managed-console__empty").evaluate((well) => well.getBoundingClientRect().height)).toBe(96);
+  await expect(page.locator(".vx-managed-log")).toHaveCount(0);
+  // The reason sentence carries the only EULA link, not the consent row.
+  await expect(page.locator(".vx-managed-start-reason a")).toHaveText("Minecraft EULA");
+  const eula = await page.locator(".vx-managed-eula").evaluate((row) => {
+    const label = row.querySelector("label")!;
+    return { links: row.querySelectorAll("a").length, labelFont: parseFloat(getComputedStyle(label).fontSize) };
+  });
+  expect(eula.links).toBe(0);
+  // The consent label is the current step: a 14px control, not a 12px caption.
+  expect(eula.labelFont).toBe(14);
+});
+
+async function forceLocale(page: Page, locale: string) {
+  await page.addInitScript((language) => {
+    const host = window as unknown as {
+      __TAURI_INTERNALS__?: { invoke: (name: string, args?: Record<string, unknown>) => Promise<unknown> };
+    };
+    const api = host.__TAURI_INTERNALS__;
+    if (!api) return;
+    const original = api.invoke;
+    api.invoke = async (name, args) => {
+      const result = await original(name, args);
+      if (name !== "bootstrap") return result;
+      const data = result as { config: Record<string, unknown> };
+      return { ...data, config: { ...data.config, language } };
+    };
+  }, locale);
+}
+
+test("Russian stopped managed EULA keeps its only link in the reason and one consent line at 1050", async ({ page }) => {
+  await page.setViewportSize({ width: 1050, height: 720 });
+  await installLauncherFixture(page);
+  await forceLocale(page, "ru-RU");
+  await mockMultiplayer(page);
+  await page.goto("/?next-ui");
+  await page.locator('.vx-floating-nav [data-page="multiplayer"]').click();
+  await expect(page.locator('[data-page-stage="multiplayer"] h1')).toHaveText("Сетевая игра");
+  await page.getByRole("tab", { name: "Управляемые серверы", exact: true }).click();
+  const reason = page.locator(".vx-managed-start-reason");
+  await expect(reason).toBeVisible();
+  // The sentence owns the EULA link, so it never orphans onto its own line.
+  await expect(reason.locator("a")).toHaveText("Minecraft EULA");
+  await expect(page.locator(".vx-managed-workbench__head a")).toHaveCount(1);
+  const consent = await page.locator(".vx-managed-eula").evaluate((row) => {
+    const label = row.querySelector<HTMLElement>("label.vx-managed-checkbox")!;
+    const text = label.querySelector<HTMLElement>("span")!;
+    const range = document.createRange();
+    range.selectNodeContents(text);
+    const lines = [...range.getClientRects()].filter((rect) => rect.width > 0);
+    return {
+      lines: lines.length,
+      rowHeight: row.getBoundingClientRect().height,
+      lineHeight: parseFloat(getComputedStyle(label).lineHeight),
+    };
+  });
+  // Checkbox plus label only: one line, no fourth-line orphan.
+  expect(consent.lines).toBe(1);
+  expect(consent.rowHeight).toBeLessThanOrEqual(consent.lineHeight + 2);
+});
+
+test("Russian LAN rows and their long world names stay inside the 248px rail at 1050", async ({ page }) => {
+  await page.setViewportSize({ width: 1050, height: 720 });
+  await installLauncherFixture(page);
+  await forceLocale(page, "ru-RU");
+  await mockMultiplayer(page, [
+    { motd: "Долгое название мира для проверки русской вёрстки в узкой колонке", address: "192.168.1.20:25565", port: 25565 },
+  ]);
+  await page.goto("/?next-ui");
+  await page.locator('.vx-floating-nav [data-page="multiplayer"]').click();
+  await expect(page.locator('[data-page-stage="multiplayer"] h1')).toHaveText("Сетевая игра");
+  await page.locator(".vx-lan-section").getByRole("button", { name: "Найти в LAN", exact: true }).click();
+  await expect(page.locator(".vx-lan-row")).toHaveCount(1);
+  const metrics = await page.evaluate(() => {
+    const rail = document.querySelector(".vx-server-inventory")!.getBoundingClientRect();
+    const lan = document.querySelector(".vx-lan-row")!.getBoundingClientRect();
+    const copy = document.querySelector(".vx-lan-row__copy strong")!.getBoundingClientRect();
+    const lanStyle = getComputedStyle(document.querySelector(".vx-lan-row")!);
+    return {
+      railWidth: rail.width,
+      railLeft: rail.left,
+      railRight: rail.right,
+      lanRight: lan.right,
+      copyLeft: copy.left,
+      copyRight: copy.right,
+      lanRadius: lanStyle.borderRadius,
+      lanBackground: lanStyle.backgroundColor,
+    };
+  });
+  expect(metrics.railWidth).toBe(248);
+  expect(metrics.lanRight).toBeLessThanOrEqual(metrics.railRight + 1);
+  expect(metrics.copyRight).toBeLessThanOrEqual(metrics.railRight);
+  // A LAN row is a list row like a saved row: same 12px curve, no resting fill.
+  expect(metrics.lanRadius).toBe("12px");
+  expect(metrics.lanBackground).toBe("rgba(0, 0, 0, 0)");
+  // The longer Russian LAN heading wraps in its own track; the scan button
+  // stays on the first line instead of dropping to an empty band above the hint.
+  const lanHeading = await page.locator(".vx-lan-heading").evaluate((heading) => {
+    const title = heading.querySelector<HTMLElement>(".vx-section-heading__title")!;
+    const range = document.createRange();
+    range.selectNodeContents(title);
+    const lines = [...range.getClientRects()].filter((rect) => rect.width > 0);
+    const icon = heading.querySelector<HTMLElement>(".vx-section-heading__actions .vx-button")!.getBoundingClientRect();
+    return {
+      lines: lines.map((rect) => ({ top: rect.top, bottom: rect.bottom })),
+      iconTop: icon.top,
+      iconCenter: icon.top + icon.height / 2,
+    };
+  });
+  expect(lanHeading.lines.length).toBeGreaterThanOrEqual(1);
+  expect(lanHeading.iconTop).toBeLessThan(lanHeading.lines[lanHeading.lines.length - 1].bottom);
+  // The 4px top padding centres the first title line on the 32px scan control.
+  expect(Math.abs((lanHeading.lines[0].top + lanHeading.lines[0].bottom) / 2 - lanHeading.iconCenter)).toBeLessThanOrEqual(3);
+  await page.getByRole("tab", { name: "Управляемые серверы", exact: true }).click();
+  const managedHeading = page.locator(".vx-managed-rail__heading");
+  const managedAdd = managedHeading.getByRole("button", { name: "Добавить", exact: true });
+  const [headingBox, addBox] = await Promise.all([managedHeading.locator(".vx-section-heading__title").boundingBox(), managedAdd.boundingBox()]);
+  expect(Math.abs(headingBox!.y - addBox!.y)).toBeLessThan(12);
+  const count = await managedHeading.evaluate((heading) => {
+    const title = heading.querySelector<HTMLElement>(".vx-section-heading__title")!;
+    const range = document.createRange();
+    range.selectNodeContents(title);
+    const lines = [...range.getClientRects()].filter((rect) => rect.width > 0);
+    const countBox = heading.querySelector<HTMLElement>(".vx-section-heading__count")!.getBoundingClientRect();
+    const add = heading.querySelector<HTMLElement>(".vx-section-heading__actions .vx-button")!.getBoundingClientRect();
+    return {
+      lines: lines.map((rect) => ({ top: rect.top, bottom: rect.bottom, right: rect.right })),
+      countTop: countBox.top,
+      countLeft: countBox.left,
+      addCenter: add.top + add.height / 2,
+    };
+  });
+  const lastLine = count.lines[count.lines.length - 1];
+  // The count follows the last title line instead of orphaning on a third line.
+  expect(Math.abs(count.countTop - lastLine.top)).toBeLessThanOrEqual(6);
+  expect(count.countLeft).toBeGreaterThanOrEqual(lastLine.right - 2);
+  // The managed rail shares the compact icon inset, so its row titles start at
+  // the same inset as the LAN rows the user just left.
+  const managedOffset = await page.evaluate(() => {
+    const rail = document.querySelector(".vx-managed-rail")!.getBoundingClientRect();
+    const title = document.querySelector(".vx-managed-rail .vx-rail-list__title")!.getBoundingClientRect();
+    return title.left - rail.left;
+  });
+  expect(Math.abs(managedOffset - (metrics.copyLeft - metrics.railLeft))).toBeLessThanOrEqual(1);
+  expect(Math.abs((count.lines[0].top + count.lines[0].bottom) / 2 - count.addCenter)).toBeLessThanOrEqual(3);
 });
 
 test("managed start remains disabled until the user explicitly accepts EULA", async ({ page }) => {
@@ -230,12 +500,108 @@ test("managed start remains disabled until the user explicitly accepts EULA", as
   await page.getByRole("tab", { name: "服务端管理", exact: true }).click();
   const start = page.getByRole("button", { name: "启动服务端", exact: true });
   await expect(start).toBeDisabled();
-  await page.getByRole("checkbox", { name: "同意 Minecraft EULA", exact: true }).check();
+  await expect(page.getByRole("button", { name: "保存并停止", exact: true })).toHaveCount(0);
+  const reason = page.locator(".vx-managed-start-reason");
+  await expect(reason).toBeVisible();
+  expect(await start.getAttribute("aria-describedby")).toBe(await reason.getAttribute("id"));
+  const eulaAboveActions = await page.locator(".vx-managed-workbench__head").evaluate((head) => {
+    const block = head.querySelector(".vx-managed-eula-block")!;
+    const reason = block.querySelector(".vx-managed-start-reason")!;
+    const eula = block.querySelector(".vx-managed-eula")!;
+    const actions = head.querySelector(".vx-managed-workbench__actions")!;
+    const reasonBox = reason.getBoundingClientRect();
+    const eulaBox = eula.getBoundingClientRect();
+    return {
+      domOrder: Boolean(eula.compareDocumentPosition(actions) & Node.DOCUMENT_POSITION_FOLLOWING),
+      visuallyAbove: eulaBox.bottom <= actions.getBoundingClientRect().top + 1,
+      reasonAboveEula: reasonBox.bottom <= eulaBox.top + 1,
+      reasonSharesColumn: Math.abs(reasonBox.left - eulaBox.left) <= 2,
+      reasonLeft: reasonBox.left,
+      eulaLeft: eulaBox.left,
+      actionsLeft: actions.getBoundingClientRect().left,
+    };
+  });
+  expect(eulaAboveActions.domOrder).toBe(true);
+  expect(eulaAboveActions.visuallyAbove).toBe(true);
+  expect(eulaAboveActions.reasonAboveEula).toBe(true);
+  expect(eulaAboveActions.reasonSharesColumn).toBe(true);
+  // One left edge per column at 1440: the reason, the consent row and Start
+  // all start where the actions row starts.
+  expect(Math.abs(eulaAboveActions.reasonLeft - eulaAboveActions.actionsLeft)).toBeLessThanOrEqual(1);
+  expect(Math.abs(eulaAboveActions.eulaLeft - eulaAboveActions.actionsLeft)).toBeLessThanOrEqual(1);
+  // Accepting replaces the checkbox with a quiet "accepted" line, so click instead of check().
+  await page.getByRole("checkbox", { name: "同意 Minecraft EULA", exact: true }).click();
   await expect(start).toBeEnabled();
+  await expect(start).toBeFocused();
+  await expect(reason).toHaveCount(0);
   await start.click();
+  await expect(page.getByRole("button", { name: "保存并停止", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "启动服务端", exact: true })).toHaveCount(0);
   const recorded = await calls(page);
   expect(recorded.some((call) => call.name === "set_managed_server_eula" && call.args?.accepted === true)).toBe(true);
   expect(recorded.some((call) => call.name === "start_managed_server" && call.args?.serverId === "fixture-server")).toBe(true);
+});
+
+test("managed header keeps EULA and actions on one 1050 row and quiets the accepted step", async ({ page }) => {
+  await page.setViewportSize({ width: 1050, height: 720 });
+  await installLauncherFixture(page);
+  await mockMultiplayer(page);
+  const openManaged = async () => {
+    await openMultiplayer(page);
+    await page.getByRole("tab", { name: "服务端管理", exact: true }).click();
+  };
+  await openManaged();
+  const head = page.locator(".vx-managed-workbench__head");
+  const blocked = await head.evaluate((header) => {
+    const reason = header.querySelector(".vx-managed-start-reason")!.getBoundingClientRect();
+    const eula = header.querySelector(".vx-managed-eula")!.getBoundingClientRect();
+    const actions = header.querySelector(".vx-managed-workbench__actions")!.getBoundingClientRect();
+    return {
+      height: header.getBoundingClientRect().height,
+      reasonAboveEula: reason.bottom <= eula.top + 1,
+      eulaLeading: eula.left < actions.left,
+      sharingRow: eula.top < actions.bottom && actions.top < eula.bottom,
+    };
+  });
+  expect(blocked.height).toBeLessThan(130);
+  expect(blocked.reasonAboveEula).toBe(true);
+  expect(blocked.eulaLeading).toBe(true);
+  expect(blocked.sharingRow).toBe(true);
+
+  // Accepting replaces the checkbox with a quiet "accepted" line, so click instead of check().
+  await page.getByRole("checkbox", { name: "同意 Minecraft EULA", exact: true }).click();
+  await page.getByRole("button", { name: "启动服务端", exact: true }).click();
+  await expect(page.locator(".vx-managed-eula")).toHaveCount(0);
+  const accepted = page.locator(".vx-managed-eula-accepted");
+  await expect(accepted).toBeVisible();
+  await expect(accepted).toContainText("Minecraft EULA");
+  const running = await accepted.evaluate((line) => {
+    const probe = document.createElement("span");
+    probe.style.color = "var(--text-tertiary)";
+    document.body.append(probe);
+    const tertiary = getComputedStyle(probe).color;
+    probe.remove();
+    const style = getComputedStyle(line);
+    const header = line.closest(".vx-managed-workbench__head")!;
+    const box = line.getBoundingClientRect();
+    const actions = header.querySelector(".vx-managed-workbench__actions")!.getBoundingClientRect();
+    return {
+      height: header.getBoundingClientRect().height,
+      size: parseFloat(style.fontSize),
+      color: style.color,
+      tertiary,
+      lineCenter: box.top + box.height / 2,
+      lineRight: box.right,
+      actionsCenter: actions.top + actions.height / 2,
+      actionsLeft: actions.left,
+    };
+  });
+  expect(running.height).toBeLessThan(120);
+  expect(running.size).toBe(12);
+  expect(running.color).toBe(running.tertiary);
+  // The accepted line is centred on the action row, not pinned to its top.
+  expect(Math.abs(running.lineCenter - running.actionsCenter)).toBeLessThan(2);
+  expect(running.lineRight).toBeLessThan(running.actionsLeft);
 });
 
 test("managed console commands and graceful stop use the selected process", async ({ page }) => {
@@ -257,6 +623,8 @@ test("managed console commands and graceful stop use the selected process", asyn
   });
   await openMultiplayer(page);
   await page.getByRole("tab", { name: "服务端管理", exact: true }).click();
+  await expect(page.getByRole("button", { name: "启动服务端", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "保存并停止", exact: true })).toBeVisible();
   await expect(page.getByRole("log", { name: "服务端控制台日志" })).toContainText("Fixture log");
   await page.getByRole("textbox", { name: "服务端控制台命令", exact: true }).fill("list");
   await page.getByRole("button", { name: "发送命令", exact: true }).click();
@@ -264,6 +632,65 @@ test("managed console commands and graceful stop use the selected process", asyn
   const recorded = await calls(page);
   expect(recorded.some((call) => call.name === "send_managed_server_command" && call.args?.command === "list")).toBe(true);
   expect(recorded.some((call) => call.name === "stop_managed_server" && call.args?.force === false)).toBe(true);
+});
+
+test("the managed create form replaces the workbench without moving the rail", async ({ page }) => {
+  await page.setViewportSize({ width: 1050, height: 720 });
+  await installLauncherFixture(page);
+  await mockMultiplayer(page);
+  await openMultiplayer(page);
+  await page.getByRole("tab", { name: "服务端管理", exact: true }).click();
+  const rail = page.locator(".vx-managed-rail");
+  const add = rail.getByRole("button", { name: "添加", exact: true });
+  // Start from the top of the page: a shorter form clamps any existing scroll, which moves the
+  // whole page (header included), not the rail inside the layout.
+  await page.evaluate(() => {
+    window.scrollTo(0, 0);
+    for (const element of document.querySelectorAll<HTMLElement>("*")) if (element.scrollTop) element.scrollTop = 0;
+  });
+  // Measure after the tab's content entrance has settled (it slides the panel by a few px):
+  // the rail top must hold still across consecutive frames.
+  await expect.poll(async () => page.evaluate(async () => {
+    const top = () => document.querySelector(".vx-managed-rail")!.getBoundingClientRect().top;
+    const first = top();
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    return Math.abs(top() - first);
+  }), { intervals: [600, 400, 400] }).toBe(0);
+  const before = await page.evaluate(() => {
+    const railBox = document.querySelector(".vx-managed-rail")!.getBoundingClientRect();
+    const addButton = [...document.querySelectorAll<HTMLElement>(".vx-managed-rail button")]
+      .find((element) => element.textContent?.trim() === "添加")!;
+    const workbench = document.querySelector(".vx-managed-workbench")!.getBoundingClientRect();
+    return {
+      railTop: railBox.top,
+      railRight: railBox.right,
+      addTop: addButton.getBoundingClientRect().top,
+      workbenchLeft: workbench.left,
+      workbenchWidth: workbench.width,
+    };
+  });
+  await add.click();
+  const form = page.locator(".vx-managed-workspace > .vx-managed-create");
+  await expect(form).toHaveCount(1);
+  await expect(page.locator(".vx-managed-workbench")).toHaveCount(0);
+  expect(await page.locator(".vx-managed-create__fields").evaluate((fields) => fields.getBoundingClientRect().width)).toBeLessThanOrEqual(480);
+  const after = await page.evaluate(() => {
+    const railBox = document.querySelector(".vx-managed-rail")!.getBoundingClientRect();
+    const addButton = [...document.querySelectorAll<HTMLElement>(".vx-managed-rail button")]
+      .find((element) => element.textContent?.trim() === "添加")!;
+    const formBox = document.querySelector(".vx-managed-create")!.getBoundingClientRect();
+    return { railTop: railBox.top, railRight: railBox.right, addTop: addButton.getBoundingClientRect().top, formLeft: formBox.left, formWidth: formBox.width };
+  });
+  expect(after.railTop).toBe(before.railTop);
+  expect(after.railRight).toBe(before.railRight);
+  expect(after.addTop).toBe(before.addTop);
+  expect(after.formLeft).toBeCloseTo(before.workbenchLeft, 0);
+  // A shorter form can retire the window scrollbar, worth a few pixels of
+  // available width; the form still occupies the same workbench column.
+  expect(Math.abs(after.formWidth - before.workbenchWidth)).toBeLessThanOrEqual(8);
+  await form.getByRole("button", { name: "取消", exact: true }).click();
+  await expect(page.locator(".vx-managed-workbench")).toBeVisible();
+  await expect(add).toBeFocused();
 });
 
 test("settings save the complete object and creation does not auto-start", async ({ page }) => {
@@ -275,7 +702,7 @@ test("settings save the complete object and creation does not auto-start", async
   await page.getByRole("spinbutton", { name: "端口", exact: true }).fill("25566");
   await page.getByRole("textbox", { name: "服务器简介 MOTD", exact: true }).fill("Changed MOTD");
   await page.getByRole("button", { name: "保存设置", exact: true }).click();
-  await page.getByRole("button", { name: "创建服务端", exact: true }).click();
+  await page.getByRole("button", { name: "添加", exact: true }).click();
   await page.getByRole("textbox", { name: "服务器名称", exact: true }).fill("Created server");
   await page.getByRole("button", { name: "安装服务端", exact: true }).click();
   const recorded = await calls(page);
@@ -295,7 +722,7 @@ test("a server JAR is imported from its dialog, which fits the smallest window",
   expect(await toolbar.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
   await toolbar.getByRole("button", { name: "导入服务端", exact: true }).click();
   const dialog = page.locator("dialog.vx-import-dialog[open]");
-  await expect(dialog).toContainText("启动器无法校验导入的服务端程序");
+  await expect(dialog).toContainText("Voxelight 无法校验第三方服务端文件");
   // A folder shows the most: its JAR choice as well as the name and version.
   await dialog.getByRole("button", { name: "服务端文件夹", exact: true }).click();
   await dialog.getByRole("button", { name: "选择文件夹…", exact: true }).click();
@@ -312,8 +739,24 @@ test("a server JAR is imported from its dialog, which fits the smallest window",
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await action.click();
   await expect(page.locator("dialog.vx-import-dialog[open]")).toHaveCount(0);
-  await expect(page.locator(".vx-managed-list [aria-current='true']")).toContainText("Paper 1.21.1");
-  await expect(page.locator(".vx-managed-overview header p")).toContainText("Paper 1.21.1");
+  await expect(page.locator(".vx-managed-list [aria-selected='true']")).toContainText("Paper 1.21.1");
+  await expect(page.locator(".vx-managed-overview .vx-managed-meta")).toContainText("Paper 1.21.1");
+});
+
+test("Russian network wells cap the connectivity column at one rail plus inset", async ({ page }) => {
+  await page.setViewportSize({ width: 1050, height: 720 });
+  await installLauncherFixture(page);
+  await forceLocale(page, "ru-RU");
+  await page.goto("/?next-ui");
+  await page.locator('.vx-floating-nav [data-page="multiplayer"]').click();
+  await expect(page.locator('[data-page-stage="multiplayer"] h1')).toHaveText("Сетевая игра");
+  await page.getByRole("tab", { name: "Проверка сети", exact: true }).click();
+  await page.getByRole("button", { name: "Проверить сеть", exact: true }).click();
+  await expect(page.locator(".vx-network-grid > .vx-network-well")).toHaveCount(3);
+  const widths = await page.locator(".vx-network-grid > .vx-network-well").evaluateAll((wells) => wells.map((well) => well.getBoundingClientRect().width));
+  expect(widths[1]).toBeLessThanOrEqual(272);
+  expect(widths[1]).toBeLessThan(widths[0]);
+  expect(widths[1]).toBeLessThan(widths[2]);
 });
 
 test("network check runs on demand and shows IPv4, IPv6, NAT type and direct-connect addresses", async ({ page }) => {
@@ -327,6 +770,35 @@ test("network check runs on demand and shows IPv4, IPv6, NAT type and direct-con
   await expect(page.getByText("[2409:8a00:1234::42]:25565", { exact: true })).toBeVisible();
   await expect(page.getByText("锥型 NAT", { exact: true })).toBeVisible();
   await expect(page.getByText("公网 IPv6 直通", { exact: true })).toBeVisible();
+  await expect(page.locator(".vx-network-verdict")).toHaveCount(1);
+  await expect(page.locator(".vx-network-verdict .vx-status-mark")).toHaveCount(1);
+  await expect(page.locator(".vx-network-verdict .vx-network-verdict__row > span:last-child")).toHaveText("端点无关映射（锥型 NAT）：不同 STUN 服务器看到同一个外部端口。");
+  await expect(page.locator(".vx-network-well")).toHaveCount(3);
+  const verdictRow = await page.locator(".vx-network-verdict__row").evaluate((row) => getComputedStyle(row).alignItems);
+  expect(verdictRow).toBe("center");
+  const card = await page.locator(".vx-network-address-row").first().evaluate((row) => {
+    const code = row.querySelector("code")!;
+    const label = row.querySelector("strong")!;
+    const button = row.querySelector("button")!;
+    const codeBox = code.getBoundingClientRect();
+    const buttonBox = button.getBoundingClientRect();
+    return {
+      codeSize: parseFloat(getComputedStyle(code).fontSize),
+      codeFamily: getComputedStyle(code).fontFamily,
+      labelSize: parseFloat(getComputedStyle(label).fontSize),
+      copyAtEnd: buttonBox.left >= codeBox.right - 1,
+      copyOnValueLine: Math.abs((codeBox.top + codeBox.height / 2) - (buttonBox.top + buttonBox.height / 2)) <= 2,
+    };
+  });
+  expect(card.codeSize).toBe(14);
+  expect(card.codeFamily).toMatch(/Cascadia|Consolas|monospace/i);
+  expect(card.labelSize).toBe(12);
+  expect(card.copyAtEnd).toBe(true);
+  expect(card.copyOnValueLine).toBe(true);
+  const wellWidths = await page.locator(".vx-network-grid > .vx-network-well").evaluateAll((wells) => wells.map((well) => well.getBoundingClientRect().width));
+  expect(wellWidths[1]).toBeLessThan(Math.min(wellWidths[0], wellWidths[2]) - 1);
+  // The connectivity track sizes to content but never past one rail + inset.
+  expect(wellWidths[1]).toBeLessThanOrEqual(272);
   await page.getByRole("spinbutton", { name: "直连端口", exact: true }).fill("25570");
   await expect(page.getByText("[2409:8a00:1234::42]:25570", { exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);

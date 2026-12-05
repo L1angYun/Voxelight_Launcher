@@ -131,6 +131,14 @@
   font-size: var(--text-body);
   font-weight: var(--weight-regular);
 }
+/* Compact: one line in the closed control, with the option's metadata trailing.
+   The menu keeps its two-line option layout. */
+.vx-select[data-compact] { block-size: var(--control-md); }
+.vx-select[data-compact] .vx-select__surface { block-size: 100%; }
+.vx-select[data-compact] .vx-select__button { min-height: var(--row-sm); padding-block: 0; }
+.vx-select[data-compact] .vx-select__text { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); }
+.vx-select[data-compact] .vx-select__value { flex: 0 1 auto; min-width: 0; }
+.vx-select[data-compact] .vx-select__metadata { flex: 0 1 auto; min-width: 0; text-align: end; }
 }
 @layer overrides {
 @media (forced-colors: active) {

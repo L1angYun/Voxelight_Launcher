@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { classifyLatency } from "./latency";
+import { latencyBandToStatus, resolveStatusMark } from "../../components/ui/StatusMark";
+import { classifyLatency, type LatencyBand } from "./latency";
 
 describe("classifyLatency", () => {
   it("keeps an unchecked server unknown", () => {
@@ -22,3 +23,17 @@ describe("classifyLatency", () => {
     expect(classifyLatency(true, undefined)).toBe("good");
   });
 });
+
+describe("the shared four-state latency mark", () => {
+  it.each([
+    ["good", "square", "success"],
+    ["slow", "square", "warning"],
+    ["offline", "hollow", "warning"],
+    ["unknown", "diamond-compact", "muted"],
+  ] as const)("draws %s as a %s %s mark", (band: LatencyBand, shape, tone) => {
+    const mark = resolveStatusMark(latencyBandToStatus(band));
+    expect(mark.shape).toBe(shape);
+    expect(mark.tone).toBe(tone);
+  });
+});
+

@@ -1,11 +1,14 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Activity, Check, Copy, Globe, Info, ShieldAlert, ShieldCheck, Wifi } from "lucide-react";
+import { Activity, Check, Copy, Info, ShieldAlert, ShieldCheck, Wifi } from "lucide-react";
 import { Button } from "../../components/ui/Button";
 import { EmptyState } from "../../components/ui/Feedback";
+import { Notice } from "../../components/ui/Notice";
+import { StatusMark, type StatusMarkState } from "../../components/ui/StatusMark";
 import { ICON } from "../../design/icons";
 import { formatDate } from "../../i18n/format";
 import { LumenHelpButton } from "../../components/LumenHelpButton";
+import { LatticePlaceholder } from "../../visual/lattice/LatticePlaceholder";
 import type { useMultiplayer } from "./useMultiplayer";
 
 function formatDirectAddress(ip: string, port: number, ipv6: boolean): string {
@@ -14,7 +17,6 @@ function formatDirectAddress(ip: string, port: number, ipv6: boolean): string {
 
 export function NetworkCheckPanel({ model }: { model: ReturnType<typeof useMultiplayer> }) {
   const { t, i18n } = useTranslation();
-  const labelSeparator = /^(?:zh|ja)/i.test(i18n.language) ? "：" : ": ";
   const { networkReport: report, networkBusy, runNetworkCheck, currentManaged } = model;
   const managedPort = currentManaged?.settings.port;
   const [portInput, setPortInput] = useState(() => String(managedPort ?? 25565));
@@ -46,6 +48,7 @@ export function NetworkCheckPanel({ model }: { model: ReturnType<typeof useMulti
     : null;
 
   async function copyAddress(key: string, value: string) {
+    if (!navigator.clipboard) return;
     try {
       await navigator.clipboard.writeText(value);
       setCopiedTarget(key);
@@ -54,33 +57,38 @@ export function NetworkCheckPanel({ model }: { model: ReturnType<typeof useMulti
     }
   }
 
+  const verdict = report ? verdictFor(report.natType) : null;
+  const tunnel = Boolean(report?.advice.some((item) => item.code === "ipv4TunnelDetected"));
+  const mixed = Boolean(report?.advice.some((item) => item.code === "ipv4MixedEgress"));
+  const proxied = report?.natType === "proxied" || tunnel;
+  const stunState: StatusMarkState = report && report.ipv4.probesSucceeded > 0 ? "good" : "offline";
+  const mirrorState: StatusMarkState = mixed ? "slow" : report?.ipv4.publicIp ? "good" : "unknown";
+  const proxyState: StatusMarkState = proxied ? "slow" : report?.ipv4.available ? "good" : "unknown";
+  const stunText = report
+    ? report.ipv4.probesSucceeded > 0
+      ? t("multiplayer:network.stunReplies", { count: report.ipv4.probesSucceeded, total: report.stunHostsQueried.length })
+      : t("multiplayer:network.stunNone")
+    : "";
+  const mirrorText = mixed
+    ? t("multiplayer:network.mirrorMixed")
+    : report?.ipv4.publicIp
+      ? t("multiplayer:network.mirrorStable")
+      : t("multiplayer:network.mirrorUnmeasured");
+  const proxyText = proxied
+    ? t("multiplayer:network.proxyDetected")
+    : report?.ipv4.available
+      ? t("multiplayer:network.proxyNone")
+      : t("multiplayer:network.proxyUnmeasured");
+  const mapping = report && report.ipv4.localPort != null && report.ipv4.mappedPort != null
+    ? t("multiplayer:network.portMapping", { local: report.ipv4.localPort, mapped: report.ipv4.mappedPort })
+    : report?.ipv4.mappedPort != null
+      ? String(report.ipv4.mappedPort)
+      : t("multiplayer:network.none");
+
   return (
     <div className="vx-network-check">
-      {report ? (
-        <div className="vx-multiplayer-toolbar vx-panel">
-          <p>{t("multiplayer:network.description")}</p>
-          <div className="vx-action-row">
-            <Button
-              variant="primary"
-              icon={<Activity />}
-              loading={networkBusy}
-              disabled={networkBusy}
-              onClick={() => void runNetworkCheck()}
-            >
-              {t("multiplayer:network.rerunCheck")}
-            </Button>
-            <LumenHelpButton
-              when={Boolean(needsNatHelp && report)}
-              label={t("shell:assistant.wake.askNetwork")}
-              reason={t("shell:assistant.wake.networkReason")}
-              prompt={t("shell:assistant.wake.networkPrompt", { natType: report?.natType ?? "unknown" })}
-            />
-          </div>
-        </div>
-      ) : null}
-
       {!report ? (
-        <div className="vx-network-empty">
+        <div className="vx-panel vx-network-empty" aria-busy={networkBusy || undefined}>
           <EmptyState
             variant="panel"
             icon={<Wifi size={ICON.xl} />}
@@ -98,135 +106,60 @@ export function NetworkCheckPanel({ model }: { model: ReturnType<typeof useMulti
               </Button>
             }
           />
+          {networkBusy ? <LatticePlaceholder active rows={3} variant="row" /> : null}
           <p className="vx-network-privacy">{t("multiplayer:network.privacyNote")}</p>
         </div>
       ) : (
         <div className="vx-network-results">
-          <div
-            className="vx-network-verdict"
-            data-tone={
-              report.natType === "openInternet"
-                ? "good"
-                : report.natType === "addressPortDependent" ||
-                    report.natType === "unreachable" ||
-                    report.natType === "proxied"
-                  ? "warn"
-                  : "info"
-            }
-          >
-            <span className="vx-network-verdict__tag">
-              {t("multiplayer:network.natTitle")}{labelSeparator}{t(`multiplayer:network.natType.${report.natType}`)}
-            </span>
-            <p>{t(`multiplayer:network.natSummary.${report.natType}`)}</p>
-          </div>
-          <div className="vx-network-grid">
-            <article className="vx-network-card" data-tone={report.ipv4.available ? "good" : "warn"}>
-              <header>
-                <h3><Globe size={ICON.md} aria-hidden="true" />{t("multiplayer:network.ipv4Title")}</h3>
-                <span className="vx-network-badge" data-tone={report.ipv4.available ? "good" : "warn"}>
-                  {report.ipv4.available ? t("multiplayer:network.available") : t("multiplayer:network.unavailable")}
-                </span>
-              </header>
-              <dl className="vx-network-kv">
-                <div>
-                  <dt>{t("multiplayer:network.publicIp")}</dt>
-                  <dd className="vx-mono">{report.ipv4.publicIp ?? t("multiplayer:network.none")}</dd>
-                </div>
-                <div>
-                  <dt>{t("multiplayer:network.localIp")}</dt>
-                  <dd className="vx-mono">{report.ipv4.localIp ?? t("multiplayer:network.none")}</dd>
-                </div>
-                <div>
-                  <dt>{t("multiplayer:network.mappedPort")}</dt>
-                  <dd className="vx-mono">
-                    {report.ipv4.mappedPort != null
-                      ? report.ipv4.localPort != null && report.ipv4.localPort !== report.ipv4.mappedPort
-                        ? `${report.ipv4.localPort} → ${report.ipv4.mappedPort}`
-                        : String(report.ipv4.mappedPort)
-                      : t("multiplayer:network.none")}
-                  </dd>
-                </div>
-                {report.ipv4.rttMs != null ? (
-                  <div>
-                    <dt>{t("multiplayer:network.latency")}</dt>
-                    <dd className="vx-mono">{t("multiplayer:latency", { value: report.ipv4.rttMs })}</dd>
-                  </div>
-                ) : null}
-              </dl>
-            </article>
+          <Notice className="vx-network-verdict" tone={verdict?.tone ?? "info"} live="status" title={t("multiplayer:network.verdict")}>
+            <div className="vx-network-verdict__row">
+              <StatusMark size="md" state={verdict?.mark ?? "unknown"} />
+              <span>{t(`multiplayer:network.natSummary.${report.natType}`)}</span>
+            </div>
+          </Notice>
 
-            <article
-              className="vx-network-card"
-              data-tone={report.ipv6.status === "globalPublic" ? "good" : report.ipv6.status === "behindNat6" ? "info" : "neutral"}
-            >
-              <header>
-                <h3><Globe size={ICON.md} aria-hidden="true" />{t("multiplayer:network.ipv6Title")}</h3>
-                <span
-                  className="vx-network-badge"
-                  data-tone={report.ipv6.status === "globalPublic" ? "good" : report.ipv6.status === "behindNat6" ? "info" : "neutral"}
+          <div className="vx-panel vx-network-panel">
+            <header className="vx-network-panel__head">
+              <div className="vx-network-panel__titles">
+                <h2>{t("multiplayer:network.resultsTitle")}</h2>
+                <p>{t("multiplayer:network.description")}</p>
+              </div>
+              <div className="vx-action-row">
+                <Button
+                  variant="secondary"
+                  icon={<Activity />}
+                  loading={networkBusy}
+                  disabled={networkBusy}
+                  onClick={() => void runNetworkCheck()}
                 >
-                  {t(`multiplayer:network.ipv6Status.${report.ipv6.status}`)}
-                </span>
-              </header>
-              <dl className="vx-network-kv">
-                <div>
-                  <dt>{t("multiplayer:network.publicIp")}</dt>
-                  <dd className="vx-mono">{report.ipv6.publicIp ?? t("multiplayer:network.none")}</dd>
-                </div>
-                <div>
-                  <dt>{t("multiplayer:network.localIp")}</dt>
-                  <dd className="vx-mono">{report.ipv6.localIp ?? t("multiplayer:network.none")}</dd>
-                </div>
-                {report.ipv6.rttMs != null ? (
+                  {t("multiplayer:network.rerunCheck")}
+                </Button>
+                <LumenHelpButton
+                  when={needsNatHelp}
+                  label={t("shell:assistant.wake.askNetwork")}
+                  reason={t("shell:assistant.wake.networkReason")}
+                  prompt={t("shell:assistant.wake.networkPrompt", { natType: report.natType })}
+                />
+              </div>
+            </header>
+
+            {networkBusy ? <LatticePlaceholder active rows={2} variant="row" /> : null}
+
+            <div className="vx-network-grid">
+              <section className="vx-well vx-network-well" aria-labelledby="network-addresses-title">
+                <h3 id="network-addresses-title">{t("multiplayer:network.publicIp")}</h3>
+                <dl className="vx-network-kv">
                   <div>
-                    <dt>{t("multiplayer:network.latency")}</dt>
-                    <dd className="vx-mono">{t("multiplayer:latency", { value: report.ipv6.rttMs })}</dd>
+                    <dt>{t("multiplayer:network.ipv4Title")}</dt>
+                    <dd className="vx-mono">{report.ipv4.publicIp ?? t("multiplayer:network.none")}</dd>
                   </div>
-                ) : null}
-              </dl>
-            </article>
-
-            <article
-              className="vx-network-card"
-              data-tone={
-                report.natType === "openInternet"
-                  ? "good"
-                  : report.natType === "addressPortDependent" ||
-                      report.natType === "unreachable" ||
-                      report.natType === "proxied"
-                    ? "warn"
-                    : "info"
-              }
-            >
-              <header>
-                <h3><Activity size={ICON.md} aria-hidden="true" />{t("multiplayer:network.natTitle")}</h3>
-                <span
-                  className="vx-network-badge"
-                  data-tone={
-                    report.natType === "openInternet"
-                      ? "good"
-                      : report.natType === "addressPortDependent" ||
-                          report.natType === "unreachable" ||
-                          report.natType === "proxied"
-                        ? "warn"
-                        : "info"
-                  }
-                >
-                  {t(`multiplayer:network.natType.${report.natType}`)}
-                </span>
-              </header>
-              <p className="vx-network-nat-summary">{t(`multiplayer:network.natSummary.${report.natType}`)}</p>
-              {report.cgnatSuspected ? (
-                <p className="vx-network-cgnat-note">{t("multiplayer:network.cgnatBadge")}</p>
-              ) : null}
-            </article>
-          </div>
-
-          {(directV6 || directV4) ? (
-            <section className="vx-network-section" aria-labelledby="network-direct-title">
-              <header className="vx-network-section__header">
-                <h2 id="network-direct-title">{t("multiplayer:network.directTitle")}</h2>
-                <label className="vx-network-port-field">
+                  <div>
+                    <dt>{t("multiplayer:network.ipv6Title")}</dt>
+                    <dd className="vx-mono">{report.ipv6.publicIp ?? t("multiplayer:network.none")}</dd>
+                    <span className="vx-network-kv__note">{t(`multiplayer:network.ipv6Status.${report.ipv6.status}`)}</span>
+                  </div>
+                </dl>
+                <label className="vx-network-port">
                   <span>{t("multiplayer:fields.port")}</span>
                   <input
                     type="number"
@@ -241,65 +174,120 @@ export function NetworkCheckPanel({ model }: { model: ReturnType<typeof useMulti
                     }}
                   />
                 </label>
-              </header>
-              <div className="vx-network-addresses">
-                {directV6 ? (
-                  <div className="vx-network-address-row">
-                    <div>
+                {directV6 || directV4 ? (
+                  <div className="vx-network-addresses">
+                    <span className="vx-network-direct__title">{t("multiplayer:network.directTitle")}</span>
+                    {directV6 ? (
+                    <div className="vx-network-address-row">
                       <strong>{t("multiplayer:network.directIpv6Label")}</strong>
-                      <code className="vx-mono">{directV6}</code>
+                      <div className="vx-network-address-row__value">
+                        <code className="vx-mono">{directV6}</code>
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          disabled={!portValid}
+                          icon={copiedTarget === "v6" ? <Check size={ICON.sm} /> : <Copy size={ICON.sm} />}
+                          onClick={() => void copyAddress("v6", directV6)}
+                        >
+                          {copiedTarget === "v6" ? t("multiplayer:network.copied") : t("multiplayer:network.copyAddress")}
+                        </Button>
+                      </div>
                     </div>
-                    <Button
-                      variant="secondary"
-                      disabled={!portValid}
-                      icon={copiedTarget === "v6" ? <Check size={ICON.sm} /> : <Copy size={ICON.sm} />}
-                      onClick={() => void copyAddress("v6", directV6)}
-                    >
-                      {copiedTarget === "v6" ? t("multiplayer:network.copied") : t("multiplayer:network.copyAddress")}
-                    </Button>
-                  </div>
-                ) : null}
-                {directV4 ? (
-                  <div className="vx-network-address-row">
-                    <div>
+                  ) : null}
+                  {directV4 ? (
+                    <div className="vx-network-address-row">
                       <strong>{t("multiplayer:network.directIpv4Label")}</strong>
-                      <code className="vx-mono">{directV4}</code>
+                      <div className="vx-network-address-row__value">
+                        <code className="vx-mono">{directV4}</code>
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          disabled={!portValid}
+                          icon={copiedTarget === "v4" ? <Check size={ICON.sm} /> : <Copy size={ICON.sm} />}
+                          onClick={() => void copyAddress("v4", directV4)}
+                        >
+                          {copiedTarget === "v4" ? t("multiplayer:network.copied") : t("multiplayer:network.copyAddress")}
+                        </Button>
+                      </div>
                     </div>
-                    <Button
-                      variant="secondary"
-                      disabled={!portValid}
-                      icon={copiedTarget === "v4" ? <Check size={ICON.sm} /> : <Copy size={ICON.sm} />}
-                      onClick={() => void copyAddress("v4", directV4)}
-                    >
-                      {copiedTarget === "v4" ? t("multiplayer:network.copied") : t("multiplayer:network.copyAddress")}
-                    </Button>
+                  ) : null}
                   </div>
                 ) : null}
-              </div>
-            </section>
-          ) : null}
+              </section>
 
-          <section className="vx-network-section" aria-labelledby="network-advice-title">
-            <h2 id="network-advice-title">{t("multiplayer:network.adviceTitle")}</h2>
-            <ul className="vx-network-advice">
-              {report.advice.map((item) => {
-                const Icon = item.severity === "good" ? ShieldCheck : item.severity === "warn" ? ShieldAlert : Info;
-                return (
-                  <li key={item.code} data-severity={item.severity}>
-                    <Icon size={ICON.md} aria-hidden="true" />
-                    <span>{t(`multiplayer:network.advice.${item.code}`)}</span>
+              <section className="vx-well vx-network-well" aria-labelledby="network-reachability-title">
+                <h3 id="network-reachability-title">{t("multiplayer:network.reachabilityTitle")}</h3>
+                <ul className="vx-network-reach">
+                  <li>
+                    <StatusMark size="md" state={stunState} />
+                    <div><span className="vx-network-reach__label">{t("multiplayer:network.stunLabel")}</span><span className="vx-network-reach__value">{stunText}</span></div>
                   </li>
-                );
-              })}
-            </ul>
-          </section>
+                  <li>
+                    <StatusMark size="md" state={mirrorState} />
+                    <div><span className="vx-network-reach__label">{t("multiplayer:network.mirrorLabel")}</span><span className="vx-network-reach__value">{mirrorText}</span></div>
+                  </li>
+                  <li>
+                    <StatusMark size="md" state={proxyState} />
+                    <div><span className="vx-network-reach__label">{t("multiplayer:network.proxyLabel")}</span><span className="vx-network-reach__value">{proxyText}</span></div>
+                  </li>
+                </ul>
+              </section>
 
-          <footer className="vx-network-footer">
-            <span>{t("multiplayer:network.stunHosts", { hosts: report.stunHostsQueried.join(", ") })}</span>
-            <span>{t("multiplayer:network.checkedAt", { time: formatDate(report.checkedAt, i18n.language, { dateStyle: "medium", timeStyle: "short", timeZone: undefined }) })}</span>
-          </footer>
+              <section className="vx-well vx-network-well" aria-labelledby="network-nat-title">
+                <h3 id="network-nat-title">{t("multiplayer:network.natTitle")}</h3>
+                <dl className="vx-network-kv">
+                  <div>
+                    <dt>{t("multiplayer:network.natTypeLabel")}</dt>
+                    <dd>{t(`multiplayer:network.natType.${report.natType}`)}</dd>
+                  </div>
+                  <div>
+                    <dt>{t("multiplayer:network.mappedPort")}</dt>
+                    <dd className="vx-mono">{mapping}</dd>
+                  </div>
+                  <div>
+                    <dt>{t("multiplayer:network.cgnatLabel")}</dt>
+                    <dd>{report.cgnatSuspected ? t("multiplayer:network.cgnatBadge") : t("multiplayer:network.cgnatNone")}</dd>
+                  </div>
+                </dl>
+                <div className="vx-network-advice-block">
+                  <h4>{t("multiplayer:network.adviceTitle")}</h4>
+                  <ul className="vx-network-advice">
+                    {report.advice.map((item) => {
+                      const Icon = item.severity === "good" ? ShieldCheck : item.severity === "warn" ? ShieldAlert : Info;
+                      return (
+                        <li key={item.code} data-severity={item.severity}>
+                          <Icon size={ICON.md} aria-hidden="true" />
+                          <span>{t(`multiplayer:network.advice.${item.code}`)}</span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              </section>
+            </div>
+
+            <footer className="vx-network-footer">
+              <span>{t("multiplayer:network.stunHosts", { hosts: report.stunHostsQueried.join(", ") })}</span>
+              <span>{t("multiplayer:network.checkedAt", { time: formatDate(report.checkedAt, i18n.language, { dateStyle: "medium", timeStyle: "short", timeZone: undefined }) })}</span>
+            </footer>
+          </div>
         </div>
       )}
     </div>
   );
+}
+
+function verdictFor(natType: string): { tone: "success" | "warning" | "info"; mark: StatusMarkState } {
+  switch (natType) {
+    case "openInternet":
+    case "endpointIndependent":
+      return { tone: "success", mark: "good" };
+    case "unreachable":
+      return { tone: "warning", mark: "offline" };
+    case "addressPortDependent":
+    case "proxied":
+      return { tone: "warning", mark: "slow" };
+    default:
+      return { tone: "info", mark: "warn" };
+  }
 }

@@ -23,6 +23,8 @@ export interface AnchoredListboxProps extends AriaAttributes {
   material?: "flat" | "glass";
   /** Show the chosen option's metadata under its label in the closed control (the menu always shows it). */
   showSelectedMetadata?: boolean;
+  /** One-line closed control: the value leads and its metadata sits at the inline end. */
+  compact?: boolean;
   /** Fixed one-line label for the closed trigger, overriding the selected option's label. */
   triggerLabel?: string;
   /** Custom leading icon for the closed trigger, overriding the selected option's icon. */
@@ -187,7 +189,7 @@ function SelectSurface({ glass, className, children }: { glass: boolean; classNa
 
 export function AnchoredListbox({ value, onChange, onOpenChange, options, disabled = false, required, id, className,
   triggerClassName, popupClassName, embedded = false, minimumMenuWidth = 280, material = "flat", showSelectedMetadata = true,
-  triggerLabel, triggerIcon, triggerTitle,
+  compact = false, triggerLabel, triggerIcon, triggerTitle,
   "aria-label": label, "aria-describedby": describedBy, ...aria }: AnchoredListboxProps) {
   const { effects, reducedMotion, reducedTransparency, highContrast } = useAppearance();
   const staticMotion = effects !== "full" || reducedMotion || reducedTransparency || highContrast;
@@ -313,7 +315,8 @@ export function AnchoredListbox({ value, onChange, onOpenChange, options, disabl
       {triggerMetaText ? <span ref={triggerMetaRef} className="vx-select__metadata" title={metaTruncated ? triggerMetaText : undefined}>{triggerMetaText}</span> : null}
     </span><ChevronDown className="vx-select__chevron" size={16} aria-hidden="true" />
   </button>;
-  return <div className={cn("vx-select", `vx-select--${material}`, embedded && "vx-select--embedded", className)} ref={embedded ? undefined : jelly.ref} {...(embedded ? {} : jelly.handlers)}>
+  return <div className={cn("vx-select", `vx-select--${material}`, embedded && "vx-select--embedded", className)}
+    data-compact={compact || undefined} ref={embedded ? undefined : jelly.ref} {...(embedded ? {} : jelly.handlers)}>
     {embedded ? button : <SelectSurface glass={material === "glass"} className="vx-select__surface">{button}</SelectSurface>}
     <AnchoredPopup popup={popup} className={cn("vx-listbox-popover", popupClassName)}>
       <GlassSurface variant="menu" className="vx-listbox-surface vx-overlay-motion">

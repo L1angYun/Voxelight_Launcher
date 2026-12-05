@@ -7,6 +7,7 @@ import { formatBytes } from "../../i18n/format";
 import { Button } from "../../components/ui/Button";
 import { Dialog } from "../../components/ui/Dialog";
 import { Field } from "../../components/ui/Field";
+import { Notice } from "../../components/ui/Notice";
 import { Select } from "../../components/ui/Select";
 import { Segmented } from "../../components/ui/Segmented";
 import { LoadingStatus } from "../../components/ui/LoadingStatus";
@@ -224,7 +225,16 @@ export function ImportServerDialog({
       title={t("multiplayer:importTitle")}
       closeLabel={t("common:actions.close")}
       className="vx-import-dialog"
-      footer={<Button variant="primary" type="submit" form={formId} loading={busy === "import-managed"} disabled={!valid || Boolean(busy)}>{t("multiplayer:importAction")}</Button>}
+      footer={
+        <>
+          <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={busy === "import-managed"}>
+            {t("common:actions.cancel")}
+          </Button>
+          <Button variant="primary" type="submit" form={formId} loading={busy === "import-managed"} disabled={!valid || Boolean(busy)}>
+            {t("multiplayer:importAction")}
+          </Button>
+        </>
+      }
     >
       <form id={formId} className="vx-form-stack" onSubmit={(event) => void submit(event)}>
         <Segmented semantic="toggle" fill label={t("multiplayer:importServer")} value={kind} onChange={chooseKind}
@@ -232,6 +242,7 @@ export function ImportServerDialog({
             { value: "jar", label: t("multiplayer:importKindJar"), disabled: Boolean(busy) },
             { value: "folder", label: t("multiplayer:importKindFolder"), disabled: Boolean(busy) },
           ]} />
+        <p className="vx-import-hint">{t("multiplayer:importFolderHint")}</p>
         <div className="vx-action-row">
           <Button
             variant="secondary"
@@ -246,7 +257,7 @@ export function ImportServerDialog({
         {path || errorText ? (
           <div className="vx-import-summary">
             {path ? <p className="vx-path">{path}</p> : null}
-            {errorText ? <p className="vx-multiplayer-error" role="alert">{errorText}</p> : null}
+            {errorText ? <Notice tone="danger">{errorText}</Notice> : null}
             {visible ? <p>{detection}</p> : null}
             {visible ? <p>{t("multiplayer:importCopy", {
               count: visible.fileCount,
@@ -256,7 +267,7 @@ export function ImportServerDialog({
         ) : null}
         {visible ? (
           <>
-            {unsupportedText ? <p className="vx-multiplayer-inline-notice" role="alert">{unsupportedText}</p> : null}
+            {unsupportedText ? <Notice tone="warning" live="off">{unsupportedText}</Notice> : null}
             {visible.kind === "folder" && visible.jars.length > 1 ? (
               <Field label={t("multiplayer:importJar")} htmlFor={`${formId}-jar`}>
                 <Select
@@ -298,7 +309,8 @@ export function ImportServerDialog({
             </Field>
           </>
         ) : null}
-        <p className="vx-multiplayer-inline-notice">{t("multiplayer:importWarning")}</p>
+        <p className="vx-import-eula-note">{t("multiplayer:importEulaNote")}</p>
+        <Notice tone="info" live="off">{t("multiplayer:importWarning")}</Notice>
         <LoadingStatus active={busy === "inspect-import"}>{t("multiplayer:managedBusy")}</LoadingStatus>
       </form>
     </Dialog>

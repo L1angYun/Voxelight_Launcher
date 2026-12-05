@@ -122,7 +122,7 @@ nativeTest("R2-14 server entity h2 uses 20px while R2-16 sections use 16px", asy
   expect.soft(server.size).toBe(20);
   expect.soft(server.height).toBeGreaterThan(0);
   expect.soft(server.height).toBeLessThanOrEqual(2 * server.lineHeight);
-  await expect(page.locator(".vx-server-inventory > h2")).toHaveCount(1);
+  await expect(page.locator(".vx-server-rail__saved .vx-section-heading")).toHaveCount(1);
   const managedTab = page.getByRole("tab", { name: "Managed servers" });
   const serversTab = page.getByRole("tab", { name: "Servers", exact: true });
   await managedTab.click();
@@ -150,11 +150,11 @@ nativeTest("R2-14 server entity h2 uses 20px while R2-16 sections use 16px", asy
     rows.push(await page.locator(`[data-page-stage="${destination}"]`).evaluate((stage, pageId) => {
       const shown = (element: Element) => element.checkVisibility({ opacityProperty: true, visibilityProperty: true })
         && element.getBoundingClientRect().width > 0 && element.getBoundingClientRect().height > 0;
-      // ui-language-spec §4.6.2 demotes the LAN worlds title below the saved
-      // server list to --type-label (14px) after a rule; it is no longer a section.
+      // The LAN worlds title is a sibling of the saved-server list, so both use
+      // the section level (16px); only the server detail name is an entity.
       const h2 = [...stage.querySelectorAll("h2")].filter(shown).map(element => ({
         text: element.textContent, size: parseFloat(getComputedStyle(element).fontSize),
-        role: (element.matches(".vx-server-row__copy h2") ? "entity" : element.matches(".vx-lan-section > header > h2") ? "label" : "section") as "entity" | "label" | "section",
+        role: (element.matches(".vx-server-row__copy h2") ? "entity" : "section") as "entity" | "section",
       }));
       const large = [...stage.querySelectorAll("*")].filter(element => shown(element)
         && [...element.childNodes].some(node => node.nodeType === Node.TEXT_NODE && node.textContent?.trim())
@@ -174,8 +174,8 @@ nativeTest("R2-14 server entity h2 uses 20px while R2-16 sections use 16px", asy
   for (const row of rows) {
     expect.soft(row.large, `${row.page} 28px text`).toHaveLength(1);
     expect.soft(row.large[0]?.tag, row.page).toBe("H1");
-    for (const heading of row.h2) expect.soft(heading.size, `${row.page}/${heading.text}`).toBe({ entity: 20, label: 14, section: 16 }[heading.role]);
-    if (row.page === "multiplayer") expect.soft(row.h2.filter(heading => heading.role === "label"), "multiplayer LAN label title").toHaveLength(1);
+    for (const heading of row.h2) expect.soft(heading.size, `${row.page}/${heading.text}`).toBe({ entity: 20, section: 16 }[heading.role]);
+    if (row.page === "multiplayer") expect.soft(row.h2.filter(heading => heading.role === "section"), "multiplayer sibling section titles").toHaveLength(2);
   }
   expect(detail.length).toBeGreaterThan(0);
   for (const heading of detail) {
