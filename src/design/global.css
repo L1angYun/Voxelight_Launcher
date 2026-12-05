@@ -49,8 +49,9 @@ input, select, textarea {
   color: var(--text-primary);
   font: var(--type-control);
 }
-/* A disabled field must not look editable, including checkboxes and radios. */
-input:disabled, select:disabled, textarea:disabled { opacity: var(--opacity-disabled); cursor: not-allowed; }
+/* A disabled field must not look editable, including checkboxes and radios.
+   Never dim the whole element: the colour rung carries the state. */
+input:disabled, select:disabled, textarea:disabled { opacity: 1; color: var(--text-disabled); cursor: not-allowed; }
 input::placeholder, textarea::placeholder { color: var(--text-secondary); opacity: 1; }
 /* Multi-line fields keep a real writing inset; single-line controls use the
    control height for centering. */

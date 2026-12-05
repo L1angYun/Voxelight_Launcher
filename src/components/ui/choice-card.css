@@ -59,12 +59,7 @@
 
 .vx-choice-card:disabled .vx-choice-card__title,
 .vx-choice-card:disabled .vx-choice-card__description {
-  color: color-mix(in srgb, var(--text-tertiary) 56%, var(--surface-panel));
-}
-
-[data-theme="light"] .vx-choice-card:disabled .vx-choice-card__title,
-[data-theme="light"] .vx-choice-card:disabled .vx-choice-card__description {
-  color: color-mix(in srgb, var(--text-tertiary) 64%, var(--surface-panel));
+  color: var(--text-disabled);
 }
 
 .vx-choice-card:disabled :is(img, svg) {
@@ -127,7 +122,7 @@
 @layer overrides {
 [data-high-contrast="true"] .vx-choice-card:disabled .vx-choice-card__title,
 [data-high-contrast="true"] .vx-choice-card:disabled .vx-choice-card__description {
-  color: var(--text-tertiary);
+  color: var(--text-disabled);
 }
 
 @media (forced-colors: active) {

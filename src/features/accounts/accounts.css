@@ -497,7 +497,7 @@ p.vx-account-list__feedback {
 }
 
 .vx-cape-field:disabled .vx-cape-choice__none {
-  color: var(--text-tertiary);
+  color: var(--text-disabled);
 }
 
 .vx-skin-url {
@@ -858,9 +858,9 @@ p.vx-account-list__feedback {
   background: var(--fill-hover);
 }
 
-/* The shared disabled rung: tertiary text, subtle border, no fill, no element opacity. */
+/* The shared disabled rung: disabled text, subtle border, no fill, no element opacity. */
 .vx-account-profile-choice:disabled {
-  color: var(--text-tertiary);
+  color: var(--text-disabled);
   border-color: var(--border-subtle);
   background: transparent;
   cursor: not-allowed;
@@ -893,7 +893,7 @@ p.vx-account-list__feedback {
 }
 
 [data-high-contrast="true"] .vx-account-profile-choice:disabled {
-  color: var(--text-tertiary);
+  color: var(--text-disabled);
 }
 
 @media (forced-colors: active) {

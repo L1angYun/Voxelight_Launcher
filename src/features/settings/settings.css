@@ -177,7 +177,7 @@
   padding: var(--space-1);
   overflow-y: auto;
   border: var(--rule);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   background: var(--surface-overlay);
   box-shadow: var(--shadow-3);
 }
@@ -235,7 +235,7 @@
   margin: 0;
   padding: var(--space-2);
   border: var(--rule);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   background: var(--surface-overlay);
   color: var(--text-tertiary);
   font: var(--type-body);
@@ -788,7 +788,7 @@
   padding: var(--space-1);
   overflow-y: auto;
   border: var(--rule);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   background: var(--surface-overlay);
   box-shadow: var(--shadow-3);
   animation: vx-settings-listbox-in var(--duration-fast) var(--ease-out);
@@ -927,7 +927,7 @@
 
 .vx-reset-confirm__safe {
   padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   background: var(--surface-sunken);
   box-shadow: var(--edge-shade);
   color: var(--text-primary);
@@ -1055,7 +1055,7 @@
   gap: var(--space-3);
   margin: 0;
   padding: var(--space-3);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   background: var(--surface-sunken);
   box-shadow: var(--edge-shade);
   animation: vx-settings-actions-in var(--duration-fast) var(--ease-out) both;

@@ -55,7 +55,7 @@
   .vx-library-views, .vx-library-add { display: grid; gap: var(--space-half); min-width: 0; }
   .vx-library-rail__action {
     display: flex; align-items: center; gap: var(--space-3); inline-size: 100%;
-    min-block-size: var(--row-md); padding: 0 var(--space-2); border: 0; border-radius: var(--radius-md);
+    min-block-size: var(--row-md); padding: 0 var(--space-2); border: 0; border-radius: var(--radius-pill);
     background: transparent; color: var(--text-secondary); font: var(--type-body); text-align: start;
     transition: background-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
   }

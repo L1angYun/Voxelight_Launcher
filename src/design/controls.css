@@ -41,7 +41,7 @@
     border-color: var(--border-strong);
   }
   .vx-button--tone-danger.vx-button--primary:hover:not(:disabled):not([aria-disabled="true"]) { background: var(--danger-fill-hover); }
-  .vx-button--primary:is(:disabled,[aria-disabled="true"]):hover { background: color-mix(in oklab, var(--surface-panel) 90%, var(--text-primary)); }
+  .vx-button--primary:is(:disabled,[aria-disabled="true"]):hover { background: var(--surface-panel); }
 }
 .vx-button:active:not(:disabled):not([aria-disabled="true"]) {
   transform: translateY(1px);
@@ -53,18 +53,17 @@
 .vx-button--ghost:active:not(:disabled):not([aria-disabled="true"]) { background: var(--fill-pressed); color: var(--text-primary); }
 .vx-button:is(:disabled,[aria-disabled="true"]) {
   opacity: 1;
-  color: color-mix(in srgb, var(--text-tertiary) 56%, var(--surface-panel));
+  color: var(--text-disabled);
   border-color: var(--border-subtle);
   background: transparent;
   --button-shadow: var(--shadow-none);
 }
-[data-theme="light"] .vx-button:is(:disabled,[aria-disabled="true"]) {
-  color: color-mix(in srgb, var(--text-tertiary) 64%, var(--surface-panel));
-}
 .vx-button:is(:disabled,[aria-disabled="true"]) .vx-button__icon :is(img, svg) { opacity: var(--opacity-disabled); }
-/* A disabled primary or secondary button stays opaque so the world or lattice does not bleed through. */
+/* A disabled primary or secondary button stays opaque so the world or lattice
+   does not bleed through, on the same panel rung the disabled text is
+   measured against. */
 .vx-button--primary:is(:disabled,[aria-disabled="true"]) {
-  background: color-mix(in oklab, var(--surface-panel) 90%, var(--text-primary));
+  background: var(--surface-panel);
   border-color: var(--border-subtle);
 }
 .vx-button--secondary:is(:disabled,[aria-disabled="true"]) {
@@ -168,8 +167,18 @@ input[type="range"]:disabled::-webkit-slider-thumb { background: var(--text-tert
 }
 }
 @layer overrides {
+/* Same role, same boundary: the light control surface uses the glass control
+   boundary (>= 2.5:1 over the light page), the dark one keeps --border-control.
+   Forced colours keep the system border. The override layer lets feature
+   triggers (Library's Import menu) keep the same boundary without repeating it. */
+@media (forced-colors: none) {
+  [data-theme="light"] .vx-button--secondary:not(:disabled):not([aria-disabled="true"]):not([aria-pressed="true"]),
+  [data-theme="light"] .vx-library-import.vx-menu__trigger:not(:disabled):not([aria-disabled="true"]) {
+    border-color: var(--glass-control-boundary);
+  }
+}
 [data-high-contrast="true"] .vx-button:is(:disabled,[aria-disabled="true"]) {
-  color: var(--text-tertiary);
+  color: var(--text-disabled);
 }
 @media (forced-colors: active) {
   .vx-button:is(:disabled,[aria-disabled="true"]) {

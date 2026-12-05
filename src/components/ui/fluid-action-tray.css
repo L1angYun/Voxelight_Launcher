@@ -47,7 +47,7 @@
 .vx-fluid-tray__size {
   padding: 0 var(--space-2);
   border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-pill);
   background: var(--surface-card);
   color: var(--text-secondary);
   font: var(--type-meta);

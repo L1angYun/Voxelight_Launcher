@@ -6,6 +6,9 @@
 [data-theme="light"] .vx-launcher-popover__surface.vx-glass-surface {
   border-color: var(--glass-control-boundary);
 }
+/* Rows inside a menu-level popover are nested items: 16 px surface, 8 px
+   padding, so sm 6 keeps them inside the outer curve. */
+.vx-launcher-popover :is(.vx-list-row, .vx-list-row__button) { border-radius: var(--radius-sm); }
 .vx-launcher-popover {
   position: relative;
   display: flex;
@@ -47,7 +50,7 @@
   margin-block-start: var(--space-1);
 }
 .vx-instance-switcher__option {
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-sm);
   cursor: pointer;
   outline-offset: var(--focus-ring-offset-inset);
   transition: background-color var(--duration-fast) var(--ease-out);

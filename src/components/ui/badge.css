@@ -9,7 +9,7 @@
   block-size: var(--icon-lg);
   padding-inline: var(--space-2);
   border: 1px solid transparent;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-pill);
   font: var(--type-caption-strong);
   white-space: nowrap;
 }
@@ -74,7 +74,9 @@
 }
 
 .vx-chip[data-disabled="true"] {
-  opacity: var(--opacity-disabled);
+  opacity: 1;
+  color: var(--text-disabled);
+  border-color: var(--border-subtle);
 }
 
 .vx-chip__label {
@@ -108,6 +110,7 @@
 }
 
 .vx-chip__remove:disabled {
+  color: var(--text-disabled);
   cursor: not-allowed;
 }
 

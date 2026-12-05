@@ -53,7 +53,7 @@
   .vx-game-log__level {
     flex: none;
     padding: 0 var(--space-2);
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius-pill);
     color: var(--text-tertiary);
     background: var(--fill-hover);
     text-transform: uppercase;

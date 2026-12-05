@@ -115,16 +115,29 @@ describe("shared field states", () => {
     }
   });
 
-  it("dims disabled fields with tokens at full opacity, not element opacity", () => {
+  it("dims disabled fields with the disabled text token at full opacity, not element opacity", () => {
     expect(states(":where(input, select, textarea):disabled")).toMatchObject({ opacity: "1", cursor: "not-allowed" });
     const fields = declarationsMatching("src/design/states.css", (selector) => selector.startsWith(":where(input:not("));
-    expect(fields).toMatchObject({ color: "var(--text-tertiary)", "border-color": "var(--border-subtle)" });
+    // L-23: the dedicated disabled rung keeps >= 3:1 on panel and sunken.
+    expect(fields).toMatchObject({ color: "var(--text-disabled)", "border-color": "var(--border-subtle)" });
     expect(fields["background-color"]).toBe("color-mix(in oklab, var(--surface-control) 55%, transparent)");
     // The field ladder dims with colour, never with the element-wide opacity.
     expect(fields).not.toHaveProperty("opacity");
     const forced = rulesFor("src/design/states.css", ":where(input, select, textarea):disabled")
       .find((rule) => rule.media.includes("forced-colors"));
     expect(forced?.declarations).toMatchObject({ color: "GrayText", "border-color": "GrayText" });
+  });
+
+  it("keeps the disabled text rung at 3:1 on panel and sunken in both themes", () => {
+    for (const selector of [":root", '[data-theme="light"]']) {
+      const theme = outsideMedia("src/design/tokens.css", selector);
+      const text = parseColour(theme["--text-disabled"]);
+      // --surface-sunken resolves to --world-ink in both themes.
+      const surfaces = { panel: parseColour(theme["--surface-panel"]), sunken: parseColour(theme["--world-ink"]) };
+      for (const [name, surface] of Object.entries(surfaces)) {
+        expect.soft(contrast(text, surface), `${selector} ${name}`).toBeGreaterThanOrEqual(3);
+      }
+    }
   });
 
   it("keeps a pressed toggle on the neutral pressed fill, including on hover", () => {

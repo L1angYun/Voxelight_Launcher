@@ -128,7 +128,7 @@
   display: grid;
   gap: var(--space-1);
   padding: var(--space-2);
-  border-radius: var(--radius-xl);
+  border-radius: var(--radius-lg);
   border: 1px solid var(--border-subtle);
   background: var(--surface-panel);
   max-width: var(--rail-w);
@@ -141,7 +141,7 @@
   min-block-size: var(--row-sm);
   padding-inline: var(--space-3);
   border: 0;
-  border-radius: calc(var(--radius-xl) - var(--space-2));
+  border-radius: var(--radius-sm);
   font: var(--type-control);
   color: var(--text-primary);
   text-align: start;
@@ -151,7 +151,7 @@
   display: grid;
   gap: var(--space-1);
   padding: var(--space-2);
-  border-radius: var(--radius-xl);
+  border-radius: var(--radius-lg);
   border: 1px solid var(--border-subtle);
   background: var(--surface-panel);
   max-width: var(--rail-w);

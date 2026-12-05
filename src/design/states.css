@@ -39,14 +39,10 @@
 
 :where(.vx-button, .vx-selection > button, .vx-select__option, .vx-menu__item, .vx-row-interactive, .vx-resource-row):where(:disabled, [aria-disabled="true"]) {
   opacity: 1;
-  color: color-mix(in srgb, var(--text-tertiary) 56%, var(--surface-panel));
+  color: var(--text-disabled);
   border-color: var(--border-subtle);
   background-color: transparent;
   cursor: not-allowed;
-}
-
-[data-theme="light"] :where(.vx-button, .vx-selection > button, .vx-select__option, .vx-menu__item, .vx-row-interactive, .vx-resource-row):where(:disabled, [aria-disabled="true"]) {
-  color: color-mix(in srgb, var(--text-tertiary) 64%, var(--surface-panel));
 }
 
 :where(.vx-button, .vx-selection > button, .vx-select__option, .vx-menu__item, .vx-row-interactive, .vx-resource-row):where(:disabled, [aria-disabled="true"]) :is(img, svg) {
@@ -54,7 +50,7 @@
 }
 
 /*
- * Fields follow the same ladder: full opacity, with the tertiary text tier and
+ * Fields follow the same ladder: full opacity, with the disabled text rung and
  * the subtle border doing the dimming (DL-05 keeps element opacity for images
  * only). The base reset still carries an opacity for fields, so the ladder
  * restores 1 and changes colours instead. SearchField paints its own inner
@@ -62,7 +58,7 @@
  */
 :where(input, select, textarea):disabled { opacity: 1; cursor: not-allowed; }
 :where(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="button"], [type="submit"], [type="reset"]):not(.vx-search-field__input), select, textarea):disabled {
-  color: var(--text-tertiary);
+  color: var(--text-disabled);
   border-color: var(--border-subtle);
   background-color: color-mix(in oklab, var(--surface-control) 55%, transparent);
 }
@@ -70,7 +66,7 @@
 
 @layer overrides {
 [data-high-contrast="true"] :where(.vx-button, .vx-selection > button, .vx-select__option, .vx-menu__item, .vx-row-interactive, .vx-resource-row):where(:disabled, [aria-disabled="true"]) {
-  color: var(--text-tertiary);
+  color: var(--text-disabled);
 }
 
 @media (forced-colors: active) {

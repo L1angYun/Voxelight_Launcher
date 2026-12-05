@@ -28,8 +28,18 @@
 }
 
 .vx-list-row[data-disabled]:not([data-interactive]) {
-  opacity: var(--opacity-disabled);
+  opacity: 1;
+  color: var(--text-disabled);
   cursor: not-allowed;
+}
+
+.vx-list-row[data-disabled]:not([data-interactive]) :is(
+  .vx-list-row__title,
+  .vx-list-row__description,
+  .vx-list-row__meta,
+  .vx-list-row__leading
+) {
+  color: var(--text-disabled);
 }
 
 .vx-list-row[data-interactive] {
