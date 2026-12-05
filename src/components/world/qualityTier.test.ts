@@ -3,10 +3,12 @@ import { expect, it } from "vitest";
 import { createFrameBudget, nextTier, selectTier } from "./qualityTier";
 
 const full = { webgl2: true, floatTargets: true, effects: "full" as const, reducedMotion: false, highContrast: false };
-it("starts full capability at the approved counts, then reduces resolution before geometry", () => {
+it("starts full capability at DPR 2 and the approved counts, then reduces resolution before geometry", () => {
   const high = selectTier(full);
-  expect(high).toEqual({ kind: "animated", particleSide: 256, grid: 160, dprCap: 1.5, forceSolid: false });
-  const resolution = nextTier(high)!;
+  expect(high).toEqual({ kind: "animated", particleSide: 256, grid: 160, dprCap: 2, forceSolid: false });
+  const hd = nextTier(high)!;
+  expect(hd).toEqual({ ...high, dprCap: 1.5 });
+  const resolution = nextTier(hd)!;
   expect(resolution).toEqual({ ...high, dprCap: 1 });
   const counts = nextTier(resolution)!;
   expect(counts).toEqual({ ...resolution, particleSide: 160, grid: 110 });

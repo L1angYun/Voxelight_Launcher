@@ -113,8 +113,44 @@ function smoothstep(edge0: number, edge1: number, value: number): number {
 const VISUAL_STEP_SECONDS = 1 / 30;
 const RUNNING_FILL_MS = 600;
 
+/** Every destination the shell can frame. Home keeps its settled camera. */
+export type WorldStation =
+  | "home"
+  | "library"
+  | "discover"
+  | "multiplayer"
+  | "settings"
+  | "downloads"
+  | "accounts";
+
+/**
+ * WP-FX5 camera stations. A station is an offset from the page camera, not a
+ * second scene: it moves only the camera (the terrain and particle field are
+ * untouched), so a reading-page switch glides with no particle disturbance.
+ *
+ * Library, Discover and Settings turn the view left of the rail's world centre:
+ * the ridge and terrain mass sit to the right of the 248 px rail instead of
+ * under it. Downloads and Players sit low and nearly level, so the dense page
+ * content keeps a quiet, level horizon.
+ */
+export interface WorldStationOffset {
+  eye: Vec3;
+  at: Vec3;
+  fov: number;
+}
+export const WORLD_STATION_PARAMS: Record<Exclude<WorldStation, "home">, WorldStationOffset> = {
+  library: { eye: [14, -4, 0], at: [-10, 0, 0], fov: 0 },
+  discover: { eye: [10, -2, 3], at: [-7, 0, 2], fov: 2 },
+  multiplayer: { eye: [8, -3, 0], at: [-6, 1, 0], fov: 0 },
+  settings: { eye: [16, -5, 1], at: [-12, 1, 0], fov: -2 },
+  downloads: { eye: [-2, -17, 2], at: [0, 8, 4], fov: 0 },
+  accounts: { eye: [2, -15, 0], at: [1, 7, 2], fov: 1 },
+};
+
 export interface WorldInputs {
   phase: WorldPhase; fraction: number | null; page: WorldPage; scene: WorldSceneId; material: WorldMaterial;
+  /** The page station for a reading page; Home ignores it and keeps its camera. */
+  station?: WorldStation;
   scenic?: boolean;
   /** Download finished, JVM booting: the world holds its frontier and breathes. */
   starting?: boolean;
@@ -192,9 +228,23 @@ const scalarKeys = ["fov", "profile", "mask", "lat", "island", "exposure", "fogD
 function sceneValues(input: WorldInputs) {
   const preset = WORLD_PRESETS[input.scene];
   const content = input.page === "content" ? LIST_CAM[input.scene] : null;
+  const station = content && input.station && input.station !== "home"
+    ? WORLD_STATION_PARAMS[input.station as Exclude<WorldStation, "home">] : null;
+  const baseEye = content?.eye ?? preset.eye;
+  const baseAt = content?.at ?? preset.at;
+  const eye: Vec3 = [
+    baseEye[0] + (station?.eye[0] ?? 0),
+    baseEye[1] + (station?.eye[1] ?? 0),
+    baseEye[2] + (station?.eye[2] ?? 0),
+  ];
+  const at: Vec3 = [
+    baseAt[0] + (station?.at[0] ?? 0),
+    baseAt[1] + (station?.at[1] ?? 0),
+    baseAt[2] + (station?.at[2] ?? 0),
+  ];
   return {
-    eye: [...(content?.eye ?? preset.eye)] as Vec3, at: [...(content?.at ?? preset.at)] as Vec3,
-    fov: preset.fov, profile: preset.profile, mask: preset.mask, lat: input.material === "lattice" ? 1 : 0,
+    eye, at, fov: preset.fov + (station?.fov ?? 0),
+    profile: preset.profile, mask: preset.mask, lat: input.material === "lattice" ? 1 : 0,
     island: content ? -18 : input.material === "lattice" ? preset.island : 0, exposure: content?.exposure ?? preset.exposure,
     fogD: preset.fogD, bloom: (content?.bloom ?? preset.bloom)[input.material], horizon: content?.horizon ?? preset.horizon[input.material],
     runDim: content ? .5 : 1, dim: content ? .55 : 1, paperInk: content ? .12 : 1,

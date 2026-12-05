@@ -3,7 +3,7 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { GLYPH_PATH } from "./glyphConstellation";
-import { CRYSTAL_GLSL, POINT_FRAGMENT, POINT_VERTEX, SIMULATION_FRAGMENT } from "./shaders";
+import { CRYSTAL_GLSL, POINT_FRAGMENT, POINT_VERTEX, SIMULATION_FRAGMENT, SKY_FRAGMENT } from "./shaders";
 
 // The vertex shader with its light-theme branch and light-only helpers removed. Any edit to
 // the dark path changes this hash; light-branch edits do not.
@@ -75,6 +75,27 @@ describe("light horizon ridge and light terrain isolation", () => {
       const outwardOnly = 1 - smoothstep(90 - band, 90, d);
       expect(symmetricWithThawZero).toBeCloseTo(outwardOnly, 10);
     }
+  });
+});
+
+describe("DL-10 background lattice", () => {
+  it("snaps round dots to an integer device-pixel cell with a one-pixel edge", () => {
+    expect(SKY_FRAGMENT).toContain("uniform float uHorizon, uDots, uDotPitch, uDotR, uCanvasH, uLight;");
+    expect(SKY_FRAGMENT).toContain("vec2 p = vec2(gl_FragCoord.x, uCanvasH - gl_FragCoord.y);");
+    expect(SKY_FRAGMENT).toContain("vec2 centre = (floor(p / pitch) + .5) * pitch;");
+    expect(SKY_FRAGMENT).toContain("float dotMask = 1. - smoothstep(uDotR - .5, uDotR + .5, length(p - centre));");
+    expect(SKY_FRAGMENT).not.toContain("uDotPx");
+    expect(SKY_FRAGMENT).not.toContain("fract(");
+  });
+
+  it("keeps every dot under the measured page header at or below 35 percent ink", () => {
+    expect(SKY_FRAGMENT).toContain("uniform vec4 uQuietBand;");
+    expect(SKY_FRAGMENT).toMatch(/quiet\s*=\s*mix\(1\.,\s*\.35,\s*qx\s*\*\s*qy\)/);
+    // The fade runs outward from the measured rectangle, so the inside edge is
+    // already fully quiet (no 50%-at-the-border dot).
+    expect(SKY_FRAGMENT).toContain("smoothstep(uQuietBand.x - feather, uQuietBand.x, p.x)");
+    expect(SKY_FRAGMENT).toContain("(1. - smoothstep(uQuietBand.z, uQuietBand.z + feather, p.x))");
+    expect(SKY_FRAGMENT).toContain("dotMask * .2 * uDots * quiet");
   });
 });
 

@@ -38,6 +38,7 @@ import { useUiFontsReady } from "../design/uiFonts";
 import { navigationRegistry } from "./registry";
 import { useShortcuts } from "./useShortcuts";
 import { ShortcutHelp } from "./ShortcutHelp";
+import { useModalPresence } from "./modalPresence";
 import { CommandPalette } from "../components/ui/CommandPalette";
 import { paletteItems } from "./paletteItems";
 import { createLayerHistory, isLayerPage, PageBackContext, type InstanceDetailRequest, type NavigationIntent } from "./navigation";
@@ -147,6 +148,9 @@ function AppShellContent() {
   const downloadTasks = useDownloadTasks();
   const downloadTaskList = Array.isArray(downloadTasks?.tasks) ? downloadTasks.tasks : [];
   const { tier } = useMotionTier();
+  // DL-06 owns the modal layer's exit (80 ms). The world pauses only while the
+  // presence count is positive and resumes on the frame after that exit.
+  const modalPresent = useModalPresence() > 0;
   const [downloadPulseKey, setDownloadPulseKey] = useState(0);
   const [libraryArrivalKey, setLibraryArrivalKey] = useState(0);
   const [libraryUnseenCount, setLibraryUnseenCount] = useState(0);
@@ -523,13 +527,13 @@ function AppShellContent() {
           phase={world.phase}
           fraction={world.fraction}
           page={page === "home" ? "home" : "content"}
+          station={page}
           scene={config.worldScene}
           material={config.worldMaterial}
           effects={effects}
           reducedMotion={reducedMotion || highContrast}
           starting={world.starting}
-          paused={customBackgroundShown || quietMode === "unfocused"}
-          ambientTint={ambientPalette[0]}
+          paused={customBackgroundShown || quietMode === "unfocused" || modalPresent}
           homeCommitted={homeCommitted}
           scenic={scenicActive}
           onHomeAnchorFrame={() => setHomeAnchorFrame(true)}

@@ -2,13 +2,26 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
 import type { EffectsLevel } from "../lib/launcher";
 import { MOTION } from "../design/motion";
-import { createWorldDirector, INTRO_FINISH_MS, type WorldFrame, type WorldIntroFrame } from "./world/worldDirector";
+import { getColourSample, getColourSnapshot, subscribeColourState, type ColourSample } from "../design/colourStore";
+import {
+  createWorldDirector,
+  INTRO_FINISH_MS,
+  type WorldFrame,
+  type WorldIntroFrame,
+  type WorldStation,
+} from "./world/worldDirector";
 import { createWorldRenderer, type RGB, type WorldPalette, type WorldRenderer } from "./world/renderer";
+import { worldPaletteFromColourSample, type WorldTokens } from "./world/paletteBlend";
 import { schedulePsoPrewarm } from "./world/psoPrewarm";
 import { createFrameBudget, nextTier, selectTier, type Tier } from "./world/qualityTier";
 import type { WorldMaterial, WorldPage, WorldPhase, WorldSceneId } from "./world/types";
 import { isBlankHover, isBlankPress } from "./world/pointerTarget";
 import { publishWorldAvailability, publishWorldPaused } from "./world/worldAvailability";
+import {
+  disconnectWorldCapability,
+  getWorldCapability,
+  publishWorldCapability,
+} from "./world/worldCapability";
 import { WORLD_ISLAND_TOP_EVENT, type WorldIslandTopDetail } from "./world/islandAnchor";
 import { WORLD_INTRO_REPLAY_EVENT } from "./world/worldReplay";
 import { getIntroStage, predictColdIntroEligible, publishIntroStage, type IntroMode } from "./world/introStage";
@@ -49,10 +62,10 @@ const STARTUP_HOLD_MAX_MS = 500;
 
 export interface WorldSceneProps {
   phase: WorldPhase; fraction: number | null; page: WorldPage; scene: WorldSceneId; material: WorldMaterial;
+  station?: WorldStation;
   className?: string; paused?: boolean; effects?: EffectsLevel; reducedMotion?: boolean;
   /** Download finished, JVM booting: the world holds its frontier and breathes (C14). */
   starting?: boolean;
-  ambientTint?: string;
   homeCommitted?: boolean;
   scenic?: boolean;
   onHomeAnchorFrame?: () => void;
@@ -67,15 +80,20 @@ function rgb(value: string, fallback: RGB): RGB {
   if (!channels) return fallback;
   return [1, 3, 5].map(index => Math.min(1, Number(channels[index]) / (channels[index + 1] ? 100 : 255))) as [number, number, number];
 }
-function palette(ambientTint?: string): WorldPalette {
-  const root = document.documentElement, style = getComputedStyle(root);
-  const light = root.dataset.theme === "light";
-  const base = rgb(style.getPropertyValue("--world-ink"), light ? [.953, .945, .922] : [.027, .031, .043]);
-  const warm = rgb(style.getPropertyValue("--optical-warm"), [154 / 255, 113 / 255, 83 / 255]);
-  const cold = rgb(style.getPropertyValue("--optical-cold"), [96 / 255, 110 / 255, 155 / 255]);
-  const ambient = ambientTint ? rgb(ambientTint, base) : base;
-  return { light, ink: light ? base : [7 / 255, 8 / 255, 11 / 255], point: light ? rgb(style.getPropertyValue("--text-primary"), [.14, .145, .13]) : [236 / 255, 231 / 255, 218 / 255],
-    accent: rgb(style.getPropertyValue("--accent"), [0, 120 / 255, 212 / 255]), haze: light ? base : [.25, .27, .32], ambient, warm, cold };
+// The dark world's paper point is warmer than --text-primary; keep the
+// approved dark lattice exactly while the light theme uses the text token.
+const DARK_POINT: RGB = [236 / 255, 231 / 255, 218 / 255];
+const DARK_INK: RGB = [7 / 255, 8 / 255, 11 / 255];
+
+/** Static theme tokens around the store-owned accent and ambient palette. */
+function worldTokens(theme: "light" | "dark"): WorldTokens {
+  const style = getComputedStyle(document.documentElement);
+  return {
+    ink: rgb(style.getPropertyValue("--world-ink"), theme === "light" ? [.953, .945, .922] as RGB : DARK_INK),
+    point: theme === "light" ? rgb(style.getPropertyValue("--text-primary"), [.14, .145, .13] as RGB) : DARK_POINT,
+    warm: rgb(style.getPropertyValue("--optical-warm"), [154 / 255, 113 / 255, 83 / 255]),
+    cold: rgb(style.getPropertyValue("--optical-cold"), [96 / 255, 110 / 255, 155 / 255]),
+  };
 }
 function cubicCss(values: readonly [number, number, number, number]): string {
   return `cubic-bezier(${values.join(", ")})`;
@@ -130,7 +148,7 @@ export function WorldScene(props: WorldSceneProps) {
     const query = (text: string) => typeof window.matchMedia === "function" ? window.matchMedia(text) : null;
     const reduce = query("(prefers-reduced-motion: reduce)"), contrast = query("(prefers-contrast: more)"), forced = query("(forced-colors: active)"), fine = query("(any-pointer: fine)");
     let disposed = false, lost = false, visible = true, animation: number | null = null;
-    let drawn = 0, lastDraw: number | null = null, downgrades = 0, lastKey = "", lastPalette = "";
+    let drawn = 0, lastDraw: number | null = null, downgrades = 0, lastKey = "";
     let needsSubmission = false, gpuComplete = false;
     let lastGpuAt: number | null = null, lastSubmissionAt: number | null = null, skippedSubmissions = 0;
     let budgetSource: "gpu" | "submission" | null = null;
@@ -147,6 +165,7 @@ export function WorldScene(props: WorldSceneProps) {
     let lastAnchorNdc: [number, number] = [.62, -.66];
     let lastSeatNdc: [number, number] | null = null;
     let publishedIslandTop = "";
+    let publishedQuietBand = "";
     let hasMeasuredAnchor = false;
     let homeAnchorDeadlineReached = false;
     let homeAnchorTimer: ReturnType<typeof setTimeout> | null = null;
@@ -159,7 +178,14 @@ export function WorldScene(props: WorldSceneProps) {
     // A phase change wakes the world even while the window is unfocused (real exit); the
     // unfocused pause may only resume after the transition has landed.
     let wakeUntilSettled = false;
+    // One frame is still submitted when a pause opens on an already-painted world,
+    // so the frozen image is the frame the modal is applied over (DL-10).
+    let pauseFramePending = false;
+    let pauseFrameDone = false;
     let paletteDirty = true;
+    let paletteFinalPending = false;
+    let paletteTokenKey = "";
+    let paletteTokenCache: WorldTokens | null = null;
     let lastVisualKey = "";
     let renderer: WorldRenderer | null = null;
     let prewarmScheduled = false, prewarmCancel: (() => void) | null = null;
@@ -213,15 +239,22 @@ export function WorldScene(props: WorldSceneProps) {
     const userInputs = () => ({
       phase: current.current.phase, fraction: current.current.fraction, page: current.current.page,
       scene: current.current.scene, material: current.current.material, scenic: Boolean(current.current.scenic),
-      starting: Boolean(current.current.starting),
+      starting: Boolean(current.current.starting), station: current.current.station,
     });
     const requestedInputs = () => ({ ...userInputs(), material: !renderer?.capabilities.floatTargets || tier?.forceSolid ? "solid" as WorldMaterial : current.current.material });
     const director = createWorldDirector(userInputs());
     let lastFrame = director.step(0, performance.now());
-    const permitted = () => !disposed && !lost && (!current.current.paused || wakeUntilSettled) && !document.hidden && visible;
+    const permitted = () => !disposed && !lost && (!current.current.paused || wakeUntilSettled || pauseFramePending) && !document.hidden && visible;
     const replayEligible = () => Boolean(renderer) && !lost && !current.current.paused && tier?.kind === "animated" &&
       current.current.phase === "idle" && requestedInputs().material === "lattice";
     const introEligible = () => replayEligible() && current.current.page === "home";
+    // A pause may not end a running intro (the modal must freeze the world, not
+    // the shot), so the surface check that guards it deliberately ignores
+    // `paused`. Replay still requires an unpaused, settled Home.
+    const introSurfaceEligible = () => Boolean(renderer) && !lost && tier?.kind === "animated" &&
+      requestedInputs().material === "lattice";
+    const introCanContinue = () => introSurfaceEligible()
+      && current.current.phase === "idle" && current.current.page === "home";
     const hostLaidOut = () => {
       const rect = host.getBoundingClientRect();
       if (rect.width > 0 && rect.height > 0) return true;
@@ -797,23 +830,35 @@ export function WorldScene(props: WorldSceneProps) {
         return false;
       }
       let stageElapsed = elapsed;
-      // The CSS reveal starts when the browser renders the stage change. A late
-      // render must get the console's full reveal time within the hard deadline.
-      // Anchor that span on both clocks when the console first paints: from there
-      // the stage clock advances at wall-clock speed from the visual position it
-      // held, so 320 ms of console reveal stay 320 ms of real time even across a
-      // long frame. Before this point nothing switches clocks, so a stall still
-      // freezes the word, world and character boundaries.
-      if (introMode === "cold" && getIntroStage().stage === "console") {
+      // The console's CSS reveal is launch-readiness, not part of the wordmark's
+      // choreography: its stage boundary is the wall clock from t0, even while the
+      // capped visual clock (or the start-up hold) is still behind. The wordmark
+      // itself keeps the visual clock and finishes in its tail.
+      const consoleActive = introMode === "cold" && getIntroStage().stage === "console";
+      const consoleDue = introMode === "cold" && realElapsed >= MOTION.intro.consoleStartMs;
+      if (consoleActive) {
+        // Anchor the reveal at the first paint after the stage changed: the CSS
+        // transition starts when the browser renders it, not when React commits.
         if (coldConsolePaintAtMs === undefined || coldConsolePaintAtRealMs === undefined) {
-          coldConsolePaintAtMs = elapsed;
+          coldConsolePaintAtMs = Math.max(elapsed, MOTION.intro.consoleStartMs);
           coldConsolePaintAtRealMs = realElapsed;
         }
         const paintedAtMs = coldConsolePaintAtMs ?? elapsed;
         const paintedAtRealMs = coldConsolePaintAtRealMs ?? realElapsed;
         stageElapsed = paintedAtMs + Math.max(0, realElapsed - paintedAtRealMs);
+      } else if (consoleDue) {
+        // The console is due on the wall clock while the visual clock still shows
+        // an earlier stage: move the stage clock to the boundary so the stage
+        // function returns "console" instead of sticking on the wordmark.
+        stageElapsed = Math.max(elapsed, MOTION.intro.consoleStartMs);
       }
       const nextStage = introStageAt(stageElapsed, coldConsolePaintAtMs);
+      if (nextStage === "console" && !introWorldStarted) {
+        // The wall-clock console can arrive before the visual fall has started
+        // the rise; launch must never open over a canvas still hidden.
+        startWorldRevealBeat();
+        host!.dataset.worldFallAt = String(Math.round(elapsed));
+      }
       if (nextStage === "off") {
         // The console's reveal runs on the wall clock; the wordmark stays on the
         // visual clock. If a stall left the cells before the fall, the compressed
@@ -909,11 +954,18 @@ export function WorldScene(props: WorldSceneProps) {
       // the GPU awake behind an unfocused window.
       const preparingArrived = current.current.phase === "preparing" &&
         frame.front >= Math.min(MOTION.world.frontStart, frame.frontMax) - .5 && frame.ringAmp >= .99;
-      if (wakeUntilSettled && (frame.settled || !frame.active || preparingArrived)) wakeUntilSettled = false;
+      if (wakeUntilSettled && (frame.settled || !frame.active || preparingArrived)) {
+        wakeUntilSettled = false;
+        // The transition already owns the last painted frame: no extra still.
+        if (current.current.paused) pauseFrameDone = true;
+      }
       host!.dataset.worldFrames = String(drawn);
       host!.dataset.worldSettled = String(frame.settled && gpuComplete && !needsSubmission && !lost);
       host!.dataset.worldMaterial = renderer?.material ?? "solid";
       host!.dataset.worldScene = submittedScene;
+      host!.dataset.worldStation = current.current.station ?? (current.current.page === "home" ? "home" : "content");
+      host!.dataset.worldCamera = frame.eye.map(value => value.toFixed(2)).join(",");
+      host!.dataset.worldMorph = frame.morph.transit.toFixed(2);
       host!.dataset.worldPhase = current.current.phase;
       host!.dataset.worldGlyph = frame.glyph.active ? frame.glyph.phase : "idle";
       host!.dataset.worldFront = String(Math.round(frame.front));
@@ -931,6 +983,10 @@ export function WorldScene(props: WorldSceneProps) {
       host!.dataset.worldDpr = renderer ? (activeCanvas.width / width).toFixed(3) : "0.000";
       host!.dataset.motion = tier?.kind === "animated" ? "full" : "reduced";
       host!.dataset.paused = String(!permitted() || !renderer);
+      const capability = getWorldCapability();
+      host!.dataset.worldWebgl2 = capability.webgl2 === null ? "unknown" : String(capability.webgl2);
+      host!.dataset.worldHardware = capability.hardware === null ? "unknown" : String(capability.hardware);
+      host!.dataset.worldContextLost = String(capability.contextLost);
       lastFrame = frame;
       const availability = current.current.effects === "lite" ? "lite"
         : lost || !renderer ? "css"
@@ -1001,6 +1057,7 @@ export function WorldScene(props: WorldSceneProps) {
       if (!renderer) {
         activeCanvas.width = 0;
         activeCanvas.height = 0;
+        publishWorldCapability({ rendererAvailable: false, contextLost: false });
         return;
       }
       renderer.dispose(true);
@@ -1010,9 +1067,9 @@ export function WorldScene(props: WorldSceneProps) {
       needsSubmission = false;
       downgrades = 0;
       drawn = 0;
-      lastPalette = "";
       paletteDirty = true;
       submittedScene = "unavailable";
+      publishWorldCapability({ rendererAvailable: false, contextLost: false });
       cancelCanvasAnim();
       setReveal("hidden");
       const fresh = makeCanvas();
@@ -1023,11 +1080,39 @@ export function WorldScene(props: WorldSceneProps) {
     function ensureRenderer() {
       if (renderer || unsupported || disposed) return;
       try {
-        renderer = createWorldRenderer(activeCanvas, { onLost: fallback, onRestored: () => { if (!disposed) { lost = false; glyphBudgetPaused = false; update(true); } } });
+        renderer = createWorldRenderer(activeCanvas, {
+          onLost: () => {
+            publishWorldCapability({ contextLost: true, rendererAvailable: false });
+            host!.dataset.worldContextLost = "true";
+            fallback();
+          },
+          onRestored: () => {
+            if (disposed) return;
+            host!.dataset.worldContextLost = "false";
+            publishWorldCapability({
+              webgl2: true,
+              hardware: renderer?.capabilities.hardware ?? true,
+              floatTargets: Boolean(renderer?.capabilities.floatTargets),
+              contextLost: false,
+              rendererAvailable: true,
+            });
+            lost = false;
+            glyphBudgetPaused = false;
+            update(true);
+          },
+        });
       } catch { renderer = null; }
-      if (!renderer) unsupported = true;
-      else {
-        lastPalette = "";
+      if (!renderer) {
+        unsupported = true;
+        publishWorldCapability({ webgl2: false, hardware: false, floatTargets: false, contextLost: false, rendererAvailable: false });
+      } else {
+        publishWorldCapability({
+          webgl2: true,
+          hardware: renderer.capabilities.hardware,
+          floatTargets: renderer.capabilities.floatTargets,
+          contextLost: false,
+          rendererAvailable: true,
+        });
         paletteDirty = true;
         // A fresh renderer rebuilds its programs, so let the next Home frame
         // request a fresh idle prewarm.
@@ -1041,6 +1126,7 @@ export function WorldScene(props: WorldSceneProps) {
       prewarmScheduled = false;
       lost = true; gpuComplete = false; introConsumed = true; glyphBudgetPaused = false; submittedScene = "unavailable";
       director.interruptGlyph();
+      publishWorldCapability({ rendererAvailable: false });
       endIntro(true); stop();
       host!.dataset.worldTier = "css"; host!.dataset.worldScene = submittedScene;
       host!.dataset.worldSettled = "false"; host!.dataset.paused = "true";
@@ -1058,15 +1144,64 @@ export function WorldScene(props: WorldSceneProps) {
       host!.dataset.worldBudgetSource = source;
       if (budget.sample(costMs, elapsedMs) !== "downgrade") return;
       const next = nextTier(tier);
-      if (next) { downgrades++; tier = next; renderer?.setTier(tier); fit(); needsSubmission = true; gpuComplete = false; }
-      else { glyphBudgetPaused = true; director.interruptGlyph(); }
+      if (next) {
+        downgrades++; tier = next; renderer?.setTier(tier); fit(); needsSubmission = true; gpuComplete = false;
+        // The lowest animated tier is the budget floor. Pause the decorative
+        // constellation on the step that reaches it rather than waiting for a
+        // further overrun window at the floor.
+        if (!nextTier(next)) { glyphBudgetPaused = true; director.interruptGlyph(); }
+      } else { glyphBudgetPaused = true; director.interruptGlyph(); }
+    }
+
+    function paletteFor(sample: ColourSample): WorldPalette {
+      // Tokens change only with the dataset theme or forced colours; read the
+      // computed styles there, never once per blended frame.
+      const key = `${sample.theme}:${document.documentElement.dataset.theme ?? ""}:${sample.forcedColors}`;
+      if (key !== paletteTokenKey || !paletteTokenCache) {
+        paletteTokenKey = key;
+        paletteTokenCache = worldTokens(sample.theme);
+      }
+      return worldPaletteFromColourSample(sample, paletteTokenCache);
+    }
+
+    function settledSample(): ColourSample {
+      const snapshot = getColourSnapshot();
+      return {
+        scale: snapshot.scale,
+        ambientPalette: snapshot.ambientPalette,
+        readingPalette: snapshot.readingPalette,
+        theme: snapshot.theme,
+        forcedColors: snapshot.forcedColors,
+        mix: 1,
+      };
+    }
+
+    function syncPalette() {
+      if (!renderer) return;
+      const sample = tier.kind === "animated" ? getColourSample(performance.now()) : settledSample();
+      const datasetTheme = document.documentElement.dataset.theme;
+      // The provider publishes before its layout effect writes data-theme. Do
+      // not mix the new scale with the old theme's tokens in that half-step; the
+      // attribute mutation re-enters this function with matching tokens.
+      if (getColourSnapshot().published && (datasetTheme === "light" || datasetTheme === "dark") && datasetTheme !== sample.theme) return;
+      renderer.setPalette(paletteFor(sample), true);
+      paletteDirty = false;
+      // Make sure the settled endpoint (mix 1) is submitted even when the last
+      // frame landed just short of 450 ms; static tiers always snap.
+      paletteFinalPending = tier.kind === "animated" && sample.mix < 1;
+    }
+
+    function colourBlending(): boolean {
+      return getColourSample(performance.now()).mix < 1;
     }
 
     function paint(now: number, dt: number, scheduled = false) {
       if (!renderer || !permitted()) return;
       const drawAt = performance.now();
       if (scheduled && introPending) {
-        const readyForT0 = (current.current.homeCommitted !== false) && hostLaidOut() && introEligible();
+        // `introCanContinue` deliberately ignores pause: a modal that opened
+        // after the cold start was committed may not hold the shot in pending.
+        const readyForT0 = (current.current.homeCommitted !== false) && hostLaidOut() && introCanContinue();
         if (readyForT0) {
           introConsumed = true;
           beginIntroTimeline(now, "cold");
@@ -1079,7 +1214,14 @@ export function WorldScene(props: WorldSceneProps) {
           // work while the wordmark is still dim/sweeping/holding. The director
           // then keeps the clock at 899 until every probe is ready.
           probeStartup(lastFrame, now);
-          director.holdIntroAt(startupReady ? null : STARTUP_GATE_MS);
+          const introRealElapsed = Math.max(0, now - introT0);
+          // The visual hold may never push the console past its wall-clock
+          // budget: release it when the launch-ready moment arrives, even if
+          // the renderer/character/dock probe is still warming (it is reported
+          // as degraded by its own 500 ms bound).
+          director.holdIntroAt(
+            startupReady || introRealElapsed >= MOTION.intro.consoleStartMs ? null : STARTUP_GATE_MS,
+          );
         } else if (introPending) {
           probeStartup(null, now);
         }
@@ -1097,6 +1239,7 @@ export function WorldScene(props: WorldSceneProps) {
       }
       try {
         const floatSupport = renderer.capabilities.floatTargets;
+        if (paletteDirty || paletteFinalPending || colourBlending()) syncPalette();
         const result = renderer.draw(frame, dt);
         if (renderer.frontMax) director.setFrontMax(renderer.frontMax);
         lastDraw = now;
@@ -1118,6 +1261,13 @@ export function WorldScene(props: WorldSceneProps) {
           // The first accepted Home frame after the intro is the prewarm cue.
           schedulePrewarm();
         } else { skippedSubmissions++; host!.dataset.worldSkippedFrames = String(skippedSubmissions); }
+        // The pause opens over one frame attempt: it never keeps retrying in the
+        // background while a modal is up. A skipped attempt still leaves the
+        // already-composited still in place.
+        if (pauseFramePending) {
+          pauseFramePending = false;
+          pauseFrameDone = true;
+        }
         if (floatSupport !== renderer.capabilities.floatTargets) { update(true); return; }
         if (result) {
           host!.dataset.worldCpuMs = result.cpuMs.toFixed(3);
@@ -1146,7 +1296,7 @@ export function WorldScene(props: WorldSceneProps) {
       }
       lastRafAt = now;
       const introRunning = introPending || introT0 !== null || introTail !== null;
-      if (lastFrame.settled && !needsSubmission && !introRunning) {
+      if (lastFrame.settled && !needsSubmission && !introRunning && !paletteFinalPending && !colourBlending()) {
         if (!gpuComplete) gpuComplete = renderer!.pollFrameComplete();
         if (lost) return;
         publish(lastFrame); start(); return;
@@ -1161,7 +1311,10 @@ export function WorldScene(props: WorldSceneProps) {
 
     function start() {
       const introRunning = introPending || introT0 !== null || introTail !== null;
-      if (renderer && permitted() && tier.kind === "animated" && (introRunning || !lastFrame.settled || needsSubmission || !gpuComplete) && animation === null)
+      // A paused scene submits no frames, except the one still that owns the
+      // modal's opening frame (or a launch transition that is finishing).
+      if (current.current.paused && !pauseFramePending && !wakeUntilSettled) return;
+      if (renderer && permitted() && tier.kind === "animated" && (introRunning || !lastFrame.settled || needsSubmission || !gpuComplete || pauseFramePending || paletteFinalPending || colourBlending()) && animation === null)
         animation = requestAnimationFrame(tick);
     }
 
@@ -1189,9 +1342,48 @@ export function WorldScene(props: WorldSceneProps) {
         ? [(seatBounds!.left + seatBounds!.width / 2 - rect.left) / nextWidth * 2 - 1, 1 - (seatBounds!.bottom - rect.top) / nextHeight * 2]
         : null;
       if (seatNdc) lastSeatNdc = seatNdc;
-      return { width: nextWidth, height: nextHeight, ndc, anchor,
+      return { width: nextWidth, height: nextHeight, ndc, anchor, hostRect: rect,
         seatNdc: seatNdc ?? lastSeatNdc,
         key: JSON.stringify([nextWidth, nextHeight, ...ndc, ...(seatNdc ?? lastSeatNdc ?? []), window.devicePixelRatio || 1]) };
+    }
+
+    function measureQuietBand(hostRect: DOMRect): { x: number; y: number; width: number; height: number } | null {
+      if (current.current.page === "home" || typeof document === "undefined") return null;
+      const headers = [...document.querySelectorAll<HTMLElement>(".vx-page-header")]
+        .filter(header => !header.closest("[data-exiting='true']"));
+      for (const header of headers) {
+        const rect = header.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) continue;
+        return {
+          x: rect.left - hostRect.left,
+          y: rect.top - hostRect.top,
+          width: rect.width,
+          height: rect.height,
+        };
+      }
+      return null;
+    }
+
+    function syncQuietBand(hostRect: DOMRect = host!.getBoundingClientRect()) {
+      // One measured calm band serves both the WebGL dot shader and the CSS
+      // lattice: its bottom edge (plus one group gap) is the mask stop.
+      const quiet = measureQuietBand(hostRect);
+      const quietKey = quiet ? `${quiet.x.toFixed(1)},${quiet.y.toFixed(1)},${quiet.width.toFixed(1)},${quiet.height.toFixed(1)}` : "";
+      if (quietKey !== publishedQuietBand) {
+        publishedQuietBand = quietKey;
+        if (quiet) {
+          host!.style.setProperty("--world-quiet-band-end", `${(quiet.y + quiet.height + 16).toFixed(1)}px`);
+        } else {
+          host!.style.removeProperty("--world-quiet-band-end");
+        }
+      }
+      renderer?.setQuietBand(quiet);
+    }
+
+    function scheduleQuietBand() {
+      // The stage mutation callback runs after the DOM commit, so the header is
+      // measurable now; this is a rare navigation event, not a frame loop.
+      if (!disposed) syncQuietBand();
     }
 
     function fit() {
@@ -1203,6 +1395,7 @@ export function WorldScene(props: WorldSceneProps) {
       renderer?.resize(width, height, Math.min(window.devicePixelRatio || 1, tier.dprCap));
       renderer?.setAnchor(next.ndc);
       renderer?.setIslandSeat(next.seatNdc);
+      syncQuietBand(next.hostRect);
       wordmark?.resize(width, height);
       if (calmWordmark) {
         const [calmWidth, calmHeight] = calmWordmarkSize();
@@ -1235,20 +1428,31 @@ export function WorldScene(props: WorldSceneProps) {
       const calm = effects === "lite" || reducedMotion || highContrast;
       if (!calm && calmWordmark) disposeCalmWordmark();
       const starting = Boolean(input.starting);
-      const key = JSON.stringify([input.phase, input.fraction, starting, input.page, input.scene, input.material, input.paused, input.ambientTint, input.homeCommitted, input.scenic, effects, reducedMotion, highContrast, document.hidden, visible, lost, Boolean(fine?.matches)]);
+      const key = JSON.stringify([input.phase, input.fraction, starting, input.page, input.station, input.scene, input.material, input.paused, input.homeCommitted, input.scenic, effects, reducedMotion, highContrast, document.hidden, visible, lost, Boolean(fine?.matches)]);
       // Pause/focus is a flow input: it stops or starts the loop but never changes palette or
       // layout, so a phase change and the blur→idle flip share the fast path (real exit).
-      const visualKey = JSON.stringify([input.page, input.scene, input.material, input.ambientTint, input.homeCommitted, input.scenic, effects, reducedMotion, highContrast, document.hidden, visible, lost, Boolean(fine?.matches)]);
+      const visualKey = JSON.stringify([input.page, input.station, input.scene, input.material, input.homeCommitted, input.scenic, effects, reducedMotion, highContrast, document.hidden, visible, lost, Boolean(fine?.matches)]);
       if (!force && key === lastKey && visualKey === lastVisualKey && !paletteDirty) return;
       const launchStarted = previousPhase === "idle" && input.phase === "preparing";
       const phaseReturnedIdle = previousPhase !== "idle" && input.phase === "idle";
       const phaseStarted = previousPhase !== input.phase;
       const pausedChanged = previousPaused !== Boolean(input.paused);
-      // A blur that lands in the middle of a transition must not freeze it either.
-      const transitionInFlight = drawn > 0 && (input.phase === "running" ? !lastFrame.settled
+      const introRunning = introPending || introT0 !== null || introTail !== null || getIntroStage().stage !== "off";
+      // A blur or modal that lands in the middle of a transition must not freeze it either:
+      // the intro and a running launch transition always finish before the pause.
+      const transitionInFlight = introRunning || (drawn > 0 && (input.phase === "running" ? !lastFrame.settled
         : input.phase === "idle" ? lastFrame.cry > 0 || lastFrame.ringAmp > 0
-        : lastFrame.front < Math.min(MOTION.world.frontStart, lastFrame.frontMax) - .5);
+        : lastFrame.front < Math.min(MOTION.world.frontStart, lastFrame.frontMax) - .5));
       if (input.paused && (phaseStarted || transitionInFlight)) wakeUntilSettled = true;
+      if (!input.paused) {
+        pauseFramePending = false;
+        pauseFrameDone = false;
+      } else if (!pauseFrameDone && !wakeUntilSettled && !phaseStarted) {
+        // One still frame after the modal opens; subsequent updates (focus,
+        // dialog content) never draw behind it.
+        pauseFramePending = true;
+        pauseFrameDone = true;
+      }
       // C9 fast path: phase, progress and starting are cheap inputs. When nothing else moved,
       // update the director and let the next rAF draw the transition's first frame. No palette
       // read, no layout measurement and no synchronous WebGL frame inside the commit.
@@ -1283,12 +1487,6 @@ export function WorldScene(props: WorldSceneProps) {
         start();
         return;
       }
-      const nextPalette = palette(input.ambientTint), paletteKey = JSON.stringify(nextPalette);
-      if (!force && key === lastKey && visualKey === lastVisualKey && paletteKey === lastPalette) {
-        // A mutation or transitionend that did not touch the palette needs no resync.
-        paletteDirty = false;
-        return;
-      }
       const appearanceChanged = previousScene !== input.scene || previousMaterial !== input.material;
       const pageChanged = previousPage !== input.page;
       previousPhase = input.phase;
@@ -1297,7 +1495,6 @@ export function WorldScene(props: WorldSceneProps) {
       previousScene = input.scene;
       previousMaterial = input.material;
       lastVisualKey = visualKey;
-      paletteDirty = false;
       const previousTierKind = tier.kind;
       const now = performance.now();
       lastKey = key; stop(); needsSubmission = true; gpuComplete = false;
@@ -1312,8 +1509,12 @@ export function WorldScene(props: WorldSceneProps) {
         tier = selectTier({ webgl2: false, floatTargets: false, effects: "lite", reducedMotion, highContrast });
         director.setInputs(requestedInputs());
         director.snap();
-        introConsumed = true; endIntro(true);
-        lastPalette = paletteKey;
+        // Only a real intro ends here. A calm (static) wordmark already on screen
+        // must survive palette, ambient or visibility updates and leave on its own
+        // clock; a page change or launch is a real reason to fade it early.
+        introConsumed = true;
+        if (pageChanged || phaseStarted) disposeCalmWordmark();
+        if (introPending || introT0 !== null || introTail !== null || getIntroStage().stage !== "off") endIntro(true);
         paletteDirty = false;
         fit();
         publish(director.step(0, now));
@@ -1321,7 +1522,6 @@ export function WorldScene(props: WorldSceneProps) {
         return;
       }
       ensureRenderer();
-      paletteDirty = false;
       tier = selectTier({ webgl2: Boolean(renderer) && !lost, floatTargets: Boolean(renderer?.capabilities.floatTargets), effects, reducedMotion, highContrast });
       for (let index = 0; index < downgrades; index++) tier = nextTier(tier) ?? tier;
       budget = createFrameBudget(16.7);
@@ -1331,20 +1531,22 @@ export function WorldScene(props: WorldSceneProps) {
       director.setInputs(requestedInputs());
       if (drawn === 0) director.snap();
       const activeStage = getIntroStage().stage;
-      if (appearanceChanged || pageChanged || !replayEligible()) {
+      if (appearanceChanged || pageChanged || !introSurfaceEligible()) {
         introConsumed = true;
         if (activeStage !== "off") endIntro(true);
-      } else if (!introEligible()) {
+      } else if (!introCanContinue()) {
         introConsumed = true;
         if (introPending || activeStage !== "off") endIntro(true);
       } else if (!introConsumed && !introPending && introT0 === null && activeStage === "off") {
-        queueIntro();
+        // A paused/custom-background Home is still ineligible to begin the cold
+        // shot; once it has begun, a modal may not end it again.
+        if (introEligible()) queueIntro();
       } else if (!introConsumed && !introPending && introT0 === null && activeStage === "pending") {
-        queueIntro();
+        if (introEligible()) queueIntro();
       }
       try {
         renderer?.setTier(tier);
-        if (paletteKey !== lastPalette) { renderer?.setPalette(nextPalette); lastPalette = paletteKey; }
+        if (renderer) { if (paletteDirty || paletteFinalPending || colourBlending()) syncPalette(); } else paletteDirty = false;
         fit();
         if (launchStarted && permitted() && tier.kind === "animated") renderer?.shock(lastAnchorNdc);
         const needWaitForAnchor = input.page === "home" && !hasMeasuredAnchor && !homeAnchorDeadlineReached;
@@ -1363,8 +1565,9 @@ export function WorldScene(props: WorldSceneProps) {
     }
 
     const ndc = (event: PointerEvent): [number, number] => {
-      const rect = host.getBoundingClientRect();
-      return [(event.clientX - rect.left) / width * 2 - 1, 1 - (event.clientY - rect.top) / height * 2];
+      // Never measure on the pointer path: hostLeft/hostTop/width/height come
+      // from the last layout pass, so a move only does arithmetic.
+      return [(event.clientX - hostLeft) / width * 2 - 1, 1 - (event.clientY - hostTop) / height * 2];
     };
     const move = (event: PointerEvent) => {
       if (!permitted() || tier.kind !== "animated" || !fine?.matches || current.current.page !== "home" || event.pointerType === "touch" || lastFrame.settled) return;
@@ -1415,17 +1618,25 @@ export function WorldScene(props: WorldSceneProps) {
       update();
     });
     mutations.observe(html, { attributes: true, attributeFilter: ["data-theme", "data-effects", "data-high-contrast", "data-reduced-motion", "style", "class"] });
-    // --accent is a registered property that eases over MOTION.duration.slow, so the style
-    // mutation above samples it mid-transition; sample the settled accent once it lands.
-    const accentSettled = (event: TransitionEvent) => {
-      if (event.target === html && event.propertyName === "--accent") {
-        paletteDirty = true;
-        update();
-      }
-    };
-    html.addEventListener("transitionend", accentSettled);
+    // One colour event: a store publish (theme, accent, forced colours, ambient)
+    // invalidates the palette. The world samples the same 450 ms mix and snaps
+    // its renderer to each sample; there is no second computed-style sample.
+    const unsubscribeColour = subscribeColourState(() => {
+      paletteDirty = true;
+      update();
+    });
     const resize = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(resized);
     resize?.observe(host);
+    // A page stage mounts after the outgoing one exits. The world host itself
+    // does not resize then, so observe only stage additions to re-measure the
+    // header calm band; ordinary content mutations are ignored.
+    const pageHost = document.querySelector<HTMLElement>(".vx-app-main");
+    const stageObserver = typeof MutationObserver === "undefined" || !pageHost ? null : new MutationObserver(records => {
+      const mounted = records.some(record => [...record.addedNodes].some(node =>
+        node instanceof Element && (node.matches(".vx-page-stage") || Boolean(node.querySelector(".vx-page-stage")))));
+      if (mounted) scheduleQuietBand();
+    });
+    stageObserver?.observe(pageHost ?? document.body, { childList: true, subtree: true });
     const intersection = typeof IntersectionObserver === "undefined" ? null : new IntersectionObserver(entries => {
       visible = entries.some(entry => entry.isIntersecting); update();
     });
@@ -1474,10 +1685,9 @@ export function WorldScene(props: WorldSceneProps) {
       endIntro(true);
       stop(); runtime.current = null;
       syncPointerBindings(); publishWorldAvailability("unknown");
-      mutations.disconnect(); resize?.disconnect(); intersection?.disconnect();
+      mutations.disconnect(); unsubscribeColour(); resize?.disconnect(); stageObserver?.disconnect(); intersection?.disconnect();
       queries.forEach(value => value?.removeEventListener?.("change", changed));
       document.removeEventListener("visibilitychange", changed);
-      html.removeEventListener("transitionend", accentSettled);
       document.removeEventListener("pointerdown", skipIntro, true);
       document.removeEventListener("keydown", skipIntro, true);
       document.removeEventListener("pointerdown", onUserPointerDown, true);
@@ -1487,16 +1697,17 @@ export function WorldScene(props: WorldSceneProps) {
       window.removeEventListener(WORLD_INTRO_REPLAY_EVENT, replayIntro);
       window.removeEventListener(WORLD_GLYPH_EVENT, onGlyphRequest);
       window.removeEventListener(WORLD_GLYPH_INTERRUPT_EVENT, onGlyphInterrupt);
+      disconnectWorldCapability();
       renderer?.dispose();
     };
   }, []);
-  useEffect(() => runtime.current?.update(), [props.phase, props.fraction, props.starting, props.page, props.scene, props.material, props.paused, props.effects, props.reducedMotion, props.ambientTint, props.homeCommitted, props.scenic]);
+  useEffect(() => runtime.current?.update(), [props.phase, props.fraction, props.starting, props.page, props.station, props.scene, props.material, props.paused, props.effects, props.reducedMotion, props.homeCommitted, props.scenic]);
   // Settings and the tour hide "Replay intro" while the scene is paused, since
   // replayIntro() ignores requests then.
   useEffect(() => publishWorldPaused(Boolean(props.paused)), [props.paused]);
   useEffect(() => () => publishWorldPaused(false), []);
   return <div ref={hostRef} className={["world-scene", props.className].filter(Boolean).join(" ")} aria-hidden="true"
-    data-world-tier="css" data-world-scene="unavailable" data-world-material="solid" data-world-phase={props.phase} data-world-glyph="idle" data-world-front="0" data-world-front-max="165" data-world-cry="0" data-world-thaw="0" data-world-frames="0" data-world-settled="false" data-world-ring-amp="0" data-world-time-scale="1" data-world-active="false" data-world-starting={Boolean(props.starting)} data-world-reveal="hidden" data-motion="reduced" data-paused={Boolean(props.paused)} data-world-wordmark="off" data-world-wordmark-mode="off" data-world-wordmark-phase="done" data-world-wordmark-lit="0" data-world-wordmark-visible="0" data-world-wordmark-landed="0" data-world-wordmark-cells={String(WORDMARK_CELL_COUNT)} data-world-wordmark-tone="lit"
+    data-world-tier="css" data-world-scene="unavailable" data-world-material="solid" data-world-phase={props.phase} data-world-station={props.station ?? (props.page === "home" ? "home" : "content")} data-world-camera="" data-world-morph="0.00" data-world-glyph="idle" data-world-front="0" data-world-front-max="165" data-world-cry="0" data-world-thaw="0" data-world-frames="0" data-world-settled="false" data-world-ring-amp="0" data-world-time-scale="1" data-world-active="false" data-world-starting={Boolean(props.starting)} data-world-reveal="hidden" data-motion="reduced" data-paused={Boolean(props.paused)} data-world-webgl2="unknown" data-world-hardware="unknown" data-world-context-lost="false" data-world-wordmark="off" data-world-wordmark-mode="off" data-world-wordmark-phase="done" data-world-wordmark-lit="0" data-world-wordmark-visible="0" data-world-wordmark-landed="0" data-world-wordmark-cells={String(WORDMARK_CELL_COUNT)} data-world-wordmark-tone="lit"
     data-world-startup="pending" data-world-startup-renderer="pending" data-world-startup-character="pending"
     data-world-startup-dock="pending" data-world-startup-before-fall="false" data-world-startup-degraded="false"
     data-world-startup-at="" data-world-startup-warm="off" data-world-fall-at="" />;

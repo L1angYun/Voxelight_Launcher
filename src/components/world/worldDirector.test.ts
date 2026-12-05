@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import { describe, expect, it } from "vitest";
 import { MOTION } from "../../design/motion";
+import { makeCamera, projectPoint } from "./camera";
 import {
   compressedIntroTime,
   createWorldDirector,
   FRONT_MAX,
   INTRO_FINISH_MS,
+  WORLD_STATION_PARAMS,
   type WorldInputs,
 } from "./worldDirector";
 
@@ -403,6 +405,64 @@ describe("crystal world director", () => {
     expect(horizon).toMatchObject({ eye: [-6, 34, 40], at: [0, 2, -46], exposure: .42, bloom: .4, horizon: -1, runDim: .5, dim: .55 });
     const massif = timeline({ ...initial, scene: "massif", page: "content", material: "solid" }).frame;
     expect(massif).toMatchObject({ eye: [-22, 46, 66], at: [-3, 6, -14], exposure: .42, bloom: .25, runDim: .5, lat: 0 });
+  });
+
+  it("frames each reading station without touching Home and keeps the interest right of the rail", () => {
+    const home = timeline().frame;
+    const homeWithStation = timeline({ ...initial, station: "library" }).frame;
+    expect(homeWithStation.eye).toEqual(home.eye);
+    expect(homeWithStation.at).toEqual(home.at);
+    expect(homeWithStation.fov).toBe(home.fov);
+
+    const content = timeline({ ...initial, page: "content" }).frame;
+    const contentCamera = makeCamera(content.eye, content.at, content.fov, 1440 / 930);
+    const contentInterest = projectPoint(contentCamera, 1440 / 930, [0, 6, -46])?.[0] ?? 0;
+    for (const station of ["library", "discover", "settings"] as const) {
+      const frame = timeline({ ...initial, page: "content", station }).frame;
+      const params = WORLD_STATION_PARAMS[station];
+      expect(frame.eye).toEqual([content.eye[0] + params.eye[0], content.eye[1] + params.eye[1], content.eye[2] + params.eye[2]]);
+      expect(frame.at).toEqual([content.at[0] + params.at[0], content.at[1] + params.at[1], content.at[2] + params.at[2]]);
+      const camera = makeCamera(frame.eye, frame.at, frame.fov, 1440 / 930);
+      const interest = projectPoint(camera, 1440 / 930, [0, 6, -46])?.[0] ?? 0;
+      // NDC -0.12 is the rail edge at 1440 (632 of 1440 px); the terrain centre
+      // must land to its right.
+      expect(interest).toBeGreaterThan(-.12);
+      expect(interest).toBeGreaterThan(contentInterest);
+    }
+    for (const station of ["downloads", "accounts"] as const) {
+      const frame = timeline({ ...initial, page: "content", station }).frame;
+      expect(frame.eye[1]).toBeLessThan(content.eye[1]);
+      expect(Math.abs(frame.eye[1] - frame.at[1])).toBeLessThan(Math.abs(content.eye[1] - content.at[1]));
+    }
+  });
+
+  it("moves between reading stations on the camera alone: no morph burst and no intro replay", () => {
+    const time = timeline({ ...initial, page: "content", station: "library" });
+    time.advance(2);
+    const beforeCamera = [...time.frame.eye];
+    const beforeMorph = { ...time.frame.morph };
+    expect(time.director.step(0, time.now).introActive).toBe(false);
+
+    time.director.setInputs({ ...initial, page: "content", station: "downloads" });
+    const first = time.director.step(0, time.now);
+    // Particle simulation continues on the same field; only the camera target moved.
+    expect(first.morph).toEqual(beforeMorph);
+    expect(first.morph.transit).toBe(0);
+    expect(first.page).toBe("content");
+    expect(first.introActive).toBe(false);
+    expect(first.eye).toEqual(beforeCamera);
+    expect(first.active).toBe(true);
+
+    const near = time.advance(1.25);
+    const target = WORLD_STATION_PARAMS.downloads;
+    expect(near.eye[0]).toBeCloseTo(-6 + target.eye[0], 0);
+    expect(near.eye[1]).toBeCloseTo(34 + target.eye[1], 0);
+    expect(near.eye[2]).toBeCloseTo(40 + target.eye[2], 0);
+    const settled = time.advance(1.5);
+    expect(settled.eye[0]).toBeCloseTo(-6 + target.eye[0], 2);
+    expect(settled.eye[1]).toBeCloseTo(34 + target.eye[1], 2);
+    expect(settled.eye[2]).toBeCloseTo(40 + target.eye[2], 2);
+    expect(settled.active).toBe(false);
   });
 
   it("interrupts composition changes smoothly and releases the same field for morphing", () => {

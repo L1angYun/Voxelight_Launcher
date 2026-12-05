@@ -82,6 +82,7 @@ function glBoundary(options: { float?: boolean; floatComplete?: boolean; timer?:
     },
     uniform2f: (location: { name: string }, x: number, y: number) => vectors.set(location.name, [x, y]),
     uniform3fv: (location: { name: string }, value: Iterable<number>) => vectors.set(location.name, Array.from(value)),
+    uniform4f: (location: { name: string }, x: number, y: number, z: number, w: number) => vectors.set(location.name, [x, y, z, w]),
     activeTexture: (unit: number) => { textureUnit = unit - constant("TEXTURE0"); },
     bindTexture: (_target: number, texture: Handle) => { boundTexture = texture; boundTextures.set(textureUnit, texture); },
     bindFramebuffer: (_target: number, framebuffer: Handle | null) => { boundFramebuffer = framebuffer; },
@@ -547,13 +548,37 @@ describe("WebGL renderer boundary", () => {
     r.dispose(); expect(t.live.size).toBe(0);
   });
 
-  it("aligns sky dots to the 22 px CSS lattice with top-left canvas phase", () => {
+  it("snaps sky dots to an integer device-pixel pitch with a round one-pixel dot", () => {
+    for (const dpr of [1, 1.25, 1.5]) {
+      const t = mount(); const r = t.renderer!;
+      r.resize(800, 600, dpr);
+      r.draw(frame(), 0);
+      expect(t.uniforms.get("uDotPitch")).toBe(Math.round(22 * dpr));
+      expect(t.uniforms.get("uDotR")).toBe(Math.round(2 * dpr) * .5);
+      expect(t.uniforms.get("uDotPx")).toBeUndefined();
+      r.dispose(); expect(t.live.size).toBe(0);
+    }
     const t = mount({ float: true }); const r = t.renderer!;
     r.resize(1440, 930, 1.5);
     r.draw(frame(), .016);
     const scale = t.canvas.width / 1440;
-    expect(t.uniforms.get("uDotPx")).toBeCloseTo(22 * scale, 6);
+    expect(t.uniforms.get("uDotPitch")).toBe(Math.round(22 * scale));
     expect(t.uniforms.get("uCanvasH")).toBe(t.canvas.height);
+    r.dispose(); expect(t.live.size).toBe(0);
+  });
+
+  it("passes the measured page-header calm band to the sky in device pixels", () => {
+    const t = mount({ float: true }); const r = t.renderer!;
+    r.resize(1440, 930, 1.5);
+    r.setQuietBand({ x: 112, y: 106, width: 1216, height: 66 });
+    r.draw(frame(), .016);
+    const scaleX = t.canvas.width / 1440, scaleY = t.canvas.height / 930;
+    expect(t.vectors.get("uQuietBand")).toEqual([112 * scaleX, 106 * scaleY, 1328 * scaleX, 172 * scaleY]);
+    t.wait("CONDITION_SATISFIED");
+    expect(r.pollFrameComplete()).toBe(true);
+    r.setQuietBand(null);
+    r.draw(frame(), .016);
+    expect(t.vectors.get("uQuietBand")).toEqual([0, 0, 0, 0]);
     r.dispose(); expect(t.live.size).toBe(0);
   });
 

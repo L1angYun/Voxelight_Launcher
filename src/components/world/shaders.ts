@@ -386,14 +386,33 @@ precision highp float;
 in vec2 vUv;
 out vec4 o;
 uniform vec3 uHaze, uInk, uPoint;
-uniform float uHorizon, uDots, uDotPx, uCanvasH, uLight;
+uniform float uHorizon, uDots, uDotPitch, uDotR, uCanvasH, uLight;
+uniform vec4 uQuietBand;
 void main() {
   float t = smoothstep(0., .5, vUv.y - uHorizon);
   float fogT = pow(t, .55);
   vec3 c = mix(uHaze, uInk, fogT);
   float a = mix(mix(.38, .28, uLight), .06, fogT);
-  vec2 g = fract(vec2(gl_FragCoord.x, uCanvasH - gl_FragCoord.y) / uDotPx) - .5;
-  float d = (1. - smoothstep(.07, .13, length(g))) * .2 * uDots * smoothstep(0., .2, vUv.y - .38);
+  // Integer device-pixel pitch and a round dot; the edge is one device pixel
+  // wide (the .5 radius margin), so DPR 1.25/1.5/2 keeps every dot round and
+  // crisp instead of a fractional-cell diamond.
+  vec2 p = vec2(gl_FragCoord.x, uCanvasH - gl_FragCoord.y);
+  float pitch = max(uDotPitch, 1.);
+  vec2 centre = (floor(p / pitch) + .5) * pitch;
+  float dotMask = 1. - smoothstep(uDotR - .5, uDotR + .5, length(p - centre));
+  // The page header is the calm band: every dot inside stays at 35% ink. The
+  // fade runs outward from the measured rectangle, so the band edge never
+  // brightens a dot that sits under the heading.
+  float quiet = 1.;
+  if (uQuietBand.z > uQuietBand.x && uQuietBand.w > uQuietBand.y) {
+    float feather = 8.;
+    float qx = smoothstep(uQuietBand.x - feather, uQuietBand.x, p.x)
+      * (1. - smoothstep(uQuietBand.z, uQuietBand.z + feather, p.x));
+    float qy = smoothstep(uQuietBand.y - feather, uQuietBand.y, p.y)
+      * (1. - smoothstep(uQuietBand.w, uQuietBand.w + feather, p.y));
+    quiet = mix(1., .35, qx * qy);
+  }
+  float d = dotMask * .2 * uDots * quiet * smoothstep(0., .2, vUv.y - .38);
   vec3 premul = c * a;
   float outA = clamp(a + d * (1. - a), 0., 1.);
   vec3 outRgb = mix(premul + uPoint * d, premul * (1. - d) + uPoint * d, uLight);
