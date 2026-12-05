@@ -1,8 +1,11 @@
 {
   "title": "Players",
-  "subtitle": "Accounts, online appearance, and local previews.",
+  "subtitle": "Accounts and skin workshop.",
   "listTitle": "Accounts",
   "addAccount": "Add account",
+  "addShort": "Add",
+  "noSelection": "No account selected",
+  "previewLocally": "Preview a skin locally without signing in.",
   "status": {
     "profileUnavailable": "Appearance unavailable",
     "sessionUnverified": "Session not verified"
@@ -37,7 +40,8 @@
     "refresh": "Refresh {{name}} session",
     "remove": "Remove {{name}}",
     "retryAppearance": "Retry appearance",
-    "retryDefault": "Retry default character"
+    "retryDefault": "Retry default character",
+    "signInAgain": "Sign in again"
   },
   "confirmRemoveTitle": "Remove {{name}}?",
   "confirmRemoveAction": "Remove",
@@ -59,7 +63,13 @@
     "deviceInstruction": "Enter this code on Microsoft's official page:",
     "openVerification": "Open Microsoft authorization",
     "waiting": "Waiting for authorization. {{minutes}}:{{seconds}} remaining; polling every {{interval}}s.",
-    "cancel": "Cancel authorization"
+    "cancel": "Cancel authorization",
+    "copyCode": "Copy code",
+    "steps": {
+      "app": "Choose the app that signs you in; the built-in app needs no setup.",
+      "code": "Start the sign-in and copy the one-time code.",
+      "approve": "Approve the code on Microsoft's page; the account is added automatically."
+    }
   },
   "offline": {
     "description": "Use local games and servers that allow offline identities. Online-mode servers still require a licensed account.",
@@ -85,9 +95,9 @@
     "upload": "Upload skin",
     "droppedSkinReady": "Dropped skin preview: {{name}}",
     "uploadDroppedSkin": "Upload to Microsoft account",
-    "reset": "Reset skin",
+    "reset": "Restore default skin",
     "cape": "Cape",
-    "noCape": "Hide cape",
+    "noCape": "None",
     "noCapes": "No capes are available for this account.",
     "authlibReadonly": "Appearance is read-only here. Manage this player's skin on its Authlib service."
   },
@@ -97,7 +107,7 @@
     "local": "Local preview",
     "canvasLabel": "Interactive Minecraft character preview",
     "unavailable": "The 3D preview is unavailable. Retry or use another preview source.",
-    "loading": "Loading account appearance…",
+    "loading": "Loading appearance…",
     "noAccountSkin": "No account skin is available",
     "localNotice": "Local preview only. It does not change your account.",
     "accountNotice": "Shown from your online account. Changes below require an explicit action.",
@@ -113,14 +123,17 @@
     "urlSource": "Online URL skin"
   },
   "lighting": {
-    "celadon": "Celadon dawn",
-    "glaze": "Glaze cool",
-    "hearth": "Hearth amber"
+    "celadon": "Celadon",
+    "glaze": "Glaze",
+    "hearth": "Hearth",
+    "celadonLong": "Celadon dawn",
+    "glazeLong": "Glaze cool",
+    "hearthLong": "Hearth amber"
   },
   "model": {
     "auto": "Automatic",
-    "classic": "Classic (wide arms)",
-    "slim": "Slim (narrow arms)"
+    "classic": "Classic",
+    "slim": "Slim"
   },
   "animation": {
     "idle": "Idle",
@@ -151,7 +164,8 @@
     "skinReset": "Microsoft skin reset to default.",
     "capeShown": "Cape changed.",
     "capeHidden": "Cape hidden.",
-    "defaultSaved": "Default preview character saved."
+    "defaultSaved": "Default preview character saved.",
+    "codeCopied": "Code copied."
   },
   "errors": {
     "preview": {

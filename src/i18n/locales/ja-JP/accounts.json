@@ -1,8 +1,11 @@
 {
   "title": "プレイヤー",
-  "subtitle": "アカウント、オンライン外観、ローカルプレビューを管理します。",
+  "subtitle": "アカウントとスキンのワークショップ。",
   "listTitle": "アカウント",
   "addAccount": "アカウントを追加",
+  "addShort": "追加",
+  "noSelection": "アカウントが選択されていません",
+  "previewLocally": "サインインせずにローカルでスキンをプレビューできます。",
   "status": {
     "profileUnavailable": "外観を利用できません",
     "sessionUnverified": "セッションを確認できません"
@@ -37,7 +40,8 @@
     "refresh": "{{name}} のセッションを更新",
     "remove": "{{name}} を削除",
     "retryAppearance": "外観を再取得",
-    "retryDefault": "デフォルトキャラクターを再試行"
+    "retryDefault": "デフォルトキャラクターを再試行",
+    "signInAgain": "もう一度サインイン"
   },
   "confirmRemoveTitle": "{{name}} を削除しますか？",
   "confirmRemoveAction": "削除",
@@ -59,7 +63,13 @@
     "deviceInstruction": "Microsoft 公式ページで次のコードを入力してください：",
     "openVerification": "Microsoft 認証ページを開く",
     "waiting": "認証を待機しています。残り {{minutes}}:{{seconds}}。{{interval}} 秒ごとに確認します。",
-    "cancel": "認証をキャンセル"
+    "cancel": "認証をキャンセル",
+    "copyCode": "コードをコピー",
+    "steps": {
+      "app": "サインインに使う Microsoft アプリを選びます。内蔵アプリは設定不要です。",
+      "code": "サインインを開始し、ワンタイムコードをコピーします。",
+      "approve": "Microsoft のページでコードを承認すると、アカウントが自動的に追加されます。"
+    }
   },
   "offline": {
     "description": "ローカルプレイやオフライン認証を許可するサーバーで使用します。オンラインモードのサーバーでは正規アカウントが必要です。",
@@ -87,7 +97,7 @@
     "uploadDroppedSkin": "Microsoft アカウントにアップロード",
     "reset": "スキンをリセット",
     "cape": "マント",
-    "noCape": "マントを非表示",
+    "noCape": "なし",
     "noCapes": "このアカウントで利用できるマントはありません。",
     "authlibReadonly": "ここでは外観は読み取り専用です。スキンの変更はご利用の Authlib サービスで行ってください。"
   },
@@ -97,7 +107,7 @@
     "local": "ローカルプレビュー",
     "canvasLabel": "操作可能な Minecraft キャラクタープレビュー",
     "unavailable": "3D プレビューを利用できません。再試行するか別のプレビュー元を選んでください。",
-    "loading": "アカウントの外観を読み込み中…",
+    "loading": "外観を読み込み中…",
     "noAccountSkin": "アカウントのスキンを取得できません",
     "localNotice": "ローカルプレビュー専用です。アカウントは変更されません。",
     "accountNotice": "オンラインアカウントの外観です。下の操作を実行した場合のみ変更されます。",
@@ -113,14 +123,17 @@
     "urlSource": "オンライン URL スキン"
   },
   "lighting": {
-    "celadon": "天青の朝光",
-    "glaze": "瑠璃の冷光",
-    "hearth": "焚き火の暖金"
+    "celadon": "天青",
+    "glaze": "瑠璃",
+    "hearth": "焚き火",
+    "celadonLong": "天青の朝光",
+    "glazeLong": "瑠璃の冷光",
+    "hearthLong": "焚き火の暖金"
   },
   "model": {
     "auto": "自動",
-    "classic": "クラシック（標準腕）",
-    "slim": "スリム（細い腕）"
+    "classic": "クラシック",
+    "slim": "スリム"
   },
   "animation": {
     "idle": "待機",
@@ -151,7 +164,8 @@
     "skinReset": "Microsoft スキンをデフォルトに戻しました。",
     "capeShown": "マントを変更しました。",
     "capeHidden": "マントを非表示にしました。",
-    "defaultSaved": "デフォルトプレビューキャラクターを保存しました。"
+    "defaultSaved": "デフォルトプレビューキャラクターを保存しました。",
+    "codeCopied": "コードをコピーしました。"
   },
   "errors": {
     "preview": {

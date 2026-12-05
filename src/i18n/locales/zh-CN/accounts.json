@@ -1,8 +1,11 @@
 {
   "title": "角色",
-  "subtitle": "管理账号、线上外观与本地预览。",
+  "subtitle": "账号与皮肤工坊。",
   "listTitle": "账号",
   "addAccount": "添加账号",
+  "addShort": "添加",
+  "noSelection": "未选择账号",
+  "previewLocally": "无需登录即可在本地预览皮肤。",
   "status": {
     "profileUnavailable": "外观暂不可用",
     "sessionUnverified": "会话未验证"
@@ -37,7 +40,8 @@
     "refresh": "刷新 {{name}} 的会话",
     "remove": "移除 {{name}}",
     "retryAppearance": "重试账号外观",
-    "retryDefault": "重试默认角色"
+    "retryDefault": "重试默认角色",
+    "signInAgain": "重新登录"
   },
   "confirmRemoveTitle": "移除账号 {{name}}？",
   "confirmRemoveAction": "移除",
@@ -59,7 +63,13 @@
     "deviceInstruction": "在 Microsoft 官方页面输入以下代码：",
     "openVerification": "打开 Microsoft 授权页面",
     "waiting": "正在等待授权，剩余 {{minutes}}:{{seconds}}，每 {{interval}} 秒检查一次。",
-    "cancel": "取消此次授权"
+    "cancel": "取消此次授权",
+    "copyCode": "复制代码",
+    "steps": {
+      "app": "选择用于登录的 Microsoft 应用；使用内置应用无需配置。",
+      "code": "开始登录并复制一次性代码。",
+      "approve": "在 Microsoft 页面批准代码，账号会自动添加。"
+    }
   },
   "offline": {
     "description": "用于本地游戏和允许离线身份的服务器；正版验证服务器仍需要拥有游戏的账号。",
@@ -87,7 +97,7 @@
     "uploadDroppedSkin": "上传至微软账号",
     "reset": "恢复默认皮肤",
     "cape": "正版披风",
-    "noCape": "不显示披风",
+    "noCape": "无",
     "noCapes": "此账号没有可用披风。",
     "authlibReadonly": "此处仅显示第三方角色外观，修改皮肤请前往对应认证服务。"
   },
@@ -97,7 +107,7 @@
     "local": "本地预览",
     "canvasLabel": "可交互的 Minecraft 角色预览",
     "unavailable": "3D 预览暂不可用，请重试或更换预览来源。",
-    "loading": "正在读取账号外观…",
+    "loading": "正在读取外观…",
     "noAccountSkin": "尚未取得当前账号的皮肤",
     "localNotice": "仅用于本地预览，不会修改账号外观。",
     "accountNotice": "来自线上账号，只有明确执行操作才会更改。",
@@ -113,14 +123,17 @@
     "urlSource": "在线 URL 皮肤"
   },
   "lighting": {
-    "celadon": "天青晨光",
-    "glaze": "琉璃冷调",
-    "hearth": "篝火暖金"
+    "celadon": "天青",
+    "glaze": "琉璃",
+    "hearth": "篝火",
+    "celadonLong": "天青晨光",
+    "glazeLong": "琉璃冷调",
+    "hearthLong": "篝火暖金"
   },
   "model": {
     "auto": "自动识别",
-    "classic": "经典（宽臂）",
-    "slim": "纤细（细臂）"
+    "classic": "经典",
+    "slim": "纤细"
   },
   "animation": {
     "idle": "待机",
@@ -151,7 +164,8 @@
     "skinReset": "已恢复默认正版皮肤。",
     "capeShown": "披风已切换。",
     "capeHidden": "披风已隐藏。",
-    "defaultSaved": "默认预览角色已保存。"
+    "defaultSaved": "默认预览角色已保存。",
+    "codeCopied": "代码已复制。"
   },
   "errors": {
     "preview": {

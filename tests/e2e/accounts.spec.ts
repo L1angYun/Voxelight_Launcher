@@ -1,6 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
 import { installLauncherFixture } from "./fixtures";
-import { selectValue } from "./select-helpers";
 
 const device = {
   sessionId: "device-e2e-fixture",
@@ -58,11 +57,122 @@ async function openAccounts(page: Page) {
   await expect(page.getByRole("heading", { name: "角色", exact: true })).toBeVisible();
 }
 
+test("workshop stage is 560 at 1440 and 380 at 1050 with one solid primary per mode", async ({ page }) => {
+  await installLauncherFixture(page);
+  await page.setViewportSize({ width: 1440, height: 930 });
+  await openAccounts(page);
+  const stage = page.locator(".vx-appearance-preview");
+  await expect(stage).toHaveCSS("width", "560px");
+  await expect(stage).toHaveCSS("height", "560px");
+  await expect(page.locator(".vx-accounts-workspace .vx-button--primary")).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "上传正版皮肤", exact: true })).toHaveClass(/vx-button--primary/);
+  await expect(page.locator(".vx-accounts-main").getByText("CyanFixture", { exact: true })).toHaveCount(1);
+  await expect(page.locator(".vx-skin-pedestal")).toHaveAttribute("data-rotating", "true");
+
+  const tools = page.locator(".vx-appearance-stage-tools");
+  await expect(tools).toBeVisible();
+  const rotate = page.getByRole("button", { name: "自动旋转", exact: true });
+  await expect(rotate).toHaveAttribute("aria-pressed", "true");
+  await rotate.click();
+  await expect(rotate).toHaveAttribute("aria-pressed", "false");
+  await expect(rotate).toHaveClass(/vx-button/);
+
+  await page.getByRole("button", { name: "本地预览", exact: true }).click();
+  await expect(page.locator(".vx-accounts-workspace .vx-button--primary")).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "导入 PNG", exact: true }).first()).toHaveClass(/vx-button--primary/);
+  await expect(tools).toBeVisible();
+
+  await page.setViewportSize({ width: 1050, height: 720 });
+  await expect(stage).toHaveCSS("width", "380px");
+  await expect(stage).toHaveCSS("height", "380px");
+  const pedestal = await page.locator(".vx-skin-pedestal__svg").boundingBox();
+  expect(Math.abs((pedestal?.width ?? 0) - 180)).toBeLessThanOrEqual(2);
+});
+
+test("the empty workshop keeps exactly one solid primary and a neutral stage", async ({ page }) => {
+  await installLauncherFixture(page, { noAccount: true });
+  await openAccounts(page);
+  await expect(page.locator(".vx-accounts-workspace .vx-button--primary")).toHaveCount(1);
+  const primary = page.locator(".vx-accounts-workspace .vx-button--primary");
+  await expect(primary).toHaveText("添加账号");
+  await expect(page.locator(".vx-accounts-main")).toContainText("未选择账号");
+  await expect(page.locator(".vx-accounts-main")).toContainText("无需登录即可在本地预览皮肤。");
+  await expect(page.locator(".vx-accounts-main .vx-accounts-mode")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "导入 PNG", exact: true }).first()).toHaveClass(/vx-button--secondary/);
+});
+
+test("Lite keeps the pedestal visible but static and freezes the character", async ({ page }) => {
+  await installLauncherFixture(page, { effects: "lite" });
+  await openAccounts(page);
+  await expect(page.locator(".vx-skin-pedestal")).toBeVisible();
+  await expect(page.locator(".vx-skin-pedestal")).toHaveAttribute("data-rotating", "false");
+  await expect(page.locator(".vx-appearance-preview .vx-character-canvas")).toHaveAttribute("data-character-frozen", "true", { timeout: 10000 });
+  await expect(page.getByRole("button", { name: "自动旋转", exact: true })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "重置视角", exact: true })).toBeDisabled();
+});
+
+test("high contrast keeps a single 1 px pedestal ellipse", async ({ page }) => {
+  await page.emulateMedia({ contrast: "more" });
+  await installLauncherFixture(page);
+  await openAccounts(page);
+  await expect(page.locator("html")).toHaveAttribute("data-high-contrast", "true");
+  const pedestal = page.locator(".vx-skin-pedestal");
+  await expect(pedestal).toBeVisible();
+  const state = await pedestal.evaluate((element) => {
+    const ring = element.querySelector<SVGElement>(".vx-skin-pedestal__ring")!;
+    const glow = element.querySelector<SVGElement>(".vx-skin-pedestal__glow")!;
+    const dots = element.querySelector<SVGElement>(".vx-skin-pedestal__dots")!;
+    const style = getComputedStyle(ring);
+    return { strokeWidth: style.strokeWidth, opacity: style.opacity, display: style.display,
+      glow: getComputedStyle(glow).display, dots: getComputedStyle(dots).display };
+  });
+  expect(Number.parseFloat(state.strokeWidth)).toBe(1);
+  expect(state.opacity).toBe("1");
+  expect(state.display).not.toBe("none");
+  expect(state.glow).toBe("none");
+  expect(state.dots).toBe("none");
+});
+
+test("profile loading never claims the account has no capes", async ({ page }) => {
+  await installLauncherFixture(page, { profileDelay: 6000 });
+  await openAccounts(page);
+  await expect(page.getByText("正在读取外观…", { exact: true })).toBeVisible();
+  await expect(page.getByText("此账号没有可用披风。", { exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "上传正版皮肤", exact: true })).toBeDisabled();
+  await expect(page.locator(".vx-cape-field")).toHaveAttribute("disabled", "");
+});
+
+test("every login action stays in the dialog footer", async ({ page }) => {
+  await installLauncherFixture(page);
+  await mockAccountCommands(page);
+  await openAccounts(page);
+  await page.getByRole("button", { name: "添加账号", exact: true }).click();
+  const dialog = page.locator(".vx-login-dialog[open]");
+  await expect(dialog.locator(".vx-dialog__footer .vx-button--primary")).toBeVisible();
+  await expect(dialog.locator(".vx-dialog__body .vx-button--primary")).toHaveCount(0);
+
+  await dialog.getByRole("tab", { name: "离线账号", exact: true }).click();
+  await expect(dialog.locator(".vx-dialog__footer .vx-button--primary")).toHaveText("添加离线账号");
+  await expect(dialog.locator(".vx-dialog__body .vx-button--primary")).toHaveCount(0);
+
+  await dialog.getByRole("tab", { name: "第三方认证", exact: true }).click();
+  await expect(dialog.locator(".vx-dialog__footer .vx-button--primary")).toHaveText("登录第三方账号");
+  await expect(dialog.locator(".vx-dialog__body .vx-button--primary")).toHaveCount(0);
+
+  await dialog.getByRole("tab", { name: "Microsoft", exact: true }).click();
+  await dialog.getByRole("textbox", { name: "本项目的 Microsoft Client ID" }).fill("fixture-client-id");
+  await dialog.getByRole("button", { name: "开始 Microsoft 登录", exact: true }).click();
+  await expect(dialog.locator(".vx-dialog__footer .vx-button--primary")).toHaveText("打开 Microsoft 授权页面");
+});
+
 test("offline creation and account selection keep the existing IPC flow", async ({ page }) => {
   await installLauncherFixture(page);
   await mockAccountCommands(page);
   await openAccounts(page);
-  await page.getByRole("button", { name: "选择 AmberFixture", exact: true }).click();
+  // LAYOUT-beta5 §3.7 "Accounts rail" (line 346): account rows are RailList
+  // listbox options; scope to the Players page shell, not the whole document.
+  const accountsPage = page.locator(".vx-accounts-page");
+  await accountsPage.getByRole("option", { name: "选择 AmberFixture", exact: true }).click();
   await page.getByRole("button", { name: "添加账号", exact: true }).click();
   await page.getByRole("tab", { name: "离线账号", exact: true }).click();
   await page.getByRole("textbox", { name: "角色名称", exact: true }).fill("Fixture_Player");
@@ -112,7 +222,16 @@ test("online skin, reset and cape changes happen only after explicit actions", a
   await page.getByRole("button", { name: "上传正版皮肤", exact: true }).click();
   await expect(page.getByText("正版皮肤已更新。", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "恢复默认皮肤", exact: true }).click();
-  await selectValue(page, "正版披风", "");
+  // The reset reports its status while the wardrobe is still disabled and
+  // re-enables it only after the reload; wait for both before the next change.
+  await expect(page.getByText("已恢复默认正版皮肤。", { exact: true })).toBeVisible();
+  const capeField = page.locator(".vx-accounts-page .vx-cape-field");
+  await expect(capeField).not.toHaveAttribute("disabled", "");
+  // LAYOUT-beta5 §3.7 "Controls" (line 351): the cape grid is a row of
+  // 72×96 pressable tiles around a visually hidden radio. Press the tile
+  // label (the visible control), not the clipped 1 px input inside it.
+  const noCape = capeField.getByRole("radio", { name: "无", exact: true });
+  await noCape.locator("..").click();
   await expect(page.getByText("披风已隐藏。", { exact: true })).toBeVisible();
   calls = await internals(page);
   expect(calls.some((call) => call.name === "choose_launcher_path" && call.args?.purpose === "skin")).toBe(true);
@@ -164,7 +283,7 @@ test("local URL preview renders without calling an online-account mutation", asy
   await page.route("https://example.invalid/skin.png", async (route) => {
     await route.fulfill({ contentType: "image/png", body: Buffer.from(skin.split(",")[1], "base64") });
   });
-  await page.getByRole("tab", { name: "本地预览", exact: true }).click();
+  await page.getByRole("button", { name: "本地预览", exact: true }).click();
   await page.getByRole("textbox", { name: "在线皮肤 URL", exact: true }).fill("https://example.invalid/skin.png");
   await page.getByRole("button", { name: "加载网址", exact: true }).click();
   await expect(page.locator(".vx-character-canvas")).toHaveAttribute("data-character-state", "ready");

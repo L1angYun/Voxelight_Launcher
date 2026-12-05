@@ -5,6 +5,8 @@ import { AccountList } from "./AccountList";
 import { AppearancePanel } from "./AppearancePanel";
 import { LoginDialog } from "./LoginDialog";
 import { PageShell, PageHeader } from "../../components/ui/PageShell";
+import { Workspace } from "../../components/ui/Workspace";
+import { accountSessionUnverified } from "./utils";
 import "./accounts.css";
 
 export function AccountsPage() {
@@ -33,10 +35,12 @@ export function AccountsPage() {
     });
   }
 
+  const sessionUnverified = Boolean(activeAccount && accountSessionUnverified(activeAccount, unverified));
+
   return (
     <PageShell className="vx-accounts-page">
       <PageHeader title={t("accounts:title")} description={t("accounts:subtitle")} />
-      <div className="vx-accounts-layout vx-workspace">
+      <Workspace className="vx-accounts-workspace">
         <AccountList
           accounts={data.accounts}
           activeAccount={activeAccount}
@@ -51,9 +55,12 @@ export function AccountsPage() {
           appearance={accountAppearance}
           config={config}
           versionId={selectedVersionId || undefined}
+          hasAccounts={data.accounts.length > 0}
+          sessionUnverified={sessionUnverified}
+          onSignInAgain={() => setLoginOpen(true)}
           onChanged={reload}
         />
-      </div>
+      </Workspace>
       <LoginDialog open={loginOpen} onOpenChange={setLoginOpen} config={config}
         builtinClientId={data.capabilities.microsoftBuiltinClientId === true} onChanged={reload}
         onSignedIn={(accountId) => markUnverified(accountId, false)} />

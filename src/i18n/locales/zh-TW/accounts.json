@@ -1,8 +1,11 @@
 {
   "title": "角色",
-  "subtitle": "管理帳號、線上外觀與本機預覽。",
+  "subtitle": "帳號與造型工坊。",
   "listTitle": "帳號",
   "addAccount": "新增帳號",
+  "addShort": "新增",
+  "noSelection": "未選擇帳號",
+  "previewLocally": "無需登入即可在本機預覽造型。",
   "status": {
     "profileUnavailable": "外觀暫時無法使用",
     "sessionUnverified": "工作階段未驗證"
@@ -37,7 +40,8 @@
     "refresh": "重新整理 {{name}} 的工作階段",
     "remove": "移除 {{name}}",
     "retryAppearance": "重試帳號外觀",
-    "retryDefault": "重試預設角色"
+    "retryDefault": "重試預設角色",
+    "signInAgain": "重新登入"
   },
   "confirmRemoveTitle": "移除帳號 {{name}}？",
   "confirmRemoveAction": "移除",
@@ -59,7 +63,13 @@
     "deviceInstruction": "在 Microsoft 官方頁面輸入以下代碼：",
     "openVerification": "開啟 Microsoft 授權頁面",
     "waiting": "正在等待授權，剩餘 {{minutes}}:{{seconds}}，每 {{interval}} 秒檢查一次。",
-    "cancel": "取消此次授權"
+    "cancel": "取消此次授權",
+    "copyCode": "複製代碼",
+    "steps": {
+      "app": "選擇用於登入的 Microsoft 應用程式；使用內建應用程式無需設定。",
+      "code": "開始登入並複製一次性代碼。",
+      "approve": "在 Microsoft 頁面核准代碼，帳號會自動新增。"
+    }
   },
   "offline": {
     "description": "用於本機遊戲及允許離線身分的伺服器；正版驗證伺服器仍需要擁有遊戲的帳號。",
@@ -87,7 +97,7 @@
     "uploadDroppedSkin": "上傳至 Microsoft 帳號",
     "reset": "還原預設造型",
     "cape": "正版披風",
-    "noCape": "不顯示披風",
+    "noCape": "無",
     "noCapes": "此帳號沒有可用披風。",
     "authlibReadonly": "此處僅顯示第三方角色外觀，修改造型請前往對應認證服務。"
   },
@@ -97,7 +107,7 @@
     "local": "本機預覽",
     "canvasLabel": "可互動的 Minecraft 角色預覽",
     "unavailable": "3D 預覽暫時無法使用，請重試或更換預覽來源。",
-    "loading": "正在讀取帳號外觀…",
+    "loading": "正在讀取外觀…",
     "noAccountSkin": "尚未取得目前帳號的造型",
     "localNotice": "僅供本機預覽，不會修改帳號外觀。",
     "accountNotice": "來自線上帳號，只有明確執行操作才會變更。",
@@ -113,14 +123,17 @@
     "urlSource": "線上 URL 造型"
   },
   "lighting": {
-    "celadon": "天青晨光",
-    "glaze": "琉璃冷調",
-    "hearth": "篝火暖金"
+    "celadon": "天青",
+    "glaze": "琉璃",
+    "hearth": "篝火",
+    "celadonLong": "天青晨光",
+    "glazeLong": "琉璃冷調",
+    "hearthLong": "篝火暖金"
   },
   "model": {
     "auto": "自動辨識",
-    "classic": "經典（寬臂）",
-    "slim": "纖細（細臂）"
+    "classic": "經典",
+    "slim": "纖細"
   },
   "animation": {
     "idle": "待機",
@@ -151,7 +164,8 @@
     "skinReset": "已還原預設正版造型。",
     "capeShown": "披風已切換。",
     "capeHidden": "披風已隱藏。",
-    "defaultSaved": "預設預覽角色已儲存。"
+    "defaultSaved": "預設預覽角色已儲存。",
+    "codeCopied": "代碼已複製。"
   },
   "errors": {
     "preview": {

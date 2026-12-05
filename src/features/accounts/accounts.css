@@ -1,142 +1,940 @@
 @layer features {
-.vx-account-list, .vx-appearance-panel { min-width: 0; }
-.vx-account-section-heading { display: flex; align-items: flex-end; justify-content: space-between; flex-wrap: wrap; gap: var(--space-3); min-height: var(--row-md); margin-bottom: var(--space-5); padding-bottom: var(--space-3); border-bottom: var(--rule); box-sizing: content-box; }
-.vx-account-section-heading h2 { margin: 0; font: var(--type-section); }
-.vx-account-list__items { display: grid; gap: var(--space-1); margin: 0; padding: 0; list-style: none; }
-.vx-account-row { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--space-2); min-width: 0; min-height: var(--row-lg); padding: var(--space-1) var(--space-2); border-radius: var(--radius-sm); border: 1px solid transparent; }
-.vx-account-row[data-selected="true"] { background: var(--fill-selected); border-color: transparent; color: var(--text-primary); border-radius: var(--radius-sm); }
-.vx-account-choice { align-self: stretch; width: 100%; display: flex; align-items: center; gap: var(--space-3); min-width: 0; padding: 0; text-align: left; }
-.vx-account-choice:disabled { cursor: default; }
-.vx-account-choice > svg { flex-shrink: 0; color: var(--text-primary); margin-left: auto; }
-.vx-account-row__identity { flex: 1; min-width: 0; }
-.vx-account-row__identity strong, .vx-account-row__identity small, .vx-account-row__warning { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.vx-account-row__identity strong { font-size: var(--text-body); font-weight: var(--weight-strong); }
-.vx-account-row__identity small { margin-top: var(--space-half); color: var(--text-secondary); font-size: var(--text-caption); }
-/* The warning may wrap in the narrow column: a cut-off warning says nothing. */
-.vx-account-row__identity .vx-account-row__warning { display: flex; align-items: flex-start; gap: var(--space-1); color: var(--warning); white-space: normal; line-height: var(--lh-caption); }
-.vx-account-row__warning svg { flex: 0 0 auto; margin-top: var(--space-half); }
-.vx-account-row__warning span { min-width: 0; overflow-wrap: anywhere; }
-.vx-account-row__actions { display: flex; justify-content: flex-end; gap: var(--space-1); }
-.vx-appearance-workspace { display: grid; grid-template-columns: minmax(220px, .95fr) minmax(250px, 1.05fr); align-items: start; gap: var(--space-5); }
-.vx-appearance-stage, .vx-appearance-wardrobe { min-width: 0; }
-.vx-appearance-preview { overflow: hidden; }
-.vx-appearance-preview__viewport { position: relative; isolation: isolate; }
-/* Soft contact shadow under the feet. The default camera frames the feet about
-   14% of the stage height above its bottom edge at every stage height, so the
-   ellipse centres there and the model hides its upper half. The light scrim is
-   a pale veil, so the light theme takes its subtle ink instead. */
+/* Players: one accounts rail and one skin workshop. The stage is the only
+   hero (560 at reading width, 380 at 1050); the controls share its top edge.
+   All layout values are feature-local custom properties; surfaces, radii and
+   motion stay on the shared tokens. */
+.vx-accounts-page {
+  --accounts-stage-size: calc(var(--space-8) * 8 + var(--space-7));
+  --accounts-pedestal-width: 220px;
+  --accounts-cape-width: calc(var(--space-8) + var(--space-2));
+  --accounts-cape-height: calc(var(--space-8) + var(--space-6));
+}
+
+.vx-accounts-workspace {
+  container-type: inline-size;
+  min-width: 0;
+}
+
+.vx-accounts-main {
+  display: grid;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+/* Below 1140 the workspace main column can no longer hold a 560 stage plus a
+   usable controls panel (the cape grid is 232 wide inside two insets). */
+@container (max-width: 1140px) {
+  .vx-accounts-main {
+    --accounts-stage-size: calc(var(--space-8) * 6 - var(--space-1));
+    --accounts-pedestal-width: 180px;
+  }
+}
+
+/* --- accounts rail ------------------------------------------------------ */
+.vx-accounts-rail {
+  min-width: 0;
+}
+
+.vx-accounts-head {
+  padding: var(--space-2) var(--space-2) var(--space-3);
+}
+
+.vx-accounts-head .vx-section-heading {
+  margin-block-end: 0;
+}
+
+/* Title owns the first track and wraps there; the 32 px Add button keeps the
+   first line, so a long locale never pushes it onto a second band. */
+.vx-accounts-head .vx-section-heading__row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  column-gap: var(--space-2);
+}
+
+.vx-accounts-head .vx-section-heading__title-group {
+  padding-block-start: var(--space-half);
+}
+
+.vx-accounts-head .vx-section-heading__actions {
+  margin-inline-start: 0;
+}
+
+.vx-account-row .vx-rail-list__button {
+  gap: var(--space-2);
+  padding-inline: var(--space-2);
+  min-block-size: var(--row-lg);
+}
+
+.vx-account-row .vx-rail-list__icon {
+  inline-size: var(--glyph-md);
+  block-size: var(--glyph-md);
+}
+
+.vx-account-row__meta {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.vx-account-row__meta > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The warning may wrap: a cut-off warning says nothing. */
+.vx-account-row__warning {
+  align-items: flex-start;
+  color: var(--warning);
+  white-space: normal;
+}
+
+.vx-account-row__warning > span {
+  overflow: visible;
+  line-height: var(--lh-caption);
+  overflow-wrap: anywhere;
+}
+
+.vx-account-row__warning .vx-status-mark {
+  flex: 0 0 auto;
+  margin-block-start: var(--space-half);
+}
+
+.vx-account-list__feedback.vx-notice {
+  margin: var(--space-2);
+}
+
+p.vx-account-list__feedback {
+  margin: var(--space-2) var(--space-2) 0;
+  color: var(--text-secondary);
+  font: var(--type-meta);
+}
+
+.vx-account-list .vx-empty--inline {
+  padding-inline: var(--space-2);
+}
+
+/* --- identity and mode -------------------------------------------------- */
+.vx-account-identity {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+  min-block-size: var(--control-two-line);
+  min-width: 0;
+}
+
+.vx-account-identity__main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  min-width: 0;
+}
+
+.vx-account-identity h2 {
+  margin: 0;
+  color: var(--text-primary);
+  font: var(--type-title);
+  overflow-wrap: anywhere;
+}
+
+.vx-account-identity__warning {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--warning);
+  font: var(--type-meta);
+}
+
+.vx-account-identity__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.vx-accounts-mode {
+  justify-self: start;
+}
+
+/* --- stage -------------------------------------------------------------- */
+.vx-skin-workbench {
+  display: grid;
+  grid-template-columns: var(--accounts-stage-size) minmax(0, 1fr);
+  gap: var(--gap-group);
+  align-items: start;
+  min-width: 0;
+}
+
+.vx-skin-stage-column {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+/* The panel keeps a 32 px mat around the viewport. The mat is the stage's
+   breathing room and the surface the reading-plane probes can sample; the
+   viewport itself is a sunken well under the character. */
+.vx-appearance-preview {
+  position: relative;
+  overflow: hidden;
+  padding: var(--space-6);
+  inline-size: 100%;
+  block-size: var(--accounts-stage-size);
+  /* The stage is the page's brightest reading surface: a panel geometry with
+     the card fill, as the character preview has always been lifted. */
+  background: var(--surface-card);
+}
+
+.vx-appearance-preview__viewport {
+  position: absolute;
+  inset: var(--space-6);
+  overflow: hidden;
+  isolation: isolate;
+  border-radius: var(--radius-md);
+  background: var(--surface-sunken);
+}
+
+/* A pale veil under the feet: the primitive's scrim in the dark theme, the
+   hairline ink in the light one. */
 .vx-appearance-preview__viewport[data-has-skin="true"]::after {
   content: "";
   position: absolute;
   z-index: 0;
   inset-inline-start: 50%;
   inset-block-end: calc(14% - var(--space-2));
-  width: 120px;
-  height: 16px;
+  inline-size: 21.5%;
+  block-size: var(--space-4);
   translate: -50% 0;
   border-radius: var(--radius-pill);
   background: radial-gradient(closest-side, var(--scrim-strong), transparent);
   pointer-events: none;
 }
+
 [data-theme="light"] .vx-appearance-preview__viewport[data-has-skin="true"]::after {
   background: radial-gradient(closest-side, var(--border-subtle), transparent);
 }
-.vx-appearance-stage-tools { position: absolute; inset-block-start: var(--space-3); inset-inline-end: var(--space-3); z-index: 2; display: flex; gap: var(--space-1); }
-/* Pressed keeps the neutral selection language (R16): a pressed-in fill and an accent-ink glyph. */
-.vx-appearance-stage-tools .vx-button[aria-pressed="true"] { background: var(--fill-pressed); box-shadow: var(--focus-halo-active, var(--shadow-none)); color: var(--accent-ink); }
-.vx-appearance-preview .vx-character-canvas, .vx-appearance-placeholder { position: relative; z-index: 1; height: 380px; min-height: 0; }
-.vx-appearance-preview .vx-character-canvas { background: transparent; }
-.vx-appearance-preview__lighting { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); padding: var(--space-2) var(--space-4); border-top: 1px solid var(--border-subtle); }
-.vx-appearance-preview__lighting-label { color: var(--text-secondary); font: var(--type-meta); }
-.vx-appearance-placeholder { display: grid; place-content: center; justify-items: center; gap: var(--space-4); padding: var(--space-5); color: var(--text-secondary); text-align: center; }
-.vx-appearance-placeholder strong { font-size: var(--text-body); }
-.vx-appearance-placeholder p { margin: 0; font-size: var(--text-caption); line-height: var(--lh-caption); }
-.vx-appearance-preview__source { display: grid; gap: var(--space-2); padding: var(--space-4); border-top: 1px solid var(--border-subtle); }
-.vx-appearance-preview__source strong { overflow-wrap: anywhere; font-size: var(--text-body); font-weight: var(--weight-strong); }
-.vx-appearance-preview__source span { color: var(--text-secondary); font-size: var(--text-caption); line-height: var(--lh-caption); }
-.vx-appearance-workspace[data-preview-mode="local"] .vx-appearance-preview__source { border-left: 2px solid var(--text-tertiary); }
-.vx-appearance-controls { display: grid; gap: var(--space-5); }
-.vx-appearance-controls label, .vx-account-login__panel label { display: grid; gap: var(--space-2); color: var(--text-primary); font: var(--type-label); }
-.vx-appearance-controls input:not([type="radio"]):not(.sr-only) { width: 100%; font-size: var(--text-body); }
-.vx-appearance-controls .vx-action-row { gap: var(--space-2); }
-.vx-appearance-controls .vx-action-row .vx-button { flex: 1 1 auto; }
-.vx-appearance-current { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-3); padding-bottom: var(--space-4); border-bottom: var(--rule); }
-.vx-appearance-current__identity { display: grid; gap: var(--space-1); min-width: 0; }
-.vx-appearance-current strong { overflow-wrap: anywhere; font-size: var(--text-subhead); line-height: var(--lh-subhead); font-weight: var(--weight-strong); }
-.vx-appearance-current span, .vx-appearance-muted { color: var(--text-secondary); font-size: var(--text-caption); line-height: var(--lh-caption); }
-.vx-appearance-muted { margin: 0; }
-.vx-appearance-error, .vx-account-login__error { color: var(--danger); font-size: var(--text-body); margin-top: var(--space-3); }
-.vx-appearance-notice { font-size: var(--text-body); margin-top: var(--space-3); color: var(--text-secondary); }
-.vx-preview-url { display: flex; gap: var(--space-2); padding: var(--space-4) 0; border-top: 1px solid var(--border-subtle); border-bottom: 1px solid var(--border-subtle); }
-.vx-preview-url input { min-width: 0; flex: 1; }
-.vx-preview-url .vx-button { flex-shrink: 0; }
-.vx-preview-control-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); align-items: end; }
-.vx-preview-control-grid > .vx-button { justify-self: start; }
-.vx-default-skins { min-width: 0; margin: 0; padding: var(--space-4) 0 0; border: 0; border-top: 1px solid var(--border-subtle); }
-.vx-default-skins legend { padding: 0 var(--space-2) 0 0; font-weight: var(--weight-strong); font-size: var(--text-body); }
-.vx-default-skins > p { margin: 0 0 var(--space-4); color: var(--text-secondary); font-size: var(--text-caption); line-height: var(--lh-caption); }
-.vx-default-skins__choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); }
-.vx-default-skins__choices label { display: flex; align-items: flex-start; gap: var(--space-2); min-width: 0; padding: var(--space-3) var(--space-2); border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); cursor: pointer; }
-.vx-default-skins__choices label[data-selected="true"] { border-color: var(--border-strong); background: var(--surface-overlay); }
-.vx-default-skins__choices input { margin: var(--space-half) 0 0; width: var(--check-size); height: var(--check-size); min-height: var(--check-size); accent-color: var(--accent-indicator); }
-.vx-default-skins__choices strong, .vx-default-skins__choices small { display: block; overflow-wrap: anywhere; }
-.vx-default-skins__choices small { margin-top: var(--space-1); color: var(--text-tertiary); font-size: var(--text-caption); line-height: var(--lh-caption); }
-.vx-account-login-tabs { display: flex; inline-size: fit-content; margin-block-end: var(--space-5); }
-.vx-account-login__panel { display: grid; gap: var(--space-5); }
-.vx-account-login__panel > p { margin: 0; color: var(--text-secondary); font-size: var(--text-body); line-height: var(--lh-body); }
-.vx-account-login__panel input { font-size: var(--text-body); }
-.vx-account-login__panel form { display: grid; gap: var(--space-4); }
-.vx-account-client-override summary { cursor: pointer; color: var(--text-secondary); font-size: var(--text-body); }
-.vx-account-client-override[open] summary { margin-bottom: var(--space-4); }
-.vx-account-client-override .vx-action-row { margin-top: var(--space-4); }
-.vx-account-login__help { padding: var(--space-4); border-radius: var(--radius-sm); background: var(--surface-control); font-size: var(--text-body); }
-.vx-account-login__footnote { margin: var(--space-5) 0 0; padding-top: var(--space-4); border-top: 1px solid var(--border-subtle); color: var(--text-tertiary); font-size: var(--text-caption); line-height: var(--lh-caption); }
-.vx-account-device { display: grid; justify-items: start; gap: var(--space-4); }
-.vx-account-device__code { padding: var(--space-3) var(--space-4); color: var(--text-primary); background: var(--surface-control); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); font-family: var(--font-mono); font-size: var(--text-heading); line-height: var(--lh-heading); letter-spacing: var(--tracking-matrix); font-variant-numeric: tabular-nums; }
-.vx-account-device a { max-width: 100%; overflow-wrap: anywhere; color: var(--text-secondary); font-size: var(--text-caption); line-height: var(--lh-caption); }
-.vx-account-device p { margin: 0; color: var(--text-secondary); font-size: var(--text-body); }
-.vx-account-profiles { display: grid; gap: var(--space-2); }
-.vx-account-profile-choice { display: block; width: 100%; min-width: 0; padding: var(--space-3) var(--space-4); border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); background: var(--surface-card); color: var(--text-primary); text-align: start; font-size: var(--text-body); line-height: var(--lh-body); }
-.vx-account-profile-choice > span { display: grid; min-width: 0; gap: var(--space-1); overflow-wrap: anywhere; }
-.vx-account-profile-choice:hover:not(:disabled) { background: var(--fill-hover); }
-/* The shared disabled rung (design/states.css): tertiary text, subtle border, no fill, no element opacity. */
-.vx-account-profile-choice:disabled { opacity: 1; color: var(--text-tertiary); border-color: var(--border-subtle); background: transparent; cursor: not-allowed; }
-@media (forced-colors: active) {
-  .vx-account-profile-choice:disabled { color: GrayText; border-color: GrayText; }
+
+.vx-appearance-preview .vx-character-canvas {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
 }
-.vx-account-profile-choice:focus-visible { outline-offset: calc(-1 * var(--space-1)); --focus-halo-active: var(--focus-halo-inset); }
-.vx-account-profiles strong, .vx-account-profiles small { display: block; }
-.vx-account-profiles strong { font-weight: var(--weight-strong); }
-.vx-account-profiles small { color: var(--text-tertiary); font-size: var(--text-caption); }
-@media (hover: hover) and (pointer: fine) {
-  .vx-account-row:not([data-selected="true"]):hover { background: var(--fill-hover); }
-  /* Other rows show their actions on hover or keyboard focus and give the name the room otherwise;
-     the current row keeps them visible. The hidden actions are only clipped, so they stay in the
-     tab order and the accessibility tree; focusing one sets :focus-within and reveals it. The clipped
-     box sits at the row's end, so the buttons keep the place they are revealed in, inside the window. */
-  .vx-account-row:not([data-selected="true"]):not(:hover):not(:focus-within) .vx-account-row__actions { position: absolute; inset-inline-end: var(--space-2); inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+.vx-appearance-preview .vx-character-canvas__mount {
+  height: 100%;
 }
-@media (max-width: 1179px) {
-  .vx-appearance-workspace { gap: var(--space-4); grid-template-columns: minmax(200px, 1fr) minmax(230px, 1fr); }
-  .vx-appearance-preview .vx-character-canvas, .vx-appearance-placeholder { height: 340px; }
+
+.vx-appearance-preview .vx-skin-pedestal__svg {
+  width: min(var(--accounts-pedestal-width), 86%);
 }
-.vx-accounts-layout.vx-workspace { gap: var(--space-5); }
+
+.vx-appearance-stage-tools {
+  position: absolute;
+  inset-block-start: var(--space-3);
+  inset-inline-end: var(--space-3);
+  z-index: 2;
+  display: flex;
+  gap: var(--space-1);
 }
+
+/* Pressed keeps the neutral selection language (R16): a pressed-in fill and an
+   accent-ink glyph. */
+.vx-appearance-stage-tools .vx-button[aria-pressed="true"] {
+  background: var(--fill-pressed);
+  box-shadow: var(--focus-halo-active, var(--shadow-none));
+  color: var(--accent-ink);
+}
+
+.vx-appearance-preview__loading {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  align-content: center;
+  gap: var(--space-4);
+  padding: var(--space-6);
+}
+
+.vx-appearance-preview__loading p {
+  margin: 0;
+  color: var(--text-secondary);
+  font: var(--type-body);
+  text-align: center;
+}
+
+.vx-appearance-placeholder {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: var(--space-3);
+  padding: var(--space-6);
+  color: var(--text-secondary);
+  text-align: center;
+}
+
+.vx-appearance-placeholder > svg {
+  color: var(--text-tertiary);
+}
+
+.vx-appearance-placeholder strong {
+  color: var(--text-primary);
+  font: var(--type-body-strong);
+}
+
+.vx-appearance-placeholder p {
+  max-inline-size: var(--measure-short);
+  margin: 0;
+  font: var(--type-body);
+  text-wrap: pretty;
+}
+
+.vx-appearance-preview__foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-3);
+  min-width: 0;
+}
+
+.vx-appearance-preview__source {
+  display: grid;
+  flex: 1 1 8em;
+  gap: var(--space-half);
+  min-width: 0;
+}
+
+.vx-appearance-preview__source strong {
+  overflow: hidden;
+  color: var(--text-primary);
+  font: var(--type-body-strong);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vx-appearance-preview__source span {
+  color: var(--text-secondary);
+  font: var(--type-meta);
+}
+
+.vx-appearance-lighting {
+  display: flex;
+  flex: none;
+  align-items: center;
+  min-width: 0;
+}
+
+/* The 32 px lighting step: same segmented language, one size down. */
+.vx-appearance-lighting .vx-selection {
+  min-height: var(--control-sm);
+  padding: var(--space-1);
+}
+
+.vx-appearance-lighting .vx-selection > button {
+  min-height: calc(var(--control-sm) - var(--space-1) * 2);
+  padding-inline: var(--space-2);
+}
+
+/* Reserve the selected label's strong width so choosing a light never shifts
+   the segmented row. */
+.vx-appearance-lighting__label {
+  display: inline-grid;
+}
+
+.vx-appearance-lighting__label::after {
+  content: attr(data-label) / "";
+  font-weight: var(--weight-strong);
+  block-size: 0;
+  overflow: hidden;
+  visibility: hidden;
+}
+
+/* --- controls ----------------------------------------------------------- */
+.vx-skin-controls {
+  display: grid;
+  gap: var(--space-4);
+  align-content: start;
+  min-width: 0;
+}
+
+.vx-skin-field {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.vx-skin-field > legend,
+.vx-skin-field > span {
+  padding: 0;
+  color: var(--text-secondary);
+  font: var(--type-label);
+}
+
+.vx-skin-field .vx-segmented {
+  justify-self: start;
+}
+
+.vx-skin-field input:not([type="radio"]):not([type="file"]) {
+  inline-size: 100%;
+}
+
+.vx-skin-primary {
+  inline-size: 100%;
+}
+
+.vx-skin-actions {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.vx-skin-actions > .vx-button:first-child {
+  inline-size: 100%;
+}
+
+.vx-skin-actions > .vx-button + .vx-button {
+  justify-self: start;
+}
+
+.vx-cape-field {
+  gap: var(--space-2);
+}
+
+.vx-cape-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.vx-cape-choice {
+  position: relative;
+  display: block;
+  cursor: pointer;
+}
+
+.vx-cape-choice__tile {
+  position: relative;
+  display: block;
+  overflow: hidden;
+  inline-size: var(--accounts-cape-width);
+  block-size: var(--accounts-cape-height);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-card);
+  transition:
+    border-color var(--duration-fast) var(--ease-out),
+    background-color var(--duration-fast) var(--ease-out);
+}
+
+.vx-cape-choice:hover .vx-cape-choice__tile {
+  border-color: var(--border-strong);
+}
+
+.vx-cape-choice input:focus-visible + .vx-cape-choice__tile {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+  box-shadow: var(--focus-halo-active, var(--shadow-none));
+}
+
+.vx-cape-choice input:checked + .vx-cape-choice__tile {
+  box-shadow: inset 0 0 0 2px var(--text-primary);
+}
+
+.vx-cape-choice__texture {
+  position: absolute;
+  inset: 0;
+  background-repeat: no-repeat;
+  image-rendering: pixelated;
+}
+
+.vx-cape-choice__none {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: var(--space-1);
+  block-size: 100%;
+  color: var(--text-secondary);
+  font: var(--type-meta);
+  text-align: center;
+}
+
+.vx-cape-choice__check {
+  position: absolute;
+  inset-block-start: var(--space-1);
+  inset-inline-end: var(--space-1);
+  display: grid;
+  place-items: center;
+  inline-size: var(--space-5);
+  block-size: var(--space-5);
+  border-radius: 50%;
+  background: var(--surface-overlay);
+  color: var(--accent-ink);
+  box-shadow: var(--shadow-1);
+}
+
+/* Disabled is a colour rung, never element opacity. */
+.vx-cape-field:disabled .vx-cape-choice {
+  cursor: not-allowed;
+}
+
+.vx-cape-field:disabled .vx-cape-choice__tile {
+  border-color: var(--border-subtle);
+  background: var(--surface-sunken);
+}
+
+.vx-cape-field:disabled .vx-cape-choice__texture {
+  filter: grayscale(1);
+}
+
+.vx-cape-field:disabled .vx-cape-choice__none {
+  color: var(--text-tertiary);
+}
+
+.vx-skin-url {
+  display: flex;
+  align-items: end;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.vx-skin-url .vx-skin-field {
+  flex: 1 1 auto;
+}
+
+.vx-skin-url .vx-button {
+  flex: none;
+}
+
+.vx-skin-hint {
+  margin: 0;
+  color: var(--text-tertiary);
+  font: var(--type-meta);
+  overflow-wrap: anywhere;
+}
+
+.vx-default-skins {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.vx-default-skins > legend {
+  padding: 0;
+  color: var(--text-secondary);
+  font: var(--type-label);
+}
+
+.vx-default-skins > p {
+  margin: 0;
+  color: var(--text-tertiary);
+  font: var(--type-meta);
+}
+
+.vx-default-skins__choices {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+}
+
+.vx-default-skins__choices label {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-2);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-card);
+  color: var(--text-primary);
+  cursor: pointer;
+  transition:
+    background-color var(--duration-fast) var(--ease-out),
+    border-color var(--duration-fast) var(--ease-out);
+}
+
+.vx-default-skins__choices label[data-selected="true"] {
+  border-color: var(--border-strong);
+  background: var(--fill-selected);
+}
+
+.vx-default-skins__choices input {
+  flex: 0 0 auto;
+  inline-size: var(--check-size);
+  block-size: var(--check-size);
+  min-height: var(--check-size);
+  margin: 0;
+  accent-color: var(--accent-indicator);
+}
+
+.vx-default-skins__choices span {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.vx-default-skins__choices strong {
+  font: var(--type-body-strong);
+  overflow-wrap: anywhere;
+}
+
+.vx-default-skins__choices small {
+  color: var(--text-tertiary);
+  font: var(--type-meta);
+  overflow-wrap: anywhere;
+}
+
+.vx-skin-dropped {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-sunken);
+  box-shadow: var(--edge-shade);
+}
+
+.vx-skin-dropped strong {
+  font: var(--type-body-strong);
+  overflow-wrap: anywhere;
+}
+
+/* A reserved status slot: confirming or failing an action never moves the
+   controls above it. */
+.vx-skin-status {
+  display: grid;
+  align-content: start;
+  gap: var(--space-2);
+  min-block-size: var(--row-md);
+}
+
+.vx-skin-status > p {
+  margin: 0;
+  color: var(--text-secondary);
+  font: var(--type-body);
+}
+
+/* --- login dialog ------------------------------------------------------- */
+.vx-login-dialog {
+  flex-direction: column;
+  inline-size: min(var(--dialog-width), calc(100vw - var(--space-6)));
+}
+
+.vx-login-dialog[open] {
+  display: flex;
+}
+
+.vx-login-dialog .vx-dialog__header {
+  flex: none;
+  min-block-size: var(--space-8);
+}
+
+.vx-login-dialog .vx-dialog__body {
+  display: grid;
+  gap: var(--space-5);
+  min-block-size: 0;
+  overflow-y: auto;
+}
+
+.vx-login-dialog .vx-dialog__footer {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  min-block-size: calc(var(--space-7) + var(--space-5));
+  margin-block-start: var(--space-4);
+  padding-block-start: var(--space-3);
+  border-top: var(--rule);
+}
+
+.vx-account-login-tabs {
+  max-inline-size: 100%;
+}
+
+.vx-account-login__panel {
+  display: grid;
+  gap: var(--space-5);
+  min-width: 0;
+}
+
+.vx-account-login__form {
+  display: grid;
+  gap: var(--space-5);
+  min-width: 0;
+}
+
+.vx-account-login__field {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+  color: var(--text-primary);
+  font: var(--type-label);
+}
+
+.vx-account-login__field input {
+  inline-size: 100%;
+}
+
+.vx-account-login__help {
+  margin: 0;
+  color: var(--text-secondary);
+  font: var(--type-body);
+  overflow-wrap: anywhere;
+}
+
+.vx-account-login__notice {
+  margin: 0;
+  color: var(--text-secondary);
+  font: var(--type-body);
+}
+
+.vx-account-login__error {
+  margin: 0;
+}
+
+.vx-account-login__footnote {
+  margin: 0;
+  padding-block-start: var(--space-3);
+  border-top: var(--rule);
+  color: var(--text-tertiary);
+  font: var(--type-meta);
+}
+
+.vx-account-login-steps {
+  display: grid;
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.vx-account-login-step {
+  display: grid;
+  grid-template-columns: var(--space-5) minmax(0, 1fr);
+  column-gap: var(--space-3);
+  padding-block: var(--space-3);
+  border-top: var(--rule);
+}
+
+.vx-account-login-step:first-child {
+  padding-block-start: 0;
+  border-top: 0;
+}
+
+.vx-account-login-step__index {
+  color: var(--text-tertiary);
+  font: var(--type-caption-strong);
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}
+
+.vx-account-login-step[data-state="current"] .vx-account-login-step__index {
+  color: var(--accent-ink);
+}
+
+.vx-account-login-step[data-state="done"] .vx-account-login-step__index {
+  color: var(--success);
+}
+
+.vx-account-login-step__body {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.vx-account-login-step__body h3 {
+  margin: 0;
+  color: var(--text-primary);
+  font: var(--type-body-strong);
+  text-wrap: pretty;
+}
+
+.vx-account-login__app {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.vx-account-client-override {
+  min-width: 0;
+}
+
+.vx-account-client-override summary {
+  cursor: pointer;
+  color: var(--text-secondary);
+  font: var(--type-body);
+}
+
+.vx-account-client-override[open] summary {
+  margin-block-end: var(--space-2);
+}
+
+.vx-account-device {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.vx-account-device > p {
+  margin: 0;
+  color: var(--text-secondary);
+  font: var(--type-body);
+}
+
+.vx-account-device__code {
+  display: flex;
+  align-items: center;
+  min-block-size: calc(var(--space-8) - var(--space-2));
+  padding: 0 var(--space-4);
+  color: var(--text-primary);
+  font: var(--type-title);
+  font-family: var(--font-mono);
+  letter-spacing: var(--tracking-matrix);
+  font-variant-numeric: tabular-nums;
+  user-select: text;
+}
+
+.vx-account-device__uri {
+  max-inline-size: 100%;
+  color: var(--text-tertiary);
+  font: var(--type-code);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.vx-account-device__waiting {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  color: var(--text-secondary);
+  font: var(--type-body);
+}
+
+.vx-account-profiles {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.vx-account-profile-choice {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-card);
+  color: var(--text-primary);
+  text-align: start;
+  font: var(--type-body);
+  transition:
+    background-color var(--duration-fast) var(--ease-out),
+    border-color var(--duration-fast) var(--ease-out);
+}
+
+.vx-account-profile-choice > span {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.vx-account-profile-choice:hover:not(:disabled) {
+  background: var(--fill-hover);
+}
+
+/* The shared disabled rung: tertiary text, subtle border, no fill, no element opacity. */
+.vx-account-profile-choice:disabled {
+  color: var(--text-tertiary);
+  border-color: var(--border-subtle);
+  background: transparent;
+  cursor: not-allowed;
+}
+
+.vx-account-profile-choice:focus-visible {
+  outline-offset: calc(-1 * var(--space-1));
+  --focus-halo-active: var(--focus-halo-inset);
+}
+
+.vx-account-profiles strong,
+.vx-account-profiles small {
+  display: block;
+}
+
+.vx-account-profiles strong {
+  font-weight: var(--weight-strong);
+}
+
+.vx-account-profiles small {
+  color: var(--text-tertiary);
+  font: var(--type-meta);
+  overflow-wrap: anywhere;
+}
+}
+
 @layer overrides {
 [data-high-contrast="true"] .vx-appearance-preview__viewport[data-has-skin="true"]::after {
   display: none;
 }
+
+[data-high-contrast="true"] .vx-account-profile-choice:disabled {
+  color: var(--text-tertiary);
+}
+
 @media (forced-colors: active) {
-  .vx-account-row[data-selected="true"] {
-    outline: 2px solid Highlight;
-    outline-offset: -2px;
-  }
   .vx-appearance-preview__viewport[data-has-skin="true"]::after {
     display: none;
   }
+
   .vx-appearance-stage-tools .vx-button[aria-pressed="true"] {
     outline: 2px solid Highlight;
     outline-offset: -2px;
+  }
+
+  .vx-cape-choice__tile {
+    border-color: ButtonBorder;
+  }
+
+  .vx-cape-choice input:checked + .vx-cape-choice__tile {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+
+  .vx-cape-choice__check {
+    border: 1px solid Highlight;
+  }
+
+  .vx-default-skins__choices label[data-selected="true"] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+
+  .vx-account-profile-choice {
+    border-color: ButtonBorder;
+  }
+
+  .vx-account-profile-choice:disabled {
+    color: GrayText;
+    border-color: GrayText;
+  }
+
+  .vx-account-login__footnote {
+    border-color: ButtonBorder;
   }
 }
 }

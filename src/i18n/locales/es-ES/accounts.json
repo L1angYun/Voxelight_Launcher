@@ -1,8 +1,11 @@
 {
   "title": "Jugadores",
-  "subtitle": "Cuentas, apariencia en línea y vistas previas locales.",
+  "subtitle": "Cuentas y taller de skins.",
   "listTitle": "Cuentas",
   "addAccount": "Añadir cuenta",
+  "addShort": "Añadir",
+  "noSelection": "Ninguna cuenta seleccionada",
+  "previewLocally": "Previsualiza una skin localmente sin iniciar sesión.",
   "status": {
     "profileUnavailable": "Apariencia no disponible",
     "sessionUnverified": "Sesión no verificada"
@@ -37,7 +40,8 @@
     "refresh": "Actualizar sesión de {{name}}",
     "remove": "Quitar a {{name}}",
     "retryAppearance": "Reintentar apariencia",
-    "retryDefault": "Reintentar personaje predeterminado"
+    "retryDefault": "Reintentar personaje predeterminado",
+    "signInAgain": "Iniciar sesión de nuevo"
   },
   "confirmRemoveTitle": "¿Quitar la cuenta {{name}}?",
   "confirmRemoveAction": "Quitar",
@@ -59,7 +63,13 @@
     "deviceInstruction": "Introduce este código en la página oficial de Microsoft:",
     "openVerification": "Abrir autorización de Microsoft",
     "waiting": "Esperando autorización. Quedan {{minutes}}:{{seconds}}; se consulta cada {{interval}} s.",
-    "cancel": "Cancelar autorización"
+    "cancel": "Cancelar autorización",
+    "copyCode": "Copiar código",
+    "steps": {
+      "app": "Elige la aplicación con la que iniciar sesión; la aplicación integrada no necesita configuración.",
+      "code": "Inicia el inicio de sesión y copia el código de un solo uso.",
+      "approve": "Aprueba el código en la página de Microsoft; la cuenta se añadirá automáticamente."
+    }
   },
   "offline": {
     "description": "Úsalo en partidas locales y servidores que permitan identidades sin conexión. Los servidores en modo en línea siguen requiriendo una cuenta con licencia.",
@@ -87,7 +97,7 @@
     "uploadDroppedSkin": "Subir a cuenta de Microsoft",
     "reset": "Restablecer skin",
     "cape": "Capa",
-    "noCape": "Ocultar capa",
+    "noCape": "Ninguna",
     "noCapes": "No hay capas disponibles para esta cuenta.",
     "authlibReadonly": "La apariencia es de solo lectura aquí. Gestiona la skin de este jugador en su servicio de Authlib."
   },
@@ -97,7 +107,7 @@
     "local": "Vista previa local",
     "canvasLabel": "Vista previa interactiva del personaje de Minecraft",
     "unavailable": "La vista previa 3D no está disponible. Reintenta o usa otra fuente de vista previa.",
-    "loading": "Cargando apariencia de la cuenta…",
+    "loading": "Cargando apariencia…",
     "noAccountSkin": "No hay ninguna skin de cuenta disponible",
     "localNotice": "Solo es una vista previa local; no modifica tu cuenta.",
     "accountNotice": "Se muestra desde tu cuenta en línea. Los cambios de abajo requieren una acción explícita.",
@@ -113,14 +123,17 @@
     "urlSource": "Skin desde URL en línea"
   },
   "lighting": {
-    "celadon": "Alba celadón",
-    "glaze": "Esmalte frío",
-    "hearth": "Ámbar de hogar"
+    "celadon": "Celadón",
+    "glaze": "Esmalte",
+    "hearth": "Hogar",
+    "celadonLong": "Alba celadón",
+    "glazeLong": "Esmalte frío",
+    "hearthLong": "Ámbar de hogar"
   },
   "model": {
     "auto": "Automático",
-    "classic": "Clásico (brazos anchos)",
-    "slim": "Delgado (brazos estrechos)"
+    "classic": "Clásico",
+    "slim": "Delgado"
   },
   "animation": {
     "idle": "Reposo",
@@ -151,7 +164,8 @@
     "skinReset": "Skin de Microsoft restablecida a la predeterminada.",
     "capeShown": "Capa cambiada.",
     "capeHidden": "Capa oculta.",
-    "defaultSaved": "Personaje predeterminado guardado."
+    "defaultSaved": "Personaje predeterminado guardado.",
+    "codeCopied": "Código copiado."
   },
   "errors": {
     "preview": {
