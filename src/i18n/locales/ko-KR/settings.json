@@ -10,16 +10,37 @@
     "refresh": "메모리 새로 고침"
   },
   "title": "설정",
-  "subtitle": "외관 변경 사항을 먼저 미리 보고 준비되면 저장하세요.",
-  "save": "설정 저장",
-  "reset": "변경 사항 초기화",
-  "unsaved": "저장하지 않은 변경 사항이 있습니다. 저장하지 않고 나가면 외관 미리보기가 원래대로 돌아갑니다.",
-  "saveResult": {
-    "appearanceSaved": "외관이 저장되었습니다.",
-    "appearanceFailed": "외관이 저장되지 않았습니다.",
-    "otherSaved": "기타 설정이 저장되었습니다.",
-    "otherFailed": "기타 설정이 저장되지 않았습니다."
+  "subtitle": "런처 기본값입니다. 각 인스턴스에서 개별적으로 재정의할 수 있습니다.",
+  "saving": "저장 중…",
+  "saved": "저장됨",
+  "notSaved": "저장되지 않음",
+  "autoSaveIdle": "변경 사항은 자동으로 저장됩니다",
+  "saveFailed": "이 변경 사항을 저장하지 못했습니다. 편집 내용은 그대로 남아 있습니다.",
+  "noInstanceScope": "인스턴스를 만들면 게임별로 이 설정을 재정의할 수 있습니다.",
+  "openInstance": "{{name}} 설정 열기",
+  "instanceSettings": "인스턴스 설정",
+  "overrides": "기본값을 재정의한 인스턴스",
+  "noOverrides": "모든 인스턴스가 기본값을 사용합니다.",
+  "manageInLibrary": "라이브러리에서 관리",
+  "fromInstance": "{{name}}에서",
+  "resetSection": "{{section}}을(를) 기본값으로 재설정할까요?",
+  "resetSectionDescription": "이 섹션의 설정이 런처 기본값으로 돌아갑니다. 다른 섹션은 변경되지 않습니다.",
+  "resetSectionLabel": "섹션 재설정",
+  "fieldFallback": "이 필드",
+  "validation": {
+    "summary": "{{field}}: {{message}}",
+    "range": "{{min}}에서 {{max}} 사이의 값을 입력하세요.",
+    "number": "숫자를 입력하세요.",
+    "required": "이 필드는 필수입니다.",
+    "generic": "이 값을 확인하세요."
   },
+  "override": {
+    "memory": "메모리",
+    "java": "Java",
+    "window": "창",
+    "open": "열기"
+  },
+  "unsaved": "변경 사항 저장 중…",
   "sections": "설정 섹션",
   "section": {
     "general": "일반",
@@ -130,6 +151,11 @@
     "preservedNote": "디스크에 있는 Minecraft 게임 디렉터리, 월드, 모드, 리소스 팩, 백업 및 관리 서버 파일은 절대 삭제되지 않습니다."
   },
   "appearanceDescription": "언어와 외관은 즉시 미리 볼 수 있으며 저장하면 유지됩니다.",
+  "appearanceGroup": {
+    "interface": "인터페이스 및 테마",
+    "world": "3D 월드",
+    "accent": "강조 색상"
+  },
   "fields": {
     "theme": "테마",
     "language": "언어",
@@ -139,7 +165,6 @@
     "accentSource": "강조 색상 소스",
     "accentColor": "강조 색상",
     "sound": "효과음",
-    "gameDirectory": "게임 디렉터리",
     "versionIsolation": "버전 격리",
     "screenWidth": "게임 창 너비",
     "screenHeight": "게임 창 높이",
@@ -220,25 +245,13 @@
     "percent": "{{value}}%",
     "blurPixels": "{{value}} px"
   },
-  "gameDescription": "게임 폴더, 공유 라이브러리, 격리 및 창 기본값을 설정합니다. 인스턴스별 재정의는 인스턴스 설정에 있습니다.",
+  "gameDescription": "새 인스턴스의 실행 기본값입니다.",
   "game": {
-    "foldersDescription": "버전이 들어 있는 폴더를 추가할 수 있습니다. Voxelight, PCL, HMCL은 같은 .minecraft를 동시에 사용할 수 있습니다.",
-    "active": "사용 중",
-    "makeActive": "{{name}} 사용",
-    "folderLabel": "폴더 레이블",
-    "openFolder": "{{name}} 열기",
-    "removeFolder": "목록에서 {{name}} 제거",
-    "addFolder": "폴더 추가…",
-    "lastFolder": "마지막 게임 폴더는 제거할 수 없습니다",
-    "lastFolderHint": "목록에서 폴더를 제거해도 파일은 삭제되지 않습니다. 마지막 게임 폴더는 제거할 수 없습니다.",
-    "sharedFilesHint": "라이브러리와 에셋은 각 게임 폴더 안에서 공유됩니다. 격리를 사용하면 저장 파일, 모드 및 설정이 인스턴스 폴더에 유지됩니다.",
-    "isolationDescription": "게임 버전별로 월드, 모드 및 설정을 분리해 보관합니다.",
-    "foundOnPc": "이 PC에서 찾음",
-    "foundOnPcDescription": "다른 런처에서 감지한 게임 폴더와 인스턴스입니다. .minecraft 폴더는 그대로 사용되고, 인스턴스는 현재 게임 폴더로 복사됩니다.",
-    "scanningSources": "게임 폴더와 다른 런처를 찾는 중…",
-    "noSourcesFound": "일반적인 위치에서 다른 런처의 폴더를 찾지 못했습니다.",
-    "addFolderHint": ".minecraft 폴더를 추가하면 그대로 사용하고, 다른 런처의 인스턴스 폴더를 추가하면 복사본으로 가져옵니다.",
-    "rescanSources": "다시 검색"
+    "foldersInLibrary": "게임 폴더는 라이브러리에서 관리합니다",
+    "foldersInLibraryScope": "게임 폴더는 라이브러리에서 관리되며, {{name}}의 자체 설정이 이 런처 기본값을 재정의합니다.",
+    "openLibrary": "라이브러리 열기",
+    "launchDefaults": "실행 기본값",
+    "isolationDescription": "게임 버전별로 월드, 모드 및 설정을 분리해 보관합니다."
   },
   "javaDescription": "새 인스턴스에 적용할 공용 런타임과 실행 기본값을 선택합니다.",
   "java": {
@@ -248,6 +261,7 @@
   },
   "downloadDescription": "공식 다운로드, 미러 및 작업 처리량을 관리합니다.",
   "downloadSource": {
+    "title": "소스 및 속도",
     "official": "공식 소스만 사용",
     "auto": "자동",
     "bmclapi": "BMCLAPI 우선",

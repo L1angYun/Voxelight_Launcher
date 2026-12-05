@@ -5,6 +5,7 @@ import type { SettingsSectionProps } from "./types";
 import { Select } from "../../components/ui/Select";
 
 import { ProxySettings } from "./ProxySettings";
+import { SettingsFieldError } from "./FieldFeedback";
 import { command, type Config } from "../../lib/launcher";
 
 /** The session's reachability verdict for the saved "auto" source (read-only). */
@@ -40,6 +41,7 @@ export function DownloadSettings({ savedConfig, ...props }: SettingsSectionProps
     <div className="vx-settings-section">
       <header><h2>{t("settings:section.downloads")}</h2><p>{t("settings:downloadDescription")}</p></header>
       <section className="vx-settings-group">
+        <h3>{t("settings:downloadSource.title")}</h3>
         <label data-settings-target="downloads-source">
           {t("settings:fields.downloadSource")}
           <Select aria-label={t("settings:fields.downloadSource")} value={config.downloadSource}
@@ -69,10 +71,12 @@ export function DownloadSettings({ savedConfig, ...props }: SettingsSectionProps
           <label data-settings-target="downloads-concurrency">
             {t("settings:fields.downloadConcurrency")}
             <input aria-label={t("settings:fields.downloadConcurrency")} type="number" min={1} max={16} value={config.downloadConcurrency} onChange={(event) => onChange({ ...config, downloadConcurrency: Number(event.target.value) })} />
+            <SettingsFieldError target="downloads-concurrency" />
           </label>
           <label data-settings-target="downloads-limit">
             {t("settings:fields.downloadLimit")}
             <input aria-label={t("settings:fields.downloadLimit")} type="number" min={0} max={1048576} value={config.downloadLimitKib} onChange={(event) => onChange({ ...config, downloadLimitKib: Number(event.target.value) })} />
+            <SettingsFieldError target="downloads-limit" />
           </label>
         </div>
         <p>{t("settings:downloadSource.scopeNotice")}</p>

@@ -51,7 +51,7 @@ test("keyboard palette navigation reveals the active option and preserves scenic
 
 test("a palette instance selection follows the Settings leave decision", async ({ page }) => {
   await installLauncherFixture(page, {
-    language: "en-US", effects: "lite",
+    language: "en-US", effects: "lite", settingsOperationLocked: true,
     instances: [{ name: "Original instance" }, { name: "Replacement instance" }],
   });
   await page.goto("/");
@@ -61,7 +61,10 @@ test("a palette instance selection follows the Settings leave decision", async (
   async function dirtySettings() {
     await page.locator('[data-page="settings"]').click();
     await page.getByRole("textbox", { name: "Microsoft Client ID" }).fill("fixture-draft");
-    await expect(page.locator(".vx-settings-sticky-save")).toBeVisible();
+    // The whole-config write is locked, so blurring the field leaves a failed
+    // save that the leave guard intercepts.
+    await page.keyboard.press("Tab");
+    await expect(page.locator(".vx-settings-notices .vx-notice--danger")).toBeVisible();
   }
 
   async function chooseReplacement() {

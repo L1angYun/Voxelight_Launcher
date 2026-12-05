@@ -23,8 +23,9 @@ describe("launcher source styles and icons", () => {
     const component = read("./LauncherSources.tsx");
     expect(component).toContain('from "../../design/icons"');
     expect(component).not.toMatch(/size=\{(?:15|18)\}/);
+    // Game folders follow PCL (owner, 2026-12-05): Settings no longer lists or rescans
+    // them; the Library folder rail (L-05) takes the add and rescan actions.
     const settings = read("../settings/GameSettings.tsx");
-    expect(settings).toContain("<RefreshCw size={ICON.sm}");
-    expect(settings).toContain("<Plus size={ICON.sm}");
+    expect(settings).not.toMatch(/size=\{(?:15|18)\}/);
   });
 });

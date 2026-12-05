@@ -10,16 +10,37 @@
     "refresh": "Refresh memory"
   },
   "title": "Settings",
-  "subtitle": "Preview appearance changes, then save when you are ready.",
-  "save": "Save settings",
-  "reset": "Reset changes",
-  "unsaved": "You have unsaved changes. Appearance preview reverts if you leave without saving.",
-  "saveResult": {
-    "appearanceSaved": "Appearance saved.",
-    "appearanceFailed": "Appearance was not saved.",
-    "otherSaved": "Other settings saved.",
-    "otherFailed": "Other settings were not saved."
+  "subtitle": "Launcher defaults. Each instance can override them.",
+  "saving": "Saving…",
+  "saved": "Saved",
+  "notSaved": "Not saved",
+  "autoSaveIdle": "Changes save automatically",
+  "saveFailed": "Couldn't save this change. Your edit is still here.",
+  "noInstanceScope": "Create an instance to override these per game.",
+  "openInstance": "Open {{name}} settings",
+  "instanceSettings": "Instance settings",
+  "overrides": "Instances with overrides",
+  "noOverrides": "All instances use the defaults.",
+  "manageInLibrary": "Manage in Library",
+  "fromInstance": "From {{name}}",
+  "resetSection": "Reset {{section}} to defaults?",
+  "resetSectionDescription": "This section's settings return to the launcher defaults. Other sections are not changed.",
+  "resetSectionLabel": "Reset section",
+  "fieldFallback": "This field",
+  "validation": {
+    "summary": "{{field}}: {{message}}",
+    "range": "Enter a value between {{min}} and {{max}}.",
+    "number": "Enter a number.",
+    "required": "This field is required.",
+    "generic": "Check this value."
   },
+  "override": {
+    "memory": "Memory",
+    "java": "Java",
+    "window": "Window",
+    "open": "Open"
+  },
+  "unsaved": "Saving changes…",
   "sections": "Settings sections",
   "section": {
     "general": "General",
@@ -131,6 +152,11 @@
     "preservedNote": "Your Minecraft game directory, worlds, mods, resource packs, backups, and managed server files on disk are never deleted."
   },
   "appearanceDescription": "Language and appearance preview immediately. Save to keep them.",
+  "appearanceGroup": {
+    "interface": "Interface and theme",
+    "world": "3D world",
+    "accent": "Accent color"
+  },
   "fields": {
     "theme": "Theme",
     "language": "Language",
@@ -140,7 +166,6 @@
     "accentSource": "Accent source",
     "accentColor": "Accent color",
     "sound": "Sound effects",
-    "gameDirectory": "Game directory",
     "versionIsolation": "Version isolation",
     "screenWidth": "Game window width",
     "screenHeight": "Game window height",
@@ -221,25 +246,13 @@
     "percent": "{{value}}%",
     "blurPixels": "{{value}} px"
   },
-  "gameDescription": "Game folders, shared libraries, isolation and window defaults. Per-instance overrides live in instance settings.",
+  "gameDescription": "Launch defaults for new instances.",
   "game": {
-    "foldersDescription": "Add any folder that contains versions. Voxelight, PCL and HMCL can use the same .minecraft at the same time.",
-    "active": "Active",
-    "makeActive": "Use {{name}}",
-    "folderLabel": "Folder label",
-    "openFolder": "Open {{name}}",
-    "removeFolder": "Remove {{name}} from the list",
-    "addFolder": "Add folder…",
-    "lastFolder": "The last game folder cannot be removed",
-    "lastFolderHint": "Removing a folder from the list never deletes its files. The last game folder cannot be removed.",
-    "sharedFilesHint": "Libraries and assets are shared inside each game folder. With isolation, saves, mods and configs stay in the instance folder.",
-    "isolationDescription": "Keep saves, mods, and settings separate for each game version.",
-    "foundOnPc": "Found on this PC",
-    "foundOnPcDescription": "Game folders and instances detected from other launchers. Adding a .minecraft folder uses it in place; importing an instance copies it into this game folder.",
-    "scanningSources": "Looking for game folders and other launchers…",
-    "noSourcesFound": "No other launcher's folders were found in the usual places.",
-    "addFolderHint": "Add a .minecraft folder to use it in place, or an instance folder from another launcher to import a copy.",
-    "rescanSources": "Scan again"
+    "foldersInLibrary": "Game folders are managed in Library",
+    "foldersInLibraryScope": "Game folders are managed in Library; {{name}} overrides these launcher defaults in its own settings.",
+    "openLibrary": "Open Library",
+    "launchDefaults": "Launch defaults",
+    "isolationDescription": "Keep saves, mods, and settings separate for each game version."
   },
   "javaDescription": "Choose the shared runtime and launch defaults for new instances.",
   "java": {
@@ -249,6 +262,7 @@
   },
   "downloadDescription": "Control official downloads, mirrors, and task throughput.",
   "downloadSource": {
+    "title": "Source and speed",
     "official": "Official only",
     "auto": "Automatic",
     "bmclapi": "BMCLAPI first",

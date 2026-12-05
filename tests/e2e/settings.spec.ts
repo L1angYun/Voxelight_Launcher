@@ -58,92 +58,103 @@ async function openSettings(page: Page) {
   await expect(page.getByRole("heading", { name: "设置", exact: true })).toBeVisible();
 }
 
-test("Tab reveals the Settings control covered by the sticky save bar", async ({ page }) => {
-  await page.setViewportSize({ width: 1100, height: 620 });
-  await installLauncherFixture(page, {
-    language: "en-US", effects: "lite",
-    gameFolders: Array.from({ length: 5 }, (_, index) => ({
-      path: `C:\\SyntheticFixture\\folder-${index}`, label: `Folder ${index}`, active: index === 0,
-    })),
-  });
-  await page.goto("/");
+async function persistedConfig(page: Page) {
+  return page.evaluate(async () => (await (window as unknown as {
+    __TAURI_INTERNALS__: { invoke: (name: string) => Promise<{ config: Record<string, unknown> }> };
+  }).__TAURI_INTERNALS__.invoke("bootstrap")).config);
+}
+
+test("Settings uses the 248 px rail and the panel workspace with no save bar", async ({ page }) => {
+  await installLauncherFixture(page, { language: "en-US" });
+  await page.goto("/?next-ui");
   await page.locator('[data-page="settings"]').click();
-  await page.locator(".vx-settings-nav").getByRole("button", { name: "Game", exact: true }).click();
-  const width = page.getByRole("spinbutton", { name: "Game window width" });
-  await width.fill("1601");
-  const bar = page.locator(".vx-settings-sticky-save");
-  await expect(bar).toBeVisible();
-  const isolation = page.getByRole("checkbox", { name: "Version isolation" });
-  await isolation.evaluate(element => element.focus({ preventScroll: true }));
-  await width.evaluate(input => {
-    const main = input.closest(".vx-app-main")!;
-    const save = main.querySelector(".vx-settings-sticky-save")!;
-    main.scrollTop += input.getBoundingClientRect().bottom - save.getBoundingClientRect().top - 8;
-  });
-  const overlap = () => width.evaluate(input => input.getBoundingClientRect().bottom
-    - document.querySelector(".vx-settings-sticky-save")!.getBoundingClientRect().top);
-  expect(await overlap()).toBeGreaterThan(0);
-  await page.keyboard.press("Tab");
-  await expect(width).toBeFocused();
-  await expect.poll(overlap).toBeLessThanOrEqual(-4);
+  await expect(page.getByRole("heading", { name: "Settings", exact: true })).toBeVisible();
+  const railWidth = await page.locator(".vx-settings-rail").evaluate((element) => element.getBoundingClientRect().width);
+  expect(Math.round(railWidth)).toBe(248);
+  const panelWidth = await page.locator(".vx-settings-content.vx-panel").evaluate((element) => element.getBoundingClientRect().width);
+  expect(Math.round(panelWidth)).toBe(944);
+  await expect(page.locator(".vx-settings-sticky-save")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Save settings", exact: true })).toHaveCount(0);
+  await expect(page.locator(".vx-settings-save-status")).toHaveCount(1);
+  await expect(page.locator(".vx-settings-rail .vx-settings-save-status")).toHaveCount(1);
+  await expect(page.locator(".vx-page-header .vx-settings-save-status")).toHaveCount(0);
+
+  await page.setViewportSize({ width: 1050, height: 720 });
+  const narrowPanel = await page.locator(".vx-settings-content.vx-panel")
+    .evaluate((element) => element.getBoundingClientRect().width);
+  // 730 with overlay scrollbars; a classic 15 px gutter leaves 715.
+  expect(narrowPanel).toBeGreaterThanOrEqual(715);
+  expect(narrowPanel).toBeLessThanOrEqual(730);
+  const narrowRail = await page.locator(".vx-settings-rail").evaluate((element) => element.getBoundingClientRect().width);
+  expect(Math.round(narrowRail)).toBe(248);
 });
 
-test("appearance and language preview immediately and persist only on explicit save", async ({ page }) => {
-  await installLauncherFixture(page);
+test("appearance and language preview immediately and auto-save without a save action", async ({ page }) => {
+  await installLauncherFixture(page, { language: "en-US" });
   await mockSettings(page);
-  await page.addInitScript(() => localStorage.setItem("theme", "light"));
-  await openSettings(page);
+  await page.goto("/?next-ui");
+  await page.locator('[data-page="settings"]').click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
-  await page.locator(".vx-settings-nav").getByRole("button", { name: "外观", exact: true }).click();
-  const effects = page.getByRole("combobox", { name: "特效级别", exact: true });
+  await page.locator(".vx-settings-nav").getByRole("button", { name: "Appearance", exact: true }).click();
+  const effects = page.getByRole("combobox", { name: "Effects level", exact: true });
   await effects.click();
-  await expect(page.getByRole("listbox", { name: "特效级别", exact: true }).getByRole("option")).toHaveCount(2);
+  await expect(page.getByRole("listbox", { name: "Effects level", exact: true }).getByRole("option")).toHaveCount(2);
   await effects.press("Escape");
-  await selectValue(page, "特效级别", "lite");
+  await selectValue(page, "Effects level", "lite");
   await expect(page.locator("html")).toHaveAttribute("data-effects", "lite");
-  const followSystem = page.getByRole("radio", { name: "跟随系统", exact: true });
+  const followSystem = page.getByRole("radio", { name: "Follow system", exact: true });
   await expect(followSystem).toHaveAttribute("aria-checked", "true");
   await followSystem.click();
   await expect(page.locator("html")).toHaveAttribute("data-accent-source", "system");
-  await selectValue(page, "主题", "light");
+  await expect(page.locator('[data-settings-target="appearance-accent-color"]')).toHaveCount(0);
+  await page.getByRole("radio", { name: "Custom", exact: true }).click();
+  await expect(page.locator('[data-settings-target="appearance-accent-color"]')).toHaveCount(1);
+  await page.getByRole("radio", { name: "Indigo", exact: true }).click();
+  await expect(page.locator('[data-settings-target="appearance-accent-color"]')).toHaveCount(0);
+  await selectValue(page, "Theme", "light");
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
-  await selectValue(page, "界面语言", "en-US");
-  await expect(page.getByRole("heading", { name: "Settings", exact: true })).toBeVisible();
-  expect((await calls(page)).some((call) => call.name === "save_config")).toBe(false);
-  await page.getByRole("checkbox", { name: "Sound effects", exact: true }).check();
-  await page.getByRole("button", { name: "Save settings", exact: true }).click();
-  const saves = (await calls(page));
-  expect(saves.some(call => call.name === "save_config")).toBe(false);
-  const saved = saves.filter(call => call.name === "save_appearance_config").at(-1)?.args?.patch as Record<string, unknown>;
-  expect(saved).toEqual({ effects: "lite", theme: "light", language: "en-US", soundEnabled: true });
-  expect(await page.locator("html").getAttribute("data-theme")).toBe("light");
+  await selectValue(page, "Language", "zh-CN");
+  await expect(page.getByRole("heading", { name: "设置", exact: true })).toBeVisible();
+  // The language switch itself is the last change, so the status already speaks zh-CN.
+  await expect(page.locator(".vx-settings-save-status__label")).toHaveText(/保存中|已保存/);
+  await expect(page.locator(".vx-settings-save-status__label")).toHaveText("已保存", { timeout: 700 });
+  await expect.poll(async () => (await persistedConfig(page))).toMatchObject({
+    effects: "lite",
+    theme: "light",
+    language: "zh-CN",
+  });
+  const saves = (await calls(page)).filter((call) => call.name === "save_config" || call.name === "save_appearance_config");
+  expect(saves.length).toBeGreaterThan(0);
+  expect(saves.every((call) => call.name === "save_appearance_config")).toBe(true);
+  expect(saves.every((call) => !("soundEnabled" in ((call.args?.patch as Record<string, unknown>) ?? {})))).toBe(true);
 });
 
-test("game, Java and download drafts survive section switches and save together", async ({ page }) => {
-  await installLauncherFixture(page);
+test("game, Java and download fields save themselves across section switches", async ({ page }) => {
+  await installLauncherFixture(page, { language: "en-US" });
   await mockSettings(page);
-  await openSettings(page);
-  await page.locator(".vx-settings-nav").getByRole("button", { name: "游戏", exact: true }).click();
-  await page.getByRole("button", { name: "添加文件夹…", exact: true }).click();
-  await page.getByRole("dialog").getByRole("button", { name: "添加游戏文件夹", exact: true }).click();
-  await page.getByRole("radio", { name: "使用 C:\\ChangedFixture", exact: true }).click();
-  await page.getByRole("checkbox", { name: "版本隔离", exact: true }).uncheck();
-  await page.getByRole("spinbutton", { name: "游戏窗口宽度", exact: true }).fill("1600");
-  await page.getByRole("spinbutton", { name: "游戏窗口高度", exact: true }).fill("900");
+  await page.goto("/?next-ui");
+  await page.locator('[data-page="settings"]').click();
+  await page.locator(".vx-settings-nav").getByRole("button", { name: "Game", exact: true }).click();
+  await page.getByRole("checkbox", { name: "Version isolation", exact: true }).uncheck();
+  await page.getByRole("spinbutton", { name: "Game window width", exact: true }).fill("1600");
+  await page.getByRole("spinbutton", { name: "Game window height", exact: true }).fill("900");
+  await page.keyboard.press("Tab");
   await page.locator(".vx-settings-nav").getByRole("button", { name: "Java", exact: true }).click();
-  await page.getByRole("button", { name: "自动检测", exact: true }).click();
+  await page.getByRole("button", { name: "Detect Java", exact: true }).click();
   await page.getByRole("button", { name: "Java 21", exact: true }).click();
-  await page.getByRole("spinbutton", { name: "最大内存（MB）", exact: true }).fill("8192");
-  await page.getByRole("textbox", { name: "额外 JVM 参数", exact: true }).fill("-XX:+UseG1GC");
-  await page.getByRole("checkbox", { name: "自动准备 Java", exact: true }).uncheck();
-  await page.locator(".vx-settings-nav").getByRole("button", { name: "下载", exact: true }).click();
-  await selectValue(page, "游戏下载源", "bmclapi");
-  await page.getByRole("spinbutton", { name: "并发下载数", exact: true }).fill("8");
-  await page.getByRole("spinbutton", { name: "下载速度上限（KiB/s）", exact: true }).fill("1024");
-  await page.getByRole("button", { name: "保存设置", exact: true }).click();
-  const saved = (await calls(page)).filter((call) => call.name === "save_config").at(-1)?.args?.config as Record<string, unknown>;
-  expect(saved).toMatchObject({
-    gameDirectory: "C:\\ChangedFixture",
+  await page.getByRole("button", { name: "Manual memory", exact: true }).click();
+  await page.getByRole("spinbutton", { name: "Maximum memory (MB)", exact: true }).fill("8192");
+  await page.getByRole("textbox", { name: "JVM arguments", exact: true }).fill("-XX:+UseG1GC");
+  await page.getByRole("checkbox", { name: "Prepare Java automatically", exact: true }).uncheck();
+  await page.keyboard.press("Tab");
+  await page.locator(".vx-settings-nav").getByRole("button", { name: "Downloads", exact: true }).click();
+  await expect(page.locator(".vx-settings-group h3").first()).toHaveText("Source and speed");
+  await selectValue(page, "Download source", "bmclapi");
+  await page.getByRole("spinbutton", { name: "Download concurrency", exact: true }).fill("8");
+  await page.getByRole("spinbutton", { name: "Download limit (KiB/s)", exact: true }).fill("1024");
+  await page.keyboard.press("Tab");
+  await expect(page.locator(".vx-settings-save-status__label")).toHaveText("Saved", { timeout: 700 });
+  await expect.poll(async () => (await persistedConfig(page))).toMatchObject({
     versionIsolation: false,
     screenWidth: 1600,
     screenHeight: 900,
@@ -151,54 +162,46 @@ test("game, Java and download drafts survive section switches and save together"
     maxMemoryMb: 8192,
     jvmArguments: "-XX:+UseG1GC",
     javaAutoDownload: false,
-    gameFolders: expect.arrayContaining([
-      expect.objectContaining({ path: "C:\\SyntheticFixture", active: false }),
-      expect.objectContaining({ path: "C:\\ChangedFixture", active: true }),
-    ]),
     downloadSource: "bmclapi",
     downloadConcurrency: 8,
     downloadLimitKib: 1024,
   });
 });
 
-test("R4-M1 saves the appearance during an operation and can retry the retained game settings", async ({ page }) => {
-  await installLauncherFixture(page, { settingsOperationLocked: true });
-  await openSettings(page);
+test("a failed auto-save keeps the draft, shows the rail failure and retries after the operation lock clears", async ({ page }) => {
+  await installLauncherFixture(page, { language: "en-US", settingsOperationLocked: true });
+  await mockSettings(page);
+  await page.goto("/?next-ui");
+  await page.locator('[data-page="settings"]').click();
   const sections = page.locator(".vx-settings-nav");
-  const save = page.getByRole("button", { name: "保存设置", exact: true });
-  const width = page.getByRole("spinbutton", { name: "游戏窗口宽度", exact: true });
-  const persistedConfig = () => page.evaluate(async () => (await (window as unknown as {
-    __TAURI_INTERNALS__: { invoke: (name: string) => Promise<{ config: Record<string, unknown> }> };
-  }).__TAURI_INTERNALS__.invoke("bootstrap")).config);
+  const width = page.getByRole("spinbutton", { name: "Game window width", exact: true });
 
-  await sections.getByRole("button", { name: "游戏", exact: true }).click();
+  await sections.getByRole("button", { name: "Game", exact: true }).click();
   await width.fill("1600");
-  await sections.getByRole("button", { name: "外观", exact: true }).click();
-  await selectValue(page, "主题", "light");
-  await save.click();
+  await page.keyboard.press("Tab");
+  const failureDetail = page.locator(".vx-settings-save-status__detail");
+  const retry = page.locator(".vx-settings-rail .vx-settings-save-status").getByRole("button", { name: "Retry", exact: true });
+  await expect(failureDetail).toContainText("Couldn't save this change");
+  await expect(page.locator(".vx-settings-notices")).toHaveCount(0);
+  await expect(page.locator(".vx-settings-save-status__label")).toHaveText("Not saved");
+  expect(await persistedConfig(page)).toMatchObject({ screenWidth: 1280 });
 
-  await expect(page.getByRole("status").filter({ hasText: "外观已保存。" })).toBeVisible();
-  await expect(page.getByRole("alert").filter({ hasText: "其他设置未保存。" })).toBeVisible();
-  // The failure replaces the unsaved-changes line inside the save bar, which stays.
-  await expect(page.locator(".vx-settings-sticky-save").getByRole("alert")).toContainText("其他设置未保存。");
-  expect(await persistedConfig()).toMatchObject({ theme: "light", screenWidth: 1280 });
+  // Appearance saves through its own command and still succeeds while the
+  // whole-config write is locked.
+  await sections.getByRole("button", { name: "Appearance", exact: true }).click();
+  await selectValue(page, "Theme", "light");
+  await expect.poll(async () => (await persistedConfig(page))).toMatchObject({ theme: "light", screenWidth: 1280 });
 
   await page.evaluate(() => (window as unknown as {
     __appearanceFixtures: { releaseSettingsOperation: () => void };
   }).__appearanceFixtures.releaseSettingsOperation());
-  await sections.getByRole("button", { name: "游戏", exact: true }).click();
+  await sections.getByRole("button", { name: "Game", exact: true }).click();
   await expect(width).toHaveValue("1600");
-  await save.click();
-  await expect(page.getByRole("status").filter({ hasText: "其他设置已保存。" })).toBeVisible();
-  await expect(page.locator(".vx-settings-sticky-save")).toHaveCount(0);
-  expect(await persistedConfig()).toMatchObject({ theme: "light", screenWidth: 1600 });
-
-  const saves = (await calls(page)).filter(({ name }) => name === "save_appearance_config" || name === "save_config");
-  expect(saves).toEqual([
-    { name: "save_appearance_config", args: { patch: { theme: "light" } } },
-    { name: "save_config", args: { config: expect.objectContaining({ theme: "light", screenWidth: 1600 }), preserveAppearance: true } },
-    { name: "save_config", args: { config: expect.objectContaining({ theme: "light", screenWidth: 1600 }), preserveAppearance: true } },
-  ]);
+  await expect(failureDetail).toContainText("Couldn't save this change");
+  await retry.click();
+  await expect(page.locator(".vx-settings-save-status__label")).toHaveText("Saved", { timeout: 700 });
+  await expect(failureDetail).toHaveCount(0);
+  await expect.poll(async () => (await persistedConfig(page))).toMatchObject({ theme: "light", screenWidth: 1600 });
 });
 
 test("service secrets, presets and background stay in their owning groups", async ({ page }) => {

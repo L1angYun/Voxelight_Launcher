@@ -8,6 +8,7 @@ import { Select } from "../../components/ui/Select";
 import { Segmented } from "../../components/ui/Segmented";
 import { useLumen } from "../../app/controller/LumenProvider";
 import type { AssistantPermission, AssistantProvider, AssistantStatus, McpStatus } from "../../lib/assistantTypes";
+import { SettingsFieldError } from "./FieldFeedback";
 import type { SettingsSectionProps } from "./types";
 
 export function AssistantSettings({
@@ -350,6 +351,7 @@ export function AssistantSettings({
               });
             }}
           />
+          <SettingsFieldError target="assistant-mcp-port" />
         </label>
 
         {/* The status row holds only the state and its start or stop action, so both stay on one line;

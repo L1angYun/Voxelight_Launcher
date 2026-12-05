@@ -5,27 +5,46 @@ export interface ThemeWaveOrigin {
   y: number;
 }
 
+export type ResolvedTheme = "light" | "dark";
+
 const WAVE_QUANTUM_PX = 8;
 
 /**
  * Runs a manual light/dark change wrapped in an 8 px quantized radial View Transition
  * when supported and permitted by effect/accessibility preferences. A change that leaves
- * the resolved theme as it was skips the wave; accent colours cross-fade on their own.
+ * the resolved theme as it was skips the wave entirely (no snapshot, no frame);
+ * accent colours cross-fade on their own. Callers that cannot name the resolved
+ * target may omit `nextTheme`; the transition is then skipped after the update if
+ * the theme did not change.
  */
 export function runThemeWaveTransition({
   apply,
   origin,
   enabled,
+  nextTheme,
 }: {
   apply: () => void;
   origin?: ThemeWaveOrigin;
   enabled: boolean;
+  nextTheme?: ResolvedTheme;
 }): void {
-  if (!enabled || typeof document === "undefined" || typeof document.startViewTransition !== "function") {
+  if (typeof document === "undefined") {
     apply();
     return;
   }
   const root = document.documentElement;
+  const themeBefore = root.dataset.theme;
+  // No real light↔dark change: apply directly, without creating a view
+  // transition. This is what keeps "follow system → explicit dark" (already
+  // dark) and accent-only edits wave-free.
+  if (nextTheme !== undefined && nextTheme === themeBefore) {
+    apply();
+    return;
+  }
+  if (!enabled || typeof document.startViewTransition !== "function") {
+    apply();
+    return;
+  }
   // An open menu (the theme picker itself) would be captured in the old-state snapshot and
   // drawn over the first wave frame; close every open popover before the snapshot.
   for (const element of document.querySelectorAll<HTMLElement>("[popover]")) {
@@ -35,7 +54,6 @@ export function runThemeWaveTransition({
       /* jsdom or an older engine without popovers */
     }
   }
-  const themeBefore = root.dataset.theme;
   const vw = Math.max(1, window.innerWidth || 1280);
   const vh = Math.max(1, window.innerHeight || 720);
   const rawX = origin && Number.isFinite(origin.x) ? origin.x : vw / 2;

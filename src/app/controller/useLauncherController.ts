@@ -206,9 +206,11 @@ export function useLauncherController(): LauncherContextValue {
 
   const saveConfig = useCallback<LauncherContextValue["saveConfig"]>((next, options) =>
     trackOperation("settings.save", async () => {
-      const value = options && "appearancePatch" in options
+      // Normalize like bootstrap does, so a saved snapshot and the drafts built
+      // from it agree on fields an older backend leaves out (memoryMode).
+      const value = withConfigDefaults(options && "appearancePatch" in options
         ? await command<Config>("save_appearance_config", { patch: options.appearancePatch })
-        : await command<Config>("save_config", { config: next, ...options });
+        : await command<Config>("save_config", { config: next, ...options }));
       // A read initiated before this durable save cannot publish a stale snapshot.
       ++bootstrapGeneration.current;
       const previous = canonicalConfig.current;

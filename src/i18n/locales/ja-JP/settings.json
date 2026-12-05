@@ -10,16 +10,37 @@
     "refresh": "メモリ情報を更新"
   },
   "title": "設定",
-  "subtitle": "外観の変更はリアルタイムでプレビューされ、保存すると確定します。",
-  "save": "設定を保存",
-  "reset": "変更をリセット",
-  "unsaved": "未保存の変更があります。保存せずに離れると外観プレビューは元に戻ります。",
-  "saveResult": {
-    "appearanceSaved": "外観を保存しました。",
-    "appearanceFailed": "外観を保存できませんでした。",
-    "otherSaved": "その他の設定を保存しました。",
-    "otherFailed": "その他の設定を保存できませんでした。"
+  "subtitle": "ランチャーの既定値です。各インスタンスで個別に上書きできます。",
+  "saving": "保存中…",
+  "saved": "保存しました",
+  "notSaved": "保存されていません",
+  "autoSaveIdle": "変更は自動的に保存されます",
+  "saveFailed": "この変更を保存できませんでした。編集内容は残っています。",
+  "noInstanceScope": "インスタンスを作成すると、ゲームごとに上書きできます。",
+  "openInstance": "{{name}} の設定を開く",
+  "instanceSettings": "インスタンス設定",
+  "overrides": "既定値を上書きしているインスタンス",
+  "noOverrides": "すべてのインスタンスが既定値を使用しています。",
+  "manageInLibrary": "ライブラリで管理",
+  "fromInstance": "{{name}} から",
+  "resetSection": "{{section}}を既定値に戻しますか？",
+  "resetSectionDescription": "このセクションの設定をランチャーの既定値に戻します。他のセクションは変更されません。",
+  "resetSectionLabel": "セクションをリセット",
+  "fieldFallback": "この項目",
+  "validation": {
+    "summary": "{{field}}：{{message}}",
+    "range": "{{min}} から {{max}} の間の値を入力してください。",
+    "number": "数値を入力してください。",
+    "required": "この項目は必須です。",
+    "generic": "この値を確認してください。"
   },
+  "override": {
+    "memory": "メモリ",
+    "java": "Java",
+    "window": "ウィンドウ",
+    "open": "開く"
+  },
+  "unsaved": "変更を保存しています…",
   "sections": "設定セクション",
   "section": {
     "general": "一般",
@@ -130,6 +151,11 @@
     "preservedNote": "ディスク上の Minecraft ゲームディレクトリ、ワールド、MOD、リソースパック、バックアップ、管理サーバーのファイルは一切削除されません。"
   },
   "appearanceDescription": "言語と外観は即座にプレビューされます。保存すると設定が維持されます。",
+  "appearanceGroup": {
+    "interface": "インターフェースとテーマ",
+    "world": "3D ワールド",
+    "accent": "アクセントカラー"
+  },
   "fields": {
     "theme": "テーマ",
     "language": "言語",
@@ -139,7 +165,6 @@
     "accentSource": "アクセント色の取得元",
     "accentColor": "アクセントカラー",
     "sound": "効果音",
-    "gameDirectory": "ゲームディレクトリ",
     "versionIsolation": "バージョン分離",
     "screenWidth": "ゲームウィンドウの幅",
     "screenHeight": "ゲームウィンドウの高さ",
@@ -220,25 +245,13 @@
     "percent": "{{value}}%",
     "blurPixels": "{{value}} px"
   },
-  "gameDescription": "ゲームフォルダー、共有ライブラリ、分離、ウィンドウの既定値です。インスタンスごとの上書き設定は各インスタンス設定にあります。",
+  "gameDescription": "新しいインスタンスの起動既定値です。",
   "game": {
-    "foldersDescription": "バージョンを含むフォルダーを追加できます。Voxelight、PCL、HMCL は同じ .minecraft を同時に使用できます。",
-    "active": "使用中",
-    "makeActive": "{{name}} を使用",
-    "folderLabel": "フォルダーのラベル",
-    "openFolder": "{{name}} を開く",
-    "removeFolder": "{{name}} をリストから削除",
-    "addFolder": "フォルダーを追加…",
-    "lastFolder": "最後のゲームフォルダーは削除できません",
-    "lastFolderHint": "リストからフォルダーを削除してもファイルは削除されません。最後のゲームフォルダーは削除できません。",
-    "sharedFilesHint": "ライブラリとアセットは各ゲームフォルダー内で共有されます。分離を有効にすると、セーブデータ、MOD、設定はインスタンスフォルダーに保持されます。",
-    "isolationDescription": "ゲームバージョンごとにセーブデータ、MOD、設定を分けて保存します。",
-    "foundOnPc": "この PC で見つかりました",
-    "foundOnPcDescription": "他のランチャーから検出したゲームフォルダーとインスタンスです。.minecraft フォルダーはそのまま使われ、インスタンスはこのゲームフォルダーへコピーされます。",
-    "scanningSources": "ゲームフォルダーと他のランチャーを探しています…",
-    "noSourcesFound": "通常の場所に他のランチャーのフォルダーは見つかりませんでした。",
-    "addFolderHint": ".minecraft フォルダーを追加するとそのまま使われ、他のランチャーのインスタンスフォルダーを追加するとコピーとしてインポートされます。",
-    "rescanSources": "再スキャン"
+    "foldersInLibrary": "ゲームフォルダーはライブラリで管理します",
+    "foldersInLibraryScope": "ゲームフォルダーはライブラリで管理され、{{name}} は独自の設定でこれらのランチャー既定値を上書きします。",
+    "openLibrary": "ライブラリを開く",
+    "launchDefaults": "起動の既定値",
+    "isolationDescription": "ゲームバージョンごとにセーブデータ、MOD、設定を分けて保存します。"
   },
   "javaDescription": "新しいインスタンスで使用する共有ランタイムと起動の既定値を設定します。",
   "java": {
@@ -248,6 +261,7 @@
   },
   "downloadDescription": "公式ダウンロード、ミラー、同時接続数を管理します。",
   "downloadSource": {
+    "title": "ソースと速度",
     "official": "公式のみ",
     "auto": "自動",
     "bmclapi": "BMCLAPI 優先",

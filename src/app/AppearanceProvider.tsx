@@ -64,7 +64,7 @@ export interface AppearanceContextValue {
   systemAppearance: SystemAppearance;
   systemLocale: string;
   resolved: boolean;
-  transitionTheme: (apply: () => void, origin?: { x: number; y: number }) => void;
+  transitionTheme: (apply: () => void, origin?: { x: number; y: number }, nextTheme?: Config["theme"]) => void;
 }
 
 const AppearanceContext = createContext<AppearanceContextValue | null>(null);
@@ -156,14 +156,22 @@ export function AppearanceProvider({
   }, [accentColor, resolvedTheme, daylight.enabled, daylight.phase, daylightMinute]);
 
   const transitionTheme = useCallback(
-    (apply: () => void, origin?: { x: number; y: number }) => {
+    (apply: () => void, origin?: { x: number; y: number }, nextTheme?: Config["theme"]) => {
       runThemeWaveTransition({
         apply,
         origin,
         enabled: tier === "full",
+        // The resolved target, not the stored setting: "follow system" while
+        // the system is already dark is not a light↔dark change and must not
+        // start a view transition at all.
+        nextTheme: nextTheme === undefined
+          ? undefined
+          : nextTheme === "system"
+            ? (systemLight ? "light" : "dark")
+            : nextTheme,
       });
     },
-    [tier],
+    [systemLight, tier],
   );
 
   const value: AppearanceContextValue = useMemo(() => ({
