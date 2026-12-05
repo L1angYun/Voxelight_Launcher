@@ -130,16 +130,19 @@ export async function probeGlassRefraction(page, outputDirectory, selector = ".v
   await mkdir(outputDirectory, { recursive: true });
   const target = page.locator(selector).first();
   await target.waitFor({ state: "visible" });
-  const initial = await target.evaluate(async (element) => {
+  const initial = await target.evaluate(async (surface) => {
     const { lensBoundaryPath, lensChromaticScales } = await import("/src/visual/glass/geometry.ts");
+    // DL-04: a dynamic lens keeps its resting layout box and refracts in a child outset by 3px;
+    // that optic carries the backdrop filter, the clip path and the geometry the map was cut for.
+    const element = surface.querySelector(":scope > .vx-glass-surface__optic") ?? surface;
     // The pattern is behind the entire chrome, outside every slider ancestor.
     // Inserting it inside indicator-slot would bypass a broken Backdrop Root.
     const parent = document.querySelector(".vx-app-body");
     if (!parent) throw new Error("Missing real global backdrop host");
     const box = element.getBoundingClientRect(), parentBox = parent.getBoundingClientRect();
     const computed = getComputedStyle(element);
-    const image = element.querySelector("feImage[data-vx-curvature]");
-    const contour = element.querySelector("[data-vx-contour]");
+    const image = surface.querySelector("feImage[data-vx-curvature]");
+    const contour = surface.querySelector("[data-vx-contour]");
     if (!image || !contour) throw new Error("The stripe probe requires the live displacement image and contour");
     const width = Number(image.getAttribute("width")), height = Number(image.getAttribute("height"));
     const radius = Number.parseFloat(computed.borderTopLeftRadius);
@@ -147,7 +150,7 @@ export async function probeGlassRefraction(page, outputDirectory, selector = ".v
     const refraction = Number.parseFloat(computed.getPropertyValue("--vx-lens-refraction"));
     const dispersion = Number.parseFloat(computed.getPropertyValue("--vx-lens-dispersion"));
     const inset = contour.getBBox().x;
-    const scales = [...element.querySelectorAll("feDisplacementMap")];
+    const scales = [...surface.querySelectorAll("feDisplacementMap")];
     const restingScales = lensChromaticScales(0, 0, refraction, dispersion);
     const restingShape = { width, height, radius, inset, bevel, refraction, dispersion };
     let translationOnly = true;
@@ -179,7 +182,7 @@ export async function probeGlassRefraction(page, outputDirectory, selector = ".v
     const snapshot = () => {
       const b = element.getBoundingClientRect();
       return JSON.stringify([b.left + window.scrollX, b.top + window.scrollY, b.width, b.height,
-        element.dataset.lensOpticsEpoch, image.getAttribute("href"), element.style.clipPath,
+        surface.dataset.lensOpticsEpoch, image.getAttribute("href"), element.style.clipPath,
         scales.map(node => node.getAttribute("scale"))]);
     };
     const layer = document.createElement("div");
@@ -195,17 +198,18 @@ export async function probeGlassRefraction(page, outputDirectory, selector = ".v
     style.textContent = `.vx-glass-canvas { visibility:hidden!important; }
       .vx-floating-nav__group { visibility:hidden!important; }
       [data-vx-probe-glass]::before,[data-vx-probe-glass]::after { display:none!important; }
-      [data-vx-probe-glass] > :not(.vx-liquid-filter-defs) { visibility:hidden!important; }`;
+      [data-vx-probe-glass] > :not(.vx-liquid-filter-defs):not(.vx-glass-surface__optic) { visibility:hidden!important; }`;
     window.__vxGlassPixelProbe = {
-      element, parent, layer, style, elementStyle: element.style.cssText,
+      element, surface, surfaceStyle: surface.style.cssText, parent, layer, style, elementStyle: element.style.cssText,
       parentStyle: parent.style.cssText, filter: computed.backdropFilter,
       snapshot, initialSnapshot: snapshot(),
     };
     document.head.append(style);
     if (getComputedStyle(parent).position === "static") parent.style.position = "relative";
     parent.append(layer);
-    element.dataset.vxProbeGlass = "true";
-    Object.assign(element.style, { position: "relative", zIndex: "1", boxShadow: "none", borderColor: "transparent" });
+    surface.dataset.vxProbeGlass = "true";
+    if (element !== surface) element.dataset.vxProbeGlass = "true";
+    Object.assign(surface.style, { position: "relative", zIndex: "1", boxShadow: "none", borderColor: "transparent" });
     const ancestorBackdropFilters = [];
     for (let ancestor = element.parentElement; ancestor; ancestor = ancestor.parentElement) {
       const filter = getComputedStyle(ancestor).backdropFilter;
@@ -307,8 +311,10 @@ export async function probeGlassRefraction(page, outputDirectory, selector = ".v
         if (value) node.style.setProperty(name, value, priority); else node.style.removeProperty(name);
       }
       s.element.style.cssText = s.elementStyle;
+      s.surface.style.cssText = s.surfaceStyle;
       s.parent.style.cssText = s.parentStyle;
       delete s.element.dataset.vxProbeGlass;
+      delete s.surface.dataset.vxProbeGlass;
       s.layer.remove(); s.style.remove();
       delete window.__vxGlassPixelProbe;
     });

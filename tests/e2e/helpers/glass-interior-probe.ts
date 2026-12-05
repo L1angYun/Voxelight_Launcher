@@ -80,12 +80,20 @@ function enlarge(image: DecodedPng, box: { x: number; y: number; width: number; 
 
 export async function captureGlassInterior(page: Page, directory: string) {
   await mkdir(directory, { recursive: true });
-  await page.evaluate(() => { (window as Window & { __glassFrameFreeze?: boolean }).__glassFrameFreeze = true; });
+  // Deterministic frame: stop requestAnimationFrame callbacks (world, character, ambient) and pause every CSS/WAAPI
+  // animation, so the two screenshots (with and without refraction) see the same background and character pose.
+  await page.evaluate(() => {
+    (window as Window & { __glassFrameFreeze?: boolean }).__glassFrameFreeze = true;
+    for (const animation of document.getAnimations()) animation.pause();
+  });
   await page.waitForTimeout(120);
   const selector = ".vx-floating-nav__indicator";
-  const read = () => page.locator(selector).evaluate(element => {
-    const bounds = element.getBoundingClientRect();
-    const pathText = (element as HTMLElement).style.clipPath.match(/^path\(["'](.*)["']\)$/)?.[1];
+  const read = () => page.locator(selector).evaluate(surface => {
+    // DL-04: the surface keeps its layout box (the silhouette); a dynamic lens refracts, clips and
+    // draws its contour in an optic child outset by 3px, so the live clip path is in the optic's space.
+    const element = (surface.querySelector(":scope > .vx-glass-surface__optic") ?? surface) as HTMLElement;
+    const bounds = surface.getBoundingClientRect(), opticBounds = element.getBoundingClientRect();
+    const pathText = element.style.clipPath.match(/^path\(["'](.*)["']\)$/)?.[1];
     if (!pathText) throw new Error("The actual live lens clip path is required");
     const context = document.createElement("canvas").getContext("2d")!;
     const path = new Path2D(pathText);
@@ -105,18 +113,18 @@ export async function captureGlassInterior(page: Page, directory: string) {
         const box = icon.getBoundingClientRect(); content.push({ kind: "icon", left: box.left, top: box.top, right: box.right, bottom: box.bottom });
       }
     }
-    const crop = { x: Math.floor(bounds.left), y: Math.floor(bounds.top), width: Math.ceil(bounds.right) - Math.floor(bounds.left), height: Math.ceil(bounds.bottom) - Math.floor(bounds.top) };
+    const crop = { x: Math.floor(opticBounds.left), y: Math.floor(opticBounds.top), width: Math.ceil(opticBounds.right) - Math.floor(opticBounds.left), height: Math.ceil(opticBounds.bottom) - Math.floor(opticBounds.top) };
     const masks = { silhouette: [] as number[], interior4WithoutContent: [] as number[], center4WithoutContent: [] as number[] };
     const edgeBandIndices: number[] = [];
     for (let y = 0; y < crop.height; y++) for (let x = 0; x < crop.width; x++) {
       const globalX = crop.x + x + .5, globalY = crop.y + y + .5;
-      const localX = globalX - bounds.left, localY = globalY - bounds.top, index = y * crop.width + x;
+      const localX = globalX - opticBounds.left, localY = globalY - opticBounds.top, index = y * crop.width + x;
       if (!context.isPointInPath(path, localX, localY)) continue;
       masks.silhouette.push(index);
       const atInnerEdge = context.isPointInStroke(path, localX, localY);
       if (atInnerEdge) edgeBandIndices.push(index);
       if (content.some(box => globalX >= box.left && globalX < box.right && globalY >= box.top && globalY < box.bottom)) continue;
-      if (Math.abs(localX - bounds.width / 2) <= 2) masks.center4WithoutContent.push(index);
+      if (Math.abs(localX - opticBounds.width / 2) <= 2) masks.center4WithoutContent.push(index);
       if (!atInnerEdge) masks.interior4WithoutContent.push(index);
     }
     const style = getComputedStyle(element), world = document.querySelector<HTMLElement>(".world-scene");
@@ -124,7 +132,7 @@ export async function captureGlassInterior(page: Page, directory: string) {
     return { bounds: bounds.toJSON(), crop, path: pathText, content, masks, edgeBandIndices,
       filter: style.backdropFilter, dispersion: Number(style.getPropertyValue("--vx-lens-dispersion")),
       refraction: Number(style.getPropertyValue("--vx-lens-refraction")),
-      scales: [...element.querySelectorAll("feDisplacementMap")].map(node => Number(node.getAttribute("scale"))),
+      scales: [...surface.querySelectorAll("feDisplacementMap")].map(node => Number(node.getAttribute("scale"))),
       world: { ...world?.dataset }, theme: document.documentElement.dataset.theme, dpr: devicePixelRatio,
       renderer: debug ? String(gl!.getParameter(debug.UNMASKED_RENDERER_WEBGL)) : null };
   });
@@ -136,7 +144,7 @@ export async function captureGlassInterior(page: Page, directory: string) {
   assert(before.masks.interior4WithoutContent.length > 0, "The approved interior mask must contain actual pixels");
   const actualPath = join(directory, "actual.png");
   const actual = decodePng(await page.screenshot({ path: actualPath, scale: "css" }));
-  const filterTargets = ".vx-window-chrome, .vx-window-chrome__bar, .vx-floating-nav, .vx-floating-nav__indicator-slot, .vx-floating-nav__indicator";
+  const filterTargets = ".vx-window-chrome, .vx-window-chrome__bar, .vx-floating-nav, .vx-floating-nav__indicator-slot, .vx-floating-nav__indicator, .vx-floating-nav__indicator > .vx-glass-surface__optic";
   const savedFilters = await page.locator(filterTargets).evaluateAll(elements => elements.map(element => {
     const style=(element as HTMLElement).style;
     const saved={value:style.getPropertyValue("backdrop-filter"),priority:style.getPropertyPriority("backdrop-filter"),

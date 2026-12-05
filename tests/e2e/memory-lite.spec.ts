@@ -35,7 +35,8 @@ test("Lite unloads the 3D world and glass WebGL contexts and keeps the home char
   await expect(page.locator(".vx-global-scene")).toHaveAttribute("data-world-frames", "0");
   await expect(page.locator(".vx-glass-provider")).toHaveAttribute("data-glass-mode", "lite");
   expect(await page.locator(".world-scene__canvas").evaluate((node: HTMLCanvasElement) => [node.width, node.height])).toEqual([0, 0]);
-  expect(await page.locator(".vx-glass-canvas").evaluate((node: HTMLCanvasElement) => [node.width, node.height])).toEqual([0, 0]);
+  // DL-04: the glass layer owns no canvas at all, so Lite has nothing of it to unload.
+  await expect(page.locator(".vx-glass-canvas")).toHaveCount(0);
 });
 
 test("reduced motion freezes the home character the same way", async ({ page }) => {
