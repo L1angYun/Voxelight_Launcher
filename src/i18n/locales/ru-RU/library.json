@@ -230,6 +230,17 @@
     "importMode":  "Импорт сборки",
     "createDescription":  "Загрузите и проверьте файлы для создания изолированной игровой среды.",
     "importDescription":  "Создайте экземпляр из файла модпака; имя по умолчанию берётся из модпака.",
+    "createNameHint":  "Станет именем папки",
+    "createFolderSwitches":  "После создания активной станет папка игры {{name}}.",
+    "createDropHere":  "Перетащите сюда файл .mrpack или .zip",
+    "createChooseFile":  "Выбрать файл",
+    "createFileReady":  "Готово к импорту",
+    "createStatus":  "Состояние",
+    "createAdvanced":  "Дополнительно",
+    "createModpackNote":  "Сборки всегда создаются как новый экземпляр.",
+    "createVanillaHint":  "Ванильная версия не загружает моды.",
+    "createLoaderHint":  "Версия загрузчика должна соответствовать выбранной версии игры.",
+    "createLoaderPending":  "Загрузка версий загрузчика…",
     "channel":  "Тип версии",
     "selectVersion":  "Выберите версию игры",
     "versionCategory":  {
@@ -245,8 +256,8 @@
     "versionSorts":  {
                          "newest":  "Сначала новые",
                          "oldest":  "Сначала старые",
-                         "versionDesc":  "Версия по убыванию",
-                         "versionAsc":  "Версия по возрастанию"
+                         "versionDesc":  "По убыванию",
+                         "versionAsc":  "По возрастанию"
                      },
     "versionInstalled":  "Установлена",
     "versionNoMatch":  "Нет версий, соответствующих поиску.",
@@ -269,7 +280,6 @@
     "modpackVersion":  "Версия сборки",
     "includeOptional":  "Включить необязательные клиентские файлы",
     "droppedPackReady":  "Готово к импорту: {{name}}",
-    "chooseAnotherPack":  "Выбрать другой файл",
     "modpackUpdate":  {
                           "title":  "Обновление сборки",
                           "upToDate":  "Установлена последняя версия сборки ({{version}}).",

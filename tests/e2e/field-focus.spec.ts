@@ -48,20 +48,16 @@ async function start(page: Page, mode: "full" | "reduced" | "forced" | "lite", h
   await expect(page.locator('[data-page-stage="library"]')).toHaveCSS("opacity", "1");
 }
 
-for (const mode of ["full", "lite", "reduced"] as const) test(`create ${mode}: collapsed loader has one field gap and expanded focus is not clipped`, async ({ page }, info) => {
+for (const mode of ["full", "lite", "reduced"] as const) test(`create ${mode}: choosing a loader opens one field without moving the footer and its focus is not clipped`, async ({ page }, info) => {
   await start(page, mode);
   await page.locator(".vx-library-commandbar__actions").getByRole("button", { name: "创建实例", exact: true }).click();
   const dialog = page.locator(".vx-create-dialog[open]");
   await expect(dialog).toHaveCSS("opacity", "1");
-  const readGap = () => dialog.evaluate(root => {
-    // The loader track: the game version field has a type toggle of its own above it.
-    const track = root.querySelector('.vx-create-loader-group .vx-field:has(button[aria-pressed]) .vx-selection')!;
-    const label = root.querySelector('label[for$="-create-instance-name"]')!;
-    return label.getBoundingClientRect().top - track.getBoundingClientRect().bottom;
-  });
-  const collapsedGap = await readGap();
+  const footer = dialog.locator(".vx-create-footer");
+  const footerTop = await footer.evaluate(node => node.getBoundingClientRect().top);
   await page.screenshot({ path: info.outputPath("create-collapsed.png") });
-  await dialog.getByRole("button", { name: "Fabric", exact: true }).click();
+  // The loader choices are a card row: one compact choice, one field below it.
+  await dialog.getByRole("radio", { name: "Fabric", exact: true }).click();
   const target = dialog.locator('[id$="-create-loader-version"]');
   await expect(target).toBeEnabled();
   await tabTo(page, target);
@@ -102,10 +98,11 @@ for (const mode of ["full", "lite", "reduced"] as const) test(`create ${mode}: c
       clippingAncestors,
       clearance: [bounds.left - clipBounds.left, clipBounds.right - bounds.right, bounds.top - clipBounds.top, clipBounds.bottom - bounds.bottom] };
   });
+  const footerAfter = await footer.evaluate(node => node.getBoundingClientRect().top);
   await page.screenshot({ path: info.outputPath("create-loader-keyboard-focus.png") });
-  await writeFile(info.outputPath("field-focus.json"), JSON.stringify({ mode, collapsedGap, focus }, null, 2));
-  expect.soft(collapsedGap).toBeGreaterThanOrEqual(18);
-  expect.soft(collapsedGap).toBeLessThanOrEqual(22);
+  await writeFile(info.outputPath("field-focus.json"), JSON.stringify({ mode, footerTop, footerAfter, focus }, null, 2));
+  // The body scrolls, so opening the loader field never pushes the footer away.
+  expect.soft(Math.abs(footerAfter - footerTop), "the footer stays put").toBeLessThanOrEqual(1);
   expect.soft(focus.borderStyle).toBe("solid");
   expect.soft(focus.borderWidth).toBe("1px");
   expect.soft(focus.borderColor, "focused surface border resolves the indicator").toBe(focus.indicator);
@@ -138,14 +135,31 @@ for (const mode of ["reduced", "forced"] as const) test(`search ${mode}: library
       await page.locator('.vx-floating-nav [data-page="discover"]').click();
       await expect(page.locator('[data-page-stage="discover"]')).toHaveCSS("opacity", "1");
     }
-    const container = page.locator(name === "library" ? ".vx-library-page .vx-search" : ".vx-discover-search");
-    const input = container.locator("input");
+    // L-05 and L-08 share one SearchField; the field paints the ring, not a
+    // page-local .vx-search wrapper.
+    const container = page.locator(name === "library" ? ".vx-library-page .vx-search-field" : ".vx-discover-search-form .vx-search-field");
+    const input = container.locator(".vx-search-field__input");
     await tabTo(page, input);
-    const style = await container.evaluate(node => { const css = getComputedStyle(node); return { outlineStyle: css.outlineStyle, outlineWidth: css.outlineWidth, outlineColor: css.outlineColor }; });
+    const style = await container.evaluate(node => {
+      const css = getComputedStyle(node);
+      const firstShadow = css.boxShadow.split(/,(?![^(]*\))/)[0]?.trim() ?? "";
+      return { outlineStyle: css.outlineStyle, outlineWidth: css.outlineWidth, outlineColor: css.outlineColor,
+        borderTopColor: css.borderTopColor, borderTopWidth: css.borderTopWidth,
+        boxShadow: css.boxShadow, firstShadow };
+    });
     results.push({ name, ...style });
     await page.screenshot({ path: info.outputPath(`${name}-search-focus.png`) });
-    expect.soft(style.outlineStyle).toBe("solid"); expect.soft(style.outlineWidth).toBe("2px");
-    expect.soft(style.outlineColor, `${name} must resolve the actual ${mode === "forced" ? "system Highlight" : "indicator"} color`).toBe(expectedColor);
+    if (mode === "forced") {
+      expect.soft(style.outlineStyle).toBe("solid");
+      expect.soft(style.outlineWidth).toBe("2px");
+      expect.soft(style.outlineColor, `${name} must resolve the system Highlight color`).toBe(expectedColor);
+    } else {
+      // In the calm tier the shared field draws the R9 ring: a 1 px indicator
+      // border and a 1 px --field-focus shadow; no outline.
+      expect.soft(style.borderTopColor, `${name} must resolve the indicator color`).toBe(expectedColor);
+      expect.soft(style.borderTopWidth).toBe("1px");
+      expect.soft(style.firstShadow, `${name} must draw the 1px field ring`).toBe(`${expectedColor} 0px 0px 0px 1px`);
+    }
   }
   let lattice = null;
   if (mode === "forced") {
@@ -166,7 +180,9 @@ for (const mode of ["reduced", "forced"] as const) test(`search ${mode}: library
     await page.screenshot({ path: info.outputPath("library-lattice-system-focus.png"), scale: "css" });
   }
   await writeFile(info.outputPath("search-focus.json"), JSON.stringify({ mode, expectedColor, results, lattice }, null, 2));
-  expect(results[0].outlineColor).toBe(results[1].outlineColor);
+  expect(results[0].borderTopColor).toBe(results[1].borderTopColor);
+  expect(results[0].boxShadow).toBe(results[1].boxShadow);
+  if (mode === "forced") expect(results[0].outlineColor).toBe(results[1].outlineColor);
 });
 
 test("M4 collapsed loader version slot paints no label pixels at 1280px", async ({ page }, info) => {
@@ -177,6 +193,9 @@ test("M4 collapsed loader version slot paints no label pixels at 1280px", async 
   const slot = dialog.locator(".vx-create-loader-slot");
   const label = slot.locator('label[for$="-create-loader-version"]');
   await expect(label).toHaveCount(1);
+  // The loader group sits below the 240 px version well at 720; bring it into
+  // the body's scrollport before sampling its pixels.
+  await dialog.locator(".vx-create-loader-group").scrollIntoViewIfNeeded();
   // Freeze only the animated backdrop, leaving all form styles and the real
   // clipping hierarchy intact. Hiding the label must not change its geometry.
   await page.addStyleTag({ content: ".world-scene canvas, .vx-glass-canvas { visibility:hidden!important }" });
@@ -204,8 +223,9 @@ test("M4 collapsed loader version slot paints no label pixels at 1280px", async 
   };
   await expect(slot).toHaveAttribute("data-expanded", "false");
   const collapsed = await measure("collapsed");
-  await dialog.getByRole("button", { name: "Fabric", exact: true }).click();
+  await dialog.getByRole("radio", { name: "Fabric", exact: true }).click();
   await expect(slot).toHaveAttribute("data-expanded", "true");
+  await dialog.locator(".vx-create-loader-group").scrollIntoViewIfNeeded();
   const expanded = await measure("expanded");
   await writeFile(info.outputPath("loader-label-pixels.json"), JSON.stringify({ collapsed, expanded }, null, 2));
   expect(expanded.changed, "positive control: the expanded label paints visible text").toBeGreaterThan(0);
@@ -217,7 +237,7 @@ test("M4 loading status keeps its twelve-pixel inset inside the loader Select", 
   await page.locator(".vx-library-commandbar__actions").getByRole("button", { name: "创建实例", exact: true }).click();
   const dialog = page.locator(".vx-create-dialog[open]");
   await expect(dialog).toHaveCSS("opacity", "1");
-  await dialog.getByRole("button", { name: "Fabric", exact: true }).click();
+  await dialog.getByRole("radio", { name: "Fabric", exact: true }).click();
   const status = dialog.locator(".vx-create-loader-status");
   await expect(status).toHaveText(/加载/);
   await expect(status).not.toHaveClass(/sr-only/);

@@ -44,4 +44,34 @@ describe("create dialog close layout", () => {
     expect(open.display).toBe("flex");
     expect(open["flex-direction"]).toBeUndefined();
   });
+
+  it("keeps the beta.5 800 x 640 shell with the footer outside the scrolling body", () => {
+    const file = "src/features/library/create-instance.css";
+    const base = focusRule(file, ".vx-create-dialog");
+    expect(base["--create-height"]).toBe("min(640px, calc(100dvh - var(--space-7) - var(--space-6)))");
+    expect(base["inline-size"]).toBe("min(var(--dialog-width-xl), calc(100vw - var(--space-6)))");
+    expect(base["block-size"]).toBe("var(--create-height)");
+    expect(base.padding).toBe("0");
+    const body = focusRule(file, ".vx-create-dialog .vx-dialog__body");
+    expect(body["flex"]).toBe("1 1 auto");
+    expect(body["overflow-y"]).toBe("auto");
+    const footer = focusRule(file, ".vx-create-dialog .vx-dialog__footer");
+    expect(footer["flex"]).toBe("none");
+    const strip = focusRule(file, ".vx-create-footer");
+    expect(strip["min-block-size"]).toBe("calc(var(--space-7) + var(--space-5))");
+    expect(strip["border-top"]).toBe("var(--rule)");
+  });
+
+  it("uses one left edge per column and the 296 / 24 / 432 body grid", () => {
+    const file = "src/features/library/create-instance.css";
+    const base = focusRule(file, ".vx-create-dialog");
+    expect(base["--create-left"]).toBe("calc(var(--space-8) * 4 + var(--space-6) + var(--space-2))");
+    expect(base["--create-right"]).toBe("calc(var(--space-8) * 6 + var(--space-7))");
+    const columns = focusRule(file, ".vx-create-columns");
+    expect(columns["grid-template-columns"]).toBe("var(--create-left) var(--create-right)");
+    expect(columns.gap).toBe("var(--space-5)");
+    const column = focusRule(file, ".vx-create-column");
+    expect(column["align-content"]).toBe("start");
+    expect(column.gap).toBe("var(--space-4)");
+  });
 });

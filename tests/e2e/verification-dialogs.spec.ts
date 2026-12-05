@@ -293,3 +293,42 @@ nativeTest("verification zh empty accounts uses account wording", async ({ page 
   await expect(page.getByRole("heading", { name: "角色", exact: true })).toBeVisible();
   await page.screenshot({ path: info.outputPath("zh-empty-accounts.png"), scale: "css" });
 });
+
+async function openCreate(page: Page) {
+  await page.locator('nav button[data-page="library"]').click();
+  await expect(page.locator('[data-page-stage="library"]')).toHaveCSS("opacity", "1");
+  await page.locator(".vx-library-commandbar__actions .vx-button--primary").click();
+  const dialog = page.locator(".vx-create-dialog[open]");
+  await expect(dialog).toHaveCSS("opacity", "1");
+  return dialog;
+}
+
+for (const theme of ["dark", "light"] as const) for (const width of [1050, 1440]) {
+  nativeTest(`verification create ${theme} ${width}: 800 x 640, a fixed footer and a two-column body`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: width === 1050 ? 720 : 930 });
+    await prepare(page, theme);
+    const dialog = await openCreate(page);
+    const box = (await dialog.boundingBox())!;
+    expect.soft(Math.abs(box.width - 800)).toBeLessThanOrEqual(1);
+    expect.soft(Math.abs(box.height - 640)).toBeLessThanOrEqual(1);
+    expect.soft(Math.abs(box.y - (width === 1050 ? 40 : 145))).toBeLessThanOrEqual(1);
+
+    const footer = (await dialog.locator(".vx-create-footer").boundingBox())!;
+    expect.soft(footer.y + footer.height).toBeLessThanOrEqual(box.y + box.height + 1);
+    const columns = dialog.locator(".vx-create-column");
+    await expect(columns).toHaveCount(2);
+    const left = (await columns.nth(0).boundingBox())!;
+    const right = (await columns.nth(1).boundingBox())!;
+    expect.soft(Math.abs(left.width - 296)).toBeLessThanOrEqual(1);
+    expect.soft(Math.abs(right.width - 432)).toBeLessThanOrEqual(1);
+    expect.soft(Math.abs(right.x - (left.x + left.width + 24))).toBeLessThanOrEqual(1);
+
+    // One folder shows the read-only row, and the version list owns initial focus.
+    await expect(dialog.locator(".vx-create-folder-row")).toHaveCount(1);
+    await expect(dialog.locator('[role="listbox"]')).toBeFocused();
+    await expect(dialog.locator('[role="tablist"] [aria-selected="true"]')).toHaveCount(1);
+
+    await writeFile(info.outputPath(`create-${theme}-${width}.json`), JSON.stringify({ box, footer, left, right }, null, 2));
+    await page.screenshot({ path: info.outputPath(`create-${theme}-${width}.png`), scale: "css" });
+  });
+}

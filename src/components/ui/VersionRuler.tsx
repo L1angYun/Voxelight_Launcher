@@ -82,6 +82,11 @@ export function VersionRuler({
     if (item) onSelect(item);
   }
 
+  // One toolbar stop: the selected series, or the first one while the pick is
+  // outside the ruler's range. Arrow keys then move through the series.
+  const activeIndex = series.findIndex((item) => item.series === activeSeries);
+  const tabStop = activeIndex >= 0 ? activeIndex : 0;
+
   return (
     <div
       ref={rootRef}
@@ -90,7 +95,7 @@ export function VersionRuler({
       aria-label={label}
       onKeyDown={handleKeyDown}
     >
-      {series.map((item) => {
+      {series.map((item, index) => {
         const pressed = item.series === activeSeries;
         return (
           <button
@@ -99,10 +104,10 @@ export function VersionRuler({
             className="vx-version-ruler__tick"
             aria-pressed={pressed}
             data-series={item.series}
-            data-weight={item.weight}
+            data-focus-mode="inset"
+            tabIndex={index === tabStop ? 0 : -1}
             onClick={() => onSelect(item)}
           >
-            <span className="vx-version-ruler__bar" aria-hidden="true" />
             <span>{item.series}</span>
           </button>
         );

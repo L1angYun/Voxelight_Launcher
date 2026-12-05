@@ -1191,7 +1191,7 @@ describe("library and instance details", () => {
   const pack = (id: string): ResourceProject => ({ project_id: id, slug: id, title: `Pack ${id}`, description: "", icon_url: null, downloads: 0, author: "Fixture", project_type: "modpack", versions: ["1.21.1"] });
   const packVersion = (id: string): ModpackVersion => ({ id, name: id, versionNumber: id, gameVersions: ["1.21.1"], loaders: ["fabric"], datePublished: "2026-01-01" });
   const packChoice = () => container.querySelector<HTMLButtonElement>('[role="combobox"][id$="-create-pack-version"]')!;
-  const packInstall = () => container.querySelector<HTMLButtonElement>('.vx-dialog__footer button')!;
+  const packInstall = () => container.querySelector<HTMLButtonElement>('.vx-dialog__footer [data-create-primary]')!;
 
   it("retries a failed version manifest in its own field without showing native diagnostics", async () => {
     const manifest = mockLauncher.manifest!;
@@ -1232,7 +1232,7 @@ describe("library and instance details", () => {
   // The chosen version is the selected row of the always-visible version list.
   const versionBox = () => ({ textContent: container.querySelector<HTMLElement>('[role="listbox"][id$="-create-game-version"] [role="option"][aria-selected="true"]')?.dataset.value ?? "Select game version" });
   const versionCategory = (label: string) => [...container.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent?.startsWith(label))!;
-  const installButton = () => container.querySelector<HTMLButtonElement>('.vx-dialog__footer button')!;
+  const installButton = () => container.querySelector<HTMLButtonElement>('.vx-dialog__footer [data-create-primary]')!;
   const searchBox = () => container.querySelector<HTMLInputElement>('input[type="search"][id$="-create-version-search"]')!;
   // Each row: the version, then its date and badges as one comma-separated detail.
   const listedVersions = async () => [...container.querySelectorAll<HTMLElement>('[role="listbox"][id$="-create-game-version"] [role="option"]')]
@@ -1907,13 +1907,20 @@ describe("library and instance details", () => {
     expect(importPanel.querySelector('input[type="password"]')).not.toBeNull();
     await act(async () => tabs[1].dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true, cancelable: true })));
     const fabric = [...container.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === "Fabric")!;
-    expect(fabric.getAttribute("aria-pressed")).toBe("false");
-    expect(fabric.tabIndex).toBe(0);
+    // Loader choices are radio cards, not tabs: the selected card owns Tab and
+    // the arrow keys move the radio selection.
+    expect(fabric.getAttribute("role")).toBe("radio");
+    expect(fabric.getAttribute("aria-checked")).toBe("false");
+    expect(fabric.tabIndex).toBe(-1);
+    const vanilla = [...container.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === "原版")!;
+    expect(vanilla.tabIndex).toBe(0);
     fabric.focus();
     const arrow = new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true });
     await act(async () => fabric.dispatchEvent(arrow));
-    expect(arrow.defaultPrevented).toBe(false);
-    expect(document.activeElement).toBe(fabric);
+    expect(arrow.defaultPrevented).toBe(true);
+    const forge = [...container.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === "Forge")!;
+    expect(document.activeElement).toBe(forge);
+    expect(forge.getAttribute("aria-checked")).toBe("true");
   });
 
   it("replaces the old resource-view tabs with the single workspace tab row", async () => {

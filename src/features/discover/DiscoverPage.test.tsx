@@ -529,7 +529,7 @@ describe("DiscoverPage", () => {
     await act(async () => (card.querySelector('.vx-project-card__actions button:first-child') as HTMLButtonElement).click());
     expect(searchMock).toHaveBeenLastCalledWith("search_modrinth", expect.objectContaining({ query: "", offset: 0, sort: "relevance" }));
     expect(commandMock).toHaveBeenCalledWith("list_modpack_versions", { projectId: "pack-fixture" });
-    await act(async () => container.querySelector<HTMLButtonElement>('.vx-create-dialog .vx-dialog__footer button')!.click());
+    await act(async () => container.querySelector<HTMLButtonElement>('.vx-create-dialog .vx-dialog__footer [data-create-primary]')!.click());
     expect(commandMock).toHaveBeenCalledWith("install_modrinth_modpack", expect.objectContaining({ projectId: "pack-fixture", modpackVersionId: "online-v1" }));
     expect(commandMock.mock.calls.some(([name]) => name === "import_modpack")).toBe(false);
   });
@@ -549,7 +549,7 @@ describe("DiscoverPage", () => {
     await act(async () => container.querySelector<HTMLButtonElement>('#discover-type-modpack')!.click());
     const card = container.querySelector('[data-project-id="pack-fixture"]')!;
     await act(async () => (card.querySelector('.vx-project-card__actions button:first-child') as HTMLButtonElement).click());
-    await act(async () => container.querySelector<HTMLButtonElement>('.vx-create-dialog .vx-dialog__footer button')!.click());
+    await act(async () => container.querySelector<HTMLButtonElement>('.vx-create-dialog .vx-dialog__footer [data-create-primary]')!.click());
     // The pack is still downloading, but the dialog has closed and says where to follow it.
     expect(commandMock).toHaveBeenCalledWith("install_modrinth_modpack", expect.objectContaining({ projectId: "pack-fixture" }));
     expect(container.querySelector(".vx-create-dialog")?.hasAttribute("open")).toBe(false);
@@ -583,11 +583,10 @@ describe("DiscoverPage", () => {
     expect(searchMock).toHaveBeenLastCalledWith("search_modrinth", expect.objectContaining({ resourceType: "modpack", gameVersion: undefined }));
     const card = container.querySelector('[data-project-id="pack-fixture"]')!;
     await act(async () => (card.querySelector('.vx-project-card__actions button:first-child') as HTMLButtonElement).click());
-    const folder = document.querySelector<HTMLButtonElement>('.vx-create-dialog [aria-label="安装到游戏文件夹"]')!;
+    const folder = document.querySelector<HTMLButtonElement>('.vx-create-dialog .vx-create-folder-choice[data-choice-value="D:/Games/Second/.minecraft"]')!;
     expect(folder).not.toBeNull();
     await act(async () => folder.click());
-    await act(async () => document.querySelector<HTMLElement>('[role="option"][data-value="D:/Games/Second/.minecraft"]')!.click());
-    await act(async () => container.querySelector<HTMLButtonElement>('.vx-create-dialog .vx-dialog__footer button')!.click());
+    await act(async () => container.querySelector<HTMLButtonElement>('.vx-create-dialog .vx-dialog__footer [data-create-primary]')!.click());
     const names = commandMock.mock.calls.map(([name]) => name);
     expect(commandMock).toHaveBeenCalledWith("set_active_game_folder", { path: "D:/Games/Second/.minecraft" });
     expect(names.indexOf("set_active_game_folder")).toBeLessThan(names.indexOf("install_modrinth_modpack"));

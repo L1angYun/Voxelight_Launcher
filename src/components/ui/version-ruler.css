@@ -1,17 +1,30 @@
 @layer primitives {
+/* The ruler is one line of series ticks with its horizontal scrollbar kept
+   visible, so the overflow is discoverable instead of hidden. No weight bars. */
 .vx-version-ruler {
   display: flex;
-  align-items: stretch;
+  align-items: flex-start;
   gap: var(--space-1);
+  block-size: calc(var(--control-sm) + var(--space-2) + var(--space-half));
   overflow-x: auto;
   scroll-snap-type: x proximity;
-  scrollbar-width: none;
-  padding: var(--space-1) 0;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+  padding: 0;
   min-width: 0;
 }
 
 .vx-version-ruler::-webkit-scrollbar {
-  display: none;
+  block-size: var(--space-2);
+}
+
+.vx-version-ruler::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.vx-version-ruler::-webkit-scrollbar-thumb {
+  border-radius: var(--radius-pill);
+  background: var(--border-strong);
 }
 
 .vx-version-ruler__tick {
@@ -19,61 +32,34 @@
   scroll-snap-align: start;
   display: inline-flex;
   align-items: center;
-  gap: var(--space-1);
-  min-height: var(--control-sm);
-  padding: 0 var(--space-2);
+  min-block-size: var(--control-sm);
+  padding: 0 var(--space-3);
   border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-pill);
   background: var(--surface-control);
   color: var(--text-secondary);
   font: var(--type-meta);
   font-variant-numeric: tabular-nums;
   cursor: pointer;
   transition:
-    background var(--duration-fast) var(--ease-out),
+    background-color var(--duration-fast) var(--ease-out),
     border-color var(--duration-fast) var(--ease-out),
     color var(--duration-fast) var(--ease-out);
 }
 
+/* Selection is fill, border and text colour only: a bolder label would widen
+   the tick and reflow the ruler on every series jump. */
 .vx-version-ruler__tick[aria-pressed="true"] {
   background: var(--fill-selected);
   border-color: var(--border-strong);
   color: var(--text-primary);
-  font-weight: var(--weight-strong);
 }
 
-.vx-version-ruler__tick:focus-visible {
+/* The ruler scrolls; the tick keeps its focus ring inside its own box. */
+.vx-version-ruler__tick[data-focus-mode="inset"]:focus-visible {
   outline: var(--focus-ring);
-  outline-offset: var(--focus-ring-offset);
-}
-
-.vx-version-ruler__bar {
-  width: 3px;
-  height: var(--icon-sm);
-  border-radius: var(--radius-sm);
-  background: currentColor;
-  opacity: var(--opacity-decor);
-  transform-origin: center bottom;
-  transition:
-    transform var(--duration-fast) var(--ease-out),
-    opacity var(--duration-fast) var(--ease-out);
-}
-
-.vx-version-ruler__tick[data-weight="1"] .vx-version-ruler__bar {
-  transform: scaleY(.45);
-}
-
-.vx-version-ruler__tick[data-weight="2"] .vx-version-ruler__bar {
-  transform: scaleY(.72);
-}
-
-.vx-version-ruler__tick[data-weight="3"] .vx-version-ruler__bar {
-  transform: scaleY(1);
-}
-
-.vx-version-ruler__tick[aria-pressed="true"] .vx-version-ruler__bar {
-  color: var(--accent-ink);
-  opacity: 1;
+  outline-offset: var(--focus-ring-offset-inset);
+  --focus-halo-active: var(--focus-halo-inset);
 }
 }
 
@@ -85,16 +71,8 @@
 }
 }
 
-:root[data-effects="lite"] .vx-version-ruler__tick,
-:root[data-effects="lite"] .vx-version-ruler__bar,
-:root[data-reduced-motion="true"] .vx-version-ruler__tick,
-:root[data-reduced-motion="true"] .vx-version-ruler__bar {
-  transition: none;
-}
-
 @media (prefers-reduced-motion: reduce) {
-.vx-version-ruler__tick,
-.vx-version-ruler__bar {
+.vx-version-ruler__tick {
   transition: none;
 }
 }
