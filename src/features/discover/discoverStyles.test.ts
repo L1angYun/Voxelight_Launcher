@@ -43,6 +43,15 @@ function declarations(selector: string): Record<string, string> {
   return found[0];
 }
 
+describe("discover results heading", () => {
+  it("reserves the count and filter-chip line so the first row does not move when results arrive", () => {
+    // The summary's caption line, 4 px chip padding above and below, and the
+    // chip borders and heading rule add up to the min height of a loaded header.
+    const heading = declarations(".vx-discover-results-heading");
+    expect(heading["min-height"]).toBe("calc(var(--lh-caption) + var(--space-2) + var(--space-3) + 3px)");
+  });
+});
+
 describe("install target rows", () => {
   it("draw the keyboard focus ring outside the dotted selected frame (spec 2.9)", () => {
     // LatticeFrame sits at inset -lattice-outset with a 2px border drawn inwards:

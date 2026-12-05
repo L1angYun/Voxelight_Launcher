@@ -14,7 +14,9 @@ beforeEach(() => {
   root = createRoot(container);
 });
 afterEach(() => { act(() => root.unmount()); container.remove(); vi.useRealTimers(); });
-function render(active: boolean) { act(() => root.render(<LoadingStatus active={active}>Loading versions</LoadingStatus>)); }
+function render(active: boolean, visuallyHidden = false) {
+  act(() => root.render(<LoadingStatus active={active} visuallyHidden={visuallyHidden}>Loading versions</LoadingStatus>));
+}
 
 it("mounts an empty live region before loading and changes its text only after 150 ms", () => {
   render(false);
@@ -43,4 +45,15 @@ it("cancels a brief request and gives each new request its own full delay", () =
   expect(container.querySelector('[role="status"]')?.textContent).toBe("");
   act(() => vi.advanceTimersByTime(1));
   expect(container.querySelector('[role="status"]')).not.toBeNull();
+});
+
+it("keeps the live-region text but renders it sr-only when the skeleton owns the visible state", () => {
+  render(true, true);
+  act(() => vi.advanceTimersByTime(150));
+
+  const status = container.querySelector<HTMLElement>('[role="status"]');
+  expect(status).not.toBeNull();
+  expect(status?.textContent).toBe("Loading versions");
+  expect(status?.classList.contains("sr-only")).toBe(true);
+  expect(status?.className).toContain("vx-loading-status");
 });

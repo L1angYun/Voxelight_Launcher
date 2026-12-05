@@ -51,7 +51,11 @@
 .vx-discover-search input:focus { box-shadow: none; outline: none; }
 .vx-discover-search input:focus-visible { box-shadow: none; outline: none; }
 .vx-discover-search input::placeholder { color: var(--text-tertiary); font: var(--type-control); }
-.vx-discover-results-heading { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: var(--space-4); margin: var(--space-5) 0 var(--space-2); padding: 0 var(--space-1) var(--space-3); border-bottom: var(--rule); }
+/* Before results, the heading has no count or filter chips. The chips add one
+   caption line, 4 px of vertical padding and a 1 px border per side; with the
+   heading's own bottom padding and rule that is 6 px in zh (4 px in en).
+   Reserving that block keeps the first row at y 442 when results arrive. */
+.vx-discover-results-heading { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: var(--space-4); margin: var(--space-5) 0 var(--space-2); padding: 0 var(--space-1) var(--space-3); border-bottom: var(--rule); min-height: calc(var(--lh-caption) + var(--space-2) + var(--space-3) + 3px); }
 .vx-discover-results-heading h2 { margin: 0; font: var(--type-section); }
 .vx-discover-toolbar { display: flex; justify-content: flex-end; margin-top: var(--space-3); }
 .vx-discover-sort { display: grid; gap: var(--space-1); min-width: var(--field-width-sm); color: var(--text-secondary); font: var(--type-meta); }

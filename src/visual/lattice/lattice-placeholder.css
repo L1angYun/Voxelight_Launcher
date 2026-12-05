@@ -1,90 +1,242 @@
 @layer primitives {
+  /* The approved prototype's field: a 4 px pitch with 2 px square dots. The
+     grammar only ships 6 px (fine), 8 px (card) and 22 px (macro) pitches, so
+     the placeholder derives its pitch from the fine token, snaps it the way
+     lattice-grammar.css snaps --lattice-pitch-fine-snap, and builds the tile
+     the way it builds --lattice-tile-fine. */
   .vx-lattice-placeholder {
+    --lattice-placeholder-pitch: calc(var(--lattice-pitch-fine) - var(--space-half));
+    --lattice-placeholder-pitch-snap: var(--lattice-placeholder-pitch);
+    --lattice-placeholder-tile: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 4 4' preserveAspectRatio='none'%3E%3Crect x='1' y='1' width='2' height='2' shape-rendering='crispEdges'/%3E%3C/svg%3E");
+    --lattice-placeholder-band-peak: color-mix(in oklab, var(--accent-indicator) 75%, var(--optical-warm));
     display: grid;
-    gap: var(--space-3);
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
     pointer-events: none;
   }
 
+  @supports (width: round(1px, 1px)) {
+    .vx-lattice-placeholder {
+      --lattice-placeholder-pitch-snap: calc(round(var(--lattice-placeholder-pitch) * var(--dpr), 1px) / var(--dpr));
+    }
+  }
+
+  .vx-lattice-placeholder[data-variant="row"] {
+    gap: var(--space-3);
+  }
+
+  /* The row is the size container for the sweep: 1cqw is the row content width,
+     and --lattice-placeholder-body-x is the body column's x inside it. */
   .vx-lattice-placeholder__item {
+    --lattice-placeholder-body-x: 0px;
+    container-name: vx-lattice-placeholder-row;
+    container-type: inline-size;
     display: grid;
     grid-template-columns: var(--icon-tile-lg) minmax(0, 1fr);
-    align-items: center;
+    align-items: start;
     gap: var(--space-4);
-    padding: var(--space-4) var(--space-3);
+    padding: var(--space-5) var(--space-3);
     border-bottom: var(--rule-dotted);
+  }
+
+  .vx-lattice-placeholder[data-variant="media"] .vx-lattice-placeholder__item {
+    --lattice-placeholder-body-x: calc(var(--icon-tile-lg) + var(--space-4));
   }
 
   .vx-lattice-placeholder[data-variant="row"] .vx-lattice-placeholder__item {
     grid-template-columns: minmax(0, 1fr);
-    padding: var(--space-3) 0;
+    padding: var(--space-2) 0;
   }
 
-  .vx-lattice-placeholder__tile,
-  .vx-lattice-placeholder__bar {
+  .vx-lattice-placeholder__body {
+    min-width: 0;
+  }
+
+  /* A block is a soft fill under two copies of the local dot mask. Both copies
+     start at the block origin, so the sweep lights exactly the static dots. */
+  .vx-lattice-placeholder__block {
+    --lattice-placeholder-block-x: 0px;
     position: relative;
+    display: block;
     overflow: hidden;
-    background-color: var(--surface-control);
+    border-radius: var(--radius-sm);
+    background-color: var(--fill-hover);
   }
 
-  .vx-lattice-placeholder__tile {
+  .vx-lattice-placeholder__icon {
     width: var(--icon-tile-lg);
     height: var(--icon-tile-lg);
     border-radius: var(--radius-md);
   }
 
-  .vx-lattice-placeholder__lines {
+  /* Media rows mirror ProjectCard: a 24 px title line, 22 px description line
+     boxes and a 20 px chip row, so the row lands within 2 px of the real card. */
+  .vx-lattice-placeholder__title-line {
+    display: flex;
+    align-items: center;
+    height: var(--lh-subhead);
+  }
+
+  .vx-lattice-placeholder__title {
+    --lattice-placeholder-block-x: var(--lattice-placeholder-body-x);
+    width: 38%;
+    height: var(--space-4);
+  }
+
+  .vx-lattice-placeholder[data-variant="media"] .vx-lattice-placeholder__description {
+    display: grid;
+    margin: var(--space-2) 0 var(--space-3);
+  }
+
+  .vx-lattice-placeholder[data-variant="media"] .vx-lattice-placeholder__description-line {
+    display: flex;
+    align-items: center;
+    height: var(--lh-body);
+  }
+
+  .vx-lattice-placeholder__line {
+    --lattice-placeholder-block-x: var(--lattice-placeholder-body-x);
+    height: var(--space-3);
+  }
+
+  .vx-lattice-placeholder__line--first { width: 86%; }
+  .vx-lattice-placeholder__line--second { width: 62%; }
+
+  .vx-lattice-placeholder__chips {
+    --lattice-placeholder-chip-step: calc(var(--space-8) + var(--space-2));
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    height: calc(var(--space-4) + var(--space-1));
+  }
+
+  .vx-lattice-placeholder__chip {
+    --lattice-placeholder-block-x: var(--lattice-placeholder-body-x);
+    width: var(--space-8);
+    height: calc(var(--space-4) + var(--space-1));
+    border-radius: var(--radius-pill);
+  }
+
+  /* Each chip starts one chip step (64 + 8) further right; the sweep subtracts
+     this x, so the icon, bars and chips are all lit at the same row x. */
+  .vx-lattice-placeholder__chip:nth-child(2) {
+    --lattice-placeholder-block-x: calc(var(--lattice-placeholder-body-x) + var(--lattice-placeholder-chip-step));
+  }
+
+  .vx-lattice-placeholder__chip:nth-child(3) {
+    --lattice-placeholder-block-x: calc(var(--lattice-placeholder-body-x) + var(--lattice-placeholder-chip-step) + var(--lattice-placeholder-chip-step));
+  }
+
+  /* Row variant: title plus two text bars, no icon. */
+  .vx-lattice-placeholder[data-variant="row"] .vx-lattice-placeholder__description {
     display: grid;
     gap: var(--space-2);
-    min-width: 0;
+    margin: var(--space-2) 0 0;
   }
 
-  .vx-lattice-placeholder__bar {
-    height: var(--lattice-pitch-card);
-    border-radius: var(--space-1);
-    width: var(--bar-width);
+  .vx-lattice-placeholder[data-variant="row"] .vx-lattice-placeholder__description-line {
+    display: block;
+    height: auto;
   }
 
-  @supports (width: round(down, 100%, 1px)) {
-    .vx-lattice-placeholder__bar { width: round(down, var(--bar-width), var(--lattice-pitch-card)); }
-  }
-
-  .vx-lattice-placeholder__bar--title {
-    --bar-width: 42%;
-    height: calc(2 * var(--lattice-pitch-card));
-  }
-  .vx-lattice-placeholder__bar--body { --bar-width: 78%; }
-  .vx-lattice-placeholder__bar--meta { --bar-width: 28%; }
-
-  .vx-lattice-placeholder .vx-dot-field {
+  /* The local field reuses the grammar's mask plumbing with the snapped 4 px
+     pitch and its own 4 x 4 tile. */
+  .vx-lattice-placeholder .vx-lattice-placeholder__dots,
+  .vx-lattice-placeholder .vx-lattice-placeholder__sweep {
+    --dot-pitch: var(--lattice-placeholder-pitch-snap);
+    --dot-tile: var(--lattice-placeholder-tile);
     position: absolute;
     inset: 0;
-    animation: vx-lattice-condense var(--duration-highlight) var(--ease-out) infinite alternate;
-    animation-delay: calc(var(--i) * var(--lattice-stagger));
+    pointer-events: none;
   }
 
-  @keyframes vx-lattice-condense {
-    from {
-      opacity: var(--opacity-decor-faint);
-      mask-size: calc(var(--dot-pitch) * 1.1) calc(var(--dot-pitch) * 1.1), 100% 100%;
+  .vx-lattice-placeholder__dots {
+    --dot-colour: color-mix(in oklab, var(--text-tertiary) 42%, transparent);
+  }
+
+  /* One vertical band over the whole row. 25cqw is about a quarter of the row
+     (22-28% requested), the peak is the prototype's accent-warm mix at full
+     strength, and the block offset keeps the band at one row x in every block,
+     icon included. */
+  .vx-lattice-placeholder .vx-lattice-placeholder__sweep {
+    --lattice-placeholder-band-width: 25cqw;
+    background-color: transparent;
+    background-image: linear-gradient(
+      90deg,
+      transparent 0%,
+      var(--lattice-placeholder-band-peak) 50%,
+      transparent 100%
+    );
+    background-repeat: no-repeat;
+    background-size: var(--lattice-placeholder-band-width) 100%;
+    /* Park the band off the row before the animation starts (and if it is stopped). */
+    background-position-x: calc(100cqw - var(--lattice-placeholder-block-x));
+    /* .9 is the approved prototype's band opacity; --opacity-decor-strong is
+       the token base it is derived from (R13 admits 0, 1 or a token). */
+    opacity: calc(var(--opacity-decor-strong) + .2);
+    animation: vx-lattice-placeholder-sweep calc(var(--duration-highlight) * 1.3) linear infinite;
+    animation-delay: calc(var(--i) * var(--lattice-stagger) * 6);
+  }
+
+  /* 88% of the 1.95 s loop is a 1.72 s crossing, then a 0.23 s rest. The band
+     sits fully off the row at both ends, so the loop restart is invisible. */
+  @keyframes vx-lattice-placeholder-sweep {
+    0% { background-position-x: calc(100cqw - var(--lattice-placeholder-block-x)); }
+    88%, 100% { background-position-x: calc(-1 * var(--lattice-placeholder-band-width) - var(--lattice-placeholder-block-x)); }
+  }
+
+  /* At 1440 the row content is about 870 px and one description line fits; at
+     1050 it is about 654 px and the text wraps. 760 px sits between the two
+     measured states, near their 762 px midpoint, so the media skeleton shows
+     one bar above it and two below it. */
+  @container vx-lattice-placeholder-row (min-width: 760px) {
+    .vx-lattice-placeholder[data-variant="media"] .vx-lattice-placeholder__description-line:nth-child(2) {
+      display: none;
     }
-    to { opacity: 1; }
+  }
+
+  @media (max-width: 1179px) {
+    .vx-lattice-placeholder[data-variant="media"] .vx-lattice-placeholder__item {
+      --lattice-placeholder-body-x: calc(var(--space-7) + var(--space-3));
+      grid-template-columns: var(--space-7) minmax(0, 1fr);
+      gap: var(--space-3);
+      padding-inline: var(--space-2);
+    }
+
+    .vx-lattice-placeholder__icon {
+      width: var(--space-7);
+      height: var(--space-7);
+    }
   }
 }
 
 @layer overrides {
-  :is([data-motion-tier="none"], [data-effects="lite"], [data-reduced-motion="true"], [data-high-contrast="true"]) .vx-lattice-placeholder .vx-dot-field {
+  /* Calm tiers show the static dotted blocks; removing the band also removes the loop. */
+  :is([data-motion-tier="none"], [data-motion-tier="fade"], [data-effects="lite"], [data-reduced-motion="true"], [data-high-contrast="true"], [data-reduced-transparency="true"]) .vx-lattice-placeholder__sweep {
+    display: none;
     animation: none;
   }
-  [data-high-contrast="true"] :is(.vx-lattice-placeholder__tile, .vx-lattice-placeholder__bar) {
+
+  @media (prefers-reduced-motion: reduce), (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+    .vx-lattice-placeholder .vx-lattice-placeholder__sweep {
+      display: none;
+      animation: none;
+    }
+  }
+
+  [data-high-contrast="true"] .vx-lattice-placeholder__block {
     box-shadow: inset 0 0 0 1px var(--border-strong);
   }
-  @media (prefers-reduced-motion: reduce), (prefers-contrast: more), (forced-colors: active) {
-    .vx-lattice-placeholder .vx-dot-field { animation: none; }
-  }
+
   @media (forced-colors: active) {
-    .vx-lattice-placeholder :is(.vx-lattice-placeholder__tile, .vx-lattice-placeholder__bar) {
-      outline: 1px solid CanvasText;
+    .vx-lattice-placeholder__block {
+      background-color: Canvas;
+      outline: 1px solid GrayText;
       outline-offset: -1px;
+    }
+
+    .vx-lattice-placeholder :is(.vx-lattice-placeholder__dots, .vx-lattice-placeholder__sweep) {
+      display: none;
     }
   }
 }

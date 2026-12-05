@@ -209,7 +209,7 @@ export function DiscoverPage({ onDownloads }: { onDownloads?: () => void }) {
               </div>
             ) : null}
           </div>
-          <LoadingStatus active={loading} className="vx-discover-feedback">{t("common:status.loading")}</LoadingStatus>
+          <LoadingStatus active={loading} visuallyHidden={loading && resources.length === 0} className="vx-discover-feedback">{t("common:status.loading")}</LoadingStatus>
           <LatticePlaceholder active={loading && resources.length === 0} rows={4} variant="media" />
           {error ? <ErrorBanner className="vx-discover-error" message={errorText(error, t)}
             actions={<Button size="sm" onClick={() => setSearch(search)} disabled={loading}>{t("common:actions.retry")}</Button>} /> : null}
