@@ -102,11 +102,12 @@ export const settingsIndex: readonly SettingsEntry[] = [
   { section: "appearance", labelKey: "settings:fields.sound", keywords: [keyword.audio], target: "appearance-sound" },
   { section: "appearance", labelKey: "settings:background.choose", keywords: [keyword.wallpaper], target: "appearance-background" },
 
-  { section: "game", labelKey: "settings:fields.gameDirectory", keywords: [keyword.gameFolder], target: "game-directory" },
-  { section: "game", labelKey: "settings:game.foundOnPc", keywords: [keyword.importLauncher], target: "launcher-sources" },
+  { section: "game", labelKey: "settings:game.foldersInLibrary", keywords: [keyword.gameFolder], target: "game-folders" },
+  { section: "game", labelKey: "settings:game.openLibrary", keywords: [keyword.gameFolder], target: "game-folders" },
   { section: "game", labelKey: "settings:fields.versionIsolation", keywords: [keyword.instanceIsolation], target: "game-version-isolation" },
   { section: "game", labelKey: "settings:fields.screenWidth", keywords: [keyword.resolution], target: "game-window-width" },
   { section: "game", labelKey: "settings:fields.screenHeight", keywords: [keyword.resolution], target: "game-window-height" },
+  { section: "game", labelKey: "settings:overrides", target: "game-overrides" },
 
   { section: "java", labelKey: "settings:fields.javaPath", keywords: [keyword.javaPath, keyword.javaRuntime, keyword.jdk], target: "java-executable" },
   { section: "java", labelKey: "settings:java.detect", keywords: [keyword.findJava], target: "java-detect" },

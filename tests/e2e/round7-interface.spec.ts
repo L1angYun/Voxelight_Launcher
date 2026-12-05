@@ -247,8 +247,12 @@ test("Lumen stays invisible until configured, wakes proactively on crash, and fa
   await page.getByRole("button", { name: "保存密钥", exact: true }).click();
   await expect(page.getByText("Lumen API Key 已加密保存。")).toBeVisible();
   await page.getByRole("button", { name: "受控", exact: true }).click();
-  await page.getByRole("button", { name: "保存设置", exact: true }).click();
-  await expect(page.getByText("其他设置已保存。")).toBeVisible();
+  await expect.poll(async () => page.evaluate(async () => (await (window as unknown as {
+    __TAURI_INTERNALS__: { invoke: (command: string) => Promise<{ config: Record<string, unknown> }> };
+  }).__TAURI_INTERNALS__.invoke("bootstrap")).config), { timeout: 5000 }).toMatchObject({
+    assistantModel: "gpt-4o-mini",
+    assistantPermission: "controlled",
+  });
 
   await page.getByRole("button", { name: "启动 MCP 服务", exact: true }).click();
   await expect(page.getByTestId("mcp-status-card")).toContainText("127.0.0.1:25590");

@@ -10,16 +10,37 @@
     "refresh": "刷新内存"
   },
   "title": "设置",
-  "subtitle": "外观可先预览，确认后再保存。",
-  "save": "保存设置",
-  "reset": "撤销更改",
-  "unsaved": "有未保存的更改；不保存离开时，外观预览会恢复。",
-  "saveResult": {
-    "appearanceSaved": "外观已保存。",
-    "appearanceFailed": "外观未保存。",
-    "otherSaved": "其他设置已保存。",
-    "otherFailed": "其他设置未保存。"
+  "subtitle": "启动器默认值；每个实例都可以单独覆盖它们。",
+  "saving": "正在保存…",
+  "saved": "已保存",
+  "notSaved": "未保存",
+  "autoSaveIdle": "更改会自动保存",
+  "saveFailed": "无法保存此更改，你的修改仍在这里。",
+  "noInstanceScope": "创建实例后即可按游戏覆盖这些设置。",
+  "openInstance": "打开 {{name}} 的设置",
+  "instanceSettings": "实例设置",
+  "overrides": "覆盖默认值的实例",
+  "noOverrides": "所有实例都使用默认值。",
+  "manageInLibrary": "在游戏库中管理",
+  "fromInstance": "来自 {{name}}",
+  "resetSection": "将{{section}}恢复默认值？",
+  "resetSectionDescription": "此分组的设置会恢复为启动器默认值，其他分组不受影响。",
+  "resetSectionLabel": "重置分组",
+  "fieldFallback": "此字段",
+  "validation": {
+    "summary": "{{field}}：{{message}}",
+    "range": "请输入 {{min}} 到 {{max}} 之间的值。",
+    "number": "请输入数字。",
+    "required": "此字段为必填项。",
+    "generic": "请检查此值。"
   },
+  "override": {
+    "memory": "内存",
+    "java": "Java",
+    "window": "窗口",
+    "open": "打开"
+  },
+  "unsaved": "正在保存更改…",
   "sections": "设置分组",
   "section": {
     "general": "通用",
@@ -130,6 +151,11 @@
     "preservedNote": "你的 Minecraft 游戏目录、世界存档、模组、资源包、实例备份和托管服务端文件均不会被删除。"
   },
   "appearanceDescription": "语言与外观立即预览，保存后长期生效。",
+  "appearanceGroup": {
+    "interface": "界面与主题",
+    "world": "3D 世界",
+    "accent": "强调色"
+  },
   "fields": {
     "theme": "主题",
     "language": "界面语言",
@@ -139,7 +165,6 @@
     "accentSource": "强调色来源",
     "accentColor": "自定义强调色",
     "sound": "声音效果",
-    "gameDirectory": "游戏目录",
     "versionIsolation": "版本隔离",
     "screenWidth": "游戏窗口宽度",
     "screenHeight": "游戏窗口高度",
@@ -220,25 +245,13 @@
     "percent": "{{value}}%",
     "blurPixels": "{{value}} px"
   },
-  "gameDescription": "游戏文件夹、共享运行库、隔离和窗口默认值。实例级覆盖位于实例设置中。",
+  "gameDescription": "新实例的启动默认值。",
   "game": {
-    "foldersDescription": "添加任何包含版本的文件夹。Voxelight、PCL 和 HMCL 可以同时使用同一个 .minecraft。",
-    "active": "使用中",
-    "makeActive": "使用 {{name}}",
-    "folderLabel": "文件夹标签",
-    "openFolder": "打开 {{name}}",
-    "removeFolder": "从列表移除 {{name}}",
-    "addFolder": "添加文件夹…",
-    "lastFolder": "无法移除最后一个游戏文件夹",
-    "lastFolderHint": "从列表移除文件夹不会删除其文件。最后一个游戏文件夹无法移除。",
-    "sharedFilesHint": "运行库和资源在每个游戏文件夹内共享。启用隔离后，存档、模组和配置会保留在实例文件夹中。",
-    "isolationDescription": "为每个游戏版本保存独立的存档、模组和设置。",
-    "foundOnPc": "在此电脑上找到",
-    "foundOnPcDescription": "从其他启动器检测到的游戏文件夹和实例。添加 .minecraft 文件夹会就地使用；导入实例会复制到当前游戏文件夹。",
-    "scanningSources": "正在查找游戏文件夹和其他启动器…",
-    "noSourcesFound": "常见位置没有找到其他启动器的文件夹。",
-    "addFolderHint": "添加 .minecraft 文件夹会就地使用；添加其他启动器的实例文件夹会复制导入。",
-    "rescanSources": "重新扫描"
+    "foldersInLibrary": "游戏文件夹在游戏库中管理",
+    "foldersInLibraryScope": "游戏文件夹在游戏库中管理；{{name}} 会在自己的设置中覆盖这些启动器默认值。",
+    "openLibrary": "打开游戏库",
+    "launchDefaults": "启动默认值",
+    "isolationDescription": "为每个游戏版本保存独立的存档、模组和设置。"
   },
   "javaDescription": "设置新实例共享的运行环境与启动默认值。",
   "java": {
@@ -248,6 +261,7 @@
   },
   "downloadDescription": "管理官方下载、社区镜像与任务并发。",
   "downloadSource": {
+    "title": "下载源与速度",
     "official": "仅官方源",
     "auto": "自动",
     "bmclapi": "BMCLAPI 优先",

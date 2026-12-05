@@ -5,6 +5,7 @@ import { Button } from "../../components/ui/Button";
 import { Select } from "../../components/ui/Select";
 import { command, desktop, type Config, type DetectedProxy, type LocalProxyReport } from "../../lib/launcher";
 import { useLeaveGuard } from "../../app/leaveGuard";
+import { SettingsFieldError } from "./FieldFeedback";
 import type { SettingsSectionProps } from "./types";
 
 function probeSettings(config: Config) {
@@ -255,6 +256,7 @@ export function ProxySettings({ config, savedConfig, onChange, onError, onNotice
             <label data-settings-target="downloads-proxy-port">{t("settings:proxy.port")}
               <input aria-label={t("settings:proxy.port")} type="number" min={1} max={65535} value={config.proxyPort || ""}
                 onChange={(event) => onChange({ ...config, proxyPort: Number(event.target.value) })} />
+              <SettingsFieldError target="downloads-proxy-port" />
             </label>
           </div>
         </>

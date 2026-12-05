@@ -318,6 +318,38 @@ describe("appearance and accessibility preferences", () => {
     }
   });
 
+  it("starts the wave only when the resolved target really changes the theme", () => {
+    const startViewTransition = vi.fn((cb: () => void) => {
+      cb();
+      return {
+        finished: Promise.resolve(),
+        ready: Promise.resolve(),
+        updateCallbackDone: Promise.resolve(),
+        skipTransition: vi.fn(),
+      };
+    });
+    const orig = Object.getOwnPropertyDescriptor(document, "startViewTransition");
+    Object.defineProperty(document, "startViewTransition", { value: startViewTransition, configurable: true });
+    try {
+      render(
+        { ...defaults, theme: "system", effects: "full" },
+        { accentColor: "#2563eb", animationsEnabled: true, advancedEffectsEnabled: true, locale: "en-US" },
+      );
+      // The system resolves to light; choosing an explicit light is not a
+      // light↔dark change.
+      act(() => current.transitionTheme(() => {}, { x: 40, y: 40 }, "light"));
+      expect(startViewTransition).not.toHaveBeenCalled();
+      // "Follow system" while the system is already light is also a no-op.
+      act(() => current.transitionTheme(() => {}, { x: 40, y: 40 }, "system"));
+      expect(startViewTransition).not.toHaveBeenCalled();
+      act(() => current.transitionTheme(() => {}, { x: 40, y: 40 }, "dark"));
+      expect(startViewTransition).toHaveBeenCalledTimes(1);
+    } finally {
+      if (orig) Object.defineProperty(document, "startViewTransition", orig);
+      else delete (document as { startViewTransition?: unknown }).startViewTransition;
+    }
+  });
+
   it("skips View Transition wave in lite, reducedMotion, reducedTransparency, highContrast, and automatic OS theme switches", () => {
     const startViewTransition = vi.fn(() => {
       throw new Error("startViewTransition should not be called");

@@ -241,13 +241,12 @@ test("no float targets uses solid while preserving the requested lattice prefere
   await expect(englishExplanation).toContainText("Solid is used temporarily");
   await expect(englishExplanation).toContainText("your Lattice preference is preserved");
   await expect(page.getByRole("combobox", { name: "World material", exact: true })).toContainText("Lattice");
-  await page.getByRole("button", { name: "Save settings", exact: true }).click();
   await expect.poll(() => page.evaluate(() => {
     const fixture = (window as unknown as {
       __appearanceFixtures: { calls: { name: string; args?: { patch?: { language?: string } } }[] };
     }).__appearanceFixtures;
     return fixture.calls.filter(call => call.name === "save_appearance_config").at(-1)?.args?.patch;
-  })).toEqual({ language: "en-US" });
+  }), { timeout: 5000 }).toEqual({ language: "en-US" });
   const persisted = await page.evaluate(async () => {
     const native = (window as unknown as { __TAURI_INTERNALS__: {
       invoke: (command: string) => Promise<{ config: { worldMaterial: string } }>;
@@ -255,7 +254,6 @@ test("no float targets uses solid while preserving the requested lattice prefere
     return (await native.invoke("bootstrap")).config.worldMaterial;
   });
   expect(persisted).toBe("lattice");
-  await expect(page.getByRole("button", { name: "Save settings", exact: true })).toBeDisabled();
   await expect(scene).toHaveAttribute("data-world-material", "solid");
   expect(errors).toEqual([]);
 });
@@ -289,14 +287,13 @@ test("appearance switches world material and scene without replacing its canvas 
   expect(await canvas.evaluate((node, previous) => node === previous, originalCanvas)).toBe(true);
   expect(await canvas.evaluate((node, previous) => (node as HTMLCanvasElement).getContext("webgl2") === previous, originalContext)).toBe(true);
   expect(await originalContext.evaluate(context => context?.isContextLost())).toBe(false);
-  await page.getByRole("button", { name: "保存设置", exact: true }).click();
-  await expect.poll(() => page.evaluate(() => {
-    const fixture = (window as unknown as {
-      __appearanceFixtures: { calls: { name: string; args?: { patch?: Record<string, unknown> } }[] };
-    }).__appearanceFixtures;
-    return fixture.calls.filter(call => call.name === "save_appearance_config").at(-1)?.args?.patch;
-  })).toEqual({ worldMaterial: "solid", worldScene: "massif", soundEnabled: true });
-  await expect(page.getByRole("button", { name: "保存设置", exact: true })).toBeDisabled();
+  await expect.poll(async () => page.evaluate(async () => (await (window as unknown as {
+    __TAURI_INTERNALS__: { invoke: (command: string) => Promise<{ config: Record<string, unknown> }> };
+  }).__TAURI_INTERNALS__.invoke("bootstrap")).config), { timeout: 5000 }).toMatchObject({
+    worldMaterial: "solid",
+    worldScene: "massif",
+    soundEnabled: true,
+  });
   expect(errors).toEqual([]);
 });
 

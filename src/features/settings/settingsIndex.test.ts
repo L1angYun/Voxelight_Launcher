@@ -63,16 +63,18 @@ describe("settings search index", () => {
     }
   });
 
-  it("finds the launcher import group through settings search", async () => {
+  it("finds the Library folder link and the override list through settings search", async () => {
     const english = await translator("en-US");
-    for (const query of ["HMCL", "Prism", "other launcher", "Found on this PC"]) {
+    for (const query of ["game folder", "Open Library", "folder"]) {
       expect(
-        searchSettings(query, english.t).some((result) => result.entry.target === "launcher-sources"),
+        searchSettings(query, english.t).some((result) => result.entry.target === "game-folders"),
         query,
       ).toBe(true);
     }
+    expect(searchSettings("override", english.t).some((result) => result.entry.target === "game-overrides")).toBe(true);
     const chinese = await translator("zh-CN");
-    expect(searchSettings("HMCL", chinese.t).some((result) => result.entry.target === "launcher-sources")).toBe(true);
+    expect(searchSettings("游戏文件夹", chinese.t).some((result) => result.entry.target === "game-folders")).toBe(true);
+    expect(searchSettings("覆盖", chinese.t).some((result) => result.entry.target === "game-overrides")).toBe(true);
   });
 
   it("matches labels case-insensitively and ignores surrounding spaces", async () => {

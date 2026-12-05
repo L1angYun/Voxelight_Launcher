@@ -5,6 +5,7 @@ import { command, type JavaRuntime } from "../../lib/launcher";
 import { Button } from "../../components/ui/Button";
 import { Segmented } from "../../components/ui/Segmented";
 import { MemoryOverviewHint } from "../../components/MemoryOverviewHint";
+import { SettingsFieldError } from "./FieldFeedback";
 import type { SettingsSectionProps } from "./types";
 
 export function JavaSettings({ config, onChange, onError, onNotice }: SettingsSectionProps) {
@@ -29,7 +30,7 @@ export function JavaSettings({ config, onChange, onError, onNotice }: SettingsSe
   return (
     <div className="vx-settings-section">
       <header><h2>{t("settings:section.java")}</h2><p>{t("settings:javaDescription")}</p></header>
-      <section className="vx-settings-group">
+      <section className="vx-settings-group vx-settings-group--untitled">
         <div className="vx-settings-labelled" data-settings-target="java-executable">
           <label htmlFor={javaPathId}>{t("settings:fields.javaPath")}</label>
           <span className="vx-settings-input-action">
@@ -46,7 +47,8 @@ export function JavaSettings({ config, onChange, onError, onNotice }: SettingsSe
             ))}
           </div>
         ) : null}
-        <div data-settings-target="java-memory-mode">
+        <div className="vx-settings-labelled" data-settings-target="java-memory-mode">
+          <span>{t("settings:memory.mode")}</span>
           <Segmented semantic="toggle" label={t("settings:memory.mode")} value={config.memoryMode ?? "manual"}
             options={[{ value: "auto", label: t("settings:memory.auto") }, { value: "manual", label: t("settings:memory.manual") }]}
             onChange={(memoryMode) => onChange({ ...config, memoryMode })} />
@@ -56,6 +58,7 @@ export function JavaSettings({ config, onChange, onError, onNotice }: SettingsSe
           <label data-settings-target="java-max-memory">
             {t("settings:fields.maxMemory")}
             <input aria-label={t("settings:fields.maxMemory")} type="number" min={512} max={65536} step={512} disabled={config.memoryMode === "auto"} value={config.maxMemoryMb} onChange={(event) => onChange({ ...config, maxMemoryMb: Number(event.target.value) })} />
+            <SettingsFieldError target="java-max-memory" />
           </label>
           <label data-settings-target="java-initial-memory">
             {t("settings:memory.initial")}
@@ -63,6 +66,7 @@ export function JavaSettings({ config, onChange, onError, onNotice }: SettingsSe
               value={config.minMemoryMb ?? ""} onChange={(event) => onChange({ ...config,
                 minMemoryMb: event.target.value === "" ? null : Number(event.target.value),
               })} />
+            <SettingsFieldError target="java-initial-memory" />
             <small>{t("settings:memory.initialHint")}</small>
           </label>
           <label data-settings-target="java-jvm-arguments">

@@ -18,7 +18,7 @@ import { canReplayWorldIntro, requestWorldIntroReplay } from "../../components/w
 import type { AmbientPalette } from "../../design/ambientPresets";
 import "./swatch-preview.css";
 
-const ACCENT_OPTION_IDS = ["system", ...ACCENT_PRESETS.map((preset) => preset.id), "custom"] as const;
+const ACCENT_OPTION_IDS: readonly string[] = [...ACCENT_PRESETS.map((preset) => preset.id), "system", "custom"];
 
 /**
  * C9: each swatch is the accent fill plus the four-field ambient composite of
@@ -64,6 +64,9 @@ export function AppearanceSettings({ config, onChange, onPersistedPatch, onError
   const selectedPreset = config.accentSource === "custom"
     ? ACCENT_PRESETS.find((preset) => preset.hex === config.accentColor.toLowerCase())
     : undefined;
+  // A preset also stores accentSource "custom"; only the Custom card itself
+  // reveals the colour picker.
+  const customSelected = !systemSelected && !selectedPreset;
   const selectedAccent = systemSelected ? "system" : selectedPreset?.id ?? "custom";
   const pickerColor = /^#[0-9a-f]{6}$/i.test(config.accentColor) ? config.accentColor : DEFAULT_ACCENT;
   const systemAccent =
@@ -124,23 +127,11 @@ export function AppearanceSettings({ config, onChange, onPersistedPatch, onError
     <div className="vx-settings-section">
       <header>
         <h2>{t("settings:section.appearance")}</h2>
-        <div className="vx-settings-appearance-head">
-          <p>{t("settings:appearanceDescription")}</p>
-          {canReplayIntro ? (
-            <Button
-              variant="ghost"
-              size="sm"
-              icon={<RotateCcw size={14} />}
-              data-world-intro-replay=""
-              aria-label={t("settings:worldPreview.replayIntro")}
-              onClick={requestWorldIntroReplay}
-            >
-              {t("settings:worldPreview.replayIntro")}
-            </Button>
-          ) : null}
-        </div>
+        <p>{t("settings:appearanceDescription")}</p>
       </header>
+
       <section className="vx-settings-group">
+        <h3>{t("settings:appearanceGroup.interface")}</h3>
         <div className="vx-settings-fields">
           <label
             data-settings-target="appearance-theme"
@@ -156,7 +147,7 @@ export function AppearanceSettings({ config, onChange, onPersistedPatch, onError
                 const origin = themeOriginRef.current;
                 themeOriginRef.current = undefined;
                 const apply = () => onChange({ ...config, theme: v as Config["theme"] });
-                if (appearance.transitionTheme) appearance.transitionTheme(apply, origin);
+                if (appearance.transitionTheme) appearance.transitionTheme(apply, origin, v as Config["theme"]);
                 else apply();
               }}
               options={[
@@ -190,121 +181,6 @@ export function AppearanceSettings({ config, onChange, onPersistedPatch, onError
               ]}
             />
           </label>
-          <label data-settings-target="appearance-world-scene">
-            {t("settings:fields.worldScene")}
-            <Select
-              aria-label={t("settings:fields.worldScene")}
-              value={config.worldScene}
-              onChange={(v) => onChange({ ...config, worldScene: v as Config["worldScene"] })}
-              options={[
-                { value: "horizon", label: t("settings:worldScene.horizon") },
-                { value: "massif", label: t("settings:worldScene.massif") },
-              ]}
-            />
-          </label>
-          <label data-settings-target="appearance-world-material">
-            {t("settings:fields.worldMaterial")}
-            <Select
-              aria-label={t("settings:fields.worldMaterial")}
-              aria-describedby={materialNotice ? materialNoticeId : undefined}
-              value={config.worldMaterial}
-              onChange={(v) => onChange({ ...config, worldMaterial: v as Config["worldMaterial"] })}
-              options={[
-                { value: "lattice", label: t("settings:worldMaterial.lattice") },
-                { value: "solid", label: t("settings:worldMaterial.solid") },
-              ]}
-            />
-            {materialNotice ? <small id={materialNoticeId} role="status">{materialNotice}</small> : null}
-          </label>
-          <div className="vx-settings-accent" data-settings-target="appearance-accent-source">
-            <span className="vx-settings-accent__label">{t("settings:fields.accentSource")}</span>
-            <div
-              className="vx-settings-swatches"
-              role="radiogroup"
-              aria-label={t("settings:fields.accentSource")}
-            >
-              <button
-                ref={(node) => { if (node) accentButtons.current.set("system", node); else accentButtons.current.delete("system"); }}
-                type="button"
-                role="radio"
-                aria-checked={systemSelected}
-                aria-label={t("settings:accent.system")}
-                aria-describedby={systemSelected ? systemCurrentId : undefined}
-                tabIndex={selectedAccent === "system" ? 0 : -1}
-                className="vx-settings-swatch vx-settings-swatch--system"
-                onClick={() => chooseAccent("system")}
-                onKeyDown={(event) => onAccentKeyDown(event, 0)}
-              >
-                <span className="vx-settings-swatch__name">{t("settings:accent.system")}</span>
-                <span
-                  className="vx-swatch-preview"
-                  aria-hidden="true"
-                  style={swatchStyle(
-                    systemAccent,
-                    deriveAmbientPalette(systemAccent, swatchTheme),
-                    swatchTheme,
-                  )}
-                />
-                {systemSelected ? (
-                  <span id={systemCurrentId} className="vx-settings-system-accent" style={{ "--system-accent": systemAccent } as CSSProperties}>
-                    {t("settings:accent.systemCurrent", { color: systemAccent })}
-                  </span>
-                ) : null}
-              </button>
-              {ACCENT_PRESETS.map((preset, index) => {
-                const name = t(preset.nameKey);
-                return (
-                  <button
-                    key={preset.id}
-                    ref={(node) => { if (node) accentButtons.current.set(preset.id, node); else accentButtons.current.delete(preset.id); }}
-                    type="button"
-                    role="radio"
-                    aria-checked={selectedPreset?.id === preset.id}
-                    aria-label={name}
-                    title={name}
-                    tabIndex={selectedAccent === preset.id ? 0 : -1}
-                    className="vx-settings-swatch"
-                    onClick={() => chooseAccent(preset.id)}
-                    onKeyDown={(event) => onAccentKeyDown(event, index + 1)}
-                  >
-                    <span
-                      className="vx-swatch-preview"
-                      aria-hidden="true"
-                      style={swatchStyle(
-                        preset.hex,
-                        deriveAmbientPalette(preset.hex, swatchTheme),
-                        swatchTheme,
-                      )}
-                    />
-                    <span className="vx-settings-swatch__name">{name}</span>
-                  </button>
-                );
-              })}
-              <button
-                ref={(node) => { if (node) accentButtons.current.set("custom", node); else accentButtons.current.delete("custom"); }}
-                type="button"
-                role="radio"
-                aria-checked={!systemSelected && !selectedPreset}
-                aria-label={t("settings:accent.custom")}
-                tabIndex={selectedAccent === "custom" ? 0 : -1}
-                className="vx-settings-swatch vx-settings-swatch--custom"
-                onClick={() => chooseAccent("custom")}
-                onKeyDown={(event) => onAccentKeyDown(event, ACCENT_OPTION_IDS.length - 1)}
-              >
-                <span className="vx-settings-swatch__color" style={{ background: pickerColor }} aria-hidden="true" />
-                <span className="vx-settings-swatch__name">{t("settings:accent.custom")}</span>
-              </button>
-            </div>
-            <label className="vx-settings-accent__custom" data-settings-target="appearance-accent-color">
-              {t("settings:fields.accentColor")}
-              <input
-                aria-label={t("settings:fields.accentColor")}
-                type="color"
-                value={pickerColor}
-                onChange={(event) => onChange({ ...config, accentSource: "custom", accentColor: event.target.value })}
-              />
-            </label>
-          </div>
           <label className="vx-settings-check" data-settings-target="appearance-sound">
             <input type="checkbox" aria-label={t("settings:fields.sound")} checked={config.soundEnabled} onChange={(event) => onChange({ ...config, soundEnabled: event.target.checked })} />
             <span>{t("settings:fields.sound")}<small>{t("settings:soundDescription")}</small></span>
@@ -350,25 +226,29 @@ export function AppearanceSettings({ config, onChange, onPersistedPatch, onError
               <small>{t("settings:background.ambientDaylightDescription")}</small>
             </span>
           </label>
-          <div className="vx-settings-fields">
-            <label className="vx-settings-range" data-settings-target="appearance-ambient-intensity">
-              <span className="vx-settings-range__head">
-                <span>{t("settings:background.ambientIntensity")}</span>
-                <span className="vx-settings-range__value">
-                  {t("settings:background.percent", { value: config.ambientLightIntensity ?? 60 })}
-                </span>
+          <label className="vx-settings-range" data-settings-target="appearance-ambient-intensity">
+            <span className="vx-settings-range__head">
+              <span>{t("settings:background.ambientIntensity")}</span>
+              <span className="vx-settings-range__value">
+                {t("settings:background.percent", { value: config.ambientLightIntensity ?? 60 })}
               </span>
-              <input
-                type="range"
-                min={0}
-                max={100}
-                step={5}
-                aria-label={t("settings:background.ambientIntensity")}
-                value={config.ambientLightIntensity ?? 60}
-                disabled={!(config.ambientLightEnabled ?? true)}
-                onChange={(event) => onChange({ ...config, ambientLightIntensity: Number(event.target.value) })}
-              />
-            </label>
+            </span>
+            <input
+              type="range"
+              min={0}
+              max={100}
+              step={5}
+              aria-label={t("settings:background.ambientIntensity")}
+              value={config.ambientLightIntensity ?? 60}
+              disabled={!(config.ambientLightEnabled ?? true)}
+              onChange={(event) => onChange({ ...config, ambientLightIntensity: Number(event.target.value) })}
+            />
+          </label>
+          <div className="vx-action-row" data-settings-target="appearance-background">
+            <Button variant="secondary" icon={<Image size={15} />} onClick={() => void background()}>{t("settings:background.choose")}</Button>
+            {config.customBackground ? <Button variant="ghost" icon={<X size={15} />} onClick={() => void background("")}>{t("settings:background.reset")}</Button> : null}
+          </div>
+          <div className="vx-settings-fields">
             <label className="vx-settings-range" data-settings-target="appearance-background-blur">
               <span className="vx-settings-range__head">
                 <span>{t("settings:background.blur")}</span>
@@ -419,10 +299,147 @@ export function AppearanceSettings({ config, onChange, onPersistedPatch, onError
               <small>{t("settings:background.driftDescription")}</small>
             </span>
           </label>
-          <div className="vx-action-row" data-settings-target="appearance-background">
-            <Button variant="secondary" icon={<Image size={15} />} onClick={() => void background()}>{t("settings:background.choose")}</Button>
-            {config.customBackground ? <Button variant="ghost" icon={<X size={15} />} onClick={() => void background("")}>{t("settings:background.reset")}</Button> : null}
+        </div>
+      </section>
+
+      <section className="vx-settings-group">
+        <h3>{t("settings:appearanceGroup.world")}</h3>
+        <div className="vx-settings-fields">
+          <label data-settings-target="appearance-world-scene">
+            {t("settings:fields.worldScene")}
+            <Select
+              aria-label={t("settings:fields.worldScene")}
+              value={config.worldScene}
+              onChange={(v) => onChange({ ...config, worldScene: v as Config["worldScene"] })}
+              options={[
+                { value: "horizon", label: t("settings:worldScene.horizon") },
+                { value: "massif", label: t("settings:worldScene.massif") },
+              ]}
+            />
+          </label>
+          <label data-settings-target="appearance-world-material">
+            {t("settings:fields.worldMaterial")}
+            <Select
+              aria-label={t("settings:fields.worldMaterial")}
+              aria-describedby={materialNotice ? materialNoticeId : undefined}
+              value={config.worldMaterial}
+              onChange={(v) => onChange({ ...config, worldMaterial: v as Config["worldMaterial"] })}
+              options={[
+                { value: "lattice", label: t("settings:worldMaterial.lattice") },
+                { value: "solid", label: t("settings:worldMaterial.solid") },
+              ]}
+            />
+            {materialNotice ? <small id={materialNoticeId} role="status">{materialNotice}</small> : null}
+          </label>
+        </div>
+        {canReplayIntro ? (
+          <div className="vx-action-row">
+            <Button
+              variant="ghost"
+              size="sm"
+              icon={<RotateCcw size={14} />}
+              data-world-intro-replay=""
+              aria-label={t("settings:worldPreview.replayIntro")}
+              onClick={requestWorldIntroReplay}
+            >
+              {t("settings:worldPreview.replayIntro")}
+            </Button>
           </div>
+        ) : null}
+      </section>
+
+      <section className="vx-settings-group">
+        <h3>{t("settings:appearanceGroup.accent")}</h3>
+        <div className="vx-settings-accent" data-settings-target="appearance-accent-source">
+          <span className="vx-settings-accent__label">
+            {t("settings:fields.accentSource")}
+            <span id={systemCurrentId} className="vx-settings-system-accent" style={{ "--system-accent": systemAccent } as CSSProperties}>
+              {t("settings:accent.systemCurrent", { color: systemAccent })}
+            </span>
+          </span>
+          <div
+            className="vx-settings-swatches"
+            role="radiogroup"
+            aria-label={t("settings:fields.accentSource")}
+          >
+            {ACCENT_PRESETS.map((preset, index) => {
+              const name = t(preset.nameKey);
+              return (
+                <button
+                  key={preset.id}
+                  ref={(node) => { if (node) accentButtons.current.set(preset.id, node); else accentButtons.current.delete(preset.id); }}
+                  type="button"
+                  role="radio"
+                  aria-checked={selectedPreset?.id === preset.id}
+                  aria-label={name}
+                  title={name}
+                  tabIndex={selectedAccent === preset.id ? 0 : -1}
+                  className="vx-settings-swatch"
+                  onClick={() => chooseAccent(preset.id)}
+                  onKeyDown={(event) => onAccentKeyDown(event, index)}
+                >
+                  <span
+                    className="vx-swatch-preview"
+                    aria-hidden="true"
+                    style={swatchStyle(
+                      preset.hex,
+                      deriveAmbientPalette(preset.hex, swatchTheme),
+                      swatchTheme,
+                    )}
+                  />
+                  <span className="vx-settings-swatch__name">{name}</span>
+                </button>
+              );
+            })}
+            <button
+              ref={(node) => { if (node) accentButtons.current.set("system", node); else accentButtons.current.delete("system"); }}
+              type="button"
+              role="radio"
+              aria-checked={systemSelected}
+              aria-label={t("settings:accent.system")}
+              aria-describedby={systemSelected ? systemCurrentId : undefined}
+              tabIndex={selectedAccent === "system" ? 0 : -1}
+              className="vx-settings-swatch vx-settings-swatch--system"
+              onClick={() => chooseAccent("system")}
+              onKeyDown={(event) => onAccentKeyDown(event, ACCENT_PRESETS.length)}
+            >
+              <span
+                className="vx-swatch-preview"
+                aria-hidden="true"
+                style={swatchStyle(
+                  systemAccent,
+                  deriveAmbientPalette(systemAccent, swatchTheme),
+                  swatchTheme,
+                )}
+              />
+              <span className="vx-settings-swatch__name">{t("settings:accent.system")}</span>
+            </button>
+            <button
+              ref={(node) => { if (node) accentButtons.current.set("custom", node); else accentButtons.current.delete("custom"); }}
+              type="button"
+              role="radio"
+              aria-checked={customSelected}
+              aria-label={t("settings:accent.custom")}
+              tabIndex={selectedAccent === "custom" ? 0 : -1}
+              className="vx-settings-swatch vx-settings-swatch--custom"
+              onClick={() => chooseAccent("custom")}
+              onKeyDown={(event) => onAccentKeyDown(event, ACCENT_OPTION_IDS.length - 1)}
+            >
+              <span className="vx-settings-swatch__color" style={{ background: pickerColor }} aria-hidden="true" />
+              <span className="vx-settings-swatch__name">{t("settings:accent.custom")}</span>
+            </button>
+          </div>
+          {customSelected ? (
+            <label className="vx-settings-accent__custom" data-settings-target="appearance-accent-color">
+              {t("settings:fields.accentColor")}
+              <input
+                aria-label={t("settings:fields.accentColor")}
+                type="color"
+                value={pickerColor}
+                onChange={(event) => onChange({ ...config, accentSource: "custom", accentColor: event.target.value })}
+              />
+            </label>
+          ) : null}
         </div>
       </section>
     </div>

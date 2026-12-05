@@ -82,7 +82,12 @@
 .vx-field { display: grid; gap: var(--space-2); }
 .vx-field > label { font: var(--type-label); color: var(--text-primary); }
 .vx-field > p { margin: 0; color: var(--text-tertiary); font: var(--type-meta); }
-.vx-field > p[role="alert"] { color: var(--danger); }
+.vx-field > p[role="alert"],
+.vx-field > .vx-field__error { color: var(--danger); }
+.vx-field__error { display: block; margin: 0; color: var(--danger); font: var(--type-meta); overflow-wrap: anywhere; }
+/* An invalid field keeps a red edge in every surface treatment. */
+:is(input, select, textarea)[aria-invalid="true"] { border-color: var(--danger); }
+.vx-search-field:has(input[aria-invalid="true"]) { border-color: var(--danger); }
 .vx-field input:not([type="checkbox"], [type="radio"]), .vx-field select, .vx-field textarea { width: 100%; }
 /* A placeholder is a hint, not a value: the tertiary tier keeps 4.5:1 on the
    field surface in both themes and reads clearly lighter than entered text. */

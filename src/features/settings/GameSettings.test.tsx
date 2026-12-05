@@ -4,98 +4,69 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nextProvider } from "react-i18next";
 import { createLauncherI18n } from "../../i18n";
-import { command, defaults, type Config } from "../../lib/launcher";
-import type { LauncherSuggestion } from "../../lib/launcherSources";
-import { ConfirmContext, type ConfirmFn } from "../../components/ui/ConfirmDialog";
+import { defaults, type Config, type Instance } from "../../lib/launcher";
 import { GameSettings } from "./GameSettings";
 
-const commandMock = vi.mocked(command);
-const confirmMock = vi.fn<ConfirmFn>(async () => true);
 let root: Root;
 let container: HTMLDivElement;
 
-vi.mock("../../lib/launcher", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../../lib/launcher")>()),
-  command: vi.fn(),
-  desktop: true,
-}));
-vi.mock("../../app/AppearanceProvider", () => ({
-  useAppearance: () => ({ effects: "lite", reducedMotion: true, reducedTransparency: false, highContrast: false }),
-}));
+function fixtureConfig(): Config {
+  return { ...defaults, gameDirectory: "E:\\Game", gameFolders: [{ path: "E:\\Game", label: "", active: true }] };
+}
 
-const official: LauncherSuggestion = {
-  origin: "official",
-  source: {
-    path: "E:\\AppData\\.minecraft",
-    kind: "gameFolder",
-    label: ".minecraft",
-    gameDataPath: "E:\\AppData\\.minecraft",
-    gameVersion: null,
-    loader: null,
-    loaderVersion: null,
-    versionCount: 4,
-    empty: false,
-    requiresVersion: false,
-    importable: false,
-    warnings: [],
-  },
-};
-
-const prism: LauncherSuggestion = {
-  origin: "prism",
-  source: {
-    path: "E:\\AppData\\PrismLauncher\\instances\\Adopted",
-    kind: "prism",
-    label: "Adopted",
-    gameDataPath: "E:\\AppData\\PrismLauncher\\instances\\Adopted\\.minecraft",
-    gameVersion: "1.21.1",
+function instance(overrides: Partial<Instance>): Instance {
+  return {
+    id: "instance-1",
+    name: "Fixture",
+    versionId: "1.21.1",
+    gameDirectory: "E:\\Game\\instances\\fixture",
+    createdAt: "2026-01-01T00:00:00Z",
+    category: "",
+    notes: "",
+    totalPlayTime: 0,
     loader: "fabric",
     loaderVersion: "0.16.9",
-    versionCount: 0,
-    empty: false,
-    requiresVersion: false,
-    importable: true,
-    warnings: [],
-  },
-};
-
-function fixtureConfig(): Config {
-  return {
-    ...defaults,
-    gameDirectory: "E:\\Game",
-    gameFolders: [{ path: "E:\\Game", label: "", active: true }],
+    ...overrides,
   };
 }
 
-async function render(
-  onChange = vi.fn(),
-  onNotice = vi.fn(),
-  onReload = vi.fn(async () => {}),
+async function render({
   config = fixtureConfig(),
-) {
+  instances,
+  onOpenLibrary = vi.fn(),
+  onOpenInstance = vi.fn(),
+  scopeName,
+  onChange = vi.fn(),
+}: {
+  config?: Config;
+  instances?: Instance[];
+  onOpenLibrary?: () => void;
+  onOpenInstance?: (id: string) => void;
+  scopeName?: string;
+  onChange?: (next: Config) => void;
+} = {}) {
   const i18n = createLauncherI18n("en-US", "en-US");
   await i18n.initPromise;
-  function DraftSettings() {
+  function Harness() {
     const [draft, setDraft] = useState(config);
     return createElement(GameSettings, {
       config: draft,
-      onChange: (next) => { onChange(next); setDraft(next); },
+      instances,
+      onChange: (next) => {
+        onChange(next);
+        setDraft(next);
+      },
       onPersisted: vi.fn(async () => {}),
       onPersistedPatch: vi.fn(async () => {}),
       onError: vi.fn(),
-      onNotice,
-      onReload,
+      onNotice: vi.fn(),
+      onOpenLibrary,
+      onOpenInstance,
+      scopeName,
     });
   }
-  await act(async () => root.render(createElement(I18nextProvider, { i18n },
-    createElement(ConfirmContext.Provider, { value: confirmMock }, createElement(DraftSettings)))));
-}
-
-async function settle() {
   await act(async () => {
-    await Promise.resolve();
-    await Promise.resolve();
-    await Promise.resolve();
+    root.render(createElement(I18nextProvider, { i18n }, createElement(Harness)));
   });
 }
 
@@ -108,140 +79,76 @@ function button(label: string): HTMLButtonElement {
 
 beforeEach(() => {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  root = createRoot(container = document.createElement("div"));
+  container = document.createElement("div");
   document.body.append(container);
-  commandMock.mockReset();
-  commandMock.mockImplementation(async (name) => {
-    if (name === "list_launcher_sources") return [official, prism];
-    if (name === "dismiss_launcher_suggestion") return undefined;
-    if (name === "choose_launcher_path") return null;
-    throw new Error(`unexpected command ${name}`);
-  });
+  root = createRoot(container);
 });
 
-afterEach(() => {
-  act(() => root.unmount());
+afterEach(async () => {
+  await act(async () => root.unmount());
   container.remove();
 });
 
-describe("Settings > Game sources", () => {
-  it("shows found game folders and instances with their version count", async () => {
-    await render();
-    await settle();
-    expect(container.textContent).toContain("Found on this PC");
-    expect(container.textContent).toContain("Version folders found: 4");
-    expect(container.textContent).toContain("Prism Launcher instance");
-    expect(container.textContent).toContain("Minecraft 1.21.1");
-    expect(container.textContent).not.toContain("·");
+describe("Settings > Game", () => {
+  it("points folder management at Library instead of listing folders", async () => {
+    const onOpenLibrary = vi.fn();
+    await render({ onOpenLibrary });
+    expect(container.textContent).toContain("Game folders are managed in Library");
+    expect(container.querySelector(".vx-game-folders")).toBeNull();
+    expect(container.textContent).not.toContain("Folder label");
+    expect(container.textContent).not.toContain("Found on this PC");
+    await act(async () => button("Open Library").click());
+    expect(onOpenLibrary).toHaveBeenCalledTimes(1);
   });
 
-  it("gives the found-on-this-PC block vertical rhythm and puts Add folder under the folder list", async () => {
-    await render();
-    await settle();
-    const group = container.querySelector(".vx-launcher-sources-group");
-    expect(group).not.toBeNull();
-    const description = Array.from(group!.querySelectorAll("p"))
-      .find((node) => node.textContent?.includes("detected from other launchers"));
-    expect(description?.className).toContain("vx-muted");
-    const folderList = container.querySelector(".vx-game-folders")!;
-    const addButton = button("Add folder…");
-    expect(folderList.compareDocumentPosition(addButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(group!.textContent).toContain("Scan again");
-  });
-
-  it("does not list a folder that is already configured", async () => {
-    const config = fixtureConfig();
-    config.gameFolders = [
-      ...config.gameFolders,
-      { path: official.source.path, label: "", active: false },
-    ];
-    await render(vi.fn(), vi.fn(), vi.fn(async () => {}), config);
-    await settle();
-    expect(container.textContent).not.toContain("Version folders found: 4");
-    expect(container.textContent).toContain("Prism Launcher instance");
-  });
-
-  it("adds a suggested game folder to the folder list without copying anything", async () => {
+  it("keeps the launch defaults and sends them through onChange", async () => {
     const onChange = vi.fn();
-    await render(onChange);
-    await settle();
-    await act(async () => button("Add game folder").click());
-    expect(onChange).toHaveBeenCalledWith(expect.objectContaining({
-      gameFolders: expect.arrayContaining([
-        expect.objectContaining({ path: official.source.path, active: false }),
-      ]),
-    }));
-    expect(commandMock).not.toHaveBeenCalledWith("import_launcher_instance", expect.anything());
-  });
-
-  it.each(["next", "previous", "heading"] as const)("moves focus to %s after adding a suggested folder", async (target) => {
-    const sources = target === "heading" ? [official] : target === "next" ? [official, prism] : [prism, official];
-    commandMock.mockResolvedValue(sources);
-    await render();
-    await settle();
-
-    const add = button("Add game folder");
-    add.focus();
-    await act(async () => add.click());
-
-    expect(add.isConnected).toBe(false);
-    const expected = target === "heading"
-      ? container.querySelector(".vx-launcher-sources-group h3")
-      : container.querySelector(".vx-launcher-source__actions button");
-    expect(document.activeElement).toBe(expected);
-  });
-
-  it("dismisses a suggestion through the launcher-only command", async () => {
-    await render();
-    await settle();
-    await act(async () => button("Dismiss Adopted").click());
-    await settle();
-    expect(commandMock).toHaveBeenCalledWith("dismiss_launcher_suggestion", { path: prism.source.path });
-    expect(container.textContent).not.toContain("Adopted");
-  });
-
-  it("imports an instance folder picked through the same Add folder button", async () => {
-    commandMock.mockImplementation(async (name) => {
-      if (name === "list_launcher_sources") return [];
-      if (name === "choose_launcher_path") return [prism.source.path];
-      if (name === "inspect_launcher_source") return prism.source;
-      if (name === "import_launcher_instance") return {
-        instance: {
-          id: "imported",
-          name: "Adopted",
-          versionId: "Adopted",
-          gameDirectory: "E:\\Game\\versions\\Adopted",
-          createdAt: "2026-11-27T08:00:00Z",
-          category: "整合包",
-          notes: "",
-          totalPlayTime: 0,
-          loader: "fabric",
-          loaderVersion: "0.16.9",
-        },
-        copiedFiles: 2,
-        copiedBytes: 1024,
-        warnings: [],
-      };
-      return undefined;
+    await render({ onChange });
+    const isolation = container.querySelector<HTMLInputElement>('input[aria-label="Version isolation"]')!;
+    await act(async () => isolation.click());
+    expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ versionIsolation: false }));
+    const width = container.querySelector<HTMLInputElement>('input[aria-label="Game window width"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(width, "1600");
+      width.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    const onChange = vi.fn();
-    const onNotice = vi.fn();
-    const onReload = vi.fn(async () => {});
-    await render(onChange, onNotice, onReload);
-    await settle();
-    await act(async () => button("Add folder…").click());
-    await settle();
-    expect(container.textContent).toContain("Prism Launcher instance");
-    expect(container.textContent).toContain("Only mods, config, resource packs");
-    await act(async () => button("Import as a copy").click());
-    await settle();
-    expect(commandMock).toHaveBeenCalledWith("import_launcher_instance", expect.objectContaining({
-      path: prism.source.path,
-      name: "Adopted",
-    }));
-    expect(onChange).not.toHaveBeenCalled();
-    // The imported instance must appear in Library/Home without another action.
-    expect(onReload).toHaveBeenCalledTimes(1);
-    expect(onNotice).toHaveBeenCalledWith("launcherImported");
+    expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ screenWidth: 1600 }));
+  });
+
+  it("lists only the instances that override a launcher default", async () => {
+    const onOpenInstance = vi.fn();
+    await render({
+      onOpenInstance,
+      instances: [
+        instance({ id: "plain", name: "Plain" }),
+        instance({ id: "custom", name: "Custom", maxMemoryMb: 8192, screenWidth: 1920 }),
+      ],
+    });
+    const rows = [...container.querySelectorAll<HTMLElement>(".vx-settings-overrides .vx-list-row")];
+    expect(rows).toHaveLength(1);
+    expect(rows[0].textContent).toContain("Custom");
+    expect(rows[0].textContent).toContain("Memory");
+    expect(rows[0].textContent).toContain("Window");
+    expect(rows[0].textContent).not.toContain("Java");
+    expect(container.textContent).not.toContain("Plain");
+    const open = button("Open");
+    expect(open.getAttribute("aria-label")).toBe("Open Custom settings");
+    expect(open.querySelector("svg.lucide-arrow-up-right")).not.toBeNull();
+    await act(async () => open.click());
+    expect(onOpenInstance).toHaveBeenCalledWith("custom");
+  });
+
+  it("says all instances use the defaults and links the empty state to Library", async () => {
+    const onOpenLibrary = vi.fn();
+    await render({ instances: [instance({ id: "plain" })], onOpenLibrary });
+    expect(container.textContent).toContain("All instances use the defaults.");
+    await act(async () => button("Manage in Library").click());
+    expect(onOpenLibrary).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows the instance scope sentence when Settings was opened from an instance", async () => {
+    await render({ instances: [], scopeName: "Custom" });
+    expect(container.textContent).toContain("Game folders are managed in Library; Custom overrides these launcher defaults in its own settings.");
+    expect(container.querySelectorAll(".vx-settings-folder-line p")).toHaveLength(1);
   });
 });

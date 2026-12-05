@@ -83,8 +83,11 @@ describe("Tauri IPC registration contract", () => {
     const families = permissions.split("[[permission]]");
     // Library and its instance pages create, copy, hide, delete, isolate and
     // convert instances and switch the listed game folder; Settings > Game
-    // folders opens a configured folder. Crash recovery of a conversion has no
-    // renderer caller yet but belongs with the conversion it completes.
+    // folders opened a configured folder; since game folders follow PCL (owner,
+    // 2026-12-05) Settings no longer lists them, and the Library folder rail (L-05)
+    // becomes the caller and moves the command to launcher-library. Crash recovery
+    // of a conversion has no renderer caller yet but belongs with the conversion it
+    // completes.
     const owners: [string, string, boolean][] = [
       ...[
         "create_game_instance", "create_instance_from_version", "suggest_instance_name", "copy_instance",
@@ -92,7 +95,7 @@ describe("Tauri IPC registration contract", () => {
         "set_instance_isolation", "set_active_game_folder", "convert_managed_instance",
       ].map((command): [string, string, boolean] => [command, "launcher-library", true]),
       ["recover_instance_conversion", "launcher-library", false],
-      ["open_game_folder", "launcher-settings", true],
+      ["open_game_folder", "launcher-settings", false],
     ];
     for (const [command, family, rendererCaller] of owners) {
       expect(registered.has(command)).toBe(true);

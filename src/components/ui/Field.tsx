@@ -36,7 +36,7 @@ export function Field({
       <label htmlFor={controlId}>{label}</label>
       {description ? <p id={descriptionId}>{description}</p> : null}
       {control}
-      {error ? <p id={errorId} role="alert">{error}</p> : null}
+      {error ? <p id={errorId} className="vx-field__error" role="alert">{error}</p> : null}
     </div>
   );
 }

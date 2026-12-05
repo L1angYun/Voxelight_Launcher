@@ -10,16 +10,37 @@
     "refresh": "Actualizar memoria"
   },
   "title": "Ajustes",
-  "subtitle": "Previsualiza los cambios de apariencia y guarda cuando estés listo.",
-  "save": "Guardar ajustes",
-  "reset": "Descartar cambios",
-  "unsaved": "Tienes cambios sin guardar. La vista previa de apariencia se revertirá si sales sin guardar.",
-  "saveResult": {
-    "appearanceSaved": "Apariencia guardada.",
-    "appearanceFailed": "No se guardó la apariencia.",
-    "otherSaved": "Otros ajustes guardados.",
-    "otherFailed": "No se guardaron los demás ajustes."
+  "subtitle": "Valores predeterminados del iniciador. Cada instancia puede anularlos.",
+  "saving": "Guardando…",
+  "saved": "Guardado",
+  "notSaved": "No guardado",
+  "autoSaveIdle": "Los cambios se guardan automáticamente",
+  "saveFailed": "No se pudo guardar este cambio. Tu edición sigue aquí.",
+  "noInstanceScope": "Crea una instancia para anular estos ajustes por juego.",
+  "openInstance": "Abrir los ajustes de {{name}}",
+  "instanceSettings": "Ajustes de la instancia",
+  "overrides": "Instancias con anulaciones",
+  "noOverrides": "Todas las instancias usan los valores predeterminados.",
+  "manageInLibrary": "Gestionar en la biblioteca",
+  "fromInstance": "Desde {{name}}",
+  "resetSection": "¿Restablecer {{section}} a los valores predeterminados?",
+  "resetSectionDescription": "Los ajustes de esta sección vuelven a los valores predeterminados. Las demás secciones no cambian.",
+  "resetSectionLabel": "Restablecer sección",
+  "fieldFallback": "Este campo",
+  "validation": {
+    "summary": "{{field}}: {{message}}",
+    "range": "Introduce un valor entre {{min}} y {{max}}.",
+    "number": "Introduce un número.",
+    "required": "Este campo es obligatorio.",
+    "generic": "Revisa este valor."
   },
+  "override": {
+    "memory": "Memoria",
+    "java": "Java",
+    "window": "Ventana",
+    "open": "Abrir"
+  },
+  "unsaved": "Guardando cambios…",
   "sections": "Secciones de ajustes",
   "section": {
     "general": "General",
@@ -131,6 +152,11 @@
     "preservedNote": "Nunca se eliminan tu directorio de juego de Minecraft, mundos, mods, paquetes de recursos, copias de seguridad ni los archivos de servidores gestionados en el disco."
   },
   "appearanceDescription": "El idioma y la apariencia se previsualizan al instante. Guarda para conservarlos.",
+  "appearanceGroup": {
+    "interface": "Interfaz y tema",
+    "world": "Mundo 3D",
+    "accent": "Color de énfasis"
+  },
   "fields": {
     "theme": "Tema",
     "language": "Idioma",
@@ -140,7 +166,6 @@
     "accentSource": "Origen del acento",
     "accentColor": "Color de acento",
     "sound": "Efectos de sonido",
-    "gameDirectory": "Directorio del juego",
     "versionIsolation": "Aislamiento de versiones",
     "screenWidth": "Ancho de la ventana del juego",
     "screenHeight": "Alto de la ventana del juego",
@@ -221,25 +246,13 @@
     "percent": "{{value}}%",
     "blurPixels": "{{value}} px"
   },
-  "gameDescription": "Carpetas del juego, bibliotecas compartidas, aislamiento y valores predeterminados de ventana. Las anulaciones por instancia están en los ajustes de la instancia.",
+  "gameDescription": "Valores de inicio predeterminados para instancias nuevas.",
   "game": {
-    "foldersDescription": "Añade cualquier carpeta que contenga versiones. Voxelight, PCL y HMCL pueden usar el mismo .minecraft al mismo tiempo.",
-    "active": "Activa",
-    "makeActive": "Usar {{name}}",
-    "folderLabel": "Etiqueta de la carpeta",
-    "openFolder": "Abrir {{name}}",
-    "removeFolder": "Quitar {{name}} de la lista",
-    "addFolder": "Añadir carpeta…",
-    "lastFolder": "La última carpeta del juego no se puede quitar",
-    "lastFolderHint": "Quitar una carpeta de la lista nunca elimina sus archivos. La última carpeta del juego no se puede quitar.",
-    "sharedFilesHint": "Las bibliotecas y los recursos se comparten dentro de cada carpeta del juego. Con el aislamiento, las partidas guardadas, los mods y las configuraciones se quedan en la carpeta de la instancia.",
-    "isolationDescription": "Mantén mundos, mods y ajustes separados para cada versión del juego.",
-    "foundOnPc": "Encontrado en este equipo",
-    "foundOnPcDescription": "Carpetas de juego e instancias detectadas de otros iniciadores. Una carpeta .minecraft se usa tal cual; una instancia se copia a la carpeta de juego actual.",
-    "scanningSources": "Buscando carpetas de juego y otros iniciadores…",
-    "noSourcesFound": "No se encontraron carpetas de otros iniciadores en las ubicaciones habituales.",
-    "addFolderHint": "Añade una carpeta .minecraft para usarla tal cual o una carpeta de instancia de otro iniciador para importar una copia.",
-    "rescanSources": "Volver a buscar"
+    "foldersInLibrary": "Las carpetas del juego se gestionan en la biblioteca",
+    "foldersInLibraryScope": "Las carpetas del juego se gestionan en la biblioteca; {{name}} anula estos valores predeterminados del launcher en sus propios ajustes.",
+    "openLibrary": "Abrir biblioteca",
+    "launchDefaults": "Valores de inicio",
+    "isolationDescription": "Mantén mundos, mods y ajustes separados para cada versión del juego."
   },
   "javaDescription": "Elige el entorno de ejecución compartido y los valores predeterminados para nuevas instancias.",
   "java": {
@@ -249,6 +262,7 @@
   },
   "downloadDescription": "Controla las descargas oficiales, las réplicas y el rendimiento de las tareas.",
   "downloadSource": {
+    "title": "Origen y velocidad",
     "official": "Solo oficial",
     "auto": "Automático",
     "bmclapi": "BMCLAPI primero",

@@ -54,4 +54,19 @@ describe("runThemeWaveTransition", () => {
     expect(apply).toHaveBeenCalledTimes(1);
     expect(start).not.toHaveBeenCalled();
   });
+
+  it("does not create a view transition when the resolved theme does not change", () => {
+    const apply = vi.fn(() => { document.documentElement.dataset.theme = "light"; });
+    runThemeWaveTransition({ apply, enabled: true, nextTheme: "light" });
+    expect(apply).toHaveBeenCalledTimes(1);
+    expect(start).not.toHaveBeenCalled();
+  });
+
+  it("plays the wave when the named target differs from the current theme", () => {
+    const apply = vi.fn(() => { document.documentElement.dataset.theme = "dark"; });
+    runThemeWaveTransition({ apply, enabled: true, nextTheme: "dark" });
+    expect(apply).toHaveBeenCalledTimes(1);
+    expect(start).toHaveBeenCalledTimes(1);
+    expect(transition.skipTransition).not.toHaveBeenCalled();
+  });
 });
