@@ -89,17 +89,35 @@ pub struct Config {
     pub assistant_proactive: bool,
 }
 
+/// The official launcher's folder, `%APPDATA%\.minecraft` (resolved through the known
+/// folder, not the environment).
+#[cfg(not(test))]
+fn default_game_directory() -> String {
+    dirs::config_dir()
+        .unwrap_or_else(|| ".".into())
+        .join(".minecraft")
+        .to_string_lossy()
+        .into()
+}
+
+/// Tests must never see the player's real `%APPDATA%\.minecraft`: a fixture that keeps
+/// the default folder list would otherwise scan, hide or delete inside it. This folder
+/// under the crate's target never exists.
+#[cfg(test)]
+fn default_game_directory() -> String {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("target")
+        .join("no-default-game-dir")
+        .join(".minecraft")
+        .to_string_lossy()
+        .into()
+}
+
 impl Default for Config {
     fn default() -> Self {
         let game_directory = std::env::var("VOXELIGHT_LAUNCHER_GAME_DIR")
             .or_else(|_| std::env::var("MINECRAFT_LAUNCHER_GAME_DIR"))
-            .unwrap_or_else(|_| {
-                dirs::config_dir()
-                    .unwrap_or_else(|| ".".into())
-                    .join(".minecraft")
-                    .to_string_lossy()
-                    .into()
-            });
+            .unwrap_or_else(|_| default_game_directory());
         Self {
             game_folders: vec![GameFolder {
                 path: game_directory.clone(),
