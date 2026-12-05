@@ -286,6 +286,13 @@ describe("glass provider surfaces", () => {
       await Promise.resolve();
     });
 
+    // Let the measurements the first render schedules (frames and timers) run before the
+    // spies start: under a loaded test run one of them could otherwise land inside the
+    // pointer window and look like pointer-path work.
+    await act(async () => {
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
     const getComputedSpy = vi.spyOn(window, "getComputedStyle");
     const getRectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect");
     getComputedSpy.mockClear();
