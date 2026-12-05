@@ -69,7 +69,7 @@
   },
   "tour": {
     "title": "Welcome to Voxelight",
-    "step": "{{current}} of {{total}}",
+    "step": "Step {{current}} of {{total}}",
     "announcement": "Step {{current}} of {{total}}: {{title}}. {{body}}",
     "back": "Back",
     "next": "Next",
@@ -130,22 +130,32 @@
         "body": "Here is where everything lives in Voxelight. You can reopen this welcome setup anytime from F1."
       }
     },
+    "destinations": "Destinations",
+    "barLayers": "Bar shortcuts",
     "steps": {
+      "home": {
+        "body": "Your launch dock, recent instances and the live world."
+      },
       "library": {
-        "title": "Library",
         "body": "Your instances and versions."
       },
       "discover": {
-        "title": "Discover",
         "body": "Find mods, modpacks and more."
       },
-      "downloads": {
-        "title": "Downloads",
-        "body": "Download progress and history."
+      "multiplayer": {
+        "body": "Servers, LAN worlds and network checks."
       },
       "settings": {
-        "title": "Settings",
         "body": "Java, memory and appearance."
+      },
+      "search": {
+        "body": "Search or run a command with Ctrl K."
+      },
+      "downloads": {
+        "body": "Download progress and history."
+      },
+      "accounts": {
+        "body": "Accounts, skins and the skin workshop."
       }
     }
   },
@@ -369,9 +379,18 @@
   },
   "assistant": {
     "title": "Lumen",
-    "description": "Voxelight's built-in assistant for diagnosing crashes, managing instances, mods, worlds, downloads, and servers with your own AI API key.",
+    "ready": "Ready",
     "notConfigured": "Model not configured",
-    "configure": "Configure",
+    "configure": "Configure Lumen",
+    "composerLocked": "Approve or deny the action above to continue.",
+    "contextPage": "Page: {{page}}",
+    "contextInstance": "Instance: {{name}}",
+    "permission": {
+      "readOnly": "Read only",
+      "controlled": "Asks before changes",
+      "fullAccess": "Full access"
+    },
+    "jumpToLatest": "Jump to latest",
     "toolCount_one": "{{count}} tool",
     "toolCount_other": "{{count}} tools",
     "tools": {
@@ -457,7 +476,7 @@
     },
     "approvalTitle": "Approve Lumen action",
     "approvalDescription": "Controlled mode requires your confirmation before Lumen modifies launcher state.",
-    "approveAction": "Approve & run",
+    "approveAction": "Approve and run",
     "denyAction": "Deny",
     "approvalDescriptionFullAccess": "Full access still asks before these actions. Check the details first.",
     "approvalReason": {

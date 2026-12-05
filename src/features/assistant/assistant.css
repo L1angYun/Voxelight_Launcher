@@ -1,12 +1,54 @@
 @layer features {
+/* 800×640 at every window: at 1050×720 it keeps the design's 40 px margins.
+   Header 64, context strip 32, transcript well 1fr, approval at most 200 and
+   the composer 96 at the bottom. Only the transcript scrolls. */
 .vx-assistant-dialog {
+  --assistant-height: min(640px, calc(100dvh - var(--space-7) - var(--space-6)));
+  --assistant-approval-max: 200px;
   width: min(var(--dialog-width-xl), calc(100vw - var(--space-6)));
-  max-height: min(84vh, 740px);
+  height: var(--assistant-height);
+  max-height: calc(100dvh - var(--space-6));
+  padding: 0;
   flex-direction: column;
+  overflow: hidden;
 }
 
 .vx-assistant-dialog[open] {
   display: flex;
+}
+
+/* The title and the provider/model meta share one 64 px row with the close
+   control, so the dialog's first action never sits below a paragraph. */
+.vx-assistant-dialog .vx-dialog__header {
+  flex: none;
+  align-items: center;
+  gap: var(--space-4);
+  block-size: var(--space-8);
+  padding: 0 var(--space-5);
+  border-block-end: var(--rule);
+}
+
+.vx-assistant-dialog .vx-dialog__header > div {
+  min-width: 0;
+}
+
+.vx-assistant-dialog .vx-dialog__header h2 {
+  font: var(--type-title);
+}
+
+.vx-assistant-dialog .vx-dialog__header p {
+  max-inline-size: 100%;
+  margin: var(--space-1) 0 0;
+  overflow: hidden;
+  color: var(--text-secondary);
+  font: var(--type-meta);
+  font-family: var(--font-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vx-assistant-dialog .vx-dialog__header [data-dialog-close] {
+  margin-block-start: 0;
 }
 
 .vx-assistant-dialog .vx-dialog__body {
@@ -14,6 +56,7 @@
   flex-direction: column;
   flex: 1 1 auto;
   min-height: 0;
+  margin-top: 0;
   overflow: hidden;
 }
 
@@ -21,91 +64,100 @@
   display: flex;
   flex-direction: column;
   flex: 1 1 auto;
-  gap: var(--space-3);
+  gap: var(--space-2);
   min-width: 0;
   min-height: 0;
+  padding: var(--space-3) var(--space-5) var(--space-4);
 }
 
-.vx-assistant-wake {
+/* 32 px context strip: readiness on the left, one badge per context fact and
+   the tool count on the right. Nothing here is interactive. */
+.vx-assistant-bar {
   display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  min-block-size: var(--control-sm);
+}
+
+.vx-assistant-status {
+  display: inline-flex;
   align-items: center;
   gap: var(--space-2);
+  min-width: 0;
+  color: var(--text-secondary);
+  font: var(--type-meta);
+  white-space: nowrap;
+}
+
+.vx-assistant-context {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.vx-assistant-tools {
+  color: var(--text-secondary);
+  font: var(--type-meta);
+  white-space: nowrap;
+}
+
+/* A long instance name stays inside the strip instead of widening the dialog. */
+.vx-assistant-context-instance {
+  max-inline-size: 100%;
+  min-inline-size: 0;
+  overflow: hidden;
+}
+
+/* Crash wake: a 48 px strip, not a floating toast. */
+.vx-assistant-wake {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+  min-block-size: var(--space-7);
   padding: var(--space-2) var(--space-3);
   border: 1px solid var(--info-border);
   border-radius: var(--radius-sm);
   background: var(--info-soft);
   color: var(--text-primary);
-  font-size: var(--text-caption);
-  line-height: var(--lh-caption);
-}
-
-.vx-assistant-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  padding: 0 0 var(--space-2);
-  border: 0;
-  border-bottom: var(--rule);
-  background: transparent;
-}
-
-.vx-assistant-meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-  min-width: 0;
-}
-
-.vx-assistant-summary {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--space-3);
-  min-width: 0;
-  color: var(--text-tertiary);
   font: var(--type-meta);
 }
 
-.vx-assistant-summary > span {
+.vx-assistant-wake > span {
   min-width: 0;
   overflow-wrap: anywhere;
 }
 
-.vx-assistant-warning {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  padding: var(--space-1) var(--space-2);
-  border: 1px solid var(--warning-border);
-  border-radius: var(--radius-sm);
-  background: var(--warning-soft);
-  color: var(--warning);
-  font: var(--type-caption-strong);
+.vx-assistant-transcript-box {
+  position: relative;
+  display: flex;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
 }
 
+/* The reading well: the shared sunken surface, one scroll area, padding 16. */
 .vx-assistant-transcript {
   display: grid;
   align-content: start;
+  flex: 1 1 auto;
   gap: var(--space-3);
-  flex: 1 1 0;
-  min-height: 6rem;
   min-width: 0;
+  min-height: 0;
   overflow-y: auto;
-  padding: var(--space-3);
-  border: 0;
-  border-radius: var(--radius-md);
-  background: var(--surface-sunken);
+  padding: var(--space-4);
+  scrollbar-gutter: stable;
 }
 
 .vx-assistant-empty {
   display: grid;
   gap: var(--space-3);
   color: var(--text-secondary);
-  font-size: var(--text-body);
-  line-height: var(--lh-body);
+  font: var(--type-body);
 }
 
 .vx-assistant-empty p {
@@ -125,7 +177,8 @@
   padding: var(--space-3);
   border: 0;
   border-radius: var(--radius-md);
-  background: var(--surface-overlay);
+  background: var(--surface-panel);
+  animation: vx-assistant-message-in var(--duration-fast) var(--ease-out);
 }
 
 .vx-assistant-message--user {
@@ -143,9 +196,8 @@
   margin: 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  font-size: var(--text-body);
-  line-height: var(--lh-body);
   color: var(--text-primary);
+  font: var(--type-body);
 }
 
 /* Shared tool-name styling (used inside StepTrajectory and approval cards) */
@@ -154,69 +206,97 @@
 }
 
 .vx-assistant-trace__name {
-  font: var(--type-caption-strong);
   color: var(--text-primary);
+  font: var(--type-caption-strong);
 }
 
 .vx-assistant-thinking {
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
+  justify-self: start;
   padding: var(--space-2) var(--space-3);
-  border: 0;
   border-radius: var(--radius-sm);
   background: var(--fill-hover);
   color: var(--text-secondary);
-  font-size: var(--text-caption);
-  line-height: var(--lh-caption);
-  justify-self: start;
+  font: var(--type-meta);
 }
 
-.vx-assistant-thinking__dot {
-  width: var(--space-2);
-  height: var(--space-2);
-  border-radius: 0;
-  background: var(--text-secondary);
+/* Jump to latest floats over the well's end corner; it never pushes the
+   approval card or the composer down. */
+.vx-assistant-jump {
+  position: absolute;
+  inset-block-end: var(--space-2);
+  inset-inline-end: var(--space-2);
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    opacity var(--duration-fast) var(--ease-out),
+    background-color var(--duration-fast) var(--ease-out),
+    border-color var(--duration-fast) var(--ease-out),
+    color var(--duration-fast) var(--ease-out),
+    transform var(--duration-spring-press) var(--ease-spring-press);
 }
 
-/* The approval card sits between transcript and composer, so its actions stay
-   reachable while only the call list scrolls. */
+.vx-assistant-jump[data-visible="true"] {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* The approval card sits between the transcript and the composer. The card
+   itself never scrolls; only its list does, so Approve and Deny stay visible
+   at 1050×720 even with the wake strip above. */
 .vx-assistant-approval {
   display: flex;
   flex-direction: column;
   flex: 0 1 auto;
+  max-height: var(--assistant-approval-max);
   min-height: 0;
   overflow: hidden;
   gap: var(--space-2);
-  padding: var(--space-3);
+  padding: var(--space-4);
   border: 1px solid var(--warning-border);
   border-radius: var(--radius-md);
   background: var(--surface-overlay);
+  animation: vx-assistant-approval-in var(--duration-fast) var(--ease-out);
+  transition:
+    max-height var(--duration-exit) var(--ease-exit),
+    opacity var(--duration-exit) var(--ease-exit),
+    padding-block var(--duration-exit) var(--ease-exit),
+    border-block-width var(--duration-exit) var(--ease-exit);
+}
+
+/* Approval exit: collapse the card's space and fade it so the transcript does
+   not jump when the decision resolves. */
+.vx-assistant-approval[data-present="false"] {
+  max-height: 0;
+  padding-block: 0;
+  border-block-width: 0;
+  opacity: 0;
 }
 
 .vx-assistant-approval h3 {
   flex: none;
   margin: 0;
-  font: var(--type-body-strong);
   color: var(--text-primary);
+  font: var(--type-section);
 }
 
 .vx-assistant-approval p {
   flex: none;
   margin: 0;
-  font-size: var(--text-caption);
-  line-height: var(--lh-caption);
   color: var(--text-secondary);
+  font: var(--type-meta);
 }
 
 .vx-assistant-approval__list {
   display: grid;
   flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
   gap: var(--space-2);
+  min-height: 0;
   margin: 0;
   padding: 0;
+  overflow-y: auto;
   list-style: none;
 }
 
@@ -239,12 +319,15 @@
   border-top: var(--rule-dotted);
 }
 
+.vx-assistant-approval__head .vx-assistant-trace__name {
+  font: var(--type-body-strong);
+}
+
 .vx-assistant-approval__args {
   display: grid;
   gap: var(--space-1);
   margin: 0;
-  font-size: var(--text-caption);
-  line-height: var(--lh-caption);
+  font: var(--type-code);
 }
 
 .vx-assistant-approval__args > div {
@@ -255,38 +338,36 @@
 }
 
 .vx-assistant-approval__args dt {
-  font-family: var(--font-mono);
   color: var(--text-secondary);
+  font-family: var(--font-mono);
 }
 
 .vx-assistant-approval__args dd {
   margin: 0;
-  font-family: var(--font-mono);
   color: var(--text-primary);
+  font-family: var(--font-mono);
   overflow-wrap: anywhere;
 }
 
 .vx-assistant-approval__item pre {
   margin: 0;
   overflow-x: auto;
-  font-family: var(--font-mono);
-  font-size: var(--text-caption);
-  line-height: var(--lh-caption);
   color: var(--text-secondary);
-}
-
-.vx-assistant-approval h3:focus {
-  outline: none;
-}
-/* The heading hands the focus halo to the card along with the ring. */
-.vx-assistant-approval h3:focus-visible {
-  --focus-halo-active: var(--shadow-none);
+  font: var(--type-code);
 }
 
 /* The heading is focusable for screen readers but not interactive, so the card
    carries the visible focus ring instead of drawing a box across the title.
    The inset ring doubles the warning border to 2px inside the card, so the
    transcript and composer around it never clip the indicator. */
+.vx-assistant-approval h3:focus {
+  outline: none;
+}
+
+.vx-assistant-approval h3:focus-visible {
+  --focus-halo-active: var(--shadow-none);
+}
+
 .vx-assistant-approval:has(h3:focus-visible) {
   border-color: var(--warning);
   box-shadow: inset 0 0 0 1px var(--warning);
@@ -305,16 +386,15 @@
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
-  font-size: var(--text-caption);
-  line-height: var(--lh-caption);
   color: var(--text-primary);
+  font: var(--type-meta);
   cursor: pointer;
 }
 
 .vx-assistant-approval__allow input {
-  margin: 0;
   width: var(--check-size);
   height: var(--check-size);
+  margin: 0;
   accent-color: var(--accent-indicator);
 }
 
@@ -322,20 +402,19 @@
   display: grid;
   gap: var(--space-1);
   margin: 0;
-  font-size: var(--text-body);
+  font: var(--type-meta);
 }
 
 .vx-assistant-approval__details > div {
   display: grid;
-  grid-template-columns: minmax(6rem, max-content) minmax(0, 1fr);
+  grid-template-columns: minmax(6rem, 40%) minmax(0, 1fr);
   gap: var(--space-2);
   align-items: baseline;
 }
 
 .vx-assistant-approval__details dt {
-  font-size: var(--text-caption);
-  line-height: var(--lh-caption);
   color: var(--text-secondary);
+  font: var(--type-meta);
 }
 
 .vx-assistant-approval__details dd {
@@ -344,8 +423,8 @@
   align-items: baseline;
   gap: var(--space-2);
   margin: 0;
-  font-weight: var(--weight-strong);
   color: var(--text-primary);
+  font-weight: var(--weight-strong);
   overflow-wrap: anywhere;
 }
 
@@ -357,10 +436,9 @@
   padding: 0 var(--space-1);
   border: 1px solid var(--warning-border);
   border-radius: var(--radius-sm);
-  font-size: var(--text-caption);
-  line-height: var(--lh-caption);
-  font-weight: var(--weight-regular);
   color: var(--warning);
+  font: var(--type-meta);
+  font-weight: var(--weight-regular);
 }
 
 .vx-assistant-approval p.vx-assistant-approval__reason {
@@ -380,21 +458,20 @@
 }
 
 .vx-assistant-approval__technical {
-  font-size: var(--text-caption);
-  line-height: var(--lh-caption);
   color: var(--text-secondary);
+  font: var(--type-meta);
 }
 
 .vx-assistant-approval__tool-id {
   margin: var(--space-1) 0 0;
   overflow-wrap: anywhere;
-  font: var(--type-code);
   color: var(--text-secondary);
+  font: var(--type-code);
 }
 
 .vx-assistant-approval__technical > summary {
-  cursor: pointer;
   width: fit-content;
+  cursor: pointer;
 }
 
 .vx-assistant-approval__technical[open] > summary {
@@ -403,28 +480,53 @@
 
 .vx-assistant-error {
   margin: 0;
-  color: var(--danger);
-  font-size: var(--text-body);
-  overflow-wrap: anywhere;
+  animation: vx-assistant-error-in var(--duration-fast) var(--ease-out);
 }
 
+/* Composer: 2–4 lines, no resize handle, Send 38 at the inline end. The lock
+   line explains a disabled composer instead of leaving a silent grey field. */
 .vx-assistant-composer {
   display: grid;
+  flex: none;
   gap: var(--space-2);
+}
+
+.vx-assistant-locked {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  block-size: var(--control-sm);
+  min-block-size: 0;
+  overflow: hidden;
+  margin: 0;
+  color: var(--text-secondary);
+  font: var(--type-meta);
+  animation: vx-assistant-lock-in var(--duration-fast) var(--ease-out);
+  transition:
+    block-size var(--duration-exit) var(--ease-exit),
+    opacity var(--duration-exit) var(--ease-exit);
+}
+
+.vx-assistant-locked[data-present="false"] {
+  block-size: 0;
+  opacity: 0;
+}
+
+.vx-assistant-locked svg {
+  flex: none;
 }
 
 .vx-assistant-composer textarea {
   width: 100%;
-  min-height: calc(var(--control-lg) + var(--space-4) + var(--space-1));
-  max-height: 180px;
-  resize: vertical;
-  padding: var(--space-2) var(--space-3);
+  min-height: calc(var(--lh-body) * 2 + var(--space-2));
+  max-height: calc(var(--lh-body) * 4 + var(--space-2));
+  padding: var(--space-1) var(--space-4);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-md);
   background: var(--surface-control);
   color: var(--text-primary);
-  font: inherit;
-  font-size: var(--text-body);
+  font: var(--type-body);
+  resize: none;
 }
 
 .vx-assistant-composer textarea:focus-visible {
@@ -441,18 +543,38 @@
   justify-content: space-between;
   gap: var(--space-2);
 }
+
+@keyframes vx-assistant-message-in {
+  from { opacity: calc(1 - .06); }
+  to { opacity: 1; }
+}
+
+@keyframes vx-assistant-approval-in {
+  from { opacity: var(--opacity-decor-strong); }
+  to { opacity: 1; }
+}
+
+@keyframes vx-assistant-lock-in {
+  from { opacity: var(--opacity-decor-strong); }
+  to { opacity: 1; }
+}
+
+@keyframes vx-assistant-error-in {
+  from { opacity: var(--opacity-decor-strong); }
+  to { opacity: 1; }
+}
 }
 
 @layer overrides {
 [data-high-contrast="true"] .vx-assistant-message,
 [data-high-contrast="true"] .vx-assistant-approval,
-[data-high-contrast="true"] .vx-assistant-transcript {
+[data-high-contrast="true"] .vx-assistant-transcript,
+[data-high-contrast="true"] .vx-assistant-jump {
   border: 1px solid var(--text-primary);
 }
 @media (forced-colors: active) {
   .vx-assistant-message,
   .vx-assistant-approval,
-  .vx-assistant-warning,
   .vx-assistant-transcript {
     background: Canvas;
     color: CanvasText;
@@ -469,9 +591,6 @@
   .vx-assistant-approval__unconfirmed {
     border-color: CanvasText;
     color: CanvasText;
-  }
-  .vx-assistant-thinking__dot {
-    border: 1px solid CanvasText;
   }
   .vx-assistant-approval:has(h3:focus) { outline: 2px solid Highlight; }
 }

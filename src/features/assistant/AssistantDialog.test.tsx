@@ -19,6 +19,7 @@ vi.mock("../../lib/launcher", async (importOriginal) => ({
 
 let root: Root;
 let container: HTMLDivElement;
+let appBody: HTMLDivElement | null = null;
 
 function statusFixture(overrides: Partial<AssistantStatus> = {}): AssistantStatus {
   return {
@@ -77,6 +78,23 @@ function buttonByText(label: string): HTMLButtonElement {
   return found;
 }
 
+function sendButton(): HTMLButtonElement {
+  const found = document.querySelector<HTMLButtonElement>('.vx-assistant-composer button[type="submit"]');
+  if (!found) throw new Error("Missing send button");
+  return found;
+}
+
+/** Starter prompts fill the composer; sending is a separate, deliberate press. */
+async function askStarter(index = 0) {
+  const prompt = document.querySelectorAll<HTMLButtonElement>(".vx-assistant-prompts button")[index];
+  if (!prompt) throw new Error("Missing starter prompt");
+  await act(async () => prompt.click());
+  await act(async () => {
+    sendButton().click();
+    await Promise.resolve();
+  });
+}
+
 beforeEach(() => {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   commandMock.mockReset();
@@ -87,13 +105,15 @@ beforeEach(() => {
 
 afterEach(async () => {
   await act(async () => root.unmount());
+  appBody?.remove();
+  appBody = null;
   container.remove();
   document.querySelectorAll("dialog").forEach((dialog) => dialog.remove());
   vi.clearAllMocks();
 });
 
 describe("AssistantDialog", () => {
-  it("shows unconfigured guidance and opens Assistant settings on Configure", async () => {
+  it("shows unconfigured guidance and opens Assistant settings on Configure Lumen", async () => {
     commandMock.mockResolvedValueOnce(
       statusFixture({ apiKeyConfigured: false, model: "", ready: false }),
     );
@@ -102,32 +122,72 @@ describe("AssistantDialog", () => {
     await renderDialog({ onOpenChange, onConfigure });
 
     expect(document.body.textContent).toContain("Model not configured");
-    expect(buttonByText("Send").disabled).toBe(true);
-    await act(async () => buttonByText("Configure").click());
+    expect(document.querySelector(".vx-assistant-status")?.textContent).toContain("Model not configured");
+    expect(sendButton().disabled).toBe(true);
+    await act(async () => buttonByText("Configure Lumen").click());
     expect(onOpenChange).toHaveBeenCalledWith(false);
     expect(onConfigure).toHaveBeenCalledTimes(1);
   });
 
-  it("sums up provider, model and permission in one meta line and keeps a badge only for warnings", async () => {
+  it("keeps the provider and model in the header and the readiness, context and tool count in the strip", async () => {
     commandMock.mockResolvedValueOnce(statusFixture());
     await renderDialog();
-    const summary = document.querySelector<HTMLElement>(".vx-assistant-bar .vx-assistant-summary")!;
-    expect([...summary.children].map((part) => part.textContent)).toEqual([
-      "OpenAI-compatible",
-      "gpt-4o-mini",
-      "Controlled",
+    const headerMeta = document.querySelector<HTMLElement>(".vx-dialog__header p")!;
+    expect(headerMeta.textContent).toBe("OpenAI-compatible gpt-4o-mini");
+    const status = document.querySelector<HTMLElement>(".vx-assistant-status")!;
+    expect(status.textContent).toBe("Ready");
+    expect(status.querySelector(".vx-status-mark")).not.toBeNull();
+    const context = document.querySelector<HTMLElement>(".vx-assistant-context")!;
+    expect([...context.children].map((part) => part.textContent)).toEqual([
+      "Asks before changes",
       "2 tools",
     ]);
-    expect(document.querySelector(".vx-assistant-pill")).toBeNull();
     expect(document.querySelector(".vx-assistant-warning")).toBeNull();
 
     await act(async () => root.unmount());
     root = createRoot(container);
     commandMock.mockResolvedValueOnce(statusFixture({ model: "", ready: false }));
     await renderDialog();
-    const warning = document.querySelector<HTMLElement>(".vx-assistant-bar .vx-assistant-warning")!;
-    expect(warning.textContent).toBe("Model not configured");
-    expect(warning.querySelector("svg")).not.toBeNull();
+    expect(document.querySelector(".vx-assistant-status")?.textContent).toBe("Model not configured");
+    expect(document.querySelector(".vx-assistant-status .vx-status-mark")?.getAttribute("data-state")).toBe("warning");
+    expect(document.querySelector(".vx-dialog__header p")?.textContent).toBe("OpenAI-compatible");
+  });
+
+  it("shows the current page and instance in the context strip and follows a page change", async () => {
+    appBody = document.createElement("div");
+    appBody.className = "vx-app-body";
+    appBody.dataset.currentPage = "library";
+    const instanceName = document.createElement("span");
+    instanceName.className = "vx-topbar__instance-name";
+    instanceName.textContent = "Fabric Test";
+    appBody.append(instanceName);
+    document.body.append(appBody);
+    commandMock.mockResolvedValue(statusFixture());
+    await renderDialog();
+    const context = document.querySelector<HTMLElement>(".vx-assistant-context")!;
+    expect(context.textContent).toContain("Page: Library");
+    expect(context.textContent).toContain("Instance: Fabric Test");
+
+    await act(async () => {
+      appBody!.dataset.currentPage = "settings";
+      await Promise.resolve();
+    });
+    await act(async () => { await new Promise((resolve) => window.setTimeout(resolve, 0)); });
+    expect(document.querySelector(".vx-assistant-context")?.textContent).toContain("Page: Settings");
+    expect(document.querySelector(".vx-assistant-context")?.textContent).toContain("Instance: Fabric Test");
+  });
+
+  it("fills the composer from a starter prompt without sending it", async () => {
+    commandMock.mockResolvedValueOnce(statusFixture());
+    await renderDialog();
+    const prompt = document.querySelectorAll<HTMLButtonElement>(".vx-assistant-prompts button")[0];
+    await act(async () => prompt.click());
+    const textarea = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message for Lumen"]')!;
+    expect(textarea.value).toBe("Summarize my instances and installed versions.");
+    expect(document.activeElement).toBe(textarea);
+    expect(commandMock).toHaveBeenCalledTimes(1);
+    expect(commandMock).toHaveBeenCalledWith("get_assistant_status");
+    expect(sendButton().disabled).toBe(false);
   });
 
   it("handles tool traces and Controlled-mode approval confirmation", async () => {
@@ -195,15 +255,7 @@ describe("AssistantDialog", () => {
     });
 
     await renderDialog({ onMutated });
-    const textarea = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message for Lumen"]')!;
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(
-        textarea,
-        "Add a note to my instance",
-      );
-      textarea.dispatchEvent(new Event("input", { bubbles: true }));
-    });
-    await act(async () => buttonByText("Send").click());
+    await askStarter();
 
     expect(document.body.textContent).toContain("List instances");
     expect(document.body.textContent).toContain("Approve Lumen action");
@@ -239,7 +291,7 @@ describe("AssistantDialog", () => {
     expect(card.getAttribute("role")).toBe("region");
     expect(card.getAttribute("aria-labelledby")).toBe(heading.id);
 
-    await act(async () => buttonByText("Approve & run").click());
+    await act(async () => buttonByText("Approve and run").click());
     expect(commandMock).toHaveBeenLastCalledWith("assistant_chat", {
       request: expect.objectContaining({
         approvedCallIds: ["call_write_1"],
@@ -332,13 +384,13 @@ describe("AssistantDialog", () => {
     });
 
     await renderDialog();
-    await act(async () => buttonByText("List my running games and managed servers.").click());
+    await askStarter();
 
     const card = document.querySelector<HTMLElement>('[data-testid="lumen-approval"]')!;
     expect(card.textContent).toContain("Full access still asks before these actions.");
     expect(card.textContent).toContain("This kind of action always asks first.");
     expect(document.activeElement).toBe(card.querySelector("h3"));
-    expect([...document.querySelectorAll("button")].some((item) => item.textContent?.trim() === "Approve & run")).toBe(false);
+    expect([...document.querySelectorAll("button")].some((item) => item.textContent?.trim() === "Approve and run")).toBe(false);
 
     const install = card.querySelector<HTMLElement>('[data-call-id="c_install"]')!;
     expect(install.querySelector('[role="note"]')?.textContent).toBe(
@@ -400,7 +452,7 @@ describe("AssistantDialog", () => {
     await renderDialog({ wakeRequest: { id: 7, reason: "Check this", prompt: "Look at my crash", autoSend: false } });
     const textarea = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message for Lumen"]')!;
     expect(textarea.value).toBe("Look at my crash");
-    await act(async () => buttonByText("Send").click());
+    await act(async () => sendButton().click());
     expect(commandMock).toHaveBeenCalledWith("assistant_chat", {
       request: { messages: [{ role: "user", content: "Look at my crash" }] },
     });
@@ -461,7 +513,7 @@ describe("AssistantDialog", () => {
     });
 
     await renderDialog();
-    await act(async () => buttonByText("List my running games and managed servers.").click());
+    await askStarter();
 
     const rows = (id: string) =>
       [...document.querySelectorAll(`[data-call-id="${id}"] .vx-assistant-approval__details > div`)].map((row) => [
@@ -481,20 +533,44 @@ describe("AssistantDialog", () => {
     ]);
   });
 
-  it("renders localized Lumen errors cleanly", async () => {
+  it("renders localized Lumen errors cleanly and retries the same turn", async () => {
+    let attempt = 0;
     commandMock.mockImplementation(async (name) => {
       if (name === "get_assistant_status") return statusFixture();
-      if (name === "assistant_chat") throw new LauncherError("assistant.apiKeyRequired");
+      if (name === "assistant_chat") {
+        attempt += 1;
+        if (attempt === 1) throw new LauncherError("assistant.apiKeyRequired");
+        return {
+          reply: "Retried successfully.",
+          traces: [],
+          pendingApprovals: [],
+          continuation: null,
+          model: "gpt-4o-mini",
+          provider: "openai",
+        } satisfies AssistantTurnResponse;
+      }
       return null;
     });
     await renderDialog();
-    await act(async () => buttonByText("Summarize my instances and installed versions.").click());
+    await askStarter();
     expect(document.querySelector('[role="alert"]')?.textContent).toContain(
       "Save your own AI API key in Settings → Lumen & MCP first.",
     );
+    expect(document.querySelector(".vx-assistant-composer")?.textContent).not.toContain("Save your own AI API key");
+
+    await act(async () => {
+      buttonByText("Retry").click();
+      await Promise.resolve();
+    });
+    expect(document.body.textContent).toContain("Retried successfully.");
+    const requests = commandMock.mock.calls.filter(([name]) => name === "assistant_chat");
+    expect(requests).toHaveLength(2);
+    expect(requests[1][1]).toEqual(requests[0][1]);
+    expect([...document.querySelectorAll(".vx-assistant-message__body")].map((node) => node.textContent))
+      .toEqual(["Summarize my instances and installed versions.", "Retried successfully."]);
   });
 
-  it("keeps the approval card between the transcript and the composer", async () => {
+  it("keeps the approval card between the transcript and the composer and shows the lock line", async () => {
     const pendingCall: PendingToolCall = {
       id: "call-notes",
       name: "update_instance_notes",
@@ -519,15 +595,24 @@ describe("AssistantDialog", () => {
       return null;
     });
     await renderDialog();
-    await act(async () => document.querySelector<HTMLButtonElement>(".vx-assistant-prompts button")!.click());
+    await askStarter();
 
     const card = document.querySelector<HTMLElement>('[data-testid="lumen-approval"]')!;
+    const box = document.querySelector<HTMLElement>(".vx-assistant-transcript-box")!;
     const transcript = document.querySelector<HTMLElement>(".vx-assistant-transcript")!;
     const form = document.querySelector<HTMLElement>(".vx-assistant-composer")!;
     expect(card.closest(".vx-assistant-transcript")).toBeNull();
-    expect(card.previousElementSibling).toBe(transcript);
+    expect(card.previousElementSibling).toBe(box);
+    expect(box.contains(transcript)).toBe(true);
     expect(form.previousElementSibling).toBe(card);
-    expect(buttonByText("Approve & run").closest('[data-testid="lumen-approval"]')).toBe(card);
+    expect(buttonByText("Approve and run").closest('[data-testid="lumen-approval"]')).toBe(card);
+
+    const textarea = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message for Lumen"]')!;
+    const locked = document.querySelector<HTMLElement>(".vx-assistant-locked")!;
+    expect(textarea.disabled).toBe(true);
+    expect(textarea.getAttribute("aria-describedby")).toBe(locked.id);
+    expect(locked.textContent).toBe("Approve or deny the action above to continue.");
+    expect(locked.querySelector("svg")).not.toBeNull();
   });
 
   it("hides raw JSON summaries for successful traces but keeps a failure reason", async () => {
@@ -549,7 +634,7 @@ describe("AssistantDialog", () => {
       return null;
     });
     await renderDialog();
-    await act(async () => document.querySelector<HTMLButtonElement>(".vx-assistant-prompts button")!.click());
+    await askStarter();
 
     const summaries = [...document.querySelectorAll<HTMLElement>(".vx-assistant-trace__summary")].map((node) => node.textContent);
     expect(document.body.textContent).not.toContain('{"count"');
@@ -582,7 +667,7 @@ describe("AssistantDialog", () => {
       return null;
     });
     await renderDialog({ locale: "zh-CN" });
-    await act(async () => document.querySelector<HTMLButtonElement>(".vx-assistant-prompts button")!.click());
+    await askStarter();
 
     const card = document.querySelector<HTMLElement>('[data-testid="lumen-approval"]')!;
     expect(card.textContent).toContain("修改实例的备注或分类。");
@@ -594,8 +679,8 @@ describe("AssistantDialog", () => {
       tools: [{ name: "list_instances", tier: "readOnly", description: "List registered instances." }],
     }));
     await renderDialog();
-    const summary = document.querySelector<HTMLElement>(".vx-assistant-summary")!;
-    expect(summary.textContent).toContain("1 tool");
-    expect(summary.textContent).not.toContain("1 tools");
+    const context = document.querySelector<HTMLElement>(".vx-assistant-context")!;
+    expect(context.textContent).toContain("1 tool");
+    expect(context.textContent).not.toContain("1 tools");
   });
 });

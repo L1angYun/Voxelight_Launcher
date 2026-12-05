@@ -1,13 +1,17 @@
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { AlertTriangle, Check, Send, Settings, Sparkles, Trash2, X } from "lucide-react";
+import { AlertTriangle, Check, Lock, Send, Sparkles, Trash2, X } from "lucide-react";
 import { command } from "../../lib/launcher";
 import { normalizeError, type LauncherError } from "../../lib/errors";
+import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { Dialog } from "../../components/ui/Dialog";
+import { Notice } from "../../components/ui/Notice";
+import { StatusMark } from "../../components/ui/StatusMark";
 import { StepTrajectory, type StepTrajectoryStatus } from "../../components/ui/StepTrajectory";
 import { useLumen, type LumenWakeRequest } from "../../app/controller/LumenProvider";
 import { localizedErrorParams } from "../../lib/errorReasons";
+import { ICON } from "../../design/icons";
 import type {
   ApprovalDetailField,
   AssistantStatus,
@@ -23,6 +27,48 @@ import "./assistant.css";
 interface TranscriptEntry extends ChatMessage {
   id: string;
   traces?: ToolTraceItem[];
+}
+
+const CONTEXT_PAGES = ["home", "library", "discover", "multiplayer", "downloads", "accounts", "settings"] as const;
+type ContextPage = (typeof CONTEXT_PAGES)[number];
+
+interface DialogContext {
+  page: ContextPage | null;
+  instanceName: string | null;
+}
+
+/** The shell writes the current destination on `.vx-app-body`; read it without a new global store. */
+function readContextPage(): ContextPage | null {
+  if (typeof document === "undefined") return null;
+  const value = document.querySelector<HTMLElement>(".vx-app-body")?.dataset.currentPage
+    ?? document.querySelector<HTMLElement>("#main-content")?.dataset.currentPage;
+  return CONTEXT_PAGES.includes(value as ContextPage) ? value as ContextPage : null;
+}
+
+/** The bar's instance anchor already holds the current instance; use its name when it has one. */
+function readInstanceName(currentInstanceLabel: string): string | null {
+  if (typeof document === "undefined") return null;
+  const name = document.querySelector<HTMLElement>(".vx-topbar__instance-name")?.textContent?.trim();
+  return name && name !== currentInstanceLabel ? name : null;
+}
+
+function readDialogContext(currentInstanceLabel: string): DialogContext {
+  return { page: readContextPage(), instanceName: readInstanceName(currentInstanceLabel) };
+}
+
+function useDialogContext(open: boolean, currentInstanceLabel: string): DialogContext {
+  const [context, setContext] = useState<DialogContext>(() => readDialogContext(currentInstanceLabel));
+  useEffect(() => {
+    if (!open) return;
+    setContext(readDialogContext(currentInstanceLabel));
+    if (typeof MutationObserver === "undefined") return;
+    const host = document.querySelector<HTMLElement>(".vx-app-body");
+    if (!host) return;
+    const observer = new MutationObserver(() => setContext(readDialogContext(currentInstanceLabel)));
+    observer.observe(host, { attributes: true, attributeFilter: ["data-current-page"] });
+    return () => observer.disconnect();
+  }, [open, currentInstanceLabel]);
+  return context;
 }
 
 function formatArgValue(value: unknown): string {
@@ -80,15 +126,24 @@ export function AssistantDialog({
   const [allowedIds, setAllowedIds] = useState<ReadonlySet<string>>(() => new Set());
   const [continuation, setContinuation] = useState<PendingContinuation | null>(null);
   const [wakeReason, setWakeReason] = useState<string | null>(null);
+  const [atLatest, setAtLatest] = useState(true);
+  const [approvalSnapshot, setApprovalSnapshot] = useState<PendingToolCall[] | null>(null);
+  const [approvalClosing, setApprovalClosing] = useState(false);
+  const { page, instanceName } = useDialogContext(open, t("shell:topbar.currentInstance"));
+  const approvalTimer = useRef<number | undefined>(undefined);
+  const prevPendingRef = useRef<PendingToolCall[]>([]);
   const entriesRef = useRef<TranscriptEntry[]>(entries);
   entriesRef.current = entries;
+  const atLatestRef = useRef(true);
   const mountedRef = useRef(true);
   const inFlightRef = useRef(false);
   const handledWakeId = useRef<number>(0);
+  const lastRequestRef = useRef<AssistantTurnRequest | null>(null);
   const transcriptRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const approvalHeadingRef = useRef<HTMLHeadingElement>(null);
   const approvalBaseId = useId();
+  const lockedHintId = useId();
   const prevBusyRef = useRef(false);
   const prevPendingCountRef = useRef(0);
   const prevProviderRef = useRef<string | undefined>(status?.provider);
@@ -127,10 +182,45 @@ export function AssistantDialog({
   }, [open, managed, refreshStatus]);
 
   useEffect(() => {
+    if (!open) return;
+    atLatestRef.current = true;
+    setAtLatest(true);
+  }, [open]);
+
+  // Keep the approval card mounted for its exit so the transcript grows
+  // smoothly instead of jumping; reduced motion zeroes the CSS duration.
+  useEffect(() => {
+    const previous = prevPendingRef.current;
+    prevPendingRef.current = pendingApprovals;
+    if (approvalTimer.current !== undefined) {
+      window.clearTimeout(approvalTimer.current);
+      approvalTimer.current = undefined;
+    }
+    if (pendingApprovals.length > 0) {
+      setApprovalSnapshot(pendingApprovals);
+      setApprovalClosing(false);
+      return;
+    }
+    if (previous.length > 0) {
+      setApprovalSnapshot(previous);
+      setApprovalClosing(true);
+      approvalTimer.current = window.setTimeout(() => {
+        approvalTimer.current = undefined;
+        setApprovalSnapshot(null);
+        setApprovalClosing(false);
+      }, 90);
+    }
+  }, [pendingApprovals]);
+
+  useEffect(() => () => {
+    if (approvalTimer.current !== undefined) window.clearTimeout(approvalTimer.current);
+  }, []);
+
+  useEffect(() => {
+    if (!open || !atLatestRef.current) return;
     const el = transcriptRef.current;
-    if (!el || !open) return;
-    el.scrollTop = el.scrollHeight;
-  }, [entries.length, pendingApprovals.length, busy, open]);
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [entries.length, pendingApprovals.length, busy, error, open]);
 
   useEffect(() => {
     const wasBusy = prevBusyRef.current;
@@ -161,6 +251,22 @@ export function AssistantDialog({
     return cause.detail || t("common:errors.internalUnexpected");
   }
 
+  const scrollToLatest = useCallback(() => {
+    const el = transcriptRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+    atLatestRef.current = true;
+    setAtLatest(true);
+  }, []);
+
+  function handleTranscriptScroll() {
+    const el = transcriptRef.current;
+    if (!el) return;
+    const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const next = distance <= 24;
+    atLatestRef.current = next;
+    setAtLatest(next);
+  }
+
   const applyResponse = useCallback(async (response: AssistantTurnResponse) => {
     if (!mountedRef.current) return;
     const assistantText = response.reply.trim();
@@ -187,11 +293,29 @@ export function AssistantDialog({
     }
   }, [onMutated]);
 
+  const runTurn = useCallback(async (request: AssistantTurnRequest) => {
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
+    setError(null);
+    setBusy(true);
+    try {
+      const response = await command<AssistantTurnResponse>("assistant_chat", { request });
+      await applyResponse(response);
+      lastRequestRef.current = null;
+    } catch (cause) {
+      if (mountedRef.current) {
+        lastRequestRef.current = request;
+        setError(normalizeError(cause));
+      }
+    } finally {
+      inFlightRef.current = false;
+      if (mountedRef.current) setBusy(false);
+    }
+  }, [applyResponse]);
+
   const sendPrompt = useCallback(async (rawPrompt: string, options: { wake?: boolean } = {}) => {
     const content = rawPrompt.trim();
     if (!content || inFlightRef.current) return;
-    inFlightRef.current = true;
-    setError(null);
     const currentEntries = entriesRef.current;
     const nextUser: TranscriptEntry = {
       id: `user-${Date.now()}-${currentEntries.length}`,
@@ -202,21 +326,14 @@ export function AssistantDialog({
     entriesRef.current = nextEntries;
     setEntries(nextEntries);
     setInput("");
-    setBusy(true);
-    try {
-      const messages: ChatMessage[] = nextEntries
-        .filter((item) => item.content.trim().length > 0)
-        .map(({ role, content: text }) => ({ role, content: text }));
-      const request: AssistantTurnRequest = options.wake ? { messages, wake: true } : { messages };
-      const response = await command<AssistantTurnResponse>("assistant_chat", { request });
-      await applyResponse(response);
-    } catch (cause) {
-      if (mountedRef.current) setError(normalizeError(cause));
-    } finally {
-      inFlightRef.current = false;
-      if (mountedRef.current) setBusy(false);
-    }
-  }, [applyResponse]);
+    atLatestRef.current = true;
+    setAtLatest(true);
+    const messages: ChatMessage[] = nextEntries
+      .filter((item) => item.content.trim().length > 0)
+      .map(({ role, content: text }) => ({ role, content: text }));
+    const request: AssistantTurnRequest = options.wake ? { messages, wake: true } : { messages };
+    await runTurn(request);
+  }, [runTurn]);
 
   useEffect(() => {
     if (!open || !wakeRequest || handledWakeId.current === wakeRequest.id) return;
@@ -236,41 +353,36 @@ export function AssistantDialog({
 
   async function resolveApprovals(approvedIds: readonly string[]) {
     if (!continuation || inFlightRef.current) return;
-    inFlightRef.current = true;
-    setError(null);
-    setBusy(true);
     const ids = pendingApprovals.map((item) => item.id);
     const approved = new Set(approvedIds);
-    try {
-      const messages: ChatMessage[] = entriesRef.current
-        .filter((item) => item.content.trim().length > 0)
-        .map(({ role, content: text }) => ({ role, content: text }));
-      const request: AssistantTurnRequest = {
-        messages,
-        approvedCallIds: ids.filter((id) => approved.has(id)),
-        deniedCallIds: ids.filter((id) => !approved.has(id)),
-        pendingContinuation: continuation,
-      };
-      const response = await command<AssistantTurnResponse>("assistant_chat", { request });
-      await applyResponse(response);
-    } catch (cause) {
-      if (mountedRef.current) setError(normalizeError(cause));
-    } finally {
-      inFlightRef.current = false;
-      if (mountedRef.current) setBusy(false);
-    }
+    const messages: ChatMessage[] = entriesRef.current
+      .filter((item) => item.content.trim().length > 0)
+      .map(({ role, content: text }) => ({ role, content: text }));
+    const request: AssistantTurnRequest = {
+      messages,
+      approvedCallIds: ids.filter((id) => approved.has(id)),
+      deniedCallIds: ids.filter((id) => !approved.has(id)),
+      pendingContinuation: continuation,
+    };
+    await runTurn(request);
+  }
+
+  function retryLastRequest() {
+    const request = lastRequestRef.current;
+    if (!request || inFlightRef.current) return;
+    void runTurn(request);
   }
 
   function handleSubmit(event: FormEvent) {
     event.preventDefault();
-    if (busy || pendingApprovals.length > 0) return;
+    if (busy || pendingApprovals.length > 0 || !status?.ready) return;
     void sendPrompt(input);
   }
 
   function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault();
-      if (busy || pendingApprovals.length > 0) return;
+      if (busy || pendingApprovals.length > 0 || !status?.ready) return;
       void sendPrompt(input);
     }
   }
@@ -306,6 +418,10 @@ export function AssistantDialog({
   }
 
   function clearConversation() {
+    if (approvalTimer.current !== undefined) {
+      window.clearTimeout(approvalTimer.current);
+      approvalTimer.current = undefined;
+    }
     entriesRef.current = [];
     setEntries([]);
     setPendingApprovals([]);
@@ -313,6 +429,14 @@ export function AssistantDialog({
     setContinuation(null);
     setError(null);
     setWakeReason(null);
+    setApprovalSnapshot(null);
+    setApprovalClosing(false);
+    lastRequestRef.current = null;
+  }
+
+  function configureLumen() {
+    onOpenChange(false);
+    onConfigure();
   }
 
   const quickPrompts = [
@@ -321,149 +445,214 @@ export function AssistantDialog({
     t("shell:assistant.prompts.servers"),
   ];
 
-  const permissionLabel = status
-    ? t(`settings:assistant.permissions.${status.permission}`)
-    : t("settings:assistant.permissions.readOnly");
+  const permissionLabels = {
+    readOnly: t("shell:assistant.permission.readOnly"),
+    controlled: t("shell:assistant.permission.controlled"),
+    fullAccess: t("shell:assistant.permission.fullAccess"),
+  } as const;
+
+  const contextPageLabels = {
+    home: t("common:navigation.home"),
+    library: t("common:navigation.library"),
+    discover: t("common:navigation.discover"),
+    multiplayer: t("common:navigation.multiplayer"),
+    downloads: t("common:navigation.downloads"),
+    accounts: t("common:navigation.accounts"),
+    settings: t("common:navigation.settings"),
+  } as const;
+
+  const providerLabels = {
+    openai: t("settings:assistant.providers.openai"),
+    anthropic: t("settings:assistant.providers.anthropic"),
+  } as const;
+
+  const ready = Boolean(status?.ready);
+  const permission = status?.permission ?? "readOnly";
+  const provider = status?.provider ?? "openai";
+  const headerMeta = status
+    ? status.model
+      ? `${providerLabels[provider]} ${status.model}`
+      : providerLabels[provider]
+    : "";
+  const locked = pendingApprovals.length > 0;
+  const sendVariant = ready && !locked ? "primary" : "secondary";
 
   const activeToolCount = status?.tools
     ? status.permission === "readOnly"
       ? status.tools.filter((item) => item.tier === "readOnly").length
       : status.tools.length
     : 0;
+  const shownApprovals = pendingApprovals.length > 0 ? pendingApprovals : approvalSnapshot ?? [];
 
   return (
     <Dialog
       open={open}
       onOpenChange={onOpenChange}
       title={t("shell:assistant.title")}
-      description={t("shell:assistant.description")}
+      description={headerMeta}
       closeLabel={t("common:a11y.closeDialog")}
       className="vx-assistant-dialog"
     >
       <div className="vx-assistant-shell" data-testid="assistant-dialog-body">
         <div className="vx-assistant-bar">
-          <div className="vx-assistant-meta">
-            <span className="vx-assistant-summary">
-              <span>
-                {status
-                  ? t(`settings:assistant.providers.${status.provider}`)
-                  : t("settings:assistant.providers.openai")}
-              </span>
-              {status?.model ? <span>{status.model}</span> : null}
-              <span>{permissionLabel}</span>
-              {activeToolCount > 0 ? <span>{t("shell:assistant.toolCount", { count: activeToolCount })}</span> : null}
-            </span>
-            {!status?.model ? (
-              <span className="vx-assistant-warning">
-                <AlertTriangle size={12} aria-hidden="true" />
-                <span>{t("shell:assistant.notConfigured")}</span>
-              </span>
+          <span className="vx-assistant-status" data-ready={ready ? "true" : "false"}>
+            <StatusMark state={status ? (ready ? "ok" : "warning") : "busy"} size="sm" />
+            <span>{status ? (ready ? t("shell:assistant.ready") : t("shell:assistant.notConfigured")) : t("common:status.loading")}</span>
+          </span>
+          <div className="vx-assistant-context">
+            {page ? (
+              <Badge variant="outline">{t("shell:assistant.contextPage", { page: contextPageLabels[page] })}</Badge>
+            ) : null}
+            {instanceName ? (
+              <Badge variant="outline" className="vx-assistant-context-instance">
+                {t("shell:assistant.contextInstance", { name: instanceName })}
+              </Badge>
+            ) : null}
+            <Badge variant="outline">{permissionLabels[permission]}</Badge>
+            {activeToolCount > 0 ? (
+              <span className="vx-assistant-tools">{t("shell:assistant.toolCount", { count: activeToolCount })}</span>
             ) : null}
           </div>
-          <Button
-            variant="ghost"
-            icon={<Settings size={14} />}
-            onClick={() => {
-              onOpenChange(false);
-              onConfigure();
-            }}
-          >
-            {t("shell:assistant.configure")}
-          </Button>
         </div>
 
         {wakeReason ? (
           <div className="vx-assistant-wake" role="status" data-testid="lumen-wake-banner">
-            <Sparkles size={14} aria-hidden="true" />
+            <Sparkles size={ICON.sm} aria-hidden="true" />
             <span>{wakeReason}</span>
           </div>
         ) : null}
 
-        <div ref={transcriptRef} className="vx-assistant-transcript" aria-live="polite">
-          {entries.length === 0 ? (
-            <div className="vx-assistant-empty">
-              <p>
-                {status?.ready
-                  ? t("shell:assistant.emptyReady")
-                  : t("shell:assistant.emptyUnconfigured")}
-              </p>
-              <div className="vx-assistant-prompts">
-                {quickPrompts.map((prompt) => (
-                  <Button
-                    key={prompt}
-                    variant="secondary"
-                    disabled={busy || !status?.ready}
-                    onClick={() => void sendPrompt(prompt)}
-                  >
-                    {prompt}
+        <div className="vx-assistant-transcript-box">
+          <div
+            ref={transcriptRef}
+            className="vx-assistant-transcript vx-well"
+            aria-live="polite"
+            onScroll={handleTranscriptScroll}
+          >
+            {entries.length === 0 ? (
+              <div className="vx-assistant-empty">
+                {status ? (
+                  <p>
+                    {status.ready
+                      ? t("shell:assistant.emptyReady")
+                      : t("shell:assistant.emptyUnconfigured")}
+                  </p>
+                ) : null}
+                {status?.ready ? (
+                  <div className="vx-assistant-prompts">
+                    {quickPrompts.map((prompt) => (
+                      <Button
+                        key={prompt}
+                        variant="secondary"
+                        size="sm"
+                        disabled={busy}
+                        onClick={() => {
+                          setInput(prompt);
+                          textareaRef.current?.focus();
+                        }}
+                      >
+                        {prompt}
+                      </Button>
+                    ))}
+                  </div>
+                ) : status ? (
+                  <Button variant="primary" onClick={configureLumen}>
+                    {t("shell:assistant.configure")}
                   </Button>
-                ))}
+                ) : null}
               </div>
-            </div>
-          ) : (
-            entries.map((entry) => (
-              <article
-                key={entry.id}
-                className={`vx-assistant-message vx-assistant-message--${entry.role}`}
-              >
-                <span className="vx-assistant-message__role">
-                  {entry.role === "user"
-                    ? t("shell:assistant.roleUser")
-                    : t("shell:assistant.roleAssistant")}
-                </span>
-                {entry.traces && entry.traces.length > 0 ? (
-                  <StepTrajectory
-                    steps={entry.traces.map((trace) => ({
-                      id: `${entry.id}-${trace.id}`,
-                      label: toolLabel(trace.name),
-                      title: trace.name,
-                      status: mapTraceStatus(trace.status),
-                      rawStatus: trace.status,
-                      statusLabel: t(`shell:assistant.traceStatus.${trace.status}`),
-                      summary: visibleSummary(trace),
-                    }))}
-                    ariaLabel={t("shell:assistant.toolActivity")}
-                    expandLabel={(count) => t("shell:assistant.stepsExpand", { count })}
-                    collapseLabel={t("shell:assistant.stepsCollapse")}
-                    className="vx-assistant-traces"
-                    itemClassName="vx-assistant-trace"
-                    nameClassName="vx-assistant-trace__name"
-                    statusClassName="vx-assistant-trace__status"
-                    summaryClassName="vx-assistant-trace__summary"
-                  />
-                ) : null}
-                {entry.content ? (
-                  <p className="vx-assistant-message__body">{entry.content}</p>
-                ) : null}
-              </article>
-            ))
-          )}
+            ) : (
+              entries.map((entry) => (
+                <article
+                  key={entry.id}
+                  className={`vx-assistant-message vx-assistant-message--${entry.role}`}
+                >
+                  <span className="vx-assistant-message__role">
+                    {entry.role === "user"
+                      ? t("shell:assistant.roleUser")
+                      : t("shell:assistant.roleAssistant")}
+                  </span>
+                  {entry.traces && entry.traces.length > 0 ? (
+                    <StepTrajectory
+                      steps={entry.traces.map((trace) => ({
+                        id: `${entry.id}-${trace.id}`,
+                        label: toolLabel(trace.name),
+                        title: trace.name,
+                        status: mapTraceStatus(trace.status),
+                        rawStatus: trace.status,
+                        statusLabel: t(`shell:assistant.traceStatus.${trace.status}`),
+                        summary: visibleSummary(trace),
+                      }))}
+                      ariaLabel={t("shell:assistant.toolActivity")}
+                      expandLabel={(count) => t("shell:assistant.stepsExpand", { count })}
+                      collapseLabel={t("shell:assistant.stepsCollapse")}
+                      className="vx-assistant-traces"
+                      itemClassName="vx-assistant-trace"
+                      nameClassName="vx-assistant-trace__name"
+                      statusClassName="vx-assistant-trace__status"
+                      summaryClassName="vx-assistant-trace__summary"
+                    />
+                  ) : null}
+                  {entry.content ? (
+                    <p className="vx-assistant-message__body">{entry.content}</p>
+                  ) : null}
+                </article>
+              ))
+            )}
 
-          {busy ? (
-            <div className="vx-assistant-thinking">
-              <span className="vx-assistant-thinking__dot" aria-hidden="true" />
-              <span>{t("common:status.loading")}</span>
-            </div>
-          ) : null}
+            {busy ? (
+              <div className="vx-assistant-thinking">
+                <StatusMark state="busy" size="sm" />
+                <span>{t("common:status.loading")}</span>
+              </div>
+            ) : null}
+
+            {error ? (
+              <Notice
+                tone="danger"
+                className="vx-assistant-error"
+                actions={(
+                  <Button size="sm" variant="secondary" disabled={busy} onClick={retryLastRequest}>
+                    {t("common:actions.retry")}
+                  </Button>
+                )}
+              >
+                {errorMessage(error)}
+              </Notice>
+            ) : null}
+          </div>
+
+          <Button
+            className="vx-assistant-jump"
+            size="sm"
+            variant="secondary"
+            data-visible={!atLatest && entries.length > 0 ? "true" : undefined}
+            tabIndex={!atLatest && entries.length > 0 ? 0 : -1}
+            aria-hidden={!atLatest && entries.length > 0 ? undefined : true}
+            onClick={scrollToLatest}
+          >
+            {t("shell:assistant.jumpToLatest")}
+          </Button>
         </div>
 
-        {pendingApprovals.length > 0 ? (
+        {shownApprovals.length > 0 ? (
           <section
             className="vx-assistant-approval"
             role="region"
             aria-labelledby={`${approvalBaseId}-heading`}
             data-testid="lumen-approval"
+            data-present={approvalClosing ? "false" : "true"}
           >
             <h3 id={`${approvalBaseId}-heading`} ref={approvalHeadingRef} tabIndex={-1}>
               {t("shell:assistant.approvalTitle")}
             </h3>
             <p>
-              {pendingApprovals.every((call) => (call.reason ?? "controlled") === "controlled")
+              {shownApprovals.every((call) => (call.reason ?? "controlled") === "controlled")
                 ? t("shell:assistant.approvalDescription")
                 : t("shell:assistant.approvalDescriptionFullAccess")}
             </p>
             <ul className="vx-assistant-approval__list">
-              {pendingApprovals.map((call, index) => {
+              {shownApprovals.map((call, index) => {
                 const argEntries = call.arguments && typeof call.arguments === "object" && !Array.isArray(call.arguments)
                   ? Object.entries(call.arguments as Record<string, unknown>)
                   : [];
@@ -476,12 +665,12 @@ export function AssistantDialog({
                   <li className="vx-assistant-approval__item" key={call.id} data-call-id={call.id}>
                     <div className="vx-assistant-approval__head">
                       <span className="vx-assistant-trace__name" id={`${itemId}-name`} title={call.name}>{toolLabel(call.name)}</span>
-                      {pendingApprovals.length > 1 ? (
+                      {shownApprovals.length > 1 ? (
                         <label className="vx-assistant-approval__allow">
                           <input
                             type="checkbox"
                             checked={allowedIds.has(call.id)}
-                            disabled={busy}
+                            disabled={busy || approvalClosing}
                             aria-labelledby={`${itemId}-allow ${itemId}-name`}
                             onChange={(event) => toggleAllowed(call.id, event.target.checked)}
                           />
@@ -510,7 +699,7 @@ export function AssistantDialog({
                     ) : null}
                     {call.unresolved ? (
                       <p className="vx-assistant-approval__warning" role="note">
-                        <AlertTriangle size={14} aria-hidden="true" />
+                        <AlertTriangle size={ICON.sm} aria-hidden="true" />
                         <span>{t("shell:assistant.approvalUnresolved")}</span>
                       </p>
                     ) : null}
@@ -534,20 +723,21 @@ export function AssistantDialog({
                 );
               })}
             </ul>
-            {pendingApprovals.length === 1 ? (
+            {shownApprovals.length === 1 ? (
               <div className="vx-action-row">
                 <Button
                   variant="primary"
-                  icon={<Check size={14} />}
+                  icon={<Check size={ICON.sm} />}
                   loading={busy}
-                  onClick={() => void resolveApprovals([pendingApprovals[0].id])}
+                  disabled={approvalClosing}
+                  onClick={() => void resolveApprovals([shownApprovals[0].id])}
                 >
                   {t("shell:assistant.approveAction")}
                 </Button>
                 <Button
                   variant="secondary"
-                  icon={<X size={14} />}
-                  disabled={busy}
+                  icon={<X size={ICON.sm} />}
+                  disabled={busy || approvalClosing}
                   onClick={() => void resolveApprovals([])}
                 >
                   {t("shell:assistant.denyAction")}
@@ -557,17 +747,17 @@ export function AssistantDialog({
               <div className="vx-action-row">
                 <Button
                   variant="primary"
-                  icon={<Check size={14} />}
+                  icon={<Check size={ICON.sm} />}
                   loading={busy}
-                  disabled={allowedIds.size === 0}
+                  disabled={approvalClosing || allowedIds.size === 0}
                   onClick={() => void resolveApprovals([...allowedIds])}
                 >
                   {t("shell:assistant.approvalRunAllowed")}
                 </Button>
                 <Button
                   variant="secondary"
-                  icon={<X size={14} />}
-                  disabled={busy}
+                  icon={<X size={ICON.sm} />}
+                  disabled={busy || approvalClosing}
                   onClick={() => void resolveApprovals([])}
                 >
                   {t("shell:assistant.approvalDenyAll")}
@@ -578,36 +768,46 @@ export function AssistantDialog({
         ) : null}
 
         <form className="vx-assistant-composer" onSubmit={handleSubmit}>
-          {error ? <p className="vx-assistant-error" role="alert">{errorMessage(error)}</p> : null}
+          {locked || approvalClosing ? (
+            <p
+              className="vx-assistant-locked"
+              id={lockedHintId}
+              data-present={locked ? "true" : "false"}
+            >
+              <Lock size={ICON.sm} aria-hidden="true" />
+              <span>{t("shell:assistant.composerLocked")}</span>
+            </p>
+          ) : null}
           <textarea
             ref={textareaRef}
             data-dialog-autofocus=""
             aria-label={t("shell:assistant.inputLabel")}
+            aria-describedby={locked ? lockedHintId : undefined}
             placeholder={
               status?.ready
                 ? t("shell:assistant.inputPlaceholder")
                 : t("shell:assistant.inputUnconfiguredPlaceholder")
             }
             value={input}
-            disabled={busy || pendingApprovals.length > 0}
+            disabled={busy || locked}
             onChange={(event) => setInput(event.target.value)}
             onKeyDown={handleKeyDown}
           />
           <div className="vx-assistant-composer__actions">
             <Button
               variant="ghost"
-              icon={<Trash2 size={14} />}
-              disabled={busy || (entries.length === 0 && pendingApprovals.length === 0)}
+              icon={<Trash2 size={ICON.sm} />}
+              disabled={busy || locked || (entries.length === 0 && pendingApprovals.length === 0)}
               onClick={clearConversation}
             >
               {t("shell:assistant.clear")}
             </Button>
             <Button
               type="submit"
-              variant="primary"
-              icon={<Send size={14} />}
+              variant={sendVariant}
+              icon={<Send size={ICON.sm} />}
               loading={busy}
-              disabled={!input.trim() || pendingApprovals.length > 0 || !status?.ready}
+              disabled={!input.trim() || locked || !status?.ready}
             >
               {t("shell:assistant.send")}
             </Button>

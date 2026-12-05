@@ -126,25 +126,35 @@
       },
       "ready": {
         "title": "一切准备就绪",
-        "body": "这里是 Voxelight 的四个核心区域；随时可按 F1 再次打开此引导。"
+        "body": "这里是 Voxelight 的五个目的地和三个顶栏入口；随时可按 F1 再次打开此引导。"
       }
     },
+    "destinations": "五个目的地",
+    "barLayers": "顶栏入口",
     "steps": {
+      "home": {
+        "body": "启动台、最近实例和实时世界。"
+      },
       "library": {
-        "title": "游戏库",
         "body": "你的实例和版本都在这里。"
       },
       "discover": {
-        "title": "探索",
         "body": "查找模组、整合包等更多内容。"
       },
-      "downloads": {
-        "title": "下载",
-        "body": "查看下载进度和历史记录。"
+      "multiplayer": {
+        "body": "服务器、局域网世界和网络检测。"
       },
       "settings": {
-        "title": "设置",
         "body": "调整 Java、内存和外观。"
+      },
+      "search": {
+        "body": "按 Ctrl K 搜索或运行命令。"
+      },
+      "downloads": {
+        "body": "查看下载进度和历史记录。"
+      },
+      "accounts": {
+        "body": "账号、皮肤和皮肤工坊。"
       }
     }
   },
@@ -368,9 +378,18 @@
   },
   "assistant": {
     "title": "Lumen",
-    "description": "Voxelight 内置助手，使用你自己的 AI API Key 诊断崩溃、管理实例、模组、世界存档、下载任务与托管服务端。",
+    "ready": "已就绪",
     "notConfigured": "尚未配置模型",
-    "configure": "前往配置",
+    "configure": "配置 Lumen",
+    "composerLocked": "先批准或拒绝上方的操作才能继续。",
+    "contextPage": "页面：{{page}}",
+    "contextInstance": "实例：{{name}}",
+    "permission": {
+      "readOnly": "只读",
+      "controlled": "修改前询问",
+      "fullAccess": "完全访问"
+    },
+    "jumpToLatest": "回到最新",
     "toolCount": "{{count}} 项工具",
     "tools": {
       "list_instances": "列出实例",
