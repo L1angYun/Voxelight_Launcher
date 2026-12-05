@@ -127,14 +127,15 @@ test("home columns do not overlap and the account retry action stays clickable",
 
   const charColumn = await page.locator(".vx-home__char-col").boundingBox();
   const stage = await page.locator(".vx-home__stage").boundingBox();
-  const recent = await page.locator(".vx-home__recent").boundingBox();
+  // The 2026-12-05 owner decision replaced the Recent row with the bottom hotbar.
+  const hotbar = await page.locator("[data-home-hotbar]").boundingBox();
   expect(charColumn).not.toBeNull();
   expect(stage).not.toBeNull();
-  expect(recent).not.toBeNull();
+  expect(hotbar).not.toBeNull();
   expect(stage!.x + stage!.width).toBeLessThanOrEqual(
     charColumn!.x + 1,
   );
-  expect(recent!.x).toBeGreaterThanOrEqual(stage!.x + stage!.width);
+  expect(hotbar!.x).toBeGreaterThanOrEqual(stage!.x + stage!.width);
 
   const retry = page.getByRole("button", {
     name: "重试账号外观",

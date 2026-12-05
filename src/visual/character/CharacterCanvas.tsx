@@ -136,6 +136,55 @@ function stillShowsPixels(still: HTMLCanvasElement): boolean {
   return false;
 }
 
+/**
+ * B402-25: returning to Home in Lite used to rebuild the WebGL viewer and
+ * recapture before the character appeared. Keep the last still for the same
+ * appearance in module scope, so the next mount has a painted character in its
+ * first effect instead of a blank stage.
+ */
+interface CachedStill {
+  key: string;
+  width: number;
+  height: number;
+  canvas: HTMLCanvasElement;
+}
+const stillCache = new Map<string, CachedStill>();
+const STILL_CACHE_LIMIT = 4;
+
+function stillKeyFor(
+  skinUrl: string | null | undefined,
+  capeUrl: string | null | undefined,
+  model: SkinModel,
+  mode: CharacterAnimation,
+  lighting: SkinLightingPreset,
+): string {
+  return JSON.stringify([skinUrl, capeUrl, model, mode, lighting]);
+}
+
+function cloneStill(canvas: HTMLCanvasElement): HTMLCanvasElement {
+  const clone = document.createElement("canvas");
+  clone.width = canvas.width;
+  clone.height = canvas.height;
+  clone.getContext("2d")?.drawImage(canvas, 0, 0);
+  return clone;
+}
+
+function rememberStill(key: string, canvas: HTMLCanvasElement, width: number, height: number): void {
+  if (width < 1 || height < 1) return;
+  stillCache.delete(key);
+  stillCache.set(key, { key, width, height, canvas: cloneStill(canvas) });
+  while (stillCache.size > STILL_CACHE_LIMIT) {
+    const oldest = stillCache.keys().next().value;
+    if (oldest === undefined) break;
+    stillCache.delete(oldest);
+  }
+}
+
+/** Test seam: forget the warm Lite stills between character tests. */
+export function resetCharacterStillCache(): void {
+  stillCache.clear();
+}
+
 function groundedRun(amplitude: { value: number }) {
   return new FunctionAnimation((player, progress) => {
     // Original grounded, empty-handed gait: phase .6662 per tick, arm/leg
@@ -248,13 +297,17 @@ export function CharacterCanvas({
     // smooth tracking from the current head pose without snapping.
     windowBlurredRef.current = false;
   }
+  const reducedMotion = useReducedMotion();
+  const mode = reducedMotion ? "none" : animation;
+  const stillKey = stillKeyFor(skinUrl, capeUrl, model, mode, lighting);
+  const cachedStill = freeze ? stillCache.get(stillKey) : undefined;
   const [viewer, setViewer] = useState<WebGLSkinViewer | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [capeError, setCapeError] = useState<string | null>(null);
   const [visible, setVisible] = useState(!document.hidden);
-  const [frozen, setFrozen] = useState(false);
+  const [frozen, setFrozen] = useState(Boolean(cachedStill));
   // Non-zero only while the current viewer shows a successfully applied skin.
   // `loading` cannot gate the still: a rebuilt viewer inherits a stale false
   // from the frozen path, and a skin load can resolve without applying. Each
@@ -266,9 +319,17 @@ export function CharacterCanvas({
   const skinApplied = useRef(0);
   const [capeSettled, setCapeSettled] = useState(true);
   const stillRef = useRef<HTMLCanvasElement | null>(null);
+  if (stillRef.current === null && cachedStill) {
+    const clone = cloneStill(cachedStill.canvas);
+    clone.setAttribute("role", "img");
+    clone.tabIndex = -1;
+    clone.dataset.characterStill = "true";
+    clone.dataset.stillKey = stillKey;
+    clone.dataset.cssWidth = String(cachedStill.width);
+    clone.dataset.cssHeight = String(cachedStill.height);
+    stillRef.current = clone;
+  }
   const inView = useRef(true);
-  const reducedMotion = useReducedMotion();
-  const mode = reducedMotion ? "none" : animation;
   const shouldAutoRotate = autoRotate && interactive && !reducedMotion;
   const playbackPaused = paused || !visible || (mode === "none" && !shouldAutoRotate);
   // The mode effect reads the live playback state without re-creating an
@@ -311,6 +372,16 @@ export function CharacterCanvas({
       if (!mount) return;
       const still = stillRef.current;
       if (frozen && still) {
+        // A cached still from another window size would stretch; rebuild instead
+        // of showing a wrong aspect ratio for one frame.
+        const cachedWidth = Number(still.dataset.cssWidth);
+        const cachedHeight = Number(still.dataset.cssHeight);
+        if ((cachedWidth > 0 && Math.abs(mount.clientWidth - cachedWidth) > 2)
+          || (cachedHeight > 0 && Math.abs(mount.clientHeight - cachedHeight) > 2)) {
+          stillRef.current = null;
+          setFrozen(false);
+          return;
+        }
         // The still replaces the viewer in place; a real layout change rebuilds
         // and recaptures so the image is never stretched to a new aspect.
         still.setAttribute("aria-label", label);
@@ -682,12 +753,11 @@ export function CharacterCanvas({
   useEffect(() => {
     // Any change to what the still shows, or leaving the frozen context,
     // rebuilds the live viewer (which recaptures if freeze still applies).
-    const key = JSON.stringify([skinUrl, capeUrl, model, mode, lighting]);
-    if (!freeze || (stillRef.current && stillRef.current.dataset.stillKey !== key)) {
+    if (!freeze || (stillRef.current && stillRef.current.dataset.stillKey !== stillKey)) {
       stillRef.current = null;
       if (frozen) setFrozen(false);
     }
-  }, [freeze, frozen, skinUrl, capeUrl, model, mode, lighting]);
+  }, [freeze, frozen, stillKey]);
 
   useEffect(() => {
     // `playerWrapper.visible` is read directly as well: in the commit that
@@ -724,15 +794,18 @@ export function CharacterCanvas({
       still.setAttribute("role", "img");
       still.tabIndex = -1;
       still.dataset.characterStill = "true";
-      still.dataset.stillKey = JSON.stringify([skinUrl, capeUrl, model, mode, lighting]);
+      still.dataset.stillKey = stillKey;
+      still.dataset.cssWidth = String(mountRef.current?.clientWidth ?? 0);
+      still.dataset.cssHeight = String(mountRef.current?.clientHeight ?? 0);
       stillRef.current = still;
+      rememberStill(stillKey, still, mountRef.current?.clientWidth ?? 0, mountRef.current?.clientHeight ?? 0);
       setFrozen(true);
     };
     capture();
     return () => {
       if (frame !== undefined) cancelAnimationFrame(frame);
     };
-  }, [freeze, frozen, viewer, skinReady, capeSettled, error, capeError, skinUrl, capeUrl, model, mode, lighting]);
+  }, [freeze, frozen, viewer, skinReady, capeSettled, error, capeError, stillKey]);
 
   return (
     <div

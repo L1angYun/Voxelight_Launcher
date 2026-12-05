@@ -1,29 +1,83 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { FolderInput, Plus, Upload, UserRound } from "lucide-react";
+import { ChevronDown, FolderInput, FolderOpen, Plus, Upload, UserRound } from "lucide-react";
 import { command } from "../../lib/launcher";
+import { sameGameFolderPath } from "../../lib/gameFolders";
 import { useDefaultSkin } from "../../lib/defaultSkin";
 import { useLauncher } from "../../app/controller/LauncherProvider";
 import { useAppearance } from "../../app/AppearanceProvider";
+import { useLumen } from "../../app/controller/LumenProvider";
 import { useOverture } from "../../visual/overture/OvertureProvider";
 import { CharacterCanvas, type CharacterAnimation } from "../../visual/character/CharacterCanvas";
-import { Button } from "../../components/ui/Button";
+import { Button, IconButton } from "../../components/ui/Button";
+import { EmptyState } from "../../components/ui/Feedback";
+import { Notice } from "../../components/ui/Notice";
+import { StatusMark } from "../../components/ui/StatusMark";
+import { PlayerAvatar } from "../../components/PlayerAvatar";
+import { InstanceIcon } from "../../components/InstanceIcon";
+import { InstanceSwitcher, useInstanceSwitcher } from "../../components/InstanceSwitcher";
+import { AccountPopover } from "../../app/topbar/AccountPopover";
+import { GlassSurface } from "../../visual/glass/GlassSystem";
 import { CreateInstanceDialog } from "../library/CreateInstanceDialog";
 import { LauncherImportDialog } from "../library/LauncherSources";
 import { LaunchConsole } from "./LaunchConsole";
-import { RecentInstances } from "./RecentInstances";
+import { HomeHotbar } from "./HomeHotbar";
 import { HomeAnimationSelector } from "./HomeAnimationSelector";
 import { MOTION } from "../../design/motion";
 import { useMotionTier } from "../../design/useMotionTier";
 import { useIntroStage } from "../../components/world/introStage";
+import { WORLD_ISLAND_TOP_EVENT, type WorldIslandTopDetail } from "../../components/world/islandAnchor";
 import { interruptWorldGlyph, requestWorldGlyph, resolveGlyphFamily } from "../../components/world/glyphConstellation";
-import { instanceSummary } from "./instanceSummary";
+import { instanceSummary, instanceVersionLine } from "./instanceSummary";
 import { useInstanceGameVersion } from "./useInstanceGameVersion";
 import { useAddGameFolder } from "./useAddGameFolder";
+import { useJellyControl } from "./useJellyControl";
 import "./home.css";
 
-export function HomePage({ returning = false, onCommitted, onDownloads }: { returning?: boolean; onCommitted?: () => void; onDownloads?: () => void }) {
+/**
+ * A text swap that keeps the outgoing title during its 80 ms fade, so a switch
+ * never shows a one-frame hole in the display line.
+ */
+function useTitleSwap(value: string, instant = false) {
+  const [swap, setSwap] = useState<{ current: string; previous?: string }>({ current: value });
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useLayoutEffect(() => {
+    if (instant) {
+      setSwap({ current: value });
+      return;
+    }
+    setSwap(previous => previous.current === value
+      ? previous
+      : { current: value, previous: previous.current });
+    if (timer.current !== null) clearTimeout(timer.current);
+    timer.current = setTimeout(() => {
+      timer.current = null;
+      setSwap(current => current.previous === undefined ? current : { current: current.current });
+    }, MOTION.duration.slow * 1000 + 40);
+    return () => {
+      if (timer.current !== null) clearTimeout(timer.current);
+      timer.current = null;
+    };
+  }, [instant, value]);
+  return swap;
+}
+
+export function HomePage({
+  returning = false,
+  onCommitted,
+  onDownloads,
+  onOpenAccounts,
+  onOpenLibrary,
+  onOpenInstance,
+}: {
+  returning?: boolean;
+  onCommitted?: () => void;
+  onDownloads?: () => void;
+  onOpenAccounts?: () => void;
+  onOpenLibrary?: () => void;
+  onOpenInstance?: (instanceId: string, tab?: "logs") => void;
+}) {
   const { t } = useTranslation();
   const {
     data,
@@ -43,9 +97,12 @@ export function HomePage({ returning = false, onCommitted, onDownloads }: { retu
     cancelPreparation,
     run,
     reload,
+    notice,
+    logs,
   } = useLauncher();
   const { effects } = useAppearance();
   const { tier, sceneStatic: staticScene } = useMotionTier();
+  const lumen = useLumen();
   const intro = useIntroStage();
   const introHidden = intro.mode === "cold" && (intro.stage === "pending" || intro.stage === "word" || intro.stage === "world");
   useLayoutEffect(() => {
@@ -57,14 +114,21 @@ export function HomePage({ returning = false, onCommitted, onDownloads }: { retu
   const [launcherOpen, setLauncherOpen] = useState(false);
   const [launchRequested, setLaunchRequested] = useState(false);
   const addGameFolder = useAddGameFolder();
-  const [pickerOpen, setPickerOpen] = useState(false);
   const [manualAnimation, setManualAnimation] = useState<CharacterAnimation | null>(null);
   const [charAreaHovered, setCharAreaHovered] = useState(false);
   const [headPointer, setHeadPointer] = useState<{ x: number; y: number } | null>(null);
+  const homeRef = useRef<HTMLDivElement>(null);
   const characterAreaRef = useRef<HTMLDivElement>(null);
+  const characterRectRef = useRef<DOMRect | null>(null);
   const characterPanelRef = useRef<HTMLElement>(null);
   const animControlsRef = useRef<HTMLDivElement>(null);
   const layoutRef = useRef<HTMLDivElement>(null);
+  const pickerRef = useRef<HTMLButtonElement>(null);
+  const accountRef = useRef<HTMLButtonElement>(null);
+  const [accountOpen, setAccountOpen] = useState(false);
+  const pickerLayer = useInstanceSwitcher(pickerRef, "above");
+  const pickerJelly = useJellyControl<HTMLDivElement>(staticScene);
+  const accountJelly = useJellyControl<HTMLDivElement>(staticScene);
   const pillHoveredRef = useRef(false);
   const pillSuppressUntilRef = useRef(performance.now() + 1000);
   const pillShowTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -141,7 +205,11 @@ export function HomePage({ returning = false, onCommitted, onDownloads }: { retu
 
   useLayoutEffect(() => {
     let active = true;
-    const publishAnchor = () => { if (active) window.dispatchEvent(new Event("vx:world-anchor")); };
+    const publishAnchor = () => {
+      if (!active) return;
+      window.dispatchEvent(new Event("vx:world-anchor"));
+      characterRectRef.current = characterAreaRef.current?.getBoundingClientRect() ?? null;
+    };
     publishAnchor();
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(publishAnchor);
     if (layoutRef.current) observer?.observe(layoutRef.current);
@@ -152,6 +220,42 @@ export function HomePage({ returning = false, onCommitted, onDownloads }: { retu
       window.removeEventListener("resize", publishAnchor);
     };
   }, [data.instances.length > 1, activeAccount?.type]);
+
+  // The island publishes its projected top centre; the character's feet sit on
+  // it. Convert the viewport point into this column's coordinates once and let
+  // CSS place the panel, so a resize or a re-projected island keeps the feet
+  // planted without a fixed pixel offset in the component.
+  useLayoutEffect(() => {
+    const last = { x: Number.NaN, y: Number.NaN };
+    const apply = (x: number, y: number) => {
+      const root = homeRef.current, area = characterAreaRef.current;
+      if (!root || !area || !Number.isFinite(x) || !Number.isFinite(y)) return;
+      const rect = area.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      const localX = x - rect.left, localY = y - rect.top;
+      if (Math.abs(localX - last.x) < .25 && Math.abs(localY - last.y) < .25) return;
+      last.x = localX; last.y = localY;
+      root.style.setProperty("--home-feet-x", `${localX.toFixed(2)}px`);
+      root.style.setProperty("--home-feet-y", `${localY.toFixed(2)}px`);
+    };
+    const readPublished = () => {
+      const host = document.querySelector<HTMLElement>(".world-scene");
+      apply(Number(host?.dataset.worldIslandTopX), Number(host?.dataset.worldIslandTopY));
+    };
+    const onIslandTop = (event: Event) => {
+      const detail = (event as CustomEvent<WorldIslandTopDetail | undefined>).detail;
+      if (detail) apply(detail.x, detail.y);
+    };
+    readPublished();
+    window.addEventListener(WORLD_ISLAND_TOP_EVENT, onIslandTop);
+    window.addEventListener("vx:world-anchor", readPublished);
+    window.addEventListener("resize", readPublished);
+    return () => {
+      window.removeEventListener(WORLD_ISLAND_TOP_EVENT, onIslandTop);
+      window.removeEventListener("vx:world-anchor", readPublished);
+      window.removeEventListener("resize", readPublished);
+    };
+  }, []);
 
   const currentInstance = useMemo(
     () => selectedInstance ?? data.instances[0],
@@ -193,6 +297,11 @@ export function HomePage({ returning = false, onCommitted, onDownloads }: { retu
     if (currentInstance && !selectedInstance)
       selectInstance(currentInstance.id);
   }, [currentInstance, selectInstance, selectedInstance]);
+
+  const dismissPicker = pickerLayer.dismiss;
+  useEffect(() => {
+    if (!currentInstance && pickerLayer.open) dismissPicker();
+  }, [currentInstance, dismissPicker, pickerLayer.open]);
 
   const versionLabel = currentInstance?.versionId ?? "";
   const javaLabel = currentVersion?.javaMajor
@@ -246,19 +355,20 @@ export function HomePage({ returning = false, onCommitted, onDownloads }: { retu
     }
   }
 
-  function onCharPointerMove(e: ReactPointerEvent<HTMLDivElement>) {
-    if (staticScene || characterResting) return;
-    const rect = characterAreaRef.current?.getBoundingClientRect();
-    if (!rect) return;
-    setHeadPointer({
-      x: ((e.clientX - rect.left) / rect.width)  * 2 - 1,
-      y: ((e.clientY - rect.top)  / rect.height) * 2 - 1,
-    });
+  function refreshCharacterRect() {
+    characterRectRef.current = characterAreaRef.current?.getBoundingClientRect() ?? null;
   }
 
-  function chooseInstance(id?: string) {
-    interruptWorldGlyph();
-    selectInstance(id);
+  function onCharPointerMove(e: ReactPointerEvent<HTMLDivElement>) {
+    if (staticScene || characterResting) return;
+    // No layout reads on the pointer path: the rect is cached on enter and on
+    // resize, so head tracking never forces a synchronous layout per move.
+    const rect = characterRectRef.current;
+    if (!rect) return;
+    setHeadPointer({
+      x: ((e.clientX - rect.left) / rect.width) * 2 - 1,
+      y: ((e.clientY - rect.top) / rect.height) * 2 - 1,
+    });
   }
 
   function chooseInstanceFromPicker(id?: string) {
@@ -268,11 +378,6 @@ export function HomePage({ returning = false, onCommitted, onDownloads }: { retu
     const next = data.instances.find((item) => item.id === id);
     if (!next) return;
     requestWorldGlyph(resolveGlyphFamily(next));
-  }
-
-  function handlePickerOpenChange(open: boolean) {
-    if (open) interruptWorldGlyph();
-    setPickerOpen(open);
   }
 
   async function installed(_versionId: string, instanceId?: string) {
@@ -318,6 +423,8 @@ export function HomePage({ returning = false, onCommitted, onDownloads }: { retu
     </div>
   ) : undefined;
 
+  const title = currentInstance?.name ?? t("home:title");
+  const titleSwap = useTitleSwap(title, tier === "none" || staticScene);
   const stageTitle = currentInstance?.name ?? (versionLabel || t("home:title"));
   const metaTokens = useMemo(
     () => (currentInstance ? [...instanceSummary(currentInstance, t, currentGameVersion), javaLabel] : []),
@@ -330,10 +437,166 @@ export function HomePage({ returning = false, onCommitted, onDownloads }: { retu
       : currentInstance
         ? "ready"
         : "empty";
+  const folderEmpty = !currentInstance && config.gameFolders.length > 1;
+  const emptyTitle = folderEmpty ? t("home:emptyFolder") : t("home:emptyTitle");
+  const emptyBody = folderEmpty ? undefined : t("home:emptyBody");
+
+  const activeFolder = config.gameFolders.find(folder => sameGameFolderPath(folder.path, config.gameDirectory));
+  const folderName = activeFolder?.label?.trim() || config.gameDirectory;
+  const instanceLine = currentInstance ? instanceVersionLine(currentInstance, t, currentGameVersion) : "";
+  const renewalNeeded = activeAccount?.expiresAt != null && activeAccount.expiresAt * 1000 <= Date.now();
+  const accountType = activeAccount
+    ? t(`home:accountType.${activeAccount.type}`, { defaultValue: t("home:accountType.unknown") })
+    : t("home:signIn");
+  const accountLabel = activeAccount
+    ? t("home:launchAs", { name: activeAccount.username })
+    : t("home:signIn");
+
+  const otherRunning = useMemo(() => {
+    if (running || preparing) return undefined;
+    const game = runningGames.find(item => item.instanceId && item.instanceId !== currentInstance?.id);
+    if (!game?.instanceId) return undefined;
+    return { id: game.instanceId, name: data.instances.find(item => item.id === game.instanceId)?.name };
+  }, [currentInstance?.id, data.instances, preparing, running, runningGames]);
+
+  const crashNotice = notice?.code === "game.crashed" ? notice : null;
+  const exitedCode = !crashNotice && notice
+    && (notice.code === "game.exited" || notice.code === "game.exitedNamed")
+    && notice.params?.requestedStop !== true
+    ? String(notice.params?.code ?? "—")
+    : null;
+  const logText = logs.map(entry => `[${entry.level}] ${entry.message}`).join("\n");
+  const firstError = [...logs].reverse().find(entry => /error|fatal/i.test(entry.level))?.message;
+  const noticeCode = String(notice?.params?.code ?? "");
+
+  function openLogs() {
+    if (currentInstance && onOpenInstance) onOpenInstance(currentInstance.id, "logs");
+  }
+
+  async function copyLog() {
+    try {
+      await navigator.clipboard?.writeText(logText);
+    } catch {
+      // Clipboard permission is the user's; the log stays visible in the drawer.
+    }
+  }
+
+  const accountSlot = (
+    <>
+      <div ref={accountJelly.ref} className="vx-jelly-control vx-home__account-wrap" {...accountJelly.handlers}>
+        <GlassSurface variant="control" className="vx-home__account-glass">
+          <button
+            ref={accountRef}
+            type="button"
+            className="vx-home__account"
+            data-home-account
+            aria-haspopup="dialog"
+            aria-expanded={accountOpen}
+            aria-controls={accountOpen ? "home-account-popover" : undefined}
+            aria-label={accountLabel}
+            title={accountLabel}
+            onClick={() => setAccountOpen(value => !value)}
+          >
+            {activeAccount ? (
+              <PlayerAvatar username={activeAccount.username} skinUrl={accountAppearance?.skinUrl} size={24} />
+            ) : (
+              <span className="vx-home__account-avatar" aria-hidden="true"><UserRound size={16} /></span>
+            )}
+            <span className="vx-home__account-name">{activeAccount?.username ?? t("home:noAccount")}</span>
+            <span className="vx-home__account-type" title={accountType}>{accountType}</span>
+            {renewalNeeded ? (
+              <span className="vx-home__account-renew">
+                <StatusMark state="warn" size="sm" />
+                <span>{t("shell:topbar.signInAgain")}</span>
+              </span>
+            ) : null}
+            <ChevronDown size={16} className="vx-home__account-chevron" aria-hidden="true" />
+          </button>
+        </GlassSurface>
+      </div>
+      <AccountPopover
+        anchorRef={accountRef}
+        open={accountOpen}
+        onOpenChange={setAccountOpen}
+        id="home-account-popover"
+        placement="above"
+        align="start"
+        onManage={() => { setAccountOpen(false); onOpenAccounts?.(); }}
+        renewalNeeded={renewalNeeded}
+      />
+    </>
+  );
+
+  const pickerSlot = (
+    <div className="vx-home__picker-row">
+      <div ref={pickerJelly.ref} className="vx-jelly-control vx-home__picker-wrap" {...pickerJelly.handlers}>
+        <GlassSurface variant="control" className="vx-home__picker-glass">
+          <button
+            ref={pickerRef}
+            type="button"
+            className="vx-home__picker"
+            data-home-picker
+            aria-haspopup="dialog"
+            aria-expanded={pickerLayer.open}
+            aria-controls={pickerLayer.open ? pickerLayer.id : undefined}
+            aria-label={`${currentInstance?.name ?? t("home:instance")}, ${instanceLine}`}
+            title={t("home:switchInstance")}
+            aria-disabled={preparing || undefined}
+            onClick={() => {
+              if (preparing) return;
+              if (!pickerLayer.open) interruptWorldGlyph();
+              pickerLayer.toggle();
+            }}
+          >
+            {currentInstance ? (
+              <span className="vx-home__picker-icon" aria-hidden="true">
+                <InstanceIcon instance={currentInstance} />
+              </span>
+            ) : null}
+            <span className="vx-home__picker-label">{instanceLine}</span>
+            <ChevronDown size={16} aria-hidden="true" />
+          </button>
+        </GlassSurface>
+      </div>
+      <GlassSurface variant="control" className="vx-home__folder">
+        <IconButton
+          size="md"
+          label={t("home:openFolder")}
+          icon={<FolderOpen size={16} />}
+          onClick={() => void run("folder.open", () => command("open_folder", currentInstance
+            ? { kind: "instance", instanceId: currentInstance.id }
+            : { kind: "game" }))}
+        />
+      </GlassSurface>
+    </div>
+  );
+
+  const noticeSlot = crashNotice ? (
+    <Notice
+      tone="danger"
+      live="alert"
+      className="vx-home__dock-notice"
+      title={t("home:crashed", { code: noticeCode })}
+      actions={(
+        <>
+          {onOpenInstance ? <Button size="sm" variant="secondary" onClick={openLogs}>{t("home:openCrashReport")}</Button> : null}
+          <Button size="sm" variant="ghost" onClick={() => void copyLog()}>{t("home:copyLog")}</Button>
+          {lumen.configured ? (
+            <Button size="sm" variant="ghost" onClick={() => lumen.openLumen({
+              prompt: t("home:crashPrompt", { name: stageTitle, code: noticeCode }),
+            })}>{t("home:askLumen")}</Button>
+          ) : null}
+        </>
+      )}
+    >
+      <span className="vx-home__crash-line">{firstError ?? t("home:crashBody")}</span>
+    </Notice>
+  ) : null;
 
   return (
     <div
       className="vx-home"
+      ref={homeRef}
       data-effects={effects}
       data-motion={staticScene ? "reduced" : "full"}
       data-motion-tier={tier}
@@ -342,52 +605,86 @@ export function HomePage({ returning = false, onCommitted, onDownloads }: { retu
     >
       <div className="vx-home__layout" ref={layoutRef}>
         <section className="vx-home__stage" aria-labelledby="home-instance-title" data-no-world-hover>
-          <div className="vx-home__identity" data-picker-open={pickerOpen}
+          <div className="vx-home__identity" data-picker-open={pickerLayer.open}
             inert={introHidden || undefined}>
-            <h1 id="home-instance-title" className="vx-home__console-name" title={stageTitle}>
-              {currentInstance ? stageTitle : t("home:noInstance")}
+            <h1 id="home-instance-title" className="vx-home__console-name" title={title}>
+              <span className="vx-home__title-swap" data-swap={titleSwap.previous ? "true" : undefined}>
+                {titleSwap.previous ? (
+                  <span className="vx-home__title-line" data-swap="out" aria-hidden="true">{titleSwap.previous}</span>
+                ) : null}
+                <span className="vx-home__title-line" data-swap="in">{titleSwap.current}</span>
+              </span>
             </h1>
-            {currentInstance && metaTokens.length > 0 ? (
-              <ul className="vx-home__meta" aria-label={`${t("home:instance")} ${stageTitle}`}>
-                {metaTokens.map((token, index) => <li key={`${index}:${token}`}>{token}</li>)}
-              </ul>
-            ) : null}
           </div>
-          <div className="vx-home__console-wrap" inert={introHidden || undefined}>
+
+          <div className="vx-home__dock-wrap vx-home__console-wrap" inert={introHidden || undefined}>
             {currentInstance ? (
-              <LaunchConsole
-                instance={currentInstance}
-                instances={data.instances}
-                runningGame={selectedRunningGame}
-                onSelectInstance={chooseInstanceFromPicker}
-                pickerOpen={pickerOpen}
-                onPickerOpenChange={handlePickerOpenChange}
-                onLaunch={beginLaunch}
-                onStop={stop}
-                onCancel={cancelPreparation}
-                onOpenFolder={() => void run("folder.open", () => command("open_folder", currentInstance
-                  ? { kind: "instance", instanceId: currentInstance.id }
-                  : { kind: "game" }))}
-                busy={busy}
-                preparing={preparing}
-                running={running}
-                progress={currentProgress}
-              />
-            ) : (
-              <div className="vx-home__empty vx-empty">
-                <p>{t("home:noInstanceDescription")}</p>
-                <div className="vx-empty__actions">
-                  <Button variant="primary" icon={<Plus size={16} />} onClick={() => setCreateOpen(true)}>
-                    {t("home:createInstance")}
-                  </Button>
-                  <Button variant="secondary" icon={<Upload size={16} />} onClick={() => setImportOpen(true)}>
-                    {t("home:importPack")}
-                  </Button>
-                  <Button variant="ghost" icon={<FolderInput size={16} />} onClick={() => setLauncherOpen(true)}>
-                    {t("home:importFromLauncher")}
-                  </Button>
+              <GlassSurface variant="bar" className="vx-home__dock" data-home-dock>
+                <div className="vx-home__dock-inner">
+                  {noticeSlot}
+                  <LaunchConsole
+                    instance={currentInstance}
+                    runningGame={selectedRunningGame}
+                    onLaunch={beginLaunch}
+                    onStop={stop}
+                    onCancel={cancelPreparation}
+                    onOpenLogs={onOpenInstance ? openLogs : undefined}
+                    busy={busy}
+                    preparing={preparing}
+                    running={running}
+                    progress={currentProgress}
+                    exitedCode={exitedCode}
+                    meta={metaTokens.length > 0 ? (
+                      <ul className="vx-home__meta" aria-label={`${t("home:instance")} ${stageTitle}`}>
+                        {metaTokens.map((token, index) => <li key={`${index}:${token}`}>{token}</li>)}
+                      </ul>
+                    ) : undefined}
+                    picker={pickerSlot}
+                    account={accountSlot}
+                    otherRunning={otherRunning ? (
+                      <div className="vx-launch-console__other-line" role="status">
+                        <StatusMark state="running" size="sm" />
+                        <span>{t("home:anotherRunning")}</span>
+                        <Button size="sm" variant="ghost" onClick={() => {
+                          if (otherRunning?.id && onOpenInstance) onOpenInstance(otherRunning.id);
+                          else onOpenLibrary?.();
+                        }}>{t("home:show")}</Button>
+                      </div>
+                    ) : undefined}
+                  />
                 </div>
-              </div>
+              </GlassSurface>
+            ) : (
+              <GlassSurface variant="bar" className="vx-home__dock vx-home__dock--empty" data-home-dock>
+                <div className="vx-home__dock-inner vx-home__dock-inner--empty">
+                  <EmptyState
+                    variant="inline"
+                    className="vx-home__empty"
+                    title={emptyTitle}
+                    description={emptyBody}
+                    action={(
+                      <div className="vx-home__empty-actions">
+                        <Button variant="primary" size="md" icon={<Plus size={16} />} onClick={() => setCreateOpen(true)}>
+                          {t("home:createInstance")}
+                        </Button>
+                        <Button variant="secondary" size="sm" icon={<Upload size={16} />} onClick={() => setImportOpen(true)}>
+                          {t("home:importPack")}
+                        </Button>
+                        {folderEmpty ? (
+                          <Button variant="ghost" size="sm" onClick={() => onOpenLibrary?.()}>
+                            {t("home:openLibrary")}
+                          </Button>
+                        ) : (
+                          <Button variant="ghost" size="sm" icon={<FolderInput size={16} />} onClick={() => setLauncherOpen(true)}>
+                            {t("home:importFromLauncher")}
+                          </Button>
+                        )}
+                      </div>
+                    )}
+                  />
+                  <p className="vx-home__empty-status">{t("home:nothingWillLaunch")}</p>
+                </div>
+              </GlassSurface>
             )}
           </div>
         </section>
@@ -396,12 +693,14 @@ export function HomePage({ returning = false, onCommitted, onDownloads }: { retu
           className="vx-home__char-col"
           ref={characterAreaRef}
           data-no-world-hover
-          onPointerLeave={() => { setHeadPointer(null); }}
+          onPointerEnter={refreshCharacterRect}
+          onPointerLeave={() => { setHeadPointer(null); characterRectRef.current = null; }}
           onPointerMove={onCharPointerMove}
         >
+          <span className="vx-home__island-seat" data-island-seat aria-hidden="true" />
           <section ref={characterPanelRef} className="vx-home__character-panel" aria-label={previewLabel}
             inert={introHidden || undefined}
-            data-character-reveal={returning && tier !== "none" && !previewUnavailable ? "on" : "off"}
+            data-character-reveal={returning && tier !== "none" && !staticScene && !previewUnavailable ? "on" : "off"}
             onPointerMove={onPillZonePointerMove}
             onPointerLeave={onPillZonePointerLeave}>
             <div className="vx-home__character-orbit" aria-hidden="true">
@@ -414,7 +713,7 @@ export function HomePage({ returning = false, onCommitted, onDownloads }: { retu
                 skinUrl={onlineAccount ? accountAppearance.skinUrl : defaultSkin.dataUrl}
                 capeUrl={onlineAccount ? accountAppearance.capeUrl : null}
                 model={onlineAccount ? accountAppearance.model : defaultSkin.model}
-                deferMs={returning && tier !== "none" ? MOTION.delay.characterMs : 0}
+                deferMs={returning && tier !== "none" && !staticScene ? MOTION.delay.characterMs : 0}
                 paused={staticScene || (anyRunning && characterResting)}
                 freeze={staticScene}
                 animation={currentAnimation}
@@ -422,6 +721,13 @@ export function HomePage({ returning = false, onCommitted, onDownloads }: { retu
                 label={previewLabel}
               />
             ) : characterFallback}
+            <div ref={animControlsRef} className="vx-home__animation-controls" data-no-world-hover
+              inert={introHidden || undefined}
+              onPointerMove={(event) => { event.stopPropagation(); onPillZonePointerMove(); }}
+              onPointerLeave={(event) => { event.stopPropagation(); onPillZonePointerLeave(event); }}>
+              <HomeAnimationSelector value={currentAnimation === "none" ? "idle" : currentAnimation}
+                onChange={setManualAnimation} visible={charAreaHovered} disabled={anyRunning || preparing || staticScene} />
+            </div>
           </section>
           {!onlineAccount ? <p className="vx-home__preview-source">
             <UserRound size={14} aria-hidden="true" />
@@ -429,20 +735,28 @@ export function HomePage({ returning = false, onCommitted, onDownloads }: { retu
           </p> : null}
         </div>
 
-        {data.instances.length > 1 ? <div className="vx-home__recent" data-no-world-hover inert={introHidden || undefined}>
-          <RecentInstances
-            instances={data.instances}
-            selectedId={currentInstance?.id}
-            runningIds={runningInstanceIds}
-            onSelect={chooseInstance}
-          />
-        </div> : null}
-        <div ref={animControlsRef} className="vx-home__animation-controls" data-no-world-hover
-          onPointerMove={onPillZonePointerMove} onPointerLeave={onPillZonePointerLeave}>
-          <HomeAnimationSelector value={currentAnimation === "none" ? "idle" : currentAnimation}
-            onChange={setManualAnimation} visible={charAreaHovered} disabled={anyRunning || preparing || staticScene} />
-        </div>
+        <HomeHotbar
+          instances={data.instances}
+          selectedId={currentInstance?.id}
+          onSelect={chooseInstanceFromPicker}
+          onCreate={() => setCreateOpen(true)}
+          disabled={preparing || anyRunning}
+          hidden={introHidden || preparing || anyRunning || launchRequested || !currentInstance}
+        />
       </div>
+
+      <InstanceSwitcher
+        layer={pickerLayer}
+        instances={data.instances}
+        selectedId={currentInstance?.id}
+        runningIds={runningInstanceIds}
+        folderName={folderName}
+        disabled={preparing}
+        onSelect={chooseInstanceFromPicker}
+        onManageFolders={() => onOpenLibrary?.()}
+        onViewDetails={(id) => onOpenInstance?.(id)}
+        onCreate={() => setCreateOpen(true)}
+      />
 
       <CreateInstanceDialog
         open={createOpen}

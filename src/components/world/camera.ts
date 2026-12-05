@@ -37,11 +37,27 @@ export function makeCamera(eye: Vec3, at: Vec3, fovDeg: number, aspect: number):
   return { viewProj, forward, right, up, tanHalfFov, eye: [...eye] };
 }
 
-export function groundHit(camera: Camera, aspect: number, ndcX: number, ndcY: number, groundY = 3): [number, number] | null {
+/** The terrain interaction plane; the same height the island's top centre uses. */
+export const ISLAND_TOP_Y = 3;
+
+export function groundHit(camera: Camera, aspect: number, ndcX: number, ndcY: number, groundY = ISLAND_TOP_Y): [number, number] | null {
   const width = Number.isFinite(aspect) && aspect > 0 ? aspect : 1;
   const ray: Vec3 = [0, 1, 2].map(index => camera.forward[index] +
     camera.right[index] * ndcX * camera.tanHalfFov * width + camera.up[index] * ndcY * camera.tanHalfFov) as Vec3;
   if (!Number.isFinite(ray[1]) || ray[1] >= -1e-6 || !Number.isFinite(groundY)) return null;
   const distance = (groundY - camera.eye[1]) / ray[1];
   return distance < 0 ? null : [camera.eye[0] + ray[0] * distance, camera.eye[2] + ray[2] * distance];
+}
+
+/** The inverse of {@link groundHit}: a world point as NDC under the same camera. */
+export function projectPoint(camera: Camera, aspect: number, point: Vec3): [number, number] | null {
+  const width = Number.isFinite(aspect) && aspect > 0 ? aspect : 1;
+  const offset: Vec3 = [point[0] - camera.eye[0], point[1] - camera.eye[1], point[2] - camera.eye[2]];
+  const depth = camera.forward[0] * offset[0] + camera.forward[1] * offset[1] + camera.forward[2] * offset[2];
+  if (!Number.isFinite(depth) || depth <= 1e-6) return null;
+  const across = camera.right[0] * offset[0] + camera.right[1] * offset[1] + camera.right[2] * offset[2];
+  const up = camera.up[0] * offset[0] + camera.up[1] * offset[1] + camera.up[2] * offset[2];
+  const x = across / (depth * camera.tanHalfFov * width);
+  const y = up / (depth * camera.tanHalfFov);
+  return Number.isFinite(x) && Number.isFinite(y) ? [x, y] : null;
 }

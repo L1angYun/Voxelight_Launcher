@@ -28,6 +28,8 @@ function renderer() {
     setTier: vi.fn(),
     setPalette: vi.fn(),
     setAnchor: vi.fn(),
+    setIslandSeat: vi.fn(),
+    islandTop: null as { x: number; y: number } | null,
     setPointer: vi.fn(),
     draw: vi.fn((_frame: any, _dt: number): WorldDrawMetrics => ({ cpuMs: 1, gpuMs: 1, submitted: true, pointsSubmitted: true })),
     pollFrameComplete: vi.fn(() => true),

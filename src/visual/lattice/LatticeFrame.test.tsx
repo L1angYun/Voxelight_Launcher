@@ -7,7 +7,6 @@ import { createLauncherI18n } from "../../i18n";
 import type { Instance, ResourceProject } from "../../lib/launcher";
 import { InstanceCard } from "../../features/library/InstanceCard";
 import { ProjectCard } from "../../features/discover/ProjectCard";
-import { RecentInstances } from "../../features/home/RecentInstances";
 import { LatticeFrame } from "./LatticeFrame";
 import { readFileSync } from "node:fs";
 import { isolatedStylesheetCss } from "../../test/isolatedStylesheetCss";
@@ -118,15 +117,4 @@ describe("persistent card selection", () => {
     expect(getComputedStyle(container.querySelector(".vx-lattice-frame")!).opacity).toBe("0");
   });
 
-  it("keeps recent instance cards unselected and excludes the active instance", async () => {
-    await renderCard(createElement(RecentInstances, {
-      instances: [instance, { ...instance, id: "beta", name: "Beta" }],
-      selectedId: "alpha",
-      onSelect: vi.fn(),
-    }));
-    const cards = container.querySelectorAll<HTMLElement>(".vx-recent-card[data-visual-owner='lattice']");
-    expect(cards).toHaveLength(1);
-    expect(cards[0].dataset.instanceId).toBe("beta");
-    expect(cards[0].querySelector<HTMLElement>(":scope > .vx-lattice-frame")?.dataset.selected).toBe("false");
-  });
 });

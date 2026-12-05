@@ -19,7 +19,8 @@ const inputs = { phase: "idle" as const, fraction: null, page: "home" as const, 
 function renderer() {
   return { capabilities: { webgl2: true as const, floatTargets: true }, material: "solid" as const,
     melt: 0, frontMax: 165, press: vi.fn(), release: vi.fn(), shock: vi.fn(),
-    resize: vi.fn(), setTier: vi.fn(), setPalette: vi.fn(), setAnchor: vi.fn(), setPointer: vi.fn(),
+    resize: vi.fn(), setTier: vi.fn(), setPalette: vi.fn(), setAnchor: vi.fn(), setIslandSeat: vi.fn(),
+    islandTop: null as { x: number; y: number } | null, setPointer: vi.fn(),
     draw: vi.fn((_frame: any, _dt: number): WorldDrawMetrics => ({ cpuMs: 2, gpuMs: null, submitted: true, pointsSubmitted: true })),
     pollFrameComplete: vi.fn(() => true), prewarmSlice: vi.fn((_slice: number) => "done" as const), dispose: vi.fn() };
 }
@@ -108,6 +109,34 @@ it("uses the initial anchor fallback before any measurable character exists", as
     await act(async () => window.dispatchEvent(new Event("vx:world-anchor")));
     expect(fake.setAnchor).toHaveBeenLastCalledWith([.62, -.66]);
   } finally { anchor.remove(); }
+});
+it("measures the island seat separately and publishes its projected top", async () => {
+  const seat = document.createElement("span"); seat.dataset.islandSeat = "";
+  seat.getBoundingClientRect = () => new DOMRect(300, 400, 2, 2);
+  document.body.append(seat);
+  const events: { x: number; y: number }[] = [];
+  const listener = (event: Event) => events.push((event as CustomEvent<{ x: number; y: number }>).detail);
+  window.addEventListener("vx:island-top", listener);
+  try {
+    fake.islandTop = { x: 120, y: 240 };
+    await render({ reducedMotion: true });
+    // The seat is measured in the world host's NDC, not the character's feet.
+    const seatNdc = fake.setIslandSeat.mock.calls.at(-1)?.[0] as [number, number];
+    expect(seatNdc[0]).toBeCloseTo((301 / 1024) * 2 - 1, 6);
+    expect(seatNdc[1]).toBeCloseTo(1 - (402 / 768) * 2, 6);
+    expect(scene().dataset.worldIslandTopX).toBe("120.00");
+    expect(scene().dataset.worldIslandTopY).toBe("240.00");
+    expect(scene().dataset.worldIslandTopSource).toBe("renderer");
+    expect(events.at(-1)).toEqual({ x: 120, y: 240 });
+    // Lite has no renderer; the seat is still the published point.
+    await render({ reducedMotion: true, effects: "lite" });
+    expect(scene().dataset.worldIslandTopSource).toBe("seat");
+    expect(scene().dataset.worldIslandTopX).toBe("301.00");
+    expect(scene().dataset.worldIslandTopY).toBe("402.00");
+  } finally {
+    window.removeEventListener("vx:island-top", listener);
+    seat.remove();
+  }
 });
 it("a paused scene requests no frames and resumes the same renderer", async () => {
   await render({ paused: true }); expect(frames.size).toBe(0); expect(fake.draw).not.toHaveBeenCalled();

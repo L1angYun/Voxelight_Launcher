@@ -9,6 +9,7 @@ import { createFrameBudget, nextTier, selectTier, type Tier } from "./world/qual
 import type { WorldMaterial, WorldPage, WorldPhase, WorldSceneId } from "./world/types";
 import { isBlankHover, isBlankPress } from "./world/pointerTarget";
 import { publishWorldAvailability, publishWorldPaused } from "./world/worldAvailability";
+import { WORLD_ISLAND_TOP_EVENT, type WorldIslandTopDetail } from "./world/islandAnchor";
 import { WORLD_INTRO_REPLAY_EVENT } from "./world/worldReplay";
 import { getIntroStage, predictColdIntroEligible, publishIntroStage, type IntroMode } from "./world/introStage";
 import { introStageAt } from "./world/introTimeline";
@@ -141,8 +142,11 @@ export function WorldScene(props: WorldSceneProps) {
       return cadence * 1.25;
     };
     let width = 1, height = 1, tier: Tier = selectTier({ webgl2: false, floatTargets: false, effects: current.current.effects ?? "full", reducedMotion: false, highContrast: false });
+    let hostLeft = 0, hostTop = 0;
     let lastLayoutKey = "", trackedAnchor: Element | null = null;
     let lastAnchorNdc: [number, number] = [.62, -.66];
+    let lastSeatNdc: [number, number] | null = null;
+    let publishedIslandTop = "";
     let hasMeasuredAnchor = false;
     let homeAnchorDeadlineReached = false;
     let homeAnchorTimer: ReturnType<typeof setTimeout> | null = null;
@@ -933,6 +937,43 @@ export function WorldScene(props: WorldSceneProps) {
         : renderer.capabilities.floatTargets ? "available" : "solid-only";
       publishWorldAvailability(availability);
       syncPointerBindings();
+      publishIslandTop();
+    }
+
+    function clearIslandTop() {
+      if (publishedIslandTop) publishedIslandTop = "";
+      delete host!.dataset.worldIslandTopX;
+      delete host!.dataset.worldIslandTopY;
+      delete host!.dataset.worldIslandTopSource;
+    }
+
+    /**
+     * Publish the island's projected top centre in viewport pixels. The renderer
+     * computes it from the seat and the exact camera it drew with; before a frame
+     * (or in Lite, where there is no canvas) the seat's own rect is the same
+     * point, so the character still lands on the static island.
+     */
+    function publishIslandTop(force = false) {
+      if (disposed) return;
+      if (current.current.page !== "home") { clearIslandTop(); return; }
+      const projected = !lost ? renderer?.islandTop : null;
+      let x: number, y: number, source: "renderer" | "seat";
+      if (projected) {
+        x = hostLeft + projected.x; y = hostTop + projected.y; source = "renderer";
+      } else {
+        const seat = document.querySelector("[data-island-seat]");
+        const bounds = seat?.getBoundingClientRect();
+        if (!bounds || bounds.width <= 0 || bounds.height <= 0) return;
+        x = bounds.left + bounds.width / 2; y = bounds.bottom; source = "seat";
+      }
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+      const key = `${x.toFixed(2)},${y.toFixed(2)},${source}`;
+      if (!force && key === publishedIslandTop) return;
+      publishedIslandTop = key;
+      host!.dataset.worldIslandTopX = x.toFixed(2);
+      host!.dataset.worldIslandTopY = y.toFixed(2);
+      host!.dataset.worldIslandTopSource = source;
+      window.dispatchEvent(new CustomEvent<WorldIslandTopDetail>(WORLD_ISLAND_TOP_EVENT, { detail: { x, y } }));
     }
 
     function stopPrewarm() {
@@ -1005,6 +1046,7 @@ export function WorldScene(props: WorldSceneProps) {
       host!.dataset.worldSettled = "false"; host!.dataset.paused = "true";
       setReveal("hidden");
       publishWorldAvailability("css"); syncPointerBindings();
+      publishIslandTop(true);
     }
 
     function sample(source: "gpu" | "submission", costMs: number, elapsedMs: number) {
@@ -1125,6 +1167,7 @@ export function WorldScene(props: WorldSceneProps) {
 
     function measureLayout() {
       const rect = host!.getBoundingClientRect();
+      hostLeft = rect.left; hostTop = rect.top;
       const nextWidth = Math.max(1, rect.width || window.innerWidth), nextHeight = Math.max(1, rect.height || window.innerHeight);
       const anchor = document.querySelector("[data-world-anchor]");
       const bounds = anchor?.getBoundingClientRect();
@@ -1135,7 +1178,20 @@ export function WorldScene(props: WorldSceneProps) {
         lastAnchorNdc = ndc;
         hasMeasuredAnchor = true;
       }
-      return { width: nextWidth, height: nextHeight, ndc, anchor, key: JSON.stringify([nextWidth, nextHeight, ...ndc, window.devicePixelRatio || 1]) };
+      // The island's seat is independent of the character's feet: it is where the
+      // old framing placed the island's top centre. The renderer projects that
+      // point back for the character, so measuring the feet would be a feedback
+      // loop (the island would chase the character it is carrying).
+      const seat = document.querySelector("[data-island-seat]");
+      const seatBounds = seat?.getBoundingClientRect();
+      const validSeat = Boolean(seatBounds && seatBounds.width > 0 && seatBounds.height > 0);
+      const seatNdc: [number, number] | null = validSeat
+        ? [(seatBounds!.left + seatBounds!.width / 2 - rect.left) / nextWidth * 2 - 1, 1 - (seatBounds!.bottom - rect.top) / nextHeight * 2]
+        : null;
+      if (seatNdc) lastSeatNdc = seatNdc;
+      return { width: nextWidth, height: nextHeight, ndc, anchor,
+        seatNdc: seatNdc ?? lastSeatNdc,
+        key: JSON.stringify([nextWidth, nextHeight, ...ndc, ...(seatNdc ?? lastSeatNdc ?? []), window.devicePixelRatio || 1]) };
     }
 
     function fit() {
@@ -1146,11 +1202,13 @@ export function WorldScene(props: WorldSceneProps) {
       }
       renderer?.resize(width, height, Math.min(window.devicePixelRatio || 1, tier.dprCap));
       renderer?.setAnchor(next.ndc);
+      renderer?.setIslandSeat(next.seatNdc);
       wordmark?.resize(width, height);
       if (calmWordmark) {
         const [calmWidth, calmHeight] = calmWordmarkSize();
         calmWordmark.resize(calmWidth, calmHeight);
       }
+      publishIslandTop();
     }
 
     function ensureHomeAnchorTimer() {

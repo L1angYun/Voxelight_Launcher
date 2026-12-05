@@ -79,8 +79,8 @@ for (const theme of ["dark", "light"] as const) {
       const dock = (await page.locator(".vx-home__stage").boundingBox())!;
       const character = (await page.locator(".vx-home__char-col").boundingBox())!;
       expect(dock.x + dock.width).toBeLessThan(character.x);
-      await expect(page.locator(".vx-recent-card")).toHaveCount(1);
-      await expect(page.locator('.vx-recent-card[aria-current="true"]')).toHaveCount(0);
+      await expect(page.locator("[data-home-hotbar] .vx-home-hotbar__slot:not(.vx-home-hotbar__slot--create)")).toHaveCount(2);
+      await expect(page.locator('[data-home-hotbar] .vx-home-hotbar__slot[data-current="true"]')).toHaveCount(1);
       expect(await page.locator(".vx-home").evaluate(el => el.scrollHeight <= el.clientHeight)).toBe(true);
       await capture(page, `after-home-${theme}-${width}`);
       await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
@@ -189,7 +189,7 @@ test("round6 unbroken instance names stay inside the launch dock and library car
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
-test("round6 four recent instances fit the minimum viewport without decorative overflow", async ({ page }) => {
+test("round6 four instances fit the minimum viewport hotbar without decorative overflow", async ({ page }) => {
   await page.setViewportSize({ width: 1050, height: 720 });
   await installLauncherFixture(page);
   await page.addInitScript(() => {
@@ -205,8 +205,8 @@ test("round6 four recent instances fit the minimum viewport without decorative o
     };
   });
   await page.goto("/");
-  await expect(page.locator(".vx-recent-card")).toHaveCount(3);
-  for (const card of await page.locator(".vx-recent-card").all()) await expect(card).toBeInViewport({ ratio: 1 });
+  await expect(page.locator("[data-home-hotbar] .vx-home-hotbar__slot")).toHaveCount(5);
+  for (const card of await page.locator("[data-home-hotbar] .vx-home-hotbar__slot").all()) await expect(card).toBeInViewport({ ratio: 1 });
   await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
   await page.waitForTimeout(1050);
   expect(await page.locator(".vx-home").evaluate(el => el.scrollHeight <= el.clientHeight)).toBe(true);

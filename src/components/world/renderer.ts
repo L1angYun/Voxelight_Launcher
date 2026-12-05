@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import { MOTION } from "../../design/motion";
-import { groundHit, makeCamera, type Camera, type Vec3 } from "./camera";
+import { ISLAND_TOP_Y, groundHit, makeCamera, projectPoint, type Camera, type Vec3 } from "./camera";
 import type { Tier } from "./qualityTier";
 import type { WorldMaterial, RGB, WorldPalette } from "./types";
 export type { RGB, WorldPalette } from "./types";
@@ -26,6 +26,10 @@ export interface WorldRenderer {
   setTier(tier: Tier): void;
   setPalette(palette: WorldPalette): void;
   setAnchor(ndc: [number, number]): void;
+  /** The world point the island is built around, in NDC. Home's seat, not the feet. */
+  setIslandSeat(ndc: [number, number] | null): void;
+  /** The island's projected top centre in CSS pixels of the host canvas. */
+  readonly islandTop: { x: number; y: number } | null;
   setPointer(ndc: [number, number] | null): void;
   press(ndc: [number, number]): void;
   release(): void;
@@ -138,6 +142,8 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
   let lastSubmittedMaterial: WorldMaterial = "solid";
   let cssWidth = 2, cssHeight = 2, requestedDpr = 1;
   let anchor: [number, number] = [.62, -.66], pointer: [number, number] | null = null;
+  let islandSeat: [number, number] | null = null;
+  let islandTop: { x: number; y: number } | null = null;
   let islandOrigin: [number, number] | null = null;
   let lastFrontMax = computeVisibleRadius([16, 6]);
   let pointerStrength = 0, pointerMovedAt = -Infinity, terrainTime = 0;
@@ -505,9 +511,16 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
     const aspect = cssWidth / cssHeight;
     const camera = makeCamera(frame.eye, frame.at, frame.fov, aspect);
     // Keep the departing island in world space while the content camera rises.
+    // The island follows the stable Home seat, never the character's feet, so the
+    // projected top published back to the character cannot feed its own anchor.
+    const seat = islandSeat ?? anchor;
     if (frame.page === "home" || islandOrigin === null)
-      islandOrigin = groundHit(camera, aspect, anchor[0], anchor[1]) ?? [16, 6];
+      islandOrigin = groundHit(camera, aspect, seat[0], seat[1]) ?? [16, 6];
     const origin = islandOrigin;
+    const top = projectPoint(camera, aspect, [origin[0], ISLAND_TOP_Y, origin[1]]);
+    islandTop = top
+      ? { x: (top[0] * .5 + .5) * cssWidth, y: (.5 - top[1] * .5) * cssHeight }
+      : null;
     lastFrontMax = computeVisibleRadius(origin);
     const band = (SPAN / f.grid) * MOTION.world.bandCells;
     const pointerInteractive = animated && frame.page === "home";
@@ -643,6 +656,7 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
       cssWidth = Number.isFinite(width) && width > 0 ? width : 2;
       cssHeight = Number.isFinite(height) && height > 0 ? height : 2;
       requestedDpr = Number.isFinite(dpr) && dpr > 0 ? dpr : 1;
+      islandTop = null;
       if (!lost && !terminal && !disposed) try { replaceTargets(); } catch { fail(); }
     },
     setTier(next) {
@@ -656,7 +670,9 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
       palette = next;
       paletteDirty = true;
     },
+    get islandTop() { return islandTop ? { ...islandTop } : null; },
     setAnchor(ndc) { anchor = [...ndc]; },
+    setIslandSeat(ndc) { islandSeat = ndc ? [...ndc] : null; islandTop = null; },
     setPointer(ndc) { pointer = ndc ? [...ndc] : null; pointerMovedAt = performance.now(); },
     press(ndc) {
       if (!particleMaterialAllowed() || lost || terminal || disposed) return;

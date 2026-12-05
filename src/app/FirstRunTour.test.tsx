@@ -461,7 +461,7 @@ describe("FirstRunTour", () => {
     expect(tourDeclarations(".vx-tour__heading:focus").outline).toBe("none");
     // The dock and Recent step back so the card cannot overlap them at 1050.
     const raw = readFileSync("src/app/tour.css", "utf8").replace(/\s+/g, " ");
-    expect(raw).toContain(":root:has(.vx-tour) :is(.vx-home__stage, .vx-home__recent) { visibility: hidden; }");
+    expect(raw).toContain(":root:has(.vx-tour) :is(.vx-home__stage, .vx-home-hotbar, .vx-home__recent) { visibility: hidden; }");
   });
 
   it("separates the step-1 telemetry items with hairlines and composes the shared well", () => {
