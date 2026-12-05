@@ -5,7 +5,6 @@
     "mode": "메모리 할당",
     "auto": "자동 메모리",
     "manual": "수동 메모리",
-    "inherit": "전역 메모리 모드 사용",
     "overview": "시스템 RAM: {{total}} GiB, 사용 가능: {{available}} GiB, 권장량: {{recommended}} MB(64비트 Java 기준).",
     "refresh": "메모리 새로 고침"
   },

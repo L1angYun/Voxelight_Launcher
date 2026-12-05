@@ -11,9 +11,7 @@ import { InstanceDetailPage } from "./InstanceDetailPage";
 
 const read = (name: string) => readFileSync(join(process.cwd(), "src/features/library", name), "utf8");
 const detailCss = read("instance-detail.css");
-const logCss = read("game-log.css");
-const menuCss = readFileSync("src/components/ui/menu.css", "utf8");
-const glassCss = readFileSync("src/visual/glass/glass.css", "utf8");
+const tabCss = read("instance-tab-strip.css");
 const rule = (css: string, selector: string) => {
   const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   return new RegExp(`(?:^|[\\s,}])${escaped}\\s*\\{([^}]*)\\}`, "m").exec(css)?.[1] ?? "";
@@ -29,7 +27,14 @@ vi.mock("../../lib/launcher", async (importOriginal) => ({
   desktop: true,
 }));
 vi.mock("../../app/controller/LauncherProvider", () => ({
-  useLauncher: () => ({ run: async (_key: string, task: () => Promise<unknown>) => task(), config: defaults, logs: [], running: [], busy: "" }),
+  useLauncher: () => ({
+    run: async (_key: string, task: () => Promise<unknown>) => task(),
+    stop: vi.fn(),
+    config: defaults,
+    logs: [],
+    running: [],
+    activeAccount: { username: "Fixture" },
+  }),
 }));
 vi.mock("../../app/AppearanceProvider", () => ({
   useAppearance: () => ({ effects: "lite", reducedMotion: true, reducedTransparency: false, highContrast: false }),
@@ -44,10 +49,32 @@ const instance: Instance = {
   kind: "version", isolated: true,
 };
 
+async function render(mode: "drawer" | "page" = "drawer") {
+  const i18n = createLauncherI18n("en-US", "en-US");
+  await i18n.initPromise;
+  await act(async () => root.render(createElement(I18nextProvider, { i18n },
+    createElement(InstanceDetailPage, {
+      instance,
+      mode,
+      titleId: "detail-title",
+      onBack: vi.fn(),
+      onChanged: vi.fn(async () => {}),
+      onLaunch: vi.fn(),
+      onOpenFullPage: mode === "drawer" ? vi.fn() : undefined,
+      onOpenSettings: vi.fn(),
+    }))));
+}
+
 beforeEach(() => {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   commandMock.mockReset();
-  commandMock.mockImplementation(async (name) => name === "list_instance_backups" ? { backups: [], warnings: [], recovery: null } : null);
+  commandMock.mockImplementation(async (name) => {
+    if (name === "list_instance_backups") return { backups: [], warnings: [], recovery: null };
+    if (name === "list_instance_dependants") return [];
+    return null;
+  });
+  Object.defineProperty(HTMLDialogElement.prototype, "showModal", { configurable: true, value: function () { this.open = true; } });
+  Object.defineProperty(HTMLDialogElement.prototype, "close", { configurable: true, value: function () { this.open = false; this.dispatchEvent(new Event("close")); } });
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -59,113 +86,60 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("instance detail styles", () => {
-  it("draws info cells and screenshot tiles as sunken wells without a feature colour mix", () => {
-    for (const selector of [".vx-facts > div", ".vx-screenshot"]) {
-      expect(rule(detailCss, selector)).toMatch(/background:\s*var\(--surface-sunken\);/);
-      expect(rule(detailCss, selector)).toMatch(/box-shadow:\s*var\(--edge-shade\);/);
-    }
-    expect(detailCss).not.toMatch(/color-mix\(/);
-    expect(logCss).not.toMatch(/color-mix\(/);
+describe("instance workspace frame", () => {
+  it("draws the 88 px header, the 44 px horizontal tab band and one content panel", async () => {
+    await render();
+    const header = container.querySelector<HTMLElement>(".vx-detail-header")!;
+    expect(header).not.toBeNull();
+    expect(header.querySelector(".vx-detail-header__identity h1")?.textContent).toBe("Fixture");
+    expect(container.querySelector(".vx-detail-header .vx-instance-icon")).not.toBeNull();
+    const tablist = container.querySelector('[role="tablist"]')!;
+    expect(tablist.getAttribute("aria-orientation")).toBe("horizontal");
+    expect(container.querySelector(".vx-detail-context")?.classList.contains("vx-instance-tabstrip")).toBe(true);
+    const workspace = container.querySelector<HTMLElement>(".vx-detail-workspace")!;
+    expect(workspace.getAttribute("role")).toBe("tabpanel");
+    expect(workspace.getAttribute("aria-labelledby")).toBe("instance-tab-overview");
+    expect(container.querySelectorAll(".vx-detail-header .vx-button--primary").length).toBe(1);
+
+    expect(rule(detailCss, ".vx-detail-page")).toMatch(/--vx-detail-header-height:\s*88px;/);
+    expect(rule(tabCss, ".vx-instance-tabstrip")).toMatch(/min-block-size:\s*var\(--row-md\);/);
+    expect(rule(detailCss, ".vx-detail-page--page .vx-detail-workspace")).toMatch(/border:\s*1px solid var\(--border-subtle\);/);
+    expect(rule(detailCss, ".vx-detail-workspace")).toMatch(/container-type:\s*inline-size;/);
   });
 
-  it("gives the resource search 280px and the kind select a 200 to 260px range", () => {
-    expect(rule(detailCss, ".vx-resource-search")).toMatch(/flex:\s*1 1 280px;/);
-    const kind = rule(detailCss, ".vx-toolbar > .vx-resource-kind-select");
-    expect(kind).toMatch(/flex:\s*0 1 auto;/);
-    expect(kind).toMatch(/min-width:\s*var\(--field-width-md\);/);
-    expect(kind).toMatch(/max-width:\s*260px;/);
-  });
-
-  it("uses the R9 tokens instead of the stage-1 aliases", () => {
-    const aliases = /var\(--(?:hairline|surface-hover|surface-solid|bg-base|text-xs|text-sm|text-2xl|shadow-raised|vx-lens-radius-menu)[,)]/;
-    expect(detailCss).not.toMatch(aliases);
-    expect(logCss).not.toMatch(aliases);
-    expect(rule(logCss, ".vx-game-log__line")).toMatch(/font:\s*var\(--type-code\);/);
-    expect(rule(detailCss, ".vx-log-view")).toMatch(/font:\s*var\(--type-code\);/);
-  });
-
-  it("delegates manage-menu motion to the shared overlay and keeps the switch selection neutral", () => {
-    expect(detailCss).not.toContain(".vx-detail-manage__menu");
-    const checked = rule(detailCss, '.vx-switch[aria-checked="true"] .vx-switch__track');
-    expect(checked).toMatch(/background:\s*var\(--text-primary\)/);
-    expect(checked).not.toMatch(/--accent/);
-  });
-
-  it("styles section titles without overriding an inline empty state's quieter title", () => {
-    expect(detailCss).not.toMatch(/\.vx-detail-section h2\s*[,{]/);
-    expect(detailCss).toMatch(/\.vx-detail-section > h2, \.vx-detail-section > \.vx-section-heading > h2\s*\{[^}]*font:\s*var\(--type-section\);/);
-  });
-
-  it("styles section prose without overriding an inline empty state's quieter description", () => {
-    expect(detailCss).not.toMatch(/\.vx-detail-section (?:p|li)\s*[,{]/);
-    const prose = /\.vx-detail-section p:not\(\.vx-empty p\),\s*\.vx-detail-section li:not\(\.vx-empty li\)\s*\{([^}]*)\}/.exec(detailCss)?.[1] ?? "";
-    expect(prose).toMatch(/color:\s*var\(--text-secondary\);/);
-    const empty = document.createElement("section");
-    empty.className = "vx-detail-section";
-    empty.innerHTML = '<p data-prose></p><section class="vx-empty vx-empty--inline"><h2></h2><p data-empty></p></section>';
-    expect(empty.querySelector("[data-prose]")!.matches(".vx-detail-section p:not(.vx-empty p)")).toBe(true);
-    expect(empty.querySelector("[data-empty]")!.matches(".vx-detail-section p:not(.vx-empty p)")).toBe(false);
-  });
-
-  it("keeps the save bar sticky at the bottom of the settings form", () => {
-    const bar = rule(detailCss, ".vx-detail-savebar");
-    expect(bar).toMatch(/position:\s*sticky;/);
-    expect(bar).toMatch(/bottom:\s*0;/);
-    expect(bar).toMatch(/justify-content:\s*flex-end;/);
-  });
-
-  it("matches the manage menu glass radius to its rounded surface", () => {
-    const menu = rule(glassCss, ".vx-glass-surface--dialog");
-    expect(menu).toMatch(/--vx-glass-radius:\s*var\(--radius-xl\);/);
-    expect(menu).toMatch(/border-radius:\s*var\(--radius-xl\);/);
-  });
-
-  it("keeps the remove action neutral and the delete action destructive in the manage menu", () => {
-    const menuButton = rule(menuCss, ".vx-menu__item");
-    expect(menuButton).toMatch(/color:\s*var\(--text-primary\);/);
-    expect(menuButton).not.toMatch(/var\(--danger\)/);
-    const destructive = rule(menuCss, '.vx-menu__item[data-tone="danger"]');
-    expect(destructive).toMatch(/color:\s*var\(--danger\);/);
-  });
-
-  it("sizes the detail tab row with the shared row token", () => {
-    const tab = rule(detailCss, ".vx-detail-selection > button");
-    expect(tab).toMatch(/min-height:\s*var\(--row-md\);/);
-  });
-});
-
-describe("library grid styles", () => {
-  it("leaves the hover-only card menu out of the drill-return reveal", () => {
-    const gridCss = read("library-grid.css");
-    const reveal = /\.vx-library-page\[data-drill-return\] :is\(([^)]*)\)\s*\{[^}]*vx-library-content-reveal/.exec(gridCss)?.[1] ?? "";
-    expect(reveal).toContain(".vx-instance-card__name");
-    expect(reveal).toContain(".vx-instance-card__footer");
-    expect(reveal).not.toContain(".vx-instance-card__more");
-  });
-});
-
-describe("instance detail page", () => {
-  it("draws the header icons from the icon scale", async () => {
-    const i18n = createLauncherI18n("en-US", "en-US");
-    await i18n.initPromise;
-    await act(async () => root.render(createElement(I18nextProvider, { i18n },
-      createElement(InstanceDetailPage, { instance, onBack: vi.fn(), onChanged: vi.fn(async () => {}), onLaunch: vi.fn() }))));
-    const sizes = [...container.querySelectorAll<SVGElement>(".vx-detail-header svg.lucide, .vx-detail-context svg.lucide")]
+  it("keeps all header action icons on the 16 px scale and gives running no primary", async () => {
+    await render();
+    const sizes = [...container.querySelectorAll<SVGElement>(".vx-detail-header__actions > .vx-button svg.lucide, .vx-detail-header__actions > .vx-menu__trigger svg.lucide")]
       .map((icon) => Number(icon.getAttribute("width")));
-    expect(sizes.length).toBeGreaterThan(5);
+    expect(sizes.length).toBeGreaterThan(2);
     expect(sizes.every((size) => size === 16)).toBe(true);
   });
 
-  it("gives permanent delete a danger tone and keeps moving to the recycle bin non-danger", async () => {
-    const i18n = createLauncherI18n("en-US", "en-US");
-    await i18n.initPromise;
-    await act(async () => root.render(createElement(I18nextProvider, { i18n },
-      createElement(InstanceDetailPage, { instance, onBack: vi.fn(), onChanged: vi.fn(async () => {}), onLaunch: vi.fn() }))));
-    const permanent = container.querySelector<HTMLButtonElement>("[data-delete-permanent]")!;
+  it("opens the full page without a Close or Open full page control", async () => {
+    await render("page");
+    expect(container.querySelector<HTMLButtonElement>(".vx-detail-header > button:first-child")?.getAttribute("aria-label")).toBe("Back");
+    expect(container.querySelector('[aria-label="Open full page"]')).toBeNull();
+  });
+
+  it("opens the backup dialog from More and offers one primary delete action", async () => {
+    await render();
+    const more = container.querySelector<HTMLButtonElement>(".vx-detail-header .vx-menu__trigger")!;
+    Object.defineProperty(more, "getBoundingClientRect", { configurable: true, value: () => new DOMRect(900, 160, 32, 32) });
+    await act(async () => more.click());
+    const backup = [...document.querySelectorAll<HTMLButtonElement>(".vx-menu__item")]
+      .find((item) => item.textContent?.includes("Backups and restore"))!;
+    await act(async () => backup.click());
+    expect(document.querySelector("dialog[open]")?.textContent).toContain("Backups and restore");
+
+    await act(async () => document.querySelector<HTMLButtonElement>("dialog[open] [data-dialog-close]")!.click());
+    await act(async () => more.click());
+    const removeFiles = [...document.querySelectorAll<HTMLButtonElement>(".vx-menu__item")]
+      .find((item) => item.textContent?.includes("Delete instance folder"))!;
+    await act(async () => { removeFiles.click(); await Promise.resolve(); await Promise.resolve(); });
+    const permanent = document.querySelector<HTMLButtonElement>("[data-delete-permanent]")!;
+    const recycle = document.querySelector<HTMLButtonElement>("[data-delete-recycle]")!;
     expect(permanent.dataset.tone).toBe("danger");
-    const recycle = container.querySelector<HTMLButtonElement>("[data-delete-recycle]")!;
-    expect(recycle.dataset.tone).toBe("default");
     expect(recycle.dataset.variant).toBe("primary");
+    expect(document.querySelector("dialog[open] h2")?.textContent).toBe("Delete Fixture?");
   });
 });

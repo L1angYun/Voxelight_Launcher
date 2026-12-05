@@ -1,19 +1,26 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { pickLauncherPath } from "../../lib/nativePaths";
 import { command, type Instance } from "../../lib/launcher";
 import { normalizeError } from "../../lib/errors";
 import { useLauncher } from "../../app/controller/LauncherProvider";
+import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { useConfirm } from "../../components/ui/ConfirmDialog";
+import { Dialog } from "../../components/ui/Dialog";
 import { Field } from "../../components/ui/Field";
+import { Notice } from "../../components/ui/Notice";
 import { Segmented } from "../../components/ui/Segmented";
-import { MemoryOverviewHint } from "../../components/MemoryOverviewHint";
 import { Select } from "../../components/ui/Select";
+import { StatusMark } from "../../components/ui/StatusMark";
+import { useToast } from "../../components/ui/ToastProvider";
+import { MemoryOverviewHint } from "../../components/MemoryOverviewHint";
+import { InstanceIcon } from "../../components/InstanceIcon";
 import { OptifineManualHint } from "./OptifineManualHint";
 import type { Loader, LoaderResult, LoaderVersion } from "./types";
-import { errorText } from "./utils";
+import { errorText, loaderDisplayName } from "./utils";
 import { useInstanceDiscardCheck } from "./instanceDiscardGuard";
+import { instanceOverrides } from "./instanceOverrides";
 
 function normalizeLoader(value?: string): Loader {
   const lower = (value ?? "").trim().toLowerCase();
@@ -21,19 +28,46 @@ function normalizeLoader(value?: string): Loader {
   return "vanilla";
 }
 
-type MemoryMode = "auto" | "manual" | "inherit";
-const fromInstance = (row: Instance): MemoryMode => row.memoryMode ?? (row.maxMemoryMb != null ? "manual" : "inherit");
+type MemoryMode = "inherit" | "manual";
+
+const fromInstance = (row: Instance): MemoryMode =>
+  row.memoryMode === "manual" || row.maxMemoryMb != null || row.minMemoryMb != null ? "manual" : "inherit";
+
 /** The saved values of the instance as the form holds them, for reset and the unsaved-changes check. */
 const formOf = (row: Instance) => ({
-  name: row.name, category: row.category, notes: row.notes, iconPath: row.iconPath ?? "",
-  memoryMode: fromInstance(row), maxMemoryMb: row.maxMemoryMb?.toString() ?? "", minMemoryMb: row.minMemoryMb?.toString() ?? "",
-  javaPath: row.javaPath ?? "", jvmArguments: row.jvmArguments ?? "", gameProxyMode: row.gameProxyMode ?? "default",
-  screenWidth: row.screenWidth?.toString() ?? "", screenHeight: row.screenHeight?.toString() ?? "",
+  name: row.name,
+  category: row.category,
+  notes: row.notes,
+  iconPath: row.iconPath ?? "",
+  memoryMode: fromInstance(row),
+  maxMemoryMb: row.maxMemoryMb?.toString() ?? "",
+  minMemoryMb: row.minMemoryMb?.toString() ?? "",
+  javaPath: row.javaPath ?? "",
+  jvmArguments: row.jvmArguments ?? "",
+  gameProxyMode: row.gameProxyMode ?? "default",
+  screenWidth: row.screenWidth?.toString() ?? "",
+  screenHeight: row.screenHeight?.toString() ?? "",
 });
 
-export function InstanceSettings({ instance, onChanged }: { instance: Instance; onChanged: () => Promise<void> }) {
+export function InstanceSettings({
+  instance,
+  running = false,
+  onChanged,
+  onOpenSettings,
+  onRequestBackup,
+  onRequestDelete,
+}: {
+  instance: Instance;
+  running?: boolean;
+  onChanged: () => Promise<void>;
+  onBrowseContent?: () => void;
+  onOpenSettings?: () => void;
+  onRequestBackup?: () => void;
+  onRequestDelete?: () => void;
+}) {
   const { t } = useTranslation();
   const confirm = useConfirm();
+  const toast = useToast();
   const { run, busy, config } = useLauncher();
   const currentLoader = normalizeLoader(instance.loader);
   const [memoryMode, setMemoryMode] = useState<MemoryMode>(fromInstance(instance));
@@ -48,7 +82,9 @@ export function InstanceSettings({ instance, onChanged }: { instance: Instance; 
   const [gameProxyMode, setGameProxyMode] = useState(instance.gameProxyMode ?? "default");
   const [screenWidth, setScreenWidth] = useState(instance.screenWidth?.toString() ?? "");
   const [screenHeight, setScreenHeight] = useState(instance.screenHeight?.toString() ?? "");
-  const [notice, setNotice] = useState("");
+  const [saveError, setSaveError] = useState("");
+  const [isolationOpen, setIsolationOpen] = useState(false);
+  const [loaderOpen, setLoaderOpen] = useState(false);
 
   const [baseGameVersion, setBaseGameVersion] = useState(currentLoader === "vanilla" ? instance.versionId : "");
   const [targetLoader, setTargetLoader] = useState<Loader>(currentLoader);
@@ -58,6 +94,7 @@ export function InstanceSettings({ instance, onChanged }: { instance: Instance; 
   const [loaderFailed, setLoaderFailed] = useState(false);
   const [loaderAttempt, retryLoader] = useState(0);
   const loaderGen = useRef(0);
+  const formRef = useRef<HTMLFormElement>(null);
 
   const loadForm = (row: Instance) => {
     const form = formOf(row);
@@ -78,26 +115,63 @@ export function InstanceSettings({ instance, onChanged }: { instance: Instance; 
     loadForm(instance);
     setTargetLoader(normalizeLoader(instance.loader));
     setTargetLoaderVersion(instance.loaderVersion ?? "");
+    setSaveError("");
+    setIsolationOpen(false);
+    setLoaderOpen(false);
   }, [instance]);
+
   const current = { name, category, notes, iconPath, memoryMode, maxMemoryMb, minMemoryMb, javaPath, jvmArguments, gameProxyMode, screenWidth, screenHeight };
   const saved = formOf(instance);
   const dirty = (Object.keys(saved) as (keyof typeof saved)[]).some((key) => current[key] !== saved[key]);
-  const discard = () => { loadForm(instance); setNotice(""); };
-  // A loader change reloads the instance, so unsaved field edits would be lost. Ask first.
+  const discard = () => { loadForm(instance); setSaveError(""); };
   const confirmDiscardEdits = async () => !dirty || confirm(t("common:leaveGuard.sectionDescription"), {
     title: t("common:leaveGuard.title"),
     confirmLabel: t("library:discardChanges"),
     cancelLabel: t("common:leaveGuard.stay"),
     tone: "danger",
   });
-  // The instance drawer asks the same question before it closes or switches instance.
   useInstanceDiscardCheck(dirty, confirmDiscardEdits);
-  // An empty override shows what the instance inherits from the global settings.
-  const inherited = (value: string | number | null | undefined) => value === undefined || value === null || value === "" || value === 0
-    ? t("library:inheritsGlobal") : t("library:inheritsValue", { value });
-  const autoMemory = t("settings:memory.auto");
-  const maxMemoryPlaceholder = memoryMode === "auto" ? autoMemory
-    : inherited(config?.memoryMode === "auto" ? autoMemory : config?.maxMemoryMb);
+
+  useEffect(() => {
+    if (!dirty) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "s") return;
+      if (document.querySelector("dialog[open]")) return;
+      event.preventDefault();
+      formRef.current?.requestSubmit();
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [dirty]);
+
+  const isolated = instance.kind === "version" ? instance.isolated !== false : true;
+  const formOverrides = instanceOverrides({
+    ...instance,
+    memoryMode: memoryMode === "manual" ? "manual" : null,
+    maxMemoryMb: maxMemoryMb ? Number(maxMemoryMb) : null,
+    minMemoryMb: minMemoryMb ? Number(minMemoryMb) : null,
+    javaPath: javaPath || null,
+    jvmArguments: jvmArguments || null,
+    screenWidth: screenWidth ? Number(screenWidth) : null,
+    screenHeight: screenHeight ? Number(screenHeight) : null,
+  });
+  const memoryCustom = formOverrides.includes("memory");
+  const javaCustom = formOverrides.includes("java");
+  const windowCustom = formOverrides.includes("window");
+  const gb = (value: number) => t("library:workspace.gbValue", { value: Math.round((value / 1024) * 10) / 10 });
+  const inherited = (value: string | number | null | undefined) => value === undefined || value === null || value === ""
+    ? t("library:workspace.launcherDefault")
+    : t("library:workspace.launcherDefaultValue", { value });
+  const memoryPlaceholder = (value: number | null | undefined) => value == null
+    ? t("library:workspace.launcherDefault")
+    : inherited(gb(value));
+  const defaultMemory = config?.memoryMode === "auto"
+    ? t("library:preflight.memoryAuto")
+    : memoryPlaceholder(config?.maxMemoryMb);
+  const badge = (custom: boolean) => <Badge variant="outline">{custom ? t("library:workspace.inheritanceCustomised") : t("library:workspace.inheritanceDefaultBadge")}</Badge>;
+  const reset = (custom: boolean, action: () => void) => custom
+    ? <Button type="button" variant="ghost" size="sm" disabled={running} onClick={action}>{t("library:workspace.reset")}</Button>
+    : null;
 
   useEffect(() => {
     let active = true;
@@ -116,7 +190,6 @@ export function InstanceSettings({ instance, onChanged }: { instance: Instance; 
 
   useEffect(() => {
     const request = ++loaderGen.current;
-    // OptiFine is never installed online, so it has no version list here.
     if (targetLoader === "vanilla" || targetLoader === "optifine" || !baseGameVersion) {
       setLoaderVersions([]);
       setLoaderLoading(false);
@@ -164,8 +237,6 @@ export function InstanceSettings({ instance, onChanged }: { instance: Instance; 
     optifine: "OptiFine",
   };
 
-  // A refused pre-switch backup names its reason. The user may then switch
-  // without one, after a second confirmation that says what is at risk.
   const withBackupChoice = async <T,>(attempt: (skipBackup: boolean) => Promise<T>): Promise<T> => {
     try {
       return await attempt(false);
@@ -178,16 +249,27 @@ export function InstanceSettings({ instance, onChanged }: { instance: Instance; 
     }
   };
 
-  // The backend takes the Minecraft version from the JAR and refuses one for
-  // another version than this instance's.
-  const importOptifineForInstance = async () => {
-    if (busy || !baseGameVersion) return;
-    if (currentLoader !== "optifine" && !await confirm(t("library:loaderChange.confirm", {
+  const changeLoader = async () => {
+    if (!canApplyLoader) return;
+    if (targetLoader !== currentLoader && !await confirm(t("library:loaderChange.confirm", {
       name: instance.name,
-      loader: loaderNames.optifine,
-    }), { tone: "danger" })) {
-      return;
-    }
+      loader: loaderNames[targetLoader],
+    }), { tone: "danger" })) return;
+    if (!await confirmDiscardEdits()) return;
+    void run("instance.loader", async () => {
+      const result = await withBackupChoice((skipBackup) => command<Instance & { backupId?: string | null }>("change_instance_loader", {
+        instanceId: instance.id,
+        loader: targetLoader,
+        loaderVersion: targetLoader === "vanilla" ? null : targetLoaderVersion,
+        skipBackup,
+      }));
+      toast.notify({ message: t(result?.backupId ? "library:notice.loaderChangedBackup" : "library:notice.loaderChanged"), kind: "success" });
+      await onChanged();
+    });
+  };
+
+  const importOptifine = async () => {
+    if (busy || !baseGameVersion) return;
     if (!await confirmDiscardEdits()) return;
     void run("instance.loader", async () => {
       const path = await pickLauncherPath("optifineInstaller");
@@ -197,176 +279,261 @@ export function InstanceSettings({ instance, onChanged }: { instance: Instance; 
         instanceId: instance.id,
         skipBackup,
       }));
-      setNotice(result?.backupId ? "loaderChangedBackup" : "loaderChanged");
+      toast.notify({ message: t(result?.backupId ? "library:notice.loaderChangedBackup" : "library:notice.loaderChanged"), kind: "success" });
       await onChanged();
     });
   };
 
-  const applyLoaderChange = async () => {
-    if (!canApplyLoader) return;
-    if (targetLoader !== currentLoader && !await confirm(t("library:loaderChange.confirm", {
-      name: instance.name,
-      loader: loaderNames[targetLoader],
-    }), { tone: "danger" })) {
-      return;
-    }
-    if (!await confirmDiscardEdits()) return;
-    void run("instance.loader", async () => {
-      const result = await withBackupChoice((skipBackup) => command<Instance & { backupId?: string | null }>("change_instance_loader", {
-        instanceId: instance.id,
-        loader: targetLoader,
-        loaderVersion: targetLoader === "vanilla" ? null : targetLoaderVersion,
-        skipBackup,
-      }));
-      setNotice(result?.backupId ? "loaderChangedBackup" : "loaderChanged");
-      await onChanged();
-    });
-  };
-
-  const save = (event: React.FormEvent) => {
+  const save = (event: FormEvent) => {
     event.preventDefault();
     void run("instance.settings", async () => {
-      await command("update_instance", {
+      setSaveError("");
+      try {
+        await command("update_instance", {
+          instanceId: instance.id,
+          name,
+          category,
+          notes,
+          iconPath,
+          memoryMode,
+          minMemoryMb: minMemoryMb ? Number(minMemoryMb) : null,
+          clearMinMemory: !minMemoryMb,
+          maxMemoryMb: maxMemoryMb ? Number(maxMemoryMb) : null,
+          javaPath,
+          jvmArguments,
+          gameProxyMode,
+          screenWidth: screenWidth ? Number(screenWidth) : null,
+          screenHeight: screenHeight ? Number(screenHeight) : null,
+        });
+        toast.notify({ message: t("library:notice.settingsSaved"), kind: "success" });
+        await onChanged();
+      } catch (cause) {
+        setSaveError(errorText(normalizeError(cause).code, t));
+      }
+    });
+  };
+
+  const switchIsolation = async (next: "isolated" | "isolated-empty" | "shared") => {
+    setIsolationOpen(false);
+    if (next === "shared" && !await confirm(t("library:isolationShareConfirm", { name: instance.name }))) return;
+    void run("instance.isolation", async () => {
+      await command("set_instance_isolation", {
         instanceId: instance.id,
-        name,
-        category,
-        notes,
-        iconPath,
-        memoryMode,
-        minMemoryMb: minMemoryMb ? Number(minMemoryMb) : null,
-        clearMinMemory: !minMemoryMb,
-        maxMemoryMb: maxMemoryMb ? Number(maxMemoryMb) : null,
-        javaPath,
-        jvmArguments,
-        gameProxyMode,
-        screenWidth: screenWidth ? Number(screenWidth) : null,
-        screenHeight: screenHeight ? Number(screenHeight) : null,
+        isolated: next !== "shared",
+        copyWorlds: next === "isolated",
       });
-      setNotice("settingsSaved");
       await onChanged();
     });
   };
-  const resetRuntime = () => void run("instance.resetRuntime", async () => {
-    await command("update_instance", { instanceId: instance.id, resetRuntime: true });
-    setMaxMemoryMb("");
-    setMemoryMode("inherit");
-    setMinMemoryMb("");
-    setJavaPath("");
-    setJvmArguments("");
-    setGameProxyMode("default");
-    setScreenWidth("");
-    setScreenHeight("");
-    setNotice("runtimeReset");
-    await onChanged();
-  });
+
+  const resetMemory = () => { setMemoryMode("inherit"); setMaxMemoryMb(""); setMinMemoryMb(""); };
+  const resetJava = () => { setJavaPath(""); setJvmArguments(""); };
+  const resetWindow = () => { setScreenWidth(""); setScreenHeight(""); };
 
   return (
-    <form className="vx-detail-stack" onSubmit={save}>
-      <section className="vx-detail-section">
-        <h2>{t("library:instanceInfo")}</h2>
-        <div className="vx-form-two-columns">
-          <Field label={t("library:instanceName")} htmlFor="instance-name"><input id="instance-name" required maxLength={80} value={name} onChange={(event) => setName(event.target.value)} /></Field>
-          <Field label={t("library:category")} htmlFor="instance-category"><input id="instance-category" value={category} onChange={(event) => setCategory(event.target.value)} /></Field>
-        </div>
-        <Field label={t("library:notes")} htmlFor="instance-notes"><textarea id="instance-notes" value={notes} onChange={(event) => setNotes(event.target.value)} rows={3} /></Field>
-        <div className="vx-action-row">
-          <Button variant="secondary" onClick={() => void run("instance.settings", () => pickLauncherPath("instanceIcon").then((path) => { if (typeof path === "string") setIconPath(path); }))}>{t("library:chooseIcon")}</Button>
-          {iconPath ? <small className="vx-path">{iconPath}</small> : null}
-        </div>
-      </section>
-      <section className="vx-detail-section" aria-labelledby="instance-loader-heading">
-        <h2 id="instance-loader-heading">{t("library:loaderChange.title")}</h2>
-        <p>{t("library:loaderChange.current", {
-          version: baseGameVersion || instance.versionId,
-          loader: loaderNames[currentLoader],
-          loaderVersion: instance.loaderVersion ? ` ${instance.loaderVersion}` : "",
-        })}</p>
-        <Segmented
-          semantic="toggle"
-          label={t("library:loader")}
-          value={targetLoader}
-          onChange={setTargetLoader}
-          options={(["vanilla", "fabric", "quilt", "forge", "neoforge", "optifine"] as const).map((value) => ({
-            value,
-            label: loaderNames[value],
-          }))}
-        />
-        {targetLoader === "optifine" ? <OptifineManualHint /> : null}
-        {targetLoader !== "vanilla" && targetLoader !== "optifine" ? (
-          <Field label={t("library:loaderVersion")} htmlFor="instance-loader-version">
-            {loaderFailed ? (
-              <div className="vx-action-row">
-                <span>{t("library:createMetadata.failedLoader", { loader: loaderNames[targetLoader] })}</span>
-                <Button type="button" size="sm" variant="ghost" onClick={() => retryLoader((n) => n + 1)}>{t("common:actions.retry")}</Button>
-              </div>
-            ) : (
-              <Select
-                id="instance-loader-version"
-                aria-label={t("library:loaderVersion")}
-                value={targetLoaderVersion}
-                onChange={setTargetLoaderVersion}
-                disabled={loaderLoading || loaderVersions.length === 0}
-                options={loaderVersions.length > 0
-                  ? loaderVersions.map((item) => ({
-                    value: item.id,
-                    label: item.id,
-                    metadata: item.recommended ? t("library:recommended") : undefined,
-                  }))
-                  : [{ value: "", label: loaderLoading ? t("common:status.loading") : t("library:noLoaderVersions") }]}
-              />
-            )}
-          </Field>
+    <form ref={formRef} className="vx-settings-form" onSubmit={save} noValidate>
+      <div className="vx-inheritance">
+        <StatusMark state="ok" size="sm" label={t("library:workspace.inheritanceDefault")} />
+        <span>
+          {memoryCustom || javaCustom || windowCustom
+            ? t("library:workspace.inheritanceCount", { count: [memoryCustom, javaCustom, windowCustom].filter(Boolean).length })
+            : t("library:workspace.inheritanceDefault")}
+        </span>
+        {onOpenSettings ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={() => void confirmDiscardEdits().then((allowed) => { if (allowed) onOpenSettings?.(); })}
+          >
+            {t("library:workspace.openLauncher")}
+          </Button>
         ) : null}
-        <p>{t("library:loaderChange.hint")}</p>
-        <div className="vx-action-row">
-          {targetLoader === "optifine" ? (
-            <Button type="button" variant="secondary" disabled={Boolean(busy) || !baseGameVersion} loading={busy === "instance.loader"} onClick={importOptifineForInstance}>
-              {t("library:optifineImportJar")}
+      </div>
+
+      {saveError ? <Notice tone="danger">{saveError}</Notice> : null}
+
+      <section className="vx-settings-group" aria-labelledby="instance-identity-heading">
+        <h2 id="instance-identity-heading">{t("library:workspace.identity")}</h2>
+        <Field label={t("library:instanceName")} htmlFor="instance-name">
+          <input id="instance-name" required maxLength={80} value={name} onChange={(event) => setName(event.target.value)} />
+        </Field>
+        <Field label={t("library:category")} htmlFor="instance-category">
+          <input id="instance-category" maxLength={80} value={category} onChange={(event) => setCategory(event.target.value)} />
+        </Field>
+        <div className="vx-settings-group__row">
+          <span className="vx-settings-group__label">{t("library:workspace.icon")}</span>
+          <div className="vx-settings-icon">
+            <span className="vx-settings-icon__preview" aria-hidden="true">
+              <InstanceIcon instance={{ ...instance, iconPath: iconPath || null }} />
+            </span>
+            <Button type="button" variant="secondary" onClick={() => void run("instance.settings", () => pickLauncherPath("instanceIcon").then((path) => { if (typeof path === "string") setIconPath(path); }))}>
+              {t("library:chooseIcon")}
             </Button>
-          ) : (
-            <Button type="button" variant="secondary" disabled={!canApplyLoader} loading={busy === "instance.loader"} onClick={applyLoaderChange}>
-              {t("library:loaderChange.apply")}
-            </Button>
-          )}
+            {iconPath ? <Button type="button" variant="ghost" onClick={() => setIconPath("")}>{t("library:workspace.reset")}</Button> : null}
+          </div>
         </div>
+        <Field label={t("library:notes")} htmlFor="instance-notes">
+          <textarea id="instance-notes" value={notes} onChange={(event) => setNotes(event.target.value)} rows={3} />
+        </Field>
       </section>
-      <section className="vx-detail-section">
-        <div className="vx-section-heading">
-          <h2>{t("library:runtimeOverrides")}</h2>
-          <Button variant="ghost" onClick={resetRuntime}>{t("library:resetRuntime")}</Button>
+
+      <section className="vx-settings-group" aria-labelledby="instance-runtime-heading">
+        <div className="vx-settings-group__heading">
+          <h2 id="instance-runtime-heading">{t("library:workspace.runtime")}</h2>
+          {badge(memoryCustom)}
+          {reset(memoryCustom, resetMemory)}
         </div>
-        <Segmented semantic="toggle" label={t("settings:memory.mode")} value={memoryMode}
-          options={[
-            { value: "inherit", label: t("settings:memory.inherit") },
-            { value: "auto", label: t("settings:memory.auto") },
-            { value: "manual", label: t("settings:memory.manual") },
-          ]} onChange={setMemoryMode} />
+        {running ? <Notice tone="warning" live="off">{t("library:workspace.stopToEdit")}</Notice> : null}
+        <div className="vx-settings-group__row">
+          <span className="vx-settings-group__label">{t("settings:memory.mode")}</span>
+          <Segmented
+            semantic="toggle"
+            label={t("settings:memory.mode")}
+            value={memoryMode}
+            onChange={(next) => {
+              setMemoryMode(next);
+              if (next === "inherit") {
+                setMaxMemoryMb("");
+                setMinMemoryMb("");
+              }
+            }}
+            options={[
+              { value: "inherit", label: t("library:workspace.useDefault"), disabled: running },
+              { value: "manual", label: t("library:workspace.custom"), disabled: running },
+            ]}
+          />
+        </div>
+        <div className="vx-settings-inline-fields">
+          <Field label={t("library:maxMemory")} htmlFor="instance-memory">
+            <input id="instance-memory" type="number" min={512} max={65536} disabled={running || memoryMode !== "manual"}
+              placeholder={defaultMemory} value={maxMemoryMb}
+              onChange={(event) => setMaxMemoryMb(event.target.value)} />
+          </Field>
+          <Field label={t("settings:memory.initial")} htmlFor="instance-min-memory">
+            <input id="instance-min-memory" type="number" min={256} max={65536} disabled={running || memoryMode !== "manual"}
+              placeholder={memoryPlaceholder(config?.minMemoryMb)} value={minMemoryMb}
+              onChange={(event) => setMinMemoryMb(event.target.value)} />
+          </Field>
+        </div>
         <MemoryOverviewHint instanceId={instance.id} />
-        <div className="vx-form-two-columns">
-          <Field label={t("library:maxMemory")} htmlFor="instance-memory"><input id="instance-memory" type="number" min={512} max={65536} disabled={memoryMode !== "manual"} placeholder={maxMemoryPlaceholder} value={maxMemoryMb} onChange={(event) => setMaxMemoryMb(event.target.value)} /></Field>
-          <Field label={t("settings:memory.initial")} htmlFor="instance-min-memory"><input id="instance-min-memory" type="number" min={256} max={65536} placeholder={inherited(config?.minMemoryMb)} value={minMemoryMb} onChange={(event) => setMinMemoryMb(event.target.value)} /></Field>
-          <Field label={t("library:windowWidth")} htmlFor="instance-width"><input id="instance-width" type="number" min={320} max={16384} placeholder={inherited(config?.screenWidth)} value={screenWidth} onChange={(event) => setScreenWidth(event.target.value)} /></Field>
-          <Field label={t("library:windowHeight")} htmlFor="instance-height"><input id="instance-height" type="number" min={240} max={16384} placeholder={inherited(config?.screenHeight)} value={screenHeight} onChange={(event) => setScreenHeight(event.target.value)} /></Field>
+        <div className="vx-settings-group__heading">
+          <h3>{t("library:preflight.java")}</h3>
+          {badge(javaCustom)}
+          {reset(javaCustom, resetJava)}
         </div>
         <Field label={t("library:javaPath")} htmlFor="instance-java">
           <div className="vx-detail-input-action">
-            <input id="instance-java" placeholder={inherited(config?.javaPath)} value={javaPath} onChange={(event) => setJavaPath(event.target.value)} />
-            <Button variant="secondary" onClick={() => void run("instance.settings", () => pickLauncherPath("java").then((path) => { if (typeof path === "string") setJavaPath(path); }))}>{t("library:chooseJava")}</Button>
+            <input id="instance-java" disabled={running} placeholder={config?.javaPath || t("library:workspace.launcherDefault")} value={javaPath} onChange={(event) => setJavaPath(event.target.value)} />
+            <Button type="button" variant="secondary" disabled={running} onClick={() => void run("instance.settings", () => pickLauncherPath("java").then((path) => { if (typeof path === "string") setJavaPath(path); }))}>{t("library:chooseJava")}</Button>
           </div>
         </Field>
-        <Field label={t("library:jvmArguments")} htmlFor="instance-jvm"><input id="instance-jvm" placeholder={inherited(config?.jvmArguments)} value={jvmArguments} onChange={(event) => setJvmArguments(event.target.value)} /></Field>
+        <Field label={t("library:jvmArguments")} htmlFor="instance-jvm">
+          <input id="instance-jvm" className="vx-mono" disabled={running} placeholder={config?.jvmArguments || t("library:workspace.launcherDefault")} value={jvmArguments} onChange={(event) => setJvmArguments(event.target.value)} />
+        </Field>
+      </section>
+
+      <section className="vx-settings-group" aria-labelledby="instance-window-heading">
+        <div className="vx-settings-group__heading">
+          <h2 id="instance-window-heading">{t("library:workspace.window")}</h2>
+          {badge(windowCustom)}
+          {reset(windowCustom, resetWindow)}
+        </div>
+        <div className="vx-settings-inline-fields">
+          <Field label={t("library:windowWidth")} htmlFor="instance-width">
+            <input id="instance-width" type="number" min={320} max={16384} disabled={running} placeholder={inherited(config?.screenWidth)} value={screenWidth} onChange={(event) => setScreenWidth(event.target.value)} />
+          </Field>
+          <Field label={t("library:windowHeight")} htmlFor="instance-height">
+            <input id="instance-height" type="number" min={240} max={16384} disabled={running} placeholder={inherited(config?.screenHeight)} value={screenHeight} onChange={(event) => setScreenHeight(event.target.value)} />
+          </Field>
+        </div>
+      </section>
+
+      <section className="vx-settings-group" aria-labelledby="instance-launch-heading">
+        <h2 id="instance-launch-heading">{t("library:workspace.launch")}</h2>
+        <div className="vx-settings-group__row">
+          <span className="vx-settings-group__label">{t("library:isolation")}</span>
+          <div className="vx-settings-isolation">
+            <span>{isolated ? t("library:isolatedDirectory") : t("library:sharedDirectory")}</span>
+            {instance.kind === "version" ? (
+              <Button type="button" variant="ghost" size="sm" disabled={running} onClick={() => setIsolationOpen(true)}>{t("library:workspace.change")}</Button>
+            ) : null}
+          </div>
+        </div>
         <Field label={t("settings:proxy.gameMode")} htmlFor="instance-game-proxy">
-          <Select id="instance-game-proxy" aria-label={t("settings:proxy.gameMode")} value={gameProxyMode} onChange={setGameProxyMode}
+          <Select id="instance-game-proxy" aria-label={t("settings:proxy.gameMode")} value={gameProxyMode} onChange={setGameProxyMode} disabled={running}
             options={["default", "system", "off", "launcher"].map((value) => ({ value, label: t(`settings:proxy.gameModes.${value}`) }))} />
         </Field>
       </section>
-      {notice ? <p className="vx-inline-notice">{t(`library:notice.${notice}`)}</p> : null}
-      {/* One right-aligned save action that stays in reach, with discard and an unsaved mark. */}
-      <div className="vx-detail-savebar">
-        <span className="vx-detail-savebar__status" role="status">{dirty ? t("library:unsavedChanges") : ""}</span>
-        <Button variant="ghost" disabled={!dirty} onClick={discard}>{t("library:discardChanges")}</Button>
-        <Button variant="primary" type="submit">{t("common:actions.save")}</Button>
-      </div>
+
+      <section className="vx-settings-group" aria-labelledby="instance-maintenance-heading">
+        <h2 id="instance-maintenance-heading">{t("library:workspace.maintenance")}</h2>
+        <div className="vx-settings-group__row">
+          <span className="vx-settings-group__label">{t("library:loader")}</span>
+          <div className="vx-settings-maintenance">
+            <span>{loaderDisplayName(instance.loader, t)}{instance.loaderVersion ? ` ${instance.loaderVersion}` : ""}</span>
+            <Button type="button" variant="secondary" size="sm" onClick={() => setLoaderOpen((open) => !open)}>{t("library:workspace.changeLoader")}</Button>
+          </div>
+        </div>
+        {loaderOpen ? (
+          <div className="vx-settings-loader">
+            <Segmented semantic="toggle" label={t("library:loader")} value={targetLoader} onChange={setTargetLoader}
+              options={(["vanilla", "fabric", "quilt", "forge", "neoforge", "optifine"] as const).map((value) => ({ value, label: loaderNames[value] }))} />
+            {targetLoader === "optifine" ? <OptifineManualHint /> : null}
+            {targetLoader !== "vanilla" && targetLoader !== "optifine" ? (
+              loaderFailed ? (
+                <div className="vx-action-row">
+                  <span>{t("library:createMetadata.failedLoader", { loader: loaderNames[targetLoader] })}</span>
+                  <Button type="button" size="sm" variant="ghost" onClick={() => retryLoader((n) => n + 1)}>{t("common:actions.retry")}</Button>
+                </div>
+              ) : (
+                <Field label={t("library:loaderVersion")} htmlFor="instance-loader-version">
+                  <Select id="instance-loader-version" aria-label={t("library:loaderVersion")} value={targetLoaderVersion}
+                    onChange={setTargetLoaderVersion} disabled={loaderLoading || loaderVersions.length === 0}
+                    options={loaderVersions.length > 0
+                      ? loaderVersions.map((item) => ({ value: item.id, label: item.id, metadata: item.recommended ? t("library:recommended") : undefined }))
+                      : [{ value: "", label: loaderLoading ? t("common:status.loading") : t("library:noLoaderVersions") }]} />
+                </Field>
+              )
+            ) : null}
+            <div className="vx-action-row">
+              {targetLoader === "optifine" ? (
+                <Button type="button" variant="secondary" disabled={Boolean(busy) || !baseGameVersion} onClick={() => void importOptifine()}>{t("library:optifineImportJar")}</Button>
+              ) : (
+                <Button type="button" variant="secondary" disabled={!canApplyLoader} onClick={() => void changeLoader()}>{t("library:workspace.applyLoader")}</Button>
+              )}
+            </div>
+          </div>
+        ) : null}
+        <div className="vx-settings-maintenance-actions">
+          {onRequestBackup ? <Button type="button" variant="secondary" onClick={() => onRequestBackup?.()}>{t("library:createBackup")}</Button> : null}
+          {onRequestDelete ? <Button type="button" variant="secondary" tone="danger" onClick={() => onRequestDelete?.()}>{t("library:workspace.deleteInstance")}</Button> : null}
+        </div>
+      </section>
+
+      {dirty ? (
+        <div className="vx-settings-savebar vx-detail-savebar">
+          <span className="vx-settings-savebar__status" role="status">{t("library:unsavedChanges")}</span>
+          <Button type="button" variant="ghost" onClick={discard}>{t("library:discardChanges")}</Button>
+          <Button type="submit" variant="primary" disabled={!dirty}>{t("common:actions.save")}</Button>
+        </div>
+      ) : null}
+
+      <Dialog
+        open={isolationOpen}
+        onOpenChange={(open) => { if (!open) setIsolationOpen(false); }}
+        title={t("library:isolationChoiceTitle", { name: instance.name })}
+        description={t("library:isolationExplain", { name: instance.name })}
+        footer={<>
+          <Button type="button" variant="ghost" onClick={() => setIsolationOpen(false)}>{t("common:actions.cancel")}</Button>
+          <Button type="button" variant="secondary" onClick={() => void switchIsolation("isolated-empty")}>{t("library:isolationChoiceEmpty")}</Button>
+          <Button type="button" variant="primary" onClick={() => void switchIsolation("isolated")}>{t("library:isolationChoiceCopy")}</Button>
+        </>}
+      >
+        <div className="vx-action-row">
+          <Button type="button" variant="ghost" onClick={() => void switchIsolation("shared")}>{t("library:sharedDirectory")}</Button>
+        </div>
+      </Dialog>
     </form>
   );
 }

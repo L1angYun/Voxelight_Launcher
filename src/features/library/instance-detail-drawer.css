@@ -11,8 +11,6 @@
   .vx-library-stage[data-drawer-recessed="true"] {
     transform: scale(.97);
   }
-  /* The list has room for a card outline. The grid uses the strip cue,
-     since the drawer can hide every column except the first. */
   .vx-library-stage[data-drawer-recessed="true"] .vx-lattice-frame {
     visibility: hidden;
   }
@@ -129,7 +127,6 @@
     transform: translateX(0);
     transition: transform var(--duration-slow) var(--ease-out);
   }
-  /* The drawer takes focus only to hold it; its heading shows the ring. */
   .vx-detail-drawer:focus {
     outline: none;
     --focus-halo-active: var(--shadow-none);
@@ -156,13 +153,8 @@
     }
   }
 
-  /* The fluted band lies over the top of the scrolling content, so content
-     passes under the ribs instead of being cut at the drawer's edge. */
-  .vx-detail-drawer > .vx-fluted-band {
-    z-index: 2;
-    border-radius: var(--radius-lg) 0 0 0;
-  }
-
+  /* The scroll container's scrollbar overlays the sheet, so the inner width
+     stays 989 / 728 instead of losing a scrollbar gutter. */
   .vx-detail-drawer__scroll {
     position: relative;
     z-index: 1;
@@ -170,7 +162,11 @@
     min-height: 0;
     overflow-y: auto;
     overflow-x: hidden;
-    scrollbar-gutter: stable;
+    scrollbar-width: none;
+  }
+  .vx-detail-drawer__scroll::-webkit-scrollbar {
+    width: 0;
+    height: 0;
   }
 
   .vx-detail-drawer__body {
@@ -178,61 +174,8 @@
   }
 
   /* Avoid competing drill-in animations inside the already sliding drawer. */
-  .vx-detail-drawer :is(.vx-detail-header > :not(.vx-detail-header__identity), .vx-detail-header__identity > div, .vx-detail-layout) {
+  .vx-detail-drawer :is(.vx-detail-header > :not(.vx-detail-header__identity), .vx-detail-header__identity > div, .vx-detail-content) {
     animation: none;
-  }
-  .vx-detail-drawer .vx-detail-workspace {
-    transition: none;
-  }
-
-  .vx-detail-page--drawer {
-    width: 100%;
-    max-width: none;
-    margin: 0;
-    padding: 0 var(--space-5) var(--space-7);
-  }
-  /* The header stays at the top of the drawer while its content scrolls, so
-     Back, the instance switcher and Launch stay in reach on long tabs. */
-  .vx-detail-page--drawer > .vx-detail-header {
-    position: sticky;
-    top: 0;
-    z-index: 2;
-    align-items: center;
-    gap: var(--space-3) var(--space-4);
-    margin: 0 calc(var(--space-5) * -1) var(--space-5);
-    padding: var(--space-5) var(--space-5) var(--space-4);
-    border-bottom: 1px solid transparent;
-    background: var(--surface-panel);
-    animation: none;
-  }
-  @supports (animation-timeline: scroll()) {
-    @keyframes vx-detail-drawer-header-edge {
-      to { border-bottom-color: var(--border-subtle); }
-    }
-    .vx-detail-page--drawer > .vx-detail-header {
-      animation: vx-detail-drawer-header-edge linear both;
-      animation-timeline: scroll(nearest block);
-      animation-range: 0px var(--space-4);
-    }
-  }
-  .vx-detail-page--drawer .vx-detail-header__identity {
-    flex: 1 1 0;
-    min-width: 0;
-  }
-  .vx-detail-page--drawer .vx-detail-header__identity h1 {
-    display: -webkit-box;
-    overflow: hidden;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    line-clamp: 2;
-    overflow-wrap: anywhere;
-    width: fit-content;
-  }
-  .vx-detail-header__actions {
-    display: flex;
-    flex: none;
-    align-items: center;
-    gap: var(--space-3);
   }
 
   .vx-detail-drawer__switcher {
@@ -255,55 +198,12 @@
     white-space: nowrap;
   }
 
-  .vx-detail-drawer .vx-detail-layout.vx-workspace {
-    grid-template-columns: var(--field-width-md) minmax(0, 1fr);
-    gap: var(--space-5);
-  }
-  .vx-detail-drawer .vx-detail-layout[data-tab-orientation="horizontal"] {
-    grid-template-columns: minmax(0, 1fr);
-    gap: var(--space-4);
-  }
-  .vx-detail-drawer .vx-detail-layout[data-tab-orientation="horizontal"] .vx-detail-selection {
-    flex-direction: row;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--space-1);
-  }
-  .vx-detail-drawer .vx-detail-layout[data-tab-orientation="horizontal"] .vx-detail-selection > button {
-    flex: 1 1 auto;
-    justify-content: center;
-    min-height: var(--control-md);
-    padding: 0 var(--space-3);
-  }
-
-  @media (max-width: 1179px) {
-    .vx-detail-drawer-layer {
-      --vx-drawer-width: clamp(580px, 66vw, 760px);
-    }
-    /* Narrow drawer: the title keeps the first row to itself and the
-       switcher, Launch and More sit on a second row at the end. */
-    .vx-detail-page--drawer .vx-detail-header__identity h1 {
-      font: var(--type-title);
-    }
-    .vx-detail-page--drawer .vx-detail-header__actions {
-      flex: 1 0 100%;
-      justify-content: flex-end;
-    }
-  }
-
   @media (max-width: 760px) {
     .vx-detail-drawer-layer {
       --vx-drawer-width: calc(100vw - var(--space-5));
     }
     .vx-detail-drawer__cue {
       display: none;
-    }
-    .vx-detail-page--drawer {
-      padding: 0 var(--space-4) var(--space-6);
-    }
-    .vx-detail-page--drawer > .vx-detail-header {
-      margin-inline: calc(var(--space-4) * -1);
-      padding: var(--space-4);
     }
   }
 }
@@ -346,12 +246,6 @@
   [data-high-contrast="true"] .vx-detail-drawer__scrim {
     background: var(--scrim-strong);
   }
-  [data-high-contrast="true"] .vx-detail-page--drawer > .vx-detail-header,
-  [data-reduced-transparency="true"] .vx-detail-page--drawer > .vx-detail-header {
-    background: var(--surface-overlay);
-    border-bottom-color: var(--border-strong);
-    animation: none;
-  }
   [data-reduced-transparency="true"] .vx-detail-drawer {
     background: var(--surface-overlay);
   }
@@ -376,9 +270,6 @@
       background: var(--surface-overlay);
       transform: none;
     }
-    .vx-detail-page--drawer > .vx-detail-header {
-      background: var(--surface-overlay);
-    }
     .vx-detail-drawer__scrim {
       background: var(--scrim-strong);
     }
@@ -402,11 +293,6 @@
       background: Canvas;
       box-shadow: none;
       transform: none;
-    }
-    .vx-detail-page--drawer > .vx-detail-header {
-      background: Canvas;
-      border-bottom-color: CanvasText;
-      animation: none;
     }
     .vx-detail-drawer__scrim {
       background: Canvas;

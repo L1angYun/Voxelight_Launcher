@@ -1,11 +1,8 @@
 @layer primitives {
 .vx-preflight {
   display: grid;
-  gap: var(--space-2);
-  padding: var(--space-3);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
-  background: var(--surface-sunken);
+  gap: var(--space-3);
+  min-inline-size: 0;
 }
 
 .vx-preflight__header {
@@ -17,15 +14,14 @@
 
 .vx-preflight__title {
   margin: 0;
-  color: var(--text-secondary);
-  font: var(--type-meta);
-  font-weight: var(--weight-strong);
+  color: var(--text-primary);
+  font: var(--type-section);
 }
 
 .vx-preflight__list {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
-  gap: var(--space-2);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2) var(--space-4);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -35,32 +31,13 @@
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  min-width: 0;
-  padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
-  background: var(--surface-card);
-}
-
-.vx-preflight__pip {
-  flex: none;
-  width: var(--space-2);
-  height: var(--space-2);
-  border-radius: var(--radius-sm);
-  background: var(--success);
-}
-
-.vx-preflight__pip[data-status="warn"] {
-  background: var(--warning);
-}
-
-.vx-preflight__pip[data-status="error"] {
-  background: var(--danger);
+  min-inline-size: 0;
+  min-block-size: var(--row-sm);
 }
 
 .vx-preflight__copy {
   display: grid;
-  min-width: 0;
+  min-inline-size: 0;
 }
 
 .vx-preflight__label {
@@ -69,19 +46,22 @@
 }
 
 .vx-preflight__detail {
-  overflow: hidden;
   color: var(--text-primary);
   font: var(--type-meta);
   font-variant-numeric: tabular-nums;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+}
+
+.vx-preflight__fix {
+  flex: none;
+  margin-inline-start: auto;
 }
 }
 
 @layer overrides {
 @media (forced-colors: active) {
-.vx-preflight__pip {
-  border: 1px solid CanvasText;
+.vx-preflight__fix {
+  border-color: ButtonBorder;
 }
 }
 }

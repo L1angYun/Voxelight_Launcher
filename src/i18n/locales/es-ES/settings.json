@@ -5,7 +5,6 @@
     "mode": "Asignación de memoria",
     "auto": "Memoria automática",
     "manual": "Memoria manual",
-    "inherit": "Usar modo de memoria global",
     "overview": "RAM del sistema: {{total}} GiB; disponible: {{available}} GiB; recomendada: {{recommended}} MB (suponiendo Java de 64 bits).",
     "refresh": "Actualizar memoria"
   },

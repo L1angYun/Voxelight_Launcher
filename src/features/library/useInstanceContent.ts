@@ -445,13 +445,436 @@ export function useResourceManager(versionId: string, instanceId?: string) {
   };
 }
 
+export type WorkspaceResourceKind = ResourceKind | "all";
+
+const WORKSPACE_KINDS: readonly ResourceKind[] = ["mod", "resourcepack", "shader"];
+
+/** One history entry is one transaction; loading three folders may return it more than once. */
+function uniqueHistory(entries: readonly ResourceHistory[]): ResourceHistory[] {
+  const unique = new Map<string, ResourceHistory>();
+  for (const entry of entries) {
+    // Keep the first occurrence: the folder reads resolve in a fixed order, so
+    // the surviving entry has a stable resource type for recovery instead of
+    // whichever folder happened to be listed last.
+    if (!unique.has(entry.updateId)) unique.set(entry.updateId, entry);
+  }
+  return [...unique.values()];
+}
+
+/** One stable key across folders: the same file name can exist in two of them. */
+export function workspaceFileKey(file: LocalResource): string {
+  return `${file.kind ?? "resourcepack"}:${file.fileName}`;
+}
+
+/**
+ * The Content tab's data: it loads the three resource folders together so the
+ * type filter can show real counts and "All" is a real list, not a promise.
+ * Commands stay per folder because the backend owns `.disabled` renames.
+ */
+export function useWorkspaceContent(versionId: string, instanceId?: string) {
+  const confirm = useConfirm();
+  const [kind, setKindState] = useState<WorkspaceResourceKind>("all");
+  const [view, setView] = useState<ResourceView>("files");
+  const [files, setFiles] = useState<LocalResource[]>([]);
+  const [selectedKeys, setSelectedKeys] = useState<ReadonlySet<string>>(() => new Set());
+  const [updates, setUpdates] = useState<ResourceUpdate[] | null>(null);
+  const [history, setHistory] = useState<ResourceHistory[] | null>(null);
+  const [curseforgeSkipped, setCurseforgeSkipped] = useState(false);
+  const [curseforgeFailed, setCurseforgeFailed] = useState(false);
+  const [checkingUpdates, setCheckingUpdates] = useState(false);
+  const [busy, setBusy] = useState(versionId && desktop ? "files" : "");
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [noticeParams, setNoticeParams] = useState<Record<string, unknown> | undefined>(undefined);
+  const generation = useRef(0);
+
+  const readAllFiles = useCallback(async (): Promise<LocalResource[]> => {
+    const lists = await Promise.all(WORKSPACE_KINDS.map(async (resourceType) => {
+      const result = await command<LocalResource[]>("list_local_resources", { versionId, instanceId, resourceType });
+      return (Array.isArray(result) ? result : []).map((file) => ({ ...file, kind: resourceType }));
+    }));
+    return lists.flat();
+  }, [instanceId, versionId]);
+
+  const loadAll = useCallback(async (): Promise<LocalResource[] | null> => {
+    if (!versionId || !desktop) return null;
+    const request = ++generation.current;
+    setBusy("files");
+    setError("");
+    try {
+      const next = await readAllFiles();
+      if (request === generation.current) setFiles(next);
+      return request === generation.current ? next : null;
+    } catch (cause) {
+      if (request === generation.current) setError(normalizeError(cause).code);
+      return null;
+    } finally {
+      if (request === generation.current) setBusy("");
+    }
+  }, [readAllFiles, versionId]);
+
+  useEffect(() => {
+    ++generation.current;
+    setView("files");
+    setFiles([]);
+    setSelectedKeys(new Set());
+    setUpdates(null);
+    setHistory(null);
+    setCurseforgeSkipped(false);
+    setCurseforgeFailed(false);
+    setCheckingUpdates(false);
+    setError("");
+    setNotice("");
+    setNoticeParams(undefined);
+    if (versionId && desktop) void loadAll();
+    return () => { ++generation.current; };
+  }, [loadAll, versionId]);
+
+  const setKind = useCallback((next: WorkspaceResourceKind) => {
+    setSelectedKeys(new Set());
+    setKindState(next);
+  }, []);
+
+  const selectedFiles = files.filter((file) => selectedKeys.has(workspaceFileKey(file)));
+
+  const selectFile = useCallback((file: LocalResource, selected: boolean) => {
+    const key = workspaceFileKey(file);
+    setSelectedKeys((previous) => {
+      const next = new Set(previous);
+      if (selected) next.add(key);
+      else next.delete(key);
+      return next;
+    });
+  }, []);
+
+  const selectVisible = useCallback((visible: readonly LocalResource[], selected: boolean) => {
+    setSelectedKeys((previous) => {
+      const next = new Set(previous);
+      for (const file of visible) {
+        const key = workspaceFileKey(file);
+        if (selected) next.add(key);
+        else next.delete(key);
+      }
+      return next;
+    });
+  }, []);
+
+  const clearSelection = useCallback(() => setSelectedKeys(new Set()), []);
+
+  const toggle = useCallback(async (file: LocalResource) => {
+    if (!desktop || busy) return;
+    const resourceType = file.kind ?? "resourcepack";
+    const request = ++generation.current;
+    setBusy(`toggle:${file.fileName}`);
+    setError("");
+    setNotice("");
+    try {
+      await command("toggle_resource", { versionId, instanceId, resourceType, fileName: file.fileName });
+      if (request !== generation.current) return;
+      const renamed = file.enabled
+        ? `${file.fileName}.disabled`
+        : file.fileName.replace(/\.disabled$/, "");
+      setSelectedKeys((previous) => {
+        const from = workspaceFileKey(file);
+        if (!previous.has(from)) return previous;
+        const next = new Set(previous);
+        next.delete(from);
+        next.add(`${resourceType}:${renamed}`);
+        return next;
+      });
+      setNoticeParams(undefined);
+      setNotice("resourceToggled");
+      await loadAll();
+    } catch (cause) {
+      if (request === generation.current) setError(normalizeError(cause).code);
+    } finally {
+      if (request === generation.current) setBusy("");
+    }
+  }, [busy, instanceId, loadAll, versionId]);
+
+  const toggleMany = useCallback(async (targets: LocalResource[], enabled: boolean) => {
+    if (!desktop || busy) return;
+    const pending = targets.filter((file) => file.enabled !== enabled);
+    if (!pending.length) return;
+    const request = ++generation.current;
+    setBusy("toggle:batch");
+    setError("");
+    setNotice("");
+    try {
+      for (const range of pending) {
+        await command("toggle_resource", {
+          versionId,
+          instanceId,
+          resourceType: range.kind ?? "resourcepack",
+          fileName: range.fileName,
+        });
+      }
+      const renames = new Map(pending.map((file) => {
+        const renamed = enabled
+          ? file.fileName.replace(/\.disabled$/, "")
+          : file.fileName.endsWith(".disabled") ? file.fileName : `${file.fileName}.disabled`;
+        return [workspaceFileKey(file), `${file.kind ?? "resourcepack"}:${renamed}`];
+      }));
+      setNotice("resourceToggled");
+      const nextFiles = await loadAll();
+      if (!nextFiles) return;
+      // The backend owns the `.disabled` rename, so move the selection to a
+      // renamed file only when the refreshed folder actually contains it.
+      // Guessing the name would strand the selection and hide the batch tray
+      // when a command leaves the file name unchanged.
+      const present = new Set(nextFiles.map(workspaceFileKey));
+      setSelectedKeys((previous) => {
+        let changed = false;
+        const next = new Set<string>();
+        for (const key of previous) {
+          if (present.has(key)) {
+            next.add(key);
+            continue;
+          }
+          const renamed = renames.get(key);
+          if (renamed && present.has(renamed)) {
+            next.add(renamed);
+          }
+          changed = true;
+        }
+        return changed ? next : previous;
+      });
+    } catch (cause) {
+      if (request === generation.current) setError(normalizeError(cause).code);
+    } finally {
+      if (request === generation.current) setBusy("");
+    }
+  }, [busy, instanceId, loadAll, versionId]);
+
+  const deleteMany = useCallback(async (targets: LocalResource[], confirmation: string) => {
+    if (!desktop || busy || !targets.length || !await confirm(confirmation, { tone: "danger" })) return false;
+    const request = ++generation.current;
+    setBusy("delete:batch");
+    setError("");
+    setNotice("");
+    const byKind = new Map<ResourceKind, string[]>();
+    for (const file of targets) {
+      const resourceType = file.kind ?? "resourcepack";
+      byKind.set(resourceType, [...(byKind.get(resourceType) ?? []), file.fileName]);
+    }
+    try {
+      let deleted = 0;
+      for (const [resourceType, fileNames] of byKind) {
+        const result = await command<{ deleted: string[] }>("delete_local_resources", {
+          versionId, instanceId, resourceType, fileNames,
+        });
+        deleted += result?.deleted?.length ?? 0;
+      }
+      if (request !== generation.current) return true;
+      const removed = new Set(targets.map(workspaceFileKey));
+      setSelectedKeys((previous) => new Set([...previous].filter((key) => !removed.has(key))));
+      setUpdates(null);
+      setCurseforgeSkipped(false);
+      setCurseforgeFailed(false);
+      setNoticeParams({ count: deleted });
+      setNotice("resourceDeleted");
+      await loadAll();
+      return true;
+    } catch (cause) {
+      if (request === generation.current) {
+        setError(normalizeError(cause).code);
+        // Keep the error visible; refresh the list best-effort after a failed delete.
+        try {
+          const nextFiles = await readAllFiles();
+          if (request === generation.current) setFiles(nextFiles);
+        } catch {
+          // The deletion error is the useful message.
+        }
+      }
+      return false;
+    } finally {
+      if (request === generation.current) setBusy("");
+    }
+  }, [busy, confirm, instanceId, loadAll, readAllFiles, versionId]);
+
+  const checkUpdates = useCallback(async () => {
+    if (!versionId || !desktop || checkingUpdates) return;
+    setView("updates");
+    setUpdates(null);
+    setCurseforgeSkipped(false);
+    setCurseforgeFailed(false);
+    setCheckingUpdates(true);
+    setBusy("updates");
+    setError("");
+    setNotice("");
+    try {
+      const results = await Promise.all(WORKSPACE_KINDS.map(async (resourceType) => {
+        const result = await command<ResourceUpdateCheck>("check_resource_updates", { versionId, instanceId, resourceType });
+        return { resourceType, result };
+      }));
+      setUpdates(results.flatMap(({ resourceType, result }) =>
+        (result?.updates ?? []).map((update) => ({ ...update, kind: resourceType }))));
+      setCurseforgeSkipped(results.some(({ result }) => Boolean(result?.curseforgeSkipped)));
+      setCurseforgeFailed(results.some(({ result }) => Boolean(result?.curseforgeError)));
+    } catch (cause) {
+      setUpdates(null);
+      setError(normalizeError(cause).code);
+    } finally {
+      setCheckingUpdates(false);
+      setBusy("");
+    }
+  }, [checkingUpdates, instanceId, versionId]);
+
+  const showHistory = useCallback(async () => {
+    if (!versionId || !desktop) return;
+    setView("history");
+    setHistory(null);
+    setBusy("history");
+    setError("");
+    setNotice("");
+    try {
+      const lists = await Promise.all(WORKSPACE_KINDS.map(async (resourceType) => {
+        const result = await command<ResourceHistory[]>("list_resource_update_history", { versionId, instanceId, resourceType });
+        return (Array.isArray(result) ? result : []).map((entry) => ({ ...entry, kind: resourceType }));
+      }));
+      setHistory(uniqueHistory(lists.flat()));
+    } catch (cause) {
+      setHistory(null);
+      setError(normalizeError(cause).code);
+    } finally {
+      setBusy("");
+    }
+  }, [instanceId, versionId]);
+
+  const rollback = useCallback(async (entry: ResourceHistory, confirmation = entry.name) => {
+    if (!desktop || busy || entry.canRecover || entry.status !== "committed"
+      || !await confirm(confirmation, { tone: "danger" })) return;
+    const resourceType = entry.kind ?? "resourcepack";
+    setBusy(`rollback:${entry.updateId}`);
+    setError("");
+    setNotice("");
+    try {
+      const result = await command<RollbackResult>("rollback_resource_update", {
+        versionId, instanceId, resourceType, updateId: entry.updateId,
+      });
+      setHistory((previous) => previous?.map((item) => item.updateId === result.updateId && item.kind === entry.kind
+        ? { ...item, status: result.status } : item) ?? previous);
+      setUpdates(null);
+      setCurseforgeSkipped(false);
+      setCurseforgeFailed(false);
+      setNotice("resourceRolledBack");
+      await loadAll();
+    } catch (cause) {
+      setError(normalizeError(cause).code);
+    } finally {
+      setBusy("");
+    }
+  }, [busy, confirm, instanceId, loadAll, versionId]);
+
+  const recover = useCallback(async (entry: ResourceHistory, confirmation: string) => {
+    if (!desktop || busy || !entry.canRecover || !await confirm(confirmation)) return;
+    const resourceType = entry.kind ?? "resourcepack";
+    setBusy(`recover:${entry.updateId}`);
+    setError("");
+    setNotice("");
+    try {
+      await command("recover_resource_update", {
+        versionId, instanceId, resourceType, updateId: entry.updateId,
+      });
+      setUpdates(null);
+      setCurseforgeSkipped(false);
+      setCurseforgeFailed(false);
+      setNotice("resourceRecovered");
+      const lists = await Promise.all(WORKSPACE_KINDS.map(async (kindOfFolder) => {
+        const entries = await command<ResourceHistory[]>("list_resource_update_history", {
+          versionId, instanceId, resourceType: kindOfFolder,
+        });
+        return (Array.isArray(entries) ? entries : []).map((item) => ({ ...item, kind: kindOfFolder }));
+      }));
+      setHistory(uniqueHistory(lists.flat()));
+      await loadAll();
+    } catch (cause) {
+      setError(normalizeError(cause).code);
+    } finally {
+      setBusy("");
+    }
+  }, [busy, confirm, instanceId, loadAll, versionId]);
+
+  const applyUpdate = useCallback(async (update: ResourceUpdate) => {
+    if (!desktop || update.manualOnly) return;
+    const resourceType = update.kind ?? (kind === "all" ? "mod" : kind);
+    setBusy(`update:${update.fileName}`);
+    setError("");
+    setNotice("");
+    const key = (item: ResourceUpdate) => `${item.kind ?? resourceType}:${item.fileName}`;
+    try {
+      await command("update_resource", {
+        versionId,
+        instanceId,
+        resourceType,
+        fileName: update.fileName,
+        newVersionId: update.newVersionId,
+        source: update.source,
+        newFileId: update.newFileId ?? null,
+      });
+      setUpdates((previous) => previous?.filter((item) => key(item) !== key(update)) ?? previous);
+      setNotice("resourceUpdated");
+      const nextFiles = await loadAll();
+      if (!nextFiles) {
+        // The update happened but the folder could not be read again: nothing
+        // listed from before it is shown as still there.
+        setUpdates(null);
+        setFiles([]);
+        setCurseforgeSkipped(false);
+        setCurseforgeFailed(false);
+        return;
+      }
+      setUpdates((previous) => previous?.filter((item) => nextFiles.some((file) =>
+        file.fileName === item.fileName && (file.kind ?? resourceType) === (item.kind ?? resourceType))) ?? previous);
+    } catch (cause) {
+      setError(normalizeError(cause).code);
+    } finally {
+      setBusy("");
+    }
+  }, [instanceId, kind, loadAll, versionId]);
+
+  const importPaths = useCallback(async (paths: string[], targetKind?: ResourceKind) => {
+    if (!desktop || !paths.length) return;
+    const effectiveKind = targetKind ?? (kind === "all" ? "mod" : kind);
+    setBusy("import");
+    setError("");
+    setNotice("");
+    setNoticeParams(undefined);
+    try {
+      await command("import_local_resources", { versionId, instanceId, resourceType: effectiveKind, paths });
+      setNotice("resourceImported");
+      await loadAll();
+    } catch (cause) {
+      setError(normalizeError(cause).code);
+    } finally {
+      setBusy("");
+    }
+  }, [instanceId, kind, loadAll, versionId]);
+
+  const importFiles = useCallback(async () => {
+    if (!desktop || busy) return;
+    let paths: string[] | null = null;
+    try { paths = await pickLauncherPaths("localResources"); }
+    catch (cause) { setError(normalizeError(cause).code); return; }
+    if (!paths?.length) return;
+    await importPaths(paths);
+  }, [busy, importPaths]);
+
+  return {
+    kind, setKind, view, setView, files, updates, history, curseforgeSkipped, curseforgeFailed, checkingUpdates,
+    busy, error, notice, noticeParams, selectedFiles, selectedKeys, selectFile, selectVisible,
+    clearSelection, refresh: loadAll, toggle, toggleMany, deleteMany, checkUpdates, showHistory,
+    rollback, recover, applyUpdate, importFiles, importPaths,
+  };
+}
+
 export function useWorlds(versionId: string, instanceId?: string) {
   const { t } = useTranslation();
   const [worlds, setWorlds] = useState<World[]>([]);
   const [screenshots, setScreenshots] = useState<Screenshot[]>([]);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [worldName, setWorldName] = useState("");
-  const [busy, setBusy] = useState("");
+  const [busy, setBusy] = useState(versionId && desktop ? "worlds" : "");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const generation = useRef(0);

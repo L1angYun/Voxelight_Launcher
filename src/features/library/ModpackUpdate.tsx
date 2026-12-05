@@ -5,6 +5,8 @@ import { normalizeError } from "../../lib/errors";
 import { Button } from "../../components/ui/Button";
 import { useConfirm } from "../../components/ui/ConfirmDialog";
 import { ExternalLink } from "../../components/ui/ExternalLink";
+import { Notice } from "../../components/ui/Notice";
+import { SectionHeading } from "../../components/ui/SectionHeading";
 import { Select } from "../../components/ui/Select";
 import type { ModpackUpdateCheck, PackConflictReason, PackUpdatePlan, PackUpdateResult } from "./types";
 import { errorText, sizeText } from "./utils";
@@ -58,8 +60,8 @@ export function ModpackUpdate({
     try {
       const result = await command<ModpackUpdateCheck>("check_modpack_update", { instanceId: instance.id });
       setCheck(result);
-      setSelectedVersionId(result.newer[0]?.id ?? "");
-      setIncludeOptional(result.includeOptional);
+      setSelectedVersionId(result?.newer?.[0]?.id ?? "");
+      setIncludeOptional(Boolean(result?.includeOptional));
     } catch (fault) {
       setCheck(null);
       const failure = normalizeError(fault);
@@ -162,196 +164,186 @@ export function ModpackUpdate({
     : [];
 
   return (
-    <section className="vx-detail-section">
-      {/* Most instances are not modpacks, so before a check the section is one
-          heading row and one muted line; nothing is requested until asked. */}
-      <div className="vx-section-heading">
-        <h2>{t("library:modpackUpdate.title")}</h2>
-        <Button variant="secondary" onClick={() => void checkForUpdate()} disabled={busy}>
-          {t("library:modpackUpdate.check")}
-        </Button>
-      </div>
-      {!check && !error && !appliedVersion ? <p className="vx-modpack-update__hint">{t("library:modpackUpdate.onlyModpacks")}</p> : null}
-      {error ? <p role="alert">{error}</p> : null}
+    <section className="vx-detail-section vx-modpack">
+      <SectionHeading
+        title={t("library:modpackUpdate.title")}
+        actions={<Button variant="secondary" onClick={() => void checkForUpdate()} disabled={busy}>{t("library:checkUpdates")}</Button>}
+      />
+      {!check && !error ? <p className="vx-modpack__hint">{t("library:workspace.modpackUnknown")}</p> : null}
+      {error ? (
+        <Notice
+          tone="danger"
+          actions={<Button variant="secondary" size="sm" onClick={() => void checkForUpdate()}>{t("common:actions.retry")}</Button>}
+        >
+          {error}
+        </Notice>
+      ) : null}
       {appliedVersion ? (
-        <p className="vx-inline-notice" role="status">
+        <Notice tone="success" live="status">
           {t("library:modpackUpdate.applied", { version: appliedVersion })}
-        </p>
+        </Notice>
       ) : null}
       {appliedVersion && keptDirectory ? (
-        <p className="vx-inline-notice">
-          {t("library:modpackUpdate.previousKept")} <span className="vx-path">{keptDirectory}</span>
-        </p>
+        <p className="vx-modpack__hint">{t("library:modpackUpdate.previousKept")} <span className="vx-path">{keptDirectory}</span></p>
       ) : null}
-      {check ? (
-        !check.managed ? (
-          <p className="vx-inline-notice">{t(unmanagedReasonKey[check.reason ?? "invalidLock"])}</p>
-        ) : check.newer.length === 0 ? (
-          <>
-            <p>{t("library:modpackUpdate.upToDate", { version: currentVersion })}</p>
-            {check.currentMissing ? (
-              <p className="vx-inline-notice">{t("library:modpackUpdate.currentMissing")}</p>
-            ) : null}
-          </>
-        ) : (
-          <div className="vx-detail-stack">
-            {check.currentMissing ? (
-              <p className="vx-inline-notice">{t("library:modpackUpdate.currentMissingChoose")}</p>
-            ) : null}
-            <div className="vx-action-row">
-              <Select
-                aria-label={t("library:modpackUpdate.versionToInstall")}
-                value={selectedVersionId}
-                onChange={(value) => {
-                  setSelectedVersionId(value);
-                  setPlan(null);
-                  setChoices({});
-                  setRegenerated(false);
-                }}
-                disabled={busy}
-                options={check.newer.map((version) => ({
-                  value: version.id,
-                  label: version.versionNumber,
-                  metadata: formatDate(version.datePublished, i18n.language),
-                }))}
-              />
-              <Button
-                variant="secondary"
-                disabled={busy || !selectedVersionId}
-                onClick={() => void loadPlan(selectedVersionId, includeOptional, false)}
-              >
-                {t("library:modpackUpdate.showPlan")}
-              </Button>
+      {check && !check.managed ? (
+        <p className="vx-modpack__hint">{t(unmanagedReasonKey[check.reason ?? "invalidLock"])}</p>
+      ) : null}
+      {check?.managed ? (
+        <div className="vx-card vx-modpack__card">
+          <div className="vx-modpack__head">
+            <div>
+              <strong>{t("library:workspace.modpackVersion", { version: currentVersion })}</strong>
+              <small>{t("library:modpackUpdate.title")}</small>
             </div>
-            <div className="vx-check-grid">
-              <label>
-                <input
-                  type="checkbox"
-                  checked={includeOptional}
-                  disabled={busy}
-                  onChange={(event) => {
-                    setIncludeOptional(event.target.checked);
+            {check.newer.length ? (
+              <span className="vx-modpack__badge">{t("library:workspace.updateAvailable", { count: check.newer.length })}</span>
+            ) : null}
+          </div>
+          {check.newer.length === 0 ? (
+            <p>{t("library:modpackUpdate.upToDate", { version: currentVersion })}</p>
+          ) : (
+            <div className="vx-modpack__update">
+              {check.currentMissing ? <p className="vx-modpack__hint">{t("library:modpackUpdate.currentMissingChoose")}</p> : null}
+              <div className="vx-action-row">
+                <Select
+                  aria-label={t("library:modpackUpdate.versionToInstall")}
+                  value={selectedVersionId}
+                  onChange={(value) => {
+                    setSelectedVersionId(value);
                     setPlan(null);
                     setChoices({});
                     setRegenerated(false);
                   }}
-                />{" "}
-                {t("library:modpackUpdate.includeOptional")}
-              </label>
-            </div>
-            {plan ? (
-              <div className="vx-detail-stack" data-update-plan>
-                <h3>{t("library:modpackUpdate.plan.title")}</h3>
-                {regenerated ? (
-                  <p className="vx-inline-notice" role="status">
-                    {t("library:modpackUpdate.plan.regenerated")}
-                  </p>
-                ) : null}
-                <p>{t("library:modpackUpdate.plan.fromTo", { from: plan.from.versionNumber, to: plan.to.versionNumber })}</p>
-                <p>
-                  {t("library:modpackUpdate.plan.counts", {
-                    added: plan.add,
-                    replaced: plan.replace,
-                    removed: plan.remove,
-                    unchanged: plan.unchanged,
-                  })}
-                </p>
-                <p>{t("library:modpackUpdate.plan.downloadSize", { size: sizeText(plan.downloadBytes, i18n.language) })}</p>
-                {manual.length ? (
-                  <div className="vx-inline-notice" role="status">
-                    <p>{t("library:modpackUpdate.plan.manual")}</p>
-                    <ul>
-                      {manual.map((entry) => (
-                        <li className="vx-path" key={entry.path}>
-                          <span>{entry.target}</span>{" "}
-                          <ExternalLink url={entry.projectUrl}>{t("library:manualDownload")}</ExternalLink>
-                          {entry.conflict ? <>{" "}<span>{t("library:modpackUpdate.plan.manualIfChosen")}</span></> : null}
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                ) : null}
-                {dependencyChange ? (
-                  <div>
-                    <p>{t("library:modpackUpdate.plan.dependencyChange")}</p>
-                    <ul>
-                      {dependencyEntries.map((entry) => (
-                        <li key={entry.key}>
-                          {t("library:modpackUpdate.plan.dependencyEntry", {
-                            key: entry.key,
-                            from: entry.from ?? "—",
-                            to: entry.to ?? "—",
-                          })}
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                ) : null}
-                {plan.droppedIntents.length ? (
-                  <div className="vx-inline-notice" role="status">
-                    <p>{t("library:modpackUpdate.plan.droppedIntents")}</p>
-                    <ul>
-                      {plan.droppedIntents.map((path) => (
-                        <li className="vx-path" key={path}>{path}</li>
-                      ))}
-                    </ul>
-                  </div>
-                ) : null}
-                {plan.kept.length ? (
-                  <div className="vx-inline-notice" role="status">
-                    <p>{t("library:modpackUpdate.plan.kept")}</p>
-                    <ul>
-                      {plan.kept.map((path) => (
-                        <li className="vx-path" key={path}>{path}</li>
-                      ))}
-                    </ul>
-                  </div>
-                ) : null}
-                {plan.optionalRemoved.length ? (
-                  <div className="vx-inline-notice" role="status">
-                    <p>{t("library:modpackUpdate.plan.optionalRemoved")}</p>
-                    <ul>
-                      {plan.optionalRemoved.map((path) => (
-                        <li className="vx-path" key={path}>{path}</li>
-                      ))}
-                    </ul>
-                  </div>
-                ) : null}
-                <p>{t("library:modpackUpdate.plan.skipped", { count: plan.skipped.length })}</p>
-                {plan.conflicts.length ? (
-                  <div>
-                    <p>{t("library:modpackUpdate.plan.conflicts")}</p>
-                    <p>{t("library:modpackUpdate.plan.conflictHint")}</p>
-                    <ul>
-                      {plan.conflicts.map((conflict) => (
-                        <li className="vx-path" key={conflict.path}>
-                          <span>{conflict.path}</span>{" "}
-                          <span>{t(conflictReasonKey[conflict.reason])}</span>{" "}
-                          <label>
-                            <input
-                              type="checkbox"
-                              data-conflict-path={conflict.path}
-                              checked={choices[conflict.path] === true}
-                              disabled={busy}
-                              onChange={(event) => setChoices((previous) => ({
-                                ...previous,
-                                [conflict.path]: event.target.checked,
-                              }))}
-                            />{" "}
-                            {t("library:modpackUpdate.plan.useUpstream")}
-                          </label>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                ) : null}
-                <Button variant="primary" disabled={busy || manualBlocksApply} onClick={applyUpdate}>
-                  {t("library:modpackUpdate.plan.apply")}
+                  disabled={busy}
+                  options={check.newer.map((version) => ({
+                    value: version.id,
+                    label: version.versionNumber,
+                    metadata: formatDate(version.datePublished, i18n.language),
+                  }))}
+                />
+                <Button
+                  variant="secondary"
+                  disabled={busy || !selectedVersionId}
+                  onClick={() => void loadPlan(selectedVersionId, includeOptional, false)}
+                >
+                  {t("library:modpackUpdate.showPlan")}
                 </Button>
               </div>
-            ) : null}
-          </div>
-        )
+              <div className="vx-check-grid">
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={includeOptional}
+                    disabled={busy}
+                    onChange={(event) => {
+                      setIncludeOptional(event.target.checked);
+                      setPlan(null);
+                      setChoices({});
+                      setRegenerated(false);
+                    }}
+                  />
+                  {t("library:modpackUpdate.includeOptional")}
+                </label>
+              </div>
+              {plan ? (
+                <div className="vx-modpack__plan" data-update-plan>
+                  <h3>{t("library:modpackUpdate.plan.title")}</h3>
+                  {regenerated ? <Notice tone="info" live="status">{t("library:modpackUpdate.plan.regenerated")}</Notice> : null}
+                  <p>{t("library:modpackUpdate.plan.fromTo", { from: plan.from.versionNumber, to: plan.to.versionNumber })}</p>
+                  <p>
+                    {t("library:modpackUpdate.plan.counts", {
+                      added: plan.add,
+                      replaced: plan.replace,
+                      removed: plan.remove,
+                      unchanged: plan.unchanged,
+                    })}
+                  </p>
+                  <p>{t("library:modpackUpdate.plan.downloadSize", { size: sizeText(plan.downloadBytes, i18n.language) })}</p>
+                  {manual.length ? (
+                    <Notice tone="warning" live="off">
+                      <p>{t("library:modpackUpdate.plan.manual")}</p>
+                      <ul>
+                        {manual.map((entry) => (
+                          <li className="vx-path" key={entry.path}>
+                            <span>{entry.target}</span>
+                            <ExternalLink url={entry.projectUrl}>{t("library:manualDownload")}</ExternalLink>
+                            {entry.conflict ? <span>{t("library:modpackUpdate.plan.manualIfChosen")}</span> : null}
+                          </li>
+                        ))}
+                      </ul>
+                    </Notice>
+                  ) : null}
+                  {dependencyChange ? (
+                    <div>
+                      <p>{t("library:modpackUpdate.plan.dependencyChange")}</p>
+                      <ul>
+                        {dependencyEntries.map((entry) => (
+                          <li key={entry.key}>
+                            {t("library:modpackUpdate.plan.dependencyEntry", {
+                              key: entry.key,
+                              from: entry.from ?? "—",
+                              to: entry.to ?? "—",
+                            })}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : null}
+                  {plan.droppedIntents.length ? (
+                    <div>
+                      <p>{t("library:modpackUpdate.plan.droppedIntents")}</p>
+                      <ul>{plan.droppedIntents.map((path) => <li className="vx-path" key={path}>{path}</li>)}</ul>
+                    </div>
+                  ) : null}
+                  {plan.kept.length ? (
+                    <div>
+                      <p>{t("library:modpackUpdate.plan.kept")}</p>
+                      <ul>{plan.kept.map((path) => <li className="vx-path" key={path}>{path}</li>)}</ul>
+                    </div>
+                  ) : null}
+                  {plan.optionalRemoved.length ? (
+                    <div>
+                      <p>{t("library:modpackUpdate.plan.optionalRemoved")}</p>
+                      <ul>{plan.optionalRemoved.map((path) => <li className="vx-path" key={path}>{path}</li>)}</ul>
+                    </div>
+                  ) : null}
+                  <p>{t("library:modpackUpdate.plan.skipped", { count: plan.skipped.length })}</p>
+                  {plan.conflicts.length ? (
+                    <div>
+                      <p>{t("library:modpackUpdate.plan.conflicts")}</p>
+                      <p>{t("library:modpackUpdate.plan.conflictHint")}</p>
+                      <ul>
+                        {plan.conflicts.map((conflict) => (
+                          <li className="vx-path" key={conflict.path}>
+                            <span>{conflict.path}</span>
+                            <span>{t(conflictReasonKey[conflict.reason])}</span>
+                            <label>
+                              <input
+                                type="checkbox"
+                                data-conflict-path={conflict.path}
+                                checked={choices[conflict.path] === true}
+                                disabled={busy}
+                                onChange={(event) => setChoices((previous) => ({
+                                  ...previous,
+                                  [conflict.path]: event.target.checked,
+                                }))}
+                              />
+                              {t("library:modpackUpdate.plan.useUpstream")}
+                            </label>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : null}
+                  <Button variant="primary" disabled={busy || manualBlocksApply} onClick={applyUpdate}>
+                    {t("library:modpackUpdate.plan.apply")}
+                  </Button>
+                </div>
+              ) : null}
+            </div>
+          )}
+        </div>
       ) : null}
     </section>
   );

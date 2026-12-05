@@ -1,135 +1,212 @@
 import { useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Image, Package, RefreshCw, Trash2, Upload, X } from "lucide-react";
+import { Archive, Globe2, Image, Package, RefreshCw, Trash2, Upload } from "lucide-react";
+import { command } from "../../lib/launcher";
 import { Button, IconButton } from "../../components/ui/Button";
+import { Badge } from "../../components/ui/Badge";
+import { Dialog } from "../../components/ui/Dialog";
 import { EmptyState } from "../../components/ui/Feedback";
 import { Field } from "../../components/ui/Field";
-import { LoadingStatus } from "../../components/ui/LoadingStatus";
+import { MenuButton, MenuItem } from "../../components/ui/Menu";
+import { Notice } from "../../components/ui/Notice";
+import { PageToolbar } from "../../components/ui/PageToolbar";
+import { SearchField } from "../../components/ui/SearchField";
 import { ICON } from "../../design/icons";
+import { LatticePlaceholder } from "../../visual/lattice/LatticePlaceholder";
 import { ResourceSwitch } from "./InstanceContent";
 import { useWorlds } from "./useInstanceContent";
 import { useWorldDatapacks } from "./useWorldDatapacks";
 import { errorText, noticeText, sizeText } from "./utils";
+import { formatDate } from "../../i18n/format";
 
 export function InstanceWorlds({ versionId, instanceId }: { versionId: string; instanceId?: string }) {
   const { t, i18n } = useTranslation();
   const manager = useWorlds(versionId, instanceId);
   const { worlds, screenshots, preview, worldName, setWorldName, busy, error, notice } = manager;
-  const [datapackWorldFolder, setDatapackWorldFolder] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const [importOpen, setImportOpen] = useState(false);
+  const [datapackWorld, setDatapackWorld] = useState<string | null>(null);
+  const [showAllShots, setShowAllShots] = useState(false);
+  const [previewOpen, setPreviewOpen] = useState(false);
   const importNameId = useId();
+  const activeWorld = worlds.find((world) => world.folderName === datapackWorld) ?? null;
+  const datapacks = useWorldDatapacks(versionId, instanceId, activeWorld?.folderName ?? null);
 
   useEffect(() => {
-    setDatapackWorldFolder(null);
+    setDatapackWorld(null);
+    setImportOpen(false);
+    setPreviewOpen(false);
+    setShowAllShots(false);
+    setQuery("");
   }, [versionId, instanceId]);
 
   useEffect(() => {
-    if (datapackWorldFolder && !worlds.some((world) => world.folderName === datapackWorldFolder)) {
-      setDatapackWorldFolder(null);
-    }
-  }, [datapackWorldFolder, worlds]);
+    if (datapackWorld && !worlds.some((world) => world.folderName === datapackWorld)) setDatapackWorld(null);
+  }, [datapackWorld, worlds]);
 
-  const activeWorld = worlds.find((world) => world.folderName === datapackWorldFolder) ?? null;
-  const datapackManager = useWorldDatapacks(versionId, instanceId, activeWorld?.folderName ?? null);
+  const term = query.trim().toLocaleLowerCase();
+  const visible = term
+    ? worlds.filter((world) => world.name.toLocaleLowerCase().includes(term) || world.folderName.toLocaleLowerCase().includes(term))
+    : worlds;
+  const shots = showAllShots ? screenshots : screenshots.slice(0, 12);
+  const openInstanceFolder = () => void command("open_folder", { kind: "instance", instanceId });
 
   return (
-    <div className="vx-detail-stack">
-      <section className="vx-detail-section">
-        <div className="vx-section-heading">
-          <h2>{t("library:worlds")}</h2>
-          <IconButton label={t("library:refresh")} icon={<RefreshCw />} disabled={Boolean(busy)} onClick={() => void manager.refresh()} />
-        </div>
-        {/* The optional name belongs to the import, so the two share one labelled control. */}
-        <Field className="vx-world-import" label={t("library:worldName")} htmlFor={importNameId}>
-          <div className="vx-detail-input-action">
-            <input id={importNameId} value={worldName} onChange={(event) => setWorldName(event.target.value)} placeholder={t("library:worldNamePlaceholder")} maxLength={80} />
-            <Button variant="secondary" icon={<Upload />} onClick={() => void manager.importWorld()}>{t("library:importWorld")}</Button>
-          </div>
-        </Field>
-        <LoadingStatus active={Boolean(busy)}>{t("common:status.loading")}</LoadingStatus>
-        {error ? <p role="alert">{errorText(error, t)}</p> : null}
-        {notice ? <p className="vx-inline-notice">{noticeText(notice, t)}</p> : null}
-        {worlds.length ? <div className="vx-resource-list">{worlds.map((world) => {
-          const open = activeWorld?.folderName === world.folderName;
-          return (
-            <div className="vx-resource-row" key={world.folderName}>
-              <div><strong>{world.name}</strong><small className="vx-resource-meta"><span>{world.folderName}</span>{" "}<span>{sizeText(world.sizeBytes, i18n.language)}</span></small></div>
-              <div className="vx-action-row">
-                <Button
-                  variant="secondary"
-                  icon={<Package />}
-                  aria-expanded={open}
-                  onClick={() => setDatapackWorldFolder(open ? null : world.folderName)}
-                >
-                  {t("library:datapacks")}
-                </Button>
-                <Button variant="secondary" onClick={() => void manager.backupWorld(world)}>{t("library:backupWorld")}</Button>
-              </div>
-            </div>
-          );
-        })}</div> : !busy && !error ? <EmptyState variant="inline" title={t("library:noWorlds")} description={t("library:noWorldsDescription")} /> : null}
-      </section>
-      {activeWorld ? (
-        <section className="vx-detail-section" aria-label={t("library:datapacksForWorld", { world: activeWorld.name })}>
-          <div className="vx-section-heading">
-            <h2>{t("library:datapacksForWorld", { world: activeWorld.name })}</h2>
-            <div className="vx-action-row">
-              <Button variant="secondary" icon={<Upload />} disabled={Boolean(datapackManager.busy)} onClick={() => void datapackManager.importDatapacks()}>
-                {t("library:importDatapacks")}
-              </Button>
-              <IconButton label={t("library:refresh")} icon={<RefreshCw />} disabled={Boolean(datapackManager.busy)} onClick={() => void datapackManager.refresh()} />
-              <IconButton label={t("common:actions.close")} icon={<X />} onClick={() => setDatapackWorldFolder(null)} />
-            </div>
-          </div>
-          <LoadingStatus active={Boolean(datapackManager.busy)}>{t("common:status.loading")}</LoadingStatus>
-          {datapackManager.error ? <p role="alert">{errorText(datapackManager.error, t)}</p> : null}
-          {datapackManager.notice ? <p className="vx-inline-notice">{noticeText(datapackManager.notice, t)}</p> : null}
-          {datapackManager.datapacks.length ? (
-            <div className="vx-resource-list">
-              {datapackManager.datapacks.map((pack) => {
-                const meta = [
-                  pack.fileName,
-                  pack.isDirectory ? t("library:datapackFolder") : null,
-                  sizeText(pack.sizeBytes, i18n.language),
-                  pack.packFormat != null ? t("library:datapackFormat", { format: pack.packFormat }) : null,
-                ].filter((item): item is string => Boolean(item));
-                return (
-                  <div className="vx-resource-row" key={pack.fileName}>
-                    <div>
-                      <strong>{pack.name}</strong>
-                      <small className="vx-resource-meta">{meta.map((item, index) => <span key={`${item}:${index}`}>{index > 0 ? " " : ""}{item}</span>)}</small>
-                      {pack.description ? <small>{pack.description}</small> : null}
-                    </div>
-                    <div className="vx-action-row">
-                      <ResourceSwitch checked={pack.enabled} disabled={Boolean(datapackManager.busy)}
-                        onToggle={() => void datapackManager.toggleDatapack(pack)} />
-                      <Button
-                        variant="ghost"
-                        tone="danger"
-                        icon={<Trash2 />}
-                        disabled={Boolean(datapackManager.busy)}
-                        onClick={() => void datapackManager.deleteDatapack(pack, t("library:deleteDatapackConfirm", { name: pack.name }))}
-                      >
-                        {t("library:deleteDatapack")}
-                      </Button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          ) : !datapackManager.busy && !datapackManager.error ? (
-            <EmptyState variant="inline" title={t("library:noDatapacks")} description={t("library:noDatapacksDescription")} />
-          ) : null}
-        </section>
+    <div className="vx-worlds">
+      <PageToolbar
+        className="vx-worlds__toolbar"
+        label={t("library:worlds")}
+        search={<SearchField label={t("library:workspace.worldsSearch")} placeholder={t("library:workspace.worldsSearchPlaceholder")} value={query} onChange={setQuery} registerCtrlF shortcutPriority={4} />}
+        secondary={<Button variant="secondary" icon={<Upload size={ICON.md} />} onClick={() => setImportOpen(true)}>{t("library:importWorld")}</Button>}
+      />
+      {error ? (
+        <Notice tone="danger" actions={<Button variant="secondary" size="sm" onClick={() => void manager.refresh()}>{t("common:actions.retry")}</Button>}>
+          {errorText(error, t)}
+        </Notice>
       ) : null}
-      <section className="vx-detail-section">
-        <h2>{t("library:screenshots")}</h2>
-        {screenshots.length ? <div className="vx-screenshot-grid">{screenshots.map((screenshot) => (
-          <button key={screenshot.fileName} className="vx-screenshot" onClick={() => void manager.readScreenshot(screenshot.fileName)} title={screenshot.fileName}>
-            <Image size={ICON.lg} aria-hidden="true" /><span>{screenshot.fileName}</span><small>{sizeText(screenshot.sizeBytes, i18n.language)}</small>
-          </button>
-        ))}</div> : !busy && !error ? <EmptyState variant="inline" title={t("library:noScreenshots")} /> : null}
-      </section>
-      {preview ? <div className="vx-screenshot-preview"><IconButton label={t("common:actions.close")} icon={<X />} onClick={manager.clearPreview} /><img src={preview.dataUrl} alt={preview.fileName} /></div> : null}
+      {notice ? <Notice tone="success" live="status">{noticeText(notice, t)}</Notice> : null}
+
+      {busy === "worlds" && !worlds.length ? (
+        <div className="vx-worlds__skeleton" aria-busy="true">
+          <span className="sr-only" role="status">{t("common:status.loading")}</span>
+          {Array.from({ length: 3 }, (_, index) => <div className="vx-worlds__skeleton-row" key={index} aria-hidden="true"><LatticePlaceholder active rows={1} delayMs={0} minHoldMs={0} /></div>)}
+        </div>
+      ) : null}
+
+      {!busy && !error && worlds.length === 0 ? (
+        <div className="vx-panel">
+          <EmptyState
+            title={t("library:noWorlds")}
+            description={t("library:noWorldsDescription")}
+            action={<div className="vx-empty__actions">
+              <Button variant="secondary" icon={<Upload size={ICON.md} />} onClick={() => setImportOpen(true)}>{t("library:importWorld")}</Button>
+              <Button variant="ghost" onClick={openInstanceFolder}>{t("library:openFolder")}</Button>
+            </div>}
+          />
+        </div>
+      ) : null}
+
+      {visible.length ? (
+        <div className="vx-worlds__list" role="list" aria-label={t("library:worlds")}>
+          {visible.map((world) => (
+            <div className="vx-world-row" role="listitem" key={world.folderName}>
+              <span className="vx-world-row__icon" aria-hidden="true">
+                {world.iconDataUrl ? <img src={world.iconDataUrl} alt="" /> : <Globe2 size={ICON.xl} />}
+              </span>
+              <div className="vx-world-row__name">
+                <strong>{world.name}</strong>
+                <small>
+                  {world.versionName ? <span>{world.versionName}</span> : null}
+                  <span>{sizeText(world.sizeBytes, i18n.language)}</span>
+                  {world.lastPlayed ? <span>{t("library:lastPlayed")} {formatDate(world.lastPlayed, i18n.language)}</span> : null}
+                </small>
+              </div>
+              <span className="vx-world-row__mode">{world.gameMode ? <Badge variant="outline">{world.gameMode}</Badge> : null}</span>
+              <IconButton size="sm" label={t("library:backupWorld")} icon={<Archive />} onClick={() => void manager.backupWorld(world)} />
+              <MenuButton
+                label={t("library:workspace.worldActions", { name: world.name })}
+                title={t("library:moreActions")}
+                size="md"
+                minimumWidth={200}
+              >
+                <MenuItem onSelect={() => setDatapackWorld(world.folderName)}>
+                  <span className="vx-detail-menu__item"><Package size={ICON.md} aria-hidden="true" />{t("library:datapacks")}</span>
+                </MenuItem>
+                <MenuItem onSelect={() => void manager.backupWorld(world)}>
+                  <span className="vx-detail-menu__item"><Archive size={ICON.md} aria-hidden="true" />{t("library:backupWorld")}</span>
+                </MenuItem>
+              </MenuButton>
+            </div>
+          ))}
+        </div>
+      ) : null}
+
+      {!busy && !error && worlds.length > 0 && visible.length === 0 ? (
+        <p className="vx-worlds__no-match">{t("library:resourceNoMatch")}</p>
+      ) : null}
+
+      {screenshots.length ? (
+        <>
+          <div className="vx-worlds__rule" role="separator" />
+          <div className="vx-worlds__shots">
+            {shots.map((screenshot) => (
+              <button
+                type="button"
+                className="vx-world-shot"
+                key={screenshot.fileName}
+                title={screenshot.fileName}
+                onClick={() => { void manager.readScreenshot(screenshot.fileName); setPreviewOpen(true); }}
+              >
+                <Image size={ICON.lg} aria-hidden="true" />
+                <span>{screenshot.fileName}</span>
+                <small>{sizeText(screenshot.sizeBytes, i18n.language)}</small>
+              </button>
+            ))}
+          </div>
+          {screenshots.length > 12 ? (
+            <Button variant="ghost" size="sm" onClick={() => setShowAllShots((current) => !current)}>
+              {showAllShots ? t("library:workspace.showLess") : t("library:workspace.showAll")}
+            </Button>
+          ) : null}
+        </>
+      ) : null}
+
+      <Dialog
+        open={importOpen}
+        onOpenChange={(open) => { if (!open) setImportOpen(false); }}
+        title={t("library:workspace.importWorldTitle")}
+        description={t("library:worldNamePlaceholder")}
+        footer={<>
+          <Button variant="ghost" onClick={() => setImportOpen(false)}>{t("common:actions.cancel")}</Button>
+          <Button variant="primary" onClick={() => { setImportOpen(false); void manager.importWorld(); }}>{t("library:importWorld")}</Button>
+        </>}
+      >
+        <Field label={t("library:worldName")} htmlFor={importNameId}>
+          <input id={importNameId} value={worldName} maxLength={80} onChange={(event) => setWorldName(event.target.value)} placeholder={t("library:worldNamePlaceholder")} />
+        </Field>
+      </Dialog>
+
+      <Dialog
+        open={Boolean(activeWorld)}
+        onOpenChange={(open) => { if (!open) setDatapackWorld(null); }}
+        title={activeWorld ? t("library:datapacksForWorld", { world: activeWorld.name }) : t("library:datapacks")}
+        footer={<Button variant="ghost" onClick={() => setDatapackWorld(null)}>{t("common:actions.close")}</Button>}
+      >
+        <div className="vx-worlds__datapack-actions">
+          <Button variant="secondary" size="sm" icon={<Upload size={ICON.md} />} disabled={Boolean(datapacks.busy)} onClick={() => void datapacks.importDatapacks()}>{t("library:importDatapacks")}</Button>
+          <IconButton label={t("library:refresh")} icon={<RefreshCw />} disabled={Boolean(datapacks.busy)} onClick={() => void datapacks.refresh()} />
+        </div>
+        {datapacks.error ? <Notice tone="danger">{errorText(datapacks.error, t)}</Notice> : null}
+        {datapacks.notice ? <Notice tone="success" live="status">{noticeText(datapacks.notice, t)}</Notice> : null}
+        {datapacks.datapacks.length ? (
+          <div className="vx-worlds__datapacks">
+            {datapacks.datapacks.map((pack) => (
+              <div className="vx-worlds__datapack" key={pack.fileName}>
+                <div>
+                  <strong>{pack.name}</strong>
+                  <small className="vx-path">{pack.fileName}</small>
+                </div>
+                <ResourceSwitch checked={pack.enabled} disabled={Boolean(datapacks.busy)}
+                  label={pack.name}
+                  onToggle={() => void datapacks.toggleDatapack(pack)} />
+                <IconButton label={t("library:deleteDatapack")} icon={<Trash2 />} disabled={Boolean(datapacks.busy)}
+                  onClick={() => void datapacks.deleteDatapack(pack, t("library:deleteDatapackConfirm", { name: pack.name }))} />
+              </div>
+            ))}
+          </div>
+        ) : !datapacks.busy ? (
+          <EmptyState variant="inline" title={t("library:noDatapacks")} description={t("library:noDatapacksDescription")} />
+        ) : null}
+      </Dialog>
+
+      <Dialog
+        open={previewOpen && Boolean(preview)}
+        onOpenChange={(open) => { if (!open) { setPreviewOpen(false); manager.clearPreview(); } }}
+        title={preview?.fileName ?? t("library:screenshots")}
+        footer={<Button variant="ghost" onClick={() => { setPreviewOpen(false); manager.clearPreview(); }}>{t("common:actions.close")}</Button>}
+      >
+        {preview ? <img className="vx-world-shot-preview" src={preview.dataUrl} alt={preview.fileName} /> : null}
+      </Dialog>
     </div>
   );
 }

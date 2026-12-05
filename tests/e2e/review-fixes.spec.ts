@@ -366,10 +366,10 @@ test("review D: detail identity has a readable plate and scales the instance ico
   await page.locator(".vx-instance-card__select").first().click();
   const identity = page.locator(".vx-detail-header .vx-instance-identity");
   await expect(identity).toBeVisible();
-  // R9 ui-language-spec §2.1: dark --surface-card is #131417.
-  await expect.soft(identity).toHaveCSS("background-color", "rgb(19, 20, 23)");
-  await expect.soft(identity).toHaveCSS("border-top-width", "1px");
-  await expect.soft(identity).toHaveCSS("border-radius", "6px");
-  await expect.soft(identity.locator(".vx-instance-icon")).toHaveCSS("width", "32px");
+  // L-06: the header identity is the 48 px `--glyph-lg` tile itself, not a plate.
+  await expect.soft(identity).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await expect.soft(identity).toHaveCSS("border-top-width", "0px");
+  await expect.soft(identity).toHaveCSS("border-radius", "0px");
+  await expect.soft(identity.locator(".vx-instance-icon")).toHaveCSS("width", "48px");
   await page.screenshot({ path: info.outputPath("detail-identity-plate.png") });
 });

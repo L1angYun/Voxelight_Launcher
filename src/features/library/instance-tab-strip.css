@@ -1,0 +1,49 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
+@layer features {
+  /* One horizontal band under the header. The drawer sets its top offset and
+     inline padding; the full page leaves both at zero. */
+  .vx-instance-tabstrip {
+    position: sticky;
+    inset-block-start: var(--vx-instance-tabstrip-top, 0px);
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    min-block-size: var(--row-md);
+    margin-inline: calc(var(--vx-detail-pad, 0) * -1);
+    padding-inline: var(--vx-detail-pad, 0);
+    border-block-end: var(--rule);
+    background: var(--surface-panel);
+  }
+
+  .vx-instance-tabstrip__control {
+    flex: 1 1 auto;
+    min-inline-size: 0;
+  }
+
+  .vx-instance-tabstrip__control > button {
+    min-inline-size: 0;
+  }
+
+  .vx-instance-tabstrip__control .vx-selection__label {
+    justify-content: center;
+  }
+
+  .vx-instance-tabstrip__control .vx-selection__text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+
+@layer overrides {
+  [data-high-contrast="true"] .vx-instance-tabstrip {
+    border-block-end-color: var(--border-strong);
+  }
+
+  @media (forced-colors: active) {
+    .vx-instance-tabstrip {
+      border-block-end: 1px solid CanvasText;
+      background: Canvas;
+    }
+  }
+}

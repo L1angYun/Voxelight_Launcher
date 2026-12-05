@@ -5,7 +5,6 @@
     "mode": "内存分配",
     "auto": "自动分配",
     "manual": "手动分配",
-    "inherit": "继承全局设置",
     "overview": "系统内存：{{total}} GiB；可用：{{available}} GiB；建议分配：{{recommended}} MB（按 64 位 Java 估算）。",
     "refresh": "刷新内存"
   },

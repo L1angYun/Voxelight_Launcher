@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
-import { act, createElement } from "react";
+import { act, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { I18nextProvider } from "react-i18next";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createLauncherI18n } from "../../i18n";
 import { command } from "../../lib/launcher";
 import { pickLauncherPaths } from "../../lib/nativePaths";
 import { ConfirmContext, type ConfirmFn } from "../../components/ui/ConfirmDialog";
@@ -12,276 +14,147 @@ vi.mock("../../lib/launcher", async (importOriginal) => ({
   desktop: true,
   command: vi.fn(),
 }));
-
-vi.mock("../../lib/nativePaths", () => ({
-  pickLauncherPath: vi.fn(),
-  pickLauncherPaths: vi.fn(),
+vi.mock("../../lib/nativePaths", () => ({ pickLauncherPath: vi.fn(), pickLauncherPaths: vi.fn() }));
+vi.mock("../../app/AppearanceProvider", () => ({
+  useAppearance: () => ({ effects: "lite", reducedMotion: true, reducedTransparency: false, highContrast: false }),
 }));
-
-vi.mock("react-i18next", () => ({
-  useTranslation: () => ({
-    t: (key: string, params?: Record<string, unknown>) =>
-      params ? `${key}:${JSON.stringify(params)}` : key,
-    i18n: { language: "en-US" },
-  }),
+vi.mock("../../visual/glass/GlassSystem", () => ({
+  GlassSurface: ({ children, className }: { children: ReactNode; className?: string }) => createElement("div", { className }, children),
 }));
 
 const commandMock = vi.mocked(command);
 const pickLauncherPathsMock = vi.mocked(pickLauncherPaths);
-// Stands in for the awaited dialog; an unanswered confirmation declines.
-const confirmMock = vi.fn<ConfirmFn>(async () => false);
-const withConfirm = (node: React.ReactNode) => createElement(ConfirmContext.Provider, { value: confirmMock }, node);
-
+const confirmMock = vi.fn<ConfirmFn>(async () => true);
 let root: Root;
 let container: HTMLDivElement;
+let packs: { fileName: string; name: string; isDirectory: boolean; enabled: boolean; sizeBytes: number }[];
 
-async function flush() {
-  await act(async () => {
-    await Promise.resolve();
-    await Promise.resolve();
-    await Promise.resolve();
-  });
+async function render() {
+  const i18n = createLauncherI18n("en-US", "en-US");
+  await i18n.initPromise;
+  await act(async () => root.render(createElement(I18nextProvider, { i18n },
+    createElement(ConfirmContext.Provider, { value: confirmMock },
+      createElement(InstanceWorlds, { versionId: "1.21.1", instanceId: "fixture" })))));
 }
 
-function buttonByText(text: string) {
-  return [...container.querySelectorAll<HTMLButtonElement>("button")].find((button) =>
-    button.textContent?.includes(text),
-  );
-}
+const flush = async () => act(async () => { await Promise.resolve(); await Promise.resolve(); });
+const buttons = () => [...container.querySelectorAll<HTMLButtonElement>("button")];
 
 beforeEach(() => {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  packs = [{ fileName: "Terralith.zip", name: "Terralith", isDirectory: false, enabled: true, sizeBytes: 2048 }];
   commandMock.mockReset();
   pickLauncherPathsMock.mockReset();
   confirmMock.mockReset();
-  confirmMock.mockResolvedValue(false);
+  confirmMock.mockResolvedValue(true);
+  commandMock.mockImplementation(async (name, args) => {
+    if (name === "list_worlds") return [
+      { folderName: "Survival", name: "Survival World", hardcore: false, sizeBytes: 4096, gameMode: "survival", lastPlayed: 1760000000000 },
+      { folderName: "Creative", name: "Creative World", hardcore: false, sizeBytes: 1024, gameMode: "creative" },
+    ];
+    if (name === "list_screenshots") return [];
+    if (name === "list_world_datapacks") return [...packs];
+    if (name === "import_world_datapacks") {
+      packs = [...packs, { fileName: "New.zip", name: "New pack", isDirectory: false, enabled: true, sizeBytes: 512 }];
+      return [...packs];
+    }
+    if (name === "toggle_world_datapack") {
+      const fileName = (args as { fileName: string }).fileName;
+      packs = packs.map((pack) => pack.fileName === fileName ? { ...pack, enabled: !pack.enabled } : pack);
+      return packs[0];
+    }
+    if (name === "delete_world_datapack") {
+      packs = packs.filter((pack) => pack.fileName !== (args as { fileName: string }).fileName);
+      return null;
+    }
+    return null;
+  });
+  Object.defineProperty(HTMLDialogElement.prototype, "showModal", { configurable: true, value: function () { this.open = true; } });
+  Object.defineProperty(HTMLDialogElement.prototype, "close", { configurable: true, value: function () { this.open = false; this.dispatchEvent(new Event("close")); } });
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
 });
 
-afterEach(async () => {
-  await act(async () => root.unmount());
+afterEach(() => {
+  act(() => root.unmount());
   container.remove();
   vi.restoreAllMocks();
 });
 
-describe("InstanceWorlds data packs", () => {
-  it("lists, imports, toggles, and deletes data packs for a selected world", async () => {
-    let packs = [
-      {
-        fileName: "Terralith.zip",
-        name: "Terralith",
-        isDirectory: false,
-        enabled: true,
-        sizeBytes: 2048,
-        description: "Overworld terrain",
-        packFormat: 48,
-      },
-      {
-        fileName: "Tweaks.disabled",
-        name: "Tweaks",
-        isDirectory: true,
-        enabled: false,
-        sizeBytes: 512,
-        description: null,
-        packFormat: 88,
-      },
-    ];
-    commandMock.mockImplementation(async (name, args) => {
-      if (name === "list_worlds") {
-        return [{ folderName: "Survival", name: "Survival World", hardcore: false, sizeBytes: 4096 }];
-      }
-      if (name === "list_screenshots") return [];
-      if (name === "list_world_datapacks") return [...packs];
-      if (name === "import_world_datapacks") {
-        packs = [
-          ...packs,
-          {
-            fileName: "NewPack.zip",
-            name: "NewPack",
-            isDirectory: false,
-            enabled: true,
-            sizeBytes: 1024,
-            description: "Fresh pack",
-            packFormat: 48,
-          },
-        ];
-        return [packs[2]];
-      }
-      if (name === "toggle_world_datapack") {
-        const fileName = (args as { fileName: string }).fileName;
-        packs = packs.map((pack) =>
-          pack.fileName === fileName
-            ? { ...pack, enabled: !pack.enabled, fileName: pack.enabled ? `${fileName}.disabled` : fileName.replace(/\.disabled$/, "") }
-            : pack,
-        );
-        return packs[0];
-      }
-      if (name === "delete_world_datapack") {
-        const fileName = (args as { fileName: string }).fileName;
-        packs = packs.filter((pack) => pack.fileName !== fileName);
-        return null;
-      }
-      return null;
-    });
+describe("instance worlds workspace", () => {
+  it("keeps the name field in the import dialog, not in the toolbar", async () => {
+    await render();
+    const toolbar = container.querySelector<HTMLElement>(".vx-worlds__toolbar")!;
+    expect(toolbar.querySelector("input[type=search]")).not.toBeNull();
+    expect(toolbar.querySelector("input:not([type=search])")).toBeNull();
+    const importButton = [...toolbar.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === "Import world")!;
+    await act(async () => importButton.click());
+    const dialog = document.querySelector<HTMLDialogElement>("dialog[open]")!;
+    expect(dialog.querySelector("label")?.textContent).toBe("Name after import");
+    expect(dialog.querySelector("input")?.getAttribute("placeholder")).toBe("Keep the original name");
+    expect(commandMock).not.toHaveBeenCalledWith("import_world", expect.anything());
+  });
 
-    await act(async () => {
-      root.render(withConfirm(createElement(InstanceWorlds, { versionId: "1.21.4", instanceId: "inst-1" })));
-    });
+  it("renders 64 px rows with mode badges and opens data packs from the row menu", async () => {
+    await render();
     await flush();
-
-    const openPacks = buttonByText("library:datapacks");
-    expect(openPacks).toBeDefined();
-    expect(openPacks?.getAttribute("aria-expanded")).toBe("false");
-
-    await act(async () => {
-      openPacks!.click();
-    });
+    const rows = [...container.querySelectorAll<HTMLElement>(".vx-world-row")];
+    expect(rows).toHaveLength(2);
+    expect(rows[0].textContent).toContain("Survival World");
+    expect(rows[0].querySelector(".vx-badge")?.textContent).toBe("survival");
+    const more = rows[0].querySelector<HTMLButtonElement>(".vx-menu__trigger")!;
+    Object.defineProperty(more, "getBoundingClientRect", { configurable: true, value: () => new DOMRect(200, 200, 32, 32) });
+    await act(async () => more.click());
+    const dataPacks = [...document.querySelectorAll<HTMLButtonElement>(".vx-menu__item")]
+      .find((item) => item.textContent?.includes("Data packs"))!;
+    await act(async () => dataPacks.click());
     await flush();
-
+    expect(document.querySelector("dialog[open]")?.textContent).toContain("Terralith");
     expect(commandMock).toHaveBeenCalledWith("list_world_datapacks", {
-      versionId: "1.21.4",
-      instanceId: "inst-1",
-      worldFolder: "Survival",
+      versionId: "1.21.1", instanceId: "fixture", worldFolder: "Survival",
     });
-    expect(container.textContent).toContain("Terralith");
-    expect(container.textContent).toContain("Overworld terrain");
-    expect(container.textContent).toContain("library:datapackFolder");
+  });
 
-    // Import data packs via native picker
-    pickLauncherPathsMock.mockResolvedValue(["C:\\packs\\NewPack.zip"]);
-    await act(async () => {
-      buttonByText("library:importDatapacks")!.click();
-    });
+  it("imports, toggles and deletes a data pack for the open world", async () => {
+    await render();
+    await flush();
+    const more = container.querySelector<HTMLButtonElement>(".vx-world-row .vx-menu__trigger")!;
+    Object.defineProperty(more, "getBoundingClientRect", { configurable: true, value: () => new DOMRect(200, 200, 32, 32) });
+    await act(async () => more.click());
+    await act(async () => [...document.querySelectorAll<HTMLButtonElement>(".vx-menu__item")]
+      .find((item) => item.textContent?.includes("Data packs"))!.click());
     await flush();
 
-    expect(pickLauncherPathsMock).toHaveBeenCalledWith("datapack");
+    pickLauncherPathsMock.mockResolvedValue(["C:\\packs\\New.zip"]);
+    await act(async () => [...container.querySelectorAll<HTMLButtonElement>("button")]
+      .find((button) => button.textContent === "Import data packs")!.click());
+    await flush();
     expect(commandMock).toHaveBeenCalledWith("import_world_datapacks", {
-      versionId: "1.21.4",
-      instanceId: "inst-1",
-      worldFolder: "Survival",
-      paths: ["C:\\packs\\NewPack.zip"],
+      versionId: "1.21.1", instanceId: "fixture", worldFolder: "Survival", paths: ["C:\\packs\\New.zip"],
     });
-    expect(container.textContent).toContain("NewPack");
-    expect(container.textContent).toContain("library:notice.datapacksImported");
 
-    // Toggle first datapack
-    const enabledBtn = container.querySelector<HTMLButtonElement>('[role="switch"][aria-checked="true"]');
-    expect(enabledBtn).toBeDefined();
-    await act(async () => {
-      enabledBtn!.click();
-    });
+    const enabled = container.querySelector<HTMLButtonElement>('dialog[open] [role="switch"][aria-checked="true"]')!;
+    await act(async () => enabled.click());
     await flush();
-
     expect(commandMock).toHaveBeenCalledWith("toggle_world_datapack", {
-      versionId: "1.21.4",
-      instanceId: "inst-1",
-      worldFolder: "Survival",
-      fileName: "Terralith.zip",
+      versionId: "1.21.1", instanceId: "fixture", worldFolder: "Survival", fileName: "Terralith.zip",
     });
-    expect(container.textContent).toContain("library:notice.datapackToggled");
 
-    // Cancel confirmation must not delete
-    const confirmSpy = confirmMock.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
-    const deleteButtons = () =>
-      [...container.querySelectorAll<HTMLButtonElement>("button")].filter((btn) =>
-        btn.textContent?.includes("library:deleteDatapack"),
-      );
-    await act(async () => {
-      deleteButtons()[0].click();
-    });
+    const deleteButton = [...container.querySelectorAll<HTMLButtonElement>('dialog[open] button[aria-label="Delete"]')][0];
+    await act(async () => deleteButton.click());
     await flush();
-    expect(confirmSpy).toHaveBeenCalledTimes(1);
-    expect(confirmSpy).toHaveBeenCalledWith(expect.stringContaining("library:deleteDatapackConfirm"), { tone: "danger" });
-    expect(commandMock).not.toHaveBeenCalledWith("delete_world_datapack", expect.anything());
-
-    // Confirming deletes the datapack
-    await act(async () => {
-      deleteButtons()[0].click();
-    });
-    await flush();
-    expect(commandMock).toHaveBeenCalledWith("delete_world_datapack", {
-      versionId: "1.21.4",
-      instanceId: "inst-1",
-      worldFolder: "Survival",
-      fileName: "Terralith.zip.disabled",
-    });
-    expect(container.textContent).toContain("library:notice.datapackDeleted");
+    expect(confirmMock).toHaveBeenCalled();
+    expect(commandMock).toHaveBeenCalledWith("delete_world_datapack", expect.objectContaining({ fileName: "Terralith.zip" }));
   });
 
-  it("heads the worlds with a refresh icon button and labels the import name next to its button", async () => {
-    commandMock.mockImplementation(async () => []);
-    await act(async () => {
-      root.render(createElement(InstanceWorlds, { versionId: "1.21.4", instanceId: "inst-1" }));
-    });
+  it("shows one panel empty state and the 3-column screenshot rule", async () => {
+    commandMock.mockImplementation(async (name) => name === "list_worlds" ? [] : []);
+    await render();
     await flush();
-    const heading = container.querySelector(".vx-section-heading")!;
-    expect(heading.querySelector("h2")?.textContent).toBe("library:worlds");
-    const refresh = heading.querySelector<HTMLButtonElement>('button[aria-label="library:refresh"]')!;
-    expect(refresh.classList.contains("vx-button--icon")).toBe(true);
-    expect(buttonByText("common:actions.retry")).toBeUndefined();
-    const input = container.querySelector<HTMLInputElement>(".vx-world-import input")!;
-    const label = container.querySelector<HTMLLabelElement>(`label[for="${input.id}"]`);
-    expect(label?.textContent).toBe("library:worldName");
-    expect(input.hasAttribute("aria-label")).toBe(false);
-    expect(input.closest(".vx-detail-input-action")?.querySelector("button")?.textContent).toBe("library:importWorld");
-    const calls = commandMock.mock.calls.length;
-    await act(async () => refresh.click());
-    await flush();
-    expect(commandMock.mock.calls.slice(calls).map(([name]) => name)).toEqual(["list_worlds", "list_screenshots"]);
-  });
-
-  it("shows worlds, screenshots and data packs as inline empty states", async () => {
-    commandMock.mockImplementation(async (name) => name === "list_worlds"
-      ? [{ folderName: "EmptyWorld", name: "Empty World", hardcore: false, sizeBytes: 128 }]
-      : []);
-    await act(async () => {
-      root.render(createElement(InstanceWorlds, { versionId: "1.21.4" }));
-    });
-    await flush();
-    await act(async () => buttonByText("library:datapacks")!.click());
-    await flush();
-    const titles = [...container.querySelectorAll(".vx-empty--inline h2")].map((title) => title.textContent);
-    expect(titles).toEqual(["library:noDatapacks", "library:noScreenshots"]);
-    expect(container.querySelector(".vx-empty--panel")).toBeNull();
-    expect(buttonByText("library:datapacks")!.dataset.variant).toBe("secondary");
-    commandMock.mockImplementation(async () => []);
-    await act(async () => root.render(createElement(InstanceWorlds, { versionId: "1.21.6" })));
-    await flush();
-    expect([...container.querySelectorAll(".vx-empty--inline h2")].map((title) => title.textContent))
-      .toEqual(["library:noWorlds", "library:noScreenshots"]);
-  });
-
-  it("shows empty state and error alerts for world data packs", async () => {
-    commandMock.mockImplementation(async (name) => {
-      if (name === "list_worlds") {
-        return [{ folderName: "EmptyWorld", name: "Empty World", hardcore: false, sizeBytes: 128 }];
-      }
-      if (name === "list_screenshots") return [];
-      if (name === "list_world_datapacks") return [];
-      if (name === "import_world_datapacks") throw { code: "datapack.invalid" };
-      return null;
-    });
-
-    await act(async () => {
-      root.render(withConfirm(createElement(InstanceWorlds, { versionId: "1.21.4" })));
-    });
-    await flush();
-
-    await act(async () => {
-      buttonByText("library:datapacks")!.click();
-    });
-    await flush();
-
-    expect(container.textContent).toContain("library:noDatapacks");
-
-    pickLauncherPathsMock.mockResolvedValue(["C:\\packs\\bad.zip"]);
-    await act(async () => {
-      buttonByText("library:importDatapacks")!.click();
-    });
-    await flush();
-
-    expect(container.querySelector('[role="alert"]')?.textContent).toContain("shell:errors.datapack.invalid");
+    expect(container.querySelectorAll(".vx-panel")).toHaveLength(1);
+    expect(container.querySelector(".vx-panel h2")?.textContent).toBe("No worlds in this instance");
+    expect(buttons().some((button) => button.textContent === "Import world")).toBe(true);
+    expect(buttons().some((button) => button.textContent === "Open folder")).toBe(true);
   });
 });

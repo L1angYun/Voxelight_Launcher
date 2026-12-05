@@ -165,7 +165,7 @@ describe("library drill focus and scroll", () => {
     expect(summary.getAttribute("aria-expanded")).toBe("false");
     // The Library's own dialogs stay mounted beside the drawer, so look for the
     // selected tab inside the instance detail only.
-    expect(document.activeElement).toBe(container.querySelector('.vx-detail-layout [role="tab"][aria-selected="true"]'));
+    expect(document.activeElement).toBe(container.querySelector('.vx-instance-tabstrip [role="tab"][aria-selected="true"]'));
   });
 
   it("keeps the glass owner mounted for its fade and cancels stale removal when reopened", async () => {

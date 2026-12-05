@@ -1,23 +1,36 @@
 import { useTranslation } from "react-i18next";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import {
+  Download,
+  FileText,
+  FolderOpen,
+  History as HistoryIcon,
+  Package,
+  Plus,
+  RefreshCw,
+  Trash2,
+} from "lucide-react";
 import { command } from "../../lib/launcher";
-import type { LocalResource } from "./types";
-import { Download, Package, RefreshCw, Upload } from "lucide-react";
-import { Button, IconButton } from "../../components/ui/Button";
+import type { LocalResource, ResourceUpdate } from "./types";
+import { Button } from "../../components/ui/Button";
 import { ICON } from "../../design/icons";
 import { EmptyState } from "../../components/ui/Feedback";
 import { ExternalLink } from "../../components/ui/ExternalLink";
-import { Select } from "../../components/ui/Select";
+import { Notice } from "../../components/ui/Notice";
+import { PageToolbar } from "../../components/ui/PageToolbar";
+import { SearchField } from "../../components/ui/SearchField";
 import { Segmented } from "../../components/ui/Segmented";
-import { SectionPanel } from "../../components/ui/SectionPanel";
-import { LoadingStatus } from "../../components/ui/LoadingStatus";
+import { Select } from "../../components/ui/Select";
+import { MenuButton, MenuItem } from "../../components/ui/Menu";
 import { FluidActionTray, sumSelectedBytes } from "../../components/ui/FluidActionTray";
-import { useResourceManager } from "./useInstanceContent";
+import { AnchoredPopup, useAnchoredPopup } from "../../components/ui/AnchoredListbox";
+import { LatticePlaceholder } from "../../visual/lattice/LatticePlaceholder";
+import { useWorkspaceContent, workspaceFileKey } from "./useInstanceContent";
 import { useFileDrop } from "../../app/FileDropContext";
-import { displayName, resourceCounts, visibleResources, type ResourceSort, type ResourceStateFilter } from "./localContentFilter";
+import { displayName, visibleResources } from "./localContentFilter";
 import { errorText, noticeText, sizeText } from "./utils";
-import { loaderFamily, loaderFamilyForVersionDirectory } from "../../lib/instanceLoader";
 import { formatDate } from "../../i18n/format";
+import { loaderFamily, loaderFamilyForVersionDirectory } from "../../lib/instanceLoader";
 
 function LocalModIcon({ fileName, versionId, instanceId, hasIcon }: { fileName: string; versionId: string; instanceId?: string; hasIcon: boolean }) {
   const container = useRef<HTMLSpanElement>(null);
@@ -35,49 +48,176 @@ function LocalModIcon({ fileName, versionId, instanceId, hasIcon }: { fileName: 
         if (!disposed && value?.startsWith("data:image/png;base64,")) setIcon(value);
       }).catch(() => {});
     });
-    observer.observe(target.closest(".vx-resource-row") ?? target);
+    observer.observe(target.closest(".vx-content-row") ?? target);
     return () => { disposed = true; observer.disconnect(); };
   }, [fileName, versionId, instanceId, hasIcon]);
-  return <span ref={container} className="vx-resource-icon" aria-hidden="true">{icon
+  return <span ref={container} className="vx-content-icon vx-resource-icon" aria-hidden="true">{icon
     ? <img src={icon} alt="" width={24} height={24} onError={() => setIcon(null)} />
     : <span data-testid="local-mod-icon-placeholder"><Package size={ICON.xl} strokeWidth={1.3} /></span>}</span>;
 }
 
-/** An immediate on/off state: the state text, then a 28x16 track whose thumb sits right when on. */
-export function ResourceSwitch({ checked, disabled, onToggle }: { checked: boolean; disabled?: boolean; onToggle: () => void }) {
+/** An immediate on/off state. The visual switch carries no repeated state word. */
+export function ResourceSwitch({ checked, disabled, onToggle, label, showLabel = true }: {
+  checked: boolean;
+  disabled?: boolean;
+  onToggle: () => void;
+  label?: string;
+  showLabel?: boolean;
+}) {
   const { t } = useTranslation();
-  return <button type="button" role="switch" className="vx-switch" aria-checked={checked} disabled={disabled} onClick={onToggle}>
-    <span>{checked ? t("library:enabled") : t("library:disabled")}</span>
+  return <button type="button" role="switch" className="vx-switch" aria-checked={checked}
+    aria-label={label} disabled={disabled} onClick={onToggle}>
+    {showLabel ? <span>{checked ? t("library:enabled") : t("library:disabled")}</span> : null}
     <span className="vx-switch__track" aria-hidden="true" />
   </button>;
 }
 
 function LocalFileName({ file, versionId, instanceId }: { file: LocalResource; versionId: string; instanceId?: string }) {
-  const { t, i18n } = useTranslation();
+  const { i18n } = useTranslation();
   const meta = file.metadata;
-  const details = [meta?.version, ...(meta?.authors ?? [])].filter((detail): detail is string => Boolean(detail));
-  return <div>
-    <LocalModIcon key={`${versionId}:${instanceId ?? ""}:${file.fileName}:${file.size}:${file.modifiedMs ?? ""}`} fileName={file.fileName} versionId={versionId} instanceId={instanceId} hasIcon={Boolean(meta?.hasIcon)} />
-    <strong>{meta?.name || file.name}</strong>
-    <small className="vx-resource-meta">
-      <span>{file.fileName}</span>{" "}
-      <span>{sizeText(file.size, i18n.language)}</span>{" "}
-      {details.map((detail, index) => <span key={`${detail}:${index}`}>{index > 0 ? " " : ""}{detail}</span>)}
-    </small>
-    {meta?.dependencies.map((dep, i) => <span key={`${dep.id}:${i}`} className="vx-dependency-kind" data-kind={dep.kind}>
-      <span>{t(`discover:dependency.${dep.kind}`)}</span>{" "}
-      <span>{dep.id}{dep.range ? ` ${dep.range}` : ""}</span>
-    </span>)}
+  return <div className="vx-content-name">
+    <LocalModIcon
+      key={`${versionId}:${instanceId ?? ""}:${file.fileName}:${file.size}:${file.modifiedMs ?? ""}`}
+      fileName={file.fileName}
+      versionId={versionId}
+      instanceId={instanceId}
+      hasIcon={file.kind === "mod" && Boolean(meta?.hasIcon)}
+    />
+    <div>
+      <strong>{meta?.name || file.name}</strong>
+      <small title={file.fileName}>{file.fileName} <span>{sizeText(file.size, i18n.language)}</span></small>
+    </div>
   </div>;
 }
 
-export function InstanceContent({ versionId, instanceId, loader }: { versionId: string; instanceId?: string; loader?: string }) {
+interface AddContentItem {
+  id: string;
+  label: string;
+  icon: ReactNode;
+  onSelect: () => void;
+  disabled?: boolean;
+}
+
+/** A secondary Add content button opening the DL-06 anchored popup. */
+function AddContentMenu({ label, items }: { label: string; items: readonly AddContentItem[] }) {
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const [active, setActive] = useState(0);
+  const popup = useAnchoredPopup({
+    triggerRef,
+    count: items.length,
+    row: "md",
+    minimumWidth: 220,
+    align: "end",
+    onClose: () => triggerRef.current?.focus({ preventScroll: true }),
+  });
+  const { open, show, close } = popup;
+
+  useEffect(() => {
+    if (!open) return;
+    setActive(0);
+    const first = popup.scrollRef.current?.querySelector<HTMLButtonElement>('[role="menuitem"]');
+    first?.focus({ preventScroll: true });
+  }, [open, popup.scrollRef]);
+
+  const closeAndFocus = () => {
+    close();
+    triggerRef.current?.focus({ preventScroll: true });
+  };
+
+  const choose = (item: AddContentItem) => {
+    closeAndFocus();
+    item.onSelect();
+  };
+
+  const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      closeAndFocus();
+      return;
+    }
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp" && event.key !== "Home" && event.key !== "End") return;
+    event.preventDefault();
+    const buttons = [...(popup.scrollRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)') ?? [])];
+    if (!buttons.length) return;
+    const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
+    const next = event.key === "Home" ? 0
+      : event.key === "End" ? buttons.length - 1
+        : (buttons.length + index + (event.key === "ArrowDown" ? 1 : -1)) % buttons.length;
+    buttons[next]?.focus();
+    setActive(next);
+  };
+
+  return <>
+    <Button
+      ref={triggerRef}
+      variant="secondary"
+      icon={<Plus size={ICON.md} />}
+      aria-haspopup="menu"
+      aria-expanded={open}
+      onFocus={() => popup.prewarm()}
+      onClick={() => open ? close() : show()}
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && open) {
+          event.preventDefault();
+          event.stopPropagation();
+          closeAndFocus();
+        } else if (!open && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+          event.preventDefault();
+          show();
+        }
+      }}
+    >
+      {label}
+    </Button>
+    <AnchoredPopup popup={popup} className="vx-content-menu-popover">
+      <div ref={(node) => { popup.scrollRef.current = node; }} className="vx-content-menu vx-menu vx-overlay-motion" role="menu" aria-label={label} onKeyDown={onKeyDown}>
+        {items.map((item, index) => (
+          <button
+            key={item.id}
+            type="button"
+            role="menuitem"
+            className="vx-menu__item"
+            tabIndex={index === active ? 0 : -1}
+            disabled={item.disabled}
+            onFocus={() => setActive(index)}
+            onClick={() => choose(item)}
+          >
+            <span className="vx-content-menu__item">{item.icon}{item.label}</span>
+          </button>
+        ))}
+      </div>
+    </AnchoredPopup>
+  </>;
+}
+
+export function InstanceContent({
+  versionId,
+  instanceId,
+  loader,
+  onBrowseContent,
+  onOpenSettings,
+}: {
+  versionId: string;
+  instanceId?: string;
+  loader?: string;
+  onBrowseContent?: () => void;
+  onOpenSettings?: () => void;
+}) {
   const { t, i18n } = useTranslation();
+  const manager = useWorkspaceContent(versionId, instanceId);
+  const {
+    kind, setKind, view, setView, files, updates, history, checkingUpdates, busy, error, notice, noticeParams,
+    selectedFiles, selectFile, selectVisible, clearSelection, toggleMany, deleteMany,
+    refresh, toggle, checkUpdates, showHistory, rollback, recover, applyUpdate, importFiles, importPaths,
+  } = manager;
   const id = useId();
-  const manager = useResourceManager(versionId, instanceId);
-  const { kind, setKind, view, setView, files, updates, curseforgeSkipped, curseforgeFailed, history, busy, error, notice, noticeParams,
-    selectedFiles, selectedFileNames, selectFile, selectVisible, clearSelection, toggleMany, deleteMany, importPaths } = manager;
-  // A loader profile folder ("1.21.1-fabric-0.16.9") loads mods even when the instance records no loader.
+  const selectAllId = `${id}-select-all`;
+  const searchRef = useRef<HTMLInputElement>(null);
+  const selectAllRef = useRef<HTMLInputElement>(null);
+  const deleteRef = useRef<HTMLButtonElement>(null);
+  const [query, setQuery] = useState("");
+  const [focusAfterDelete, setFocusAfterDelete] = useState(false);
   const vanilla = loader !== undefined && loaderFamily(loader) === "vanilla" && loaderFamilyForVersionDirectory(versionId) === "vanilla";
   useFileDrop((dropped) => {
     if (dropped.mods.length > 0) {
@@ -85,196 +225,354 @@ export function InstanceContent({ versionId, instanceId, loader }: { versionId: 
       return true;
     }
     if (dropped.zips.length > 0) {
-      const targetKind = kind === "shader" ? "shader" : "resourcepack";
-      void importPaths(dropped.zips, targetKind);
+      void importPaths(dropped.zips, kind === "shader" ? "shader" : "resourcepack");
       return true;
     }
     return false;
   }, { priority: 20, hintKey: "shell:drop.hintInstanceContent" });
-  const [query, setQuery] = useState("");
-  const [stateFilter, setStateFilter] = useState<ResourceStateFilter>("all");
-  const [sort, setSort] = useState<ResourceSort>("name");
-  const searchRef = useRef<HTMLInputElement>(null);
-  const selectAllRef = useRef<HTMLInputElement>(null);
-  const selectAllId = `${id}-select-all`;
-  const deleteRef = useRef<HTMLButtonElement>(null);
-  const [focusAfterDelete, setFocusAfterDelete] = useState(false);
+
+  const counts = {
+    all: files.length,
+    mod: files.filter((file) => file.kind === "mod").length,
+    resourcepack: files.filter((file) => file.kind === "resourcepack").length,
+    shader: files.filter((file) => file.kind === "shader").length,
+  };
+  const kindFiles = kind === "all" ? files : files.filter((file) => file.kind === kind);
+  const visible = visibleResources(kindFiles, { query, state: "all", sort: "name" });
+  const selectableUpdates = (updates ?? []).filter((update) => !update.manualOnly);
+  const selectedUpdates = selectableUpdates.filter((update) =>
+    selectedFiles.some((file) => file.fileName === update.fileName && file.kind === update.kind));
+  const allVisibleSelected = visible.length > 0 && visible.every((file) => selectedFiles.some((selected) => workspaceFileKey(selected) === workspaceFileKey(file)));
+  const someVisibleSelected = visible.some((file) => selectedFiles.some((selected) => workspaceFileKey(selected) === workspaceFileKey(file)));
+  const selectedTotalBytes = sumSelectedBytes(selectedFiles);
+
   useEffect(() => {
     if (!focusAfterDelete) return;
     setFocusAfterDelete(false);
     (selectAllRef.current ?? searchRef.current)?.focus();
-  }, [focusAfterDelete, files]);
-  const waitingForView = busy === view || (view === "files" && busy === "import");
-  const showEmpty = !waitingForView && !error;
-  const visible = visibleResources(files, { query, state: stateFilter, sort });
-  const counts = resourceCounts(files, query);
-  const allVisibleSelected = visible.length > 0 && visible.every((file) => selectedFileNames.has(file.fileName));
-  const someVisibleSelected = visible.some((file) => selectedFileNames.has(file.fileName));
-  const selectedTotalBytes = sumSelectedBytes(selectedFiles);
-  const clearSelectionAndFocus = () => {
-    clearSelection();
-    // The Clear button becomes disabled with nothing selected, so hand keyboard
-    // focus to a control that remains available.
-    (visible.length ? selectAllRef.current : searchRef.current)?.focus();
-  };
-  // The History tab is the one way into the update history, so picking it (or
-  // picking it again to retry) loads it; a pick made while another operation
-  // runs loads it as soon as that operation ends.
-  const historyWanted = useRef(false);
-  const changeView = (value: typeof view) => {
-    setView(value);
-    historyWanted.current = value === "history" && Boolean(busy);
-    if (value === "history" && !busy) void manager.showHistory();
-  };
-  const { showHistory } = manager;
-  useEffect(() => {
-    if (!historyWanted.current || view !== "history" || busy) return;
-    historyWanted.current = false;
-    void showHistory();
-  }, [busy, showHistory, view]);
-  const changeKind = (value: string) => {
-    setQuery("");
-    clearSelection();
-    setKind(value as typeof kind);
-  };
+  }, [files, focusAfterDelete]);
+
   const deleteSelected = async () => {
     const hadFocus = document.activeElement === deleteRef.current;
     const deleted = await deleteMany(selectedFiles, t("library:batchDeleteConfirm", { count: selectedFiles.length }));
-    // This action always deletes the whole selection, so success leaves nothing
-    // selected; if focus was on Delete or fell back to body, move it cleanly
-    // after the refreshed list renders rather than losing it with the button.
     if (deleted && (hadFocus || document.activeElement === deleteRef.current || document.activeElement === document.body)) {
       setFocusAfterDelete(true);
     }
   };
-  return (
-    <div className="vx-detail-stack">
-      <div className="vx-toolbar">
+
+  const changeKind = (value: string) => {
+    setKind(value as typeof kind);
+    setQuery("");
+  };
+  const clearSelectionAndFocus = () => {
+    clearSelection();
+    (visible.length ? selectAllRef.current : searchRef.current)?.focus();
+  };
+  const runUpdates = async (targets: ResourceUpdate[]) => {
+    for (const update of targets) await applyUpdate(update);
+  };
+  const kindOptions = [
+    { value: "all" as const, label: t("library:workspace.all", { count: counts.all }) },
+    { value: "mod" as const, label: `${t("library:mods")} (${counts.mod})` },
+    { value: "resourcepack" as const, label: `${t("library:resourcepacks")} (${counts.resourcepack})` },
+    { value: "shader" as const, label: `${t("library:shaders")} (${counts.shader})` },
+  ];
+  const addItems: AddContentItem[] = [];
+  if (onBrowseContent) {
+    addItems.push({ id: "browse", label: t("library:workspace.browseDiscover"), icon: <Download size={ICON.md} aria-hidden="true" />, onSelect: () => onBrowseContent?.() });
+  }
+  addItems.push({
+    id: "check",
+    label: t("library:checkUpdates"),
+    icon: <RefreshCw size={ICON.md} aria-hidden="true" />,
+    disabled: files.length === 0 && busy !== "files",
+    onSelect: () => void checkUpdates(),
+  });
+  addItems.push({
+    id: "updates",
+    label: t("library:updates"),
+    icon: <RefreshCw size={ICON.md} aria-hidden="true" />,
+    onSelect: () => setView("updates"),
+  });
+  addItems.push({
+    id: "history",
+    label: t("library:history"),
+    icon: <HistoryIcon size={ICON.md} aria-hidden="true" />,
+    onSelect: () => void showHistory(),
+  });
+  addItems.push({ id: "import", label: t("library:importResources"), icon: <Plus size={ICON.md} aria-hidden="true" />, onSelect: () => void importFiles() });
+  addItems.push({
+    id: "files",
+    label: t("library:files"),
+    icon: <FileText size={ICON.md} aria-hidden="true" />,
+    onSelect: () => setView("files"),
+  });
+
+  const toolbar = (
+    <PageToolbar
+      className="vx-content-toolbar vx-toolbar"
+      label={t("library:workspace.contentToolbar")}
+      search={view === "files" ? <SearchField
+        ref={searchRef}
+        className="vx-resource-search"
+        label={t("library:resourceSearch")}
+        placeholder={t("library:resourceSearchPlaceholder")}
+        value={query}
+        onChange={setQuery}
+        registerCtrlF
+        shortcutPriority={3}
+      /> : undefined}
+      filters={view === "files" ? <>
+        <Segmented<typeof kind>
+          className="vx-content-kinds"
+          semantic="toggle"
+          label={t("library:resourceKind")}
+          value={kind}
+          onChange={changeKind}
+          options={kindOptions}
+        />
         <Select
-          className="vx-resource-kind-select"
+          className="vx-content-kinds-select vx-resource-kind-select"
           aria-label={t("library:resourceKind")}
           value={kind}
           disabled={Boolean(busy)}
           onChange={changeKind}
-          options={[
-            { value: "resourcepack", label: t("library:resourcepacks") },
-            { value: "mod", label: t("library:mods") },
-            { value: "shader", label: t("library:shaders") },
-          ]}
+          options={kindOptions}
         />
-        <div className="vx-action-row">
-          <Button variant="primary" icon={<Upload />} disabled={Boolean(busy)} onClick={() => void manager.importFiles()}>{t("library:importResources")}</Button>
-          <Button variant="secondary" icon={<Download />} disabled={Boolean(busy) || files.length === 0} onClick={() => void manager.checkUpdates()}>{t("library:checkUpdates")}</Button>
-          <IconButton label={t("library:refresh")} icon={<RefreshCw />} disabled={Boolean(busy)} onClick={() => void manager.refresh()} />
-        </div>
-      </div>
-      <Segmented semantic="tabs" label={t("library:resourceViews")} value={view} onChange={changeView}
-        idPrefix={`${id}-resource-tab`} panelId={`${id}-resource-panel`}
-        options={(["files", "updates", "history"] as const).map((value) => ({ value, label: t(`library:${value}`) }))} />
-      <LoadingStatus active={Boolean(busy)}>{t("common:status.loading")}</LoadingStatus>
-      {error ? <p role="alert">{errorText(error, t)}</p> : null}
-      {notice ? <p className="vx-inline-notice">{noticeText(notice, t, noticeParams)}</p> : null}
-      <SectionPanel selectionKey={`${kind}:${view}`} role="tabpanel" id={`${id}-resource-panel`} aria-labelledby={`${id}-resource-tab-${view}`}>
-      {view === "files" ? (
-        <>
-          {kind === "mod" && vanilla ? (
-            <p className="vx-inline-notice" role="note" data-tone="warning">{t("library:vanillaModsHint")}</p>
-          ) : null}
-        {files.length ? (
-          <div className="vx-resource-files">
-            <div className="vx-resource-controls">
-              <input className="vx-resource-search" type="search" aria-label={t("library:resourceSearch")}
-                ref={searchRef}
-                placeholder={t("library:resourceSearchPlaceholder")} value={query}
-                autoComplete="off" spellCheck={false} onChange={(event) => setQuery(event.target.value)} />
-              <Segmented<ResourceStateFilter> className="vx-resource-filter" semantic="toggle" label={t("library:resourceFilter")}
-                value={stateFilter} onChange={setStateFilter}
-                options={[
-                  { value: "all", label: t("library:filterAll", { count: counts.all }) },
-                  { value: "enabled", label: t("library:filterEnabled", { count: counts.enabled }) },
-                  { value: "disabled", label: t("library:filterDisabled", { count: counts.disabled }) },
-                ]} />
-              <Select className="vx-resource-sort" aria-label={t("library:sort")} value={sort}
-                onChange={(value) => setSort(value as ResourceSort)}
-                options={[
-                  { value: "name", label: t("library:sortName") },
-                  { value: "size", label: t("library:sortSize") },
-                  { value: "modified", label: t("library:sortModified") },
-                ]} />
-            </div>
-            {/* Always mounted: the bar reserves its space so the list never shifts,
-                and its live region exists before the first selected count changes. */}
-            <FluidActionTray
-              empty={selectedFiles.length === 0}
-              statusText={selectedFiles.length ? t("library:selectedCount", { count: selectedFiles.length }) : t("library:batchHint")}
-              sizeLabel={selectedTotalBytes > 0 ? sizeText(selectedTotalBytes, i18n.language) : undefined}
-            >
-              <Button variant="secondary" disabled={Boolean(busy) || selectedFiles.length === 0} onClick={() => void toggleMany(selectedFiles, true)}>{t("library:batchEnable")}</Button>
-              <Button variant="secondary" disabled={Boolean(busy) || selectedFiles.length === 0} onClick={() => void toggleMany(selectedFiles, false)}>{t("library:batchDisable")}</Button>
-              <Button ref={deleteRef} variant="secondary" tone="danger" disabled={Boolean(busy) || selectedFiles.length === 0} onClick={() => void deleteSelected()}>{t("library:batchDelete")}</Button>
-              <Button variant="ghost" disabled={Boolean(busy) || selectedFiles.length === 0} onClick={clearSelectionAndFocus}>{t("library:batchClear")}</Button>
-            </FluidActionTray>
-            {visible.length ? (
-              <div className="vx-resource-list">
-                <div className="vx-resource-list__header">
-                  <input id={selectAllId} type="checkbox" checked={allVisibleSelected}
-                    disabled={Boolean(busy)}
-                    ref={(node) => {
-                      selectAllRef.current = node;
-                      if (node) node.indeterminate = someVisibleSelected && !allVisibleSelected;
-                    }}
-                    onChange={(event) => selectVisible(visible, event.target.checked)} />
-                  <label htmlFor={selectAllId}>{t("library:selectAllCount", { count: visible.length })}</label>
-                  <span>{t("library:stateColumn")}</span>
-                </div>
-                {visible.map((file) => (
-                  <div className="vx-resource-row vx-resource-file-row" key={file.fileName}>
-                    <input type="checkbox" aria-label={displayName(file)} checked={selectedFileNames.has(file.fileName)}
-                      disabled={Boolean(busy)} onChange={(event) => selectFile(file, event.target.checked)} />
-                    <LocalFileName file={file} versionId={versionId} instanceId={instanceId} />
-                    <ResourceSwitch checked={file.enabled} disabled={Boolean(busy)} onToggle={() => void manager.toggle(file)} />
-                  </div>
-                ))}
-              </div>
-            ) : <p className="vx-resource-no-match">{t("library:resourceNoMatch")}</p>}
-          </div>
-        ) : showEmpty ? <EmptyState variant="inline" title={t("library:noResources")} description={t("library:noResourcesDescription")}
-          action={<Button variant="secondary" icon={<Upload />} onClick={() => void manager.importFiles()}>{t("library:importResources")}</Button>} /> : null}
-        </>
-      ) : null}
-      {view === "updates" ? (
-        <>
-          {curseforgeSkipped ? <p className="vx-inline-notice">{t("library:curseforgeSkipped")}</p> : null}
-          {curseforgeFailed ? <p className="vx-inline-notice">{t("library:curseforgeFailed")}</p> : null}
-          {updates === null ? (showEmpty ? <EmptyState variant="inline" title={t("library:updatesNotChecked")} /> : null) : updates.length ? <div className="vx-resource-list">{updates.map((update) => (
-            <div className="vx-resource-row" key={update.fileName}>
-              <div>
-                <strong>{update.name}</strong>
-                <small className="vx-resource-meta"><span>{t(`library:source.${update.source}`)}</span>{" "}<span>{update.currentVersion} → {update.newVersion}</span></small>
-                {update.manualOnly ? <small>{t("library:manualOnlyHint")}</small> : null}
-              </div>
-              {update.manualOnly
-                ? update.projectUrl ? <ExternalLink url={update.projectUrl}>{t("library:manualDownload")}</ExternalLink> : null
-                : <Button variant="secondary" onClick={() => void manager.applyUpdate(update)}>{t("library:update")}</Button>}
-            </div>
-          ))}</div> : showEmpty ? <EmptyState variant="inline" title={t("library:noUpdates")} /> : null}
-        </>
-      ) : null}
-      {view === "history" ? (
-        history === null ? (showEmpty ? <EmptyState variant="inline" title={t("library:historyNotLoaded")} /> : null) : history.length ? <div className="vx-resource-list">{history.map((entry) => (
-          <div className="vx-resource-row" key={entry.updateId}>
-            <div><strong>{entry.name}</strong><small className="vx-resource-meta"><span>{formatDate(entry.createdAt, i18n.language)}</span>{" "}<span>{t(`library:historyStatus.${entry.status}`)}</span></small></div>
-            {entry.canRecover ? (
-              <Button variant="secondary" disabled={Boolean(busy)}
-                onClick={() => void manager.recover(entry, t("library:recoverTransactionConfirm", { name: entry.name }))}>
-                {t("library:recoverTransaction")}
-              </Button>
-            ) : entry.status === "committed" ? <Button variant="ghost" onClick={() => void manager.rollback(entry, t("library:rollbackConfirm", { name: entry.name }))}>{t("library:rollback")}</Button> : null}
+      </> : undefined}
+      secondary={<>
+        <Button
+          variant="secondary"
+          disabled={Boolean(busy) || selectableUpdates.length === 0}
+          loading={checkingUpdates}
+          onClick={() => void runUpdates(selectableUpdates)}
+        >
+          {selectableUpdates.length
+            ? t("library:workspace.updateAllCount", { count: selectableUpdates.length })
+            : t("library:workspace.updateAll")}
+        </Button>
+        <AddContentMenu label={t("library:workspace.addContent")} items={addItems} />
+      </>}
+    />
+  );
 
-          </div>
-        ))}</div> : showEmpty ? <EmptyState variant="inline" title={t("library:noHistory")} /> : null
+  return (
+    <div className="vx-content vx-resource-files">
+      {toolbar}
+      {error ? (
+        <Notice tone="danger" actions={<Button variant="secondary" onClick={() => {
+          if (view === "updates") void checkUpdates();
+          else if (view === "history") void showHistory();
+          else void refresh();
+        }}>{t("common:actions.retry")}</Button>}>
+          {errorText(error, t)}
+        </Notice>
       ) : null}
-      </SectionPanel>
+      {notice ? <Notice tone="success" live="status">{noticeText(notice, t, noticeParams)}</Notice> : null}
+      {view === "files" && vanilla && kind === "mod" ? (
+        <Notice
+          tone="info"
+          live="off"
+          actions={onOpenSettings ? <Button variant="ghost" size="sm" onClick={() => onOpenSettings?.()}>{t("library:workspace.changeLoader")}</Button> : undefined}
+        >
+          {t("library:vanillaModsHint")}
+        </Notice>
+      ) : null}
+
+      {view === "files" && busy === "files" && !files.length ? (
+        <div className="vx-content-skeleton" aria-busy="true">
+          <span className="sr-only" role="status">{t("common:status.loading")}</span>
+          {Array.from({ length: 8 }, (_, index) => (
+            <div className="vx-content-skeleton__row" key={index} aria-hidden="true">
+              <LatticePlaceholder active rows={1} delayMs={0} minHoldMs={0} />
+            </div>
+          ))}
+        </div>
+      ) : null}
+
+      {view === "files" && !busy && !error && kindFiles.length === 0 ? (
+        <div className="vx-content-empty">
+          <div className="vx-content-row vx-content-row--empty">
+            <div className="vx-panel">
+              <EmptyState
+                title={t("library:noResources")}
+                description={t("library:noResourcesDescription")}
+                action={<div className="vx-empty__actions">
+                  {onBrowseContent ? <Button variant="secondary" onClick={() => onBrowseContent?.()}>{t("library:workspace.browseDiscover")}</Button> : null}
+                  <Button variant="ghost" onClick={() => void importFiles()}>{t("library:importResources")}</Button>
+                </div>}
+              />
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {view === "files" && visible.length ? (
+        <div className="vx-content-table vx-resource-list" role="table" aria-label={t("library:workspace.contentTable")}>
+          <div className="vx-content-table__head vx-resource-list__header" role="row">
+            <label className="vx-content-check" role="columnheader" htmlFor={selectAllId}>
+              <input
+                id={selectAllId}
+                ref={(node) => {
+                  selectAllRef.current = node;
+                  if (node) node.indeterminate = someVisibleSelected && !allVisibleSelected;
+                }}
+                type="checkbox"
+                checked={allVisibleSelected}
+                disabled={Boolean(busy)}
+                onChange={(event) => selectVisible(visible, event.target.checked)}
+              />
+              <span className="sr-only">{t("library:selectAllCount", { count: visible.length })}</span>
+            </label>
+            <span role="columnheader">{t("library:workspace.nameColumn")}</span>
+            <span role="columnheader" className="vx-content-version">{t("library:workspace.versionColumn")}</span>
+            <span role="columnheader" className="vx-content-source">{t("library:workspace.sourceColumn")}</span>
+            <span role="columnheader" className="vx-content-state">{t("library:stateColumn")}</span>
+            <span role="columnheader" aria-hidden="true" />
+          </div>
+          {visible.map((file) => {
+            const label = displayName(file);
+            return (
+              <div className="vx-content-row vx-resource-row vx-resource-file-row" role="row" key={workspaceFileKey(file)}>
+                <label className="vx-content-check" role="cell">
+                  <input
+                    type="checkbox"
+                    aria-label={t("library:workspace.selectFile", { name: label })}
+                    checked={selectedFiles.some((selected) => workspaceFileKey(selected) === workspaceFileKey(file))}
+                    disabled={Boolean(busy)}
+                    onChange={(event) => selectFile(file, event.target.checked)}
+                  />
+                </label>
+                <div role="cell"><LocalFileName file={file} versionId={versionId} instanceId={instanceId} /></div>
+                <span role="cell" className="vx-content-version">{file.metadata?.version || "—"}</span>
+                <span role="cell" className="vx-content-source">{t("library:workspace.localSource")}</span>
+                <span role="cell" className="vx-content-state"><ResourceSwitch
+                  checked={file.enabled}
+                  disabled={Boolean(busy)}
+                  label={t("library:workspace.toggleResource", { name: label })}
+                  showLabel={false}
+                  onToggle={() => void toggle(file)}
+                /></span>
+                <span role="cell"><MenuButton
+                  label={t("library:workspace.fileActions", { name: label })}
+                  title={t("library:moreActions")}
+                  size="md"
+                  minimumWidth={180}
+                  className="vx-content-more"
+                >
+                  <MenuItem onSelect={() => void command("open_folder", { kind: "instance", instanceId })}>
+                    <span className="vx-detail-menu__item"><FolderOpen size={ICON.md} aria-hidden="true" />{t("library:openFolder")}</span>
+                  </MenuItem>
+                  <MenuItem tone="danger" onSelect={() => void deleteMany([file], t("library:batchDeleteConfirm", { count: 1 }))}>
+                    <span className="vx-detail-menu__item"><Trash2 size={ICON.md} aria-hidden="true" />{t("library:batchDelete")}</span>
+                  </MenuItem>
+                </MenuButton></span>
+              </div>
+            );
+          })}
+        </div>
+      ) : null}
+
+      {view === "files" && !busy && !error && kindFiles.length > 0 && visible.length === 0 ? (
+        <p className="vx-content-no-match vx-resource-no-match">{t("library:resourceNoMatch")}</p>
+      ) : null}
+
+      {view === "files" && selectedFiles.length > 0 ? (
+        <FluidActionTray
+          empty={false}
+          sticky
+          statusText={t("library:selectedCount", { count: selectedFiles.length })}
+          sizeLabel={selectedTotalBytes > 0 ? sizeText(selectedTotalBytes, i18n.language) : undefined}
+        >
+          <Button variant="secondary" disabled={Boolean(busy)} onClick={() => void toggleMany(selectedFiles, true)}>{t("library:batchEnable")}</Button>
+          <Button variant="secondary" disabled={Boolean(busy)} onClick={() => void toggleMany(selectedFiles, false)}>{t("library:batchDisable")}</Button>
+          <Button
+            variant="secondary"
+            disabled={Boolean(busy) || selectedUpdates.length === 0}
+            onClick={() => void runUpdates(selectedUpdates)}
+          >
+            {t("library:update")}
+          </Button>
+          <Button ref={deleteRef} variant="secondary" tone="danger" disabled={Boolean(busy)} onClick={() => void deleteSelected()}>{t("library:batchDelete")}</Button>
+          <Button variant="ghost" disabled={Boolean(busy)} onClick={clearSelectionAndFocus}>{t("library:batchClear")}</Button>
+        </FluidActionTray>
+      ) : null}
+
+      {view === "updates" ? (
+        <div className="vx-content-updates">
+          {manager.curseforgeSkipped ? <Notice tone="info" live="off" className="vx-curseforge-notice">{t("library:curseforgeSkipped")}</Notice> : null}
+          {manager.curseforgeFailed ? <Notice tone="warning" live="off" className="vx-curseforge-notice">{t("library:curseforgeFailed")}</Notice> : null}
+          {checkingUpdates ? <p className="sr-only" role="status">{t("library:checkUpdates")}</p> : null}
+          {(updates?.length ?? 0) > 0 && selectableUpdates.length === 0 && !checkingUpdates ? (
+            <Notice tone="info" live="off">{t("library:manualOnlyHint")}</Notice>
+          ) : null}
+          {!checkingUpdates && !error && updates === null ? (
+            <div className="vx-panel"><EmptyState title={t("library:updatesNotChecked")} /></div>
+          ) : null}
+          {!checkingUpdates && updates?.length === 0 ? (
+            <div className="vx-panel"><EmptyState title={t("library:noUpdates")} /></div>
+          ) : null}
+          {updates?.length ? (
+            <div className="vx-content-table vx-resource-list" role="table" aria-label={t("library:workspace.contentTable")}>
+              {updates.map((update) => (
+                <div className="vx-content-row vx-resource-row" role="row" key={`${update.kind ?? ""}:${update.fileName}:${update.newVersionId}`}>
+                  <div className="vx-content-name">
+                    <div>
+                      <strong>{update.name}</strong>
+                      <small className="vx-resource-meta"><span>{t(`library:source.${update.source}`)}</span>{" "}<span>{update.currentVersion} → {update.newVersion}</span></small>
+                      {update.manualOnly ? <small>{t("library:manualOnlyHint")}</small> : null}
+                    </div>
+                  </div>
+                  <span role="cell">
+                    {update.manualOnly
+                      ? update.projectUrl ? <ExternalLink url={update.projectUrl}>{t("library:manualDownload")}</ExternalLink> : null
+                      : <Button variant="secondary" disabled={Boolean(busy)} onClick={() => void applyUpdate(update)}>{t("library:update")}</Button>}
+                  </span>
+                </div>
+              ))}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
+      {view === "history" ? (
+        <div className="vx-content-history">
+          {busy === "history" ? <p className="sr-only" role="status">{t("common:status.loading")}</p> : null}
+          {busy !== "history" && !error && history === null ? (
+            <div className="vx-panel"><EmptyState title={t("library:historyNotLoaded")} /></div>
+          ) : null}
+          {busy !== "history" && history?.length === 0 ? (
+            <div className="vx-panel"><EmptyState title={t("library:noHistory")} /></div>
+          ) : null}
+          {history?.length ? (
+            <div className="vx-content-table vx-resource-list" role="table" aria-label={t("library:workspace.contentTable")}>
+              {history.map((entry) => (
+                <div className="vx-content-row vx-resource-row" role="row" key={`${entry.kind ?? ""}:${entry.updateId}`}>
+                  <div className="vx-content-name">
+                    <div>
+                      <strong>{entry.name}</strong>
+                      <small className="vx-resource-meta"><span>{formatDate(entry.createdAt, i18n.language)}</span>{" "}<span>{t(`library:historyStatus.${entry.status}`)}</span></small>
+                    </div>
+                  </div>
+                  <span role="cell">
+                    {entry.canRecover ? (
+                      <Button variant="secondary" disabled={Boolean(busy)}
+                        onClick={() => void recover(entry, t("library:recoverTransactionConfirm", { name: entry.name }))}>
+                        {t("library:recoverTransaction")}
+                      </Button>
+                    ) : entry.status === "committed" ? (
+                      <Button variant="ghost" disabled={Boolean(busy)}
+                        onClick={() => void rollback(entry, t("library:rollbackConfirm", { name: entry.name }))}>
+                        {t("library:rollback")}
+                      </Button>
+                    ) : null}
+                  </span>
+                </div>
+              ))}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
     </div>
   );
 }

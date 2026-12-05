@@ -5,7 +5,6 @@
     "mode": "Memory allocation",
     "auto": "Automatic memory",
     "manual": "Manual memory",
-    "inherit": "Use global memory mode",
     "overview": "System RAM: {{total}} GiB; available: {{available}} GiB; recommended: {{recommended}} MB (assumes 64-bit Java).",
     "refresh": "Refresh memory"
   },
