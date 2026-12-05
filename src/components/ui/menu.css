@@ -1,6 +1,5 @@
 @layer primitives {
 .vx-menu__trigger.vx-button--icon { flex: none; border-radius: var(--radius-pill); }
-.vx-menu__trigger .vx-button__icon > svg { inline-size: var(--icon-md); block-size: var(--icon-md); }
 .vx-menu {
   display: grid;
   --menu-item-radius: calc(var(--radius-xl) - var(--space-2));

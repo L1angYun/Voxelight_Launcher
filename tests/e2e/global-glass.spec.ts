@@ -289,7 +289,14 @@ for (const mode of ["lite", "reduced-motion", "reduced-transparency", "high-cont
     const trigger = page.getByRole("combobox", { name: "当前实例", exact: true });
     await trigger.click();
     await expect(page.getByRole("listbox")).toBeVisible();
-    await expect(page.locator(".vx-instance-picker__popover")).toHaveAttribute("data-animate", "false");
+    // Since DL-01/DL-06 the motion tier decides: calm tiers never slide the menu in, and the
+    // "none" tier (reduced motion, high contrast) has no duration at all; Lite keeps only a fade.
+    const motion = await page.locator(".vx-instance-picker__popover > .vx-overlay-motion").evaluate(element => {
+      const style = getComputedStyle(element);
+      return { tucked: style.getPropertyValue("--overlay-tucked").trim(), durations: style.transitionDuration.split(",").map(value => parseFloat(value)) };
+    });
+    expect(motion.tucked).toBe("none");
+    if (mode === "reduced-motion" || mode === "high-contrast") expect(Math.max(...motion.durations)).toBe(0);
     if (mode === "reduced-transparency" || mode === "high-contrast") {
       const material = page.locator(".vx-instance-picker__popover > .vx-listbox-surface");
       await expect(material).toHaveCSS("backdrop-filter", "none");
