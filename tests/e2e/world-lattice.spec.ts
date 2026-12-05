@@ -11,7 +11,11 @@ test.use({ viewport: { width: 1280, height: 720 } });
 
 type IntroProbe = {
   events: { state: string; stage: string | null; at: number; page: string | null }[];
-  firstInteractive: { navigation: { visible: boolean; enabled: boolean; hit: boolean }[]; titleOpacity: string } | null;
+  firstInteractive: {
+    navigation: { visible: boolean; enabled: boolean; hit: boolean }[];
+    layers: { visible: boolean; enabled: boolean; hit: boolean }[];
+    titleOpacity: string;
+  } | null;
   presses: { state: string | undefined; page: string | null; launch: boolean }[];
   wordmarkShown: boolean;
   worldRevealedDuringIntro: boolean;
@@ -47,9 +51,10 @@ async function observeWorldIntro(page: Page) {
         }
       }
       const navigation = [...document.querySelectorAll<HTMLButtonElement>("nav button[data-page]")];
+      const layers = [...document.querySelectorAll<HTMLButtonElement>(".vx-window-chrome button[data-layer]")];
       const identity = document.querySelector(".vx-home__identity");
-      if (state === "on" && stage === "word" && !probe.firstInteractive && navigation.length && identity) {
-        probe.firstInteractive = { navigation: navigation.map(operable),
+      if (state === "on" && stage === "word" && !probe.firstInteractive && navigation.length && layers.length && identity) {
+        probe.firstInteractive = { navigation: navigation.map(operable), layers: layers.map(operable),
           titleOpacity: getComputedStyle(identity).opacity };
       }
     };
@@ -123,8 +128,11 @@ test("world intro: plays once on home, keeps navigation usable, and ends within 
   expect(initial.wordmarkShown).toBe(true);
   expect(initial.worldRevealedDuringIntro).toBe(true);
   expect(initial.firstInteractive).not.toBeNull();
-  expect(initial.firstInteractive!.navigation.length).toBeGreaterThanOrEqual(7);
-  for (const control of initial.firstInteractive!.navigation) expect(control).toEqual({ visible: true, enabled: true, hit: true });
+  expect(initial.firstInteractive!.navigation, "the five destination buttons stay operable").toHaveLength(5);
+  expect(initial.firstInteractive!.layers, "the two layer chips stay operable").toHaveLength(2);
+  for (const control of [...initial.firstInteractive!.navigation, ...initial.firstInteractive!.layers]) {
+    expect(control).toEqual({ visible: true, enabled: true, hit: true });
+  }
   expect(initial.firstInteractive!.titleOpacity).toBe("0");
   await expect(page.locator(".vx-home__identity")).toHaveCSS("opacity", "1");
   await expect(scene).toHaveAttribute("data-world-tier", "animated");
@@ -507,8 +515,12 @@ test("launch state: launching from the library drives the shared world across na
   const originalCanvas = await canvas.elementHandle();
   await page.locator('button[data-page="library"]').click();
   await expect(page.locator(".vx-library-page")).toBeVisible();
-  await page.locator('[data-instance-id="fixture-world"]').getByRole("button", { name: "启动游戏", exact: true }).click();
-  await expect(page.locator(".vx-launch-status")).toContainText("37%");
+  const card = page.locator('.vx-instance-card[data-instance-id="fixture-world"]');
+  await card.locator("[data-launch]").click();
+  // L-05 replaced LibraryLaunchStatus with the RunningStrip: the same 40px
+  // strip names the instance and offers Cancel, and it carries no percent.
+  await expect(page.locator(".vx-running-strip")).toContainText("合成测试世界 正在准备");
+  await expect(card.locator("[data-cancel]")).toBeVisible();
   await expect(scene).toHaveAttribute("data-world-phase", "preparing");
   await expect.poll(async () => Number(await scene.getAttribute("data-world-front"))).toBeGreaterThan(0);
   await openLayerPage(page, "downloads");

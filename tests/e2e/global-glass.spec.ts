@@ -96,12 +96,15 @@ for (const theme of ["dark", "light"] as const) {
       await page.setViewportSize({ width, height });
       await installLauncherFixture(page, { theme, instanceCount: 2 });
       await page.goto("/");
-      const trigger = page.getByRole("combobox", { name: "当前实例", exact: true });
+      // The L-21 cold intro keeps the dock visible but not hit-testable during
+      // the warm-up, so open the picker only once the console owns the input.
+      await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
+      const trigger = page.locator("[data-home-picker]");
       await trigger.click();
       const menu = page.getByRole("listbox", { name: "当前实例", exact: true });
       await expect(menu).toBeVisible();
-      const popover = page.locator(".vx-instance-picker__popover");
-      const material = popover.locator(":scope > .vx-listbox-surface");
+      const popover = page.locator(".vx-instance-switcher-popup");
+      const material = popover.locator(":scope > .vx-launcher-popover__surface");
       await expect(material).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
       const menuBlur = await material.evaluate(element => getComputedStyle(element).getPropertyValue("--glass-blur-frosted").trim());
       await expect(material).toHaveCSS("backdrop-filter", new RegExp(`blur\\(${menuBlur}\\).*vx-liquid-refraction`));
@@ -116,7 +119,8 @@ for (const theme of ["dark", "light"] as const) {
       expect(menuBox.y + menuBox.height).toBeLessThanOrEqual(triggerBox.y);
       expect(await popover.evaluate(el => el.parentElement?.classList.contains("vx-glass-provider"))).toBe(true);
       await expect(menu.locator('[data-instance-id="fixture-world"]')).toHaveAttribute("aria-selected", "true");
-      await expect(menu.locator('[data-instance-id="fixture-world"] [data-selected-mark]')).toBeVisible();
+      await expect(menu.locator('[data-instance-id="fixture-world"] .vx-instance-switcher__check')).toHaveCSS("opacity", "1");
+      await expect(menu.locator('[data-instance-id="fixture-world-002"] .vx-instance-switcher__check')).toHaveCSS("opacity", "0");
       await expect(page.locator(".vx-launch-console select")).toHaveCount(0);
       await page.screenshot({ path: resolve(evidence, `picker-${theme}-${width}.png`) });
       // The picker lists instances only; selecting one switches the real context.
@@ -125,9 +129,15 @@ for (const theme of ["dark", "light"] as const) {
       await menu.locator('[data-instance-id="fixture-world-002"]').click();
       await expect(trigger).toHaveAttribute("title", "切换实例");
       await expect(page.locator(".vx-home__console-name")).toHaveText("合成测试世界 002");
-      await trigger.press("ArrowUp");
-      await trigger.press("Home");
-      await trigger.press("Enter");
+      await expect(popover).toHaveCount(0);
+      // Reopen from the picker and choose the first instance with the keyboard:
+      // the switcher starts on its search field and ArrowDown enters the list.
+      await trigger.click();
+      const search = page.getByRole("searchbox", { name: "搜索实例", exact: true });
+      await expect(search).toBeFocused();
+      await search.press("ArrowDown");
+      await expect(menu.locator('[data-instance-id="fixture-world"]')).toBeFocused();
+      await page.keyboard.press("Enter");
       await expect(page.locator(".vx-home__console-name")).toHaveText("合成测试世界");
       await expect(trigger).toBeFocused();
     });
@@ -137,37 +147,70 @@ for (const theme of ["dark", "light"] as const) {
 test("picker keyboard exploration, cancellation, Tab and outside click keep focus and context", async ({ page }) => {
   await installLauncherFixture(page, { stress: true });
   await page.goto("/");
-  const trigger = page.getByRole("combobox", { name: "Current instance", exact: true });
-  await expect(trigger).toHaveAccessibleDescription(/Christopher/);
-  await trigger.focus();
-  await trigger.press("j");
-  await expect(page.locator('[role="option"][data-instance-id="short-instance"]')).toHaveAttribute("data-active", "true");
-  await trigger.press("Escape");
+  // L-21 leaves the dock visible but inert during the warm-up, so wait for the
+  // console stage before focusing or typing into the picker.
+  await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
+  const trigger = page.locator("[data-home-picker]");
+  const popup = page.locator(".vx-instance-switcher-popup");
+  await expect(trigger).toHaveAccessibleName(/Christopher/);
+  await trigger.click();
+  const menu = page.getByRole("listbox", { name: "Current instance", exact: true });
+  const search = page.getByRole("searchbox", { name: "Search instances", exact: true });
+  await expect(search).toBeFocused();
+  await search.fill("j");
+  const shortOption = menu.locator('[role="option"][data-instance-id="short-instance"]');
+  await expect(shortOption).toBeVisible();
+  await search.press("ArrowDown");
+  await expect(shortOption).toBeFocused();
+  await search.press("Escape");
   await expect(trigger).toHaveAttribute("title", "Switch instance");
   await expect(page.locator(".vx-home__console-name")).toContainText("Christopher");
   await expect(trigger).toBeFocused();
-  await trigger.press("j");
-  await trigger.press("Enter");
+  await expect(popup).toHaveCount(0);
+  await trigger.click();
+  await expect(search).toBeFocused();
+  await search.fill("j");
+  await search.press("ArrowDown");
+  await expect(shortOption).toBeFocused();
+  await page.keyboard.press("Enter");
   await expect(page.locator(".vx-home__console-name")).toHaveText("Jo");
   // Return to the first instance so the End/Tab commit below is observable.
-  await trigger.press("Home");
-  await trigger.press("Enter");
+  await expect(popup).toHaveCount(0);
+  await trigger.click();
+  await expect(search).toBeFocused();
+  await search.press("ArrowDown");
+  await expect(menu.locator('[data-instance-id="long-instance"]')).toBeFocused();
+  await page.keyboard.press("Enter");
   await expect(page.locator(".vx-home__console-name")).toContainText("Christopher");
-  await trigger.press("End");
-  await expect(page.locator('[role="option"][data-instance-id="short-instance"]')).toHaveAttribute("data-active", "true");
-  await trigger.press("Tab");
+  await expect(popup).toHaveCount(0);
+  // Tab leaves the search for the folder action and then the option list; End
+  // walks to the final option and Enter commits it.
+  await trigger.click();
+  await expect(search).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("button", { name: "Manage folders", exact: true })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(menu.locator('[role="option"]').first()).toBeFocused();
+  await page.keyboard.press("End");
+  await expect(shortOption).toBeFocused();
+  await page.keyboard.press("Enter");
   await expect(trigger).toHaveAttribute("title", "Switch instance");
   await expect(page.locator(".vx-home__console-name")).toHaveText("Jo");
-  await expect(trigger).toHaveAccessibleDescription("Jo");
+  await expect(trigger).toHaveAccessibleName(/^Jo,/);
+  await page.keyboard.press("Tab");
   await expect(page.getByRole("button", { name: "Open folder", exact: true })).toBeFocused();
-  const recent = page.locator(".vx-recent-card").first();
-  await recent.press("Enter");
-  await expect(page.getByRole("heading", { name: "Recent instances" })).toBeFocused();
+  // The hotbar, not the removed Recent cards, is the Home recent-selection surface.
+  const hotbar = page.locator("[data-home-hotbar]");
+  const joSlot = hotbar.locator('[data-instance-id="short-instance"]');
+  await joSlot.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".vx-home__console-name")).toHaveText("Jo");
+  await expect(hotbar.locator('[data-instance-id="short-instance"]')).toBeFocused();
   await trigger.click();
   const settings = page.locator('button[data-page="settings"]');
   await settings.click();
   await expect(page.locator(".vx-settings-page h1")).toBeFocused();
-  await expect(page.locator(".vx-instance-picker__popover")).toHaveCount(0);
+  await expect(popup).toHaveCount(0);
 });
 
 test("picker long instance collections scroll within the menu and expose the last option", async ({ page }) => {
@@ -186,18 +229,23 @@ test("picker long instance collections scroll within the menu and expose the las
     };
   });
   await page.goto("/");
-  const trigger = page.getByRole("combobox", { name: "当前实例", exact: true });
-  await trigger.press("ArrowDown");
+  await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
+  const trigger = page.locator("[data-home-picker]");
+  await trigger.click();
   const menu = page.getByRole("listbox", { name: "当前实例", exact: true });
-  expect(await menu.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true);
+  await expect(menu).toBeVisible();
+  const body = page.locator(".vx-instance-switcher-popup .vx-launcher-popover__body");
+  expect(await body.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true);
   await expect(menu.getByRole("option")).toHaveCount(60);
   await expect(menu.locator('[role="option"]:not([data-instance-id])')).toHaveCount(0);
-  await trigger.press("End");
+  await menu.locator('[role="option"]').first().focus();
+  await page.keyboard.press("End");
   const last = menu.locator('[role="option"]').last();
   await expect(last).toHaveAttribute("data-instance-id", "menu-world-59");
+  await expect(last).toBeFocused();
   await expect(last).toBeInViewport({ ratio: 1 });
   await page.screenshot({ path: resolve(evidence, "picker-long-collection-1050.png") });
-  await trigger.press("Enter");
+  await page.keyboard.press("Enter");
   await expect(trigger).toHaveAttribute("title", "切换实例");
   await expect(page.locator(".vx-home__console-name")).toContainText("世界 59");
 });
@@ -225,9 +273,9 @@ test("one world canvas serves full and lite modes while real data points remain 
       await expect(current.locator(".vx-global-scene")).toHaveAttribute("data-world-tier", "css");
       await expect(current.locator(".vx-global-scene")).toHaveAttribute("data-world-frames", "0");
     }
-    await expect(current.locator(".vx-recent-card .vx-lattice-frame")).toHaveCount(1);
-    await expect(current.locator(".vx-lattice-frame__dot")).toHaveCount(0);
-    await expect(current.locator('.vx-recent-card[aria-current="true"]')).toHaveCount(0);
+    await expect(current.locator("html")).toHaveAttribute("data-world-intro", "off");
+    await expect(current.locator("[data-home-hotbar]")).toBeVisible();
+    await expect(current.locator('[data-home-hotbar] .vx-home-hotbar__slot[data-current="true"]')).toHaveCount(1);
     await openLayerPage(current, "downloads");
     const row = current.locator('[data-task-id="point-regression"]');
     // Animated progress paints a canvas; static motion (and Lite) draws the same field as SVG dots.
@@ -290,24 +338,25 @@ for (const mode of ["lite", "reduced-motion", "reduced-transparency", "high-cont
         : original(name, args);
     });
     await page.goto("/");
-    const trigger = page.getByRole("combobox", { name: "当前实例", exact: true });
+    await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
+    const trigger = page.locator("[data-home-picker]");
     await trigger.click();
     await expect(page.getByRole("listbox")).toBeVisible();
     // Since DL-01/DL-06 the motion tier decides: calm tiers never slide the menu in, and the
     // "none" tier (reduced motion, high contrast) has no duration at all; Lite keeps only a fade.
-    const motion = await page.locator(".vx-instance-picker__popover > .vx-overlay-motion").evaluate(element => {
+    const motion = await page.locator(".vx-instance-switcher-popup > .vx-overlay-motion").evaluate(element => {
       const style = getComputedStyle(element);
       return { tucked: style.getPropertyValue("--overlay-tucked").trim(), durations: style.transitionDuration.split(",").map(value => parseFloat(value)) };
     });
     expect(motion.tucked).toBe("none");
     if (mode === "reduced-motion" || mode === "high-contrast") expect(Math.max(...motion.durations)).toBe(0);
     if (mode === "reduced-transparency" || mode === "high-contrast") {
-      const material = page.locator(".vx-instance-picker__popover > .vx-listbox-surface");
+      const material = page.locator(".vx-instance-switcher-popup > .vx-launcher-popover__surface");
       await expect(material).toHaveCSS("backdrop-filter", "none");
       await expect(material).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
     }
     await page.screenshot({ path: resolve(evidence, `picker-${mode}-1050.png`) });
-    await trigger.press("Escape");
+    await page.keyboard.press("Escape");
     await expect(trigger).toBeFocused();
     await expect(trigger).toHaveAttribute("aria-expanded", "false");
   });
