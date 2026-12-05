@@ -117,9 +117,9 @@ function ProxyActions({ config, endpointSaved, onError, onNotice }: Pick<Setting
       </div>
       {config.proxyMode === "custom" ? (
         <>
-          <p>{t("settings:proxy.credentialStorage")}</p>
-          {config.proxyScheme === "http" ? <p>{t("settings:proxy.httpWarning")}</p> : null}
-          {!endpointSaved ? <p>{t("settings:proxy.saveEndpointFirst")}</p> : null}
+          <p className="vx-settings-explanation">{t("settings:proxy.credentialStorage")}</p>
+          {config.proxyScheme === "http" ? <p className="vx-settings-explanation">{t("settings:proxy.httpWarning")}</p> : null}
+          {!endpointSaved ? <p className="vx-settings-explanation">{t("settings:proxy.saveEndpointFirst")}</p> : null}
           <div className="vx-settings-fields">
             <label data-settings-target="downloads-proxy-username">{t("settings:proxy.username")}
               <input aria-label={t("settings:proxy.username")} autoComplete="off" maxLength={255} value={username}
@@ -134,7 +134,7 @@ function ProxyActions({ config, endpointSaved, onError, onNotice }: Pick<Setting
             <Button disabled={!endpointSaved || loadingStatus || busy || !username} onClick={() => void saveCredentials(false)}>{t("settings:proxy.saveCredentials")}</Button>
             {configured || statusUnreadable ? <Button variant="ghost" disabled={busy || loadingStatus} onClick={() => void saveCredentials(true)}>{t("settings:proxy.clearCredentials")}</Button> : null}
           </div>
-          {configured ? <><p>{t("settings:proxy.credentialsConfigured")}</p><p>{t("settings:proxy.javaNoCredentials")}</p></> : null}
+          {configured ? <><p>{t("settings:proxy.credentialsConfigured")}</p><p className="vx-settings-explanation">{t("settings:proxy.javaNoCredentials")}</p></> : null}
         </>
       ) : null}
     </>
@@ -192,7 +192,7 @@ export function ProxySettings({ config, savedConfig, onChange, onError, onNotice
   return (
     <section className="vx-settings-group">
       <h3>{t("settings:proxy.title")}</h3>
-      <p>{t("settings:proxy.restartNotice")}</p>
+      <p className="vx-settings-explanation">{t("settings:proxy.restartNotice")}</p>
       <label data-settings-target="downloads-proxy-mode">{t("settings:proxy.mode")}
         <Select aria-label={t("settings:proxy.mode")} value={config.proxyMode ?? "system"}
           onChange={(proxyMode) => onChange({ ...config, proxyMode })}
@@ -266,7 +266,7 @@ export function ProxySettings({ config, savedConfig, onChange, onError, onNotice
           onChange={(gameProxyMode) => onChange({ ...config, gameProxyMode })}
           options={["system", "off", "launcher"].map((value) => ({ value, label: t(`settings:proxy.gameModes.${value}`) }))} />
       </label>
-      <p>{t("settings:proxy.javaDescription")}</p>
+      <p className="vx-settings-explanation">{t("settings:proxy.javaDescription")}</p>
       <ProxyActions key={`${endpointKey}:${endpointSaved}`} config={config} endpointSaved={endpointSaved} onError={onError} onNotice={onNotice} />
     </section>
   );

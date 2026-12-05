@@ -41,7 +41,7 @@ async function render({
   config?: Config;
   instances?: Instance[];
   onOpenLibrary?: () => void;
-  onOpenInstance?: (id: string) => void;
+  onOpenInstance?: (id: string, tab?: "settings") => void;
   scopeName?: string;
   onChange?: (next: Config) => void;
 } = {}) {
@@ -116,7 +116,8 @@ describe("Settings > Game", () => {
   });
 
   it("lists only the instances that override a launcher default", async () => {
-    const onOpenInstance = vi.fn();
+    const opened: string[] = [];
+    const onOpenInstance = (id: string) => { opened.push(id); };
     await render({
       onOpenInstance,
       instances: [
@@ -135,7 +136,34 @@ describe("Settings > Game", () => {
     expect(open.getAttribute("aria-label")).toBe("Open Custom settings");
     expect(open.querySelector("svg.lucide-arrow-up-right")).not.toBeNull();
     await act(async () => open.click());
-    expect(onOpenInstance).toHaveBeenCalledWith("custom");
+    // SettingsPage still types the host callback with one argument.
+    expect(opened).toEqual(["custom"]);
+  });
+
+  it("opens the instance drawer on its Settings tab when the host passes the tab", async () => {
+    const opened: Array<[string, string | undefined]> = [];
+    const onOpenInstance = (id: string, tab?: "settings") => { opened.push([id, tab]); };
+    await render({
+      onOpenInstance,
+      instances: [instance({ id: "custom", name: "Custom", maxMemoryMb: 8192 })],
+    });
+    await act(async () => button("Open").click());
+    expect(opened).toEqual([["custom", "settings"]]);
+  });
+
+  it("reads every overridden group through the shared instance predicate", async () => {
+    await render({
+      instances: [
+        instance({ id: "java-only", name: "Java Only", javaPath: "C:\\Java\\bin\\java.exe" }),
+        instance({ id: "initial-memory", name: "Initial Memory", minMemoryMb: 2048 }),
+      ],
+    });
+    const rows = [...container.querySelectorAll<HTMLElement>(".vx-settings-overrides .vx-list-row")];
+    expect(rows).toHaveLength(2);
+    expect(rows[0].textContent).toContain("Java");
+    expect(rows[0].textContent).not.toContain("Memory");
+    expect(rows[1].textContent).toContain("Memory");
+    expect(rows[1].textContent).not.toContain("Java");
   });
 
   it("says all instances use the defaults and links the empty state to Library", async () => {

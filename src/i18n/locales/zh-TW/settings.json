@@ -256,6 +256,7 @@
   "java": {
     "auto": "自動選擇相容的 Java",
     "detect": "自動偵測",
+    "results": "偵測到的 Java 執行環境",
     "autoDescription": "需要時自動選配官方執行環境，驗證後安裝。"
   },
   "downloadDescription": "管理官方下載、社群鏡像與任務並行數。",
@@ -285,7 +286,10 @@
     "dataNotice": "解除安裝預設會保留啟動器資料；移除帳號或實例登錄不會刪除遊戲檔案。",
     "secretNotice": "設定組不包含帳號、登入權杖或服務金鑰，服務認證資訊請在通用分組中設定。",
     "typeface": "字型",
-    "typefaceCredit": "MiSans（小米）"
+    "typefaceCredit": "MiSans（小米）",
+    "diagnostics": "診斷",
+    "diagnosticsDescription": "需要回報問題時，可開啟啟動器的本機日誌。",
+    "openLogs": "開啟日誌資料夾"
   },
   "proxy": {
     "title": "網路代理",
@@ -385,6 +389,7 @@
     "proactive": "遊戲異常崩潰時主動喚醒 Lumen",
     "proactiveDescription": "僅在已設定 Lumen 時生效：當遊戲非正常結束時自動帶崩潰上下文喚醒 Lumen，並在日誌發生錯誤、下載失敗與受限 NAT 情境提供快速求助入口。",
     "openDialog": "開啟 Lumen（Ctrl+K）",
+    "ready": "就緒",
     "mcpTitle": "本機 MCP 服務",
     "mcpDescription": "每次啟動預設關閉。僅監聽 127.0.0.1，要求每次工作階段隨機產生的 Bearer 權杖並驗證本機回送 Host/Origin。",
     "mcpPort": "MCP 連接埠（1024–65535）",

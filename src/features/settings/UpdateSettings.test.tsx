@@ -116,6 +116,16 @@ describe("Settings → About → Updates", () => {
     expect(text()).toContain("Synthetic notes for 0.7.0");
   });
 
+  it("keeps the section secondary until an update exists, then promotes only the install action", async () => {
+    await render();
+    expect(button("Check for updates")?.getAttribute("data-variant")).toBe("secondary");
+    expect(container.querySelector('button[data-variant="primary"]')).toBeNull();
+    await click("Check for updates");
+    expect(button("Check for updates")?.getAttribute("data-variant")).toBe("secondary");
+    expect(button("Download and update")?.getAttribute("data-variant")).toBe("primary");
+    expect(container.querySelectorAll('button[data-variant="primary"]')).toHaveLength(1);
+  });
+
   it("opens Markdown release notes by default when an update is available", async () => {
     handlers.check_launcher_update = () => ({
       ...newer,

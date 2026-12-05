@@ -257,6 +257,7 @@
   "java": {
     "auto": "Choose a compatible Java automatically",
     "detect": "Detect Java",
+    "results": "Detected Java runtimes",
     "autoDescription": "Download and verify the matching official runtime when needed."
   },
   "downloadDescription": "Control official downloads, mirrors, and task throughput.",
@@ -286,7 +287,10 @@
     "dataNotice": "Uninstall keeps launcher data by default. Removing an account or instance registration does not delete game files.",
     "secretNotice": "Presets exclude accounts, login tokens, and service keys. Service credentials are configured in General.",
     "typeface": "Typeface",
-    "typefaceCredit": "MiSans by Xiaomi"
+    "typefaceCredit": "MiSans by Xiaomi",
+    "diagnostics": "Diagnostics",
+    "diagnosticsDescription": "Open the launcher's local logs when you need to report a problem.",
+    "openLogs": "Open logs folder"
   },
   "proxy": {
     "title": "Network proxy",
@@ -388,6 +392,7 @@
     "proactive": "Proactively wake Lumen on game crashes",
     "proactiveDescription": "When Lumen is configured, automatically open it with crash context if a game exits abnormally, and show contextual help shortcuts on errors.",
     "openDialog": "Open Lumen (Ctrl+K)",
+    "ready": "Ready",
     "mcpTitle": "Local MCP server",
     "mcpDescription": "Off by default on every start. Binds strictly to 127.0.0.1 and requires a per-session Bearer token with loopback Host/Origin checks.",
     "mcpPort": "MCP port (1024–65535)",

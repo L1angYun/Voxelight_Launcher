@@ -256,6 +256,7 @@
   "java": {
     "auto": "自动选择兼容的 Java",
     "detect": "自动检测",
+    "results": "检测到的 Java 运行时",
     "autoDescription": "需要时自动匹配官方运行时，校验后安装。"
   },
   "downloadDescription": "管理官方下载、社区镜像与任务并发。",
@@ -285,7 +286,10 @@
     "dataNotice": "卸载默认保留启动器数据；移除账号或实例注册不会删除游戏文件。",
     "secretNotice": "预设不包含账号、登录令牌或平台密钥，服务凭据在通用分组中配置。",
     "typeface": "字体",
-    "typefaceCredit": "MiSans（小米）"
+    "typefaceCredit": "MiSans（小米）",
+    "diagnostics": "诊断",
+    "diagnosticsDescription": "需要反馈问题时，可打开启动器的本地日志。",
+    "openLogs": "打开日志目录"
   },
   "proxy": {
     "title": "网络代理",
@@ -385,6 +389,7 @@
     "proactive": "游戏异常崩溃时主动唤醒 Lumen",
     "proactiveDescription": "仅在已配置 Lumen 时生效：当游戏非正常退出时自动带崩溃上下文唤醒 Lumen，并在日志报错、下载失败和受限 NAT 场景提供快捷求助入口。",
     "openDialog": "打开 Lumen（Ctrl+K）",
+    "ready": "就绪",
     "mcpTitle": "本地 MCP 服务",
     "mcpDescription": "每次启动默认关闭。仅监听 127.0.0.1，要求每次会话随机生成的 Bearer 令牌并校验回环 Host/Origin。",
     "mcpPort": "MCP 端口（1024–65535）",

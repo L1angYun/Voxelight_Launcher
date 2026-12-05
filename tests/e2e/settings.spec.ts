@@ -141,7 +141,7 @@ test("game, Java and download fields save themselves across section switches", a
   await page.keyboard.press("Tab");
   await page.locator(".vx-settings-nav").getByRole("button", { name: "Java", exact: true }).click();
   await page.getByRole("button", { name: "Detect Java", exact: true }).click();
-  await page.getByRole("button", { name: "Java 21", exact: true }).click();
+  await page.getByRole("option", { name: /Java 21/ }).click();
   await page.getByRole("button", { name: "Manual memory", exact: true }).click();
   await page.getByRole("spinbutton", { name: "Maximum memory (MB)", exact: true }).fill("8192");
   await page.getByRole("textbox", { name: "JVM arguments", exact: true }).fill("-XX:+UseG1GC");

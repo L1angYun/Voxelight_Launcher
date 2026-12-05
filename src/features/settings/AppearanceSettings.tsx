@@ -1,9 +1,10 @@
 import { useTranslation } from "react-i18next";
-import { useId, useRef, type CSSProperties, type KeyboardEvent } from "react";
+import { useId, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { pickLauncherPath } from "../../lib/nativePaths";
 import { Image, RotateCcw, X } from "lucide-react";
 import { DEFAULT_ACCENT } from "../../design/accent";
 import { ACCENT_PRESETS } from "../../design/accentPresets";
+import { LatticeFrame } from "../../visual/lattice/LatticeFrame";
 import { deriveAmbientPalette } from "../../design/ambient";
 import { withAlpha } from "../../design/color";
 import { useDaylightAmbient } from "../../design/useDaylightAmbient";
@@ -19,6 +20,14 @@ import type { AmbientPalette } from "../../design/ambientPresets";
 import "./swatch-preview.css";
 
 const ACCENT_OPTION_IDS: readonly string[] = [...ACCENT_PRESETS.map((preset) => preset.id), "system", "custom"];
+
+function isFocusVisible(element: HTMLElement): boolean {
+  try {
+    return element.matches(":focus-visible");
+  } catch {
+    return true;
+  }
+}
 
 /**
  * C9: each swatch is the accent fill plus the four-field ambient composite of
@@ -60,6 +69,8 @@ export function AppearanceSettings({ config, onChange, onPersistedPatch, onError
   const systemCurrentId = useId();
   const themeOriginRef = useRef<{ x: number; y: number } | undefined>(undefined);
   const accentButtons = useRef(new Map<string, HTMLButtonElement>());
+  const [hoveredAccent, setHoveredAccent] = useState<string | null>(null);
+  const [focusedAccent, setFocusedAccent] = useState<string | null>(null);
   const systemSelected = config.accentSource !== "custom";
   const selectedPreset = config.accentSource === "custom"
     ? ACCENT_PRESETS.find((preset) => preset.hex === config.accentColor.toLowerCase())
@@ -375,9 +386,20 @@ export function AppearanceSettings({ config, onChange, onPersistedPatch, onError
                   title={name}
                   tabIndex={selectedAccent === preset.id ? 0 : -1}
                   className="vx-settings-swatch"
+                  data-visual-owner="lattice"
+                  onMouseEnter={() => setHoveredAccent(preset.id)}
+                  onMouseLeave={() => setHoveredAccent((current) => (current === preset.id ? null : current))}
+                  onFocus={(event) => setFocusedAccent(isFocusVisible(event.currentTarget) ? preset.id : null)}
+                  onBlur={() => setFocusedAccent((current) => (current === preset.id ? null : current))}
                   onClick={() => chooseAccent(preset.id)}
                   onKeyDown={(event) => onAccentKeyDown(event, index)}
                 >
+                  <LatticeFrame
+                    hovered={hoveredAccent === preset.id}
+                    focused={focusedAccent === preset.id}
+                    selected={selectedPreset?.id === preset.id}
+                    signature={preset.id}
+                  />
                   <span
                     className="vx-swatch-preview"
                     aria-hidden="true"
@@ -400,9 +422,20 @@ export function AppearanceSettings({ config, onChange, onPersistedPatch, onError
               aria-describedby={systemSelected ? systemCurrentId : undefined}
               tabIndex={selectedAccent === "system" ? 0 : -1}
               className="vx-settings-swatch vx-settings-swatch--system"
+              data-visual-owner="lattice"
+              onMouseEnter={() => setHoveredAccent("system")}
+              onMouseLeave={() => setHoveredAccent((current) => (current === "system" ? null : current))}
+              onFocus={(event) => setFocusedAccent(isFocusVisible(event.currentTarget) ? "system" : null)}
+              onBlur={() => setFocusedAccent((current) => (current === "system" ? null : current))}
               onClick={() => chooseAccent("system")}
               onKeyDown={(event) => onAccentKeyDown(event, ACCENT_PRESETS.length)}
             >
+              <LatticeFrame
+                hovered={hoveredAccent === "system"}
+                focused={focusedAccent === "system"}
+                selected={systemSelected}
+                signature="system"
+              />
               <span
                 className="vx-swatch-preview"
                 aria-hidden="true"
@@ -422,9 +455,20 @@ export function AppearanceSettings({ config, onChange, onPersistedPatch, onError
               aria-label={t("settings:accent.custom")}
               tabIndex={selectedAccent === "custom" ? 0 : -1}
               className="vx-settings-swatch vx-settings-swatch--custom"
+              data-visual-owner="lattice"
+              onMouseEnter={() => setHoveredAccent("custom")}
+              onMouseLeave={() => setHoveredAccent((current) => (current === "custom" ? null : current))}
+              onFocus={(event) => setFocusedAccent(isFocusVisible(event.currentTarget) ? "custom" : null)}
+              onBlur={() => setFocusedAccent((current) => (current === "custom" ? null : current))}
               onClick={() => chooseAccent("custom")}
               onKeyDown={(event) => onAccentKeyDown(event, ACCENT_OPTION_IDS.length - 1)}
             >
+              <LatticeFrame
+                hovered={hoveredAccent === "custom"}
+                focused={focusedAccent === "custom"}
+                selected={customSelected}
+                signature="custom"
+              />
               <span className="vx-settings-swatch__color" style={{ background: pickerColor }} aria-hidden="true" />
               <span className="vx-settings-swatch__name">{t("settings:accent.custom")}</span>
             </button>

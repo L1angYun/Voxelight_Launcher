@@ -3,9 +3,11 @@ import { useTranslation } from "react-i18next";
 import { Bot, Copy, KeyRound, Play, RefreshCw, Square } from "lucide-react";
 import { command, type Config } from "../../lib/launcher";
 import { useLeaveGuard, useSharedSave } from "../../app/leaveGuard";
+import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { Select } from "../../components/ui/Select";
 import { Segmented } from "../../components/ui/Segmented";
+import { StatusMark } from "../../components/ui/StatusMark";
 import { useLumen } from "../../app/controller/LumenProvider";
 import type { AssistantPermission, AssistantProvider, AssistantStatus, McpStatus } from "../../lib/assistantTypes";
 import { SettingsFieldError } from "./FieldFeedback";
@@ -201,9 +203,24 @@ export function AssistantSettings({
 
   return (
     <div className="vx-settings-section">
-      <header>
+      <header className="vx-settings-section__header--status">
         <h2>{t("settings:section.assistant")}</h2>
         <p>{t("settings:assistant.description")}</p>
+        <div className="vx-settings-section__actions" data-settings-target="assistant-status">
+          {lumenActive ? (
+            <>
+              <Badge tone="success" className="vx-settings-ready">
+                <StatusMark state="ok" size="sm" />
+                {t("settings:assistant.ready")}
+              </Badge>
+              {onOpenAssistant ? (
+                <Button variant="ghost" size="sm" icon={<Bot size={14} />} onClick={onOpenAssistant}>
+                  {t("settings:assistant.openDialog")}
+                </Button>
+              ) : null}
+            </>
+          ) : null}
+        </div>
       </header>
 
       <section className="vx-settings-group">
@@ -321,14 +338,6 @@ export function AssistantSettings({
         </label>
 
         {assistantDraftDirty ? <p role="status">{t("settings:unsaved")}</p> : null}
-
-        {lumenActive && onOpenAssistant ? (
-          <div className="vx-action-row">
-            <Button variant="secondary" icon={<Bot size={15} />} onClick={onOpenAssistant}>
-              {t("settings:assistant.openDialog")}
-            </Button>
-          </div>
-        ) : null}
       </section>
 
       <section className="vx-settings-group">
@@ -364,7 +373,7 @@ export function AssistantSettings({
             </span>
             <div className="vx-action-row" data-settings-target="assistant-mcp-actions">
               <Button
-                variant={mcp.running ? "secondary" : "primary"}
+                variant="secondary"
                 data-settings-primary=""
                 icon={mcp.running ? <Square size={14} /> : <Play size={14} />}
                 loading={busyMcp}
