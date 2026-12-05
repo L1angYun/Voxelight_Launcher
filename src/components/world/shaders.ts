@@ -35,7 +35,7 @@ precision highp float;
 in vec2 vUv;
 out vec4 o;
 uniform sampler2D uPrev;
-uniform float uT, uProfile, uFront, uBand, uPtrOn, uDecay, uN, uSpan;
+uniform float uT, uProfile, uFront, uRingAmp, uBand, uPtrOn, uDecay, uN, uSpan;
 uniform vec2 uPtr, uOrigin, uOffset, uSunXZ;
 ${NOISE}
 float H(vec2 p) {
@@ -61,7 +61,7 @@ void main() {
   h += pulse * 1.5;
   float d0 = length(p - uOrigin);
   float ringBand = max(uBand, .5);
-  if (uFront > 0.) h += exp(-pow((d0 - uFront) / ringBand, 2.)) * (1. - smoothstep(ringBand * 1.5, ringBand * 2., abs(d0 - uFront))) * 3.2;
+  if (uFront > 0. && uRingAmp > 0.) h += exp(-pow((d0 - uFront) / ringBand, 2.)) * (1. - smoothstep(ringBand * 1.5, ringBand * 2., abs(d0 - uFront))) * 3.2 * uRingAmp;
   float id = hash(floor(p) + .5);
   float ember = id > .994 ? pow(max(0., sin(uT * .3 + id * 900.)), 60.) * .5 : 0.;
   // Subtract two quantization steps so heat cannot stick after RGBA8 rounding.
@@ -75,6 +75,7 @@ void main() {
 // Shared by the voxel and point passes so both materials use the same boundary.
 export const CRYSTAL_GLSL = `
 uniform float uLat, uCry, uThaw, uBand, uIsland, uMelt, uMask;
+uniform float uRingAmp;
 uniform vec2 uOrigin, uMeltAt;
 float maskM(vec2 c) {
   float q = 1. - (length((c - vec2(24., -16.)) * vec2(1., .8)) - 14.) / 64.;
@@ -222,7 +223,7 @@ void main() {
   if (uFront > 0.) {
     float bandW = max(uBand, .5);
     float bandMask = (1. - smoothstep(bandW * 1.5, bandW * 2., abs(d0 - uFront))) * smoothstep(uThaw - bandW, uThaw, d0);
-    darkHot = max(darkHot, exp(-pow((d0 - uFront) / bandW, 2.)) * bandMask);
+    darkHot = max(darkHot, exp(-pow((d0 - uFront) / bandW, 2.)) * bandMask * uRingAmp);
   }
   vec4 clipPos = uVP * vec4(P.xyz, 1.);
   float darkSize = uDpr * (1.15 + P.w * .9 + min(speed, 30.) * .035) * clamp(58. / max(dist, .001), mix(.72, 1.05, uHome), 2.7) * (1. + .45 * uHome * smoothstep(8., 26., h)) * (1. + 0.75 * ridge);
@@ -266,7 +267,7 @@ void main() {
     if (uFront > 0.) {
       float bandW = max(uBand, .5);
       float bandMask = (1. - smoothstep(bandW * 1.5, bandW * 2., abs(d0 - uFront))) * smoothstep(uThaw - bandW, uThaw, d0);
-      vHot = max(vHot, exp(-pow((d0 - uFront) / bandW, 2.)) * bandMask);
+      vHot = max(vHot, exp(-pow((d0 - uFront) / bandW, 2.)) * bandMask * uRingAmp);
     }
     vec2 devSize = max(uCssSize * uDpr, vec2(2.));
     if (clipPos.w > 0. && crisp > .5) {
@@ -332,8 +333,8 @@ void main() {
   vLit = max(vLit, mix(1.25, 1.1, uLight) * uLat * isl);
   float bandW = max(uBand, .5);
   float inBand = (1. - smoothstep(bandW * 1.5, bandW * 2., abs(d - uFront))) * smoothstep(uThaw - bandW, uThaw, d);
-  vChg = uCharge * inBand;
-  if (uFront > 0.) vHeat = max(vHeat, uCharge * exp(-pow((d - uFront) / bandW, 2.)) * inBand);
+  vChg = uCharge * inBand * uRingAmp;
+  if (uFront > 0.) vHeat = max(vHeat, uCharge * exp(-pow((d - uFront) / bandW, 2.)) * inBand * uRingAmp);
   gl_Position = uVP * vec4(p, 1.);
 }`;
 

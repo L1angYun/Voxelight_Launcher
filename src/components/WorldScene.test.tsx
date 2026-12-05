@@ -114,6 +114,72 @@ it("a paused scene requests no frames and resumes the same renderer", async () =
   await render({ paused: false }); expect(frames.size).toBeGreaterThan(0);
   await advance(100); expect(fake.draw).toHaveBeenCalled(); expect(bridge.create).toHaveBeenCalledTimes(1);
 });
+it("updates phase and progress through the fast path and draws the first transition frame on rAF", async () => {
+  // Consume the cold intro and return to a settled Home before measuring the launch.
+  await render({ page: "content" }); await advance(100);
+  await render(); await advance(100);
+  fake.draw.mockClear(); fake.resize.mockClear(); fake.setPalette.mockClear(); fake.setTier.mockClear();
+  await render({ phase: "preparing", fraction: 0 });
+  // No palette read, no layout measurement and no synchronous WebGL frame in the commit.
+  expect(fake.draw).not.toHaveBeenCalled();
+  expect(fake.resize).not.toHaveBeenCalled();
+  expect(fake.setPalette).not.toHaveBeenCalled();
+  expect(fake.setTier).not.toHaveBeenCalled();
+  expect(frames.size).toBe(1);
+  // Advance exactly one 60 Hz callback; asking for 1/60*1000 ms makes the helper's ceil
+  // arithmetic run two.
+  await advance(16);
+  expect(fake.draw).toHaveBeenCalledTimes(1);
+  // t0 plants nothing: no crystallised disk appears before the grow envelope starts.
+  expect(fake.draw.mock.calls[0][0]).toMatchObject({ front: 0, cry: 0 });
+  fake.draw.mockClear();
+  await render({ phase: "preparing", fraction: .5 });
+  expect(fake.draw).not.toHaveBeenCalled();
+  await advance(1000);
+  expect(fake.draw.mock.calls.length).toBeGreaterThan(0);
+  expect(fake.draw.mock.calls.at(-1)![0].front).toBeGreaterThan(30);
+});
+
+it("keeps the static tier's immediate frame when only the phase changes", async () => {
+  await render({ reducedMotion: true });
+  fake.draw.mockClear();
+  await render({ reducedMotion: true, phase: "preparing", fraction: 0 });
+  expect(fake.draw).toHaveBeenCalledTimes(1);
+  expect(fake.draw.mock.calls[0][0]).toMatchObject({ front: 30, cry: 30, ringAmp: 1 });
+  expect(frames.size).toBe(0);
+});
+
+it("wakes a paused world for a phase change and re-pauses only after the transition lands", async () => {
+  await render({ phase: "running" }); await advance(5000);
+  expect(scene().dataset.worldSettled).toBe("true");
+  await render({ phase: "running", paused: true });
+  expect(frames.size).toBe(0);
+  fake.draw.mockClear();
+  await render({ phase: "idle", paused: true });
+  expect(frames.size).toBeGreaterThan(0);
+  await advance(600);
+  expect(fake.draw.mock.calls.length).toBeGreaterThan(0);
+  expect(scene().dataset.worldActive).toBe("true");
+  expect(Number(scene().dataset.worldFront)).toBeGreaterThan(0);
+  await advance(3100);
+  expect(scene().dataset.worldActive).toBe("false");
+  expect(frames.size).toBe(0);
+  expect(scene().dataset.paused).toBe("true");
+});
+
+it("passes starting into the world and breathes the charge without remounting", async () => {
+  await render({ phase: "preparing", fraction: 1 }); await advance(5000);
+  expect(fake.draw.mock.calls.at(-1)![0].front).toBeCloseTo(165, 0);
+  fake.draw.mockClear();
+  await render({ phase: "preparing", fraction: 1, starting: true });
+  await advance(300);
+  const frame = fake.draw.mock.calls.at(-1)![0];
+  expect(frame.charge).toBeLessThan(.9);
+  expect(frame.charge).toBeGreaterThan(.55);
+  expect(frame.front).toBeCloseTo(165, 0);
+  expect(bridge.create).toHaveBeenCalledTimes(1);
+});
+
 it("publishes its paused state so the replay controls can hide, and clears it on unmount", async () => {
   let paused: boolean | undefined;
   function Probe() { paused = useWorldPaused(); return null; }
@@ -696,13 +762,22 @@ it("triggers, interrupts, and skips the world glyph constellation according to t
   await advance(50);
   expect(scene().dataset.worldGlyph).toBe("gather");
 
-  // Frame-budget exhaustion at lowest animated tier pauses and interrupts the glyph.
+  // Frame-budget exhaustion at lowest animated tier pauses the constellation. The glyph
+  // runs on the visual clock, so 4.2 s of 10 fps wall time is only 1.4 s of glyph life:
+  // it is still holding while the budget steps the tier down twice.
   fake.draw.mockReturnValue({ cpuMs: 25, gpuMs: 25, submitted: true, pointsSubmitted: true });
   await advance(4200, 10);
+  expect(scene().dataset.worldGlyph).toBe("hold");
+  // The third 2 s overrun window exhausts the lowest tier and interrupts the glyph. The
+  // interrupt still lands inside the constellation's own 2.6 s visual life, so idle here
+  // is the pause, not the natural end.
+  await advance(3200, 10);
   expect(scene().dataset.worldGlyph).toBe("idle");
   fake.draw.mockReturnValue({ cpuMs: 2, gpuMs: null, submitted: true, pointsSubmitted: true });
   now += 3000;
   await act(async () => requestWorldGlyph("forge"));
+  // The exhausted tier stays paused, so the next request never reaches the world.
+  await advance(50);
   expect(scene().dataset.worldGlyph).toBe("idle");
 
   // Static/solid/lite modes ignore glyph triggers.

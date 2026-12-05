@@ -49,34 +49,57 @@ describe("crystal world director", () => {
     time.director.setInputs({ ...initial, page: "content" });
     expect(time.director.snap()).toMatchObject({ home: 0, pointGain: .3 });
   });
-  it("keeps page point attenuation consistent at 60 Hz and 5 Hz", () => {
+  it("keeps page point attenuation consistent per visual time at 60 Hz and 5 Hz", () => {
     const fast = timeline(), slow = timeline();
     fast.director.setInputs({ ...initial, page: "content" });
     slow.director.setInputs({ ...initial, page: "content" });
-    const at60 = fast.advance(3, 60), at5 = slow.advance(3, 5);
+    const at60 = fast.advance(3, 60);
+    // The visual clock accumulates at most 1/30 s per frame, so 5 Hz needs 18 s of wall
+    // time to cover the same 3 s of visual settling.
+    const at5 = slow.advance(18, 5);
     expect(at60.home).toBeLessThan(.001); expect(at60.pointGain).toBeCloseTo(.3, 2);
     expect(at5.home).toBeCloseTo(at60.home, 6);
     expect(at5.pointGain).toBeCloseTo(at60.pointGain, 6);
     expect(createWorldDirector({ ...initial, page: "content" }).step(0, 0)).toMatchObject({ home: 0, pointGain: .3 });
   });
-  it("converges material and exposure in real time at 60 Hz and 5 Hz while capping simulation", () => {
+  it("converges material and exposure per visual time while capping simulation at 5 Hz", () => {
     const fast = timeline(); const slow = timeline();
     const content: WorldInputs = { ...initial, material: "solid", page: "content" };
     fast.director.setInputs(content); slow.director.setInputs(content);
-    const at60 = fast.advance(3, 60); const at5 = slow.advance(3, 5);
-    expect(at60.lat).toBeLessThan(.01);
-    expect(at5.lat).toBeLessThan(.01);
-    expect(at5.lat).toBeCloseTo(at60.lat, 6);
-    expect(at5.exposure).toBeCloseTo(at60.exposure, 6);
-    expect(at5.paperInk).toBeCloseTo(at60.paperInk, 6);
-    expect(at5.simTime).toBeCloseTo(.75, 6);
+    const at60 = fast.advance(3, 60);
+    const early5 = slow.advance(3, 5);
+    // Simulation keeps its 50 ms cap, while the visual clock is frame-rate independent.
+    expect(early5.simTime).toBeCloseTo(.75, 6);
+    expect(early5.lat).toBeGreaterThan(at60.lat);
+    slow.advance(15, 5);
+    expect(slow.frame.lat).toBeLessThan(.01);
+    expect(slow.frame.lat).toBeCloseTo(at60.lat, 6);
+    expect(slow.frame.exposure).toBeCloseTo(at60.exposure, 6);
+    expect(slow.frame.paperInk).toBeCloseTo(at60.paperInk, 6);
     expect(at60.simTime).toBeCloseTo(3, 6);
   });
-  it("starts a preparation frontier outside the home island even at zero progress", () => {
+  it("grows the preparation frontier from zero to the home island over the 420 ms envelope", () => {
     const time = timeline();
     time.director.setInputs({ ...initial, phase: "preparing", fraction: 0 });
-    expect(time.director.step(0, time.now)).toMatchObject({ front: 30, cry: 30, ring: 30 });
-    expect(time.advance(2).front).toBe(30);
+    // The commit itself plants nothing: no crystallised disk and no terrain lift.
+    const first = time.director.step(0, time.now);
+    expect(first).toMatchObject({ front: 0, cry: 0, ring: 0 });
+    let previous = first.front;
+    for (let index = 0; index < 24; index++) {
+      const frame = time.advance(1 / 60);
+      expect(frame.front).toBeGreaterThanOrEqual(previous);
+      expect(frame.cry).toBeGreaterThanOrEqual(frame.front);
+      previous = frame.front;
+    }
+    // frontGrowMs starts on the first step, so 420 ms of frames land on FRONT_START.
+    expect(time.advance(.42 - 24 / 60).front).toBeCloseTo(30, 0);
+    expect(time.advance(1).front).toBe(30);
+  });
+
+  it("keeps the immediate island frontier for an initial preparing static frame", () => {
+    const time = timeline({ ...initial, phase: "preparing", fraction: null });
+    expect(time.director.snap()).toMatchObject({ front: 30, cry: 30, ring: 30, ringAmp: 1, charge: 1 });
+    expect(time.director.snap()).toMatchObject({ front: 30, cry: 30 });
   });
 
   it("dissolves the home island on content pages and lowers paper ink", () => {
@@ -90,15 +113,38 @@ describe("crystal world director", () => {
     expect(time.director.snap()).toMatchObject({ island: 9, paperInk: 1 });
   });
 
-  it("flashes only on a successful home preparation and retires by 1400 ms", () => {
+  it("flashes only on a successful home preparation, attacks over 90 ms and retires by 1400 ms", () => {
     const time = timeline();
     time.director.setInputs({ ...initial, phase: "preparing", fraction: .8 });
     time.advance(1);
     time.director.setInputs({ ...initial, phase: "running" });
-    expect(time.director.step(0, time.now).flash).toBeCloseTo(1.1);
-    expect(time.advance(.45).flash).toBeCloseTo(1.1 / Math.E);
-    expect(time.advance(.949).flash).toBeGreaterThan(0);
-    expect(time.advance(.001).flash).toBe(0);
+    // Deferred to the first step after the commit, and it starts from zero, not 92% strength.
+    expect(time.director.step(0, time.now).flash).toBe(0);
+    let peak = 0;
+    for (let index = 0; index < 10; index++) peak = Math.max(peak, time.advance(1 / 60).flash);
+    expect(peak).toBeGreaterThan(1.05);
+    const decayed = time.advance(.45).flash;
+    expect(decayed).toBeGreaterThan(.3);
+    expect(decayed).toBeLessThan(.5);
+    expect(time.advance(.7).flash).toBeGreaterThan(0);
+    expect(time.advance(.2).flash).toBe(0);
+  });
+
+  it("seeds the running flash and fill on the first permitted step, not across a paused gap", () => {
+    const time = timeline();
+    time.director.setInputs({ ...initial, phase: "preparing", fraction: .2 });
+    const from = time.advance(1).front;
+    time.director.setInputs({ ...initial, phase: "running" });
+    // A phase change made while the world is paused keeps its clock; the first step after
+    // the commit owns t0 and the fill starts from the frozen frontier.
+    const frozen = time.wake(0, 5000);
+    expect(frozen.flash).toBe(0);
+    expect(frozen.front).toBeCloseTo(from, 6);
+    expect(frozen.timeScale).toBe(1);
+    const attack = time.advance(.1);
+    expect(attack.flash).toBeGreaterThan(0);
+    expect(attack.front).toBeGreaterThan(from);
+    expect(attack.timeScale).toBeLessThan(1);
   });
 
   it("never flashes initial running, direct idle-to-running, content launches or static policy", () => {
@@ -127,20 +173,30 @@ describe("crystal world director", () => {
     expect((halfway - start) / (target - start)).toBeLessThan(.85);
     expect((time.advance(.5).eye[1] - start) / (target - start)).toBeGreaterThan(.97);
   });
-  it("retreats on real elapsed time while a slow frame still caps simulation advancement", () => {
+  it("freezes the visual clock instead of fast-forwarding a thaw through a pause", () => {
     const time = timeline({ ...initial, phase: "preparing", fraction: 1 }); time.advance(3);
     time.director.setInputs(initial);
     const before = time.director.step(0, time.now);
-    const after = time.wake(.05, 1100);
-    expect(after.cry).toBe(0); expect(after.thaw).toBe(0); expect(after.front).toBe(0);
-    expect(after.simTime - before.simTime).toBeLessThanOrEqual(.050001);
+    const frozen = time.wake(.05, 1100);
+    // A 1.1 s gap advances at most one visual step; the thaw does not complete in one frame.
+    expect(frozen.thaw - before.thaw).toBeLessThan(2);
+    expect(frozen.cry).toBe(before.cry);
+    expect(frozen.simTime - before.simTime).toBeLessThanOrEqual(.050001);
+    const resumed = time.advance(.05);
+    expect(resumed.thaw).toBeGreaterThan(before.thaw);
+    expect(resumed.cry).toBeGreaterThan(0);
   });
-  it("tracks real preparation progress even when GPU frames arrive slowly", () => {
+  it("tracks preparation progress on the visual clock even when GPU frames arrive slowly", () => {
     const time = timeline(); time.director.setInputs({ ...initial, phase: "preparing", fraction: .37 });
     time.director.step(0, time.now);
     for (let index = 0; index < 12; index++) time.wake(.05, 250);
-    expect(time.frame.front).toBeCloseTo(79.95, 0);
+    // 12 capped visual steps (0.4 s): the frontier is inside the 420 ms envelope, not at its target.
+    expect(time.frame.front).toBeGreaterThan(0);
+    expect(time.frame.front).toBeLessThan(79.95);
     expect(time.frame.simTime).toBeCloseTo(.6, 5);
+    // Once the visual clock has run long enough the frontier reaches the progress target.
+    for (let index = 0; index < 80; index++) time.wake(.05, 250);
+    expect(time.frame.front).toBeCloseTo(79.95, 0);
   });
   it("renders the selected scene and material correctly before the first animated frame", () => {
     expect(timeline().frame).toMatchObject({ eye: [-6, 14, 37], at: [2, 13, -40], fov: 36, profile: 0, mask: 0, lat: 1, island: 9, fogD: 150, bloom: .8, horizon: -1, exposure: 1 });
@@ -179,15 +235,18 @@ describe("crystal world director", () => {
     expect(time.advance(2).front).toBeGreaterThanOrEqual(known);
   });
 
-  it("fills the remaining front linearly within six hundred real milliseconds on running", () => {
+  it("fills the remaining front linearly within six hundred running milliseconds", () => {
     const time = timeline();
     time.director.setInputs({ ...initial, phase: "preparing", fraction: .1 });
     const from = time.advance(1).front;
     time.director.setInputs({ ...initial, phase: "running" });
+    time.director.step(0, time.now);
     expect(time.advance(.3).front).toBeCloseTo((from + 165) / 2, 5);
-    const full = time.advance(.3);
+    const full = time.advance(.31);
     expect(full.front).toBe(FRONT_MAX);
-    expect(full.ring).toBe(0);
+    // The ring holds at the phase-edge frontier and fades instead of cutting off.
+    expect(full.ring).toBeCloseTo(from, 6);
+    expect(full.ringAmp).toBe(0);
   });
 
   it("retreats via outward thaw after cancel or failure, using proportional duration with a 300 ms minimum", () => {
@@ -201,9 +260,12 @@ describe("crystal world director", () => {
       expect(first.thaw).toBeGreaterThanOrEqual(9);
       const mid = time.advance(.4);
       expect(mid.thaw).toBeGreaterThan(first.thaw);
-      expect(mid.ring).toBe(0);
+      // The ring rides the thaw edge and fades with the same eased p.
+      expect(mid.ring).toBe(mid.thaw);
+      expect(mid.ringAmp).toBeGreaterThan(0);
+      expect(mid.ringAmp).toBeLessThan(1);
       const done = time.advance(.7);
-      expect(done).toMatchObject({ cry: 0, thaw: 0, front: 0, settled: false });
+      expect(done).toMatchObject({ cry: 0, thaw: 0, front: 0, ring: 0, ringAmp: 0, settled: false });
     }
     // Small radius still respects the 300 ms minimum thaw duration.
     const mini = timeline();
@@ -222,24 +284,103 @@ describe("crystal world director", () => {
     time.director.setInputs({ ...initial, phase: "preparing", fraction: .5 });
     expect(time.advance(3).front).toBeCloseTo(130, 0);
     time.director.setInputs({ ...initial, phase: "running" });
-    expect(time.advance(.6)).toMatchObject({ front: 230, frontMax: 230 });
+    time.director.step(0, time.now);
+    expect(time.advance(.61)).toMatchObject({ front: 230, frontMax: 230 });
   });
 
-  it("clears previous progress even when a new launch begins before retreat finishes", () => {
+  it("keeps the interrupted crystal rather than shrinking it when a new launch begins before retreat finishes", () => {
     const time = timeline();
     time.director.setInputs({ ...initial, phase: "preparing", fraction: .8 });
-    time.advance(3);
+    const prepared = time.advance(3).front;
     time.director.setInputs(initial);
     time.director.setInputs({ ...initial, phase: "preparing", fraction: .05 });
     const restart = time.advance(2);
-    expect(restart.front).toBeCloseTo(36.75, 0);
-    expect(restart.cry).toBeLessThan(37);
+    // No one-frame shrink from the old frontier and no re-crystallised disk at 30.
+    expect(restart.front).toBeGreaterThanOrEqual(prepared - 1e-6);
+    expect(restart.cry).toBeGreaterThanOrEqual(prepared - 1e-6);
+  });
+
+  it("eases timeScale onto the one settle curve instead of flipping on the running edge", () => {
+    const time = timeline();
+    time.director.setInputs({ ...initial, phase: "running" });
+    expect(time.director.step(0, time.now).timeScale).toBe(1);
+    const early = time.advance(.25);
+    expect(early.timeScale).toBeLessThan(1);
+    expect(early.timeScale).toBeGreaterThan(.12);
+    const landed = time.advance(1);
+    expect(landed.timeScale).toBeGreaterThan(.12);
+    expect(landed.timeScale).toBeLessThan(.2);
+    expect(time.advance(5)).toMatchObject({ timeScale: .12, settled: true });
+  });
+
+  it("holds the running ring radius while its amplitude decays, then rides and fades the thaw", () => {
+    const time = timeline();
+    time.director.setInputs({ ...initial, phase: "preparing", fraction: .8 });
+    const prepared = time.advance(2);
+    expect(prepared.ring).toBeCloseTo(prepared.front, 6);
+    expect(prepared.ringAmp).toBe(1);
+    time.director.setInputs({ ...initial, phase: "running" });
+    const edge = time.director.step(0, time.now);
+    expect(edge.ring).toBeCloseTo(prepared.front, 6);
+    expect(edge.ringAmp).toBe(1);
+    const fading = time.advance(.2);
+    expect(fading.ringAmp).toBeGreaterThan(0);
+    expect(fading.ringAmp).toBeLessThan(1);
+    const held = time.advance(.3);
+    expect(held.ringAmp).toBe(0);
+    expect(held.ring).toBeCloseTo(prepared.front, 6);
+    expect(held.front).toBeGreaterThan(prepared.front);
+    time.director.setInputs(initial);
+    const thawStart = time.director.step(0, time.now);
+    // The exit starts from a settled running ring at 0; the thaw edge lights up without a pop.
+    expect(thawStart.ringAmp).toBe(0);
+    expect(thawStart.ring).toBe(thawStart.thaw);
+    const mid = time.advance(.2);
+    expect(mid.ring).toBe(mid.thaw);
+    expect(mid.ringAmp).toBeLessThan(1);
+    expect(mid.ringAmp).toBeGreaterThan(0);
+  });
+
+  it("breathes the charge while starting and repeats through a long JVM boot", () => {
+    const time = timeline();
+    time.director.setInputs({ ...initial, phase: "preparing", fraction: 1, starting: true });
+    // Capture the step's own frame: `time.frame` only updates through advance/wake.
+    const start = time.director.step(0, time.now);
+    expect(start.charge).toBeCloseTo(1, 5);
+    let lowest = 1;
+    for (let index = 0; index < 40; index++) lowest = Math.min(lowest, time.advance(1 / 60).charge);
+    expect(lowest).toBeLessThan(.6);
+    const long = time.advance(4);
+    expect(long.front).toBeCloseTo(FRONT_MAX, 0);
+    expect(long.charge).toBeGreaterThanOrEqual(.55);
+    expect(long.charge).toBeLessThanOrEqual(1);
+  });
+
+  it("folds the preparation charge into the thaw so cancel leaves no origin band", () => {
+    const time = timeline();
+    time.director.setInputs({ ...initial, phase: "preparing", fraction: .6 });
+    time.advance(1);
+    expect(time.frame.charge).toBeGreaterThan(.9);
+    time.director.setInputs(initial);
+    const first = time.director.step(0, time.now);
+    expect(first.charge).toBeGreaterThan(.5);
+    const mid = time.advance(.15);
+    expect(mid.charge).toBeLessThan(first.charge);
+    expect(mid.charge).toBeGreaterThan(0);
+    const done = time.advance(1);
+    expect(done.charge).toBe(0);
+    expect(done.ringAmp).toBe(0);
+    expect(done.front).toBe(0);
   });
 
   it("dims and settles a running world and ignores later pointer activity", () => {
     const time = timeline({ ...initial, phase: "running" });
     const frame = time.advance(5);
-    expect(frame).toMatchObject({ front: 165, settled: true, active: false, timeScale: .12 });
+    expect(frame).toMatchObject({ front: 165, settled: true, active: false });
+    // timeScale rides the same exponential settle curve as the other scalars, so it
+    // approaches .12 from above and lands inside the settled tolerance instead of snapping.
+    expect(frame.timeScale).toBeGreaterThan(.12);
+    expect(frame.timeScale).toBeCloseTo(.12, 4);
     expect(frame.exposure).toBeCloseTo(.3, 3);
     expect(frame.bloom).toBeCloseTo(.1, 3);
     expect(frame.runDim).toBeCloseTo(.3, 3);
@@ -265,8 +406,12 @@ describe("crystal world director", () => {
     expect(begin.eye[0]).toBeGreaterThan(-22);
     expect(begin.morph).toMatchObject({ start: 0, dur: 1.2, toWord: false, fromWord: false, transit: 26 });
     expect(begin.active).toBe(true);
-    expect(time.advance(2.1).active).toBe(false);
-    expect(time.advance(3).eye[0]).toBeCloseTo(-22, 2);
+    // Activity now follows the field's landing, not just the 2 s composition window: at
+    // 2.1 s the page's island and exposure are still settling, so the scene stays awake.
+    expect(time.advance(2.1).active).toBe(true);
+    const landed = time.advance(3);
+    expect(landed.active).toBe(false);
+    expect(landed.eye[0]).toBeCloseTo(-22, 2);
     time.director.setInputs({ ...initial, material: "solid" });
     expect(time.advance(3).lat).toBeCloseTo(0, 2);
   });
@@ -473,6 +618,16 @@ describe("crystal world director", () => {
     // After >= 2.5 s cooldown from initial trigger, a new glyph can trigger.
     expect(time.director.triggerGlyph("neoforge", time.now)).toBe(true);
     expect(time.director.step(0, time.now).glyph).toMatchObject({ active: true, phase: "gather", family: "neoforge", id: 2 });
+  });
+
+  it("seeds a glyph requested before the first step from its monotonic timestamp", () => {
+    const director = createWorldDirector(initial);
+    expect(director.triggerGlyph("fabric", 0)).toBe(true);
+    // The visual clock does not exist yet, so the request timestamp seeds the flight: the
+    // first step at 400 ms really is 400 ms into the 900 ms gather.
+    const frame = director.step(.4, 400);
+    expect(frame.glyph).toMatchObject({ active: true, phase: "gather", family: "fabric", id: 1 });
+    expect(frame.glyph.pull).toBeGreaterThan(.4);
   });
 
   it("interrupts an active glyph smoothly on interaction, launch, page change, scene change, or snap", () => {

@@ -572,6 +572,14 @@ export function createAmbientController(initialOptions: AmbientControllerConfig 
   let readingFrom = readingLevel;
   let readingTarget = readingLevel;
   let readingStartedAt = 0;
+  // Field drift and breath are functions of a clock that stops when the loop
+  // stops (a running game, quiet window, modal, hidden/minimized window, or the
+  // adaptive fps tier reaching 0). Every sampler reads the same offset clock so
+  // resume continues from the exact frozen frame instead of relocating the sky.
+  // The glass tint/rim solve from the frozen field state during the pause, so a
+  // quiet fade cannot step its input; the fading opacity is composited above.
+  let pausedTotal = 0;
+  let pausedAt: number | null = null;
   const paletteBlend = createPaletteBlend();
 
   function inkFor(theme: AmbientTheme): string {
@@ -612,6 +620,33 @@ export function createAmbientController(initialOptions: AmbientControllerConfig 
     );
   }
 
+  function wallNow(): number {
+    return typeof performance !== "undefined" ? performance.now() : 0;
+  }
+
+  /** The monotonic clock every field, palette and reading sample shares. */
+  function clockNow(): number {
+    // While halted the clock stays at the freeze point; pausedTotal catches up
+    // on resume, so the next frame continues from the same field state.
+    return (pausedAt ?? wallNow()) - pausedTotal;
+  }
+
+  /** Record the halt edge once; syncController calls setPaused(true) repeatedly. */
+  function haltClock(): void {
+    if (pausedAt === null) pausedAt = wallNow();
+  }
+
+  function resumeClock(): void {
+    if (pausedAt === null) return;
+    pausedTotal += Math.max(0, wallNow() - pausedAt);
+    pausedAt = null;
+  }
+
+  function syncPausedClock(): void {
+    if (canRunLoop()) resumeClock();
+    else haltClock();
+  }
+
   function scheduleNextFrame() {
     if (!canRunLoop() || rafId !== null || typeof requestAnimationFrame !== "function") {
       return;
@@ -619,7 +654,7 @@ export function createAmbientController(initialOptions: AmbientControllerConfig 
     rafId = requestAnimationFrame(() => {
       rafId = null;
       if (!canRunLoop()) return;
-      drawAt(performance.now());
+      drawAt(clockNow());
       scheduleNextFrame();
     });
   }
@@ -728,7 +763,7 @@ export function createAmbientController(initialOptions: AmbientControllerConfig 
     if (disposed || !canvas) return;
     if (!paused && FPS_TIERS[fpsTierIndex] > 0) return;
     if (!config.enabled || config.highContrast || config.reducedMotion) return;
-    paint(lastDrawAt ?? performance.now());
+    paint(lastDrawAt ?? clockNow());
   }
 
   function drawAt(nowMs: number): boolean {
@@ -736,6 +771,7 @@ export function createAmbientController(initialOptions: AmbientControllerConfig 
     const fps = FPS_TIERS[fpsTierIndex];
     if (fps <= 0) {
       cancelFrame();
+      haltClock();
       return false;
     }
     const forced = forceNextDraw;
@@ -761,6 +797,7 @@ export function createAmbientController(initialOptions: AmbientControllerConfig 
         slowFrameCount = 0;
         if (FPS_TIERS[fpsTierIndex] === 0) {
           running = false;
+          haltClock();
           cancelFrame();
         }
       }
@@ -775,7 +812,7 @@ export function createAmbientController(initialOptions: AmbientControllerConfig 
     if (!config.enabled || config.highContrast) return [];
     const fields = lastFields.length > 0
       ? lastFields
-      : computeFieldStates(lastDrawAt ?? 0, viewportWidth, viewportHeight, config, cachedPeakAlphas);
+      : computeFieldStates(lastDrawAt ?? clockNow(), viewportWidth, viewportHeight, config, cachedPeakAlphas);
     const theme = config.theme;
     const ink = inkFor(theme);
     return samplePoints(rect).map(([px, py]) => compositeAt(theme, ink, fields, px, py).luminance);
@@ -801,10 +838,13 @@ export function createAmbientController(initialOptions: AmbientControllerConfig 
         palette: nextConfig.palette ? ([...nextConfig.palette] as AmbientPalette) : config.palette,
       };
       cachedPeakAlphas = readPeakAlphas(config.theme);
+      // A config change can halt or resume the loop (enabled, high contrast,
+      // reduced motion). Settle the frozen-time offset before any sampler runs.
+      syncPausedClock();
       if (nextConfig.reading !== undefined && (nextConfig.reading ? 1 : 0) !== readingTarget) {
         readingFrom = readingLevel;
         readingTarget = nextConfig.reading ? 1 : 0;
-        readingStartedAt = lastDrawAt ?? (typeof performance !== "undefined" ? performance.now() : 0);
+        readingStartedAt = lastDrawAt ?? clockNow();
       }
       const paletteChanged =
         Boolean(nextConfig.palette) && config.palette.join("|") !== previousPalette.join("|");
@@ -813,7 +853,7 @@ export function createAmbientController(initialOptions: AmbientControllerConfig 
         forceNextDraw = true;
         lastFields = [];
       }
-      const now = lastDrawAt ?? (typeof performance !== "undefined" ? performance.now() : 0);
+      const now = lastDrawAt ?? clockNow();
       if (paletteChanged && sameTheme && canRunLoop() && lastDrawAt !== null) {
         paletteBlend.transition(config.palette, now, previousPalette);
       } else if (paletteChanged || !sameTheme || !canRunLoop()) {
@@ -842,6 +882,7 @@ export function createAmbientController(initialOptions: AmbientControllerConfig 
 
     setPaused(nextPaused) {
       paused = nextPaused;
+      syncPausedClock();
       if (paused) {
         cancelFrame();
       } else if (canRunLoop()) {
@@ -852,11 +893,13 @@ export function createAmbientController(initialOptions: AmbientControllerConfig 
     start() {
       if (disposed) return;
       running = true;
+      syncPausedClock();
       scheduleNextFrame();
     },
 
     stop() {
       running = false;
+      syncPausedClock();
       cancelFrame();
     },
 
@@ -867,7 +910,7 @@ export function createAmbientController(initialOptions: AmbientControllerConfig 
       if (config.enabled && !config.highContrast) {
         const fields = lastFields.length > 0
           ? lastFields
-          : computeFieldStates(lastDrawAt ?? 0, viewportWidth, viewportHeight, config, cachedPeakAlphas);
+          : computeFieldStates(lastDrawAt ?? clockNow(), viewportWidth, viewportHeight, config, cachedPeakAlphas);
         const points = samplePoints(rect);
         const coverages: number[] = [];
         const luminances: number[] = [];
@@ -899,7 +942,7 @@ export function createAmbientController(initialOptions: AmbientControllerConfig 
       if (!config.enabled || config.highContrast) return null;
       const fields = lastFields.length > 0
         ? lastFields
-        : computeFieldStates(lastDrawAt ?? 0, viewportWidth, viewportHeight, config, cachedPeakAlphas);
+        : computeFieldStates(lastDrawAt ?? clockNow(), viewportWidth, viewportHeight, config, cachedPeakAlphas);
       const points = samplePoints(rect);
       let sumR = 0;
       let sumG = 0;

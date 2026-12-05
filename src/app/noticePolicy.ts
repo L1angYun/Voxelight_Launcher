@@ -15,5 +15,8 @@ export function noticeVisible(
   if (code === "game.launched" || code === "game.launchedNamed" || code === "game.stopped") {
     return page !== "home";
   }
+  // The launch console already shows the cancelled preparation in place; a
+  // toast at that focal frame only competes with the capsule and the thaw.
+  if (code === "preparation.cancelRequested") return page !== "home";
   return true;
 }

@@ -132,7 +132,7 @@ describe("ambientController", () => {
     }
   });
 
-  it("drifts continuously with performance.now() across pause and resume", () => {
+  it("continues field drift from the frozen frame across pause and resume, even after repeated pauses", () => {
     let now = 1000;
     vi.spyOn(performance, "now").mockImplementation(() => now);
     const callbacks = new Map<number, FrameRequestCallback>();
@@ -165,19 +165,231 @@ describe("ambientController", () => {
     callbacks.delete(firstId);
     now = 1050;
     firstCb(now);
-    const firstTranslates = fieldTranslates(mockCtx);
+    expect(fieldTranslates(mockCtx)).toHaveLength(4);
 
+    // syncController calls setPaused(true) on every render; a repeated pause
+    // must not move the freeze point.
+    ctrl.setPaused(true);
+    now = 2050;
     ctrl.setPaused(true);
     expect(callbacks.size).toBe(0);
+
+    // An eight-second game pause. The first scheduled frame still reads the
+    // frozen 1050 ms (a no-op), and the next one continues from 2050 ms rather
+    // than relocating the fields at the wall clock.
     now = 9050;
     ctrl.setPaused(false);
     expect(callbacks.size).toBe(1);
-    const [secondId, secondCb] = [...callbacks.entries()][0];
-    callbacks.delete(secondId);
-    secondCb(now);
-    const resumedTranslates = fieldTranslates(mockCtx).slice(firstTranslates.length);
-    expect(resumedTranslates).not.toEqual(firstTranslates);
+    const [resumeId, resumeCb] = [...callbacks.entries()][0];
+    callbacks.delete(resumeId);
+    mockCtx.translate.mockClear();
+    resumeCb(now);
+    expect(fieldTranslates(mockCtx)).toHaveLength(0);
+
+    now = 10050;
+    const [nextId, nextCb] = [...callbacks.entries()][0];
+    callbacks.delete(nextId);
+    nextCb(now);
+    const expected = computeFieldStates(2050, 1440, 900, {
+      enabled: true, theme: "dark", palette: PALETTE, intensity: 0.6,
+    }).map((field) => [field.x / 6, field.y / 6]);
+    const drawn = fieldTranslates(mockCtx);
+    expect(drawn).toHaveLength(expected.length);
+    drawn.forEach(([x, y], index) => {
+      expect(x).toBeCloseTo(expected[index][0], 6);
+      expect(y).toBeCloseTo(expected[index][1], 6);
+    });
     ctrl.dispose();
+  });
+
+  it("freezes the field clock across stop() and start() and resumes on the frozen time", () => {
+    let now = 1000;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    const callbacks = new Map<number, FrameRequestCallback>();
+    let nextRafId = 0;
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      const id = ++nextRafId;
+      callbacks.set(id, cb);
+      return id;
+    });
+    vi.stubGlobal("cancelAnimationFrame", (id: number) => {
+      callbacks.delete(id);
+    });
+    const mockCtx = createMockCanvasContext();
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(mockCtx as unknown as CanvasRenderingContext2D);
+    const ctrl = createAmbientController({
+      enabled: true,
+      theme: "dark",
+      palette: PALETTE,
+      viewportWidth: 1440,
+      viewportHeight: 900,
+    });
+    ctrl.attachCanvas(document.createElement("canvas"));
+    ctrl.start();
+    const [firstId, firstCb] = [...callbacks.entries()][0];
+    callbacks.delete(firstId);
+    firstCb(now);
+
+    now = 1050;
+    const [preStopId, preStopCb] = [...callbacks.entries()][0];
+    callbacks.delete(preStopId);
+    preStopCb(now);
+    ctrl.stop();
+    expect(callbacks.size).toBe(0);
+    now = 9050;
+    ctrl.start();
+    expect(callbacks.size).toBe(1);
+    const [resumeId, resumeCb] = [...callbacks.entries()][0];
+    callbacks.delete(resumeId);
+    mockCtx.translate.mockClear();
+    resumeCb(now);
+    // resume happens at the frozen 1050 ms, so the first frame is a no-op.
+    expect(fieldTranslates(mockCtx)).toHaveLength(0);
+
+    now = 9100;
+    const [nextId, nextCb] = [...callbacks.entries()][0];
+    callbacks.delete(nextId);
+    nextCb(now);
+    const expected = computeFieldStates(1100, 1440, 900, {
+      enabled: true, theme: "dark", palette: PALETTE, intensity: 0.6,
+    }).map((field) => [field.x / 6, field.y / 6]);
+    const drawn = fieldTranslates(mockCtx);
+    expect(drawn).toHaveLength(expected.length);
+    drawn.forEach(([x, y], index) => {
+      expect(x).toBeCloseTo(expected[index][0], 6);
+      expect(y).toBeCloseTo(expected[index][1], 6);
+    });
+    ctrl.dispose();
+  });
+
+  it("keeps the reading veil on the frozen clock after a long pause", () => {
+    let now = 1000;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    const callbacks = new Map<number, FrameRequestCallback>();
+    let nextRafId = 0;
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      const id = ++nextRafId;
+      callbacks.set(id, cb);
+      return id;
+    });
+    vi.stubGlobal("cancelAnimationFrame", (id: number) => {
+      callbacks.delete(id);
+    });
+    const mockCtx = createMockCanvasContext();
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(mockCtx as unknown as CanvasRenderingContext2D);
+    const ctrl = createAmbientController({
+      enabled: true,
+      theme: "dark",
+      palette: PALETTE,
+      viewportWidth: 1440,
+      viewportHeight: 900,
+      reading: false,
+    });
+    ctrl.attachCanvas(document.createElement("canvas"));
+    ctrl.start();
+    const [firstId, firstCb] = [...callbacks.entries()][0];
+    callbacks.delete(firstId);
+    firstCb(now);
+    ctrl.updateConfig({ reading: true });
+    expect(ctrl.getReadingLevel()).toBe(0);
+
+    ctrl.setPaused(true);
+    now = 9000;
+    ctrl.setPaused(false);
+    const [resumeId, resumeCb] = [...callbacks.entries()][0];
+    callbacks.delete(resumeId);
+    resumeCb(now);
+    expect(ctrl.getReadingLevel()).toBe(0);
+
+    now = 9050;
+    const [nextId, nextCb] = [...callbacks.entries()][0];
+    callbacks.delete(nextId);
+    nextCb(now);
+    // 50 ms after the frozen frame, not 8 s after it.
+    expect(ctrl.getReadingLevel()).toBeCloseTo(50 / 450, 3);
+    ctrl.dispose();
+  });
+
+  it("samples busyness on the frozen clock when no frame has landed yet", () => {
+    let now = 0;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    vi.stubGlobal("requestAnimationFrame", vi.fn(() => 1));
+    vi.stubGlobal("cancelAnimationFrame", vi.fn());
+    const rect = { left: 260, top: 200, width: 140, height: 100 };
+    const reference = createAmbientController({
+      enabled: true, theme: "dark", palette: PALETTE, viewportWidth: 1440, viewportHeight: 900,
+    });
+    reference.drawAt(4000);
+    const expected = reference.getBusyness(rect);
+    const expectedLuminances = reference.sampleBackdropLuminances(rect);
+    reference.dispose();
+
+    const ctrl = createAmbientController({
+      enabled: true, theme: "dark", palette: PALETTE, viewportWidth: 1440, viewportHeight: 900,
+    });
+    now = 4000;
+    ctrl.setPaused(true);
+    now = 9000;
+    ctrl.setPaused(false);
+    ctrl.start();
+    // The fallback field state is 4000 ms, the frozen time, not 9000 ms.
+    expect(ctrl.getBusyness(rect)).toBeCloseTo(expected, 6);
+    const luminances = ctrl.sampleBackdropLuminances(rect);
+    expect(luminances).toHaveLength(expectedLuminances.length);
+    luminances.forEach((value, index) => expect(value).toBeCloseTo(expectedLuminances[index], 9));
+    ctrl.dispose();
+  });
+
+  it("samples the dominant colour on the frozen clock when no frame has landed yet", () => {
+    let now = 0;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    vi.stubGlobal("requestAnimationFrame", vi.fn(() => 1));
+    vi.stubGlobal("cancelAnimationFrame", vi.fn());
+    const rect = { left: 260, top: 200, width: 140, height: 100 };
+    const reference = createAmbientController({
+      enabled: true, theme: "dark", palette: PALETTE, viewportWidth: 1440, viewportHeight: 900,
+    });
+    reference.drawAt(4000);
+    const expected = reference.sampleDominantColor(rect);
+    reference.dispose();
+
+    const ctrl = createAmbientController({
+      enabled: true, theme: "dark", palette: PALETTE, viewportWidth: 1440, viewportHeight: 900,
+    });
+    now = 4000;
+    ctrl.setPaused(true);
+    now = 9000;
+    ctrl.setPaused(false);
+    ctrl.start();
+    expect(ctrl.sampleDominantColor(rect)).toBe(expected);
+    ctrl.dispose();
+  });
+
+  it("keeps the glass backdrop sampler on the frozen field state across a pause", () => {
+    let now = 0;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    vi.stubGlobal("requestAnimationFrame", vi.fn(() => 1));
+    vi.stubGlobal("cancelAnimationFrame", vi.fn());
+    const rect = { left: 260, top: 200, width: 140, height: 100 };
+    const ctrl = createAmbientController({
+      enabled: true, theme: "dark", palette: PALETTE, viewportWidth: 1440, viewportHeight: 900,
+    });
+    try {
+      ctrl.drawAt(4000);
+      setActiveAmbientController(ctrl);
+      const before = getBackdropLuminanceRange(rect);
+      now = 4000;
+      ctrl.setPaused(true);
+      now = 65_000;
+      ctrl.setPaused(false);
+      ctrl.start();
+      // The glass solver reads the same field samples during the whole pause;
+      // only the composited CSS opacity fades above it.
+      expect(getBackdropLuminanceRange(rect)).toEqual(before);
+    } finally {
+      setActiveAmbientController(null);
+      ctrl.dispose();
+    }
   });
 
   it("downgrades FPS 30 -> 20 -> 12 -> 0 after 5 consecutive >2ms frames and skips within fps interval", () => {
@@ -853,6 +1065,60 @@ describe("AmbientLayer and AmbientOverlay", () => {
 
     act(() => root.render(layer(false)));
     expect(callbacks.size).toBe(1);
+  });
+
+  it("resumes the ambient field from the frozen frame rather than the wall clock", () => {
+    const callbacks = new Map<number, FrameRequestCallback>();
+    let nextRafId = 0;
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      const id = ++nextRafId;
+      callbacks.set(id, cb);
+      return id;
+    });
+    vi.stubGlobal("cancelAnimationFrame", (id: number) => {
+      callbacks.delete(id);
+    });
+    vi.spyOn(window, "innerWidth", "get").mockReturnValue(1440);
+    vi.spyOn(window, "innerHeight", "get").mockReturnValue(900);
+    let now = 5000;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    const mockCtx = createMockCanvasContext();
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(mockCtx as unknown as CanvasRenderingContext2D);
+    const layer = (gameRunning: boolean) =>
+      createElement(AmbientLayer, { enabled: true, theme: "dark", palette: PALETTE, effects: "full", gameRunning });
+    const config = { enabled: true, theme: "dark" as const, palette: PALETTE, intensity: 0.6 };
+
+    act(() => root.render(layer(false)));
+    expect(callbacks.size).toBe(1);
+    const [firstId, firstFrame] = [...callbacks.entries()][0];
+    callbacks.delete(firstId);
+    firstFrame(now);
+    expect(fieldTranslates(mockCtx)).toHaveLength(4);
+
+    act(() => root.render(layer(true)));
+    expect(callbacks.size).toBe(0);
+    now = 65_000;
+    act(() => root.render(layer(false)));
+    expect(callbacks.size).toBe(1);
+    const [resumeId, resumeFrame] = [...callbacks.entries()][0];
+    callbacks.delete(resumeId);
+    mockCtx.translate.mockClear();
+    resumeFrame(now);
+    // The resume reads the frozen 5000 ms frame, so this frame is a no-op.
+    expect(fieldTranslates(mockCtx)).toHaveLength(0);
+
+    now = 65_050;
+    const [nextId, nextFrame] = [...callbacks.entries()][0];
+    callbacks.delete(nextId);
+    nextFrame(now);
+    const expected = computeFieldStates(5050, 1440, 900, config)
+      .map((field) => [field.x / 6, field.y / 6]);
+    const drawn = fieldTranslates(mockCtx);
+    expect(drawn).toHaveLength(expected.length);
+    drawn.forEach(([x, y], index) => {
+      expect(x).toBeCloseTo(expected[index][0], 6);
+      expect(y).toBeCloseTo(expected[index][1], 6);
+    });
   });
 
   it("redraws its frozen frame at the new size, at the last drawn time, when the window resizes while a game runs", () => {

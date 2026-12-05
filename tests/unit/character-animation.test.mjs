@@ -165,6 +165,8 @@ test("idle, walk and run select real animations and advance their joints", async
 test("running uses vanilla grounded limbs instead of a jumping showcase pose", async () => {
   await render({ animation: "run" });
   const stride = viewer().animation, player = viewer().playerObject;
+  // Settle the 250 ms stride-amplitude ramp; the sampled formula is the full gait.
+  stride.update(player, .3);
   stride.progress = .11789224908397603;
   stride.update(player, 0);
   assert.ok(Math.abs(player.skin.leftLeg.rotation.x - 1.4) < .000001);

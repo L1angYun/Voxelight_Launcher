@@ -15,15 +15,19 @@ function fraction(completed: number, total: number): number | null {
 }
 
 /** Derives current business state; preparation history belongs to the director. */
-export function deriveWorldState({ preparing, progress, running, gamePid }: WorldStateInput): WorldStatus {
+export function deriveWorldState({ preparing, progress, running, gamePid }: WorldStateInput): WorldStatus & { starting: boolean } {
   if (running.length > 0 || (Number.isFinite(gamePid) && (gamePid ?? 0) > 0)) {
-    return { phase: "running", fraction: null };
+    return { phase: "running", fraction: null, starting: false };
   }
-  if (!preparing) return { phase: "idle", fraction: null };
+  if (!preparing) return { phase: "idle", fraction: null, starting: false };
+  const fractionValue = progress
+    ? fraction(progress.bytesCompleted, progress.bytesTotal) ?? fraction(progress.completed, progress.total)
+    : null;
+  // "Starting" is the same boundary the console uses: the download is complete and the JVM
+  // is booting. The world holds its frontier and breathes instead of standing still (C14).
   return {
     phase: "preparing",
-    fraction: progress
-      ? fraction(progress.bytesCompleted, progress.bytesTotal) ?? fraction(progress.completed, progress.total)
-      : null,
+    fraction: fractionValue,
+    starting: progress?.stage === "complete" || (fractionValue !== null && fractionValue >= 1),
   };
 }
