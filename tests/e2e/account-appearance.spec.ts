@@ -34,12 +34,15 @@ test("home renders the ACTIVE account skin and cape, disposes on navigation, and
     await expect(character).toHaveAttribute("data-character-state", "ready");
   }
   await openAccounts(page);
-  await page.getByRole("button", { name: "选择 AmberFixture", exact: true }).click();
+  // LAYOUT-beta5 §3.7 "Accounts rail" (line 346): the rail is a RailList
+  // listbox whose rows are role="option" buttons, not plain page buttons.
+  const accountsPage = page.locator(".vx-accounts-page");
+  await accountsPage.getByRole("option", { name: "选择 AmberFixture", exact: true }).click();
   await page.locator('[data-page="home"]').click();
   await expect(character).toHaveAttribute("data-skin-url", skins.slim);
   await expect(character).toHaveAttribute("data-skin-model", "slim");
   await openAccounts(page);
-  await page.getByRole("button", { name: "选择 UnavailableFixture", exact: true }).click();
+  await accountsPage.getByRole("option", { name: "选择 UnavailableFixture", exact: true }).click();
   await page.locator('[data-page="home"]').click();
   await expect(page.locator(".vx-home__char-col .vx-character-canvas")).toHaveCount(0);
   await expect(page.locator(".vx-character-placeholder")).toContainText("账号外观暂不可用");
@@ -104,7 +107,7 @@ test("local previews expose their source and pause offscreen without changing ac
   const skins = await fixtureSkins(page);
   await expect(page.locator(".vx-home__char-col .vx-character-canvas")).toHaveAttribute("data-skin-url", skins.classic);
   await openAccounts(page);
-  await page.getByRole("tab", { name: "本地预览", exact: true }).click();
+  await page.getByRole("button", { name: "本地预览", exact: true }).click();
   await page.locator('input[aria-label="导入本地 PNG"]').setInputFiles({
     name: "local-amber.png",
     mimeType: "image/png",
@@ -147,7 +150,7 @@ test("reduced motion disables automatic animation while keeping manual camera co
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/");
   await openAccounts(page);
-  await page.getByRole("tab", { name: "本地预览", exact: true }).click();
+  await page.getByRole("button", { name: "本地预览", exact: true }).click();
   await expect(page.getByRole("button", { name: "自动旋转", exact: true })).toBeDisabled();
   await expect(page.getByRole("combobox", { name: "人物动画", exact: true })).toBeDisabled();
   await expect(page.getByRole("combobox", { name: "人物动画", exact: true })).toContainText("静止");
@@ -166,10 +169,15 @@ test("only Steve and Alex are offered as default preview characters", async ({ p
   await installLauncherFixture(page, { noAccount: true });
   await page.goto("/");
   await openAccounts(page);
-  await page.getByRole("tab", { name: "本地预览", exact: true }).click();
+  // With no account the workshop opens on its empty state: the default
+  // character is offered but not applied until one is chosen.
+  await expect(page.getByText("未选择账号", { exact: true })).toBeVisible();
+  await expect(page.getByText("无需登录即可在本地预览皮肤。", { exact: true })).toBeVisible();
   await expect(page.getByRole("radio", { name: "Lumen", exact: true })).toHaveCount(0);
-  await expect(page.getByRole("radio", { name: "Steve", exact: true })).toBeChecked();
+  await expect(page.getByRole("radio", { name: "Steve", exact: true })).not.toBeChecked();
   await expect(page.getByRole("radio", { name: "Alex", exact: true })).toBeVisible();
+  await page.getByRole("radio", { name: "Steve", exact: true }).click();
+  await expect(page.getByRole("radio", { name: "Steve", exact: true })).toBeChecked();
   await expect(page.locator(".vx-appearance-preview .vx-character-canvas")).toHaveAttribute("data-character-state", "ready");
   expect(proprietaryRequests).toEqual([]);
 });

@@ -1,8 +1,11 @@
 {
   "title": "플레이어",
-  "subtitle": "계정, 온라인 외형 및 로컬 미리보기를 관리합니다.",
+  "subtitle": "계정 및 스킨 작업실.",
   "listTitle": "계정",
   "addAccount": "계정 추가",
+  "addShort": "추가",
+  "noSelection": "선택된 계정 없음",
+  "previewLocally": "로그인 없이 로컬에서 스킨을 미리 볼 수 있습니다.",
   "status": {
     "profileUnavailable": "외형을 사용할 수 없음",
     "sessionUnverified": "세션을 확인할 수 없음"
@@ -37,7 +40,8 @@
     "refresh": "{{name}} 세션 새로 고침",
     "remove": "{{name}} 제거",
     "retryAppearance": "외형 다시 시도",
-    "retryDefault": "기본 캐릭터 다시 시도"
+    "retryDefault": "기본 캐릭터 다시 시도",
+    "signInAgain": "다시 로그인"
   },
   "confirmRemoveTitle": "{{name}} 계정을 제거할까요?",
   "confirmRemoveAction": "제거",
@@ -59,7 +63,13 @@
     "deviceInstruction": "Microsoft 공식 페이지에서 아래 코드를 입력하세요:",
     "openVerification": "Microsoft 인증 페이지 열기",
     "waiting": "인증 대기 중입니다. {{minutes}}:{{seconds}} 남았으며 {{interval}}초마다 확인합니다.",
-    "cancel": "인증 취소"
+    "cancel": "인증 취소",
+    "copyCode": "코드 복사",
+    "steps": {
+      "app": "로그인에 사용할 Microsoft 앱을 선택하세요. 내장 앱은 설정이 필요 없습니다.",
+      "code": "로그인을 시작하고 일회용 코드를 복사하세요.",
+      "approve": "Microsoft 페이지에서 코드를 승인하면 계정이 자동으로 추가됩니다."
+    }
   },
   "offline": {
     "description": "로컬 게임과 오프라인 프로필을 허용하는 서버에서 사용합니다. 온라인 모드 서버에는 정품 계정이 필요합니다.",
@@ -87,7 +97,7 @@
     "uploadDroppedSkin": "Microsoft 계정에 업로드",
     "reset": "스킨 초기화",
     "cape": "망토",
-    "noCape": "망토 숨기기",
+    "noCape": "없음",
     "noCapes": "이 계정에서 사용할 수 있는 망토가 없습니다.",
     "authlibReadonly": "여기에서는 외형을 읽기 전용으로만 볼 수 있습니다. 이 플레이어의 스킨은 해당 Authlib 서비스에서 관리하세요."
   },
@@ -97,7 +107,7 @@
     "local": "로컬 미리보기",
     "canvasLabel": "대화형 Minecraft 캐릭터 미리보기",
     "unavailable": "3D 미리보기를 사용할 수 없습니다. 다시 시도하거나 다른 미리보기 소스를 선택하세요.",
-    "loading": "계정 외형 불러오는 중…",
+    "loading": "외형 불러오는 중…",
     "noAccountSkin": "사용 가능한 계정 스킨이 없습니다",
     "localNotice": "로컬 미리보기 전용이며 계정을 변경하지 않습니다.",
     "accountNotice": "온라인 계정 소스입니다. 아래 변경은 명시적으로 작업해야 적용됩니다.",
@@ -113,14 +123,17 @@
     "urlSource": "온라인 URL 스킨"
   },
   "lighting": {
-    "celadon": "청자 아침빛",
-    "glaze": "유리 한색",
-    "hearth": "모닥불 난금"
+    "celadon": "청자",
+    "glaze": "유리",
+    "hearth": "모닥불",
+    "celadonLong": "청자 아침빛",
+    "glazeLong": "유리 한색",
+    "hearthLong": "모닥불 난금"
   },
   "model": {
     "auto": "자동",
-    "classic": "클래식(넓은 팔)",
-    "slim": "슬림(가는 팔)"
+    "classic": "클래식",
+    "slim": "슬림"
   },
   "animation": {
     "idle": "대기",
@@ -151,7 +164,8 @@
     "skinReset": "Microsoft 스킨이 기본값으로 초기화되었습니다.",
     "capeShown": "망토가 변경되었습니다.",
     "capeHidden": "망토가 숨겨졌습니다.",
-    "defaultSaved": "기본 미리보기 캐릭터가 저장되었습니다."
+    "defaultSaved": "기본 미리보기 캐릭터가 저장되었습니다.",
+    "codeCopied": "코드를 복사했습니다."
   },
   "errors": {
     "preview": {

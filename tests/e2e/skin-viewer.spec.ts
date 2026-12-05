@@ -8,7 +8,9 @@ test("legacy 64x32 skin renders both legs and invalid PNG recovers to the defaul
   await installLauncherFixture(page, { noAccount: true });
   await page.goto("/");
   await openLayerPage(page, "accounts");
-  await page.getByRole("tab", { name: "本地预览", exact: true }).click();
+  // With no account the workshop is already in local-preview mode; the empty
+  // stage owns the import action and no mode switch is shown.
+  await expect(page.getByText("未选择账号", { exact: true })).toBeVisible();
   const legacy = await page.evaluate(() => {
     const canvas = document.createElement("canvas");
     canvas.width = 64;

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ExternalLink } from "../../components/ui/ExternalLink";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { command, desktop, type Account, type Config } from "../../lib/launcher";
 import { LauncherError } from "../../lib/errors";
 import {
@@ -13,7 +13,10 @@ import {
 } from "../../components/accountLogin";
 import { Dialog } from "../../components/ui/Dialog";
 import { Button } from "../../components/ui/Button";
+import { Notice } from "../../components/ui/Notice";
+import { SectionPanel } from "../../components/ui/SectionPanel";
 import { Segmented } from "../../components/ui/Segmented";
+import { StatusMark } from "../../components/ui/StatusMark";
 import { accountErrorText } from "./utils";
 
 type LoginTab = "microsoft" | "offline" | "authlib";
@@ -161,6 +164,7 @@ export function LoginDialog({
     }
     setBusy(true);
     setError("");
+    setNotice("");
     try {
       await command("save_config", { config: { ...config, microsoftClientId: clientId.trim() } });
       if (mounted.current) setSavedClientId(clientId.trim());
@@ -231,7 +235,6 @@ export function LoginDialog({
     }
   }
 
-
   async function addOffline() {
     if (!/^[A-Za-z0-9_]{3,16}$/.test(offlineName.trim())) {
       report(new LauncherError("auth.offlineNameInvalid"));
@@ -288,10 +291,48 @@ export function LoginDialog({
     }
   }
 
+  function cancelDevice() {
+    cancelActive();
+    setDevice(null);
+    setBusy(false);
+    setNotice(t("accounts:notice.loginCancelled"));
+  }
+
+  async function copyCode() {
+    if (!device) return;
+    try {
+      if (!navigator.clipboard) throw new Error("clipboard unavailable");
+      await navigator.clipboard.writeText(device.userCode);
+      setError("");
+      setNotice(t("accounts:notice.codeCopied"));
+    } catch {
+      setNotice("");
+      setError(t("shell:external.copyFailed"));
+    }
+  }
+
+  async function openVerification() {
+    if (!device) return;
+    try {
+      if (!desktop) {
+        const parsed = new URL(device.verificationUri);
+        if (parsed.protocol !== "https:") throw new Error("HTTPS required");
+        window.open(device.verificationUri, "_blank", "noopener,noreferrer");
+      } else {
+        await openUrl(device.verificationUri);
+      }
+    } catch {
+      setError(t("shell:external.openFailed"));
+    }
+  }
+
   const hasOverride = Boolean(savedClientId.trim());
+  const showSave = !builtinClientId || hasOverride || clientId.trim() !== savedClientId.trim();
+  const offlineValid = /^[A-Za-z0-9_]{3,16}$/.test(offlineName.trim());
+  const authlibValid = Boolean(server.trim() && username.trim() && password);
   const clientIdField = (
-    <label>
-      {t(builtinClientId ? "accounts:microsoft.clientIdOptional" : "accounts:microsoft.clientId")}
+    <label className="vx-account-login__field">
+      <span>{t(builtinClientId ? "accounts:microsoft.clientIdOptional" : "accounts:microsoft.clientId")}</span>
       <input
         aria-label={t(builtinClientId ? "accounts:microsoft.clientIdOptional" : "accounts:microsoft.clientId")}
         value={clientId}
@@ -303,6 +344,57 @@ export function LoginDialog({
     </label>
   );
 
+  const footer = tab === "microsoft" ? (device ? (
+    <>
+      <Button variant="ghost" onClick={cancelDevice}>{t("accounts:microsoft.cancel")}</Button>
+      <Button variant="secondary" onClick={() => void copyCode()}>{t("accounts:microsoft.copyCode")}</Button>
+      <Button variant="primary" onClick={() => void openVerification()}>{t("accounts:microsoft.openVerification")}</Button>
+    </>
+  ) : (
+    <>
+      {showSave ? (
+        <Button variant="secondary" disabled={busy || !clientId.trim()} onClick={() => void saveClientId()}>
+          {t("accounts:microsoft.saveClientId")}
+        </Button>
+      ) : null}
+      {builtinClientId && hasOverride ? (
+        <Button variant="ghost" disabled={busy} onClick={() => void restoreBuiltin()}>{t("accounts:microsoft.useBuiltin")}</Button>
+      ) : null}
+      <Button variant="ghost" disabled={busy} onClick={close}>{t("common:actions.cancel")}</Button>
+      <Button variant="primary" loading={busy} disabled={!builtinClientId && !clientId.trim()} onClick={() => void startMicrosoft()}>
+        {t("accounts:microsoft.start")}
+      </Button>
+    </>
+  )) : tab === "offline" ? (
+    <>
+      <Button variant="ghost" disabled={busy} onClick={close}>{t("common:actions.cancel")}</Button>
+      <Button
+        variant="primary"
+        loading={busy}
+        type="button"
+        disabled={busy || !offlineValid}
+        onClick={() => void addOffline()}
+      >
+        {t("accounts:offline.submit")}
+      </Button>
+    </>
+  ) : profiles.length ? (
+    <Button variant="ghost" disabled={busy} onClick={resetAttempt}>{t("accounts:authlib.cancelProfile")}</Button>
+  ) : (
+    <>
+      <Button variant="ghost" disabled={busy} onClick={close}>{t("common:actions.cancel")}</Button>
+      <Button
+        variant="primary"
+        loading={busy}
+        type="button"
+        disabled={busy || !authlibValid}
+        onClick={() => void loginAuthlib()}
+      >
+        {t("accounts:authlib.submit")}
+      </Button>
+    </>
+  );
+
   return (
     <Dialog
       open={open}
@@ -311,138 +403,157 @@ export function LoginDialog({
       description={t("accounts:loginDescription")}
       closeLabel={t("common:actions.close")}
       className="vx-login-dialog"
+      footer={footer}
     >
-      <Segmented semantic="tabs" label={t("accounts:loginMethods")} value={tab} onChange={changeTab}
+      <Segmented<LoginTab>
+        semantic="tabs"
+        fill
+        label={t("accounts:loginMethods")}
+        value={tab}
+        onChange={changeTab}
         className="vx-account-login-tabs"
-        idPrefix="login-method" panelId={id => `login-panel-${id}`} activation={device ? "manual" : "automatic"}
-        options={(["microsoft", "offline", "authlib"] as const).map(value => ({ value, label: t(`accounts:method.${value}`) }))} />
-      {error ? <p className="vx-account-login__error" role="alert">{error}</p> : null}
+        idPrefix="login-method"
+        panelId={(id) => `login-panel-${id}`}
+        activation={device ? "manual" : "automatic"}
+        options={(["microsoft", "offline", "authlib"] as const).map(value => ({
+          value,
+          label: t(`accounts:method.${value}`),
+        }))}
+      />
+      {error ? <Notice tone="danger" className="vx-account-login__error">{error}</Notice> : null}
       {notice ? <p className="vx-account-login__notice" role="status">{notice}</p> : null}
 
-      {tab === "microsoft" ? (
-        <div id="login-panel-microsoft" role="tabpanel" aria-labelledby="login-method-microsoft" className="vx-account-login__panel">
-          {!device ? (
-            <>
-              <p>{t("accounts:microsoft.description")}</p>
-              {builtinClientId ? (
-                <>
-                  <p role="status">{t(hasOverride ? "accounts:microsoft.customActive" : "accounts:microsoft.builtinActive")}</p>
-                  <details open={hasOverride} className="vx-account-client-override">
-                    <summary>{t("accounts:microsoft.customOverride")}</summary>
-                    {clientIdField}
-                    <div className="vx-action-row">
-                      <Button variant="secondary" disabled={busy || !clientId.trim()} onClick={() => void saveClientId()}>{t("accounts:microsoft.saveClientId")}</Button>
-                      {hasOverride ? <Button variant="ghost" disabled={busy} onClick={() => void restoreBuiltin()}>{t("accounts:microsoft.useBuiltin")}</Button> : null}
+      <SectionPanel
+        selectionKey={`${tab}:${device ? "device" : profiles.length ? "profiles" : "form"}`}
+        role="tabpanel"
+        id={`login-panel-${tab}`}
+        aria-labelledby={`login-method-${tab}`}
+        className="vx-account-login__panel"
+      >
+        {tab === "microsoft" ? (
+          <>
+            <ol className="vx-account-login-steps">
+              <li className="vx-account-login-step" data-state={device ? "done" : "current"}>
+                <span className="vx-account-login-step__index" aria-hidden="true">1</span>
+                <div className="vx-account-login-step__body">
+                  <h3>{t("accounts:microsoft.steps.app")}</h3>
+                  {!device ? (
+                    <div className="vx-account-login__app">
+                      {builtinClientId ? (
+                        <>
+                          <p className="vx-account-login__help" role="status">
+                            {t(hasOverride ? "accounts:microsoft.customActive" : "accounts:microsoft.builtinActive")}
+                          </p>
+                          <details open={hasOverride} className="vx-account-client-override">
+                            <summary>{t("accounts:microsoft.customOverride")}</summary>
+                            {clientIdField}
+                          </details>
+                        </>
+                      ) : clientIdField}
+                      {!builtinClientId ? (
+                        <p className="vx-account-login__help">{t("accounts:microsoft.clientIdHelp")}</p>
+                      ) : null}
                     </div>
-                  </details>
-                </>
-              ) : clientIdField}
-              {!builtinClientId && !config.microsoftClientId ? <p className="vx-account-login__help">{t("accounts:microsoft.clientIdHelp")}</p> : null}
-              <div className="vx-action-row">
-                {!builtinClientId ? <Button variant="secondary" disabled={busy || !clientId.trim()} onClick={() => void saveClientId()}>{t("accounts:microsoft.saveClientId")}</Button> : null}
-                <Button variant="primary" loading={busy} disabled={!builtinClientId && !clientId.trim()} onClick={() => void startMicrosoft()}>{t("accounts:microsoft.start")}</Button>
-              </div>
-            </>
-          ) : (
-            <div className="vx-account-device">
-              <p>{t("accounts:microsoft.deviceInstruction")}</p>
-              <strong className="vx-account-device__code">{device.userCode}</strong>
-              <ExternalLink url={device.verificationUri} desktop={desktop} variant="primary">{t("accounts:microsoft.openVerification")}</ExternalLink>
-              <ExternalLink url={device.verificationUri} desktop={desktop}>{device.verificationUri}</ExternalLink>
-              <p role="status">{t("accounts:microsoft.waiting", {
-                minutes: Math.floor(remaining / 60),
-                seconds: String(remaining % 60).padStart(2, "0"),
-                interval: retryAfter || device.interval,
-              })}</p>
-              <Button
-                variant="ghost"
-                onClick={() => {
-                  cancelActive();
-                  setDevice(null);
-                  setBusy(false);
-                  setNotice(t("accounts:notice.loginCancelled"));
-                }}
-              >
-                {t("accounts:microsoft.cancel")}
-              </Button>
+                  ) : null}
+                </div>
+              </li>
+              <li className="vx-account-login-step" data-state={device ? "current" : "next"}>
+                <span className="vx-account-login-step__index" aria-hidden="true">2</span>
+                <div className="vx-account-login-step__body">
+                  <h3>{t("accounts:microsoft.steps.code")}</h3>
+                  {device ? (
+                    <div className="vx-account-device">
+                      <p>{t("accounts:microsoft.deviceInstruction")}</p>
+                      <strong className="vx-well vx-account-device__code">{device.userCode}</strong>
+                      <code className="vx-account-device__uri">{device.verificationUri}</code>
+                      <p className="vx-account-device__waiting" role="status">
+                        <StatusMark state="busy" size="sm" />
+                        <span>{t("accounts:microsoft.waiting", {
+                          minutes: Math.floor(remaining / 60),
+                          seconds: String(remaining % 60).padStart(2, "0"),
+                          interval: retryAfter || device.interval,
+                        })}</span>
+                      </p>
+                    </div>
+                  ) : null}
+                </div>
+              </li>
+              <li className="vx-account-login-step" data-state="next">
+                <span className="vx-account-login-step__index" aria-hidden="true">3</span>
+                <div className="vx-account-login-step__body">
+                  <h3>{t("accounts:microsoft.steps.approve")}</h3>
+                </div>
+              </li>
+            </ol>
+            <p className="vx-account-login__help">{t("accounts:microsoft.description")}</p>
+          </>
+        ) : null}
+
+        {tab === "offline" ? (
+          <form
+            id="login-form-offline"
+            className="vx-account-login__form"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void addOffline();
+            }}
+          >
+            <p className="vx-account-login__help">{t("accounts:offline.description")}</p>
+            <label className="vx-account-login__field">
+              <span>{t("accounts:offline.name")}</span>
+              <input
+                aria-label={t("accounts:fields.playerName")}
+                value={offlineName}
+                onChange={(event) => setOfflineName(event.target.value)}
+                placeholder={t("accounts:offline.namePlaceholder")}
+                minLength={3}
+                maxLength={16}
+                pattern="[A-Za-z0-9_]{3,16}"
+                required
+                disabled={busy}
+              />
+            </label>
+            <button type="submit" className="sr-only" tabIndex={-1} aria-hidden="true" />
+          </form>
+        ) : null}
+
+        {tab === "authlib" ? profiles.length ? (
+          <>
+            <p className="vx-account-login__help">{t("accounts:authlib.chooseProfile")}</p>
+            <div className="vx-account-profiles">
+              {profiles.map((profile) => (
+                <button key={profile.id} className="vx-account-profile-choice" type="button" disabled={busy} onClick={() => void chooseProfile(profile.id)}>
+                  <span><strong>{profile.name}</strong><small>{profile.id}</small></span>
+                </button>
+              ))}
             </div>
-          )}
-        </div>
-      ) : null}
-
-      {tab === "offline" ? (
-        <form
-          id="login-panel-offline"
-          aria-labelledby="login-method-offline"
-          role="tabpanel"
-          className="vx-account-login__panel"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void addOffline();
-          }}
-        >
-          <p>{t("accounts:offline.description")}</p>
-          <label>
-            {t("accounts:offline.name")}
-            <input
-              aria-label={t("accounts:fields.playerName")}
-              value={offlineName}
-              onChange={(event) => setOfflineName(event.target.value)}
-              placeholder={t("accounts:offline.namePlaceholder")}
-              minLength={3}
-              maxLength={16}
-              pattern="[A-Za-z0-9_]{3,16}"
-              required
-              disabled={busy}
-            />
-          </label>
-          <Button variant="primary" loading={busy} disabled={!/^[A-Za-z0-9_]{3,16}$/.test(offlineName.trim())} type="submit">
-            {t("accounts:offline.submit")}
-          </Button>
-        </form>
-      ) : null}
-
-      {tab === "authlib" ? (
-        <div id="login-panel-authlib" role="tabpanel" aria-labelledby="login-method-authlib" className="vx-account-login__panel">
-          {profiles.length ? (
-            <>
-              <p>{t("accounts:authlib.chooseProfile")}</p>
-              <div className="vx-account-profiles">
-                {profiles.map((profile) => (
-                  <button key={profile.id} className="vx-account-profile-choice" type="button" disabled={busy} onClick={() => void chooseProfile(profile.id)}>
-                    <span><strong>{profile.name}</strong><small>{profile.id}</small></span>
-                  </button>
-                ))}
-              </div>
-              <Button variant="ghost" onClick={resetAttempt}>{t("accounts:authlib.cancelProfile")}</Button>
-            </>
-          ) : (
-            <form
-              onSubmit={(event) => {
-                event.preventDefault();
-                void loginAuthlib();
-              }}
-            >
-              <p>{t("accounts:authlib.description")}</p>
-              <label>
-                {t("accounts:authlib.server")}
-                <input aria-label={t("accounts:fields.authlibApiUrl")} type="url" required value={server} onChange={(event) => setServer(event.target.value)} placeholder="https://example.com/api/yggdrasil/" autoComplete="url" disabled={busy} />
-              </label>
-              <label>
-                {t("accounts:authlib.username")}
-                <input aria-label={t("accounts:fields.usernameOrEmail")} required value={username} onChange={(event) => setUsername(event.target.value)} autoComplete="username" disabled={busy} />
-              </label>
-              <label>
-                {t("accounts:authlib.password")}
-                <input aria-label={t("accounts:fields.password")} type="password" required value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="current-password" disabled={busy} />
-              </label>
-              <Button variant="primary" loading={busy} type="submit" disabled={!server.trim() || !username.trim() || !password}>
-                {t("accounts:authlib.submit")}
-              </Button>
-            </form>
-          )}
-        </div>
-      ) : null}
+          </>
+        ) : (
+          <form
+            id="login-form-authlib"
+            className="vx-account-login__form"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void loginAuthlib();
+            }}
+          >
+            <p className="vx-account-login__help">{t("accounts:authlib.description")}</p>
+            <label className="vx-account-login__field">
+              <span>{t("accounts:authlib.server")}</span>
+              <input aria-label={t("accounts:fields.authlibApiUrl")} type="url" required value={server} onChange={(event) => setServer(event.target.value)} placeholder="https://example.com/api/yggdrasil/" autoComplete="url" disabled={busy} />
+            </label>
+            <label className="vx-account-login__field">
+              <span>{t("accounts:authlib.username")}</span>
+              <input aria-label={t("accounts:fields.usernameOrEmail")} required value={username} onChange={(event) => setUsername(event.target.value)} autoComplete="username" disabled={busy} />
+            </label>
+            <label className="vx-account-login__field">
+              <span>{t("accounts:authlib.password")}</span>
+              <input aria-label={t("accounts:fields.password")} type="password" required value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="current-password" disabled={busy} />
+            </label>
+            <button type="submit" className="sr-only" tabIndex={-1} aria-hidden="true" />
+          </form>
+        ) : null}
+      </SectionPanel>
       <p className="vx-account-login__footnote">{t("accounts:credentialNotice")}</p>
     </Dialog>
   );

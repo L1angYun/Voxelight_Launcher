@@ -274,8 +274,10 @@ nativeTest("verification login manual tabs return to the selected device-code ta
   await microsoft.focus(); await page.keyboard.press("ArrowRight");
   await expect(offline).toBeFocused(); await expect(microsoft).toHaveAttribute("tabindex", "0");
   await expect(offline).toHaveAttribute("tabindex", "-1");
+  // The device flow keeps every action in the footer; Tab leaves the tab list
+  // for the footer's first action and Shift+Tab returns to the selected tab.
   await page.keyboard.press("Tab");
-  await expect(page.locator(".vx-account-device .vx-button--primary")).toBeFocused();
+  await expect(page.locator(".vx-login-dialog[open] .vx-dialog__footer .vx-button").first()).toBeFocused();
   await page.keyboard.press("Shift+Tab"); await expect(microsoft).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(page.getByText("REVIEW-CODE", { exact: true })).toBeVisible();
