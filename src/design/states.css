@@ -52,6 +52,20 @@
 :where(.vx-button, .vx-selection > button, .vx-select__option, .vx-menu__item, .vx-row-interactive, .vx-resource-row):where(:disabled, [aria-disabled="true"]) :is(img, svg) {
   opacity: var(--opacity-disabled);
 }
+
+/*
+ * Fields follow the same ladder: full opacity, with the tertiary text tier and
+ * the subtle border doing the dimming (DL-05 keeps element opacity for images
+ * only). The base reset still carries an opacity for fields, so the ladder
+ * restores 1 and changes colours instead. SearchField paints its own inner
+ * field, so it is left to do so.
+ */
+:where(input, select, textarea):disabled { opacity: 1; cursor: not-allowed; }
+:where(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="button"], [type="submit"], [type="reset"]):not(.vx-search-field__input), select, textarea):disabled {
+  color: var(--text-tertiary);
+  border-color: var(--border-subtle);
+  background-color: color-mix(in oklab, var(--surface-control) 55%, transparent);
+}
 }
 
 @layer overrides {
@@ -61,6 +75,10 @@
 
 @media (forced-colors: active) {
   :where(.vx-button, .vx-selection > button, .vx-select__option, .vx-menu__item, .vx-row-interactive, .vx-resource-row):where(:disabled, [aria-disabled="true"]) {
+    color: GrayText;
+    border-color: GrayText;
+  }
+  :where(input, select, textarea):disabled {
     color: GrayText;
     border-color: GrayText;
   }

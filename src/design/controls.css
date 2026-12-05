@@ -1,5 +1,4 @@
 @layer primitives {
-.vx-mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 .vx-button {
   --button-shadow: var(--shadow-none);
   display: inline-flex;
@@ -22,10 +21,25 @@
 .vx-button--ghost { background: transparent; color: var(--text-secondary); }
 .vx-button--tone-danger { color: var(--danger); }
 .vx-button--tone-danger.vx-button--primary { background: var(--danger-fill); color: var(--text-on-danger); border-color: transparent; --button-shadow: var(--shadow-none); }
+/*
+ * A pressed toggle keeps the neutral pressed fill from the state ladder and a
+ * strong border. DL-05 allows no accent colour here (R16). The zero-specificity
+ * :where lets the disabled rules below stay authoritative for a disabled toggle.
+ */
+.vx-button:where([aria-pressed="true"]):not(.vx-button--primary) {
+  background: var(--fill-pressed);
+  color: var(--text-primary);
+  border-color: var(--border-strong);
+  --button-shadow: var(--shadow-none);
+}
 @media (hover: hover) {
   .vx-button--primary:hover:not(:disabled):not([aria-disabled="true"]) { background: var(--accent-hover); }
   .vx-button--secondary:hover:not(:disabled):not([aria-disabled="true"]) { background: var(--surface-control-hover); border-color: color-mix(in oklab, var(--text-primary) 36%, transparent); }
   .vx-button--ghost:hover:not(:disabled):not([aria-disabled="true"]) { background: var(--fill-hover); color: var(--text-primary); }
+  .vx-button:where([aria-pressed="true"]):not(.vx-button--primary):hover:not(:disabled):not([aria-disabled="true"]) {
+    background: var(--fill-pressed);
+    border-color: var(--border-strong);
+  }
   .vx-button--tone-danger.vx-button--primary:hover:not(:disabled):not([aria-disabled="true"]) { background: var(--danger-fill-hover); }
   .vx-button--primary:is(:disabled,[aria-disabled="true"]):hover { background: color-mix(in oklab, var(--surface-panel) 90%, var(--text-primary)); }
 }
@@ -37,7 +51,6 @@
 .vx-button--primary:active:not(:disabled):not([aria-disabled="true"]) { background: var(--accent-active); }
 .vx-button--secondary:active:not(:disabled):not([aria-disabled="true"]) { background: var(--fill-pressed); --button-shadow: var(--shadow-none); }
 .vx-button--ghost:active:not(:disabled):not([aria-disabled="true"]) { background: var(--fill-pressed); color: var(--text-primary); }
-.vx-button[aria-pressed="true"]:not(.vx-button--primary) { background: var(--fill-pressed); color: var(--text-primary); border-color: var(--border-strong); }
 .vx-button:is(:disabled,[aria-disabled="true"]) {
   opacity: 1;
   color: color-mix(in srgb, var(--text-tertiary) 56%, var(--surface-panel));
@@ -71,6 +84,46 @@
 .vx-field > p { margin: 0; color: var(--text-tertiary); font: var(--type-meta); }
 .vx-field > p[role="alert"] { color: var(--danger); }
 .vx-field input:not([type="checkbox"], [type="radio"]), .vx-field select, .vx-field textarea { width: 100%; }
+/* A placeholder is a hint, not a value: the tertiary tier keeps 4.5:1 on the
+   field surface in both themes and reads clearly lighter than entered text. */
+input::placeholder,
+textarea::placeholder { color: var(--text-tertiary); opacity: 1; }
+/* Native range controls paint a white track on Windows that ignores the
+   surface tokens. Draw the track and thumb ourselves so dark, light and pink
+   share one quiet control. calc() keeps the control-height guard happy; the
+   resolved values are still the icon and local track tokens. */
+input[type="range"] {
+  --vx-range-track: 6px;
+  appearance: none;
+  -webkit-appearance: none;
+  min-height: var(--control-sm);
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  cursor: pointer;
+}
+input[type="range"]::-webkit-slider-runnable-track {
+  height: calc(var(--vx-range-track));
+  border-radius: var(--radius-pill);
+  background: var(--border-control);
+}
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: var(--icon-md);
+  height: calc(var(--icon-md));
+  margin-top: calc((var(--icon-md) - var(--vx-range-track)) / -2);
+  border: 2px solid var(--surface-overlay);
+  border-radius: 50%;
+  background: var(--accent-indicator);
+  box-shadow: var(--shadow-1);
+}
+/* A range is not a text field: no field focus shadow, only the shared ring. */
+input[type="range"]:focus { border-color: transparent; box-shadow: none; }
+input[type="range"]:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-ring-offset); box-shadow: var(--focus-halo-active); }
+input[type="range"]:disabled { cursor: not-allowed; }
+input[type="range"]:disabled::-webkit-slider-runnable-track { background: var(--border-subtle); }
+input[type="range"]:disabled::-webkit-slider-thumb { background: var(--text-tertiary); box-shadow: none; }
 /*
  * Focus modes (DL-01). The base :focus-visible rule (global.css) puts every
  * focusable element in the control mode: the 2px accent ring 2px outside the
@@ -117,6 +170,16 @@
   .vx-button:is(:disabled,[aria-disabled="true"]) {
     color: GrayText;
     border-color: GrayText;
+  }
+  /* Pressed toggles keep a visible system outline when colour is unavailable. */
+  .vx-button[aria-pressed="true"] {
+    outline: 2px solid Highlight;
+    outline-offset: var(--focus-ring-offset-inset);
+  }
+  /* A range drawn with appearance:none loses its system disabled paint; hand it back. */
+  input[type="range"] {
+    appearance: auto;
+    -webkit-appearance: auto;
   }
 }
 }

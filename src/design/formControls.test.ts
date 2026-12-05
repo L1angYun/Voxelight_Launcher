@@ -41,33 +41,139 @@ function rulesFor(file: string, selector: string): Context[] {
 }
 const outsideMedia = (file: string, selector: string) => Object.assign({}, ...rulesFor(file, selector)
   .filter((rule) => !rule.media).map((rule) => rule.declarations)) as Record<string, string>;
-// Element resets live in global.css; the .vx- primitives moved out of the base
-// layer into controls.css and overlays.css (DL-01, cascade-layer fix).
-const base = (selector: string) => outsideMedia("src/design/global.css", selector);
+// Declarations of the rules whose selector list has a match; by default only
+// rules outside any media query, otherwise only inside `media`.
+function declarationsMatching(file: string, matches: (selector: string) => boolean, media = ""): Record<string, string> {
+  const declarations: Record<string, string> = {};
+  parse(readFileSync(file, "utf8")).walkRules((rule) => {
+    let ruleMedia = "";
+    for (let parent: Node["parent"] = rule.parent; parent; parent = parent.parent) {
+      if (parent.type === "atrule" && (parent as AtRule).name === "media") { ruleMedia = (parent as AtRule).params; break; }
+    }
+    if (media ? !ruleMedia.includes(media) : ruleMedia) return;
+    if (!rule.selectors.some((selector) => matches(selector.trim()))) return;
+    rule.walkDecls((declaration) => { declarations[declaration.prop] = declaration.value; });
+  });
+  return declarations;
+}
+// Element resets live in global.css; the .vx- primitives live in controls.css,
+// states.css, roles.css and overlays.css (DL-01, cascade-layer fix).
 const controls = (selector: string) => outsideMedia("src/design/controls.css", selector);
+const states = (selector: string) => outsideMedia("src/design/states.css", selector);
+const roles = (selector: string) => outsideMedia("src/design/roles.css", selector);
 const overlays = (selector: string) => outsideMedia("src/design/overlays.css", selector);
 
+type Rgba = { r: number; g: number; b: number; a: number };
+function parseColour(value: string): Rgba {
+  const hex = /^#([0-9a-f]{6})$/i.exec(value.trim());
+  if (hex) {
+    const number = Number.parseInt(hex[1], 16);
+    return { r: (number >> 16) & 255, g: (number >> 8) & 255, b: number & 255, a: 1 };
+  }
+  const rgb = /^rgb\(\s*(\d+)\s+(\d+)\s+(\d+)\s*\/\s*([\d.]+)\s*\)$/i.exec(value.trim());
+  if (!rgb) throw new Error(`Unsupported colour: ${value}`);
+  return { r: Number(rgb[1]), g: Number(rgb[2]), b: Number(rgb[3]), a: Number(rgb[4]) };
+}
+function composite(foreground: Rgba, background: Rgba): Rgba {
+  return {
+    r: foreground.r * foreground.a + background.r * (1 - foreground.a),
+    g: foreground.g * foreground.a + background.g * (1 - foreground.a),
+    b: foreground.b * foreground.a + background.b * (1 - foreground.a),
+    a: 1,
+  };
+}
+function luminance({ r, g, b }: Rgba): number {
+  const channel = (value: number) => {
+    const c = value / 255;
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b);
+}
+function contrast(first: Rgba, second: Rgba): number {
+  const [light, dark] = [luminance(first), luminance(second)].sort((a, b) => b - a);
+  return (light + 0.05) / (dark + 0.05);
+}
+
 describe("shared field states", () => {
-  it("dims every disabled field, including checkboxes and radios", () => {
-    for (const selector of ["input:disabled", "select:disabled", "textarea:disabled"]) {
-      expect(base(selector)).toMatchObject({ opacity: "var(--opacity-disabled)", cursor: "not-allowed" });
+  it("uses the tertiary hint colour for placeholders in both themes", () => {
+    expect(controls("input::placeholder")).toEqual({ color: "var(--text-tertiary)", opacity: "1" });
+    expect(controls("textarea::placeholder")).toEqual({ color: "var(--text-tertiary)", opacity: "1" });
+  });
+
+  it("keeps the placeholder above 4.5:1 on the composited field surface and lighter than entered text", () => {
+    const tokens = (selector: string) => outsideMedia("src/design/tokens.css", selector);
+    for (const selector of [":root", '[data-theme="light"]']) {
+      const theme = tokens(selector);
+      const control = parseColour(theme["--surface-control"]);
+      for (const surface of [parseColour(theme["--surface-overlay"]), parseColour(theme["--surface-panel"])]) {
+        const field = composite(control, surface);
+        const placeholder = contrast(parseColour(theme["--text-tertiary"]), field);
+        const entered = contrast(parseColour(theme["--text-primary"]), field);
+        expect(placeholder, selector).toBeGreaterThanOrEqual(4.5);
+        expect(placeholder, selector).toBeLessThan(entered);
+      }
     }
   });
 
+  it("dims disabled fields with tokens at full opacity, not element opacity", () => {
+    expect(states(":where(input, select, textarea):disabled")).toMatchObject({ opacity: "1", cursor: "not-allowed" });
+    const fields = declarationsMatching("src/design/states.css", (selector) => selector.startsWith(":where(input:not("));
+    expect(fields).toMatchObject({ color: "var(--text-tertiary)", "border-color": "var(--border-subtle)" });
+    expect(fields["background-color"]).toBe("color-mix(in oklab, var(--surface-control) 55%, transparent)");
+    // The field ladder dims with colour, never with the element-wide opacity.
+    expect(fields).not.toHaveProperty("opacity");
+    const forced = rulesFor("src/design/states.css", ":where(input, select, textarea):disabled")
+      .find((rule) => rule.media.includes("forced-colors"));
+    expect(forced?.declarations).toMatchObject({ color: "GrayText", "border-color": "GrayText" });
+  });
+
+  it("keeps a pressed toggle on the neutral pressed fill, including on hover", () => {
+    const pressed = controls('.vx-button:where([aria-pressed="true"]):not(.vx-button--primary)');
+    expect(pressed).toEqual({
+      background: "var(--fill-pressed)",
+      color: "var(--text-primary)",
+      "border-color": "var(--border-strong)",
+      "--button-shadow": "var(--shadow-none)",
+    });
+    const hovered = declarationsMatching("src/design/controls.css",
+      (selector) => selector.includes('[aria-pressed="true"]') && selector.includes(":hover"), "hover: hover");
+    expect(hovered).toMatchObject({ background: "var(--fill-pressed)", "border-color": "var(--border-strong)" });
+    // DL-05 / R16: a pressed toggle never borrows the accent colour.
+    expect(JSON.stringify([pressed, hovered])).not.toMatch(/--accent/);
+    const forced = rulesFor("src/design/controls.css", '.vx-button[aria-pressed="true"]')
+      .find((rule) => rule.media.includes("forced-colors"));
+    expect(forced?.declarations.outline).toBe("2px solid Highlight");
+  });
+
   it("draws range sliders from tokens instead of the white native track", () => {
-    expect(base("input[type=\"range\"]")).toMatchObject({ appearance: "none", border: "0", background: "transparent" });
-    expect(base("input[type=\"range\"]::-webkit-slider-runnable-track").background).toBe("var(--border-control)");
-    expect(base("input[type=\"range\"]::-webkit-slider-thumb").background).toBe("var(--accent-indicator)");
+    expect(controls("input[type=\"range\"]")).toMatchObject({
+      appearance: "none", border: "0", background: "transparent", "min-height": "var(--control-sm)",
+    });
+    expect(controls("input[type=\"range\"]::-webkit-slider-runnable-track").background).toBe("var(--border-control)");
+    const thumb = controls("input[type=\"range\"]::-webkit-slider-thumb");
+    expect(thumb.background).toBe("var(--accent-indicator)");
+    expect(thumb.border).toBe("2px solid var(--surface-overlay)");
     // A range is not a text field: no field focus shadow, only the shared ring.
-    expect(base("input[type=\"range\"]:focus")).toMatchObject({ "box-shadow": "none" });
-    expect(base("input[type=\"range\"]:focus-visible").outline).toBe("var(--focus-ring)");
+    expect(controls("input[type=\"range\"]:focus")).toMatchObject({ "box-shadow": "none" });
+    expect(controls("input[type=\"range\"]:focus-visible").outline).toBe("var(--focus-ring)");
+    // A disabled range loses the accent instead of keeping the enabled thumb.
+    expect(controls("input[type=\"range\"]:disabled")).toMatchObject({ cursor: "not-allowed" });
+    expect(controls("input[type=\"range\"]:disabled::-webkit-slider-runnable-track").background).toBe("var(--border-subtle)");
+    expect(controls("input[type=\"range\"]:disabled::-webkit-slider-thumb").background).toBe("var(--text-tertiary)");
     // Forced colors hands the control back to the system.
-    const forced = rulesFor("src/design/global.css", "input[type=\"range\"]").find((rule) => rule.media.includes("forced-colors"));
+    const forced = rulesFor("src/design/controls.css", "input[type=\"range\"]")
+      .find((rule) => rule.media.includes("forced-colors"));
     expect(forced?.declarations.appearance).toBe("auto");
   });
 
   it("sets IPs, ports and latency in the mono face with tabular figures", () => {
-    expect(controls(".vx-mono")).toEqual({ "font-family": "var(--font-mono)", "font-variant-numeric": "tabular-nums" });
+    expect(roles(".vx-mono")).toEqual({ "font-family": "var(--font-mono)", "font-variant-numeric": "tabular-nums" });
+    expect(controls(".vx-mono")).toEqual({});
+  });
+
+  it("wraps dialog copy with pretty", () => {
+    expect(roles(".vx-dialog__header p")).toEqual({ "text-wrap": "pretty" });
+    expect(roles(".vx-dialog__body p")).toEqual({ "text-wrap": "pretty" });
   });
 
   it("keeps the dialog heading free of a focus ring when it takes initial focus", () => {

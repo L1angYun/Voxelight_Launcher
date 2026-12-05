@@ -1,4 +1,8 @@
 @layer primitives {
+/* Machine-read values (IPs, ports, latency) use the mono face and line up in
+   columns; this is a role utility, so it lives with the surface roles. */
+.vx-mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+
 .vx-panel {
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-lg);
@@ -30,6 +34,10 @@
 [data-theme="light"] .vx-card {
   box-shadow: var(--shadow-1);
 }
+
+/* Dialog prose wraps with pretty so a body line never leaves a lone word. */
+.vx-dialog__header p,
+.vx-dialog__body p { text-wrap: pretty; }
 }
 
 @layer overrides {
