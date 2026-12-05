@@ -20,12 +20,11 @@ import { useMotionTier } from "../../design/useMotionTier";
 import { IconButton } from "../../components/ui/Button";
 import { InstanceDetailPage } from "./InstanceDetailPage";
 import { InstanceDiscardGuardContext, type InstanceDiscardGuard } from "./instanceDiscardGuard";
-import "../../components/ui/fluted-surface.css";
 import "./instance-detail-drawer.css";
-
-const COMPACT_MEDIA_QUERY = "(max-width: 1179px)";
 /** Two frames past the exit transition, in case `transitionend` never arrives. */
 const EXIT_FALLBACK_EXTRA_MS = 40;
+/** Extra room when a real transition is running: it ends the drawer itself. */
+const EXIT_LATE_START_MS = 240;
 
 const ARROW_BLOCKED_SELECTOR = [
   "input",
@@ -39,7 +38,8 @@ const ARROW_BLOCKED_SELECTOR = [
   '[role="spinbutton"]',
   '[role="menu"]',
   '[role="menuitem"]',
-  '[role="tablist"][aria-orientation="vertical"]',
+  '[role="tablist"]',
+  '[role="tab"]',
   ".vx-log-view",
   ".vx-game-log__viewport",
 ].join(", ");
@@ -94,6 +94,10 @@ export interface InstanceDetailDrawerProps {
   onSelectInstance: (id: string) => void;
   onChanged: () => Promise<void>;
   onLaunch: (instance: Instance) => void;
+  /** Replaces the drawer with the full-page workspace without losing the instance. */
+  onOpenFullPage?: () => void;
+  onBrowseContent?: (instanceId: string) => void;
+  onOpenSettings?: () => void;
 }
 
 export function InstanceDetailDrawer({
@@ -109,6 +113,9 @@ export function InstanceDetailDrawer({
   onSelectInstance,
   onChanged,
   onLaunch,
+  onOpenFullPage,
+  onBrowseContent,
+  onOpenSettings,
 }: InstanceDetailDrawerProps) {
   const { t } = useTranslation();
   const { tier } = useMotionTier();
@@ -139,24 +146,6 @@ export function InstanceDetailDrawer({
     else if (!mounted) snapshotRef.current = undefined;
   }, [instance, mounted, open]);
   const [liveAnnouncement, setLiveAnnouncement] = useState("");
-  const [compact, setCompact] = useState(() =>
-    typeof window !== "undefined" && typeof window.matchMedia === "function"
-      ? window.matchMedia(COMPACT_MEDIA_QUERY).matches
-      : false,
-  );
-
-  useEffect(() => {
-    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
-    const media = window.matchMedia(COMPACT_MEDIA_QUERY);
-    const sync = () => setCompact(media.matches);
-    sync();
-    if (typeof media.addEventListener === "function") {
-      media.addEventListener("change", sync);
-      return () => media.removeEventListener("change", sync);
-    }
-    media.addListener(sync);
-    return () => media.removeListener(sync);
-  }, []);
 
   useLayoutEffect(() => {
     const host = anchorRef.current?.closest<HTMLElement>(".vx-app-body") ?? null;
@@ -168,7 +157,6 @@ export function InstanceDetailDrawer({
   // stage may only disappear after the drawer's own 80 ms exit transition has
   // ended (or its fallback fired), never on the page's exit clock alone.
   const [, holdStageUntilExit] = usePresence();
-
   // Opening mounts at once. Closing keeps the drawer until its own exit
   // transition has finished, so it leaves the screen instead of popping away.
   useLayoutEffect(() => {
@@ -193,7 +181,20 @@ export function InstanceDetailDrawer({
       if (event.propertyName === "transform" || event.propertyName === "opacity") finish();
     };
     drawer?.addEventListener("transitionend", onTransitionEnd);
-    const timer = window.setTimeout(finish, MOTION.duration.exit * 1000 + EXIT_FALLBACK_EXTRA_MS);
+    // Reading the animations flushes the closing style now, so the exit
+    // transition starts in this frame rather than whenever a busy incoming page
+    // lets the next style pass run. Its own `finished` then ends the drawer:
+    // the fallback timer below must never cut a transition that started late.
+    const running = typeof drawer?.getAnimations === "function"
+      ? drawer.getAnimations().filter((animation) => animation.playState !== "finished")
+      : [];
+    if (running.length > 0) {
+      void Promise.all(running.map((animation) => animation.finished)).then(finish, finish);
+    }
+    const timer = window.setTimeout(
+      finish,
+      MOTION.duration.exit * 1000 + EXIT_FALLBACK_EXTRA_MS + (running.length > 0 ? EXIT_LATE_START_MS : 0),
+    );
     return () => {
       finished = true;
       drawer?.removeEventListener("transitionend", onTransitionEnd);
@@ -398,6 +399,7 @@ export function InstanceDetailDrawer({
       aria-label={t("library:drawer.switchInstance")}
     >
       <IconButton
+        size="sm"
         label={t("library:drawer.previousInstance")}
         icon={<ChevronUp />}
         disabled={!canPrevious}
@@ -407,6 +409,7 @@ export function InstanceDetailDrawer({
         {t("library:drawer.position", { index: currentIndex + 1, total: instances.length })}
       </span>
       <IconButton
+        size="sm"
         label={t("library:drawer.nextInstance")}
         icon={<ChevronDown />}
         disabled={!canNext}
@@ -449,7 +452,6 @@ export function InstanceDetailDrawer({
           tabIndex={-1}
           onKeyDown={processKeyDown}
         >
-          <span className="vx-fluted-band" aria-hidden="true" />
           <span className="sr-only" aria-live="polite" aria-atomic="true">{liveAnnouncement}</span>
           <div ref={scrollRef} className="vx-detail-drawer__scroll">
             <div className="vx-detail-drawer__body">
@@ -457,13 +459,15 @@ export function InstanceDetailDrawer({
                 <InstanceDetailPage
                   mode="drawer"
                   titleId={titleId}
-                  tabOrientation={compact ? "horizontal" : "vertical"}
                   headerSwitcher={switcher}
                   instance={activeInstance}
                   running={runningInstanceIds?.has(activeInstance.id) ?? false}
                   onBack={handleCloseAction}
                   onChanged={onChanged}
                   onLaunch={() => onLaunch(activeInstance)}
+                  onOpenFullPage={onOpenFullPage ? () => whenDiscardAllowed(onOpenFullPage) : undefined}
+                  onBrowseContent={onBrowseContent ? () => onBrowseContent(activeInstance.id) : undefined}
+                  onOpenSettings={onOpenSettings}
                 />
               </InstanceDiscardGuardContext.Provider>
             </div>

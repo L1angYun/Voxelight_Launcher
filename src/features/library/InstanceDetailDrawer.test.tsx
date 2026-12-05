@@ -266,7 +266,7 @@ describe("InstanceDetailDrawer (FX-14)", () => {
     expect(heading().textContent).toBe("Beta World");
   });
 
-  it("ignores ArrowUp/ArrowDown when focus is in vertical detail tabs or text inputs", async () => {
+  it("ignores ArrowUp/ArrowDown when focus is in the horizontal tab strip or a text input", async () => {
     await render();
     await openCard("alpha");
     const drawer = container.querySelector<HTMLElement>(".vx-detail-drawer")!;
@@ -343,7 +343,7 @@ describe("InstanceDetailDrawer (FX-14)", () => {
     const drawer = container.querySelector<HTMLElement>(".vx-detail-drawer")!;
     const heading = drawer.querySelector<HTMLElement>(".vx-detail-header h1")!;
     const panel = drawer.querySelector<HTMLElement>(".vx-detail-workspace")!;
-    const overview = drawer.querySelector(".vx-overview-ledger")!;
+    const overview = drawer.querySelector(".vx-overview")!;
     const next = drawer.querySelector<HTMLButtonElement>('button[aria-label="下一个实例"]')!;
     expect(document.activeElement).toBe(heading);
 
@@ -353,7 +353,7 @@ describe("InstanceDetailDrawer (FX-14)", () => {
     expect(heading.textContent).toBe("Beta World");
     expect(drawer.querySelector(".vx-detail-header h1")).toBe(heading);
     expect(drawer.querySelector(".vx-detail-workspace")).toBe(panel);
-    expect(drawer.querySelector(".vx-overview-ledger")).toBe(overview);
+    expect(drawer.querySelector(".vx-overview")).toBe(overview);
     expect(document.activeElement).toBe(heading);
 
     // The chevron keeps focus while it stays enabled...
@@ -452,11 +452,11 @@ describe("InstanceDetailDrawer (FX-14)", () => {
     await render();
     await openCard("alpha");
     const drawer = container.querySelector<HTMLElement>(".vx-detail-drawer")!;
-    const summary = drawer.querySelector<HTMLButtonElement>(".vx-detail-manage")!;
+    const summary = drawer.querySelector<HTMLButtonElement>(".vx-detail-header .vx-menu__trigger")!;
     vi.spyOn(summary, "getBoundingClientRect").mockReturnValue(new DOMRect(900, 160, 38, 38));
 
     await act(async () => summary.click());
-    const removeBtn = [...main.querySelectorAll<HTMLButtonElement>(".vx-detail-manage__menu button")]
+    const removeBtn = [...main.querySelectorAll<HTMLButtonElement>(".vx-menu__item")]
       .find((btn) => btn.textContent?.includes("移除实例"))!;
     await act(async () => removeBtn.click());
 

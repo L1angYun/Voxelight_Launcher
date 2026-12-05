@@ -1,96 +1,108 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { LayoutGroup } from "motion/react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
+  Archive,
   ArrowLeft,
-  Box,
   CircleStop,
-  FileText,
-  Globe2,
+  Copy,
+  FolderOpen,
+  Maximize2,
   Play,
-  Settings2,
-  SlidersHorizontal,
+  Trash2,
+  X,
 } from "lucide-react";
 import { command, type Instance } from "../../lib/launcher";
 import { normalizeError } from "../../lib/errors";
 import { useLauncher } from "../../app/controller/LauncherProvider";
-import { instanceTabRegistry } from "../../app/registry";
 import { Button, IconButton } from "../../components/ui/Button";
 import { useConfirm } from "../../components/ui/ConfirmDialog";
+import { Dialog } from "../../components/ui/Dialog";
+import { MenuButton, MenuItem } from "../../components/ui/Menu";
+import { Notice } from "../../components/ui/Notice";
+import { PageShell } from "../../components/ui/PageShell";
+import { SectionPanel } from "../../components/ui/SectionPanel";
+import { Select } from "../../components/ui/Select";
+import { StatusMark } from "../../components/ui/StatusMark";
+import { Chip } from "../../components/ui/Chip";
+import { ICON } from "../../design/icons";
+import { formatDate } from "../../i18n/format";
+import { instanceIssueBlocksLaunch } from "../../lib/gameFolders";
+import { cn } from "../../lib/utils";
 import { InstanceOverview } from "./InstanceOverview";
 import { InstanceContent } from "./InstanceContent";
 import { InstanceWorlds } from "./InstanceWorlds";
 import { InstanceLogs } from "./InstanceLogs";
 import { InstanceSettings } from "./InstanceSettings";
-import type { InstanceTab } from "./types";
 import { InstanceIdentity } from "./InstanceIdentity";
-import { PageHeader, PageShell } from "../../components/ui/PageShell";
-import { Segmented } from "../../components/ui/Segmented";
-import { SectionPanel } from "../../components/ui/SectionPanel";
-import { Dialog } from "../../components/ui/Dialog";
+import { InstanceTabStrip } from "./InstanceTabStrip";
+import type { InstanceTab } from "./types";
+import type {
+  BackupRecoveryPaths,
+  InstanceBackup,
+  RecoverInstanceRestoreResult,
+  RestoreInstanceBackupResult,
+} from "./types";
+import { errorText, formatPlaytime, loaderText, sizeText } from "./utils";
+import { useInstanceBackups } from "./useInstanceContent";
+import { formatElapsed } from "./useLibraryInstances";
 import "./instance-detail.css";
-import { cn } from "../../lib/utils";
-import { loaderText } from "./utils";
-import { errorText } from "./utils";
-import { instanceIssueBlocksLaunch } from "../../lib/gameFolders";
-import { MenuButton, MenuItem } from "../../components/ui/Menu";
-import { ICON } from "../../design/icons";
 
-const tabIcons = {
-  overview: Box,
-  content: SlidersHorizontal,
-  worlds: Globe2,
-  logs: FileText,
-  settings: Settings2,
-};
-
-function InstanceManageMenu({ label, title, removeLabel, onRemove, deleteLabel, onDelete }: {
-  label: string; title: string; removeLabel: string; onRemove: () => void;
-  deleteLabel?: string; onDelete?: () => void;
-}) {
-  return (
-    <MenuButton label={label} title={title} size="md" className="vx-detail-manage"
-      popupClassName="vx-detail-manage__popover" surfaceClassName="vx-detail-manage__menu">
-      <MenuItem onSelect={onRemove}>{removeLabel}</MenuItem>
-      {deleteLabel && onDelete ? <MenuItem tone="danger" onSelect={onDelete}>{deleteLabel}</MenuItem> : null}
-    </MenuButton>
-  );
+export interface InstanceDetailPageProps {
+  instance: Instance;
+  running?: boolean;
+  mode?: "page" | "drawer";
+  titleId?: string;
+  headerSwitcher?: ReactNode;
+  onBack: () => void;
+  onChanged: () => Promise<void>;
+  onLaunch: () => void;
+  onBrowseContent?: () => void;
+  onOpenSettings?: () => void;
+  onOpenFullPage?: () => void;
 }
 
+function folderLabel(path: string): string {
+  return path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
+}
+
+/**
+ * The instance workspace in both presentations. The drawer mounts it inside
+ * the FX-14 sheet; the full page mounts it in the reading shell. Both use the
+ * same 88 px header, the same 44 px horizontal tab band and one scroll area.
+ */
 export function InstanceDetailPage({
   instance,
   running = false,
   mode = "page",
   titleId,
   headerSwitcher,
-  tabOrientation = "vertical",
   onBack,
   onChanged,
   onLaunch,
-}: {
-  instance: Instance;
-  running?: boolean;
-  mode?: "page" | "drawer";
-  titleId?: string;
-  headerSwitcher?: ReactNode;
-  tabOrientation?: "vertical" | "horizontal";
-  onBack: () => void;
-  onChanged: () => Promise<void>;
-  onLaunch: () => void;
-}) {
-  const { t } = useTranslation();
+  onBrowseContent,
+  onOpenSettings,
+  onOpenFullPage,
+}: InstanceDetailPageProps) {
+  const { t, i18n } = useTranslation();
   const confirm = useConfirm();
-  const { run, stop } = useLauncher();
+  const { run, stop, running: runningGames = [] } = useLauncher();
   const [tab, setTab] = useState<InstanceTab>("overview");
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [dependants, setDependants] = useState<string[]>([]);
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [deleteError, setDeleteError] = useState("");
   const [recycleUnavailable, setRecycleUnavailable] = useState(false);
-  // The drawer keeps this page mounted while ArrowUp/ArrowDown switch instances, so state
-  // that belongs to one instance resets in the same render as the switch. The
-  // open tab stays in the drawer: browsing the same tab across instances keeps
-  // the content panel in place instead of remounting it.
+  const [backupOpen, setBackupOpen] = useState(false);
+  const [selectedBackup, setSelectedBackup] = useState("");
+  const [backupFeedback, setBackupFeedback] = useState<
+    { failed?: boolean; text: string; paths?: BackupRecoveryPaths; previousBackup?: InstanceBackup | null; preservedDirectory?: string | null } | null
+  >(null);
+  const [now, setNow] = useState(() => Date.now());
+  const contentRef = useRef<HTMLDivElement>(null);
+  const backup = useInstanceBackups(instance.id);
+
+  // State that belongs to one instance resets in the same render as the
+  // switch; the drawer keeps the open tab, the full page starts at Overview.
   const [stateInstanceId, setStateInstanceId] = useState(instance.id);
   if (stateInstanceId !== instance.id) {
     setStateInstanceId(instance.id);
@@ -99,17 +111,49 @@ export function InstanceDetailPage({
     setDependants([]);
     setDeleteError("");
     setRecycleUnavailable(false);
+    setBackupOpen(false);
+    setSelectedBackup("");
+    setBackupFeedback(null);
   }
-  const tabs = instanceTabRegistry.enabled({});
+
+  useEffect(() => {
+    if (!running) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [running]);
+
+  useEffect(() => {
+    const scroll = contentRef.current?.closest<HTMLElement>(".vx-detail-drawer__scroll")
+      ?? contentRef.current?.closest<HTMLElement>(".vx-app-main");
+    if (scroll) scroll.scrollTop = 0;
+  }, [tab]);
+
+  const runningGame = runningGames.find((game) => game.instanceId === instance.id
+    || (game.instanceId == null && game.versionId === instance.versionId));
+  const elapsed = running ? formatElapsed(runningGame?.startedAt, now) : "";
+  const blockedText = instance.issue ? t(`library:instanceIssue.${instance.issue}`) : "";
+  const blocksLaunch = instanceIssueBlocksLaunch(instance.issue);
+  const folder = instance.gameFolder ?? instance.gameDirectory;
+
+  const openFolder = useCallback(() => {
+    void run("folder.open", () => command("open_folder", { kind: "instance", instanceId: instance.id }));
+  }, [instance.id, run]);
+
+  const duplicate = () =>
+    void run("instance.clone", async () => {
+      await command("copy_instance", { instanceId: instance.id });
+      await onChanged();
+    });
+
   const remove = async () => {
-    if (!await confirm(t("library:removeConfirm", { name: instance.name }), { tone: "danger" }))
-      return;
+    if (!await confirm(t("library:removeConfirm", { name: instance.name }), { tone: "danger" })) return;
     void run("instance.remove", async () => {
       await command("remove_instance", { instanceId: instance.id });
       await onChanged();
       onBack();
     });
   };
+
   const removeFiles = () => {
     void run("instance.delete", async () => {
       setDeleteError("");
@@ -118,6 +162,7 @@ export function InstanceDetailPage({
       setDeleteOpen(true);
     });
   };
+
   const destroy = async (permanent: boolean) => {
     if (permanent && !await confirm(t("library:deletePermanentConfirm", { name: instance.name }), { tone: "danger" })) return;
     void run("instance.delete", async () => {
@@ -136,72 +181,207 @@ export function InstanceDetailPage({
       }
     });
   };
-  const blockedText = instance.issue ? t(`library:instanceIssue.${instance.issue}`) : "";
-  const blocksLaunch = instanceIssueBlocksLaunch(instance.issue);
-  const headerActions = <>
-    {headerSwitcher}
-    {running ? (
-      <Button variant="secondary" tone="danger" icon={<CircleStop />} onClick={() => void stop(instance.id)}>
-        {t("home:stop")}
-      </Button>
-    ) : (
-      <Button variant="primary" icon={<Play />} disabled={blocksLaunch}
-        title={blocksLaunch ? blockedText : undefined} onClick={onLaunch}>
-        {t("common:actions.launch")}
-      </Button>
-    )}
-    <InstanceManageMenu key={instance.id} label={t("library:manageInstance", { name: instance.name })}
-      title={t("common:actions.manage")} removeLabel={t("library:remove")} onRemove={remove}
-      deleteLabel={instance.kind === "version" ? t("library:deleteFiles") : undefined}
-      onDelete={instance.kind === "version" ? removeFiles : undefined} />
-  </>;
-  const tabRail = (
-    <aside className="vx-detail-context">
-      <Segmented className="vx-detail-selection" semantic="tabs" orientation={tabOrientation} fill
-        label={t("library:detailTabs")} value={tab} onChange={setTab}
-        idPrefix="instance-tab" panelId="instance-detail-panel"
-        options={tabs.map((item) => {
-          const id = item.id as typeof tab;
-          const Icon = tabIcons[id];
-          return { value: id, icon: <Icon size={ICON.md} aria-hidden="true" />, label: t(`library:${item.labelKey}`) };
-        })} />
-    </aside>
+
+  const createBackup = () =>
+    void run("instance.backup", async () => {
+      await command("backup_instance", { instanceId: instance.id });
+      setBackupFeedback({ text: t("library:notice.backupCreated") });
+      await backup.refresh();
+    });
+
+  const restoreFailureText = (code: string, params: Record<string, unknown>) => {
+    if (params.kind === "packUpdate") {
+      if (code === "backup.restoreRecoveryRequired") return t("library:modpackUpdate.recoveryRequired");
+      if (code === "backup.restoreRolledBack") return t("library:modpackUpdate.rolledBack");
+    }
+    return errorText(code, t);
+  };
+
+  const reportRestoreFailure = (error: unknown) => {
+    const fault = normalizeError(error);
+    const path = (key: string) => typeof fault.params[key] === "string" ? fault.params[key] as string : undefined;
+    setBackupFeedback({
+      failed: true,
+      text: restoreFailureText(fault.code, fault.params),
+      paths: fault.code === "backup.restoreRecoveryRequired" || fault.code === "backup.restoreRolledBack"
+        ? {
+            currentDirectory: path("currentDirectory") ?? instance.gameDirectory,
+            previousDirectory: path("previousDirectory"),
+            restoredDirectory: path("restoredDirectory"),
+            previousBackupId: path("previousBackupId"),
+          }
+        : undefined,
+    });
+  };
+
+  const chosenBackup = backup.backups.find((item) => item.id === selectedBackup);
+  const restore = async () => {
+    if (!chosenBackup || backup.recovery || !await confirm(
+      t("library:backupRestoreConfirm", {
+        name: instance.name,
+        date: formatDate(chosenBackup.createdAt, i18n.language),
+      }),
+      { tone: "danger" },
+    )) return;
+    void run("instance.restore", async () => {
+      setBackupFeedback(null);
+      try {
+        const result = await command<RestoreInstanceBackupResult>("restore_instance_backup", {
+          instanceId: instance.id,
+          backupId: chosenBackup.id,
+        });
+        setBackupFeedback({
+          text: t("library:notice.backupRestored"),
+          previousBackup: result.previousBackup,
+          preservedDirectory: result.previousDirectory,
+        });
+      } catch (error) {
+        reportRestoreFailure(error);
+        await backup.refresh();
+        return;
+      }
+      await backup.refresh();
+      await onChanged();
+    });
+  };
+
+  const recover = async () => {
+    if (!backup.recovery) return;
+    const packUpdate = backup.recovery.kind === "packUpdate";
+    if (!await confirm(t(packUpdate ? "library:modpackUpdate.recoverConfirm" : "library:backupRecoverConfirm", { name: instance.name }))) return;
+    void run("instance.restore", async () => {
+      setBackupFeedback(null);
+      try {
+        const result = await command<RecoverInstanceRestoreResult>("recover_instance_restore", { instanceId: instance.id });
+        setBackupFeedback({
+          text: t(packUpdate ? "library:modpackUpdate.recovered" : "library:backupRecovered"),
+          previousBackup: result.previousBackup,
+          preservedDirectory: result.preservedDirectory,
+        });
+      } catch (error) {
+        reportRestoreFailure(error);
+        await backup.refresh();
+        return;
+      }
+      await backup.refresh();
+      await onChanged();
+    });
+  };
+
+  const renderRecoveryPaths = (paths: BackupRecoveryPaths) => (
+    <ul className="vx-detail-paths">
+      <li>{t("library:backupTargetPath", { path: paths.currentDirectory })}</li>
+      {paths.previousDirectory ? <li>{t("library:backupOriginalPath", { path: paths.previousDirectory })}</li> : null}
+      {paths.restoredDirectory ? <li>{t("library:backupStagedPath", { path: paths.restoredDirectory })}</li> : null}
+      {paths.previousBackupId ? <li>{t("library:backupPreviousId", { id: paths.previousBackupId })}</li> : null}
+    </ul>
   );
+
+  const headerActions = (
+    <div className="vx-detail-header__actions">
+      {headerSwitcher}
+      {running ? (
+        <>
+          <span className="vx-detail-header__running">
+            <StatusMark state="running" />
+            <span>{t("library:running")}</span>
+            {elapsed ? <span className="vx-detail-header__elapsed">{elapsed}</span> : null}
+          </span>
+          <Button variant="secondary" tone="danger" icon={<CircleStop size={ICON.md} />} onClick={() => void stop(instance.id)}>
+            {t("home:stop")}
+          </Button>
+        </>
+      ) : (
+        <Button
+          variant="primary"
+          icon={<Play size={ICON.md} />}
+          disabled={blocksLaunch}
+          title={blocksLaunch ? blockedText : undefined}
+          onClick={onLaunch}
+        >
+          {t("common:actions.launch")}
+        </Button>
+      )}
+      {mode === "drawer" && onOpenFullPage ? (
+        <IconButton label={t("library:workspace.openFullPage")} icon={<Maximize2 />} onClick={onOpenFullPage} />
+      ) : null}
+      <MenuButton
+        key={instance.id}
+        label={t("library:manageInstance", { name: instance.name })}
+        title={t("library:moreActions")}
+        size="md"
+        className="vx-detail-manage"
+        popupClassName="vx-detail-manage__popover"
+        surfaceClassName="vx-detail-manage__menu"
+      >
+        <MenuItem onSelect={openFolder}>
+          <span className="vx-detail-menu__item"><FolderOpen size={ICON.md} aria-hidden="true" />{t("library:openFolder")}</span>
+        </MenuItem>
+        <MenuItem onSelect={duplicate}>
+          <span className="vx-detail-menu__item"><Copy size={ICON.md} aria-hidden="true" />{t("library:copyInstance")}</span>
+        </MenuItem>
+        <MenuItem onSelect={() => setBackupOpen(true)}>
+          <span className="vx-detail-menu__item"><Archive size={ICON.md} aria-hidden="true" />{t("library:backups")}</span>
+        </MenuItem>
+        <MenuItem onSelect={remove}>
+          <span className="vx-detail-menu__item"><Trash2 size={ICON.md} aria-hidden="true" />{t("library:remove")}</span>
+        </MenuItem>
+        {instance.kind === "version" ? (
+          <MenuItem tone="danger" onSelect={removeFiles}>
+            <span className="vx-detail-menu__item"><Trash2 size={ICON.md} aria-hidden="true" />{t("library:deleteFiles")}</span>
+          </MenuItem>
+        ) : null}
+      </MenuButton>
+    </div>
+  );
+
   return (
-    <PageShell className={cn("vx-detail-page", mode === "drawer" && "vx-detail-page--drawer")} data-mode={mode}>
-      <PageHeader className="vx-detail-header">
-        <IconButton
-          label={t("common:actions.back")}
-          icon={<ArrowLeft />}
-          onClick={onBack}
-        />
+    <PageShell
+      className={cn("vx-detail-page", mode === "drawer" ? "vx-detail-page--drawer" : "vx-detail-page--page")}
+      data-mode={mode}
+    >
+      <header className="vx-detail-header">
+        {mode === "drawer" ? (
+          <IconButton size="sm" label={t("common:actions.close")} icon={<X />} onClick={onBack} />
+        ) : (
+          <IconButton size="sm" label={t("common:actions.back")} icon={<ArrowLeft />} onClick={onBack} />
+        )}
         <div className="vx-detail-header__identity">
           <InstanceIdentity placement="detail" instance={instance} sharedLayout={mode === "page"} />
-          <div>
+          <div className="vx-detail-header__text">
             <h1 id={titleId} tabIndex={-1} title={instance.name}>{instance.name}</h1>
             <p className="vx-detail-header__meta">
-              <span>{instance.versionId}</span>{" "}
-              <span className="vx-detail-header__meta-secondary">{loaderText(instance, t)}</span>
+              <span>{instance.versionId}</span>
+              <span>{loaderText(instance, t)}</span>
+              <Chip className="vx-detail-header__folder" label={<><FolderOpen size={ICON.xs} aria-hidden="true" />{folderLabel(folder)}</>} title={folder} />
+              <span>{formatPlaytime(instance.totalPlayTime, t)}</span>
             </p>
           </div>
         </div>
-        {mode === "drawer" ? <div className="vx-detail-header__actions">{headerActions}</div> : headerActions}
-      </PageHeader>
-      {instance.issue ? <p className="vx-inline-notice" role="alert">{blockedText}</p> : null}
-      <div className="vx-detail-layout vx-workspace" data-tab-orientation={tabOrientation}>
-        {/* In the drawer, ArrowUp/ArrowDown swap the identity and the tab content
-            while the tab rail stays. Motion re-measures every node of a layout group
-            when one leaves it, so the rail keeps its own group: otherwise its
-            selection mark would trail behind whenever the header changes height. */}
-        {mode === "drawer" ? <LayoutGroup inherit={false}>{tabRail}</LayoutGroup> : tabRail}
-        <SectionPanel selectionKey={tab}
+        {headerActions}
+      </header>
+
+      <InstanceTabStrip value={tab} onChange={setTab} />
+
+      <div ref={contentRef} className="vx-detail-content vx-detail-layout">
+        {blocksLaunch ? (
+          <Notice tone="warning" live="off" className="vx-detail-content__notice">{blockedText}</Notice>
+        ) : null}
+        <SectionPanel
+          selectionKey={tab}
           id="instance-detail-panel"
           role="tabpanel"
           aria-labelledby={`instance-tab-${tab}`}
           className="vx-detail-workspace"
         >
           {tab === "overview" ? (
-            <InstanceOverview instance={instance} onChanged={onChanged} />
+            <InstanceOverview
+              instance={instance}
+              onChanged={onChanged}
+              onRequestBackup={() => setBackupOpen(true)}
+              onBrowseContent={onBrowseContent}
+              onOpenSettings={() => setTab("settings")}
+            />
           ) : null}
           {tab === "content" ? (
             <InstanceContent
@@ -209,6 +389,8 @@ export function InstanceDetailPage({
               versionId={instance.versionId}
               instanceId={instance.id}
               loader={instance.loader}
+              onBrowseContent={onBrowseContent}
+              onOpenSettings={() => setTab("settings")}
             />
           ) : null}
           {tab === "worlds" ? (
@@ -226,20 +408,99 @@ export function InstanceDetailPage({
             />
           ) : null}
           {tab === "settings" ? (
-            <InstanceSettings key={instance.id} instance={instance} onChanged={onChanged} />
+            <InstanceSettings
+              key={instance.id}
+              instance={instance}
+              running={running}
+              onChanged={onChanged}
+              onBrowseContent={onBrowseContent}
+              onOpenSettings={onOpenSettings}
+              onRequestBackup={() => setBackupOpen(true)}
+              onRequestDelete={instance.kind === "version" ? removeFiles : remove}
+            />
           ) : null}
         </SectionPanel>
       </div>
-      <Dialog open={deleteOpen} onOpenChange={(open) => { if (!open) setDeleteOpen(false); }}
-        title={t("library:deleteFiles")}
+
+      <Dialog
+        open={backupOpen}
+        onOpenChange={(open) => { if (!open) setBackupOpen(false); }}
+        title={t("library:backups")}
+        className="vx-detail-backup-dialog"
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setBackupOpen(false)}>{t("common:actions.close")}</Button>
+            <Button variant="secondary" onClick={createBackup}>{t("library:createBackup")}</Button>
+            <Button variant="primary" disabled={!chosenBackup || Boolean(backup.recovery)} onClick={() => void restore()}>
+              {t("library:restoreBackup")}
+            </Button>
+          </>
+        }
+      >
+        {backup.error ? <Notice tone="danger">{errorText(backup.error, t)}</Notice> : null}
+        {backup.warnings.length ? (
+          <Notice tone="warning">
+            <p>{t("library:backupWarnings")}</p>
+            <ul>{backup.warnings.map((warning) => (
+              <li key={warning.fileName}>{t(`library:backupWarning.${warning.reason}`, { file: warning.fileName })}</li>
+            ))}</ul>
+          </Notice>
+        ) : null}
+        {backup.recovery ? (
+          <Notice tone="warning" live="off" actions={
+            <Button variant="secondary" onClick={recover} disabled={backup.busy}>
+              {t(backup.recovery.kind === "packUpdate" ? "library:modpackUpdate.recover" : "library:backupRecover")}
+            </Button>
+          }>
+            <p>{t(backup.recovery.kind === "packUpdate" ? "library:modpackUpdate.interrupted" : "library:backupInterrupted")}</p>
+            {renderRecoveryPaths(backup.recovery)}
+          </Notice>
+        ) : null}
+        {backupFeedback ? (
+          <Notice tone={backupFeedback.failed ? "danger" : "success"}>
+            <p>{backupFeedback.text}</p>
+            {backupFeedback.paths ? renderRecoveryPaths(backupFeedback.paths) : null}
+            {backupFeedback.preservedDirectory ? (
+              <p className="vx-path">{t("library:backupPreservedPath", { path: backupFeedback.preservedDirectory })}</p>
+            ) : null}
+            {backupFeedback.previousBackup ? (
+              <p>{t("library:backupPreviousDate", { date: formatDate(backupFeedback.previousBackup.createdAt, i18n.language) })}</p>
+            ) : null}
+          </Notice>
+        ) : null}
+        {backup.backups.length ? (
+          <Select
+            aria-label={t("library:backupToRestore")}
+            value={selectedBackup}
+            onChange={setSelectedBackup}
+            options={[
+              { value: "", label: backup.busy ? t("common:status.loading") : t("library:selectBackup") },
+              ...backup.backups.map((item) => ({
+                value: item.id,
+                label: formatDate(item.createdAt, i18n.language),
+                metadata: sizeText(item.size, i18n.language),
+              })),
+            ]}
+          />
+        ) : (
+          <p className="vx-detail-muted">{backup.busy ? t("common:status.loading") : t("library:workspace.noBackups")}</p>
+        )}
+      </Dialog>
+
+      <Dialog
+        open={deleteOpen}
+        onOpenChange={(open) => { if (!open) setDeleteOpen(false); }}
+        title={t("library:workspace.deleteTitle", { name: instance.name })}
         description={t("library:deleteConfirm", { name: instance.name })}
+        className="vx-detail-confirm-dialog"
         footer={<>
           <Button variant="ghost" onClick={() => setDeleteOpen(false)}>{t("common:actions.cancel")}</Button>
           {dependants.length === 0 ? (
             <>
               <Button variant="secondary" tone="danger" disabled={deleteBusy} data-delete-permanent
                 data-delete-permanent-fallback={recycleUnavailable || undefined}
-                {...(recycleUnavailable ? { "data-dialog-autofocus": true } : {})} onClick={() => destroy(true)}>
+                {...(recycleUnavailable ? { "data-dialog-autofocus": true } : {})}
+                onClick={() => destroy(true)}>
                 {t("library:deletePermanently")}
               </Button>
               {recycleUnavailable ? null : (
@@ -249,16 +510,17 @@ export function InstanceDetailPage({
               )}
             </>
           ) : null}
-        </>}>
+        </>}
+      >
         {dependants.length ? (
-          <div role="alert">
+          <Notice tone="warning" live="off">
             <p>{t("library:deleteDependants")}</p>
             <ul>{dependants.map((name) => <li key={name}>{name}</li>)}</ul>
-          </div>
+          </Notice>
         ) : (
           <p>{t(recycleUnavailable ? "library:deleteRecycleUnavailable" : "library:deleteRecycleHint")}</p>
         )}
-        {deleteError ? <p role="alert">{deleteError}</p> : null}
+        {deleteError ? <Notice tone="danger">{deleteError}</Notice> : null}
       </Dialog>
     </PageShell>
   );

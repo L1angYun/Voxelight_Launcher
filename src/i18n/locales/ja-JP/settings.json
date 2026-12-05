@@ -5,7 +5,6 @@
     "mode": "メモリ割り当て",
     "auto": "自動メモリ",
     "manual": "手動メモリ",
-    "inherit": "グローバルメモリ設定を使用",
     "overview": "システム RAM：{{total}} GiB、空き：{{available}} GiB、推奨：{{recommended}} MB（64 ビット版 Java を想定）。",
     "refresh": "メモリ情報を更新"
   },

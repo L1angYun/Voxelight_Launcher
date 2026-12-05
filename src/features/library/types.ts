@@ -20,6 +20,8 @@ export interface LocalModMetadata {
 }
 
 export interface LocalResource {
+  /** Set when the workspace loads several resource folders at once. */
+  kind?: ResourceKind;
   metadata?: LocalModMetadata;
   name: string;
   fileName: string;
@@ -29,6 +31,8 @@ export interface LocalResource {
   modifiedMs?: number;
 }
 export interface ResourceUpdate {
+  /** The folder the update belongs to when all three are checked together. */
+  kind?: ResourceKind;
   fileName: string;
   name: string;
   currentVersion: string;
@@ -52,6 +56,8 @@ export interface ResourceUpdateCheck {
   curseforgeError?: string;
 }
 export interface ResourceHistory {
+  /** The folder the history entry belongs to when all three are loaded together. */
+  kind?: ResourceKind;
   updateId: string;
   name: string;
   createdAt: string;

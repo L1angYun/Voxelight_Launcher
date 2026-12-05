@@ -73,7 +73,7 @@ for (const width of [1050, 1150, 1440]) {
       };
     });
     await openFirstInstance(page);
-    const padding = await page.locator(".vx-detail-workspace").evaluate(element => {
+    const padding = await page.locator(".vx-detail-page--drawer").evaluate(element => {
       const css = getComputedStyle(element);
       return [css.paddingTop, css.paddingRight, css.paddingBottom, css.paddingLeft].map(Number.parseFloat);
     });
@@ -94,7 +94,7 @@ for (const width of [1050, 1150, 1440]) {
     expect.soft(layout.scrollWidth).toBeLessThanOrEqual(layout.viewport);
     // The cascade RED used the historical 22 / 24,26,28 values. Item 10 then
     // deliberately maps them to the real 24 / 24,24,32 spacing scale.
-    expect.soft(padding).toEqual(width <= 1179 ? [24, 24, 24, 24] : [24, 24, 32, 24]);
+    expect.soft(padding).toEqual(width <= 1179 ? [0, 16, 48, 16] : [0, 24, 48, 24]);
   });
 }
 

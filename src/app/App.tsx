@@ -581,7 +581,7 @@ function AppShellContent() {
             copiedLabel={t("common:errorPanel.copied")}
           >
             {page === "home" ? <HomePage returning={hasLeftHome.current} onCommitted={() => setHomeCommitted(true)} onDownloads={() => navigate("downloads", 1)} onOpenAccounts={() => navigate("accounts")} onOpenLibrary={() => navigate("library")} onOpenInstance={onOpenInstance} /> : null}
-            {page === "library" ? <LibraryPage {...{ detailRequest, onOpenInstance, onBrowseContent: (id: string) => openIntent({ type: "discover", boundInstanceId: id }) }} navResetTick={navResetTick} onDownloads={() => navigate("downloads", 1)} /> : null}
+            {page === "library" ? <LibraryPage {...{ detailRequest, onOpenInstance, onBrowseContent: (id: string) => openIntent({ type: "discover", boundInstanceId: id }), onOpenSettings: () => navigate("settings") }} navResetTick={navResetTick} onDownloads={() => navigate("downloads", 1)} /> : null}
             {page === "discover" ? <DiscoverPage {...{ boundInstanceId, onOpenInstance }} onOpenSettings={() => navigate("settings")} onDownloads={() => navigate("downloads", 1)} /> : null}
             {page === "multiplayer" ? <MultiplayerPage /> : null}
             {page === "downloads" ? <DownloadsPage model={downloadTasks} onNavigate={navigate} onFlightArrive={onLibraryArrival} /> : null}

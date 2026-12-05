@@ -5,7 +5,6 @@
     "mode": "記憶體配置",
     "auto": "自動配置",
     "manual": "手動配置",
-    "inherit": "繼承全域設定",
     "overview": "系統記憶體：{{total}} GiB；可用：{{available}} GiB；建議配置：{{recommended}} MB（按 64 位元 Java 估算）。",
     "refresh": "重新整理記憶體"
   },

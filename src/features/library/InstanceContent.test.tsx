@@ -14,6 +14,7 @@ const css = readFileSync(join(process.cwd(), "src/features/library/instance-deta
 const commandMock = vi.mocked(command);
 let root: Root;
 let container: HTMLDivElement;
+let files: Record<string, LocalResource[]>;
 
 vi.mock("../../lib/launcher", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../lib/launcher")>()),
@@ -27,16 +28,30 @@ vi.mock("../../visual/glass/GlassSystem", () => ({
   GlassSurface: ({ children, className }: { children: ReactNode; className?: string }) => createElement("div", { className }, children),
 }));
 
-const file = (name: string, enabled = true): LocalResource =>
-  ({ name, fileName: `${name.toLowerCase()}.zip${enabled ? "" : ".disabled"}`, path: `resourcepacks/${name}.zip`, size: 2048, enabled });
-
-let files: LocalResource[];
+const file = (name: string, kind: "mod" | "resourcepack" | "shader", enabled = true, version = "1.0.0"): LocalResource => ({
+  kind,
+  name,
+  fileName: `${name.toLowerCase()}.jar${enabled ? "" : ".disabled"}`,
+  path: `${kind}/${name}.jar`,
+  size: 2048,
+  enabled,
+  metadata: kind === "mod" ? {
+    loader: "fabric", modId: name.toLowerCase(), name, version, description: "",
+    authors: [], hasIcon: false, dependencies: [], additionalMods: 0,
+  } : undefined,
+});
 
 async function render() {
   const i18n = createLauncherI18n("en-US", "en-US");
   await i18n.initPromise;
-  await act(async () => root.render(createElement(I18nextProvider, { i18n },
-    createElement(InstanceContent, { versionId: "1.21.1", instanceId: "fixture" }))));
+  await act(async () => {
+    root.render(createElement(I18nextProvider, { i18n },
+      createElement(InstanceContent, { versionId: "1.21.1", instanceId: "fixture", loader: "fabric" })));
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  await act(async () => { await Promise.resolve(); });
 }
 
 const buttons = () => [...container.querySelectorAll<HTMLButtonElement>("button")];
@@ -44,15 +59,20 @@ const calls = (name: string) => commandMock.mock.calls.filter(([command]) => com
 
 beforeEach(() => {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  files = [file("Alpha"), file("Beta", false), file("Gamma")];
+  files = {
+    mod: [file("Alpha", "mod")],
+    resourcepack: [file("Beta", "resourcepack", false), file("Gamma", "resourcepack")],
+    shader: [],
+  };
   commandMock.mockReset();
   commandMock.mockImplementation(async (name, args) => {
-    if (name === "list_local_resources") return files;
-    if (name === "list_resource_update_history") return [];
+    if (name === "list_local_resources") return files[(args as { resourceType: string }).resourceType] ?? [];
     if (name === "toggle_resource") {
-      files = files.map((item) => item.fileName === args?.fileName ? { ...item, enabled: !item.enabled } : item);
+      const kind = (args as { resourceType: string }).resourceType;
+      files = { ...files, [kind]: files[kind].map((item) => item.fileName === (args as { fileName: string }).fileName ? { ...item, enabled: !item.enabled } : item) };
       return null;
     }
+    if (name === "check_resource_updates") return { updates: [], curseforgeSkipped: false };
     return null;
   });
   container = document.createElement("div");
@@ -66,93 +86,80 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("instance content", () => {
-  it("shows each file's state as a switch that names the state and toggles it", async () => {
+describe("instance content workspace", () => {
+  it("loads all three folders into one table and swaps the switch without repeating its state", async () => {
     await render();
-    const switches = [...container.querySelectorAll<HTMLButtonElement>('.vx-resource-file-row [role="switch"]')];
+    expect(calls("list_local_resources").map(([, args]) => (args as { resourceType: string }).resourceType).sort()).toEqual(["mod", "resourcepack", "shader"]);
+    const rows = [...container.querySelectorAll<HTMLElement>(".vx-content-row")];
+    expect(rows).toHaveLength(3);
+    const switches = [...container.querySelectorAll<HTMLButtonElement>(".vx-content-row [role=switch]")];
     expect(switches.map((item) => item.getAttribute("aria-checked"))).toEqual(["true", "false", "true"]);
-    expect(switches.map((item) => item.textContent)).toEqual(["Enabled", "Disabled", "Enabled"]);
-    expect(switches.every((item) => !item.hasAttribute("aria-pressed"))).toBe(true);
-    expect(switches[1].querySelector(".vx-switch__track")?.getAttribute("aria-hidden")).toBe("true");
+    expect(switches.every((item) => item.textContent?.trim() === "")).toBe(true);
+    expect(switches[1].getAttribute("aria-label")).toBe("Enable Beta");
     await act(async () => switches[1].click());
-    expect(calls("toggle_resource").at(-1)?.[1]).toMatchObject({ fileName: "beta.zip.disabled" });
-    expect(container.querySelectorAll('[role="switch"][aria-checked="true"]')).toHaveLength(3);
-    expect(css).toMatch(/\.vx-switch__track\s*\{[^}]*width:\s*28px;[^}]*height:\s*16px/);
+    expect(calls("toggle_resource").at(-1)?.[1]).toMatchObject({ resourceType: "resourcepack", fileName: "beta.jar.disabled" });
+    expect(css).toMatch(/--vx-switch-on:\s*var\(--accent-indicator\);/);
   });
 
-  it("labels select-all with the visible count and heads the state column", async () => {
+  it("puts one search, the type control, Update all and Add content in one toolbar", async () => {
     await render();
-    const header = container.querySelector<HTMLElement>(".vx-resource-list__header")!;
-    const checkbox = header.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
-    const label = header.querySelector<HTMLLabelElement>("label")!;
-    expect(label.textContent).toBe("Select all (3)");
-    expect(label.htmlFor).toBe(checkbox.id);
-    expect(label.contains(checkbox)).toBe(false);
-    expect(checkbox.hasAttribute("aria-label")).toBe(false);
-    expect(header.lastElementChild?.textContent).toBe("Status");
+    const toolbar = container.querySelector<HTMLElement>(".vx-content-toolbar")!;
+    expect(toolbar.querySelector(".vx-search-field")).not.toBeNull();
+    expect(toolbar.querySelector('[role="group"][aria-label="Resource type"]')).not.toBeNull();
+    expect(buttons().some((button) => button.textContent === "Update all")).toBe(true);
+    expect(buttons().some((button) => button.textContent === "Add content")).toBe(true);
+    expect(css).toMatch(/\.vx-content-toolbar \{ flex-wrap: nowrap;/);
   });
 
-  it("hides the batch actions behind a hint until a file is selected", async () => {
+  it("shows the batch tray only after a row is selected", async () => {
     await render();
-    const bar = container.querySelector<HTMLElement>(".vx-resource-batch")!;
-    expect(bar.dataset.empty).toBe("true");
-    expect(bar.querySelector('[role="status"]')?.textContent).toBe("Select files to change several at once");
-    expect(bar.querySelector(".vx-resource-batch__actions")?.getAttribute("aria-hidden")).toBe("true");
-    expect(css).toMatch(/\.vx-resource-batch\[data-empty="true"\] \.vx-resource-batch__actions\s*\{\s*visibility:\s*hidden;/);
-    await act(async () => container.querySelector<HTMLInputElement>('.vx-resource-file-row input[type="checkbox"]')!.click());
-    expect(bar.dataset.empty).toBe("false");
-    expect(bar.querySelector('[role="status"]')?.textContent).toBe("1 file selected");
-    expect(bar.querySelector(".vx-resource-batch__actions")?.hasAttribute("aria-hidden")).toBe(false);
+    expect(container.querySelector(".vx-fluid-tray")).toBeNull();
+    const checkbox = container.querySelector<HTMLInputElement>('.vx-content-row input[type="checkbox"]')!;
+    await act(async () => checkbox.click());
+    const tray = container.querySelector(".vx-fluid-tray")!;
+    expect(tray).not.toBeNull();
+    expect(tray.querySelector('[role="status"]')?.textContent).toBe("1 file selected");
+    expect(buttons().filter((button) => button.textContent === "Delete").length).toBeGreaterThan(0);
   });
 
-  it("loads update history from its tab instead of a duplicate toolbar button", async () => {
+  it("filters by folder and clears the selection when the type changes", async () => {
     await render();
-    expect([...container.querySelectorAll(".vx-toolbar button")].some((item) => item.textContent === "Update history")).toBe(false);
-    const historyTab = [...container.querySelectorAll<HTMLElement>('[role="tab"]')].find((tab) => tab.textContent === "Update history")!;
-    await act(async () => historyTab.click());
-    expect(calls("list_resource_update_history")).toHaveLength(1);
-    expect(historyTab.getAttribute("aria-selected")).toBe("true");
-    expect(container.querySelector(".vx-empty--inline h2")?.textContent).toBe("No update history");
+    const mods = buttons().find((button) => button.textContent === "Mods (1)")!;
+    await act(async () => mods.click());
+    const rows = [...container.querySelectorAll<HTMLElement>(".vx-content-row")];
+    expect(rows).toHaveLength(1);
+    expect(rows[0].textContent).toContain("Alpha");
+    expect(calls("list_local_resources")).toHaveLength(3);
   });
 
-  it("loads the history picked while the files are still loading once that load ends", async () => {
-    let finish: (value: LocalResource[]) => void = () => {};
-    commandMock.mockImplementation(async (name) => {
-      if (name === "list_local_resources") return new Promise<LocalResource[]>((resolve) => { finish = resolve; });
-      if (name === "list_resource_update_history") return [];
+  it("checks updates from Add content and enables Update all only with updates", async () => {
+    commandMock.mockImplementation(async (name, args) => {
+      if (name === "list_local_resources") return files[(args as { resourceType: string }).resourceType] ?? [];
+      if (name === "check_resource_updates") return {
+        updates: (args as { resourceType: string }).resourceType === "mod"
+          ? [{ fileName: "alpha.jar", name: "Alpha", currentVersion: "1.0.0", newVersion: "1.1.0", projectId: "p", newVersionId: "v", enabled: true, source: "modrinth" }]
+          : [],
+        curseforgeSkipped: false,
+      };
       return null;
     });
     await render();
-    const historyTab = [...container.querySelectorAll<HTMLElement>('[role="tab"]')].find((tab) => tab.textContent === "Update history")!;
-    await act(async () => historyTab.click());
-    expect(historyTab.getAttribute("aria-selected")).toBe("true");
-    expect(calls("list_resource_update_history")).toHaveLength(0);
-    await act(async () => finish(files));
-    expect(calls("list_resource_update_history")).toHaveLength(1);
-    expect(container.querySelector(".vx-empty--inline h2")?.textContent).toBe("No update history");
-    // Once loaded, later work on another tab requests no history.
-    await act(async () => [...container.querySelectorAll<HTMLElement>('[role="tab"]')].find((tab) => tab.textContent === "Files")!.click());
-    await act(async () => container.querySelector<HTMLButtonElement>('.vx-toolbar button[aria-label="Refresh"]')!.click());
-    expect(calls("list_resource_update_history")).toHaveLength(1);
+    const add = buttons().find((button) => button.textContent === "Add content")!;
+    Object.defineProperty(add, "getBoundingClientRect", { configurable: true, value: () => new DOMRect(120, 120, 120, 38) });
+    await act(async () => add.click());
+    const check = [...document.querySelectorAll<HTMLButtonElement>(".vx-content-menu [role=menuitem]")]
+      .find((item) => item.textContent?.includes("Check updates"))!;
+    await act(async () => { check.click(); await Promise.resolve(); await Promise.resolve(); });
+    expect(calls("check_resource_updates").length).toBe(3);
+    const updateAll = buttons().find((button) => button.textContent?.startsWith("Update all"))!;
+    expect(updateAll.disabled).toBe(false);
+    expect(updateAll.textContent).toBe("Update all (1)");
   });
 
-  it("makes Import the primary action, Check updates secondary and refresh an icon button", async () => {
+  it("shows a panel empty state when the folders are empty", async () => {
+    files = { mod: [], resourcepack: [], shader: [] };
     await render();
-    const toolbar = container.querySelector<HTMLElement>(".vx-toolbar")!;
-    const named = (label: string) => [...toolbar.querySelectorAll<HTMLButtonElement>("button")].find((item) => item.textContent === label)!;
-    expect(named("Import resources").dataset.variant).toBe("primary");
-    expect(named("Check updates").dataset.variant).toBe("secondary");
-    const refresh = toolbar.querySelector<HTMLButtonElement>('button[aria-label="Refresh"]')!;
-    expect(refresh.classList.contains("vx-button--icon")).toBe(true);
-    expect(buttons().some((item) => item.textContent === "Retry")).toBe(false);
-    await act(async () => refresh.click());
-    expect(calls("list_local_resources")).toHaveLength(2);
-  });
-
-  it("shows an empty folder as an inline empty state", async () => {
-    files = [];
-    await render();
-    expect(container.querySelector(".vx-empty--inline h2")?.textContent).toBe("No resources in this category");
-    expect(container.querySelector(".vx-empty--panel")).toBeNull();
+    expect(container.querySelector(".vx-empty--panel h2")?.textContent).toBe("No resources in this category");
+    expect(container.querySelector(".vx-empty--panel")).not.toBeNull();
   });
 });

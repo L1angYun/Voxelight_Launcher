@@ -120,11 +120,11 @@ test("local resources can be deleted in a batch with confirmation and logs tab l
   await expect(page.getByRole("checkbox", { name: /alpha/ })).toHaveCount(0);
   await expect(page.getByRole("checkbox", { name: /gamma/ })).toHaveCount(1);
   await page.getByRole("tab", { name: "日志", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "游戏日志", exact: true })).toBeVisible();
+  await expect(page.locator(".vx-logs")).toBeVisible();
   await expect.poll(async () => (await calls(page)).some((call) => call.name === "read_game_log")).toBe(true);
-  // The fixture's log has no lines: the section says so, and offers no search over nothing.
-  await expect(page.getByRole("heading", { name: "还没有游戏日志", exact: true })).toBeVisible();
-  await expect(page.getByRole("searchbox", { name: "搜索游戏日志" })).toHaveCount(0);
+  // The fixture's log has no lines: the well says so, while the one toolbar stays.
+  await expect(page.getByRole("heading", { name: "还没有日志", exact: true })).toBeVisible();
+  await expect(page.getByRole("searchbox", { name: "搜索游戏日志" })).toHaveCount(1);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
 
@@ -214,12 +214,13 @@ test("instance settings changes an existing instance's loader while preserving t
   await navigation(page).getByRole("button", { name: "游戏库", exact: true }).click();
   await page.locator(".vx-instance-card").first().click();
   await page.getByRole("tab", { name: "设置", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "加载器", exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Fabric", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "维护", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "更换加载器", exact: true }).click();
+  await page.getByRole("button", { name: "Fabric", exact: true }).click();
+  await page.getByRole("button", { name: "应用更改", exact: true }).click();
   await page.getByRole("dialog", { name: "确认操作", exact: true }).getByRole("button", { name: "确认", exact: true }).click();
   await expect(page.getByText("实例加载器已更换。", { exact: true })).toBeVisible();
-  await expect(page.getByText("Minecraft 1.21.1，Fabric 0.16.9", { exact: true })).toBeVisible();
+  await expect(page.getByRole("tabpanel", { name: "设置" }).getByText("Fabric 0.16.9", { exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
 

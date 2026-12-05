@@ -1,83 +1,71 @@
 // @vitest-environment jsdom
 import { act, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nextProvider } from "react-i18next";
-import { createLauncherI18n, type LauncherI18n } from "../../i18n";
-import { command, type LogEntry, type RunningGame } from "../../lib/launcher";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createLauncherI18n } from "../../i18n";
+import { command } from "../../lib/launcher";
 import { InstanceLogs } from "./InstanceLogs";
-import type { GameLog, GameLogLine } from "./types";
 
+const css = readFileSync(join(process.cwd(), "src/features/library/game-log.css"), "utf8");
 const commandMock = vi.mocked(command);
-let mockLauncher: {
-  logs: LogEntry[];
-  running: RunningGame[];
-  run: (key: string, action: () => Promise<unknown>) => Promise<unknown>;
-};
-let i18n: LauncherI18n;
 let root: Root;
 let container: HTMLDivElement;
 
 vi.mock("../../lib/launcher", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../lib/launcher")>()),
-  command: vi.fn(),
   desktop: true,
+  command: vi.fn(),
 }));
 vi.mock("../../app/controller/LauncherProvider", () => ({
-  useLauncher: () => mockLauncher,
+  useLauncher: () => ({ running: [] }),
 }));
 vi.mock("../../app/AppearanceProvider", () => ({
   useAppearance: () => ({ effects: "lite", reducedMotion: true, reducedTransparency: false, highContrast: false }),
 }));
-vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn(async () => {}) }));
+vi.mock("../../visual/glass/GlassSystem", () => ({
+  GlassSurface: ({ children, className }: { children: ReactNode; className?: string }) => createElement("div", { className }, children),
+}));
 
-const logPath = "C:\\SyntheticFixture\\world\\logs\\latest.log";
-const lines: GameLogLine[] = [
-  { time: "12:34:56", thread: "Server thread", level: "info", message: "Starting minecraft server version 1.21.1" },
-  { time: "12:34:57", thread: "main", level: "warn", message: "Risky option enabled" },
-  { time: "12:34:58", thread: "Render thread", level: "error", message: "java.lang.OutOfMemoryError: Java heap space\n\tat net.minecraft.Foo.bar(Foo.java:1)" },
-  { time: "12:34:59", thread: "Worker-Main-1", level: "debug", message: "debug detail" },
-  { time: "12:35:00", thread: null, level: "other", message: "raw continuation" },
-];
-const gameLog: GameLog = { path: logPath, lines, truncated: false };
+const lines = Array.from({ length: 24 }, (_, index) => ({
+  time: `12:00:${String(index).padStart(2, "0")}`,
+  thread: "Render thread",
+  level: index % 3 === 0 ? "error" : index % 3 === 1 ? "warn" : "info",
+  message: `Fixture line ${index + 1}`,
+}));
 
-function instanceLogs() {
-  return createElement(InstanceLogs, { versionId: "1.21.1", instanceId: "fixture-world" });
-}
-
-async function render(node: ReactNode) {
-  await act(async () => root.render(createElement(I18nextProvider, { i18n }, node)));
-}
-
-function readCalls() {
-  return commandMock.mock.calls.filter(([name]) => name === "read_game_log").length;
-}
-
-function button(label: string) {
-  return [...container.querySelectorAll<HTMLButtonElement>("button")]
-    .find((item) => item.textContent?.trim().startsWith(label));
-}
-
-async function setSearch(value: string) {
-  const input = container.querySelector<HTMLInputElement>('input[type="search"]')!;
-  const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+async function render() {
+  const i18n = createLauncherI18n("en-US", "en-US");
+  await i18n.initPromise;
   await act(async () => {
-    setValue.call(input, value);
-    input.dispatchEvent(new Event("input", { bubbles: true }));
+    root.render(createElement(I18nextProvider, { i18n },
+      createElement(InstanceLogs, { versionId: "1.21.1", instanceId: "fixture" })));
+    await Promise.resolve();
+    await Promise.resolve();
   });
 }
 
-beforeEach(async () => {
+const skipLine = (node: Element) => [...node.querySelectorAll(".vx-game-log__line")].map((line) => line.textContent);
+const buttons = () => [...container.querySelectorAll<HTMLButtonElement>("button")];
+
+beforeEach(() => {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   commandMock.mockReset();
-  commandMock.mockImplementation(async (name) => name === "read_game_log" ? gameLog : null);
-  mockLauncher = {
-    logs: [],
-    running: [],
-    run: (_key, action) => action(),
-  };
-  i18n = createLauncherI18n("en-US", "en-US");
-  await i18n.initPromise;
+  commandMock.mockImplementation(async (name) => {
+    if (name === "read_game_log") return { path: "C:\\Fixture\\logs\\latest.log", lines, truncated: false };
+    if (name === "diagnose_instance") return {
+      kind: "mods", excerpt: "Missing dependency",
+    };
+    return null;
+  });
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: { writeText: vi.fn(async () => {}) },
+  });
+  Object.defineProperty(HTMLDialogElement.prototype, "showModal", { configurable: true, value: function () { this.open = true; } });
+  Object.defineProperty(HTMLDialogElement.prototype, "close", { configurable: true, value: function () { this.open = false; this.dispatchEvent(new Event("close")); } });
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -86,186 +74,59 @@ beforeEach(async () => {
 afterEach(() => {
   act(() => root.unmount());
   container.remove();
-  vi.useRealTimers();
   vi.restoreAllMocks();
-  vi.clearAllMocks();
 });
 
-describe("instance game log", () => {
-  it("renders each record with its time, level, thread, and multi-line message", async () => {
-    await render(instanceLogs());
-    const rows = container.querySelectorAll(".vx-game-log__line");
-    expect(rows).toHaveLength(lines.length);
-    expect(rows[0].querySelector(".vx-game-log__time")?.textContent).toBe("12:34:56");
-    expect(rows[0].querySelector(".vx-game-log__level")?.textContent).toBe("Info");
-    expect(rows[0].querySelector(".vx-game-log__thread")?.textContent).toBe("Server thread");
-    expect(rows[0].querySelector(".vx-game-log__message")?.textContent).toBe("Starting minecraft server version 1.21.1");
-    expect(rows[2].querySelector(".vx-game-log__level")?.textContent).toBe("Error");
-    expect(rows[2].querySelector(".vx-game-log__message")?.textContent).toContain("\n\tat net.minecraft");
-    expect(rows[4].querySelector(".vx-game-log__level")?.textContent).toBe("Other");
-    expect(container.querySelector(".vx-game-log__path")?.textContent).toContain(logPath);
+describe("instance logs workspace", () => {
+  it("puts search, level counts, copy, folder and analyse in one toolbar", async () => {
+    await render();
+    const toolbar = container.querySelector<HTMLElement>(".vx-logs__toolbar")!;
+    expect(toolbar.querySelector('input[type="search"]')).not.toBeNull();
+    expect(toolbar.textContent).toContain("All (24)");
+    expect(toolbar.textContent).toContain("Warnings (8)");
+    expect(toolbar.textContent).toContain("Errors (8)");
+    expect(buttons().some((button) => button.textContent === "Copy log")).toBe(true);
+    expect(buttons().some((button) => button.textContent === "Analyze last error")).toBe(true);
   });
 
-  it("counts the search matches and filters by level", async () => {
-    await render(instanceLogs());
-    expect(button("All (5)")).toBeDefined();
-    expect(button("Errors (1)")).toBeDefined();
-    expect(button("Warnings (1)")).toBeDefined();
-    expect(button("Info (1)")).toBeDefined();
+  it("filters to warnings and copies the whole log", async () => {
+    await render();
+    const warning = buttons().find((button) => button.textContent === "Warnings (8)")!;
+    await act(async () => warning.click());
+    const visible = skipLine(container);
+    expect(visible).toHaveLength(8);
+    expect(visible.every((text) => text?.includes("Fixture line"))).toBe(true);
 
-    await setSearch("RENDER");
-    expect(container.querySelectorAll(".vx-game-log__line")).toHaveLength(1);
-    expect(container.querySelector(".vx-game-log__line .vx-game-log__level")?.textContent).toBe("Error");
-    expect(button("All (1)")).toBeDefined();
-    expect(button("Errors (1)")).toBeDefined();
-    expect(button("Warnings (0)")).toBeDefined();
-    expect(button("Info (0)")).toBeDefined();
-
-    await setSearch("risky");
-    expect(container.querySelectorAll(".vx-game-log__line")).toHaveLength(1);
-    expect(container.querySelector(".vx-game-log__line .vx-game-log__level")?.textContent).toBe("Warning");
-
-    await setSearch("");
-    await act(async () => button("Warnings (1)")!.click());
-    expect(container.querySelectorAll(".vx-game-log__line")).toHaveLength(1);
-    expect(container.querySelector(".vx-game-log__message")?.textContent).toBe("Risky option enabled");
-
-    await act(async () => button("Errors (1)")!.click());
-    expect(container.querySelectorAll(".vx-game-log__line")).toHaveLength(1);
-    expect(container.querySelector(".vx-game-log__message")?.textContent).toContain("OutOfMemoryError");
-
-    await setSearch("no such line");
-    expect(container.querySelector(".vx-game-log__line")).toBeNull();
-    expect(container.textContent).toContain("No log lines match the search or filter.");
+    await act(async () => buttons().find((button) => button.textContent === "Copy log")!.click());
+    expect(navigator.clipboard.writeText).toHaveBeenCalledWith(expect.stringContaining("Fixture line 24"));
   });
 
-  it("updates the minimap on scroll without translating the filtered log rows again", async () => {
-    vi.useFakeTimers();
-    commandMock.mockResolvedValue({ ...gameLog, lines: Array(20).fill(lines[1]) });
-    const translate = vi.spyOn(i18n, "t");
-    await render(instanceLogs());
-    await act(async () => button("Warnings (20)")!.click());
-    const log = container.querySelector<HTMLElement>(".vx-game-log__lines")!;
-    const minimap = container.querySelector<HTMLElement>(".vx-log-minimap")!;
-    Object.defineProperties(log, {
-      scrollHeight: { value: 1000 },
-      clientHeight: { value: 100 },
-    });
+  it("draws the log in an own-scroll well with the minimap and the last-line guard", async () => {
+    await render();
+    expect(container.querySelector(".vx-game-log__lines")?.getAttribute("role")).toBe("log");
+    expect(container.querySelector(".vx-log-minimap")).not.toBeNull();
+    expect(css).toMatch(/\.vx-game-log__lines \{[^}]*align-content: start;/);
+    expect(css).toMatch(/block-size: calc\(100dvh - 360px\);/);
+    expect(css).toMatch(/min-block-size: 320px;/);
+    expect(css).toMatch(/\.vx-game-log__viewport > \.vx-log-minimap \{[^}]*inline-size: var\(--space-3\);/);
+  });
 
-    const rowTranslations = () => translate.mock.calls.filter(([key]) => key === "library:gameLogLevel.warn");
-    expect(rowTranslations().length).toBeGreaterThan(0);
-    translate.mockClear();
+  it("opens the diagnosis only after a real error and keeps the advice in a dialog", async () => {
+    await render();
     await act(async () => {
-      log.scrollTop = 450;
-      log.dispatchEvent(new Event("scroll"));
-      vi.advanceTimersToNextFrame();
+      buttons().find((button) => button.textContent === "Analyze last error")!.click();
+      await Promise.resolve();
+      await Promise.resolve();
     });
-
-    expect(minimap.style.getPropertyValue("--vx-minimap-top")).toBe("45.00%");
-    expect(rowTranslations()).toHaveLength(0);
+    const dialog = document.querySelector<HTMLDialogElement>("dialog[open]")!;
+    expect(dialog.textContent).toContain("Mod dependencies or versions do not match");
+    expect(dialog.textContent).toContain("Check the Minecraft and loader versions");
   });
 
-  it("batches drag moves into one log scroll at the latest pointer position", async () => {
-    vi.useFakeTimers();
-    commandMock.mockResolvedValue({ ...gameLog, lines: Array(20).fill(lines[1]) });
-    await render(instanceLogs());
-    const log = container.querySelector<HTMLElement>(".vx-game-log__lines")!;
-    const minimap = container.querySelector<HTMLElement>(".vx-log-minimap")!;
-    let scrollTop = 0;
-    const scrollTo = vi.fn((value: number) => { scrollTop = value; });
-    Object.defineProperties(log, {
-      scrollHeight: { value: 1000 },
-      clientHeight: { value: 100 },
-      scrollTop: { get: () => scrollTop, set: scrollTo },
-    });
-    vi.spyOn(minimap, "getBoundingClientRect").mockReturnValue(DOMRect.fromRect({ y: 100, height: 200 }));
-    await act(async () => {
-      minimap.dispatchEvent(new PointerEvent("pointerdown", { clientY: 140, bubbles: true }));
-      minimap.dispatchEvent(new PointerEvent("pointermove", { clientY: 180, bubbles: true }));
-      minimap.dispatchEvent(new PointerEvent("pointermove", { clientY: 260, bubbles: true }));
-      minimap.dispatchEvent(new PointerEvent("pointerup", { clientY: 260, bubbles: true }));
-      expect(scrollTo).not.toHaveBeenCalled();
-      vi.advanceTimersToNextFrame();
-    });
-    expect(scrollTo).toHaveBeenCalledExactlyOnceWith(720);
-    expect(minimap.style.getPropertyValue("--vx-minimap-top")).toBe("72.00%");
-  });
-
-  it("refreshes with the instance version and id", async () => {
-    await render(instanceLogs());
-    expect(commandMock).toHaveBeenCalledWith("read_game_log", {
-      versionId: "1.21.1", instanceId: "fixture-world",
-    });
-    commandMock.mockClear();
-    await act(async () => button("Refresh")!.click());
-    expect(commandMock).toHaveBeenCalledWith("read_game_log", {
-      versionId: "1.21.1", instanceId: "fixture-world",
-    });
-  });
-
-  it("refreshes every three seconds while running and stops after exit or unmount", async () => {
-    vi.useFakeTimers();
-    const running = { gameId: "game-1", pid: 123, versionId: "1.21.1", instanceId: "fixture-world" };
-    mockLauncher.running = [running];
-    await render(instanceLogs());
-    expect(readCalls()).toBe(1);
-
-    await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
-    expect(readCalls()).toBe(2);
-
-    mockLauncher.running = [];
-    await render(instanceLogs());
-    await act(async () => { await vi.advanceTimersByTimeAsync(9000); });
-    expect(readCalls()).toBe(2);
-
-    mockLauncher.running = [running];
-    await render(instanceLogs());
-    await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
-    expect(readCalls()).toBe(3);
-
-    await render(null);
-    await act(async () => { await vi.advanceTimersByTimeAsync(9000); });
-    expect(readCalls()).toBe(3);
-  });
-
-  it("shows an empty state when the game has no log yet", async () => {
-    commandMock.mockImplementation(async (name) => name === "read_game_log"
-      ? { path: null, lines: [], truncated: false } : null);
-    await render(instanceLogs());
-    expect(container.textContent).toContain("No game log yet");
-    expect(container.textContent).toContain("Start this instance once");
-    expect(container.querySelector(".vx-game-log__line")).toBeNull();
-    expect(container.querySelector(".vx-game-log__path")).toBeNull();
-  });
-
-  it("refreshes the game log from an icon button in its heading", async () => {
-    await render(instanceLogs());
-    const refresh = container.querySelector<HTMLButtonElement>('.vx-section-heading button[aria-label="Refresh"]');
-    expect(refresh?.classList.contains("vx-button--icon")).toBe(true);
-    expect(refresh?.closest(".vx-section-heading")?.querySelector("h2")?.textContent).toBe("Game log");
-  });
-
-  it("shows the three empty sections as inline empty states without a placeholder log box", async () => {
-    commandMock.mockImplementation(async (name) => name === "read_game_log"
-      ? { path: null, lines: [], truncated: false } : null);
-    await render(instanceLogs());
-    const titles = [...container.querySelectorAll(".vx-empty--inline h2")].map((title) => title.textContent);
-    expect(titles).toEqual(["No launch analysis yet", "No game log yet", "No launcher logs yet"]);
-    expect(container.querySelector(".vx-empty--panel")).toBeNull();
-    expect(container.querySelector("pre.vx-log-view")).toBeNull();
-    expect(container.querySelector(".vx-game-log__toolbar")).toBeNull();
-    expect(container.querySelector('input[type="search"]')).toBeNull();
-    mockLauncher.logs = [{ timestamp: "12:00:00", level: "info", message: "Launcher ready" } as LogEntry];
-    await render(instanceLogs());
-    expect(container.querySelector("pre.vx-log-view")?.textContent).toBe("[12:00:00] Launcher ready");
-  });
-
-  it("shows the path and how many tail lines were kept when truncated", async () => {
-    commandMock.mockImplementation(async (name) => name === "read_game_log"
-      ? { path: logPath, lines: lines.slice(0, 2), truncated: true } : null);
-    await render(instanceLogs());
-    expect(container.textContent).toContain("Showing the last 2 lines.");
-    expect(container.querySelectorAll(".vx-game-log__line")).toHaveLength(2);
-    expect(container.querySelector(".vx-game-log__path")?.textContent).toContain(logPath);
+  it("shows one empty panel and no search over nothing", async () => {
+    commandMock.mockImplementation(async () => ({ path: null, lines: [], truncated: false }));
+    await render();
+    expect(container.querySelector(".vx-panel h2")?.textContent).toBe("No log yet");
+    expect(container.querySelector(".vx-game-log__lines")).toBeNull();
   });
 });

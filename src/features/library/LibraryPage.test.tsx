@@ -19,8 +19,6 @@ import { ConfirmContext, type ConfirmFn } from "../../components/ui/ConfirmDialo
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-const instanceDetailCss = readFileSync(join(process.cwd(), "src/features/library/instance-detail.css"), "utf8");
-
 function giveBackupSelectBounds(button: HTMLElement) {
   vi.spyOn(button, "getBoundingClientRect").mockReturnValue({
     x: 100, y: 100, width: 240, height: 40, top: 100, bottom: 140, left: 100, right: 340,
@@ -149,6 +147,44 @@ async function render(node: React.ReactNode, language = "zh-CN") {
   await i18n.initPromise;
   await act(async () => root.render(createElement(I18nextProvider, { i18n },
     createElement(ConfirmContext.Provider, { value: confirmMock }, node))));
+  // Let the first read of the detail sections settle before a test drives it.
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+}
+
+async function openContentMenu() {
+  const trigger = [...container.querySelectorAll<HTMLButtonElement>("button")]
+    .find((button) => button.textContent === "添加内容" || button.textContent === "Add content");
+  if (!trigger) throw new Error("Missing Add content trigger");
+  Object.defineProperty(trigger, "getBoundingClientRect", {
+    configurable: true,
+    value: () => new DOMRect(120, 120, 120, 38),
+  });
+  await act(async () => trigger.click());
+}
+
+async function clickContentMenu(label: string) {
+  await openContentMenu();
+  const item = [...document.querySelectorAll<HTMLButtonElement>(".vx-content-menu [role=menuitem]")]
+    .filter((node) => (node.closest(".vx-anchored-popup") as HTMLElement | null)?.dataset.present === "true")
+    .find((node) => node.textContent?.trim() === label);
+  if (!item) throw new Error(`Missing content menu item: ${label}`);
+  await act(async () => item.click());
+}
+
+async function clickManageMenu(label: string) {
+  const summary = container.querySelector<HTMLButtonElement>(".vx-detail-manage")!;
+  vi.spyOn(summary, "getBoundingClientRect").mockReturnValue(new DOMRect(900, 160, 38, 38));
+  await act(async () => summary.click());
+  const item = [...document.querySelectorAll<HTMLButtonElement>(".vx-detail-manage__menu button")]
+    .filter((node) => (node.closest(".vx-anchored-popup") as HTMLElement | null)?.dataset.present === "true")
+    .find((node) => node.textContent === label);
+  if (!item) throw new Error(`Missing manage menu item: ${label}`);
+  await act(async () => item.click());
 }
 
 beforeEach(() => {
@@ -164,6 +200,10 @@ beforeEach(() => {
   commandMock.mockImplementation(async (name, args) => {
     if (name === "list_instance_backups") return { backups: [], warnings: [], recovery: null };
     if (name === "list_local_resources" || name === "list_worlds" || name === "list_screenshots") return [];
+    if (name === "read_game_log") return {
+      path: "logs/latest.log", truncated: false,
+      lines: [{ time: "00:00:01", thread: "main", level: "error", message: "Fixture log error" }],
+    };
     if (name === "list_loader_versions") return [{ id: "0.16.9", stable: true, recommended: true }];
     if (name === "install_loader") return { versionId: "fabric-loader-0.16.9-1.21.1", loader: "fabric", loaderVersion: "0.16.9" };
     if (name === "create_instance") return { ...instance, id: "created-instance", name: args?.name as string };
@@ -423,7 +463,7 @@ describe("library and instance details", () => {
     select.focus(); expect(document.activeElement).toBe(select);
   });
   it("uses local mod metadata and falls back to the filename for other jars", async () => {
-    commandMock.mockImplementation(async (name) => name === "list_local_resources" ? [
+    commandMock.mockImplementation(async (name, args) => name === "list_local_resources" && (args as { resourceType?: string })?.resourceType === "mod" ? [
       { name: "file-a.jar", fileName: "file-a.jar", path: "file-a.jar", enabled: true, size: 1,
         metadata: { loader: "fabric", modId: "fixture", name: "Visible Fixture Mod", version: "3.1.0",
           authors: ["Alice"], hasIcon: false, dependencies: [], additionalMods: 0 } },
@@ -433,10 +473,8 @@ describe("library and instance details", () => {
     const rows = [...container.querySelectorAll(".vx-resource-row")];
     expect(rows.map((row) => row.querySelector("strong")?.textContent)).toEqual(["file-b.jar", "Visible Fixture Mod"]);
     const meta = rows[1].querySelector("small")!;
-    const metaItems = [...meta.querySelectorAll("span")].map((item) => item.textContent?.trim());
-    expect(metaItems[0]).toBe("file-a.jar");
-    expect(metaItems).toContain("3.1.0");
-    expect(metaItems).toContain("Alice");
+    expect(meta.textContent).toContain("file-a.jar");
+    expect(rows[1].querySelector(".vx-content-version")?.textContent).toBe("3.1.0");
     expect(meta.textContent).not.toContain("·");
   });
   it("loads a visible mod icon once and falls back when the browser cannot decode it", async () => {
@@ -558,7 +596,7 @@ describe("library and instance details", () => {
   const presentFile: LocalResource = { name: "fixture.zip", fileName: "fixture.zip", path: "fixture.zip", enabled: true, size: 1 };
 
   it.each([
-    ["files", "list_local_resources", "刷新", "此分类暂无资源"],
+    ["files", "list_local_resources", "重试", "此分类暂无资源"],
     ["updates", "check_resource_updates", "检查更新", "没有可用更新"],
     ["history", "list_resource_update_history", "更新历史", "暂无更新历史"],
   ])("keeps %s pending and failed requests distinct from a successful empty result", async (view, commandName, action, emptyTitle) => {
@@ -566,7 +604,15 @@ describe("library and instance details", () => {
     let requests = 0;
     const normal = commandMock.getMockImplementation()!;
     commandMock.mockImplementation(async (name, args) => {
-      if (name === "list_local_resources" && commandName === "check_resource_updates") return [presentFile];
+      if (name === "list_local_resources") {
+        if (commandName === "list_local_resources") {
+          requests++;
+          return requests === 1
+            ? new Promise((_resolve, fail) => { reject = fail; })
+            : [];
+        }
+        return (args as { resourceType?: string })?.resourceType === "resourcepack" ? [presentFile] : [];
+      }
       if (name !== commandName) return normal(name, args);
       requests++;
       return requests === 1
@@ -574,14 +620,19 @@ describe("library and instance details", () => {
         : commandName === "check_resource_updates" ? { updates: [], curseforgeSkipped: false } : [];
     });
     await render(createElement(InstanceContent, { versionId: "1.21.1", instanceId: instance.id }));
-    // History has no toolbar button: its tab loads it, and choosing the tab again retries.
-    const request = () => [...container.querySelectorAll<HTMLElement>('.vx-toolbar button, [role="tab"]')].find((button) => button.textContent === action)!.click();
-    if (view !== "files") await act(async () => request());
+    if (view !== "files") await clickContentMenu(action);
     expect(container.querySelector(".vx-empty")).toBeNull();
     await act(async () => reject(new Error("Fixture request failed")));
     expect(container.querySelector('[role="alert"]')).not.toBeNull();
     expect(container.querySelector(".vx-empty")).toBeNull();
-    await act(async () => request());
+    if (view === "files") {
+      const retry = [...container.querySelectorAll<HTMLButtonElement>(".vx-notice button")]
+        .find((button) => button.textContent === action);
+      expect(retry).not.toBeUndefined();
+      await act(async () => retry!.click());
+    } else {
+      await clickContentMenu(action);
+    }
     expect(container.querySelector('[role="alert"]')).toBeNull();
     expect(container.querySelector(".vx-empty h2")?.textContent).toBe(emptyTitle);
   });
@@ -593,16 +644,18 @@ describe("library and instance details", () => {
       { fileName: "modrinth.jar", name: "MR Fixture", currentVersion: "2.0", newVersion: "2.1",
         projectId: "modrinth-project", newVersionId: "modrinth-version", enabled: true, source: "modrinth" },
     ];
-    commandMock.mockImplementation(async (name) => {
-      if (name === "check_resource_updates") return { updates, curseforgeSkipped: false };
-      if (name === "list_local_resources") return [{
+    commandMock.mockImplementation(async (name, args) => {
+      const resourceType = (args as { resourceType?: string })?.resourceType;
+      if (name === "check_resource_updates") return resourceType === "mod"
+        ? { updates, curseforgeSkipped: false }
+        : { updates: [], curseforgeSkipped: false };
+      if (name === "list_local_resources") return resourceType === "mod" ? [{
         name: "modrinth.jar", fileName: "modrinth.jar", path: "modrinth.jar", enabled: true, size: 1,
-      }];
+      }] : [];
       return [];
     });
     await render(createElement(InstanceContent, { versionId: "1.21.1", instanceId: instance.id }));
-    const find = (label: string) => [...container.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === label)!;
-    await act(async () => find("检查更新").click());
+    await clickContentMenu("检查更新");
     expect([...container.querySelectorAll(".vx-resource-row small")].map((node) => node.textContent)).toEqual([
       "CurseForge 1.0 → 1.1",
       "Modrinth 2.0 → 2.1",
@@ -611,20 +664,23 @@ describe("library and instance details", () => {
     expect(updateButtons()).toHaveLength(2);
     await act(async () => updateButtons()[0].click());
     expect(commandMock).toHaveBeenCalledWith("update_resource", {
-      versionId: "1.21.1", instanceId: instance.id, resourceType: "resourcepack",
+      versionId: "1.21.1", instanceId: instance.id, resourceType: "mod",
       fileName: "curseforge.jar", newVersionId: "curseforge-version", source: "curseforge", newFileId: 24680,
     });
     expect(updateButtons()).toHaveLength(1);
     await act(async () => updateButtons()[0].click());
     expect(commandMock).toHaveBeenCalledWith("update_resource", {
-      versionId: "1.21.1", instanceId: instance.id, resourceType: "resourcepack",
+      versionId: "1.21.1", instanceId: instance.id, resourceType: "mod",
       fileName: "modrinth.jar", newVersionId: "modrinth-version", source: "modrinth", newFileId: null,
     });
   });
 
   it("offers an import action and disables update checks when the files view is empty", async () => {
     await render(createElement(InstanceContent, { versionId: "1.21.1", instanceId: instance.id }));
-    const check = [...container.querySelectorAll<HTMLButtonElement>(".vx-toolbar button")].find((button) => button.textContent === "检查更新")!;
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    await openContentMenu();
+    const check = [...document.querySelectorAll<HTMLButtonElement>(".vx-content-menu [role=menuitem]")]
+      .find((button) => button.textContent === "检查更新")!;
     expect(check.disabled).toBe(true);
     const empty = container.querySelector<HTMLElement>(".vx-empty")!;
     const importButton = [...empty.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === "导入资源")!;
@@ -638,19 +694,16 @@ describe("library and instance details", () => {
       await act(async () => root.unmount());
       root = createRoot(container);
       await render(createElement(InstanceContent, { versionId, instanceId: instance.id, loader }));
+      await act(async () => { await Promise.resolve(); await Promise.resolve(); });
       const kind = container.querySelector<HTMLButtonElement>('[role="combobox"][aria-label="资源类型"]')!;
-      // Resource packs never carry the hint.
-      expect(container.querySelector('.vx-inline-notice[data-tone="warning"]')).toBeNull();
       giveBackupSelectBounds(kind);
       await act(async () => kind.click());
       await act(async () => document.querySelector<HTMLElement>('[role="option"][data-value="mod"]')!.click());
       expect(kind.textContent).toContain("模组");
-      return container.querySelector<HTMLElement>('.vx-inline-notice[data-tone="warning"]');
+      return container.querySelector<HTMLElement>('.vx-notice[data-tone="info"]');
     };
     const notice = await hint("1.21.1", "vanilla");
     expect(notice?.textContent).toBe("原版实例不会加载模组；更换加载器后才能使用。");
-    expect(notice?.getAttribute("role")).toBe("note");
-    expect(instanceDetailCss).toMatch(/\.vx-detail-page \.vx-inline-notice\[data-tone="warning"\]\s*\{[^}]*border-inline-start:\s*3px solid var\(--warning\);[^}]*padding-inline-start:\s*var\(--space-3\);/);
     // A modded loader drops the hint, and so does a loader profile folder without a recorded loader.
     expect(await hint("1.21.1", "fabric")).toBeNull();
     expect(await hint("1.21.1-fabric-0.16.9", "")).toBeNull();
@@ -670,19 +723,19 @@ describe("library and instance details", () => {
       ],
       [{ name: "a-1.1.jar", fileName: "a-1.1.jar", path: "a-1.1.jar", enabled: true, size: 1 }],
     ];
-    commandMock.mockImplementation(async (name) => {
-      if (name === "check_resource_updates") return { updates, curseforgeSkipped: false };
-      if (name === "list_local_resources") return fileLists.shift() ?? [];
+    commandMock.mockImplementation(async (name, args) => {
+      const resourceType = (args as { resourceType?: string })?.resourceType;
+      if (name === "check_resource_updates") return resourceType === "mod" ? { updates, curseforgeSkipped: false } : { updates: [], curseforgeSkipped: false };
+      if (name === "list_local_resources") return resourceType === "mod" ? fileLists.shift() ?? [] : [];
       return [];
     });
     await render(createElement(InstanceContent, { versionId: "1.21.1", instanceId: instance.id }));
-    const find = (label: string) => [...container.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === label)!;
-    await act(async () => find("检查更新").click());
+    await clickContentMenu("检查更新");
     const rows = () => [...container.querySelectorAll<HTMLElement>(".vx-resource-row")];
     expect(rows().map((row) => row.querySelector("strong")?.textContent)).toEqual(["CF A", "CF B"]);
     await act(async () => rows()[0].querySelector<HTMLButtonElement>("button")!.click());
     expect(rows()).toHaveLength(0);
-    expect(commandMock.mock.calls.filter(([name]) => name === "list_local_resources")).toHaveLength(2);
+    expect(commandMock.mock.calls.filter(([name, args]) => name === "list_local_resources" && (args as { resourceType?: string })?.resourceType === "mod")).toHaveLength(2);
   });
 
   it("keeps an update row whose file still exists after applying a different row", async () => {
@@ -703,22 +756,22 @@ describe("library and instance details", () => {
       ],
       [],
     ];
-    commandMock.mockImplementation(async (name) => {
-      if (name === "check_resource_updates") return { updates, curseforgeSkipped: false };
-      if (name === "list_local_resources") return fileLists.shift() ?? [];
+    commandMock.mockImplementation(async (name, args) => {
+      const resourceType = (args as { resourceType?: string })?.resourceType;
+      if (name === "check_resource_updates") return resourceType === "mod" ? { updates, curseforgeSkipped: false } : { updates: [], curseforgeSkipped: false };
+      if (name === "list_local_resources") return resourceType === "mod" ? fileLists.shift() ?? [] : [];
       return [];
     });
     await render(createElement(InstanceContent, { versionId: "1.21.1", instanceId: instance.id }));
-    const find = (label: string) => [...container.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === label)!;
     const rows = () => [...container.querySelectorAll<HTMLElement>(".vx-resource-row")];
-    await act(async () => find("检查更新").click());
+    await clickContentMenu("检查更新");
     expect(rows()).toHaveLength(2);
     await act(async () => rows()[0].querySelector<HTMLButtonElement>("button")!.click());
     expect(rows()).toHaveLength(1);
     expect(rows()[0].querySelector("strong")?.textContent).toBe("CF B");
     await act(async () => rows()[0].querySelector<HTMLButtonElement>("button")!.click());
     expect(commandMock).toHaveBeenCalledWith("update_resource", {
-      versionId: "1.21.1", instanceId: instance.id, resourceType: "resourcepack",
+      versionId: "1.21.1", instanceId: instance.id, resourceType: "mod",
       fileName: "b.jar", newVersionId: "b-version", source: "curseforge", newFileId: 22,
     });
     expect(rows()).toHaveLength(0);
@@ -732,9 +785,10 @@ describe("library and instance details", () => {
         projectId: "b-project", newVersionId: "b-version", enabled: true, source: "curseforge", newFileId: 22 },
     ];
     let lists = 0;
-    commandMock.mockImplementation(async (name) => {
-      if (name === "check_resource_updates") return { updates, curseforgeSkipped: true };
-      if (name === "list_local_resources") {
+    commandMock.mockImplementation(async (name, args) => {
+      const resourceType = (args as { resourceType?: string })?.resourceType;
+      if (name === "check_resource_updates") return resourceType === "mod" ? { updates, curseforgeSkipped: true } : { updates: [], curseforgeSkipped: false };
+      if (name === "list_local_resources" && resourceType === "mod") {
         lists++;
         if (lists > 1) throw new Error("Fixture folder unreadable");
         return [
@@ -745,17 +799,14 @@ describe("library and instance details", () => {
       return [];
     });
     await render(createElement(InstanceContent, { versionId: "1.21.1", instanceId: instance.id }));
-    const find = (label: string) => [...container.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === label)!;
-    const tab = (label: string) => [...container.querySelectorAll<HTMLElement>('[role="tab"]')].find((node) => node.textContent === label)!;
     const rows = () => [...container.querySelectorAll<HTMLElement>(".vx-resource-row")];
-    expect(rows()).toHaveLength(2);
-    await act(async () => find("检查更新").click());
+    await clickContentMenu("检查更新");
     expect(rows()).toHaveLength(2);
     await act(async () => rows()[0].querySelector<HTMLButtonElement>("button")!.click());
     expect(container.querySelector('[role="alert"]')).not.toBeNull();
     expect(rows()).toHaveLength(0);
     expect(container.textContent).not.toContain("未设置 CurseForge API Key");
-    await act(async () => tab("文件").click());
+    await clickContentMenu("文件");
     expect(rows()).toHaveLength(0);
   });
 
@@ -765,21 +816,23 @@ describe("library and instance details", () => {
   ])("clears the CurseForge notices when %s empties the update list", async (action, commandName, state, details) => {
     const entry = { updateId: "fixture-entry", name: "资源更新", createdAt: "2026-11-16", projects: [], ...state };
     const confirm = confirmMock.mockResolvedValueOnce(false).mockResolvedValue(true);
-    commandMock.mockImplementation(async (name) => {
-      if (name === "check_resource_updates") return { updates: [], curseforgeSkipped: false, curseforgeError: "fixture" };
-      if (name === "list_local_resources") return [presentFile];
+    commandMock.mockImplementation(async (name, args) => {
+      const resourceType = (args as { resourceType?: string })?.resourceType;
+      if (name === "check_resource_updates") return resourceType === "mod"
+        ? { updates: [], curseforgeSkipped: false, curseforgeError: "fixture" }
+        : { updates: [], curseforgeSkipped: false };
+      if (name === "list_local_resources") return resourceType === "mod" ? [presentFile] : [];
       if (name === "list_resource_update_history") return [entry];
       if (name === commandName) return { updateId: entry.updateId, restoredFiles: 1, status: "rolledBack" };
       return [];
     });
     const find = (label: string) => [...container.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === label)!;
-    const tab = (label: string) => [...container.querySelectorAll<HTMLElement>('[role="tab"]')].find((node) => node.textContent === label)!;
     const failed = "未能检查 CurseForge 文件的更新，下面只有 Modrinth 的结果。";
     try {
       await render(createElement(InstanceContent, { versionId: "1.21.1", instanceId: instance.id }));
-      await act(async () => find("检查更新").click());
+      await clickContentMenu("检查更新");
       expect(container.textContent).toContain(failed);
-      await act(async () => find("更新历史").click());
+      await clickContentMenu("更新历史");
       // Cancelling the confirmation sends nothing.
       await act(async () => find(action).click());
       expect(confirm).toHaveBeenCalledTimes(1);
@@ -789,7 +842,7 @@ describe("library and instance details", () => {
       await act(async () => find(action).click());
       expect(confirm).toHaveBeenCalledTimes(2);
       expect(commandMock.mock.calls.some(([name]) => name === commandName)).toBe(true);
-      await act(async () => tab("更新").click());
+      await clickContentMenu("更新");
       expect(container.textContent).not.toContain(failed);
       expect(container.querySelector(".vx-empty h2")?.textContent).toBe("尚未检查更新");
     } finally {
@@ -804,12 +857,18 @@ describe("library and instance details", () => {
       projectId: "manual-project", newVersionId: "manual-version", enabled: true,
       source: "curseforge", newFileId: 13579, manualOnly: true, projectUrl,
     };
-    commandMock.mockImplementation(async (name) => name === "check_resource_updates"
-      ? { updates: [update], curseforgeSkipped: false }
-      : name === "list_local_resources" ? [{ ...presentFile, name: "manual.jar", fileName: "manual.jar", path: "manual.jar" }] : []);
+    commandMock.mockImplementation(async (name, args) => {
+      const resourceType = (args as { resourceType?: string })?.resourceType;
+      if (name === "check_resource_updates") return resourceType === "mod"
+        ? { updates: [update], curseforgeSkipped: false }
+        : { updates: [], curseforgeSkipped: false };
+      if (name === "list_local_resources") return resourceType === "mod"
+        ? [{ ...presentFile, name: "manual.jar", fileName: "manual.jar", path: "manual.jar" }]
+        : [];
+      return [];
+    });
     await render(createElement(InstanceContent, { versionId: "1.21.1", instanceId: instance.id }));
-    const find = (label: string) => [...container.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === label)!;
-    await act(async () => find("检查更新").click());
+    await clickContentMenu("检查更新");
     const row = container.querySelector<HTMLElement>(".vx-resource-row")!;
     expect(row.textContent).toContain("CurseForge");
     expect(row.textContent).toContain("作者只允许在 CurseForge 下载此文件。");
@@ -828,14 +887,18 @@ describe("library and instance details", () => {
     }]],
     ["an empty list", []],
   ])("shows the CurseForge-skipped notice with %s", async (_label, updates) => {
-    commandMock.mockImplementation(async (name) => name === "check_resource_updates"
-      ? { updates, curseforgeSkipped: true }
-      : name === "list_local_resources" ? [presentFile] : []);
+    commandMock.mockImplementation(async (name, args) => {
+      const resourceType = (args as { resourceType?: string })?.resourceType;
+      if (name === "check_resource_updates") return resourceType === "mod"
+        ? { updates, curseforgeSkipped: true }
+        : { updates: [], curseforgeSkipped: false };
+      if (name === "list_local_resources") return resourceType === "mod" ? [presentFile] : [];
+      return [];
+    });
     await render(createElement(InstanceContent, { versionId: "1.21.1", instanceId: instance.id }));
-    const find = (label: string) => [...container.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === label)!;
-    await act(async () => find("检查更新").click());
+    await clickContentMenu("检查更新");
     expect(container.textContent).toContain("未设置 CurseForge API Key，未检查 CurseForge 文件的更新。");
-    expect(container.querySelectorAll(".vx-inline-notice")).toHaveLength(1);
+    expect(container.querySelectorAll(".vx-notice")).toHaveLength(1);
   });
 
   it("shows the CurseForge failure notice while keeping the Modrinth rows", async () => {
@@ -843,15 +906,21 @@ describe("library and instance details", () => {
       fileName: "modrinth.jar", name: "MR Fixture", currentVersion: "2.0", newVersion: "2.1",
       projectId: "modrinth-project", newVersionId: "modrinth-version", enabled: true, source: "modrinth",
     }];
-    commandMock.mockImplementation(async (name) => name === "check_resource_updates"
-      ? { updates, curseforgeSkipped: false, curseforgeError: "CurseForge 服务暂时不可用" }
-      : name === "list_local_resources" ? [{ ...presentFile, name: "modrinth.jar", fileName: "modrinth.jar", path: "modrinth.jar" }] : []);
+    commandMock.mockImplementation(async (name, args) => {
+      const resourceType = (args as { resourceType?: string })?.resourceType;
+      if (name === "check_resource_updates") return resourceType === "mod"
+        ? { updates, curseforgeSkipped: false, curseforgeError: "CurseForge 服务暂时不可用" }
+        : { updates: [], curseforgeSkipped: false };
+      if (name === "list_local_resources") return resourceType === "mod"
+        ? [{ ...presentFile, name: "modrinth.jar", fileName: "modrinth.jar", path: "modrinth.jar" }]
+        : [];
+      return [];
+    });
     await render(createElement(InstanceContent, { versionId: "1.21.1", instanceId: instance.id }));
-    const find = (label: string) => [...container.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === label)!;
-    await act(async () => find("检查更新").click());
+    await clickContentMenu("检查更新");
     expect(container.textContent).toContain("未能检查 CurseForge 文件的更新，下面只有 Modrinth 的结果。");
     expect(container.textContent).not.toContain("CurseForge 服务暂时不可用");
-    expect(container.querySelectorAll(".vx-inline-notice")).toHaveLength(1);
+    expect(container.querySelectorAll(".vx-notice")).toHaveLength(1);
     const rows = [...container.querySelectorAll(".vx-resource-row")];
     expect(rows).toHaveLength(1);
     expect(rows[0].textContent).toContain("MR Fixture");
@@ -861,37 +930,38 @@ describe("library and instance details", () => {
   it("clears both CurseForge notices after a failed check and a clean result", async () => {
     let checks = 0;
     let fail: (error: Error) => void = () => {};
-    commandMock.mockImplementation(async (name) => {
-      if (name === "list_local_resources") return [presentFile];
+    commandMock.mockImplementation(async (name, args) => {
+      const resourceType = (args as { resourceType?: string })?.resourceType;
+      if (name === "list_local_resources") return resourceType === "mod" ? [presentFile] : [];
       if (name !== "check_resource_updates") return [];
+      if (resourceType !== "mod") return { updates: [], curseforgeSkipped: false };
       checks++;
       if (checks === 1) return { updates: [], curseforgeSkipped: true, curseforgeError: "fixture-curseforge-diagnostic" };
       if (checks === 2) return new Promise((_resolve, reject) => { fail = reject; });
       return { updates: [], curseforgeSkipped: false };
     });
     await render(createElement(InstanceContent, { versionId: "1.21.1", instanceId: instance.id }));
-    const find = (label: string) => [...container.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === label)!;
-    const notices = () => [...container.querySelectorAll(".vx-inline-notice")].map((node) => node.textContent);
-    await act(async () => find("检查更新").click());
+    const notices = () => [...container.querySelectorAll(".vx-curseforge-notice")].map((node) => node.textContent);
+    await clickContentMenu("检查更新");
     expect(notices()).toEqual([
       "未设置 CurseForge API Key，未检查 CurseForge 文件的更新。",
       "未能检查 CurseForge 文件的更新，下面只有 Modrinth 的结果。",
     ]);
     expect(container.textContent).not.toContain("fixture-curseforge-diagnostic");
     expect(container.querySelector(".vx-empty h2")?.textContent).toBe("没有可用更新");
-    await act(async () => find("检查更新").click());
+    await clickContentMenu("检查更新");
     expect(notices()).toEqual([]);
     await act(async () => fail(new Error("Fixture request failed")));
     expect(notices()).toEqual([]);
     expect(container.querySelector('[role="alert"]')).not.toBeNull();
-    await act(async () => find("检查更新").click());
+    await clickContentMenu("检查更新");
     expect(notices()).toEqual([]);
     expect(container.querySelector('[role="alert"]')).toBeNull();
     expect(container.querySelector(".vx-empty h2")?.textContent).toBe("没有可用更新");
   });
 
   it("only recovers an interrupted resource transaction after confirmation", async () => {
-    const args = { versionId: "1.21.1", instanceId: instance.id, resourceType: "resourcepack" };
+    const args = { versionId: "1.21.1", instanceId: instance.id, resourceType: "mod" };
     const pending = { updateId: "fixture-interrupted", name: "资源更新", createdAt: "2026-11-16", status: "rollingBack", canRecover: true, projects: [] };
     const confirm = confirmMock.mockResolvedValueOnce(false).mockResolvedValue(true);
     let completed = false;
@@ -906,7 +976,7 @@ describe("library and instance details", () => {
     const find = (label: string) => [...container.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === label);
     try {
       await render(createElement(InstanceContent, { versionId: args.versionId, instanceId: args.instanceId }));
-      await act(async () => find("更新历史")!.click());
+      await clickContentMenu("更新历史");
       expect(commandMock).toHaveBeenCalledWith("list_resource_update_history", args);
       expect(commandMock.mock.calls.some(([name]) => name === "recover_resource_update")).toBe(false);
       expect(find("回滚")).toBeUndefined();
@@ -916,8 +986,8 @@ describe("library and instance details", () => {
       expect(commandMock.mock.calls.some(([name]) => name === "recover_resource_update")).toBe(false);
       await act(async () => restore!.click());
       expect(commandMock).toHaveBeenCalledWith("recover_resource_update", { ...args, updateId: pending.updateId });
-      expect(commandMock.mock.calls.filter(([name]) => name === "list_resource_update_history")).toHaveLength(2);
-      expect(commandMock.mock.calls.filter(([name]) => name === "list_local_resources")).toHaveLength(2);
+      expect(commandMock.mock.calls.filter(([name]) => name === "list_resource_update_history")).toHaveLength(6);
+      expect(commandMock.mock.calls.filter(([name]) => name === "list_local_resources")).toHaveLength(6);
       expect(container.textContent).toContain("已恢复中断的资源事务");
       expect(container.textContent).toContain("已回滚");
       expect(find("恢复中断事务")).toBeUndefined();
@@ -937,13 +1007,13 @@ describe("library and instance details", () => {
     const find = (label: string) => [...container.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === label);
     try {
       await render(createElement(InstanceContent, { versionId: "1.21.1", instanceId: instance.id }));
-      await act(async () => find("更新历史")!.click());
+      await clickContentMenu("更新历史");
       expect(find("回滚")).toBeUndefined();
       expect(find("恢复中断事务")).toBeDefined();
       await act(async () => find("恢复中断事务")!.click());
       expect(container.querySelector('[role="alert"]')?.textContent).toContain("请保留现有资源副本");
       expect(find("恢复中断事务")?.disabled).toBe(false);
-      expect(commandMock.mock.calls.filter(([name]) => name === "list_local_resources")).toHaveLength(1);
+      expect(commandMock.mock.calls.filter(([name]) => name === "list_local_resources")).toHaveLength(3);
     } finally {
       confirm.mockRestore();
     }
@@ -975,7 +1045,8 @@ describe("library and instance details", () => {
     });
     const clickText = (label: string) => [...container.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === label)!;
     try {
-      await render(createElement(InstanceOverview, { instance, onChanged: vi.fn(async () => {}) }));
+      await render(createElement(InstanceDetailPage, { instance, onBack: vi.fn(), onChanged: vi.fn(async () => {}), onLaunch: vi.fn() }));
+      await clickManageMenu("备份与恢复");
       expect(container.textContent).toContain("broken.zip");
       const backup = container.querySelector<HTMLButtonElement>('button[aria-label="选择要恢复的备份"]');
       expect(backup).not.toBeNull();
@@ -1013,7 +1084,8 @@ describe("library and instance details", () => {
       return [];
     });
     try {
-      await render(createElement(InstanceOverview, { instance, onChanged: vi.fn(async () => {}) }));
+      await render(createElement(InstanceDetailPage, { instance, onBack: vi.fn(), onChanged: vi.fn(async () => {}), onLaunch: vi.fn() }));
+      await clickManageMenu("备份与恢复");
       const backup = container.querySelector<HTMLButtonElement>('button[aria-label="选择要恢复的备份"]')!;
       giveBackupSelectBounds(backup);
       await act(async () => backup.click());
@@ -1048,7 +1120,8 @@ describe("library and instance details", () => {
     });
     const find = (label: string) => [...container.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === label);
     try {
-      await render(createElement(InstanceOverview, { instance, onChanged: vi.fn(async () => {}) }));
+      await render(createElement(InstanceDetailPage, { instance, onBack: vi.fn(), onChanged: vi.fn(async () => {}), onLaunch: vi.fn() }));
+      await clickManageMenu("备份与恢复");
       expect(commandMock.mock.calls.some(([name]) => name === "recover_instance_restore")).toBe(false);
       expect(find("恢复备份")?.disabled).toBe(true);
       expect(container.textContent).toContain(previousDirectory);
@@ -1385,12 +1458,20 @@ describe("library and instance details", () => {
 
   it("localizes the diagnostic title and guidance but preserves the source log", async () => {
     const excerpt = "[JVM] java.lang.OutOfMemoryError: sample log text";
-    commandMock.mockImplementation(async (name) => name === "diagnose_instance" ? {
-      kind: "memory", title: "内存不足", reason: "JVM 无法分配需要的内存", suggestions: ["调整实例最大内存并关闭占用较高的程序"],
-      excerpt, logPath: null,
-    } : null);
+    commandMock.mockImplementation(async (name) => {
+      if (name === "read_game_log") return {
+        path: "logs/latest.log", truncated: false,
+        lines: [{ time: "00:00:01", thread: "main", level: "error", message: "OutOfMemoryError" }],
+      };
+      if (name === "diagnose_instance") return {
+        kind: "memory", title: "内存不足", reason: "JVM 无法分配需要的内存", suggestions: ["调整实例最大内存并关闭占用较高的程序"],
+        excerpt, logPath: null,
+      };
+      return null;
+    });
     await render(createElement(InstanceLogs, { versionId: instance.versionId, instanceId: instance.id }), "en-US");
-    const analyze = [...container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === "Analyze recent errors")!;
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    const analyze = [...container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === "Analyze last error")!;
     await act(async () => analyze.click());
     expect(container.querySelector('h2')?.textContent).toBe("Out of memory");
     expect(container.textContent).toContain("Use 64-bit Java");
@@ -1521,7 +1602,8 @@ describe("library and instance details", () => {
     expect(commandMock).toHaveBeenCalledWith("list_worlds", { versionId: "1.21.1", instanceId: "fixture-world" });
     expect(commandMock).toHaveBeenCalledWith("list_screenshots", { versionId: "1.21.1", instanceId: "fixture-world" });
     await act(async () => container.querySelector<HTMLElement>('[role="tab"][data-tab="logs"]')!.click());
-    await act(async () => Array.from(container.querySelectorAll("button")).find((button) => button.textContent?.includes("分析最近错误"))!.click());
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    await act(async () => Array.from(container.querySelectorAll("button")).find((button) => button.textContent?.includes("分析最近"))!.click());
     expect(commandMock).toHaveBeenCalledWith("diagnose_instance", { versionId: "1.21.1", instanceId: "fixture-world" });
   });
 
@@ -1548,9 +1630,9 @@ describe("library and instance details", () => {
     const shared = { ...instance, kind: "version" as const, isolated: false, gameFolder: "C:\\SyntheticFixture", folderMissingSince: null };
     const confirm = confirmMock.mockResolvedValue(true);
     await render(createElement(InstanceDetailPage, { instance: shared, onBack: vi.fn(), onChanged, onLaunch: vi.fn() }));
+    await act(async () => container.querySelector<HTMLElement>('[data-tab="settings"]')!.click());
     expect(container.textContent).toContain("与其他实例共享");
-    expect(container.textContent).toContain("备份、恢复、导出、更换加载器和整合包更新都需要独立的游戏目录");
-    await act(async () => Array.from(container.querySelectorAll("button")).find((button) => button.textContent === "独立游戏目录")!.click());
+    await act(async () => Array.from(container.querySelectorAll("button")).find((button) => button.textContent === "更改")!.click());
     expect(confirm).not.toHaveBeenCalled();
     // One dialog, three explicit choices: copy worlds, start empty, or cancel.
     await act(async () => Array.from(container.querySelectorAll("button")).find((button) => button.textContent === "隔离并复制世界")!.click());
@@ -1564,7 +1646,8 @@ describe("library and instance details", () => {
   it("cancelling the isolation dialog never isolates the instance", async () => {
     const shared = { ...instance, kind: "version" as const, isolated: false, gameFolder: "C:\\SyntheticFixture", folderMissingSince: null };
     await render(createElement(InstanceDetailPage, { instance: shared, onBack: vi.fn(), onChanged: vi.fn(), onLaunch: vi.fn() }));
-    await act(async () => Array.from(container.querySelectorAll("button")).find((button) => button.textContent === "独立游戏目录")!.click());
+    await act(async () => container.querySelector<HTMLElement>('[data-tab="settings"]')!.click());
+    await act(async () => Array.from(container.querySelectorAll("button")).find((button) => button.textContent === "更改")!.click());
     await act(async () => Array.from(container.querySelectorAll("button")).find((button) => button.textContent === "取消")!.click());
     expect(commandMock).not.toHaveBeenCalledWith("set_instance_isolation", expect.anything());
   });
@@ -1574,13 +1657,18 @@ describe("library and instance details", () => {
     const isolatedVersion = { ...instance, kind: "version" as const, isolated: true, gameFolder: "C:\\SyntheticFixture", folderMissingSince: null };
     confirmMock.mockResolvedValueOnce(false).mockResolvedValue(true);
     await render(createElement(InstanceDetailPage, { instance: isolatedVersion, onBack: vi.fn(), onChanged, onLaunch: vi.fn() }));
+    await act(async () => container.querySelector<HTMLElement>('[data-tab="settings"]')!.click());
     const share = () => Array.from(container.querySelectorAll("button")).find((button) => button.textContent === "与其他实例共享")!;
-    await act(async () => share().click());
+    const openShare = async () => {
+      await act(async () => Array.from(container.querySelectorAll("button")).find((button) => button.textContent === "更改")!.click());
+      await act(async () => share().click());
+    };
+    await openShare();
     expect(confirmMock).toHaveBeenCalledTimes(1);
     expect(confirmMock.mock.calls[0]?.[0]).toContain("共享游戏目录");
     expect(commandMock).not.toHaveBeenCalledWith("set_instance_isolation", expect.anything());
     expect(onChanged).not.toHaveBeenCalled();
-    await act(async () => share().click());
+    await openShare();
     expect(commandMock).toHaveBeenCalledWith("set_instance_isolation", {
       instanceId: "fixture-world", isolated: false, copyWorlds: false,
     });
@@ -1828,19 +1916,17 @@ describe("library and instance details", () => {
     expect(document.activeElement).toBe(fabric);
   });
 
-  it("gives resource views one tab stop and replaces the old content panel", async () => {
+  it("replaces the old resource-view tabs with the single workspace tab row", async () => {
     await render(createElement(InstanceDetailPage, { instance, onBack: vi.fn(), onChanged: vi.fn(), onLaunch: vi.fn() }));
     await act(async () => container.querySelector<HTMLElement>('[data-tab="content"]')!.click());
     const lists = [...container.querySelectorAll('[role="tablist"]')];
-    const tabs = [...lists[1].querySelectorAll<HTMLButtonElement>('[role="tab"]')];
-    expect(tabs.filter((tab) => tab.tabIndex === 0)).toHaveLength(1);
-    tabs[0].focus();
-    await act(async () => tabs[0].dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true, cancelable: true })));
-    expect(document.activeElement).toBe(tabs[2]);
-    expect(tabs[2].getAttribute("aria-selected")).toBe("true");
-    expect(container.querySelectorAll('[role="tabpanel"]')).toHaveLength(2);
-    const resourcePanel = document.getElementById(tabs[2].getAttribute("aria-controls")!);
-    expect(resourcePanel?.getAttribute("aria-labelledby")).toBe(tabs[2].id);
+    expect(lists).toHaveLength(1);
+    expect(container.querySelectorAll('[role="tabpanel"]')).toHaveLength(1);
+    const panel = container.querySelector<HTMLElement>('[role="tabpanel"]')!;
+    expect(panel.id).toBe("instance-detail-panel");
+    expect(panel.getAttribute("aria-labelledby")).toBe("instance-tab-content");
+    expect(container.querySelector(".vx-content")).not.toBeNull();
+    expect(container.querySelector(".vx-resource-filter")).toBeNull();
   });
 
   it("opens an instance detail and scopes content commands to that instance", async () => {
@@ -1853,7 +1939,8 @@ describe("library and instance details", () => {
     await act(async () => container.querySelector<HTMLElement>('[data-tab="worlds"]')!.click());
     expect(commandMock).toHaveBeenCalledWith("list_worlds", { versionId: "1.21.1", instanceId: "fixture-world" });
     await act(async () => container.querySelector<HTMLElement>('[data-tab="logs"]')!.click());
-    await act(async () => Array.from(container.querySelectorAll("button")).find((button) => button.textContent?.includes("分析最近错误"))!.click());
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    await act(async () => Array.from(container.querySelectorAll("button")).find((button) => button.textContent?.includes("分析最近"))!.click());
     expect(commandMock).toHaveBeenCalledWith("diagnose_instance", { versionId: "1.21.1", instanceId: "fixture-world" });
   });
 
@@ -1871,7 +1958,7 @@ describe("library and instance details", () => {
   describe("local resource files", () => {
     function localFile(name: string, options: Partial<LocalResource> = {}): LocalResource {
       const fileName = options.fileName ?? `${name.toLocaleLowerCase().replaceAll(" ", "-")}.jar`;
-      return { path: `mods/${fileName}`, size: 100, enabled: true, ...options, name, fileName };
+      return { kind: "resourcepack", path: `resourcepacks/${fileName}`, size: 100, enabled: true, ...options, name, fileName };
     }
 
     function metadata(name: string, authors: string[] = [], extra: Partial<LocalModMetadata> = {}): LocalModMetadata {
@@ -1881,59 +1968,55 @@ describe("library and instance details", () => {
       };
     }
 
-    const search = () => container.querySelector<HTMLInputElement>(".vx-resource-search")!;
+    const search = () => container.querySelector<HTMLInputElement>(".vx-resource-search input")!;
     const typeSearch = async (value: string) => act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(search(), value);
       search().dispatchEvent(new Event("input", { bubbles: true }));
     });
     const rows = () => [...container.querySelectorAll<HTMLElement>(".vx-resource-file-row")];
     const rowNames = () => rows().map((row) => row.querySelector("strong")?.textContent);
-    const filters = () => [...container.querySelectorAll<HTMLButtonElement>(".vx-resource-filter button")];
-    const filterLabels = () => filters().map((button) => button.textContent);
     const headerCheckbox = () => container.querySelector<HTMLInputElement>(".vx-resource-list__header input")!;
-    const rowCheckbox = (name: string) => container.querySelector<HTMLInputElement>(`input[type="checkbox"][aria-label="${name}"]`)!;
+    const rowCheckbox = (name: string) => (rows().find((row) => row.querySelector("strong")?.textContent === name)
+      ?.querySelector<HTMLInputElement>('input[type="checkbox"]') ?? null) as HTMLInputElement;
+    const switchFor = (name: string) => rows().find((row) => row.querySelector("strong")?.textContent === name)
+      ?.querySelector<HTMLButtonElement>('[role="switch"]')!;
+    const tray = () => container.querySelector<HTMLElement>(".vx-resource-batch");
     const batchButton = (label: string) => [...container.querySelectorAll<HTMLButtonElement>(".vx-resource-batch button")]
       .find((button) => button.textContent === label)!;
     const selectionStatus = () => container.querySelector<HTMLElement>('.vx-resource-batch [role="status"]');
+    const kindSelect = () => container.querySelector<HTMLButtonElement>('.vx-content-kinds-select [role="combobox"]')!;
+    const chooseKind = async (value: string) => {
+      const select = kindSelect();
+      giveBackupSelectBounds(select);
+      await act(async () => select.click());
+      await act(async () => document.querySelector<HTMLElement>(`[role="option"][data-value="${value}"]`)!.click());
+    };
 
-    it("searches files by display name, file name, metadata and author, and filters states with search-following counts", async () => {
+    it("searches files by display name, file name, metadata and author", async () => {
       const resources = [
         localFile("Alpha Mod", { fileName: "alpha-mod.jar", metadata: metadata("Alpha Mod", ["Alice"], { modId: "alpha_core", version: "2.3.4" }) }),
         localFile("Beta Pack", { fileName: "beta-pack.jar" }),
         localFile("Gamma Tools", { fileName: "gamma-tools.jar", enabled: false, metadata: metadata("Gamma Tools", ["Carol"]) }),
       ];
-      commandMock.mockImplementation(async (name) => name === "list_local_resources" ? resources : []);
+      commandMock.mockImplementation(async (name, args) => name === "list_local_resources" && (args as { resourceType?: string })?.resourceType === "resourcepack" ? resources : []);
       await render(createElement(InstanceContent, { versionId: "1.21.1", instanceId: instance.id }));
 
       expect(rowNames()).toEqual(["Alpha Mod", "Beta Pack", "Gamma Tools"]);
       expect(search().getAttribute("aria-label")).toBe("搜索文件");
-      expect(filterLabels()).toEqual(["全部 (3)", "已启用 (2)", "已禁用 (1)"]);
+      expect(container.querySelector(".vx-content-kinds")?.textContent).toContain("模组 (0)");
 
       await typeSearch("alice");
       expect(rowNames()).toEqual(["Alpha Mod"]);
-      expect(filterLabels()).toEqual(["全部 (1)", "已启用 (1)", "已禁用 (0)"]);
 
       await typeSearch("2.3.4");
       expect(rowNames()).toEqual(["Alpha Mod"]);
       await typeSearch("beta-pack");
       expect(rowNames()).toEqual(["Beta Pack"]);
 
-      await typeSearch("");
-      await act(async () => filters()[2].click());
-      expect(filters()[2].getAttribute("aria-pressed")).toBe("true");
-      expect(rowNames()).toEqual(["Gamma Tools"]);
-      expect(filterLabels()).toEqual(["全部 (3)", "已启用 (2)", "已禁用 (1)"]);
-
-      await act(async () => filters()[1].click());
-      expect(rowNames()).toEqual(["Alpha Mod", "Beta Pack"]);
-      await act(async () => filters()[0].click());
-      expect(rowNames()).toEqual(["Alpha Mod", "Beta Pack", "Gamma Tools"]);
-
       await typeSearch("no such file");
       expect(rows()).toHaveLength(0);
       expect(container.querySelector(".vx-resource-no-match")?.textContent).toBe("没有匹配的文件。");
       expect(container.querySelector(".vx-empty")).toBeNull();
-      expect(filterLabels()).toEqual(["全部 (0)", "已启用 (0)", "已禁用 (0)"]);
     });
 
     it("selects all visible rows only and keeps hidden selections through search changes", async () => {
@@ -1942,7 +2025,7 @@ describe("library and instance details", () => {
         localFile("Beta Pack", { metadata: metadata("Beta Pack", ["Alice"]) }),
         localFile("Gamma Tools", { metadata: metadata("Gamma Tools", ["Carol"]) }),
       ];
-      commandMock.mockImplementation(async (name) => name === "list_local_resources" ? resources : []);
+      commandMock.mockImplementation(async (name, args) => name === "list_local_resources" && (args as { resourceType?: string })?.resourceType === "resourcepack" ? resources : []);
       await render(createElement(InstanceContent, { versionId: "1.21.1", instanceId: instance.id }));
 
       await typeSearch("alice");
@@ -1972,7 +2055,7 @@ describe("library and instance details", () => {
       expect(rows().every((row) => row.querySelector<HTMLInputElement>('input[type="checkbox"]')!.checked)).toBe(true);
 
       await act(async () => headerCheckbox().click());
-      expect(selectionStatus()?.textContent).toBe("勾选文件以批量操作");
+      expect(tray()).toBeNull();
       expect(rows().every((row) => !row.querySelector<HTMLInputElement>('input[type="checkbox"]')!.checked)).toBe(true);
     });
 
@@ -1983,7 +2066,7 @@ describe("library and instance details", () => {
         localFile("Gamma Tools", { fileName: "gamma-tools.jar", enabled: true }),
       ];
       commandMock.mockImplementation(async (name, args) => {
-        if (name === "list_local_resources") return resources;
+        if (name === "list_local_resources") return (args as { resourceType?: string })?.resourceType === "resourcepack" ? resources : [];
         if (name === "toggle_resource") {
           const fileName = String(args?.fileName);
           resources = resources.map((file) => file.fileName === fileName
@@ -1997,22 +2080,21 @@ describe("library and instance details", () => {
       await act(async () => headerCheckbox().click());
       expect(selectionStatus()?.textContent).toBe("已选择 3 个文件");
 
-      const alphaRow = () => rows().find((row) => row.querySelector("strong")?.textContent === "Alpha Mod")!;
-      await act(async () => alphaRow().querySelector<HTMLButtonElement>("button")!.click());
+      await act(async () => switchFor("Alpha Mod").click());
 
-      expect(alphaRow().querySelector<HTMLButtonElement>("button")!.textContent).toBe("已禁用");
+      expect(switchFor("Alpha Mod").getAttribute("aria-checked")).toBe("false");
       expect(rowCheckbox("Alpha Mod").checked).toBe(true);
       expect(selectionStatus()?.textContent).toBe("已选择 3 个文件");
 
-      await act(async () => alphaRow().querySelector<HTMLButtonElement>("button")!.click());
-      expect(alphaRow().querySelector<HTMLButtonElement>("button")!.textContent).toBe("已启用");
+      await act(async () => switchFor("Alpha Mod").click());
+      expect(switchFor("Alpha Mod").getAttribute("aria-checked")).toBe("true");
       expect(rowCheckbox("Alpha Mod").checked).toBe(true);
       expect(selectionStatus()?.textContent).toBe("已选择 3 个文件");
     });
 
     it("uses the English plural form for the selected count", async () => {
       const resources = [localFile("Alpha"), localFile("Beta")];
-      commandMock.mockImplementation(async (name) => name === "list_local_resources" ? resources : []);
+      commandMock.mockImplementation(async (name, args) => name === "list_local_resources" && (args as { resourceType?: string })?.resourceType === "resourcepack" ? resources : []);
       await render(createElement(InstanceContent, { versionId: "1.21.1", instanceId: instance.id }), "en-US");
       await act(async () => headerCheckbox().click());
       expect(selectionStatus()?.textContent).toBe("2 files selected");
@@ -2020,32 +2102,23 @@ describe("library and instance details", () => {
       expect(selectionStatus()?.textContent).toBe("1 file selected");
     });
 
-    it("reserves the selection bar before the first selection and keeps focus when clearing", async () => {
+    it("shows the selection tray only after a selection and keeps focus when clearing", async () => {
       const resources = [localFile("Alpha"), localFile("Beta")];
-      commandMock.mockImplementation(async (name) => name === "list_local_resources" ? resources : []);
+      commandMock.mockImplementation(async (name, args) => name === "list_local_resources" && (args as { resourceType?: string })?.resourceType === "resourcepack" ? resources : []);
       await render(createElement(InstanceContent, { versionId: "1.21.1", instanceId: instance.id }));
 
-      const bar = container.querySelector<HTMLElement>(".vx-resource-batch");
-      expect(bar).not.toBeNull();
-      expect(container.querySelector(".vx-resource-files > .vx-resource-controls")).not.toBeNull();
-      expect(container.querySelector(".vx-resource-files > .vx-resource-batch")).toBe(bar);
-      expect(instanceDetailCss).toMatch(/\.vx-resource-files\s*\{[^}]*display:\s*grid;[^}]*gap:\s*var\(--space-3\)/);
-      expect(selectionStatus()?.textContent).toBe("勾选文件以批量操作");
-      expect(batchButton("启用").disabled).toBe(true);
-      expect(batchButton("禁用").disabled).toBe(true);
-      expect(batchButton("清除选择").disabled).toBe(true);
+      expect(tray()).toBeNull();
+      expect(selectionStatus()).toBeNull();
 
       await act(async () => rowCheckbox("Alpha").click());
-      expect(container.querySelector(".vx-resource-batch")).toBe(bar);
+      expect(tray()).not.toBeNull();
       expect(selectionStatus()?.textContent).toBe("已选择 1 个文件");
       const clear = batchButton("清除选择");
       clear.focus();
       expect(document.activeElement).toBe(clear);
       await act(async () => clear.click());
-      expect(selectionStatus()?.textContent).toBe("勾选文件以批量操作");
-      expect(container.querySelector(".vx-resource-batch")).toBe(bar);
+      expect(tray()).toBeNull();
       expect(document.activeElement).toBe(headerCheckbox());
-      expect(clear.disabled).toBe(true);
       expect(rowCheckbox("Alpha").checked).toBe(false);
       expect(rowCheckbox("Beta").checked).toBe(false);
     });
@@ -2055,28 +2128,23 @@ describe("library and instance details", () => {
         localFile("Twin", { fileName: "twin.jar", enabled: true }),
         localFile("Twin", { fileName: "twin.jar.disabled", enabled: false }),
       ];
-      commandMock.mockImplementation(async (name) => name === "list_local_resources" ? resources : []);
+      commandMock.mockImplementation(async (name, args) => name === "list_local_resources" && (args as { resourceType?: string })?.resourceType === "resourcepack" ? resources : []);
       await render(createElement(InstanceContent, { versionId: "1.21.1", instanceId: instance.id }));
 
-      const enabledCheckbox = () => rows().find((row) => row.querySelector("button")?.textContent === "已启用")!
-        .querySelector<HTMLInputElement>('input[type="checkbox"]')!;
-      const disabledCheckbox = () => rows().find((row) => row.querySelector("button")?.textContent === "已禁用")!
+      const checkboxFor = (enabled: boolean) => rows().find((row) => row.querySelector('[role="switch"]')?.getAttribute("aria-checked") === String(enabled))!
         .querySelector<HTMLInputElement>('input[type="checkbox"]')!;
 
-      await act(async () => enabledCheckbox().click());
-      expect(enabledCheckbox().checked).toBe(true);
-      expect(disabledCheckbox().checked).toBe(false);
+      await act(async () => checkboxFor(true).click());
+      expect(checkboxFor(true).checked).toBe(true);
+      expect(checkboxFor(false).checked).toBe(false);
       expect(selectionStatus()?.textContent).toBe("已选择 1 个文件");
 
-      await act(async () => filters()[2].click());
-      expect(rows()).toHaveLength(1);
-      expect(disabledCheckbox().checked).toBe(false);
       await act(async () => headerCheckbox().click());
-      expect(disabledCheckbox().checked).toBe(true);
+      expect(checkboxFor(false).checked).toBe(true);
       expect(selectionStatus()?.textContent).toBe("已选择 2 个文件");
     });
 
-    it("disables batch and toolbar controls while a batch is pending and ignores Retry", async () => {
+    it("disables batch and toolbar controls while a batch is pending", async () => {
       const resources = [
         localFile("Alpha Mod", { fileName: "alpha-mod.jar" }),
         localFile("Beta Pack", { fileName: "beta-pack.jar" }),
@@ -2085,7 +2153,7 @@ describe("library and instance details", () => {
       const gate = new Promise<void>((resolve) => { release = resolve; });
       const toggled: string[] = [];
       commandMock.mockImplementation(async (name, args) => {
-        if (name === "list_local_resources") return resources;
+        if (name === "list_local_resources") return (args as { resourceType?: string })?.resourceType === "resourcepack" ? resources : [];
         if (name === "toggle_resource") {
           toggled.push(String(args?.fileName));
           await gate;
@@ -2103,15 +2171,9 @@ describe("library and instance details", () => {
       expect(headerCheckbox().disabled).toBe(true);
       expect(rowCheckbox("Alpha Mod").disabled).toBe(true);
       expect(rowCheckbox("Beta Pack").disabled).toBe(true);
-      expect(rows()[0].querySelector<HTMLButtonElement>("button")!.disabled).toBe(true);
-      const kindSelect = container.querySelector<HTMLButtonElement>('.vx-resource-kind-select [role="combobox"]')!;
-      expect(kindSelect.disabled).toBe(true);
-      const retry = [...container.querySelectorAll<HTMLButtonElement>(".vx-toolbar button")]
-        .find((button) => button.getAttribute("aria-label") === "刷新")!;
-      expect(retry.disabled).toBe(true);
-
+      expect(switchFor("Alpha Mod").disabled).toBe(true);
+      expect(kindSelect().disabled).toBe(true);
       const listCalls = commandMock.mock.calls.filter(([name]) => name === "list_local_resources").length;
-      await act(async () => retry.click());
       await act(async () => batchButton("启用").click());
       expect(toggled).toHaveLength(1);
       expect(commandMock.mock.calls.filter(([name]) => name === "list_local_resources")).toHaveLength(listCalls);
@@ -2121,8 +2183,7 @@ describe("library and instance details", () => {
       expect(batchButton("禁用").disabled).toBe(false);
       expect(headerCheckbox().disabled).toBe(false);
       expect(rowCheckbox("Alpha Mod").disabled).toBe(false);
-      expect(kindSelect.disabled).toBe(false);
-      expect(retry.disabled).toBe(false);
+      expect(kindSelect().disabled).toBe(false);
     });
 
     it("finishes a committed batch after the Content tab unmounts mid-flight", async () => {
@@ -2135,7 +2196,7 @@ describe("library and instance details", () => {
       let releaseFirst!: () => void;
       const first = new Promise<void>((resolve) => { releaseFirst = resolve; });
       commandMock.mockImplementation(async (name, args) => {
-        if (name === "list_local_resources") return resources;
+        if (name === "list_local_resources") return (args as { resourceType?: string })?.resourceType === "resourcepack" ? resources : [];
         if (name === "toggle_resource") {
           const fileName = String(args?.fileName);
           toggled.push(fileName);
@@ -2159,14 +2220,15 @@ describe("library and instance details", () => {
       expect(toggled).toEqual(["alpha-mod.jar", "beta-pack.jar", "gamma-tools.jar"]);
     });
 
-    it("does not blame the search when only the state filter hides every file in English", async () => {
+    it("shows the empty category panel rather than blaming the search when a type filter hides every file", async () => {
       const resources = [localFile("Alpha")];
-      commandMock.mockImplementation(async (name) => name === "list_local_resources" ? resources : []);
+      commandMock.mockImplementation(async (name, args) => name === "list_local_resources" && (args as { resourceType?: string })?.resourceType === "resourcepack" ? resources : []);
       await render(createElement(InstanceContent, { versionId: "1.21.1", instanceId: instance.id }), "en-US");
 
-      await act(async () => filters()[2].click());
+      await chooseKind("shader");
       expect(rows()).toHaveLength(0);
-      expect(container.querySelector(".vx-resource-no-match")?.textContent).toBe("No files match the search or filter.");
+      expect(container.querySelector(".vx-resource-no-match")).toBeNull();
+      expect(container.querySelector(".vx-empty h2")?.textContent).toBe("No resources in this category");
     });
 
     it("batch-disables only the selected enabled files in order and refreshes once, keeping the selection", async () => {
@@ -2177,7 +2239,7 @@ describe("library and instance details", () => {
       ];
       const toggled: string[] = [];
       commandMock.mockImplementation(async (name, args) => {
-        if (name === "list_local_resources") return resources;
+        if (name === "list_local_resources") return (args as { resourceType?: string })?.resourceType === "resourcepack" ? resources : [];
         if (name === "toggle_resource") {
           const fileName = String(args?.fileName);
           toggled.push(fileName);
@@ -2198,14 +2260,13 @@ describe("library and instance details", () => {
         ["toggle_resource", { versionId: "1.21.1", instanceId: instance.id, resourceType: "resourcepack", fileName: "alpha-mod.jar" }],
         ["toggle_resource", { versionId: "1.21.1", instanceId: instance.id, resourceType: "resourcepack", fileName: "beta-pack.jar" }],
       ]);
-      expect(commandMock.mock.calls.filter(([name]) => name === "list_local_resources")).toHaveLength(2);
+      expect(commandMock.mock.calls.filter(([name, args]) => name === "list_local_resources" && (args as { resourceType?: string })?.resourceType === "resourcepack")).toHaveLength(2);
       expect(selectionStatus()?.textContent).toBe("已选择 3 个文件");
-      expect(filterLabels()).toEqual(["全部 (3)", "已启用 (0)", "已禁用 (3)"]);
-      expect(rows().map((row) => row.querySelector<HTMLButtonElement>("button")?.textContent)).toEqual(["已禁用", "已禁用", "已禁用"]);
+      expect(rows().every((row) => row.querySelector('[role="switch"]')?.getAttribute("aria-checked") === "false")).toBe(true);
       expect(rows().every((row) => row.querySelector<HTMLInputElement>('input[type="checkbox"]')!.checked)).toBe(true);
     });
 
-    it("stops a batch at the first error, shows it, and refreshes once", async () => {
+    it("stops a batch at the first error and keeps the selection", async () => {
       const resources = [
         localFile("Alpha Mod", { fileName: "alpha-mod.jar" }),
         localFile("Beta Pack", { fileName: "beta-pack.jar" }),
@@ -2213,7 +2274,7 @@ describe("library and instance details", () => {
       ];
       const attempted: string[] = [];
       commandMock.mockImplementation(async (name, args) => {
-        if (name === "list_local_resources") return resources;
+        if (name === "list_local_resources") return (args as { resourceType?: string })?.resourceType === "resourcepack" ? resources : [];
         if (name === "toggle_resource") {
           const fileName = String(args?.fileName);
           attempted.push(fileName);
@@ -2227,7 +2288,7 @@ describe("library and instance details", () => {
       await act(async () => batchButton("禁用").click());
 
       expect(attempted).toEqual(["alpha-mod.jar", "beta-pack.jar"]);
-      expect(commandMock.mock.calls.filter(([name]) => name === "list_local_resources")).toHaveLength(2);
+      expect(commandMock.mock.calls.filter(([name, args]) => name === "list_local_resources" && (args as { resourceType?: string })?.resourceType === "resourcepack")).toHaveLength(1);
       expect(container.querySelector('[role="alert"]')?.textContent).toContain("无法读取资源目录");
       expect(selectionStatus()?.textContent).toBe("已选择 3 个文件");
       expect(batchButton("禁用").disabled).toBe(false);
@@ -2235,9 +2296,10 @@ describe("library and instance details", () => {
 
     it("clears the search and selection when the resource kind changes", async () => {
       const packs = [localFile("Alpha Pack"), localFile("Beta Pack")];
-      const mods = [localFile("Delta Mod")];
+      const mods = [localFile("Delta Mod", { kind: "mod" })];
       commandMock.mockImplementation(async (name, args) => {
-        if (name === "list_local_resources") return args?.resourceType === "mod" ? mods : packs;
+        const resourceType = (args as { resourceType?: string })?.resourceType;
+        if (name === "list_local_resources") return resourceType === "mod" ? mods : resourceType === "resourcepack" ? packs : [];
         return [];
       });
       await render(createElement(InstanceContent, { versionId: "1.21.1", instanceId: instance.id }));
@@ -2245,27 +2307,21 @@ describe("library and instance details", () => {
       await act(async () => headerCheckbox().click());
       expect(selectionStatus()?.textContent).toBe("已选择 1 个文件");
 
-      const kindSelect = container.querySelector<HTMLButtonElement>('.vx-resource-kind-select [role="combobox"]')!;
-      giveBackupSelectBounds(kindSelect);
-      await act(async () => kindSelect.click());
-      await act(async () => document.querySelector<HTMLElement>('[role="option"][data-value="mod"]')!.click());
+      await chooseKind("mod");
 
-      expect(commandMock).toHaveBeenCalledWith("list_local_resources", { versionId: "1.21.1", instanceId: instance.id, resourceType: "mod" });
       expect(rowNames()).toEqual(["Delta Mod"]);
       expect(search().value).toBe("");
-      expect(selectionStatus()?.textContent).toBe("勾选文件以批量操作");
-      expect(batchButton("启用").disabled).toBe(true);
+      expect(tray()).toBeNull();
       expect(rowCheckbox("Delta Mod").checked).toBe(false);
-      expect(filterLabels()).toEqual(["全部 (1)", "已启用 (1)", "已禁用 (0)"]);
     });
 
     it("enables batch delete only with a selection and cancels without deleting", async () => {
       const resources = [localFile("Alpha"), localFile("Beta")];
-      commandMock.mockImplementation(async (name) => name === "list_local_resources" ? resources : []);
+      commandMock.mockImplementation(async (name, args) => name === "list_local_resources" && (args as { resourceType?: string })?.resourceType === "resourcepack" ? resources : []);
       const confirm = confirmMock.mockResolvedValue(false);
       await render(createElement(InstanceContent, { versionId: "1.21.1", instanceId: instance.id }));
 
-      expect(batchButton("删除").disabled).toBe(true);
+      expect(tray()).toBeNull();
       await act(async () => rowCheckbox("Alpha").click());
       expect(batchButton("删除").disabled).toBe(false);
 
@@ -2274,7 +2330,7 @@ describe("library and instance details", () => {
       expect(String(confirm.mock.calls[0][0])).toContain("1");
       expect(String(confirm.mock.calls[0][0])).toContain("永久");
       expect(commandMock.mock.calls.filter(([name]) => name === "delete_local_resources")).toHaveLength(0);
-      expect(commandMock.mock.calls.filter(([name]) => name === "list_local_resources")).toHaveLength(1);
+      expect(commandMock.mock.calls.filter(([name]) => name === "list_local_resources")).toHaveLength(3);
       expect(selectionStatus()?.textContent).toBe("已选择 1 个文件");
     });
 
@@ -2286,8 +2342,11 @@ describe("library and instance details", () => {
       }];
       const confirm = confirmMock.mockResolvedValue(true);
       commandMock.mockImplementation(async (name, args) => {
-        if (name === "list_local_resources") return resources;
-        if (name === "check_resource_updates") return { updates, curseforgeSkipped: false };
+        const resourceType = (args as { resourceType?: string })?.resourceType;
+        if (name === "list_local_resources") return resourceType === "resourcepack" ? resources : [];
+        if (name === "check_resource_updates") return resourceType === "resourcepack"
+          ? { updates, curseforgeSkipped: false }
+          : { updates: [], curseforgeSkipped: false };
         if (name === "delete_local_resources") {
           const fileNames = args?.fileNames as string[];
           resources = resources.filter((file) => !fileNames.includes(file.fileName));
@@ -2298,11 +2357,9 @@ describe("library and instance details", () => {
       await render(createElement(InstanceContent, { versionId: "1.21.1", instanceId: instance.id }));
       await act(async () => rowCheckbox("Alpha").click());
       await act(async () => rowCheckbox("Beta").click());
-      const find = (label: string) => [...container.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === label)!;
-      const tab = (label: string) => [...container.querySelectorAll<HTMLElement>('[role="tab"]')].find((node) => node.textContent === label)!;
-      await act(async () => find("检查更新").click());
+      await clickContentMenu("检查更新");
       expect(container.querySelectorAll(".vx-resource-row")).toHaveLength(1);
-      await act(async () => tab("文件").click());
+      await clickContentMenu("文件");
 
       const remove = batchButton("删除");
       remove.focus();
@@ -2312,21 +2369,21 @@ describe("library and instance details", () => {
         versionId: "1.21.1", instanceId: instance.id, resourceType: "resourcepack",
         fileNames: ["alpha.jar", "beta.jar"],
       });
-      expect(commandMock.mock.calls.filter(([name]) => name === "list_local_resources")).toHaveLength(2);
-      expect(selectionStatus()?.textContent).toBe("勾选文件以批量操作");
+      expect(commandMock.mock.calls.filter(([name, args]) => name === "list_local_resources" && (args as { resourceType?: string })?.resourceType === "resourcepack")).toHaveLength(2);
+      expect(tray()).toBeNull();
       expect(rowNames()).toEqual(["Gamma"]);
-      expect(container.querySelector(".vx-inline-notice")?.textContent).toBe("已从磁盘永久删除 2 个资源。");
+      expect(container.querySelector(".vx-notice")?.textContent).toBe("已从磁盘永久删除 2 个资源。");
       expect(document.activeElement).toBe(headerCheckbox());
 
-      await act(async () => tab("更新").click());
+      await clickContentMenu("更新");
       expect(container.querySelector(".vx-empty h2")?.textContent).toBe("尚未检查更新");
     });
 
     it("shows a batch delete error and still refreshes the file list", async () => {
       const resources = [localFile("Alpha"), localFile("Beta")];
       confirmMock.mockResolvedValue(true);
-      commandMock.mockImplementation(async (name) => {
-        if (name === "list_local_resources") return resources;
+      commandMock.mockImplementation(async (name, args) => {
+        if (name === "list_local_resources") return (args as { resourceType?: string })?.resourceType === "resourcepack" ? resources : [];
         if (name === "delete_local_resources") throw { code: "resource.unavailable", params: {} };
         return [];
       });
@@ -2336,7 +2393,7 @@ describe("library and instance details", () => {
 
       await act(async () => batchButton("删除").click());
       expect(container.querySelector('[role="alert"]')?.textContent).toContain("无法读取资源目录");
-      expect(commandMock.mock.calls.filter(([name]) => name === "list_local_resources")).toHaveLength(2);
+      expect(commandMock.mock.calls.filter(([name, args]) => name === "list_local_resources" && (args as { resourceType?: string })?.resourceType === "resourcepack")).toHaveLength(2);
       expect(rowNames()).toEqual(["Alpha", "Beta"]);
       expect(selectionStatus()?.textContent).toBe("已选择 2 个文件");
     });

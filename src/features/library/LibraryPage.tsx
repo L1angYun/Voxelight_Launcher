@@ -148,11 +148,17 @@ function LibrarySkeleton() {
 export function LibraryPage({
   navResetTick = 0,
   onDownloads,
+  onBrowseContent,
+  onOpenSettings,
   detailPresentation = "drawer",
   detailRequest,
 }: {
   navResetTick?: number;
   onDownloads?: () => void;
+  /** Opens Discover in bound mode for the instance whose Content tab is open. */
+  onBrowseContent?: (instanceId: string) => void;
+  /** Leaves for Settings › Game while keeping the instance's return path. */
+  onOpenSettings?: () => void;
   detailPresentation?: "drawer" | "page";
   detailRequest?: {
     instanceId: string;
@@ -970,6 +976,8 @@ export function LibraryPage({
       onBack={closeDetail}
       onChanged={reload}
       onLaunch={() => void launchInstance(selectedInstance)}
+      onBrowseContent={onBrowseContent ? () => onBrowseContent(selectedInstance.id) : undefined}
+      onOpenSettings={onOpenSettings}
     />
   ) : (
     <>
@@ -1378,6 +1386,9 @@ export function LibraryPage({
         onSelectInstance={switchDrawerInstance}
         onChanged={reload}
         onLaunch={(instance) => void launchInstance(instance)}
+        onOpenFullPage={() => setForcePage(true)}
+        onBrowseContent={onBrowseContent ? (id) => onBrowseContent(id) : undefined}
+        onOpenSettings={onOpenSettings}
       />
     </>
   );

@@ -3,18 +3,23 @@ import { useTranslation } from "react-i18next";
 import { pickLauncherPath } from "../../lib/nativePaths";
 import { command } from "../../lib/launcher";
 import { useLauncher } from "../../app/controller/LauncherProvider";
-import { LumenHelpButton } from "../../components/LumenHelpButton";
 import { normalizeError } from "../../lib/errors";
-import { RefreshCw } from "lucide-react";
+import { Copy, ExternalLink, RefreshCw } from "lucide-react";
 import { Button, IconButton } from "../../components/ui/Button";
+import { Dialog } from "../../components/ui/Dialog";
 import { EmptyState } from "../../components/ui/Feedback";
 import { LogMinimap } from "../../components/ui/LogMinimap";
+import { Notice } from "../../components/ui/Notice";
+import { LumenHelpButton } from "../../components/LumenHelpButton";
+import { PageToolbar } from "../../components/ui/PageToolbar";
+import { SearchField } from "../../components/ui/SearchField";
 import { Segmented } from "../../components/ui/Segmented";
-import { errorText, noticeText } from "./utils";
+import { ICON } from "../../design/icons";
+import { errorText } from "./utils";
 import type { Diagnosis, GameLog, GameLogLine } from "./types";
 import "./game-log.css";
 
-type LogLevelFilter = "all" | "error" | "warn" | "info";
+type LogLevelFilter = "all" | "warn" | "error";
 const GAME_LOG_REFRESH_MS = 3000;
 
 const GameLogRows = memo(function GameLogRows({ lines }: { lines: readonly GameLogLine[] }) {
@@ -31,29 +36,22 @@ const GameLogRows = memo(function GameLogRows({ lines }: { lines: readonly GameL
 
 export function InstanceLogs({ versionId, instanceId }: { versionId: string; instanceId?: string }) {
   const { t } = useTranslation();
-  const { logs, run, running = [] } = useLauncher();
-  const [result, setResult] = useState<Diagnosis | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
+  const { running = [] } = useLauncher();
   const [gameLog, setGameLog] = useState<GameLog | null>(null);
-  const [logLoading, setLogLoading] = useState(false);
+  const [logLoading, setLogLoading] = useState(true);
   const [logError, setLogError] = useState("");
+  const [notice, setNotice] = useState("");
   const [search, setSearch] = useState("");
   const [level, setLevel] = useState<LogLevelFilter>("all");
   const [scrollState, setScrollState] = useState({ top: 0, span: 1 });
+  const [diagnosis, setDiagnosis] = useState<Diagnosis | null>(null);
+  const [diagnosisOpen, setDiagnosisOpen] = useState(false);
+  const [analyzing, setAnalyzing] = useState(false);
+  const [analysisError, setAnalysisError] = useState("");
   const linesRef = useRef<HTMLDivElement>(null);
   const scrollFrame = useRef<number | null>(null);
   const pendingJump = useRef<number | null>(null);
   const logRequest = useRef(0);
-
-  const kind = result?.kind ?? "unknown";
-  const diagnosis = result ? {
-    title: t(`library:diagnosis.${kind}.title`),
-    reason: t(`library:diagnosis.${kind}.reason`),
-    suggestions: [t(`library:diagnosis.${kind}.firstSuggestion`),
-      ...(kind === "empty" ? [] : [t(`library:diagnosis.${kind}.secondSuggestion`)])],
-  } : null;
 
   const runningThisInstance = running.some((game) => instanceId
     ? game.instanceId === instanceId
@@ -73,13 +71,14 @@ export function InstanceLogs({ versionId, instanceId }: { versionId: string; ins
     } finally {
       if (request === logRequest.current) setLogLoading(false);
     }
-  }, [versionId, instanceId]);
+  }, [instanceId, versionId]);
 
   useEffect(() => {
     setGameLog(null);
     setLogError("");
     setSearch("");
     setLevel("all");
+    setNotice("");
     void loadGameLog();
   }, [loadGameLog]);
 
@@ -100,19 +99,16 @@ export function InstanceLogs({ versionId, instanceId }: { versionId: string; ins
 
   const counts = useMemo(() => ({
     all: searchedLines.length,
-    error: searchedLines.filter((line) => line.level === "error").length,
     warn: searchedLines.filter((line) => line.level === "warn").length,
-    info: searchedLines.filter((line) => line.level === "info").length,
+    error: searchedLines.filter((line) => line.level === "error").length,
   }), [searchedLines]);
 
   const visibleLines = useMemo(
     () => level === "all" ? searchedLines : searchedLines.filter((line) => line.level === level),
     [level, searchedLines],
   );
-  const visibleLevels = useMemo(
-    () => visibleLines.map((line) => line.level),
-    [visibleLines],
-  );
+  const visibleLevels = useMemo(() => visibleLines.map((line) => line.level), [visibleLines]);
+  const hasError = useMemo(() => (gameLog?.lines ?? []).some((line) => line.level === "error"), [gameLog]);
 
   const syncScrollState = useCallback(() => {
     const node = linesRef.current;
@@ -155,108 +151,141 @@ export function InstanceLogs({ versionId, instanceId }: { versionId: string; ins
     scheduleScrollSync();
   }
 
-  async function analyze() {
-    setBusy(true);
-    setError("");
+  const copyLog = async () => {
+    const text = (gameLog?.lines ?? []).map((line) => [line.time, line.level, line.thread, line.message].filter(Boolean).join(" ")).join("\n");
+    if (!text) return;
     try {
-      const diagnosis = await command<Diagnosis | null>("diagnose_instance", { versionId, instanceId });
-      setResult(diagnosis);
-      if (!diagnosis) setNotice("noDiagnosis");
-    } catch (cause) {
-      setError(normalizeError(cause).code);
-    } finally {
-      setBusy(false);
+      await navigator.clipboard.writeText(text);
+      setNotice(t("common:errorPanel.copied"));
+    } catch {
+      setNotice("");
     }
-  }
+  };
 
-  async function exportReport() {
+  const analyze = async () => {
+    setAnalyzing(true);
+    setAnalysisError("");
+    try {
+      setDiagnosis(await command<Diagnosis | null>("diagnose_instance", { versionId, instanceId }));
+      setDiagnosisOpen(true);
+    } catch (cause) {
+      setAnalysisError(normalizeError(cause).code);
+      setDiagnosisOpen(true);
+    } finally {
+      setAnalyzing(false);
+    }
+  };
+
+  const exportReport = async () => {
     try {
       const outputPath = await pickLauncherPath("diagnostics", `minecraft-${versionId}-diagnostics.txt`);
       if (!outputPath) return;
       await command("export_diagnostics", { versionId, instanceId, outputPath });
-      setNotice("diagnosticsExported");
+      setNotice(t("library:notice.diagnosticsExported"));
     } catch (cause) {
-      setError(normalizeError(cause).code);
+      setAnalysisError(normalizeError(cause).code);
     }
-  }
+  };
 
   const filters = [
     { value: "all" as const, label: t("library:gameLogFilterAll", { count: counts.all }) },
-    { value: "error" as const, label: t("library:gameLogFilterErrors", { count: counts.error }) },
     { value: "warn" as const, label: t("library:gameLogFilterWarnings", { count: counts.warn }) },
-    { value: "info" as const, label: t("library:gameLogFilterInfo", { count: counts.info }) },
+    { value: "error" as const, label: t("library:gameLogFilterErrors", { count: counts.error }) },
   ];
+  const kind = diagnosis?.kind ?? "unknown";
 
   return (
-    <div className="vx-detail-stack">
-      <div className="vx-action-row">
-        <Button variant="secondary" disabled={busy} onClick={() => void analyze()}>{busy ? t("common:status.loading") : t("library:analyze")}</Button>
-        {result ? <Button variant="ghost" onClick={() => void exportReport()}>{t("library:exportDiagnostics")}</Button> : null}
-        <Button variant="ghost" onClick={() => void run("logs.open", () => command("open_folder", { kind: "logs" }))}>{t("library:openLogs")}</Button>
-        <LumenHelpButton
-          when={Boolean(result && result.kind !== "empty") || counts.error > 0}
-          label={t("shell:assistant.wake.askLogs")}
-          reason={t("shell:assistant.wake.logReason", { target: instanceId ?? versionId })}
-          prompt={t("shell:assistant.wake.logPrompt", { target: instanceId ?? versionId })}
-        />
-      </div>
-      {error ? <p role="alert">{errorText(error, t)}</p> : null}
-      {notice ? <p className="vx-inline-notice">{noticeText(notice, t)}</p> : null}
-      {result && diagnosis ? <section className="vx-detail-section"><h2>{diagnosis.title}</h2><p>{diagnosis.reason}</p><ul>{diagnosis.suggestions.map((suggestion) => <li key={suggestion}>{suggestion}</li>)}</ul>{result.excerpt ? <details><summary>{t("library:logExcerpt")}</summary><pre>{result.excerpt}</pre></details> : null}</section> : <EmptyState variant="inline" title={t("library:noDiagnosisYet")} description={t("library:noDiagnosisDescription")} />}
-      <section className="vx-detail-section vx-game-log">
-        <div className="vx-section-heading">
-          <h2>{t("library:gameLog")}</h2>
+    <div className="vx-logs">
+      <PageToolbar
+        className="vx-logs__toolbar"
+        label={t("library:gameLog")}
+        search={<SearchField
+          label={t("library:gameLogSearch")}
+          placeholder={t("library:gameLogSearchPlaceholder")}
+          value={search}
+          onChange={setSearch}
+          registerCtrlF
+          shortcutPriority={4}
+        />}
+        filters={<Segmented semantic="toggle" label={t("library:gameLogLevelFilter")} value={level} options={filters} onChange={setLevel} className="vx-logs__levels" />}
+        secondary={<>
+          <Button variant="secondary" size="sm" icon={<Copy size={ICON.sm} />} disabled={!gameLog?.lines.length} onClick={() => void copyLog()}>{t("library:workspace.copyLog")}</Button>
+          <Button variant="ghost" size="sm" onClick={() => void command("open_folder", { kind: "logs" })}>{t("library:openLogs")}</Button>
+          <Button variant="ghost" size="sm" disabled={!hasError || analyzing} loading={analyzing} onClick={() => void analyze()}>{t("library:workspace.analyzeLastError")}</Button>
+          <LumenHelpButton
+            when={Boolean(diagnosis && diagnosis.kind !== "empty") || hasError}
+            label={t("shell:assistant.wake.askLogs")}
+            reason={t("shell:assistant.wake.logReason", { target: instanceId ?? versionId })}
+            prompt={t("shell:assistant.wake.logPrompt", { target: instanceId ?? versionId })}
+          />
           <IconButton label={t("library:refresh")} icon={<RefreshCw />} disabled={logLoading} onClick={() => void loadGameLog()} />
+        </>}
+      />
+      {logError ? (
+        <Notice tone="danger" actions={<Button variant="secondary" size="sm" onClick={() => void loadGameLog()}>{t("common:actions.retry")}</Button>}>
+          {errorText(logError, t)}
+        </Notice>
+      ) : null}
+      {notice ? <Notice tone="success" live="status">{notice}</Notice> : null}
+      {analysisError ? <Notice tone="danger">{errorText(analysisError, t)}</Notice> : null}
+
+      {gameLog?.path && gameLog.lines.length ? (
+        <div className="vx-game-log__viewport">
+          <div ref={linesRef} className="vx-game-log__lines" role="log" aria-label={t("library:gameLog")} onScroll={scheduleScrollSync}>
+            <GameLogRows lines={visibleLines} />
+          </div>
+          {visibleLines.length >= 12 ? (
+            <LogMinimap
+              levels={visibleLevels}
+              scrollFraction={scrollState.top}
+              viewportFraction={scrollState.span}
+              onJump={jumpToFraction}
+            />
+          ) : null}
         </div>
-        {/* Search and level filters appear only once there are lines to filter. */}
-        {gameLog?.lines.length ? <div className="vx-game-log__toolbar">
-          <input type="search" className="vx-game-log__search" value={search}
-            aria-label={t("library:gameLogSearch")} placeholder={t("library:gameLogSearchPlaceholder")}
-            onChange={(event) => setSearch(event.target.value)} />
-          <Segmented semantic="toggle" label={t("library:gameLogLevelFilter")}
-            value={level} options={filters} onChange={setLevel} className="vx-game-log__levels" />
-        </div> : null}
-        {logError ? <p role="alert">{errorText(logError, t)}</p> : null}
-        {gameLog?.path ? (
+      ) : gameLog?.path ? (
+        <div className="vx-panel">
+          <EmptyState title={t("library:workspace.noLog")} description={t("library:gameLogEmptyDescription")}
+            action={<Button variant="ghost" onClick={() => void command("open_folder", { kind: "logs" })}>{t("library:openLogs")}</Button>} />
+        </div>
+      ) : logLoading ? (
+        <p className="sr-only" role="status">{t("common:status.loading")}</p>
+      ) : !logError ? (
+        <div className="vx-panel">
+          <EmptyState title={t("library:workspace.noLog")} description={t("library:gameLogEmptyDescription")}
+            action={<Button variant="ghost" onClick={() => void command("open_folder", { kind: "logs" })}>{t("library:openLogs")}</Button>} />
+        </div>
+      ) : null}
+
+      {visibleLines.length === 0 && gameLog?.lines.length ? (
+        <p className="vx-logs__no-match">{t("library:gameLogNoMatch")}</p>
+      ) : null}
+
+      <Dialog
+        open={diagnosisOpen}
+        onOpenChange={(open) => { if (!open) setDiagnosisOpen(false); }}
+        title={diagnosis ? t(`library:diagnosis.${kind}.title`) : t("library:noDiagnosisYet")}
+        description={diagnosis ? t(`library:diagnosis.${kind}.reason`) : t("library:noDiagnosisDescription")}
+        footer={<>
+          <Button variant="ghost" onClick={() => setDiagnosisOpen(false)}>{t("common:actions.close")}</Button>
+          {diagnosis ? <Button variant="secondary" icon={<ExternalLink size={ICON.md} />} onClick={() => void exportReport()}>{t("library:exportDiagnostics")}</Button> : null}
+        </>}
+      >
+        {diagnosis ? (
           <>
-            <p className="vx-game-log__path vx-path">{t("library:gameLogPath", { path: gameLog.path })}</p>
-            {gameLog.truncated ? <p className="vx-inline-notice">{t("library:gameLogTruncated", { count: gameLog.lines.length })}</p> : null}
-            {visibleLines.length ? (
-              <div className="vx-game-log__viewport">
-                <div
-                  ref={linesRef}
-                  className="vx-game-log__lines"
-                  role="log"
-                  aria-label={t("library:gameLog")}
-                  onScroll={scheduleScrollSync}
-                >
-                  <GameLogRows lines={visibleLines} />
-                </div>
-                {visibleLines.length >= 12 ? (
-                  <LogMinimap
-                    levels={visibleLevels}
-                    scrollFraction={scrollState.top}
-                    viewportFraction={scrollState.span}
-                    onJump={jumpToFraction}
-                  />
-                ) : null}
-              </div>
-            ) : gameLog.lines.length ? (
-              <p className="vx-game-log__no-match">{t("library:gameLogNoMatch")}</p>
-            ) : (
-              <EmptyState variant="inline" title={t("library:gameLogEmpty")} description={t("library:gameLogEmptyDescription")} />
-            )}
+            <ul className="vx-logs__advice">
+              <li>{t(`library:diagnosis.${kind}.firstSuggestion`)}</li>
+              {kind !== "empty" ? <li>{t(`library:diagnosis.${kind}.secondSuggestion`)}</li> : null}
+            </ul>
+            {diagnosis.excerpt ? (
+              <details>
+                <summary>{t("library:logExcerpt")}</summary>
+                <pre>{diagnosis.excerpt}</pre>
+              </details>
+            ) : null}
           </>
-        ) : logLoading ? <p role="status">{t("common:status.loading")}</p> : !logError ? (
-          <EmptyState variant="inline" title={t("library:gameLogEmpty")} description={t("library:gameLogEmptyDescription")} />
         ) : null}
-      </section>
-      {logs.length ? (
-        <section className="vx-detail-section">
-          <h2>{t("library:launcherLogs")}</h2>
-          <pre className="vx-log-view" role="log">{logs.map((entry) => `[${entry.timestamp}] ${entry.message}`).join("\n")}</pre>
-        </section>
-      ) : <EmptyState variant="inline" title={t("library:noLogs")} />}
+      </Dialog>
     </div>
   );
 }

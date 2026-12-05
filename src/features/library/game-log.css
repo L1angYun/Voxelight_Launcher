@@ -1,37 +1,35 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 @layer features {
-  .vx-game-log__toolbar {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--space-2);
-  }
-  .vx-game-log__search { flex: 1 1 280px; min-width: 0; }
-  .vx-game-log__path {
-    margin: 0;
-    color: var(--text-tertiary);
-    font: var(--type-code);
-    overflow-wrap: anywhere;
-  }
-  /* The log reads from a sunken well, like the launcher log below it. */
+  /* The log well has its own scroll and starts its rows at the top edge, so
+     the last line is never half-cut by a centred grid. */
   .vx-game-log__viewport {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr) var(--space-3);
     align-items: stretch;
     gap: var(--space-2);
+    min-width: 0;
   }
+
   .vx-game-log__viewport:not(:has(> .vx-log-minimap)) {
     grid-template-columns: minmax(0, 1fr);
   }
+
   .vx-game-log__lines {
     display: grid;
-    max-height: 420px;
+    align-content: start;
+    block-size: calc(100dvh - 360px);
+    min-block-size: 320px;
     overflow: auto;
-    padding: var(--space-2) var(--space-3);
-    border-radius: var(--radius-sm);
+    padding: var(--space-3);
+    border-radius: var(--radius-md);
     background: var(--surface-sunken);
     box-shadow: var(--edge-shade);
   }
+
+  .vx-game-log__viewport > .vx-log-minimap {
+    inline-size: var(--space-3);
+  }
+
   .vx-game-log__line {
     display: flex;
     align-items: baseline;
@@ -41,12 +39,17 @@
     color: var(--text-secondary);
     font: var(--type-code);
   }
-  .vx-game-log__line:last-child { border-bottom: 0; }
+
+  .vx-game-log__line:last-child {
+    border-bottom: 0;
+  }
+
   .vx-game-log__time {
     flex: none;
     color: var(--text-tertiary);
     font-variant-numeric: tabular-nums;
   }
+
   .vx-game-log__level {
     flex: none;
     padding: 0 var(--space-2);
@@ -56,23 +59,28 @@
     text-transform: uppercase;
     letter-spacing: var(--tracking-caps);
   }
+
   .vx-game-log__level[data-level="error"] {
     color: var(--danger);
     background: var(--danger-soft);
   }
+
   .vx-game-log__level[data-level="warn"] {
     color: var(--warning-on-soft);
     background: var(--warning-soft);
   }
+
   .vx-game-log__level[data-level="info"] {
     color: var(--info);
     background: var(--info-soft);
   }
+
   .vx-game-log__thread {
     flex: none;
     color: var(--text-tertiary);
     overflow-wrap: anywhere;
   }
+
   .vx-game-log__message {
     flex: 1 1 auto;
     min-width: 0;
@@ -80,13 +88,10 @@
     white-space: pre-wrap;
     overflow-wrap: anywhere;
   }
-  .vx-game-log__no-match {
-    margin: 0;
-    padding: var(--space-4) var(--space-1);
-    color: var(--text-secondary);
-    font: var(--type-control);
-  }
 }
+
 @layer overrides {
-  [data-high-contrast="true"] .vx-game-log__lines { box-shadow: inset 0 0 0 1px var(--border-strong); }
+  [data-high-contrast="true"] .vx-game-log__lines {
+    box-shadow: inset 0 0 0 1px var(--border-strong);
+  }
 }
