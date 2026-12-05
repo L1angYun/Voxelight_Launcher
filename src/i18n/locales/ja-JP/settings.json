@@ -256,6 +256,7 @@
   "java": {
     "auto": "互換性のある Java を自動選択",
     "detect": "Java を検出",
+    "results": "検出された Java ランタイム",
     "autoDescription": "必要に応じて適合する公式ランタイムを検証付きでダウンロードします。"
   },
   "downloadDescription": "公式ダウンロード、ミラー、同時接続数を管理します。",
@@ -285,7 +286,10 @@
     "dataNotice": "アンインストール時も既定でランチャーデータは保持されます。アカウントやインスタンス登録を削除してもゲームファイルは消えません。",
     "secretNotice": "プリセットにはアカウント、ログイントークン、サービスキーは含まれません。サービス認証情報は「一般」で設定します。",
     "typeface": "フォント",
-    "typefaceCredit": "MiSans（Xiaomi）"
+    "typefaceCredit": "MiSans（Xiaomi）",
+    "diagnostics": "診断",
+    "diagnosticsDescription": "問題を報告する際に、ランチャーのローカルログを開けます。",
+    "openLogs": "ログフォルダーを開く"
   },
   "proxy": {
     "title": "ネットワークプロキシ",
@@ -385,6 +389,7 @@
     "proactive": "ゲームクラッシュ時に Lumen を自動起動",
     "proactiveDescription": "Lumen 設定済みの場合、ゲームが異常終了するとクラッシュ情報付きで自動的に Lumen を開き、エラー箇所にヘルプショートカットを表示します。",
     "openDialog": "Lumen を開く（Ctrl+K）",
+    "ready": "準備完了",
     "mcpTitle": "ローカル MCP サーバー",
     "mcpDescription": "起動時は毎回デフォルトでオフです。127.0.0.1 のみにバインドされ、ループバック Host/Origin 検証とセッションごとの Bearer トークンを必須とします。",
     "mcpPort": "MCP ポート（1024〜65535）",

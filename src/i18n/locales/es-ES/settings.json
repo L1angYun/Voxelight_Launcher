@@ -257,6 +257,7 @@
   "java": {
     "auto": "Elegir automáticamente un Java compatible",
     "detect": "Detectar Java",
+    "results": "Entornos Java detectados",
     "autoDescription": "Descarga y verifica el entorno oficial correspondiente cuando sea necesario."
   },
   "downloadDescription": "Controla las descargas oficiales, las réplicas y el rendimiento de las tareas.",
@@ -286,7 +287,10 @@
     "dataNotice": "La desinstalación conserva los datos del iniciador de forma predeterminada. Quitar una cuenta o el registro de una instancia no elimina los archivos del juego.",
     "secretNotice": "Los preajustes excluyen cuentas, tokens de inicio de sesión y claves de servicio. Las credenciales de servicio se configuran en General.",
     "typeface": "Tipografía",
-    "typefaceCredit": "MiSans de Xiaomi"
+    "typefaceCredit": "MiSans de Xiaomi",
+    "diagnostics": "Diagnóstico",
+    "diagnosticsDescription": "Abre los registros locales del iniciador cuando necesites informar de un problema.",
+    "openLogs": "Abrir carpeta de registros"
   },
   "proxy": {
     "title": "Proxy de red",
@@ -388,6 +392,7 @@
     "proactive": "Activar Lumen proactivamente ante fallos del juego",
     "proactiveDescription": "Cuando Lumen esté configurado, se abrirá automáticamente con el contexto del fallo si un juego se cierra de forma anómala, y mostrará accesos rápidos de ayuda ante errores.",
     "openDialog": "Abrir Lumen (Ctrl+K)",
+    "ready": "Listo",
     "mcpTitle": "Servidor MCP local",
     "mcpDescription": "Desactivado por defecto en cada inicio. Escucha estrictamente en 127.0.0.1 y exige un token Bearer por sesión con comprobaciones de Host/Origin en loopback.",
     "mcpPort": "Puerto MCP (1024–65535)",

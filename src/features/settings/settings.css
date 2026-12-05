@@ -307,6 +307,36 @@
   font: var(--type-body);
 }
 
+/* The Assistant header carries the Lumen status and its one action. The reset
+   slot keeps the top-right corner, so the title and description reserve that
+   gutter while the actions row below them shares the reset's right edge. */
+.vx-settings-section > header.vx-settings-section__header--status {
+  padding-inline-end: 0;
+}
+
+.vx-settings-section > header.vx-settings-section__header--status > h2,
+.vx-settings-section > header.vx-settings-section__header--status > p {
+  padding-inline-end: calc(var(--space-7) + var(--space-8) + var(--space-7));
+}
+
+.vx-settings-section__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  min-block-size: var(--control-sm);
+}
+
+.vx-settings-section__actions > * {
+  animation: vx-settings-actions-in var(--duration-fast) var(--ease-out) both;
+}
+
+@keyframes vx-settings-actions-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
 /* 200 / 24 / controls (max 640): titles stay a quiet gutter until the panel
    inside drops below 720, where they move above their controls. */
 .vx-settings-group {
@@ -491,6 +521,14 @@
   overflow-wrap: anywhere;
 }
 
+/* Download and proxy notes explain a control without competing with its label. */
+.vx-settings-group > p.vx-settings-explanation {
+  margin: 0;
+  color: var(--text-secondary);
+  font: var(--type-meta);
+  overflow-wrap: anywhere;
+}
+
 /* Java summary: one quiet meta line under the memory-mode field. */
 .vx-settings-section [data-settings-target="java-memory-mode"] + .vx-action-row {
   align-items: center;
@@ -604,11 +642,14 @@
 
 .vx-settings-swatches {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
-  gap: var(--space-2);
+  /* 11 presets plus System: six columns, two rows. The Custom row fills the
+     third row only when the chosen colour is not a preset. */
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: calc(var(--space-1) + var(--space-half));
 }
 
 .vx-settings-swatch {
+  position: relative;
   display: grid;
   justify-items: center;
   align-content: start;
@@ -624,7 +665,18 @@
   text-align: center;
   transition:
     border-color var(--duration-fast) var(--ease-out),
-    background-color var(--duration-fast) var(--ease-out);
+    background-color var(--duration-fast) var(--ease-out),
+    color var(--duration-fast) var(--ease-out);
+}
+
+/* The shared lattice contour is the selection treatment: no second border. */
+.vx-settings-swatch:focus-visible {
+  outline: none;
+  --focus-halo-active: var(--shadow-none);
+}
+
+.vx-settings-swatch .vx-lattice-frame {
+  transition: opacity var(--duration-fast) var(--ease-out);
 }
 
 .vx-settings-swatch:hover {
@@ -634,7 +686,7 @@
 }
 
 .vx-settings-swatch[aria-checked="true"] {
-  border-color: var(--text-primary);
+  border-color: var(--border-strong);
   background: var(--fill-selected);
   color: var(--text-primary);
 }
@@ -699,6 +751,7 @@
   max-inline-size: 320px;
   color: var(--text-primary);
   font: var(--type-label);
+  animation: vx-settings-actions-in var(--duration-fast) var(--ease-out) both;
 }
 
 .vx-settings-accent__custom input[type="color"] {
@@ -711,36 +764,116 @@
   cursor: pointer;
 }
 
-.vx-settings-java-results {
+/* The detected runtimes are a non-modal listbox under the path. It overlays the
+   fields instead of inserting a block, so the memory controls never move. */
+.vx-settings-java-picker {
+  position: relative;
   display: grid;
-  gap: var(--space-2);
+  min-width: 0;
 }
 
-.vx-settings-java-results button {
+.vx-settings-java-picker .vx-settings-input-action {
+  inline-size: 100%;
+}
+
+.vx-settings-java-results {
+  position: absolute;
+  inset-block-start: calc(100% + var(--space-1));
+  inset-inline: 0;
+  z-index: 4;
+  display: grid;
+  gap: var(--space-half);
+  max-block-size: 240px;
+  margin: 0;
+  padding: var(--space-1);
+  overflow-y: auto;
+  border: var(--rule);
+  border-radius: var(--radius-md);
+  background: var(--surface-overlay);
+  box-shadow: var(--shadow-3);
+  animation: vx-settings-listbox-in var(--duration-fast) var(--ease-out);
+}
+
+.vx-settings-java-option {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  padding: var(--space-3);
+  gap: var(--space-2);
+  min-block-size: var(--row-md);
+  padding-inline: var(--space-2);
   border: 0;
   border-radius: var(--radius-sm);
-  background: var(--surface-sunken);
-  box-shadow: var(--edge-shade);
+  background: transparent;
   color: var(--text-primary);
-  text-align: left;
+  text-align: start;
 }
 
-.vx-settings-java-results button:hover {
+.vx-settings-java-option:hover {
   background: var(--fill-hover);
 }
 
-.vx-settings-java-results button[aria-pressed="true"] {
+.vx-settings-java-option[aria-selected="true"] {
   background: var(--fill-selected);
 }
 
-.vx-settings-java-results small {
-  overflow-wrap: anywhere;
+/* The list clips outlines; keep the shared focus ring inside. */
+.vx-settings-java-option:focus-visible {
+  outline-offset: -2px;
+  --focus-halo-active: var(--focus-halo-inset);
+}
+
+.vx-settings-java-option__name {
+  flex: none;
+  font: var(--type-body-strong);
+}
+
+.vx-settings-java-option__path {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
   color: var(--text-tertiary);
+  font: var(--type-meta);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vx-settings-java-option > svg {
+  flex: none;
+}
+
+@keyframes vx-settings-listbox-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+/* The Java summary keeps its block size while the IPC read is in flight. */
+.vx-settings-memory-line {
+  min-block-size: var(--lh-caption);
+}
+
+/* Factory reset is the one destructive action, so it carries the safety note
+   in a well and the shield mark instead of a bare button. */
+.vx-settings-reset-well {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: var(--space-3);
+  max-inline-size: 640px;
+}
+
+.vx-settings-reset-well > svg {
+  color: var(--text-secondary);
+}
+
+.vx-settings-reset-well__body {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.vx-settings-reset-well__body p {
+  margin: 0;
+  color: var(--text-secondary);
+  font: var(--type-meta);
 }
 
 /* Only the row gap: the group grid keeps the shared column gap. */
@@ -925,6 +1058,7 @@
   border-radius: var(--radius-sm);
   background: var(--surface-sunken);
   box-shadow: var(--edge-shade);
+  animation: vx-settings-actions-in var(--duration-fast) var(--ease-out) both;
 }
 
 .vx-mcp-details dl {
@@ -1025,6 +1159,14 @@
   }
 }
 
+/* Below the two supported window sizes the six-up grid would squeeze labels;
+   four columns keep the same cards readable in a resized window. */
+@container (max-width: 560px) {
+  .vx-settings-swatches {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
 /* WP-FX4: settings groups condense into the reading plane as they enter the
    viewport. The 0.94 floor keeps every label and hint crisp; the 60-item cap
    bounds the number of live view timelines. */
@@ -1082,8 +1224,9 @@
   .vx-settings-group,
   .vx-settings-folder-band { animation: none; }
   .vx-settings-search-results,
-  .vx-settings-search-empty { border-color: CanvasText; }
-  .vx-settings-java-results button[aria-pressed="true"] {
+  .vx-settings-search-empty,
+  .vx-settings-java-results { border-color: CanvasText; }
+  .vx-settings-java-option[aria-selected="true"] {
     outline: 2px solid Highlight;
     outline-offset: -2px;
   }

@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { pickLauncherPath } from "../../lib/nativePaths";
-import { Download, RotateCcw, Upload } from "lucide-react";
+import { Download, RotateCcw, ShieldCheck, Upload } from "lucide-react";
 import { command, type Config } from "../../lib/launcher";
 import { normalizeError } from "../../lib/errors";
 import { useLeaveGuard, useSharedSave } from "../../app/leaveGuard";
 import { Button } from "../../components/ui/Button";
 import { Dialog } from "../../components/ui/Dialog";
+import { ICON } from "../../design/icons";
 import { useLumen } from "../../app/controller/LumenProvider";
 import type { SettingsSectionProps } from "./types";
 
@@ -150,16 +151,22 @@ export function GeneralSettings({ config, onChange, onPersisted, onError, onNoti
       <section className="vx-settings-group">
         <h3>{t("settings:resetLauncher.title")}</h3>
         <p>{t("settings:resetLauncher.description")}</p>
-        <div className="vx-action-row" data-settings-target="general-reset-launcher">
-          <Button
-            variant="secondary"
-            tone="danger"
-            data-settings-primary=""
-            icon={<RotateCcw size={15} />}
-            onClick={() => setConfirmResetOpen(true)}
-          >
-            {t("settings:resetLauncher.action")}
-          </Button>
+        <div className="vx-well vx-settings-reset-well" data-settings-target="general-reset-launcher">
+          <ShieldCheck size={ICON.md} aria-hidden="true" />
+          <div className="vx-settings-reset-well__body">
+            <p>{t("settings:resetLauncher.preservedNote")}</p>
+            <div className="vx-action-row">
+              <Button
+                variant="secondary"
+                tone="danger"
+                data-settings-primary=""
+                icon={<RotateCcw size={15} />}
+                onClick={() => setConfirmResetOpen(true)}
+              >
+                {t("settings:resetLauncher.action")}
+              </Button>
+            </div>
+          </div>
         </div>
       </section>
 

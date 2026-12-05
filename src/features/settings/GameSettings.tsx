@@ -5,28 +5,31 @@ import { Button } from "../../components/ui/Button";
 import { InstanceIcon } from "../../components/InstanceIcon";
 import { ListRow } from "../../components/ui/ListRow";
 import { ICON } from "../../design/icons";
-import type { Instance } from "../../lib/launcher";
+import { instanceOverrides, type InstanceOverride } from "../library/instanceOverrides";
 import { SettingsFieldError } from "./FieldFeedback";
 import type { SettingsSectionProps } from "./types";
 
-type Override = "memory" | "java" | "window";
-
-/** The inherited fields an instance actually overrides (never its defaults). */
-function overridesOf(instance: Instance): Override[] {
-  const overrides: Override[] = [];
-  if (instance.maxMemoryMb != null || instance.memoryMode != null || instance.minMemoryMb != null) {
-    overrides.push("memory");
-  }
-  if (instance.javaPath || instance.jvmArguments) overrides.push("java");
-  if (instance.screenWidth != null || instance.screenHeight != null) overrides.push("window");
-  return overrides;
-}
-
-const OVERRIDE_LABEL: Record<Override, string> = {
+const OVERRIDE_LABEL: Record<InstanceOverride, string> = {
   memory: "settings:override.memory",
   java: "settings:override.java",
   window: "settings:override.window",
 };
+
+/** The app's instance handler takes the drawer tab; Settings types it with one argument. */
+type OpenInstanceSettings = (instanceId: string, tab?: "settings") => void;
+
+/**
+ * Pass the Settings tab only when the host's handler declares it; a one
+ * argument host still opens the instance overview.
+ */
+function openSettingsTab(
+  open: SettingsSectionProps["onOpenInstance"],
+  instanceId: string,
+): void {
+  if (!open) return;
+  if (open.length >= 2) (open as OpenInstanceSettings)(instanceId, "settings");
+  else open(instanceId);
+}
 
 /**
  * Settings › Game in the PCL model: folders are managed in Library, so this
@@ -43,7 +46,7 @@ export function GameSettings({
   const { t } = useTranslation();
   const overriders = instances
     .filter((instance) => !instance.hidden)
-    .map((instance) => ({ instance, overrides: overridesOf(instance) }))
+    .map((instance) => ({ instance, overrides: instanceOverrides(instance) }))
     .filter((entry) => entry.overrides.length > 0);
 
   return (
@@ -115,7 +118,7 @@ export function GameSettings({
                     aria-label={t("settings:openInstance", { name: instance.name })}
                     title={instance.name}
                     data-settings-primary={onOpenInstance ? "" : undefined}
-                    onClick={() => onOpenInstance?.(instance.id)}
+                    onClick={() => openSettingsTab(onOpenInstance, instance.id)}
                   >
                     {t("settings:override.open")}
                   </Button>

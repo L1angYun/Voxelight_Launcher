@@ -48,9 +48,9 @@ export function DownloadSettings({ savedConfig, ...props }: SettingsSectionProps
             onChange={(downloadSource) => onChange({ ...config, downloadSource })}
             options={["official", "auto", "bmclapi"].map((value) => ({ value, label: t(`settings:downloadSource.${value}`) }))} />
         </label>
-        <p>{t(`settings:downloadSource.${config.downloadSource}Description`)}</p>
+        <p className="vx-settings-explanation">{t(`settings:downloadSource.${config.downloadSource}Description`)}</p>
         {auto ? (
-          <p data-testid="download-source-verdict">
+          <p className="vx-settings-explanation" data-testid="download-source-verdict">
             {!verdict
               ? t("settings:downloadSource.verdictPending")
               : !verdict.conclusive
@@ -62,7 +62,7 @@ export function DownloadSettings({ savedConfig, ...props }: SettingsSectionProps
           </p>
         ) : null}
         {config.downloadSource !== "official" ? (
-          <p>
+          <p className="vx-settings-explanation">
             {t("settings:downloadSource.mirrorNotice")}{" "}
             <ExternalLink url="https://bmclapi2.bangbang93.com/">{t("settings:downloadSource.mirrorLink")}</ExternalLink>
           </p>
@@ -79,7 +79,7 @@ export function DownloadSettings({ savedConfig, ...props }: SettingsSectionProps
             <SettingsFieldError target="downloads-limit" />
           </label>
         </div>
-        <p>{t("settings:downloadSource.scopeNotice")}</p>
+        <p className="vx-settings-explanation">{t("settings:downloadSource.scopeNotice")}</p>
       </section>
       <ProxySettings {...props} savedConfig={savedConfig} />
     </div>

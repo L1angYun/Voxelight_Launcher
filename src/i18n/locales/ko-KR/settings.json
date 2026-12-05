@@ -256,6 +256,7 @@
   "java": {
     "auto": "호환되는 Java 자동 선택",
     "detect": "Java 감지",
+    "results": "감지된 Java 런타임",
     "autoDescription": "필요 시 일치하는 공식 런타임을 자동으로 다운로드하고 검증합니다."
   },
   "downloadDescription": "공식 다운로드, 미러 및 작업 처리량을 관리합니다.",
@@ -285,7 +286,10 @@
     "dataNotice": "프로그램을 제거해도 기본적으로 런처 데이터는 유지됩니다. 계정이나 인스턴스 등록을 제거해도 게임 파일은 삭제되지 않습니다.",
     "secretNotice": "프리셋에는 계정, 로그인 토큰 및 서비스 키가 포함되지 않습니다. 서비스 자격 증명은 일반 섹션에서 설정합니다.",
     "typeface": "글꼴",
-    "typefaceCredit": "Xiaomi의 MiSans"
+    "typefaceCredit": "Xiaomi의 MiSans",
+    "diagnostics": "진단",
+    "diagnosticsDescription": "문제를 보고할 때 런처의 로컬 로그를 열 수 있습니다.",
+    "openLogs": "로그 폴더 열기"
   },
   "proxy": {
     "title": "네트워크 프록시",
@@ -385,6 +389,7 @@
     "proactive": "게임 충돌 시 Lumen 자동 호출",
     "proactiveDescription": "Lumen이 구성되어 있을 때 게임이 비정상 종료되면 충돌 컨텍스트와 함께 자동으로 열고 오류 발생 시 상황별 도움말 바로가기를 표시합니다.",
     "openDialog": "Lumen 열기 (Ctrl+K)",
+    "ready": "준비됨",
     "mcpTitle": "로컬 MCP 서버",
     "mcpDescription": "시작할 때마다 기본적으로 꺼져 있습니다. 127.0.0.1에만 바인딩되며 세션별 Bearer 토큰과 루프백 Host/Origin 검사가 필요합니다.",
     "mcpPort": "MCP 포트(1024–65535)",
