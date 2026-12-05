@@ -32,7 +32,13 @@ async function prepare(page: Page, width = 1440, stress = false, overrides: { la
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
 }
 async function navigate(page: Page, destination: string) {
-  await page.locator(`.vx-floating-nav [data-page="${destination}"]`).click();
+  // beta.5 keeps the five destinations in [data-page]. Downloads and Players
+  // are the queue indicator and the account chip behind them (2.4 lines
+  // 152-154; 4.3 lines 453-454), and expose data-layer instead.
+  const control = destination === "downloads" ? ".vx-topbar__queue"
+    : destination === "accounts" ? ".vx-topbar__account"
+      : `.vx-floating-nav [data-page="${destination}"]`;
+  await page.locator(control).click();
   const stage = page.locator(`[data-page-stage="${destination}"]`);
   await expect(stage).toHaveCSS("opacity", "1");
   await expect.poll(() => stage.evaluate(element => {
@@ -47,30 +53,45 @@ async function openFirstInstance(page: Page) {
 }
 
 for (const width of [1050, 1150, 1440]) {
-  nativeTest(`R2-21 compact cascade ${width}: effective commandbar minimum and detail padding win`, async ({ page }, info) => {
+  nativeTest(`R2-21 compact cascade ${width}: rail, grid and detail padding win`, async ({ page }, info) => {
     await prepare(page, width); await navigate(page, "library");
-    const commandbar = await page.locator(".vx-library-commandbar").evaluate((element, minimum) => {
-      const node = element as HTMLElement, css = getComputedStyle(node);
-      const tracks = css.gridTemplateColumns.split(" ").map(Number.parseFloat);
-      const previous = node.style.width;
-      const extra = [css.paddingLeft, css.paddingRight, css.borderLeftWidth, css.borderRightWidth].reduce((sum, value) => sum + parseFloat(value), 0);
-      // Expose the minimum contract without changing the viewport or product rules.
-      node.style.width = `${minimum + tracks[1] + tracks[2] + parseFloat(css.columnGap) * 2 + extra}px`;
-      try {
-        return { minimum: parseFloat(getComputedStyle(node).gridTemplateColumns),
-          actual: getComputedStyle(node).gridTemplateColumns, viewport: innerWidth,
-          scrollWidth: node.scrollWidth, clientWidth: node.clientWidth };
-      } finally { node.style.width = previous; }
-    }, width <= 1179 ? 170 : 180);
+    const layout = await page.locator(".vx-library-page").evaluate((root) => {
+      const rail = root.querySelector(".vx-library-rail")!.getBoundingClientRect();
+      const pageShell = root.getBoundingClientRect();
+      const grid = root.querySelector(".vx-instance-sheet")!;
+      const cards = [...root.querySelectorAll(".vx-instance-card")];
+      const toolbar = root.querySelector(".vx-library-toolbar")!.getBoundingClientRect();
+      return {
+        rail: rail.width,
+        page: { left: pageShell.left, right: pageShell.right },
+        gridColumns: getComputedStyle(grid).gridTemplateColumns.split(" ").filter(Boolean).length,
+        cardWidths: cards.map((card) => card.getBoundingClientRect().width),
+        cardHeights: cards.map((card) => card.getBoundingClientRect().height),
+        toolbarRight: toolbar.right,
+        viewport: innerWidth,
+        scrollWidth: document.documentElement.scrollWidth,
+      };
+    });
     await openFirstInstance(page);
     const padding = await page.locator(".vx-detail-workspace").evaluate(element => {
       const css = getComputedStyle(element);
       return [css.paddingTop, css.paddingRight, css.paddingBottom, css.paddingLeft].map(Number.parseFloat);
     });
-    await writeFile(info.outputPath("compact-cascade.json"), JSON.stringify({ width, commandbar, padding }, null, 2));
+    await writeFile(info.outputPath("compact-cascade.json"), JSON.stringify({ width, layout, padding }, null, 2));
     await page.screenshot({ path: info.outputPath("compact-detail.png"), scale: "css" });
-    expect.soft(commandbar.minimum).toBeCloseTo(width <= 1179 ? 170 : 180, 1);
-    expect.soft(commandbar.scrollWidth).toBeLessThanOrEqual(commandbar.clientWidth);
+    const columns = width <= 1179 ? 2 : 3;
+    // 2.6 line 174 / Appendix B line 876: page inner 1216 at 1440 and 1002 at
+    // 1050, rail 248 + 24 gap; 3.2 line 247 gives 3 × 304 / 2 × 357 with a
+    // 16 px gap.
+    const content = Math.min(width, 1280) - (width <= 1179 ? 48 : 64);
+    const main = content - 248 - 24;
+    const expectedCardWidth = (main - (columns - 1) * 16) / columns;
+    expect.soft(layout.rail).toBeCloseTo(248, 1);
+    expect.soft(layout.gridColumns).toBe(columns);
+    expect.soft(layout.cardWidths.every(value => Math.abs(value - expectedCardWidth) <= 1)).toBe(true);
+    expect.soft(layout.cardHeights.every(value => Math.abs(value - 172) <= 2)).toBe(true);
+    expect.soft(layout.toolbarRight).toBeLessThanOrEqual(layout.viewport);
+    expect.soft(layout.scrollWidth).toBeLessThanOrEqual(layout.viewport);
     // The cascade RED used the historical 22 / 24,26,28 values. Item 10 then
     // deliberately maps them to the real 24 / 24,24,32 spacing scale.
     expect.soft(padding).toEqual(width <= 1179 ? [24, 24, 24, 24] : [24, 24, 32, 24]);
@@ -151,10 +172,14 @@ nativeTest("R2-14 server entity h2 uses 20px while R2-16 sections use 16px", asy
       const shown = (element: Element) => element.checkVisibility({ opacityProperty: true, visibilityProperty: true })
         && element.getBoundingClientRect().width > 0 && element.getBoundingClientRect().height > 0;
       // The LAN worlds title is a sibling of the saved-server list, so both use
-      // the section level (16px); only the server detail name is an entity.
+      // the section level (16px); the server detail name is an entity (20px).
+      // A global Settings section header is also deliberately 20/28
+      // (LAYOUT-beta5 §3.9 line 383: h2 --type-title), not a 16px section.
       const h2 = [...stage.querySelectorAll("h2")].filter(shown).map(element => ({
         text: element.textContent, size: parseFloat(getComputedStyle(element).fontSize),
-        role: (element.matches(".vx-server-row__copy h2") ? "entity" : "section") as "entity" | "section",
+        role: (element.matches(".vx-server-row__copy h2") ? "entity"
+          : element.matches(".vx-settings-section > header > h2") ? "settings"
+            : "section") as "entity" | "settings" | "section",
       }));
       const large = [...stage.querySelectorAll("*")].filter(element => shown(element)
         && [...element.childNodes].some(node => node.nodeType === Node.TEXT_NODE && node.textContent?.trim())
@@ -174,7 +199,7 @@ nativeTest("R2-14 server entity h2 uses 20px while R2-16 sections use 16px", asy
   for (const row of rows) {
     expect.soft(row.large, `${row.page} 28px text`).toHaveLength(1);
     expect.soft(row.large[0]?.tag, row.page).toBe("H1");
-    for (const heading of row.h2) expect.soft(heading.size, `${row.page}/${heading.text}`).toBe({ entity: 20, section: 16 }[heading.role]);
+    for (const heading of row.h2) expect.soft(heading.size, `${row.page}/${heading.text}`).toBe({ entity: 20, settings: 20, section: 16 }[heading.role]);
     if (row.page === "multiplayer") expect.soft(row.h2.filter(heading => heading.role === "section"), "multiplayer sibling section titles").toHaveLength(2);
   }
   expect(detail.length).toBeGreaterThan(0);
@@ -185,20 +210,30 @@ nativeTest("R2-14 server entity h2 uses 20px while R2-16 sections use 16px", asy
   }
 });
 
-nativeTest("R2-26 unchanged 1920 stress fixture records the full directory-tail budget", async ({ page }, info) => {
+nativeTest("R2-26 the 1920 stress card keeps its PCL line and name inside one card", async ({ page }, info) => {
   await prepare(page, 1920, true); await navigate(page, "library");
-  const result = await page.locator('.vx-instance-card[data-instance-id="long-instance"] .vx-instance-card__path-tail').evaluate(element => ({
-    text: element.textContent, scrollWidth: element.scrollWidth, clientWidth: element.clientWidth,
-    maxWidth: getComputedStyle(element).maxWidth, overflow: getComputedStyle(element).textOverflow,
-    bounds: element.getBoundingClientRect().toJSON(),
-  }));
-  await writeFile(info.outputPath("unmodified-stress-tail.json"), JSON.stringify({ ...result, entireTailVisible: result.scrollWidth <= result.clientWidth }, null, 2));
+  const result = await page.locator('.vx-instance-card[data-instance-id="long-instance"]').evaluate(element => {
+    const name = element.querySelector(".vx-instance-card__name")!;
+    const version = element.querySelector(".vx-instance-card__versionline")!;
+    const date = element.querySelector(".vx-instance-card__date")!;
+    return {
+      card: element.getBoundingClientRect().toJSON(),
+      name: { scrollHeight: name.scrollHeight, clientHeight: name.clientHeight, scrollWidth: name.scrollWidth, clientWidth: name.clientWidth },
+      version: { text: version.textContent, scrollWidth: version.scrollWidth, clientWidth: version.clientWidth },
+      date: { scrollWidth: date.scrollWidth, clientWidth: date.clientWidth, whiteSpace: getComputedStyle(date.querySelector("time")!).whiteSpace },
+      pageScrollWidth: document.documentElement.scrollWidth,
+      viewport: innerWidth,
+    };
+  });
+  await writeFile(info.outputPath("unmodified-stress-tail.json"), JSON.stringify(result, null, 2));
   await page.screenshot({ path: info.outputPath("unmodified-stress-tail.png"), scale: "css" });
-  expect(result.text).toBe("christopher-alexander-montgomery-shared-survival-world-with-a-long-directory-name");
-  // The unchanged stress fixture deliberately exceeds the retained 70% tail
-  // budget. Its measured failure is reported, not disguised with a shorter fixture.
-  expect(result.clientWidth).toBeGreaterThan(0);
-  expect(result.overflow).toBe("ellipsis");
+  expect(result.name.clientHeight).toBeGreaterThan(0);
+  expect(result.name.scrollWidth).toBeLessThanOrEqual(result.name.clientWidth);
+  expect(result.version.text).toContain("1.21.1");
+  expect(result.version.scrollWidth).toBeLessThanOrEqual(result.version.clientWidth);
+  expect(result.date.whiteSpace).toBe("nowrap");
+  expect(result.pageScrollWidth).toBeLessThanOrEqual(result.viewport);
+  expect(Math.abs(result.card.height - 172)).toBeLessThanOrEqual(2);
 });
 
 nativeTest("R2-26 common names fit their actual scroll box without line-clamp hiding overflow", async ({ page }, info) => {

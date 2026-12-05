@@ -95,7 +95,9 @@ describe("Tauri IPC registration contract", () => {
         "set_instance_isolation", "set_active_game_folder", "convert_managed_instance",
       ].map((command): [string, string, boolean] => [command, "launcher-library", true]),
       ["recover_instance_conversion", "launcher-library", false],
-      ["open_game_folder", "launcher-settings", false],
+      ["open_game_folder", "launcher-library", true],
+      ["list_game_folder_counts", "launcher-library", true],
+      ["remove_game_folder_settings", "launcher-library", true],
     ];
     for (const [command, family, rendererCaller] of owners) {
       expect(registered.has(command)).toBe(true);
@@ -184,7 +186,9 @@ describe("Tauri IPC registration contract", () => {
       ["convert_managed_instance", "launcher-library"],
       ["recover_instance_conversion", "launcher-library"],
       ["set_active_game_folder", "launcher-library"],
-      ["open_game_folder", "launcher-settings"],
+      ["open_game_folder", "launcher-library"],
+      ["list_game_folder_counts", "launcher-library"],
+      ["remove_game_folder_settings", "launcher-library"],
     ];
     for (const [command, family] of expected) {
       expect(registered.has(command), command).toBe(true);

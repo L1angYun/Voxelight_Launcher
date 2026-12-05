@@ -560,6 +560,174 @@ fn game_folder_to_open(config: &Config, path: &str) -> Result<PathBuf, String> {
     })
 }
 
+/// One rail row's instance count. Bootstrap only returns the active folder's
+/// instances, so the folder list asks for the numbers it cannot derive.
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GameFolderCount {
+    pub path: String,
+    pub instances: usize,
+}
+
+#[tauri::command]
+pub fn list_game_folder_counts(state: Shared<'_>) -> AppResult<Vec<GameFolderCount>> {
+    list_game_folder_counts_inner(state.inner().as_ref())
+}
+
+pub(crate) fn list_game_folder_counts_inner(
+    state: &LauncherState,
+) -> AppResult<Vec<GameFolderCount>> {
+    let data = state.snapshot()?;
+    let visible = crate::instances::visible_instances(&data);
+    Ok(data
+        .config
+        .game_folders
+        .iter()
+        .map(|folder| {
+            let current = crate::models::same_game_folder_path(
+                &folder.path,
+                &data.config.game_directory,
+            );
+            let instances = visible
+                .iter()
+                .filter(|instance| {
+                    if instance.game_folder.is_empty() {
+                        // A legacy record belongs to the folder that is open.
+                        current
+                    } else {
+                        crate::models::same_game_folder_path(
+                            &instance.game_folder,
+                            &folder.path,
+                        )
+                    }
+                })
+                .count();
+            GameFolderCount {
+                path: folder.path.clone(),
+                instances,
+            }
+        })
+        .collect())
+}
+
+/// Voxelight's own files inside a game folder. Game data, worlds, profiles and
+/// other launchers' files are never in this list.
+const GAME_FOLDER_SETTINGS_FILES: &[&str] = &["icon.png", "icon.jpg", "icon.webp"];
+const GAME_FOLDER_SETTINGS_DIRECTORY: &str = ".voxelight-icon";
+
+/// "Remove Voxelight's settings in this folder" for the Library rail.
+///
+/// Deletes only:
+/// - `versions/<instance>/.voxelight-icon/{icon.png,icon.jpg,icon.webp}` that
+///   Voxelight copied from a modpack;
+/// - the matching custom icon files under the launcher's `instance-icons`
+///   directory;
+/// - the instance records (per-instance settings such as memory, Java, notes,
+///   category and playtime) for that folder in `state.json`.
+///
+/// The folder itself, `versions/`, profiles, worlds, mods, staging and cache
+/// directories are left untouched.
+#[tauri::command]
+pub async fn remove_game_folder_settings(
+    state: Shared<'_>,
+    path: String,
+) -> AppResult<Value> {
+    let state = state.inner().clone();
+    tokio::task::spawn_blocking(move || remove_game_folder_settings_inner(&state, &path))
+        .await
+        .map_err(|error| expected(format!("清理游戏文件夹设置失败：{error}")))?
+        .map_err(expected)
+}
+
+fn remove_game_folder_settings_inner(
+    state: &Arc<LauncherState>,
+    path: &str,
+) -> Result<Value, String> {
+    let snapshot = state.snapshot()?;
+    let folder = snapshot
+        .config
+        .game_folders
+        .iter()
+        .find(|folder| crate::models::same_game_folder_path(&folder.path, path))
+        .ok_or(crate::errors::GAME_FOLDER_NOT_FOUND)?;
+    let path = folder.path.clone();
+    let root = PathBuf::from(&path);
+    if !root.is_absolute() {
+        return Err(crate::errors::GAME_FOLDER_NOT_FOUND.into());
+    }
+    let _guard = state
+        .operation
+        .try_lock()
+        .map_err(|_| "已有安装或启动准备任务运行，请等待完成后清理游戏文件夹设置".to_owned())?;
+
+    let mut deleted = Vec::new();
+    let versions = root.join("versions");
+    if let Ok(entries) = std::fs::read_dir(&versions) {
+        for entry in entries.flatten() {
+            let icon_dir = entry.path().join(GAME_FOLDER_SETTINGS_DIRECTORY);
+            let Ok(metadata) = std::fs::symlink_metadata(&icon_dir) else {
+                continue;
+            };
+            if !metadata.is_dir() || metadata.file_type().is_symlink() {
+                continue;
+            }
+            for name in GAME_FOLDER_SETTINGS_FILES {
+                let icon = icon_dir.join(name);
+                let Ok(file) = std::fs::symlink_metadata(&icon) else {
+                    continue;
+                };
+                if !file.is_file() || file.file_type().is_symlink() {
+                    continue;
+                }
+                std::fs::remove_file(&icon)
+                    .map_err(|error| format!("无法删除 {}：{error}", icon.display()))?;
+                deleted.push(icon.to_string_lossy().into_owned());
+            }
+            // The directory is Voxelight's; remove it only once its known
+            // files are gone and nothing the user put there remains.
+            let _ = std::fs::remove_dir(&icon_dir);
+        }
+    }
+
+    let instances = snapshot
+        .instances
+        .iter()
+        .filter(|instance| {
+            !instance.game_folder.is_empty()
+                && crate::models::same_game_folder_path(&instance.game_folder, &path)
+        })
+        .cloned()
+        .collect::<Vec<_>>();
+    let icon_root = state.data_dir.join("instance-icons");
+    for instance in &instances {
+        let Some(icon) = instance.icon_path.as_deref() else {
+            continue;
+        };
+        let icon = Path::new(icon);
+        if icon.parent() != Some(icon_root.as_path()) {
+            continue;
+        }
+        let Ok(metadata) = std::fs::symlink_metadata(icon) else {
+            continue;
+        };
+        if !metadata.is_file() || metadata.file_type().is_symlink() {
+            continue;
+        }
+        std::fs::remove_file(icon)
+            .map_err(|error| format!("无法删除 {}：{error}", icon.display()))?;
+        deleted.push(icon.to_string_lossy().into_owned());
+    }
+    let removed = instances.len();
+    state.update(|data| {
+        data.instances.retain(|instance| {
+            instance.game_folder.is_empty()
+                || !crate::models::same_game_folder_path(&instance.game_folder, &path)
+        });
+        Ok(())
+    })?;
+    Ok(json!({ "deleted": deleted, "instances": removed }))
+}
+
 #[tauri::command]
 pub async fn detect_java(state: Shared<'_>) -> Result<Vec<JavaRuntime>, String> {
     Ok(minecraft::detect_java(&state.snapshot()?.config, &state.data_dir).await)
@@ -4398,6 +4566,145 @@ mod scoped_settings_save_tests {
         if jar {
             std::fs::write(directory.join(format!("{id}.jar")), b"client jar").unwrap();
         }
+    }
+
+    #[test]
+    fn game_folder_counts_cover_each_folder_and_legacy_records_only_join_the_open_one() {
+        let (holder, root, state) = version_fixture();
+        let second = holder.path().join("second-game");
+        std::fs::create_dir_all(&second).unwrap();
+        write_test_version(&second, "1.20.1", true, json!({
+            "id": "1.20.1", "type": "release", "mainClass": "net.minecraft.client.main.Main"
+        }));
+        state
+            .update(|data| {
+                data.config.game_folders = vec![GameFolder {
+                    path: root.to_string_lossy().into_owned(),
+                    label: String::new(),
+                    active: true,
+                }, GameFolder {
+                    path: second.to_string_lossy().into_owned(),
+                    label: "Second".into(),
+                    active: false,
+                }];
+                Ok(())
+            })
+            .unwrap();
+        crate::instances::sync_version_instances(&state).unwrap();
+        state
+            .update(|data| {
+                data.instances.push(Instance {
+                    id: "legacy-open".into(),
+                    name: "Legacy".into(),
+                    version_id: "1.21.1".into(),
+                    game_directory: root.join("legacy").to_string_lossy().into_owned(),
+                    game_folder: String::new(),
+                    ..Instance::default()
+                });
+                data.instances.push(Instance {
+                    id: "hidden-open".into(),
+                    name: "Hidden".into(),
+                    version_id: "1.21.1".into(),
+                    game_directory: root.join("hidden").to_string_lossy().into_owned(),
+                    game_folder: root.to_string_lossy().into_owned(),
+                    hidden: true,
+                    ..Instance::default()
+                });
+                Ok(())
+            })
+            .unwrap();
+        let counts = list_game_folder_counts_inner(state.as_ref()).unwrap();
+        assert_eq!(counts.len(), 2);
+        assert_eq!(counts[0].path, root.to_string_lossy().as_ref());
+        assert_eq!(counts[0].instances, 2, "the scanned instance plus the legacy one");
+        assert_eq!(counts[1].path, second.to_string_lossy().as_ref());
+        assert_eq!(counts[1].instances, 1);
+    }
+
+    #[test]
+    fn removing_folder_settings_deletes_only_voxelight_files_and_records() {
+        let (holder, root, state) = version_fixture();
+        let second = holder.path().join("second-game");
+        std::fs::create_dir_all(&second).unwrap();
+        write_test_version(&second, "1.20.1", true, json!({
+            "id": "1.20.1", "type": "release", "mainClass": "net.minecraft.client.main.Main"
+        }));
+        state
+            .update(|data| {
+                data.config.game_folders = vec![GameFolder {
+                    path: root.to_string_lossy().into_owned(),
+                    label: String::new(),
+                    active: true,
+                }, GameFolder {
+                    path: second.to_string_lossy().into_owned(),
+                    label: "Second".into(),
+                    active: false,
+                }];
+                Ok(())
+            })
+            .unwrap();
+        crate::instances::sync_version_instances(&state).unwrap();
+        let snapshot = state.snapshot().unwrap();
+        let root_path = root.to_string_lossy().into_owned();
+        let second_path = second.to_string_lossy().into_owned();
+        let open_instance = snapshot
+            .instances
+            .iter()
+            .find(|instance| crate::models::same_game_folder_path(&instance.game_folder, &root_path))
+            .unwrap()
+            .clone();
+        let second_instance = snapshot
+            .instances
+            .iter()
+            .find(|instance| crate::models::same_game_folder_path(&instance.game_folder, &second_path))
+            .unwrap()
+            .clone();
+
+        let pack_icon = root
+            .join("versions/1.21.1")
+            .join(GAME_FOLDER_SETTINGS_DIRECTORY);
+        std::fs::create_dir_all(&pack_icon).unwrap();
+        std::fs::write(pack_icon.join("icon.png"), b"voxelight icon").unwrap();
+        std::fs::write(pack_icon.join("not-ours.txt"), b"user file").unwrap();
+        let profile = root.join("versions/1.21.1/1.21.1.json");
+        assert!(profile.is_file(), "the game profile is not a setting");
+
+        let icons = state.data_dir.join("instance-icons");
+        std::fs::create_dir_all(&icons).unwrap();
+        let custom = icons.join("open.ico");
+        let other_custom = icons.join("second.ico");
+        std::fs::write(&custom, b"open icon").unwrap();
+        std::fs::write(&other_custom, b"second icon").unwrap();
+        state
+            .update(|data| {
+                for instance in &mut data.instances {
+                    instance.icon_path = Some(
+                        (if instance.id == open_instance.id { &custom } else { &other_custom })
+                            .to_string_lossy()
+                            .into_owned(),
+                    );
+                }
+                Ok(())
+            })
+            .unwrap();
+
+        let result = remove_game_folder_settings_inner(&state, &root.to_string_lossy()).unwrap();
+        assert!(result["instances"].as_u64().unwrap_or(0) >= 1);
+        let deleted = result["deleted"].as_array().unwrap();
+        assert!(deleted.iter().any(|path| path.as_str().unwrap().ends_with("icon.png")));
+        assert!(deleted.iter().any(|path| path.as_str().unwrap().ends_with("open.ico")));
+        assert!(!pack_icon.join("icon.png").exists());
+        assert!(pack_icon.join("not-ours.txt").is_file(), "only Voxelight's files are deleted");
+        assert!(profile.is_file());
+        assert!(!custom.exists());
+        assert!(other_custom.is_file(), "another folder's icon is untouched");
+        let snapshot = state.snapshot().unwrap();
+        assert!(snapshot.instances.iter().all(|instance| instance.id != open_instance.id));
+        assert!(snapshot.instances.iter().any(|instance| instance.id == second_instance.id));
+        let error = crate::errors::expected(
+            remove_game_folder_settings_inner(&state, r"Z:\not-configured").unwrap_err(),
+        );
+        assert_eq!(error.code, "gameFolder.notFound");
     }
 
     #[test]

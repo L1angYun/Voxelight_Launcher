@@ -36,6 +36,21 @@ describe("FluidActionTray", () => {
     expect(transforms).toEqual([]);
   });
 
+  it("parks the Library tray at the bottom as one 56 px bar without a slide", () => {
+    const sheet = parse(readFileSync("src/components/ui/fluid-action-tray.css", "utf8"), { from: "fluid-action-tray.css" });
+    const declarations = new Map<string, string>();
+    sheet.walkRules(".vx-fluid-tray--sticky", (rule) => {
+      rule.walkDecls((declaration) => {
+        declarations.set(declaration.prop, declaration.value);
+      });
+    });
+    expect(declarations.get("position")).toBe("sticky");
+    expect(declarations.get("inset-block-end")).toBe("var(--space-4)");
+    expect(declarations.get("min-block-size")).toBe("var(--row-lg)");
+    expect(declarations.get("border-radius")).toBe("var(--radius-md)");
+    expect([...declarations.keys()]).not.toContain("transform");
+  });
+
   it("sums finite positive sizes accurately", () => {
     expect(sumSelectedBytes([{ size: 1024 }, { size: 2048 }, { size: Number.NaN }, { size: -10 }, {}])).toBe(3072);
     expect(sumSelectedBytes([])).toBe(0);

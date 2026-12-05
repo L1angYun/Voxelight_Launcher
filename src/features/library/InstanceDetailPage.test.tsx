@@ -136,14 +136,12 @@ describe("instance detail styles", () => {
 });
 
 describe("library grid styles", () => {
-  it("leaves the hover-only card chevron out of the drill-return reveal", () => {
+  it("leaves the hover-only card menu out of the drill-return reveal", () => {
     const gridCss = read("library-grid.css");
-    // The reveal animates opacity 0 to 1 without a fill; the chevron rests at 0,
-    // so revealing it would flash every card's chevron after leaving a detail.
-    expect(gridCss).toMatch(/\n\s*\.vx-instance-card__open \{[^}]*opacity:\s*0;/);
     const reveal = /\.vx-library-page\[data-drill-return\] :is\(([^)]*)\)\s*\{[^}]*vx-library-content-reveal/.exec(gridCss)?.[1] ?? "";
-    expect(reveal).toContain(".vx-instance-card__information");
-    expect(reveal).not.toContain(".vx-instance-card__open");
+    expect(reveal).toContain(".vx-instance-card__name");
+    expect(reveal).toContain(".vx-instance-card__footer");
+    expect(reveal).not.toContain(".vx-instance-card__more");
   });
 });
 

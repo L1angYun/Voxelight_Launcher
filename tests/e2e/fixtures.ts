@@ -22,6 +22,14 @@ export async function installLauncherFixture(
     instanceIcons?: Record<string, string>;
     /** Extra/alternate game folders; the first active entry becomes `gameDirectory`. */
     gameFolders?: { path: string; label?: string; active?: boolean }[];
+    /** Delay before set_active_game_folder answers, for the folder-switch skeleton. */
+    folderSwitchDelay?: number;
+    /** An active install task in list_download_tasks, so the rail refuses to switch. */
+    gameFolderDownloadActive?: boolean;
+    /** Path returned by the gameDirectory native picker when adding a folder. */
+    chosenGameFolder?: string;
+    /** The cleanup command's answer; a code makes it fail instead. */
+    removeFolderSettings?: { deleted?: string[]; fail?: "gameFolder.notFound" | "config.busy" };
     instanceLoader?: "fabric";
     resourceCreateDelay?: number;
     queuedResourceBehindSameProject?: boolean;
@@ -145,6 +153,9 @@ export async function installLauncherFixture(
       gameFolders[0]?.path ??
       fixtureGameDirectory;
     for (const folder of gameFolders) folder.active = folder.path === activeGameFolder;
+    const sameFolder = (left: string, right: string) =>
+      left.replace(/[\\/]+/g, "/").replace(/\/+$/, "").toLowerCase() ===
+      right.replace(/[\\/]+/g, "/").replace(/\/+$/, "").toLowerCase();
     const config = {
       gameDirectory: activeGameFolder,
       gameFolders,
@@ -505,7 +516,7 @@ export async function installLauncherFixture(
           }
           if (name === "choose_launcher_path") {
             const files: Record<string, string> = {
-              gameDirectory: "C:\\SyntheticFixture\\game", java: "C:\\SyntheticFixture\\java.exe",
+              gameDirectory: options.chosenGameFolder ?? "C:\\SyntheticFixture\\game", java: "C:\\SyntheticFixture\\java.exe",
               instanceIcon: "C:\\SyntheticFixture\\icon.png", skin: "C:\\SyntheticFixture\\skin.png",
               background: "C:\\SyntheticFixture\\background.png", presetRead: "C:\\SyntheticFixture\\preset.json",
               presetWrite: "C:\\SyntheticFixture\\preset.json", localResources: "C:\\SyntheticFixture\\example.jar",
@@ -545,7 +556,9 @@ export async function installLauncherFixture(
               config: { ...config },
               accounts: options.noAccount ? [] : structuredClone(accounts),
               installedVersions: structuredClone(installedVersions),
-              instances: structuredClone(instances),
+              // Bootstrap returns only the current folder's instances, like the backend.
+              instances: structuredClone(instances.filter((instance) =>
+                !instance.gameFolder || sameFolder(instance.gameFolder, config.gameDirectory))),
               capabilities: {},
             };
           if (name === "search_modrinth" || name === "search_curseforge") {
@@ -663,14 +676,48 @@ export async function installLauncherFixture(
           if (name === "install_launcher_update_and_exit") return new Promise(() => {});
           if (name === "cancel_launcher_update") return null;
           if (name === "set_active_game_folder") {
+            if (options.folderSwitchDelay) {
+              await new Promise((resolve) => setTimeout(resolve, options.folderSwitchDelay));
+            }
             const path = String(args?.path ?? "");
-            const folder = config.gameFolders.find((item) =>
-              item.path.replace(/[\\/]+/g, "/").replace(/\/$/, "").toLowerCase() ===
-              path.replace(/[\\/]+/g, "/").replace(/\/$/, "").toLowerCase());
+            const folder = config.gameFolders.find((item) => sameFolder(item.path, path));
             if (!folder) throw { code: "game.folderNotFound", params: {} };
             config.gameDirectory = folder.path;
             for (const item of config.gameFolders) item.active = item === folder;
             return structuredClone(config);
+          }
+          if (name === "list_game_folder_counts") {
+            return config.gameFolders.map((folder) => ({
+              path: folder.path,
+              instances: instances.filter((instance) =>
+                !instance.hidden && instance.folderMissingSince == null && (
+                  instance.gameFolder
+                    ? sameFolder(instance.gameFolder, folder.path)
+                    : sameFolder(config.gameDirectory, folder.path)
+                )).length,
+            }));
+          }
+          if (name === "open_game_folder") return null;
+          if (name === "scan_versions") return structuredClone(installedVersions);
+          if (name === "remove_game_folder_settings") {
+            if (options.removeFolderSettings?.fail) {
+              throw { code: options.removeFolderSettings.fail, params: {} };
+            }
+            const path = String(args?.path ?? "");
+            const before = instances.length;
+            for (let index = instances.length - 1; index >= 0; index--) {
+              if (instances[index].gameFolder && sameFolder(instances[index].gameFolder!, path)) {
+                instances.splice(index, 1);
+              }
+            }
+            return { deleted: options.removeFolderSettings?.deleted ?? [], instances: before - instances.length };
+          }
+          if (name === "remove_instance") {
+            const target = instances.find((item) => item.id === args?.instanceId);
+            if (!target) throw { code: "instance.notFound", params: {} };
+            if (target.kind === "version") target.hidden = true;
+            else instances.splice(instances.indexOf(target), 1);
+            return structuredClone(instances);
           }
           if (name === "suggest_instance_name") {
             const gameVersion = String(args?.gameVersion ?? "1.21.1");
@@ -729,7 +776,8 @@ export async function installLauncherFixture(
             return [] as string[];
           }
           if (name === "list_hidden_instances") {
-            return structuredClone(instances.filter((item) => item.hidden));
+            return structuredClone(instances.filter((item) =>
+              item.hidden && (!item.gameFolder || sameFolder(item.gameFolder, config.gameDirectory))));
           }
           if (name === "restore_instance") {
             const target = instances.find((item) => item.id === args?.instanceId);
@@ -1008,7 +1056,21 @@ export async function installLauncherFixture(
             }
             return taskSnapshot();
           }
-          if (name === "list_download_tasks") return taskSnapshot();
+          if (name === "list_download_tasks") {
+            if (options.gameFolderDownloadActive && !downloadTasks.some((task) => task.id === "fixture-folder-install")) {
+              const time = new Date().toISOString();
+              return {
+                revision: taskRevision,
+                tasks: [...structuredClone(downloadTasks), {
+                  id: "fixture-folder-install", kind: "install", target: "1.21.1",
+                  label: "Minecraft 1.21.1", status: "running", stage: "download",
+                  completed: 3, total: 10, bytesCompleted: 0, bytesTotal: 0, message: "",
+                  createdAt: time, updatedAt: time,
+                }],
+              };
+            }
+            return taskSnapshot();
+          }
           if (name === "retry_failed_downloads") {
             const ids: string[] = [];
             let skipped = 0;

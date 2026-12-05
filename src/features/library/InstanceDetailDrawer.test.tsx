@@ -539,14 +539,22 @@ describe("InstanceDetailDrawer (FX-14)", () => {
     expect(container.querySelector(".vx-detail-page")).toBeNull();
     expect(container.querySelector(".vx-library-page")).not.toBeNull();
 
-    // Compare dialog remains outside the inert library stage and works cleanly.
-    const menu = container.querySelector<HTMLButtonElement>(".vx-library-more")!;
-    vi.spyOn(menu, "getBoundingClientRect").mockReturnValue(new DOMRect(900, 160, 38, 38));
-    await act(async () => menu.click());
-    const compareBtn = [...main.querySelectorAll<HTMLButtonElement>("[role=menuitem]")].find((btn) => btn.textContent?.includes("对比实例"))!;
+    // Compare is the selection tray's 2-3 instance action, never a toolbar
+    // menu item, and its sheet still opens outside the library stage.
+    const selectMode = container.querySelector<HTMLButtonElement>("button[aria-label='选择']")!;
+    await act(async () => selectMode.click());
+    const cards = [...container.querySelectorAll<HTMLButtonElement>(".vx-instance-card__select")];
+    await act(async () => {
+      cards[0].click();
+      cards[1].click();
+    });
+    const compareBtn = [...main.querySelectorAll<HTMLButtonElement>("button")]
+      .find((button) => button.textContent === "比较")!;
+    expect(compareBtn.disabled).toBe(false);
     await act(async () => compareBtn.click());
     const compareDialog = container.querySelector<HTMLDialogElement>(".vx-compare-dialog")!;
     expect(compareDialog.open).toBe(true);
+    expect(compareDialog.querySelectorAll(".vx-compare-chip[aria-pressed='true']")).toHaveLength(2);
     expect(compareDialog.closest("[inert]")).toBeNull();
   });
 

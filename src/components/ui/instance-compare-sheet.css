@@ -104,14 +104,28 @@
   align-items: flex-start;
   justify-content: flex-start;
   gap: var(--space-1);
+  min-inline-size: 0;
+}
+
+.vx-compare-col-icon {
+  display: inline-grid;
+  place-items: center;
+  inline-size: var(--glyph-md);
+  block-size: var(--glyph-md);
+  margin-block-end: var(--space-1);
+  border-radius: var(--radius-sm);
+  background: var(--fill-hover);
+  overflow: hidden;
 }
 
 .vx-compare-col-name {
+  display: block;
+  min-inline-size: 0;
+  max-inline-size: 100%;
   color: var(--text-primary);
   font: var(--type-body-strong);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 .vx-compare-pin {
@@ -137,8 +151,12 @@
 }
 
 .vx-compare-cell[data-diff="true"] .vx-compare-cell__value {
+  padding-inline: var(--space-1);
   border-bottom: 2px dotted var(--accent-indicator);
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
   color: var(--text-primary);
+  font-weight: var(--weight-strong);
 }
 
 .vx-compare-cell[data-baseline="true"] {

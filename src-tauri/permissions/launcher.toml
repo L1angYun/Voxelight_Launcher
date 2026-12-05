@@ -31,7 +31,6 @@ commands.allow = [
   "set_launcher_background",
   "export_launcher_config",
   "import_launcher_config",
-  "open_game_folder",
 ]
 
 [[permission]]
@@ -89,6 +88,9 @@ commands.allow = [
   "restore_instance",
   "set_instance_isolation",
   "set_active_game_folder",
+  "open_game_folder",
+  "list_game_folder_counts",
+  "remove_game_folder_settings",
   "convert_managed_instance",
   "recover_instance_conversion",
   "update_instance",

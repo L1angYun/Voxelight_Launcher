@@ -1,49 +1,83 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent,
+} from "react";
 import { LayoutGroup, usePresence } from "motion/react";
 import { useTranslation } from "react-i18next";
 import {
+  FolderOpen,
   Grid2X2,
   List,
+  ListChecks,
   Plus,
   RotateCcw,
-  Search,
+  SearchX,
   Upload,
 } from "lucide-react";
 import { useLauncher } from "../../app/controller/LauncherProvider";
-import { useViewState } from "../../app/viewState";
 import { useOverture } from "../../visual/overture/OvertureProvider";
 import { command, type Config } from "../../lib/launcher";
-import { gameFolderChoices, instancesInGameFolder, sameGameFolderPath } from "../../lib/gameFolders";
+import { errorText } from "../../lib/formatters";
+import { normalizeError } from "../../lib/errors";
 import type { LauncherImportResult, LauncherSource } from "../../lib/launcherSources";
-import { Button } from "../../components/ui/Button";
+import { Button, IconButton } from "../../components/ui/Button";
 import { useCardGlowContainer } from "../../components/ui/CardGlow";
-import { EmptyState } from "../../components/ui/Feedback";
-import { MenuButton, MenuItem } from "../../components/ui/Menu";
-import { Select } from "../../components/ui/Select";
-import { PageShell, PageHeader } from "../../components/ui/PageShell";
-import { Segmented } from "../../components/ui/Segmented";
-import { SectionPanel } from "../../components/ui/SectionPanel";
+import { useConfirm, type ConfirmOptions } from "../../components/ui/ConfirmDialog";
 import { Dialog } from "../../components/ui/Dialog";
-import { InstanceCompareSheet, type CompareFieldSpec, type CompareInstanceColumn } from "../../components/ui/InstanceCompareSheet";
+import { EmptyState } from "../../components/ui/Feedback";
+import { Field } from "../../components/ui/Field";
+import { FluidActionTray } from "../../components/ui/FluidActionTray";
+import {
+  InstanceCompareSheet,
+  type CompareFieldSpec,
+  type CompareInstanceColumn,
+} from "../../components/ui/InstanceCompareSheet";
+import { MenuButton, MenuItem } from "../../components/ui/Menu";
+import { Notice } from "../../components/ui/Notice";
+import { PageHeader, PageShell } from "../../components/ui/PageShell";
+import { PageToolbar } from "../../components/ui/PageToolbar";
+import { SearchField } from "../../components/ui/SearchField";
+import { SectionHeading } from "../../components/ui/SectionHeading";
+import { SectionPanel } from "../../components/ui/SectionPanel";
+import { Segmented } from "../../components/ui/Segmented";
+import { Select } from "../../components/ui/Select";
+import { useToast } from "../../components/ui/ToastProvider";
+import { Workspace } from "../../components/ui/Workspace";
+import { InstanceIcon } from "../../components/InstanceIcon";
+import { LatticePlaceholder } from "../../visual/lattice/LatticePlaceholder";
 import { formatDate } from "../../i18n/format";
-import { formatPlaytime, loaderText } from "./utils";
+import { ICON } from "../../design/icons";
+import { motionDuration } from "../../design/motion";
+import { useMotionTier } from "../../design/useMotionTier";
+import { cn } from "../../lib/utils";
+import type { Instance } from "../../lib/launcher";
 import { InstanceCard } from "./InstanceCard";
 import { InstanceDetailDrawer } from "./InstanceDetailDrawer";
 import { InstanceDetailPage } from "./InstanceDetailPage";
+import { LibraryRail } from "./LibraryRail";
+import { RunningStrip } from "./RunningStrip";
+import { CreateInstanceDialog } from "./CreateInstanceDialog";
+import { LauncherImportDialog } from "./LauncherSources";
+import { InstanceIdentityProvider } from "./InstanceIdentity";
+import { formatPlaytime, loaderText } from "./utils";
+import {
+  LIBRARY_BATCH,
+  baseGameVersion,
+  folderNameFromPath,
+  requestServerFolderImport,
+  useLibraryInstances,
+  type LibraryFolderRow,
+} from "./useLibraryInstances";
 import { flyDrawerIdentity, readDrawerIdentity, type DrawerIdentity, type DrawerIdentityFlight } from "./drawerIdentityFlight";
 import { createInstanceDiscardGuard } from "./instanceDiscardGuard";
-import { CreateInstanceDialog } from "./CreateInstanceDialog";
-import { LauncherImportDialog, LauncherSourcesEmpty } from "./LauncherSources";
-import { LibraryLaunchStatus } from "./LibraryLaunchStatus";
-import { LatticeFrame } from "../../visual/lattice/LatticeFrame";
-import { InstanceIdentityProvider } from "./InstanceIdentity";
-import { motionDuration } from "../../design/motion";
-import { ICON } from "../../design/icons";
-import { useMotionTier } from "../../design/useMotionTier";
-import type { Instance } from "../../lib/launcher";
 import "./library-grid.css";
-
-const LIBRARY_BATCH = 48;
 
 // The drawer owns one browser-history entry while it is open, so Back closes
 // it. Every opening gets its own session id, unique across Library visits and
@@ -62,10 +96,6 @@ function historyState(): Record<string, unknown> {
   return state && typeof state === "object" ? state as Record<string, unknown> : {};
 }
 
-// Closing from the UI pops the drawer's own entry with history.back(). Until
-// that popstate arrives, a drawer opened in the meantime waits to push its
-// entry, or the pending traversal would close it. The tracker is shared by all
-// Library mounts because the traversal can outlive the page that asked for it.
 const DRAWER_BACK_SETTLE_MS = 500;
 const drawerHistory: {
   pendingBack: { timer: number; push: (() => void) | null } | null;
@@ -97,21 +127,62 @@ function popDrawerEntry() {
   window.history.back();
 }
 
+type AddFolderRequest = { path: string; mode: "new" | "existing"; name: string };
+
+function LibrarySkeleton() {
+  const { t } = useTranslation();
+  return (
+    <div className="vx-library-skeleton" aria-busy="true">
+      <span className="sr-only" role="status">{t("library:loading")}</span>
+      <div className="vx-instance-sheet">
+        {Array.from({ length: 6 }, (_, index) => (
+          <div className="vx-instance-card vx-instance-card--skeleton" key={index} aria-hidden="true">
+            <LatticePlaceholder active rows={1} delayMs={0} minHoldMs={0} />
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export function LibraryPage({
   navResetTick = 0,
   onDownloads,
   detailPresentation = "drawer",
+  detailRequest,
 }: {
   navResetTick?: number;
   onDownloads?: () => void;
   detailPresentation?: "drawer" | "page";
+  detailRequest?: {
+    instanceId: string;
+    tab?: "overview" | "content" | "worlds" | "logs" | "settings";
+    presentation?: "drawer" | "page";
+    requestId: number;
+  };
 }) {
   const { t, i18n } = useTranslation();
+  const toast = useToast();
+  const confirm = useConfirm();
   const { tier } = useMotionTier();
   const contentDuration = motionDuration(tier, "content");
-  const [searching, setSearching] = useState(false);
+  const {
+    data,
+    config,
+    running,
+    reload,
+    selectInstance,
+    launch,
+    preparing,
+    selectedInstance: activeInstance,
+    cancelPreparation,
+    stop,
+    run,
+    saveConfig,
+  } = useLauncher();
   const groupId = useId();
   const rootRef = useRef<HTMLDivElement>(null);
+  const gridRef = useRef<HTMLDivElement>(null);
   const listScroll = useRef(0);
   const openerIdRef = useRef<string | null>(null);
   const drawerSessionRef = useRef<string | null>(null);
@@ -123,30 +194,17 @@ export function LibraryPage({
   const previousDetail = useRef<{ key: string; id: string; fullPage: boolean } | null>(null);
   const previousResetTick = useRef(navResetTick);
   const resetReturn = useRef(false);
-  const {
-    data,
-    config,
-    running,
-    reload,
-    selectInstance,
-    launch,
-    progress,
-    preparing,
-    selectedInstance: activeInstance,
-    cancelPreparation,
-    run,
-    saveConfig,
-  } = useLauncher();
-  const { current: overtureCurrent, play } = useOverture();
-  const [query, setQuery] = useViewState("library.query", "");
-  const [sort, setSort] = useViewState("library.sort", "recent");
-  const [view, setView] = useViewState<"grid" | "list">("library.view", "grid");
-  const [visibleLimit, setVisibleLimit] = useState(LIBRARY_BATCH);
+  const pendingTabRef = useRef<string | null>(null);
+  const pendingFocusRef = useRef<"first" | null>(null);
+  const preparingInstanceId = useRef<string | null>(null);
+  const [preparingName, setPreparingName] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string>();
-  // The recess pivots around the visible centre of the list, measured once
-  // when the drawer opens, so a deeply scrolled list does not slide away.
+  const [forcePage, setForcePage] = useState(false);
   const [recessOrigin, setRecessOrigin] = useState<number | null>(null);
-  // The drawer plays its own exit when the Library page leaves.
+  // The drawer closes with the page (spec §2.6 line 182: page exit 80 ms), so
+  // the close state has to follow the stage's presence, not a local flag.
+  // The same call registers the page as an exit participant; the drawer
+  // releases it once its own exit has finished (see InstanceDetailDrawer).
   const [present, safeToRemove] = usePresence();
   const discardGuard = useMemo(createInstanceDiscardGuard, []);
   const [createOpen, setCreateOpen] = useState(false);
@@ -159,47 +217,37 @@ export function LibraryPage({
   const [hiddenError, setHiddenError] = useState("");
   const [revealListing, setRevealListing] = useState(false);
   const [compareOpen, setCompareOpen] = useState(false);
-  const folders = useMemo(() => gameFolderChoices(config), [config]);
-  const folderInstances = useMemo(
-    () => instancesInGameFolder(data.instances, config.gameDirectory),
-    [config.gameDirectory, data.instances],
-  );
-  const compareFields = useMemo<CompareFieldSpec[]>(() => [
-    { key: "version", label: t("library:compare.fields.version") },
-    { key: "loader", label: t("library:compare.fields.loader") },
-    { key: "playtime", label: t("library:compare.fields.playtime") },
-    { key: "lastPlayed", label: t("library:compare.fields.lastPlayed") },
-    { key: "memory", label: t("library:compare.fields.memory") },
-  ], [t]);
-  const compareColumns = useMemo<CompareInstanceColumn[]>(() => folderInstances.map((instance) => {
-    const playtime = formatPlaytime(instance.totalPlayTime, t);
-    const memory = instance.memoryMode === "auto"
-      ? t("library:compare.memoryAuto")
-      : instance.maxMemoryMb
-        ? `${instance.maxMemoryMb} MB`
-        : t("library:compare.memoryInherit");
-    return {
-      id: instance.id,
-      name: instance.name,
-      values: {
-        version: instance.versionId,
-        loader: loaderText(instance, t),
-        playtime,
-        lastPlayed: instance.lastPlayed
-          ? formatDate(instance.lastPlayed, i18n.language)
-          : t("library:compare.neverPlayed"),
-        memory,
-      },
-    };
-  }), [folderInstances, i18n.language, t]);
-  const selectedInstance = data.instances.find(
-    (instance) => instance.id === selectedId,
-  );
+  const [compareIds, setCompareIds] = useState<string[]>([]);
+  const [addRequest, setAddRequest] = useState<AddFolderRequest | null>(null);
+  const [folderName, setFolderName] = useState("");
+  const [renameTarget, setRenameTarget] = useState<LibraryFolderRow | null>(null);
+  const [renameValue, setRenameValue] = useState("");
+  const [removeTarget, setRemoveTarget] = useState<LibraryFolderRow | null>(null);
+  const [removeCleanup, setRemoveCleanup] = useState(false);
+  const [folderBusy, setFolderBusy] = useState(false);
+  const [pageNow, setPageNow] = useState(() => Date.now());
+  const { current: overtureCurrent, play } = useOverture();
+
+  const model = useLibraryInstances({
+    config,
+    instances: data.instances,
+    running,
+    preparing,
+    activeInstanceId: activeInstance?.id,
+    preparingInstanceId: preparingInstanceId.current,
+    reload,
+    saveConfig,
+  });
+  const {
+    setQuery: modelSetQuery,
+    clearSelection: modelClearSelection,
+    exitSelection: modelExitSelection,
+  } = model;
+  const selectedInstance = data.instances.find((instance) => instance.id === selectedId);
   const detailKey = selectedInstance ? `instance:${selectedInstance.id}` : null;
-  const isFullPageActive = Boolean(selectedInstance && detailPresentation === "page");
+  const isFullPageActive = Boolean(selectedInstance && (forcePage || detailPresentation === "page"));
   const isDrawerActive = Boolean(selectedInstance && !isFullPageActive);
-  // The drill shell is the stable delegation point for both the grid and list
-  // views; disable card glow tracking while the drawer covers the list.
+  const visibleIds = model.visibleInstances.map((instance) => instance.id);
   useCardGlowContainer(rootRef, tier === "full" && !isDrawerActive && !isFullPageActive);
 
   const pushDrawerHistory = useCallback((instanceId: string) => {
@@ -220,7 +268,6 @@ export function LibraryPage({
       else push();
       return;
     }
-    // Switching replaces the entry; a push that still waits reads the latest id.
     if (historyState().vxDrawerSession !== session) return;
     window.history.replaceState(
       { ...historyState(), vxLibraryDrawer: instanceId, vxDrawerSession: session } satisfies DrawerHistoryState,
@@ -228,8 +275,6 @@ export function LibraryPage({
     );
   }, []);
 
-  // Closing from the UI removes the drawer's entry instead of leaving a dead
-  // one behind, so a later Back press does what the user expects.
   const releaseDrawerHistory = useCallback(() => {
     if (typeof window === "undefined") return;
     const session = drawerSessionRef.current;
@@ -244,7 +289,8 @@ export function LibraryPage({
     if (typeof globalThis.CSS?.escape === "function") {
       return root?.querySelector<HTMLElement>(`.vx-instance-card[data-instance-id="${CSS.escape(id)}"]`);
     }
-    return [...(root?.querySelectorAll<HTMLElement>(".vx-instance-card") ?? [])].find((card) => card.dataset.instanceId === id);
+    return [...(root?.querySelectorAll<HTMLElement>(".vx-instance-card") ?? [])]
+      .find((card) => card.dataset.instanceId === id);
   }, []);
 
   const cancelIdentityFlight = useCallback(() => {
@@ -259,7 +305,6 @@ export function LibraryPage({
     const origin = flightOriginRef.current;
     flightOriginRef.current = undefined;
     if (!host || !layer || !origin || tier !== "full") return;
-    // The first layout already includes the drawer's starting translation.
     const shift = drawer.getBoundingClientRect().right - host.getBoundingClientRect().right;
     const target = readDrawerIdentity(drawer.querySelector<HTMLElement>(".vx-detail-header__identity"), "header",
       ({ x, y, width, height }) => ({ x: x - shift, y, width, height }));
@@ -287,11 +332,11 @@ export function LibraryPage({
     setRecessOrigin(Math.round((viewport.top + main.clientHeight / 2 - box.top) / (scale || 1)));
   }, []);
 
-  const openDetail = useCallback((id: string) => {
+  const openDetail = useCallback((id: string, page = forcePage) => {
     if (!detailKey) {
       listScroll.current = rootRef.current?.closest("main")?.scrollTop ?? 0;
       openerIdRef.current = id;
-      if (detailPresentation !== "page") {
+      if (!page && detailPresentation !== "page") {
         cancelIdentityFlight();
         if (tier === "full" && typeof Element.prototype.animate === "function") {
           flightOriginRef.current = readDrawerIdentity(findCard(id), "card");
@@ -301,10 +346,8 @@ export function LibraryPage({
     }
     resetReturn.current = false;
     setSelectedId(id);
-    if (detailPresentation !== "page") {
-      pushDrawerHistory(id);
-    }
-  }, [cancelIdentityFlight, detailKey, detailPresentation, findCard, measureRecessOrigin, pushDrawerHistory, tier]);
+    if (!page && detailPresentation !== "page") pushDrawerHistory(id);
+  }, [cancelIdentityFlight, detailKey, detailPresentation, findCard, forcePage, measureRecessOrigin, pushDrawerHistory, tier]);
 
   const switchDrawerInstance = useCallback((id: string) => {
     cancelIdentityFlight();
@@ -323,6 +366,7 @@ export function LibraryPage({
     flightOriginRef.current = origin;
     releaseDrawerHistory();
     setSelectedId(undefined);
+    setForcePage(false);
   }, [cancelIdentityFlight, releaseDrawerHistory, tier]);
 
   useEffect(() => {
@@ -333,8 +377,6 @@ export function LibraryPage({
       const state = event.state as DrawerHistoryState | null;
       if (session === null || state?.vxDrawerSession === session) return;
       if (discardGuard.isDirty() || pendingBackConfirmRef.current === session) {
-        // Back has already traversed. Recreate this same session entry before
-        // presenting the confirmation, including on repeated Back presses.
         window.history.pushState({
           ...historyState(), vxLibraryDrawer: drawerInstanceRef.current ?? undefined, vxDrawerSession: session,
         } satisfies DrawerHistoryState, "");
@@ -363,8 +405,11 @@ export function LibraryPage({
       resetReturn.current = true;
       releaseDrawerHistory();
       setSelectedId(undefined);
+      setForcePage(false);
       if (detailKey) return;
-      setVisibleLimit(LIBRARY_BATCH);
+      modelSetQuery("");
+      modelClearSelection();
+      modelExitSelection();
     }
 
     const previous = previousDetail.current;
@@ -384,8 +429,6 @@ export function LibraryPage({
     if (!previous) return;
     previousDetail.current = null;
     releaseDrawerHistory();
-    // An external reload can remove the resolved instance without changing the
-    // selected ID. Clear it so a later reload cannot reopen a stale detail.
     if (selectedId !== undefined) setSelectedId(undefined);
 
     const targetId = openerIdRef.current ?? previous.id;
@@ -412,8 +455,6 @@ export function LibraryPage({
       const style = getComputedStyle(stage);
       const [pivotX, pivotY] = style.transformOrigin.split(" ").map(Number.parseFloat);
       const scale = style.transform === "none" ? 1 : new DOMMatrixReadOnly(style.transform).a;
-      // Restore the list scroll first, then undo the recess scale to find
-      // the exact card position once the return transition is complete.
       const destination = readDrawerIdentity(findCard(previous.id), "card", ({ x, y, width, height }) => ({
         x: box.x + (x - box.x) / scale - pivotX * (1 - scale),
         y: box.y + (y - box.y) / scale - pivotY * (1 - scale),
@@ -424,33 +465,13 @@ export function LibraryPage({
       }
     }
     if (previous.fullPage) setRevealListing(contentDuration > 0);
-  }, [clearFlight, contentDuration, detailKey, findCard, isFullPageActive, navResetTick, pushDrawerHistory, releaseDrawerHistory, selectedId, selectedInstance]);
+  }, [
+    clearFlight, contentDuration, detailKey, findCard, isFullPageActive, modelClearSelection,
+    modelExitSelection, modelSetQuery, navResetTick, pushDrawerHistory, releaseDrawerHistory,
+    selectedId, selectedInstance,
+  ]);
 
-  const instances = useMemo(() => {
-    const normalized = query.trim().toLowerCase();
-    const filtered = folderInstances.filter(
-      (instance) =>
-        !normalized ||
-        [
-          instance.name,
-          instance.versionId,
-          instance.loader,
-          instance.category,
-        ].some((value) => value.toLowerCase().includes(normalized)),
-    );
-    return [...filtered].sort((a, b) => {
-      if (sort === "name") return a.name.localeCompare(b.name);
-      if (sort === "version") return a.versionId.localeCompare(b.versionId);
-      return (b.lastPlayed ?? b.createdAt).localeCompare(
-        a.lastPlayed ?? a.createdAt,
-      );
-    });
-  }, [folderInstances, query, sort]);
-  const remainingCount = Math.max(0, instances.length - visibleLimit);
-  const hasInstances = folderInstances.length > 0;
-
-  // The background marks the card the drawer shows and follows ArrowUp and
-  // ArrowDown, so the recessed list visibly tracks the switch.
+  // Keep the background marks in step with ArrowUp and ArrowDown in the drawer.
   const drawerCardId = isDrawerActive ? selectedId ?? null : null;
   useLayoutEffect(() => {
     const previousId = previousDrawerIdRef.current;
@@ -475,21 +496,170 @@ export function LibraryPage({
       }
     }
     return () => card.removeAttribute("data-drawer-current");
-  }, [drawerCardId, findCard, instances, measureRecessOrigin, view, visibleLimit]);
+  }, [drawerCardId, findCard, measureRecessOrigin, model.visibleInstances, model.view]);
+
+  // An explicit instance intent (bar anchor, palette, Settings override) opens
+  // the drawer or full page and its requested tab without changing the drawer's
+  // own history contract.
+  const handledIntent = useRef(0);
+  useEffect(() => {
+    if (!detailRequest || detailRequest.requestId === handledIntent.current) return;
+    handledIntent.current = detailRequest.requestId;
+    const page = detailRequest.presentation === "page" || detailPresentation === "page";
+    setForcePage(page);
+    openDetail(detailRequest.instanceId, page);
+    pendingTabRef.current = detailRequest.tab ?? null;
+  }, [detailPresentation, detailRequest, openDetail]);
+
+  useLayoutEffect(() => {
+    if (!pendingTabRef.current || !isDrawerActive) return;
+    const tabName = pendingTabRef.current;
+    let frame = 0;
+    const tryFocus = () => {
+      const tab = rootRef.current?.querySelector<HTMLElement>(`[role="tab"][data-tab="${tabName}"]`);
+      if (tab) {
+        pendingTabRef.current = null;
+        tab.click();
+        return;
+      }
+      frame = requestAnimationFrame(tryFocus);
+    };
+    frame = requestAnimationFrame(tryFocus);
+    return () => cancelAnimationFrame(frame);
+  }, [detailKey, detailRequest?.requestId, isDrawerActive]);
+
+  // After a batch action the tray leaves and focus goes to the first remaining
+  // card, or the page heading when the folder is empty.
+  useLayoutEffect(() => {
+    if (pendingFocusRef.current === null) return;
+    pendingFocusRef.current = null;
+    const root = rootRef.current;
+    const card = root?.querySelector<HTMLElement>(".vx-instance-card__select");
+    const heading = root?.querySelector<HTMLElement>(".vx-library-page h1");
+    (card ?? heading)?.focus({ preventScroll: true });
+  }, [model.visibleInstances, model.selectionMode]);
+
+  useEffect(() => {
+    if (!model.strip || model.strip.kind !== "running") return;
+    const timer = window.setInterval(() => setPageNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [model.strip?.kind, model.strip?.startedAt]);
 
   async function launchInstance(instance: Instance) {
     selectInstance(instance.id);
-    await launch(instance.id);
+    preparingInstanceId.current = instance.id;
+    setPreparingName(instance.name);
+    try {
+      await launch(instance.id);
+    } finally {
+      preparingInstanceId.current = null;
+      setPreparingName(null);
+    }
   }
 
-  async function switchGameFolder(path: string) {
-    if (sameGameFolderPath(path, config.gameDirectory)) return;
-    await run("folder.switch", async () => {
-      await command<Config>("set_active_game_folder", { path });
+  function activateInstance(instance: Instance, index: number, event: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean }) {
+    if (model.selectionMode || event.ctrlKey || event.metaKey || event.shiftKey) {
+      model.toggleSelected(instance.id, index, event.shiftKey);
+      return;
+    }
+    openDetail(instance.id);
+  }
+
+  function openInstanceAtTab(instance: Instance | undefined, tab: string) {
+    if (!instance) return;
+    openDetail(instance.id);
+    pendingTabRef.current = tab;
+  }
+
+  function onGridKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.defaultPrevented) return;
+    if (event.target instanceof Element
+      && event.target.closest("input, textarea, select, [contenteditable='true'], dialog[open]")) return;
+    if (event.key === "Escape" && model.selectionMode) {
+      event.preventDefault();
+      if (model.selectedCount > 0) model.clearSelection();
+      else model.exitSelection();
+      return;
+    }
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "a" && model.selectionMode) {
+      event.preventDefault();
+      model.selectAllVisible();
+      return;
+    }
+    const target = event.target instanceof HTMLElement
+      ? event.target.closest<HTMLButtonElement>(".vx-instance-card__select")
+      : null;
+    if (!target) return;
+    const id = target.closest<HTMLElement>("[data-instance-id]")?.dataset.instanceId;
+    const index = id ? visibleIds.indexOf(id) : -1;
+    if (index < 0) return;
+    if (event.key === " " && model.selectionMode) {
+      event.preventDefault();
+      model.toggleSelected(id!, index);
+      return;
+    }
+    if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) return;
+    event.preventDefault();
+    const grid = gridRef.current?.querySelector<HTMLElement>(".vx-instance-sheet");
+    const columns = grid
+      ? Math.max(1, getComputedStyle(grid).gridTemplateColumns.split(" ").filter(Boolean).length)
+      : 1;
+    const next = event.key === "Home" ? 0
+      : event.key === "End" ? visibleIds.length - 1
+        : event.key === "ArrowLeft" ? Math.max(0, index - 1)
+          : event.key === "ArrowRight" ? Math.min(visibleIds.length - 1, index + 1)
+            : event.key === "ArrowUp" ? Math.max(0, index - columns)
+              : Math.min(visibleIds.length - 1, index + (model.view === "list" ? 1 : columns));
+    const nextId = visibleIds[next];
+    if (!nextId) return;
+    findCard(nextId)?.querySelector<HTMLElement>(".vx-instance-card__select")?.focus();
+  }
+
+  async function afterBatchAction(action: () => Promise<boolean>) {
+    const ok = await action();
+    if (!ok) return;
+    try {
       await reload();
-      releaseDrawerHistory();
-      setSelectedId(undefined);
-      setVisibleLimit(LIBRARY_BATCH);
+    } catch (cause) {
+      const normalized = normalizeError(cause);
+      toast.notify({ message: errorText(normalized.code, t, normalized.params), kind: "error" });
+    }
+    model.exitSelection();
+    pendingFocusRef.current = "first";
+  }
+
+  async function hideSelected() {
+    if (model.selectedCount === 0) return;
+    const ids = model.selectedInstances.map((instance) => instance.id);
+    await afterBatchAction(async () => {
+      const result = await run("instance.hide", async () => {
+        for (const id of ids) await command("remove_instance", { instanceId: id });
+        return true;
+      });
+      return result === true;
+    });
+  }
+
+  async function recycleSelected() {
+    if (model.selectedCount === 0) return;
+    const count = model.selectedCount;
+    const options: ConfirmOptions = {
+      title: t("library:recycleTitle", { count }),
+      message: t("library:deleteRecycleHint"),
+      confirmLabel: t("library:recycle"),
+      cancelLabel: t("common:actions.cancel"),
+      tone: "danger",
+    };
+    if (!(await confirm(options.message, options))) return;
+    const ids = model.selectedInstances.map((instance) => instance.id);
+    await afterBatchAction(async () => {
+      const result = await run("instance.delete", async () => {
+        for (const id of ids) {
+          await command("delete_instance", { instanceId: id, confirmed: true, permanent: false });
+        }
+        return true;
+      });
+      return result === true;
     });
   }
 
@@ -499,20 +669,28 @@ export function LibraryPage({
       setHiddenInstances(await command<Instance[]>("list_hidden_instances"));
       setHiddenOpen(true);
     } catch (cause) {
-      setHiddenError(cause instanceof Error ? cause.message : String(cause));
+      const normalized = normalizeError(cause);
+      setHiddenError(errorText(normalized.code, t, normalized.params));
     }
   }
 
   async function restoreHidden(instance: Instance) {
-    await run("instance.restore", async () => {
+    const result = await run("instance.restore", async () => {
       await command("restore_instance", { instanceId: instance.id });
       await reload();
       setHiddenInstances((list) => list.filter((item) => item.id !== instance.id));
+      return true;
     });
+    if (result) setHiddenOpen(true);
   }
 
   async function installed(versionId: string, instanceId?: string) {
-    await reload();
+    try {
+      await reload();
+    } catch (cause) {
+      const normalized = normalizeError(cause);
+      toast.notify({ message: errorText(normalized.code, t, normalized.params), kind: "error" });
+    }
     if (instanceId) {
       selectInstance(instanceId);
       openDetail(instanceId);
@@ -527,38 +705,18 @@ export function LibraryPage({
   }
 
   async function addGameFolder(source: LauncherSource, activate = false): Promise<boolean> {
-    // Already in use: no save is needed, and the dialog may close.
-    if (sameGameFolderPath(source.path, config.gameDirectory)) return true;
-    // The save itself is the success point: once the folder is in the saved
-    // config, a later activate or reload failure still closes the dialog (the
-    // failure is reported as usual), because the folder is already listed.
-    let folderSaved = false;
-    const saved = await run("folder.add", async () => {
-      const current = config.gameFolders.length
-        ? config.gameFolders
-        : [{ path: config.gameDirectory, label: "", active: true }];
-      if (current.some((folder) => sameGameFolderPath(folder.path, source.path))) return true;
-      await saveConfig(
-        { ...config, gameFolders: [...current, { path: source.path, label: "", active: false }] },
-        { preserveAppearance: true },
-      );
-      folderSaved = true;
-      if (activate) {
-        // From the empty Library the current folder has no instances. Make the
-        // folder the user just added active so its instances appear instead of
-        // leaving the same empty state on screen.
-        await command<Config>("set_active_game_folder", { path: source.path });
-      }
-      await reload();
-      return true;
-    });
-    // `run` reports a failed save (including a cancelled native confirmation)
-    // as undefined. The dialog must stay open so the user can retry.
-    return saved === true || folderSaved;
+    const saved = await model.addFolder(source.path, source.label || folderNameFromPath(source.path));
+    if (saved && activate) await model.switchFolder(source.path);
+    return saved;
   }
 
   async function imported(result: LauncherImportResult) {
-    await reload();
+    try {
+      await reload();
+    } catch (cause) {
+      const normalized = normalizeError(cause);
+      toast.notify({ message: errorText(normalized.code, t, normalized.params), kind: "error" });
+    }
     selectInstance(result.instance.id);
     play({ id: `instance-imported-${result.instance.id}`, kind: "instance-installed", targetId: result.instance.id });
     if (result.warnings.length === 0) {
@@ -566,8 +724,6 @@ export function LibraryPage({
       openDetail(result.instance.id);
       return;
     }
-    // Keep the result view open: it is the only place the skipped links or
-    // unsupported loader components are explained.
     setPendingImport(result);
   }
 
@@ -580,300 +736,666 @@ export function LibraryPage({
     if (result) openDetail(result.instance.id);
   }
 
-  const runningInstanceIds = useMemo(
-    () => new Set(running.map((game) => game.instanceId).filter((id): id is string => Boolean(id))),
-    [running],
-  );
-  // ArrowUp/ArrowDown in the drawer change only the drawer's instance. The card
-  // sheet does not depend on it, so it stays the same element and React skips
-  // re-rendering every card (and its icon tiles) behind the drawer per switch.
-  const openDetailRef = useRef(openDetail);
-  openDetailRef.current = openDetail;
-  const launchInstanceRef = useRef(launchInstance);
-  launchInstanceRef.current = launchInstance;
-  const activeInstanceId = activeInstance?.id;
-  const instanceSheet = useMemo(() => (
-    <div className={`vx-instance-sheet vx-instance-sheet--${view}`}>
-      {instances.slice(0, visibleLimit).map((instance) => (
-        <InstanceCard
-          key={instance.id}
-          instance={instance}
-          layoutOrder={tier === "full" && instances.length <= 40 && !searching ? `${sort}:${view}` : undefined}
-          selected={instance.id === activeInstanceId}
-          running={runningInstanceIds.has(instance.id)}
-          crystallizing={overtureCurrent?.kind === "instance-installed" && overtureCurrent.targetId === instance.id}
-          onOpen={() => openDetailRef.current(instance.id)}
-          onLaunch={() => void launchInstanceRef.current(instance)}
-        />
-      ))}
-    </div>
-  ), [activeInstanceId, instances, overtureCurrent, runningInstanceIds, searching, sort, tier, view, visibleLimit]);
-  const launchStatus = (
-    <LibraryLaunchStatus
-      preparing={preparing}
-      progress={progress}
-      onCancel={cancelPreparation}
-    />
-  );
-  const content = isFullPageActive && selectedInstance ? (
-    <InstanceDetailPage key={detailKey} instance={selectedInstance}
-      running={runningInstanceIds.has(selectedInstance.id)}
-      onBack={closeDetail}
-      onChanged={reload} onLaunch={() => void launchInstance(selectedInstance)} />
-  ) : (<>
-    {/* The listing itself is the recessed stage behind the drawer: inert and
-        scaled back. Its dialogs stay inside it, as before, and are only ever
-        open while the drawer is closed. */}
-    <PageShell className="vx-library-page vx-library-stage" data-drill-return={revealListing && contentDuration > 0 ? "" : undefined}
-      data-drawer-recessed={isDrawerActive ? "true" : undefined}
-      data-library-view={view}
-      inert={isDrawerActive || undefined}
-      style={recessOrigin === null ? undefined : { "--vx-recess-origin": `${recessOrigin}px` } as CSSProperties}
-      onAnimationEnd={(event) => { if (event.animationName === "vx-library-content-reveal") setRevealListing(false); }}>
-      <PageHeader title={t("library:title")}
-        description={t("library:subtitle", { count: folderInstances.length })} />
-      <div className="vx-library-commandbar" data-empty={hasInstances ? undefined : ""}>
-        {folders.length > 1 ? (
-          <Select
-            className="vx-library-folder-select"
-            aria-label={t("library:gameFolder")}
-            value={folders.find((folder) => sameGameFolderPath(folder.path, config.gameDirectory))?.path ?? folders[0]?.path}
-            onChange={(path) => void switchGameFolder(path)}
-            options={folders.map((folder) => ({
-              value: folder.path,
-              label: folder.label,
-              metadata: folder.label === folder.path ? undefined : folder.path,
-            }))}
+  async function chooseFolder(mode: "new" | "existing") {
+    try {
+      const picked = await command<string[] | null>("choose_launcher_path", {
+        purpose: "gameDirectory",
+        suggestedName: undefined,
+      });
+      const path = Array.isArray(picked) ? picked[0] : undefined;
+      if (!path) return;
+      setAddRequest({ path, mode, name: folderNameFromPath(path) });
+      setFolderName(folderNameFromPath(path));
+    } catch (cause) {
+      const normalized = normalizeError(cause);
+      toast.notify({ message: errorText(normalized.code, t, normalized.params), kind: "error" });
+    }
+  }
+
+  function addFolder(mode: "new" | "existing") {
+    void chooseFolder(mode);
+  }
+
+  async function submitAddFolder() {
+    if (!addRequest || !folderName.trim()) return;
+    setFolderBusy(true);
+    const ok = await model.addFolder(addRequest.path, folderName.trim());
+    setFolderBusy(false);
+    if (ok) setAddRequest(null);
+  }
+
+  async function submitRename() {
+    if (!renameTarget || !renameValue.trim()) return;
+    setFolderBusy(true);
+    const ok = await model.renameFolder(renameTarget.path, renameValue.trim());
+    setFolderBusy(false);
+    if (ok) setRenameTarget(null);
+  }
+
+  async function submitRemove() {
+    if (!removeTarget) return;
+    setFolderBusy(true);
+    const ok = await model.removeFolder(removeTarget.path, removeCleanup);
+    setFolderBusy(false);
+    if (ok) setRemoveTarget(null);
+  }
+
+  const compareFields = useMemo<CompareFieldSpec[]>(() => [
+    { key: "version", label: t("library:compare.fields.version") },
+    { key: "loader", label: t("library:compare.fields.loader") },
+    { key: "playtime", label: t("library:compare.fields.playtime") },
+    { key: "lastPlayed", label: t("library:compare.fields.lastPlayed") },
+    { key: "memory", label: t("library:compare.fields.memory") },
+  ], [t]);
+  const compareColumns = useMemo<CompareInstanceColumn[]>(() => model.folderInstances.map((instance) => {
+    const memory = instance.memoryMode === "auto"
+      ? t("library:compare.memoryAuto")
+      : instance.maxMemoryMb
+        ? `${instance.maxMemoryMb} MB`
+        : t("library:compare.memoryInherit");
+    return {
+      id: instance.id,
+      name: instance.name,
+      icon: <InstanceIcon instance={instance} />,
+      values: {
+        version: `${baseGameVersion(instance)} ${loaderText(instance, t)}`,
+        loader: loaderText(instance, t),
+        playtime: formatPlaytime(instance.totalPlayTime, t),
+        lastPlayed: instance.lastPlayed
+          ? formatDate(instance.lastPlayed, i18n.language)
+          : t("library:compare.neverPlayed"),
+        memory,
+      },
+    };
+  }), [i18n.language, model.folderInstances, t]);
+
+  const summary = t("library:summary", {
+    folder: model.folders.find((folder) => folder.current)?.name
+      ?? (config.gameDirectory || t("library:folders")),
+    count: model.totalCount,
+    running: model.runningCount,
+  });
+  const folderNamePlaceholder = t("library:folderName.placeholder");
+  const headingId = useId();
+
+  const cardNode = (instance: Instance) => {
+    const index = visibleIds.indexOf(instance.id);
+    const runningGame = running.find((game) => game.instanceId === instance.id);
+    return (
+      <InstanceCard
+        key={instance.id}
+        instance={instance}
+        view={model.view}
+        current={instance.id === activeInstance?.id}
+        running={Boolean(runningGame)}
+        preparing={preparing && preparingInstanceId.current === instance.id}
+        runningStartedAt={runningGame?.startedAt}
+        now={pageNow}
+        checked={model.selectedIds.has(instance.id)}
+        selectionMode={model.selectionMode}
+        crystallizing={overtureCurrent?.kind === "instance-installed" && overtureCurrent.targetId === instance.id}
+        layoutOrder={tier === "full" && model.visibleInstances.length <= 40 ? `${model.sort}:${model.view}:${model.groupBy}` : undefined}
+        onOpen={() => openDetail(instance.id)}
+        onLaunch={() => void launchInstance(instance)}
+        onStop={() => void stop(instance.id)}
+        onCancel={() => void cancelPreparation()}
+        onLogs={() => openInstanceAtTab(instance, "logs")}
+        onOpenFolder={() => void model.openFolder(instance.gameFolder || config.gameDirectory)}
+        onHide={() => void afterBatchAction(async () => {
+          const result = await run("instance.hide", async () => {
+            await command("remove_instance", { instanceId: instance.id });
+            return true;
+          });
+          return result === true;
+        })}
+        onRecycle={() => {
+          const options: ConfirmOptions = {
+            title: t("library:recycleTitle", { count: 1 }),
+            message: t("library:deleteRecycleHint"),
+            confirmLabel: t("library:recycle"),
+            cancelLabel: t("common:actions.cancel"),
+            tone: "danger",
+          };
+          void confirm(options.message, options).then((allowed) => {
+            if (!allowed) return;
+            void afterBatchAction(async () => {
+              const result = await run("instance.delete", async () => {
+                await command("delete_instance", { instanceId: instance.id, confirmed: true, permanent: false });
+                return true;
+              });
+              return result === true;
+            });
+          });
+        }}
+        onActivate={(event) => activateInstance(instance, index, event)}
+        onToggle={() => model.toggleSelected(instance.id, index)}
+      />
+    );
+  };
+
+  const listing = (
+    <div className="vx-library-content" data-view={model.view}>
+      {model.busyPath ? <LibrarySkeleton /> : !model.totalCount ? (
+        <div className="vx-panel vx-library-empty-panel">
+          <EmptyState
+            graphic="blueprint"
+            title={t("library:emptyFolder")}
+            description={t("library:emptyBody")}
+            action={
+              <div className="vx-library-empty-actions">
+                <Button
+                  variant="primary"
+                  icon={<Plus size={ICON.md} />}
+                  onClick={() => setCreateOpen(true)}
+                >
+                  {t("library:createInstance")}
+                </Button>
+                <Button variant="secondary" icon={<Upload size={ICON.md} />} onClick={() => setImportOpen(true)}>
+                  {t("library:importPack")}
+                </Button>
+                <Button variant="ghost" onClick={() => setLauncherOpen(true)}>
+                  {t("library:addOrImport.importLauncher")}
+                </Button>
+              </div>
+            }
           />
-        ) : null}
-        {hasInstances ? <label className="vx-search">
-          <Search size={ICON.md} aria-hidden="true" />
-          <input
-            type="search"
-            aria-label={t("library:search")}
-            value={query}
-            onFocus={() => setSearching(true)}
-            onBlur={() => setSearching(false)}
-            onChange={(event) => { setQuery(event.target.value); setVisibleLimit(LIBRARY_BATCH); }}
-            placeholder={t("library:searchPlaceholder")}
-          />
-        </label> : null}
-        <div className="vx-library-commandbar__tools">
-          {hasInstances ? <>
-          <Select
-            className="vx-library-sort-select"
-            aria-label={t("library:sort")}
-            value={sort}
-            onChange={(value) => { setSort(value); setVisibleLimit(LIBRARY_BATCH); }}
-            options={[
-              { value: "recent", label: t("library:sortRecent") },
-              { value: "name", label: t("library:sortName") },
-              { value: "version", label: t("library:sortVersion") },
-            ]}
-          />
-          <Segmented className="vx-library-view" semantic="toggle" label={t("library:viewLabel")} value={view} onChange={setView}
-            options={[{value:"grid",label:<span className="sr-only">{t("library:gridView")}</span>,icon:<Grid2X2 size={ICON.md} />},
-              {value:"list",label:<span className="sr-only">{t("library:listView")}</span>,icon:<List size={ICON.md} />}]} />
-          </> : null}
-          <MenuButton className="vx-library-more" minimumWidth={224} label={t("library:moreActions")}>
-            <MenuItem onSelect={() => void openHidden()}>{t("library:showHiddenInstances")}</MenuItem>
-            {folderInstances.length >= 2 ? <MenuItem onSelect={() => setCompareOpen(true)}>{t("library:compare.action")}</MenuItem> : null}
-          </MenuButton>
-          {hiddenError ? <span role="alert">{hiddenError}</span> : null}
         </div>
-        <div className="vx-library-commandbar__actions">
-          <Button
-            variant="secondary"
-            size="md"
-            icon={<Upload size={ICON.md} />}
-            onClick={() => setImportOpen(true)}
-          >
-            {t("library:importPack")}
-          </Button>
-          <Button
-            variant="primary"
-            size="md"
-            icon={<Plus size={ICON.md} />}
-            onClick={() => setCreateOpen(true)}
-          >
-            {t("library:createInstance")}
-          </Button>
-        </div>
-      </div>
-      <SectionPanel selectionKey={view}>
-      {!hasInstances ? (
-        <>
-          <div className="vx-instance-sheet vx-instance-sheet--create">
-            <CreateInstanceTile onCreate={() => setCreateOpen(true)} />
-          </div>
-          <LauncherSourcesEmpty
-            onAddGameFolder={(source) => addGameFolder(source, true)}
-            onOpenDialog={(source) => {
-              setLauncherSource(source ?? null);
-              setPendingImport(null);
-              setLauncherOpen(true);
-            }}
+      ) : model.filteredCount === 0 ? (
+        <div className="vx-library-no-results">
+          <EmptyState
+            variant="inline"
+            icon={<SearchX size={ICON.lg} />}
+            title={model.query.trim()
+              ? t("library:noSearchResults", { query: model.query.trim() })
+              : t("library:noFilterResults")}
+            description={t("library:noSearchDescription")}
+            action={
+              <Button
+                variant="secondary"
+                size="md"
+                onClick={() => {
+                  model.setQuery("");
+                  model.setFilter("all");
+                }}
+              >
+                {t("library:clearSearch")}
+              </Button>
+            }
           />
-        </>
-      ) : instances.length ? (
-        instanceSheet
+        </div>
       ) : (
-        <EmptyState
-          className="vx-library-empty"
-          graphic="blueprint"
-          title={t("library:noSearchResults")}
-          description={t("library:noSearchDescription")}
-          action={
-            <Button variant="secondary" onClick={() => { setQuery(""); setVisibleLimit(LIBRARY_BATCH); }}>
-              {t("library:clearSearch")}
-            </Button>
+        <>
+          {model.groups.map((group) => (
+            <section
+              className="vx-library-group"
+              key={group.id}
+              aria-labelledby={group.label ? `${headingId}-${group.id}` : undefined}
+            >
+              {group.label ? (
+                <SectionHeading
+                  id={`${headingId}-${group.id}`}
+                  className="vx-library-group__heading"
+                  title={group.label}
+                  count={group.instances.length}
+                />
+              ) : null}
+              <div
+                className={cn("vx-instance-sheet", `vx-instance-sheet--${model.view}`, model.view === "list" && "vx-instance-sheet--list")}
+                data-view={model.view}
+              >
+                {group.instances.map(cardNode)}
+              </div>
+            </section>
+          ))}
+          {model.hasMore ? (
+            <div className="vx-library-more-row">
+              <Button variant="secondary" size="md" onClick={() => { model.showMore(); }}>
+                {t("library:showMore", {
+                  count: Math.min(LIBRARY_BATCH, model.filteredCount - model.visibleInstances.length),
+                  remaining: model.filteredCount - model.visibleInstances.length,
+                })}
+              </Button>
+            </div>
+          ) : null}
+        </>
+      )}
+    </div>
+  );
+
+  const content = isFullPageActive && selectedInstance ? (
+    <InstanceDetailPage
+      key={detailKey}
+      instance={selectedInstance}
+      running={model.runningIds.has(selectedInstance.id)}
+      onBack={closeDetail}
+      onChanged={reload}
+      onLaunch={() => void launchInstance(selectedInstance)}
+    />
+  ) : (
+    <>
+      <PageShell
+        className="vx-library-page vx-library-stage"
+        data-drill-return={revealListing && contentDuration > 0 ? "" : undefined}
+        data-drawer-recessed={isDrawerActive ? "true" : undefined}
+        data-library-view={model.view}
+        data-folder-path={config.gameDirectory}
+        inert={isDrawerActive || undefined}
+        style={recessOrigin === null ? undefined : { "--vx-recess-origin": `${recessOrigin}px` } as CSSProperties}
+        onAnimationEnd={(event) => { if (event.animationName === "vx-library-content-reveal") setRevealListing(false); }}
+        onKeyDown={(event) => {
+          if (event.defaultPrevented || !model.selectionMode) return;
+          const target = event.target instanceof Element ? event.target : null;
+          if (target?.closest("dialog[open], .vx-anchored-popup")) return;
+          if (target?.closest("input, textarea, select, [contenteditable='true']")) return;
+          if (event.key === "Escape") {
+            event.preventDefault();
+            if (model.selectedCount > 0) model.clearSelection();
+            else model.exitSelection();
+          } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "a") {
+            event.preventDefault();
+            model.selectAllVisible();
+          }
+        }}
+      >
+        <PageHeader
+          title={t("library:title")}
+          description={summary}
+          actions={
+            <div className="vx-library-commandbar__actions">
+              <MenuButton
+                className="vx-library-import"
+                label={t("library:import.action")}
+                size="md"
+                minimumWidth={224}
+              >
+                <MenuItem onSelect={() => setImportOpen(true)}>{t("library:import.modpackFile")}</MenuItem>
+                <MenuItem onSelect={() => { setLauncherSource(null); setPendingImport(null); setLauncherOpen(true); }}>
+                  {t("library:import.launcher")}
+                </MenuItem>
+                <MenuItem onSelect={() => addFolder("existing")}>{t("library:import.addFolder")}</MenuItem>
+                <MenuItem onSelect={() => requestServerFolderImport(t)}>{t("library:import.server")}</MenuItem>
+              </MenuButton>
+              {model.totalCount > 0 ? (
+                <Button
+                  variant="primary"
+                  size="md"
+                  icon={<Plus size={ICON.md} />}
+                  onClick={() => setCreateOpen(true)}
+                >
+                  {t("library:createInstance")}
+                </Button>
+              ) : null}
+            </div>
           }
         />
-      )}
-      </SectionPanel>
-      {remainingCount > 0 && (
-        <Button variant="secondary" size="md" onClick={() => setVisibleLimit(limit => limit + LIBRARY_BATCH)}>
-          {t("library:showMore", { count: Math.min(LIBRARY_BATCH, remainingCount), remaining: remainingCount })}
-        </Button>
-      )}
-      <Dialog open={hiddenOpen} onOpenChange={setHiddenOpen}
-        title={t("library:hiddenInstancesTitle")}
-        description={t("library:hiddenInstancesDescription")}
-        footer={<Button variant="ghost" onClick={() => setHiddenOpen(false)}>{t("common:actions.close")}</Button>}>
-        {hiddenInstances.length ? (
-          <ul className="vx-hidden-instances">
-            {hiddenInstances.map((instance) => (
-              <li key={instance.id}>
-                <span>
-                  <strong>{instance.name}</strong>
-                  <small>{instance.versionId}</small>
-                </span>
-                <Button variant="secondary" size="sm" icon={<RotateCcw size={ICON.sm} />}
-                  onClick={() => void restoreHidden(instance)}>
-                  {t("library:restoreInstance")}
+        <PageToolbar
+          className="vx-library-toolbar vx-library-commandbar"
+          label={t("library:toolbar")}
+          search={
+            model.totalCount > 0 ? (
+              <SearchField
+                label={t("library:search")}
+                placeholder={t("library:searchPlaceholder")}
+                value={model.query}
+                onChange={(value) => { model.setQuery(value); }}
+                registerCtrlF
+                shortcutPriority={2}
+              />
+            ) : undefined
+          }
+          filters={
+            model.totalCount > 0 ? (
+              <>
+                <Select
+                  className="vx-library-group-select"
+                  aria-label={t("library:group.label")}
+                  value={model.groupBy}
+                  onChange={(value) => { model.setGroupBy(value as "category" | "loader" | "none"); }}
+                  options={[
+                    { value: "category", label: t("library:group.category") },
+                    { value: "loader", label: t("library:group.loader") },
+                    { value: "none", label: t("library:group.none") },
+                  ]}
+                />
+                <Select
+                  className="vx-library-sort-select"
+                  aria-label={t("library:sort")}
+                  value={model.sort}
+                  onChange={(value) => { model.setSort(value as "recent" | "name" | "version"); }}
+                  options={[
+                    { value: "recent", label: t("library:sortRecent") },
+                    { value: "name", label: t("library:sortName") },
+                    { value: "version", label: t("library:sortVersion") },
+                  ]}
+                />
+                <Segmented
+                  className="vx-library-view"
+                  semantic="toggle"
+                  label={t("library:viewLabel")}
+                  value={model.view}
+                  onChange={(value) => { model.setView(value); }}
+                  options={[
+                    { value: "grid", label: <span className="sr-only">{t("library:gridView")}</span>, icon: <Grid2X2 size={ICON.md} /> },
+                    { value: "list", label: <span className="sr-only">{t("library:listView")}</span>, icon: <List size={ICON.md} /> },
+                  ]}
+                />
+                <IconButton
+                  size="sm"
+                  variant="secondary"
+                  label={t("library:select")}
+                  aria-pressed={model.selectionMode}
+                  icon={<ListChecks size={ICON.md} />}
+                  onClick={() => {
+                    if (model.selectionMode) model.exitSelection();
+                    else model.beginSelection();
+                  }}
+                />
+              </>
+            ) : undefined
+          }
+          overflow={
+            <MenuButton className="vx-library-toolbar__more vx-library-more" label={t("library:moreActions")} size="sm" minimumWidth={224}>
+              <MenuItem onSelect={() => void openHidden()}>{t("library:showHiddenInstances")}</MenuItem>
+              <MenuItem onSelect={() => void model.openFolder(config.gameDirectory)}>{t("library:openFolder")}</MenuItem>
+              <MenuItem onSelect={() => void model.rescan(config.gameDirectory)}>{t("library:refresh")}</MenuItem>
+            </MenuButton>
+          }
+        />
+        <RunningStrip
+          strip={model.strip ? { ...model.strip, name: preparingName ?? model.strip.name } : null}
+          now={pageNow}
+          onCancel={() => void cancelPreparation()}
+          onStop={() => void stop(model.strip?.instance?.id)}
+          onLogs={() => openInstanceAtTab(model.strip?.instance, "logs")}
+          onShow={() => { if (model.strip?.instance) openDetail(model.strip.instance.id); }}
+        />
+        {model.folderError ? (
+          <Notice
+            tone="danger"
+            className="vx-library-error"
+            actions={
+              <>
+                <Button variant="secondary" size="sm" onClick={() => { model.noteFolderError(null); void reload(); }}>
+                  {t("common:actions.retry")}
                 </Button>
-              </li>
-            ))}
-          </ul>
-        ) : <p>{t("library:noHiddenInstances")}</p>}
-      </Dialog>
-      <CreateInstanceDialog
-        open={createOpen}
-        onOpenChange={setCreateOpen}
-        onInstalled={installed} onDownloads={onDownloads}
+                <Button variant="ghost" size="sm" icon={<FolderOpen size={ICON.sm} />} onClick={() => void model.openFolder(config.gameDirectory)}>
+                  {t("library:openFolder")}
+                </Button>
+              </>
+            }
+          >
+            {model.folderError}
+          </Notice>
+        ) : null}
+        <Workspace className="vx-library-workspace">
+          <LibraryRail
+            folders={model.folders}
+            busyPath={model.busyPath}
+            filter={model.filter}
+            onFilter={model.setFilter}
+            onSwitch={(path) => void model.switchFolder(path)}
+            onRename={(folder) => { setRenameTarget(folder); setRenameValue(folder.label || folder.name); }}
+            onRestore={(folder) => void model.restoreName(folder.path)}
+            onMove={(from, to) => void model.reorderFolder(from, to)}
+            onOpen={(folder) => void model.openFolder(folder.path)}
+            onRescan={(folder) => void model.rescan(folder.path)}
+            onRemove={(folder) => { setRemoveTarget(folder); setRemoveCleanup(false); }}
+            onHidden={() => void openHidden()}
+            onAddFolder={(mode) => addFolder(mode)}
+            onImportLauncher={() => { setLauncherSource(null); setPendingImport(null); setLauncherOpen(true); }}
+            onImportModpack={() => setImportOpen(true)}
+          />
+          <div
+            className="vx-library-main"
+            ref={gridRef}
+            onKeyDown={onGridKeyDown}
+          >
+            <SectionPanel
+              className="vx-library-listing"
+              selectionKey={`${config.gameDirectory}\u0000${model.groupBy}\u0000${model.filter}`}
+              aria-busy={model.busyPath !== null || undefined}
+            >
+              {listing}
+            </SectionPanel>
+            {model.selectionMode ? (
+              <FluidActionTray
+                sticky
+                empty={model.selectedCount === 0}
+                statusText={model.selectedCount > 0
+                  ? t("library:selected", { count: model.selectedCount })
+                  : t("library:selectHint")}
+              >
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={model.selectedCount < 2 || model.selectedCount > 3}
+                  onClick={() => { setCompareIds([...model.selectedIds]); setCompareOpen(true); }}
+                >
+                  {t("library:compare.action")}
+                </Button>
+                <Button variant="secondary" size="sm" disabled={model.selectedCount === 0} onClick={() => void hideSelected()}>
+                  {t("library:hide")}
+                </Button>
+                <Button variant="ghost" size="sm" tone="danger" disabled={model.selectedCount === 0} onClick={() => void recycleSelected()}>
+                  {t("library:recycle")}
+                </Button>
+                <Button variant="ghost" size="sm" onClick={model.exitSelection}>
+                  {t("library:batchClear")}
+                </Button>
+              </FluidActionTray>
+            ) : null}
+          </div>
+        </Workspace>
+        <Dialog
+          open={hiddenOpen}
+          onOpenChange={setHiddenOpen}
+          title={t("library:hiddenInstancesTitle")}
+          description={t("library:hiddenInstancesDescription")}
+          footer={<Button variant="ghost" onClick={() => setHiddenOpen(false)}>{t("common:actions.close")}</Button>}
+        >
+          {hiddenError ? <Notice tone="danger" live="off">{hiddenError}</Notice> : null}
+          {hiddenInstances.length ? (
+            <ul className="vx-hidden-instances">
+              {hiddenInstances.map((instance) => (
+                <li key={instance.id}>
+                  <span>
+                    <strong>{instance.name}</strong>
+                    <small>{instance.versionId}</small>
+                  </span>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    icon={<RotateCcw size={ICON.sm} />}
+                    onClick={() => void restoreHidden(instance)}
+                  >
+                    {t("library:restoreInstance")}
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          ) : <p>{t("library:noHiddenInstances")}</p>}
+        </Dialog>
+        <CreateInstanceDialog
+          open={createOpen}
+          onOpenChange={setCreateOpen}
+          onInstalled={installed}
+          onDownloads={onDownloads}
+        />
+        <CreateInstanceDialog
+          open={importOpen}
+          onOpenChange={setImportOpen}
+          onInstalled={installed}
+          onDownloads={onDownloads}
+          initialMode="import"
+          onImportFromLauncher={() => {
+            setImportOpen(false);
+            setLauncherSource(null);
+            setPendingImport(null);
+            setLauncherOpen(true);
+          }}
+        />
+        <LauncherImportDialog
+          open={launcherOpen}
+          onOpenChange={closeLauncher}
+          initialSource={launcherSource}
+          autoPick={!launcherSource}
+          configuredFolders={
+            config.gameFolders.length ? config.gameFolders.map((folder) => folder.path) : [config.gameDirectory]
+          }
+          activeFolder={config.gameDirectory}
+          onAddGameFolder={addGameFolder}
+          onImported={imported}
+        />
+        <InstanceCompareSheet
+          open={compareOpen}
+          onOpenChange={setCompareOpen}
+          title={t("library:compare.title")}
+          description={t("library:compare.description")}
+          selectHint={t("library:compare.selectHint")}
+          closeLabel={t("common:actions.close")}
+          pinBaselineLabel={t("library:compare.pinBaseline")}
+          baselineLabel={t("library:compare.baseline")}
+          differsLabel={t("library:compare.differs")}
+          instances={compareColumns}
+          fields={compareFields}
+          initialSelection={compareIds}
+        />
+        <Dialog
+          open={addRequest !== null}
+          onOpenChange={(open) => { if (!open && !folderBusy) setAddRequest(null); }}
+          title={addRequest?.mode === "new" ? t("library:folderName.newTitle") : t("library:folderName.existingTitle")}
+          description={t("library:folderName.description")}
+          closeLabel={t("common:a11y.closeDialog")}
+          footer={
+            <>
+              <Button variant="ghost" disabled={folderBusy} onClick={() => setAddRequest(null)}>
+                {t("common:actions.cancel")}
+              </Button>
+              <Button
+                variant="primary"
+                disabled={folderBusy || !folderName.trim()}
+                onClick={() => void submitAddFolder()}
+              >
+                {t("library:folderName.add")}
+              </Button>
+            </>
+          }
+        >
+          <Field label={t("library:folderName.label")} htmlFor="vx-library-folder-name">
+            <input
+              id="vx-library-folder-name"
+              value={folderName}
+              placeholder={folderNamePlaceholder}
+              maxLength={60}
+              onChange={(event) => setFolderName(event.target.value)}
+              onKeyDown={(event) => { if (event.key === "Enter") void submitAddFolder(); }}
+            />
+          </Field>
+          <p className="vx-library-dialog-path" title={addRequest?.path}>{addRequest?.path}</p>
+        </Dialog>
+        <Dialog
+          open={renameTarget !== null}
+          onOpenChange={(open) => { if (!open && !folderBusy) setRenameTarget(null); }}
+          title={t("library:renameFolder.title")}
+          description={t("library:renameFolder.description")}
+          closeLabel={t("common:a11y.closeDialog")}
+          footer={
+            <>
+              <Button variant="ghost" disabled={folderBusy} onClick={() => setRenameTarget(null)}>
+                {t("common:actions.cancel")}
+              </Button>
+              <Button
+                variant="primary"
+                disabled={folderBusy || !renameValue.trim()}
+                onClick={() => void submitRename()}
+              >
+                {t("library:renameFolder.save")}
+              </Button>
+            </>
+          }
+        >
+          <Field label={t("library:renameFolder.label")} htmlFor="vx-library-rename">
+            <input
+              id="vx-library-rename"
+              value={renameValue}
+              maxLength={60}
+              onChange={(event) => setRenameValue(event.target.value)}
+              onKeyDown={(event) => { if (event.key === "Enter") void submitRename(); }}
+            />
+          </Field>
+          <p className="vx-library-dialog-path" title={renameTarget?.path}>{renameTarget?.path}</p>
+        </Dialog>
+        <Dialog
+          open={removeTarget !== null}
+          onOpenChange={(open) => { if (!open && !folderBusy) setRemoveTarget(null); }}
+          title={t("library:removeFolder.title", { name: removeTarget?.name ?? "" })}
+          description={t("library:removeFolder.body")}
+          closeLabel={t("common:a11y.closeDialog")}
+          footer={
+            <>
+              <Button variant="ghost" disabled={folderBusy} onClick={() => setRemoveTarget(null)}>
+                {t("common:actions.cancel")}
+              </Button>
+              <Button variant="primary" tone="danger" loading={folderBusy} onClick={() => void submitRemove()}>
+                {t("library:removeFolder.remove")}
+              </Button>
+            </>
+          }
+        >
+          <fieldset className="vx-library-remove-choice">
+            <legend>{t("library:removeFolder.also")}</legend>
+            <label>
+              <input
+                type="radio"
+                name="vx-library-remove-settings"
+                checked={!removeCleanup}
+                onChange={() => setRemoveCleanup(false)}
+              />
+              <span>{t("library:removeFolder.keep")}</span>
+            </label>
+            <label>
+              <input
+                type="radio"
+                name="vx-library-remove-settings"
+                checked={removeCleanup}
+                onChange={() => setRemoveCleanup(true)}
+              />
+              <span>{t("library:removeFolder.removeSettings")}</span>
+            </label>
+          </fieldset>
+        </Dialog>
+      </PageShell>
+      <InstanceDetailDrawer
+        open={isDrawerActive && present}
+        instance={isDrawerActive ? selectedInstance : undefined}
+        instances={model.visibleInstances}
+        runningInstanceIds={model.runningIds}
+        discardGuard={discardGuard}
+        positionCue={model.view === "grid"}
+        onIdentityReady={onIdentityReady}
+        onExitComplete={finishPageExit}
+        onClose={closeDetail}
+        onSelectInstance={switchDrawerInstance}
+        onChanged={reload}
+        onLaunch={(instance) => void launchInstance(instance)}
       />
-      <CreateInstanceDialog
-        open={importOpen}
-        onOpenChange={setImportOpen}
-        onInstalled={installed} onDownloads={onDownloads}
-        initialMode="import"
-        onImportFromLauncher={() => {
-          setImportOpen(false);
-          setLauncherSource(null);
-          setPendingImport(null);
-          setLauncherOpen(true);
-        }}
-      />
-      <LauncherImportDialog
-        open={launcherOpen}
-        onOpenChange={closeLauncher}
-        initialSource={launcherSource}
-        autoPick={!launcherSource}
-        configuredFolders={
-          config.gameFolders.length
-            ? config.gameFolders.map((folder) => folder.path)
-            : [config.gameDirectory]
-        }
-        activeFolder={config.gameDirectory}
-        onAddGameFolder={addGameFolder}
-        onImported={imported}
-      />
-      <InstanceCompareSheet
-        open={compareOpen}
-        onOpenChange={setCompareOpen}
-        title={t("library:compare.title")}
-        description={t("library:compare.description")}
-        selectHint={t("library:compare.selectHint")}
-        closeLabel={t("common:actions.close")}
-        pinBaselineLabel={t("library:compare.pinBaseline")}
-        baselineLabel={t("library:compare.baseline")}
-        differsLabel={t("library:compare.differs")}
-        instances={compareColumns}
-        fields={compareFields}
-      />
-    </PageShell>
-    <InstanceDetailDrawer
-      open={isDrawerActive && present}
-      instance={isDrawerActive ? selectedInstance : undefined}
-      instances={instances}
-      runningInstanceIds={runningInstanceIds}
-      discardGuard={discardGuard}
-      positionCue={view === "grid"}
-      onIdentityReady={onIdentityReady}
-      onExitComplete={finishPageExit}
-      onClose={closeDetail}
-      onSelectInstance={switchDrawerInstance}
-      onChanged={reload}
-      onLaunch={(instance) => void launchInstance(instance)}
-    />
-  </>);
-  return <LayoutGroup id={groupId}>
-    <InstanceIdentityProvider tier={tier} returningIdentity={isFullPageActive === false && previousDetail.current?.fullPage ? previousDetail.current.key : undefined}>
-      <div className="vx-library-drill" ref={rootRef} data-content-motion={contentDuration > 0 ? "" : undefined}
-        style={{ "--vx-drill-content-duration": `${contentDuration}s` } as CSSProperties}>
-        {content}
-        {launchStatus}
-      </div>
-    </InstanceIdentityProvider>
-  </LayoutGroup>;
-}
-
-function CreateInstanceTile({ onCreate }: { onCreate: () => void }) {
-  const { t } = useTranslation();
-  const [hovered, setHovered] = useState(false);
-  const [focused, setFocused] = useState(false);
+    </>
+  );
   return (
-    <article
-      className="vx-instance-card vx-instance-card--create"
-      data-create-instance
-      data-visual-owner="lattice"
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
-      onFocus={(event) =>
-        setFocused(event.target.matches(":focus-visible"))
-      }
-      onBlur={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget))
-          setFocused(false);
-      }}
-    >
-      <LatticeFrame
-        hovered={hovered}
-        focused={focused}
-        signature="create-instance"
-      />
-      <button
-        type="button"
-        className="vx-instance-card__select vx-instance-create__select"
-        aria-label={t("library:createInstance")}
-        onClick={onCreate}
+    <LayoutGroup id={groupId}>
+      <InstanceIdentityProvider
+        tier={tier}
+        returningIdentity={isFullPageActive === false && previousDetail.current?.fullPage ? previousDetail.current.key : undefined}
       >
-        <span className="vx-instance-create__mark" aria-hidden="true">
-          <Plus size={ICON.xl} />
-          <i />
-          <i />
-          <i />
-          <i />
-        </span>
-        <span className="vx-instance-card__information">
-          <span className="vx-instance-card__name">
-            {t("library:createInstance")}
-          </span>
-          <span className="vx-instance-create__description">
-            {t("library:createInstanceDescription")}
-          </span>
-        </span>
-      </button>
-    </article>
+        <div
+          className="vx-library-drill"
+          ref={rootRef}
+          data-content-motion={contentDuration > 0 ? "" : undefined}
+          style={{ "--vx-drill-content-duration": `${contentDuration}s` } as CSSProperties}
+        >
+          {content}
+        </div>
+      </InstanceIdentityProvider>
+    </LayoutGroup>
   );
 }

@@ -151,6 +151,39 @@ describe("InstanceCompareSheet", () => {
     expect(dimmed).toMatch(/opacity:\s*var\(--opacity-disabled\);/);
   });
 
+  it("stacks an icon above each column name and starts from the tray's picked columns", async () => {
+    await act(async () => {
+      root.render(
+        createElement(InstanceCompareSheet, {
+          open: true,
+          onOpenChange: vi.fn(),
+          title: "Compare instances",
+          description: "Inspect configuration differences.",
+          selectHint: "Select 2 to 3 instances",
+          closeLabel: "Close",
+          pinBaselineLabel: "Pin baseline",
+          baselineLabel: "Baseline",
+          differsLabel: "Differs from baseline",
+          instances: columns.map((column) => ({
+            ...column,
+            icon: createElement("span", { className: `compare-test-icon-${column.id}` }),
+          })),
+          fields,
+          initialSelection: ["b", "c"],
+        }),
+      );
+    });
+    const heads = [...document.querySelectorAll(".vx-compare-col-head")];
+    expect(heads).toHaveLength(2);
+    expect(heads[0].firstElementChild?.getAttribute("class")).toBe("vx-compare-col-icon");
+    expect(document.querySelectorAll(".vx-compare-col-icon > span")).toHaveLength(2);
+    const chips = [...document.querySelectorAll<HTMLButtonElement>(".vx-compare-chip")];
+    expect(chips.filter((chip) => chip.getAttribute("aria-pressed") === "true").map((chip) => chip.textContent))
+      .toEqual(["Vanilla 1.21", "NeoForge 1.21"]);
+    expect(compareCss).toMatch(/\.vx-compare-col-name \{[^}]*white-space: normal;/s);
+    expect(compareCss).toMatch(/\.vx-compare-cell\[data-diff="true"\] \.vx-compare-cell__value \{[^}]*background: var\(--accent-soft\);[^}]*font-weight: var\(--weight-strong\);/s);
+  });
+
   it("renders the integrated fluted band with aria-hidden and omits .vx-fluted-accent", async () => {
     await act(async () => {
       root.render(

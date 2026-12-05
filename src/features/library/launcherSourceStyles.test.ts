@@ -24,8 +24,15 @@ describe("launcher source styles and icons", () => {
     expect(component).toContain('from "../../design/icons"');
     expect(component).not.toMatch(/size=\{(?:15|18)\}/);
     // Game folders follow PCL (owner, 2026-12-05): Settings no longer lists or rescans
-    // them; the Library folder rail (L-05) takes the add and rescan actions.
+    // them; the Library folder rail (L-05) owns the add and rescan actions, and its
+    // icons use the same ICON scale as the rest of the launcher.
     const settings = read("../settings/GameSettings.tsx");
     expect(settings).not.toMatch(/size=\{(?:15|18)\}/);
+    const rail = read("./LibraryRail.tsx");
+    expect(rail).toContain('from "../../design/icons"');
+    expect(rail).not.toMatch(/size=\{(?:15|18)\}/);
+    for (const icon of ["FolderPlus", "FolderInput", "Download"]) {
+      expect(rail).toContain(icon);
+    }
   });
 });

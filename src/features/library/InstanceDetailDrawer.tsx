@@ -11,7 +11,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
 import { createPortal } from "react-dom";
-import { LayoutGroup } from "motion/react";
+import { LayoutGroup, usePresence } from "motion/react";
 import { ChevronDown, ChevronUp } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { Instance } from "../../lib/launcher";
@@ -163,6 +163,12 @@ export function InstanceDetailDrawer({
     setPortalTarget((current) => (current === host ? current : host));
   }, [mounted, open]);
 
+  // The Library stage that owns this drawer is leaving. This participant holds
+  // that stage in AnimatePresence until the drawer has really unmounted: the
+  // stage may only disappear after the drawer's own 80 ms exit transition has
+  // ended (or its fallback fired), never on the page's exit clock alone.
+  const [, holdStageUntilExit] = usePresence();
+
   // Opening mounts at once. Closing keeps the drawer until its own exit
   // transition has finished, so it leaves the screen instead of popping away.
   useLayoutEffect(() => {
@@ -196,8 +202,12 @@ export function InstanceDetailDrawer({
   }, [instance, mounted, open, tier]);
 
   useLayoutEffect(() => {
-    if (!open && !mounted) onExitComplete();
-  }, [mounted, onExitComplete, open]);
+    if (open || mounted) return;
+    // Release the drawer's own hold first; the page's release is the one that
+    // completes the outgoing stage, so it runs last.
+    holdStageUntilExit?.();
+    onExitComplete();
+  }, [holdStageUntilExit, mounted, onExitComplete, open]);
 
   const activeInstance = open ? instance : snapshotRef.current;
   const activeId = activeInstance?.id;

@@ -1,132 +1,301 @@
-import { useState } from "react";
+import { useState, type FocusEvent, type MouseEvent } from "react";
 import { motion } from "motion/react";
+import { useTranslation } from "react-i18next";
+import { Clock3, Play, ScrollText, Square, Timer } from "lucide-react";
+import type { Instance } from "../../lib/launcher";
+import { Button, IconButton } from "../../components/ui/Button";
+import { CardGlow } from "../../components/ui/CardGlow";
+import { MenuButton, MenuItem } from "../../components/ui/Menu";
+import { StatusMark } from "../../components/ui/StatusMark";
+import { InstanceRings } from "../../components/ui/InstanceRings";
+import { LatticeFrame } from "../../visual/lattice/LatticeFrame";
 import { MOTION, motionDuration } from "../../design/motion";
 import { ICON } from "../../design/icons";
-import { useTranslation } from "react-i18next";
-import {
-  ChevronRight,
-  Clock3,
-  Folder,
-  Play,
-  Timer,
-} from "lucide-react";
-import type { Instance } from "../../lib/launcher";
-import { Button } from "../../components/ui/Button";
-import { CardGlow } from "../../components/ui/CardGlow";
-import { StatusWeave } from "../../components/ui/StatusWeave";
-import { LatticeFrame } from "../../visual/lattice/LatticeFrame";
-import { cn } from "../../lib/utils";
 import { formatDate } from "../../i18n/format";
-import { InstanceIdentity } from "./InstanceIdentity";
-import { formatPlaytime, loaderText } from "./utils";
+import { cn } from "../../lib/utils";
 import { instanceIssueBlocksLaunch } from "../../lib/gameFolders";
+import { InstanceIdentity } from "./InstanceIdentity";
+import { formatPlaytime, loaderDisplayName } from "./utils";
+import {
+  baseGameVersion,
+  formatElapsed,
+  pclVersionKind,
+  pclVersionLine,
+  type LibraryView,
+} from "./useLibraryInstances";
 
 export function InstanceCard({
   instance,
-  selected = false,
+  view = "grid",
+  current = false,
   running = false,
+  preparing = false,
+  runningStartedAt,
+  now = Date.now(),
+  checked = false,
+  selectionMode = false,
   crystallizing = false,
+  layoutOrder,
   onOpen,
   onLaunch,
-  layoutOrder,
+  onStop,
+  onCancel,
+  onLogs,
+  onOpenFolder,
+  onHide,
+  onRecycle,
+  onActivate,
+  onToggle,
 }: {
   instance: Instance;
-  selected?: boolean;
+  view?: LibraryView;
+  current?: boolean;
   running?: boolean;
+  preparing?: boolean;
+  runningStartedAt?: string;
+  now?: number;
+  checked?: boolean;
+  selectionMode?: boolean;
   crystallizing?: boolean;
+  layoutOrder?: string;
   onOpen: () => void;
   onLaunch: () => void;
-  layoutOrder?: string;
+  onStop: () => void;
+  onCancel: () => void;
+  onLogs: () => void;
+  onOpenFolder: () => void;
+  onHide: () => void;
+  onRecycle: () => void;
+  onActivate: (event: MouseEvent<HTMLButtonElement>) => void;
+  onToggle: () => void;
 }) {
   const { t, i18n } = useTranslation();
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
-  const runtime = loaderText(instance, t);
   const blocked = instanceIssueBlocksLaunch(instance.issue);
   const issueText = instance.issue ? t(`library:instanceIssue.${instance.issue}`) : "";
-  const directoryParts = /^(.*[\\/])([^\\/]+[\\/]*)$/.exec(instance.gameDirectory);
-  const directoryHead = directoryParts?.[1] ?? "", directoryTail = directoryParts?.[2] ?? instance.gameDirectory;
-  const playtime =
-    instance.totalPlayTime > 0
-      ? formatPlaytime(instance.totalPlayTime, t)
-      : null;
-  return (
-    <motion.article
-      className={cn("vx-instance-card", selected && "is-selected", running && "is-running")}
-      {...(layoutOrder ? { layout: "position" as const, layoutDependency: layoutOrder, transition: { layout: { duration: motionDuration("full", "enter"), ease: MOTION.ease } } } : {})}
-      data-instance-id={instance.id}
-      data-visual-owner="lattice"
-      data-card-glow-host=""
-      data-running={running}
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
-      onFocus={(event) => setFocused(event.target.matches(":focus-visible"))}
-      onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false); }}
-    >
-      <LatticeFrame hovered={hovered} focused={focused} selected={selected} signature={instance.id} />
-      <CardGlow />
-      <button
-        type="button"
-        className="vx-instance-card__select"
-        aria-current={selected ? "true" : undefined}
-        onClick={onOpen}
-        aria-label={t("library:openInstance", { name: instance.name })}
+  const playedDate = instance.lastPlayed ?? instance.createdAt;
+  const playtime = instance.totalPlayTime > 0 ? formatPlaytime(instance.totalPlayTime, t) : null;
+  const versionKind = pclVersionKind(instance.versionId);
+  const versionType = t(`library:pclVersion.${versionKind}`);
+  const gameVersion = baseGameVersion(instance);
+  const loaderName = loaderDisplayName(instance.loader, t);
+  const loader = instance.loaderVersion ? `${loaderName} ${instance.loaderVersion}` : loaderName;
+  const elapsed = running ? formatElapsed(runningStartedAt, now) : "";
+  const status = running ? (
+    <span className="vx-instance-card__status">
+      <StatusMark state="running" />
+      <span className="vx-instance-card__status-label">{t("library:running")}</span>
+      {elapsed ? <span className="vx-instance-card__elapsed">{elapsed}</span> : null}
+    </span>
+  ) : preparing ? (
+    <span className="vx-instance-card__status">
+      <StatusMark state="starting" />
+      <span className="vx-instance-card__status-label">{t("library:preparing")}</span>
+    </span>
+  ) : blocked ? (
+    <span className="vx-instance-card__status vx-instance-card__status--problem" title={issueText}>
+      <StatusMark state="error" />
+      <span className="vx-instance-card__status-label">{t("library:launchBlocked")}</span>
+    </span>
+  ) : null;
+
+  const actions = running ? (
+    <>
+      <Button
+        variant="ghost"
+        size="sm"
+        tone="danger"
+        icon={<Square size={ICON.sm} />}
+        data-stop
+        onClick={onStop}
       >
-        <span className="vx-instance-card__identity">
-          <InstanceIdentity instance={instance} crystallize={crystallizing} />
+        {t("library:stop")}
+      </Button>
+      <IconButton
+        size="sm"
+        label={t("library:logs")}
+        icon={<ScrollText size={ICON.sm} />}
+        onClick={onLogs}
+      />
+    </>
+  ) : preparing ? (
+    <Button variant="secondary" size="sm" data-cancel onClick={onCancel}>
+      {t("common:actions.cancel")}
+    </Button>
+  ) : (
+    <Button
+      className="vx-instance-card__launch"
+      variant="secondary"
+      size="sm"
+      data-launch
+      disabled={blocked}
+      title={blocked ? issueText : undefined}
+      icon={<Play size={ICON.sm} />}
+      onClick={onLaunch}
+    >
+      {t("library:play")}
+    </Button>
+  );
+
+  const menu = (
+    <MenuButton
+      className="vx-instance-card__more"
+      label={t("library:moreActions")}
+      size="sm"
+      minimumWidth={192}
+    >
+      <MenuItem onSelect={onOpen}>{t("library:openDetails")}</MenuItem>
+      {running ? (
+        <MenuItem onSelect={onStop}>{t("library:stop")}</MenuItem>
+      ) : (
+        <MenuItem onSelect={onLaunch} disabled={blocked || preparing}>{t("library:play")}</MenuItem>
+      )}
+      <MenuItem onSelect={onOpenFolder}>{t("library:openFolder")}</MenuItem>
+      <MenuItem onSelect={onHide}>{t("library:hide")}</MenuItem>
+      <MenuItem onSelect={onRecycle} tone="danger">{t("library:recycle")}</MenuItem>
+    </MenuButton>
+  );
+
+  const check = selectionMode ? (
+    <span className="vx-instance-card__check">
+      <input
+        type="checkbox"
+        aria-label={t("library:selectInstance", { name: instance.name })}
+        checked={checked}
+        onChange={onToggle}
+      />
+    </span>
+  ) : null;
+
+  const frame = (
+    <LatticeFrame hovered={hovered} focused={focused} selected={current || checked} signature={instance.id} />
+  );
+  const common = {
+    className: cn(
+      "vx-instance-card",
+      view === "list" && "vx-instance-card--list",
+      (current || checked) && "is-selected",
+      running && "is-running",
+    ),
+    "data-instance-id": instance.id,
+    "data-view": view,
+    "data-visual-owner": "lattice",
+    "data-card-glow-host": "",
+    "data-running": running || undefined,
+    "data-preparing": preparing || undefined,
+    "data-selecting": selectionMode || undefined,
+    onMouseEnter: () => setHovered(true),
+    onMouseLeave: () => setHovered(false),
+    onFocus: (event: FocusEvent<HTMLElement>) => {
+      if (event.target.matches(":focus-visible")) setFocused(true);
+    },
+    onBlur: (event: FocusEvent<HTMLElement>) => {
+      if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false);
+    },
+  };
+
+  const identity = (
+    <span className="vx-instance-card__identity">
+      <InstanceIdentity instance={instance} crystallize={crystallizing} />
+    </span>
+  );
+  const versionLine = (
+    <>
+      <span className="vx-instance-card__version">{versionType} {gameVersion}</span>
+      <span className="vx-instance-card__loader">{loader}</span>
+    </>
+  );
+  const date = (
+    <span className="vx-instance-card__date" title={t("library:lastPlayed")}>
+      <Clock3 size={ICON.xs} aria-hidden="true" />
+      <time dateTime={playedDate}>{formatDate(playedDate, i18n.language)}</time>
+    </span>
+  );
+  const playtimeNode = playtime ? (
+    <span className="vx-instance-card__playtime" title={t("library:playtime")}>
+      <Timer size={ICON.xs} aria-hidden="true" />
+      <span>{playtime}</span>
+    </span>
+  ) : null;
+  const rings = (
+    <span className="vx-instance-card__rings">
+      <InstanceRings playDays={instance.playDays} />
+    </span>
+  );
+
+  const body = view === "list" ? (
+    <button
+      type="button"
+      className="vx-instance-card__select"
+      aria-current={current ? "true" : undefined}
+      aria-label={t("library:openInstance", { name: instance.name })}
+      onClick={onActivate}
+    >
+      {identity}
+      <span className="vx-instance-card__name" title={instance.name}>{instance.name}</span>
+      <span className="vx-instance-card__loader">{loader}</span>
+      <span className="vx-instance-card__version">{versionType} {gameVersion}</span>
+      {playtimeNode}
+      {date}
+    </button>
+  ) : (
+    <button
+      type="button"
+      className="vx-instance-card__select"
+      aria-current={current ? "true" : undefined}
+      aria-label={t("library:openInstance", { name: instance.name })}
+      onClick={onActivate}
+    >
+      {identity}
+      <span className="vx-instance-card__name" title={instance.name}>{instance.name}</span>
+      <span className="vx-instance-card__versionline" title={pclVersionLine(instance, t)}>
+        {versionLine}
+      </span>
+      <span className="vx-instance-card__meta">
+        {date}
+        {playtimeNode}
+        {rings}
+      </span>
+    </button>
+  );
+
+  const article = (
+    <motion.article
+      {...common}
+      {...(layoutOrder
+        ? {
+            layout: "position" as const,
+            layoutDependency: layoutOrder,
+            transition: { layout: { duration: motionDuration("full", "enter"), ease: MOTION.ease } },
+          }
+        : {})}
+    >
+      {frame}
+      <CardGlow />
+      {check}
+      {body}
+      {view === "list" ? (
+        <span
+          className="vx-instance-card__status-cell"
+          aria-label={running ? t("library:running")
+            : preparing ? t("library:preparing")
+              : blocked ? issueText : undefined}
+        >
+          {status}
         </span>
-        <span className="vx-instance-card__information">
-          <span className="vx-instance-card__name" title={instance.name}>{instance.name}</span>
-          <span
-            className="vx-instance-card__technical"
-            title={t("library:runtimeSummary", { version: instance.versionId, loader: runtime })}
-          >
-            <span>{instance.versionId}</span>{" "}
-            <span className="vx-instance-card__runtime">{runtime}</span>
-          </span>
-          <span className="vx-instance-card__secondary-line">
-            {instance.lastPlayed ? (
-              <span className="vx-instance-card__path" title={instance.lastPlayed}>
-                <Clock3 size={ICON.xs} aria-hidden="true" />
-                <span className="sr-only">{t("library:lastPlayed")}: </span>
-                <time dateTime={instance.lastPlayed}>{formatDate(instance.lastPlayed, i18n.language)}</time>
-              </span>
-            ) : (
-              <span className="vx-instance-card__path" title={instance.gameDirectory}>
-                <Folder size={ICON.xs} aria-hidden="true" />
-                <span className="sr-only">{t("library:directory")}: </span>
-                <span className="vx-instance-card__path-value"><span className="vx-instance-card__path-head">{directoryHead}</span><span className="vx-instance-card__path-tail">{directoryTail}</span></span>
-              </span>
-            )}
-            {playtime ? (
-              <span className="vx-instance-card__playtime" title={t("library:playtime")}>
-                <Timer size={ICON.xs} aria-hidden="true" />
-                <span>{playtime}</span>
-              </span>
-            ) : null}
-          </span>
-        </span>
-        <span className="vx-instance-card__open"><ChevronRight size={ICON.md} aria-hidden="true" /></span>
-      </button>
-      <div className="vx-instance-card__footer">
-        {running ? (
-          <span className="vx-instance-card__state">
-            <StatusWeave status="running" />
-            {t("library:running")}
-          </span>
-        ) : null}
-        {blocked ? (
-          <span className="vx-instance-card__issue" role="status" title={issueText}>
-            <StatusWeave status="error" />
-            {t("library:launchBlocked")}
-          </span>
-        ) : null}
-        {running ? null : (
-          <Button className="vx-instance-card__launch" variant="secondary" size="sm" data-launch
-            disabled={blocked} title={blocked ? issueText : undefined}
-            icon={<Play size={ICON.sm} />} onClick={onLaunch}>{t("common:actions.launch")}</Button>
-        )}
-      </div>
+      ) : null}
+      {menu}
+      {view === "grid" ? (
+        <div className="vx-instance-card__footer">
+          <span className="vx-instance-card__status-cell">{status}</span>
+          <span className="vx-instance-card__actions">{actions}</span>
+        </div>
+      ) : (
+        <div className="vx-instance-card__actions vx-instance-card__actions--list">{actions}</div>
+      )}
     </motion.article>
   );
+
+  return article;
 }

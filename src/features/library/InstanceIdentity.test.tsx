@@ -183,10 +183,23 @@ describe("Library icon identity", () => {
   });
 });
 
+const cardHandlers = {
+  onOpen: () => {},
+  onLaunch: () => {},
+  onStop: () => {},
+  onCancel: () => {},
+  onLogs: () => {},
+  onOpenFolder: () => {},
+  onHide: () => {},
+  onRecycle: () => {},
+  onActivate: () => {},
+  onToggle: () => {},
+};
+
 describe("instance icon callers", () => {
   it("keeps the same instance tile on the card, detail page and back", () => {
     const expected = "fabric";
-    const instanceCard = <InstanceCard instance={fabricInstance} onOpen={() => {}} onLaunch={() => {}} />;
+    const instanceCard = <InstanceCard instance={fabricInstance} {...cardHandlers} />;
     renderNode(instanceCard);
     expect(iconFamily(container.querySelector(".vx-instance-card__select"))).toBe(expected);
     renderNode(<InstanceDetailPage instance={fabricInstance} onBack={() => {}} onChanged={async () => {}} onLaunch={() => {}} />);
@@ -197,7 +210,7 @@ describe("instance icon callers", () => {
 
   it("keeps the same loader-profile instance tile on the card, detail page and back", () => {
     const expected = "fabric";
-    const instanceCard = <InstanceCard instance={loaderVersion} onOpen={() => {}} onLaunch={() => {}} />;
+    const instanceCard = <InstanceCard instance={loaderVersion} {...cardHandlers} />;
     renderNode(instanceCard);
     expect(iconFamily(container.querySelector(".vx-instance-card__select"))).toBe(expected);
     renderNode(<InstanceDetailPage instance={loaderVersion} onBack={() => {}} onChanged={async () => {}} onLaunch={() => {}} />);
