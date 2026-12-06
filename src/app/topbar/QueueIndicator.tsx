@@ -61,7 +61,7 @@ export function QueueIndicator({
   const displayedCount = activeCount || lastWork.count;
   const label = status === "attention" ? t("shell:topbar.downloadsAttention", { count: attentionCount })
     : status === "active" ? t("shell:topbar.downloadsActive", { count: activeCount })
-    : status === "done" ? t("shell:topbar.downloadsDone") : t("common:navigation.downloads");
+    : status === "done" ? t("shell:topbar.downloadsDone") : t("shell:topbar.downloadsIdle");
 
   return <>
     <Button ref={anchorRef} className="vx-bar-control vx-topbar__queue" variant="ghost" data-layer="downloads" data-tour-anchor="downloads"

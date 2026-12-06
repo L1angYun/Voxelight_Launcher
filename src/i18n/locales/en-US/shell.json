@@ -1,6 +1,7 @@
 {
   "instanceSwitcher": {
     "search": "Search instances",
+    "listLabel": "Instances",
     "manageFolders": "Manage folders",
     "recent": "Recent",
     "regular": "Regular",
@@ -26,15 +27,19 @@
     "manage": "Manage accounts and skins"
   },
   "topbar": {
-    "search": "Search",
+    "search": "Search launcher",
     "searchHint": "Search or run a command",
     "currentInstance": "Current instance",
     "downloadsActive": "Downloads, {{count}} active",
     "downloadsAttention": "Downloads, {{count}} need attention",
     "downloadsDone": "Downloads, just completed",
+    "downloadsIdle": "Downloads, no active tasks",
     "account": "Account: {{name}}",
     "signInAgain": "Sign in again",
     "downloadsAttention_one": "Downloads, {{count}} needs attention"
+  },
+  "window": {
+    "close": "Close window"
   },
   "layer": {
     "backTo": "Back to {{page}}"

@@ -36,7 +36,7 @@ test("Home shows a pack icon in the picker and the hotbar with a loader tile for
   await expect(page.locator('[data-home-hotbar] [data-instance-id="quilt-pack"] .vx-instance-icon-tile[data-family="quilt"]')).toBeVisible();
 
   await picker.click();
-  const dialog = page.getByRole("dialog", { name: "Current instance", exact: true });
+  const dialog = page.getByRole("dialog", { name: "Switch instance", exact: true });
   await expect(dialog).toBeVisible();
   const options = dialog.getByRole("listbox");
   const packOption = options.getByRole("option", { name: /^My Modpack/ });

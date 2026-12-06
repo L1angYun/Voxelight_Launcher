@@ -41,7 +41,7 @@
     "remove": "Quitar a {{name}}",
     "retryAppearance": "Reintentar apariencia",
     "retryDefault": "Reintentar personaje predeterminado",
-    "signInAgain": "Iniciar sesión de nuevo"
+    "signInAgain": "Entrar de nuevo"
   },
   "confirmRemoveTitle": "¿Quitar la cuenta {{name}}?",
   "confirmRemoveAction": "Quitar",
@@ -64,7 +64,7 @@
     "openVerification": "Abrir autorización de Microsoft",
     "waiting": "Esperando autorización. Quedan {{minutes}}:{{seconds}}; se consulta cada {{interval}} s.",
     "cancel": "Cancelar autorización",
-    "copyCode": "Copiar código",
+    "copyCode": "Copiar",
     "steps": {
       "app": "Elige la aplicación con la que iniciar sesión; la aplicación integrada no necesita configuración.",
       "code": "Inicia el inicio de sesión y copia el código de un solo uso.",

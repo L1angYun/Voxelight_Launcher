@@ -452,10 +452,10 @@ nativeTest("R3-3 ruled focus sampling: the previously failing Close station reta
   await page.goto("/");
   await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
-  const close = page.locator(".vx-window-chrome__controls").getByRole("button", { name: "关闭", exact: true });
+  const close = page.locator(".vx-window-chrome__controls").getByRole("button", { name: "关闭窗口", exact: true });
   const visited = await tabTo(page, close, { info, path: "close-site" });
   const station = visited.at(-1)!;
-  expect(station.label).toBe("关闭");
+  expect(station.label).toBe("关闭窗口");
   // R9 ui-language-spec §2.6/§3.10 + WP-11 token chrome spacing (--space-5 outer
   // horizontal padding and --space-2 bar end padding): window controls remain
   // --control-sm (32px) IconButtons with sampled focus edges 5/4px out.

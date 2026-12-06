@@ -191,7 +191,7 @@ async function render(props: {
 const pickerButton = () => container.querySelector<HTMLButtonElement>("[data-home-picker]")!;
 const accountButton = () => container.querySelector<HTMLButtonElement>("[data-home-account]")!;
 const dock = () => container.querySelector<HTMLElement>("[data-home-dock]")!;
-const switcher = () => document.querySelector<HTMLElement>('[role="dialog"][aria-label="当前实例"]');
+const switcher = () => document.querySelector<HTMLElement>('[role="dialog"][aria-label="切换实例"]');
 const home = () => container.querySelector<HTMLElement>(".vx-home")!;
 
 async function openPicker() {

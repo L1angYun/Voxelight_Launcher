@@ -6,6 +6,8 @@ import "./selection.css";
 export interface SelectionOption<Value extends string> {
   value: Value;
   label: ReactNode;
+  /** Accessible name when the visible label alone would collide with another control. */
+  ariaLabel?: string;
   icon?: ReactNode;
   disabled?: boolean;
 }
@@ -62,6 +64,7 @@ export function Segmented<Value extends string>({
       id={tabs ? `${prefix}-${option.value}` : undefined}
       data-tab={tabs ? option.value : undefined} data-selected={value === option.value || undefined}
       role={tabs ? "tab" : undefined}
+      aria-label={option.ariaLabel}
       aria-selected={tabs ? value === option.value : undefined}
       aria-pressed={semantic === "toggle" ? value === option.value : undefined}
       aria-current={semantic === "nav" && value === option.value ? "page" : undefined}

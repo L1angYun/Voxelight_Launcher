@@ -1,21 +1,22 @@
 {
   "instanceSwitcher": {
     "search": "Поиск экземпляров",
+    "listLabel": "Экземпляры",
     "manageFolders": "Управление папками",
     "recent": "Недавние",
     "regular": "Обычные",
-    "lessUsed": "Редко используемые",
+    "lessUsed": "Редкие",
     "aprilFools": "Первое апреля",
     "problems": "С проблемами",
     "noResults": "Совпадений нет",
     "empty": "В этой папке нет экземпляров",
-    "viewDetails": "Открыть сведения",
+    "viewDetails": "Сведения",
     "wait": "Дождитесь завершения подготовки"
   },
   "queuePopover": {
     "openDownloads": "Открыть загрузки",
     "attention": "Требуют внимания",
-    "done": "Завершённые",
+    "done": "Готово",
     "empty": "Загрузок нет",
     "pauseAll": "Приостановить все",
     "open": "Открыть",
@@ -26,14 +27,26 @@
     "manage": "Управление аккаунтами и скинами"
   },
   "topbar": {
-    "search": "Поиск",
+    "search": "Поиск по лаунчеру",
     "searchHint": "Найти или выполнить команду",
     "currentInstance": "Текущий экземпляр",
     "downloadsActive": "Загрузки: активных — {{count}}",
+    "downloadsActive_one": "Загрузки: активна {{count}}",
+    "downloadsActive_few": "Загрузки: активны {{count}}",
+    "downloadsActive_many": "Загрузки: активных — {{count}}",
+    "downloadsActive_other": "Загрузки: активных — {{count}}",
     "downloadsAttention": "Загрузки: требуют внимания — {{count}}",
+    "downloadsAttention_one": "Загрузки: требует внимания — {{count}}",
+    "downloadsAttention_few": "Загрузки: требуют внимания — {{count}}",
+    "downloadsAttention_many": "Загрузки: требуют внимания — {{count}}",
+    "downloadsAttention_other": "Загрузки: требуют внимания — {{count}}",
     "downloadsDone": "Загрузки завершены",
+    "downloadsIdle": "Загрузки: активных задач нет",
     "account": "Аккаунт: {{name}}",
     "signInAgain": "Войти снова"
+  },
+  "window": {
+    "close": "Закрыть окно"
   },
   "layer": {
     "backTo": "Назад: {{page}}"
@@ -123,6 +136,10 @@
         "body": "Выберите предпочтительный источник загрузок и проверьте готовность Java и автоматического выделения памяти.",
         "javaTitle": "Среда Java",
         "javaFound": "Найдено сред Java: {{count}} (до Java {{major}}).",
+        "javaFound_one": "Найдена {{count}} среда Java (до Java {{major}}).",
+        "javaFound_few": "Найдены {{count}} среды Java (до Java {{major}}).",
+        "javaFound_many": "Найдено {{count}} сред Java (до Java {{major}}).",
+        "javaFound_other": "Найдено {{count}} среды Java (до Java {{major}}).",
         "javaNone": "Локальная Java пока не найдена — Voxelight может автоматически подготовить нужную официальную среду.",
         "redetect": "Проверить снова",
         "memoryTitle": "Выделение памяти",
@@ -412,11 +429,15 @@
     "contextInstance": "Экземпляр: {{name}}",
     "permission": {
       "readOnly": "Только чтение",
-      "controlled": "Спрашивает перед изменениями",
+      "controlled": "С подтверждением",
       "fullAccess": "Полный доступ"
     },
-    "jumpToLatest": "К последнему сообщению",
+    "jumpToLatest": "К последнему",
     "toolCount": "Инструментов: {{count}}",
+    "toolCount_one": "{{count}} инструмент",
+    "toolCount_few": "{{count}} инструмента",
+    "toolCount_many": "{{count}} инструментов",
+    "toolCount_other": "{{count}} инструмента",
     "tools": {
       "list_instances": "Список экземпляров",
       "list_installed_versions": "Список установленных версий",
@@ -556,7 +577,7 @@
       "logPrompt": "Проверь диагностику вылетов и последние ошибки в логах для {{target}}, кратко опиши причину и подскажи дальнейшие шаги.",
       "askDownloads": "Диагностика в Lumen",
       "downloadsReason": "Разбор неудавшихся задач загрузки ({{count}}).",
-      "downloadsPrompt": "У меня не удалось выполнить задачи загрузки (количество: {{count}}). Проверь мои задачи и настройки источника загрузок, объясни причины сбоя и подскажи, стоит ли повторить попытку или сменить источник.",
+      "downloadsPrompt": "У меня не удалось выполнить задачи загрузки (количество: {{count}}). Проверьте мои задачи и настройки источника загрузок, объясните причины сбоя и подскажите, стоит ли повторить попытку или сменить источник.",
       "askNetwork": "Совет Lumen по NAT",
       "networkReason": "Анализ NAT и доступности прямого подключения.",
       "networkPrompt": "Проверка сети показала {{natType}} / ограниченную доступность прямого подключения. Проверь или оцени результаты сетевой диагностики и предложи практичные варианты для хостинга или игры в Minecraft по сети."

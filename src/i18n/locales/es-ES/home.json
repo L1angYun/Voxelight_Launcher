@@ -13,7 +13,7 @@
   "hotbar": "Barra de instancias",
   "hotbarSlot": "{{name}}, tecla {{key}}",
   "noAccount": "Sin cuenta",
-  "signIn": "Iniciar sesión",
+  "signIn": "Entrar",
   "launchAs": "Iniciar como {{name}}, cambiar de cuenta",
   "accountType": {
     "microsoft": "Premium",
@@ -63,13 +63,13 @@
   "anim.walk": "Caminar",
   "anim.run": "Correr",
   "anotherRunning": "Otra instancia está en ejecución",
-  "show": "Mostrar",
+  "show": "Ver",
   "crashed": "El juego se cerró inesperadamente (código {{code}})",
   "crashBody": "El primer error está en el registro. Cópialo si necesitas ayuda.",
   "crashPrompt": "{{name}} se cerró con el código {{code}}. Explica la causa probable y la solución más segura según el registro.",
   "openCrashReport": "Abrir informe de fallo",
   "copyLog": "Copiar registro",
-  "askLumen": "Pedir a Lumen que analice",
+  "askLumen": "Pedir análisis a Lumen",
   "exited": "El juego se cerró (código {{code}})",
   "progressMilestone": "{{stage}}, {{percent}}"
 }

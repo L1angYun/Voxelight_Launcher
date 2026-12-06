@@ -86,8 +86,8 @@ describe("window chrome navigation track", () => {
   });
 
   it.each([
-    { locale: "zh-CN" as const, group: "窗口控制", minimize: "最小化", maximize: "最大化", restore: "还原", close: "关闭" },
-    { locale: "en-US" as const, group: "Window controls", minimize: "Minimize", maximize: "Maximize", restore: "Restore", close: "Close" },
+    { locale: "zh-CN" as const, group: "窗口控制", minimize: "最小化", maximize: "最大化", restore: "还原", close: "关闭窗口" },
+    { locale: "en-US" as const, group: "Window controls", minimize: "Minimize", maximize: "Maximize", restore: "Restore", close: "Close window" },
   ])("preserves localized desktop window actions in $locale", async (labels) => {
     await render(labels.locale);
     const group = container.querySelector(`[role="group"][aria-label="${labels.group}"]`)!;
