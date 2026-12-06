@@ -17,7 +17,21 @@ function islandBounds(feet: FeetBounds): PixelBounds {
   if (![feet.x, feet.y, feet.width, feet.height].every(Number.isFinite) || feet.width <= 0 || feet.height <= 0)
     throw new Error("岛面锚点必须有有限坐标和非零尺寸");
   const cx = feet.x + feet.width / 2, by = feet.y + feet.height;
+  // The island statistics need a stable band on the top surface around the
+  // feet. The old 340x75 box was tuned to the larger pre-L-03 island; once
+  // L-03 made the character follow the projected island top, the box covered
+  // mostly sky. The smaller band still lands on the lit top in either framing.
   // Pixel-aligned half-open bounds, consistently rounded from the DOM rectangle.
+  return [cx - 100, by - 20, cx + 100, by + 7].map(Math.round) as PixelBounds;
+}
+
+/** The historical island footprint for the outside-island baseline. It still
+ * covers the whole island in both the pre-L-03 framing and the current one, so
+ * the surroundings stay comparable to their recorded references. */
+function islandExclusionBounds(feet: FeetBounds): PixelBounds {
+  if (![feet.x, feet.y, feet.width, feet.height].every(Number.isFinite) || feet.width <= 0 || feet.height <= 0)
+    throw new Error("岛面锚点必须有有限坐标和非零尺寸");
+  const cx = feet.x + feet.width / 2, by = feet.y + feet.height;
   return [cx - 170, by - 40, cx + 170, by + 35].map(Math.round) as PixelBounds;
 }
 
@@ -78,7 +92,7 @@ export function islandMetrics(image: DecodedPng, feet: FeetBounds, background: r
 /** Hidden-character frame, full lower-world region excluding the anchor ROI. No neutral filter. */
 export function outsideIslandMetrics(image: DecodedPng, feet: FeetBounds, background: readonly [number, number, number]) {
   requirePixels(image);
-  const bounds = lowerWorldBounds(image), excludedBounds = islandBounds(feet), base = brightness(...background);
+  const bounds = lowerWorldBounds(image), excludedBounds = islandExclusionBounds(feet), base = brightness(...background);
   let samples = 0, excludedSamples = 0, total = 0;
   for (let y = bounds[1]; y < bounds[3]; y++) for (let x = bounds[0]; x < bounds[2]; x++) {
     if (x >= excludedBounds[0] && x < excludedBounds[2] && y >= excludedBounds[1] && y < excludedBounds[3]) {

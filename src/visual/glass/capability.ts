@@ -8,9 +8,14 @@ export interface WorldCapabilitySource {
 
 let cachedWebgl2Support: boolean | null = null;
 let worldCapabilitySource: WorldCapabilitySource | null = null;
+const sourceListeners = new Set<() => void>();
 
 export function setWorldCapabilitySource(source: WorldCapabilitySource | null): void {
   worldCapabilitySource = source;
+  // Subscriptions may be created before the world publishes its first
+  // capability (the glass provider mounts first). Rebind them when the source
+  // appears or disappears so store transitions are never missed.
+  for (const listener of [...sourceListeners]) listener();
 }
 
 export function resetGlassCapabilityCache(): void {
@@ -140,7 +145,11 @@ export function subscribeGlassCapability({
 
   const evaluate = () => {
     if (disposed) return;
-    const lost = worldContextLost || (worldCapabilitySource?.isContextLost?.() ?? false);
+    // The document events and the world capability store publish the same
+    // transition. The latest signal wins: a restored world canvas means the
+    // glass can return to its quality even when the store has not caught up
+    // yet (and vice versa when the world reports a terminal loss).
+    const lost = worldContextLost;
     if (currentReducedTransparency || currentHighContrast || lost) {
       emit("fallback");
       return;
@@ -187,10 +196,23 @@ export function subscribeGlassCapability({
     document.addEventListener("webglcontextrestored", onWorldRestored, true);
   }
 
-  const unsubscribeWorldSource = worldCapabilitySource?.subscribe?.(() => {
+  let unsubscribeWorldSource: (() => void) | null = null;
+  const onWorldSource = () => {
     worldContextLost = worldCapabilitySource?.isContextLost?.() ?? false;
     evaluate();
-  });
+  };
+  const bindWorldSource = () => {
+    unsubscribeWorldSource?.();
+    unsubscribeWorldSource = worldCapabilitySource?.subscribe?.(onWorldSource) ?? null;
+    if (worldCapabilitySource?.isContextLost) worldContextLost = worldCapabilitySource.isContextLost();
+  };
+  const onSourceChange = () => {
+    if (disposed) return;
+    bindWorldSource();
+    evaluate();
+  };
+  sourceListeners.add(onSourceChange);
+  bindWorldSource();
 
   evaluate();
 
@@ -203,6 +225,7 @@ export function subscribeGlassCapability({
     },
     dispose() {
       disposed = true;
+      sourceListeners.delete(onSourceChange);
       unsubscribeWorldSource?.();
       if (typeof document !== "undefined") {
         document.removeEventListener("webglcontextlost", onWorldLost, true);

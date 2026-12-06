@@ -85,4 +85,35 @@ describe("glass capability probing", () => {
 
     sub.dispose();
   });
+
+  it("restores on a world-canvas restore even when the late capability store still reports the loss", async () => {
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+      getExtension: () => ({ loseContext: vi.fn() }),
+    } as never);
+
+    const worldCanvas = document.createElement("canvas");
+    worldCanvas.className = "world-scene__canvas";
+    document.body.append(worldCanvas);
+
+    const modes: string[] = [];
+    // The document restore can arrive before the capability store has published
+    // its recovery; the newer document signal restores the glass, and a later
+    // store transition still has the final word.
+    const sub = subscribeGlassCapability({
+      effects: "full",
+      onModeChange: (mode) => modes.push(mode),
+    });
+    await Promise.resolve();
+    expect(modes).toEqual(["full"]);
+
+    worldCanvas.dispatchEvent(new Event("webglcontextlost"));
+    expect(modes).toEqual(["full", "fallback"]);
+
+    // The late store already reports the loss while the document restore is
+    // the newer signal for the same transition.
+    setWorldCapabilitySource({ isContextLost: () => true });
+    worldCanvas.dispatchEvent(new Event("webglcontextrestored"));
+    expect(modes).toEqual(["full", "fallback", "full"]);
+    sub.dispose();
+  });
 });

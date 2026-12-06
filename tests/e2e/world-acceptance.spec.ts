@@ -275,7 +275,7 @@ appearanceTest.describe("light horizon at its least-contrast terrain phase", () 
   }
 });
 
-/** Terrain seconds after which the dark horizon island has finished assembling (valid-roi coverage >= 0.889 measured). */
+/** Terrain seconds after which the horizon island has finished assembling (valid-roi coverage >= 0.9 measured). */
 const ANCHORED_ISLAND_MIN_TERRAIN_TIME = 5;
 
 appearanceTest.describe("round 2 anchored island acceptance", () => {
@@ -298,9 +298,9 @@ appearanceTest.describe("round 2 anchored island acceptance", () => {
       await page.goto("/");
       await expectWorldAppearance(page, theme, scene);
       // The live island is still assembling in the first seconds of terrain time: its ROI coverage
-      // climbs from 0.84 (uT 2) through 0.86 (uT 4) to 0.96 (uT 9.7), and where the first sample lands
-      // depended on wall-clock jitter. Start the series from a fixed terrain time instead (valid-roi stays 85 %).
-      if (theme === "dark" && scene === "horizon") await page.waitForFunction(
+      // climbs from 0.84 (uT 2) through 0.86 (uT 4) to >=0.9 (uT 9.7), and where the first sample lands
+      // depended on wall-clock jitter. Start every horizon series from a fixed terrain time instead (valid-roi stays 85 %).
+      if (scene === "horizon") await page.waitForFunction(
         minimum => (window as unknown as { __voxelightWorldUniformProbe?: { read(): { uT: number } } }).__voxelightWorldUniformProbe?.read().uT! >= minimum,
         ANCHORED_ISLAND_MIN_TERRAIN_TIME, { timeout: 30000 });
       const sampled = await captureAppearanceSeries(page, info.outputPath("anchored-island"), {

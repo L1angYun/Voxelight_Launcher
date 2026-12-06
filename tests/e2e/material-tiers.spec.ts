@@ -225,6 +225,9 @@ for (const theme of ["dark", "light"] as const) for (const effects of ["full", "
     const picker = page.locator(".vx-instance-switcher-popup .vx-launcher-popover__surface");
     const homePopup = await assertPopupMaterial(picker, effects);
     states.push({ state: "home-picker", matrix: await sample(page, info, "home-picker") });
+    // The picker's autofocus is owned by its own package; close through the
+    // switcher's Escape handler so the material assertion does not depend on it.
+    await picker.getByRole("searchbox").focus();
     await page.keyboard.press("Escape");
     await expect(picker).toHaveCount(0);
 

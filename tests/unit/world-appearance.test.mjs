@@ -18,51 +18,63 @@ function paint(frame, bounds, rgb) {
 
 test("island samples follow the feet bottom midpoint and test coverage before the neutral filter", () => {
   const frame = image(400, 200);
-  paint(frame, [30, 60, 370, 135], [100, 100, 100]);
-  paint(frame, [30, 60, 370, 70], background);
-  paint(frame, [30, 70, 370, 71], [0, 200, 0]);
+  paint(frame, [100, 80, 300, 107], [100, 100, 100]);
+  paint(frame, [100, 80, 300, 83], background);
+  paint(frame, [100, 83, 300, 84], [0, 200, 0]);
   const measured = appearance.islandMetrics(frame, feet, background);
-  assert.deepEqual(measured.bounds, [30, 60, 370, 135]);
-  assert.equal(measured.samples, 25500);
-  assert.equal(measured.covered, 22100);
-  assert.equal(measured.coverage, 65 / 75);
-  assert.equal(measured.neutralSamples, 25160);
-  assert.equal(measured.mean, 2210000 / 25160);
+  assert.deepEqual(measured.bounds, [100, 80, 300, 107]);
+  assert.equal(measured.samples, 5400);
+  assert.equal(measured.covered, 4800);
+  assert.equal(measured.coverage, 4800 / 5400);
+  assert.equal(measured.neutralSamples, 5200);
+  assert.equal(measured.mean, 466000 / 5200);
   assert.equal(measured.p95, 100);
   assert.equal(measured.pureWhite, 0);
   assert.equal(measured.valid, true);
 
   const moved = appearance.islandMetrics(frame, { x: 209, y: 108, width: 2, height: 2 }, background);
-  assert.deepEqual(moved.bounds, [40, 70, 380, 145]);
+  assert.deepEqual(moved.bounds, [110, 90, 310, 117]);
   // These are actual image coordinates; moving the anchor changes sampled pixels.
   assert.notEqual(moved.mean, measured.mean);
 });
 
 test("island coverage uses strict brightness delta and strict neutral channel spread", () => {
   const frame = image(400, 200, [100, 100, 100]);
-  paint(frame, [30, 60, 31, 61], [10, 10, 40]); // Mean20: exactly ten from background.
-  paint(frame, [31, 60, 32, 61], [0, 0, 65]); // Spread65: excluded from neutral statistics.
-  paint(frame, [32, 60, 33, 61], [0, 0, 64]); // Spread64: retained.
+  paint(frame, [100, 80, 101, 81], [10, 10, 40]); // Mean20: exactly ten from background.
+  paint(frame, [101, 80, 102, 81], [0, 0, 65]); // Spread65: excluded from neutral statistics.
+  paint(frame, [102, 80, 103, 81], [0, 0, 64]); // Spread64: retained.
   const measured = appearance.islandMetrics(frame, feet, background);
-  assert.equal(measured.covered, 25499);
-  assert.equal(measured.neutralSamples, 25499);
-  assert.ok(Math.abs(measured.mean - (2549700 + 20 + 64 / 3) / 25499) < 1e-12);
+  assert.equal(measured.covered, 5399);
+  assert.equal(measured.neutralSamples, 5399);
+  assert.ok(Math.abs(measured.mean - (5397 * 100 + 20 + 64 / 3) / 5399) < 1e-12);
   assert.equal(measured.p95, 100);
 });
 
 test("island p95 uses nearest rank and counts only exact RGB white", () => {
   const frame = image(340, 75, [100, 100, 100]);
-  for (let index = 24225; index < 25500; index++) frame.pixels.set([255, 255, 255, 255], index * 4);
   const anchor = { x: 169, y: 38, width: 2, height: 2 };
+  const bounds = [70, 20, 270, 47];
+  const samples = (bounds[2] - bounds[0]) * (bounds[3] - bounds[1]);
+  let white = 0;
+  for (let index = samples - 270; index < samples; index++) {
+    const y = bounds[1] + Math.floor(index / (bounds[2] - bounds[0]));
+    const x = bounds[0] + index % (bounds[2] - bounds[0]);
+    frame.pixels.set([255, 255, 255, 255], (y * frame.width + x) * 4);
+    white++;
+  }
+  assert.equal(white, 270);
   const measured = appearance.islandMetrics(frame, anchor, background);
   assert.equal(measured.mean, 107.75);
   assert.equal(measured.p95, 100);
-  assert.equal(measured.pureWhite, 1275);
+  assert.equal(measured.pureWhite, 270);
   assert.equal(measured.pureWhiteFraction, .05);
-  frame.pixels.set([255, 255, 255, 255], 24224 * 4);
+  const last = samples - 271;
+  const lastY = bounds[1] + Math.floor(last / (bounds[2] - bounds[0]));
+  const lastX = bounds[0] + last % (bounds[2] - bounds[0]);
+  frame.pixels.set([255, 255, 255, 255], (lastY * frame.width + lastX) * 4);
   assert.equal(appearance.islandMetrics(frame, anchor, background).p95, 255);
-  frame.pixels.set([255, 255, 254, 255], 24224 * 4);
-  assert.equal(appearance.islandMetrics(frame, anchor, background).pureWhite, 1275);
+  frame.pixels.set([255, 255, 254, 255], (lastY * frame.width + lastX) * 4);
+  assert.equal(appearance.islandMetrics(frame, anchor, background).pureWhite, 270);
 });
 
 test("actual dark background does not turn an exact ten-level difference into island coverage", () => {
@@ -70,7 +82,7 @@ test("actual dark background does not turn an exact ten-level difference into is
   const measured = appearance.islandMetrics(frame, feet, [7, 8, 11]);
   assert.equal(measured.covered, 0);
   assert.equal(measured.valid, false);
-  paint(frame, [30, 60, 31, 61], [17, 18, 22]);
+  paint(frame, [100, 80, 101, 81], [17, 18, 22]);
   assert.equal(appearance.islandMetrics(frame, feet, [7, 8, 11]).covered, 1);
 });
 
@@ -95,10 +107,11 @@ test("invalid island coverage and empty neutral samples are explicit rather than
 
 test("island coverage accepts exactly 85 percent and rejects the next missing pixel", () => {
   const frame = image(340, 75);
-  for (let index = 0; index < 21675; index++) frame.pixels.set([100, 100, 100, 255], index * 4);
   const anchor = { x: 169, y: 38, width: 2, height: 2 };
+  paint(frame, [70, 20, 270, 42], [100, 100, 100]);
+  paint(frame, [70, 42, 260, 43], [100, 100, 100]);
   assert.equal(appearance.islandMetrics(frame, anchor, background).valid, true);
-  frame.pixels.set([10, 10, 10, 255], 21674 * 4);
+  paint(frame, [70, 20, 71, 21], background);
   assert.equal(appearance.islandMetrics(frame, anchor, background).valid, false);
 });
 

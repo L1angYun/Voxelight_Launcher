@@ -275,6 +275,28 @@ it("reveals the console at t0 + console start on the wall clock while the visual
   expect(document.documentElement.dataset.worldIntro).toBe("on");
 });
 
+it("keeps the warm probe on when the wall-clock console reaches the wordmark before its hold", async () => {
+  // A renderer that never submits a frame keeps the visual clock far behind
+  // the wall clock. A long stall lets the console become due while the
+  // wordmark is still sweeping; the lit hold that follows is painted under the
+  // already revealed Home, and the probe must still report that first frame.
+  fake.draw.mockReturnValue({ cpuMs: 1, gpuMs: null, submitted: false, pointsSubmitted: false });
+  await render();
+  await frame(0);
+  const scene = () => container.querySelector<HTMLElement>(".world-scene")!;
+  expect(document.documentElement.dataset.worldIntroStage).toBe("word");
+  await react.act(async () => { now += MOTION.intro.consoleStartMs - 4; });
+  await frame(16);
+  expect(document.documentElement.dataset.worldIntroStage).toBe("console");
+  let sampled = false;
+  for (let step = 0; step < 120 && !sampled; step++) {
+    await frame(16);
+    sampled = scene().dataset.worldWordmarkPhase === "hold";
+  }
+  expect(sampled, "the held wordmark is observed after the console is revealed").toBe(true);
+  expect(scene().dataset.worldStartupWarm).toBe("on");
+});
+
 it("starts a compressed finish at the 2400 ms deadline and ends it without another animation frame", async () => {
   await render();
   await frame(0);

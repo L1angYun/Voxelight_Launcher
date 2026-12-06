@@ -324,6 +324,23 @@ describe("launch console progress figure", () => {
   });
 });
 
+describe("capsule and dock contrast", () => {
+  it("keeps the light capsule on a deeper accent token and the dark metadata on primary ink", () => {
+    const base = declarations(".vx-home");
+    expect(base["--home-capsule-tint"]).toBe("var(--accent)");
+    expect(base["--home-meta-ink"]).toBe("var(--text-secondary)");
+    expect(declarations('[data-theme="light"] .vx-home')["--home-capsule-tint"]).toBe("var(--accent-hover)");
+    expect(declarations('[data-theme="dark"] .vx-home')["--home-meta-ink"]).toBe("var(--text-primary)");
+    expect(declarations(".vx-home__meta").color).toBe("var(--home-meta-ink, var(--text-secondary))");
+  });
+
+  it("paints the C tint from that feature-local property", async () => {
+    await renderConsole("zh-CN", {});
+    const tint = container.querySelector<HTMLElement>(".vx-launch-console__tint--accent")!;
+    expect(tint.style.background || tint.getAttribute("style") || "").toContain("var(--home-capsule-tint");
+  });
+});
+
 describe("blocked launch action", () => {
   it("marks the idle launch as blocked only while another operation is busy", async () => {
     await renderConsole("zh-CN", {});
