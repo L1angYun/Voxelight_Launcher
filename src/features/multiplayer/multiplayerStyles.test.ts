@@ -234,13 +234,11 @@ describe("multiplayer stylesheet", () => {
     expect(declarations(".vx-managed-create").has("margin-bottom")).toBe(false);
   });
 
-  it("lays the network report out as three wells above 900 and one column below it", () => {
-    // The connectivity well may size to content, but no wider than one rail
-    // plus the panel inset, so ru cannot outrank the two data wells.
+  it("lays the network report out as three balanced wells above 980 and one column below it", () => {
     expect(declarations(".vx-network-grid").get("grid-template-columns"))
-      .toBe("minmax(0, 1fr) fit-content(calc(var(--rail-w) + var(--space-5))) minmax(0, 1fr)");
-    expect(conditionalDeclarations(".vx-network-grid", "container", /max-width:\s*900px/).get("grid-template-columns")).toBe("minmax(0, 1fr)");
-    expect(conditionalDeclarations(".vx-network-grid", "media", /max-width:\s*900px/).get("grid-template-columns")).toBe("minmax(0, 1fr)");
+      .toBe("minmax(0, 1.1fr) minmax(0, 0.9fr) minmax(0, 1.1fr)");
+    expect(conditionalDeclarations(".vx-network-grid", "container", /max-width:\s*980px/).get("grid-template-columns")).toBe("minmax(0, 1fr)");
+    expect(conditionalDeclarations(".vx-network-grid", "media", /max-width:\s*980px/).get("grid-template-columns")).toBe("minmax(0, 1fr)");
     expect(declarations(".vx-network-well").get("display")).toBe("grid");
     expect(declarations(".vx-network-empty .vx-empty--panel").get("padding")).toBe("0");
     expect(declarations(".vx-network-privacy").get("font")).toBe("var(--type-meta)");
@@ -260,6 +258,12 @@ describe("multiplayer stylesheet", () => {
     expect(declarations(".vx-network-address-row code").get("font-family")).toBe("var(--font-mono)");
     expect(declarations(".vx-network-address-row__value").get("display")).toBe("flex");
     expect(declarations(".vx-network-address-row .vx-button").get("flex")).toBe("none");
+    // One surface per container: the direct-address and advice rows are
+    // hairlines, not filled rounded cards inside the well.
+    expect(declarations(".vx-network-address-row").has("background")).toBe(false);
+    expect(declarations(".vx-network-address-row").get("border-block-start")).toBe("var(--rule-dotted)");
+    expect(declarations(".vx-network-advice li").has("background")).toBe(false);
+    expect(declarations(".vx-network-advice li").get("border-block-start")).toBe("var(--rule-dotted)");
   });
 
   it("uses only current tokens: no ad-hoc mixes, raw type sizes or retired aliases", () => {

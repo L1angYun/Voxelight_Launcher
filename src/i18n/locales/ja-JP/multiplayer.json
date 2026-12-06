@@ -50,6 +50,7 @@
   "lanHint": "フレンドにゲーム内で「LAN に公開」してもらい、このネットワークを検索してください。",
   "lanEmpty": "このネットワーク上に LAN ワールドは見つかりませんでした。",
   "managedList": "管理サーバー一覧",
+  "managedRailTitle": "管理サーバー",
   "managedBusy": "サーバータスクを処理中…",
   "add": "追加",
   "defaultServerName": "マイバニラサーバー",

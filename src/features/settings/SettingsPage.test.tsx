@@ -442,7 +442,8 @@ describe("settings shell", () => {
     await render({ onOpenInstance, fromInstance: "Fixture World", onBackToInstance: onBack });
     expect(container.textContent).not.toContain("Create an instance to override these per game.");
     const link = container.querySelector<HTMLButtonElement>(".vx-settings-header-actions .vx-button")!;
-    expect(link.textContent).toBe("Instance settings");
+    expect(link.textContent).toBe("Open Fixture World settings");
+    expect(link.classList.contains("vx-button--ghost")).toBe(true);
     expect(link.getAttribute("aria-label")).toBe("Open Fixture World settings");
     expect(link.getAttribute("title")).toBe("Fixture World");
     expect(link.querySelector("svg.lucide-arrow-up-right")).not.toBeNull();
@@ -527,17 +528,20 @@ describe("settings shell", () => {
     expect(systemCard()?.getAttribute("aria-describedby")).toBeNull();
   });
 
-  it("uses an untitled full-width group only for Java and titles both download groups", async () => {
+  it("titles the Java runtime and memory groups and both download groups", async () => {
     await render();
     await click("Game");
     expect(container.querySelector(".vx-settings-section .vx-settings-group--untitled")).toBeNull();
     expect(container.querySelector(".vx-settings-folder-band .vx-settings-folder-line")).not.toBeNull();
     await click("Java");
-    const javaGroup = container.querySelector<HTMLElement>(".vx-settings-section .vx-settings-group")!;
-    expect(javaGroup.classList.contains("vx-settings-group--untitled")).toBe(true);
-    expect(javaGroup.querySelector('[data-settings-target="java-memory-mode"] > span')?.textContent).toBe("Memory allocation");
+    const javaGroups = [...container.querySelectorAll<HTMLElement>(".vx-settings-section .vx-settings-group")];
+    expect(javaGroups).toHaveLength(2);
+    expect(javaGroups[0].querySelector("h3")?.textContent).toBe("Runtime environment");
+    expect(javaGroups[0].querySelector('[data-settings-target="java-jvm-arguments"] input.vx-mono')).not.toBeNull();
+    expect(javaGroups[1].querySelector("h3")?.textContent).toBe("Memory");
+    expect(javaGroups[1].querySelector('[data-settings-target="java-memory-mode"] > span')?.textContent).toBe("Memory allocation");
     await settle();
-    expect(javaGroup.querySelector(".vx-action-row")?.textContent).toContain("recommended: 4096 MB");
+    expect(javaGroups[1].querySelector(".vx-action-row")?.textContent).toContain("recommended: 4096 MB");
 
     await click("Downloads");
     const downloadGroups = [...container.querySelectorAll<HTMLElement>(".vx-settings-section .vx-settings-group")];
@@ -861,11 +865,10 @@ describe("settings layout styles", () => {
     expect(source).toContain("0%, 65% { outline-color: var(--accent-indicator); }");
   });
 
-  it("pins the save status in the rail and lets untitled groups span the panel", () => {
+  it("pins the save status in the rail and keeps every group on the title grid", () => {
     const source = css();
     expect(source).toContain(".vx-settings-rail > .vx-settings-save-status { position: sticky; inset-block-start: var(--space-4);");
-    expect(source).toContain(".vx-settings-group--untitled { grid-template-columns: minmax(0, 1fr);");
-    expect(source).toContain(".vx-settings-group--untitled > * { grid-column: 1; }");
+    expect(source).not.toContain(".vx-settings-group--untitled");
   });
 
   it("uses one-line search rows without repeating the section name", () => {
@@ -900,7 +903,7 @@ describe("settings layout styles", () => {
     }
     expect(source).toContain("inline-size: var(--field-width-sm);");
     expect(source).toContain("inline-size: var(--field-width-number);");
-    expect(source).toContain('[data-settings-target="java-jvm-arguments"] { grid-column: 1 / -1; }');
+    expect(source).not.toContain('[data-settings-target="java-jvm-arguments"] { grid-column: 1 / -1; }');
     expect(source).toContain('[data-settings-target="java-jvm-arguments"] input { font-family: var(--font-mono); }');
   });
 

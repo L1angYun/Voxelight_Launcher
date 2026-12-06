@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { pickLauncherPath } from "../../lib/nativePaths";
-import { Download, RotateCcw, ShieldCheck, Upload } from "lucide-react";
+import { Download, KeyRound, RotateCcw, ShieldCheck, Upload } from "lucide-react";
 import { command, type Config } from "../../lib/launcher";
 import { normalizeError } from "../../lib/errors";
 import { useLeaveGuard, useSharedSave } from "../../app/leaveGuard";
@@ -132,7 +132,7 @@ export function GeneralSettings({ config, onChange, onPersisted, onError, onNoti
                 : curseforgeBuiltin ? t("settings:service.curseforgeBuiltinPlaceholder") : t("settings:service.keyPlaceholder")}
               onChange={(event) => setKey(event.target.value)}
             />
-            <Button variant="secondary" loading={busy} disabled={!key.trim()} onClick={() => void saveSecret(key)}>{t("settings:service.saveKey")}</Button>
+            <Button variant="secondary" icon={<KeyRound size={14} />} loading={busy} disabled={!key.trim()} onClick={() => void saveSecret(key)}>{t("settings:service.saveKey")}</Button>
           </span>
           <small className="vx-settings-hint" id={keyHintId}>{t("settings:service.keySeparateHint")}</small>
         </div>

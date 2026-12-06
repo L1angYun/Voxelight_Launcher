@@ -50,6 +50,7 @@
   "lanHint": "Ask a friend to open a world to LAN, then search this network.",
   "lanEmpty": "No LAN worlds found on this network.",
   "managedList": "Managed server list",
+  "managedRailTitle": "Managed servers",
   "managedBusy": "Working on the server task…",
   "add": "Add",
   "defaultServerName": "My vanilla server",

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Bot, Copy, KeyRound, Play, RefreshCw, Square } from "lucide-react";
-import { command, type Config } from "../../lib/launcher";
+import { command } from "../../lib/launcher";
 import { useLeaveGuard, useSharedSave } from "../../app/leaveGuard";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
@@ -15,12 +15,11 @@ import type { SettingsSectionProps } from "./types";
 
 export function AssistantSettings({
   config,
-  savedConfig,
   onChange,
   onError,
   onNotice,
   onOpenAssistant,
-}: SettingsSectionProps & { savedConfig?: Config; onOpenAssistant?: () => void }) {
+}: SettingsSectionProps & { onOpenAssistant?: () => void }) {
   const { t } = useTranslation();
   const lumen = useLumen();
   const apiKeyInputId = useId();
@@ -176,16 +175,6 @@ export function AssistantSettings({
   const readOnlyCount = tools.filter((item) => item.tier === "readOnly").length;
   const controlledCount = tools.filter((item) => item.tier === "controlled").length;
   const lumenActive = ready && (!lumen.managed || lumen.configured);
-  const assistantDraftDirty = Boolean(
-    savedConfig && (
-      config.assistantProvider !== savedConfig.assistantProvider
-      || config.assistantModel.trim() !== savedConfig.assistantModel.trim()
-      || config.assistantBaseUrl.trim() !== savedConfig.assistantBaseUrl.trim()
-      || config.assistantPermission !== savedConfig.assistantPermission
-      || config.assistantProactive !== savedConfig.assistantProactive
-      || config.assistantMcpPort !== savedConfig.assistantMcpPort
-    ),
-  );
   // The API key is component-local: it is not part of the shared settings draft,
   // so this section registers its own unsaved text with the leave guard. The
   // provider fields are in the draft, which the page itself guards and which
@@ -336,8 +325,6 @@ export function AssistantSettings({
             <small>{t("settings:assistant.proactiveDescription")}</small>
           </span>
         </label>
-
-        {assistantDraftDirty ? <p role="status">{t("settings:unsaved")}</p> : null}
       </section>
 
       <section className="vx-settings-group">

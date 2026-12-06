@@ -39,7 +39,6 @@
     "window": "窗口",
     "open": "打开"
   },
-  "unsaved": "正在保存更改…",
   "sections": "设置分组",
   "section": {
     "general": "通用",
@@ -253,6 +252,10 @@
     "isolationDescription": "为每个游戏版本保存独立的存档、模组和设置。"
   },
   "javaDescription": "设置新实例共享的运行环境与启动默认值。",
+  "javaGroup": {
+    "runtime": "运行时环境",
+    "memory": "内存"
+  },
   "java": {
     "auto": "自动选择兼容的 Java",
     "detect": "自动检测",

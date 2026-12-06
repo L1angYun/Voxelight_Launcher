@@ -1216,7 +1216,7 @@ describe("resource target installation", () => {
     await render(); await installCard();
     expect(container.querySelector('.vx-install-target [role="radio"][aria-checked="true"]')?.textContent).toContain("Fabric 世界");
     expect(container.querySelector('.vx-install-target details')?.textContent).toContain("原版，无法加载模组");
-    await act(async () => dialogButton("安装到Fabric 世界")?.click());
+    await act(async () => dialogButton("安装到 Fabric 世界")?.click());
     expect(commandMock).toHaveBeenCalledWith("install_resource", { projectId: "sodium", versionId: fabricVersion, instanceId: "fabric", resourceType: "mod", taskId: "resource-task" });
   });
   it("keeps compatible selected targets as one-click installation", async () => {
@@ -1319,7 +1319,7 @@ describe("resource target installation", () => {
     expect(dialog.querySelector('[role="radiogroup"]')).toBeNull();
     expect(dialog.querySelector('input[name="resource-instance-name"]')).toBeNull();
     expect(dialogButton("新建实例")).toBeUndefined();
-    expect(dialogButton("安装到合成测试世界")).toBeUndefined();
+    expect(dialogButton("安装到 合成测试世界")).toBeUndefined();
     const open = dialogButton("在 CurseForge 打开文件页面");
     // Enter right after opening must not run a body action: the dialog starts
     // on its heading, then Tab reaches the close button and the manual link.
@@ -1504,7 +1504,7 @@ describe("resource target installation", () => {
       return dispatch(name, args);
     });
     await render(); await installCard();
-    await act(async () => dialogButton("安装到Fabric 世界")?.click());
+    await act(async () => dialogButton("安装到 Fabric 世界")?.click());
     await act(async () => dialogButton("取消安装")?.click());
     expect(commandMock.mock.calls.some(([name]) => name === "install_resource" || name === "cancel_download_task")).toBe(false);
     await act(async () => release("cancel-before-dispatch"));

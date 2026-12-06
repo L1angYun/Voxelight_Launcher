@@ -304,8 +304,10 @@ export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, 
                 { value: "curseforge", label: "CurseForge", disabled: curseforgeConfigured === false },
               ]} />
             {curseforgeConfigured === false ? <div className="vx-discover-source-hint">
-              <p>{t("discover:sourceMissing")}</p>
-              {onOpenSettings ? <Button variant="ghost" size="sm" onClick={onOpenSettings}>{t("discover:openSettings")}</Button> : null}
+              <p>{t("discover:sourceMissing")}
+                {onOpenSettings ? <>{" "}<button type="button" className="vx-discover-source-hint__link"
+                  onClick={onOpenSettings}>{t("discover:openSettings")}</button></> : null}
+              </p>
             </div> : null}
           </section>
           <div className="vx-discover-rail-rule" role="presentation" />

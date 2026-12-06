@@ -50,6 +50,7 @@
   "lanHint": "Pide a un amigo que abra un mundo en LAN y busca en esta red.",
   "lanEmpty": "No se encontraron mundos LAN en esta red.",
   "managedList": "Lista de servidores gestionados",
+  "managedRailTitle": "Servidores gestionados",
   "managedBusy": "Trabajando en la tarea del servidor…",
   "add": "Añadir",
   "defaultServerName": "Mi servidor Vanilla",

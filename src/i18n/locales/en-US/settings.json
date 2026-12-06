@@ -39,7 +39,6 @@
     "window": "Window",
     "open": "Open"
   },
-  "unsaved": "Saving changes…",
   "sections": "Settings sections",
   "section": {
     "general": "General",
@@ -254,6 +253,10 @@
     "isolationDescription": "Keep saves, mods, and settings separate for each game version."
   },
   "javaDescription": "Choose the shared runtime and launch defaults for new instances.",
+  "javaGroup": {
+    "runtime": "Runtime environment",
+    "memory": "Memory"
+  },
   "java": {
     "auto": "Choose a compatible Java automatically",
     "detect": "Detect Java",

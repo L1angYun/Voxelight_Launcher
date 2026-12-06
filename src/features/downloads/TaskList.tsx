@@ -331,8 +331,10 @@ function TaskRow({
             />
           </strong>
         ) : null}
-        {runningRate !== undefined && fullMotion ? (
-          <RateOscilloscope rate={runningRate} animated={fullMotion} />
+        {/* A running task keeps the 96x18 instrument mounted before its first
+            rate sample; a zero rate draws the silent dot grid, never a hole. */}
+        {task.status === "running" && fullMotion ? (
+          <RateOscilloscope rate={runningRate ?? 0} animated={fullMotion} />
         ) : null}
       </div>
 

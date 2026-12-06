@@ -82,10 +82,15 @@ test("results keep the 112/120 row rhythm and start above 320 with no solid prim
     const geometry = await page.evaluate(() => {
       const rect = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
       const workspace = document.querySelector<HTMLElement>(".vx-discover-workspace")!;
+      const rail = document.querySelector<HTMLElement>(".vx-discover-rail")!;
+      const clear = rail.querySelector<HTMLElement>(".vx-discover-rail-block > .vx-button--ghost");
       return {
         rowTop: rect(".vx-project-card").top,
         rowHeight: rect(".vx-project-card").height,
         railWidth: rect(".vx-discover-rail").width,
+        railOverflow: rail.scrollHeight - rail.clientHeight,
+        railBottom: rail.getBoundingClientRect().bottom,
+        clearBottom: clear ? clear.getBoundingClientRect().bottom : 9999,
         primaries: document.querySelectorAll(".vx-discover-results .vx-button--primary").length,
         workspaceHorizontal: workspace.scrollWidth - workspace.clientWidth,
       };
@@ -95,6 +100,13 @@ test("results keep the 112/120 row rhythm and start above 320 with no solid prim
     expect(Math.abs(geometry.railWidth - 248)).toBeLessThanOrEqual(1);
     expect(geometry.primaries).toBe(0);
     expect(geometry.workspaceHorizontal, `${width}: the lattice frame stays inside the workspace`).toBeLessThanOrEqual(0);
+    if (width === 1440) {
+      // The 656 px rail ends inside the first screen: the compact hint and the
+      // tightened dividers bring the loader and Clear filters fully into view.
+      expect(geometry.railOverflow).toBeLessThanOrEqual(1);
+      expect(geometry.railBottom).toBeLessThanOrEqual(930);
+      expect(geometry.clearBottom).toBeLessThanOrEqual(930);
+    }
   }
 });
 

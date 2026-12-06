@@ -340,14 +340,15 @@
 .vx-network-panel__titles h2 { margin: 0; color: var(--text-primary); font: var(--type-title); }
 .vx-network-panel__titles p { max-width: var(--measure-prose); margin: var(--space-1) 0 0; color: var(--text-secondary); font: var(--type-meta); }
 
-/* The connectivity well sizes to its content up to one rail-width-plus-inset
-   cap, so a long locale cannot make it the widest well and squeeze NAT advice;
-   the two data wells share the rest. */
-.vx-network-grid { display: grid; grid-template-columns: minmax(0, 1fr) fit-content(calc(var(--rail-w) + var(--space-5))) minmax(0, 1fr); gap: var(--space-4); min-width: 0; }
-@container (max-width: 900px) {
+/* Balanced three-column report at reading width. The 980 px container step
+   collapses the grid before the 1050 window squeezes the address column; the
+   old 900 px threshold left a 968 px panel on three columns and clipped the
+   IPv6 direct address at the viewport edge. */
+.vx-network-grid { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr) minmax(0, 1.1fr); gap: var(--space-4); min-width: 0; }
+@container (max-width: 980px) {
   .vx-network-grid { grid-template-columns: minmax(0, 1fr); }
 }
-@media (max-width: 900px) {
+@media (max-width: 980px) {
   .vx-network-grid { grid-template-columns: minmax(0, 1fr); }
 }
 .vx-network-well { display: grid; gap: var(--space-3); align-content: start; min-width: 0; }
@@ -363,7 +364,9 @@
 .vx-network-port input[aria-invalid="true"] { border-color: var(--danger); }
 .vx-network-addresses { display: grid; gap: var(--space-2); min-width: 0; }
 .vx-network-direct__title { color: var(--text-tertiary); font: var(--type-meta); }
-.vx-network-address-row { display: grid; gap: var(--space-1); min-width: 0; padding: var(--space-2) var(--space-3); border-radius: var(--radius-sm); background: var(--fill-hover); }
+/* A well already owns the surface: direct addresses are separated by hairlines,
+   not by another filled rounded box inside it. */
+.vx-network-address-row { display: grid; gap: var(--space-1); min-width: 0; padding-block: var(--space-2); border-block-start: var(--rule-dotted); }
 .vx-network-address-row strong { color: var(--text-secondary); font: var(--type-meta); overflow-wrap: anywhere; }
 .vx-network-address-row__value { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
 .vx-network-address-row code { flex: 1 1 auto; min-width: 0; color: var(--text-primary); font: var(--type-body); font-family: var(--font-mono); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; user-select: text; }
@@ -377,8 +380,11 @@
 
 .vx-network-advice-block { display: grid; gap: var(--space-2); min-width: 0; }
 .vx-network-advice-block h4 { margin: 0; color: var(--text-secondary); font: var(--type-caption-strong); }
-.vx-network-advice { display: grid; gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
-.vx-network-advice li { display: flex; align-items: flex-start; gap: var(--space-2); padding: var(--space-2) var(--space-3); border-radius: var(--radius-sm); background: var(--fill-hover); color: var(--text-primary); font: var(--type-meta); }
+/* Advice rows are separators inside the NAT well, not cards inside a card. */
+.vx-network-advice { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
+.vx-network-advice li { display: flex; align-items: flex-start; gap: var(--space-2); padding-block: var(--space-2); border-block-start: var(--rule-dotted); color: var(--text-primary); font: var(--type-meta); }
+.vx-network-advice li:first-child { border-block-start: 0; padding-block-start: 0; }
+.vx-network-advice li:last-child { padding-block-end: 0; }
 .vx-network-advice li > svg { flex: none; margin-top: var(--space-half); }
 .vx-network-advice li[data-severity="good"] > svg { color: var(--success); }
 .vx-network-advice li[data-severity="warn"] > svg { color: var(--warning); }

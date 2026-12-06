@@ -15,7 +15,7 @@
 }
 
 .vx-status-weave[data-weave-status="downloading"] {
-  color: var(--accent-ink);
+  color: var(--text-secondary);
 }
 
 .vx-status-weave[data-weave-status="paused"] {

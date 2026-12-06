@@ -22,11 +22,14 @@
 }
 
 /* Below 1140 the workspace main column can no longer hold a 560 stage plus a
-   usable controls panel (the cape grid is 232 wide inside two insets). */
+   usable controls panel (the cape grid is 232 wide inside two insets). The
+   shorter stage and group gap also keep the source line and the 32 px lighting
+   row inside the 720 px first screen. */
 @container (max-width: 1140px) {
   .vx-accounts-main {
-    --accounts-stage-size: calc(var(--space-8) * 6 - var(--space-1));
+    --accounts-stage-size: calc(var(--space-8) * 5 + var(--space-4));
     --accounts-pedestal-width: 180px;
+    gap: var(--space-3);
   }
 }
 
@@ -36,7 +39,7 @@
 }
 
 .vx-accounts-head {
-  padding: var(--space-2) var(--space-2) var(--space-3);
+  padding: var(--space-2) var(--space-1) var(--space-3) var(--space-2);
 }
 
 .vx-accounts-head .vx-section-heading {
@@ -49,11 +52,27 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: start;
-  column-gap: var(--space-2);
+  column-gap: var(--space-1);
 }
 
 .vx-accounts-head .vx-section-heading__title-group {
+  flex-wrap: nowrap;
+  column-gap: var(--space-1);
   padding-block-start: var(--space-half);
+}
+
+/* One line in every locale: the title truncates before the count or the Add
+   button is pushed onto its own row. */
+.vx-accounts-head .vx-section-heading__title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vx-accounts-head .vx-section-heading__count {
+  flex: none;
+  white-space: nowrap;
 }
 
 .vx-accounts-head .vx-section-heading__actions {
@@ -160,6 +179,7 @@ p.vx-account-list__feedback {
 
 .vx-accounts-mode {
   justify-self: start;
+  inline-size: max-content;
 }
 
 /* --- stage -------------------------------------------------------------- */
@@ -304,14 +324,22 @@ p.vx-account-list__feedback {
   min-width: 0;
 }
 
+/* The source name and note share one line while the lighting row keeps its
+   height; the note ellipsises with the full sentence in its title instead of
+   adding a second row under the 560 px stage. */
 .vx-appearance-preview__source {
-  display: grid;
-  flex: 1 1 8em;
-  gap: var(--space-half);
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: baseline;
+  flex: 1 1 auto;
+  gap: var(--space-half) var(--space-2);
   min-width: 0;
 }
 
 .vx-appearance-preview__source strong {
+  flex: 0 0 auto;
+  max-inline-size: 100%;
+  min-width: 0;
   overflow: hidden;
   color: var(--text-primary);
   font: var(--type-body-strong);
@@ -320,8 +348,13 @@ p.vx-account-list__feedback {
 }
 
 .vx-appearance-preview__source span {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
   color: var(--text-secondary);
   font: var(--type-meta);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .vx-appearance-lighting {
