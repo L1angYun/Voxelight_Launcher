@@ -689,6 +689,8 @@ export function HomePage({
           </div>
         </section>
 
+        {/* §4.2: the hotbar slots come before the animation pill in focus order.
+            The bar is absolutely positioned, so its DOM slot is free. */}
         <HomeHotbar
           instances={data.instances}
           selectedId={currentInstance?.id}

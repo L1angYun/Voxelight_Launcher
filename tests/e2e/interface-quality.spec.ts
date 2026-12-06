@@ -155,20 +155,30 @@ for (const theme of ["dark", "light"] as const) nativeTest(`R2-11 ${theme} profi
   expect(result.statusText).not.toContain(result.buttonText!.trim());
 });
 
-for (const width of [1050, 1440]) nativeTest(`R2-13 empty home ${width} keeps explanation close and actions on one row`, async ({ page }, info) => {
+for (const width of [1050, 1440]) nativeTest(`R2-13 empty home ${width} keeps explanation close and the three actions ordered`, async ({ page }, info) => {
   await page.setViewportSize({ width, height: width === 1050 ? 720 : 930 });
   await prepare(page, { noInstances: true, versionDirectoryCount: 0 });
-  const result = await page.locator(".vx-home").evaluate(element => {
-    const title = element.querySelector("h1")!.getBoundingClientRect(), copy = element.querySelector(".vx-home__empty > p")!.getBoundingClientRect();
-    const buttons = [...element.querySelectorAll(".vx-empty__actions .vx-button")].map(node => ({ bounds: node.getBoundingClientRect().toJSON(), variant: node.getAttribute("data-variant") }));
-    return { gap: copy.top - title.bottom, buttons };
+  const result = await page.locator(".vx-home__empty").evaluate(element => {
+    // Beta.5 §3.1: the empty dock repeats the title, then one explanation and the
+    // three ordered actions (primary, secondary, ghost). The primary fills the
+    // action column; the other two stay their natural width beneath it.
+    const title = element.querySelector("h2")!.getBoundingClientRect(), copy = element.querySelector("p")!.getBoundingClientRect();
+    const action = element.querySelector(".vx-empty__action")!.getBoundingClientRect();
+    const buttons = [...element.querySelectorAll(".vx-home__empty-actions .vx-button")].map(node => ({
+      bounds: node.getBoundingClientRect().toJSON(), variant: node.getAttribute("data-variant"),
+    }));
+    return { gap: copy.top - title.bottom, actionWidth: action.width, buttons };
   });
   await evidence(page, info, "empty-home", result);
   expect(result.gap).toBeGreaterThanOrEqual(0); expect(result.gap).toBeLessThanOrEqual(20);
   // Create, import a modpack, import from another launcher (B4-05-13).
   expect(result.buttons).toHaveLength(3);
   expect(result.buttons.map(button => button.variant)).toEqual(["primary", "secondary", "ghost"]);
-  for (const button of result.buttons) expect(button.bounds.top).toBe(result.buttons[0].bounds.top);
+  // §3.1: the primary is the full-width dock action; the other two share its
+  // left edge, so the empty dock reads as one ordered stack rather than a row.
+  expect(result.buttons[0].bounds.width).toBeGreaterThanOrEqual(result.actionWidth - 1);
+  for (const button of result.buttons) expect(Math.round(button.bounds.left)).toBe(Math.round(result.buttons[0].bounds.left));
+  expect(result.buttons[1].bounds.width).toBeLessThan(result.buttons[0].bounds.width);
 });
 
 nativeTest("R2-14 English 1050 server details use a two-line title and the shared rail position", async ({ page }, info) => {
@@ -248,15 +258,30 @@ nativeTest("R2-18 two hundred real fixture tasks retain counts in compact paged 
 
 for (const width of [1050, 1280, 1920]) nativeTest(`R2-19 home ${width} records its feet anchor and responsive controls`, async ({ page }, info) => {
   await page.setViewportSize({ width, height: width === 1920 ? 1080 : 720 }); await prepare(page, { stress: true });
-  const result = await page.evaluate(() => ({
-    feet: document.querySelector(".vx-home__feet[data-world-anchor]")!.getBoundingClientRect().toJSON(),
-    character: document.querySelector(".vx-home__character-panel")!.getBoundingClientRect().toJSON(),
-    textWidth: document.querySelector(".vx-instance-picker__trigger .vx-select__text")!.getBoundingClientRect().width,
-    cardWidths: [...document.querySelectorAll(".vx-recent-card")].map(element => element.getBoundingClientRect().width),
-  }));
+  const result = await page.evaluate(() => {
+    const rect = (selector: string) => document.querySelector(selector)?.getBoundingClientRect().toJSON() ?? null;
+    return {
+      feet: rect(".vx-home__feet[data-world-anchor]"),
+      character: rect(".vx-home__character-panel"),
+      // L-03: the picker is the shared InstanceSwitcher trigger inside the dock,
+      // and the Recent cards became the bottom hotbar's 56 px slots.
+      picker: rect("[data-home-picker]"),
+      pickerLabel: rect("[data-home-picker] .vx-home__picker-label"),
+      slots: [...document.querySelectorAll("[data-home-hotbar] [data-instance-id]")].map(element => element.getBoundingClientRect().toJSON()),
+      createSlot: rect("[data-home-hotbar] .vx-home-hotbar__slot--create"),
+      dock: rect("[data-home-dock]"),
+    };
+  });
   await evidence(page, info, "home-anchor", result);
-  expect(result.feet.width).toBeGreaterThan(0); expect(result.feet.bottom).toBeLessThanOrEqual(width === 1920 ? 1080 : 720);
-  if (width === 1920) { expect(result.textWidth).toBeGreaterThanOrEqual(260); for (const cardWidth of result.cardWidths) expect(cardWidth).toBeGreaterThanOrEqual(240); }
+  expect(result.feet!.width).toBeGreaterThan(0); expect(result.feet!.bottom).toBeLessThanOrEqual(width === 1920 ? 1080 : 720);
+  expect(result.character!.width).toBeGreaterThan(0);
+  // The dock keeps its 376 / 336 width and the picker fills it at every
+  // supported width, so a long instance line has a stable place to truncate.
+  expect(result.picker!.width).toBeGreaterThan(width === 1050 ? 240 : 280);
+  expect(result.pickerLabel!.width).toBeGreaterThan(120);
+  expect(result.slots.length).toBeGreaterThanOrEqual(1);
+  for (const slot of [...result.slots, result.createSlot!]) expect(Math.abs(slot.width - 56)).toBeLessThanOrEqual(1);
+  for (const slot of [...result.slots, result.createSlot!]) { expect(slot.left).toBeGreaterThanOrEqual(0); expect(slot.right).toBeLessThanOrEqual(width); }
 });
 
 nativeTest("R2-23 Chinese accounts distinguish accounts from players and translate model names", async ({ page }, info) => {
@@ -277,13 +302,14 @@ nativeTest("R2-24 empty servers retain a single explanation in the 380px detail 
   expect(result.height).toBe(380); expect(result.border).toBe("1px"); expect(result.borderStyle).toBe("solid");
 });
 
-nativeTest("R2-25 keyboard traversal reaches recent instances before the single animation control", async ({ page }, info) => {
+nativeTest("R2-25 keyboard traversal reaches the hotbar before the single animation control", async ({ page }, info) => {
   await page.setViewportSize({ width: 1440, height: 930 }); await prepare(page, { instanceCount: 2 });
   await page.locator('[data-launch-action="idle"]').focus();
   const order: { text: string | null; recent: boolean; animation: boolean }[] = [];
   for (let index = 0; index < 30; index++) {
     await page.keyboard.press("Tab");
     const row = await page.evaluate(() => ({ text: document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.textContent ?? null,
+      // L-03: the hotbar slots replace the Recent cards as the Home recent surface.
       recent: Boolean(document.activeElement?.closest("[data-home-hotbar]")), animation: Boolean(document.activeElement?.closest(".vx-home__animation-controls")) }));
     order.push(row); if (row.animation) break;
   }

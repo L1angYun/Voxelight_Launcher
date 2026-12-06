@@ -178,6 +178,32 @@ describe("InstanceSwitcher", () => {
     expect(document.activeElement).toBe(search());
   });
 
+  it("moves focus into the menu after the native popover is shown", async () => {
+    const prototype = HTMLElement.prototype;
+    const originalShow = prototype.showPopover;
+    const originalFocus = prototype.focus;
+    const shown = new Set<Element>();
+    const order: Array<{ tag: string; shown: boolean }> = [];
+    prototype.showPopover = function (this: HTMLElement) { shown.add(this); };
+    prototype.focus = function (this: HTMLElement, options?: FocusOptions) {
+      order.push({ tag: `${this.tagName}:${this.getAttribute("type") ?? ""}`, shown: shown.has(this.closest(".vx-anchored-popup")!) });
+      originalFocus.call(this, options);
+    };
+    try {
+      await render(<Harness />);
+      await click(opener());
+      expect(search()).toBe(document.activeElement);
+      // The first focus attempt runs before showPopover() and is a no-op in the
+      // browser; the retry after the commit must focus the search with the
+      // popover already open.
+      expect(order.some(entry => entry.tag === "INPUT:search" && entry.shown)).toBe(true);
+    } finally {
+      if (originalShow) prototype.showPopover = originalShow;
+      else Reflect.deleteProperty(prototype, "showPopover");
+      prototype.focus = originalFocus;
+    }
+  });
+
   it("routes View details, Manage folders and Create instance intents", async () => {
     await render(<Harness />);
     await click(opener());

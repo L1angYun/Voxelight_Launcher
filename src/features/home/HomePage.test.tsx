@@ -351,8 +351,8 @@ describe("HomePage stage", () => {
     expect(dock()).not.toBeNull();
     const hotbar = container.querySelector("[data-home-hotbar]")!;
     expect(hotbar).not.toBeNull();
-    // R2-25 / §4.2: the hotbar's single tab stop comes before the animation pill.
-    expect(Boolean(hotbar.compareDocumentPosition(character) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+    // §4.2: the hotbar slots sit before the animation pill in tab order.
+    expect(Boolean(hotbar.compareDocumentPosition(container.querySelector(".vx-home__animation-controls")!) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
   });
 
   it("keeps the title on the world and moves meta, picker and account into the dock", async () => {

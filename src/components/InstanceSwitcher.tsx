@@ -111,7 +111,21 @@ export function LauncherPopover({ layer, id: controlledId, className, label, chi
 }) {
   const { open, contentRef, anchorRef, dismiss, id, popup } = layer;
   useLayoutEffect(() => {
-    if (open) (initialFocus?.current ?? contentRef.current)?.focus({ preventScroll: true });
+    if (!open) return;
+    let cancelled = false;
+    const focusInitial = () => {
+      if (cancelled) return;
+      const target = initialFocus?.current ?? contentRef.current;
+      if (target?.isConnected && !target.closest("[inert]")) target.focus({ preventScroll: true });
+    };
+    // Until the owning hook's layout effect calls showPopover() on the native
+    // popover element, its content is display:none and focus() is a no-op. Run
+    // again after the commit so the search field really owns focus, both from
+    // the bar anchor (which mounts open) and from the Home picker (which opens
+    // an already-mounted popover).
+    focusInitial();
+    queueMicrotask(focusInitial);
+    return () => { cancelled = true; };
   }, [contentRef, initialFocus, open]);
 
   return <AnchoredPopup popup={popup} id={controlledId ?? id} className={className}>
