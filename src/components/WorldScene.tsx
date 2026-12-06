@@ -25,7 +25,7 @@ import {
 import { WORLD_ISLAND_TOP_EVENT, type WorldIslandTopDetail } from "./world/islandAnchor";
 import { WORLD_INTRO_REPLAY_EVENT } from "./world/worldReplay";
 import { getIntroStage, predictColdIntroEligible, publishIntroStage, type IntroMode } from "./world/introStage";
-import { introStageAt } from "./world/introTimeline";
+import { introKeepsHomeWarm, introStageAt } from "./world/introTimeline";
 import {
   createWordmarkPainter,
   WORDMARK_CELL_COUNT,
@@ -173,6 +173,7 @@ export function WorldScene(props: WorldSceneProps) {
     let previousPhase = current.current.phase;
     let previousPaused = Boolean(current.current.paused);
     let previousPage = current.current.page;
+    let previousStation = current.current.station;
     let previousScene = current.current.scene;
     let previousMaterial = current.current.material;
     // A phase change wakes the world even while the window is unfocused (real exit); the
@@ -187,6 +188,11 @@ export function WorldScene(props: WorldSceneProps) {
     let paletteTokenKey = "";
     let paletteTokenCache: WorldTokens | null = null;
     let lastVisualKey = "";
+    // Page/station changes defer their layout read and first WebGL frame to the
+    // next animation frame: measuring a freshly mounted page and drawing a full
+    // world frame inside the navigation commit is what made the page freeze.
+    let pendingFit = false;
+    let quietBandFrame: number | null = null;
     let renderer: WorldRenderer | null = null;
     let prewarmScheduled = false, prewarmCancel: (() => void) | null = null;
     let unsupported = false;
@@ -433,19 +439,25 @@ export function WorldScene(props: WorldSceneProps) {
 
     function syncHomeWarm(frame: WorldFrame | null = lastFrame) {
       const stage = getIntroStage().stage;
-      const warm = introMode === "cold"
-        && (stage === "pending" || stage === "word" || stage === "world" || stage === "character");
+      // `data-home-warm` is a compositor hint as well as the early-stage cover:
+      // it must survive the console stage while the character fade and the dock
+      // rise still run, and only leave when the intro flag closes.
+      const warm = introMode === "cold" && introKeepsHomeWarm(stage);
       if (warm) html.dataset.homeWarm = "true";
       else delete html.dataset.homeWarm;
-      // The CSS warm state hides the Home until the console stage, so it stays
-      // stage-driven. The probe has a wider meaning: the Home has been painted
-      // while the wordmark is still lit. A slow frame can publish the console
-      // stage and reach the lit hold in the same frame, or a deadline can paint
-      // the hold in its tail; both remain "under the still-lit wordmark".
+      // The probe has a narrower meaning: the Home has been painted while the
+      // wordmark is still lit. A slow frame can publish the console stage and
+      // reach the lit hold in the same frame, or a deadline can paint the hold
+      // in its tail; both remain "under the still-lit wordmark".
       const mode = introMode ?? introTail?.mode ?? null;
       const lit = Boolean(frame?.intro.active && frame.intro.timeMs < WORDMARK_FALL_START_MS)
         || Boolean(introTail && introTail.fromTime < WORDMARK_FALL_START_MS);
-      host!.dataset.worldStartupWarm = warm || (mode === "cold" && lit) ? "on" : "off";
+      host!.dataset.worldStartupWarm = isEarlyHomeStage(stage) || (mode === "cold" && lit) ? "on" : "off";
+    }
+
+    function isEarlyHomeStage(stage: string): boolean {
+      return introMode === "cold"
+        && (stage === "pending" || stage === "word" || stage === "world" || stage === "character");
     }
 
     function warmRevealCanvas() {
@@ -673,7 +685,9 @@ export function WorldScene(props: WorldSceneProps) {
         host!.dataset.worldFallAt = String(Math.round(lastFrame?.intro.timeMs ?? 0));
       }
       publishIntroStage(stage, introMode);
-      delete html.dataset.homeWarm;
+      // The compressed finish/skip still owes the dock rise and the character
+      // fade; keep their compositor hint until `finishIntro` closes the intro.
+      if (introMode === "cold") html.dataset.homeWarm = "true";
       host!.dataset.worldStartupWarm = "off";
       finishTimer = setTimeout(() => {
         finishTimer = null;
@@ -956,6 +970,13 @@ export function WorldScene(props: WorldSceneProps) {
       finishPress();
     }
 
+    // The tier is a visible state input, not a measurement or a draw: publish it
+    // in the same commit that selects it (context restoration, reduced motion,
+    // Lite) so the CSS fallback never outlives the renderer by a frame.
+    function publishTier() {
+      host!.dataset.worldTier = lost || !renderer ? "css" : tier.kind;
+    }
+
     function publish(frame: WorldFrame) {
       // The unfocused pause may only apply once the woken transition has landed. Preparing
       // settles when the front envelope reaches FRONT_START, so a long download does not pin
@@ -985,7 +1006,7 @@ export function WorldScene(props: WorldSceneProps) {
       host!.dataset.worldTimeScale = String(frame.timeScale);
       host!.dataset.worldActive = String(frame.active);
       host!.dataset.worldStarting = String(Boolean(current.current.starting));
-      host!.dataset.worldTier = lost || !renderer ? "css" : tier.kind;
+      publishTier();
       host!.dataset.worldGrid = String(tier.grid);
       host!.dataset.worldParticles = String(renderer?.material === "lattice" ? tier.particleSide ** 2 : 0);
       host!.dataset.worldDpr = renderer ? (activeCanvas.width / width).toFixed(3) : "0.000";
@@ -1060,6 +1081,7 @@ export function WorldScene(props: WorldSceneProps) {
     function unloadRenderer() {
       stopPrewarm();
       prewarmScheduled = false;
+      pendingFit = false;
       glyphBudgetPaused = false;
       director.interruptGlyph();
       if (!renderer) {
@@ -1299,6 +1321,12 @@ export function WorldScene(props: WorldSceneProps) {
     function tick(now: number) {
       animation = null;
       if (!permitted() || tier.kind !== "animated") { publish(lastFrame); return; }
+      if (pendingFit) {
+        pendingFit = false;
+        fit();
+        needsSubmission = true;
+        gpuComplete = false;
+      }
       if (lastRafAt !== null && now > lastRafAt) {
         rafIntervals.push(now - lastRafAt);
         if (rafIntervals.length > 30) rafIntervals.shift();
@@ -1390,9 +1418,15 @@ export function WorldScene(props: WorldSceneProps) {
     }
 
     function scheduleQuietBand() {
-      // The stage mutation callback runs after the DOM commit, so the header is
-      // measurable now; this is a rare navigation event, not a frame loop.
-      if (!disposed) syncQuietBand();
+      // A stage mounts after the DOM commit; reading the new header inside the
+      // observer callback would force the incoming page's first layout. Wait for
+      // the next frame, where the page has already been laid out for its first
+      // paint, and coalesce repeated stage mutations into one read.
+      if (disposed || quietBandFrame !== null) return;
+      quietBandFrame = requestAnimationFrame(() => {
+        quietBandFrame = null;
+        if (!disposed) syncQuietBand();
+      });
     }
 
     function fit() {
@@ -1441,6 +1475,7 @@ export function WorldScene(props: WorldSceneProps) {
       // Pause/focus is a flow input: it stops or starts the loop but never changes palette or
       // layout, so a phase change and the blur→idle flip share the fast path (real exit).
       const visualKey = JSON.stringify([input.page, input.station, input.scene, input.material, input.homeCommitted, input.scenic, effects, reducedMotion, highContrast, document.hidden, visible, lost, Boolean(fine?.matches)]);
+      const visualChanged = visualKey !== lastVisualKey;
       if (!force && key === lastKey && visualKey === lastVisualKey && !paletteDirty) return;
       const launchStarted = previousPhase === "idle" && input.phase === "preparing";
       const phaseReturnedIdle = previousPhase !== "idle" && input.phase === "idle";
@@ -1498,9 +1533,11 @@ export function WorldScene(props: WorldSceneProps) {
       }
       const appearanceChanged = previousScene !== input.scene || previousMaterial !== input.material;
       const pageChanged = previousPage !== input.page;
+      const stationChanged = previousStation !== input.station;
       previousPhase = input.phase;
       previousPaused = Boolean(input.paused);
       previousPage = input.page;
+      previousStation = input.station;
       previousScene = input.scene;
       previousMaterial = input.material;
       lastVisualKey = visualKey;
@@ -1512,6 +1549,9 @@ export function WorldScene(props: WorldSceneProps) {
         renderer?.setPointer(null);
       }
       if (input.page === "home") ensureHomeAnchorTimer();
+      // Leaving Home disables picking immediately, before the deferred page
+      // frame: a pointer move in the same task must not query the world.
+      if (pageChanged && input.page !== "home") renderer?.setPointer(null);
       if (effects === "lite") {
         // Lite mode unloads the 3D WebGL renderer completely to save GPU/system memory.
         unloadRenderer();
@@ -1533,6 +1573,7 @@ export function WorldScene(props: WorldSceneProps) {
       ensureRenderer();
       tier = selectTier({ webgl2: Boolean(renderer) && !lost, floatTargets: Boolean(renderer?.capabilities.floatTargets), effects, reducedMotion, highContrast });
       for (let index = 0; index < downgrades; index++) tier = nextTier(tier) ?? tier;
+      publishTier();
       budget = createFrameBudget(16.7);
       if (drawn > 0 && previousTierKind === "animated" && tier.kind === "animated") {
         director.step(0, now);
@@ -1554,22 +1595,55 @@ export function WorldScene(props: WorldSceneProps) {
         if (introEligible()) queueIntro();
       }
       try {
-        renderer?.setTier(tier);
-        if (renderer) { if (paletteDirty || paletteFinalPending || colourBlending()) syncPalette(); } else paletteDirty = false;
-        fit();
+        if (force || appearanceChanged || previousTierKind !== tier.kind || drawn === 0) renderer?.setTier(tier);
+        if (!renderer) paletteDirty = false;
+        else if (drawn === 0 || tier.kind !== "animated") {
+          if (paletteDirty || paletteFinalPending || colourBlending()) syncPalette();
+        }
+        // An animated world keeps a palette change pending and reads the new
+        // colours in paint(), on the next animation frame. A theme switch must
+        // not compute styles and submit a frame inside its update callback.
         if (launchStarted && permitted() && tier.kind === "animated") renderer?.shock(lastAnchorNdc);
         const needWaitForAnchor = input.page === "home" && !hasMeasuredAnchor && !homeAnchorDeadlineReached;
         if (needWaitForAnchor && input.material === "lattice" && !renderer) {
           // Keep hidden until renderer capabilities are known.
           setReveal("hidden");
         }
-        if (renderer && permitted() && tier.kind !== "css") paint(now, 0);
-        else {
-          publish(director.step(0, now));
-          syncHomeReveal();
+        // A page/station change mounts a whole new page. Measuring it and
+        // submitting a full WebGL frame here forces that page's layout inside
+        // the navigation commit and freezes the exit; let the next animation
+        // frame own both. Palette-only updates (theme/accent/ambient) never
+        // need a new layout at all.
+        // Home owns the character/anchor layout in its own commit, so it keeps
+        // its measurement; the WebGL frame is still deferred. Content pages can
+        // defer both: the enter fade starts at opacity 0, so a one-frame layout
+        // delay is invisible.
+        const deferPageFrame = (pageChanged || stationChanged) && input.page !== "home"
+          && drawn > 0 && tier.kind === "animated" && !force;
+        if (deferPageFrame) {
+          pendingFit = true;
+          needsSubmission = true;
+          gpuComplete = false;
+        } else {
+          if (force || visualChanged || drawn === 0) { pendingFit = false; fit(); }
+          if (renderer && permitted() && tier.kind !== "css" && (drawn === 0 || tier.kind === "static" || appearanceChanged)) paint(now, 0);
+          else if (!renderer || !permitted() || tier.kind === "css") {
+            publish(director.step(0, now));
+            syncHomeReveal();
+          } else {
+            // Animated tiers draw on the next animation frame. The first frame
+            // after a commit must never carry a synchronous full-scene draw.
+            needsSubmission = true;
+            gpuComplete = false;
+          }
         }
         start();
         maybeStartCalmWordmark(calm, highContrast);
+        // Page, pause, tier and visibility are flow state: bindings must flip in
+        // the commit itself (leaving Home clears picking, a pause releases a
+        // hold) even when the page's measurement and first frame are deferred.
+        // Adding/removing listeners neither reads layout nor submits a frame.
+        syncPointerBindings();
       } catch { fallback(); }
     }
 
@@ -1605,7 +1679,10 @@ export function WorldScene(props: WorldSceneProps) {
     const leave = () => { finishPress(); renderer?.setPointer(null); };
     const pointerOut = (event: PointerEvent) => { if (event.relatedTarget === null) leave(); };
     function syncPointerBindings() {
-      const bind = permitted() && tier?.kind === "animated" && Boolean(fine?.matches) && current.current.page === "home" && !lastFrame.settled;
+      // Picking belongs to an unpaused Home only. `permitted()` can still be true
+      // while a paused commit owes its one still frame; hover must not wait for
+      // that deferred frame to switch off.
+      const bind = !current.current.paused && permitted() && tier?.kind === "animated" && Boolean(fine?.matches) && current.current.page === "home" && !lastFrame.settled;
       if (bind === pointerBound) return;
       pointerBound = bind;
       const handlers: Array<[string, EventListener]> = [["pointermove", move as EventListener], ["pointerdown", down as EventListener], ["pointerup", up as EventListener], ["pointercancel", cancel as EventListener], ["pointerleave", leave], ["pointerout", pointerOut as EventListener], ["blur", leave]];
@@ -1690,6 +1767,7 @@ export function WorldScene(props: WorldSceneProps) {
       disposed = true;
       stopPrewarm();
       if (homeAnchorTimer !== null) { clearTimeout(homeAnchorTimer); homeAnchorTimer = null; }
+      if (quietBandFrame !== null) { cancelAnimationFrame(quietBandFrame); quietBandFrame = null; }
       disposeCalmWordmark(true);
       endIntro(true);
       stop(); runtime.current = null;

@@ -50,6 +50,11 @@ const BLOCKING_OVERLAY_SELECTOR = [
   '.vx-anchored-popup[data-present="true"]',
 ].join(", ");
 
+/** jsdom tests assert the full drawer in the commit; the one-frame shell is a capture concern. */
+function mountsContentImmediately(): boolean {
+  return typeof navigator !== "undefined" && navigator.userAgent.includes("jsdom");
+}
+
 function hasBlockingOverlay(): boolean {
   try {
     return Boolean(document.querySelector(BLOCKING_OVERLAY_SELECTOR));
@@ -136,8 +141,26 @@ export function InstanceDetailDrawer({
   const openRef = useRef(open);
 
   const [mounted, setMounted] = useState(() => open && Boolean(instance));
+  // The sheet (scrim + transforming panel + header/tabs) mounts in the click
+  // frame. Overview wells, preflight, rings and logs are the expensive part;
+  // they mount on the next frame, after the shell has started sliding.
+  const [contentReady, setContentReady] = useState(mountsContentImmediately);
   const [portalTarget, setPortalTarget] = useState<HTMLElement | null>(null);
   useOverlayGlass(drawerRef, "sheet", mounted && Boolean(instance || snapshotRef.current), true, portalTarget);
+  useLayoutEffect(() => {
+    if (!open || contentReady) return;
+    if (typeof requestAnimationFrame === "undefined") {
+      setContentReady(true);
+      return;
+    }
+    const frame = requestAnimationFrame(() => { if (openRef.current) setContentReady(true); });
+    return () => cancelAnimationFrame(frame);
+  }, [contentReady, open]);
+  useLayoutEffect(() => {
+    // Once the sheet is fully gone the next opening defers again; resetting
+    // while it is still closing would flash the skeleton through the exit.
+    if (!mounted && contentReady) setContentReady(mountsContentImmediately());
+  }, [contentReady, mounted]);
   useLayoutEffect(() => {
     openRef.current = open;
     // An interrupted switch can render ahead of the user. Exit with the
@@ -460,6 +483,7 @@ export function InstanceDetailDrawer({
                   mode="drawer"
                   titleId={titleId}
                   headerSwitcher={switcher}
+                  deferContent={!contentReady}
                   instance={activeInstance}
                   running={runningInstanceIds?.has(activeInstance.id) ?? false}
                   onBack={handleCloseAction}

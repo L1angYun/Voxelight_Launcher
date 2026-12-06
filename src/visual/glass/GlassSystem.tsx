@@ -306,6 +306,8 @@ export function GlassProvider({
   const glintControllerRef = useRef<GlassGlintController | null>(null);
   const surfacesRef = useRef(new Map<string, RegisteredSurface>());
   const tintTargetsRef = useRef(new Map<string, RegisteredTintTarget>());
+  const tintFramesRef = useRef(new Map<string, number>());
+  const tintSyncFrameRef = useRef<number | null>(null);
   const liveSurfacesRef = useRef(new Set<string>());
   const liveRafRef = useRef<number | null>(null);
   const capabilitySubRef = useRef<GlassCapabilitySubscription | null>(null);
@@ -394,6 +396,28 @@ export function GlassProvider({
     }
   }, [syncSurfaceRim]);
 
+  // Theme/accent/ambient events arrive inside the React commit (and inside a
+  // View Transition update callback). Re-measuring every glass surface there
+  // chains layout reads and CSS writes into that commit; one frame later the
+  // new theme is painted and the reads are free.
+  const scheduleTintSync = useCallback(() => {
+    if (tintSyncFrameRef.current !== null) return;
+    if (typeof requestAnimationFrame === "undefined") {
+      setTheme(currentTheme());
+      syncAllTints();
+      syncAllRimTints();
+      return;
+    }
+    tintSyncFrameRef.current = requestAnimationFrame(() => {
+      tintSyncFrameRef.current = null;
+      if (document.hidden) return;
+      // Theme re-render and all measured tints land together, off the commit.
+      setTheme(currentTheme());
+      syncAllTints();
+      syncAllRimTints();
+    });
+  }, [syncAllRimTints, syncAllTints]);
+
   const syncSurface = useCallback((id: string, surface: RegisteredSurface) => {
     applyTintToElement(surface.element, surface.level);
     const optics = readGlassOptics(surface.element);
@@ -475,14 +499,51 @@ export function GlassProvider({
     rebuildPoseObserver();
   }, [rebuildPoseObserver]);
 
-  const registerTintTarget = useCallback((id: string, target: RegisteredTintTarget) => {
-    tintTargetsRef.current.set(id, target);
+  const syncTintTarget = useCallback((id: string, target: RegisteredTintTarget) => {
+    // A stale frame (unregistered or re-registered target) must not touch a
+    // detached element.
+    if (tintTargetsRef.current.get(id) !== target || !target.element.isConnected) return;
     if (target.overlay !== "rim") applyTintToElement(target.element, target.level);
     if (target.overlay) syncSurfaceRim(target.element, true);
   }, [applyTintToElement, syncSurfaceRim]);
 
+  const registerTintTarget = useCallback((id: string, target: RegisteredTintTarget) => {
+    tintTargetsRef.current.set(id, target);
+    if (!target.overlay) {
+      // In-flow bar targets keep their synchronous paint: their size is already
+      // laid out when the effect runs.
+      syncTintTarget(id, target);
+      return;
+    }
+    // Overlay sheets (dialog, drawer) mount before the incoming page has ever
+    // been laid out. Reading their rect in the commit would force that whole
+    // page's layout; sample the tint one frame later, after the shell paints.
+    if (typeof requestAnimationFrame === "undefined") {
+      syncTintTarget(id, target);
+      return;
+    }
+    const previous = tintFramesRef.current.get(id);
+    if (previous !== undefined) cancelAnimationFrame(previous);
+    tintFramesRef.current.set(id, requestAnimationFrame(() => {
+      tintFramesRef.current.delete(id);
+      syncTintTarget(id, target);
+    }));
+  }, [syncTintTarget]);
+
   const unregisterTintTarget = useCallback((id: string) => {
     tintTargetsRef.current.delete(id);
+    const frame = tintFramesRef.current.get(id);
+    if (frame !== undefined) {
+      cancelAnimationFrame(frame);
+      tintFramesRef.current.delete(id);
+    }
+  }, []);
+
+  useEffect(() => () => {
+    for (const frame of tintFramesRef.current.values()) cancelAnimationFrame(frame);
+    tintFramesRef.current.clear();
+    if (tintSyncFrameRef.current !== null) cancelAnimationFrame(tintSyncFrameRef.current);
+    tintSyncFrameRef.current = null;
   }, []);
 
   useEffect(() => {
@@ -534,9 +595,7 @@ export function GlassProvider({
     root.addEventListener("scroll", onLayoutShift, { capture: true, passive: true });
 
     const themeObserver = new MutationObserver(() => {
-      setTheme(currentTheme());
-      syncAllTints();
-      syncAllRimTints();
+      scheduleTintSync();
     });
     themeObserver.observe(document.documentElement, {
       attributes: true,
@@ -544,13 +603,10 @@ export function GlassProvider({
     });
 
     const unsubscribeAmbient = subscribeAmbientState(() => {
-      syncAllTints();
-      syncAllRimTints();
+      scheduleTintSync();
     });
     const unsubscribeColour = glassColourSource?.subscribe?.(() => {
-      setTheme(currentTheme());
-      syncAllTints();
-      syncAllRimTints();
+      scheduleTintSync();
     });
 
     const poseObserver = new MutationObserver((records) => {

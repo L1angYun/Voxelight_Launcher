@@ -217,3 +217,14 @@ export function wordmarkActiveAt(tMs: number, skipElapsedMs?: number): boolean {
   if (skipElapsedMs !== undefined) return skipElapsedMs < MOTION.intro.skipMs;
   return tMs <= MOTION.intro.leaveStartMs + MOTION.intro.leaveStaggerMs + MOTION.intro.leaveDotMs;
 }
+
+/**
+ * The Home reveal surfaces stay warm for every stage that is still revealing:
+ * pending/word/world keep them painted behind the wordmark, and the console,
+ * skip and their tails are where the 240-300 ms ramps actually run. The hint
+ * may only be released once the intro flag is off, never at an intermediate
+ * stage boundary.
+ */
+export function introKeepsHomeWarm(stage: IntroStage): boolean {
+  return stage !== "off";
+}

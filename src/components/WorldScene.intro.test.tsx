@@ -141,6 +141,7 @@ beforeEach(async () => {
   delete document.documentElement.dataset.worldIntro;
   delete document.documentElement.dataset.worldIntroStage;
   delete document.documentElement.dataset.worldIntroMode;
+  delete document.documentElement.dataset.homeWarm;
   delete document.documentElement.dataset.reducedMotion;
   delete document.documentElement.dataset.highContrast;
   container = document.createElement("div");
@@ -218,9 +219,14 @@ it("follows the cold-start stage boundaries and ends one console span after the 
 
   await advance(MOTION.intro.characterStartMs - MOTION.intro.worldStartMs);
   expect(document.documentElement.dataset.worldIntroStage).toBe("character");
+  // The reveal surfaces keep their compositor hint while the fade is running.
+  expect(document.documentElement.dataset.homeWarm).toBe("true");
 
   await advance(MOTION.intro.consoleStartMs - MOTION.intro.characterStartMs);
   expect(document.documentElement.dataset.worldIntroStage).toBe("console");
+  // The console boundary must not release the hint: the dock rise and the
+  // character fade are still in flight.
+  expect(document.documentElement.dataset.homeWarm).toBe("true");
   expect(scene().dataset.worldWordmarkLanded).toBe("125");
 
   // The next frame is the first one after the console stage was painted; the
@@ -234,6 +240,7 @@ it("follows the cold-start stage boundaries and ends one console span after the 
   await frame(1);
   expect(document.documentElement.dataset.worldIntro).toBe("off");
   expect(document.documentElement.dataset.worldIntroStage).toBeUndefined();
+  expect(document.documentElement.dataset.homeWarm).toBeUndefined();
   // The launch flag closed on schedule; the last cooling cells may still be
   // painted by the tail, but they may never hold the flag.
   expect(container.querySelector(".world-scene__wordmark")).not.toBeNull();

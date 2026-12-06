@@ -7,6 +7,7 @@ import {
   WORDMARK_ROWS,
   evaluateDot,
   evaluateWordmark,
+  introKeepsHomeWarm,
   introStageAt,
   layoutWordmark,
 } from "./introTimeline";
@@ -48,6 +49,13 @@ describe("introTimeline", () => {
         }
       }
     }
+  });
+
+  it("keeps the Home reveal warm through every stage until the intro closes", () => {
+    for (const stage of ["pending", "word", "world", "character", "console", "skip"] as const) {
+      expect(introKeepsHomeWarm(stage), stage).toBe(true);
+    }
+    expect(introKeepsHomeWarm("off")).toBe(false);
   });
 
   it("derives stage boundaries from MOTION.intro", () => {

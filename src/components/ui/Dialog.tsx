@@ -117,6 +117,20 @@ export function Dialog({
     };
   }, []);
 
+  function handleBackdropPointerDown(event: React.PointerEvent<HTMLDialogElement>) {
+    const dialog = ref.current;
+    if (!open || !dialog || event.button !== 0 || event.target !== event.currentTarget) return;
+    // A click on the dialog's own box is content (padding included); only a
+    // press outside its bounds is the light-dismiss surface. Native modal
+    // light dismiss waits for the click, so handle the press itself: the close
+    // starts as fast as Escape.
+    const bounds = dialog.getBoundingClientRect();
+    if (event.clientX >= bounds.left && event.clientX <= bounds.right
+      && event.clientY >= bounds.top && event.clientY <= bounds.bottom) return;
+    event.preventDefault();
+    onOpenChange(false);
+  }
+
   function handleKeyDown(event: React.KeyboardEvent<HTMLDialogElement>) {
     const dialog = ref.current;
     if (!dialog) return;
@@ -185,6 +199,7 @@ export function Dialog({
         }
       }}
       onKeyDown={handleKeyDown}
+      onPointerDown={handleBackdropPointerDown}
     >
       <div className="vx-dialog__header">
         <div>

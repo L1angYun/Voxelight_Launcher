@@ -117,6 +117,25 @@ test("Ask Lumen is first for a free-text query and sends that query", async ({ p
   await expect(lumen.getByText(query, { exact: true })).toBeVisible();
 });
 
+test("outside pointer closes the palette and Shortcut Help instead of waiting for Escape", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 930 });
+  await installLauncherFixture(page, { language: "en-US" });
+  await page.goto("/");
+  await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
+
+  const palette = page.locator("dialog.vx-command-palette[open]");
+  await page.keyboard.press("Control+k");
+  await expect(palette).toBeVisible();
+  await page.mouse.click(720, 24);
+  await expect(palette).not.toBeVisible();
+
+  const help = page.locator("dialog.vx-shortcuts-dialog[open]");
+  await page.keyboard.press("F1");
+  await expect(help).toBeVisible();
+  await page.mouse.click(720, 24);
+  await expect(help).not.toBeVisible();
+});
+
 test("Shortcut Help is 720 wide, focuses its heading and lists the new groups", async ({ page }) => {
   await page.setViewportSize({ width: 1050, height: 720 });
   await installLauncherFixture(page, { language: "en-US" });

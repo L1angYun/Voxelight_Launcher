@@ -42,6 +42,16 @@
   .vx-check-grid label { display: flex; align-items: center; gap: var(--space-2); }
   .vx-export-pack { display: grid; gap: var(--space-4); min-width: 0; margin: 0; padding: 0; border: 0; }
   .vx-export-pack > legend { margin-bottom: var(--space-3); padding: 0; color: var(--text-primary); font: var(--type-body-strong); }
+  /* Drawer shell skeleton: only the overview's first frame of geometry, shown
+     while the sheet starts sliding and the real wells mount one frame later. */
+  .vx-detail-skeleton { display: grid; gap: var(--space-5); min-height: calc(var(--space-8) * 5); min-width: 0; }
+  .vx-detail-skeleton__well { display: grid; align-content: start; gap: var(--space-3); min-width: 0; padding: var(--space-5); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); background: var(--surface-control); }
+  .vx-detail-skeleton__line { display: block; block-size: var(--space-3); inline-size: 58%; border-radius: var(--radius-sm); background: var(--fill-selected); opacity: var(--opacity-decor-faint); }
+  .vx-detail-skeleton__line--short { inline-size: 34%; }
+  .vx-detail-skeleton__block { display: block; min-block-size: calc(var(--space-8) * 2); border-radius: var(--radius-sm); background: var(--fill-selected); opacity: var(--opacity-decor-faint); }
+  @container (min-width: 900px) {
+    .vx-detail-skeleton { grid-template-columns: 320px minmax(0, 1fr); }
+  }
   /* Overview ------------------------------------------------------------- */
   .vx-overview { display: grid; gap: var(--space-5); min-width: 0; }
   .vx-overview__left,
