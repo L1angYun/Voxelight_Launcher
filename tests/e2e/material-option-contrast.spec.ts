@@ -9,14 +9,19 @@ test.use({ channel: "chromium", launchOptions: { args: ["--use-angle=d3d11"] },
   viewport: { width: 1440, height: 930 }, deviceScaleFactor: 1 });
 
 for (const theme of ["dark", "light"] as const) {
-  test(`R3-2 ${theme}: the solid launch action keeps its real jelly pressure transform`, async ({ page }, info) => {
+  test(`R3-2 ${theme}: the tinted launch capsule keeps its real jelly pressure transform`, async ({ page }, info) => {
     await installLauncherFixture(page, { theme, effects: "full" });
     await page.goto("/");
     await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
     const wrap = page.locator(".vx-launch-console__launch-wrap");
     const surface = page.locator(".vx-launch-console__launch");
-    await expect(surface).not.toHaveClass(/vx-glass-surface/);
-    await expect(surface).toHaveCSS("backdrop-filter", "none");
+    // Owner 2026-12-05: the launch action is C tinted glass, not the old solid
+    // slab. The jelly pressure transform still runs on the wrapper.
+    await expect(surface).toHaveClass(/vx-glass-surface/);
+    await expect(surface).toHaveClass(/vx-glass-surface--control/);
+    await expect(surface).toHaveAttribute("data-glass-refraction", "curvature");
+    // A dynamic control keeps its lens on the optic child, not on the surface.
+    await expect(surface.locator(".vx-glass-surface__optic").first()).toHaveCSS("backdrop-filter", /blur\(/);
     const button = page.locator("[data-launch-primary]");
     const bounds = (await button.boundingBox())!;
     await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);

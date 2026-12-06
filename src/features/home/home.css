@@ -21,11 +21,19 @@
   /* The island's top centre, as a share of the open stage. The world projects
      this seat for the character; the percentage is only the no-canvas fallback. */
   --home-island-top: 66%;
+  /* Feature-local contrast solves. The C capsule's white label needs a slightly
+     deeper accent than the base fill in the light theme (base measures 4.47:1);
+     the dock metadata reads on the dark glass with the primary ink (secondary
+     measures 4.2:1 at 1440). Both remain the shared accent/text tokens. */
+  --home-capsule-tint: var(--accent);
+  --home-meta-ink: var(--text-secondary);
   position: relative;
   height: calc(100dvh - var(--shell-height, 82px));
   min-height: 0;
   color: var(--text-primary);
 }
+[data-theme="light"] .vx-home { --home-capsule-tint: var(--accent-hover); }
+[data-theme="dark"] .vx-home { --home-meta-ink: var(--text-primary); }
 .vx-home__layout {
   position: relative;
   display: grid;
@@ -163,7 +171,7 @@
   margin: 0;
   padding: 0;
   list-style: none;
-  color: var(--text-secondary);
+  color: var(--home-meta-ink, var(--text-secondary));
   font: var(--type-body);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;

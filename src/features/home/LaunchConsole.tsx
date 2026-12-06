@@ -69,11 +69,13 @@ function supportsWaapi(): boolean {
 
 /** The accent tint: §3.1's 58→74% (dark) and 80→92% (light) mixes. The values
  * are composition, not another colour; the accent token itself still owns the
- * hue. */
+ * hue. The light theme supplies a slightly deeper accent through the local
+ * `--home-capsule-tint` so the white label keeps 4.5:1 on the C capsule. */
 function accentTint(theme: "dark" | "light"): string {
   const [top, bottom] = theme === "light" ? [80, 92] : [58, 74];
-  return `linear-gradient(180deg, color-mix(in oklab, var(--accent) ${top}%, transparent), `
-    + `color-mix(in oklab, var(--accent) ${bottom}%, transparent))`;
+  const accent = "var(--home-capsule-tint, var(--accent))";
+  return `linear-gradient(180deg, color-mix(in oklab, ${accent} ${top}%, transparent), `
+    + `color-mix(in oklab, ${accent} ${bottom}%, transparent))`;
 }
 
 function legacyCapsule(): boolean {

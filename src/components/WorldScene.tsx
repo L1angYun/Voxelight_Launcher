@@ -431,13 +431,21 @@ export function WorldScene(props: WorldSceneProps) {
       publishStartup();
     }
 
-    function syncHomeWarm() {
+    function syncHomeWarm(frame: WorldFrame | null = lastFrame) {
       const stage = getIntroStage().stage;
       const warm = introMode === "cold"
         && (stage === "pending" || stage === "word" || stage === "world" || stage === "character");
       if (warm) html.dataset.homeWarm = "true";
       else delete html.dataset.homeWarm;
-      host!.dataset.worldStartupWarm = warm ? "on" : "off";
+      // The CSS warm state hides the Home until the console stage, so it stays
+      // stage-driven. The probe has a wider meaning: the Home has been painted
+      // while the wordmark is still lit. A slow frame can publish the console
+      // stage and reach the lit hold in the same frame, or a deadline can paint
+      // the hold in its tail; both remain "under the still-lit wordmark".
+      const mode = introMode ?? introTail?.mode ?? null;
+      const lit = Boolean(frame?.intro.active && frame.intro.timeMs < WORDMARK_FALL_START_MS)
+        || Boolean(introTail && introTail.fromTime < WORDMARK_FALL_START_MS);
+      host!.dataset.worldStartupWarm = warm || (mode === "cold" && lit) ? "on" : "off";
     }
 
     function warmRevealCanvas() {
@@ -1231,6 +1239,7 @@ export function WorldScene(props: WorldSceneProps) {
       if (introT0 !== null) {
         if (advanceIntroTimeline(frame, now)) frame = director.step(0, now);
       }
+      if (introPending || introT0 !== null || introTail) syncHomeWarm(frame);
       if (introTail) {
         paintWordmarkTail(now);
       } else if (wordmark) {
