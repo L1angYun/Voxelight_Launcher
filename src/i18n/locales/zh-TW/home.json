@@ -34,7 +34,6 @@
   "cancelPreparation": "取消準備",
   "files": "{{completed}} / {{total}} 個檔案",
   "filesChecked": "已檢查 {{completed}} 個檔案",
-  "runningFor": "已執行 {{elapsed}}",
   "progress": "準備進度",
   "stages": {
     "queued": "等待準備",

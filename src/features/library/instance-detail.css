@@ -15,7 +15,8 @@
   .vx-detail-header h1 { display: -webkit-box; overflow: hidden; width: fit-content; max-width: 100%; margin: 0; color: var(--text-primary); font: var(--type-title); letter-spacing: var(--tracking-title); -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow-wrap: anywhere; }
   .vx-detail-header h1:focus:not(:focus-visible) { outline: none; }
   .vx-detail-header__meta { display: flex; align-items: center; gap: var(--space-2); min-width: 0; margin: var(--space-half) 0 0; overflow: hidden; color: var(--text-secondary); font: var(--type-meta); white-space: nowrap; }
-  .vx-detail-header__folder { overflow: hidden; max-inline-size: 12em; text-overflow: ellipsis; }
+  .vx-detail-header__meta > * { min-width: 0; }
+  .vx-detail-header__folder { flex: 0 100 auto; overflow: hidden; max-inline-size: 12em; text-overflow: ellipsis; }
   .vx-detail-header__folder .vx-chip__label { overflow: hidden; text-overflow: ellipsis; }
   .vx-detail-header__actions { display: flex; flex: none; align-items: center; gap: var(--space-2); }
   .vx-detail-header__running { display: inline-flex; align-items: center; gap: var(--space-2); color: var(--text-secondary); font: var(--type-meta); white-space: nowrap; }
@@ -133,7 +134,7 @@
   .vx-content-no-match { margin: 0; color: var(--text-secondary); font: var(--type-control); }
   .vx-content-skeleton { display: grid; gap: var(--space-2); }
   .vx-content-skeleton__row { min-block-size: var(--vx-content-row-height); }
-  .vx-content-menu { display: grid; padding: var(--space-1); border-radius: var(--radius-lg); background: var(--surface-overlay); box-shadow: var(--shadow-4); --menu-item-radius: var(--radius-md); }
+  .vx-content-menu { display: grid; padding: var(--space-1); border-radius: var(--radius-lg); background: var(--surface-overlay); box-shadow: var(--shadow-4); --menu-item-radius: var(--radius-sm); }
   .vx-content-menu__item { display: inline-flex; align-items: center; gap: var(--space-2); }
   .vx-content-menu__item svg { color: var(--text-tertiary); }
   @container (max-width: 899px) {

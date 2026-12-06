@@ -94,8 +94,8 @@
     "groups": {
       "navigation": "Навигация",
       "instances": "Экземпляры",
-      "settings": "Настройки",
-      "actions": "Действия"
+      "actions": "Действия",
+      "layers": "Слои"
     },
     "askLumen": "Спросить Lumen: «{{query}}»",
     "noResults": "По запросу «{{query}}» ничего не найдено",

@@ -41,7 +41,7 @@ describe("glass levels single source of truth", () => {
   it("defines menu (E4) frosted defaults and deprecated variant aliases", () => {
     expect(menu.blur).toBe("var(--glass-blur-frosted)");
     expect(menu.shadow).toBe("var(--shadow-4)");
-    expect(menu.radius).toBe("var(--radius-xl)");
+    expect(menu.radius).toBe("var(--radius-lg)");
     expect(menu.padding).toBe("var(--space-2)");
     expect(menu.edgeWidthPx).toBe(28);
     expect(menu.filterTier).toBe("single");

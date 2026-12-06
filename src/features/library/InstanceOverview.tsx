@@ -15,6 +15,7 @@ import {
   type PreflightItem,
 } from "../../components/ui/PreflightChecklist";
 import { ICON } from "../../design/icons";
+import { baseGameVersion } from "../../lib/instanceVersion";
 import { formatDate } from "../../i18n/format";
 import { ModpackUpdate } from "./ModpackUpdate";
 import { formatPlaytime, loaderText } from "./utils";
@@ -175,7 +176,7 @@ export function InstanceOverview({
           <dl className="vx-facts">
             <div>
               <dt>{t("library:version")}</dt>
-              <dd>{instance.versionId}</dd>
+              <dd title={instance.versionId}>{baseGameVersion(instance)}</dd>
             </div>
             <div>
               <dt>{t("library:loader")}</dt>

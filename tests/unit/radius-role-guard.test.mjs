@@ -33,8 +33,7 @@ const ROLE_VARS = new Set([
   "--radius-window-control",
 ]);
 // The glass level variable is the effect system's own radius channel; its
-// definitions (glass.css) are role values, except the menu level which the
-// component styles overrides to lg (see the allowlist).
+// definitions (glass.css) are role values.
 const GLASS_RADIUS_VAR = "--vx-glass-radius";
 
 /**
@@ -46,8 +45,8 @@ export const RADIUS_ALLOWLIST = [
     file: "src/app/shell.css",
     selectorIncludes: ".vx-floating-nav__indicator",
     prop: "border-radius",
-    value: "var(--jelly-radius, 22px)",
-    reason: "The jelly lens animates its radius (22 + pressure * 6 px) while it travels; it is an effect-owned morph between pill endpoints, not a control role.",
+    value: "var(--jelly-radius, var(--radius-pill))",
+    reason: "The jelly lens animates its radius (22 + pressure * 6 px) only while it travels; at rest it falls back to the pill role. The motion morph is effect-owned, not a control role.",
   },
   {
     file: "src/features/library/instance-detail-drawer.css",
@@ -69,20 +68,6 @@ export const RADIUS_ALLOWLIST = [
     prop: "border-start-start-radius",
     value: "var(--vx-sheet-radius)",
     reason: "The frosted drawer reads the sheet level's radius from InstanceDetailDrawer; the sheet level is --radius-lg (16).",
-  },
-  {
-    file: "src/visual/glass/glass.css",
-    selectorIncludes: ".vx-glass-surface--menu",
-    prop: "border-radius",
-    value: "var(--radius-xl)",
-    reason: "Effect-owned generated glass level. Every menu host overrides the surface to lg 16 (.vx-menu-popover, .vx-listbox-surface, .vx-launcher-popover__surface); the remaining token keeps the level table intact until the glass owner regenerates it.",
-  },
-  {
-    file: "src/visual/glass/glass.css",
-    selectorIncludes: ".vx-glass-surface--menu",
-    prop: "--vx-glass-radius",
-    value: "var(--radius-xl)",
-    reason: "Same generated menu level as the border-radius above; the host overrides both the custom property and the radius to lg 16.",
   },
 ];
 

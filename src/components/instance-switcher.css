@@ -38,11 +38,12 @@
 .vx-instance-switcher-popup .vx-section-heading {
   min-block-size: var(--row-sm);
   padding-inline: var(--space-2);
-  display: grid;
   align-items: center;
   min-inline-size: 0;
   margin-block: 0;
 }
+/* Keep the row full width so "Manage folders" stays on the trailing edge. */
+.vx-instance-switcher-popup .vx-section-heading__row { inline-size: 100%; }
 .vx-instance-switcher-popup .vx-section-heading__title {
   overflow-wrap: anywhere;
 }

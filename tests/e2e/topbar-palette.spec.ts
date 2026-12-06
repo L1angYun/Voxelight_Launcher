@@ -64,7 +64,17 @@ for (const [width, height, maxHeight] of [[1440, 930, 480], [1050, 720, 440]] as
 
     const initialTop = (await input.boundingBox())!.y;
     await expect(dialog.locator(".vx-command-palette__group"))
-      .toHaveText(["Navigation", "Instances", "Settings", "Actions"]);
+      .toHaveText(["Navigation", "Instances", "Actions", "Layers"]);
+    const navigationGroup = dialog.locator(".vx-command-palette__list > li[role='group']").first();
+    await expect(navigationGroup).toContainText("Go to Settings");
+    await expect(navigationGroup.locator(".vx-command-palette__item").filter({ hasText: "Go to Settings" }).locator(".vx-kbd").last())
+      .toHaveText("5");
+    // The first Instances row closes on the list boundary instead of being sliced
+    // in half by the scrollport.
+    const listBox = await dialog.locator(".vx-command-palette__list").boundingBox();
+    const firstInstanceRow = await dialog.locator(".vx-command-palette__list > li[role='group']").nth(1)
+      .locator(".vx-command-palette__item").first().boundingBox();
+    expect(firstInstanceRow!.y + firstInstanceRow!.height).toBeLessThanOrEqual(listBox!.y + listBox!.height + 1);
     expect((await dialog.locator(".vx-command-palette__item").first().boundingBox())!.height)
       .toBeGreaterThanOrEqual(35);
     expect((await dialog.locator(".vx-command-palette__item").first().boundingBox())!.height)

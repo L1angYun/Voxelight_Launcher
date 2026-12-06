@@ -14,6 +14,7 @@ import { normalizeError } from "../../lib/errors";
 import { errorText } from "../../lib/formatters";
 import { instancesInGameFolder, sameGameFolderPath } from "../../lib/gameFolders";
 import { loaderFamily, loaderFamilyForVersionDirectory } from "../../lib/instanceLoader";
+import { baseGameVersion } from "../../lib/instanceVersion";
 import { APRIL_FOOLS_IDS } from "../../lib/versionCatalog";
 
 /** How many cards a folder lists before "Show more". */
@@ -162,25 +163,7 @@ export function pclVersionKind(versionId: string): "release" | "snapshot" | "old
   return "release";
 }
 
-/** The vanilla version under a loader profile id, when the id records one. */
-export function baseGameVersion(instance: Pick<Instance, "versionId" | "loader">): string {
-  const id = instance.versionId.trim();
-  const family = instance.loader ? loaderFamily(instance.loader) : loaderFamilyForVersionDirectory(id);
-  if (family === "fabric" || family === "quilt") {
-    const match = /^(?:fabric|quilt)-loader-[^-]+-(.+)$/i.exec(id);
-    if (match) return match[1];
-  }
-  if (family === "forge") {
-    const match = /^(.+)-forge-/i.exec(id);
-    if (match) return match[1];
-  }
-  if (family === "neoforge") {
-    const match = /^neoforge-(.+)$/i.exec(id);
-    if (match && match[1].startsWith("1.")) return match[1];
-  }
-  const suffix = /^(?:fabric|quilt)-loader-[^-]+-(.+)$/i.exec(id);
-  return suffix ? suffix[1] : id;
-}
+export { baseGameVersion };
 
 /** PCL's version line: version type and game version, then the loader. */
 export function pclVersionLine(instance: Pick<Instance, "versionId" | "loader" | "loaderVersion">, t: TFunction): string {

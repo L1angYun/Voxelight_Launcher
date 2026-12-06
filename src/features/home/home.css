@@ -164,11 +164,6 @@
   gap: var(--space-2);
 }
 .vx-home__empty-actions > .vx-button:first-child { width: 100%; }
-.vx-home__empty-status {
-  margin: 0;
-  color: var(--text-secondary);
-  font: var(--type-meta);
-}
 
 /* The dock's rows: 22 + 12 + 48 + 8 + 48 + 12 + 52 + 12 + 18. The account row
    was added 2026-12-05, which is why the dock is 264 high. */
@@ -333,6 +328,10 @@
   inset: 0;
   z-index: 1;
   background: var(--accent-soft);
+  /* The fill is scaled from the left; a soft mask on its leading edge keeps the
+     42% state from ending in a hard vertical cut across the stage label. */
+  -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - var(--space-3)), transparent 100%);
+  mask-image: linear-gradient(90deg, #000 calc(100% - var(--space-3)), transparent 100%);
   transform-origin: left center;
   transform: scaleX(0);
   opacity: 1;
@@ -343,7 +342,7 @@
 .vx-launch-console__lattice {
   position: absolute;
   inset-inline: var(--space-5) var(--space-7);
-  bottom: var(--space-3);
+  bottom: var(--space-2);
   z-index: 2;
   height: calc(var(--lattice-pitch-fine) * 2);
   display: flex;
@@ -422,6 +421,7 @@
 .vx-launch-console__launch-wrap[data-blocked="true"] .vx-button[data-launch-primary] { color: var(--text-secondary); }
 .vx-launch-console__preparing {
   display: flex;
+  width: 100%;
   align-items: center;
   gap: var(--space-2);
   height: 100%;
@@ -460,6 +460,7 @@
 }
 .vx-launch-console__running {
   display: flex;
+  width: 100%;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
@@ -476,7 +477,8 @@
   color: var(--text-primary);
 }
 .vx-launch-console__running-actions { display: inline-flex; align-items: center; gap: var(--space-1); flex: none; }
-.vx-launch-console__running .vx-button { flex: 0 0 auto; width: auto; }
+.vx-launch-console__running .vx-button:not(.vx-button--icon) { flex: 0 0 auto; width: auto; }
+.vx-launch-console__running-elapsed { font-variant-numeric: tabular-nums; }
 .vx-launch-console__other { margin: 0 0 var(--space-2); }
 .vx-launch-console__other-line {
   display: flex;
@@ -511,6 +513,17 @@
   font: var(--type-meta);
   font-variant-numeric: tabular-nums;
   color: var(--text-secondary);
+}
+.vx-launch-console__status-text[data-kind="running"] {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.vx-launch-console__status-text[data-kind="running"] > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .vx-launch-console__status-line[data-wrap="true"] .vx-launch-console__status-text {
   white-space: normal;

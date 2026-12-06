@@ -87,8 +87,8 @@
     "groups": {
       "navigation": "Navigation",
       "instances": "Instances",
-      "settings": "Settings",
-      "actions": "Actions"
+      "actions": "Actions",
+      "layers": "Layers"
     },
     "askLumen": "Ask Lumen: “{{query}}”",
     "noResults": "No results for “{{query}}”",

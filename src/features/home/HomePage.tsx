@@ -440,6 +440,9 @@ export function HomePage({
   const folderEmpty = !currentInstance && config.gameFolders.length > 1;
   const emptyTitle = folderEmpty ? t("home:emptyFolder") : t("home:emptyTitle");
   const emptyBody = folderEmpty ? undefined : t("home:emptyBody");
+  // The status sentence belongs in the empty state's description, above its
+  // actions, not as a separate line below three buttons.
+  const emptyDescription = [emptyBody, t("home:nothingWillLaunch")].filter(Boolean).join(" ");
 
   const activeFolder = config.gameFolders.find(folder => sameGameFolderPath(folder.path, config.gameDirectory));
   const folderName = activeFolder?.label?.trim() || config.gameDirectory;
@@ -451,6 +454,18 @@ export function HomePage({
   const accountLabel = activeAccount
     ? t("home:launchAs", { name: activeAccount.username })
     : t("home:signIn");
+  const effectiveMemoryMode = currentInstance?.memoryMode
+    ?? (currentInstance?.maxMemoryMb != null ? "manual" : config.memoryMode);
+  const effectiveMaxMemory = currentInstance?.maxMemoryMb ?? config.maxMemoryMb;
+  const memoryStatus = effectiveMemoryMode === "auto" || !effectiveMaxMemory
+    ? t("library:preflight.memoryAuto")
+    : t("library:workspace.gbValue", { value: Math.round((effectiveMaxMemory / 1024) * 10) / 10 });
+  const runningStatus = (
+    <>
+      <span>{javaLabel}</span>
+      <span>{t("library:preflight.memory")} {memoryStatus}</span>
+    </>
+  );
 
   const otherRunning = useMemo(() => {
     if (running || preparing) return undefined;
@@ -605,7 +620,7 @@ export function HomePage({
     >
       <div className="vx-home__layout" ref={layoutRef}>
         <section className="vx-home__stage" aria-labelledby="home-instance-title" data-no-world-hover>
-          <div className="vx-home__identity" data-picker-open={pickerLayer.open}
+          <div className="vx-home__identity" data-picker-open={pickerLayer.open || accountOpen}
             inert={introHidden || undefined}>
             <h1 id="home-instance-title" className="vx-home__console-name" title={title}>
               <span className="vx-home__title-swap" data-swap={titleSwap.previous ? "true" : undefined}>
@@ -641,6 +656,7 @@ export function HomePage({
                     ) : undefined}
                     picker={pickerSlot}
                     account={accountSlot}
+                    runningStatus={runningStatus}
                     otherRunning={otherRunning ? (
                       <div className="vx-launch-console__other-line" role="status">
                         <StatusMark state="running" size="sm" />
@@ -661,7 +677,7 @@ export function HomePage({
                     variant="inline"
                     className="vx-home__empty"
                     title={emptyTitle}
-                    description={emptyBody}
+                    description={emptyDescription}
                     action={(
                       <div className="vx-home__empty-actions">
                         <Button variant="primary" size="md" icon={<Plus size={16} />} onClick={() => setCreateOpen(true)}>
@@ -682,7 +698,6 @@ export function HomePage({
                       </div>
                     )}
                   />
-                  <p className="vx-home__empty-status">{t("home:nothingWillLaunch")}</p>
                 </div>
               </GlassSurface>
             )}

@@ -34,7 +34,6 @@
   "cancelPreparation": "Cancel preparation",
   "files": "{{completed}} / {{total}} files",
   "filesChecked": "{{completed}} files checked",
-  "runningFor": "Running for {{elapsed}}",
   "progress": "Preparation progress",
   "stages": {
     "queued": "Waiting to prepare",

@@ -98,6 +98,7 @@ export function LaunchConsole({
   picker,
   account,
   otherRunning,
+  runningStatus,
   exitedCode,
 }: {
   instance?: Instance;
@@ -115,6 +116,8 @@ export function LaunchConsole({
   picker?: ReactNode;
   account?: ReactNode;
   otherRunning?: ReactNode;
+  /** Java and memory while the game runs; the capsule owns the elapsed time. */
+  runningStatus?: ReactNode;
 }) {
   const { t, i18n } = useTranslation();
   const locale = i18n.resolvedLanguage ?? i18n.language;
@@ -515,7 +518,6 @@ export function LaunchConsole({
   // Keep the last real figure while the console leaves preparing, and the last
   // elapsed time while it leaves running; neither resets inside a visible line.
   const preparingMetric = formatLaunchStatusMetric(progress, locale, t);
-  const lastRunningTextRef = useRef("");
   if (preparing && preparingMetric) lastMetricRef.current = preparingMetric;
   if (progress) lastProgressRef.current = progress;
 
@@ -528,11 +530,9 @@ export function LaunchConsole({
       };
     }
     if (phase === "running") {
-      if (!running) return { text: lastRunningTextRef.current, role: null, wrap: false };
-      const origin = runningOriginRef.current ?? nowMs;
-      const text = t("home:runningFor", { elapsed: formatElapsed(nowMs - origin) });
-      lastRunningTextRef.current = text;
-      return { text, role: null, wrap: false };
+      // The capsule owns the live elapsed figure; the status line carries the
+      // stable runtime facts (Java, memory) so it is not a 1 Hz live region.
+      return { text: "", role: null, wrap: false };
     }
     if (exitedCode) {
       return { text: t("home:exited", { code: exitedCode }), role: "status", wrap: false };
@@ -543,6 +543,10 @@ export function LaunchConsole({
     return { text: relative ? t("home:lastPlayed", { time: relative }) : t("home:ready"), role: null, wrap: false };
   };
   const liveStatus = statusForPhase(statusPhase);
+  const runningElapsed = running
+    ? formatElapsed(nowMs - (runningOriginRef.current ?? nowMs))
+    : "";
+  const showRunningStatus = statusPhase === "running" && running && Boolean(runningStatus);
 
   const renderLayer = (phase: ConsolePhase): ReactNode => {
     if (phase === "preparing" || phase === "starting") {
@@ -572,6 +576,7 @@ export function LaunchConsole({
           <span className="vx-launch-console__running-label">
             <StatusMark state="running" size="sm" />
             <span>{t("home:running")}</span>
+            {runningElapsed ? <span className="vx-launch-console__running-elapsed" aria-hidden="true">{runningElapsed}</span> : null}
           </span>
           <span className="vx-launch-console__running-actions">
             <Button
@@ -743,10 +748,12 @@ export function LaunchConsole({
       {otherRunning ? <div className="vx-launch-console__other">{otherRunning}</div> : null}
       <div
         className="vx-launch-console__status-line"
-        data-visibility={statusVisible && liveStatus.text ? "visible" : "hidden"}
+        data-visibility={statusVisible && (showRunningStatus || liveStatus.text) ? "visible" : "hidden"}
         data-wrap={liveStatus.wrap ? "true" : undefined}
       >
-        {liveStatus.role ? (
+        {showRunningStatus ? (
+          <span className="vx-launch-console__status-text" data-kind="running">{runningStatus}</span>
+        ) : liveStatus.role ? (
           <p className="vx-launch-console__busy vx-launch-console__status-text" role={liveStatus.role}>{liveStatus.text}</p>
         ) : (
           <span className="vx-launch-console__status-text">{liveStatus.text}</span>

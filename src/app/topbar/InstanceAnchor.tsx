@@ -8,6 +8,7 @@ import { Button } from "../../components/ui/Button";
 import { ICON } from "../../design/icons";
 import { gameFolderChoices, instancesInGameFolder, sameGameFolderPath } from "../../lib/gameFolders";
 import type { Instance } from "../../lib/launcher";
+import { baseGameVersion } from "../../lib/instanceVersion";
 import { CreateInstanceDialog } from "../../features/library/CreateInstanceDialog";
 import { loaderText } from "../../features/library/utils";
 
@@ -36,7 +37,7 @@ export function InstanceAnchor({ instance, visible, preparing, onViewDetails, on
       </span>
       <span className="vx-topbar__instance-copy" aria-hidden="true">
         <span className="vx-topbar__instance-name">{instance?.name ?? label}</span>
-        {instance ? <span className="vx-topbar__instance-meta"><span>{instance.versionId}</span><span>{loaderText(instance, t)}</span></span> : null}
+        {instance ? <span className="vx-topbar__instance-meta"><span title={instance.versionId}>{baseGameVersion(instance)}</span><span>{loaderText(instance, t)}</span></span> : null}
       </span>
       <ChevronDown className="vx-topbar__instance-chevron" size={ICON.md} aria-hidden="true" />
     </Button>

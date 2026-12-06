@@ -86,8 +86,8 @@
     "groups": {
       "navigation": "페이지 이동",
       "instances": "인스턴스",
-      "settings": "설정",
-      "actions": "작업"
+      "actions": "작업",
+      "layers": "레이어 페이지"
     },
     "askLumen": "Lumen에게 묻기: “{{query}}”",
     "noResults": "“{{query}}”에 대한 결과가 없습니다",

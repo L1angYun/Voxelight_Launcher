@@ -12,7 +12,7 @@ import { afterOverlayExit } from "../../app/modalPresence";
 import "./AnchoredListbox.css";
 
 export interface ListboxOption {
-  value: string; label: string; metadata?: string; icon?: ReactNode; disabled?: boolean;
+  value: string; label: string; metadata?: string; metadataTitle?: string; icon?: ReactNode; disabled?: boolean;
   dataAttributes?: Record<`data-${string}`, string>;
 }
 export interface AnchoredListboxProps extends AriaAttributes {
@@ -267,6 +267,7 @@ export function AnchoredListbox({ value, onChange, onOpenChange, options, disabl
   const describedSelection = triggerLabel && selected ? selected.label : undefined;
   const triggerIconNode = triggerIcon ?? selected?.icon;
   const triggerMetaText = triggerLabel ? undefined : (showSelectedMetadata ? selected?.metadata : undefined);
+  const triggerMetaTitle = triggerLabel ? undefined : (showSelectedMetadata ? selected?.metadataTitle ?? selected?.metadata : undefined);
   useLayoutEffect(() => {
     const measure = () => {
       const valueEl = triggerValueRef.current;
@@ -346,7 +347,7 @@ export function AnchoredListbox({ value, onChange, onOpenChange, options, disabl
       <span ref={triggerValueRef} className="vx-select__value" aria-hidden={describedSelection ? true : undefined}
         title={valueTruncated ? triggerLabelText : undefined}>{triggerLabelText}</span>
       {describedSelection ? <span className="sr-only">{describedSelection}</span> : null}
-      {triggerMetaText ? <span ref={triggerMetaRef} className="vx-select__metadata" title={metaTruncated ? triggerMetaText : undefined}>{triggerMetaText}</span> : null}
+      {triggerMetaText ? <span ref={triggerMetaRef} className="vx-select__metadata" title={metaTruncated ? triggerMetaTitle : undefined}>{triggerMetaText}</span> : null}
     </span><ChevronDown className="vx-select__chevron" size={16} aria-hidden="true" />
   </button>;
   return <div className={cn("vx-select", `vx-select--${material}`, embedded && "vx-select--embedded", className)}
@@ -362,7 +363,7 @@ export function AnchoredListbox({ value, onChange, onOpenChange, options, disabl
             onPointerMove={(event) => { if (!option.disabled && (event.pointerType === "mouse" || event.pointerType === "pen")) setActiveIndex(index); }}
             onClick={(event) => choose(index, true, event.detail > 0)}>
             {option.icon}<span className="vx-select__text"><span className="vx-select__value" title={option.label}>{option.label}</span>
-              {option.metadata ? <span className="vx-select__metadata" title={option.metadata}>{option.metadata}</span> : null}</span>
+              {option.metadata ? <span className="vx-select__metadata" title={option.metadataTitle ?? option.metadata}>{option.metadata}</span> : null}</span>
             {index === selectedIndex ? <Check size={16} data-selected-mark aria-hidden="true" /> : null}
           </li>)}
         </ul>

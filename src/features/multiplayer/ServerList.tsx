@@ -28,6 +28,7 @@ import { useConfirm } from "../../components/ui/ConfirmDialog";
 import { LatencyRadar, type LatencyRadarEntry } from "../../components/ui/LatencyRadar";
 import { LatticePlaceholder } from "../../visual/lattice/LatticePlaceholder";
 import { ICON } from "../../design/icons";
+import { baseGameVersion } from "../../lib/instanceVersion";
 import { classifyLatency, type LatencyBand } from "./latency";
 import type { ServerEntry, useMultiplayer } from "./useMultiplayer";
 
@@ -198,7 +199,12 @@ export function ServerList({ model, onImport }: {
               onChange={(id) => selectEnvironment(id)}
               options={[
                 { value: "", label: t("multiplayer:chooseEnvironment") },
-                ...environments.map((instance) => ({ value: instance.id, label: instance.name, metadata: instance.versionId })),
+                ...environments.map((instance) => ({
+                  value: instance.id,
+                  label: instance.name,
+                  metadata: baseGameVersion(instance),
+                  metadataTitle: instance.versionId,
+                })),
               ]}
             />
           </div>

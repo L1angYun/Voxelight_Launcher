@@ -34,7 +34,6 @@
   "cancelPreparation": "준비 취소",
   "files": "{{completed}} / {{total}}개 파일",
   "filesChecked": "{{completed}}개 파일 확인됨",
-  "runningFor": "실행 시간 {{elapsed}}",
   "progress": "준비 진행률",
   "stages": {
     "queued": "준비 대기 중",

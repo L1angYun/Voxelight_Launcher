@@ -294,7 +294,7 @@ describe("Command palette placement", () => {
     expect(css).toContain(
       "margin: calc(var(--shell-height) + var(--space-5)) auto auto;",
     );
-    expect(css).toContain("--palette-max-block: 480px;");
+    expect(css).toContain("--palette-max-block: 460px;");
     expect(css).toContain("block-size: var(--row-sm);");
     expect(css).toContain("position: sticky;");
     expect(css).toContain("scroll-padding-block-start: var(--space-6);");

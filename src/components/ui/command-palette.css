@@ -2,8 +2,11 @@
    ranked filtering and the shared voxel keycaps. */
 @layer primitives {
 .vx-command-palette {
-  /* The beta.5 ceiling; 1050 short windows get the smaller value below. */
-  --palette-max-block: 480px;
+  /* The list's default view ends on a whole row: at 1440 the five destination
+     rows and the Instances heading put the first instance row's bottom edge at
+     292 px; the dialog border, padding and body gap above the list take 168 px,
+     so the dialog's own block is 460 px (inside the 480 px ceiling). */
+  --palette-max-block: 460px;
   isolation: isolate;
   width: min(var(--dialog-width), calc(100vw - var(--space-6)));
   block-size: min(var(--palette-max-block), calc(100dvh - var(--space-7)));
@@ -13,7 +16,12 @@
 }
 
 @media (max-width: 1179px) {
-  .vx-command-palette { --palette-max-block: 440px; }
+  /* Keep the search at y=48 (the close control ends at 44) but buy 16 px from
+     the bottom padding and the two body gaps, and drop the inter-group gap, so
+     the first instance row ends exactly at the list's bottom edge (288 px). */
+  .vx-dialog.vx-command-palette { --palette-max-block: 440px; padding: var(--space-5) var(--space-5) var(--space-4); }
+  .vx-command-palette .vx-command-palette__body { gap: var(--space-2); }
+  .vx-command-palette .vx-command-palette__list { gap: 0; }
 }
 
 /* Flex only while open: a closed native dialog must keep the UA display:none. */

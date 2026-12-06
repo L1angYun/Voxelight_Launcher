@@ -78,6 +78,7 @@ export function ToastRegion({
       data-kind={kind}
       role={kind === "error" ? "alert" : "status"}
     >
+      <span className="vx-toast__stripe" aria-hidden="true" />
       <Icon className="vx-toast__icon" size={ICON.md} aria-hidden="true" />
       <span className="vx-toast__body">{message}</span>
       <IconButton label={closeLabel} icon={<X size={ICON.md} />} onClick={onDismiss} />

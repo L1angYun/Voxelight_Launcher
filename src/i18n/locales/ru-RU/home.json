@@ -34,7 +34,6 @@
   "cancelPreparation": "Отменить подготовку",
   "files": "Файлы: {{completed}} / {{total}}",
   "filesChecked": "Проверено файлов: {{completed}}",
-  "runningFor": "В игре {{elapsed}}",
   "progress": "Прогресс подготовки",
   "stages": {
     "queued": "Ожидание подготовки",

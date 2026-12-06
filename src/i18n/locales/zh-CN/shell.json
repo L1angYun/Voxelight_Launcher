@@ -86,8 +86,8 @@
     "groups": {
       "navigation": "导航",
       "instances": "实例",
-      "settings": "设置",
-      "actions": "操作"
+      "actions": "操作",
+      "layers": "层级页面"
     },
     "askLumen": "问 Lumen：“{{query}}”",
     "noResults": "没有找到“{{query}}”",
