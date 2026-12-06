@@ -59,17 +59,33 @@ async function expectUsable(page: Page) {
 }
 
 async function expectKeyboardFocus(page: Page) {
+  // §3.13: navigation focuses the arriving h1, but re-requesting the current
+  // route is a scroll reset and keeps the old focus. Put the active page's h1
+  // in a deterministic starting position before tabbing so this check reads the
+  // next control's ring, not a race with page arrival.
+  const heading = page.locator('[data-page-stage]:not([inert]) h1').first();
+  await expect(heading).toBeVisible();
+  await heading.evaluate(element => {
+    const node = element as HTMLElement;
+    if (!node.hasAttribute("tabindex")) node.tabIndex = -1;
+    node.focus({ preventScroll: true });
+  });
+  await expect(heading).toBeFocused();
   await page.keyboard.press("Tab");
   const focus = await page.evaluate(() => {
     const element = document.activeElement as HTMLElement | null;
-    if (!element) return { name: "", outline: "" };
+    if (!element || element === document.body || element === document.documentElement) return { name: "", outline: "" };
     const labels = "labels" in element && element.labels ? Array.from(element.labels as NodeListOf<HTMLLabelElement>).map((label) => label.textContent).join(" ") : "";
+    // The Home picker and the launch capsule draw their ring on the jelly
+    // wrapper (the button itself is transparent), as does the legacy glass
+    // select; follow the same wrapper rule for all three.
     const ring = element.matches(".vx-select__button")
-      ? element.closest(".vx-launch-console__selector-wrap") ?? element.closest(".vx-jelly-control, .vx-select--glass")
-      : null;
+      ? element.closest(".vx-jelly-control, .vx-select--glass")
+      : element.closest(".vx-jelly-control, .vx-home__picker-wrap, .vx-launch-console__launch-wrap");
+    const outline = getComputedStyle(ring ?? element).outlineStyle;
     return {
       name: element.getAttribute("aria-label") || element.textContent || element.getAttribute("title") || labels || element.getAttribute("placeholder") || "",
-      outline: getComputedStyle(ring ?? element).outlineStyle,
+      outline: outline === "none" && ring ? getComputedStyle(element).outlineStyle : outline,
     };
   });
   expect(focus.name.trim()).not.toBe("");

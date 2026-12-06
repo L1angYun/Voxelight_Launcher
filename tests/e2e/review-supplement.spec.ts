@@ -189,7 +189,9 @@ for (const mode of ["lite", "reduced-motion", "reduced-transparency", "high-cont
     await expect(page.locator("html")).toHaveAttribute(attribute, mode === "lite" ? "lite" : "true");
     await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
     await expect(page.locator("button[data-launch-primary]")).toBeEnabled();
-    await expect(page.getByRole("combobox", { name: "当前实例", exact: true })).toBeInViewport();
+    // L-03 replaced the old Select picker with the shared InstanceSwitcher
+    // trigger: a dialog-opening button that names the current instance.
+    await expect(page.locator("[data-home-picker]")).toBeInViewport();
     await expect(page.locator('[data-page-stage="home"]')).toHaveCSS("opacity", "1");
     await expect(page.locator('.vx-character-canvas[data-character-state="ready"]')).toBeVisible();
     await page.screenshot({ path: info.outputPath(`${mode}-home.png`) });

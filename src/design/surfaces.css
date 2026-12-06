@@ -7,10 +7,10 @@
   --opacity-header-scroll: .88;
   --opacity-card-entry: .94;
   --page-panel-inset: var(--inset-panel);
-  padding: var(--space-6) var(--page-gutter);
+  padding: var(--space-5) var(--page-gutter);
   padding-block-end: var(--space-7);
 }
-.vx-page-header { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: var(--space-4) var(--space-5); margin: 0 0 var(--space-6); padding: 0; }
+.vx-page-header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-4) var(--space-5); margin: 0 0 var(--space-5); padding: 0; }
 .vx-page-header__text { min-width: 0; min-block-size: calc(var(--lh-heading) + var(--space-2) + var(--lh-body)); }
 .vx-page-header__title { display: flex; align-items: center; gap: var(--space-2); }
 .vx-page-header h1 { margin: 0; font: var(--type-heading); letter-spacing: var(--tracking-heading); }

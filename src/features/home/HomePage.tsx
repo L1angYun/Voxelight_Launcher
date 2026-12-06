@@ -689,6 +689,17 @@ export function HomePage({
           </div>
         </section>
 
+        {/* §4.2: the hotbar slots come before the animation pill in focus order.
+            The bar is absolutely positioned, so its DOM slot is free. */}
+        <HomeHotbar
+          instances={data.instances}
+          selectedId={currentInstance?.id}
+          onSelect={chooseInstanceFromPicker}
+          onCreate={() => setCreateOpen(true)}
+          disabled={preparing || anyRunning}
+          hidden={introHidden || preparing || anyRunning || launchRequested || !currentInstance}
+        />
+
         <div
           className="vx-home__char-col"
           ref={characterAreaRef}
@@ -734,15 +745,6 @@ export function HomePage({
             {previewLabel}
           </p> : null}
         </div>
-
-        <HomeHotbar
-          instances={data.instances}
-          selectedId={currentInstance?.id}
-          onSelect={chooseInstanceFromPicker}
-          onCreate={() => setCreateOpen(true)}
-          disabled={preparing || anyRunning}
-          hidden={introHidden || preparing || anyRunning || launchRequested || !currentInstance}
-        />
       </div>
 
       <InstanceSwitcher

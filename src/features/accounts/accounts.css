@@ -403,6 +403,16 @@ p.vx-account-list__feedback {
 
 .vx-skin-actions > .vx-button + .vx-button {
   justify-self: start;
+  /* Pseudo-locale and 200% text: keep the natural-width secondary inside the
+     controls column and let its label truncate instead of pushing the button
+     past the panel (ui-stress 200%). */
+  max-inline-size: 100%;
+  min-inline-size: 0;
+}
+.vx-skin-actions > .vx-button + .vx-button .vx-button__label {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .vx-cape-field {

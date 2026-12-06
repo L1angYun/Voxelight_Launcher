@@ -7,7 +7,7 @@
   --discover-sort-w: 160px;
 }
 
-.vx-discover-page > .vx-page-header { margin-block-end: var(--space-4); }
+.vx-discover-page > .vx-page-header { margin-block-end: var(--space-5); }
 .vx-discover-toolbar { align-items: center; margin-block-end: var(--space-3); }
 .vx-discover-search-form { min-width: 0; margin: 0; }
 .vx-discover-search-form .vx-search-field { inline-size: 100%; }
