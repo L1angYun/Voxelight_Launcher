@@ -58,6 +58,7 @@
                       "changeLoader":  "Cambiar cargador",
                       "applyLoader":  "Aplicar cambio",
                       "modpackUnknown":  "Comprueba si un modpack gestiona esta instancia.",
+                      "modpackNotManaged":  "No lo gestiona ningún modpack.",
                       "modpackVersion":  "Modpack {{version}}",
                       "updateAvailable_one":  "{{count}} actualización",
                       "updateAvailable_other":  "{{count}} actualizaciones"

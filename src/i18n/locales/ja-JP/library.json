@@ -58,6 +58,7 @@
                       "changeLoader":  "ローダーを変更",
                       "applyLoader":  "変更を適用",
                       "modpackUnknown":  "このインスタンスが MODパックで管理されているか確認します。",
+                      "modpackNotManaged":  "MODパックによる管理はありません。",
                       "modpackVersion":  "MODパック {{version}}",
                       "updateAvailable_one":  "{{count}} 件の更新",
                       "updateAvailable_other":  "{{count}} 件の更新"

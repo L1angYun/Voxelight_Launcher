@@ -32,7 +32,7 @@
                       "deleteTitle":  "刪除 {{name}}？",
                       "noBackups":  "尚無備份",
                       "launcherDefault":  "啟動器預設值",
-                      "launcherDefaultValue":  "{{value}}，啟動器預設值",
+                      "launcherDefaultValue":  "{{value}}（預設）",
                       "gbValue":  "{{value}} GB",
                       "worldsSearch":  "搜尋世界",
                       "worldsSearchPlaceholder":  "世界名稱或資料夾",
@@ -58,6 +58,7 @@
                       "changeLoader":  "更換載入器",
                       "applyLoader":  "套用變更",
                       "modpackUnknown":  "檢查此實例是否由整合包管理。",
+                      "modpackNotManaged":  "不由整合包管理。",
                       "modpackVersion":  "整合包 {{version}}",
                       "updateAvailable_one":  "{{count}} 個更新",
                       "updateAvailable_other":  "{{count}} 個更新"

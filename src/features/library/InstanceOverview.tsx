@@ -59,6 +59,7 @@ export function InstanceOverview({
   if (owner.current !== instance.id) owner.current = instance.id;
 
   const effectiveJava = instance.javaPath || config?.javaPath || "";
+  const folder = instance.gameFolder ?? instance.gameDirectory;
   const effectiveMemMode = instance.memoryMode ?? (instance.maxMemoryMb != null ? "manual" : config?.memoryMode ?? "auto");
   const effectiveMaxMem = instance.maxMemoryMb ?? config?.maxMemoryMb ?? null;
   const memoryText = effectiveMemMode === "auto" || !effectiveMaxMem
@@ -110,7 +111,11 @@ export function InstanceOverview({
     },
   ];
 
-  const openFolder = () => {
+  const openGameFolder = () => {
+    void run("folder.open", () => command("open_game_folder", { path: folder }));
+  };
+
+  const openInstanceFolder = () => {
     void run("folder.open", () => command("open_folder", { kind: "instance", instanceId: instance.id }));
   };
 
@@ -184,8 +189,8 @@ export function InstanceOverview({
             <div>
               <dt>{t("library:workspace.gameFolder")}</dt>
               <dd>
-                <button type="button" className="vx-detail-link vx-path" title={instance.gameDirectory} onClick={openFolder}>
-                  {folderLabel(instance.gameDirectory)}
+                <button type="button" className="vx-detail-link vx-path" title={folder} onClick={openGameFolder}>
+                  {folderLabel(folder)}
                 </button>
               </dd>
             </div>
@@ -223,6 +228,7 @@ export function InstanceOverview({
         </section>
 
         <ModpackUpdate
+          key={instance.id}
           instance={instance}
           onChanged={onChanged}
           onBackupsChanged={async () => {}}
@@ -240,7 +246,7 @@ export function InstanceOverview({
             <Button variant="secondary" icon={<Copy size={ICON.md} />} onClick={duplicate}>
               {t("library:copyInstance")}
             </Button>
-            <Button variant="secondary" icon={<FolderOpen size={ICON.md} />} onClick={openFolder}>
+            <Button variant="secondary" icon={<FolderOpen size={ICON.md} />} onClick={openInstanceFolder}>
               {t("library:openFolder")}
             </Button>
             {instance.kind === "managed" ? (

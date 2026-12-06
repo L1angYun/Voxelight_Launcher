@@ -89,6 +89,16 @@
     .vx-overview__preflight .vx-preflight__list { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   }
   .vx-modpack { display: grid; gap: var(--space-2); min-width: 0; }
+  /* An unmanaged instance is one 32 px tertiary line, not an empty section. */
+  .vx-modpack__line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+    min-block-size: var(--control-sm);
+    margin: 0;
+  }
+  .vx-modpack__line .vx-modpack__hint { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .vx-modpack__card { display: grid; gap: var(--space-3); min-width: 0; }
   .vx-modpack__head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); }
   .vx-modpack__head strong { display: block; color: var(--text-primary); font: var(--type-body-strong); }
@@ -189,13 +199,20 @@
   .vx-inheritance { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-block-size: var(--vx-inherit-height); padding-inline: var(--space-3); border-radius: var(--radius-md); background: var(--fill-hover); color: var(--text-secondary); font: var(--type-meta); }
   .vx-inheritance .vx-button { margin-inline-start: auto; }
   .vx-settings-group { display: grid; gap: var(--space-3); min-width: 0; padding-block-start: var(--space-5); border-block-start: var(--rule); }
+  /* The instance form is one column: the global settings two-column group
+     never reaches this form, and every title, label and control shares x=0. */
+  .vx-settings-form .vx-settings-group { grid-template-columns: minmax(0, 1fr); }
+  .vx-settings-form .vx-settings-group > * { grid-column: 1; }
   .vx-settings-form > .vx-settings-group:first-of-type { padding-block-start: 0; border-block-start: 0; }
   .vx-settings-group > h2 { margin: 0; font: var(--type-section); }
+  .vx-settings-group__heading > h2 { margin: 0; font: var(--type-section); }
   .vx-settings-group h3 { margin: 0; font: var(--type-body-strong); }
   .vx-settings-group__heading { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
   .vx-settings-group__heading .vx-button { margin-inline-start: auto; }
-  .vx-settings-group__row { display: grid; grid-template-columns: minmax(140px, 200px) minmax(0, 1fr); align-items: center; gap: var(--space-3); min-width: 0; }
-  .vx-settings-group__label { color: var(--text-secondary); font: var(--type-body-strong); }
+  /* Stacked like Field: a row label sits above its control on the same left
+     edge as the instance name and category fields. */
+  .vx-settings-group__row { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: var(--space-2); min-width: 0; }
+  .vx-settings-group__label { color: var(--text-primary); font: var(--type-label); }
   .vx-settings-inline-fields { display: flex; flex-wrap: wrap; gap: var(--space-4); }
   .vx-settings-inline-fields .vx-field { inline-size: var(--field-width-sm); }
   .vx-settings-inline-fields #instance-width,

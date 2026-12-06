@@ -55,11 +55,28 @@ describe("create dialog close layout", () => {
     const body = focusRule(file, ".vx-create-dialog .vx-dialog__body");
     expect(body["flex"]).toBe("1 1 auto");
     expect(body["overflow-y"]).toBe("auto");
+    expect(body["scrollbar-width"]).toBe("thin");
     const footer = focusRule(file, ".vx-create-dialog .vx-dialog__footer");
     expect(footer["flex"]).toBe("none");
     const strip = focusRule(file, ".vx-create-footer");
     expect(strip["min-block-size"]).toBe("calc(var(--space-7) + var(--space-5))");
     expect(strip["border-top"]).toBe("var(--rule)");
+  });
+
+  it("keeps the 640 body within four version rows and two folder rows", () => {
+    const file = "src/features/library/create-instance.css";
+    const base = focusRule(file, ".vx-create-dialog");
+    expect(base["--create-list"]).toBe("calc(var(--row-md) * 4 + var(--space-4))");
+    expect(base["--create-folder-list"]).toBe("calc(var(--row-lg) * 2 + var(--space-5))");
+    const summary = focusRule(file, ".vx-create-summary");
+    expect(summary["min-block-size"]).toBeUndefined();
+    const right = focusRule(file, ".vx-create-column--right");
+    expect(right["overflow-y"]).toBe("auto");
+    expect(right.padding).toBe("var(--space-1)");
+    const channels = focusRule(file, ".vx-create-categories");
+    expect(channels["flex-wrap"]).toBe("nowrap");
+    expect(channels["white-space"]).toBe("nowrap");
+    expect(focusRule(file, ".vx-create-categories > button")["padding-inline"]).toBe("var(--space-1)");
   });
 
   it("uses one left edge per column and the 296 / 24 / 432 body grid", () => {
@@ -70,9 +87,10 @@ describe("create dialog close layout", () => {
     const columns = focusRule(file, ".vx-create-columns");
     expect(columns["grid-template-columns"]).toBe("var(--create-left) var(--create-right)");
     expect(columns.gap).toBe("var(--space-5)");
+    expect(columns["align-items"]).toBe("stretch");
     const column = focusRule(file, ".vx-create-column");
     expect(column["align-content"]).toBe("start");
-    expect(column.gap).toBe("var(--space-4)");
+    expect(column.gap).toBe("var(--space-3)");
   });
 
   it("opens the loader version field in one step when the motion tier is calm", () => {

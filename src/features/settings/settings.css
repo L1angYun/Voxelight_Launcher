@@ -339,8 +339,9 @@
 }
 
 /* 200 / 24 / controls (max 640): titles stay a quiet gutter until the panel
-   inside drops below 720, where they move above their controls. */
-.vx-settings-group {
+   inside drops below 720, where they move above their controls. Scoped to the
+   settings page: the instance drawer has its own single-column form. */
+.vx-settings-section .vx-settings-group {
   display: grid;
   grid-template-columns: 200px minmax(0, 1fr);
   column-gap: var(--space-5);
@@ -353,11 +354,11 @@
   background: none;
 }
 
-.vx-settings-group > * {
+.vx-settings-section .vx-settings-group > * {
   grid-column: 2;
 }
 
-.vx-settings-group > h3 {
+.vx-settings-section .vx-settings-group > h3 {
   grid-column: 1;
   grid-row: 1;
   align-self: start;
@@ -365,11 +366,11 @@
   font: var(--type-section);
 }
 
-.vx-settings-group > h3 + p {
+.vx-settings-section .vx-settings-group > h3 + p {
   grid-row: 1;
 }
 
-.vx-settings-group > p {
+.vx-settings-section .vx-settings-group > p {
   max-width: var(--measure-prose);
   margin: 0;
   color: var(--text-secondary);
@@ -385,12 +386,12 @@
   border-top: 0;
 }
 
-.vx-settings-group--untitled {
+.vx-settings-section .vx-settings-group--untitled {
   grid-template-columns: minmax(0, 1fr);
   padding-block: var(--space-4);
 }
 
-.vx-settings-group--untitled > * {
+.vx-settings-section .vx-settings-group--untitled > * {
   grid-column: 1;
 }
 
@@ -1146,22 +1147,22 @@
 /* Panel inner < 720: titles move above their controls and the reset action
    stops reserving a gutter. 1050 px windows land here (698 px content). */
 @container (max-width: 720px) {
-  .vx-settings-group {
+  .vx-settings-section .vx-settings-group {
     grid-template-columns: minmax(0, 1fr);
     row-gap: var(--space-3);
   }
 
-  .vx-settings-group > *,
-  .vx-settings-group > h3 {
+  .vx-settings-section .vx-settings-group > *,
+  .vx-settings-section .vx-settings-group > h3 {
     grid-column: 1;
   }
 
-  .vx-settings-group > h3,
-  .vx-settings-group > h3 + p {
+  .vx-settings-section .vx-settings-group > h3,
+  .vx-settings-section .vx-settings-group > h3 + p {
     grid-row: auto;
   }
 
-  .vx-settings-group > h3 + p {
+  .vx-settings-section .vx-settings-group > h3 + p {
     margin-block-end: var(--space-1);
   }
 }

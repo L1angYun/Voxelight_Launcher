@@ -80,6 +80,12 @@ describe("discover result rows", () => {
     expect(declarations(".vx-discover-results").padding).toBeUndefined();
     expect(declarations(".vx-discover-results")["padding-block"]).toBeUndefined();
   });
+
+  it("reserves the 3 px lattice outset inside the results gutter", () => {
+    expect(declarations(".vx-discover-results")["padding-inline"]).toBe("var(--space-1)");
+    expect(declarations(".vx-discover-heading")["padding-inline"]).toBe("var(--space-3)");
+    expect(discover.toString()).toMatch(/\.vx-project-card \{[^}]*--lattice-host-border: 0px;[^}]*padding: var\(--space-3\);/s);
+  });
 });
 
 describe("discover dialogs", () => {

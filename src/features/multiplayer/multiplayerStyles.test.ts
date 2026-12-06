@@ -244,6 +244,7 @@ describe("multiplayer stylesheet", () => {
     expect(declarations(".vx-network-well").get("display")).toBe("grid");
     expect(declarations(".vx-network-empty .vx-empty--panel").get("padding")).toBe("0");
     expect(declarations(".vx-network-privacy").get("font")).toBe("var(--type-meta)");
+    expect(declarations(".vx-network-panel__titles h2").get("font")).toBe("var(--type-title)");
   });
 
   it("shows the NAT verdict once, centers its mark, and gives address values one body line", () => {

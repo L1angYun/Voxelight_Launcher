@@ -58,6 +58,7 @@
                       "changeLoader":  "Change loader",
                       "applyLoader":  "Apply change",
                       "modpackUnknown":  "Check whether a modpack manages this instance.",
+    "modpackNotManaged":  "Not managed by a modpack.",
                       "modpackVersion":  "Modpack {{version}}",
                       "updateAvailable_one":  "{{count}} update",
                       "updateAvailable_other":  "{{count}} updates"

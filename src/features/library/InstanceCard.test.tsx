@@ -97,6 +97,13 @@ describe("InstanceCard", () => {
     expect(cardCss).toMatch(/--vx-library-card-h: 172px;/);
   });
 
+  it("lets the list columns ellipsise instead of hard-clipping their labels", () => {
+    expect(cardCss).toMatch(/\.vx-instance-sheet--list \{[^}]*padding-inline: var\(--space-1\);/s);
+    expect(cardCss).toMatch(/\.vx-instance-card--list \.vx-instance-card__loader \{[^}]*display: block;/s);
+    expect(cardCss).toMatch(/\.vx-instance-card--list \.vx-instance-card__version \{[^}]*display: block;/s);
+    expect(cardCss).toMatch(/\.vx-instance-card--list \.vx-instance-card__playtime > span \{[^}]*text-overflow: ellipsis;/s);
+  });
+
   it("shows exactly one status mark, the elapsed time and Stop plus Logs while running", async () => {
     await render({ running: true, runningStartedAt: "2026-12-03T08:00:00Z", now: Date.parse("2026-12-03T08:00:12Z") });
     const card = container.querySelector<HTMLElement>(".vx-instance-card")!;

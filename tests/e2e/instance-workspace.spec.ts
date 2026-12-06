@@ -27,6 +27,13 @@ test("instance drawer keeps the beta.5 geometry and one horizontal tab band", as
   await expect(tabs.locator('[role="tablist"]')).toHaveAttribute("aria-orientation", "horizontal");
   await expect(tabs.locator('[role="tab"]')).toHaveCount(5);
 
+  // The folder fact names the containing game folder, and a plain instance is
+  // one 32 px "not managed" line rather than a Modpack update section.
+  await expect(page.locator(".vx-facts > div").filter({ hasText: "Game folder" }).locator(".vx-detail-link"))
+    .toHaveText("SyntheticFixture");
+  await expect(page.locator(".vx-modpack__line")).toHaveText("Not managed by a modpack.");
+  await expect(page.locator(".vx-modpack .vx-section-heading")).toHaveCount(0);
+
   const content = page.locator(".vx-detail-workspace");
   expect(Math.abs((await content.boundingBox())!.width - 989)).toBeLessThanOrEqual(2);
   await expect(page.locator(".vx-detail-header .vx-button--primary")).toHaveCount(1);
@@ -38,6 +45,41 @@ test("instance drawer keeps the beta.5 geometry and one horizontal tab band", as
   expect(toolbar!.height).toBeLessThanOrEqual(48);
   await page.locator('.vx-content-row input[type="checkbox"]').first().check();
   await expect(page.locator(".vx-fluid-tray")).toBeVisible();
+});
+
+test("instance settings use one column and one left edge at 1440", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 930 });
+  await installLauncherFixture(page, { language: "en-US", instanceCount: 1 });
+  await page.goto("/");
+  await openFirstInstance(page);
+  await page.locator('[role="tab"][data-tab="settings"]').click();
+  const form = page.locator(".vx-settings-form");
+  await expect(form).toBeVisible();
+
+  const geometry = await form.evaluate((form) => {
+    const group = form.querySelector<HTMLElement>(".vx-settings-group")!;
+    const x = (node: Element | null) => node?.getBoundingClientRect().x ?? -1;
+    return {
+      columns: getComputedStyle(group).gridTemplateColumns.split(" ").filter(Boolean).length,
+      formX: form.getBoundingClientRect().x,
+      headingX: x(group.querySelector("h2")),
+      fieldLabelX: x(group.querySelector(".vx-field > label")),
+      fieldControlX: x(group.querySelector(".vx-field input")),
+      rowLabelX: x(group.querySelector(".vx-settings-group__label")),
+      rowControlX: x(group.querySelector(".vx-settings-group__row > :last-child")),
+    };
+  });
+  expect(geometry.columns).toBe(1);
+  expect(Math.abs(geometry.headingX - geometry.formX)).toBeLessThanOrEqual(1);
+  for (const key of ["fieldLabelX", "fieldControlX", "rowLabelX", "rowControlX"] as const)
+    expect(Math.abs(geometry[key] - geometry.headingX), key).toBeLessThanOrEqual(1);
+
+  const headings = await form.locator(".vx-settings-group__heading > h2").evaluateAll(nodes => nodes.map(node => {
+    const style = getComputedStyle(node);
+    return { size: style.fontSize, weight: style.fontWeight, lineHeight: style.lineHeight };
+  }));
+  expect(headings.length).toBeGreaterThan(0);
+  for (const heading of headings) expect(heading).toEqual({ size: "16px", weight: "600", lineHeight: "24px" });
 });
 
 test("instance drawer at 1050 keeps 760 / 728, a 2x2 preflight and a ru toolbar that fits", async ({ page }) => {

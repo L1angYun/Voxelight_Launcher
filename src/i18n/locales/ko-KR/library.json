@@ -58,6 +58,7 @@
                       "changeLoader":  "로더 변경",
                       "applyLoader":  "변경 적용",
                       "modpackUnknown":  "이 인스턴스가 모드팩으로 관리되는지 확인합니다.",
+                      "modpackNotManaged":  "모드팩으로 관리되지 않습니다.",
                       "modpackVersion":  "모드팩 {{version}}",
                       "updateAvailable_one":  "업데이트 {{count}}개",
                       "updateAvailable_other":  "업데이트 {{count}}개"
