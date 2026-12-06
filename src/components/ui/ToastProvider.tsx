@@ -37,6 +37,7 @@ function Notification({ toast, present, dismissLabel, dismiss }: {
     "data-present": present,
   };
   const content = <>
+    <span className="vx-toast__stripe" aria-hidden="true" />
     <span className="vx-toast__icon" aria-hidden="true"><KindIcon size={ICON.md} /></span>
     <span className="vx-toast__body">{toast.message}</span>
     {toast.action ? <Button size="sm" variant="ghost" disabled={!present}

@@ -292,7 +292,7 @@
   --radius-sm: 6px;
   --radius-md: 12px;
   --radius-lg: 16px;
-  --radius-xl: 20px;
+  --radius-xl: 20px; /* @reserved: L-23 legacy 20px level; panels, dialogs and popovers use --radius-lg. */
   --radius-pill: 999px;
   --radius-window-control: 8px;
   /* 海拔与玻璃 */

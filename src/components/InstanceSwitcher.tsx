@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import type { Instance } from "../lib/launcher";
 import { ICON } from "../design/icons";
 import { loaderDisplayName, loaderText } from "../lib/formatters";
+import { baseGameVersion } from "../lib/instanceVersion";
 import { GlassSurface } from "../visual/glass/GlassSystem";
 import { InstanceIcon } from "./InstanceIcon";
 import { AnchoredPopup, followTriggerRect, useAnchoredPopup } from "./ui/AnchoredListbox";
@@ -56,6 +57,7 @@ export function useLauncherPopover({
       const tokens = getComputedStyle(document.documentElement);
       const margin = parseFloat(tokens.getPropertyValue("--space-4")) || 16;
       const gap = parseFloat(tokens.getPropertyValue("--space-2")) || 8;
+      const shellHeight = parseFloat(tokens.getPropertyValue("--shell-height")) || 82;
       const compact = viewportWidth < 1280;
       const panelWidth = Math.min(compact ? compactWidth : width, Math.max(0, viewportWidth - 2 * margin));
       const rect = anchor.getBoundingClientRect();
@@ -63,7 +65,10 @@ export function useLauncherPopover({
       const left = Math.max(margin, Math.min(alignEnd ? rect.right - panelWidth : rect.left, viewportWidth - panelWidth - margin));
       const above = placement === "above";
       const edge = above ? rect.top - gap : rect.bottom + gap;
-      const maxHeight = Math.max(0, Math.min(compact ? compactHeight : height, above ? edge - margin : viewportHeight - edge - margin));
+      // Opening upward from the Home dock must stop under the top bar, not at
+      // the 16 px viewport margin: the bar is 58 px high at y=12.
+      const ceiling = above ? shellHeight + gap : margin;
+      const maxHeight = Math.max(0, Math.min(compact ? compactHeight : height, above ? edge - ceiling : viewportHeight - edge - margin));
       const panelHeight = (contentRef.current?.scrollHeight ?? 0) + 2 * gap + 2;
       const top = above ? edge - Math.min(maxHeight, panelHeight) : edge;
       const anchorX = Math.max(0, Math.min(panelWidth, rect.left + rect.width / 2 - left));
@@ -264,7 +269,7 @@ export function InstanceSwitcher({
             }}>
             <ListRow divider={false} title={<span title={instance.name}>{instance.name}</span>}
               leading={<span className="vx-instance-switcher__glyph" aria-hidden="true"><InstanceIcon instance={instance} /></span>}
-              description={<span className="vx-instance-switcher__metadata"><span>{instance.versionId}</span><span>{loaderText(instance, t)}</span></span>}
+              description={<span className="vx-instance-switcher__metadata"><span title={instance.versionId}>{baseGameVersion(instance)}</span><span>{loaderText(instance, t)}</span></span>}
               meta={<>{runningIds?.has(instance.id) ? <StatusMark state="running" label={t("library:running")} /> : null}
                 <Check className="vx-instance-switcher__check" size={ICON.md} aria-hidden="true" /></>} />
           </div>)}

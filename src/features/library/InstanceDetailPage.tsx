@@ -27,6 +27,7 @@ import { Chip } from "../../components/ui/Chip";
 import { ICON } from "../../design/icons";
 import { formatDate } from "../../i18n/format";
 import { instanceIssueBlocksLaunch } from "../../lib/gameFolders";
+import { baseGameVersion } from "../../lib/instanceVersion";
 import { cn } from "../../lib/utils";
 import { InstanceOverview } from "./InstanceOverview";
 import { InstanceContent } from "./InstanceContent";
@@ -376,7 +377,7 @@ export function InstanceDetailPage({
           <div className="vx-detail-header__text">
             <h1 id={titleId} tabIndex={-1} title={instance.name}>{instance.name}</h1>
             <p className="vx-detail-header__meta">
-              <span>{instance.versionId}</span>
+              <span title={instance.versionId}>{baseGameVersion(instance)}</span>
               <span>{loaderText(instance, t)}</span>
               <Chip className="vx-detail-header__folder" label={<><FolderOpen size={ICON.xs} aria-hidden="true" />{folderLabel(folder)}</>} title={folder} />
               <span>{formatPlaytime(instance.totalPlayTime, t)}</span>

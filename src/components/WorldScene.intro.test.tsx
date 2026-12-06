@@ -4,6 +4,7 @@ import type { Root } from "react-dom/client";
 import type { WorldDrawMetrics } from "./world/renderer";
 import { WORLD_INTRO_REPLAY_EVENT } from "./world/worldReplay";
 import { INTRO_FINISH_MS } from "./world/worldDirector";
+import { CONSOLE_REVEAL_SETTLE_MS } from "./world/introTimeline";
 import { MOTION } from "../design/motion";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
@@ -230,9 +231,10 @@ it("follows the cold-start stage boundaries and ends one console span after the 
   expect(scene().dataset.worldWordmarkLanded).toBe("125");
 
   // The next frame is the first one after the console stage was painted; the
-  // console's reveal span (endMs - consoleStartMs) is timed from there.
+  // console's reveal span (endMs - consoleStartMs) plus the compositor settle
+  // frames is timed from there.
   const paintFrameMs = 16;
-  const consoleSpanMs = MOTION.intro.endMs - MOTION.intro.consoleStartMs;
+  const consoleSpanMs = MOTION.intro.endMs - MOTION.intro.consoleStartMs + CONSOLE_REVEAL_SETTLE_MS;
   await frame(paintFrameMs);
   await frame(consoleSpanMs - 1);
   expect(document.documentElement.dataset.worldIntroStage).toBe("console");

@@ -228,7 +228,7 @@ input, textarea, [contenteditable="true"] { user-select: text; }
   width: 100%;
   height: 100%;
   border-color: transparent;
-  border-radius: var(--jelly-radius, 22px);
+  border-radius: var(--jelly-radius, var(--radius-pill));
   background: transparent;
   box-shadow: var(--vx-lens-shadow);
   transform: var(--jelly-matrix);

@@ -204,11 +204,20 @@ export function evaluateWordmark(cells: readonly GlyphCell[], tMs: number, skipE
   return cells.map((cell) => evaluateDot(cell, tMs, skipElapsedMs));
 }
 
+/**
+ * The console reveal (the 300 ms dock rise and the character fade) starts on the
+ * first paint after the `console` stage publishes. The launch flag may only turn
+ * off once those surfaces are fully opaque, so the stage holds for the reveal
+ * span plus three compositor frames at 60 Hz. Until then a fully painted console
+ * can be sampled (the Home contrast harness and a real user see the same state).
+ */
+export const CONSOLE_REVEAL_SETTLE_MS = 48;
+
 export function introStageAt(tMs: number, coldConsolePaintAtMs: number = MOTION.intro.consoleStartMs): Exclude<IntroStage, "pending" | "skip"> {
   if (tMs < MOTION.intro.worldStartMs) return "word";
   if (tMs < MOTION.intro.characterStartMs) return "world";
   if (tMs < MOTION.intro.consoleStartMs) return "character";
-  const consoleDurationMs = MOTION.intro.endMs - MOTION.intro.consoleStartMs;
+  const consoleDurationMs = MOTION.intro.endMs - MOTION.intro.consoleStartMs + CONSOLE_REVEAL_SETTLE_MS;
   if (tMs < Math.min(coldConsolePaintAtMs + consoleDurationMs, MOTION.intro.deadlineMs)) return "console";
   return "off";
 }

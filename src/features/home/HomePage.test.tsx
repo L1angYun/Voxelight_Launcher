@@ -423,10 +423,12 @@ describe("HomePage stage", () => {
     });
     expect(popup.textContent).toContain("CyanFixture");
     expect(accountButton().getAttribute("aria-expanded")).toBe("true");
+    expect(container.querySelector<HTMLElement>(".vx-home__identity")?.dataset.pickerOpen).toBe("true");
     const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
     await act(async () => dialog?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
     await vi.waitFor(() => expect(accountButton().getAttribute("aria-expanded")).toBe("false"));
     expect(document.activeElement).toBe(accountButton());
+    expect(container.querySelector<HTMLElement>(".vx-home__identity")?.dataset.pickerOpen).toBe("false");
   });
 
   it("shows a real preparation state and cancels it after the guard", async () => {
@@ -619,7 +621,10 @@ describe("HomePage stage", () => {
     // heading of the empty state itself, not every heading in the container.
     expect(container.querySelectorAll(".vx-home__empty h2")).toHaveLength(1);
     expect(container.textContent).toContain("暂无实例");
-    expect(container.textContent).toContain("创建实例后才能启动游戏。");
+    const emptyDescription = container.querySelector<HTMLElement>(".vx-home__empty > p");
+    expect(emptyDescription?.textContent).toContain("创建实例后才能启动游戏。");
+    const emptyActions = container.querySelector<HTMLElement>(".vx-home__empty-actions")!;
+    expect(emptyDescription!.compareDocumentPosition(emptyActions) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     const create = Array.from(container.querySelectorAll<HTMLButtonElement>(".vx-home__empty-actions button"))
       .find((button) => button.textContent?.includes("创建实例"))!;
     await act(async () => create.click());

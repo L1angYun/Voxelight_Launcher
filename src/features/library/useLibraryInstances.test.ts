@@ -99,8 +99,12 @@ describe("PCL version lines and groups", () => {
   it("shows the base game version under a loader profile and one version line", () => {
     expect(baseGameVersion({ versionId: "fabric-loader-0.16.9-1.21.1", loader: "fabric" })).toBe("1.21.1");
     expect(baseGameVersion({ versionId: "1.21.1-forge-47.2.0", loader: "forge" })).toBe("1.21.1");
+    expect(baseGameVersion({ versionId: "1.21.1-OptiFine_HD_U_J1", loader: "optifine" })).toBe("1.21.1");
+    expect(baseGameVersion({ versionId: "1.21.1-OptiFine_HD_U_J1", loader: "" })).toBe("1.21.1");
     expect(pclVersionLine({ versionId: "1.21.1", loader: "fabric", loaderVersion: "0.16.9" }, t))
       .toBe("library:pclVersion.release 1.21.1 fabric 0.16.9");
+    expect(pclVersionLine({ versionId: "1.21.1-OptiFine_HD_U_J1", loader: "optifine", loaderVersion: "HD U J1" }, t))
+      .toBe("library:pclVersion.release 1.21.1 optifine HD U J1");
   });
 
   it("keeps categories exclusive and in PCL order, hiding empty groups", () => {

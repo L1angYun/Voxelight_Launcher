@@ -16,26 +16,27 @@ export function paletteItems({ t, implemented, instances, onNavigate, onSelectIn
   onHelp: () => void;
 }): CommandPaletteItem[] {
   const ctrl = t("shell:shortcuts.keys.ctrl");
-  const pageItems = shortcutPages(implemented)
-    // Settings has its own command group below; keeping it out of Navigation
-    // avoids two routes to the same destination in one list.
-    .filter((item) => item.id !== "settings")
-    .map((item) => ({
-      id: `nav:${item.id}`,
-      label: t("shell:shortcuts.actions.goTo", { page: t(item.labelKey) }),
-      group: t("shell:palette.groups.navigation"),
-      keywords: item.id,
-      shortcut: [ctrl, String(navigationRegistry.ids().indexOf(item.id) + 1)],
-      onRun: () => onNavigate(item.id),
-    }));
-  const settingsItems = implemented.has("settings") ? [{
-    id: "nav:settings",
-    label: t("shell:shortcuts.actions.goTo", { page: t("navigation.settings") }),
-    group: t("shell:palette.groups.settings"),
-    keywords: "settings preferences appearance game java downloads lumen about",
-    shortcut: [ctrl, String(navigationRegistry.ids().indexOf("settings") + 1)],
-    onRun: () => onNavigate("settings"),
-  }] : [];
+  const pages = shortcutPages(implemented);
+  const pageItems = pages.filter((item) => item.placement !== "layer").map((item) => ({
+    id: `nav:${item.id}`,
+    label: t("shell:shortcuts.actions.goTo", { page: t(item.labelKey) }),
+    // One continuous map for Ctrl+1..5: Settings is the fifth destination, not
+    // a separate group that scrolls out of view.
+    group: t("shell:palette.groups.navigation"),
+    keywords: item.id === "settings"
+      ? "settings preferences appearance game java downloads lumen about"
+      : item.id,
+    shortcut: [ctrl, String(navigationRegistry.ids().indexOf(item.id) + 1)],
+    onRun: () => onNavigate(item.id),
+  }));
+  const layerItems = pages.filter((item) => item.placement === "layer").map((item) => ({
+    id: `layer:${item.id}`,
+    label: t("shell:shortcuts.actions.goTo", { page: t(item.labelKey) }),
+    group: t("shell:palette.groups.layers"),
+    keywords: item.id,
+    shortcut: [ctrl, String(navigationRegistry.ids().indexOf(item.id) + 1)],
+    onRun: () => onNavigate(item.id),
+  }));
   const instanceItems = instances.map((instance) => ({
     id: `instance:${instance.id}`,
     label: instance.name,
@@ -47,7 +48,6 @@ export function paletteItems({ t, implemented, instances, onNavigate, onSelectIn
   return [
     ...pageItems,
     ...instanceItems,
-    ...settingsItems,
     ...(onOpenAssistant ? [{
       id: "action:lumen",
       label: t("shell:shortcuts.actions.assistant"),
@@ -71,5 +71,6 @@ export function paletteItems({ t, implemented, instances, onNavigate, onSelectIn
       shortcut: ["?"],
       onRun: onHelp,
     },
+    ...layerItems,
   ];
 }

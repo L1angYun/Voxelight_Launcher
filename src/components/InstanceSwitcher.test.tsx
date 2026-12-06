@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act, useRef, type ReactNode } from "react";
+import { readFileSync } from "node:fs";
 import { createRoot, type Root } from "react-dom/client";
 import { I18nextProvider } from "react-i18next";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -236,16 +237,36 @@ describe("InstanceSwitcher", () => {
   it("opens above a Home picker at 1050px and keeps 360px inside the viewport", async () => {
     Object.defineProperty(window, "innerWidth", { configurable: true, value: 1050 });
     Object.defineProperty(window, "innerHeight", { configurable: true, value: 720 });
-    anchor = { x: 24, y: 560, width: 208, height: 48 };
-    await render(<Harness placement="above" />);
-    await click(opener());
+    anchor = { x: 24, y: 460, width: 208, height: 48 };
+    // A full-height panel would otherwise start at the top-bar edge (70 px).
+    const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollHeight");
+    Object.defineProperty(HTMLElement.prototype, "scrollHeight", {
+      configurable: true,
+      get() { return 1000; },
+    });
+    try {
+      await render(<Harness placement="above" />);
+      await click(opener());
 
-    const panel = document.querySelector<HTMLElement>(".vx-instance-switcher-popup")!;
-    expect(panel.dataset.placement).toBe("top");
-    expect(panel.style.width).toBe("360px");
-    expect(Number.parseFloat(panel.style.left)).toBeGreaterThanOrEqual(16);
-    expect(Number.parseFloat(panel.style.left) + 360).toBeLessThanOrEqual(1050);
-    expect(Number.parseFloat(panel.style.top)).toBeLessThan(anchor.y);
+      const panel = document.querySelector<HTMLElement>(".vx-instance-switcher-popup")!;
+      expect(panel.dataset.placement).toBe("top");
+      expect(panel.style.width).toBe("360px");
+      expect(Number.parseFloat(panel.style.left)).toBeGreaterThanOrEqual(16);
+      expect(Number.parseFloat(panel.style.left) + 360).toBeLessThanOrEqual(1050);
+      expect(Number.parseFloat(panel.style.top)).toBeLessThan(anchor.y);
+      // The upward panel stops below the 82 px shell (plus the 8 px gap), never
+      // against the top bar's bottom edge.
+      expect(Number.parseFloat(panel.style.top)).toBe(90);
+    } finally {
+      if (original) Object.defineProperty(HTMLElement.prototype, "scrollHeight", original);
+      else Reflect.deleteProperty(HTMLElement.prototype, "scrollHeight");
+    }
+  });
+
+  it("keeps the section heading row full width so Manage folders is trailing", () => {
+    const css = readFileSync("src/components/instance-switcher.css", "utf8");
+    expect(css).toContain(".vx-instance-switcher-popup .vx-section-heading__row { inline-size: 100%; }");
+    expect(css).not.toMatch(/\.vx-instance-switcher-popup \.vx-section-heading \{[^}]*display: grid/);
   });
 
   it("reports no matching instances for a query without matches", async () => {

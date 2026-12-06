@@ -29,8 +29,8 @@ export function sizeText(bytes: number, locale: string): string {
 }
 
 export function loaderText(instance: Pick<Instance, "loader" | "loaderVersion">, t: TFunction): string {
-  const loader = !instance.loader || instance.loader === "vanilla"
-    ? t("library:vanilla")
-    : instance.loader;
+  // The instance record stores the loader id lowercase ("fabric"); the UI
+  // always shows its product name ("Fabric").
+  const loader = loaderDisplayName(instance.loader, t);
   return instance.loaderVersion ? `${loader} ${instance.loaderVersion}` : loader;
 }

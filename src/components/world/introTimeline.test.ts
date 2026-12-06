@@ -2,6 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { MOTION } from "../../design/motion";
 import {
+  CONSOLE_REVEAL_SETTLE_MS,
   WORDMARK_CELL_COUNT,
   WORDMARK_COLUMNS,
   WORDMARK_ROWS,
@@ -64,14 +65,17 @@ describe("introTimeline", () => {
     expect(introStageAt(MOTION.intro.worldStartMs)).toBe("world");
     expect(introStageAt(MOTION.intro.characterStartMs)).toBe("character");
     expect(introStageAt(MOTION.intro.consoleStartMs)).toBe("console");
-    expect(introStageAt(MOTION.intro.endMs)).toBe("off");
+    // The launch flag stays on until the console's 300 ms rise has painted
+    // fully, plus the compositor settle frames.
+    expect(introStageAt(MOTION.intro.endMs)).toBe("console");
+    expect(introStageAt(MOTION.intro.endMs + CONSOLE_REVEAL_SETTLE_MS)).toBe("off");
   });
 
   it("gives a late cold console paint its reveal time within the hard intro deadline", () => {
     const { consoleStartMs, endMs, deadlineMs } = MOTION.intro;
     const latePaint = consoleStartMs + 100;
     expect(introStageAt(endMs, latePaint)).toBe("console");
-    expect(introStageAt(endMs + 100, latePaint)).toBe("off");
+    expect(introStageAt(endMs + 100 + CONSOLE_REVEAL_SETTLE_MS, latePaint)).toBe("off");
     expect(introStageAt(deadlineMs, deadlineMs - 150)).toBe("off");
   });
 

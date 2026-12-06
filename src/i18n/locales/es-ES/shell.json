@@ -87,8 +87,8 @@
     "groups": {
       "navigation": "Navegación",
       "instances": "Instancias",
-      "settings": "Ajustes",
-      "actions": "Acciones"
+      "actions": "Acciones",
+      "layers": "Capas"
     },
     "askLumen": "Preguntar a Lumen: «{{query}}»",
     "noResults": "No hay resultados para «{{query}}»",

@@ -34,7 +34,6 @@
   "cancelPreparation": "準備をキャンセル",
   "files": "{{completed}} / {{total}} ファイル",
   "filesChecked": "{{completed}} ファイル確認済み",
-  "runningFor": "実行時間 {{elapsed}}",
   "progress": "準備の進行状況",
   "stages": {
     "queued": "準備を待機中",

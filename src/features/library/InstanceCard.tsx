@@ -20,7 +20,6 @@ import {
   baseGameVersion,
   formatElapsed,
   pclVersionKind,
-  pclVersionLine,
   type LibraryView,
 } from "./useLibraryInstances";
 
@@ -235,7 +234,7 @@ export function InstanceCard({
       {identity}
       <span className="vx-instance-card__name" title={instance.name}>{instance.name}</span>
       <span className="vx-instance-card__loader">{loader}</span>
-      <span className="vx-instance-card__version">{versionType} {gameVersion}</span>
+      <span className="vx-instance-card__version" title={instance.versionId}>{versionType} {gameVersion}</span>
       {playtimeNode}
       {date}
     </button>
@@ -249,7 +248,7 @@ export function InstanceCard({
     >
       {identity}
       <span className="vx-instance-card__name" title={instance.name}>{instance.name}</span>
-      <span className="vx-instance-card__versionline" title={pclVersionLine(instance, t)}>
+      <span className="vx-instance-card__versionline" title={instance.versionId}>
         {versionLine}
       </span>
       <span className="vx-instance-card__meta">

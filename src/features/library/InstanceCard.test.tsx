@@ -85,6 +85,8 @@ describe("InstanceCard", () => {
     const card = container.querySelector<HTMLElement>(".vx-instance-card")!;
     expect(card.dataset.instanceId).toBe("fixture-world");
     expect(card.querySelector(".vx-instance-card__version")?.textContent).toBe("Release 1.21.1");
+    // The raw directory id is an internal identifier; it lives in the title.
+    expect(card.querySelector(".vx-instance-card__versionline")?.getAttribute("title")).toBe("fabric-loader-0.16.9-1.21.1");
     expect(card.querySelector(".vx-instance-card__loader")?.textContent).toBe("Fabric 0.16.9");
     const time = card.querySelector(".vx-instance-card__date time")!;
     expect(time.getAttribute("datetime")).toBe("2026-12-03T08:00:00Z");

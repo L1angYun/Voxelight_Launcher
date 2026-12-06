@@ -86,8 +86,8 @@
     "groups": {
       "navigation": "ナビゲーション",
       "instances": "インスタンス",
-      "settings": "設定",
-      "actions": "アクション"
+      "actions": "アクション",
+      "layers": "レイヤーページ"
     },
     "askLumen": "Lumen に聞く：「{{query}}」",
     "noResults": "「{{query}}」に一致する結果はありません",

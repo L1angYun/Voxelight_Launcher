@@ -86,8 +86,8 @@
     "groups": {
       "navigation": "導覽",
       "instances": "實例",
-      "settings": "設定",
-      "actions": "操作"
+      "actions": "操作",
+      "layers": "浮層頁面"
     },
     "askLumen": "問 Lumen：「{{query}}」",
     "noResults": "找不到「{{query}}」",

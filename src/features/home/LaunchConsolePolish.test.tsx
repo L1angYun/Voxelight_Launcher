@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, type HTMLAttributes } from "react";
+import { act, type HTMLAttributes, type ReactNode } from "react";
 import { readFileSync } from "node:fs";
 import { createRoot, type Root } from "react-dom/client";
 import { I18nextProvider } from "react-i18next";
@@ -76,7 +76,7 @@ afterEach(async () => {
 
 async function renderConsole(
   locale: "zh-CN" | "en-US" | "ru-RU",
-  props: { busy?: string; preparing?: boolean; running?: boolean; progress?: Progress | null },
+  props: { busy?: string; preparing?: boolean; running?: boolean; progress?: Progress | null; runningStatus?: ReactNode },
 ) {
   const i18n = createLauncherI18n(locale, locale);
   await i18n.initPromise;
@@ -85,7 +85,7 @@ async function renderConsole(
       <LaunchConsole
         onLaunch={async () => {}} onStop={async () => {}} onCancel={async () => {}}
         busy={props.busy ?? ""} preparing={props.preparing ?? false} running={props.running ?? false}
-        progress={props.progress ?? null}
+        progress={props.progress ?? null} runningStatus={props.runningStatus}
       />
     </I18nextProvider>,
   ));
@@ -265,6 +265,20 @@ describe("launch console progress figure", () => {
     expect(css).toContain('[data-state="pressed"]');
   });
 
+  it("fills the capsule in running and preparing without shrinking the icon button", () => {
+    expect(declarations(".vx-launch-console__running").width).toBe("100%");
+    expect(declarations(".vx-launch-console__preparing").width).toBe("100%");
+    const button = declarations(".vx-launch-console__running .vx-button:not(.vx-button--icon)");
+    expect(button.width).toBe("auto");
+    // The old broad rule overrode the primitive 32 px icon box.
+    expect(readFileSync("src/features/home/home.css", "utf8"))
+      .not.toContain(".vx-launch-console__running .vx-button {");
+    expect(declarations(".vx-launch-console__lattice").bottom).toBe("var(--space-2)");
+    const fill = declarations(".vx-launch-console__fill");
+    expect(fill["mask-image"]).toContain("linear-gradient");
+    expect(fill["-webkit-mask-image"]).toContain("linear-gradient");
+  });
+
   it("keeps the cancel button and its focus when preparing turns into starting", async () => {
     vi.useFakeTimers();
     await renderConsole("en-US", { preparing: true, progress: progress(5, 10) });
@@ -292,14 +306,15 @@ describe("launch console progress figure", () => {
     expect(status()).toBe(figure);
   });
 
-  it("keeps the elapsed time while the console leaves the running state", async () => {
+  it("moves the elapsed time into the running capsule and keeps it while leaving", async () => {
     vi.useFakeTimers();
     await renderConsole("en-US", { running: true });
-    const status = () => container.querySelector(".vx-launch-console__status-text")?.textContent;
+    const elapsed = () => container.querySelector(".vx-launch-console__running-label .vx-launch-console__running-elapsed")?.textContent;
     await act(async () => vi.advanceTimersByTime(2000));
-    expect(status()).toBe("Running for 0:02");
+    expect(elapsed()).toBe("0:02");
     await renderConsole("en-US", {});
-    expect(status()).toBe("Running for 0:02");
+    // The outgoing layer keeps the figure it was rendered with.
+    expect(container.querySelector('[data-launch-content="running"] .vx-launch-console__running-elapsed')?.textContent).toBe("0:02");
   });
 
   it("pauses the running timer while hidden and catches up when visible", async () => {
@@ -307,20 +322,30 @@ describe("launch console progress figure", () => {
     let hidden = false;
     vi.spyOn(document, "hidden", "get").mockImplementation(() => hidden);
     await renderConsole("en-US", { running: true });
-    const status = () => container.querySelector(".vx-launch-console__status-text")?.textContent;
+    const elapsed = () => container.querySelector(".vx-launch-console__running-label .vx-launch-console__running-elapsed")?.textContent;
     await act(async () => vi.advanceTimersByTime(1000));
-    expect(status()).toBe("Running for 0:01");
+    expect(elapsed()).toBe("0:01");
 
     hidden = true;
     await act(async () => document.dispatchEvent(new Event("visibilitychange")));
     await act(async () => vi.advanceTimersByTime(5000));
-    expect(status()).toBe("Running for 0:01");
+    expect(elapsed()).toBe("0:01");
 
     hidden = false;
     await act(async () => document.dispatchEvent(new Event("visibilitychange")));
-    expect(status()).toBe("Running for 0:06");
+    expect(elapsed()).toBe("0:06");
     await act(async () => vi.advanceTimersByTime(1000));
-    expect(status()).toBe("Running for 0:07");
+    expect(elapsed()).toBe("0:07");
+  });
+
+  it("shows Java and memory in the running status line, not a second timer", async () => {
+    await renderConsole("en-US", {
+      running: true,
+      runningStatus: <><span>Java 21</span><span>Memory 8 GB</span></>,
+    });
+    const status = container.querySelector(".vx-launch-console__status-text[data-kind='running']");
+    expect(status?.textContent).toBe("Java 21Memory 8 GB");
+    expect(status?.textContent).not.toMatch(/\d+:\d{2}/);
   });
 });
 

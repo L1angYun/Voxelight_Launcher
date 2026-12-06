@@ -193,6 +193,29 @@ it("keeps a Lite notification still on entry", async () => {
     expect(transform === "" || transform === "none").toBe(true);
   });
 });
+it("draws the semantic bar as a straight clipped stripe, not a rounded border", async () => {
+  await click("#notify");
+  const toast = document.querySelector<HTMLElement>(".vx-toast")!;
+  expect(toast.querySelector(".vx-toast__stripe")).not.toBeNull();
+  const declarations: Record<string, string> = {};
+  parse(readFileSync("src/design/overlays.css", "utf8")).walkRules((rule) => {
+    if (rule.selectors.some(selector => selector.trim() === ".vx-toast")) {
+      rule.walkDecls((declaration) => { declarations[declaration.prop] = declaration.value; });
+    }
+  });
+  expect(declarations["border-inline-start"]).toBeUndefined();
+  expect(declarations.overflow).toBe("hidden");
+  const stripe: Record<string, string> = {};
+  parse(readFileSync("src/design/overlays.css", "utf8")).walkRules((rule) => {
+    if (rule.selectors.some(selector => selector.trim() === ".vx-toast__stripe")) {
+      rule.walkDecls((declaration) => { stripe[declaration.prop] = declaration.value; });
+    }
+  });
+  expect(stripe.position).toBe("absolute");
+  expect(stripe.width).toBe("var(--overlay-toast-stripe)");
+  expect(stripe.background).toBe("var(--toast-stripe)");
+});
+
 it("anchors the notification host to the bottom-right of every page", () => {
   const declarations: Record<string, string> = {};
   parse(readFileSync("src/design/overlays.css", "utf8")).walkRules((rule) => {

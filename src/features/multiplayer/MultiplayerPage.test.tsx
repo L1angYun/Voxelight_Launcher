@@ -577,7 +577,7 @@ describe("multiplayer", () => {
       { id: "1.21.1", type: "release", installed: true, launchable: true, javaMajor: 21 },
       { id: "hidden-parent", type: "release", installed: true, launchable: true, javaMajor: 21 },
     ];
-    mockLauncher.data.instances = [versionInstance("1.21.1", { name: "Survival world" })];
+    mockLauncher.data.instances = [versionInstance("fabric-loader-0.16.9-1.21.1", { name: "Survival world" })];
     mockLauncher.selectedVersionId = "hidden-parent";
     await render();
     // A version-only choice without a visible record has no servers.dat to show.
@@ -589,10 +589,14 @@ describe("multiplayer", () => {
     const options = [...document.querySelectorAll<HTMLElement>('[role="listbox"][aria-label="Game environment"] [role="option"]')]
       .map((option) => option.textContent ?? "");
     expect(options.some((text) => text.includes("Survival world"))).toBe(true);
+    // The closed control and the list show the clean game version, never the
+    // raw loader directory id.
+    expect(options.some((text) => text.includes("1.21.1"))).toBe(true);
+    expect(options.every((text) => !text.includes("fabric-loader"))).toBe(true);
     expect(options.some((text) => text.includes("hidden-parent"))).toBe(false);
     await act(async () => trigger.click());
     await chooseSelect("Game environment", "Survival world");
-    expect(mockLauncher.selectInstance).toHaveBeenCalledWith("version-1.21.1");
+    expect(mockLauncher.selectInstance).toHaveBeenCalledWith("version-fabric-loader-0.16.9-1.21.1");
   });
 
   it("shows an honest empty result after LAN discovery", async () => {
