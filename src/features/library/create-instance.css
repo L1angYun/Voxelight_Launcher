@@ -321,6 +321,10 @@
   transition: grid-template-rows var(--duration-normal) var(--ease-out), margin-block-start var(--duration-normal) var(--ease-out);
 }
 .vx-create-loader-slot[data-expanded="true"] { grid-template-rows: 1fr; margin-block-start: var(--space-2); }
+/* Lite, reduced transparency, reduced motion and high contrast change the
+   loader height in one step instead of animating the row that carries the
+   loader version field. */
+.vx-create-loader-slot[data-static] { transition: none; }
 .vx-create-loader-slot__content {
   position: relative;
   min-block-size: 0;

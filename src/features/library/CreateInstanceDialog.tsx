@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type FocusEvent, type FormEvent, type KeyboardEvent, type ReactNode, type TransitionEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, Folder, FolderPlus, PackageOpen, Upload, X } from "lucide-react";
 import { ICON } from "../../design/icons";
@@ -26,10 +26,33 @@ import type { Loader, LoaderResult, LoaderVersion, ModpackVersion, PackResult } 
 import { formatDate } from "../../i18n/format";
 import { catalogVersions, categoryCounts, VERSION_CATEGORIES, VERSION_SORTS, visibleVersions, type VersionCategory, type VersionSort } from "./versionCatalog";
 import { gameFolderChoices, sameGameFolderPath } from "../../lib/gameFolders";
+import { useMotionTier } from "../../design/useMotionTier";
 import "./create-instance.css";
 
 /** The loader choices keep the order of the reference launcher: vanilla first, OptiFine last. */
 const LOADERS: readonly Loader[] = ["vanilla", "fabric", "forge", "neoforge", "quilt", "optifine"];
+
+/**
+ * The loader version field grows out of a zero-height row. Keyboard focus can
+ * land on the field while that row is still opening; the browser then scrolls
+ * for the half-open row and leaves the settled field's focus ring under the
+ * dialog body's edge. Reveal it again once the row reaches its final height.
+ */
+function revealLoaderField(event: FocusEvent<HTMLDivElement>) {
+  const slot = event.currentTarget;
+  const target = event.target;
+  if (!(target instanceof HTMLElement) || !target.matches(".vx-select__button")) return;
+  const animations = typeof slot.getAnimations === "function" ? slot.getAnimations() : [];
+  if (!animations.length) target.scrollIntoView?.({ block: "nearest" });
+}
+
+function settleLoaderField(event: TransitionEvent<HTMLDivElement>) {
+  const slot = event.currentTarget;
+  if (event.target !== slot || slot.dataset.expanded !== "true") return;
+  const active = document.activeElement;
+  if (active instanceof HTMLElement && active.matches(".vx-select__button") && slot.contains(active))
+    active.scrollIntoView?.({ block: "nearest" });
+}
 
 export function CreateInstanceDialog({
   open: isOpen,
@@ -56,6 +79,7 @@ export function CreateInstanceDialog({
 }) {
   const { t, i18n } = useTranslation();
   const modeId = useId();
+  const { tier: motionTier } = useMotionTier();
   const { data, manifest: initialManifest, run, reload, selectInstance, busy, saveConfig } = useLauncher();
   const { notify } = useToast();
   const [creationMode, setMode] = useState<"version" | "import">(initialMode);
@@ -636,6 +660,8 @@ export function CreateInstanceDialog({
         </ChoiceGroup>
         <p className="vx-create-loader-hint">{loaderHint}</p>
         <div className="vx-create-loader-slot" data-expanded={loader !== "vanilla"}
+          data-static={motionTier !== "full" || undefined}
+          onFocusCapture={revealLoaderField} onTransitionEnd={settleLoaderField}
           inert={loader === "vanilla" || !isOpen || undefined} aria-hidden={loader === "vanilla" || !isOpen || undefined}>
           <div className="vx-create-loader-slot__content">
             {loader === "optifine" ? <div className="vx-create-loader-note">

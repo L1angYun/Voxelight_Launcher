@@ -74,4 +74,11 @@ describe("create dialog close layout", () => {
     expect(column["align-content"]).toBe("start");
     expect(column.gap).toBe("var(--space-4)");
   });
+
+  it("opens the loader version field in one step when the motion tier is calm", () => {
+    const file = "src/features/library/create-instance.css";
+    // The dialog marks the slot data-static from useMotionTier; the calm tiers
+    // cannot animate a layout row that carries the focused field.
+    expect(focusRule(file, ".vx-create-loader-slot[data-static]").transition).toBe("none");
+  });
 });

@@ -115,10 +115,12 @@ for (const [width, height] of [[1440, 930], [1050, 720]] as const) {
 test("the folder block shows one read-only 56 px row", async ({ page }, info) => {
   await page.setViewportSize({ width: 1440, height: 930 });
   await installLauncherFixture(page, { language: "en-US" });
-  await openCreate(page);
-  await expect(page.locator(".vx-create-folder-row")).toHaveCount(1);
-  await expect(page.locator(".vx-create-folder-choice")).toHaveCount(0);
-  const one = await page.locator(".vx-create-folder-row").evaluate(node => ({
+  const dialog = await openCreate(page);
+  // Library mounts its create and import dialogs together; only the open one
+  // owns the page's folder block.
+  await expect(dialog.locator(".vx-create-folder-row")).toHaveCount(1);
+  await expect(dialog.locator(".vx-create-folder-choice")).toHaveCount(0);
+  const one = await dialog.locator(".vx-create-folder-row").evaluate(node => ({
     height: node.getBoundingClientRect().height,
     text: node.textContent,
   }));
@@ -138,9 +140,9 @@ test("the folder block shows three 56 px choice cards, the active one badged", a
       { path: "E:\\Games\\Third", label: "Third", active: false },
     ],
   });
-  await openCreate(page);
-  await expect(page.locator(".vx-create-folder-row")).toHaveCount(0);
-  const cards = page.locator(".vx-create-folder-choice");
+  const dialog = await openCreate(page);
+  await expect(dialog.locator(".vx-create-folder-row")).toHaveCount(0);
+  const cards = dialog.locator(".vx-create-folder-choice");
   await expect(cards).toHaveCount(3);
   expect(await cards.first().getAttribute("aria-checked")).toBe("true");
   expect(await cards.first().textContent()).toContain("Current");
@@ -230,9 +232,9 @@ test("ru at 1050 keeps the dialog inside the window, the footer above the edge a
   });
   for (const [name, value] of Object.entries(overflow)) expect(value, `${name} horizontal overflow`).toBeLessThanOrEqual(1);
 
-  const footer = (await page.locator(".vx-create-footer").boundingBox())!;
+  const footer = (await dialog.locator(".vx-create-footer").boundingBox())!;
   expect(footer.y + footer.height).toBeLessThanOrEqual(720);
-  const primary = page.locator('.vx-create-footer [data-create-primary="version"]');
+  const primary = dialog.locator('.vx-create-footer [data-create-primary="version"]');
   const primaryBox = (await primary.boundingBox())!;
   expect(primaryBox.x + primaryBox.width).toBeLessThanOrEqual(1050);
   expect(await primary.evaluate((node: HTMLElement) => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);

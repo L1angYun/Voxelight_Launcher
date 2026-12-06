@@ -69,17 +69,19 @@ async function sampleLoaderClick(page: Page, name: "Fabric" | "原版") {
       }, { once: true, capture: true });
     });
   });
-  await page.locator(".vx-create-dialog[open]").getByRole("button", { name, exact: true }).click();
+  await page.locator(".vx-create-dialog[open]").getByRole("radio", { name, exact: true }).click();
   return page.evaluate(() => (window as unknown as { __loaderFrames: Promise<LoaderFrame[]> }).__loaderFrames);
 }
 
 test("review D3: create tabs use the smaller natural minimum and loader height animates both ways", async ({ page }, info) => {
   await prepareLibrary(page);
   const dialog = await openCreate(page);
-  const panel = dialog.locator(".vx-create-panel"), slot = dialog.locator(".vx-create-loader-slot");
+  const panel = dialog.locator(".vx-create-column--right"), slot = dialog.locator(".vx-create-loader-slot");
   const choice = slot.locator('[role="combobox"]');
-  // R9: the panel takes its content's height; no fixed 197px floor.
+  // R9: the right column takes its content's height; no fixed 197px floor and
+  // no stretch to the dialog body's height.
   await expect(panel).toHaveCSS("min-block-size", "auto");
+  expect((await panel.boundingBox())!.height).toBeLessThan((await dialog.locator(".vx-dialog__body").boundingBox())!.height);
   expect((await slot.boundingBox())!.height).toBe(0);
   await expect(choice).toBeDisabled();
   await expect(slot).toHaveAttribute("inert", "");
@@ -87,8 +89,13 @@ test("review D3: create tabs use the smaller natural minimum and loader height a
   const vanilla = await dialog.boundingBox();
   await page.screenshot({ path: info.outputPath("create-vanilla.png") });
   await dialog.getByRole("tab").nth(1).click();
-  const imported = await dialog.boundingBox(), importPanel = await panel.boundingBox();
-  expect(imported!.height).toBeLessThan(vanilla!.height - 80);
+  const imported = await dialog.boundingBox();
+  // Beta.5 fixes the dialog at 800 x 640 in both modes: the tab swaps the right
+  // column's content and the shell does not resize.
+  expect(Math.abs(imported!.height - vanilla!.height)).toBeLessThanOrEqual(1);
+  expect(Math.abs(imported!.y - vanilla!.y)).toBeLessThanOrEqual(1);
+  await expect(dialog.locator(".vx-create-drop")).toBeVisible();
+  await expect(panel.locator('[role="listbox"]')).toHaveCount(0);
   await page.screenshot({ path: info.outputPath("create-import.png") });
   await dialog.getByRole("tab").first().click();
   const expanding = await sampleLoaderClick(page, "Fabric");
@@ -102,8 +109,7 @@ test("review D3: create tabs use the smaller natural minimum and loader height a
   await choice.click();
   await expect(page.getByRole("listbox", { name: "加载器版本", exact: true })).toBeVisible();
   const collapsing = await sampleLoaderClick(page, "原版");
-  await writeFile(info.outputPath("create-geometry.json"), JSON.stringify({ vanilla, imported, importPanel,
-    expanded, expanding, collapsing }, null, 2));
+  await writeFile(info.outputPath("create-geometry.json"), JSON.stringify({ vanilla, imported, expanded, expanding, collapsing }, null, 2));
   expect(collapsing[0].height).toBe(expandedHeight);
   expect(collapsing.at(-1)!.height).toBe(0);
   expect(collapsing.filter(row => row.height > 1 && row.height < expandedHeight - 1).length).toBeGreaterThan(1);
@@ -112,23 +118,28 @@ test("review D3: create tabs use the smaller natural minimum and loader height a
   await expect(choice).toContainText("0.16.9");
   await expect(choice).toBeDisabled();
   await expect(page.locator(".vx-listbox-popover:popover-open")).toHaveCount(0);
-  await dialog.getByRole("button", { name: "OptiFine", exact: true }).focus();
+  await dialog.getByRole("radio", { name: "OptiFine", exact: true }).focus();
   await page.keyboard.press("Tab");
-  await expect(dialog.locator('[id$="-create-instance-name"]')).toBeFocused();
+  // The collapsed loader version field is disabled and skipped; the footer's
+  // Cancel is the next control in the dialog's tab order.
+  const cancel = dialog.locator(".vx-dialog__footer").getByRole("button").first();
+  await expect(cancel).toBeFocused();
   await choice.evaluate(element => (element as HTMLElement).focus());
-  await expect(dialog.locator('[id$="-create-instance-name"]')).toBeFocused();
+  await expect(cancel).toBeFocused();
   await page.screenshot({ path: info.outputPath("create-collapsed.png") });
 
   await sampleLoaderClick(page, "Fabric");
   await choice.click();
   await expect(page.locator(".vx-listbox-popover:popover-open")).toHaveCount(1);
   // A native dialog cancel can arrive while its portalled menu is still open.
+  const formId = await dialog.locator("form").getAttribute("id");
+  const owner = page.locator(".vx-create-dialog").filter({ has: page.locator(`form[id="${formId}"]`) });
   await dialog.evaluate(element => element.dispatchEvent(new Event("cancel", { cancelable: true })));
-  const closedChoice = page.locator('.vx-create-dialog [id$="-create-loader-version"]');
+  const closedChoice = owner.locator('[id$="-create-loader-version"]');
   await expect(closedChoice).toBeDisabled();
-  await expect(page.locator(".vx-create-dialog .vx-create-loader-slot")).toHaveAttribute("inert", "");
+  await expect(owner.locator(".vx-create-loader-slot")).toHaveAttribute("inert", "");
   await expect(page.locator(".vx-listbox-popover:popover-open")).toHaveCount(0);
-  await expect(page.locator(".vx-create-dialog:has(.vx-create-loader-slot)")).not.toBeVisible();
+  await expect(owner).not.toBeVisible();
   await page.screenshot({ path: info.outputPath("create-closed-no-popup.png") });
 });
 

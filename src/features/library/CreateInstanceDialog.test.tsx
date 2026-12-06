@@ -116,6 +116,7 @@ beforeEach(() => {
     // The backend answers with the launcher's manifest, so a test that replaces
     // `launcher.manifest` also changes what the dialog's refresh request sees.
     if (name === "list_versions") return launcher.manifest ?? manifest;
+    if (name === "list_loader_versions") return [{ id: "0.16.9", stable: true, recommended: true }];
     if (name === "suggest_instance_name") return args?.gameVersion as string;
     if (name === "create_game_instance") return { ...instance, versionId: args?.gameVersion as string };
     return null;
@@ -341,6 +342,22 @@ describe("create instance beta.5 layout", () => {
     expect(cards[0].getAttribute("aria-checked")).toBe("true");
     expect(cards[0].textContent).toContain("Current");
     expect(cards[1].getAttribute("aria-checked")).toBe("false");
+  });
+
+  it("reveals the opened loader field when it takes focus, and keeps the row static in the calm tiers", async () => {
+    await open();
+    const fabric = [...container.querySelectorAll<HTMLButtonElement>('[role="radio"]')]
+      .find(radio => radio.textContent === "Fabric")!;
+    await act(async () => fabric.click());
+    await nextFrame();
+    const slot = container.querySelector<HTMLElement>(".vx-create-loader-slot")!;
+    expect(slot.getAttribute("data-static")).toBe("true");
+    const select = container.querySelector<HTMLButtonElement>('[id$="-create-loader-version"]')!;
+    expect(select.disabled).toBe(false);
+    const scroll = vi.fn();
+    Object.defineProperty(select, "scrollIntoView", { configurable: true, value: scroll });
+    await act(async () => select.focus());
+    expect(scroll).toHaveBeenCalledWith({ block: "nearest" });
   });
 
   it("filters the curated April Fools ids out of Snapshots", async () => {
