@@ -80,6 +80,26 @@ describe("discover result rows", () => {
     expect(declarations(".vx-discover-results").padding).toBeUndefined();
     expect(declarations(".vx-discover-results")["padding-block"]).toBeUndefined();
   });
+
+  it("sizes the filter rail to the viewport below the initial workspace edge", () => {
+    const page = declarationsIn(".vx-discover-page", undefined);
+    expect(page["--discover-rail-offset"]).toBe("176px");
+    const rail = declarations(".vx-discover-rail");
+    expect(rail["max-block-size"]).toBe("calc(100dvh - var(--shell-height) - var(--discover-rail-offset) - var(--space-4))");
+    expect(rail.gap).toBe("var(--space-1)");
+    expect(declarations(".vx-discover-rail-rule")["margin-block"]).toBe("0");
+    // The selected type's count is a flex sibling, not a second grid row.
+    const typeText = declarations(".vx-discover-types .vx-selection__text");
+    expect(typeText.display).toBe("flex");
+    expect(typeText["justify-content"]).toBe("space-between");
+  });
+
+  it("lets the narrow sort trigger grow past its 140 px floor", () => {
+    const sort = declarationsIn(".vx-discover-sort", "(max-width: 1179px)");
+    expect(sort["min-inline-size"]).toBe("var(--discover-sort-w)");
+    expect(sort["inline-size"]).toBe("max-content");
+    expect(declarationsIn(".vx-discover-page", "(max-width: 1179px)")["--discover-sort-w"]).toBe("140px");
+  });
 });
 
 describe("discover dialogs", () => {
@@ -120,6 +140,12 @@ describe("discover dialogs", () => {
 });
 
 describe("install target rows", () => {
+  it("gives the selected lattice frame room between rows", () => {
+    // The lattice frame grows 4 px outside the row; 12 px keeps it clear of
+    // the next row's border and the New instance card.
+    expect(declarations(".vx-install-target__rows").gap).toBe("var(--space-3)");
+  });
+
   it("draw the keyboard focus ring outside the dotted selected frame (spec 2.9)", () => {
     // LatticeFrame sits at inset -lattice-outset with a 2px border drawn inwards:
     // the selected frame covers 1-3px outside the row.

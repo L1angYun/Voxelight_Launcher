@@ -39,7 +39,6 @@
     "window": "視窗",
     "open": "開啟"
   },
-  "unsaved": "正在儲存變更…",
   "sections": "設定分組",
   "section": {
     "general": "通用",
@@ -253,6 +252,10 @@
     "isolationDescription": "為每個遊戲版本儲存獨立的存檔、模組與設定。"
   },
   "javaDescription": "設定新實例共用的執行環境與啟動預設值。",
+  "javaGroup": {
+    "runtime": "執行環境",
+    "memory": "記憶體"
+  },
   "java": {
     "auto": "自動選擇相容的 Java",
     "detect": "自動偵測",

@@ -59,13 +59,17 @@ async function openAccounts(page: Page) {
   await expect(page.getByRole("heading", { name: "角色", exact: true })).toBeVisible();
 }
 
-test("workshop stage is 560 at 1440 and 380 at 1050 with one solid primary per mode", async ({ page }) => {
+test("workshop stage is 560 at 1440 and 336 at 1050 with the foot in view and one solid primary per mode", async ({ page }) => {
   await installLauncherFixture(page);
   await page.setViewportSize({ width: 1440, height: 930 });
   await openAccounts(page);
   const stage = page.locator(".vx-appearance-preview");
+  const foot = page.locator(".vx-appearance-preview__foot");
+  const lighting = page.locator(".vx-appearance-lighting");
   await expect(stage).toHaveCSS("width", "560px");
   await expect(stage).toHaveCSS("height", "560px");
+  expect(await foot.evaluate((element) => element.getBoundingClientRect().bottom)).toBeLessThanOrEqual(930);
+  expect(await lighting.evaluate((element) => element.getBoundingClientRect().bottom)).toBeLessThanOrEqual(930);
   await expect(page.locator(".vx-accounts-workspace .vx-button--primary")).toHaveCount(1);
   await expect(page.getByRole("button", { name: "上传正版皮肤", exact: true })).toHaveClass(/vx-button--primary/);
   await expect(page.locator(".vx-accounts-main").getByText("CyanFixture", { exact: true })).toHaveCount(1);
@@ -85,8 +89,10 @@ test("workshop stage is 560 at 1440 and 380 at 1050 with one solid primary per m
   await expect(tools).toBeVisible();
 
   await page.setViewportSize({ width: 1050, height: 720 });
-  await expect(stage).toHaveCSS("width", "380px");
-  await expect(stage).toHaveCSS("height", "380px");
+  await expect(stage).toHaveCSS("width", "336px");
+  await expect(stage).toHaveCSS("height", "336px");
+  expect(await foot.evaluate((element) => element.getBoundingClientRect().bottom)).toBeLessThanOrEqual(720);
+  expect(await lighting.evaluate((element) => element.getBoundingClientRect().bottom)).toBeLessThanOrEqual(720);
   const pedestal = await page.locator(".vx-skin-pedestal__svg").boundingBox();
   expect(Math.abs((pedestal?.width ?? 0) - 180)).toBeLessThanOrEqual(2);
 });

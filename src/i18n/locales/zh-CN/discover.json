@@ -71,7 +71,7 @@
   "loadMore": "再显示 {{count}} 项",
   "loadMoreVersions": "加载更多版本",
   "fits": {
-    "label": "适合{{name}}",
+    "label": "适合 {{name}}",
     "more": "，另有 {{count}} 个",
     "onlyMine": "仅显示适合我的实例的版本",
     "empty": "没有适合你的实例的版本。"
@@ -97,7 +97,7 @@
     "compatible": "兼容的安装位置",
     "compatibleCount": "{{compatible}} / {{total}} 个位置兼容",
     "incompatible": "不兼容 ({{count}})",
-    "installInto": "安装到{{name}}",
+    "installInto": "安装到 {{name}}",
     "createAndInstall": "创建并安装",
     "gameVersion": "游戏版本",
     "loaderVersion": "加载器版本",

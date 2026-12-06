@@ -39,7 +39,6 @@
     "window": "ウィンドウ",
     "open": "開く"
   },
-  "unsaved": "変更を保存しています…",
   "sections": "設定セクション",
   "section": {
     "general": "一般",
@@ -253,6 +252,10 @@
     "isolationDescription": "ゲームバージョンごとにセーブデータ、MOD、設定を分けて保存します。"
   },
   "javaDescription": "新しいインスタンスで使用する共有ランタイムと起動の既定値を設定します。",
+  "javaGroup": {
+    "runtime": "実行環境",
+    "memory": "メモリ"
+  },
   "java": {
     "auto": "互換性のある Java を自動選択",
     "detect": "Java を検出",

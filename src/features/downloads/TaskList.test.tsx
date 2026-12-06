@@ -103,6 +103,24 @@ describe("active task list in full motion", () => {
     expect(container.querySelector(".vx-task-row__stage")?.textContent).toContain("Downloading files");
   });
 
+  it("keeps the oscilloscope mounted on a running card before its first rate sample", async () => {
+    const i18n = createLauncherI18n("en-US", "en-US");
+    await i18n.initPromise;
+    await act(async () => root.render(
+      createElement(I18nextProvider, { i18n }, createElement(TaskList, {
+        tasks: [task("warming")],
+        rates: {},
+        busyTaskId: null,
+        onAction: vi.fn(),
+      })),
+    ));
+    const scope = container.querySelector(".vx-rate-oscilloscope");
+    expect(scope).not.toBeNull();
+    // No sample: sixteen zero-height bars draw the silent dot grid.
+    expect(scope?.querySelectorAll('.vx-rate-oscilloscope__bar[data-level="0"]')).toHaveLength(16);
+    expect(container.querySelector(".vx-task-row__rate")).toBeNull();
+  });
+
   it("renders the history row as one table line with a single task identity", async () => {
     const i18n = createLauncherI18n("en-US", "en-US");
     await i18n.initPromise;

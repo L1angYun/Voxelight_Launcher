@@ -50,6 +50,7 @@
   "lanHint": "請朋友在遊戲中選擇「對區域網路開放」，再搜尋目前網路。",
   "lanEmpty": "目前網路中未發現區域網路世界。",
   "managedList": "託管伺服器清單",
+  "managedRailTitle": "託管伺服器",
   "managedBusy": "正在處理伺服器任務…",
   "add": "新增",
   "defaultServerName": "我的原版伺服器",

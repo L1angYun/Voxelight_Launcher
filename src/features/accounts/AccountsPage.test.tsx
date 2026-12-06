@@ -424,13 +424,13 @@ describe("players page", () => {
     expect(css).toMatch(new RegExp(`@media \\(forced-colors: active\\) \\{[^@]*${shadow.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\{ display: none; \\}`));
   });
 
-  it("sizes the stage 560 at reading width and 380 at 1050 from the role values", () => {
+  it("sizes the stage 560 at reading width and 336 at 1050 from the role values", () => {
     const css = accountsCss();
     expect(css).toContain("--accounts-stage-size: calc(var(--space-8) * 8 + var(--space-7));");
     expect(css).toContain("--accounts-pedestal-width: 220px;");
     expect(css).toContain("--accounts-cape-width: calc(var(--space-8) + var(--space-2));");
     expect(css).toContain("--accounts-cape-height: calc(var(--space-8) + var(--space-6));");
-    expect(css).toContain("@container (max-width: 1140px) { .vx-accounts-main { --accounts-stage-size: calc(var(--space-8) * 6 - var(--space-1)); --accounts-pedestal-width: 180px; } }");
+    expect(css).toContain("@container (max-width: 1140px) { .vx-accounts-main { --accounts-stage-size: calc(var(--space-8) * 5 + var(--space-4)); --accounts-pedestal-width: 180px; gap: var(--space-3); } }");
     expect(css).toMatch(/\.vx-appearance-preview \{[^}]*block-size: var\(--accounts-stage-size\);/);
     expect(css).toContain(".vx-appearance-preview { position: relative; overflow: hidden; padding: var(--space-6);");
     expect(css).toContain(".vx-appearance-preview__viewport { position: absolute; inset: var(--space-6); overflow: hidden; isolation: isolate; border-radius: var(--radius-md); background: var(--surface-sunken); }");

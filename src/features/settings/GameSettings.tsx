@@ -129,7 +129,7 @@ export function GameSettings({
         ) : (
           <div className="vx-settings-overrides-empty">
             <p>{t("settings:noOverrides")}</p>
-            <Button variant="ghost" size="sm" onClick={() => onOpenLibrary?.()}>
+            <Button variant="secondary" size="sm" onClick={() => onOpenLibrary?.()}>
               {t("settings:manageInLibrary")}
             </Button>
           </div>

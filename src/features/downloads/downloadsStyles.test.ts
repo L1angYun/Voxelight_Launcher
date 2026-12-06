@@ -135,6 +135,31 @@ describe("downloads stylesheet", () => {
     expect(percent.get("font")).toBe("var(--type-matrix)");
   });
 
+  it("folds the oscilloscope under the meta line at 1050 and keeps the row at 168", () => {
+    const rules = mediaRules(1179);
+    const row = rules.find(rule => rule.selectors.includes(".vx-task-row:not(.vx-task-row--history)"));
+    const rowDeclarations = declarations(row!);
+    expect(rowDeclarations.get("grid-template-columns")).toBe("minmax(0, 1fr) auto");
+    expect(rowDeclarations.get("grid-template-rows")).toBe(
+      "var(--control-sm) var(--downloads-progress-row) minmax(var(--lh-body), auto) auto",
+    );
+    expect(rowDeclarations.get("grid-template-areas")).toContain('"progress percent"');
+    expect(rowDeclarations.get("grid-template-areas")).toContain('"meta meta"');
+    expect(rowDeclarations.get("grid-template-areas")).toContain('"scope scope"');
+    const progress = rules.find(rule => rule.selectors.includes(".vx-task-row__progress"));
+    expect(declarations(progress!).get("display")).toBe("contents");
+    const scope = rules.find(rule => rule.selectors.includes(".vx-task-row__progress .vx-rate-oscilloscope"));
+    expect(declarations(scope!).get("grid-area")).toBe("scope");
+    const meta = rules.find(rule => rule.selectors.includes(".vx-task-row__meta"));
+    expect(declarations(meta!).get("grid-area")).toBe("meta");
+    // 32 header + 40 meter + 22 meta + 18 scope + 3 x 8 gap + 32 padding = 168.
+    const content = token("--control-sm") + token("--space-4") * 2
+      + Number.parseFloat(declarationMap(".vx-downloads-page").get("--downloads-progress-row")!)
+      + token("--lh-body") + 18 + token("--space-2") * 3;
+    expect(content).toBe(168);
+    expect(content).toBeLessThanOrEqual(176);
+  });
+
   it("reserves the accent for the progress field and the oscilloscope only", () => {
     expect(css).not.toMatch(/var\(--accent/);
     expect(css).not.toContain("--accent-indicator");
@@ -143,6 +168,7 @@ describe("downloads stylesheet", () => {
     expect(taskListSource).toContain("<RateOscilloscope");
     expect(taskListSource).not.toMatch(/variant="primary"/);
     expect(declarationMap('.vx-task-row__stage[data-status="running"]').get("color")).toBe("var(--text-secondary)");
+    expect(declarationMap('.vx-task-row__stage[data-status="queued"]').get("color")).toBe("var(--text-secondary)");
     expect(declarationMap(".vx-task-row__bytes").get("color")).toBe("var(--text-secondary)");
     expect(declarationMap(".vx-task-row__percent").get("color")).toBe("var(--text-primary)");
   });
@@ -184,9 +210,10 @@ describe("downloads stylesheet", () => {
     expect(row.get("padding-inline")).toBe("var(--page-panel-inset, var(--inset-panel))");
     expect(declarationMap(".vx-task-list__history-item").get("animation"))
       .toBe("vx-download-row-in var(--duration-normal) var(--ease-out) both");
-    expect(declarationMap(".vx-downloads-attention").get("padding")).toBe(
-      "var(--space-1) var(--page-panel-inset, var(--inset-panel))",
-    );
+    expect(declarationMap(".vx-downloads-attention").get("padding")).toBe("var(--space-1) 0");
+    expect(declarationMap(".vx-downloads-attention .vx-section-heading").get("padding-inline"))
+      .toBe("calc(var(--page-panel-inset, var(--inset-panel)) + var(--downloads-panel-edge))");
+    expect(declarationMap(".vx-downloads-page").get("--downloads-panel-edge")).toBe("1px");
     expect(page.get("--downloads-more-column")).toBe("var(--control-sm)");
   });
 

@@ -7,7 +7,6 @@ import { EmptyState } from "../../components/ui/Feedback";
 import { Field } from "../../components/ui/Field";
 import { LoadingStatus } from "../../components/ui/LoadingStatus";
 import { Notice } from "../../components/ui/Notice";
-import { PageToolbar } from "../../components/ui/PageToolbar";
 import { Rail, RailList, RailListItem, Workspace } from "../../components/ui/Workspace";
 import { SectionHeading } from "../../components/ui/SectionHeading";
 import { Select } from "../../components/ui/Select";
@@ -163,24 +162,13 @@ export function ManagedServerPanel({
 
   return (
     <div className="vx-managed-servers">
-      <PageToolbar
-        className="vx-multiplayer-toolbar vx-managed-toolbar"
-        secondary={
-          <>
-            <IconButton size="sm" label={t("multiplayer:refresh")} icon={<RefreshCw />} disabled={Boolean(busy)} onClick={() => void refreshManaged()} />
-            <Button variant="secondary" icon={<Upload />} disabled={Boolean(busy)} onClick={() => onImportOpenChange(true)}>
-              {t("multiplayer:importServer")}
-            </Button>
-          </>
-        }
-      />
       <LoadingStatus active={Boolean(busy)}>{t("multiplayer:managedBusy")}</LoadingStatus>
 
       <Workspace className="vx-managed-workspace">
         <Rail className="vx-managed-rail vx-managed-list" label={t("multiplayer:managedList")}>
           <SectionHeading
             className="vx-managed-rail__heading"
-            title={t("multiplayer:tab.managed")}
+            title={t("multiplayer:managedRailTitle")}
             count={managedServers.length}
             actions={
               <Button
@@ -346,6 +334,24 @@ export function ManagedServerPanel({
                   >
                     {t("multiplayer:serverSettings")}
                   </Button>
+                  <IconButton
+                    size="sm"
+                    label={t("multiplayer:refresh")}
+                    icon={<RefreshCw />}
+                    disabled={Boolean(busy)}
+                    onClick={() => void refreshManaged()}
+                  />
+                  {/* Icon-only in the dense workbench header: a third text
+                      button would narrow the EULA column until the Russian
+                      consent label wraps at 1050. The empty state below still
+                      uses the text Import button. */}
+                  <IconButton
+                    size="sm"
+                    label={t("multiplayer:importServer")}
+                    icon={<Upload />}
+                    disabled={Boolean(busy)}
+                    onClick={() => onImportOpenChange(true)}
+                  />
                 </div>
               </header>
 
@@ -575,6 +581,7 @@ export function ManagedServerPanel({
                 <Button variant="secondary" icon={<Upload />} disabled={Boolean(busy)} onClick={() => onImportOpenChange(true)}>
                   {t("multiplayer:importServer")}
                 </Button>
+                <IconButton size="sm" label={t("multiplayer:refresh")} icon={<RefreshCw />} disabled={Boolean(busy)} onClick={() => void refreshManaged()} />
               </div>
             }
           />

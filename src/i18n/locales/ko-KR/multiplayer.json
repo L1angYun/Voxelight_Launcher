@@ -50,6 +50,7 @@
   "lanHint": "친구가 게임에서 월드를 LAN에 열도록 한 뒤 이 네트워크를 검색하세요.",
   "lanEmpty": "이 네트워크에서 LAN 월드를 찾지 못했습니다.",
   "managedList": "관리 서버 목록",
+  "managedRailTitle": "관리 서버",
   "managedBusy": "서버 작업 처리 중…",
   "add": "추가",
   "defaultServerName": "내 바닐라 서버",

@@ -394,20 +394,17 @@ export function ServerList({ model, onImport }: {
                     <Button variant="primary" icon={<Play />} disabled={Boolean(busy)} onClick={() => void joinBookmark(current)}>
                       {t("multiplayer:join")}
                     </Button>
-                    {currentStatus ? (
-                      <Button variant="secondary" icon={<Activity />} loading={busy === `ping-${current.address}`} disabled={Boolean(busy)} onClick={() => check(current)}>
-                        {t("multiplayer:checkStatus")}
-                      </Button>
-                    ) : null}
+                    {/* The status probe keeps its slot through every state, so
+                        querying never moves the action beside Join. */}
+                    <Button variant="secondary" icon={<Activity />} loading={busy === `ping-${current.address}`} disabled={Boolean(busy)} onClick={() => check(current)}>
+                      {t("multiplayer:checkStatus")}
+                    </Button>
                   </div>
 
                   {!currentStatus ? (
                     <div className="vx-well vx-server-unchecked">
                       <CircleDashed className="vx-server-unchecked__icon" size={ICON.lg} aria-hidden="true" />
                       <p>{t("multiplayer:checkHint")}</p>
-                      <Button variant="secondary" icon={<Activity />} loading={busy === `ping-${current.address}`} disabled={Boolean(busy)} onClick={() => check(current)}>
-                        {t("multiplayer:checkStatus")}
-                      </Button>
                     </div>
                   ) : currentStatus.online ? (
                     <>

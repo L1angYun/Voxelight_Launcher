@@ -563,6 +563,8 @@ test("managed header keeps EULA and actions on one 1050 row and quiets the accep
       sharingRow: eula.top < actions.bottom && actions.top < eula.bottom,
     };
   });
+  // The workbench action group also carries the icon-only Refresh and Import;
+  // the EULA reason stays on one line beside it at 1050.
   expect(blocked.height).toBeLessThan(130);
   expect(blocked.reasonAboveEula).toBe(true);
   expect(blocked.eulaLeading).toBe(true);
@@ -717,10 +719,10 @@ test("a server JAR is imported from its dialog, which fits the smallest window",
   await installLauncherFixture(page);
   await openMultiplayer(page);
   await page.getByRole("tab", { name: "服务端管理", exact: true }).click();
-  const toolbar = page.locator(".vx-multiplayer-toolbar");
-  await expect(toolbar.getByRole("button", { name: "导入服务端", exact: true })).toBeVisible();
-  expect(await toolbar.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
-  await toolbar.getByRole("button", { name: "导入服务端", exact: true }).click();
+  const actions = page.locator(".vx-managed-workbench__actions");
+  await expect(actions.getByRole("button", { name: "导入服务端", exact: true })).toBeVisible();
+  expect(await actions.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+  await actions.getByRole("button", { name: "导入服务端", exact: true }).click();
   const dialog = page.locator("dialog.vx-import-dialog[open]");
   await expect(dialog).toContainText("Voxelight 无法校验第三方服务端文件");
   // A folder shows the most: its JAR choice as well as the name and version.
@@ -743,7 +745,7 @@ test("a server JAR is imported from its dialog, which fits the smallest window",
   await expect(page.locator(".vx-managed-overview .vx-managed-meta")).toContainText("Paper 1.21.1");
 });
 
-test("Russian network wells cap the connectivity column at one rail plus inset", async ({ page }) => {
+test("Russian network report collapses to one full-width column at 1050", async ({ page }) => {
   await page.setViewportSize({ width: 1050, height: 720 });
   await installLauncherFixture(page);
   await forceLocale(page, "ru-RU");
@@ -753,10 +755,11 @@ test("Russian network wells cap the connectivity column at one rail plus inset",
   await page.getByRole("tab", { name: "Проверка сети", exact: true }).click();
   await page.getByRole("button", { name: "Проверить сеть", exact: true }).click();
   await expect(page.locator(".vx-network-grid > .vx-network-well")).toHaveCount(3);
-  const widths = await page.locator(".vx-network-grid > .vx-network-well").evaluateAll((wells) => wells.map((well) => well.getBoundingClientRect().width));
-  expect(widths[1]).toBeLessThanOrEqual(272);
-  expect(widths[1]).toBeLessThan(widths[0]);
-  expect(widths[1]).toBeLessThan(widths[2]);
+  const widths = await page.locator(".vx-network-grid > .vx-network-well").evaluateAll((wells) => wells.map((well) => Math.round(well.getBoundingClientRect().width)));
+  expect(new Set(widths).size).toBe(1);
+  // The 968 px panel is below the 980 px container step, so no third-width squeeze.
+  expect(widths[0]).toBeGreaterThan(900);
+  expect(await page.locator(".vx-network-grid").evaluate((grid) => grid.getBoundingClientRect().width <= document.documentElement.clientWidth)).toBe(true);
 });
 
 test("network check runs on demand and shows IPv4, IPv6, NAT type and direct-connect addresses", async ({ page }) => {
@@ -796,9 +799,11 @@ test("network check runs on demand and shows IPv4, IPv6, NAT type and direct-con
   expect(card.copyAtEnd).toBe(true);
   expect(card.copyOnValueLine).toBe(true);
   const wellWidths = await page.locator(".vx-network-grid > .vx-network-well").evaluateAll((wells) => wells.map((well) => well.getBoundingClientRect().width));
-  expect(wellWidths[1]).toBeLessThan(Math.min(wellWidths[0], wellWidths[2]) - 1);
-  // The connectivity track sizes to content but never past one rail + inset.
-  expect(wellWidths[1]).toBeLessThanOrEqual(272);
+  // Balanced tracks at reading width: the data wells match, and the middle
+  // connectivity well keeps 90% of their track instead of shrinking to content.
+  expect(Math.abs(wellWidths[0] - wellWidths[2])).toBeLessThanOrEqual(1);
+  expect(wellWidths[1]).toBeGreaterThan(wellWidths[0] * 0.75);
+  expect(wellWidths[1]).toBeLessThan(wellWidths[0]);
   await page.getByRole("spinbutton", { name: "直连端口", exact: true }).fill("25570");
   await expect(page.getByText("[2409:8a00:1234::42]:25570", { exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);

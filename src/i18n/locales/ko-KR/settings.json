@@ -39,7 +39,6 @@
     "window": "창",
     "open": "열기"
   },
-  "unsaved": "변경 사항 저장 중…",
   "sections": "설정 섹션",
   "section": {
     "general": "일반",
@@ -253,6 +252,10 @@
     "isolationDescription": "게임 버전별로 월드, 모드 및 설정을 분리해 보관합니다."
   },
   "javaDescription": "새 인스턴스에 적용할 공용 런타임과 실행 기본값을 선택합니다.",
+  "javaGroup": {
+    "runtime": "런타임 환경",
+    "memory": "메모리"
+  },
   "java": {
     "auto": "호환되는 Java 자동 선택",
     "detect": "Java 감지",

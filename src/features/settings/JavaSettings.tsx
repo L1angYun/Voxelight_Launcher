@@ -105,7 +105,8 @@ export function JavaSettings({ config, onChange, onError, onNotice }: SettingsSe
   return (
     <div className="vx-settings-section">
       <header><h2>{t("settings:section.java")}</h2><p>{t("settings:javaDescription")}</p></header>
-      <section className="vx-settings-group vx-settings-group--untitled">
+      <section className="vx-settings-group">
+        <h3>{t("settings:javaGroup.runtime")}</h3>
         <div className="vx-settings-labelled" data-settings-target="java-executable">
           <label htmlFor={javaPathId}>{t("settings:fields.javaPath")}</label>
           <div className="vx-settings-java-picker" onBlur={onPickerBlur}>
@@ -168,6 +169,17 @@ export function JavaSettings({ config, onChange, onError, onNotice }: SettingsSe
             ) : null}
           </div>
         </div>
+        <label data-settings-target="java-jvm-arguments">
+          {t("settings:fields.jvmArguments")}
+          <input className="vx-mono" aria-label={t("settings:fields.jvmArguments")} value={config.jvmArguments} onChange={(event) => onChange({ ...config, jvmArguments: event.target.value })} />
+        </label>
+        <label className="vx-settings-check" data-settings-target="java-auto-download">
+          <input type="checkbox" aria-label={t("settings:fields.javaAutoDownload")} checked={config.javaAutoDownload} onChange={(event) => onChange({ ...config, javaAutoDownload: event.target.checked })} />
+          <span>{t("settings:fields.javaAutoDownload")}<small>{t("settings:java.autoDescription")}</small></span>
+        </label>
+      </section>
+      <section className="vx-settings-group">
+        <h3>{t("settings:javaGroup.memory")}</h3>
         <div className="vx-settings-labelled" data-settings-target="java-memory-mode">
           <span>{t("settings:memory.mode")}</span>
           <Segmented semantic="toggle" label={t("settings:memory.mode")} value={config.memoryMode ?? "manual"}
@@ -190,15 +202,7 @@ export function JavaSettings({ config, onChange, onError, onNotice }: SettingsSe
             <SettingsFieldError target="java-initial-memory" />
             <small>{t("settings:memory.initialHint")}</small>
           </label>
-          <label data-settings-target="java-jvm-arguments">
-            {t("settings:fields.jvmArguments")}
-            <input aria-label={t("settings:fields.jvmArguments")} value={config.jvmArguments} onChange={(event) => onChange({ ...config, jvmArguments: event.target.value })} />
-          </label>
         </div>
-        <label className="vx-settings-check" data-settings-target="java-auto-download">
-          <input type="checkbox" aria-label={t("settings:fields.javaAutoDownload")} checked={config.javaAutoDownload} onChange={(event) => onChange({ ...config, javaAutoDownload: event.target.checked })} />
-          <span>{t("settings:fields.javaAutoDownload")}<small>{t("settings:java.autoDescription")}</small></span>
-        </label>
       </section>
     </div>
   );

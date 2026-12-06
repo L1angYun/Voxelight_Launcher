@@ -118,7 +118,7 @@
 }
 
 .vx-settings-scope {
-  margin: calc(var(--space-5) * -1) 0 var(--space-4);
+  margin: 0 0 var(--space-5);
   color: var(--text-secondary);
   font: var(--type-body);
 }
@@ -385,15 +385,6 @@
   border-top: 0;
 }
 
-.vx-settings-group--untitled {
-  grid-template-columns: minmax(0, 1fr);
-  padding-block: var(--space-4);
-}
-
-.vx-settings-group--untitled > * {
-  grid-column: 1;
-}
-
 /* The Library pointer is a full-width band, not a settings group: it keeps the
    panel edge while every titled group keeps the 200/24/640 grid. */
 .vx-settings-folder-band {
@@ -419,10 +410,6 @@
 .vx-settings-group [data-settings-target="downloads-concurrency"] input,
 .vx-settings-group [data-settings-target="downloads-limit"] input {
   inline-size: var(--field-width-sm);
-}
-
-.vx-settings-group [data-settings-target="java-jvm-arguments"] {
-  grid-column: 1 / -1;
 }
 
 .vx-settings-group [data-settings-target="java-jvm-arguments"] input {

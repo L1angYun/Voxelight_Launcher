@@ -50,6 +50,7 @@
   "lanHint": "让朋友在游戏中选择“对局域网开放”，然后搜索当前网络。",
   "lanEmpty": "当前网络中没有发现局域网世界。",
   "managedList": "受管服务端列表",
+  "managedRailTitle": "托管服务端",
   "managedBusy": "正在处理服务端任务…",
   "add": "添加",
   "defaultServerName": "我的原版服务端",

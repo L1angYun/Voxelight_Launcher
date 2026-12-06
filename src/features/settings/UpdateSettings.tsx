@@ -133,7 +133,7 @@ export function UpdateSettings({ config, onPersistedPatch, onError, focusRequest
           }}
           options={channels.map((value) => ({ value, label: t(`settings:updates.channels.${value}`) }))} />
       </label>
-      <p>{t("settings:updates.channelTip")}</p>
+      <p className="vx-settings-explanation">{t("settings:updates.channelTip")}</p>
       <label data-settings-target="about-update-source">
         {t("settings:updates.source")}
         <Select aria-label={t("settings:updates.source")} value={config.updateSource} disabled={!unblocked}
@@ -148,7 +148,7 @@ export function UpdateSettings({ config, onPersistedPatch, onError, focusRequest
           }}
           options={sources.map((value) => ({ value, label: t(`settings:updates.sources.${value}`) }))} />
       </label>
-      <p>{t("settings:updates.sourceTip")}</p>
+      <p className="vx-settings-explanation">{t("settings:updates.sourceTip")}</p>
       <p className={failed ? "vx-settings-error" : undefined} role={failed ? "alert" : "status"} data-testid="launcher-update-status">
         {statusText(status)}
       </p>
@@ -157,7 +157,7 @@ export function UpdateSettings({ config, onPersistedPatch, onError, focusRequest
         <LatticeProgress completed={Math.round(progress * 100)} total={100} unit="items"
           status={status.key === "preparing" ? "unknown" : "active"} label={t("settings:updates.progress")} />
       ) : null}
-      {canInstall && gameRunning && !installing ? <p>{t("settings:updates.installWhenIdle")}</p> : null}
+      {canInstall && gameRunning && !installing ? <p className="vx-settings-explanation">{t("settings:updates.installWhenIdle")}</p> : null}
       {available && result?.notes ? (
         <details className="vx-settings-update-notes" open={available}>
           <summary>{t("settings:updates.notes", { version: result.latestVersion })}</summary>
@@ -185,7 +185,7 @@ export function UpdateSettings({ config, onPersistedPatch, onError, focusRequest
           <Button variant="ghost" icon={<X size={15} />} onClick={updates.cancel}>{t("settings:updates.cancel")}</Button>
         ) : null}
       </div>
-      {canInstall ? <p>{t("settings:updates.installTip")}</p> : null}
+      {canInstall ? <p className="vx-settings-explanation">{t("settings:updates.installTip")}</p> : null}
     </section>
   );
 }

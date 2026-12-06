@@ -199,7 +199,7 @@ async function chooseSelect(label: string, optionText: string, scope: ParentNode
 
 async function openImport() {
   await click("Managed servers");
-  await click("Import server", container.querySelector(".vx-multiplayer-toolbar")!);
+  await click("Import server", container.querySelector(".vx-managed-workbench__actions")!);
   return dialog();
 }
 
@@ -462,10 +462,15 @@ describe("multiplayer", () => {
     const stateLabel = row.querySelector(".vx-server-row__state .vx-status-mark__label")!;
     expect(stateLabel.textContent).toBe("Not checked");
     expect(stateLabel.classList.contains("sr-only")).toBe(false);
+    const actions = row.querySelector(".vx-server-row__actions")!;
+    expect(actions.textContent).toContain("Check status");
+    expect(row.querySelector(".vx-server-unchecked button")).toBeNull();
     await click("Check status", row);
     expect(row.textContent).toContain("Online");
     expect(row.textContent).toContain("42 ms");
     expect(stateLabel.textContent).toBe("Online");
+    // The probe stayed in the same header action row across the state change.
+    expect(row.querySelector(".vx-server-row__actions")?.textContent).toContain("Check status");
     await click("Join", row);
     expect(mockLauncher.launchMultiplayer).toHaveBeenCalledWith("version-1.21.1", "play.example.invalid:25565");
   });
@@ -838,22 +843,20 @@ describe("multiplayer", () => {
     expect(container.textContent).not.toContain("native diagnostic");
   });
 
-  it("shows the import action in the toolbar and the empty state and opens the dialog", async () => {
+  it("shows the import action in the empty state and opens the dialog", async () => {
     const normal = commandMock.getMockImplementation()!;
     commandMock.mockImplementation(async (name, args) => name === "list_managed_servers" ? [] : normal(name, args));
     await render();
     await click("Managed servers");
-    const toolbar = container.querySelector(".vx-multiplayer-toolbar")!;
-    expect(button(toolbar, "Import server")).toBeTruthy();
-    await click("Import server", toolbar);
+    expect(container.querySelector(".vx-managed-servers > .vx-multiplayer-toolbar")).toBeNull();
+    const empty = container.querySelector(".vx-empty")!;
+    expect(button(empty, "Create server")).toBeTruthy();
+    expect(button(empty, "Refresh")).toBeTruthy();
+    await click("Import server", empty);
     expect(container.querySelector("dialog.vx-import-dialog[open]")).not.toBeNull();
     expect(dialog().textContent).toContain("Import a server");
     await click("Close", dialog());
     expect(container.querySelector("dialog.vx-import-dialog[open]")).toBeNull();
-    const empty = container.querySelector(".vx-empty")!;
-    expect(button(empty, "Create server")).toBeTruthy();
-    await click("Import server", empty);
-    expect(container.querySelector("dialog.vx-import-dialog[open]")).not.toBeNull();
   });
 
   it("imports a JAR with detected software, size, warning, version and selects it", async () => {
@@ -1088,7 +1091,7 @@ describe("multiplayer", () => {
     };
     const normal = commandMock.getMockImplementation()!;
     commandMock.mockImplementation(async (name, args) => name === "list_managed_servers" ? [missingArgs] : normal(name, args));
-    await act(async () => button(container.querySelector(".vx-multiplayer-toolbar")!, "Refresh").click());
+    await act(async () => button(container.querySelector(".vx-managed-workbench__actions")!, "Refresh").click());
     expect(button(container, "Start server").disabled).toBe(true);
     expect(container.querySelector(".vx-notice--danger")?.textContent).toBe(
       "The imported server's win_args.txt arguments file is missing from its folder. Import the server again.",
@@ -1191,7 +1194,7 @@ describe("multiplayer", () => {
     expect(button(scope, "Choose JAR…").disabled).toBe(true);
     await click("Server folder", scope);
     expect(scope.querySelector(".vx-path")?.textContent).toBe(pickedPath);
-    expect(button(container.querySelector(".vx-multiplayer-toolbar")!, "Import server").disabled).toBe(true);
+    expect(button(container.querySelector(".vx-managed-workbench__actions")!, "Import server").disabled).toBe(true);
     await act(async () => pending.reject({ code: "server.importChanged", params: {} }));
     expect(scope.querySelector(".vx-notice--danger")?.textContent).toContain("If it is running, stop it");
   });
@@ -1302,12 +1305,13 @@ describe("multiplayer", () => {
       expect(button(container, "Save settings").dataset.variant).toBe("secondary");
     });
 
-    it("frames the managed toolbar as a page toolbar, not a second panel", async () => {
+    it("moves the managed list actions into the workbench header instead of a toolbar row", async () => {
       await render();
       await click("Managed servers");
-      const toolbar = container.querySelector(".vx-managed-servers > .vx-multiplayer-toolbar");
-      expect(toolbar?.classList.contains("vx-page-toolbar")).toBe(true);
-      expect(toolbar?.classList.contains("vx-panel")).toBe(false);
+      expect(container.querySelector(".vx-managed-servers > .vx-multiplayer-toolbar")).toBeNull();
+      const actions = container.querySelector(".vx-managed-workbench__actions")!;
+      expect(button(actions, "Refresh")).toBeTruthy();
+      expect(button(actions, "Import server")).toBeTruthy();
     });
 
     it("marks stop with a stop icon instead of an empty square", async () => {

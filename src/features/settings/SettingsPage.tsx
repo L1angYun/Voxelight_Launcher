@@ -847,14 +847,14 @@ export function SettingsPage({
           selectedInstance ? (
             <div className="vx-settings-header-actions">
               <Button
-                variant="secondary"
+                variant="ghost"
                 size="sm"
                 icon={<ArrowUpRight size={ICON.sm} />}
                 title={selectedInstance.name}
                 aria-label={t("settings:openInstance", { name: selectedInstance.name })}
                 onClick={() => onOpenInstance?.(selectedInstance.id)}
               >
-                {t("settings:instanceSettings")}
+                {t("settings:openInstance", { name: selectedInstance.name })}
               </Button>
             </div>
           ) : undefined
@@ -997,7 +997,7 @@ export function SettingsPage({
                   {section === "game" ? <GameSettings {...sectionProps} /> : null}
                   {section === "java" ? <JavaSettings {...sectionProps} /> : null}
                   {section === "downloads" ? <DownloadSettings {...sectionProps} savedConfig={savedRef.current} /> : null}
-                  {section === "assistant" ? <AssistantSettings {...sectionProps} savedConfig={savedRef.current} onOpenAssistant={onOpenAssistant} /> : null}
+                  {section === "assistant" ? <AssistantSettings {...sectionProps} onOpenAssistant={onOpenAssistant} /> : null}
                   {section === "about" ? <AboutSettings {...sectionProps} focusUpdates={focusUpdates} onFocusHandled={focusHandled} /> : null}
                 </LeaveGuardScope>
               </SectionPanel>

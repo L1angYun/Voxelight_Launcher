@@ -39,7 +39,6 @@
     "window": "Ventana",
     "open": "Abrir"
   },
-  "unsaved": "Guardando cambios…",
   "sections": "Secciones de ajustes",
   "section": {
     "general": "General",
@@ -254,6 +253,10 @@
     "isolationDescription": "Mantén mundos, mods y ajustes separados para cada versión del juego."
   },
   "javaDescription": "Elige el entorno de ejecución compartido y los valores predeterminados para nuevas instancias.",
+  "javaGroup": {
+    "runtime": "Entorno de ejecución",
+    "memory": "Memoria"
+  },
   "java": {
     "auto": "Elegir automáticamente un Java compatible",
     "detect": "Detectar Java",

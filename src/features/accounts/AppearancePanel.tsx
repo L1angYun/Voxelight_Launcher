@@ -439,7 +439,7 @@ export function AppearancePanel({
           <div className="vx-appearance-preview__foot">
             <div className="vx-appearance-preview__source">
               <strong title={stageSource}>{stageSource}</strong>
-              <span>{stageNotice}</span>
+              <span title={stageNotice}>{stageNotice}</span>
             </div>
             <div className="vx-appearance-lighting">
               <Segmented

@@ -17,6 +17,9 @@
   --downloads-more-column: var(--control-sm);
   --downloads-name-min: 160px;
   --downloads-name-min-compact: 140px;
+  /* The panel edge is one pixel of border; aligning the attention heading with
+     the panel headings means adding it to the inset. */
+  --downloads-panel-edge: 1px;
 }
 
 .vx-downloads-stack {
@@ -191,7 +194,7 @@
 }
 
 .vx-task-row__stage[data-status="queued"] {
-  color: var(--info);
+  color: var(--text-secondary);
 }
 
 .vx-task-row__stage[data-status="paused"],
@@ -220,17 +223,21 @@
   color: var(--text-secondary);
 }
 
-/* Needs attention: one Notice per task, its cause visible without opening it. */
+/* Needs attention: one Notice per task, its cause visible without opening it.
+   The section carries no horizontal inset, so the danger rows share the panel
+   outer edge; only the heading takes the panel's content inset (plus its 1px
+   border) and keeps the page's single left edge. */
 .vx-downloads-attention {
   display: grid;
   gap: var(--space-3);
   min-width: 0;
-  padding: var(--space-1) var(--page-panel-inset, var(--inset-panel));
+  padding: var(--space-1) 0;
   overflow: hidden;
 }
 
 .vx-downloads-attention .vx-section-heading {
   margin-block-end: 0;
+  padding-inline: calc(var(--page-panel-inset, var(--inset-panel)) + var(--downloads-panel-edge));
 }
 
 .vx-downloads-attention__rows {
@@ -415,6 +422,30 @@
 }
 
 @media (max-width: 1179px) {
+  /* At 1050 the meter, the matrix readout and the 96 px oscilloscope no longer
+     share one line: the readout stays on the meter row and the scope wraps to
+     its own row under the speed/meta line (144 + 24 = 168 <= 176). The history
+     table keeps its own six-column line. */
+  .vx-task-row:not(.vx-task-row--history) {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: var(--control-sm) var(--downloads-progress-row) minmax(var(--lh-body), auto) auto;
+    grid-template-areas:
+      "header header"
+      "progress percent"
+      "meta meta"
+      "scope scope";
+    column-gap: var(--space-4);
+  }
+
+  .vx-task-row__header { grid-area: header; }
+  /* The wrapper steps out of the layout, so its three children can take the
+     row's named tracks; the DOM keeps the meter, readout and scope together. */
+  .vx-task-row__progress { display: contents; }
+  .vx-task-row__progress .vx-lattice-progress-host { grid-area: progress; align-self: center; }
+  .vx-task-row__percent { grid-area: percent; }
+  .vx-task-row__meta { grid-area: meta; }
+  .vx-task-row__progress .vx-rate-oscilloscope { grid-area: scope; justify-self: end; align-self: center; }
+
   /* The finished date is the first column to go; the size stays. */
   .vx-task-row--history {
     grid-template-columns: minmax(var(--downloads-name-min-compact), 1fr) var(--downloads-kind-column)
