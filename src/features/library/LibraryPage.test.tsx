@@ -1585,7 +1585,15 @@ describe("library and instance details", () => {
     expect(primaries[0].textContent).toBe("Create instance");
     const buttons = [...empty.querySelectorAll<HTMLButtonElement>("button")].map((button) => button.textContent);
     expect(buttons).toEqual(["Create instance", "Import modpack", "Import from another launcher"]);
+    // An empty folder has no use for a toolbar; its folder actions live in the header.
+    expect(container.querySelector(".vx-library-toolbar")).toBeNull();
+    expect(container.querySelector(".vx-page-header__actions .vx-library-more")).not.toBeNull();
     expect(container.querySelector('.vx-library-toolbar input[type="search"]')).toBeNull();
+  });
+
+  it("gives the 1050 folder rail its own scroll so 添加或导入 stays reachable", () => {
+    const gridCss = readFileSync(join(process.cwd(), "src/features/library/library-grid.css"), "utf8");
+    expect(gridCss).toMatch(/\.vx-library-rail \{[^}]*max-block-size: calc\(100dvh - var\(--shell-height\) - var\(--space-5\)\);[^}]*overflow-y: auto;/s);
   });
 
   it("opens the detail view and calls content, world, and diagnostic APIs in its context", async () => {

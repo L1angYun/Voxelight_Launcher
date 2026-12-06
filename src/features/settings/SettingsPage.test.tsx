@@ -842,6 +842,7 @@ describe("settings layout styles", () => {
   const css = () => readFileSync(join(dirname(fileURLToPath(import.meta.url)), "settings.css"), "utf8").replace(/\s+/g, " ");
 
   it("puts the title column at 200 px and caps controls at 640 px", () => {
+    expect(css()).toContain(".vx-settings-section .vx-settings-group { display: grid; grid-template-columns: 200px minmax(0, 1fr);");
     expect(css()).toContain("grid-template-columns: 200px minmax(0, 1fr);");
     expect(css()).toContain(".vx-settings-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: var(--space-5); row-gap: var(--space-5); max-width: 640px; }");
     expect(css()).toContain("@container (max-width: 720px)");

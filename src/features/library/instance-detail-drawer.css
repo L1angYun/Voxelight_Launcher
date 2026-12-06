@@ -72,40 +72,9 @@
     background: var(--fill-pressed);
   }
 
-  .vx-detail-drawer__cue {
-    position: absolute;
-    inset-block-start: var(--space-5);
-    inset-inline-end: calc(var(--vx-drawer-width) + var(--space-3));
-    z-index: 1;
-    display: flex;
-    align-items: center;
-    gap: var(--space-3);
-    max-inline-size: calc(100% - var(--vx-drawer-width) - var(--space-5));
-    padding: var(--space-2) var(--space-3);
-    border: var(--focus-ring-width) solid var(--accent-indicator);
-    border-radius: var(--radius-md);
-    background: var(--surface-panel);
-    color: var(--text-primary);
-    font: var(--type-caption-strong);
-    pointer-events: none;
-  }
-  .vx-detail-drawer__cue > :first-child,
   .vx-library-stage .vx-instance-card__name {
     width: fit-content;
     max-width: 100%;
-  }
-  .vx-detail-drawer__cue > :first-child {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .vx-detail-drawer__cue > :last-child:not(:first-child) {
-    flex: none;
-    color: var(--text-secondary);
-    font-variant-numeric: tabular-nums;
-  }
-  .vx-detail-drawer-layer:is([data-state="closing"], [data-identity-flying]) > .vx-detail-drawer__cue {
-    visibility: hidden;
   }
 
   .vx-detail-drawer {
@@ -202,9 +171,6 @@
     .vx-detail-drawer-layer {
       --vx-drawer-width: calc(100vw - var(--space-5));
     }
-    .vx-detail-drawer__cue {
-      display: none;
-    }
   }
 }
 
@@ -281,11 +247,6 @@
     }
     .vx-library-stage[data-drawer-recessed="true"] .vx-instance-card[data-drawer-current] {
       outline-color: Highlight;
-    }
-    .vx-detail-drawer__cue {
-      border-color: Highlight;
-      background: Canvas;
-      color: CanvasText;
     }
     .vx-detail-drawer {
       border-left: 1px solid CanvasText;

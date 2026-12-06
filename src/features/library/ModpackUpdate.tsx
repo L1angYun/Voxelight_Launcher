@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { command, type Instance } from "../../lib/launcher";
 import { normalizeError } from "../../lib/errors";
@@ -70,6 +70,12 @@ export function ModpackUpdate({
       setBusy(false);
     }
   };
+
+  // The overview keys this component by instance id, so one check per instance
+  // tells us whether a managed lock exists before the card is offered.
+  useEffect(() => {
+    void checkForUpdate();
+  }, []);
 
   const updateFailureText = (failure: ReturnType<typeof normalizeError>) => {
     if (failure.params.kind === "packUpdate") {
@@ -164,12 +170,21 @@ export function ModpackUpdate({
     : [];
 
   return (
-    <section className="vx-detail-section vx-modpack">
-      <SectionHeading
-        title={t("library:modpackUpdate.title")}
-        actions={<Button variant="secondary" onClick={() => void checkForUpdate()} disabled={busy}>{t("library:checkUpdates")}</Button>}
-      />
-      {!check && !error ? <p className="vx-modpack__hint">{t("library:workspace.modpackUnknown")}</p> : null}
+    <section className="vx-detail-section vx-modpack" aria-label={t("library:modpackUpdate.title")}>
+      {check?.managed ? (
+        <SectionHeading
+          title={t("library:modpackUpdate.title")}
+          actions={<Button variant="secondary" onClick={() => void checkForUpdate()} disabled={busy}>{t("library:checkUpdates")}</Button>}
+        />
+      ) : null}
+      {!check && !error ? (
+        <div className="vx-modpack__line">
+          <p className="vx-modpack__hint">{t("library:workspace.modpackUnknown")}</p>
+          <Button variant="ghost" size="sm" onClick={() => void checkForUpdate()} disabled={busy}>
+            {t("library:checkUpdates")}
+          </Button>
+        </div>
+      ) : null}
       {error ? (
         <Notice
           tone="danger"
@@ -187,7 +202,9 @@ export function ModpackUpdate({
         <p className="vx-modpack__hint">{t("library:modpackUpdate.previousKept")} <span className="vx-path">{keptDirectory}</span></p>
       ) : null}
       {check && !check.managed ? (
-        <p className="vx-modpack__hint">{t(unmanagedReasonKey[check.reason ?? "invalidLock"])}</p>
+        <p className="vx-modpack__line vx-modpack__hint" title={t(unmanagedReasonKey[check.reason ?? "invalidLock"])}>
+          {t("library:workspace.modpackNotManaged")}
+        </p>
       ) : null}
       {check?.managed ? (
         <div className="vx-card vx-modpack__card">

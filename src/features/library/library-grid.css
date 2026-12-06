@@ -18,7 +18,15 @@
   }
 
   /* Rail */
-  .vx-library-rail { padding: var(--space-2); min-width: 0; }
+  /* The folder list, views and 添加或导入 entries outgrow 720; the sticky rail
+     gets its own scroll so the last entry stays reachable. */
+  .vx-library-rail {
+    max-block-size: calc(100dvh - var(--shell-height) - var(--space-5));
+    padding: var(--space-2);
+    min-width: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
   .vx-library-rail__heading { margin: 0; padding: var(--space-2) var(--space-2) var(--space-3); }
   .vx-library-folder-list { gap: var(--space-1); }
   .vx-library-folder { min-block-size: var(--row-lg); }
@@ -136,7 +144,7 @@
     grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
     gap: var(--space-4); min-width: 0;
   }
-  .vx-instance-sheet--list { grid-template-columns: minmax(0, 1fr); gap: var(--space-2); }
+  .vx-instance-sheet--list { grid-template-columns: minmax(0, 1fr); gap: var(--space-2); padding-inline: var(--space-1); }
   .vx-library-more-row { display: flex; justify-content: center; margin-block-start: var(--space-4); }
 
   /* Card, grid */
@@ -256,12 +264,12 @@
     font: var(--type-body-strong); text-overflow: ellipsis; white-space: nowrap;
   }
   .vx-instance-card--list .vx-instance-card__loader {
-    grid-column: 3; display: flex; align-items: center; gap: var(--space-1); min-width: 0;
+    grid-column: 3; display: block; min-width: 0;
     overflow: hidden; color: var(--text-secondary); font: var(--type-meta);
     text-overflow: ellipsis; white-space: nowrap;
   }
   .vx-instance-card--list .vx-instance-card__version {
-    grid-column: 4; display: flex; align-items: center; gap: var(--space-1); min-width: 0;
+    grid-column: 4; display: block; min-width: 0;
     overflow: hidden; color: var(--text-secondary); font: var(--type-meta);
     text-overflow: ellipsis; white-space: nowrap;
   }
@@ -270,6 +278,7 @@
     overflow: hidden; color: var(--text-secondary); font: var(--type-meta);
     text-overflow: ellipsis; white-space: nowrap;
   }
+  .vx-instance-card--list .vx-instance-card__playtime > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .vx-instance-card--list .vx-instance-card__date {
     grid-column: 6; display: flex; align-items: center; gap: var(--space-1); min-width: 0;
     overflow: hidden; color: var(--text-secondary); font: var(--type-meta);

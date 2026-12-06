@@ -108,6 +108,17 @@ describe("instance workspace frame", () => {
     expect(rule(detailCss, ".vx-detail-workspace")).toMatch(/container-type:\s*inline-size;/);
   });
 
+  it("keeps the instance settings form on one column with one left edge", () => {
+    expect(rule(detailCss, ".vx-settings-form .vx-settings-group"))
+      .toMatch(/grid-template-columns:\s*minmax\(0, 1fr\);/);
+    expect(rule(detailCss, ".vx-settings-form .vx-settings-group > *"))
+      .toMatch(/grid-column:\s*1;/);
+    expect(rule(detailCss, ".vx-settings-group__row"))
+      .toMatch(/grid-template-columns:\s*minmax\(0, 1fr\);/);
+    expect(rule(detailCss, ".vx-settings-group__heading > h2"))
+      .toMatch(/font:\s*var\(--type-section\);/);
+  });
+
   it("paints the shell and a matching workspace skeleton before the heavy content mounts", async () => {
     await render("drawer", true);
     expect(container.querySelector(".vx-detail-header")).not.toBeNull();

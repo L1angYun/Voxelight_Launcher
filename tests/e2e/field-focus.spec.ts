@@ -101,7 +101,7 @@ for (const mode of ["full", "lite", "reduced"] as const) test(`create ${mode}: c
   const footerAfter = await footer.evaluate(node => node.getBoundingClientRect().top);
   await page.screenshot({ path: info.outputPath("create-loader-keyboard-focus.png") });
   await writeFile(info.outputPath("field-focus.json"), JSON.stringify({ mode, footerTop, footerAfter, focus }, null, 2));
-  // The body scrolls, so opening the loader field never pushes the footer away.
+  // The right column scrolls, so opening the loader field never pushes the footer away.
   expect.soft(Math.abs(footerAfter - footerTop), "the footer stays put").toBeLessThanOrEqual(1);
   expect.soft(focus.borderStyle).toBe("solid");
   expect.soft(focus.borderWidth).toBe("1px");

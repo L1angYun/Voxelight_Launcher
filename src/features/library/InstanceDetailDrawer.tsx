@@ -92,7 +92,6 @@ export interface InstanceDetailDrawerProps {
   instances: readonly Instance[];
   runningInstanceIds?: ReadonlySet<string>;
   discardGuard: InstanceDiscardGuard;
-  positionCue?: boolean;
   onIdentityReady: (drawer: HTMLElement) => void;
   onExitComplete: () => void;
   onClose: () => void;
@@ -111,7 +110,6 @@ export function InstanceDetailDrawer({
   instances,
   runningInstanceIds,
   discardGuard,
-  positionCue,
   onIdentityReady,
   onExitComplete,
   onClose,
@@ -456,10 +454,6 @@ export function InstanceDetailDrawer({
           aria-hidden="true"
           onClick={handleCloseAction}
         />
-        {positionCue ? <div className="vx-detail-drawer__cue" aria-hidden="true">
-          <span>{activeInstance.name}</span>
-          {currentIndex >= 0 ? <span>{t("library:drawer.position", { index: currentIndex + 1, total: instances.length })}</span> : null}
-        </div> : null}
         <section
           ref={drawerRef}
           role="dialog"

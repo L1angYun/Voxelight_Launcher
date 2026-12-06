@@ -46,12 +46,15 @@ function revealLoaderField(event: FocusEvent<HTMLDivElement>) {
   if (!animations.length) target.scrollIntoView?.({ block: "nearest" });
 }
 
+/** Scrolls the loader version field into the right column, never the page. */
+function revealLoaderVersion(slot: HTMLElement | null) {
+  slot?.querySelector<HTMLElement>(".vx-select__button")?.scrollIntoView?.({ block: "nearest" });
+}
+
 function settleLoaderField(event: TransitionEvent<HTMLDivElement>) {
   const slot = event.currentTarget;
   if (event.target !== slot || slot.dataset.expanded !== "true") return;
-  const active = document.activeElement;
-  if (active instanceof HTMLElement && active.matches(".vx-select__button") && slot.contains(active))
-    active.scrollIntoView?.({ block: "nearest" });
+  revealLoaderVersion(slot);
 }
 
 export function CreateInstanceDialog({
@@ -123,6 +126,7 @@ export function CreateInstanceDialog({
   const loaderGeneration = useRef(0);
   const packGeneration = useRef(0);
   const manifestGeneration = useRef(0);
+  const loaderSlotRef = useRef<HTMLDivElement>(null);
   // A click and a Ctrl+Enter can land in the same frame; start one request only.
   const submitting = useRef(false);
   // The launcher's own list stands in until this dialog's request answers.
@@ -309,6 +313,14 @@ export function CreateInstanceDialog({
       });
     return () => { ++loaderGeneration.current; };
   }, [chosenVersion, isOpen, loader, loaderAttempt, loaderKey, mode]);
+
+  // Reveal the loader version field when the row opens without a transition
+  // (Lite, reduced motion, high contrast). The full tier settles it from the
+  // slot's transitionend instead.
+  useEffect(() => {
+    if (!isOpen || loader === "vanilla" || motionTier === "full") return;
+    revealLoaderVersion(loaderSlotRef.current);
+  }, [isOpen, loader, motionTier]);
 
   /** The one background hand-over every accepted request uses. */
   function continueInBackground(name: string) {
@@ -659,7 +671,7 @@ export function CreateInstanceDialog({
           ))}
         </ChoiceGroup>
         <p className="vx-create-loader-hint">{loaderHint}</p>
-        <div className="vx-create-loader-slot" data-expanded={loader !== "vanilla"}
+        <div ref={loaderSlotRef} className="vx-create-loader-slot" data-expanded={loader !== "vanilla"}
           data-static={motionTier !== "full" || undefined}
           onFocusCapture={revealLoaderField} onTransitionEnd={settleLoaderField}
           inert={loader === "vanilla" || !isOpen || undefined} aria-hidden={loader === "vanilla" || !isOpen || undefined}>

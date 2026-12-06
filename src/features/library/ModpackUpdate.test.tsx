@@ -63,19 +63,24 @@ afterEach(() => {
 });
 
 describe("modpack card", () => {
-  it("starts as one hint and asks for a check before claiming anything", async () => {
+  it("checks once on mount and asks for a check before claiming anything", async () => {
     await render();
+    await act(async () => { await Promise.resolve(); });
     expect(container.querySelector(".vx-modpack__hint")?.textContent).toBe("Check whether a modpack manages this instance.");
     expect(container.querySelector(".vx-card")).toBeNull();
     expect(buttons().some((button) => button.textContent === "Check updates")).toBe(true);
   });
 
-  it("shows the unmanaged reason as one line after a check", async () => {
+  it("collapses an unmanaged instance to one line after the automatic check", async () => {
     commandMock.mockResolvedValue({ managed: false, reason: "noLock", newer: [], currentMissing: false, includeOptional: false });
     await render();
-    await act(async () => { buttons().find((button) => button.textContent === "Check updates")!.click(); await Promise.resolve(); });
-    expect(container.textContent).toContain("This instance has no online modpack lock file");
+    await act(async () => { await Promise.resolve(); });
+    const line = container.querySelector<HTMLElement>(".vx-modpack__line")!;
+    expect(line.textContent).toBe("Not managed by a modpack.");
+    expect(line.getAttribute("title")).toContain("no online modpack lock file");
     expect(container.querySelector(".vx-card")).toBeNull();
+    expect(container.querySelector("h2")).toBeNull();
+    expect(buttons().some((button) => button.textContent === "Check updates")).toBe(false);
   });
 
   it("puts a managed lock on one card with its version and update count", async () => {
@@ -87,19 +92,21 @@ describe("modpack card", () => {
       includeOptional: false,
     });
     await render();
-    await act(async () => { buttons().find((button) => button.textContent === "Check updates")!.click(); await Promise.resolve(); });
+    await act(async () => { await Promise.resolve(); });
     const card = container.querySelector(".vx-card")!;
     expect(card.textContent).toContain("Modpack 1.2.3");
     expect(card.textContent).toContain("1 update");
     expect(card.querySelectorAll("h2")).toHaveLength(0);
-    expect(card.querySelector("button")?.textContent).not.toBe("Check updates");
+    expect(container.querySelector(".vx-modpack h2")?.textContent).toBe("Modpack update");
+    expect(buttons().some((button) => button.textContent === "Check updates")).toBe(true);
   });
 
   it("keeps a failed check inside a Notice and retries from it", async () => {
     commandMock.mockRejectedValueOnce({ code: "modpack.planChanged" });
     await render();
-    await act(async () => { buttons().find((button) => button.textContent === "Check updates")!.click(); await Promise.resolve(); });
+    await act(async () => { await Promise.resolve(); });
     expect(container.querySelector(".vx-notice--danger")).not.toBeNull();
     expect(container.querySelector(".vx-notice--danger button")?.textContent).toBe("Retry");
+    expect(container.querySelector(".vx-card")).toBeNull();
   });
 });

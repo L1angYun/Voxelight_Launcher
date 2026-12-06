@@ -81,17 +81,20 @@ test("results keep the 112/120 row rhythm and start above 320 with no solid prim
     await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
     const geometry = await page.evaluate(() => {
       const rect = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
+      const workspace = document.querySelector<HTMLElement>(".vx-discover-workspace")!;
       return {
         rowTop: rect(".vx-project-card").top,
         rowHeight: rect(".vx-project-card").height,
         railWidth: rect(".vx-discover-rail").width,
         primaries: document.querySelectorAll(".vx-discover-results .vx-button--primary").length,
+        workspaceHorizontal: workspace.scrollWidth - workspace.clientWidth,
       };
     });
     expect(geometry.rowTop).toBeLessThanOrEqual(320);
     expect(Math.abs(geometry.rowHeight - rowHeight)).toBeLessThanOrEqual(2);
     expect(Math.abs(geometry.railWidth - 248)).toBeLessThanOrEqual(1);
     expect(geometry.primaries).toBe(0);
+    expect(geometry.workspaceHorizontal, `${width}: the lattice frame stays inside the workspace`).toBeLessThanOrEqual(0);
   }
 });
 

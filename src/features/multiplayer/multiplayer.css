@@ -337,7 +337,7 @@
 .vx-network-panel { display: grid; gap: var(--space-4); min-width: 0; container-type: inline-size; }
 .vx-network-panel__head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: var(--space-3); }
 .vx-network-panel__titles { min-width: 0; }
-.vx-network-panel__titles h2 { margin: 0; color: var(--text-primary); }
+.vx-network-panel__titles h2 { margin: 0; color: var(--text-primary); font: var(--type-title); }
 .vx-network-panel__titles p { max-width: var(--measure-prose); margin: var(--space-1) 0 0; color: var(--text-secondary); font: var(--type-meta); }
 
 /* The connectivity well sizes to its content up to one rail-width-plus-inset

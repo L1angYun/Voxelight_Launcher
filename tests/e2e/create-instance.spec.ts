@@ -153,6 +153,72 @@ test("the folder block shows three 56 px choice cards, the active one badged", a
   await page.screenshot({ path: info.outputPath("create__folder__three-dark-1440.png"), scale: "css" });
 });
 
+test("three folders keep the summary above the footer and the loader field scrolls into view", async ({ page }, info) => {
+  await page.setViewportSize({ width: 1440, height: 930 });
+  await installLauncherFixture(page, {
+    language: "en-US",
+    gameFolders: [
+      { path: "C:\\SyntheticFixture", label: "Main", active: true },
+      { path: "D:\\Games\\Second", label: "Second", active: false },
+      { path: "E:\\Games\\Third", label: "Third", active: false },
+    ],
+  });
+  const dialog = await openCreate(page);
+  const summary = dialog.locator(".vx-create-summary");
+  await expect(summary).toBeVisible();
+
+  const before = await page.evaluate(() => {
+    const dialog = document.querySelector<HTMLElement>(".vx-create-dialog[open]")!;
+    const body = dialog.querySelector<HTMLElement>(".vx-dialog__body")!;
+    const summary = dialog.querySelector<HTMLElement>(".vx-create-summary")!;
+    const right = dialog.querySelector<HTMLElement>(".vx-create-column--right")!;
+    return {
+      summaryBottom: summary.getBoundingClientRect().bottom,
+      bodyBottom: body.getBoundingClientRect().bottom,
+      bodyHorizontal: body.scrollWidth - body.clientWidth,
+      bodyScrollbar: getComputedStyle(body).getPropertyValue("scrollbar-width"),
+      rightOverflow: getComputedStyle(right).overflowY,
+    };
+  });
+  expect(before.bodyHorizontal).toBeLessThanOrEqual(1);
+  expect(before.summaryBottom).toBeLessThanOrEqual(before.bodyBottom + 1);
+  expect(before.bodyScrollbar).not.toBe("none");
+  expect(before.rightOverflow).toBe("auto");
+
+  // The loader version field sits below the list; opening it scrolls the right
+  // column only, so the summary and the footer stay where they are.
+  await dialog.getByRole("radio", { name: "Fabric", exact: true }).click();
+  const select = dialog.locator('[id$="-create-loader-version"]');
+  await expect(select).toBeEnabled();
+  await expect.poll(() => dialog.locator(".vx-create-loader-slot").evaluate(node => node.getAnimations().length)).toBe(0);
+  await expect(select).toBeInViewport({ ratio: 1 });
+  const columnScroll = await dialog.locator(".vx-create-column--right").evaluate((column) => {
+    const button = column.querySelector<HTMLElement>('[id$="-create-loader-version"]')!;
+    const box = button.getBoundingClientRect(), rect = column.getBoundingClientRect();
+    return {
+      scrollTop: column.scrollTop,
+      fullyInside: box.top >= rect.top && box.bottom <= rect.bottom,
+    };
+  });
+  expect(columnScroll.scrollTop).toBeGreaterThan(0);
+  expect(columnScroll.fullyInside).toBe(true);
+  const after = await page.evaluate(() => {
+    const dialog = document.querySelector<HTMLElement>(".vx-create-dialog[open]")!;
+    const body = dialog.querySelector<HTMLElement>(".vx-dialog__body")!;
+    const summary = dialog.querySelector<HTMLElement>(".vx-create-summary")!;
+    const footer = dialog.querySelector<HTMLElement>(".vx-create-footer")!;
+    return {
+      summaryBottom: summary.getBoundingClientRect().bottom,
+      bodyBottom: body.getBoundingClientRect().bottom,
+      footerTop: footer.getBoundingClientRect().top,
+    };
+  });
+  expect(after.summaryBottom).toBeLessThanOrEqual(after.bodyBottom + 1);
+  expect(after.footerTop).toBeGreaterThan(0);
+  await record(info, "create-loader-overflow.json", { before, after });
+  await page.screenshot({ path: info.outputPath("create__loader-chosen__dark-1440.png"), scale: "css" });
+});
+
 test("categories keep curated April Fools ids out of Snapshots and the listbox moves with the keyboard", async ({ page }, info) => {
   await page.setViewportSize({ width: 1440, height: 930 });
   await installLauncherFixture(page, { language: "en-US" });
@@ -232,6 +298,15 @@ test("ru at 1050 keeps the dialog inside the window, the footer above the edge a
   });
   for (const [name, value] of Object.entries(overflow)) expect(value, `${name} horizontal overflow`).toBeLessThanOrEqual(1);
 
+  // Both segmented controls stay one 38 px line in Russian at 1050.
+  const controlHeights = await page.evaluate(() => {
+    const dialog = document.querySelector<HTMLElement>(".vx-create-dialog[open]")!;
+    const height = (selector: string) => dialog.querySelector<HTMLElement>(selector)!.getBoundingClientRect().height;
+    return { categories: height(".vx-create-categories"), mode: height(".vx-create-modes") };
+  });
+  expect(Math.abs(controlHeights.categories - 38)).toBeLessThanOrEqual(1);
+  expect(Math.abs(controlHeights.mode - 38)).toBeLessThanOrEqual(1);
+
   const footer = (await dialog.locator(".vx-create-footer").boundingBox())!;
   expect(footer.y + footer.height).toBeLessThanOrEqual(720);
   const primary = dialog.locator('.vx-create-footer [data-create-primary="version"]');
@@ -240,6 +315,6 @@ test("ru at 1050 keeps the dialog inside the window, the footer above the edge a
   expect(await primary.evaluate((node: HTMLElement) => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
   await expect(primary).toBeVisible();
 
-  await record(info, "create-ru-1050.json", { overflow, footer, primary: primaryBox });
+  await record(info, "create-ru-1050.json", { overflow, controlHeights, footer, primary: primaryBox });
   await page.screenshot({ path: info.outputPath("create__dialog__dark-1050-ru.png"), scale: "css" });
 });

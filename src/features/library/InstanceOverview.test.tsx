@@ -50,13 +50,13 @@ const instance: Instance = {
   memoryMode: "manual",
 };
 
-async function render() {
+async function render(row: Instance = instance) {
   const i18n = createLauncherI18n("en-US", "en-US");
   await i18n.initPromise;
   await act(async () => root.render(createElement(I18nextProvider, { i18n },
     createElement(ConfirmContext.Provider, { value: confirmMock },
       createElement(InstanceOverview, {
-        instance,
+        instance: row,
         onChanged: vi.fn(async () => {}),
         onRequestBackup: vi.fn(),
         onOpenSettings: vi.fn(),
@@ -124,5 +124,18 @@ describe("instance overview", () => {
       .find((cell) => cell.querySelector(".vx-instance-rings"))!;
     expect(row.textContent).toContain("1 h 0 min");
     expect(row.querySelector(".vx-instance-rings")).not.toBeNull();
+  });
+
+  it("names the containing game folder, not the instance subdirectory", async () => {
+    await render({
+      ...instance,
+      gameFolder: "C:\\SyntheticFixture",
+      gameDirectory: "C:\\SyntheticFixture\\instances\\fixture-modpack",
+    });
+    const row = [...container.querySelectorAll<HTMLElement>(".vx-facts > div")]
+      .find((cell) => cell.querySelector("dt")?.textContent === "Game folder")!;
+    const link = row.querySelector<HTMLElement>(".vx-detail-link")!;
+    expect(link.textContent).toBe("SyntheticFixture");
+    expect(link.getAttribute("title")).toBe("C:\\SyntheticFixture");
   });
 });

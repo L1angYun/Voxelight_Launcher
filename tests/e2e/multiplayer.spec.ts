@@ -774,6 +774,11 @@ test("network check runs on demand and shows IPv4, IPv6, NAT type and direct-con
   await expect(page.locator(".vx-network-verdict .vx-status-mark")).toHaveCount(1);
   await expect(page.locator(".vx-network-verdict .vx-network-verdict__row > span:last-child")).toHaveText("端点无关映射（锥型 NAT）：不同 STUN 服务器看到同一个外部端口。");
   await expect(page.locator(".vx-network-well")).toHaveCount(3);
+  const panelHeading = await page.locator(".vx-network-panel__titles h2").first().evaluate(node => {
+    const style = getComputedStyle(node);
+    return { size: style.fontSize, weight: style.fontWeight, lineHeight: style.lineHeight };
+  });
+  expect(panelHeading).toEqual({ size: "20px", weight: "600", lineHeight: "28px" });
   const verdictRow = await page.locator(".vx-network-verdict__row").evaluate((row) => getComputedStyle(row).alignItems);
   expect(verdictRow).toBe("center");
   const card = await page.locator(".vx-network-address-row").first().evaluate((row) => {

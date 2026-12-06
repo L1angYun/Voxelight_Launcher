@@ -10,10 +10,12 @@
   --create-pad: calc(var(--space-5) - 1px);
   --create-left: calc(var(--space-8) * 4 + var(--space-6) + var(--space-2));
   --create-right: calc(var(--space-8) * 6 + var(--space-7));
-  --create-summary: calc(var(--space-8) + var(--space-7) + var(--space-2));
-  --create-list: calc(var(--space-8) * 3 + var(--space-7));
+  /* Four 44 px rows and their 4 px well padding: enough to browse without
+     pushing the loader field past the footer. */
+  --create-list: calc(var(--row-md) * 4 + var(--space-4));
   --create-drop: calc(var(--space-8) * 2 + var(--space-7) + var(--space-1));
-  --create-folder-list: calc(var(--row-lg) * 4 + var(--space-3) * 3 + var(--space-2));
+  /* Two 56 px folder rows plus the 24 px list inset; three folders scroll. */
+  --create-folder-list: calc(var(--row-lg) * 2 + var(--space-5));
   flex-direction: column;
   inline-size: min(var(--dialog-width-xl), calc(100vw - var(--space-6)));
   block-size: var(--create-height);
@@ -44,33 +46,57 @@
 }
 .vx-create-dialog .vx-dialog__header [data-dialog-close] { margin-block-start: 0; }
 
-/* The body is the only scroll box; the footer never leaves the viewport. */
+/* The body keeps the footer fixed; its two columns are the scroll boxes. The
+   left column fits inside the 640 px dialog, and the taller right column keeps
+   a thin scrollbar so the loader field is never silently clipped. */
 .vx-create-dialog .vx-dialog__body {
   flex: 1 1 auto;
   min-block-size: 0;
   margin: 0;
-  padding: var(--space-5) var(--create-pad);
+  padding: var(--space-4) var(--create-pad);
   overflow-y: auto;
   overscroll-behavior: contain;
-  /* The 296 + 24 + 432 columns exactly fill the 752 px content box. A classic
-     scrollbar would take 15 px from that and clip the right column, so the
-     dialog body scrolls without a visible track (the version well keeps its
-     own visible scrollbar). */
-  scrollbar-width: none;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
 }
-.vx-create-dialog .vx-dialog__body::-webkit-scrollbar { display: none; }
+.vx-create-dialog .vx-dialog__body::-webkit-scrollbar { width: var(--space-2); }
+.vx-create-dialog .vx-dialog__body::-webkit-scrollbar-thumb {
+  border-radius: var(--radius-pill);
+  background: var(--border-strong);
+}
+.vx-create-dialog .vx-dialog__body::-webkit-scrollbar-track { background: transparent; }
 .vx-create-dialog .vx-dialog__error { flex: none; margin: var(--space-2) var(--create-pad) 0; }
 .vx-create-dialog .vx-dialog__footer { flex: none; display: block; margin: 0; padding: 0; }
 
-.vx-create-form { display: block; min-width: 0; }
+.vx-create-form { display: block; block-size: 100%; min-width: 0; }
 .vx-create-columns {
   display: grid;
   grid-template-columns: var(--create-left) var(--create-right);
-  align-items: start;
+  align-items: stretch;
   gap: var(--space-5);
+  block-size: 100%;
+  min-block-size: 0;
   min-width: 0;
 }
-.vx-create-column { display: grid; align-content: start; gap: var(--space-4); min-width: 0; }
+.vx-create-column { display: grid; align-content: start; gap: var(--space-3); min-block-size: 0; min-width: 0; }
+/* The right column carries the loader field below the version list. At 640 px
+   its content is taller than the body, so it scrolls on its own thin bar while
+   the left summary and the footer stay put. The 4 px inset keeps focus halos
+   clear of the clip edge. */
+.vx-create-column--right {
+  padding: var(--space-1);
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+.vx-create-column--right::-webkit-scrollbar { width: var(--space-2); }
+.vx-create-column--right::-webkit-scrollbar-thumb {
+  border-radius: var(--radius-pill);
+  background: var(--border-strong);
+}
+.vx-create-column--right::-webkit-scrollbar-track { background: transparent; }
 .vx-create-column--left .vx-create-modes { inline-size: 100%; }
 
 /* 72 px footer: summary on the leading edge, actions on the trailing one. */
@@ -169,12 +195,12 @@
 }
 .vx-create-folder-choice .vx-choice-card__description { color: var(--text-tertiary); }
 
-/* The summary well keeps one height across modes so the left column never jumps. */
+/* The summary well is content-sized: three 20 px rows and compact padding, so
+   the multi-folder left column never reaches past the footer. */
 .vx-create-summary-panel { min-width: 0; }
 .vx-create-summary {
   display: grid;
   align-content: start;
-  min-block-size: var(--create-summary);
   padding: var(--space-3) var(--space-4);
 }
 .vx-create-summary dl { display: grid; gap: var(--space-1); margin: 0; }
@@ -198,7 +224,12 @@
 }
 
 /* Version column: type, search, sort, the series ruler and the list. */
-.vx-create-categories { max-inline-size: 100%; }
+/* The channel and mode rows stay one line in every locale. The short Russian
+   labels and the 4 px option inset leave room for the fourth channel at 432. */
+.vx-create-categories,
+.vx-create-modes { max-inline-size: 100%; flex-wrap: nowrap; white-space: nowrap; }
+.vx-create-categories > button,
+.vx-create-modes > button { padding-inline: var(--space-1); }
 .vx-create-version-tools {
   display: grid;
   grid-template-columns: minmax(0, 1fr) var(--field-width-sm);
@@ -457,7 +488,10 @@
 }
 @media (max-width: 900px) {
 .vx-dialog.vx-create-dialog { block-size: auto; max-block-size: calc(100dvh - var(--space-6)); }
-.vx-create-dialog .vx-create-columns { grid-template-columns: minmax(0, 1fr); }
+.vx-create-dialog .vx-create-form,
+.vx-create-dialog .vx-create-columns { block-size: auto; }
+.vx-create-dialog .vx-create-columns { grid-template-columns: minmax(0, 1fr); align-items: start; }
+.vx-create-dialog .vx-create-column--right { padding: 0; overflow: visible; }
 .vx-create-dialog .vx-create-version-well { block-size: min(var(--create-list), 40dvh); }
 }
 @media (forced-colors: active) {

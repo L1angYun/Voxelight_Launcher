@@ -1548,6 +1548,9 @@ export async function installLauncherFixture(
               warnings: [],
             };
           }
+          if (name === "check_modpack_update") {
+            return { managed: false, reason: "noLock", newer: [], currentMissing: false, includeOptional: false };
+          }
           // These concrete query fixtures deliberately represent empty records.
           if ([
             "list_launcher_sources", "list_modpack_versions", "list_resource_update_history",

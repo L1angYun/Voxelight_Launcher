@@ -823,6 +823,15 @@ export function LibraryPage({
   });
   const folderNamePlaceholder = t("library:folderName.placeholder");
   const headingId = useId();
+  // The empty folder hides the toolbar, so its folder actions move up to the
+  // page header; the non-empty toolbar keeps the same menu in its overflow slot.
+  const moreMenu = (
+    <MenuButton className="vx-library-toolbar__more vx-library-more" label={t("library:moreActions")} size="sm" minimumWidth={224}>
+      <MenuItem onSelect={() => void openHidden()}>{t("library:showHiddenInstances")}</MenuItem>
+      <MenuItem onSelect={() => void model.openFolder(config.gameDirectory)}>{t("library:openFolder")}</MenuItem>
+      <MenuItem onSelect={() => void model.rescan(config.gameDirectory)}>{t("library:refresh")}</MenuItem>
+    </MenuButton>
+  );
 
   const cardNode = (instance: Instance) => {
     const index = visibleIds.indexOf(instance.id);
@@ -1032,10 +1041,11 @@ export function LibraryPage({
                 >
                   {t("library:createInstance")}
                 </Button>
-              ) : null}
+              ) : moreMenu}
             </div>
           }
         />
+        {model.totalCount > 0 ? (
         <PageToolbar
           className="vx-library-toolbar vx-library-commandbar"
           label={t("library:toolbar")}
@@ -1101,14 +1111,9 @@ export function LibraryPage({
               </>
             ) : undefined
           }
-          overflow={
-            <MenuButton className="vx-library-toolbar__more vx-library-more" label={t("library:moreActions")} size="sm" minimumWidth={224}>
-              <MenuItem onSelect={() => void openHidden()}>{t("library:showHiddenInstances")}</MenuItem>
-              <MenuItem onSelect={() => void model.openFolder(config.gameDirectory)}>{t("library:openFolder")}</MenuItem>
-              <MenuItem onSelect={() => void model.rescan(config.gameDirectory)}>{t("library:refresh")}</MenuItem>
-            </MenuButton>
-          }
+          overflow={moreMenu}
         />
+        ) : null}
         <RunningStrip
           strip={model.strip ? { ...model.strip, name: preparingName ?? model.strip.name } : null}
           now={pageNow}
@@ -1379,7 +1384,6 @@ export function LibraryPage({
         instances={model.visibleInstances}
         runningInstanceIds={model.runningIds}
         discardGuard={discardGuard}
-        positionCue={model.view === "grid"}
         onIdentityReady={onIdentityReady}
         onExitComplete={finishPageExit}
         onClose={closeDetail}

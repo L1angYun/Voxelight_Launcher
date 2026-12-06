@@ -106,6 +106,35 @@ test("the rail switches folders, shows skeletons and lists only the open folder"
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
 
+test("the list view keeps the lattice frame inside the workspace and ellipsises its labels", async ({ page }) => {
+  await page.setViewportSize({ width: 1050, height: 720 });
+  await installLauncherFixture(page, {
+    instances: [{ loader: "fabric", loaderVersion: "0.16.9+build.20261203.abcdef" }],
+  });
+  await openLibrary(page);
+  await page.getByRole("button", { name: "列表视图", exact: true }).click();
+  await expect(page.locator(".vx-instance-card--list")).toHaveCount(1);
+  const result = await page.evaluate(() => {
+    const workspace = document.querySelector<HTMLElement>(".vx-library-workspace")!;
+    const loader = document.querySelector<HTMLElement>(".vx-instance-card--list .vx-instance-card__loader")!;
+    const version = document.querySelector<HTMLElement>(".vx-instance-card--list .vx-instance-card__version")!;
+    return {
+      workspace: workspace.scrollWidth - workspace.clientWidth,
+      loaderDisplay: getComputedStyle(loader).display,
+      loaderOverflow: getComputedStyle(loader).textOverflow,
+      loaderClipped: loader.scrollWidth > loader.clientWidth,
+      versionDisplay: getComputedStyle(version).display,
+      versionOverflow: getComputedStyle(version).textOverflow,
+    };
+  });
+  expect(result.workspace).toBeLessThanOrEqual(0);
+  expect(result.loaderDisplay).toBe("block");
+  expect(result.loaderOverflow).toBe("ellipsis");
+  expect(result.loaderClipped).toBe(true);
+  expect(result.versionDisplay).toBe("block");
+  expect(result.versionOverflow).toBe("ellipsis");
+});
+
 test("a download installing into the current folder leaves the rail on that folder", async ({ page }) => {
   await installLauncherFixture(page, {
     gameFolderDownloadActive: true,
@@ -219,9 +248,12 @@ test("an empty folder keeps the rail and one primary, with no create tile", asyn
   await expect(page.locator(".vx-library-empty-panel [data-variant='primary']")).toHaveCount(1);
   await expect(page.locator(".vx-library-empty-panel button")).toHaveText(["创建实例", "导入整合包", "从其他启动器导入"]);
   await expect(page.locator(".vx-library-rail")).toBeVisible();
+  // The empty folder has no toolbar; its actions are in the header instead.
+  await expect(page.locator(".vx-library-toolbar")).toHaveCount(0);
+  await expect(page.locator(".vx-page-header__actions .vx-library-more")).toBeVisible();
 });
 
-test("a covered grid card has a single visible cue and navigation lets the drawer finish exiting", async ({ page }) => {
+test("the drawer header names the switched instance and navigation lets the drawer finish exiting", async ({ page }) => {
   await page.setViewportSize({ width: 1050, height: 720 });
   await installLauncherFixture(page, { instanceCount: 4, effects: "full" });
   await page.goto("/");
@@ -233,13 +265,14 @@ test("a covered grid card has a single visible cue and navigation lets the drawe
   await page.keyboard.press("ArrowDown");
   const currentCard = page.locator(".vx-instance-card[data-drawer-current]");
   await expect(currentCard).toHaveAttribute("data-instance-id", "fixture-world-002");
-  const cue = page.locator(".vx-detail-drawer__cue");
-  await expect(cue).toBeVisible();
-  await expect(cue.locator("span").first()).toHaveText(await title.innerText());
+  // The drawer header carries the instance and its position; no duplicate
+  // floating cue competes with the page h1 behind the scrim.
+  await expect(page.locator(".vx-detail-drawer__cue")).toHaveCount(0);
+  await expect(title).toHaveText(await currentCard.locator(".vx-instance-card__name").innerText());
+  await expect(drawer.locator(".vx-detail-drawer__position")).toHaveText("2 / 4");
   await expect(page.locator(".vx-library-stage .vx-lattice-frame[data-selected=true]").first()).toHaveCSS("visibility", "hidden");
   await drawer.evaluate(element => Promise.all(element.getAnimations().map(animation => animation.finished)));
-  const [cueBox, drawerBox, cardBox] = await Promise.all([cue.boundingBox(), drawer.boundingBox(), currentCard.boundingBox()]);
-  expect(cueBox!.x + cueBox!.width).toBeLessThan(drawerBox!.x);
+  const [drawerBox, cardBox] = await Promise.all([drawer.boundingBox(), currentCard.boundingBox()]);
   expect(cardBox!.x).toBeGreaterThan(drawerBox!.x);
 
   await drawer.evaluate(element => {
