@@ -12,7 +12,7 @@ test("floating navigation labels and native window actions remain visible at bot
       await expect(item).toBeVisible();
       await expect(item.locator(".vx-floating-nav__label")).toBeVisible();
     }
-    for (const label of ["最小化", "最大化", "关闭"]) {
+    for (const label of ["最小化", "最大化", "关闭窗口"]) {
       const control = page.locator(".vx-window-chrome__controls").getByRole("button", { name: label, exact: true });
       await expect(control).toBeVisible();
       const bounds = await control.boundingBox();

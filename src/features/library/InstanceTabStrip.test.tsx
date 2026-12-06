@@ -45,6 +45,8 @@ describe("InstanceTabStrip", () => {
     expect(tabs.map((tab) => tab.dataset.tab)).toEqual(["overview", "content", "worlds", "logs", "settings"]);
     expect(tabs.map((tab) => tab.textContent)).toEqual(["Overview", "Content", "Worlds", "Logs", "Settings"]);
     expect(tabs.every((tab) => tab.getAttribute("aria-selected") === (tab.dataset.tab === "overview" ? "true" : "false"))).toBe(true);
+    expect(tabs.find((tab) => tab.dataset.tab === "settings")?.getAttribute("aria-label")).toBe("Instance settings");
+    expect(tabs.find((tab) => tab.dataset.tab === "overview")?.getAttribute("aria-label")).toBeNull();
     expect([...container.querySelectorAll<SVGElement>('[role="tab"] svg')].every((icon) => icon.getAttribute("width") === "16")).toBe(true);
     expect(container.querySelector('[role="tablist"]')?.getAttribute("aria-orientation")).toBe("horizontal");
   });

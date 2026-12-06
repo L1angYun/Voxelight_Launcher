@@ -1,6 +1,7 @@
 {
   "instanceSwitcher": {
     "search": "인스턴스 검색",
+    "listLabel": "인스턴스",
     "manageFolders": "폴더 관리",
     "recent": "최근 사용",
     "regular": "일반",
@@ -26,14 +27,18 @@
     "manage": "계정 및 스킨 관리"
   },
   "topbar": {
-    "search": "검색",
+    "search": "런처 검색",
     "searchHint": "검색하거나 명령 실행",
     "currentInstance": "현재 인스턴스",
     "downloadsActive": "다운로드 {{count}}개 진행 중",
     "downloadsAttention": "다운로드 {{count}}개 확인 필요",
     "downloadsDone": "다운로드 완료",
+    "downloadsIdle": "다운로드, 진행 중인 작업 없음",
     "account": "계정: {{name}}",
     "signInAgain": "다시 로그인"
+  },
+  "window": {
+    "close": "창 닫기"
   },
   "layer": {
     "backTo": "{{page}}(으)로 돌아가기"
@@ -155,11 +160,11 @@
         "body": "Voxelight의 다섯 개 목적지와 세 개의 바 바로가기를 확인해 보세요. 언제든지 F1 키를 눌러 이 초기 설정을 다시 열 수 있습니다."
       }
     },
-    "destinations": "다섯 개 목적지",
-    "barLayers": "바 바로가기",
+    "destinations": "이동 대상",
+    "barLayers": "상단 바 바로가기",
     "steps": {
       "home": {
-        "body": "실행 독, 최근 인스턴스, 라이브 월드."
+        "body": "실행 패널, 최근 인스턴스, 라이브 월드."
       },
       "library": {
         "body": "내 인스턴스와 설치된 버전을 관리합니다."

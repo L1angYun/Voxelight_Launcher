@@ -1,6 +1,7 @@
 {
   "instanceSwitcher": {
     "search": "Buscar instancias",
+    "listLabel": "Instancias",
     "manageFolders": "Gestionar carpetas",
     "recent": "Recientes",
     "regular": "Normales",
@@ -15,9 +16,9 @@
   "queuePopover": {
     "openDownloads": "Abrir descargas",
     "attention": "Requieren atención",
-    "done": "Completadas",
+    "done": "Listo",
     "empty": "No hay descargas",
-    "pauseAll": "Pausar todas",
+    "pauseAll": "Pausar todo",
     "open": "Abrir",
     "taskStatus": "{{name}}: {{status}}"
   },
@@ -26,15 +27,19 @@
     "manage": "Gestionar cuentas y aspectos"
   },
   "topbar": {
-    "search": "Buscar",
+    "search": "Buscar en el iniciador",
     "searchHint": "Busca o ejecuta un comando",
     "currentInstance": "Instancia actual",
     "downloadsActive": "Descargas, {{count}} en curso",
     "downloadsAttention": "Descargas, {{count}} requieren atención",
     "downloadsDone": "Descargas, finalizadas recientemente",
+    "downloadsIdle": "Descargas, no hay tareas en curso",
     "account": "Cuenta: {{name}}",
-    "signInAgain": "Iniciar sesión de nuevo",
+    "signInAgain": "Entrar de nuevo",
     "downloadsAttention_one": "Descargas, {{count}} requiere atención"
+  },
+  "window": {
+    "close": "Cerrar ventana"
   },
   "layer": {
     "backTo": "Volver a {{page}}"
@@ -88,7 +93,7 @@
     "askLumen": "Preguntar a Lumen: «{{query}}»",
     "noResults": "No hay resultados para «{{query}}»",
     "hints": {
-      "select": "Seleccionar",
+      "select": "Elegir",
       "run": "Ejecutar",
       "close": "Cerrar"
     }
@@ -124,6 +129,7 @@
         "body": "Elige tu fuente de descarga preferida y comprueba el estado de Java y la asignación automática de memoria.",
         "javaTitle": "Entorno de ejecución de Java",
         "javaFound": "Se encontraron {{count}} entornos de Java (hasta Java {{major}}).",
+        "javaFound_one": "Se encontró {{count}} entorno de Java (hasta Java {{major}}).",
         "javaNone": "Aún no se ha detectado ningún Java local; Voxelight puede preparar automáticamente el entorno oficial correspondiente.",
         "redetect": "Volver a detectar",
         "memoryTitle": "Asignación de memoria",
@@ -413,7 +419,7 @@
     "contextInstance": "Instancia: {{name}}",
     "permission": {
       "readOnly": "Solo lectura",
-      "controlled": "Pregunta antes de cambiar",
+      "controlled": "Pide confirmación",
       "fullAccess": "Acceso completo"
     },
     "jumpToLatest": "Ir al más reciente",
@@ -555,8 +561,10 @@
       "logReason": "Analizando registros y diagnósticos de fallos de {{target}}.",
       "logPrompt": "Revisa el diagnóstico de fallos y los registros de errores recientes de {{target}}, resume la causa y recomienda los próximos pasos.",
       "askDownloads": "Pedir ayuda a Lumen",
-      "downloadsReason": "Investigando {{count}} tarea(s) de descarga fallida(s).",
-      "downloadsPrompt": "Tengo {{count}} tarea(s) de descarga fallida(s). Revisa mis tareas de descarga y la configuración de fuentes de descarga, explica por qué fallaron y sugiere si conviene reintentar o cambiar de fuente.",
+      "downloadsReason": "Investigando {{count}} tareas de descarga fallidas.",
+      "downloadsReason_one": "Investigando {{count}} tarea de descarga fallida.",
+      "downloadsPrompt": "Tengo {{count}} tareas de descarga fallidas. Revisa mis tareas de descarga y la configuración de fuentes de descarga, explica por qué fallaron y sugiere si conviene reintentar o cambiar de fuente.",
+      "downloadsPrompt_one": "Tengo {{count}} tarea de descarga fallida. Revisa mi tarea de descarga y la configuración de fuentes de descarga, explica por qué falló y sugiere si conviene reintentar o cambiar de fuente.",
       "askNetwork": "Pedir consejo sobre NAT a Lumen",
       "networkReason": "Revisando el NAT y la conectividad de conexión directa.",
       "networkPrompt": "Mi comprobación de red informó {{natType}} / conectividad directa restringida. Ejecuta o revisa mi comprobación de red y sugiere opciones prácticas para alojar o unirse a partidas multijugador en Minecraft."

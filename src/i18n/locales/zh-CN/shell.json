@@ -1,6 +1,7 @@
 {
   "instanceSwitcher": {
     "search": "搜索实例",
+    "listLabel": "实例",
     "manageFolders": "管理文件夹",
     "recent": "最近使用",
     "regular": "常规",
@@ -26,14 +27,18 @@
     "manage": "管理账号与皮肤"
   },
   "topbar": {
-    "search": "搜索",
+    "search": "搜索启动器",
     "searchHint": "搜索或运行命令",
     "currentInstance": "当前实例",
     "downloadsActive": "下载，{{count}} 个进行中",
     "downloadsAttention": "下载，{{count}} 项需要处理",
     "downloadsDone": "下载刚刚完成",
+    "downloadsIdle": "下载，当前没有进行中的任务",
     "account": "账号：{{name}}",
     "signInAgain": "重新登录"
+  },
+  "window": {
+    "close": "关闭窗口"
   },
   "layer": {
     "backTo": "返回{{page}}"

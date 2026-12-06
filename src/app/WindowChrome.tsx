@@ -74,7 +74,7 @@ export function WindowChrome({ children, cluster, inert }: { children?: ReactNod
             icon={maximized ? <Copy /> : <Maximize2 />}
             onClick={() => void toggleMaximize()}
           />
-          <IconButton size="sm" label={t("common:actions.close")} icon={<X />} onClick={() => void getLauncherWindow()?.close()} />
+          <IconButton size="sm" label={t("shell:window.close")} icon={<X />} onClick={() => void getLauncherWindow()?.close()} />
         </div>
       </div>
     </header>

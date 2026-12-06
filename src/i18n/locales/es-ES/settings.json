@@ -20,11 +20,11 @@
   "instanceSettings": "Ajustes de la instancia",
   "overrides": "Instancias con anulaciones",
   "noOverrides": "Todas las instancias usan los valores predeterminados.",
-  "manageInLibrary": "Gestionar en la biblioteca",
+  "manageInLibrary": "Gestionar",
   "fromInstance": "Desde {{name}}",
   "resetSection": "¿Restablecer {{section}} a los valores predeterminados?",
   "resetSectionDescription": "Los ajustes de esta sección vuelven a los valores predeterminados. Las demás secciones no cambian.",
-  "resetSectionLabel": "Restablecer sección",
+  "resetSectionLabel": "Restablecer",
   "fieldFallback": "Este campo",
   "validation": {
     "summary": "{{field}}: {{message}}",
@@ -74,7 +74,7 @@
       "colour": "Color de acento",
       "audio": "Audio",
       "wallpaper": "Fondo de pantalla",
-      "gameFolder": "Carpeta del juego",
+      "gameFolder": "Carpeta de juego",
       "instanceIsolation": "Aislamiento de instancias",
       "resolution": "Resolución de ventana",
       "javaPath": "Ruta de Java",
@@ -247,8 +247,8 @@
   },
   "gameDescription": "Valores de inicio predeterminados para instancias nuevas.",
   "game": {
-    "foldersInLibrary": "Las carpetas del juego se gestionan en la biblioteca",
-    "foldersInLibraryScope": "Las carpetas del juego se gestionan en la biblioteca; {{name}} anula estos valores predeterminados del launcher en sus propios ajustes.",
+    "foldersInLibrary": "Las carpetas de juego se gestionan en la biblioteca",
+    "foldersInLibraryScope": "Las carpetas de juego se gestionan en la biblioteca; {{name}} anula estos valores predeterminados del iniciador en sus propios ajustes.",
     "openLibrary": "Abrir biblioteca",
     "launchDefaults": "Valores de inicio",
     "isolationDescription": "Mantén mundos, mods y ajustes separados para cada versión del juego."
@@ -290,7 +290,7 @@
     "typefaceCredit": "MiSans de Xiaomi",
     "diagnostics": "Diagnóstico",
     "diagnosticsDescription": "Abre los registros locales del iniciador cuando necesites informar de un problema.",
-    "openLogs": "Abrir carpeta de registros"
+    "openLogs": "Abrir registros"
   },
   "proxy": {
     "title": "Proxy de red",
@@ -471,10 +471,10 @@
     "dialog": {
       "title": "Voxelight {{version}} está disponible",
       "versions": "Versión actual {{current}} → nueva versión {{latest}}",
-      "prerelease": "Prelanzamiento",
+      "prerelease": "Preliminar",
       "size": "Tamaño del instalador: {{size}}",
       "install": "Descargar e instalar",
-      "later": "Más tarde",
+      "later": "Luego",
       "viewOnWeb": "Ver en la web"
     },
     "notes": "Notas de la versión {{version}}",

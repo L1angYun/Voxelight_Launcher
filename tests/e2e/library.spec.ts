@@ -42,7 +42,7 @@ test("library keeps the 248 rail, 3 x 304 grid, 172 cards and opens the drawer",
   await expect(page.locator(".vx-detail-header .vx-instance-icon-image")).toHaveAttribute("src", fixtureInstanceIcon);
   await page.getByRole("tab", { name: "内容", exact: true }).click();
   await expect(page.getByText("此分类暂无资源", { exact: true })).toBeVisible();
-  await page.getByRole("tab", { name: "设置", exact: true }).click();
+  await page.getByRole("tab", { name: "实例设置", exact: true }).click();
   await expect(page.getByLabel("实例名称", { exact: true })).toHaveValue("合成测试世界");
 });
 

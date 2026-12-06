@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import { createLauncherI18n, resolveLocale, SUPPORTED_LOCALES } from "./index";
@@ -17,6 +17,34 @@ function localeKeys(path: string): string[] {
   visit(value);
   return keys.sort();
 }
+
+function localeEntries(path: string): Record<string, string> {
+  const value = JSON.parse(readFileSync(fileURLToPath(new URL(path, import.meta.url)), "utf8"));
+  const entries: Record<string, string> = {};
+  const visit = (node: unknown, prefix = "") => {
+    if (typeof node === "string") {
+      entries[prefix] = node;
+      return;
+    }
+    if (typeof node !== "object" || node === null || Array.isArray(node)) return;
+    for (const [key, child] of Object.entries(node)) visit(child, prefix ? `${prefix}.${key}` : key);
+  };
+  visit(value);
+  return entries;
+}
+
+function entriesFor(locale: string): Record<string, string> {
+  const directory = `./locales/${locale}`;
+  const namespaces = readdirSync(fileURLToPath(new URL(directory, import.meta.url))).filter((file) => file.endsWith(".json"));
+  return Object.fromEntries(namespaces.flatMap((file) => Object.entries(localeEntries(`${directory}/${file}`))
+    .map(([key, value]) => [`${file.slice(0, -5)}.${key}`, value] as const)));
+}
+
+function placeholders(value: string): string {
+  return [...value.matchAll(/\{\{[^}]+\}\}/g)].map((match) => match[0]).sort().join("|");
+}
+
+const pluralBase = (key: string) => key.replace(/_(?:zero|one|two|few|many|other)$/, "");
 
 describe("launcher i18n", () => {
   it("maps system and unsupported locales to supported languages", () => {
@@ -59,6 +87,73 @@ describe("launcher i18n", () => {
     const reference = localeKeys("./locales/en-US/common.json");
     for (const locale of SUPPORTED_LOCALES) {
       expect(localeKeys(`./locales/${locale}/common.json`), locale).toEqual(reference);
+    }
+  });
+
+  it("keeps placeholders intact in every locale and plural variant", () => {
+    const english = entriesFor("en-US");
+    const englishByBase = new Map<string, string>();
+    for (const [key, value] of Object.entries(english)) {
+      const base = pluralBase(key);
+      const previous = englishByBase.get(base);
+      if (previous === undefined || (!placeholders(previous) && placeholders(value))) englishByBase.set(base, value);
+    }
+    for (const locale of SUPPORTED_LOCALES) {
+      const translated = entriesFor(locale);
+      for (const [key, value] of Object.entries(translated)) {
+        const englishValue = english[key] ?? englishByBase.get(pluralBase(key));
+        expect(englishValue, `${locale}/${key}`).toBeDefined();
+        const referencePlaceholders = placeholders(englishValue!);
+        // English sometimes hardcodes the singular ("Clear 1 unfinished download?");
+        // a locale may still name the count there, so only exact sets are compared.
+        if (!referencePlaceholders) continue;
+        expect(placeholders(value), `${locale}/${key}`).toBe(referencePlaceholders);
+      }
+    }
+  });
+
+  it("keeps the accessible names of look-alike controls distinct", () => {
+    for (const locale of SUPPORTED_LOCALES) {
+      const shell = localeEntries(`./locales/${locale}/shell.json`);
+      const common = localeEntries(`./locales/${locale}/common.json`);
+      const settings = localeEntries(`./locales/${locale}/settings.json`);
+      expect(shell["topbar.search"], locale).toBeTruthy();
+      expect(shell["topbar.search"], locale).not.toBe(common["actions.search"]);
+      expect(shell["window.close"], locale).not.toBe(common["actions.close"]);
+      expect(shell["topbar.downloadsIdle"], locale).not.toBe(common["navigation.downloads"]);
+      expect(shell["instanceSwitcher.listLabel"], locale).not.toBe(shell["topbar.currentInstance"]);
+      expect(settings["instanceSettings"], locale).not.toBe(common["navigation.settings"]);
+    }
+  });
+
+  it("adds the singular and Russian plural forms the new count copy needs", () => {
+    const spanish = entriesFor("es-ES");
+    for (const base of [
+      "discover.alsoDeps",
+      "discover.installCount",
+      "downloads.activeCount",
+      "downloads.attentionCount",
+      "shell.tour.oobe.environment.javaFound",
+    ]) {
+      expect(spanish[`${base}_one`], base).toBeTruthy();
+    }
+    const russian = entriesFor("ru-RU");
+    for (const base of [
+      "discover.alsoDeps",
+      "discover.installCount",
+      "downloads.activeCount",
+      "downloads.attentionCount",
+      "downloads.historyCount",
+      "shell.topbar.downloadsActive",
+      "shell.topbar.downloadsAttention",
+      "shell.assistant.toolCount",
+      "shell.tour.oobe.environment.javaFound",
+      "library.workspace.updateAvailable",
+      "library.workspace.inheritanceCount",
+    ]) {
+      for (const suffix of ["one", "few", "many", "other"]) {
+        expect(russian[`${base}_${suffix}`], `${base}_${suffix}`).toBeTruthy();
+      }
     }
   });
 

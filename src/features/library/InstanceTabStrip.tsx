@@ -56,6 +56,7 @@ export function InstanceTabStrip({
             value: id,
             icon: <Icon size={ICON.md} aria-hidden="true" />,
             label: t(`library:${item.labelKey}`),
+            ariaLabel: id === "settings" ? t("settings:instanceSettings") : undefined,
           };
         })}
       />

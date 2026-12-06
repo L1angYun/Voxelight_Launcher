@@ -143,7 +143,7 @@ test("navigation, layer history, focus and command shortcuts", async ({ page }) 
     await page.keyboard.press("Escape");
     await expect(page.locator(".vx-command-palette[open]")).toHaveCount(0);
   }
-  const search = page.getByRole("button", { name: "Search", exact: true }).first();
+  const search = page.getByRole("button", { name: "Search launcher", exact: true }).first();
   await search.click();
   await expect(page.locator(".vx-command-palette__input")).toBeFocused();
   await page.keyboard.press("Escape");

@@ -1,6 +1,7 @@
 {
   "instanceSwitcher": {
     "search": "インスタンスを検索",
+    "listLabel": "インスタンス",
     "manageFolders": "フォルダーを管理",
     "recent": "最近使用",
     "regular": "通常",
@@ -26,14 +27,18 @@
     "manage": "アカウントとスキンを管理"
   },
   "topbar": {
-    "search": "検索",
+    "search": "ランチャーを検索",
     "searchHint": "検索またはコマンドを実行",
     "currentInstance": "現在のインスタンス",
     "downloadsActive": "ダウンロード、{{count}} 件進行中",
     "downloadsAttention": "ダウンロード、{{count}} 件要確認",
     "downloadsDone": "ダウンロードが完了しました",
+    "downloadsIdle": "ダウンロード、進行中のタスクはありません",
     "account": "アカウント：{{name}}",
     "signInAgain": "再ログイン"
+  },
+  "window": {
+    "close": "ウィンドウを閉じる"
   },
   "layer": {
     "backTo": "{{page}}に戻る"
@@ -155,7 +160,7 @@
         "body": "Voxelight の 5 つの目的地と 3 つのバー入口はこちらにまとまっています。この初回セットアップは F1 キーでいつでも開き直せます。"
       }
     },
-    "destinations": "5 つの目的地",
+    "destinations": "移動先",
     "barLayers": "バーのショートカット",
     "steps": {
       "home": {
@@ -466,7 +471,7 @@
       "update_instance_settings": "インスタンスの安全な実行設定を変更します。",
       "backup_instance": "停止中のインスタンスの検証済みバックアップを作成します。",
       "clone_instance": "停止中のインスタンスを新しい名前の新規インスタンスとして複製します。",
-      "change_instance_loader": "自動バックアップの後、停止中のインスタンスを別の MOD ローダーに切り替えます。",
+      "change_instance_loader": "自動バックアップの後、停止中のインスタンスを別の MODローダーに切り替えます。",
       "install_minecraft_version": "公式の Minecraft バージョンをダウンロードしてインストールします。",
       "install_modrinth_resource": "Modrinth の MOD、リソースパック、シェーダーを必須の依存関係とともにインストールします。",
       "launch_instance": "選択中のプレイヤーアカウントでインスタンスを起動します。",

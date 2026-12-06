@@ -1,14 +1,15 @@
 {
   "instanceSwitcher": {
-    "search": "搜尋執行個體",
+    "search": "搜尋實例",
+    "listLabel": "實例",
     "manageFolders": "管理資料夾",
     "recent": "最近使用",
     "regular": "一般",
     "lessUsed": "較少使用",
     "aprilFools": "愚人節",
     "problems": "有問題",
-    "noResults": "沒有符合的執行個體",
-    "empty": "此資料夾沒有執行個體",
+    "noResults": "沒有符合的實例",
+    "empty": "此資料夾沒有實例",
     "viewDetails": "查看詳細資料",
     "wait": "請等待準備完成"
   },
@@ -16,24 +17,28 @@
     "openDownloads": "開啟下載頁面",
     "attention": "需要處理",
     "done": "已完成",
-    "empty": "沒有下載工作",
+    "empty": "目前沒有下載任務",
     "pauseAll": "全部暫停",
     "open": "開啟",
     "taskStatus": "{{name}}：{{status}}"
   },
   "accountPopover": {
     "otherAccounts": "其他帳號",
-    "manage": "管理帳號與外觀"
+    "manage": "管理帳號與造型"
   },
   "topbar": {
-    "search": "搜尋",
+    "search": "搜尋啟動器",
     "searchHint": "搜尋或執行指令",
     "currentInstance": "目前實例",
     "downloadsActive": "下載，{{count}} 個進行中",
     "downloadsAttention": "下載，{{count}} 項需要處理",
     "downloadsDone": "下載剛剛完成",
+    "downloadsIdle": "下載，目前沒有進行中的任務",
     "account": "帳號：{{name}}",
     "signInAgain": "重新登入"
+  },
+  "window": {
+    "close": "關閉視窗"
   },
   "layer": {
     "backTo": "返回{{page}}"
@@ -51,7 +56,7 @@
     "groups": {
       "navigation": "導覽",
       "general": "一般",
-      "layers": "分層頁面"
+      "layers": "浮層頁面"
     },
     "actions": {
       "goTo": "前往{{page}}",
@@ -144,7 +149,7 @@
       },
       "lumen": {
         "title": "認識你的選用助手 Lumen",
-        "body": "Lumen 是 Voxelight 的選用 AI 助手，可以協助你了解當機、下載和執行個體問題；不設定它也完全不影響遊戲。",
+        "body": "Lumen 是 Voxelight 的選用 AI 助手，可以協助你了解當機、下載和實例問題；不設定它也完全不影響遊戲。",
         "ownKey": "你需要自備 AI 服務商的 API Key。",
         "readOnly": "預設以唯讀方式執行，未經你允許不會變更任何內容。",
         "asksFirst": "每次變更前都會先詢問你。",
@@ -152,10 +157,10 @@
       },
       "ready": {
         "title": "一切準備就緒",
-        "body": "這裡是 Voxelight 的五個目的地和三個頂欄入口；隨時可按 F1 再次開啟此引導。"
+        "body": "這裡是 Voxelight 的五個頁面和三個頂欄入口；隨時可按 F1 再次開啟此引導。"
       }
     },
-    "destinations": "五個目的地",
+    "destinations": "五個頁面",
     "barLayers": "頂欄入口",
     "steps": {
       "home": {
@@ -168,7 +173,7 @@
         "body": "尋找模組、整合包等更多內容。"
       },
       "multiplayer": {
-        "body": "伺服器、區域網路世界和網路檢測。"
+        "body": "伺服器、區域網路世界和網路檢查。"
       },
       "settings": {
         "body": "調整 Java、記憶體與外觀。"
@@ -180,7 +185,7 @@
         "body": "檢視下載進度與歷史記錄。"
       },
       "accounts": {
-        "body": "帳號、外觀和造型工坊。"
+        "body": "帳號、造型和造型工坊。"
       }
     }
   },
@@ -469,7 +474,7 @@
       "change_instance_loader": "自動備份後，將已停止的實例切換到其他模組載入器。",
       "install_minecraft_version": "下載並安裝官方 Minecraft 版本。",
       "install_modrinth_resource": "安裝 Modrinth 模組、資源包或光影包及其必要的前置資源。",
-      "launch_instance": "使用目前選取的玩家帳戶啟動實例。",
+      "launch_instance": "使用目前選取的玩家帳號啟動實例。",
       "stop_running_game": "要求由 Voxelight 管理的執行中遊戲正常結束。",
       "retry_failed_downloads": "將可重試的失敗下載加入重試佇列。",
       "clear_unfinished_downloads": "清除失敗和已取消的下載記錄以及未使用的部分檔案。",

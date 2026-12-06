@@ -594,7 +594,7 @@ export function LauncherImportDialog({
       title={t("library:launcherSources.title")}
       description={t("library:launcherSources.description")}
       className="vx-launcher-import-dialog"
-      closeLabel={t("common:actions.close")}
+      closeLabel={t("common:a11y.closeDialog")}
       footer={result ? (
         <Button variant="primary" onClick={() => onOpenChange(false)}>{t("common:actions.close")}</Button>
       ) : selected ? (

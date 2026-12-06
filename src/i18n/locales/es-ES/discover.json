@@ -9,7 +9,7 @@
   "openSettings": "Abrir ajustes",
   "openProxySettings": "Abrir ajustes del proxy",
   "openDownloadSettings": "Abrir ajustes de descargas",
-  "railLabel": "Filtros de Explorar",
+  "railLabel": "Filtros de búsqueda",
   "filterTitle": "Filtros",
   "typeLabel": "Tipo de contenido",
   "type": {
@@ -20,10 +20,10 @@
   },
   "installTo": "Instalar en",
   "chooseWhenInstalling": "Elegir al instalar",
-  "matchInstance": "Coincidir con esta instancia",
+  "matchInstance": "Igualar a esta instancia",
   "anyVersion": "Cualquier versión del juego",
   "anyLoader": "Cualquier cargador",
-  "clearFilters": "Borrar filtros",
+  "clearFilters": "Quitar filtros",
   "versionDirectory": "Versión seleccionada",
   "details": "Ver detalles",
   "install": "Instalar",
@@ -47,7 +47,7 @@
   "versions": "Versiones compatibles",
   "noVersions": "No hay versiones compatibles para la instancia actual",
   "showMore": "Mostrar más",
-  "showLess": "Mostrar menos",
+  "showLess": "Ver menos",
   "sortLabel": "Ordenar por",
   "sort": {
     "relevance": "Relevancia",
@@ -90,7 +90,9 @@
   },
   "external": "Abrir la página del proyecto",
   "installCount": "Instalar {{count}} proyectos",
+  "installCount_one": "Instalar {{count}} proyecto",
   "alsoDeps": "También instala {{count}} dependencias obligatorias",
+  "alsoDeps_one": "También instala {{count}} dependencia obligatoria",
   "installTarget": {
     "newInstance": "Nueva instancia",
     "title": "Elegir ubicación de instalación para {{title}}",
@@ -141,18 +143,20 @@
   },
   "notice": {
     "resourceInstalled": "Recurso instalado.",
-    "resourceInstalledWithDependencies": "Recurso instalado ({{count}} dependencias obligatorias verificadas, {{changed}} añadidas o actualizadas).",
+    "resourceInstalledWithDependencies": "Recurso instalado ({{count}} dependencias obligatorias verificadas; cambios en recursos: {{changed}}).",
+    "resourceInstalledWithDependencies_one": "Recurso instalado ({{count}} dependencia obligatoria verificada; cambios en recursos: {{changed}}).",
     "resourceAlreadyInstalled": "Este recurso y sus dependencias obligatorias ya están en la versión seleccionada.",
     "instanceInstalled": "Instancia instalada.",
     "resourceInstalledNew": "Recurso instalado en la instancia nueva.",
-    "resourceInstalledNewWithDependencies": "Recurso instalado en la instancia nueva ({{count}} dependencias obligatorias verificadas, {{changed}} añadidas o actualizadas)."
+    "resourceInstalledNewWithDependencies": "Recurso instalado en la instancia nueva ({{count}} dependencias obligatorias verificadas; cambios en recursos: {{changed}}).",
+    "resourceInstalledNewWithDependencies_one": "Recurso instalado en la instancia nueva ({{count}} dependencia obligatoria verificada; cambios en recursos: {{changed}})."
   },
   "importCurseforgeZip": "Importar un ZIP de CurseForge en su lugar",
   "curseforgeZipRequired": "Elige un archivo ZIP de modpack de CurseForge.",
   "versionDirectoryTarget": "Versión seleccionada ({{version}})",
   "modpackDestination": {
     "title": "Se instala como una instancia nueva",
-    "note": "Un modpack trae su propia versión del juego, cargador y mods, así que no se instala en una instancia existente. Eliges la carpeta del juego al instalarlo."
+    "note": "Un modpack trae su propia versión del juego, cargador y mods, así que no se instala en una instancia existente. Eliges la carpeta de juego al instalarlo."
   },
   "browsingFor": "Explorando contenido para {{name}}",
   "backTo": "Volver a {{name}}",

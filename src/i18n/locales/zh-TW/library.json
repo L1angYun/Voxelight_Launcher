@@ -141,7 +141,7 @@
     "history": "更新歷史",
     "noResources":  "此分類尚無資源",
     "noResourcesDescription":  "匯入本機檔案，或前往探索頁面尋找內容。",
-    "vanillaModsHint":  "原版執行個體不會載入模組；更換載入器後才能使用。",
+    "vanillaModsHint":  "原版實例不會載入模組；更換載入器後才能使用。",
     "enabled":  "已啟用",
     "disabled":  "已停用",
     "resourceSearch":  "搜尋檔案",
@@ -217,7 +217,7 @@
     "versionMode":  "版本與載入器",
     "importMode":  "匯入整合包",
     "createDescription":  "下載並驗證檔案，建立獨立的遊戲環境。",
-    "importDescription":  "從整合包檔案建立執行個體，名稱預設取自整合包。",
+    "importDescription":  "從整合包檔案建立實例，名稱預設取自整合包。",
     "createNameHint":  "將用作資料夾名稱",
     "createFolderSwitches":  "建立後會切換到遊戲資料夾 {{name}}。",
     "createDropHere":  "將 .mrpack 或 .zip 拖到此處",
@@ -225,7 +225,7 @@
     "createFileReady":  "可以匯入",
     "createStatus":  "狀態",
     "createAdvanced":  "進階",
-    "createModpackNote":  "整合包一律建立為新執行個體。",
+    "createModpackNote":  "整合包一律建立為新實例。",
     "createVanillaHint":  "原版不載入模組。",
     "createLoaderHint":  "載入器版本需要與所選遊戲版本相符。",
     "createLoaderPending":  "正在載入載入器版本…",
@@ -448,7 +448,7 @@
     "preflight":  {
                       "title":  "啟動預檢",
                       "files":  "實例檔案",
-                      "account":  "玩家帳戶",
+                      "account":  "玩家帳號",
                       "java":  "Java 執行環境",
                       "memory":  "記憶體配置",
                       "ready":  "已就緒",
@@ -492,7 +492,7 @@
                    "modpackFile":  "匯入整合包檔案…",
                    "launcher":  "從其他啟動器匯入…",
                    "addFolder":  "新增遊戲資料夾…",
-                   "server":  "匯入伺服端資料夾…"
+                   "server":  "匯入伺服器資料夾…"
                },
     "views":  {
                   "label":  "檢視",
@@ -560,7 +560,7 @@
     "recycleTitle":  "將 {{count}} 個實例移到資源回收筒？",
     "play":  "啟動",
     "stop":  "停止",
-    "logs":  "記錄",
+    "logs":  "日誌",
     "show":  "查看",
     "preparing":  "正在準備",
     "startingStrip":  "{{name}} 正在準備",

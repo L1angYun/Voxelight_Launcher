@@ -2,7 +2,7 @@
   "title": "プレイ",
   "emptyTitle": "インスタンスがありません",
   "emptyBody": "インスタンスを作成してプレイを始めるか、既存のゲームをインポートしてください。",
-  "emptyFolder": "このゲームフォルダは空です",
+  "emptyFolder": "このゲームフォルダーは空です",
   "nothingWillLaunch": "インスタンスを作成するまでゲームは起動しません。",
   "createInstance": "インスタンスを作成",
   "importPack": "MODパックをインポート",

@@ -3,6 +3,7 @@
   "active": "Activas",
   "history": "Historial",
   "activeCount": "{{count}} activas",
+  "activeCount_one": "{{count}} activa",
   "historyCount": "{{count}} en historial",
   "taskTitle": "{{kind}}: {{target}}",
   "interruptedDescription": "El iniciador se cerró antes de completar esta tarea. Reintenta para reutilizar los archivos verificados.",
@@ -106,10 +107,11 @@
       "alreadyRetried": "Esta tarea ya se reintentó. Usa la tarea más reciente."
     }
   },
-  "summary": "{{active}} activas, {{attention}} requieren atención",
+  "summary": "Activas: {{active}}; requieren atención: {{attention}}",
   "pauseAll": "Pausar todo",
-  "attention": "Requieren atención",
+  "attention": "Atención",
   "attentionCount": "{{count}} requieren atención",
+  "attentionCount_one": "{{count}} requiere atención",
   "details": "Detalles",
   "queueError": "No se pudo leer la cola de descargas. Vuelve a intentarlo en un momento.",
   "totalSpeed": "Velocidad total {{rate}}/s",

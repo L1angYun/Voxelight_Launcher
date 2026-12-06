@@ -154,7 +154,7 @@ test("picker keyboard exploration, cancellation, Tab and outside click keep focu
   const popup = page.locator(".vx-instance-switcher-popup");
   await expect(trigger).toHaveAccessibleName(/Christopher/);
   await trigger.click();
-  const menu = page.getByRole("listbox", { name: "Current instance", exact: true });
+  const menu = page.getByRole("listbox", { name: "Instances", exact: true });
   const search = page.getByRole("searchbox", { name: "Search instances", exact: true });
   await expect(search).toBeFocused();
   await search.fill("j");

@@ -228,7 +228,7 @@ export function InstanceSwitcher({
     options[index]?.focus();
   }
 
-  return <LauncherPopover layer={layer} className="vx-instance-switcher-popup" label={t("shell:topbar.currentInstance")} initialFocus={searchRef}>
+  return <LauncherPopover layer={layer} className="vx-instance-switcher-popup" label={t("home:switchInstance")} initialFocus={searchRef}>
     <div className="vx-instance-switcher__search">
       <SearchField ref={searchRef} value={query} onChange={setQuery}
         label={t("shell:instanceSwitcher.search")} placeholder={t("shell:instanceSwitcher.search")}
@@ -237,7 +237,7 @@ export function InstanceSwitcher({
     <div className="vx-launcher-popover__body">
       <SectionHeading as="h2" variant="overline" title={folderName}
         actions={<Button size="sm" variant="ghost" onClick={() => finish(onManageFolders)}>{t("shell:instanceSwitcher.manageFolders")}</Button>} />
-      {sections.length ? <div id={listId} role="listbox" aria-label={t("shell:topbar.currentInstance")} onKeyDown={move}>
+      {sections.length ? <div id={listId} role="listbox" aria-label={t("shell:instanceSwitcher.listLabel")} onKeyDown={move}>
         {sections.map((section, index) => <div className="vx-instance-switcher__group" key={section.name}
           role="group" aria-labelledby={`${listId}-group-${index}`}>
           <SectionHeading as="div" variant="overline" id={`${listId}-group-${index}`} title={section.name} />

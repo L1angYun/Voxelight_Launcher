@@ -103,7 +103,7 @@ test("search, ArrowDown, and Enter change the current instance without leaving D
   await boot(page);
   const opener = page.locator(instance);
   await opener.click();
-  const popup = page.getByRole("dialog", { name: "Current instance" });
+  const popup = page.getByRole("dialog", { name: "Switch instance" });
   const search = popup.getByRole("searchbox");
   await expect(search).toBeFocused();
   await expect(popup.getByText("Recent", { exact: true })).toBeVisible();
