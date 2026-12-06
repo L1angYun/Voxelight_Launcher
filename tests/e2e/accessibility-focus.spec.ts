@@ -136,13 +136,21 @@ type CapturedImage = { width: number; height: number; pixels: Uint8Array };
 /**
  * The field ring's own pixels: every column fully inside the band from the
  * inner edge to the end of the spread, on the straight left and right runs
- * between the rounded corners. A pixel the cursor halo painted is read from
+ * between the rounded corners (or, for a pill control with no straight run, at
+ * its solid horizontal tangent). A pixel the cursor halo painted is read from
  * the halo-hidden reference, so only the CSS ring is measured.
  */
 function paintedRingBand(image: CapturedImage, bounds: Bounds, ring: RingBand, foreground: readonly number[],
   haloPaint: CapturedImage, referenceImage: CapturedImage) {
   const span = (from: number, to: number) => Array.from({ length: Math.max(0, Math.floor(to) - Math.ceil(from)) }, (_, i) => Math.ceil(from) + i);
-  const rows = span(bounds.top + ring.radius, bounds.bottom - ring.radius);
+  // L-23 gives every menu-opening select the pill role. A pill of height h has
+  // radius h / 2, so there is no vertical straight run between its corners; the
+  // ring is still solid at the horizontal tangent through the vertical centre.
+  // Clamp the declared radius (pill tokens resolve to 999px) and use that one
+  // centre row when the straight band is empty.
+  const radius = Math.min(ring.radius, (bounds.bottom - bounds.top) / 2);
+  const rows = span(bounds.top + radius, bounds.bottom - radius);
+  if (!rows.length) rows.push(Math.round((bounds.top + bounds.bottom) / 2));
   return [{ side: "left", xs: span(bounds.left - ring.outer, bounds.left + ring.inner) },
     { side: "right", xs: span(bounds.right - ring.inner, bounds.right + ring.outer) }].map(({ side, xs }) => {
     const columns = xs.map(x => {

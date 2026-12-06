@@ -101,7 +101,7 @@ for (const theme of ["dark", "light"] as const) {
       await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
       const trigger = page.locator("[data-home-picker]");
       await trigger.click();
-      const menu = page.getByRole("listbox", { name: "当前实例", exact: true });
+      const menu = page.getByRole("listbox", { name: "实例", exact: true });
       await expect(menu).toBeVisible();
       const popover = page.locator(".vx-instance-switcher-popup");
       const material = popover.locator(":scope > .vx-launcher-popover__surface");
@@ -232,7 +232,7 @@ test("picker long instance collections scroll within the menu and expose the las
   await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
   const trigger = page.locator("[data-home-picker]");
   await trigger.click();
-  const menu = page.getByRole("listbox", { name: "当前实例", exact: true });
+  const menu = page.getByRole("listbox", { name: "实例", exact: true });
   await expect(menu).toBeVisible();
   const body = page.locator(".vx-instance-switcher-popup .vx-launcher-popover__body");
   expect(await body.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true);

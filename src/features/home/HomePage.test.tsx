@@ -394,6 +394,13 @@ describe("HomePage stage", () => {
     expect(document.activeElement).toBe(pickerButton());
   });
 
+  it("holds the title's return until the picker's slow exit has faded", () => {
+    // The switcher surface leaves on --ease-exit; the title must not become
+    // legible under the still-opaque menu (S2 review).
+    expect(homeStyles).toContain('.vx-home__identity[data-picker-open="false"]');
+    expect(homeStyles).toContain("transition-delay: calc(var(--duration-exit) * .75)");
+  });
+
   it("closes the switcher on an outside pointer and on a second trigger press", async () => {
     await render();
     await openPicker();
