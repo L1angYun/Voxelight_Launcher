@@ -24,8 +24,12 @@
   /* Feature-local contrast solves. The C capsule's white label needs a slightly
      deeper accent than the base fill in the light theme (base measures 4.47:1);
      the dock metadata reads on the dark glass with the primary ink (secondary
-     measures 4.2:1 at 1440). Both remain the shared accent/text tokens. */
+     measures 4.2:1 at 1440). All keep the shared token palette. */
   --home-capsule-tint: var(--accent);
+  /* The running capsule keeps C's tinted glass, but the dark neutral backing
+     sits one step below the hover fill so the danger Stop label clears 4.5:1
+     over the composite (the old 9% white hover measured 4.44:1). */
+  --home-capsule-running-backing: var(--surface-control-hover);
   --home-meta-ink: var(--text-secondary);
   position: relative;
   height: calc(100dvh - var(--shell-height, 82px));
@@ -33,7 +37,10 @@
   color: var(--text-primary);
 }
 [data-theme="light"] .vx-home { --home-capsule-tint: var(--accent-hover); }
-[data-theme="dark"] .vx-home { --home-meta-ink: var(--text-primary); }
+[data-theme="dark"] .vx-home {
+  --home-capsule-running-backing: var(--surface-control);
+  --home-meta-ink: var(--text-primary);
+}
 .vx-home__layout {
   position: relative;
   display: grid;
@@ -62,6 +69,10 @@
   transition: opacity var(--duration-exit) var(--ease-out);
 }
 .vx-home__identity[data-picker-open="true"] { opacity: 0; }
+/* The switcher leaves on --ease-exit (slow at first). Hold the title's return
+   just long enough that it cannot become legible under the still-opaque menu;
+   opening keeps the immediate hide. */
+.vx-home__identity[data-picker-open="false"] { transition-delay: calc(var(--duration-exit) * .75); }
 /* DL-09 #4: the full-height scrim is gone. A local ellipse keeps the display
    title readable where the world is brightest; nothing else is dimmed. */
 .vx-home__identity::before {
@@ -312,7 +323,7 @@
 }
 .vx-launch-console__tint--track { background: var(--surface-control); }
 .vx-launch-console__tint--running {
-  background: linear-gradient(var(--accent-soft), var(--accent-soft)), var(--surface-control-hover);
+  background: linear-gradient(var(--accent-soft), var(--accent-soft)), var(--home-capsule-running-backing);
 }
 .vx-launch-console__tint--legacy { background: var(--surface-card); }
 .vx-launch-console__tint--blocked { background: var(--fill-selected); }

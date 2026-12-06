@@ -328,10 +328,14 @@ describe("capsule and dock contrast", () => {
   it("keeps the light capsule on a deeper accent token and the dark metadata on primary ink", () => {
     const base = declarations(".vx-home");
     expect(base["--home-capsule-tint"]).toBe("var(--accent)");
+    expect(base["--home-capsule-running-backing"]).toBe("var(--surface-control-hover)");
     expect(base["--home-meta-ink"]).toBe("var(--text-secondary)");
     expect(declarations('[data-theme="light"] .vx-home')["--home-capsule-tint"]).toBe("var(--accent-hover)");
+    expect(declarations('[data-theme="dark"] .vx-home')["--home-capsule-running-backing"]).toBe("var(--surface-control)");
     expect(declarations('[data-theme="dark"] .vx-home')["--home-meta-ink"]).toBe("var(--text-primary)");
     expect(declarations(".vx-home__meta").color).toBe("var(--home-meta-ink, var(--text-secondary))");
+    expect(declarations(".vx-launch-console__tint--running").background)
+      .toBe("linear-gradient(var(--accent-soft), var(--accent-soft)), var(--home-capsule-running-backing)");
   });
 
   it("paints the C tint from that feature-local property", async () => {

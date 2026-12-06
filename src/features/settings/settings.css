@@ -305,6 +305,7 @@
   margin: 0;
   color: var(--text-secondary);
   font: var(--type-body);
+  overflow-wrap: anywhere;
 }
 
 /* The Assistant header carries the Lumen status and its one action. The reset
@@ -373,6 +374,9 @@
   margin: 0;
   color: var(--text-secondary);
   font: var(--type-body);
+  /* The 200% pseudo-locale appends one unbroken marker run to every string;
+     without a break opportunity it escapes the reading column at 1050. */
+  overflow-wrap: anywhere;
 }
 
 /* The first group continues the section header; no second rule under it. */
@@ -874,6 +878,9 @@
   margin: 0;
   color: var(--text-secondary);
   font: var(--type-meta);
+  /* Nested in the grid well: an unbroken pseudo run would set the well's
+     automatic minimum size and push the whole group past 1050. */
+  overflow-wrap: anywhere;
 }
 
 /* Only the row gap: the group grid keeps the shared column gap. */

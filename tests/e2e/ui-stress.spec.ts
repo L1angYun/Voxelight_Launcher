@@ -136,6 +136,8 @@ test("200% pseudo-locale and schema-backed worst-case data stay usable at every 
     }
   }
   await navigate(page, "home");
+  // Home mounts its stage after the page swap; wait for the launch capsule before measuring it.
+  await expect(page.locator("[data-launch-primary]")).toBeVisible();
   const overlap = await page.evaluate(() => {
     const launch = document.querySelector("[data-launch-primary]")!.getBoundingClientRect();
     const controls = document.querySelector(".vx-window-chrome__controls")!.getBoundingClientRect();

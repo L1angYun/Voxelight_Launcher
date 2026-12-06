@@ -15,7 +15,7 @@ test.afterEach(async ({ page, browser }, info) => {
   const commandLine = await session.send("Browser.getBrowserCommandLine");
   await session.detach();
   const runtime = await page.evaluate(() => {
-    const world = document.querySelector<HTMLElement>(".world-scene"), canvas = world?.querySelector("canvas");
+    const world = document.querySelector<HTMLElement>(".world-scene"), canvas = world?.querySelector<HTMLCanvasElement>(".world-scene__canvas");
     const gl = canvas?.getContext("webgl2"), debug = gl?.getExtension("WEBGL_debug_renderer_info");
     return { renderer: debug ? String(gl!.getParameter(debug.UNMASKED_RENDERER_WEBGL)) : null,
       world: { ...world?.dataset }, appearance: { ...document.documentElement.dataset } };
@@ -212,6 +212,8 @@ test("supplement: dark 1920 by 1080 home keeps the launch console and character 
   await expect(page.locator("button[data-launch-primary]")).toBeInViewport();
   await expect(page.locator(".vx-home__feet")).toBeAttached();
   await expect(page.locator('.vx-character-canvas[data-character-state="ready"]')).toBeVisible();
-  await expect(page.locator(".world-scene canvas")).toBeVisible();
+  // L-21's decorative wordmark canvas keeps painting its tail for up to 320 ms
+  // after the launch-ready flag; it is not the WorldScene renderer.
+  await expect(page.locator(".world-scene__canvas")).toBeVisible();
   await page.screenshot({ path: info.outputPath("dark-1920-home.png") });
 });

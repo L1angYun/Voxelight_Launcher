@@ -910,6 +910,13 @@ describe("settings layout styles", () => {
     expect(source).toContain(".vx-settings-system-accent { display: inline-flex; align-items: center; gap: var(--space-2); min-width: 0; color: var(--text-tertiary); font: var(--type-meta); overflow-wrap: anywhere; }");
   });
 
+  it("wraps long pseudo-locale copy inside the reading column", () => {
+    const source = css();
+    expect(source).toMatch(/\.vx-settings-section > header p \{[^}]*overflow-wrap: anywhere;/);
+    expect(source).toMatch(/\.vx-settings-group > p \{[^}]*overflow-wrap: anywhere;/);
+    expect(source).toMatch(/\.vx-settings-reset-well__body p \{[^}]*overflow-wrap: anywhere;/);
+  });
+
   it("gives invalid inputs a red edge and the field error line the meta danger type", () => {
     const controls = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../../design/controls.css"), "utf8")
       .replace(/\s+/g, " ");

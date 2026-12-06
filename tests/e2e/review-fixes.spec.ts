@@ -113,7 +113,7 @@ test("review B: a returned-home picker hides the title and restores it on every 
   await expect(identity).toHaveCSS("opacity", "1");
   for (const close of ["escape", "outside", "select"] as const) {
     await picker.click();
-    await expect(page.getByRole("listbox", { name: "当前实例", exact: true })).toBeVisible();
+    await expect(page.getByRole("listbox", { name: "实例", exact: true })).toBeVisible();
     await expect(surface).toHaveCSS("opacity", "1");
     await expect.soft(identity).toHaveCSS("opacity", "0");
     const title = await identity.boundingBox(), surfaceBox = await surface.boundingBox(), trigger = await picker.boundingBox();
