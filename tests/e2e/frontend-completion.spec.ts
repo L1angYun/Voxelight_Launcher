@@ -207,16 +207,21 @@ test(`completion: create tabs preserve native focus order, compact height and ov
   const tabs = dialog.getByRole("tab");
   await tabs.first().focus();
   await page.keyboard.press("Tab");
-  await expect(dialog.getByRole("group").first().getByRole("button").first()).toBeFocused();
+  // Beta.5 §3.4 tab order: mode tabs → folder → name. With one read-only folder
+  // row, Tab from the active mode tab lands on the instance-name field.
+  await expect(dialog.locator('[id$="-create-instance-name"]')).toBeFocused();
   await tabs.first().focus();
   await page.keyboard.press("ArrowRight");
   await expect(tabs.nth(1)).toBeFocused();
   await expect(tabs.nth(1)).toHaveAttribute("aria-selected", "true");
   const imported = await dialog.boundingBox();
-  expect(imported!.height).toBeLessThan(before!.height - 80);
-  expect(imported!.y).toBeGreaterThan(before!.y);
+  // The beta.5 dialog keeps its 800 × 640 shell across modes; the tab swaps the
+  // right column's content instead of shrinking the dialog.
+  expect(Math.abs(imported!.height - before!.height)).toBeLessThanOrEqual(1);
+  expect(Math.abs(imported!.y - before!.y)).toBeLessThanOrEqual(1);
+  await expect(dialog.locator(".vx-create-drop")).toBeVisible();
   await page.keyboard.press("Home");
-  await dialog.getByRole("button", { name: "Fabric", exact: true }).click();
+  await dialog.getByRole("radio", { name: "Fabric", exact: true }).click();
   const loaderVersion = dialog.getByRole("combobox", { name: "加载器版本", exact: true });
   await expect(loaderVersion).toBeEnabled();
   // The version list already sizes the dialog to the window, so the loader's

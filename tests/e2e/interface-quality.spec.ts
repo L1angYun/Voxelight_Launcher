@@ -334,8 +334,17 @@ nativeTest("R2-27 create-dialog segmented tracks fit their actual option content
     return { width: bounds.width, contentWidth, insets, fill: element.getAttribute("data-fill") };
   }));
   await evidence(page, info, "create-tracks", tracks);
-  expect(tracks).toHaveLength(3);
-  for (const track of tracks) { expect(track.fill).toBe("false"); expect(Math.abs(track.width - track.contentWidth - track.insets)).toBeLessThanOrEqual(1); }
+  // Beta.5 §3.4 has two segmented controls: the create-mode tabs fill the left
+  // column, while the version-type toggle stays exactly as wide as its options.
+  expect(tracks).toHaveLength(2);
+  const left = await dialog.locator(".vx-create-column--left").boundingBox();
+  const [modes, categories] = tracks;
+  expect(modes.fill, "the create-mode tabs fill their column").toBe("true");
+  expect(Math.abs(modes.width - left!.width)).toBeLessThanOrEqual(1);
+  expect(categories.fill).toBe("false");
+  for (const track of tracks.filter(track => track.fill !== "true")) {
+    expect(Math.abs(track.width - track.contentWidth - track.insets)).toBeLessThanOrEqual(1);
+  }
 });
 
 nativeTest("R2-16/21 small counts use meta typography and resource titles keep whole-pixel line spacing", async ({ page }, info) => {
