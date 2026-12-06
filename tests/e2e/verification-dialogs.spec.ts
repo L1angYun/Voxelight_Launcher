@@ -171,8 +171,8 @@ for (const theme of ["dark", "light"] as const) for (const width of [1050, 1440]
     await page.keyboard.press("Enter");
     await expect(choice).toBeDisabled();
     const disabled = await choice.evaluate(element => {
-      // The tertiary colour of the row's own surface: frosted overlays lift it for legibility.
-      const probe = document.createElement("span"); probe.style.color = "var(--text-tertiary)"; (element.closest("dialog") ?? document.body).append(probe);
+      // L-23: disabled text takes the --text-disabled token of the row's own surface.
+      const probe = document.createElement("span"); probe.style.color = "var(--text-disabled)"; (element.closest("dialog") ?? document.body).append(probe);
       const token = getComputedStyle(probe).color; probe.remove();
       const css = getComputedStyle(element);
       return { color: css.color, token, cursor: css.cursor, opacity: css.opacity };
@@ -180,7 +180,7 @@ for (const theme of ["dark", "light"] as const) for (const width of [1050, 1440]
     await writeFile(info.outputPath("authlib-disabled.json"), JSON.stringify({ beforeColor: focus.color, ...disabled }, null, 2));
     await page.screenshot({ path: info.outputPath("authlib-disabled.png"), scale: "css" });
     expect.soft(disabled.color).toBe(disabled.token); expect.soft(disabled.color).not.toBe(focus.color);
-    // DL-05 state ladder: a disabled row turns to the tertiary text colour; it is never faded.
+    // DL-05 state ladder: a disabled row turns to the disabled text colour (L-23); it is never faded.
     expect.soft(disabled.opacity).toBe("1");
     expect.soft(disabled.cursor).toBe("not-allowed");
     await choice.evaluate(element => (element as HTMLButtonElement).click());
