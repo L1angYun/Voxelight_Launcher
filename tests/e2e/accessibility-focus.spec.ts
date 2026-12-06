@@ -390,8 +390,10 @@ for (const mode of ["full", "lite", "reduced"] as const) {
     await page.locator('.vx-floating-nav [data-page="library"]').click();
     await expect(page.locator('[data-page-stage="library"]')).toHaveCSS("opacity", "1");
     // L-05: the Library toolbar search is the shared SearchField primitive.
-    const libraryTabs = await tabTo(page, page.locator(".vx-library-page .vx-search-field__input"), { info, path: `library-${mode}` });
-    const library = await inspectFocus(page, page.locator(".vx-library-page .vx-search-field"), "field", `focus-library-light-${mode}`, info);
+    // L-07 also mounts the closed create dialog inside the Library page, and its
+    // version search is the same SearchField; the toolbar owns the page search.
+    const libraryTabs = await tabTo(page, page.locator(".vx-library-commandbar .vx-search-field__input"), { info, path: `library-${mode}` });
+    const library = await inspectFocus(page, page.locator(".vx-library-commandbar .vx-search-field"), "field", `focus-library-light-${mode}`, info);
     const extraTabs = [], contracts = [];
     for (const [id, selected] of [["fixture-world", true], ["fixture-world-002", false]] as const) {
       const card = page.locator(`.vx-instance-card[data-instance-id="${id}"]`);

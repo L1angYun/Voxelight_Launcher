@@ -55,7 +55,9 @@
   outline-offset: var(--focus-ring-offset-inset);
   transition: background-color var(--duration-fast) var(--ease-out);
 }
-.vx-instance-switcher__option:is(:hover, :focus-visible) { background: var(--fill-hover); }
+/* §1.2 selection ladder: the chosen row keeps its fill plus the Check on hover. */
+.vx-instance-switcher__option[aria-selected="true"] { background: var(--fill-selected); }
+.vx-instance-switcher__option:not([aria-selected="true"]):is(:hover, :focus-visible) { background: var(--fill-hover); }
 .vx-instance-switcher__option .vx-list-row {
   min-block-size: 48px;
   padding-block: var(--space-1);

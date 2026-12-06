@@ -247,7 +247,8 @@ test("completion: nested install feedback stays above the top dialog and closing
   await drawer.locator(".vx-dialog__footer").getByRole("button", { name: /^安装/ }).click();
   const create = page.locator(".vx-create-dialog[open]");
   await expect(create).toBeVisible();
-  await create.locator(".vx-dialog__footer").getByRole("button").click();
+  // L-07: Cancel and the primary share the footer; submit the primary.
+  await create.locator(".vx-dialog__footer").locator(".vx-button--primary").click();
   // The install goes on in the background: the dialog closes at once, and the failure
   // surfaces above the drawer that is still open.
   await expect(page.locator(".vx-create-dialog[open]")).toHaveCount(0);
