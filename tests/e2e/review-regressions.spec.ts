@@ -55,8 +55,10 @@ test("a palette instance selection follows the Settings leave decision", async (
     instances: [{ name: "Original instance" }, { name: "Replacement instance" }],
   });
   await page.goto("/");
-  const picker = page.locator(".vx-instance-picker__trigger");
-  await expect(picker).toContainText("Original instance");
+  // L-03: Home's picker shows the version/loader line, and its accessible name
+  // carries the current instance (the bar anchor is hidden on Home).
+  const picker = page.locator("[data-home-picker]");
+  await expect(picker).toHaveAttribute("aria-label", /^Original instance,/);
 
   async function dirtySettings() {
     await page.locator('[data-page="settings"]').click();
@@ -86,11 +88,11 @@ test("a palette instance selection follows the Settings leave decision", async (
   await expect(page.getByRole("heading", { name: "Settings", exact: true })).toBeVisible();
   await page.locator('[data-page="home"]').click();
   await page.getByRole("dialog", { name: "Unsaved changes" }).getByRole("button", { name: "Discard" }).click();
-  await expect(picker).toContainText("Original instance");
+  await expect(picker).toHaveAttribute("aria-label", /^Original instance,/);
 
   await dirtySettings();
   await (await chooseReplacement()).getByRole("button", { name: "Discard" }).click();
-  await expect(picker).toContainText("Replacement instance");
+  await expect(picker).toHaveAttribute("aria-label", /^Replacement instance,/);
 });
 
 test("a tour opened from scenic mode owns the keyboard and focus", async ({ page }) => {
@@ -174,9 +176,19 @@ test("resource and world writes keep every command scoped to its selected instan
 
   async function write() {
     await page.getByRole("tab", { name: "内容", exact: true }).click();
-    await page.locator(".vx-resource-row").filter({ hasText: "fixture.zip" }).getByRole("switch", { name: "已启用", exact: true }).click();
+    // The fixture answers every resource kind, so narrow to the resource-pack
+    // row before toggling; the command must still carry that kind and instance.
+    await page.locator(".vx-content-kinds").getByRole("button", { name: /资源包/ }).click();
+    await page.locator(".vx-resource-row").filter({ hasText: "fixture.zip" })
+      .getByRole("switch", { name: "启用 Synthetic pack", exact: true }).click();
     await page.getByRole("tab", { name: "世界", exact: true }).click();
-    await page.getByRole("button", { name: "导入世界", exact: true }).click();
+    // L-06 imports a world through its name dialog, so open it and confirm the
+    // import; the command is issued by the dialog's primary action.
+    await page.locator(".vx-worlds__toolbar").getByRole("button", { name: "导入世界", exact: true }).click();
+    const importWorld = page.locator("dialog[open]");
+    await expect(importWorld).toBeVisible();
+    await importWorld.getByRole("button", { name: "导入世界", exact: true }).click();
+    await expect(page.locator("dialog[open]")).toHaveCount(0);
   }
   async function calls() {
     return page.evaluate(() => (window as unknown as {
@@ -185,7 +197,9 @@ test("resource and world writes keep every command scoped to its selected instan
   }
 
   await write();
-  await page.getByRole("button", { name: "返回", exact: true }).click();
+  // L-06's drawer header closes with the shared Close action; the window
+  // controls carry the same label, so scope to the drawer header.
+  await page.locator(".vx-detail-header").getByRole("button", { name: "关闭", exact: true }).click();
   await page.locator('[data-instance-id="fixture-second"] .vx-instance-card__select').click();
   await write();
 

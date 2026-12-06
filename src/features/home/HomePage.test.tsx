@@ -349,7 +349,10 @@ describe("HomePage stage", () => {
     expect(container.querySelector('[role="combobox"][aria-label="动画模式"]')).not.toBeNull();
     // The dock and the hotbar are the two stage surfaces, not recent cards.
     expect(dock()).not.toBeNull();
-    expect(container.querySelector("[data-home-hotbar]")).not.toBeNull();
+    const hotbar = container.querySelector("[data-home-hotbar]")!;
+    expect(hotbar).not.toBeNull();
+    // R2-25 / §4.2: the hotbar's single tab stop comes before the animation pill.
+    expect(Boolean(hotbar.compareDocumentPosition(character) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
   });
 
   it("keeps the title on the world and moves meta, picker and account into the dock", async () => {

@@ -137,7 +137,9 @@ for (const mode of ["reduced", "forced"] as const) test(`search ${mode}: library
     }
     // L-05 and L-08 share one SearchField; the field paints the ring, not a
     // page-local .vx-search wrapper.
-    const container = page.locator(name === "library" ? ".vx-library-page .vx-search-field" : ".vx-discover-search-form .vx-search-field");
+    // L-07 mounts the closed create dialog inside the Library page too, with the
+    // same field class; the toolbar owns the page search.
+    const container = page.locator(name === "library" ? ".vx-library-commandbar .vx-search-field" : ".vx-discover-search-form .vx-search-field");
     const input = container.locator(".vx-search-field__input");
     await tabTo(page, input);
     const style = await container.evaluate(node => {

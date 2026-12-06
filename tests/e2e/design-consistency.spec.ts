@@ -160,8 +160,8 @@ for (const theme of ["dark", "light"] as const) {
       rows.push({ label, resting, hovered });
       checkSelection(resting, `${label} resting`); checkSelection(hovered, `${label} hovered`);
     };
-    await page.locator("#home-instance").click();
-    const glassMenu = page.locator(".vx-instance-picker__popover .vx-listbox-surface");
+    await page.locator("[data-home-picker]").click();
+    const glassMenu = page.locator(".vx-instance-switcher-popup > .vx-launcher-popover__surface");
     await expect(glassMenu).toHaveCSS("opacity", "1");
     await inspect("glass menu option", glassMenu.locator('[role="option"][aria-selected="true"]'));
     await page.keyboard.press("Escape");
@@ -173,7 +173,7 @@ for (const theme of ["dark", "light"] as const) {
     await expect(page.locator(".vx-settings-content")).toHaveCSS("opacity", "1");
     const field = page.locator(".vx-settings-content .vx-select__button").first();
     await field.click();
-    const flatMenu = page.locator(".vx-listbox-popover:not(.vx-instance-picker__popover) > .vx-listbox-surface.vx-glass-surface");
+    const flatMenu = page.locator(".vx-listbox-popover:not(.vx-instance-switcher-popup) > .vx-listbox-surface.vx-glass-surface");
     await expect(flatMenu).toHaveCSS("opacity", "1");
     await inspect("flat menu option", flatMenu.locator('[role="option"][aria-selected="true"]'));
     await page.keyboard.press("Escape");
@@ -291,13 +291,15 @@ async function keyboardReach(page: Page, selector: string) {
 nativeTest("R2-04 current accounts and selected instances expose their state on keyboard targets", async ({ page }, info) => {
   await page.setViewportSize({ width: 1440, height: 930 });
   await prepare(page, "light", false);
-  const secondRecent = page.locator('.vx-recent-card[data-instance-id="fixture-world-002"]');
-  await secondRecent.click();
+  const secondSlot = page.locator('.vx-home-hotbar__slot[data-instance-id="fixture-world-002"]');
+  await expect(secondSlot).toBeVisible();
+  await secondSlot.click();
   await expect(page.locator(".vx-home__console-name")).toHaveText("合成测试世界 002");
-  const recent = page.locator('.vx-recent-card[data-instance-id="fixture-world"]');
-  await recent.click();
+  const currentSlot = page.locator('.vx-home-hotbar__slot[data-instance-id="fixture-world"]');
+  await currentSlot.click();
   await expect(page.locator(".vx-home__console-name")).toHaveText("合成测试世界");
-  await expect(secondRecent).not.toHaveAttribute("aria-pressed", /.+/);
+  await expect(secondSlot).not.toHaveAttribute("aria-current", "true");
+  await expect(currentSlot).toHaveAttribute("aria-current", "true");
   await navigate(page, "library");
   const card = '.vx-instance-card[data-instance-id="fixture-world"] .vx-instance-card__select';
   await keyboardReach(page, card);

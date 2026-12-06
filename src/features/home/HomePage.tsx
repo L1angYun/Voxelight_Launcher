@@ -689,6 +689,15 @@ export function HomePage({
           </div>
         </section>
 
+        <HomeHotbar
+          instances={data.instances}
+          selectedId={currentInstance?.id}
+          onSelect={chooseInstanceFromPicker}
+          onCreate={() => setCreateOpen(true)}
+          disabled={preparing || anyRunning}
+          hidden={introHidden || preparing || anyRunning || launchRequested || !currentInstance}
+        />
+
         <div
           className="vx-home__char-col"
           ref={characterAreaRef}
@@ -734,15 +743,6 @@ export function HomePage({
             {previewLabel}
           </p> : null}
         </div>
-
-        <HomeHotbar
-          instances={data.instances}
-          selectedId={currentInstance?.id}
-          onSelect={chooseInstanceFromPicker}
-          onCreate={() => setCreateOpen(true)}
-          disabled={preparing || anyRunning}
-          hidden={introHidden || preparing || anyRunning || launchRequested || !currentInstance}
-        />
       </div>
 
       <InstanceSwitcher

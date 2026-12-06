@@ -73,8 +73,8 @@ describe("discover result rows", () => {
   });
 
   it("keeps the first result row inside the 320 budget with no panel padding", () => {
-    // Header to toolbar 16, toolbar to workspace 12, heading 32 + 16 below it.
-    expect(declarations(".vx-discover-page > .vx-page-header")["margin-block-end"]).toBe("var(--space-4)");
+    // Header to toolbar 24 (the shared §2.6 gap; the shell's top padding is 24 too), toolbar to workspace 12, heading 32 + 16 below it.
+    expect(declarations(".vx-discover-page > .vx-page-header")["margin-block-end"]).toBe("var(--space-5)");
     expect(declarations(".vx-discover-toolbar")["margin-block-end"]).toBe("var(--space-3)");
     expect(declarations(".vx-discover-heading")["margin-block-end"]).toBe("var(--space-4)");
     expect(declarations(".vx-discover-results").padding).toBeUndefined();

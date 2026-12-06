@@ -97,7 +97,7 @@ export async function readLargeReadingFills(page: Page) {
     const allowed = tokens.map(token => { probe.style.color = `var(${token})`; return { token, rgba: rgba(getComputedStyle(probe).color) }; });
     probe.remove();
     const selectors = [".vx-panel", ".vx-card", ".vx-instance-card", ".vx-appearance-preview", ".vx-detail-workspace", ".vx-detail-section",
-      ".vx-library-commandbar", ".vx-server-inventory", ".vx-server-row", ".vx-managed-overview", ".vx-managed-console", ".vx-task-row"];
+      ".vx-well", ".vx-library-commandbar", ".vx-server-inventory", ".vx-server-row", ".vx-managed-overview", ".vx-managed-console", ".vx-task-row"];
     const rows = [...document.querySelectorAll<HTMLElement>(selectors.join(","))].filter(element => {
       const bounds = element.getBoundingClientRect();
       return !element.closest('[inert],[aria-hidden="true"],dialog') && element.checkVisibility({ opacityProperty: true, visibilityProperty: true })

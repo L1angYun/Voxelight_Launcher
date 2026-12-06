@@ -185,7 +185,11 @@ test("drag-and-drop imports mods in instance content, opens modpack import, and 
   await expect(page.locator("[data-file-drop-overlay]")).toHaveCount(0);
   const dialog = page.locator("dialog[open]");
   await expect(dialog).toBeVisible();
-  await expect(dialog.getByText(/skyblock\.mrpack/)).toBeVisible();
+  // L-07 names the dropped file in the summary, the strip and the hint; the
+  // summary definition is the single canonical one.
+  const droppedFile = dialog.locator('[data-summary="file"]');
+  await expect(droppedFile).toBeVisible();
+  await expect(droppedFile).toContainText("skyblock.mrpack");
   await dialog.getByRole("button", { name: "导入整合包", exact: true }).click();
   await expect(dialog).toHaveCount(0);
 
@@ -194,15 +198,17 @@ test("drag-and-drop imports mods in instance content, opens modpack import, and 
   await page.locator(".vx-instance-card").first().click();
   await page.getByRole("tab", { name: "内容", exact: true }).click();
   await emit("launcher://file-drop", { mods: ["C:\\Downloads\\sodium.jar"], zips: [], modpacks: [], skins: [], unsupported: 0 });
-  await expect(page.getByText("sodium.jar")).toBeVisible();
+  await expect(page.locator(".vx-resource-row").filter({ hasText: "sodium.jar" }).first()).toBeVisible();
 
   // 3. Dropping a .png skin on Players previews it via read_skin_preview.
   await page.locator('[data-layer="accounts"]').click();
   await page.getByRole("button", { name: "管理账号与皮肤", exact: true }).click();
   await expect(page.locator(".vx-accounts-page")).toBeVisible();
   await emit("launcher://file-drop", { mods: [], zips: [], modpacks: [], skins: ["C:\\Downloads\\hero.png"], unsupported: 0 });
-  await expect(page.getByText("hero.png", { exact: true })).toBeVisible();
-  await expect(page.getByText("已拖入皮肤预览：hero.png", { exact: true })).toBeVisible();
+  // L-10 names the dropped file in its one live status line.
+  const droppedSkin = page.getByText("已拖入皮肤预览：hero.png", { exact: true });
+  await expect(droppedSkin).toBeVisible();
+  await expect(droppedSkin).toContainText("hero.png");
   await expect(page.getByRole("button", { name: "上传至微软账号", exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });

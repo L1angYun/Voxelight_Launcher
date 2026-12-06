@@ -49,11 +49,13 @@ test("instance drawer at 1050 keeps 760 / 728, a 2x2 preflight and a ru toolbar 
   const drawer = await page.locator(".vx-detail-drawer").boundingBox();
   expect(Math.abs(drawer!.width - 760)).toBeLessThanOrEqual(2);
   expect(Math.abs((await page.locator(".vx-detail-workspace").boundingBox())!.width - 728)).toBeLessThanOrEqual(2);
-  expect(await page.locator(".vx-well").count()).toBe(2);
+  // L-07 keeps the closed create dialog in the DOM with its own summary wells;
+  // the Overview contract is about the drawer's two wells.
+  expect(await page.locator(".vx-detail-workspace .vx-well").count()).toBe(2);
   const preflightColumns = await page.locator(".vx-preflight__list").evaluate((element) =>
     getComputedStyle(element).gridTemplateColumns.split(" ").filter(Boolean).length);
   expect(preflightColumns).toBe(2);
-  expect(await page.locator(".vx-well .vx-panel, .vx-well .vx-card").count()).toBe(0);
+  expect(await page.locator(".vx-detail-workspace .vx-well .vx-panel, .vx-detail-workspace .vx-well .vx-card").count()).toBe(0);
 
   await page.locator('[role="tab"][data-tab="content"]').click();
   const overflow = await page.evaluate(() => {

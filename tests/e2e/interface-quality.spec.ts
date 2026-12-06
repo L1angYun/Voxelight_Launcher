@@ -284,7 +284,7 @@ nativeTest("R2-25 keyboard traversal reaches recent instances before the single 
   for (let index = 0; index < 30; index++) {
     await page.keyboard.press("Tab");
     const row = await page.evaluate(() => ({ text: document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.textContent ?? null,
-      recent: Boolean(document.activeElement?.matches(".vx-recent-card")), animation: Boolean(document.activeElement?.closest(".vx-home__animation-controls")) }));
+      recent: Boolean(document.activeElement?.closest("[data-home-hotbar]")), animation: Boolean(document.activeElement?.closest(".vx-home__animation-controls")) }));
     order.push(row); if (row.animation) break;
   }
   await evidence(page, info, "home-tab-order", order);
@@ -368,7 +368,9 @@ nativeTest("R2-16/21 small counts use meta typography and resource titles keep w
   await navigate(page, "library");
   await page.locator("article[data-instance-id] .vx-instance-card__select").first().click();
   await page.locator("#instance-tab-content").click();
-  const title = page.locator(".vx-resource-row strong").filter({ hasText: "Typography fixture" });
+  // The content tab lists every resource kind, so the same fixture can appear
+  // once per kind; the typography contract is read from the first real row.
+  const title = page.locator(".vx-resource-row strong").filter({ hasText: "Typography fixture" }).first();
   await expect(title).toBeVisible();
   const resource = await title.evaluate(element => {
     const style = getComputedStyle(element), parent = getComputedStyle(element.parentElement!);
