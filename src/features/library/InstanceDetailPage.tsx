@@ -53,6 +53,8 @@ export interface InstanceDetailPageProps {
   mode?: "page" | "drawer";
   titleId?: string;
   headerSwitcher?: ReactNode;
+  /** Paint the workspace skeleton for one frame while the sheet starts sliding. */
+  deferContent?: boolean;
   onBack: () => void;
   onChanged: () => Promise<void>;
   onLaunch: () => void;
@@ -66,6 +68,28 @@ function folderLabel(path: string): string {
 }
 
 /**
+ * One frame of the overview's geometry while the drawer shell slides in. It is
+ * aria-hidden (the real content is a frame away) and keeps the same two-column
+ * rhythm so the page does not resize when the wells mount.
+ */
+function WorkspaceSkeleton() {
+  return (
+    <div className="vx-detail-skeleton" aria-hidden="true">
+      <div className="vx-detail-skeleton__well">
+        <span className="vx-detail-skeleton__line" />
+        <span className="vx-detail-skeleton__line vx-detail-skeleton__line--short" />
+        <span className="vx-detail-skeleton__block" />
+      </div>
+      <div className="vx-detail-skeleton__well">
+        <span className="vx-detail-skeleton__line" />
+        <span className="vx-detail-skeleton__block" />
+        <span className="vx-detail-skeleton__line vx-detail-skeleton__line--short" />
+      </div>
+    </div>
+  );
+}
+
+/**
  * The instance workspace in both presentations. The drawer mounts it inside
  * the FX-14 sheet; the full page mounts it in the reading shell. Both use the
  * same 88 px header, the same 44 px horizontal tab band and one scroll area.
@@ -76,6 +100,7 @@ export function InstanceDetailPage({
   mode = "page",
   titleId,
   headerSwitcher,
+  deferContent = false,
   onBack,
   onChanged,
   onLaunch,
@@ -374,51 +399,55 @@ export function InstanceDetailPage({
           aria-labelledby={`instance-tab-${tab}`}
           className="vx-detail-workspace"
         >
-          {tab === "overview" ? (
-            <InstanceOverview
-              instance={instance}
-              onChanged={onChanged}
-              onRequestBackup={() => setBackupOpen(true)}
-              onBrowseContent={onBrowseContent}
-              onOpenSettings={() => setTab("settings")}
-            />
-          ) : null}
-          {tab === "content" ? (
-            <InstanceContent
-              key={instance.id}
-              versionId={instance.versionId}
-              instanceId={instance.id}
-              loader={instance.loader}
-              onBrowseContent={onBrowseContent}
-              onOpenSettings={() => setTab("settings")}
-            />
-          ) : null}
-          {tab === "worlds" ? (
-            <InstanceWorlds
-              key={instance.id}
-              versionId={instance.versionId}
-              instanceId={instance.id}
-            />
-          ) : null}
-          {tab === "logs" ? (
-            <InstanceLogs
-              key={instance.id}
-              versionId={instance.versionId}
-              instanceId={instance.id}
-            />
-          ) : null}
-          {tab === "settings" ? (
-            <InstanceSettings
-              key={instance.id}
-              instance={instance}
-              running={running}
-              onChanged={onChanged}
-              onBrowseContent={onBrowseContent}
-              onOpenSettings={onOpenSettings}
-              onRequestBackup={() => setBackupOpen(true)}
-              onRequestDelete={instance.kind === "version" ? removeFiles : remove}
-            />
-          ) : null}
+          {deferContent ? <WorkspaceSkeleton /> : (
+            <>
+              {tab === "overview" ? (
+                <InstanceOverview
+                  instance={instance}
+                  onChanged={onChanged}
+                  onRequestBackup={() => setBackupOpen(true)}
+                  onBrowseContent={onBrowseContent}
+                  onOpenSettings={() => setTab("settings")}
+                />
+              ) : null}
+              {tab === "content" ? (
+                <InstanceContent
+                  key={instance.id}
+                  versionId={instance.versionId}
+                  instanceId={instance.id}
+                  loader={instance.loader}
+                  onBrowseContent={onBrowseContent}
+                  onOpenSettings={() => setTab("settings")}
+                />
+              ) : null}
+              {tab === "worlds" ? (
+                <InstanceWorlds
+                  key={instance.id}
+                  versionId={instance.versionId}
+                  instanceId={instance.id}
+                />
+              ) : null}
+              {tab === "logs" ? (
+                <InstanceLogs
+                  key={instance.id}
+                  versionId={instance.versionId}
+                  instanceId={instance.id}
+                />
+              ) : null}
+              {tab === "settings" ? (
+                <InstanceSettings
+                  key={instance.id}
+                  instance={instance}
+                  running={running}
+                  onChanged={onChanged}
+                  onBrowseContent={onBrowseContent}
+                  onOpenSettings={onOpenSettings}
+                  onRequestBackup={() => setBackupOpen(true)}
+                  onRequestDelete={instance.kind === "version" ? removeFiles : remove}
+                />
+              ) : null}
+            </>
+          )}
         </SectionPanel>
       </div>
 

@@ -294,6 +294,17 @@ it("publishes the world capability for the glass probe and tracks context loss",
   expect(scene().dataset.worldContextLost).toBe("false");
 });
 
+it("defers a page change's first WebGL frame to the next animation frame", async () => {
+  await render({ page: "content" }); await advance(100);
+  fake.draw.mockClear();
+  // The page commit measures anchors for the Home character but must not carry
+  // a full-scene draw; the frame loop owns the first frame.
+  await render({ page: "home" });
+  expect(fake.draw).not.toHaveBeenCalled();
+  await advance(16);
+  expect(fake.draw.mock.calls.length).toBeGreaterThan(0);
+});
+
 it("moves the camera to a new page station without disturbing the particle field", async () => {
   await render({ page: "content", station: "library" }); await advance(300);
   const before = scene().dataset.worldCamera;
@@ -786,7 +797,8 @@ it("queues one idle shader prewarm on the renderer after the first submitted Hom
 });
 it("cancels a queued prewarm on unmount", async () => {
   const idle = idleCallbacks();
-  await render({ page: "content" }); await render();
+  // A page change owns its first Home frame on the next animation frame.
+  await render({ page: "content" }); await render(); await advance(16);
   expect(idle.request).toHaveBeenCalledTimes(1);
   await act(async () => root.render(null));
   expect(idle.cancel).toHaveBeenCalledTimes(1);
@@ -795,12 +807,16 @@ it("cancels a queued prewarm on unmount", async () => {
 });
 it("cancels a queued prewarm on context loss and queues a fresh one after restoration", async () => {
   const idle = idleCallbacks();
-  await render({ page: "content" }); await render();
+  await render({ page: "content" }); await render(); await advance(16);
   expect(idle.request).toHaveBeenCalledTimes(1);
   await act(async () => callbacks.onLost());
   expect(idle.cancel).toHaveBeenCalledTimes(1);
   expect(idle.pending.size).toBe(0);
   await act(async () => callbacks.onRestored());
+  // The prewarm cue is the first accepted frame, and a restored commit now
+  // defers that frame to the next rAF (measuring and submitting inside the
+  // restoration callback is the stall the deferred path exists to avoid).
+  await advance(16);
   expect(idle.request).toHaveBeenCalledTimes(2);
   expect(fake.prewarmSlice).not.toHaveBeenCalled();
 });

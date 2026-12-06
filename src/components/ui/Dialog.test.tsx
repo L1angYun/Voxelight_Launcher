@@ -156,6 +156,26 @@ it("renders the error as one danger announcement before the footer", async () =>
   expect(notice.nextElementSibling).toBe(container.querySelector(".vx-dialog__footer"));
 });
 
+it("dismisses on a backdrop pointerdown as fast as Escape, never on a press inside", async () => {
+  const change = vi.fn();
+  const i18n = createLauncherI18n("en-US", "en-US");
+  await i18n.initPromise;
+  await act(async () => root.render(<I18nextProvider i18n={i18n}>
+    <Dialog open onOpenChange={change} title="Command palette"><button id="inside">Inside</button></Dialog>
+  </I18nextProvider>));
+  const dialog = container.querySelector<HTMLDialogElement>("dialog")!;
+  dialog.getBoundingClientRect = () => new DOMRect(200, 100, 400, 300);
+  await act(async () => {
+    dialog.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true, button: 0, clientX: 300, clientY: 200 }));
+  });
+  expect(change).not.toHaveBeenCalled();
+  await act(async () => {
+    dialog.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true, button: 0, clientX: 40, clientY: 40 }));
+  });
+  expect(change).toHaveBeenCalledTimes(1);
+  expect(change).toHaveBeenCalledWith(false);
+});
+
 it("keeps modal presence through exit and cancels a stale exit when reopened", async () => {
   vi.useFakeTimers();
   const i18n = createLauncherI18n("en-US", "en-US");

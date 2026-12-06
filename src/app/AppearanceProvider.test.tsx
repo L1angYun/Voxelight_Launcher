@@ -82,6 +82,7 @@ beforeEach(() => {
   resetColourStoreForTests();
   window.localStorage.clear();
   document.documentElement.removeAttribute("data-theme");
+  delete document.documentElement.dataset.themeWave;
   mediaMatches = { "(prefers-color-scheme: light)": true };
   mediaListeners = new Map();
   Object.defineProperty(window, "matchMedia", {

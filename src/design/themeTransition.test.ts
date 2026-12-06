@@ -20,6 +20,7 @@ beforeEach(() => {
 afterEach(() => {
   Reflect.deleteProperty(document, "startViewTransition");
   delete document.documentElement.dataset.theme;
+  delete document.documentElement.dataset.themeWave;
   document.body.replaceChildren();
 });
 
@@ -34,6 +35,31 @@ describe("runThemeWaveTransition", () => {
     runThemeWaveTransition({ apply: () => { document.documentElement.dataset.theme = "dark"; }, enabled: true });
     expect(hide).toHaveBeenCalledTimes(1);
     expect(hide.mock.invocationCallOrder[0]).toBeLessThan(start.mock.invocationCallOrder[0]);
+  });
+
+  it("arms the wave only once the view transition is ready, then releases it on finish", async () => {
+    let ready!: () => void;
+    let finish!: () => void;
+    start.mockImplementationOnce((update: () => void) => {
+      update();
+      transition = {
+        finished: new Promise<void>((resolve) => { finish = resolve; }),
+        ready: new Promise<void>((resolve) => { ready = resolve; }),
+        updateCallbackDone: Promise.resolve(),
+        skipTransition: vi.fn(),
+      };
+      return transition;
+    });
+    runThemeWaveTransition({ apply: () => { document.documentElement.dataset.theme = "dark"; }, enabled: true });
+    await Promise.resolve();
+    // The snapshot is still being captured: no animation may run yet.
+    expect(document.documentElement.dataset.themeWave).toBeUndefined();
+    ready();
+    await Promise.resolve();
+    expect(document.documentElement.dataset.themeWave).toBe("running");
+    finish();
+    await Promise.resolve(); await Promise.resolve();
+    expect(document.documentElement.dataset.themeWave).toBeUndefined();
   });
 
   it("plays the wave when the theme changes and skips it when the theme stays", async () => {

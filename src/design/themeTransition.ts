@@ -67,6 +67,15 @@ export function runThemeWaveTransition({
   const vt = document.startViewTransition(() => {
     flushSync(apply);
   });
+  let settled = false;
+  // The snapshot capture can take hundreds of milliseconds under load. The
+  // new root is masked until the transition is ready; only then arm the wave,
+  // so its 240 ms are all seen instead of being consumed by the capture.
+  void Promise.resolve(vt?.ready)
+    .then(() => {
+      if (!settled && root.dataset.theme !== themeBefore) root.dataset.themeWave = "running";
+    })
+    .catch(() => {});
   void Promise.resolve(vt?.updateCallbackDone)
     .then(() => {
       if (root.dataset.theme === themeBefore) vt?.skipTransition?.();
@@ -75,6 +84,8 @@ export function runThemeWaveTransition({
   void Promise.resolve(vt?.finished)
     .catch(() => {})
     .finally(() => {
+      settled = true;
+      delete root.dataset.themeWave;
       root.style.removeProperty("--vx-theme-wave-x");
       root.style.removeProperty("--vx-theme-wave-y");
       root.style.removeProperty("--vx-theme-wave-r");

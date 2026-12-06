@@ -49,7 +49,7 @@ const instance: Instance = {
   kind: "version", isolated: true,
 };
 
-async function render(mode: "drawer" | "page" = "drawer") {
+async function render(mode: "drawer" | "page" = "drawer", deferContent = false) {
   const i18n = createLauncherI18n("en-US", "en-US");
   await i18n.initPromise;
   await act(async () => root.render(createElement(I18nextProvider, { i18n },
@@ -57,6 +57,7 @@ async function render(mode: "drawer" | "page" = "drawer") {
       instance,
       mode,
       titleId: "detail-title",
+      deferContent,
       onBack: vi.fn(),
       onChanged: vi.fn(async () => {}),
       onLaunch: vi.fn(),
@@ -105,6 +106,20 @@ describe("instance workspace frame", () => {
     expect(rule(tabCss, ".vx-instance-tabstrip")).toMatch(/min-block-size:\s*var\(--row-md\);/);
     expect(rule(detailCss, ".vx-detail-page--page .vx-detail-workspace")).toMatch(/border:\s*1px solid var\(--border-subtle\);/);
     expect(rule(detailCss, ".vx-detail-workspace")).toMatch(/container-type:\s*inline-size;/);
+  });
+
+  it("paints the shell and a matching workspace skeleton before the heavy content mounts", async () => {
+    await render("drawer", true);
+    expect(container.querySelector(".vx-detail-header")).not.toBeNull();
+    expect(container.querySelector('[role="tablist"]')).not.toBeNull();
+    expect(container.querySelector(".vx-detail-skeleton")).not.toBeNull();
+    expect(container.querySelector(".vx-overview")).toBeNull();
+    expect(rule(detailCss, ".vx-detail-skeleton")).toMatch(/min-height:\s*calc\(var\(--space-8\) \* 5\);/);
+    expect(rule(detailCss, ".vx-detail-skeleton__well")).toMatch(/border-radius:\s*var\(--radius-md\);/);
+
+    await render("drawer", false);
+    expect(container.querySelector(".vx-detail-skeleton")).toBeNull();
+    expect(container.querySelector(".vx-overview")).not.toBeNull();
   });
 
   it("keeps all header action icons on the 16 px scale and gives running no primary", async () => {

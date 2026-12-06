@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { startTransition, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import { useTranslation } from "react-i18next";
 import { AppProviders } from "./AppProviders";
@@ -398,8 +398,13 @@ function AppShellContent() {
         }
         if (nextPage !== "library") setDetailRequest(undefined);
         if (nextPage !== "discover" || !onCommit) setBoundInstanceId(undefined);
-        onCommit?.();
-        commitNavigation(nextPage, fixedDirection, returnFocus);
+        // Time-sliced on purpose: the landing page's first render may be heavy,
+        // and it must never hold the click frame. The exit owns the first paint;
+        // React can interrupt the incoming render between components.
+        startTransition(() => {
+          onCommit?.();
+          commitNavigation(nextPage, fixedDirection, returnFocus);
+        });
       } finally {
         navigationPending.current = false;
       }

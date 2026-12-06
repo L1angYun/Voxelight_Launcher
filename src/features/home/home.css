@@ -738,7 +738,10 @@
 :root:is([data-world-intro-mode="cold"], [data-world-intro-mode="replay"]):is([data-world-intro-stage="pending"], [data-world-intro-stage="word"], [data-world-intro-stage="world"], [data-world-intro-stage="character"]) .vx-home__preview-source {
   visibility: hidden;
 }
-:root[data-world-intro-mode="cold"][data-world-intro-stage="character"] .vx-home__character-panel {
+/* The character owns one transition from `character` through `console`: both
+   stages share this rule, so the console boundary does not retarget opacity or
+   replace the transition while the fade is still running. */
+:root[data-world-intro-mode="cold"]:is([data-world-intro-stage="character"], [data-world-intro-stage="console"]) .vx-home__character-panel {
   opacity: 1;
   visibility: visible;
   transition-property: opacity, visibility;
@@ -751,17 +754,15 @@
   transform: translateY(var(--space-3));
   transition: none;
 }
+/* Keep the reveal surfaces on their compositor layer until the intro flag
+   closes: the dock's 300 ms rise and the character's fade both run through the
+   console stage, and releasing the hint at the stage boundary cancels them. */
 :root[data-home-warm="true"][data-world-intro="on"][data-world-intro-mode="cold"] :is(.vx-home__character-panel, .vx-home__identity, .vx-home__dock-wrap, .vx-home-hotbar) {
   visibility: visible;
-  pointer-events: none;
   will-change: opacity;
 }
-:root[data-world-intro-mode="cold"][data-world-intro-stage="console"] .vx-home__character-panel {
-  opacity: 1;
-  visibility: visible;
-  transition-property: opacity, visibility;
-  transition-duration: var(--duration-slow), 0s;
-  transition-timing-function: var(--ease-out), linear;
+:root[data-home-warm="true"][data-world-intro="on"][data-world-intro-mode="cold"]:is([data-world-intro-stage="pending"], [data-world-intro-stage="word"], [data-world-intro-stage="world"], [data-world-intro-stage="character"]) :is(.vx-home__character-panel, .vx-home__identity, .vx-home__dock-wrap, .vx-home-hotbar) {
+  pointer-events: none;
 }
 :root[data-world-intro-mode="cold"][data-world-intro-stage="console"] :is(.vx-home__identity:not([data-picker-open="true"]), .vx-home__dock-wrap) {
   opacity: 1;

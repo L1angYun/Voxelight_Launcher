@@ -629,8 +629,10 @@
   mix-blend-mode: normal;
 }
 /* The light/dark wave runs only in the full tier (runThemeWaveTransition); its token
-   is zero in the calmer tiers as well. */
-::view-transition-new(root) {
+   is zero in the calmer tiers as well. The animation is armed by the ready promise,
+   not by the old-state snapshot: until then the frozen old frame must stay on screen
+   at circle(0) instead of letting the first animation frames run unseen. */
+:root[data-theme-wave="running"]::view-transition-new(root) {
   animation: vx-theme-voxel-wave var(--duration-theme-wave) var(--ease-out);
 }
 }
