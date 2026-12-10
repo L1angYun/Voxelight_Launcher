@@ -63,6 +63,8 @@ export async function installLauncherFixture(
     /** Discover search pages answered through the Tauri command. */
     modrinthSearch?: { hits: ResourceProject[]; totalHits?: number; nextOffset?: number };
     curseforgeSearch?: { hits: ResourceProject[]; totalHits?: number; nextOffset?: number };
+    /** Answers Discover searches after this many milliseconds, like a real network round trip. */
+    searchDelayMs?: number;
     /** Fail Discover searches from one source with a mapped network code. */
     searchFailure?: "modrinth" | "curseforge";
     /** Drawer details and appended version pages for the Discover commands. */
@@ -572,6 +574,7 @@ export async function installLauncherFixture(
             if (options.searchFailure === source) {
               throw { code: source === "modrinth" ? "discover.modrinthUnreachable" : "discover.curseforgeUnreachable" };
             }
+            if (options.searchDelayMs) await new Promise(resolve => setTimeout(resolve, options.searchDelayMs));
             const page = source === "modrinth" ? options.modrinthSearch : options.curseforgeSearch;
             const hits = page?.hits ?? [];
             const offset = Number(args?.offset ?? 0);

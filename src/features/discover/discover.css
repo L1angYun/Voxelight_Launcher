@@ -312,6 +312,29 @@
 .vx-project-card:last-child { border-bottom: 0; }
 .vx-project-card:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-ring-offset); }
 
+/* Each new batch of results (a first load, a category, source, sort or search
+   change, or Load more) arrives row by row: the row's contents rise 12 px from
+   transparent, 45 ms apart for the first eight rows. The contents move rather
+   than the card, so the card keeps its scroll-driven entry below. While the next
+   batch loads, the outgoing rows step back, so a switch reads as out, then in. */
+@keyframes vx-discover-row-arrive {
+  from { opacity: 0; transform: translateY(var(--space-3)); }
+  to { opacity: 1; transform: none; }
+}
+.vx-project-grid { --row-arrive-delay: 0ms; transition: opacity var(--duration-slow) var(--ease-out); }
+.vx-project-grid[aria-busy="true"]:not(:empty) { opacity: .38; }
+.vx-project-grid > .vx-project-card > * {
+  animation: vx-discover-row-arrive 380ms var(--ease-out) both;
+  animation-delay: var(--row-arrive-delay);
+}
+.vx-project-grid > .vx-project-card:nth-child(2) > * { --row-arrive-delay: 45ms; }
+.vx-project-grid > .vx-project-card:nth-child(3) > * { --row-arrive-delay: 90ms; }
+.vx-project-grid > .vx-project-card:nth-child(4) > * { --row-arrive-delay: 135ms; }
+.vx-project-grid > .vx-project-card:nth-child(5) > * { --row-arrive-delay: 180ms; }
+.vx-project-grid > .vx-project-card:nth-child(6) > * { --row-arrive-delay: 225ms; }
+.vx-project-grid > .vx-project-card:nth-child(7) > * { --row-arrive-delay: 270ms; }
+.vx-project-grid > .vx-project-card:nth-child(n + 8) > * { --row-arrive-delay: 315ms; }
+
 /* WP-FX4: result cards condense 8 px into the reading plane as they enter the
    viewport. The 0.94 floor prevents the old gray-card defect; the 60-item cap
    bounds the number of live view timelines. */
@@ -582,7 +605,9 @@
 [data-effects="lite"] .vx-project-card { animation: none; }
 @media (prefers-reduced-motion: reduce) {
   .vx-project-card { animation: none; }
+  .vx-project-grid > .vx-project-card > * { animation: none; }
 }
+[data-reduced-motion="true"] .vx-project-grid > .vx-project-card > * { animation: none; }
 @media (prefers-reduced-transparency: reduce) {
   .vx-project-card { animation: none; }
 }

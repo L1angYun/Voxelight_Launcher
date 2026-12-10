@@ -294,8 +294,9 @@ test("the bottom scroll edge fades out before it can dim the last row", () => {
   assert.ok(edge, "the bottom edge needs a sticky base rule with content");
   assert.equal(edge.declarations.get("height"), "var(--space-5)");
   assert.equal(edge.declarations.get("pointer-events"), "none");
-  assert.match(edge.declarations.get("background-image") ?? "", /var\(--lattice-dot-color\)/);
-  assert.match(edge.declarations.get("background-size") ?? "", /var\(--lattice-pitch-fine\) 1px/);
+  // A soft fade only: a dotted hairline above the content read as a stray line.
+  assert.match(edge.declarations.get("background-image") ?? "", /^linear-gradient\(to top, var\(--world-ink\), transparent\)$/);
+  assert.doesNotMatch(edge.declarations.get("background-image") ?? "", /lattice-dot-color|radial-gradient/);
 
   const animated = findAnimatedRule(css, ".vx-app-main::after");
   assertInsideSupport(animated.rule, "scroll()");

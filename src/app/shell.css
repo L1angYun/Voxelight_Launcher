@@ -274,8 +274,9 @@ input, textarea, [contenteditable="true"] { user-select: text; }
     transform-origin: top center;
   }
 }
-/* P10: the sticky bottom edge hints that more content is below, with a 1 px
-   lattice hairline at its top. It is purely decorative and never receives
+/* P10: the sticky bottom edge hints that more content is below with a soft
+   fade. It has no hairline: a dotted rule floating above the content read as a
+   stray line (owner, 2026-12-10). It is purely decorative and never receives
    pointer events. Home owns its own stage, so the edge stays off there. */
 .vx-app-main::after {
   position: sticky;
@@ -286,12 +287,7 @@ input, textarea, [contenteditable="true"] { user-select: text; }
   height: var(--space-5);
   margin-top: calc(var(--space-5) * -1);
   pointer-events: none;
-  background-image:
-    radial-gradient(circle, var(--lattice-dot-color) 0 1px, transparent 1.5px),
-    linear-gradient(to top, var(--world-ink), transparent);
-  background-position: top, center;
-  background-repeat: repeat-x, no-repeat;
-  background-size: var(--lattice-pitch-fine) 1px, 100% 100%;
+  background-image: linear-gradient(to top, var(--world-ink), transparent);
   opacity: var(--opacity-decor-strong);
   content: "";
 }

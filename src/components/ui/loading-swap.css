@@ -1,0 +1,7 @@
+@layer primitives {
+/* The placeholder and the content share one grid cell, so the placeholder can
+   dissolve over the arriving content instead of pushing it down. */
+.vx-loading-swap { display: grid; min-width: 0; }
+.vx-loading-swap > * { grid-area: 1 / 1; min-width: 0; }
+.vx-loading-swap__placeholder { align-self: start; pointer-events: none; }
+}

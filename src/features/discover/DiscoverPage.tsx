@@ -11,6 +11,7 @@ import { Select } from "../../components/ui/Select";
 import { EmptyState } from "../../components/ui/Feedback";
 import { ErrorBanner } from "../../components/ui/ErrorSurface";
 import { LoadingStatus } from "../../components/ui/LoadingStatus";
+import { LoadingSwap } from "../../components/ui/LoadingSwap";
 import { Notice } from "../../components/ui/Notice";
 import { PageHeader, PageShell } from "../../components/ui/PageShell";
 import { PageToolbar } from "../../components/ui/PageToolbar";
@@ -359,18 +360,20 @@ export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, 
               <Button variant="secondary" size="sm" onClick={() => { setQuery(""); setSearch(""); clearFilters(); }}>{t("discover:clearFilters")}</Button>
               {onOpenSettings ? <Button variant="ghost" size="sm" onClick={onOpenSettings}>{t("discover:openDownloadSettings")}</Button> : null}
             </div>} /> : null}
-          <SectionPanel selectionKey={resultKey} className="vx-project-grid" aria-busy={loading} inert={loading || stale}>
-            {resources.map((project) => {
-              const key = `${source}:${project.project_id}`;
-              const added = Boolean(boundInstance) && isInstalled(project);
-              return <ProjectCard key={source + "-" + project.project_id} project={project} targetName={targetName} gameVersion={context?.gameVersion} targetLoader={context ? context.loader : undefined} instances={fittableInstances}
-                selected={selectedProject?.project_id === project.project_id} bound={Boolean(boundInstance)} added={added} installing={installingKey === key}
-                onOpen={() => void loadProject(project)} onInstall={() => void installProject(project)} />;
-            })}
-          </SectionPanel>
-          {/* The skeleton sits after the empty list so its first row shares the
-              list's top edge; it unmounts when the real rows arrive. */}
-          {loading && resources.length === 0 ? <LatticePlaceholder className="vx-discover-skeleton" active rows={6} variant="media" /> : null}
+          {/* The skeleton shares the list's grid cell and top edge; when the rows
+              arrive it dissolves over them while they slide in one by one. */}
+          <LoadingSwap loading={loading && resources.length === 0}
+            placeholder={<LatticePlaceholder className="vx-discover-skeleton" active rows={6} variant="media" />}>
+            <SectionPanel selectionKey={resultKey} className="vx-project-grid" aria-busy={loading} inert={loading || stale}>
+              {resources.map((project) => {
+                const key = `${source}:${project.project_id}`;
+                const added = Boolean(boundInstance) && isInstalled(project);
+                return <ProjectCard key={source + "-" + project.project_id} project={project} targetName={targetName} gameVersion={context?.gameVersion} targetLoader={context ? context.loader : undefined} instances={fittableInstances}
+                  selected={selectedProject?.project_id === project.project_id} bound={Boolean(boundInstance)} added={added} installing={installingKey === key}
+                  onOpen={() => void loadProject(project)} onInstall={() => void installProject(project)} />;
+              })}
+            </SectionPanel>
+          </LoadingSwap>
           {resources.length ? (
             <div className="vx-discover-load-more">
               {hasMore ? <Button variant="secondary" onClick={() => void loadMore()} disabled={loadingMore}>
