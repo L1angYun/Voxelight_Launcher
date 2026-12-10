@@ -135,7 +135,8 @@ describe("Settings → About → Updates", () => {
     await click("Check for updates");
     const notes = container.querySelector<HTMLDetailsElement>("details.vx-settings-update-notes");
     expect(notes?.open).toBe(true);
-    expect(notes?.querySelector("h5")?.textContent).toBe("What changed");
+    // The body's shallowest heading sits one level below the h3 section title.
+    expect(notes?.querySelector("h4")?.textContent).toBe("What changed");
     expect(notes?.querySelector("strong")?.textContent).toBe("Faster");
     expect(notes?.querySelector("code")?.textContent).toBe("Settings");
     expect(notes?.querySelector("blockquote")?.textContent).toContain("Backup your worlds.");

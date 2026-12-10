@@ -28,14 +28,22 @@ async function render(text: string, headingLevel?: 1 | 2 | 3 | 4 | 5 | 6) {
 }
 
 describe("MarkdownText", () => {
-  it("renders headings one level below the host and keeps deeper hashes as text", async () => {
-    await render("# Major\n\nIntro paragraph.\n\n## Minor\n\n### Patch\n\n#### Literal", 3);
+  it("renders headings one level below the host and keeps seven hashes as text", async () => {
+    await render("# Major\n\nIntro paragraph.\n\n## Minor\n\n### Patch\n\n####### Literal", 3);
     expect(container.querySelector("h4")?.textContent).toBe("Major");
     expect(container.querySelector("h5")?.textContent).toBe("Minor");
     expect(container.querySelector("h6")?.textContent).toBe("Patch");
     expect(container.querySelector("h3")).toBeNull();
-    expect(container.textContent).toContain("#### Literal");
+    expect(container.textContent).toContain("####### Literal");
     expect(container.querySelector("p")?.textContent).toBe("Intro paragraph.");
+  });
+
+  it("starts a release body's own ### and #### headings one level below the host", async () => {
+    // GitHub release bodies cut from CHANGELOG.md start at ### and use #### inside.
+    await render("### Summary\n\n- One\n\n#### Added\n\n- Two\n\n#### Changed\n\n- Three", 2);
+    expect(container.querySelector("h3")?.textContent).toBe("Summary");
+    expect([...container.querySelectorAll("h4")].map((node) => node.textContent)).toEqual(["Added", "Changed"]);
+    expect(container.textContent).not.toContain("#");
   });
 
   it("renders paragraphs, unordered lists, and one level of nesting by indentation", async () => {

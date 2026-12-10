@@ -7,15 +7,16 @@ import "./markdown-text.css";
  * A deliberately small Markdown reader for release notes.
  *
  * It builds React elements only, so raw HTML in a release body stays visible
- * text. Supported blocks are #/##/### headings, paragraphs, - and * lists
+ * text. Supported blocks are # to ###### headings, paragraphs, - and * lists
  * (one level of indentation), and > quotes. Supported inline spans are
  * **bold**, `code`, and http(s) links. Anything else is shown literally.
  */
 export interface MarkdownTextProps {
   text: string;
   /**
-   * The heading level of the surface that hosts this text. Markdown headings
-   * start one level below it and stop at h6.
+   * The heading level of the surface that hosts this text. The shallowest
+   * Markdown heading in the text sits one level below it, deeper ones follow
+   * in step, and they stop at h6. Release bodies often start at ### or ####.
    */
   headingLevel?: 1 | 2 | 3 | 4 | 5 | 6;
   className?: string;
@@ -33,7 +34,7 @@ interface ListItem {
 }
 
 type MarkdownBlock =
-  | { kind: "heading"; depth: 1 | 2 | 3; text: string }
+  | { kind: "heading"; depth: number; text: string }
   | { kind: "paragraph"; text: string }
   | { kind: "quote"; paragraphs: string[] }
   | { kind: "list"; items: ListItem[] };
@@ -112,7 +113,7 @@ function parseInline(text: string): InlineNode[] {
 }
 
 function isHeading(line: string): boolean {
-  return /^#{1,3}[ \t]+\S/.test(line);
+  return /^#{1,6}[ \t]+\S/.test(line);
 }
 
 function isQuote(line: string): boolean {
@@ -183,11 +184,11 @@ function parseBlocks(source: string): MarkdownBlock[] {
       continue;
     }
 
-    const heading = /^(#{1,3})[ \t]+(.+?)[ \t]*$/.exec(line);
+    const heading = /^(#{1,6})[ \t]+(.+?)[ \t]*$/.exec(line);
     if (heading) {
       blocks.push({
         kind: "heading",
-        depth: heading[1].length as 1 | 2 | 3,
+        depth: heading[1].length,
         text: heading[2],
       });
       at += 1;
@@ -276,13 +277,14 @@ function renderList(items: ListItem[], prefix: string, key?: string): ReactNode 
 
 export function MarkdownText({ text, headingLevel = 2, className }: MarkdownTextProps) {
   const blocks = useMemo(() => parseBlocks(text), [text]);
+  const shallowest = Math.min(7, ...blocks.map((block) => block.kind === "heading" ? block.depth : 7));
   return (
     <div className={cn("vx-markdown", className)}>
       {blocks.map((block, index) => {
         const key = `block-${index}`;
         switch (block.kind) {
           case "heading": {
-            const depth = Math.min(6, headingLevel + block.depth);
+            const depth = Math.min(6, headingLevel + 1 + block.depth - shallowest);
             return createElement(
               `h${depth}`,
               { key },
