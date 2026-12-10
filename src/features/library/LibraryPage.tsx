@@ -80,6 +80,7 @@ import {
   type LibraryFolderRow,
 } from "./useLibraryInstances";
 import { flyDrawerIdentity, readDrawerIdentity, type DrawerIdentity, type DrawerIdentityFlight } from "./drawerIdentityFlight";
+import { expandDetailWithTransition } from "./detailExpandTransition";
 import { createInstanceDiscardGuard } from "./instanceDiscardGuard";
 import "./library-grid.css";
 
@@ -294,7 +295,6 @@ export function LibraryPage({
   const [selectedId, setSelectedId] = useState<string>();
   const [forcePage, setForcePage] = useState(false);
   /** The drawer header read just before it grows into the full page. */
-  const expandOriginRef = useRef<DrawerIdentity | undefined>(undefined);
   const [expandedFromDrawer, setExpandedFromDrawer] = useState(false);
   const [recessOrigin, setRecessOrigin] = useState<number | null>(null);
   // The drawer closes with the page (spec §2.6 line 182: page exit 80 ms), so
@@ -417,34 +417,20 @@ export function LibraryPage({
     if (target) flightRef.current = flyDrawerIdentity(host, origin, target, "open", layer, clearFlight, hostBounds);
   }, [clearFlight, tier]);
 
+  // The drawer sheet grows into the full page (detailExpandTransition). The
+  // page's icon stays out of the shared layout, which would otherwise fly it in
+  // from the card hidden behind the drawer.
   const openFullPage = useCallback(() => {
-    if (tier === "full") {
-      expandOriginRef.current = readDrawerIdentity(
-        document.querySelector<HTMLElement>(".vx-detail-page--drawer .vx-detail-header__identity"), "header");
-    }
-    setExpandedFromDrawer(true);
-    setForcePage(true);
-  }, [tier]);
-
-  // The drawer grows into the full page: its icon and name glide from the
-  // drawer header to the page header. The page's icon stays out of the shared
-  // layout, which would fly it in from the card hidden behind the drawer.
-  useLayoutEffect(() => {
-    if (!isFullPageActive) {
-      expandOriginRef.current = undefined;
-      if (expandedFromDrawer) setExpandedFromDrawer(false);
-      return;
-    }
-    const origin = expandOriginRef.current;
-    expandOriginRef.current = undefined;
-    const root = rootRef.current;
-    const host = root?.closest<HTMLElement>(".vx-app-body");
-    if (!origin || !root || !host) return;
-    const target = readDrawerIdentity(root.querySelector<HTMLElement>(".vx-detail-header__identity"), "header");
-    if (!target) return;
     cancelIdentityFlight();
-    flightRef.current = flyDrawerIdentity(host, origin, target, "open", root, clearFlight);
-  }, [cancelIdentityFlight, clearFlight, expandedFromDrawer, isFullPageActive]);
+    expandDetailWithTransition(() => {
+      setExpandedFromDrawer(true);
+      setForcePage(true);
+    }, tier === "full");
+  }, [cancelIdentityFlight, tier]);
+
+  useLayoutEffect(() => {
+    if (!isFullPageActive && expandedFromDrawer) setExpandedFromDrawer(false);
+  }, [expandedFromDrawer, isFullPageActive]);
 
   const finishPageExit = useCallback(() => {
     if (!present) safeToRemove?.();

@@ -37,13 +37,6 @@
     inset: 0 auto auto 0;
     transform-origin: 0 0;
   }
-  .vx-drawer-identity-flight__backing {
-    position: absolute;
-    inset: calc(var(--space-1) * -1) calc(var(--space-2) * -1);
-    border-radius: var(--radius-sm);
-    background: var(--surface-panel);
-    opacity: 0;
-  }
 
   .vx-detail-drawer-layer {
     --vx-drawer-width: clamp(760px, 72vw, 1080px);
@@ -185,9 +178,63 @@
       --vx-drawer-width: calc(100vw - var(--space-5));
     }
   }
+
+  /* Drawer -> full page (detailExpandTransition). The sheet's box morphs to the
+     page's box like a container transform: the panel surface stays solid while
+     the drawer content (pinned to the right edge) hands over to the page content
+     (pinned to the left edge), then the surface melts into the reading plane. */
+  ::view-transition-group(vx-detail-sheet),
+  ::view-transition-group(vx-detail-icon),
+  ::view-transition-group(vx-detail-name) {
+    animation-duration: calc(var(--duration-slow) * 1.75);
+    animation-timing-function: var(--ease-out);
+  }
+  ::view-transition-group(vx-detail-sheet) {
+    overflow: clip;
+    border-radius: var(--radius-lg);
+  }
+  ::view-transition-image-pair(vx-detail-sheet) {
+    animation: vx-detail-sheet-surface calc(var(--duration-slow) * 1.75) linear both;
+  }
+  ::view-transition-old(vx-detail-sheet),
+  ::view-transition-new(vx-detail-sheet) {
+    inline-size: 100%;
+    block-size: 100%;
+    mix-blend-mode: normal;
+    object-fit: none;
+  }
+  ::view-transition-old(vx-detail-sheet) {
+    object-position: right top;
+    animation: vx-detail-sheet-out calc(var(--duration-slow) * 1.75) linear both;
+  }
+  ::view-transition-new(vx-detail-sheet) {
+    object-position: left top;
+    animation: vx-detail-sheet-in calc(var(--duration-slow) * 1.75) linear both;
+  }
+  @keyframes vx-detail-sheet-surface {
+    0%, 55% { background-color: var(--surface-panel); }
+    100% { background-color: transparent; }
+  }
+  @keyframes vx-detail-sheet-out {
+    0% { opacity: 1; }
+    30%, 100% { opacity: 0; }
+  }
+  @keyframes vx-detail-sheet-in {
+    0%, 26% { opacity: 0; }
+    66%, 100% { opacity: 1; }
+  }
+  @keyframes vx-detail-plane-in {
+    from { opacity: 0; }
+  }
 }
 
 @layer overrides {
+  /* The receded list fades out under the growing sheet instead of cutting
+     (tokens.css turns the root crossfade off for the theme wave). */
+  :root[data-detail-expand]::view-transition-new(root) {
+    animation: vx-detail-plane-in var(--duration-slow) var(--ease-out) both;
+  }
+
   [data-effects="lite"] .vx-library-stage[data-drawer-recessed="true"],
   [data-reduced-transparency="true"] .vx-library-stage[data-drawer-recessed="true"] {
     transform: none;

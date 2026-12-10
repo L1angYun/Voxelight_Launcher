@@ -65,8 +65,6 @@ export function flyDrawerIdentity(
   }
   progress[progress.length - 1] = 1;
   const duration = (progress.length - 1) * springStepMs;
-  const backing = document.createElement("span");
-  backing.className = "vx-drawer-identity-flight__backing";
   const parts = (["icon", "name"] as const).map((key) => {
     const start = from[key].bounds;
     const end = to[key].bounds;
@@ -94,7 +92,7 @@ export function flyDrawerIdentity(
       piece.append(from.icon.node);
     } else {
       to.name.node.style.position = "relative";
-      piece.append(backing, to.name.node);
+      piece.append(to.name.node);
       // Keep the name anchored at the same position as its type size and wrapping change.
       const original = from[key].node;
       Object.assign(original.style, {
@@ -110,10 +108,6 @@ export function flyDrawerIdentity(
   layer.setAttribute("data-identity-flying", "");
   host.append(ghost);
   const animations = parts.map(({ piece, frames }) => piece.animate(frames, { duration, fill: "both" }));
-  animations.push(backing.animate([
-    { opacity: 0, offset: 0 }, { opacity: 1, offset: .12 },
-    { opacity: 1, offset: .48 }, { opacity: 0, offset: .75 }, { opacity: 0, offset: 1 },
-  ], { duration, fill: "both" }));
   const name = parts[1].piece;
   const handoff = [
     { opacity: 0, offset: 0 }, { opacity: 0, offset: .3 },
