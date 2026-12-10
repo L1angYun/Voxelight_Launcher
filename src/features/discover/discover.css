@@ -335,18 +335,22 @@
 .vx-project-grid > .vx-project-card:nth-child(7) > * { --row-arrive-delay: 270ms; }
 .vx-project-grid > .vx-project-card:nth-child(n + 8) > * { --row-arrive-delay: 315ms; }
 
-/* WP-FX4: result cards condense 8 px into the reading plane as they enter the
-   viewport. The 0.94 floor prevents the old gray-card defect; the 60-item cap
+/* Result rows rise into the reading plane as they scroll in: 24 px up, 96 % to
+   full scale and 30 % to full opacity across the row's whole entry, so every
+   row visibly arrives while scrolling (owner, 2026-12-10). A row fully in view
+   has always finished its reveal, so none can stay faded. The 60-item cap
    bounds the number of live view timelines. */
 @supports (animation-timeline: view()) {
   @keyframes vx-discover-card-enter {
-    from { opacity: var(--opacity-card-entry); transform: translateY(var(--space-2)) scale(.992); }
+    from { opacity: var(--opacity-row-reveal); transform: translateY(var(--space-5)) scale(.96); }
+    65% { opacity: 1; }
     to { opacity: 1; transform: none; }
   }
   .vx-project-grid > .vx-project-card:nth-child(-n + 60) {
+    transform-origin: 50% 100%;
     animation: vx-discover-card-enter linear both;
     animation-timeline: view();
-    animation-range: entry 0% entry 22%;
+    animation-range: entry 0% entry 100%;
   }
 }
 

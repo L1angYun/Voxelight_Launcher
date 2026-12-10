@@ -220,16 +220,20 @@ test("the lattice hairline is a sticky, non-interactive scroll timeline", () => 
 });
 
 test("discover and settings restore a bounded, safe card-entry timeline", () => {
+  // Settings groups condense gently; Discover rows reveal across their whole
+  // entry (owner, 2026-12-10: every row should visibly arrive while scrolling).
   const cases = [
-    ["src/features/discover/discover.css", ".vx-project-grid > .vx-project-card:nth-child(-n + 60)", "vx-discover-card-enter", ".vx-project-card"],
-    ["src/features/settings/settings.css", ".vx-settings-group:nth-child(-n + 60)", "vx-settings-group-enter", ".vx-settings-group"],
+    ["src/features/discover/discover.css", ".vx-project-grid > .vx-project-card:nth-child(-n + 60)", "vx-discover-card-enter", ".vx-project-card",
+      { range: /entry 0% entry 100%/, floor: "var(--opacity-row-reveal)", min: 0.25, shift: ["translateY(var(--space-5))", "scale(.96)"] }],
+    ["src/features/settings/settings.css", ".vx-settings-group:nth-child(-n + 60)", "vx-settings-group-enter", ".vx-settings-group",
+      { range: /entry 0% entry 22%/, floor: "var(--opacity-card-entry)", min: 0.9, shift: ["translateY(var(--space-2))", "scale(.992)"] }],
   ];
-  for (const [file, selector, keyframe, offSelector] of cases) {
+  for (const [file, selector, keyframe, offSelector, expected] of cases) {
     const css = read(file);
     const animated = findAnimatedRule(css, selector);
     assertInsideSupport(animated.rule, "view()");
     assert.equal(animated.declarations.get("animation-timeline"), "view()");
-    assert.match(animated.declarations.get("animation-range") ?? "", /entry 0% entry 22%/);
+    assert.match(animated.declarations.get("animation-range") ?? "", expected.range);
     assert.match(selector, /:nth-child\(-n \+ 60\)/, `${file} must cap the view timelines at 60 cards`);
     parse(css, { from: "guard.css" }).walkDecls("animation-timeline", declaration => {
       if (declaration.value.trim() !== "view()") return;
@@ -241,16 +245,16 @@ test("discover and settings restore a bounded, safe card-entry timeline", () => 
     });
     assert.deepEqual([...keyframeProperties(css, keyframe)].sort(), ["opacity", "transform"]);
 
-    const entryFloor = opacityValue(read("src/design/surfaces.css"), "var(--opacity-card-entry)");
-    assert.ok(entryFloor >= 0.9, `${file}: card entry opacity ${entryFloor} must be >= 0.9`);
+    const entryFloor = opacityValue(read("src/design/surfaces.css"), expected.floor);
+    assert.ok(entryFloor >= expected.min, `${file}: card entry opacity ${entryFloor} must be >= ${expected.min}`);
     const opacities = keyframeValues(css, keyframe, "opacity");
-    assert.ok(opacities.includes("var(--opacity-card-entry)"), `${file}: card entry must use the shared safe opacity`);
+    assert.ok(opacities.includes(expected.floor), `${file}: card entry must use ${expected.floor}`);
     assert.ok(opacities.includes("1"), `${file}: card entry must settle at full opacity`);
 
     const transforms = keyframeValues(css, keyframe, "transform");
     assert.ok(
-      transforms.some(value => value.includes("translateY(var(--space-2))") && value.includes("scale(.992)")),
-      `${file}: card entry must start 8 px down and 0.992 scale`,
+      transforms.some(value => expected.shift.every(part => value.includes(part))),
+      `${file}: card entry must start at ${expected.shift.join(" ")}`,
     );
     assert.ok(transforms.some(value => value.trim() === "none"), `${file}: card entry must settle at none`);
 

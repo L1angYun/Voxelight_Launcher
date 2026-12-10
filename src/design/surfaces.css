@@ -8,6 +8,9 @@
      They stay above 0 so text contrast and the page anchor never disappear. */
   --opacity-header-scroll: .88;
   --opacity-card-entry: .94;
+  /* Discover rows reveal while scrolling (owner 2026-12-10: every row should
+     visibly arrive). A row fully in view has always finished its reveal. */
+  --opacity-row-reveal: .3;
   --page-panel-inset: var(--inset-panel);
   padding: var(--space-5) var(--page-gutter);
   padding-block-end: var(--space-7);
