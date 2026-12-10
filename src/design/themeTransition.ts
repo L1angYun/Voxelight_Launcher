@@ -9,6 +9,31 @@ export type ResolvedTheme = "light" | "dark";
 
 const WAVE_QUANTUM_PX = 8;
 
+let themeTransitionDepth = 0;
+const settledListeners = new Set<() => void>();
+
+export function isThemeTransitionActive(): boolean {
+  return themeTransitionDepth > 0;
+}
+
+export function onThemeTransitionSettled(listener: () => void): () => void {
+  if (themeTransitionDepth === 0) {
+    listener();
+    return () => {};
+  }
+  settledListeners.add(listener);
+  return () => {
+    settledListeners.delete(listener);
+  };
+}
+
+function flushSettledListeners(): void {
+  if (settledListeners.size === 0) return;
+  const listeners = [...settledListeners];
+  settledListeners.clear();
+  for (const listener of listeners) listener();
+}
+
 /**
  * Runs a manual light/dark change wrapped in an 8 px quantized radial View Transition
  * when supported and permitted by effect/accessibility preferences. A change that leaves
@@ -61,12 +86,32 @@ export function runThemeWaveTransition({
   const x = Math.round(rawX / WAVE_QUANTUM_PX) * WAVE_QUANTUM_PX;
   const y = Math.round(rawY / WAVE_QUANTUM_PX) * WAVE_QUANTUM_PX;
   const maxRadius = Math.ceil(Math.hypot(Math.max(x, vw - x), Math.max(y, vh - y)) / WAVE_QUANTUM_PX) * WAVE_QUANTUM_PX;
+  themeTransitionDepth += 1;
+  root.dataset.themeSwitching = "true";
   root.style.setProperty("--vx-theme-wave-x", `${x}px`);
   root.style.setProperty("--vx-theme-wave-y", `${y}px`);
   root.style.setProperty("--vx-theme-wave-r", `${maxRadius}px`);
-  const vt = document.startViewTransition(() => {
-    flushSync(apply);
-  });
+  let vt: ViewTransition | undefined;
+  let cleaned = false;
+  const cleanup = () => {
+    if (cleaned) return;
+    cleaned = true;
+    delete root.dataset.themeSwitching;
+    delete root.dataset.themeWave;
+    root.style.removeProperty("--vx-theme-wave-x");
+    root.style.removeProperty("--vx-theme-wave-y");
+    root.style.removeProperty("--vx-theme-wave-r");
+    themeTransitionDepth = Math.max(0, themeTransitionDepth - 1);
+    if (themeTransitionDepth === 0) flushSettledListeners();
+  };
+  try {
+    vt = document.startViewTransition(() => {
+      flushSync(apply);
+    });
+  } catch (error) {
+    cleanup();
+    throw error;
+  }
   let settled = false;
   // The snapshot capture can take hundreds of milliseconds under load. The
   // new root is masked until the transition is ready; only then arm the wave,
@@ -85,9 +130,6 @@ export function runThemeWaveTransition({
     .catch(() => {})
     .finally(() => {
       settled = true;
-      delete root.dataset.themeWave;
-      root.style.removeProperty("--vx-theme-wave-x");
-      root.style.removeProperty("--vx-theme-wave-y");
-      root.style.removeProperty("--vx-theme-wave-r");
+      cleanup();
     });
 }

@@ -10,6 +10,7 @@
   }
   .vx-library-stage[data-drawer-recessed="true"] {
     transform: scale(.97);
+    will-change: transform;
   }
   .vx-library-stage[data-drawer-recessed="true"] .vx-lattice-frame {
     visibility: hidden;
@@ -85,16 +86,26 @@
     width: var(--vx-drawer-width);
     max-width: 100%;
     height: 100%;
-    overflow: hidden;
+    overflow: visible;
     border-left: 1px solid var(--border-subtle);
     border-top: 1px solid var(--border-subtle);
     border-radius: var(--radius-lg) 0 0 0;
     background: var(--surface-panel);
-    box-shadow: var(--shadow-5), var(--edge-light);
+    box-shadow: var(--edge-light);
     color: var(--text-primary);
     opacity: 1;
     transform: translateX(0);
+    will-change: transform;
     transition: transform var(--duration-slow) var(--ease-out);
+  }
+  .vx-detail-drawer::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-top-left-radius: var(--radius-lg);
+    pointer-events: none;
+    z-index: -1;
+    box-shadow: var(--shadow-5);
   }
   .vx-detail-drawer:focus {
     outline: none;
@@ -129,6 +140,7 @@
     z-index: 1;
     flex: 1;
     min-height: 0;
+    border-top-left-radius: var(--radius-lg);
     overflow-y: auto;
     overflow-x: hidden;
     scrollbar-width: none;
@@ -182,11 +194,13 @@
   .vx-detail-drawer-layer[data-motion-tier="fade"][data-state="open"] > .vx-detail-drawer {
     opacity: 1;
     transform: none;
+    will-change: auto;
     transition: none;
   }
   .vx-detail-drawer-layer[data-motion-tier="fade"][data-state="closing"] > .vx-detail-drawer {
     opacity: 0;
     transform: none;
+    will-change: opacity;
     transition: opacity var(--duration-exit) var(--ease-exit);
   }
 
@@ -199,6 +213,7 @@
   [data-reduced-motion="true"] .vx-detail-drawer,
   [data-high-contrast="true"] .vx-detail-drawer,
   [data-motion-tier="none"] .vx-detail-drawer {
+    will-change: auto;
     transition: none;
     transform: none;
   }
@@ -207,6 +222,9 @@
     border-left-color: var(--border-strong);
     border-top-color: var(--border-strong);
     background: var(--surface-overlay);
+    box-shadow: none;
+  }
+  [data-high-contrast="true"] .vx-detail-drawer::before {
     box-shadow: none;
   }
   [data-high-contrast="true"] .vx-detail-drawer__scrim {
@@ -223,17 +241,20 @@
     .vx-library-stage,
     .vx-detail-drawer__scrim,
     .vx-detail-drawer {
+      will-change: auto;
       transition: none;
       transform: none;
     }
   }
   @media (prefers-reduced-transparency: reduce) {
     .vx-library-stage {
+      will-change: auto;
       transition: none;
       transform: none;
     }
     .vx-detail-drawer {
       background: var(--surface-overlay);
+      will-change: auto;
       transform: none;
     }
     .vx-detail-drawer__scrim {
@@ -242,6 +263,7 @@
   }
   @media (forced-colors: active) {
     .vx-library-stage {
+      will-change: auto;
       transition: none;
       transform: none;
     }
@@ -253,7 +275,11 @@
       border-top: 1px solid CanvasText;
       background: Canvas;
       box-shadow: none;
+      will-change: auto;
       transform: none;
+    }
+    .vx-detail-drawer::before {
+      box-shadow: none;
     }
     .vx-detail-drawer__scrim {
       background: Canvas;

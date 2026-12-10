@@ -21,6 +21,8 @@ import { useDaylightAmbient } from "../design/useDaylightAmbient";
 import { deriveWorldState } from "../components/world/deriveWorldState";
 import { useLauncher } from "./controller/LauncherProvider";
 import { useAppearance } from "./AppearanceProvider";
+import { OVERLAY_MATERIAL } from "./overlayMaterial";
+import { prewarmFrostedBackdrop } from "../visual/glass/prewarmBackdrop";
 import { useWindowQuiet } from "./useWindowQuiet";
 import { revealLauncherWindow } from "../lib/window";
 import { ToastProvider, useToast } from "../components/ui/ToastProvider";
@@ -163,7 +165,7 @@ function AppShellContent() {
   const lumen = useLumen();
   const world = useMemo(() => deriveWorldState({ preparing, progress, running, gamePid }), [preparing, progress, running, gamePid]);
   const quietMode = useWindowQuiet(world.phase === "running");
-  const { resolvedTheme, accentColor, effects, reducedMotion, highContrast, resolved: appearanceResolved = true } = useAppearance();
+  const { resolvedTheme, accentColor, effects, reducedMotion, reducedTransparency, highContrast, resolved: appearanceResolved = true } = useAppearance();
   const { stage: introStage } = useIntroStage();
   const [homeCommitted, setHomeCommitted] = useState(false);
   const [homeAnchorFrame, setHomeAnchorFrame] = useState(false);
@@ -297,6 +299,12 @@ function AppShellContent() {
     setTourAfterScenicExit(false);
     setTourRequested(true);
   }, [tourAfterScenicExit]);
+
+  useEffect(() => {
+    if (!shellReady || !bootstrapped || introStage !== "off") return;
+    if (effects !== "full" || OVERLAY_MATERIAL !== "frosted" || reducedTransparency || highContrast) return;
+    return prewarmFrostedBackdrop(document.body);
+  }, [bootstrapped, effects, highContrast, introStage, reducedTransparency, shellReady]);
 
   const worldExpectedWithoutIntro = page === "home" && bootstrapped && !introExpected && effects === "full" && !reducedMotion && !highContrast && !customBackgroundShown;
 

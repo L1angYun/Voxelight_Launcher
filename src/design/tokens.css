@@ -612,6 +612,9 @@
     --accent-indicator var(--duration-slow) var(--ease-out),
     --accent-foreground var(--duration-slow) var(--ease-color-switch);
 }
+:root:is([data-theme-switching="true"], [data-theme-wave="running"]) {
+  transition: none;
+}
 :root:where([data-motion-tier="fade"], [data-motion-tier="none"]) :is(.vx-ambient, .vx-ambient-overlay) {
   transition:
     --ambient-color-0 var(--duration-ambient) var(--ease-out),
@@ -632,7 +635,10 @@
    is zero in the calmer tiers as well. The animation is armed by the ready promise,
    not by the old-state snapshot: until then the frozen old frame must stay on screen
    at circle(0) instead of letting the first animation frames run unseen. */
+:root[data-theme-switching="true"]::view-transition-new(root) {
+  clip-path: circle(0 at var(--vx-theme-wave-x, 50%) var(--vx-theme-wave-y, 50%));
+}
 :root[data-theme-wave="running"]::view-transition-new(root) {
-  animation: vx-theme-voxel-wave var(--duration-theme-wave) var(--ease-out);
+  animation: vx-theme-voxel-wave var(--duration-theme-wave) var(--ease-out) both;
 }
 }

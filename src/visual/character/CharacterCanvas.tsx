@@ -180,6 +180,92 @@ function rememberStill(key: string, canvas: HTMLCanvasElement, width: number, he
   }
 }
 
+interface WarmViewerEntry {
+  viewer: WebGLSkinViewer;
+  canvas: HTMLCanvasElement;
+  loader: SkinTextureLoader;
+  capeLoader: CapeTextureLoader;
+  skinUrl: string | null;
+  capeUrl: string | null;
+  model: SkinModel;
+  lost: boolean;
+  onParkedContextLost: (event: Event) => void;
+}
+
+let warmViewerEntry: WarmViewerEntry | null = null;
+
+function disposeViewerResources(
+  instance: WebGLSkinViewer,
+  loader: SkinTextureLoader | null,
+  capeLoader: CapeTextureLoader | null,
+  canvas: HTMLCanvasElement,
+): void {
+  loader?.dispose();
+  capeLoader?.dispose();
+  const geometries = new Set<BufferGeometry>();
+  const materials = new Set<Material>();
+  instance.scene.traverse((object: Object3D) => {
+    const mesh = object as typeof object & { geometry?: BufferGeometry; material?: Material | Material[] };
+    if (mesh.geometry) geometries.add(mesh.geometry);
+    if (mesh.material) {
+      for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
+        materials.add(material);
+      }
+    }
+  });
+  instance.dispose();
+  for (const geometry of geometries) geometry.dispose();
+  for (const material of materials) material.dispose();
+  instance.composer.dispose();
+  instance.fxaaPass.material.dispose();
+  instance.renderer.forceContextLoss();
+  canvas.remove();
+}
+
+/** Dispose any parked warm WebGL viewer immediately (e.g. when entering Lite/reduced-motion or tests). */
+export function disposeWarmCharacterViewer(): void {
+  const entry = warmViewerEntry;
+  if (!entry) return;
+  warmViewerEntry = null;
+  entry.canvas.removeEventListener("webglcontextlost", entry.onParkedContextLost);
+  if (!entry.viewer.disposed) {
+    disposeViewerResources(entry.viewer, entry.loader, entry.capeLoader, entry.canvas);
+  } else {
+    entry.loader.dispose();
+    entry.capeLoader.dispose();
+    entry.canvas.remove();
+  }
+}
+
+function takeWarmViewer(): WarmViewerEntry | null {
+  const entry = warmViewerEntry;
+  if (!entry) return null;
+  warmViewerEntry = null;
+  entry.canvas.removeEventListener("webglcontextlost", entry.onParkedContextLost);
+  if (entry.lost || entry.viewer.disposed) {
+    disposeViewerResources(entry.viewer, entry.loader, entry.capeLoader, entry.canvas);
+    return null;
+  }
+  return entry;
+}
+
+function parkWarmViewer(params: Omit<WarmViewerEntry, "lost" | "onParkedContextLost">): void {
+  disposeWarmCharacterViewer();
+  const entry: WarmViewerEntry = {
+    ...params,
+    lost: false,
+    onParkedContextLost: (event: Event) => {
+      event.preventDefault();
+      entry.lost = true;
+      if (warmViewerEntry === entry) {
+        disposeWarmCharacterViewer();
+      }
+    },
+  };
+  entry.canvas.addEventListener("webglcontextlost", entry.onParkedContextLost);
+  warmViewerEntry = entry;
+}
+
 /** Test seam: forget the warm Lite stills between character tests. */
 export function resetCharacterStillCache(): void {
   stillCache.clear();
@@ -246,6 +332,7 @@ export function CharacterCanvas({
   resetToken = 0,
   deferMs = 0,
   freeze = false,
+  keepWarm = false,
   tieRunToWorld = false,
   lighting = "celadon",
 }: {
@@ -270,6 +357,9 @@ export function CharacterCanvas({
   /** Keep the last fully loaded frame as a plain 2D image and release the WebGL viewer.
     Used where the scene is static anyway (Lite / reduced motion), so no GPU context stays resident. */
   freeze?: boolean;
+  /** Park the live WebGL viewer in a single-slot warm pool across page switches instead of
+    tearing down the context and recompiling shaders on every mount. */
+  keepWarm?: boolean;
   /** Ease a running stride toward the world's slow motion (Home hero). Skin
     Workshop previews keep the full stride. */
   tieRunToWorld?: boolean;
@@ -318,6 +408,18 @@ export function CharacterCanvas({
   const [skinReady, setSkinReady] = useState(0);
   const skinApplied = useRef(0);
   const [capeSettled, setCapeSettled] = useState(true);
+  const labelRef = useRef(label);
+  labelRef.current = label;
+  const keepWarmRef = useRef(keepWarm);
+  keepWarmRef.current = keepWarm;
+  const freezeRef = useRef(freeze);
+  freezeRef.current = freeze;
+  const frozenRef = useRef(frozen);
+  frozenRef.current = frozen;
+  const contextLostRef = useRef(false);
+  const loadedSkinRef = useRef<{ skinUrl: string | null; model: SkinModel }>({ skinUrl: null, model: "auto" });
+  const loadedCapeRef = useRef<string | null>(null);
+  const warmLoadedRef = useRef<{ skinUrl: string | null; model: SkinModel; capeUrl: string | null | undefined } | null>(null);
   const stillRef = useRef<HTMLCanvasElement | null>(null);
   if (stillRef.current === null && cachedStill) {
     const clone = cloneStill(cachedStill.canvas);
@@ -398,27 +500,28 @@ export function CharacterCanvas({
       let instance: WebGLSkinViewer;
       let observer: ResizeObserver | undefined;
       let intersectionObserver: IntersectionObserver | undefined;
-      const canvas = document.createElement("canvas");
-      canvasRef.current = canvas;
-      canvas.setAttribute("role", "img");
-      canvas.setAttribute("aria-label", label);
-      canvas.tabIndex = interactive ? 0 : -1;
-      mount.append(canvas);
+      let canvas: HTMLCanvasElement;
+      contextLostRef.current = false;
       const reportFailure = (message: string) => {
         if (!active) return;
         setError(message);
         setLoading(false);
         onErrorRef.current?.(message);
       };
-      try {
-        instance = new WebGLSkinViewer({
-          canvas,
-          width: Math.max(1, mount.clientWidth),
-          height: Math.max(1, mount.clientHeight),
-          pixelRatio: Math.min(window.devicePixelRatio || 1, 2),
-          zoom: 0.76,
-          renderPaused: true,
-        });
+      if (freezeRef.current || frozenRef.current) {
+        disposeWarmCharacterViewer();
+      }
+      const warm = keepWarmRef.current && !freezeRef.current && !frozenRef.current && attempt === 0
+        ? takeWarmViewer()
+        : null;
+      if (warm) {
+        instance = warm.viewer;
+        canvas = warm.canvas;
+        canvasRef.current = canvas;
+        canvas.setAttribute("role", "img");
+        canvas.setAttribute("aria-label", labelRef.current);
+        canvas.tabIndex = interactive ? 0 : -1;
+        mount.append(canvas);
         instance.controls.enablePan = false;
         instance.controls.enableDamping = false;
         instance.controls.enableRotate = interactive;
@@ -426,18 +529,57 @@ export function CharacterCanvas({
         instance.controls.minDistance = 30;
         instance.controls.maxDistance = 140;
         instance.autoRotateSpeed = 0.32;
-        instance.playerWrapper.rotation.y = -0.28;
+        cameraTouched.current = false;
+        instance.playerWrapper.rotation.set(0, -0.28, 0);
+        instance.resetCameraPose();
+        instance.controls.update();
         viewerRef.current = instance;
-        loaderRef.current = new SkinTextureLoader(instance);
-        capeLoaderRef.current = new CapeTextureLoader(instance);
+        loaderRef.current = warm.loader;
+        capeLoaderRef.current = warm.capeLoader;
+        loadedSkinRef.current = { skinUrl: warm.skinUrl, model: warm.model };
+        loadedCapeRef.current = warm.capeUrl;
+        warmLoadedRef.current = { skinUrl: warm.skinUrl, model: warm.model, capeUrl: warm.capeUrl };
         setError(null);
         setViewer(instance);
-      } catch {
-        canvas.remove();
-        reportFailure("renderer.unavailable");
-        return () => {
-          active = false;
-        };
+      } else {
+        canvas = document.createElement("canvas");
+        canvasRef.current = canvas;
+        canvas.setAttribute("role", "img");
+        canvas.setAttribute("aria-label", labelRef.current);
+        canvas.tabIndex = interactive ? 0 : -1;
+        mount.append(canvas);
+        try {
+          instance = new WebGLSkinViewer({
+            canvas,
+            width: Math.max(1, mount.clientWidth),
+            height: Math.max(1, mount.clientHeight),
+            pixelRatio: Math.min(window.devicePixelRatio || 1, 2),
+            zoom: 0.76,
+            renderPaused: true,
+          });
+          instance.controls.enablePan = false;
+          instance.controls.enableDamping = false;
+          instance.controls.enableRotate = interactive;
+          instance.controls.enableZoom = interactive;
+          instance.controls.minDistance = 30;
+          instance.controls.maxDistance = 140;
+          instance.autoRotateSpeed = 0.32;
+          instance.playerWrapper.rotation.y = -0.28;
+          viewerRef.current = instance;
+          loaderRef.current = new SkinTextureLoader(instance);
+          capeLoaderRef.current = new CapeTextureLoader(instance);
+          loadedSkinRef.current = { skinUrl: null, model: "auto" };
+          loadedCapeRef.current = null;
+          warmLoadedRef.current = null;
+          setError(null);
+          setViewer(instance);
+        } catch {
+          canvas.remove();
+          reportFailure("renderer.unavailable");
+          return () => {
+            active = false;
+          };
+        }
       }
 
       const render = () => {
@@ -457,6 +599,7 @@ export function CharacterCanvas({
       const release = () => canvas.dispatchEvent(new MouseEvent("mouseup"));
       const contextLost = (event: Event) => {
         event.preventDefault();
+        contextLostRef.current = true;
         reportFailure("renderer.unavailable");
       };
       const keydown = (event: globalThis.KeyboardEvent) => {
@@ -513,28 +656,41 @@ export function CharacterCanvas({
         canvas.removeEventListener("webglcontextlost", contextLost);
         instance.controls.removeEventListener("change", render);
         instance.controls.removeEventListener("start", touchCamera);
-        loaderRef.current?.dispose();
+        const loader = loaderRef.current;
+        const capeLoader = capeLoaderRef.current;
         loaderRef.current = null;
-        capeLoaderRef.current?.dispose();
         capeLoaderRef.current = null;
         viewerRef.current = null;
-        const geometries = new Set<BufferGeometry>();
-        const materials = new Set<Material>();
-        instance.scene.traverse((object: Object3D) => {
-          const mesh = object as typeof object & { geometry?: BufferGeometry; material?: Material | Material[] };
-          if (mesh.geometry) geometries.add(mesh.geometry);
-          if (mesh.material)
-            for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) materials.add(material);
-        });
-        instance.dispose();
-        for (const geometry of geometries) geometry.dispose();
-        for (const material of materials) material.dispose();
-        instance.composer.dispose();
-        instance.fxaaPass.material.dispose();
-        instance.renderer.forceContextLoss();
-        canvas.remove();
         canvasRef.current = null;
+        warmLoadedRef.current = null;
         setViewer((current) => (current === instance ? null : current));
+        if (
+          keepWarmRef.current &&
+          !freezeRef.current &&
+          !frozenRef.current &&
+          !contextLostRef.current &&
+          !instance.disposed &&
+          loader &&
+          capeLoader
+        ) {
+          loader.cancel?.();
+          capeLoader.cancel?.();
+          instance.renderPaused = true;
+          instance.autoRotate = false;
+          instance.animation = null;
+          canvas.remove();
+          parkWarmViewer({
+            viewer: instance,
+            canvas,
+            loader,
+            capeLoader,
+            skinUrl: loadedSkinRef.current.skinUrl,
+            capeUrl: loadedCapeRef.current,
+            model: loadedSkinRef.current.model,
+          });
+          return;
+        }
+        disposeViewerResources(instance, loader, capeLoader, canvas);
       };
     }
     const create = () => {
@@ -563,7 +719,7 @@ export function CharacterCanvas({
       teardown?.();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [attempt, interactive, label, frozen]);
+  }, [attempt, interactive, frozen]);
 
   useEffect(() => {
     // Resource changes reschedule a pending construction only. Once present,
@@ -573,6 +729,21 @@ export function CharacterCanvas({
 
   useEffect(() => {
     if (!viewer || viewer.disposed) return;
+    if (
+      warmLoadedRef.current &&
+      skinUrl &&
+      warmLoadedRef.current.skinUrl === skinUrl &&
+      warmLoadedRef.current.model === model
+    ) {
+      warmLoadedRef.current.skinUrl = null;
+      viewer.playerWrapper.visible = true;
+      viewer.render();
+      skinApplied.current += 1;
+      setSkinReady(skinApplied.current);
+      setLoading(false);
+      setError(null);
+      return;
+    }
     let active = true;
     setLoading(true);
     setError(null);
@@ -580,12 +751,14 @@ export function CharacterCanvas({
     viewer.playerWrapper.visible = false;
     viewer.render();
     if (!skinUrl) {
+      loadedSkinRef.current = { skinUrl: null, model };
       setLoading(false);
       return;
     }
     void loaderRef.current?.load(skinUrl, model).then((applied) => {
       if (!active || viewer.disposed) return;
       if (applied) {
+        loadedSkinRef.current = { skinUrl, model };
         viewer.playerWrapper.visible = true;
         viewer.render();
         skinApplied.current += 1;
@@ -606,14 +779,26 @@ export function CharacterCanvas({
 
   useEffect(() => {
     if (!viewer || viewer.disposed) return;
+    if (warmLoadedRef.current && warmLoadedRef.current.capeUrl === (capeUrl ?? null)) {
+      warmLoadedRef.current.capeUrl = undefined;
+      setCapeError(null);
+      setCapeSettled(true);
+      return;
+    }
     let active = true;
     setCapeError(null);
     setCapeSettled(false);
     void capeLoaderRef.current?.load(null, "cape").then(() => {
-      if (!active || viewer.disposed || !capeUrl) return null;
+      if (!active || viewer.disposed || !capeUrl) {
+        if (active && !capeUrl) loadedCapeRef.current = null;
+        return null;
+      }
       return capeLoaderRef.current?.load(capeUrl, "cape");
     }).then((applied) => {
-      if (active && applied && !viewer.disposed) viewer.render();
+      if (active && applied && !viewer.disposed) {
+        loadedCapeRef.current = capeUrl ?? null;
+        viewer.render();
+      }
       if (active) setCapeSettled(true);
     }).catch((cause: unknown) => {
       if (!active) return;
@@ -751,6 +936,7 @@ export function CharacterCanvas({
   }, [resetToken, viewer]);
 
   useEffect(() => {
+    if (freeze) disposeWarmCharacterViewer();
     // Any change to what the still shows, or leaving the frozen context,
     // rebuilds the live viewer (which recaptures if freeze still applies).
     if (!freeze || (stillRef.current && stillRef.current.dataset.stillKey !== stillKey)) {

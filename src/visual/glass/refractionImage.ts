@@ -351,17 +351,28 @@ export function requestCurvatureMap(
  * Prewarm a curvature map during idle time (requestIdleCallback) before a menu opens.
  */
 export function prewarmGlassMap(
-  shape: CurvatureGeometry | { width: number; height: number; radius?: number; bevel?: number; singlePass?: boolean },
+  shape:
+    | CurvatureGeometry
+    | {
+        width: number;
+        height: number;
+        radius?: number;
+        bevel?: number;
+        inset?: number;
+        refraction?: number;
+        dispersion?: number;
+        singlePass?: boolean;
+      },
 ): () => void {
   const fullShape: CurvatureGeometry = {
     width: shape.width,
     height: shape.height,
     radius: shape.radius ?? 20,
     bevel: shape.bevel ?? 28,
-    inset: "inset" in shape ? (shape.inset ?? 0) : 0,
-    refraction: "refraction" in shape ? (shape.refraction ?? 0.9) : 0.9,
-    dispersion: "dispersion" in shape ? (shape.dispersion ?? 0) : 0,
-    singlePass: "singlePass" in shape ? Boolean(shape.singlePass) : true,
+    inset: shape.inset ?? 0,
+    refraction: shape.refraction ?? 0.9,
+    dispersion: shape.dispersion ?? 0,
+    singlePass: shape.singlePass ?? true,
   };
   let cancelled = false;
   let cancelRequest: (() => void) | null = null;

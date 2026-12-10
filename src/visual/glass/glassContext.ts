@@ -19,15 +19,16 @@ export interface RegisteredTintTarget {
 export interface GlassContextValue {
   register: (id: string, surface: RegisteredSurface) => void;
   unregister: (id: string) => void;
+  notifySurfaceResize: (id: string) => void;
   registerTintTarget: (id: string, target: RegisteredTintTarget) => void;
   unregisterTintTarget: (id: string) => void;
   syncSurfaceRim: (element: HTMLElement) => void;
   refractionEnabled: boolean;
   mode: GlassMode;
-  theme: "dark" | "light";
 }
 
 export const GlassContext = createContext<GlassContextValue | null>(null);
+export const GlassThemeContext = createContext<"dark" | "light">("dark");
 
 /**
  * Tint-only registration hook (e.g. for FloatingNav's frosted bar ::before layer,

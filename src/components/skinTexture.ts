@@ -1,7 +1,24 @@
 export type SkinModel = 'auto' | 'classic' | 'slim';
 
+const MAX_DECODED_SKINS = 8;
+const decodedSkinCache = new Map<string, HTMLImageElement>();
+
+export function clearSkinImageCache(): void {
+  decodedSkinCache.clear();
+}
+
 /** Decode before touching the viewer: a superseded request must never replace a newer skin. */
 export function loadSkinImage(url: string, signal: AbortSignal, kind: 'skin' | 'cape' = 'skin'): Promise<HTMLImageElement> {
+  if (signal.aborted) {
+    return Promise.reject(new DOMException('皮肤加载已取消', 'AbortError'));
+  }
+  const cacheKey = `${kind}|${url}`;
+  const cached = decodedSkinCache.get(cacheKey);
+  if (cached) {
+    decodedSkinCache.delete(cacheKey);
+    decodedSkinCache.set(cacheKey, cached);
+    return Promise.resolve(cached);
+  }
   return new Promise((resolve, reject) => {
     const image = new Image();
     let timeout: ReturnType<typeof setTimeout>;
@@ -28,6 +45,10 @@ export function loadSkinImage(url: string, signal: AbortSignal, kind: 'skin' | '
         return;
       }
       cleanup();
+      decodedSkinCache.set(cacheKey, image);
+      if (decodedSkinCache.size > MAX_DECODED_SKINS) {
+        decodedSkinCache.delete(decodedSkinCache.keys().next().value!);
+      }
       resolve(image);
     };
     image.onerror = () => fail(new Error(`无法读取${kind === 'cape' ? '披风' : '皮肤'}，请检查 PNG 文件、网址和跨域访问权限。`));
@@ -69,11 +90,15 @@ export class SkinTextureLoader {
     }
   }
 
-  dispose(): void {
-    this.disposed = true;
+  cancel(): void {
     ++this.generation;
     this.request?.abort();
     this.request = null;
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    this.cancel();
   }
 }
 
@@ -107,5 +132,11 @@ export class CapeTextureLoader {
     }
   }
 
-  dispose(): void { this.disposed = true; ++this.generation; this.request?.abort(); this.request = null; }
+  cancel(): void {
+    ++this.generation;
+    this.request?.abort();
+    this.request = null;
+  }
+
+  dispose(): void { this.disposed = true; this.cancel(); }
 }

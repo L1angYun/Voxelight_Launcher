@@ -111,6 +111,81 @@ export function computeLightHighlightTint(
   return oklchToGamutHex(0.72, resolved.strongestChroma * 1.4, resolved.hue);
 }
 
+export interface AmbientFieldContext {
+  vw: number;
+  vh: number;
+  anchors: readonly (readonly [number, number])[];
+  colors: readonly (string | null)[];
+}
+
+/**
+ * Resolve ambient field palette/CSS variables ONCE per sync pass so
+ * batching multiple glass surfaces never repeats DOM queries or getComputedStyle().
+ */
+export function createAmbientFieldContext(theme: "dark" | "light"): AmbientFieldContext | null {
+  if (typeof document === "undefined") return null;
+  const ambientEl = document.querySelector<HTMLElement>(".vx-ambient");
+  if (!ambientEl) return null;
+
+  const vw = Math.max(1, window.innerWidth || 1280);
+  const vh = Math.max(1, window.innerHeight || 720);
+  const anchors = theme === "light" ? LIGHT_ANCHORS : ANCHORS;
+
+  if (ambientEl.dataset.ambientMode !== "canvas") {
+    const style = getComputedStyle(ambientEl);
+    const colors: (string | null)[] = [null, null, null, null];
+    let hasAny = false;
+    for (let i = 0; i < 4; i += 1) {
+      const rawColor = style.getPropertyValue(`--ambient-color-${i}`).trim();
+      if (!rawColor || rawColor === "transparent" || !parseColorToHex(rawColor)) continue;
+      colors[i] = rawColor;
+      hasAny = true;
+    }
+    if (hasAny) return { vw, vh, anchors, colors };
+  }
+
+  // Full mode draws the 4 ambient fields onto .vx-ambient-canvas rather than CSS variables.
+  // Derive the exact 4 spatial field samples so complementary fields don't cancel to grey in RGB.
+  const rootStyle = getComputedStyle(document.documentElement);
+  const accentColor = rootStyle.getPropertyValue("--accent").trim();
+  if (accentColor || getActiveAmbientController()) {
+    const palette = resolveAmbientPalette({
+      accentSource: document.documentElement.dataset.accentSource,
+      accentColor: accentColor || undefined,
+      theme,
+    });
+    return { vw, vh, anchors, colors: [palette[0], palette[1], palette[2], palette[3]] };
+  }
+
+  return null;
+}
+
+export function sampleAmbientFieldSamplesWithContext(
+  rect: GlassRect,
+  context: AmbientFieldContext | null,
+): AmbientFieldSample[] | string | null {
+  if (context) {
+    const cx = (rect.x + rect.width * 0.5) / context.vw;
+    const cy = (rect.y + rect.height * 0.5) / context.vh;
+    const samples: AmbientFieldSample[] = [];
+    for (let i = 0; i < 4; i += 1) {
+      const color = context.colors[i];
+      if (!color) continue;
+      const dx = cx - context.anchors[i][0];
+      const dy = cy - context.anchors[i][1];
+      const weight = Math.exp(-3.2 * (dx * dx + dy * dy));
+      samples.push({ color, weight });
+    }
+    if (samples.length > 0) return samples;
+  }
+  return getAmbientDominantColor({
+    left: rect.x,
+    top: rect.y,
+    width: rect.width,
+    height: rect.height,
+  });
+}
+
 /**
  * Sample local ambient field colors and spatial weights for a surface rect,
  * preferring live CSS --ambient-color-0..3 values when available and falling
@@ -120,54 +195,7 @@ export function sampleAmbientFieldSamples(
   rect: GlassRect,
   theme: "dark" | "light",
 ): AmbientFieldSample[] | string | null {
-  if (typeof document !== "undefined") {
-    const ambientEl = document.querySelector<HTMLElement>(".vx-ambient");
-    if (ambientEl) {
-      const style = getComputedStyle(ambientEl);
-      const vw = Math.max(1, window.innerWidth || 1280);
-      const vh = Math.max(1, window.innerHeight || 720);
-      const cx = (rect.x + rect.width * 0.5) / vw;
-      const cy = (rect.y + rect.height * 0.5) / vh;
-      const anchors = theme === "light" ? LIGHT_ANCHORS : ANCHORS;
-      const samples: AmbientFieldSample[] = [];
-      if (ambientEl.dataset.ambientMode !== "canvas") {
-        for (let i = 0; i < 4; i += 1) {
-          const rawColor = style.getPropertyValue(`--ambient-color-${i}`).trim();
-          if (!rawColor || rawColor === "transparent" || !parseColorToHex(rawColor)) continue;
-          const dx = cx - anchors[i][0];
-          const dy = cy - anchors[i][1];
-          const weight = Math.exp(-3.2 * (dx * dx + dy * dy));
-          samples.push({ color: rawColor, weight });
-        }
-        if (samples.length > 0) return samples;
-      }
-
-      // Full mode draws the 4 ambient fields onto .vx-ambient-canvas rather than CSS variables.
-      // Derive the exact 4 spatial field samples so complementary fields don't cancel to grey in RGB.
-      const rootStyle = getComputedStyle(document.documentElement);
-      const accentColor = rootStyle.getPropertyValue("--accent").trim();
-      if (accentColor || getActiveAmbientController()) {
-        const palette = resolveAmbientPalette({
-          accentSource: document.documentElement.dataset.accentSource,
-          accentColor: accentColor || undefined,
-          theme,
-        });
-        for (let i = 0; i < 4; i += 1) {
-          const dx = cx - anchors[i][0];
-          const dy = cy - anchors[i][1];
-          const weight = Math.exp(-3.2 * (dx * dx + dy * dy));
-          samples.push({ color: palette[i], weight });
-        }
-        return samples;
-      }
-    }
-  }
-  return getAmbientDominantColor({
-    left: rect.x,
-    top: rect.y,
-    width: rect.width,
-    height: rect.height,
-  });
+  return sampleAmbientFieldSamplesWithContext(rect, createAmbientFieldContext(theme));
 }
 
 /**

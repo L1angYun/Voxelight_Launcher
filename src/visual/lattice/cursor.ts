@@ -2,6 +2,7 @@
 // One foreground point pool: pointer orbit, rounded control outline, then back.
 import { DOT_SUBSTEP_SECONDS, DotField, seededRandom } from "./dots";
 import { DEFAULT_ACCENT } from "../../design/accent";
+import { isThemeTransitionActive, onThemeTransitionSettled } from "../../design/themeTransition";
 import { MOTION } from "../../design/motion";
 import { contourPoints, LATTICE, LATTICE_CONTOUR_OUTSET_PX, LATTICE_POINT_BUDGET, paintSquares, snapCenter } from "./grammar";
 
@@ -683,7 +684,20 @@ export function mountCursorHalo(container: HTMLElement): CursorHalo | null {
   document.addEventListener("scroll", scrolled, true);
   const queries = [fine, reduced, contrast, forced];
   queries.forEach((query) => query.addEventListener?.("change", policyChanged));
-  const observer = new MutationObserver(() => { readPalette(); policyChanged(); schedule(); });
+  let cancelThemeSync: (() => void) | null = null;
+  const syncAfterTheme = () => {
+    cancelThemeSync?.();
+    cancelThemeSync = null;
+    if (disposed) return;
+    if (isThemeTransitionActive()) {
+      cancelThemeSync = onThemeTransitionSettled(syncAfterTheme);
+      return;
+    }
+    readPalette();
+    policyChanged();
+    schedule();
+  };
+  const observer = new MutationObserver(syncAfterTheme);
   observer.observe(document.documentElement, {
     attributes: true,
     attributeFilter: [
@@ -711,6 +725,7 @@ export function mountCursorHalo(container: HTMLElement): CursorHalo | null {
       if (disposed) return;
       disposed = true;
       clear();
+      cancelThemeSync?.();
       observer.disconnect();
       targetObserver?.disconnect();
       overtureObserver.disconnect();

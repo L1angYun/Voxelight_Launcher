@@ -3,7 +3,7 @@ import { act, createElement, StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PlayerObject, WalkingAnimation } from "skinview3d";
-import { CharacterCanvas, resetCharacterStillCache } from "./CharacterCanvas";
+import { CharacterCanvas, disposeWarmCharacterViewer, resetCharacterStillCache } from "./CharacterCanvas";
 
 const { loadSkin, loadCape, viewers, MockViewer, viewerBackend } = vi.hoisted(() => {
   const loadSkin = vi.fn();
@@ -82,10 +82,12 @@ vi.mock("skinview3d", async (importOriginal) => {
 vi.mock("../../components/skinTexture", () => ({
   SkinTextureLoader: class {
     load = loadSkin;
+    cancel = vi.fn();
     dispose = vi.fn();
   },
   CapeTextureLoader: class {
     load = loadCape;
+    cancel = vi.fn();
     dispose = vi.fn();
   },
 }));
@@ -119,6 +121,7 @@ async function render(props: Parameters<typeof CharacterCanvas>[0]) {
 
 beforeEach(() => {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  disposeWarmCharacterViewer();
   resetCharacterStillCache();
   viewers.length = 0;
   rejectNextSkin = false;
@@ -168,6 +171,7 @@ beforeEach(() => {
 
 afterEach(() => {
   act(() => root.unmount());
+  disposeWarmCharacterViewer();
   container.remove();
   vi.clearAllMocks();
   vi.restoreAllMocks();
@@ -834,6 +838,54 @@ describe("CharacterCanvas", () => {
       expect(drawImage).not.toHaveBeenCalled();
       expect(viewers[0].disposed).toBe(false);
       expect(host().dataset.characterFrozen).toBe("false");
+    });
+  });
+
+  describe("keepWarm pool", () => {
+    it("parks and reuses the warm WebGL viewer across unmount/remount without reloading unchanged skins", async () => {
+      await render({ skinUrl: "warm.png", label: "Home Preview", keepWarm: true });
+      expect(viewers).toHaveLength(1);
+      expect(loadSkin).toHaveBeenCalledTimes(1);
+      const firstViewer = viewers[0];
+      const firstCanvas = container.querySelector("canvas")!;
+
+      await act(async () => root.render(null));
+      expect(firstViewer.disposed).toBe(false);
+      expect(firstViewer.renderer.forceContextLoss).not.toHaveBeenCalled();
+
+      await render({ skinUrl: "warm.png", label: "Home Preview", keepWarm: true });
+      expect(viewers).toHaveLength(1);
+      expect(loadSkin).toHaveBeenCalledTimes(1);
+      expect(container.querySelector("canvas")).toBe(firstCanvas);
+    });
+
+    it("evicts and disposes the warm viewer when freeze becomes true", async () => {
+      await render({ skinUrl: "warm.png", label: "Home Preview", keepWarm: true });
+      const firstViewer = viewers[0];
+      await act(async () => root.render(null));
+      expect(firstViewer.disposed).toBe(false);
+
+      await render({ skinUrl: "warm.png", label: "Home Preview", keepWarm: true, freeze: true });
+      expect(firstViewer.disposed).toBe(true);
+      expect(firstViewer.renderer.forceContextLoss).toHaveBeenCalled();
+      expect(viewers).toHaveLength(2);
+    });
+
+    it("disposes a parked warm viewer on webglcontextlost and rebuilds cleanly on next mount", async () => {
+      await render({ skinUrl: "warm.png", label: "Home Preview", keepWarm: true });
+      const firstViewer = viewers[0];
+      const firstCanvas = container.querySelector("canvas")!;
+
+      await act(async () => root.render(null));
+      expect(firstViewer.disposed).toBe(false);
+
+      firstCanvas.dispatchEvent(new Event("webglcontextlost", { cancelable: true }));
+      expect(firstViewer.disposed).toBe(true);
+      expect(firstViewer.renderer.forceContextLoss).toHaveBeenCalled();
+
+      await render({ skinUrl: "warm.png", label: "Home Preview", keepWarm: true });
+      expect(viewers).toHaveLength(2);
+      expect(viewers[1].disposed).toBe(false);
     });
   });
 });

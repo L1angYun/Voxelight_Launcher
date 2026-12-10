@@ -197,8 +197,12 @@
       background: color-mix(in oklab, var(--surface-overlay) calc(var(--vx-sheet-tint) * 100%), transparent);
       border-color: var(--glass-rim-outer);
       border-start-start-radius: var(--vx-sheet-radius);
-      box-shadow: var(--edge-overlay-rim), var(--shadow-overlay-sheet);
+      box-shadow: var(--edge-overlay-rim);
       backdrop-filter: blur(var(--vx-sheet-blur)) saturate(var(--glass-saturate));
+    }
+    :root[data-overlay-material="frosted"][data-effects="full"]:where(:not([data-reduced-transparency="true"], [data-high-contrast="true"])) .vx-detail-drawer::before {
+      border-top-left-radius: var(--radius-lg);
+      box-shadow: var(--shadow-overlay-sheet);
     }
   }
 }

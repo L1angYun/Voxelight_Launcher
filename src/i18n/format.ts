@@ -2,6 +2,7 @@ import { resolveLocale } from "./index";
 
 const numbers = new Map<string, Intl.NumberFormat>();
 const dates = new Map<string, Intl.DateTimeFormat>();
+const defaultDates = new Map<string, Intl.DateTimeFormat>();
 const formatterLimit = 64;
 
 function cachedFormatter<T>(cache: Map<string, T>, locale: string, options: object | undefined, create: () => T): T {
@@ -38,6 +39,18 @@ export function formatDate(
   const date = value instanceof Date ? value : new Date(value);
   if (Number.isNaN(date.getTime())) return "—";
   const resolved = resolveLocale(locale, locale);
+  if (options === undefined) {
+    let formatter = defaultDates.get(resolved);
+    if (formatter) {
+      defaultDates.delete(resolved);
+      defaultDates.set(resolved, formatter);
+      return formatter.format(date);
+    }
+    formatter = new Intl.DateTimeFormat(resolved, { dateStyle: "medium", timeZone: "UTC" });
+    defaultDates.set(resolved, formatter);
+    if (defaultDates.size > formatterLimit) defaultDates.delete(defaultDates.keys().next().value!);
+    return formatter.format(date);
+  }
   const settings: Intl.DateTimeFormatOptions = {
     dateStyle: "medium",
     timeZone: "UTC",
