@@ -9,6 +9,40 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.7.0-beta.5] - 2026-12-10
+
+### Notes
+- **The layout is new.** Every page was rebuilt around a top bar with five destinations (Home, Library, Discover, Multiplayer, Settings) and two layers (Downloads and Players). Nothing in your instances, accounts or game folders changes.
+
+### Added
+- **Top bar.** Home, Library, Discover, Multiplayer and Settings sit in one bar with Ctrl+1 to Ctrl+5. Downloads (Ctrl+6, Ctrl+J for the task list) and Players (Ctrl+7) open from their own chips: a task list with progress, problems and finished downloads, and an account list to switch accounts or add one. A search button opens the command palette, and an instance anchor switches the current instance from any page.
+- **Instance switcher.** One switcher for the bar and Home, with search, recent instances and the current folder's instances grouped the PCL way.
+- **Home hotbar.** The current instance and your four most recent ones sit in a hotbar at the bottom (keys 1 to 5), with a slot to create one.
+- **Game folders the PCL way.** The Library shows one game folder at a time with a folder rail to switch, add, rename and reorder folders (files are never touched).
+- **Version categories** in Create instance: Release, Snapshot, April Fools and Old, sorted by date either way.
+- **Settings save themselves.** Every change is saved as you make it, with a quiet "Saved"; leaving Settings never asks about unsaved changes unless a save failed.
+- **Page stations.** Each page has its own camera in the world; changing pages moves the camera, and the dots under the page header fade so titles read clearly. The world pauses under dialogs.
+- **Loading rows** are shaped like the content they stand for and lit by a passing band of light.
+
+### Changed
+- **Opening.** The VOXELIGHT wordmark is swept by a band of light, holds, and falls into the world in one continuous shot; Launch is ready when the opening ends.
+- **Launch, exit, stop and cancel move the world, the sky and the launch button together** instead of the button changing first and the world catching up.
+- **The launch button is tinted glass** and keeps its whole width for progress, stage and Cancel; small numbers use tabular digits, and the dot-matrix digits stay on the large Downloads readout.
+- **Instance drawer.** One horizontal tab band that stays at the top, one primary action, Content with a single toolbar row, Overview in two wells, and instance settings with a save bar only while something changed.
+- **Effects removed in beta.4 are back, reworked:** the card pointer glow, the fluted glass ribbon, the download rate scope and flipping digits, the download completion flight, the navigation trail, the window-rim sweep, the 2.5D skin pedestal, the latency radar and the launch ignition. All of them follow the motion setting (Lite fades only; reduced motion and high contrast show none).
+- **One shape per role:** everything you press is a pill, bars, inputs and cards use one corner radius, panels, menus and dialogs another; disabled text uses one colour instead of fading.
+- **Toasts appear at the bottom right** so they never cover page-header buttons.
+- Every page's header and content start at the same place.
+- Version labels read as the game version and loader (`Release 1.21.1 Fabric 0.16.9`); the folder id is in the tooltip.
+- Translations in Spanish, Japanese, Korean, Russian and Traditional Chinese were reviewed, and controls that shared a name for screen readers now have distinct names.
+
+### Fixed
+- Opening an instance, changing pages and switching the theme no longer drop frames as much: the pause before the first frame after these actions is a third to 40 percent shorter, and the instance drawer, page changes, the theme wave and closing the command palette by clicking outside no longer jump.
+- The Lite opening keeps its wordmark, and the launch button is ready within the opening on slow machines.
+- The create dialog fits 800 x 640 and Russian at 1050 px; choosing a loader no longer pushes its version field out of view.
+- The Discover filters, the skin workshop presets and the server consent line stay in view at 1050 px.
+- Many smaller fixes for contrast, alignment, long Russian texts, the 1050 px window, high contrast and forced colours.
+
 ## [0.7.0-beta.4] - 2026-12-04
 
 ### Notes
