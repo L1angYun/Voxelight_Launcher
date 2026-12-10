@@ -226,6 +226,30 @@ afterEach(() => {
 });
 
 describe("Lattice cursor halo", () => {
+  it("keeps dots that trail a fast pointer inside the bitmap instead of cutting them at an invisible box", () => {
+    halo = mountCursorHalo(document.body);
+    pointer(document.body, 300, 300);
+    settle();
+    // A fast move: the dots spring after the pointer and are still far behind it.
+    pointer(document.body, 760, 520);
+    frame(2100);
+    frame(2117);
+    const canvas = document.querySelector("canvas.vx-cursor-halo") as HTMLCanvasElement;
+    const [, left = "0", top = "0"] = canvas.style.transform.match(/translate3d\(([^p]+)px, ([^p]+)px/) ?? [];
+    const x0 = Number(left), y0 = Number(top);
+    const x1 = x0 + parseFloat(canvas.style.width), y1 = y0 + parseFloat(canvas.style.height);
+    expect(circles.length).toBeGreaterThan(0);
+    // Some dots are still near the old position, far outside a pointer-sized box...
+    expect(circles.some(circle => Math.hypot(circle.x - 760, circle.y - 520) > 100)).toBe(true);
+    // ...and every one of them is drawn inside the bitmap.
+    for (const circle of circles) {
+      expect(circle.x - circle.radius).toBeGreaterThanOrEqual(x0);
+      expect(circle.y - circle.radius).toBeGreaterThanOrEqual(y0);
+      expect(circle.x + circle.radius).toBeLessThanOrEqual(x1);
+      expect(circle.y + circle.radius).toBeLessThanOrEqual(y1);
+    }
+  });
+
   it("uses the contrast-safe indicator for pointer dots and refreshes it after a palette change", async () => {
     document.documentElement.style.setProperty("--accent", "#0078d4");
     document.documentElement.style.setProperty("--accent-indicator", "#527b2f");
@@ -974,7 +998,9 @@ describe("Lattice cursor halo", () => {
     pointer(button, 180, 96);
     settle();
     expect(context.save).toHaveBeenCalled();
-    expect(context.rect).toHaveBeenCalledWith(-113, 15, 1050, 638);
+    // The clip is the main area in the bitmap's own coordinates; the bitmap now
+    // starts DOT_MARGIN (6) further out so trailing dots are never cut.
+    expect(context.rect).toHaveBeenCalledWith(-107, 21, 1050, 638);
     expect(context.clip).toHaveBeenCalled();
     expect(context.restore).toHaveBeenCalled();
     expect(circles.length).toBeGreaterThanOrEqual(12);

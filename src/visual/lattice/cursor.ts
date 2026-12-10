@@ -10,6 +10,10 @@ export const CURSOR_HALO_POINT_COUNT = 30;
 export const CURSOR_HALO_RADIUS_PX = MOTION.cursor.radiusPx;
 export const CURSOR_HALO_OUTSET_PX = LATTICE_CONTOUR_OUTSET_PX;
 const CANVAS_PAD = CURSOR_HALO_OUTSET_PX + 4;
+/** Room for a dot's radius (heated dots grow) around the farthest dot. */
+const DOT_MARGIN = 6;
+/** Bitmap sizes snap to this step so a moving pointer rarely reallocates it. */
+const CANVAS_STEP = 32;
 const MAX_BITMAP_PIXELS = 512 * 1024 / 4;
 const TWO_PI = Math.PI * 2;
 const CONTROLS = [
@@ -269,6 +273,31 @@ export function mountCursorHalo(container: HTMLElement): CursorHalo | null {
     }
   }
 
+  // The bitmap covers the home box (pointer orbit or target contour) and every
+  // dot's current position: dots spring after a moving pointer, and a bitmap
+  // sized to the home box alone clipped the trailing ones at an invisible edge.
+  // The size is rounded up to CANVAS_STEP so a moving pointer does not
+  // reallocate the bitmap every frame.
+  function fitDotsCanvas(left: number, top: number, right: number, bottom: number) {
+    for (let i = 0; i < dots.activeCount; i += 1) {
+      const x = dots.x[i], y = dots.y[i];
+      if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+      if (x < left) left = x;
+      if (x > right) right = x;
+      if (y < top) top = y;
+      if (y > bottom) bottom = y;
+    }
+    const viewportWidth = window.innerWidth || right;
+    const viewportHeight = window.innerHeight || bottom;
+    left = Math.max(-DOT_MARGIN, Math.floor(left - DOT_MARGIN));
+    top = Math.max(-DOT_MARGIN, Math.floor(top - DOT_MARGIN));
+    right = Math.min(viewportWidth + DOT_MARGIN, Math.ceil(right + DOT_MARGIN));
+    bottom = Math.min(viewportHeight + DOT_MARGIN, Math.ceil(bottom + DOT_MARGIN));
+    const width = Math.max(CANVAS_STEP, Math.ceil((right - left) / CANVAS_STEP) * CANVAS_STEP);
+    const height = Math.max(CANVAS_STEP, Math.ceil((bottom - top) / CANVAS_STEP) * CANVAS_STEP);
+    fitCanvas(left, top, width, height);
+  }
+
   // A control that is briefly unavailable (a launch guard, a busy button) keeps
   // its own fill; orbiting dots over its label would cut the label's contrast.
   const pointerOverUnavailable = () => {
@@ -454,12 +483,12 @@ export function mountCursorHalo(container: HTMLElement): CursorHalo | null {
     const pad = CURSOR_HALO_OUTSET_PX;
     const free = CURSOR_HALO_RADIUS_PX;
     if (target && bounds) {
-      fitCanvas(bounds.left - CANVAS_PAD, bounds.top - CANVAS_PAD, bounds.width + 2 * CANVAS_PAD, bounds.height + 2 * CANVAS_PAD);
+      fitDotsCanvas(bounds.left - CANVAS_PAD, bounds.top - CANVAS_PAD, bounds.right + CANVAS_PAD, bounds.bottom + CANVAS_PAD);
       for (let i = 0; i < contour.length; i += 1) {
         dots.setHome(i, bounds.left - pad + contour[i].x, bounds.top - pad + contour[i].y, 0.95);
       }
     } else {
-      fitCanvas(px - free, py - free, 2 * free, 2 * free);
+      fitDotsCanvas(px - free, py - free, px + free, py + free);
       for (let i = 0; i < dots.activeCount; i += 1) dots.setHome(i, px + orbit[i].x, py + orbit[i].y, 0.9);
     }
     // Advance low-FPS input by elapsed time without changing the field's stall cap.
