@@ -139,6 +139,7 @@ commands.allow = [
   "retry_download_task",
   "retry_failed_downloads",
   "clear_unfinished_downloads",
+  "clear_download_history",
 ]
 
 [[permission]]

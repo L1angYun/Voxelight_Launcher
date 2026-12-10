@@ -122,13 +122,13 @@
   "showMore": "Show more",
   "refresh": "Refresh",
   "retryFailed": "Retry failed",
-  "clearUnfinished": "Clear unfinished",
+  "clearUnfinished": "Clear history",
   "retryFailedNotice_one": "Queued {{count}} task; {{skipped}} skipped.",
   "retryFailedNotice_other": "Queued {{count}} tasks; {{skipped}} skipped.",
-  "clearTitle_one": "Clear 1 unfinished download?",
-  "clearTitle_other": "Clear {{count}} unfinished downloads?",
-  "clearConfirmTitle": "Clear unfinished tasks?",
+  "clearTitle_one": "Clear 1 download from the history? Downloaded files stay.",
+  "clearTitle_other": "Clear {{count}} downloads from the history? Downloaded files stay.",
+  "clearConfirmTitle": "Clear the download history?",
   "clearConfirmAction": "Clear",
-  "clearNotice_one": "Removed {{count}} task; freed {{bytes}}.",
-  "clearNotice_other": "Removed {{count}} tasks; freed {{bytes}}."
+  "clearNotice_one": "Removed {{count}} entry; freed {{bytes}}.",
+  "clearNotice_other": "Removed {{count}} entries; freed {{bytes}}."
 }

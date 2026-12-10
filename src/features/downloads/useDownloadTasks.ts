@@ -251,7 +251,7 @@ export function useDownloadTasks(): DownloadTasksModel {
     setBulkBusy(true);
     setError(null);
     try {
-      const result = clearUnfinishedResult(await command<unknown>("clear_unfinished_downloads"));
+      const result = clearUnfinishedResult(await command<unknown>("clear_download_history"));
       if (lifecycle.current === session) await refresh();
       return result;
     } catch (cause) {

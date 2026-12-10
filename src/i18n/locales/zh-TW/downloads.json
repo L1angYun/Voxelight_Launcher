@@ -122,10 +122,10 @@
   "showMore": "顯示更多",
   "refresh": "重新整理",
   "retryFailed": "重試失敗任務",
-  "clearUnfinished": "清除未完成",
+  "clearUnfinished": "清除歷史",
   "retryFailedNotice_other": "已將 {{count}} 個任務加入佇列，略過 {{skipped}} 個。",
-  "clearTitle_other": "清除 {{count}} 個未完成的下載？",
-  "clearConfirmTitle": "清除未完成的任務？",
+  "clearTitle_other": "清除 {{count}} 筆下載紀錄？已下載的檔案不會被刪除。",
+  "clearConfirmTitle": "清除下載歷史？",
   "clearConfirmAction": "清除",
-  "clearNotice_other": "已清除 {{count}} 個任務，釋放 {{bytes}}。"
+  "clearNotice_other": "已清除 {{count}} 筆紀錄，釋放 {{bytes}}。"
 }

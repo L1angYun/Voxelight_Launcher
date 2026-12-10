@@ -1084,13 +1084,13 @@ export async function installLauncherFixture(
             publishTasks();
             return { ids, skipped };
           }
-          if (name === "clear_unfinished_downloads") {
+          if (name === "clear_unfinished_downloads" || name === "clear_download_history") {
             if (downloadTasks.some(item => item.status === "running" || item.status === "queued")) {
               throw { code: "download.busy", params: {} };
             }
             const before = downloadTasks.length;
             for (let i = downloadTasks.length - 1; i >= 0; i--) {
-              if (downloadTasks[i].status === "failed" || downloadTasks[i].status === "cancelled") {
+              if (downloadTasks[i].status === "failed" || downloadTasks[i].status === "cancelled" || (name === "clear_download_history" && downloadTasks[i].status === "completed")) {
                 downloadTasks.splice(i, 1);
               }
             }

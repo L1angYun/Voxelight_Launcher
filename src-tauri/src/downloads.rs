@@ -828,6 +828,14 @@ impl DownloadControl {
     /// kept while any such task exists. Removal goes through the store's
     /// locks, so a part anything still holds is kept.
     pub(crate) fn clear_unfinished(&self, stores: &[crate::parts::PartStore]) -> Result<ClearUnfinishedResult, String> {
+        self.clear_history(stores, false)
+    }
+
+    /// The history clear behind the Downloads page: failed and cancelled rows,
+    /// and with `include_completed` the completed ones too. Paused and
+    /// interrupted rows stay (they can resume), and the same refusal and part
+    /// rules as `clear_unfinished` apply.
+    pub(crate) fn clear_history(&self, stores: &[crate::parts::PartStore], include_completed: bool) -> Result<ClearUnfinishedResult, String> {
         let mut refusal: Option<&'static str> = None;
         let mut resumable = std::collections::HashSet::new();
         let tasks = self.mutate(true, |state| {
@@ -836,7 +844,7 @@ impl DownloadControl {
                 return None;
             }
             let before = state.jobs.len();
-            state.jobs.retain(|job| !matches!(job.status.as_str(), "failed" | "cancelled"));
+            state.jobs.retain(|job| !(matches!(job.status.as_str(), "failed" | "cancelled") || include_completed && job.status == "completed"));
             // Judged on the history that remains: a row whose retry was just
             // cleared away can be retried (and resume its parts) again.
             resumable = state
@@ -1421,6 +1429,27 @@ pub async fn retry_failed_downloads(
         spawn_retry(app.clone(), state.inner().clone(), id, request);
     }
     Ok(RetryFailedResult { ids, skipped: plan.skipped })
+}
+
+/// Clears every finished history row (completed, failed and cancelled) and
+/// the part files only they kept. Paused and interrupted rows stay. Refused
+/// while a download is running or queued.
+#[tauri::command]
+pub async fn clear_download_history(
+    state: State<'_, Arc<LauncherState>>,
+) -> AppResult<ClearUnfinishedResult> {
+    let shared = state.inner().clone();
+    tokio::task::spawn_blocking(move || {
+        let game_root = shared
+            .snapshot()
+            .ok()
+            .and_then(|snapshot| crate::processes::configured_game_root(Path::new(&snapshot.config.game_directory)).ok());
+        let stores = crate::parts::startup_stores(&shared.data_dir, game_root.as_deref());
+        shared.control.clear_history(&stores, true)
+    })
+    .await
+    .map_err(|error| expected(error.to_string()))?
+    .map_err(expected)
 }
 
 /// Clears failed and cancelled history rows and the part files they kept.
@@ -2052,6 +2081,27 @@ mod tests {
 
     fn gone(store: &PartStore, key: &PartKey) -> bool {
         ["part", "json", "owners"].iter().all(|extension| !key.file(store.root(), extension).exists())
+    }
+
+    #[test]
+    fn clearing_the_history_also_removes_completed_rows_but_keeps_resumable_ones() {
+        let journal = Journal::new(serde_json::json!([
+            row("completed", "install", "1.20.1", "completed"),
+            row("failed-1", "install", "1.20.1", "failed"),
+            row("interrupted", "install", "1.20.1", "interrupted"),
+            row("cancelled-1", "loader", "1.20.1", "cancelled"),
+        ]));
+        let control = journal.load();
+        let paused = control.begin_recorded("install", "1.20.1", "Minecraft 1.20.1", None, RetryRequest::Install { version_id: "1.20.1".into() }).unwrap();
+        control.set_paused(&paused, true);
+        let store = PartStore::new(journal.0.join("parts"));
+        let result = control.clear_history(std::slice::from_ref(&store), true).unwrap();
+        assert_eq!(result.tasks, 3, "completed, failed and cancelled rows are cleared");
+        let listed = control.list();
+        let remaining: Vec<&str> = listed.iter().map(|job| job.id.as_str()).collect();
+        assert_eq!(remaining, ["interrupted", paused.as_str()], "rows that can resume stay");
+        let disk: Vec<DownloadJob> = serde_json::from_slice(&fs::read(journal.0.join("download-jobs.json")).unwrap()).unwrap();
+        assert_eq!(disk.iter().map(|job| job.id.as_str()).collect::<Vec<_>>(), ["interrupted", paused.as_str()]);
     }
 
     #[test]

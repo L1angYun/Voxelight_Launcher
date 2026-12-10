@@ -724,7 +724,7 @@ describe("download task center", () => {
     await render();
     const history = () => container.querySelector<HTMLElement>(".vx-task-section--history")!;
     expect(queryButton(container, "Retry failed")).toBeNull();
-    expect(queryButton(history(), "Clear unfinished")).not.toBeNull();
+    expect(queryButton(history(), "Clear history")).not.toBeNull();
 
     currentTasks = [
       ...currentTasks,
@@ -733,8 +733,8 @@ describe("download task center", () => {
     ];
     await act(async () => listeners.get("launcher://tasks")?.({ revision: ++revision, tasks: currentTasks }));
     expect(queryButton(container, "Retry failed")).not.toBeNull();
-    expect(queryButton(history(), "Clear unfinished")).not.toBeNull();
-    const clear = button(history(), "Clear unfinished");
+    expect(queryButton(history(), "Clear history")).not.toBeNull();
+    const clear = button(history(), "Clear history");
     expect(clear.dataset.variant).toBe("ghost");
     expect(clear.dataset.tone).toBe("danger");
 
@@ -742,7 +742,7 @@ describe("download task center", () => {
     await act(async () => listeners.get("launcher://tasks")?.({ revision: ++revision, tasks: currentTasks }));
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
     expect(queryButton(container, "Retry failed")).toBeNull();
-    expect(queryButton(history(), "Clear unfinished")).not.toBeNull();
+    expect(queryButton(history(), "Clear history")).not.toBeNull();
   });
 
   it("retries every failed task in one bulk action and reports the counts", async () => {
@@ -766,40 +766,43 @@ describe("download task center", () => {
     expect(container.querySelector(".vx-downloads-notice")?.textContent).not.toBe("");
   });
 
-  it("asks before clearing failed and cancelled history and reports the bytes freed", async () => {
+  it("asks before clearing the whole finished history and reports the bytes freed", async () => {
     currentTasks = [
       task({ id: "failed-clear", status: "failed", stage: "failed" }),
       task({ id: "cancelled-clear", status: "cancelled", stage: "cancelled" }),
-      task({ id: "kept", status: "completed", stage: "complete" }),
+      task({ id: "completed-clear", status: "completed", stage: "complete" }),
     ];
     await render();
     const history = () => container.querySelector<HTMLElement>(".vx-task-section--history")!;
     confirmMock.mockResolvedValueOnce(false);
     const normal = commandMock.getMockImplementation()!;
     commandMock.mockImplementation(async (name, args) => {
-      if (name === "clear_unfinished_downloads") {
-        currentTasks = currentTasks.filter(item => item.status !== "failed" && item.status !== "cancelled");
+      if (name === "clear_download_history") {
+        currentTasks = currentTasks.filter(item => item.status !== "failed" && item.status !== "cancelled" && item.status !== "completed");
         ++revision;
-        return { tasks: 2, bytes: 2048 };
+        return { tasks: 3, bytes: 2048 };
       }
       return normal(name, args);
     });
-    await act(async () => button(history(), "Clear unfinished").click());
+    await act(async () => button(history(), "Clear history").click());
     expect(confirmMock).toHaveBeenCalledTimes(1);
-    expect(String(confirmMock.mock.calls[0][0])).toContain("2");
+    // Completed rows count too, and the question says downloaded files stay.
+    expect(String(confirmMock.mock.calls[0][0])).toBe("Clear 3 downloads from the history? Downloaded files stay.");
     expect(confirmMock.mock.calls[0][1]).toMatchObject({
       tone: "danger",
-      title: "Clear unfinished tasks?",
+      title: "Clear the download history?",
       confirmLabel: "Clear",
     });
-    expect(commandMock).not.toHaveBeenCalledWith("clear_unfinished_downloads");
+    expect(commandMock).not.toHaveBeenCalledWith("clear_download_history");
 
     confirmMock.mockResolvedValue(true);
-    await act(async () => button(history(), "Clear unfinished").click());
-    expect(commandMock).toHaveBeenCalledWith("clear_unfinished_downloads");
-    expect(container.textContent).toContain("Removed 2 tasks");
+    await act(async () => button(history(), "Clear history").click());
+    expect(commandMock).toHaveBeenCalledWith("clear_download_history");
+    expect(container.textContent).toContain("Removed 3 entries");
     expect(container.textContent).toContain("2 KiB");
-    expect(queryButton(history(), "Clear unfinished")).toBeNull();
+    // Nothing is left to clear: the history section goes away with its button.
+    const left = container.querySelector<HTMLElement>(".vx-task-section--history");
+    expect(left ? queryButton(left, "Clear history") : null).toBeNull();
   });
 
   it("shows a bulk clear refusal through the existing error display", async () => {
@@ -807,10 +810,10 @@ describe("download task center", () => {
     await render();
     commandMock.mockImplementation(async (name) => {
       if (name === "list_download_tasks") return snapshot();
-      if (name === "clear_unfinished_downloads") throw new LauncherError("download.busy");
+      if (name === "clear_download_history") throw new LauncherError("download.busy");
       return null;
     });
-    await act(async () => button(container.querySelector(".vx-task-section--history")!, "Clear unfinished").click());
+    await act(async () => button(container.querySelector(".vx-task-section--history")!, "Clear history").click());
     expect(container.textContent).toContain("A download is still running or queued. Wait for it to finish before clearing.");
     expect(container.querySelector(".vx-downloads-error")).not.toBeNull();
   });

@@ -64,7 +64,8 @@ export function DownloadsPage({ model, onNavigate, onFlightArrive }: {
   const filteredHistory = historyFilter === "all" ? history : history.filter(task => task.status === historyFilter);
   const failedCount = history.filter(task => task.status === "failed").length;
   const retryableFailed = history.filter(task => task.status === "failed" && task.retryable).length;
-  const clearable = history.filter(task => task.status === "failed" || task.status === "cancelled").length;
+  // Clearing the history removes every finished row; paused and interrupted rows can resume and stay.
+  const clearable = history.filter(task => task.status === "completed" || task.status === "failed" || task.status === "cancelled").length;
   const runningTasks = active.filter(task => task.status === "running");
   const totalRate = runningTasks.reduce((sum, task) => {
     const rate = rates[task.id];
@@ -112,7 +113,7 @@ export function DownloadsPage({ model, onNavigate, onFlightArrive }: {
     }
   }
 
-  async function clearFailedAndCancelled() {
+  async function clearHistory() {
     if (!await confirm(t("downloads:clearTitle", { count: clearable }), {
       tone: "danger",
       title: t("downloads:clearConfirmTitle"),
@@ -317,7 +318,7 @@ export function DownloadsPage({ model, onNavigate, onFlightArrive }: {
                   onChange={value => { setHistoryFilter(value); setHistoryLimit(30); }}
                   options={(["all", "completed", "failed"] as const).map(value => ({ value, label: t(`downloads:historyFilters.${value}`) }))} />
                 {clearable > 0 ? <Button size="sm" variant="ghost" tone="danger" disabled={busy}
-                  onClick={() => void clearFailedAndCancelled()}>{t("downloads:clearUnfinished")}</Button> : null}
+                  onClick={() => void clearHistory()}>{t("downloads:clearUnfinished")}</Button> : null}
               </> : undefined}
             />
             {filteredHistory.length ? (

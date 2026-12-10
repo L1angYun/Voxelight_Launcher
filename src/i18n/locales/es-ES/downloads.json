@@ -124,13 +124,13 @@
   "showMore": "Mostrar más",
   "refresh": "Actualizar",
   "retryFailed": "Reintentar fallidas",
-  "clearUnfinished": "Limpiar inacabadas",
+  "clearUnfinished": "Borrar historial",
   "retryFailedNotice_one": "Se puso {{count}} tarea en cola; {{skipped}} omitidas.",
   "retryFailedNotice_other": "Se pusieron {{count}} tareas en cola; {{skipped}} omitidas.",
-  "clearTitle_one": "¿Limpiar 1 descarga sin terminar?",
-  "clearTitle_other": "¿Limpiar {{count}} descargas sin terminar?",
-  "clearConfirmTitle": "¿Limpiar las tareas inacabadas?",
-  "clearConfirmAction": "Limpiar",
-  "clearNotice_one": "Se eliminó {{count}} tarea; se liberaron {{bytes}}.",
-  "clearNotice_other": "Se eliminaron {{count}} tareas; se liberaron {{bytes}}."
+  "clearTitle_one": "¿Borrar 1 descarga del historial? Los archivos descargados se conservan.",
+  "clearTitle_other": "¿Borrar {{count}} descargas del historial? Los archivos descargados se conservan.",
+  "clearConfirmTitle": "¿Borrar el historial de descargas?",
+  "clearConfirmAction": "Borrar",
+  "clearNotice_one": "Se eliminó {{count}} entrada; se liberaron {{bytes}}.",
+  "clearNotice_other": "Se eliminaron {{count}} entradas; se liberaron {{bytes}}."
 }

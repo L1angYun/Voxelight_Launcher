@@ -122,10 +122,10 @@
   "showMore": "さらに表示",
   "refresh": "更新",
   "retryFailed": "失敗したタスクを再試行",
-  "clearUnfinished": "未完了タスクを消去",
+  "clearUnfinished": "履歴を消去",
   "retryFailedNotice_other": "{{count}} 件のタスクをキューに追加しました（{{skipped}} 件スキップ）。",
-  "clearTitle_other": "未完了のダウンロード {{count}} 件を消去しますか？",
-  "clearConfirmTitle": "未完了のタスクを消去しますか？",
+  "clearTitle_other": "履歴からダウンロード {{count}} 件を消去しますか？ダウンロード済みのファイルは残ります。",
+  "clearConfirmTitle": "ダウンロード履歴を消去しますか？",
   "clearConfirmAction": "消去",
-  "clearNotice_other": "{{count}} 件のタスクを消去し、{{bytes}} を解放しました。"
+  "clearNotice_other": "{{count}} 件の記録を消去し、{{bytes}} を解放しました。"
 }
