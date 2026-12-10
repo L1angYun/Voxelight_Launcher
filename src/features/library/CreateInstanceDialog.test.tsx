@@ -291,17 +291,24 @@ describe("create instance version list", () => {
 });
 
 describe("create instance beta.5 layout", () => {
-  it("composes a two-column body with the folder, name and summary left and the version list right", async () => {
+  it("composes a two-column body with the version list first and the loader, name and folder beside it", async () => {
     await open();
     const dialog = container.querySelector<HTMLDialogElement>("dialog.vx-create-dialog")!;
     const columns = [...dialog.querySelectorAll<HTMLElement>(".vx-create-column")];
     expect(columns).toHaveLength(2);
-    expect(columns[0].querySelector('input[id$="-create-instance-name"]')).not.toBeNull();
-    expect(columns[0].querySelector(".vx-create-summary")).not.toBeNull();
-    expect(columns[1].querySelector('[role="listbox"]')).not.toBeNull();
+    expect(columns[0].classList.contains("vx-create-column--main")).toBe(true);
+    expect(columns[0].querySelector('[role="listbox"]')).not.toBeNull();
+    expect(columns[0].querySelector(".vx-create-loader-group")).toBeNull();
+    expect(columns[1].querySelector('input[id$="-create-instance-name"]')).not.toBeNull();
+    expect(columns[1].querySelector(".vx-create-loader-group")).not.toBeNull();
+    // The footer line is the only summary; there is no summary well and no series ruler.
+    expect(dialog.querySelector(".vx-create-summary, .vx-version-ruler")).toBeNull();
+    // The mode switch sits in the header row; its panel holds both columns.
+    expect(dialog.querySelector(".vx-dialog__header-actions .vx-create-modes")).not.toBeNull();
     const form = dialog.querySelector("form")!;
     const panel = dialog.querySelector('[role="tabpanel"]')!;
-    expect(panel).toBe(columns[1]);
+    expect(panel.classList.contains("vx-create-columns")).toBe(true);
+    expect(panel.contains(columns[0]) && panel.contains(columns[1])).toBe(true);
     expect(panel.getAttribute("aria-labelledby")).toBe(container.querySelector('[role="tab"][aria-selected="true"]')!.id);
     // The footer sits outside the scrolling body, Cancel before the primary.
     const footer = dialog.querySelector(".vx-dialog__footer")!;
@@ -309,8 +316,8 @@ describe("create instance beta.5 layout", () => {
     expect(footerButtons[0].textContent).toBe("Cancel");
     expect(footerButtons[1]).toBe(primary());
     expect(primary().getAttribute("form")).toBe(form.id);
-    expect(columns[0].querySelector(".vx-create-summary")?.textContent).toContain("1.21.4");
-    expect(columns[0].querySelector(".vx-create-summary")?.textContent).toContain("Vanilla");
+    expect(dialog.querySelector(".vx-create-footer__summary")?.textContent).toContain("1.21.4");
+    expect(dialog.querySelector(".vx-create-footer__summary")?.textContent).toContain("Vanilla");
   });
 
   it("puts the initial focus on the version list, where the arrow keys work", async () => {
@@ -319,10 +326,11 @@ describe("create instance beta.5 layout", () => {
     expect(list()!.hasAttribute("data-dialog-autofocus")).toBe(true);
   });
 
-  it("shows a read-only current-folder row for one folder and choice cards for three", async () => {
+  it("shows one compact folder row for one folder and a folder select for three", async () => {
     await open();
     expect(container.querySelectorAll(".vx-create-folder-row")).toHaveLength(1);
-    expect(container.querySelectorAll(".vx-create-folder-choice")).toHaveLength(0);
+    expect(container.querySelector('.vx-create-folder-row button[aria-label="Add folder"], .vx-create-folder-row button')).not.toBeNull();
+    expect(container.querySelector('[id$="-create-folder"]')).toBeNull();
 
     const config = {
       ...launcher.data.config,
@@ -337,11 +345,11 @@ describe("create instance beta.5 layout", () => {
     await open(false);
     await open(true);
     expect(container.querySelectorAll(".vx-create-folder-row")).toHaveLength(0);
-    const cards = [...container.querySelectorAll<HTMLButtonElement>(".vx-create-folder-choice")];
-    expect(cards).toHaveLength(3);
-    expect(cards[0].getAttribute("aria-checked")).toBe("true");
-    expect(cards[0].textContent).toContain("Current");
-    expect(cards[1].getAttribute("aria-checked")).toBe("false");
+    const folder = container.querySelector<HTMLButtonElement>('[id$="-create-folder"]')!;
+    expect(folder).not.toBeNull();
+    expect(folder.textContent).toContain("Main");
+    expect(folder.textContent).toContain("Current");
+    expect(container.querySelector(".vx-create-folder-pick button + button, .vx-create-folder-pick > button")).not.toBeNull();
   });
 
   it("reveals the opened loader field when it takes focus, and keeps the row static in the calm tiers", async () => {

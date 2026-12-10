@@ -37,6 +37,9 @@ export interface ChoiceCardProps {
   disabled?: boolean;
   className?: string;
   children?: ReactNode;
+  /** A compact option inside a form: no lattice frame or cursor-halo card,
+      a native focus ring, and a round indicator instead of the check. */
+  plain?: boolean;
 }
 
 interface ChoiceGroupContextValue {
@@ -174,6 +177,7 @@ export function ChoiceCard({
   disabled = false,
   className,
   children,
+  plain = false,
 }: ChoiceCardProps) {
   const group = useContext(ChoiceGroupContext);
   const [hovered, setHovered] = useState(false);
@@ -222,7 +226,8 @@ export function ChoiceCard({
       tabIndex={tabIndex}
       data-choice-value={value}
       data-selected={selected || undefined}
-      data-visual-owner="lattice"
+      data-visual-owner={plain ? undefined : "lattice"}
+      data-plain={plain || undefined}
       className={cn("vx-choice-card", className)}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
@@ -235,7 +240,7 @@ export function ChoiceCard({
       }}
       onKeyDown={handleKeyDown}
     >
-      <LatticeFrame hovered={hovered} focused={focused} selected={selected} signature={value} />
+      {plain ? null : <LatticeFrame hovered={hovered} focused={focused} selected={selected} signature={value} />}
       {icon ? (
         <span className="vx-choice-card__icon" aria-hidden="true">
           {icon}
@@ -249,7 +254,7 @@ export function ChoiceCard({
         {description ? <span className="vx-choice-card__description">{description}</span> : null}
         {children ? <span className="vx-choice-card__extra">{children}</span> : null}
       </span>
-      {selected ? (
+      {plain ? <span className="vx-choice-card__dot" aria-hidden="true" /> : selected ? (
         <span className="vx-choice-card__check" aria-hidden="true">
           <Check size={ICON.md} />
         </span>

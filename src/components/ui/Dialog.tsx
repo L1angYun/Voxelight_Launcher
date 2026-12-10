@@ -44,6 +44,9 @@ export interface DialogProps {
   footer?: ReactNode;
   error?: ReactNode;
   className?: string;
+  /** Controls that belong to the whole dialog, such as a mode switch; they sit
+      in the header row before the close button. */
+  headerActions?: ReactNode;
 }
 
 export function Dialog({
@@ -56,6 +59,7 @@ export function Dialog({
   footer,
   error,
   className,
+  headerActions,
 }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const { t } = useTranslation();
@@ -211,6 +215,7 @@ export function Dialog({
           <h2 id={titleId} tabIndex={-1}>{title}</h2>
           {paragraphs.map((paragraph, index) => <p key={index} id={paragraphIds[index]}>{paragraph}</p>)}
         </div>
+        {headerActions ? <div className="vx-dialog__header-actions">{headerActions}</div> : null}
         <IconButton label={closeLabel ?? t("common:a11y.closeDialog")} icon={<X size={18} />} data-dialog-close="true" onClick={() => onOpenChange(false)} />
       </div>
       {children != null ? <div className="vx-dialog__body">{children}</div> : null}

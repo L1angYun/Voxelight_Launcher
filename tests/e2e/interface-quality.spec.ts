@@ -361,14 +361,15 @@ nativeTest("R2-27 create-dialog segmented tracks fit their actual option content
     return { width: bounds.width, contentWidth, insets, fill: element.getAttribute("data-fill") };
   }));
   await evidence(page, info, "create-tracks", tracks);
-  // Beta.5 §3.4 has two segmented controls: the create-mode tabs fill the left
-  // column, while the version-type toggle stays exactly as wide as its options.
+  // Two segmented controls: the create-mode tabs in the header row stay exactly
+  // as wide as their options, while the version-type toggle fills the main column.
   expect(tracks).toHaveLength(2);
-  const left = await dialog.locator(".vx-create-column--left").boundingBox();
+  const main = await dialog.locator(".vx-create-column--main").boundingBox();
   const [modes, categories] = tracks;
-  expect(modes.fill, "the create-mode tabs fill their column").toBe("true");
-  expect(Math.abs(modes.width - left!.width)).toBeLessThanOrEqual(1);
-  expect(categories.fill).toBe("false");
+  expect(modes.fill).toBe("false");
+  expect(categories.fill, "the version-type toggle fills its column").toBe("true");
+  // The main column keeps a 4 px inset for focus halos.
+  expect(Math.abs(categories.width - (main!.width - 8))).toBeLessThanOrEqual(1);
   for (const track of tracks.filter(track => track.fill !== "true")) {
     expect(Math.abs(track.width - track.contentWidth - track.insets)).toBeLessThanOrEqual(1);
   }

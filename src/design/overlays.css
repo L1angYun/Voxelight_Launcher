@@ -74,6 +74,8 @@
   .vx-dialog[open]::backdrop { opacity: 0; }
 }
 .vx-dialog__header { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-4); }
+.vx-dialog__header > div:first-child { flex: 1 1 auto; min-width: 0; }
+.vx-dialog__header-actions { display: flex; flex: none; align-items: center; gap: var(--space-2); }
 /* Two classes keep the dialog title at the title step wherever the dialog is
    mounted, including inside a page shell that sizes its own h2 headings. */
 .vx-dialog .vx-dialog__header h2 { margin: 0; font: var(--type-title); }

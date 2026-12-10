@@ -583,9 +583,12 @@ describe("DiscoverPage", () => {
     expect(searchMock).toHaveBeenLastCalledWith("search_modrinth", expect.objectContaining({ resourceType: "modpack", gameVersion: undefined }));
     const card = container.querySelector('[data-project-id="pack-fixture"]')!;
     await act(async () => (card.querySelector('.vx-project-card__actions button:first-child') as HTMLButtonElement).click());
-    const folder = document.querySelector<HTMLButtonElement>('.vx-create-dialog .vx-create-folder-choice[data-choice-value="D:/Games/Second/.minecraft"]')!;
+    const folder = document.querySelector<HTMLButtonElement>('.vx-create-dialog [id$="-create-folder"]')!;
     expect(folder).not.toBeNull();
     await act(async () => folder.click());
+    const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((node) => node.textContent?.includes("Second"))!;
+    expect(option).not.toBeUndefined();
+    await act(async () => option.click());
     await act(async () => container.querySelector<HTMLButtonElement>('.vx-create-dialog .vx-dialog__footer [data-create-primary]')!.click());
     const names = commandMock.mock.calls.map(([name]) => name);
     expect(commandMock).toHaveBeenCalledWith("set_active_game_folder", { path: "D:/Games/Second/.minecraft" });

@@ -207,16 +207,16 @@ test(`completion: create tabs preserve native focus order, compact height and ov
   const tabs = dialog.getByRole("tab");
   await tabs.first().focus();
   await page.keyboard.press("Tab");
-  // Beta.5 §3.4 tab order: mode tabs → folder → name. With one read-only folder
-  // row, Tab from the active mode tab lands on the instance-name field.
-  await expect(dialog.locator('[id$="-create-instance-name"]')).toBeFocused();
+  // The mode switch sits in the header row, so Tab from the active mode tab
+  // reaches the close button before the body.
+  await expect(dialog.locator(".vx-dialog__header [data-dialog-close]")).toBeFocused();
   await tabs.first().focus();
   await page.keyboard.press("ArrowRight");
   await expect(tabs.nth(1)).toBeFocused();
   await expect(tabs.nth(1)).toHaveAttribute("aria-selected", "true");
   const imported = await dialog.boundingBox();
   // The beta.5 dialog keeps its 800 × 640 shell across modes; the tab swaps the
-  // right column's content instead of shrinking the dialog.
+  // columns' content instead of shrinking the dialog.
   expect(Math.abs(imported!.height - before!.height)).toBeLessThanOrEqual(1);
   expect(Math.abs(imported!.y - before!.y)).toBeLessThanOrEqual(1);
   await expect(dialog.locator(".vx-create-drop")).toBeVisible();
@@ -224,11 +224,11 @@ test(`completion: create tabs preserve native focus order, compact height and ov
   await dialog.getByRole("radio", { name: "Fabric", exact: true }).click();
   const loaderVersion = dialog.getByRole("combobox", { name: "加载器版本", exact: true });
   await expect(loaderVersion).toBeEnabled();
-  // The version list already fills the dialog, so the loader's fields scroll
-  // inside the right column (its own scroll box) while the install action stays in view.
-  const column = dialog.locator(".vx-create-column--right");
-  await expect.poll(() => column.evaluate((element) => element.scrollHeight - element.clientHeight)).toBeGreaterThan(0);
-  await loaderVersion.scrollIntoViewIfNeeded();
+  // The loader's fields sit in the side column beside the version list, whole
+  // and in view without scrolling, while the install action stays in view.
+  const column = dialog.locator(".vx-create-column--side");
+  await expect.poll(() => dialog.locator(".vx-create-loader-slot").evaluate(node => node.getAnimations().length)).toBe(0);
+  expect(await column.evaluate((element) => element.scrollHeight - element.clientHeight)).toBeLessThanOrEqual(1);
   await expect(loaderVersion).toBeInViewport({ ratio: 1 });
   await expect(dialog.locator(".vx-dialog__footer").getByRole("button", { name: "安装并准备游戏", exact: true })).toBeInViewport({ ratio: 1 });
   const expanded = await dialog.boundingBox();

@@ -76,9 +76,9 @@ async function sampleLoaderClick(page: Page, name: "Fabric" | "原版") {
 test("review D3: create tabs use the smaller natural minimum and loader height animates both ways", async ({ page }, info) => {
   await prepareLibrary(page);
   const dialog = await openCreate(page);
-  const panel = dialog.locator(".vx-create-column--right"), slot = dialog.locator(".vx-create-loader-slot");
+  const panel = dialog.locator(".vx-create-column--main"), slot = dialog.locator(".vx-create-loader-slot");
   const choice = slot.locator('[role="combobox"]');
-  // Beta.5 polish: the right column is its own scroll box inside the fixed
+  // Beta.5 polish: the main column is its own scroll box inside the fixed
   // 800 x 640 body (no fixed floor; it never grows past the body and clips).
   await expect(panel).toHaveCSS("min-block-size", "0px");
   expect((await panel.boundingBox())!.height).toBeLessThanOrEqual((await dialog.locator(".vx-dialog__body").boundingBox())!.height + 1);
@@ -90,8 +90,8 @@ test("review D3: create tabs use the smaller natural minimum and loader height a
   await page.screenshot({ path: info.outputPath("create-vanilla.png") });
   await dialog.getByRole("tab").nth(1).click();
   const imported = await dialog.boundingBox();
-  // Beta.5 fixes the dialog at 800 x 640 in both modes: the tab swaps the right
-  // column's content and the shell does not resize.
+  // Beta.5 fixes the dialog at 800 x 640 in both modes: the tab swaps the
+  // columns' content and the shell does not resize.
   expect(Math.abs(imported!.height - vanilla!.height)).toBeLessThanOrEqual(1);
   expect(Math.abs(imported!.y - vanilla!.y)).toBeLessThanOrEqual(1);
   await expect(dialog.locator(".vx-create-drop")).toBeVisible();
@@ -124,12 +124,12 @@ test("review D3: create tabs use the smaller natural minimum and loader height a
   await expect(page.locator(".vx-listbox-popover:popover-open")).toHaveCount(0);
   await dialog.getByRole("radio", { name: "OptiFine", exact: true }).focus();
   await page.keyboard.press("Tab");
-  // The collapsed loader version field is disabled and skipped; the footer's
-  // Cancel is the next control in the dialog's tab order.
-  const cancel = dialog.locator(".vx-dialog__footer").getByRole("button").first();
-  await expect(cancel).toBeFocused();
+  // The collapsed loader version field is disabled and skipped; the instance
+  // name below it is the next control in the dialog's tab order.
+  const nameField = dialog.locator('[id$="-create-instance-name"]');
+  await expect(nameField).toBeFocused();
   await choice.evaluate(element => (element as HTMLElement).focus());
-  await expect(cancel).toBeFocused();
+  await expect(nameField).toBeFocused();
   await page.screenshot({ path: info.outputPath("create-collapsed.png") });
 
   await sampleLoaderClick(page, "Fabric");

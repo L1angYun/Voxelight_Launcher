@@ -1912,6 +1912,7 @@ describe("library and instance details", () => {
     expect(tabs[0].tabIndex).toBe(-1);
     const importPanel = container.querySelector('[role="tabpanel"]')!;
     expect(importPanel.getAttribute("aria-labelledby")).toBe(tabs[1].id);
+    // The panel holds both columns, so the import options in the side column are in it.
     expect(importPanel.querySelector('input[type="password"]')).not.toBeNull();
     await act(async () => tabs[1].dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true, cancelable: true })));
     const fabric = [...container.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === "Fabric")!;

@@ -49,6 +49,21 @@ it("tabs out of an arrow-focused manual tab in DOM order and returns to the sele
   expect(change).not.toHaveBeenCalled();
 });
 
+it("puts header actions in the header row between the title block and the close button", async () => {
+  const i18n = createLauncherI18n("en-US", "en-US"); await i18n.initPromise;
+  await act(async () => root.render(<I18nextProvider i18n={i18n}>
+    <Dialog open onOpenChange={() => {}} title="Create" headerActions={<button id="mode">Mode</button>}>
+      <p>Body</p>
+    </Dialog>
+  </I18nextProvider>));
+  const header = container.querySelector(".vx-dialog__header")!;
+  const children = [...header.children];
+  expect(children).toHaveLength(3);
+  expect(children[1].className).toBe("vx-dialog__header-actions");
+  expect(children[1].querySelector("#mode")).not.toBeNull();
+  expect(children[2].hasAttribute("data-dialog-close")).toBe(true);
+});
+
 async function renderDialog(children: React.ReactNode, footer?: React.ReactNode) {
   const i18n = createLauncherI18n("en-US", "en-US"); await i18n.initPromise;
   await act(async () => root.render(<I18nextProvider i18n={i18n}>

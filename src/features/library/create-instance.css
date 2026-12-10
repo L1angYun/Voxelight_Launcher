@@ -1,21 +1,21 @@
 @layer features {
-/* The beta.5 create dialog: 800 x 640, a 64 px header, a two-column body with
-   the footer outside the scroll box. The left column owns the game folder, the
-   name and the summary; the right column owns the version list or the pack
-   source. Layout values are feature-local custom properties. */
+/* The create dialog: 800 x 640, a 64 px header that also holds the mode
+   switch, a two-column body with the footer outside the scroll box. The wide
+   main column is the first choice, the version list (the one region that
+   scrolls) or the pack source; the narrow side column holds what depends on
+   it: the loader, the name and the game folder. The footer line is the
+   summary. Layout values are feature-local custom properties. */
 .vx-create-dialog {
   --create-height: min(640px, calc(100dvh - var(--space-7) - var(--space-6)));
   /* The dialog primitive's 1px border sits inside the design's 24px gutter;
      23px padding keeps the content edge exactly 24px from the dialog edge. */
   --create-pad: calc(var(--space-5) - 1px);
-  --create-left: calc(var(--space-8) * 4 + var(--space-6) + var(--space-2));
-  --create-right: calc(var(--space-8) * 6 + var(--space-7));
+  --create-side: calc(var(--space-8) * 4 + var(--space-6) + var(--space-2));
+  --create-main: calc(var(--space-8) * 6 + var(--space-7));
   /* Four 44 px rows and their 4 px well padding: enough to browse without
      pushing the loader field past the footer. */
   --create-list: calc(var(--row-md) * 4 + var(--space-4));
   --create-drop: calc(var(--space-8) * 2 + var(--space-7) + var(--space-1));
-  /* Two 56 px folder rows plus the 24 px list inset; three folders scroll. */
-  --create-folder-list: calc(var(--row-lg) * 2 + var(--space-5));
   flex-direction: column;
   inline-size: min(var(--dialog-width-xl), calc(100vw - var(--space-6)));
   block-size: var(--create-height);
@@ -25,7 +25,7 @@
 }
 .vx-create-dialog[open] { display: flex; }
 
-/* Header 64: title and description share the row with the 32 px close. */
+/* Header 64: title and description, the mode switch, then the 32 px close. */
 .vx-create-dialog .vx-dialog__header {
   flex: none;
   align-items: center;
@@ -71,19 +71,20 @@
 .vx-create-form { display: block; block-size: 100%; min-width: 0; }
 .vx-create-columns {
   display: grid;
-  grid-template-columns: var(--create-left) var(--create-right);
+  grid-template-columns: var(--create-main) var(--create-side);
   align-items: stretch;
   gap: var(--space-5);
   block-size: 100%;
   min-block-size: 0;
   min-width: 0;
 }
-.vx-create-column { display: grid; align-content: start; gap: var(--space-3); min-block-size: 0; min-width: 0; }
+/* Groups are 16 px apart; a group's own label and control sit 8 px apart. */
+.vx-create-column { display: grid; align-content: start; gap: var(--space-4); min-block-size: 0; min-width: 0; }
 /* The right column carries the loader field below the version list. At 640 px
    its content is taller than the body, so it scrolls on its own thin bar while
-   the left summary and the footer stay put. The 4 px inset keeps focus halos
+   the side column and the footer stay put. The 4 px inset keeps focus halos
    clear of the clip edge. */
-.vx-create-column--right {
+.vx-create-column--main {
   padding: var(--space-1);
   overflow-x: hidden;
   overflow-y: auto;
@@ -91,13 +92,22 @@
   scrollbar-width: thin;
   scrollbar-color: var(--border-strong) transparent;
 }
-.vx-create-column--right::-webkit-scrollbar { width: var(--space-2); }
-.vx-create-column--right::-webkit-scrollbar-thumb {
+.vx-create-column--main::-webkit-scrollbar { width: var(--space-2); }
+.vx-create-column--main::-webkit-scrollbar-thumb {
   border-radius: var(--radius-pill);
   background: var(--border-strong);
 }
-.vx-create-column--right::-webkit-scrollbar-track { background: transparent; }
-.vx-create-column--left .vx-create-modes { inline-size: 100%; }
+.vx-create-column--main::-webkit-scrollbar-track { background: transparent; }
+/* The side column scrolls on its own only if a long locale or an open loader
+   field outgrows the body; the inset keeps focus rings clear of its clip. */
+.vx-create-column--side {
+  padding: var(--space-1);
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
 
 /* 72 px footer: summary on the leading edge, actions on the trailing one. */
 .vx-create-footer {
@@ -133,8 +143,8 @@
   gap: var(--space-2);
 }
 
-/* Game folder: a read-only 56 px row for one folder, choice cards when the
-   user keeps several. Four cards are visible before the list scrolls. */
+/* Game folder: one compact row with an add button, or a select beside it when
+   the user keeps several folders. */
 .vx-create-folder-group,
 .vx-create-loader-group {
   display: grid;
@@ -144,92 +154,50 @@
   padding: 0;
   border: 0;
 }
-.vx-create-folder-group > legend,
+.vx-create-heading,
+.vx-create-folder-group__label,
 .vx-create-loader-group > legend {
   padding: 0;
   color: var(--text-primary);
   font: var(--type-label);
 }
-.vx-create-folder-list {
+.vx-create-folder-pick {
   display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
   gap: var(--space-2);
-  max-block-size: var(--create-folder-list);
-  padding: var(--space-1);
-  margin: calc(var(--space-1) * -1);
-  overflow-y: auto;
-  overscroll-behavior: contain;
+  min-width: 0;
 }
 .vx-create-folder-row {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  gap: var(--space-3);
-  min-block-size: var(--row-lg);
-  padding: 0 var(--space-3);
+  gap: var(--space-2);
+  min-block-size: var(--control-md);
+  padding: 0 var(--space-1) 0 var(--space-3);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
   background: var(--surface-sunken);
   box-shadow: var(--edge-shade);
 }
 .vx-create-folder-row__icon { display: grid; place-items: center; color: var(--text-tertiary); }
-.vx-create-folder-row__body { display: grid; gap: var(--space-half); min-width: 0; }
-.vx-create-folder-row__body strong,
-.vx-create-folder-row__body small {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.vx-create-folder-row__body strong { color: var(--text-primary); font: var(--type-body-strong); }
-.vx-create-folder-row__body small { color: var(--text-tertiary); font: var(--type-meta); }
-.vx-create-folder-choice {
-  min-block-size: var(--row-lg);
-  padding: var(--space-1) var(--space-3);
-  align-items: center;
-}
-.vx-create-folder-choice .vx-choice-card__body { gap: 0; }
-.vx-create-folder-choice .vx-choice-card__title,
-.vx-create-folder-choice .vx-choice-card__description {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.vx-create-folder-choice .vx-choice-card__description { color: var(--text-tertiary); }
-
-/* The summary well is content-sized: three 20 px rows and compact padding, so
-   the multi-folder left column never reaches past the footer. */
-.vx-create-summary-panel { min-width: 0; }
-.vx-create-summary {
-  display: grid;
-  align-content: start;
-  padding: var(--space-3) var(--space-4);
-}
-.vx-create-summary dl { display: grid; gap: var(--space-1); margin: 0; }
-.vx-create-summary dl > div {
-  display: grid;
-  grid-template-columns: 6em minmax(0, 1fr);
-  gap: var(--space-2);
-  align-items: baseline;
-  min-width: 0;
-}
-.vx-create-summary dt { color: var(--text-tertiary); font: var(--type-meta); }
-.vx-create-summary dd {
-  min-width: 0;
-  margin: 0;
+.vx-create-folder-row__body { display: grid; min-width: 0; }
+.vx-create-folder-row__body strong {
   overflow: hidden;
   color: var(--text-primary);
   font: var(--type-control);
-  font-variant-numeric: tabular-nums;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-/* Version column: type, search, sort, the series ruler and the list. */
+/* Version column: type, search, sort and the list, which takes the rest. */
 /* The channel and mode rows stay one line in every locale. The short Russian
    labels and the 4 px option inset leave room for the fourth channel at 432. */
 .vx-create-categories,
 .vx-create-modes { max-inline-size: 100%; flex-wrap: nowrap; white-space: nowrap; }
-.vx-create-categories > button,
-.vx-create-modes > button { padding-inline: var(--space-1); }
+.vx-create-categories > button { padding-inline: var(--space-1); }
+/* The mode switch sits in the header row, where it has room to breathe. */
+.vx-create-modes > button { padding-inline: var(--space-3); }
 .vx-create-version-tools {
   display: grid;
   grid-template-columns: minmax(0, 1fr) var(--field-width-sm);
@@ -318,32 +286,55 @@
 .vx-create-version-status > * { margin: 0; }
 .vx-create-version-status .vx-notice { margin: 0; }
 .vx-create-version-skeleton { padding: var(--space-1) var(--space-2); }
+/* The version list fills the main column, so the dialog has one scroll
+   region instead of a list nested in a scrolling column. */
+.vx-create-form[data-mode="version"] .vx-create-column--main {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.vx-create-form[data-mode="version"] .vx-create-version-field {
+  display: grid;
+  flex: 1 1 auto;
+  grid-template-rows: minmax(0, 1fr);
+  min-block-size: 0;
+}
+/* The version heading sits 8 px over its tabs, as the loader legend does. */
+.vx-create-form[data-mode="version"] .vx-create-heading { margin-block-end: calc(var(--space-2) - var(--space-4)); }
+.vx-create-form[data-mode="version"] .vx-create-version-well {
+  grid-template-rows: minmax(0, 1fr);
+  block-size: auto;
+  min-block-size: 0;
+}
 
-/* Loader choices are one compact card row; the version field opens below it. */
-.vx-create-loader-choices { gap: var(--space-1); }
+/* Loader choices are a 3 x 2 grid of plain options; the version field opens
+   below them. The round indicator is always mounted, so nothing reflows. */
+.vx-create-loader-choices[data-orientation="grid"] {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-1);
+}
 .vx-create-loader-choice {
+  align-items: center;
+  justify-content: center;
   min-block-size: var(--control-md);
   padding: 0 var(--space-2);
-  align-items: center;
+  text-align: center;
 }
-.vx-create-loader-choice .vx-choice-card__body { gap: 0; }
-.vx-create-loader-choice .vx-choice-card__title { font: var(--type-control); }
-/* The loader row is content-sized: a check that mounts would widen its card
-   and reflow the row, so the flat selection fill carries the state here. */
-.vx-create-loader-choice .vx-choice-card__check { display: none; }
-.vx-create-folder-choice .vx-choice-card__check {
-  opacity: 1;
-  transition: opacity var(--duration-fast) var(--ease-out);
+.vx-create-loader-choice .vx-choice-card__body { flex: 0 1 auto; gap: 0; }
+.vx-create-loader-choice .vx-choice-card__title {
+  overflow: hidden;
+  font: var(--type-control);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-@starting-style {
-  .vx-create-folder-choice .vx-choice-card__check { opacity: 0; }
-}
-.vx-create-loader-hint {
+/* The name keeps the cell's full width; the indicator sits in the corner. */
+.vx-create-loader-choice > .vx-choice-card__dot {
+  position: absolute;
+  inset-block-start: var(--space-1);
+  inset-inline-end: var(--space-1);
+  inline-size: calc(var(--space-1) + var(--space-half));
+  block-size: calc(var(--space-1) + var(--space-half));
   margin: 0;
-  min-block-size: var(--lh-caption);
-  color: var(--text-secondary);
-  font: var(--type-meta);
-  overflow-wrap: anywhere;
 }
 .vx-create-loader-slot {
   display: grid;
@@ -391,7 +382,7 @@
   gap: var(--space-3);
   min-block-size: var(--create-drop);
   padding: var(--space-5);
-  border: 1px dashed var(--border-strong);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
   background: var(--surface-sunken);
   box-shadow: var(--edge-shade);
@@ -399,6 +390,21 @@
   transition: border-color var(--duration-fast) var(--ease-out), background-color var(--duration-fast) var(--ease-out);
 }
 .vx-create-drop[data-active] { border-color: var(--accent-indicator); background: var(--fill-hover); }
+/* Import mode: the drop zone takes the whole main column. */
+.vx-create-form[data-mode="import"] .vx-create-column--main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+.vx-create-form[data-mode="import"] .vx-create-drop { flex: 1 1 auto; }
+.vx-create-drop .vx-create-drop__formats {
+  max-inline-size: 36ch;
+  margin-block-start: var(--space-2);
+  color: var(--text-tertiary);
+  font: var(--type-meta);
+  overflow-wrap: anywhere;
+}
+.vx-create-import-options { display: grid; gap: var(--space-3); min-width: 0; }
 .vx-create-drop__glyph { color: var(--text-tertiary); }
 .vx-create-drop p { margin: 0; color: var(--text-secondary); font: var(--type-body); }
 .vx-create-file {
@@ -439,11 +445,15 @@
 .vx-create-advanced > summary {
   display: flex;
   align-items: center;
+  gap: var(--space-1);
   min-block-size: var(--control-sm);
   color: var(--text-secondary);
   font: var(--type-control);
   cursor: pointer;
 }
+.vx-create-advanced > summary::-webkit-details-marker { display: none; }
+.vx-create-advanced > summary > svg { flex: none; transition: transform var(--duration-normal) var(--ease-out); }
+.vx-create-advanced[open] > summary > svg { transform: rotate(90deg); }
 .vx-create-advanced > summary:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-ring-offset); }
 .vx-create-advanced .vx-field { margin-block-start: var(--space-2); }
 
@@ -491,7 +501,7 @@
 .vx-create-dialog .vx-create-form,
 .vx-create-dialog .vx-create-columns { block-size: auto; }
 .vx-create-dialog .vx-create-columns { grid-template-columns: minmax(0, 1fr); align-items: start; }
-.vx-create-dialog .vx-create-column--right { padding: 0; overflow: visible; }
+.vx-create-dialog :is(.vx-create-column--main, .vx-create-column--side) { padding: 0; overflow: visible; }
 .vx-create-dialog .vx-create-version-well { block-size: min(var(--create-list), 40dvh); }
 }
 @media (forced-colors: active) {

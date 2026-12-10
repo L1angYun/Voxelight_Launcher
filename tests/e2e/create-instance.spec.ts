@@ -78,7 +78,7 @@ async function instrument(page: Page) {
 }
 
 for (const [width, height] of [[1440, 930], [1050, 720]] as const) {
-  test(`create dialog keeps 800 x 640, a 296 + 24 + 432 body and a footer inside the window at ${width}`, async ({ page }, info) => {
+  test(`create dialog keeps 800 x 640, a 432 + 24 + 296 body and a footer inside the window at ${width}`, async ({ page }, info) => {
     await page.setViewportSize({ width, height });
     await installLauncherFixture(page, { language: "en-US" });
     await instrument(page);
@@ -96,41 +96,48 @@ for (const [width, height] of [[1440, 930], [1050, 720]] as const) {
 
     const columns = dialog.locator(".vx-create-column");
     await expect(columns).toHaveCount(2);
+    // The version list (main) comes first and is wide; the loader, name and
+    // folder (side) sit to its right.
     const left = (await columns.nth(0).boundingBox())!;
     const right = (await columns.nth(1).boundingBox())!;
-    expect(Math.abs(left.width - 296)).toBeLessThanOrEqual(1);
-    expect(Math.abs(right.width - 432)).toBeLessThanOrEqual(1);
+    expect(Math.abs(left.width - 432)).toBeLessThanOrEqual(1);
+    expect(Math.abs(right.width - 296)).toBeLessThanOrEqual(1);
     expect(Math.abs(right.x - (left.x + left.width + 24))).toBeLessThanOrEqual(1);
     expect(Math.abs(left.y - right.y)).toBeLessThanOrEqual(1);
     expect(Math.abs(left.x - (box.x + 24))).toBeLessThanOrEqual(1);
 
-    await expect(dialog.locator('[role="listbox"]')).toBeVisible();
+    await expect(columns.nth(0).locator('[role="listbox"]')).toBeVisible();
     expect(await dialog.locator('[role="listbox"]').evaluate(node => node === document.activeElement)).toBe(true);
+    // The mode switch sits in the header row, between the title and the close button.
+    const header = (await dialog.locator(".vx-dialog__header").boundingBox())!;
+    const modes = (await dialog.locator(".vx-dialog__header-actions .vx-create-modes").boundingBox())!;
+    expect(modes.y).toBeGreaterThanOrEqual(header.y - 1);
+    expect(modes.y + modes.height).toBeLessThanOrEqual(header.y + header.height + 1);
 
     await record(info, `create-geometry-${width}.json`, { viewport: { width, height }, box, footer: footerBox, left, right });
     await page.screenshot({ path: info.outputPath(`create__dialog__dark-${width}.png`), scale: "css" });
   });
 }
 
-test("the folder block shows one read-only 56 px row", async ({ page }, info) => {
+test("one game folder is a compact row with its add button", async ({ page }, info) => {
   await page.setViewportSize({ width: 1440, height: 930 });
   await installLauncherFixture(page, { language: "en-US" });
   const dialog = await openCreate(page);
   // Library mounts its create and import dialogs together; only the open one
   // owns the page's folder block.
   await expect(dialog.locator(".vx-create-folder-row")).toHaveCount(1);
-  await expect(dialog.locator(".vx-create-folder-choice")).toHaveCount(0);
+  await expect(dialog.locator('[id$="-create-folder"]')).toHaveCount(0);
   const one = await dialog.locator(".vx-create-folder-row").evaluate(node => ({
     height: node.getBoundingClientRect().height,
-    text: node.textContent,
+    buttons: node.querySelectorAll("button").length,
   }));
-  expect(Math.abs(one.height - 56)).toBeLessThanOrEqual(1);
-  expect(one.text).toContain("Current");
+  expect(Math.abs(one.height - 38)).toBeLessThanOrEqual(1);
+  expect(one.buttons).toBe(1);
   await record(info, "create-folder-one.json", one);
   await page.screenshot({ path: info.outputPath("create__folder__one-dark-1440.png"), scale: "css" });
 });
 
-test("the folder block shows three 56 px choice cards, the active one badged", async ({ page }, info) => {
+test("several game folders become one select beside the add button", async ({ page }, info) => {
   await page.setViewportSize({ width: 1440, height: 930 });
   await installLauncherFixture(page, {
     language: "en-US",
@@ -142,18 +149,21 @@ test("the folder block shows three 56 px choice cards, the active one badged", a
   });
   const dialog = await openCreate(page);
   await expect(dialog.locator(".vx-create-folder-row")).toHaveCount(0);
-  const cards = dialog.locator(".vx-create-folder-choice");
-  await expect(cards).toHaveCount(3);
-  expect(await cards.first().getAttribute("aria-checked")).toBe("true");
-  expect(await cards.first().textContent()).toContain("Current");
-  for (const card of await cards.all()) expect(Math.abs((await card.boundingBox())!.height - 56)).toBeLessThanOrEqual(2);
-  await record(info, "create-folder-three.json", {
-    heights: await cards.evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().height)),
-  });
+  const select = dialog.locator('[id$="-create-folder"]');
+  await expect(select).toBeVisible();
+  await expect(select).toContainText("Main");
+  await expect(select).toContainText("Current");
+  const row = await dialog.locator(".vx-create-folder-pick").evaluate(node => ({
+    height: node.getBoundingClientRect().height,
+    buttons: node.querySelectorAll(":scope > button").length,
+  }));
+  expect(row.height).toBeLessThanOrEqual(40);
+  expect(row.buttons).toBe(1);
+  await record(info, "create-folder-three.json", row);
   await page.screenshot({ path: info.outputPath("create__folder__three-dark-1440.png"), scale: "css" });
 });
 
-test("three folders keep the summary above the footer and the loader field scrolls into view", async ({ page }, info) => {
+test("the side column holds the opened loader field above the footer and only the version list scrolls", async ({ page }, info) => {
   await page.setViewportSize({ width: 1440, height: 930 });
   await installLauncherFixture(page, {
     language: "en-US",
@@ -163,59 +173,37 @@ test("three folders keep the summary above the footer and the loader field scrol
       { path: "E:\\Games\\Third", label: "Third", active: false },
     ],
   });
+  await instrument(page);
   const dialog = await openCreate(page);
-  const summary = dialog.locator(".vx-create-summary");
-  await expect(summary).toBeVisible();
-
-  const before = await page.evaluate(() => {
-    const dialog = document.querySelector<HTMLElement>(".vx-create-dialog[open]")!;
-    const body = dialog.querySelector<HTMLElement>(".vx-dialog__body")!;
-    const summary = dialog.querySelector<HTMLElement>(".vx-create-summary")!;
-    const right = dialog.querySelector<HTMLElement>(".vx-create-column--right")!;
-    return {
-      summaryBottom: summary.getBoundingClientRect().bottom,
-      bodyBottom: body.getBoundingClientRect().bottom,
-      bodyHorizontal: body.scrollWidth - body.clientWidth,
-      bodyScrollbar: getComputedStyle(body).getPropertyValue("scrollbar-width"),
-      rightOverflow: getComputedStyle(right).overflowY,
-    };
-  });
-  expect(before.bodyHorizontal).toBeLessThanOrEqual(1);
-  expect(before.summaryBottom).toBeLessThanOrEqual(before.bodyBottom + 1);
-  expect(before.bodyScrollbar).not.toBe("none");
-  expect(before.rightOverflow).toBe("auto");
-
-  // The loader version field sits below the list; opening it scrolls the right
-  // column only, so the summary and the footer stay where they are.
   await dialog.getByRole("radio", { name: "Fabric", exact: true }).click();
   const select = dialog.locator('[id$="-create-loader-version"]');
   await expect(select).toBeEnabled();
   await expect.poll(() => dialog.locator(".vx-create-loader-slot").evaluate(node => node.getAnimations().length)).toBe(0);
   await expect(select).toBeInViewport({ ratio: 1 });
-  const columnScroll = await dialog.locator(".vx-create-column--right").evaluate((column) => {
-    const button = column.querySelector<HTMLElement>('[id$="-create-loader-version"]')!;
-    const box = button.getBoundingClientRect(), rect = column.getBoundingClientRect();
-    return {
-      scrollTop: column.scrollTop,
-      fullyInside: box.top >= rect.top && box.bottom <= rect.bottom,
-    };
-  });
-  expect(columnScroll.scrollTop).toBeGreaterThan(0);
-  expect(columnScroll.fullyInside).toBe(true);
-  const after = await page.evaluate(() => {
+  const layout = await page.evaluate(() => {
     const dialog = document.querySelector<HTMLElement>(".vx-create-dialog[open]")!;
     const body = dialog.querySelector<HTMLElement>(".vx-dialog__body")!;
-    const summary = dialog.querySelector<HTMLElement>(".vx-create-summary")!;
-    const footer = dialog.querySelector<HTMLElement>(".vx-create-footer")!;
+    const side = dialog.querySelector<HTMLElement>(".vx-create-column--side")!;
+    const main = dialog.querySelector<HTMLElement>(".vx-create-column--main")!;
+    const well = dialog.querySelector<HTMLElement>(".vx-create-version-well")!;
+    const sideLast = side.lastElementChild!.getBoundingClientRect();
     return {
-      summaryBottom: summary.getBoundingClientRect().bottom,
+      sideBottom: sideLast.bottom,
       bodyBottom: body.getBoundingClientRect().bottom,
-      footerTop: footer.getBoundingClientRect().top,
+      bodyScroll: body.scrollHeight - body.clientHeight,
+      sideScroll: side.scrollHeight - side.clientHeight,
+      mainScroll: main.scrollHeight - main.clientHeight,
+      wellBottom: well.getBoundingClientRect().bottom,
+      mainBottom: main.getBoundingClientRect().bottom,
     };
   });
-  expect(after.summaryBottom).toBeLessThanOrEqual(after.bodyBottom + 1);
-  expect(after.footerTop).toBeGreaterThan(0);
-  await record(info, "create-loader-overflow.json", { before, after });
+  expect(layout.sideBottom).toBeLessThanOrEqual(layout.bodyBottom + 1);
+  expect(layout.bodyScroll).toBeLessThanOrEqual(1);
+  expect(layout.sideScroll).toBeLessThanOrEqual(1);
+  expect(layout.mainScroll).toBeLessThanOrEqual(1);
+  // The list reaches the bottom of its column instead of stopping at four rows.
+  expect(layout.mainBottom - layout.wellBottom).toBeLessThanOrEqual(8);
+  await record(info, "create-loader-layout.json", layout);
   await page.screenshot({ path: info.outputPath("create__loader-chosen__dark-1440.png"), scale: "css" });
 });
 

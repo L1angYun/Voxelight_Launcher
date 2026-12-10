@@ -195,9 +195,8 @@ test("drag-and-drop imports mods in instance content, opens modpack import, and 
   await expect(page.locator("[data-file-drop-overlay]")).toHaveCount(0);
   const dialog = page.locator("dialog[open]");
   await expect(dialog).toBeVisible();
-  // L-07 names the dropped file in the summary, the strip and the hint; the
-  // summary definition is the single canonical one.
-  const droppedFile = dialog.locator('[data-summary="file"]');
+  // The picked-file strip names the dropped file (the footer line repeats it).
+  const droppedFile = dialog.locator(".vx-create-file");
   await expect(droppedFile).toBeVisible();
   await expect(droppedFile).toContainText("skyblock.mrpack");
   await dialog.getByRole("button", { name: "导入整合包", exact: true }).click();

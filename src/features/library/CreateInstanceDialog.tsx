@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type FocusEvent, type FormEvent, type KeyboardEvent, type ReactNode, type TransitionEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { Check, Folder, FolderPlus, PackageOpen, Upload, X } from "lucide-react";
+import { Check, ChevronRight, Folder, FolderPlus, PackageOpen, Upload, X } from "lucide-react";
 import { ICON } from "../../design/icons";
 import { pickLauncherPath } from "../../lib/nativePaths";
 import { command, type Config, type Instance, type RemoteVersion, type ResourceProject, type ResourceSource, type VersionManifest } from "../../lib/launcher";
@@ -18,8 +18,6 @@ import { SearchField } from "../../components/ui/SearchField";
 import { SectionPanel } from "../../components/ui/SectionPanel";
 import { Segmented } from "../../components/ui/Segmented";
 import { Select } from "../../components/ui/Select";
-import { extractVersionSeries, seriesForVersion, VersionRuler } from "../../components/ui/VersionRuler";
-import { LatticeFrame } from "../../visual/lattice/LatticeFrame";
 import { LatticePlaceholder } from "../../visual/lattice/LatticePlaceholder";
 import { OptifineManualHint } from "./OptifineManualHint";
 import type { Loader, LoaderResult, LoaderVersion, ModpackVersion, PackResult } from "./types";
@@ -197,10 +195,6 @@ export function CreateInstanceDialog({
       ...(installedIds.has(version.id) ? [{ label: t("library:versionInstalled"), tone: "success" as const }] : []),
     ],
   })), [i18n.language, installedIds, listed, shownVersions, t]);
-  const versionSeries = useMemo(
-    () => (category === "release" && !searching && listed ? extractVersionSeries(shownVersions.map((v) => v.id)) : []),
-    [category, listed, searching, shownVersions],
-  );
   const categoryLabel = (value: VersionCategory) => {
     const label = t(`library:versionCategory.${value}`);
     return searching
@@ -530,15 +524,6 @@ export function CreateInstanceDialog({
   const currentFolder = folderChoices.find((folder) => sameGameFolderPath(folder.path, data.config.gameDirectory));
   const targetFolderChoice = folderChoices.find((folder) => sameGameFolderPath(folder.path, targetFolder)) ?? folderChoices[0];
   const folderChanges = targetFolder && !sameGameFolderPath(targetFolder, data.config.gameDirectory);
-  const loaderHint = loader === "vanilla"
-    ? t("library:createVanillaHint")
-    : loaderLoading
-      ? t("library:createLoaderPending")
-      : loader === "optifine"
-        ? t("library:createLoaderHint")
-        : loaderFailure === loaderKey
-          ? t("library:createMetadata.failedLoader", { loader: names[loader] })
-          : t("library:createLoaderHint");
   const selectedPack = packVersions.find((version) => version.id === packVersion);
   const packFile = droppedPackPath ? droppedFileName(droppedPackPath) : "";
   const title = mode === "modpack" ? t("library:installModpack") : mode === "import" ? t("library:importPack") : t("library:createInstance");
@@ -572,70 +557,42 @@ export function CreateInstanceDialog({
     </>
   );
 
-  const folderBlock = (
-    <fieldset className="vx-create-folder-group">
-      <legend>{t("library:installFolder")}</legend>
-      {folderChoices.length > 1 ? (
-        <>
-          <div className="vx-create-folder-list">
-            <ChoiceGroup label={t("library:installFolder")} orientation="vertical"
-              value={targetFolder} onChange={(value) => setTargetFolder(value)}>
-              {folderChoices.map((folder) => (
-                <ChoiceCard key={folder.path} value={folder.path} title={folder.label}
-                  description={folder.label === folder.path ? undefined : folder.path}
-                  badge={sameGameFolderPath(folder.path, data.config.gameDirectory)
-                    ? <Badge>{t("library:current")}</Badge> : undefined}
-                  className="vx-create-folder-choice" />
-              ))}
-            </ChoiceGroup>
-          </div>
-          <Button variant="ghost" size="sm" icon={<FolderPlus size={ICON.sm} />} loading={addingFolder}
-            onClick={() => void addGameFolder()}>{t("library:import.addFolder")}</Button>
-        </>
-      ) : (
-        <div className="vx-create-folder-row" data-current="true">
-          <span className="vx-create-folder-row__icon" aria-hidden="true"><Folder size={ICON.lg} /></span>
-          <span className="vx-create-folder-row__body">
-            <strong title={currentFolder?.label}>{currentFolder?.label || t("library:gameFolder")}</strong>
-            {currentFolder?.path && currentFolder.path !== currentFolder.label
-              ? <small title={currentFolder.path}>{currentFolder.path}</small> : null}
-          </span>
-          <Badge>{t("library:current")}</Badge>
-        </div>
-      )}
-    </fieldset>
-  );
-
-  const summary = mode === "version" ? (
-    <div className="vx-create-summary vx-well">
-      <dl>
-        <div><dt>{t("library:version")}</dt><dd data-summary="version" title={chosenVersion}>{chosenVersion || t("library:selectVersion")}</dd></div>
-        <div><dt>{t("library:loader")}</dt><dd data-summary="loader">{loader === "vanilla" ? names.vanilla : `${names[loader]}${loaderVersion ? ` ${loaderVersion}` : ""}`}</dd></div>
-        <div><dt>{t("library:gameFolder")}</dt><dd data-summary="folder" title={targetFolderChoice.path}>{targetFolderChoice.label}</dd></div>
-      </dl>
-    </div>
-  ) : mode === "import" ? (
-    <div className="vx-create-summary vx-well">
-      <dl>
-        <div><dt>{t("library:importMode")}</dt><dd data-summary="file" title={packFile}>{packFile || t("library:createChooseFile")}</dd></div>
-        <div><dt>{t("library:gameFolder")}</dt><dd data-summary="folder" title={targetFolderChoice.path}>{targetFolderChoice.label}</dd></div>
-        <div><dt>{t("library:createStatus")}</dt><dd data-summary="status">{droppedPackPath ? t("library:createFileReady") : t("library:createChooseFile")}</dd></div>
-      </dl>
-    </div>
+  const folderBlock = folderChoices.length > 1 ? (
+    <Field label={t("library:installFolder")} htmlFor={`${modeId}-create-folder`}>
+      <div className="vx-create-folder-pick">
+        <Select id={`${modeId}-create-folder`} compact aria-label={t("library:installFolder")}
+          value={targetFolderChoice.path} onChange={(value) => setTargetFolder(value)}
+          options={folderChoices.map((folder) => ({
+            value: folder.path,
+            label: sameGameFolderPath(folder.path, data.config.gameDirectory)
+              ? `${folder.label} / ${t("library:current")}` : folder.label,
+          }))} />
+        <IconButton label={t("library:import.addFolder")} icon={<FolderPlus size={ICON.sm} />}
+          loading={addingFolder} onClick={() => void addGameFolder()} />
+      </div>
+    </Field>
   ) : (
-    <div className="vx-create-summary vx-well">
-      <dl>
-        <div><dt>{t("library:instanceName")}</dt><dd data-summary="name" title={projectName}>{projectName}</dd></div>
-        <div><dt>{t("library:version")}</dt><dd data-summary="version">{selectedPack?.gameVersions.join(", ") || "—"}</dd></div>
-        <div><dt>{t("library:loader")}</dt><dd data-summary="loader">{selectedPack?.loaders.join(", ") || "—"}</dd></div>
-        <div><dt>{t("library:gameFolder")}</dt><dd data-summary="folder" title={targetFolderChoice.path}>{targetFolderChoice.label}</dd></div>
-      </dl>
+    <div className="vx-create-folder-group">
+      <span className="vx-create-folder-group__label">{t("library:installFolder")}</span>
+      <div className="vx-create-folder-row" data-current="true">
+        <span className="vx-create-folder-row__icon" aria-hidden="true"><Folder size={ICON.md} /></span>
+        <span className="vx-create-folder-row__body">
+          <strong title={currentFolder?.path}>{currentFolder?.label || t("library:gameFolder")}</strong>
+        </span>
+        <IconButton size="sm" label={t("library:import.addFolder")} icon={<FolderPlus size={ICON.sm} />}
+          loading={addingFolder} onClick={() => void addGameFolder()} />
+      </div>
     </div>
   );
 
-  const versionRight = (
+  const versionMain = (
     <>
-      <Segmented className="vx-create-categories" semantic="toggle" label={t("library:channel")}
+      {/* A label's for cannot point at a list: the list names itself by this label's id,
+          and a click on the label focuses the list as it would a control. It heads the
+          column, level with the loader heading beside it. */}
+      <label id={versionLabelId} className="vx-create-heading"
+        onClick={() => document.getElementById(listId)?.focus()}>{t("library:version")}</label>
+      <Segmented className="vx-create-categories" semantic="toggle" fill label={t("library:channel")}
         value={category} onChange={chooseCategory}
         options={VERSION_CATEGORIES.map((value) => ({ value, label: categoryLabel(value) }))} />
       <div className="vx-create-version-tools">
@@ -646,12 +603,7 @@ export function CreateInstanceDialog({
           value={versionSort} onChange={(value) => setVersionSort(value as VersionSort)}
           options={VERSION_SORTS.map((value) => ({ value, label: t(`library:versionSorts.${value}`) }))} />
       </div>
-      <VersionRuler label={t("library:versionRulerLabel")} series={versionSeries}
-        activeSeries={seriesForVersion(chosenVersion)} onSelect={(item) => setGameVersion(item.firstId)} />
-      <div className="vx-field vx-create-version-field">
-        {/* A label's for cannot point at a list: the list names itself by this label's id,
-            and a click on the label focuses the list as it would a control. */}
-        <label id={versionLabelId} onClick={() => document.getElementById(listId)?.focus()}>{t("library:version")}</label>
+      <div className="vx-create-version-field">
         <VersionList id={listId} labelledBy={versionLabelId} open={isOpen} autoFocus value={chosenVersion}
           onChange={setGameVersion} options={versionRows}
           status={!listed ? null : manifestState === "pending" && !manifestChoices ? <>
@@ -662,59 +614,61 @@ export function CreateInstanceDialog({
       </div>
       {/* A failed refresh keeps the launcher's own list usable and says so below it. */}
       {manifestFailure && manifestChoices ? manifestFailure : null}
-      <fieldset className="vx-create-loader-group">
-        <legend>{t("library:loader")}</legend>
-        <ChoiceGroup className="vx-create-loader-choices" label={t("library:loader")} orientation="horizontal"
-          value={loader} onChange={(value) => setLoader(value as Loader)}>
-          {LOADERS.map((value) => (
-            <ChoiceCard key={value} value={value} title={names[value]} className="vx-create-loader-choice" />
-          ))}
-        </ChoiceGroup>
-        <p className="vx-create-loader-hint">{loaderHint}</p>
-        <div ref={loaderSlotRef} className="vx-create-loader-slot" data-expanded={loader !== "vanilla"}
-          data-static={motionTier !== "full" || undefined}
-          onFocusCapture={revealLoaderField} onTransitionEnd={settleLoaderField}
-          inert={loader === "vanilla" || !isOpen || undefined} aria-hidden={loader === "vanilla" || !isOpen || undefined}>
-          <div className="vx-create-loader-slot__content">
-            {loader === "optifine" ? <div className="vx-create-loader-note">
-              <OptifineManualHint />
-              <div className="vx-action-row">
-                <Button type="button" size="sm" variant="secondary" disabled={Boolean(busy)}
-                  onClick={() => void importOptifineJar()}>{t("library:optifineImportJar")}</Button>
-              </div>
-            </div> : <>
-              <Field label={t("library:loaderVersion")} htmlFor={`${modeId}-create-loader-version`}>
-                <Select id={`${modeId}-create-loader-version`} compact aria-label={t("library:loaderVersion")}
-                  value={displayLoaderChoice ? loaderVersion : ""} onChange={setLoaderVersion}
-                  disabled={!isOpen || loader === "vanilla" || !loaderReady || !loaderVersions.length} required
-                  options={[
-                    { value: "", label: displayLoaderChoice ? t("library:noLoaderVersions") : "\u00a0" },
-                    ...(displayLoaderChoice ? loaderVersions.map((version) => ({
-                      value: version.id,
-                      label: `${version.id}${version.recommended ? ` / ${t("library:recommended")}` : ""}`,
-                    })) : []),
-                  ]} />
-              </Field>
-              <LoadingStatus active={loader !== "vanilla" && loaderLoading} className="vx-create-loader-status">
-                {t("common:status.loading")}
-              </LoadingStatus>
-              {loader !== "vanilla" && (loaderFailure === loaderKey || loaderReady && !loaderVersions.length)
-                ? <div className="vx-action-row">
-                  {loaderFailure === loaderKey
-                    ? <span role="alert">{t("library:createMetadata.failedLoader", { loader: names[loader] })}</span>
-                    : null}
-                  {retry(() => retryLoader(value => value + 1))}
-                </div> : null}
-            </>}
-          </div>
-        </div>
-      </fieldset>
     </>
   );
 
-  const importRight = (
+  const loaderBlock = (
+    <fieldset className="vx-create-loader-group">
+      <legend>{t("library:loader")}</legend>
+      <ChoiceGroup className="vx-create-loader-choices" label={t("library:loader")} orientation="grid"
+        value={loader} onChange={(value) => setLoader(value as Loader)}>
+        {LOADERS.map((value) => (
+          <ChoiceCard key={value} value={value} title={names[value]} className="vx-create-loader-choice" plain />
+        ))}
+      </ChoiceGroup>
+        <div ref={loaderSlotRef} className="vx-create-loader-slot" data-expanded={loader !== "vanilla"}
+        data-static={motionTier !== "full" || undefined}
+        onFocusCapture={revealLoaderField} onTransitionEnd={settleLoaderField}
+        inert={loader === "vanilla" || !isOpen || undefined} aria-hidden={loader === "vanilla" || !isOpen || undefined}>
+        <div className="vx-create-loader-slot__content">
+          {loader === "optifine" ? <div className="vx-create-loader-note">
+            <OptifineManualHint />
+            <div className="vx-action-row">
+              <Button type="button" size="sm" variant="secondary" disabled={Boolean(busy)}
+                onClick={() => void importOptifineJar()}>{t("library:optifineImportJar")}</Button>
+            </div>
+          </div> : <>
+            <Field label={t("library:loaderVersion")} htmlFor={`${modeId}-create-loader-version`}>
+              <Select id={`${modeId}-create-loader-version`} compact aria-label={t("library:loaderVersion")}
+                value={displayLoaderChoice ? loaderVersion : ""} onChange={setLoaderVersion}
+                disabled={!isOpen || loader === "vanilla" || !loaderReady || !loaderVersions.length} required
+                options={[
+                  { value: "", label: displayLoaderChoice ? t("library:noLoaderVersions") : "\u00a0" },
+                  ...(displayLoaderChoice ? loaderVersions.map((version) => ({
+                    value: version.id,
+                    label: `${version.id}${version.recommended ? ` / ${t("library:recommended")}` : ""}`,
+                  })) : []),
+                ]} />
+            </Field>
+            <LoadingStatus active={loader !== "vanilla" && loaderLoading} className="vx-create-loader-status">
+              {t("common:status.loading")}
+            </LoadingStatus>
+            {loader !== "vanilla" && (loaderFailure === loaderKey || loaderReady && !loaderVersions.length)
+              ? <div className="vx-action-row">
+                {loaderFailure === loaderKey
+                  ? <span role="alert">{t("library:createMetadata.failedLoader", { loader: names[loader] })}</span>
+                  : null}
+                {retry(() => retryLoader(value => value + 1))}
+              </div> : null}
+          </>}
+        </div>
+      </div>
+    </fieldset>
+  );
+
+  const importMain = (
     <>
-      <div className="vx-create-drop vx-well" data-active={dragOver || undefined} data-visual-owner="lattice"
+      <div className="vx-create-drop vx-well" data-active={dragOver || undefined}
         onDragOver={(event: DragEvent<HTMLDivElement>) => { event.preventDefault(); setDragOver(true); }}
         onDragLeave={() => setDragOver(false)}
         onDrop={(event: DragEvent<HTMLDivElement>) => {
@@ -724,12 +678,12 @@ export function CreateInstanceDialog({
           const path = file?.path ?? file?.name;
           if (path) { setDroppedPackPath(path); setError(""); }
         }}>
-        <LatticeFrame hovered={dragOver} signature="create-drop" />
         <span className="vx-create-drop__glyph" aria-hidden="true"><Upload size={ICON.lg} /></span>
         <p>{t("library:createDropHere")}</p>
         <Button variant="secondary" size="sm"
           data-dialog-autofocus={!droppedPackPath ? "true" : undefined}
           onClick={() => void choosePackFile()}>{t("library:createChooseFile")}</Button>
+        <p className="vx-create-drop__formats">{t("library:importHint")}</p>
       </div>
       {droppedPackPath ? (
         <div className="vx-create-file" role="status">
@@ -742,29 +696,35 @@ export function CreateInstanceDialog({
             onClick={() => setDroppedPackPath(null)} />
         </div>
       ) : null}
-      <label className="vx-check-row">
-        <input type="checkbox" checked={includeOptional} onChange={(event) => setIncludeOptional(event.target.checked)} />
-        {t("library:includeOptional")}
-      </label>
-      <p className="vx-create-note">{t("library:importHint")}</p>
-      <details className="vx-create-advanced">
-        <summary>{t("library:createAdvanced")}</summary>
-        <Field label={t("library:curseforgeKeyOptional")} htmlFor={`${modeId}-create-curseforge-key`}>
-          <input id={`${modeId}-create-curseforge-key`} type="password" autoComplete="off"
-            value={curseforgeKey} onChange={(event) => setCurseforgeKey(event.target.value)} />
-        </Field>
-        {onImportFromLauncher ? (
-          <div className="vx-action-row">
-            <Button type="button" variant="ghost" size="sm" onClick={onImportFromLauncher}>
-              {t("library:launcherSources.fromAnotherLauncher")}
-            </Button>
-          </div>
-        ) : null}
-      </details>
     </>
   );
 
-  const modpackRight = project ? (
+  // Import options sit with the other settings in the left column, so the
+  // right column is the drop zone alone.
+  const importOptions = (
+    <div className="vx-create-import-options">
+        <label className="vx-check-row">
+          <input type="checkbox" checked={includeOptional} onChange={(event) => setIncludeOptional(event.target.checked)} />
+          {t("library:includeOptional")}
+        </label>
+        <details className="vx-create-advanced">
+          <summary><ChevronRight size={ICON.sm} aria-hidden="true" />{t("library:createAdvanced")}</summary>
+          <Field label={t("library:curseforgeKeyOptional")} htmlFor={`${modeId}-create-curseforge-key`}>
+            <input id={`${modeId}-create-curseforge-key`} type="password" autoComplete="off"
+              value={curseforgeKey} onChange={(event) => setCurseforgeKey(event.target.value)} />
+          </Field>
+          {onImportFromLauncher ? (
+            <div className="vx-action-row">
+              <Button type="button" variant="ghost" size="sm" onClick={onImportFromLauncher}>
+                {t("library:launcherSources.fromAnotherLauncher")}
+              </Button>
+            </div>
+          ) : null}
+        </details>
+    </div>
+  );
+
+  const modpackMain = project ? (
     <>
       <header className="vx-create-project">
         <span className="vx-create-project__icon" aria-hidden="true">
@@ -816,6 +776,10 @@ export function CreateInstanceDialog({
       description={description}
       closeLabel={t("common:actions.close")}
       className="vx-create-dialog"
+      headerActions={!projectName ? <Segmented className="vx-create-modes" semantic="tabs"
+        label={t("library:createModes")} value={creationMode} onChange={setMode}
+        idPrefix={`${modeId}-mode`} panelId={panelId}
+        options={[{ value: "version", label: t("library:versionMode") }, { value: "import", label: t("library:importMode") }]} /> : undefined}
       footer={<div className="vx-create-footer" onKeyDown={formKeyDown}>
         <div className="vx-create-footer__summary" aria-live="off">{footerSummary}</div>
         <div className="vx-create-footer__actions">
@@ -835,28 +799,26 @@ export function CreateInstanceDialog({
       <form id={formId} className="vx-create-form" data-mode={mode}
         onSubmit={mode === "version" ? submitVersion : mode === "import" ? submitImport : submitModpack}
         onKeyDown={formKeyDown}>
-        <div className="vx-create-columns">
-          <div className="vx-create-column vx-create-column--left">
-            {!projectName ? <Segmented className="vx-create-modes" semantic="tabs" fill
-              label={t("library:createModes")} value={creationMode} onChange={setMode}
-              idPrefix={`${modeId}-mode`} panelId={panelId}
-              options={[{ value: "version", label: t("library:versionMode") }, { value: "import", label: t("library:importMode") }]} /> : null}
-            {folderBlock}
-            <Field label={t("library:instanceNameOptional")} htmlFor={nameId}
-              description={mode === "version" ? t("library:createNameHint") : undefined}>
+        {/* Both columns change with the mode, so the panel the mode switch names
+            holds both and fades in as one. */}
+        <SectionPanel key={`${mode}-panel`} id={panelId} selectionKey={mode}
+          className="vx-create-columns"
+          role={!projectName ? "tabpanel" : undefined}
+          aria-labelledby={!projectName ? `${modeId}-mode-${creationMode}` : undefined}>
+          <div className="vx-create-column vx-create-column--main">
+            {mode === "version" ? versionMain : mode === "import" ? importMain : modpackMain}
+          </div>
+          <div className="vx-create-column vx-create-column--side">
+            {mode === "version" ? loaderBlock : null}
+            <Field label={t("library:instanceNameOptional")} htmlFor={nameId}>
               <input id={nameId} maxLength={mode === "version" ? 64 : 80} value={instanceName}
                 onChange={(event) => { setNameEdited(true); setInstanceName(event.target.value); }}
                 placeholder={t("library:instanceNamePlaceholder")} />
             </Field>
-            <SectionPanel selectionKey={mode} className="vx-create-summary-panel">{summary}</SectionPanel>
+            {folderBlock}
+            {mode === "import" ? importOptions : null}
           </div>
-          <SectionPanel key={`${mode}-panel`} id={panelId} selectionKey={mode}
-            className="vx-create-column vx-create-column--right"
-            role={!projectName ? "tabpanel" : undefined}
-            aria-labelledby={!projectName ? `${modeId}-mode-${creationMode}` : undefined}>
-            {mode === "version" ? versionRight : mode === "import" ? importRight : modpackRight}
-          </SectionPanel>
-        </div>
+        </SectionPanel>
       </form>
     </Dialog>
   );

@@ -63,34 +63,40 @@ describe("create dialog close layout", () => {
     expect(strip["border-top"]).toBe("var(--rule)");
   });
 
-  it("keeps the 640 body within four version rows and two folder rows", () => {
+  it("keeps the version list as the version mode's one scroll region", () => {
     const file = "src/features/library/create-instance.css";
     const base = focusRule(file, ".vx-create-dialog");
     expect(base["--create-list"]).toBe("calc(var(--row-md) * 4 + var(--space-4))");
-    expect(base["--create-folder-list"]).toBe("calc(var(--row-lg) * 2 + var(--space-5))");
-    const summary = focusRule(file, ".vx-create-summary");
-    expect(summary["min-block-size"]).toBeUndefined();
-    const right = focusRule(file, ".vx-create-column--right");
-    expect(right["overflow-y"]).toBe("auto");
-    expect(right.padding).toBe("var(--space-1)");
+    expect(base["--create-folder-list"]).toBeUndefined();
+    const main = focusRule(file, ".vx-create-column--main");
+    expect(main["overflow-y"]).toBe("auto");
+    expect(main.padding).toBe("var(--space-1)");
+    const side = focusRule(file, ".vx-create-column--side");
+    expect(side["overflow-y"]).toBe("auto");
+    expect(side.padding).toBe("var(--space-1)");
+    const versionMain = focusRule(file, '.vx-create-form[data-mode="version"] .vx-create-column--main');
+    expect(versionMain.overflow).toBe("hidden");
+    expect(focusRule(file, '.vx-create-form[data-mode="version"] .vx-create-version-field').flex).toBe("1 1 auto");
+    expect(focusRule(file, ".vx-create-loader-choices[data-orientation=\"grid\"]")["grid-template-columns"]).toBe("repeat(3, minmax(0, 1fr))");
     const channels = focusRule(file, ".vx-create-categories");
     expect(channels["flex-wrap"]).toBe("nowrap");
     expect(channels["white-space"]).toBe("nowrap");
     expect(focusRule(file, ".vx-create-categories > button")["padding-inline"]).toBe("var(--space-1)");
   });
 
-  it("uses one left edge per column and the 296 / 24 / 432 body grid", () => {
+  it("uses one left edge per column and the 432 / 24 / 296 body grid, main column first", () => {
     const file = "src/features/library/create-instance.css";
     const base = focusRule(file, ".vx-create-dialog");
-    expect(base["--create-left"]).toBe("calc(var(--space-8) * 4 + var(--space-6) + var(--space-2))");
-    expect(base["--create-right"]).toBe("calc(var(--space-8) * 6 + var(--space-7))");
+    expect(base["--create-side"]).toBe("calc(var(--space-8) * 4 + var(--space-6) + var(--space-2))");
+    expect(base["--create-main"]).toBe("calc(var(--space-8) * 6 + var(--space-7))");
     const columns = focusRule(file, ".vx-create-columns");
-    expect(columns["grid-template-columns"]).toBe("var(--create-left) var(--create-right)");
+    expect(columns["grid-template-columns"]).toBe("var(--create-main) var(--create-side)");
     expect(columns.gap).toBe("var(--space-5)");
     expect(columns["align-items"]).toBe("stretch");
     const column = focusRule(file, ".vx-create-column");
     expect(column["align-content"]).toBe("start");
-    expect(column.gap).toBe("var(--space-3)");
+    // Groups sit 16 px apart; a group's label and control sit 8 px apart.
+    expect(column.gap).toBe("var(--space-4)");
   });
 
   it("opens the loader version field in one step when the motion tier is calm", () => {
