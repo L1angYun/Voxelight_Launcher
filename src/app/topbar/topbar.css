@@ -159,6 +159,15 @@
   transition: opacity var(--duration-exit) var(--ease-out);
 }
 .vx-topbar__account[aria-current="page"]::after { opacity: 1; }
+/* The session mark sits just outside the circle's corner, about 2px clear of
+   the current ring: at the shared 2px inset it fell on the ring and the two
+   overlapped. */
+.vx-topbar__account .vx-topbar__marker {
+  z-index: 1;
+  display: grid;
+  inset-block-start: calc(var(--space-half) * -1);
+  inset-inline-end: calc(var(--space-half) * -1);
+}
 .vx-topbar-flight { position: absolute; }
 .vx-topbar-flight .vx-completion-flight { --flight-arc: -12px !important; }
 
