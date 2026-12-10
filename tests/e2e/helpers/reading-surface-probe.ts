@@ -28,11 +28,6 @@ export async function captureReadingSurface(page: Page, selector: string, screen
       }
       for (const element of root.querySelectorAll("canvas,img,svg,button,input,select,textarea,video,.vx-glass-surface")) {
         if (!shown(element) || element.matches(".world-scene__canvas,.vx-cursor-halo,.vx-glass-canvas,.vx-ambient-canvas")) continue;
-        // The lattice contour is one aria-hidden SVG spanning the whole card; its dots are the real obstacles.
-        if (element.matches(".vx-lattice-frame__contour")) {
-          for (const dot of element.querySelectorAll("rect")) result.push({ ...bounds(dot), owner: describe(element) });
-          continue;
-        }
         result.push({ ...bounds(element), owner: describe(element) });
       }
       return result;

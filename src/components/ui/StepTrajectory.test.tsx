@@ -120,7 +120,7 @@ describe("StepTrajectory", () => {
 
   it("draws the 2px timeline and the four status shapes from tokens", () => {
     const css = readFileSync("src/components/ui/step-trajectory.css", "utf8");
-    expect(css).toMatch(/\.vx-step-trajectory__connector \{[^}]*border-inline-start: 2px dotted var\(--border-strong\);/);
+    expect(css).toMatch(/\.vx-step-trajectory__connector \{[^}]*border-inline-start: 2px solid var\(--border-subtle\);/);
     expect(css).toMatch(/\.vx-step-trajectory__item\[data-step-status="ok"\] \.vx-step-trajectory__node \{[^}]*background: var\(--success\);/);
     expect(css).toMatch(/\.vx-step-trajectory__item\[data-step-status="warn"\] \.vx-step-trajectory__node \{[^}]*transform: rotate\(45deg\) scale\(\.85\);/);
     expect(css).toMatch(/\.vx-step-trajectory__item\[data-step-status="error"\] \.vx-step-trajectory__node \{[^}]*background: var\(--danger\);/);

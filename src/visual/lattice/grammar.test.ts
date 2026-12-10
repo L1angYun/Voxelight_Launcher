@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { contourPoints, devicePitch, LATTICE_CONTOUR_OUTSET_PX, LATTICE_POINT_BUDGET, paintSquares, snapCenter } from "./grammar";
+import { bracketPoints, contourPoints, devicePitch, LATTICE_CONTOUR_OUTSET_PX, LATTICE_POINT_BUDGET, paintSquares, snapCenter } from "./grammar";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -57,3 +57,26 @@ describe("lattice grammar", () => {
     expect(contourPoints(100, 80, 10, 6, "alpha")).not.toEqual(contourPoints(100, 80, 10, 6, "beta"));
   });
 });
+
+describe("corner brackets", () => {
+  it.each([[406, 246, 19], [806, 38, 3], [38, 38, 19], [120, 40, 23]])(
+    "frames a %i x %i outline at its four corners and leaves the sides open",
+    (w, h, r) => {
+      const points = bracketPoints(w, h, r, 6);
+      expect(points.length % 4).toBe(0);
+      expect(points.length).toBeLessThanOrEqual(LATTICE_POINT_BUDGET);
+      const per = points.length / 4;
+      const brackets = [0, 1, 2, 3].map(k => points.slice(k * per, (k + 1) * per));
+      // Each bracket sits in its own quadrant: top-left, top-right, bottom-right, bottom-left.
+      const quadrants = brackets.map(b => {
+        const cx = b.reduce((sum, p) => sum + p.x, 0) / b.length, cy = b.reduce((sum, p) => sum + p.y, 0) / b.length;
+        return [cx < w / 2, cy < h / 2];
+      });
+      expect(quadrants).toEqual([[true, true], [false, true], [false, false], [true, false]]);
+      // Every point lies on the outline's box edge band, never inside it.
+      for (const p of points) expect(Math.min(p.x, w - p.x, p.y, h - p.y)).toBeLessThan(r + 1);
+      // No dot sits at the middle of a long side: the sides stay open.
+      if (w > 200) expect(points.some(p => Math.abs(p.x - w / 2) < w * .2)).toBe(false);
+    });
+});
+

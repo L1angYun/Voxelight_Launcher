@@ -145,7 +145,10 @@ async function materialMatrix(page: Page) {
         if (rgba(style.backgroundColor)[3] === 255 && Number(style.opacity) === 1) { opaqueAncestor = ancestor; break; }
         if (ancestor === root) break;
       }
-      if (root && color[3] / 255 > .12 && color[3] < 255 && !opaqueAncestor && !isTranslucentControlFill(color))
+      // A lattice dot field paints its colour only through the dot-tile mask: a
+      // pattern of 2 px dots, not a translucent panel fill.
+      const dotPattern = element.matches(".vx-dot-field");
+      if (root && color[3] / 255 > .12 && color[3] < 255 && !opaqueAncestor && !isTranslucentControlFill(color) && !dotPattern)
         violations.push({ kind: "unbacked-translucent-fill", selector: label, value: color });
       if (root || glass || backdrop !== "none") rows.push({ selector: label, root: root ? selector(root) : null,
         background, rgba: color, opacity: Number(css.opacity), effectiveOpacity, backdrop, webkitBackdrop, glass, owner: owner ?? null,

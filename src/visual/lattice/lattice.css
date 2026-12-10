@@ -1,14 +1,24 @@
 @layer primitives {
+  /* Hover, selection and focus ring around a card or chip. It is solid: a
+     single dotted line is not the lattice (owner, 2026-12-10). The cursor halo
+     frames a hovered control with corner brackets, and dots appear only as
+     fields (the card hover field, the launch fill). */
   .vx-lattice-frame {
     position: absolute;
-    /* The inset starts at the parent's padding box. Include its border in the outset. */
-    inset: calc(-1 * (var(--lattice-outset) + var(--lattice-host-border, 1px)));
+    /* The inset starts at the parent's padding box; cover its border box so the
+       inherited radius is the host's outer radius. The ring sits outside it at
+       the lattice outset, which also grows its corners concentrically. */
+    inset: calc(-1 * var(--lattice-host-border, 1px));
     z-index: 2;
     overflow: visible;
     border-radius: inherit;
     pointer-events: none;
-    color: var(--text-secondary);
+    outline: none;
+    outline-offset: var(--lattice-outset);
     opacity: 0;
+    /* The ring fades in, but its colour never eases: a keyboard focus ring
+       reads at its full indicator colour from the first frame. */
+    transition: opacity var(--duration-fast) var(--ease-out);
   }
 
   [data-visual-owner="lattice"]:has(> .vx-lattice-frame) {
@@ -18,13 +28,14 @@
   .vx-lattice-frame:is([data-hovered="true"], [data-focused="true"], [data-selected="true"]) {
     opacity: 1;
   }
-  .vx-lattice-frame[data-selected="true"] { color: var(--text-primary); }
-  .vx-lattice-frame[data-focused="true"] { color: var(--accent-indicator); }
-  .vx-lattice-frame__contour { display: block; width: 100%; height: 100%; overflow: visible; fill: currentColor; }
-  .vx-lattice-frame[data-focused="true"] rect {
-    paint-order: stroke;
-    stroke: var(--focus-halo-color);
-    stroke-width: var(--focus-ring-width);
+  .vx-lattice-frame[data-hovered="true"] { outline: 1px solid var(--border-strong); }
+  .vx-lattice-frame[data-selected="true"] {
+    outline: var(--focus-ring-width) solid color-mix(in oklab, var(--text-primary) 72%, transparent);
+  }
+  /* Keyboard focus is the shared focus ring and halo, drawn at the frame. */
+  .vx-lattice-frame[data-focused="true"] {
+    outline: var(--focus-ring);
+    box-shadow: var(--focus-halo);
   }
 
   .vx-lattice-progress-host {
@@ -42,20 +53,18 @@
 
 @layer overrides {
   :is([data-visual-owner="lattice"], .vx-install-target__row):has(> .vx-lattice-frame[data-selected="true"]) { border-color: transparent; }
-  .vx-install-target__row:focus-visible:has(> .vx-lattice-frame .vx-lattice-frame__contour) {
+  .vx-install-target__row:focus-visible:has(> .vx-lattice-frame[data-focused="true"]) {
     outline: none;
     --focus-halo-active: var(--shadow-none);
   }
   [data-high-contrast="true"] .vx-lattice-frame:is([data-focused="true"], [data-selected="true"]) {
     outline: var(--focus-ring-width) solid Highlight;
   }
-  [data-high-contrast="true"] .vx-lattice-frame__contour { display: none; }
 
   @media (prefers-contrast: more), (forced-colors: active) {
     .vx-lattice-frame:is([data-focused="true"], [data-selected="true"]) {
       outline: var(--focus-ring-width) solid Highlight;
     }
-    .vx-lattice-frame__contour { display: none; }
   }
 
   @media (forced-colors: active) {

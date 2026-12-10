@@ -170,7 +170,7 @@ describe("shell stylesheets", () => {
   it("dims the page behind a file drop with the strong scrim and frames the target with the indicator accent", () => {
     expect(declarations(fileDrop, ".vx-file-drop-overlay").background).toBe("var(--scrim-strong)");
     const card = declarations(fileDrop, ".vx-file-drop-overlay__card");
-    expect(card.border).toBe("2px dashed var(--accent-indicator)");
+    expect(card.border).toBe("2px solid var(--accent-indicator)");
     expect(card["box-shadow"]).toBe("var(--shadow-5)");
     const css = readFileSync("src/app/file-drop.css", "utf8");
     for (const alias of ["--bg-overlay", "--bg-raised", "--shadow-glass", "--text-sm"])

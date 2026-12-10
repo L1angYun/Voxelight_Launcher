@@ -332,7 +332,7 @@
   .vx-hidden-instances { display: grid; margin: 0; padding: 0; list-style: none; }
   .vx-hidden-instances li {
     display: flex; align-items: center; justify-content: space-between; gap: var(--space-3);
-    min-block-size: var(--row-lg); border-bottom: var(--rule-dotted);
+    min-block-size: var(--row-lg); border-bottom: var(--rule);
   }
   .vx-hidden-instances li:last-child { border-bottom: 0; }
   .vx-hidden-instances span { display: grid; min-inline-size: 0; }

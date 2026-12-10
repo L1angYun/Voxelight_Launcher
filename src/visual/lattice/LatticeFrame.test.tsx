@@ -120,15 +120,15 @@ const recipes = [
 ] as const;
 
 describe("persistent card selection", () => {
-  it.each(recipes)("keeps a static square-dot selection boundary without an overlapping check on a %s card", async (_name, card) => {
+  // The selection boundary is a solid ring: the cursor halo owns the only
+  // dotted contour, so a selected card never shows a second field of dots.
+  it.each(recipes)("keeps a static solid selection ring without dots or an overlapping check on a %s card", async (_name, card) => {
     await renderCard(card(true));
     const surface = container.querySelector<HTMLElement>("[data-visual-owner='lattice']")!;
     const frame = surface.querySelector<HTMLElement>(":scope > .vx-lattice-frame")!;
+    expect(frame.dataset.selected).toBe("true");
     expect(getComputedStyle(frame).opacity).toBe("1");
-    const dots = frame.querySelectorAll("svg rect");
-    expect(dots.length).toBeGreaterThanOrEqual(12);
-    expect(dots.length).toBeLessThanOrEqual(64);
-    expect([...dots].every(dot => dot.getAttribute("width") === "2" && dot.getAttribute("height") === "2")).toBe(true);
+    expect(frame.querySelectorAll("svg, rect")).toHaveLength(0);
     expect(surface.querySelector("svg[data-selected-mark]")).toBeNull();
     await renderCard(card(false));
     expect(getComputedStyle(container.querySelector(".vx-lattice-frame")!).opacity).toBe("0");

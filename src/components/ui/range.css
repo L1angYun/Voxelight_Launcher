@@ -1,0 +1,100 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
+@layer primitives {
+  /* The glass range (Range.tsx): a recessed glass groove, an accent fill that
+     brightens toward the value and glows under the thumb, and a glass bead
+     thumb with one accent core. The fill ends exactly under the bead's centre
+     (thumb / 2 + (100% - thumb) * ratio), the native thumb's own position. */
+  .vx-range {
+    --vx-range-thumb: var(--check-size);
+    --vx-range-groove: 6px;
+    --vx-range-ratio: 0;
+    --vx-range-at: calc(var(--vx-range-thumb) / 2 + (100% - var(--vx-range-thumb)) * var(--vx-range-ratio));
+    position: relative;
+    display: grid;
+    align-items: center;
+    min-width: 0;
+    min-height: var(--control-sm);
+  }
+  .vx-range > * { grid-area: 1 / 1; }
+  .vx-range__track {
+    position: relative;
+    block-size: var(--vx-range-groove);
+    border-radius: var(--radius-pill);
+    background: var(--surface-sunken);
+    box-shadow: var(--edge-shade), inset 0 0 0 1px var(--border-subtle);
+    pointer-events: none;
+  }
+  /* The fill: a deeper accent at the start that rises to the full indicator
+     at the thumb, with a soft bloom where it meets the bead. */
+  .vx-range__track::before,
+  .vx-range__track::after {
+    content: "";
+    position: absolute;
+    inset-block: 0;
+    inset-inline-start: 0;
+    border-radius: inherit;
+  }
+  .vx-range__track::before {
+    inline-size: var(--vx-range-at);
+    background: linear-gradient(90deg,
+      color-mix(in oklab, var(--accent-indicator) 55%, transparent),
+      var(--accent-indicator));
+    box-shadow: 0 0 var(--space-2) color-mix(in oklab, var(--accent-indicator) 35%, transparent);
+  }
+  .vx-range__track::after {
+    inset-inline-start: calc(var(--vx-range-at) - var(--vx-range-thumb));
+    inline-size: calc(var(--vx-range-thumb) * 2);
+    inset-block: calc(var(--vx-range-thumb) / -2);
+    background: radial-gradient(closest-side, color-mix(in oklab, var(--accent-indicator) 30%, transparent), transparent);
+    opacity: .6;
+    transition: opacity var(--duration-fast) var(--ease-out);
+  }
+  .vx-range:hover .vx-range__track::after,
+  .vx-range:focus-within .vx-range__track::after { opacity: 1; }
+  .vx-range > input[type="range"] {
+    position: relative;
+    z-index: 1;
+    inline-size: 100%;
+  }
+  .vx-range > input[type="range"]::-webkit-slider-runnable-track {
+    height: var(--vx-range-groove);
+    background: transparent;
+  }
+  .vx-range > input[type="range"]::-webkit-slider-thumb {
+    width: var(--vx-range-thumb);
+    height: var(--vx-range-thumb);
+    margin-top: calc((var(--vx-range-thumb) - var(--vx-range-groove)) / -2);
+    border: 1px solid var(--border-control);
+    background:
+      radial-gradient(circle, var(--accent-indicator) 0 22%, transparent 24%),
+      linear-gradient(180deg, var(--glass-sheen-top), transparent 62%),
+      var(--surface-overlay);
+    box-shadow: var(--shadow-2);
+    transition: transform var(--duration-fast) var(--ease-spring-press);
+  }
+  .vx-range > input[type="range"]:hover::-webkit-slider-thumb { transform: scale(1.1); }
+  .vx-range > input[type="range"]:active::-webkit-slider-thumb { transform: scale(.94); }
+  .vx-range[data-disabled="true"] .vx-range__track::before {
+    background: var(--border-strong);
+    box-shadow: none;
+  }
+  .vx-range[data-disabled="true"] .vx-range__track::after { display: none; }
+  .vx-range > input[type="range"]:disabled::-webkit-slider-runnable-track { background: transparent; }
+  .vx-range > input[type="range"]:disabled::-webkit-slider-thumb {
+    background:
+      radial-gradient(circle, var(--text-tertiary) 0 22%, transparent 24%),
+      var(--surface-control);
+    box-shadow: none;
+    transform: none;
+  }
+}
+
+@layer overrides {
+  @media (forced-colors: active) {
+    .vx-range__track { display: none; }
+    .vx-range > input[type="range"]::-webkit-slider-runnable-track { background: ButtonText; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .vx-range > input[type="range"]::-webkit-slider-thumb { transition: none; }
+  }
+}

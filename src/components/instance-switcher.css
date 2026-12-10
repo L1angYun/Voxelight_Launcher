@@ -30,7 +30,7 @@
   align-items: center;
   min-block-size: var(--row-md);
   gap: var(--space-1);
-  border-block-start: var(--rule-dotted);
+  border-block-start: var(--rule);
 }
 .vx-instance-switcher__search {
   padding: var(--space-1);

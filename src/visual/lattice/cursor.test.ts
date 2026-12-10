@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mountCursorHalo, type CursorHalo } from "./cursor";
+import { CURSOR_HALO_OUTSET_PX, mountCursorHalo, type CursorHalo } from "./cursor";
 import { DotField } from "./dots";
-import { LATTICE_POINT_BUDGET } from "./grammar";
+import { bracketPoints, LATTICE } from "./grammar";
 
 type Circle = { x: number; y: number; radius: number; alpha: number; square?: boolean };
 let circles: Circle[];
@@ -103,8 +103,12 @@ function beginCardMigration() {
   return { ...fixture, startedAt: (119 * 1000) / 60 };
 }
 
+/** The 400 x 240 card fixture's corner brackets (jsdom reports no radius), set out by the halo pad. */
+const CARD_BRACKETS = bracketPoints(400 + 2 * CURSOR_HALO_OUTSET_PX, 240 + 2 * CURSOR_HALO_OUTSET_PX, CURSOR_HALO_OUTSET_PX, LATTICE.fine).length;
+
 function expectCompleteCardContour(points: Circle[]) {
-  expect(points).toHaveLength(LATTICE_POINT_BUDGET);
+  // Four corner brackets, never one dotted line round the whole card.
+  expect(points).toHaveLength(CARD_BRACKETS);
   for (const distances of [
     points.map(point => Math.abs(point.x - 194)),
     points.map(point => Math.abs(point.x - 606)),
@@ -424,8 +428,8 @@ describe("Lattice cursor halo", () => {
     const sixty = migrationPath(60);
     const six = migrationPath(6);
     for (const stage of ["middle", "finished"] as const) {
-      expect(six[stage]).toHaveLength(LATTICE_POINT_BUDGET);
-      expect(sixty[stage]).toHaveLength(LATTICE_POINT_BUDGET);
+      expect(six[stage]).toHaveLength(CARD_BRACKETS);
+      expect(sixty[stage]).toHaveLength(CARD_BRACKETS);
       six[stage].forEach((point, index) => {
         expect(Math.hypot(point.x - sixty[stage][index].x, point.y - sixty[stage][index].y), `${stage} point ${index}`).toBeLessThan(2);
       });
@@ -624,9 +628,10 @@ describe("Lattice cursor halo", () => {
     expectCompleteCardContour(circles);
     expect(outline.style.visibility).toBe("visible");
     expect(element.getAttribute("aria-current")).toBe("true");
-    expect(button.style.outline).toBe("none");
-    // The contrast halo backs the native ring, so it leaves with it.
-    expect(button.style.getPropertyValue("--focus-halo-active")).toBe("var(--shadow-none)");
+    // The brackets settle on the native ring's corners; the ring and its
+    // contrast halo stay, so focus is never drawn as a dotted outline.
+    expect(button.style.outline).toBe(original);
+    expect(button.style.getPropertyValue("--focus-halo-active")).toBe(originalHalo);
     expect(callbacks.size).toBe(0);
     glass.button.focus();
     const changedAt = now;
@@ -739,7 +744,7 @@ describe("Lattice cursor halo", () => {
     expect(second.element.dataset.haloOwned).toBe("true");
   });
 
-  it("restores the native keyboard outline exactly when the halo is disabled", () => {
+  it("keeps the native keyboard outline while the brackets settle and after the halo is disabled", () => {
     const { element, button } = card();
     button.style.outline = "3px solid red";
     const original = button.style.outline;
@@ -749,7 +754,7 @@ describe("Lattice cursor halo", () => {
     );
     button.focus();
     settle();
-    expect(button.style.outline).toBe("none");
+    expect(button.style.outline).toBe(original);
     halo!.setEnabled(false);
     expect(button.style.outline).toBe(original);
     expect(element.hasAttribute("data-halo-owned")).toBe(false);

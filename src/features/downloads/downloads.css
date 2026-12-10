@@ -299,7 +299,7 @@
   padding-block: 0;
   padding-inline: var(--page-panel-inset, var(--inset-panel));
   border: 0;
-  border-top: var(--rule-dotted);
+  border-top: var(--rule);
   border-radius: 0;
   background: transparent;
   box-shadow: none;

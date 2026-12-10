@@ -261,9 +261,9 @@ describe("multiplayer stylesheet", () => {
     // One surface per container: the direct-address and advice rows are
     // hairlines, not filled rounded cards inside the well.
     expect(declarations(".vx-network-address-row").has("background")).toBe(false);
-    expect(declarations(".vx-network-address-row").get("border-block-start")).toBe("var(--rule-dotted)");
+    expect(declarations(".vx-network-address-row").get("border-block-start")).toBe("var(--rule)");
     expect(declarations(".vx-network-advice li").has("background")).toBe(false);
-    expect(declarations(".vx-network-advice li").get("border-block-start")).toBe("var(--rule-dotted)");
+    expect(declarations(".vx-network-advice li").get("border-block-start")).toBe("var(--rule)");
   });
 
   it("uses only current tokens: no ad-hoc mixes, raw type sizes or retired aliases", () => {

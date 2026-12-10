@@ -1,4 +1,4 @@
-/* P25: Tracing-paper multi-instance comparison table with baseline pinning and dotted diff marks. */
+/* P25: Tracing-paper multi-instance comparison table with baseline pinning and underlined diff marks. */
 @layer primitives {
 .vx-compare-dialog {
   isolation: isolate;
@@ -84,7 +84,7 @@
 .vx-compare-table th,
 .vx-compare-table td {
   padding: var(--space-2) var(--space-3);
-  border-bottom: var(--rule-dotted);
+  border-bottom: var(--rule);
   text-align: start;
   vertical-align: middle;
 }
@@ -154,7 +154,7 @@
 
 .vx-compare-cell[data-diff="true"] .vx-compare-cell__value {
   padding-inline: var(--space-1);
-  border-bottom: 2px dotted var(--accent-indicator);
+  border-bottom: 2px solid var(--accent-indicator);
   border-radius: var(--radius-sm);
   background: var(--accent-soft);
   color: var(--text-primary);

@@ -117,7 +117,7 @@
     gap: var(--space-4);
     margin-block: var(--space-5);
     padding: var(--space-5);
-    border: var(--rule-dotted);
+    border: var(--rule);
     border-radius: var(--radius-lg);
     background: var(--surface-panel);
   }

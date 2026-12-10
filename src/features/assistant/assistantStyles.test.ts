@@ -41,7 +41,7 @@ describe("assistant stylesheet", () => {
     expect(css).toMatch(/\.vx-assistant-transcript-box \{ [^}]*flex: 1 1 0; min-width: 0; min-height: 0;/);
     expect(css).toMatch(/\.vx-assistant-approval \{ [^}]*max-height: var\(--assistant-approval-max\); min-height: 0; overflow: hidden;/);
     expect(css).toMatch(/\.vx-assistant-approval__list \{ [^}]*flex: 1 1 auto; [^}]*min-height: 0; [^}]*overflow-y: auto;/);
-    expect(css).toMatch(/\.vx-assistant-approval > \.vx-action-row \{ flex: none; padding-top: var\(--space-2\); border-top: var\(--rule-dotted\); \}/);
+    expect(css).toMatch(/\.vx-assistant-approval > \.vx-action-row \{ flex: none; padding-top: var\(--space-2\); border-top: var\(--rule\); \}/);
     expect(css).toMatch(/\.vx-assistant-composer \{ [^}]*flex: none;/);
     expect(css).toMatch(/\.vx-assistant-approval\[data-present="false"\] \{ max-height: 0; padding-block: 0; border-block-width: 0; opacity: 0; \}/);
   });

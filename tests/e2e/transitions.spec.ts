@@ -657,8 +657,7 @@ if (HARDWARE) {
       const selection = card.locator('.vx-lattice-frame[data-selected="true"]');
       await expect(selection).toBeVisible();
       await expect(selection).toHaveAttribute("data-focused", "true");
-      if (mode === "high-contrast") await expect(selection).toHaveCSS("outline-style", "solid");
-      else await expect(selection.locator("svg rect").first()).toBeVisible();
+      await expect(selection).toHaveCSS("outline-style", "solid");
       await navigate(page, "home");
       await expect(page.locator(".vx-home [data-character-paused]")).toHaveAttribute("data-character-paused", String(staticScene));
     });

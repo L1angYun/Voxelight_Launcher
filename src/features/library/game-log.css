@@ -35,7 +35,7 @@
     align-items: baseline;
     gap: var(--space-2);
     padding: var(--space-1) 0;
-    border-bottom: 1px dotted var(--border-subtle);
+    border-bottom: var(--rule);
     color: var(--text-secondary);
     font: var(--type-code);
   }

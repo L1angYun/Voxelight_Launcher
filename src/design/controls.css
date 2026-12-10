@@ -122,6 +122,66 @@ input[type="range"]::-webkit-slider-thumb {
   background: var(--accent-indicator);
   box-shadow: var(--shadow-1);
 }
+/* Boxes and radios share the recessed control well of the range groove. A
+   checked box fills with the accent and its check draws in from the leading
+   edge; a chosen radio holds one round accent dot. */
+input[type="checkbox"],
+input[type="radio"] {
+  --vx-check-glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 8.4l3 3 6-6.8' fill='none' stroke='%23000' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  appearance: none;
+  -webkit-appearance: none;
+  display: inline-grid;
+  place-content: center;
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-sm);
+  background: var(--surface-control);
+  box-shadow: var(--edge-shade);
+  color: var(--text-on-accent);
+  cursor: pointer;
+  transition:
+    background-color var(--duration-fast) var(--ease-out),
+    border-color var(--duration-fast) var(--ease-out),
+    box-shadow var(--duration-fast) var(--ease-out);
+}
+input[type="radio"] { border-radius: var(--radius-pill); }
+input[type="checkbox"]::before,
+input[type="radio"]::before { content: ""; }
+input[type="checkbox"]::before {
+  inline-size: calc(var(--check-size) - var(--space-1));
+  block-size: calc(var(--check-size) - var(--space-1));
+  background: currentColor;
+  -webkit-mask: var(--vx-check-glyph) center / contain no-repeat;
+  mask: var(--vx-check-glyph) center / contain no-repeat;
+  clip-path: inset(0 100% 0 0);
+  transition: clip-path var(--duration-normal) var(--ease-out);
+}
+input[type="checkbox"]:indeterminate { --vx-check-glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 8h8' fill='none' stroke='%23000' stroke-width='2.2' stroke-linecap='round'/%3E%3C/svg%3E"); }
+input[type="radio"]::before {
+  inline-size: calc(var(--check-size) / 2.5);
+  block-size: calc(var(--check-size) / 2.5);
+  border-radius: var(--radius-pill);
+  background: var(--accent-indicator);
+  transform: scale(0);
+  transition: transform var(--duration-fast) var(--ease-spring-press);
+}
+input[type="checkbox"]:is(:checked, :indeterminate) {
+  border-color: var(--accent-indicator);
+  background: var(--accent-indicator);
+  box-shadow: none;
+}
+input[type="radio"]:checked { border-color: var(--accent-indicator); }
+input[type="checkbox"]:is(:checked, :indeterminate)::before { clip-path: inset(0); }
+input[type="radio"]:checked::before { transform: scale(1); }
+input:is([type="checkbox"], [type="radio"]):hover:not(:disabled) { border-color: var(--text-secondary); }
+input:is([type="checkbox"], [type="radio"]):is(:checked, :indeterminate):hover:not(:disabled) { border-color: var(--accent-indicator); }
+input:is([type="checkbox"], [type="radio"]):disabled {
+  border-color: var(--border-subtle);
+  background: var(--surface-control);
+  box-shadow: none;
+  cursor: not-allowed;
+}
+input[type="checkbox"]:is(:checked, :indeterminate):disabled { background: var(--text-disabled); border-color: transparent; }
+input[type="radio"]:checked:disabled::before { background: var(--text-disabled); }
 /* A range is not a text field: no field focus shadow, only the shared ring. */
 input[type="range"]:focus { border-color: transparent; box-shadow: none; }
 input[type="range"]:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-ring-offset); box-shadow: var(--focus-halo-active); }
@@ -190,10 +250,16 @@ input[type="range"]:disabled::-webkit-slider-thumb { background: var(--text-tert
     outline: 2px solid Highlight;
     outline-offset: var(--focus-ring-offset-inset);
   }
-  /* A range drawn with appearance:none loses its system disabled paint; hand it back. */
+  /* A range drawn with appearance:none loses its system disabled paint; hand it
+     back. Boxes and radios return to the system controls the same way. */
   input[type="range"] {
     appearance: auto;
     -webkit-appearance: auto;
   }
+  input:is([type="checkbox"], [type="radio"]) {
+    appearance: auto;
+    -webkit-appearance: auto;
+  }
+  input:is([type="checkbox"], [type="radio"])::before { content: none; }
 }
 }

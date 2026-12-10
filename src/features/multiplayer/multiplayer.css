@@ -368,7 +368,7 @@
 .vx-network-direct__title { color: var(--text-tertiary); font: var(--type-meta); }
 /* A well already owns the surface: direct addresses are separated by hairlines,
    not by another filled rounded box inside it. */
-.vx-network-address-row { display: grid; gap: var(--space-1); min-width: 0; padding-block: var(--space-2); border-block-start: var(--rule-dotted); }
+.vx-network-address-row { display: grid; gap: var(--space-1); min-width: 0; padding-block: var(--space-2); border-block-start: var(--rule); }
 .vx-network-address-row strong { color: var(--text-secondary); font: var(--type-meta); overflow-wrap: anywhere; }
 .vx-network-address-row__value { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
 .vx-network-address-row code { flex: 1 1 auto; min-width: 0; color: var(--text-primary); font: var(--type-body); font-family: var(--font-mono); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; user-select: text; }
@@ -384,7 +384,7 @@
 .vx-network-advice-block h4 { margin: 0; color: var(--text-secondary); font: var(--type-caption-strong); }
 /* Advice rows are separators inside the NAT well, not cards inside a card. */
 .vx-network-advice { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
-.vx-network-advice li { display: flex; align-items: flex-start; gap: var(--space-2); padding-block: var(--space-2); border-block-start: var(--rule-dotted); color: var(--text-primary); font: var(--type-meta); }
+.vx-network-advice li { display: flex; align-items: flex-start; gap: var(--space-2); padding-block: var(--space-2); border-block-start: var(--rule); color: var(--text-primary); font: var(--type-meta); }
 .vx-network-advice li:first-child { border-block-start: 0; padding-block-start: 0; }
 .vx-network-advice li:last-child { padding-block-end: 0; }
 .vx-network-advice li > svg { flex: none; margin-top: var(--space-half); }

@@ -968,7 +968,7 @@
 }
 
 .vx-proxy-detected__row + .vx-proxy-detected__row {
-  border-top: var(--rule-dotted);
+  border-top: var(--rule);
 }
 
 .vx-proxy-detected__info {

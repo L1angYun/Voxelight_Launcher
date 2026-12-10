@@ -1,7 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { cn } from "../../lib/utils";
-import { contourPoints, devicePitch, LATTICE, LATTICE_CONTOUR_OUTSET_PX, snapCenter } from "./grammar";
-import { observeLatticeSize } from "./staticMotion";
 import "./lattice.css";
 
 export function LatticeFrame({
@@ -40,26 +38,11 @@ export function LatticeFrame({
 
   hovered ||= nativeState.hovered;
   focused ||= nativeState.focused;
-  const visible = selected || focused || hovered;
-  useLayoutEffect(() => {
-    const host = ref.current?.parentElement;
-    if (!visible || !host) return;
-    return observeLatticeSize(host, ({ width, height }, dpr) => {
-      // Measure from the outer border, matching the canvas even when the card has a 1px border.
-      const radius = (parseFloat(getComputedStyle(host).borderTopLeftRadius) || 0) + LATTICE_CONTOUR_OUTSET_PX;
-      setGeometry(previous => previous?.width === width && previous.height === height &&
-        previous.dpr === dpr && previous.radius === radius ? previous : { width, height, radius, dpr });
-    });
-  }, [visible]);
-
+  // A solid ring drawn as the frame's outline: the outline offset grows the
+  // host's corner radius with it, so the ring stays concentric. The cursor
+  // halo owns the only dotted contour; selection and focus never add a second
+  // field of dots beside it.
   const shape = selected ? "selected" : focused ? "focus" : hovered ? "hover" : "none";
-  const outset = LATTICE_CONTOUR_OUTSET_PX * 2;
-  const width = (geometry?.width ?? 0) + outset;
-  const height = (geometry?.height ?? 0) + outset;
-  const dpr = geometry?.dpr ?? 1;
-  const size = devicePitch(LATTICE.dot, dpr);
-  const points = visible && geometry && geometry.width > 0 && geometry.height > 0
-    ? contourPoints(width, height, geometry.radius, LATTICE.fine, signature) : [];
   return (
     <span ref={ref}
       className={cn("vx-lattice-frame", `vx-lattice-frame--${shape}`, className)}
@@ -72,15 +55,6 @@ export function LatticeFrame({
       data-priority={shape}
       data-visual-owner="lattice"
       aria-hidden="true"
-    >
-      {points.length > 0 && (
-        <svg className="vx-lattice-frame__contour" viewBox={`0 0 ${width} ${height}`} shapeRendering="crispEdges">
-          {points.map(({ x, y }, i) => <rect key={i}
-            x={snapCenter(x, Math.round(size * dpr), dpr) - size / 2}
-            y={snapCenter(y, Math.round(size * dpr), dpr) - size / 2}
-            width={size} height={size} />)}
-        </svg>
-      )}
-    </span>
+    />
   );
 }

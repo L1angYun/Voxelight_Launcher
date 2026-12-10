@@ -303,7 +303,7 @@
 .vx-assistant-approval > .vx-action-row {
   flex: none;
   padding-top: var(--space-2);
-  border-top: var(--rule-dotted);
+  border-top: var(--rule);
 }
 
 .vx-assistant-approval__item {
@@ -316,7 +316,7 @@
 }
 
 .vx-assistant-approval__item + .vx-assistant-approval__item {
-  border-top: var(--rule-dotted);
+  border-top: var(--rule);
 }
 
 .vx-assistant-approval__head .vx-assistant-trace__name {

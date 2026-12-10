@@ -119,7 +119,7 @@ for (const theme of ["dark", "light"] as const) {
         title: weight("h3"), author: weight(".vx-project-card__identity > span"),
         description: weight(".vx-project-card__description"), meta: weight(".vx-project-card__meta"),
         frame: { selected: frame.dataset.selected, border: getComputedStyle(frame).borderStyle, opacity: getComputedStyle(frame).opacity,
-        dots: frame.querySelectorAll(".vx-lattice-frame__contour rect").length } };
+        outline: getComputedStyle(frame).outlineStyle, dots: frame.querySelectorAll("svg, rect").length } };
     });
     await page.mouse.move(1000, 700); const selected = await sample();
     await card.hover(); const hovered = await sample();
@@ -134,10 +134,9 @@ for (const theme of ["dark", "light"] as const) {
       expect.soft(row.fill).toBe("rgba(0, 0, 0, 0)"); expect.soft(row.shadow).toBe("none");
       expect.soft(row.title).toBe("600");
       for (const weight of [row.weight, row.author, row.description, row.meta]) expect.soft(weight).toBe("400");
-      // DL-02: the frame is one SVG dot contour (at most 64 dots), not a CSS dotted border.
-      expect.soft({ ...row.frame, dots: undefined }).toEqual({ selected: "true", border: "none", opacity: "1", dots: undefined });
-      expect.soft(row.frame.dots, "selection frame draws a dot contour within the 64-dot budget").toBeGreaterThan(0);
-      expect.soft(row.frame.dots).toBeLessThanOrEqual(64);
+      // The frame is a solid ring, not a dot contour: the cursor halo owns the
+      // only dotted contour, so selection never shows a second field of dots.
+      expect.soft(row.frame).toEqual({ selected: "true", border: "none", opacity: "1", outline: "solid", dots: 0 });
     }
     expect(unselected.fill).toBe(selected.fill); await expect(details).not.toHaveAttribute("aria-current", /.+/);
   });

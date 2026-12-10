@@ -103,7 +103,7 @@
     gap: var(--space-4);
     min-width: 0;
     padding: var(--space-4) 0;
-    border-bottom: var(--rule-dotted);
+    border-bottom: var(--rule);
   }
 @media (hover: hover) and (pointer: fine) {
     .vx-resource-row:hover { background: var(--fill-hover); }

@@ -266,7 +266,7 @@ describe("downloads stylesheet", () => {
     sheet.walkDecls("box-shadow", declaration => { shadows.push(declaration.value); });
     expect(shadows).toEqual(["none"]);
     expect(taskListSource).toContain("vx-task-row--history");
-    expect(css).toContain("border-top: var(--rule-dotted)");
+    expect(css).toContain("border-top: var(--rule)");
   });
 
   it("restores the view() entrance for the first 60 active cards only", () => {

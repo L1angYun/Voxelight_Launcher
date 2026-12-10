@@ -15,7 +15,7 @@
 }
 
 .vx-list-row[data-divider] {
-  border-bottom: var(--rule-dotted);
+  border-bottom: var(--rule);
 }
 
 .vx-list-row[data-divider]:last-child {

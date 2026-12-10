@@ -303,7 +303,7 @@
   min-width: 0;
   min-block-size: var(--discover-row-block);
   padding: var(--space-3);
-  border-bottom: var(--rule-dotted);
+  border-bottom: var(--rule);
   border-radius: var(--radius-md);
   background: transparent;
   isolation: isolate;
@@ -573,7 +573,7 @@
   gap: var(--space-3);
   min-block-size: calc(var(--space-7) + var(--space-1));
   padding-block: var(--space-1);
-  border-bottom: var(--rule-dotted);
+  border-bottom: var(--rule);
 }
 .vx-project-details .vx-resource-row:last-child { border-bottom: 0; }
 .vx-project-details .vx-resource-row > div { min-width: 0; }

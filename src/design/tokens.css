@@ -85,7 +85,6 @@
   --border-strong: rgb(237 233 224 / .24);
   --border-control: rgb(237 233 224 / .40);
   --rule: 1px solid var(--border-subtle);
-  --rule-dotted: 1px dotted var(--border-strong);
   /* 遮罩 */
   --scrim-soft: rgb(7 8 11 / .48);
   --scrim-strong: rgb(7 8 11 / .88);

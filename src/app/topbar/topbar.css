@@ -211,7 +211,7 @@
   list-style: none;
   padding: var(--space-1) 0 0;
   margin: 0;
-  border-block-start: var(--rule-dotted);
+  border-block-start: var(--rule);
 }
 .vx-account-popup__footer { padding-block: var(--space-1); }
 .vx-account-popup__footer .vx-button:last-child .vx-button__label {

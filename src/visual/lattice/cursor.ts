@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// One foreground point pool: pointer orbit, rounded control outline, then back.
+// One foreground point pool: pointer orbit, corner brackets on a control, then back.
 import { DOT_SUBSTEP_SECONDS, DotField, seededRandom } from "./dots";
 import { DEFAULT_ACCENT } from "../../design/accent";
 import { isThemeTransitionActive, onThemeTransitionSettled } from "../../design/themeTransition";
 import { MOTION } from "../../design/motion";
-import { contourPoints, LATTICE, LATTICE_CONTOUR_OUTSET_PX, LATTICE_POINT_BUDGET, paintSquares, snapCenter } from "./grammar";
+import { bracketPoints, LATTICE, LATTICE_CONTOUR_OUTSET_PX, LATTICE_POINT_BUDGET, paintSquares, snapCenter } from "./grammar";
 
 export const CURSOR_HALO_POINT_COUNT = 30;
 export const CURSOR_HALO_RADIUS_PX = MOTION.cursor.radiusPx;
@@ -196,7 +196,7 @@ export function mountCursorHalo(container: HTMLElement): CursorHalo | null {
   let clip: DOMRect | null = null;
   let radius = 0;
   let signature: string | undefined;
-  let contour: ReturnType<typeof contourPoints> = [];
+  let contour: ReturnType<typeof bracketPoints> = [];
   let originX = NaN;
   let originY = NaN;
   let cssWidth = 0;
@@ -234,7 +234,7 @@ export function mountCursorHalo(container: HTMLElement): CursorHalo | null {
     }
     if (!bounds || rect.width !== bounds.width || rect.height !== bounds.height) {
       const pad = CURSOR_HALO_OUTSET_PX;
-      contour = contourPoints(rect.width + 2 * pad, rect.height + 2 * pad, radius + pad, LATTICE.fine, signature);
+      contour = bracketPoints(rect.width + 2 * pad, rect.height + 2 * pad, radius + pad, LATTICE.fine);
       if (contour.length) changeCount(contour.length);
     }
     bounds = rect;
@@ -255,7 +255,10 @@ export function mountCursorHalo(container: HTMLElement): CursorHalo | null {
   function fitCanvas(left: number, top: number, width: number, height: number) {
     const dpr = window.devicePixelRatio || 1;
     const limit = Math.sqrt(MAX_BITMAP_PIXELS / (width * height));
-    const nextRatio = dpr <= limit ? dpr : Math.min(limit, Math.max(1, Math.floor(limit)));
+    // The cap lowers a high-DPR bitmap, never below one backing pixel per CSS
+    // pixel: the bitmap now spans trailing dots (up to the viewport), and a
+    // sub-pixel backing store would blur every dot it paints.
+    const nextRatio = dpr <= limit ? dpr : Math.min(dpr, Math.max(1, Math.floor(limit)));
     if (nextRatio !== ratio || width !== cssWidth || height !== cssHeight) {
       ratio = nextRatio;
       cssWidth = width;
@@ -354,16 +357,9 @@ export function mountCursorHalo(container: HTMLElement): CursorHalo | null {
     );
   };
 
-  // The settled dots replace the native focus ring, and with it the contrast halo
-  // that backs the ring (global.css :focus-visible); a halo with no ring on it
-  // would read as a solid band round the control.
-  function claimNativeFocus(element: HTMLElement) {
-    savedOutline = saveStyle(element, "outline");
-    savedHalo = saveStyle(element, "--focus-halo-active");
-    element.style.setProperty("outline", "none");
-    element.style.setProperty("--focus-halo-active", "var(--shadow-none)");
-  }
-
+  // Keyboard focus keeps the native solid ring and its contrast halo: the
+  // brackets settle on its corners as a lock-on cue and never replace it, so
+  // focus is never drawn as a dotted outline.
   function restoreNativeFocus() {
     restoreStyle(savedOutline);
     restoreStyle(savedHalo);
@@ -545,7 +541,6 @@ export function mountCursorHalo(container: HTMLElement): CursorHalo | null {
     }
     if (clipped) g.restore();
     else g.globalAlpha = 1;
-    if (locked && keyboardElement && !savedOutline) claimNativeFocus(keyboardElement);
     setState(target ? keyboardElement ? "focus" : "target" : "pointer");
     if (opacity !== opacityGoal || moving) schedule(false);
   }

@@ -89,3 +89,46 @@ export function contourPoints(width: number, height: number, radius: number, pit
     return { x: cx + Math.cos(angle) * r, y: cy + Math.sin(angle) * r };
   });
 }
+
+/**
+ * Four corner brackets on the same rounded outline, like a camera's focus
+ * marks. Each bracket is centred on its corner and reaches a short way along
+ * both sides, so a control is framed at its corners and never by one dotted
+ * line all the way round (owner: a single dashed line is not the lattice).
+ */
+export function bracketPoints(width: number, height: number, radius: number, pitch: number) {
+  if (!(width > 0 && height > 0 && pitch > 0) || !Number.isFinite(width + height + pitch)) return [];
+  const r = Math.max(0, Math.min(radius, width / 2, height / 2));
+  const horizontal = width - 2 * r;
+  const vertical = height - 2 * r;
+  const quarter = Math.PI * r / 2;
+  const lengths = [horizontal, quarter, vertical, quarter, horizontal, quarter, vertical, quarter];
+  const perimeter = 2 * (horizontal + vertical) + 4 * quarter;
+  const reach = Math.min(Math.max(2 * pitch, Math.min(width, height) * 0.18), 4 * pitch, perimeter / 4 * 0.3);
+  const perBracket = Math.max(3, Math.round(2 * reach / pitch) + 1);
+  const at = (distance: number) => {
+    let d = ((distance % perimeter) + perimeter) % perimeter;
+    let segment = 0;
+    while (segment < lengths.length - 1 && d >= lengths[segment]) { d -= lengths[segment]; segment += 1; }
+    if (segment === 0) return { x: r + d, y: 0 };
+    if (segment === 2) return { x: width, y: r + d };
+    if (segment === 4) return { x: width - r - d, y: height };
+    if (segment === 6) return { x: 0, y: height - r - d };
+    const corner = (segment - 1) / 2;
+    if (r === 0) return { x: corner < 2 ? width : 0, y: corner === 0 || corner === 3 ? 0 : height };
+    const angle = (corner - 1) * Math.PI / 2 + d / r;
+    const cx = corner < 2 ? width - r : r;
+    const cy = corner === 0 || corner === 3 ? r : height - r;
+    return { x: cx + Math.cos(angle) * r, y: cy + Math.sin(angle) * r };
+  };
+  // Corner k's centre: the middle of its arc (or the sharp corner itself).
+  const centres = [0, 1, 2, 3].map(k => {
+    let start = 0;
+    for (let i = 0; i < 2 * k + 1; i += 1) start += lengths[i];
+    return start + quarter / 2;
+  });
+  // The first bracket starts at the top-left corner, as the outline itself does.
+  const order = [3, 0, 1, 2];
+  return order.flatMap(k => Array.from({ length: perBracket }, (_, i) =>
+    at(centres[k] - reach + (2 * reach * i) / (perBracket - 1))));
+}

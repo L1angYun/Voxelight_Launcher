@@ -19,7 +19,7 @@
 
 .vx-spec-plate > div {
   padding-block: var(--space-1);
-  border-bottom: var(--rule-dotted);
+  border-bottom: var(--rule);
 }
 
 .vx-spec-plate > div:last-child {
@@ -29,7 +29,7 @@
 .vx-spec-plate > dt,
 .vx-spec-plate > dd {
   padding-block: var(--space-1);
-  border-bottom: var(--rule-dotted);
+  border-bottom: var(--rule);
 }
 
 .vx-spec-plate > dt:last-of-type,

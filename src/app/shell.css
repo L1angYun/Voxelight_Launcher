@@ -125,7 +125,7 @@ input, textarea, [contenteditable="true"] { user-select: text; }
 
 .vx-floating-nav { position: relative; display: flex; align-items: center; min-width: 0; isolation: isolate; }
 .vx-floating-nav__group { position: relative; z-index: 1; display: flex; align-items: center; gap: var(--space-1); min-width: 0; }
-.vx-floating-nav__divider { block-size: var(--space-5); border-inline-start: var(--rule-dotted); margin-inline: var(--space-1); }
+.vx-floating-nav__divider { block-size: var(--space-5); border-inline-start: var(--rule); margin-inline: var(--space-1); }
 .vx-floating-nav__item {
   gap: var(--space-1);
   padding-inline: var(--space-3);

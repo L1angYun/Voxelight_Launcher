@@ -11,6 +11,7 @@ import { useDaylightAmbient } from "../../design/useDaylightAmbient";
 import { command, type Config } from "../../lib/launcher";
 import { useAppearance } from "../../app/AppearanceProvider";
 import { Button } from "../../components/ui/Button";
+import { Range } from "../../components/ui/Range";
 import { Select } from "../../components/ui/Select";
 import { LOCALE_LABELS, SUPPORTED_LOCALES } from "../../i18n";
 import type { SettingsSectionProps } from "./types";
@@ -244,8 +245,7 @@ export function AppearanceSettings({ config, onChange, onPersistedPatch, onError
                 {t("settings:background.percent", { value: config.ambientLightIntensity ?? 60 })}
               </span>
             </span>
-            <input
-              type="range"
+            <Range
               min={0}
               max={100}
               step={5}
@@ -267,8 +267,7 @@ export function AppearanceSettings({ config, onChange, onPersistedPatch, onError
                   {t("settings:background.blurPixels", { value: config.backgroundBlur ?? 8 })}
                 </span>
               </span>
-              <input
-                type="range"
+              <Range
                 min={0}
                 max={24}
                 step={1}
@@ -285,8 +284,7 @@ export function AppearanceSettings({ config, onChange, onPersistedPatch, onError
                   {t("settings:background.percent", { value: config.backgroundDim ?? 35 })}
                 </span>
               </span>
-              <input
-                type="range"
+              <Range
                 min={0}
                 max={80}
                 step={5}

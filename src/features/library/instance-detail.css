@@ -122,7 +122,7 @@
   .vx-content-kinds-select { display: none; inline-size: var(--field-width-sm); }
   .vx-content-table { display: grid; min-width: 0; border-block-start: var(--rule); }
   .vx-content-table__head { display: grid; grid-template-columns: var(--check-size) minmax(0, 1fr) 100px 80px auto var(--control-md); align-items: center; gap: var(--space-3); min-width: 0; padding-inline: var(--space-2); min-block-size: var(--control-sm); border-block-end: var(--rule); color: var(--text-tertiary); font: var(--type-caption-strong); }
-  .vx-content-row { display: grid; grid-template-columns: var(--check-size) minmax(0, 1fr) 100px 80px auto var(--control-md); align-items: center; gap: var(--space-3); min-width: 0; padding-inline: var(--space-2); min-block-size: var(--vx-content-row-height); border-block-end: var(--rule-dotted); }
+  .vx-content-row { display: grid; grid-template-columns: var(--check-size) minmax(0, 1fr) 100px 80px auto var(--control-md); align-items: center; gap: var(--space-3); min-width: 0; padding-inline: var(--space-2); min-block-size: var(--vx-content-row-height); border-block-end: var(--rule); }
   .vx-content-check { display: inline-flex; align-items: center; justify-content: center; }
   .vx-content-check input { inline-size: var(--check-size); block-size: var(--check-size); margin: 0; }
   .vx-content-name { display: grid; grid-template-columns: var(--icon-xl) minmax(0, 1fr); align-items: center; gap: var(--space-2); min-width: 0; }
@@ -171,7 +171,7 @@
   .vx-worlds { display: grid; gap: var(--space-4); min-width: 0; }
   .vx-worlds__toolbar { flex-wrap: nowrap; margin-block-end: 0; }
   .vx-worlds__list { display: grid; min-width: 0; border-block-start: var(--rule); }
-  .vx-world-row { display: grid; grid-template-columns: var(--glyph-md) minmax(0, 1fr) auto var(--control-sm) var(--control-md); align-items: center; gap: var(--space-3); min-block-size: 64px; min-width: 0; padding-block: var(--space-2); border-block-end: var(--rule-dotted); }
+  .vx-world-row { display: grid; grid-template-columns: var(--glyph-md) minmax(0, 1fr) auto var(--control-sm) var(--control-md); align-items: center; gap: var(--space-3); min-block-size: 64px; min-width: 0; padding-block: var(--space-2); border-block-end: var(--rule); }
   .vx-world-row__icon { display: inline-flex; align-items: center; justify-content: center; inline-size: var(--glyph-md); block-size: var(--glyph-md); overflow: hidden; border-radius: var(--radius-sm); background: var(--surface-sunken); color: var(--text-secondary); }
   .vx-world-row__icon img { inline-size: 100%; block-size: 100%; object-fit: cover; image-rendering: pixelated; }
   .vx-world-row__name { min-width: 0; }
@@ -186,7 +186,7 @@
   .vx-world-shot-preview { display: block; max-inline-size: 100%; border-radius: var(--radius-sm); }
   .vx-worlds__datapack-actions { display: flex; align-items: center; gap: var(--space-2); margin-block-end: var(--space-3); }
   .vx-worlds__datapacks { display: grid; gap: var(--space-1); }
-  .vx-worlds__datapack { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: var(--space-3); min-block-size: var(--row-md); border-block-end: var(--rule-dotted); }
+  .vx-worlds__datapack { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: var(--space-3); min-block-size: var(--row-md); border-block-end: var(--rule); }
   .vx-worlds__datapack strong { display: block; font: var(--type-body-strong); }
   .vx-worlds__datapack small { color: var(--text-tertiary); font: var(--type-meta); }
   .vx-worlds__skeleton { display: grid; gap: var(--space-2); }

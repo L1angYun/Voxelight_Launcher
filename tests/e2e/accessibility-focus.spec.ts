@@ -50,7 +50,10 @@ function readKeyboardStation() {
     ?? active?.closest(".vx-select--flat")?.querySelector(":scope > .vx-select__surface")
     ?? active?.closest(".vx-create-version-well")
     ?? active?.closest(".vx-search,.vx-discover-search,.vx-select")
-    ?? active?.closest(".vx-instance-card")?.querySelector(":scope > .vx-lattice-frame") ?? active;
+    // Only the card's select button draws its focus on the card frame; the
+    // card's other controls (launch, menu) carry their own ring.
+    ?? (active?.matches(".vx-instance-card__select") ? active.closest(".vx-instance-card")?.querySelector(":scope > .vx-lattice-frame") : null)
+    ?? active;
   const ownerCss = owner ? getComputedStyle(owner) : null;
   const probe = document.createElement("span"); probe.style.color = "var(--accent-indicator)";
   document.body.append(probe);
@@ -315,24 +318,22 @@ async function inspectFocus(page: Page, owner: Locator, kind: "global" | "input"
   const initial = await outline(owner);
   const screenshot = info.outputPath(`${name}.png`);
   if (kind === "lattice") {
-    await expect(owner.locator("svg rect").first()).toBeVisible();
-    const points = await owner.locator("svg rect").evaluateAll(nodes => nodes.map(node => {
-      const rect = node.getBoundingClientRect();
-      const style = getComputedStyle(node);
-      return { x: Math.floor(rect.left + rect.width / 2), y: Math.floor(rect.top + rect.height / 2),
-        width: rect.width, fill: style.fill, stroke: style.stroke, halo: parseFloat(style.strokeWidth) };
-    }));
-    const image = decodePng(await page.screenshot({ path: screenshot, scale: "css" }));
-    const pixel = (x: number, y: number) => [...image.pixels.slice((y * image.width + x) * 4, (y * image.width + x) * 4 + 3)];
-    const sampled = points.filter(({ x, y }) => x > 1 && y > 1 && x < image.width - 2 && y < image.height - 2)
-      .map(point => ({ ...point, core: pixel(point.x, point.y), edge: pixel(point.x + 1, point.y) }));
+    // The card frame is a solid ring (the cursor halo owns the only dotted
+    // contour): the shared 2px accent ring, set out from the card at the
+    // lattice outset, over the focus halo that fills the gap behind it.
     expect(initial.visible, name).toBe(true);
     expect(initial.focusVisible, name).toBe(true);
-    expect(points.length).toBeGreaterThanOrEqual(12);
-    expect(points.length).toBeLessThanOrEqual(64);
-    expect(points.every(point => point.width === 2 && point.fill === initial.indicatorColor && point.halo === 2)).toBe(true);
-    expect(sampled.some(({ core, edge }) => contrast(core, edge) >= 3)).toBe(true);
-    return { kind, name, ...initial, points: sampled };
+    expect(initial.outlineStyle, name).toBe("solid");
+    expect(initial.outlineWidth, name).toBe("2px");
+    expect(initial.outlineColor, name).toBe(initial.indicatorColor);
+    const image = decodePng(await page.screenshot({ path: screenshot, scale: "css" }));
+    const pixel = (x: number, y: number) => [...image.pixels.slice((y * image.width + x) * 4, (y * image.width + x) * 4 + 3)];
+    const offset = parseFloat(initial.outlineOffset);
+    const x = Math.round(initial.bounds.left + initial.bounds.width / 2);
+    const ringY = Math.floor(initial.bounds.top - offset - 1);
+    const ring = pixel(x, ringY), gap = pixel(x, Math.floor(initial.bounds.top - 1)), outside = pixel(x, ringY - 3);
+    expect(Math.max(contrast(ring, gap), contrast(ring, outside)), name).toBeGreaterThanOrEqual(3);
+    return { kind, name, ...initial, samples: { ring, gap, outside } };
   }
   // R9 spec §3.2: a field's single ring is its 1px indicator border plus a 1px
   // --field-focus shadow, so its adjacent surface lies just outside that shadow.
