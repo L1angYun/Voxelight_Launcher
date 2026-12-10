@@ -37,7 +37,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Translations in Spanish, Japanese, Korean, Russian and Traditional Chinese were reviewed, and controls that shared a name for screen readers now have distinct names.
 
 ### Fixed
-- Opening an instance, changing pages and switching the theme no longer drop frames as much: the pause before the first frame after these actions is a third to 40 percent shorter, and the instance drawer, page changes, the theme wave and closing the command palette by clicking outside no longer jump.
+- Opening an instance, changing pages and switching the theme stall less: the pause before the first frame after these actions is a third to 40 percent shorter, the theme wave plays from its first frame, and clicking outside closes the command palette as quickly as Esc.
 - The Lite opening keeps its wordmark, and the launch button is ready within the opening on slow machines.
 - The create dialog fits 800 x 640 and Russian at 1050 px; choosing a loader no longer pushes its version field out of view.
 - The Discover filters, the skin workshop presets and the server consent line stay in view at 1050 px.
