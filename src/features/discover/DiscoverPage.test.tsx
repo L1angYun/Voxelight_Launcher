@@ -1696,6 +1696,20 @@ describe("Discover page states", () => {
     expect(onOpenSettings).toHaveBeenCalledOnce();
   });
 
+  it("offers CurseForge with the built-in key when the user saved none", async () => {
+    // Official builds carry a CurseForge key; `curseforgeConfigured` only reports
+    // the user's own saved key, so the built-in key must keep the source enabled.
+    const dispatch = commandMock.getMockImplementation()!;
+    commandMock.mockImplementation(async (name, args) => name === "get_service_status"
+      ? { curseforgeConfigured: false, curseforgeBuiltin: true, microsoftConfigured: true }
+      : dispatch(name, args));
+    await render(true, "zh-CN");
+    const curseforge = [...container.querySelectorAll<HTMLButtonElement>(".vx-discover-source button")]
+      .find(button => button.textContent === "CurseForge")!;
+    expect(curseforge.disabled).toBe(false);
+    expect(container.querySelector(".vx-discover-source-hint")).toBeNull();
+  });
+
   it("browses one bound instance with Add/Added rows and returns to its Content tab", async () => {
     const onOpenInstance = vi.fn();
     await render(true, "zh-CN", { boundInstanceId: "fixture-world", onOpenInstance });

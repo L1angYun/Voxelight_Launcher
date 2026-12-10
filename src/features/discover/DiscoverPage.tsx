@@ -169,8 +169,11 @@ export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, 
 
   useEffect(() => {
     let current = true;
-    void command<{ curseforgeConfigured?: boolean }>("get_service_status").then(value => {
-      if (current && typeof value?.curseforgeConfigured === "boolean") setCurseforgeConfigured(value.curseforgeConfigured);
+    void command<{ curseforgeConfigured?: boolean; curseforgeBuiltin?: boolean }>("get_service_status").then(value => {
+      // CurseForge works with the user's own key or the key built into official
+      // builds; `curseforgeConfigured` alone is only the user's saved key.
+      if (current && typeof value?.curseforgeConfigured === "boolean")
+        setCurseforgeConfigured(value.curseforgeConfigured || value.curseforgeBuiltin === true);
     }).catch(() => {});
     return () => { current = false; };
   }, []);
