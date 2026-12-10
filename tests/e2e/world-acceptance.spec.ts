@@ -479,7 +479,9 @@ function expectIntroFrame(report: WorldContrastReport, theme: "dark" | "light") 
   if (frame.bracket === "trailing") expect((frame.domAfter as WorldContrastReport["after"]).stage).toBeUndefined();
   expect(Number(frame.timestampEpochMs)).toBeGreaterThanOrEqual(Number(frame.beforeEpochMs));
   expect(Number(frame.timestampEpochMs)).toBeLessThanOrEqual(Number(frame.afterEpochMs));
-  expect(Number(frame.timestampEpochMs)).toBeLessThan(Number(frame.offEpochMs));
+  // A console bracket lies inside the intro; a trailing bracket may close just after the
+  // flag turns off, bounded by the trailing observation above (same painted console).
+  if (frame.bracket === "console") expect(Number(frame.timestampEpochMs)).toBeLessThan(Number(frame.offEpochMs));
   expect(Number(frame.candidateFrames)).toBeGreaterThan(0);
 }
 

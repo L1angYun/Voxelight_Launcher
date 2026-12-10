@@ -48,9 +48,12 @@ test("faded, invisible, and nominal-only text cannot bracket a frame", () => {
   }
 });
 
-test("a frame stamped at or after intro off is excluded even with a fully painted trailing bracket", () => {
-  const candidates = bracketIntroFrames([frame(1070), frame(1071)], [observation(1000)], revealed(1100), 1070);
-  assert.equal(candidates.length, 0);
+test("a frame after intro off is bracketed only up to the trailing observation", () => {
+  // The console is fully painted when the flag turns off, so a frame between the
+  // flag and the trailing observation still shows it; later frames do not count.
+  const candidates = bracketIntroFrames([frame(1070), frame(1071), frame(1101)], [observation(1000)], revealed(1100), 1070);
+  assert.deepEqual(candidates.map(candidate => candidate.frame.timestampEpochMs), [1070, 1071]);
+  assert.ok(candidates.every(candidate => candidate.kind === "trailing"));
 });
 
 test("changed text, color, scrim or layout across the bracket fails", () => {

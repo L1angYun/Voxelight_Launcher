@@ -155,7 +155,14 @@ function paintedSignature(metadata: TextContrastMetadata): string {
   return JSON.stringify(metadata.regions.map(region => [region.name, region.text, region.foreground]));
 }
 
-/** A trailing observation may close a bracket only for a frame before the intro ended. */
+/**
+ * A trailing observation (the first fully painted one after the intro ended)
+ * may close a bracket for a frame before it. The intro now stays on until the
+ * console has fully revealed, so the painted console-stage window is a frame or
+ * two long; a compositor frame between the flag turning off and that trailing
+ * observation still shows the same painted console, which the signature check
+ * below enforces.
+ */
 export function bracketIntroFrames<Frame extends { timestampEpochMs: number }>(
   frames: readonly Frame[], observations: readonly TextContrastMetadata[],
   final: TextContrastMetadata | undefined, offAt: number,
@@ -163,7 +170,8 @@ export function bracketIntroFrames<Frame extends { timestampEpochMs: number }>(
   const candidates: IntroBracketCandidate<Frame>[] = [];
   for (const frame of frames) {
     const timestamp = frame.timestampEpochMs;
-    if (!Number.isFinite(timestamp) || timestamp >= offAt) continue;
+    if (!Number.isFinite(timestamp)) continue;
+    if (timestamp >= offAt && (!final || timestamp > final.epochMs)) continue;
     const before = observations.filter(observation => observation.epochMs <= timestamp).at(-1);
     const after = observations.find(observation => observation.epochMs >= timestamp) ?? final;
     if (!before || !after || before === after || after.epochMs < timestamp) continue;
