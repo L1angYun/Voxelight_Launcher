@@ -313,6 +313,26 @@ test("the liquid navigation slider keeps pressure and edge lag while dragging ac
   const settings = (await page.locator('button[data-page="settings"]').boundingBox())!;
   await page.mouse.move(home.x + home.width / 2, home.y + home.height / 2);
   await page.mouse.down();
+  // The lens slides to the dragged-over item on its spring: sample it frame by
+  // frame across one item and require in-between positions, never a one-frame jump.
+  const library = (await page.locator('button[data-page="library"]').boundingBox())!;
+  await page.mouse.move(home.x + home.width / 2 + 8, home.y + home.height / 2);
+  await page.evaluate(() => {
+    const host = window as unknown as { __lensX: number[] };
+    host.__lensX = [];
+    const slot = document.querySelector<HTMLElement>(".vx-floating-nav__indicator-slot")!;
+    const sample = () => {
+      host.__lensX.push(slot.getBoundingClientRect().left);
+      if (host.__lensX.length < 30) requestAnimationFrame(sample);
+    };
+    requestAnimationFrame(sample);
+  });
+  await page.mouse.move(library.x + library.width / 2, library.y + library.height / 2, { steps: 2 });
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __lensX: number[] }).__lensX.length)).toBe(30);
+  const lensX = await page.evaluate(() => (window as unknown as { __lensX: number[] }).__lensX);
+  const start = lensX[0], end = lensX.at(-1)!;
+  expect(end - start).toBeGreaterThan(20);
+  expect(lensX.filter(x => x > start + 3 && x < end - 3).length, `lens positions ${lensX.map(Math.round).join(",")}`).toBeGreaterThanOrEqual(3);
   await page.mouse.move(settings.x + settings.width / 2, settings.y + settings.height / 2, { steps: 15 });
   await expect(nav).toHaveAttribute("data-dragging", "true");
   const indicator = page.locator(".vx-floating-nav__indicator-slot");

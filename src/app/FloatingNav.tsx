@@ -215,7 +215,13 @@ function JellyNavigationIndicator({
     // Only a different selected item earns travel/stretch. Layout and preference
     // updates must also clear velocity left over from an earlier navigation.
     const navigating = measuredActiveId.current !== null && measuredActiveId.current !== activeId;
-    const snapToLayout = !initialized.current || staticMotion || snap || !navigating;
+    // During a drag, a second measure of the target the lens is already
+    // travelling to (the dragged-over label changes its width and the observer
+    // sees it) only moves the end point; snapping there cut every drag slide
+    // short. Outside a drag, layout updates still snap (window resizes).
+    const travelling = dragging && initialized.current && !staticMotion && !navigating && frame.current !== null &&
+      (springs.x.moving || springs.y.moving);
+    const snapToLayout = !travelling && (!initialized.current || staticMotion || snap || !navigating);
     measuredActiveId.current = activeId;
     target.current = rect;
     springs.x.target = target.current.x;
@@ -238,7 +244,7 @@ function JellyNavigationIndicator({
     paint();
     if ((snapToLayout && !springs.press.moving) || typeof requestAnimationFrame === "undefined") setSettled(true);
     else start();
-  }, [activeId, paint, readRect, setSettled, springs, start, staticMotion]);
+  }, [activeId, dragging, paint, readRect, setSettled, springs, start, staticMotion]);
 
   const measureRef = useRef(measure);
   measureRef.current = measure;
