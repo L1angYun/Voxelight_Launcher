@@ -109,8 +109,11 @@ describe("launch console progress figure", () => {
     expect(container.querySelector("[data-launch-announcement]")).not.toBeNull();
     expect(container.querySelector(".vx-launch-console__fill")).not.toBeNull();
     expect(container.querySelector(".vx-launch-console__status-text")?.textContent).toMatch(/37\s*\/\s*100/);
-    // The capsule track is now the shared compact LatticeProgress.
-    expect(container.querySelector(".vx-launch-console__lattice .vx-lattice-progress")).not.toBeNull();
+    // The capsule's progressbar is a lattice field over the whole capsule, not
+    // a single dotted line (owner, 2026-12-10).
+    const field = container.querySelector<HTMLElement>('.vx-launch-console__field[role="progressbar"]');
+    expect(field?.getAttribute("aria-valuenow")).toBe("37");
+    expect(container.querySelector(".vx-launch-console__lattice, .vx-lattice-progress")).toBeNull();
     expect(container.querySelector(".vx-launch-console__dots-track")).toBeNull();
     expect(surface().style.getPropertyValue("--launch-dot-fill")).toBe("");
 
@@ -273,7 +276,12 @@ describe("launch console progress figure", () => {
     // The old broad rule overrode the primitive 32 px icon box.
     expect(readFileSync("src/features/home/home.css", "utf8"))
       .not.toContain(".vx-launch-console__running .vx-button {");
-    expect(declarations(".vx-launch-console__lattice").bottom).toBe("var(--space-2)");
+    // The preparing spinner really turns (its old global spin rule was lost).
+    expect(declarations(".vx-launch-console__spinner").animation).toBe("vx-launch-spin calc(var(--duration-slow) * 4) linear infinite");
+    const field = declarations(".vx-launch-console__field");
+    expect(field.inset).toBe("0");
+    expect(field.mask).toContain("var(--lattice-tile-fine)");
+    expect(field.mask).toContain("var(--launch-fill)");
     const fill = declarations(".vx-launch-console__fill");
     expect(fill["mask-image"]).toContain("linear-gradient");
     expect(fill["-webkit-mask-image"]).toContain("linear-gradient");

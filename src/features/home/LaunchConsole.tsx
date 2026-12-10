@@ -14,7 +14,6 @@ import type { Instance, Progress, RunningGame } from "../../lib/launcher";
 import { Button, IconButton } from "../../components/ui/Button";
 import { StatusMark } from "../../components/ui/StatusMark";
 import { GlassSurface } from "../../visual/glass/GlassSystem";
-import { LatticeProgress } from "../../visual/lattice/LatticeProgress";
 import { useAppearance } from "../../app/AppearanceProvider";
 import { useJellyControl } from "./useJellyControl";
 import { MOTION } from "../../design/motion";
@@ -400,14 +399,13 @@ export function LaunchConsole({
 
   const fillScale = consolePhase === "starting" ? 1 : snapshot.knownTotal ? throttledProgress : 0;
 
-  // FX6: the lattice frontier lives in the compact two-row progress field. The
-  // next column lights for one pulse on each progress step (Full tier only).
+  // FX6: the frontier bloom flares once on each progress step (Full tier only).
   useEffect(() => {
     const node = frontierRef.current;
     if (!preparing || consolePhase === "starting" || tier !== "full" || !node || !supportsWaapi()) return;
     const animation = node.animate(
-      [{ opacity: 1 }, { opacity: 1, offset: 0.12 }, { opacity: 0 }],
-      { duration: MOTION.launch.igniteMs, easing: cubicCss(MOTION.easeInOut), fill: "forwards" },
+      [{ opacity: 0.85, transform: "scale(1)" }, { opacity: 1, transform: "scale(1.4, 1.15)", offset: 0.18 }, { opacity: 0.85, transform: "scale(1)" }],
+      { duration: MOTION.launch.igniteMs, easing: cubicCss(MOTION.easeInOut) },
     );
     return () => {
       try { animation.cancel(); } catch { /* ignore */ }
@@ -622,8 +620,11 @@ export function LaunchConsole({
   const latticeProgress = preparing ? progress : lastProgressRef.current;
   const latticeSnapshot = readProgressSnapshot(latticeProgress);
   const transition = tintTransition(renderEdge);
+  const latticeDeterminate = latticeStarting || latticeSnapshot.knownTotal;
+  const latticePercent = latticeStarting ? 100 : Math.round((latticeSnapshot.percent ?? 0) * 100);
   const wrapStyle = {
     "--launch-progress": String(latticeStarting ? 1 : latticeSnapshot.percent ?? 0),
+    "--launch-fill": String(retainedFill ?? fillScale),
   } as CSSProperties;
   const layerStyle = (visible: boolean): CSSProperties => ({ opacity: visible ? 1 : 0, transition });
   const accentStyle: CSSProperties = {
@@ -714,21 +715,23 @@ export function LaunchConsole({
             <div
               className="vx-launch-console__fill"
               data-visible={fillVisible ? "true" : "false"}
-              style={{ transform: `scaleX(${retainedFill ?? fillScale})` }}
             />
             {latticeVisible ? (
-              <div ref={latticeRef} className="vx-launch-console__lattice">
-                <LatticeProgress
-                  variant="compact"
-                  completed={latticeStarting ? 1 : latticeSnapshot.useBytes ? latticeProgress?.bytesCompleted ?? 0 : latticeSnapshot.completed}
-                  total={latticeStarting ? 1 : latticeSnapshot.useBytes ? latticeProgress?.bytesTotal ?? 0 : latticeSnapshot.total}
-                  status={latticeStarting ? "done" : latticeSnapshot.knownTotal ? "active" : "unknown"}
-                  label={t("home:progress")}
-                />
-                <span ref={frontierRef} className="vx-launch-console__frontier" aria-hidden="true" />
-              </div>
+              // The lattice inside the fill is a field of dots over the whole
+              // capsule, lit to the frontier; it is the capsule's progressbar.
+              <div ref={latticeRef} className="vx-launch-console__field" role="progressbar"
+                data-phase={latticeStarting ? "starting" : latticeDeterminate ? "active" : "unknown"}
+                aria-label={t("home:progress")}
+                aria-valuemin={latticeDeterminate ? 0 : undefined}
+                aria-valuemax={latticeDeterminate ? 100 : undefined}
+                aria-valuenow={latticeDeterminate ? latticePercent : undefined}
+                aria-valuetext={latticeDeterminate ? `${latticePercent}%` : t("home:progress")}
+                data-percent={latticeDeterminate ? latticePercent : undefined} />
             ) : null}
-            {ignitionActive ? <div className="vx-launch-console__ignition" aria-hidden="true" /> : null}
+            {latticeVisible && latticeDeterminate && !latticeStarting
+              ? <span ref={frontierRef} className="vx-launch-console__edge" aria-hidden="true" /> : null}
+            {ignitionActive ? <div className="vx-launch-console__ignition" aria-hidden="true"
+              style={{ background: accentTint(resolvedTheme) }} /> : null}
           </GlassSurface>
           {renderedLayers.map(({ layer, node, exiting }) => (
             <div

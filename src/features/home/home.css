@@ -1,4 +1,12 @@
 @layer features {
+/* The launch fill fraction animates as a number, so the dot field, the
+   frontier bloom and the fill all move on one transition. */
+@property --launch-fill {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
+
 /* Home is a stage, not a reading page: the dock and the character share one
    open world, and the hotbar is the bottom twin of the window bar. Every
    measurement below is feature-local; the shared scales stay untouched. */
@@ -30,6 +38,10 @@
      sits one step below the hover fill so the danger Stop label clears 4.5:1
      over the composite (the old 9% white hover measured 4.44:1). */
   --home-capsule-running-backing: var(--surface-control-hover);
+  /* The launch fill rises from a deep accent at its start to a brighter one at
+     its frontier; the light theme keeps both lower under its dark label. */
+  --home-fill-from: 14%;
+  --home-fill-to: 34%;
   --home-meta-ink: var(--text-secondary);
   position: relative;
   height: calc(100dvh - var(--shell-height, 82px));
@@ -39,6 +51,8 @@
 [data-theme="light"] .vx-home { --home-capsule-tint: var(--accent-hover); }
 [data-theme="dark"] .vx-home {
   --home-capsule-running-backing: var(--surface-control);
+  --home-fill-from: 18%;
+  --home-fill-to: 36%;
   --home-meta-ink: var(--text-primary);
 }
 .vx-home__layout {
@@ -306,7 +320,7 @@
   background: transparent;
   color: inherit;
   filter: none;
-  transition: filter var(--duration-fast) var(--ease-out);
+  transition: filter var(--duration-fast) var(--ease-out), --launch-fill var(--duration-slow) var(--ease-out);
   pointer-events: none;
 }
 .vx-launch-console__tint {
@@ -323,71 +337,91 @@
 .vx-launch-console__tint--legacy { background: var(--surface-card); }
 .vx-launch-console__tint--blocked { background: var(--fill-selected); }
 .vx-launch-console__launch[data-surface-state="track"] .vx-launch-console__tint--legacy { background: var(--fill-selected); }
+/* The launch fill: a liquid accent that rises toward its frontier. The
+   gradient spans only the filled run, so it always ends at its brightest, and
+   the frontier is a wide feather rather than a cut across the stage label. */
 .vx-launch-console__fill {
   position: absolute;
   inset: 0;
   z-index: 1;
-  background: var(--accent-soft);
-  /* The fill is scaled from the left; a soft mask on its leading edge keeps the
-     42% state from ending in a hard vertical cut across the stage label. */
-  -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - var(--space-3)), transparent 100%);
-  mask-image: linear-gradient(90deg, #000 calc(100% - var(--space-3)), transparent 100%);
-  transform-origin: left center;
-  transform: scaleX(0);
+  background: linear-gradient(90deg,
+    color-mix(in oklab, var(--accent-indicator) var(--home-fill-from), transparent),
+    color-mix(in oklab, var(--accent-indicator) var(--home-fill-to), transparent))
+    0 0 / max(1px, calc(var(--launch-fill) * 100%)) 100% no-repeat;
+  -webkit-mask-image: linear-gradient(90deg, #000 calc(var(--launch-fill) * 100% - min(var(--space-7), var(--launch-fill) * 50%)), transparent calc(var(--launch-fill) * 100% + var(--space-1)));
+  mask-image: linear-gradient(90deg, #000 calc(var(--launch-fill) * 100% - min(var(--space-7), var(--launch-fill) * 50%)), transparent calc(var(--launch-fill) * 100% + var(--space-1)));
   opacity: 1;
   pointer-events: none;
-  transition: transform var(--duration-slow) var(--ease-out), opacity var(--duration-fast) var(--ease-out);
+  transition: opacity var(--duration-fast) var(--ease-out);
 }
 .vx-launch-console__fill[data-visible="false"] { opacity: 0; }
-.vx-launch-console__lattice {
+/* Inside the fill the lattice is a field, never a line: fine square dots over
+   the capsule's whole height, lit up to the frontier, with a slow light that
+   sweeps through them while the download runs. Fill, bloom, dot and sweep
+   together stay under about 73% accent, so the stage and percent labels keep
+   4.5:1 wherever the light passes. */
+.vx-launch-console__field {
   position: absolute;
-  inset-inline: var(--space-5) var(--space-7);
-  bottom: var(--space-2);
-  z-index: 2;
-  height: calc(var(--lattice-pitch-fine) * 2);
-  display: flex;
-  align-items: flex-end;
-  opacity: var(--opacity-decor-strong);
-  pointer-events: none;
-}
-.vx-launch-console__lattice .vx-lattice-progress-host { width: 100%; }
-.vx-launch-console__frontier {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: calc(var(--launch-progress) * 100%);
+  inset: 0;
   z-index: 1;
-  width: var(--lattice-pitch-fine);
-  background-image: radial-gradient(circle, var(--accent-indicator) 1px, transparent 1.25px);
-  background-size: var(--lattice-pitch-fine) var(--lattice-pitch-fine);
-  opacity: 0;
+  border-radius: inherit;
+  background:
+    linear-gradient(90deg, transparent 36%, color-mix(in oklab, var(--accent-indicator) 36%, transparent) 50%, transparent 64%)
+      0 0 / 300% 100% no-repeat,
+    color-mix(in oklab, var(--accent-indicator) 22%, transparent);
+  -webkit-mask:
+    var(--lattice-tile-fine) 0 0 / var(--lattice-pitch-fine-snap) var(--lattice-pitch-fine-snap) repeat,
+    linear-gradient(90deg, #000 calc(var(--launch-fill) * 100% - min(var(--space-7), var(--launch-fill) * 50%)), transparent calc(var(--launch-fill) * 100%));
+  -webkit-mask-composite: source-in;
+  mask:
+    var(--lattice-tile-fine) 0 0 / var(--lattice-pitch-fine-snap) var(--lattice-pitch-fine-snap) repeat,
+    linear-gradient(90deg, #000 calc(var(--launch-fill) * 100% - min(var(--space-7), var(--launch-fill) * 50%)), transparent calc(var(--launch-fill) * 100%));
+  mask-composite: intersect;
+  pointer-events: none;
+  animation: vx-launch-sweep calc(var(--duration-slow) * 7) linear infinite;
+}
+@keyframes vx-launch-sweep {
+  from { background-position: 100% 0, 0 0; }
+  to { background-position: 0% 0, 0 0; }
+}
+/* The frontier: a soft bloom that rides the fill's leading edge. */
+.vx-launch-console__edge {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: calc(var(--launch-fill) * 100% - min(var(--space-7), var(--launch-fill) * 50%));
+  z-index: 1;
+  inline-size: var(--space-8);
+  background: radial-gradient(closest-side, color-mix(in oklab, var(--accent-indicator) 16%, transparent), transparent);
+  opacity: .85;
   pointer-events: none;
 }
+/* Starting: the field brightens and the light runs faster for the last beat. */
+.vx-launch-console__field[data-phase="starting"] {
+  background-color: color-mix(in oklab, var(--accent-indicator) 34%, transparent);
+  animation-duration: calc(var(--duration-slow) * 3);
+}
+/* An unknown total lights the whole field faintly and lets the light run
+   through it, so a stalled or sizeless step still reads as working. */
+.vx-launch-console__field[data-phase="unknown"] {
+  --launch-fill: 1;
+  background-color: color-mix(in oklab, var(--accent-indicator) 14%, transparent);
+}
+/* Ignition: the lit capsule gathers into a bead at its start, where the fill
+   then grows from, instead of cutting to the dark track. */
 .vx-launch-console__ignition {
   position: absolute;
   inset: 0;
   z-index: 3;
   border-radius: var(--radius-pill);
-  background: linear-gradient(90deg, transparent 0%, transparent 28%, var(--accent-soft) 86%, transparent 100%);
   pointer-events: none;
-  will-change: transform, opacity;
+  will-change: clip-path, opacity;
   animation: vx-launch-ignition var(--duration-slow) var(--ease-out) both;
 }
 @keyframes vx-launch-ignition {
-  from { opacity: 0; transform: translateX(-62%); }
-  18% { opacity: 1; }
-  to { opacity: 0; transform: translateX(62%); }
+  from { clip-path: inset(0 0 0 0 round var(--radius-pill)); opacity: 1; }
+  62% { clip-path: inset(0 calc(100% - var(--home-capsule-h)) 0 0 round var(--radius-pill)); opacity: .9; }
+  to { clip-path: inset(0 calc(100% - var(--home-capsule-h)) 0 0 round var(--radius-pill)); opacity: 0; }
 }
-.vx-launch-console__ignition::after {
-  content: "";
-  position: absolute;
-  inset: 0 0 0 auto;
-  width: var(--lattice-pitch-fine);
-  background-image: radial-gradient(circle, var(--accent-indicator) 1.5px, transparent 1.75px);
-  background-size: var(--lattice-pitch-fine) var(--lattice-pitch-fine);
-  opacity: var(--opacity-decor-strong);
-}
-[data-theme="light"] .vx-launch-console__ignition::after { opacity: var(--opacity-decor); }
 .vx-launch-console__content {
   position: absolute;
   inset: 0;
@@ -428,7 +462,14 @@
   padding-inline: var(--space-5) var(--space-3);
   color: var(--text-primary);
 }
-.vx-launch-console__spinner { flex: 0 0 auto; color: var(--accent-ink); }
+/* The preparing spinner turns once a second; the fade tier and reduced motion
+   (0 s durations) hold it still. */
+.vx-launch-console__spinner {
+  flex: 0 0 auto;
+  color: var(--accent-ink);
+  animation: vx-launch-spin calc(var(--duration-slow) * 4) linear infinite;
+}
+@keyframes vx-launch-spin { to { transform: rotate(1turn); } }
 .vx-launch-console__stage {
   flex: 1 1 auto;
   order: 1;
