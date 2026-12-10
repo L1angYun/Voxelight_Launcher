@@ -87,7 +87,7 @@ export function InstanceWorlds({ versionId, instanceId }: { versionId: string; i
       ) : null}
 
       {visible.length ? (
-        <div className="vx-worlds__list" role="list" aria-label={t("library:worlds")}>
+        <div className="vx-worlds__list vx-arrive" role="list" aria-label={t("library:worlds")}>
           {visible.map((world) => (
             <div className="vx-world-row" role="listitem" key={world.folderName}>
               <span className="vx-world-row__icon" aria-hidden="true">

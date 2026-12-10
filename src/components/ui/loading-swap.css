@@ -4,4 +4,9 @@
 .vx-loading-swap { display: grid; min-width: 0; }
 .vx-loading-swap > * { grid-area: 1 / 1; min-width: 0; }
 .vx-loading-swap__placeholder { align-self: start; pointer-events: none; }
+/* Outgoing content crossfades with the placeholder fading in (both about
+   140-180 ms), and comes back at the same speed; arriving rows bring their own
+   entry on top of that. */
+.vx-loading-swap__content { transition: opacity var(--duration-fast) var(--ease-out); }
+.vx-loading-swap[data-loading] > .vx-loading-swap__content { opacity: 0; }
 }

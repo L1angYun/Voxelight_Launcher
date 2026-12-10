@@ -36,6 +36,8 @@ import { useConfirm, type ConfirmOptions } from "../../components/ui/ConfirmDial
 import { Dialog } from "../../components/ui/Dialog";
 import { useEverOpened } from "../../components/ui/useEverOpened";
 import { EmptyState } from "../../components/ui/Feedback";
+import { LoadingStatus } from "../../components/ui/LoadingStatus";
+import { LoadingSwap } from "../../components/ui/LoadingSwap";
 import { Field } from "../../components/ui/Field";
 import { FluidActionTray } from "../../components/ui/FluidActionTray";
 import {
@@ -135,10 +137,8 @@ function popDrawerEntry() {
 type AddFolderRequest = { path: string; mode: "new" | "existing"; name: string };
 
 function LibrarySkeleton() {
-  const { t } = useTranslation();
   return (
     <div className="vx-library-skeleton" aria-busy="true">
-      <span className="sr-only" role="status">{t("library:loading")}</span>
       <div className="vx-instance-sheet">
         {Array.from({ length: 6 }, (_, index) => (
           <div className="vx-instance-card vx-instance-card--skeleton" key={index} aria-hidden="true">
@@ -1016,7 +1016,7 @@ export function LibraryPage({
 
   const listing = (
     <div className="vx-library-content" data-view={model.view}>
-      {model.busyPath ? <LibrarySkeleton /> : !model.totalCount ? (
+      {!model.totalCount ? (
         <div className="vx-panel vx-library-empty-panel">
           <EmptyState
             graphic="blueprint"
@@ -1081,7 +1081,7 @@ export function LibraryPage({
                 />
               ) : null}
               <div
-                className={cn("vx-instance-sheet", `vx-instance-sheet--${model.view}`, model.view === "list" && "vx-instance-sheet--list")}
+                className={cn("vx-instance-sheet vx-arrive", `vx-instance-sheet--${model.view}`, model.view === "list" && "vx-instance-sheet--list")}
                 data-view={model.view}
               >
                 {group.instances.map(cardNode)}
@@ -1290,13 +1290,20 @@ export function LibraryPage({
             ref={gridRef}
             onKeyDown={onGridKeyDown}
           >
-            <SectionPanel
-              className="vx-library-listing"
-              selectionKey={`${config.gameDirectory}\u0000${model.groupBy}\u0000${model.filter}\u0000${model.view}`}
-              aria-busy={model.busyPath !== null || undefined}
-            >
-              {listing}
-            </SectionPanel>
+            {/* A folder switch fades the old cards out under the skeleton, and the
+                skeleton dissolves over the new cards as they arrive. The swap sits
+                outside the keyed panel, so the panel's remount on the new folder
+                does not take the skeleton with it. */}
+            <LoadingStatus active={Boolean(model.busyPath)} visuallyHidden>{t("library:loading")}</LoadingStatus>
+            <LoadingSwap loading={Boolean(model.busyPath)} placeholder={<LibrarySkeleton />}>
+              <SectionPanel
+                className="vx-library-listing"
+                selectionKey={`${config.gameDirectory}\u0000${model.groupBy}\u0000${model.filter}\u0000${model.view}`}
+                aria-busy={model.busyPath !== null || undefined}
+              >
+                {listing}
+              </SectionPanel>
+            </LoadingSwap>
             {model.selectionMode ? (
               <FluidActionTray
                 sticky

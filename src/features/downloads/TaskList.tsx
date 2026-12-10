@@ -398,7 +398,7 @@ export function TaskList({
   );
   // History rows sit in a wrapper that carries the mount fade; the row itself
   // stays the single table line owned by the task.
-  if (compact) return <div className="vx-task-list vx-task-list--history">{tasks.map((task, index) => (
+  if (compact) return <div className="vx-task-list vx-task-list--history vx-arrive">{tasks.map((task, index) => (
     <div className="vx-task-list__history-item" key={task.id}>{row(task, index)}</div>
   ))}</div>;
   const exit = taskRowExit(tier);
@@ -409,7 +409,7 @@ export function TaskList({
   ));
   // Reduced motion and high contrast drop a finished card in the same render.
   return (
-    <div className="vx-task-list">
+    <div className="vx-task-list vx-arrive">
       {tier === "none" ? slots : <AnimatePresence initial={false}>{slots}</AnimatePresence>}
     </div>
   );

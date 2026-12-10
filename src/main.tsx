@@ -7,6 +7,7 @@ import './design/surfaces.css';
 import './design/roles.css';
 import './design/controls.css';
 import './design/states.css';
+import './design/arrive.css';
 import './design/overlays.css';
 import { App } from './app/App';
 

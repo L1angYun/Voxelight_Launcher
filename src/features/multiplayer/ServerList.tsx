@@ -295,7 +295,7 @@ export function ServerList({ model, onImport }: {
               <div className="vx-server-rail__saved">
                 <SectionHeading className="vx-saved-heading" title={t("multiplayer:savedServers")} count={servers.length} />
                 {servers.length ? (
-                  <RailList label={t("multiplayer:savedServers")} className="vx-server-rail">
+                  <RailList label={t("multiplayer:savedServers")} className="vx-server-rail vx-arrive">
                     {servers.map((server) => {
                       const ping = status[server.address];
                       const itemBand = classifyLatency(ping?.online, ping?.latencyMs);

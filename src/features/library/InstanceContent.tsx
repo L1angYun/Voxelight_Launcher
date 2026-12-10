@@ -408,7 +408,7 @@ export function InstanceContent({
       ) : null}
 
       {view === "files" && visible.length ? (
-        <div className="vx-content-table vx-resource-list" role="table" aria-label={t("library:workspace.contentTable")}>
+        <div className="vx-content-table vx-resource-list vx-arrive" role="table" aria-label={t("library:workspace.contentTable")}>
           <div className="vx-content-table__head vx-resource-list__header" role="row">
             <label className="vx-content-check" role="columnheader" htmlFor={selectAllId}>
               <input
@@ -513,7 +513,7 @@ export function InstanceContent({
             <div className="vx-panel"><EmptyState title={t("library:noUpdates")} /></div>
           ) : null}
           {updates?.length ? (
-            <div className="vx-content-table vx-resource-list" role="table" aria-label={t("library:workspace.contentTable")}>
+            <div className="vx-content-table vx-resource-list vx-arrive" role="table" aria-label={t("library:workspace.contentTable")}>
               {updates.map((update) => (
                 <div className="vx-content-row vx-resource-row" role="row" key={`${update.kind ?? ""}:${update.fileName}:${update.newVersionId}`}>
                   <div className="vx-content-name">
@@ -545,7 +545,7 @@ export function InstanceContent({
             <div className="vx-panel"><EmptyState title={t("library:noHistory")} /></div>
           ) : null}
           {history?.length ? (
-            <div className="vx-content-table vx-resource-list" role="table" aria-label={t("library:workspace.contentTable")}>
+            <div className="vx-content-table vx-resource-list vx-arrive" role="table" aria-label={t("library:workspace.contentTable")}>
               {history.map((entry) => (
                 <div className="vx-content-row vx-resource-row" role="row" key={`${entry.kind ?? ""}:${entry.updateId}`}>
                   <div className="vx-content-name">

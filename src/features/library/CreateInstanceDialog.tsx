@@ -896,7 +896,7 @@ export function VersionList({ id, labelledBy, open, autoFocus = false, value, on
   return (
     <div className="vx-create-version-well" data-empty={options.length ? undefined : "true"}>
       {options.length ? (
-        <ul ref={listRef} id={id} role="listbox" aria-labelledby={labelledBy} tabIndex={0} className="vx-create-version-list"
+        <ul ref={listRef} id={id} role="listbox" aria-labelledby={labelledBy} tabIndex={0} className="vx-create-version-list vx-arrive"
           data-dialog-autofocus={autoFocus ? "true" : undefined}
           aria-activedescendant={selectedIndex >= 0 ? `${id}-option-${selectedIndex}` : undefined} onKeyDown={move}>
           {options.map((option, index) => {
