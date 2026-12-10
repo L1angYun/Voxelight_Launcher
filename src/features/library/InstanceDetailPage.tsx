@@ -27,7 +27,7 @@ import { Chip } from "../../components/ui/Chip";
 import { ICON } from "../../design/icons";
 import { formatDate } from "../../i18n/format";
 import { instanceIssueBlocksLaunch } from "../../lib/gameFolders";
-import { baseGameVersion } from "../../lib/instanceVersion";
+import { GameVersion } from "../../lib/useInstanceGameVersion";
 import { cn } from "../../lib/utils";
 import { InstanceOverview } from "./InstanceOverview";
 import { InstanceContent } from "./InstanceContent";
@@ -62,6 +62,12 @@ export interface InstanceDetailPageProps {
   onBrowseContent?: () => void;
   onOpenSettings?: () => void;
   onOpenFullPage?: () => void;
+  /**
+   * Whether the page's icon joins the Library's shared layout. Off when the
+   * page grows out of the drawer: the drawer's own header flies there instead
+   * of the card hidden behind it.
+   */
+  sharedIdentity?: boolean;
 }
 
 function folderLabel(path: string): string {
@@ -99,6 +105,7 @@ export function InstanceDetailPage({
   instance,
   running = false,
   mode = "page",
+  sharedIdentity = true,
   titleId,
   headerSwitcher,
   deferContent = false,
@@ -373,11 +380,11 @@ export function InstanceDetailPage({
           <IconButton size="sm" label={t("common:actions.back")} icon={<ArrowLeft />} onClick={onBack} />
         )}
         <div className="vx-detail-header__identity">
-          <InstanceIdentity placement="detail" instance={instance} sharedLayout={mode === "page"} />
+          <InstanceIdentity placement="detail" instance={instance} sharedLayout={mode === "page" && sharedIdentity} />
           <div className="vx-detail-header__text">
             <h1 id={titleId} tabIndex={-1} title={instance.name}>{instance.name}</h1>
             <p className="vx-detail-header__meta">
-              <span title={instance.versionId}>{baseGameVersion(instance)}</span>
+              <GameVersion instance={instance} />
               <span>{loaderText(instance, t)}</span>
               <Chip className="vx-detail-header__folder" label={<><FolderOpen size={ICON.xs} aria-hidden="true" />{folderLabel(folder)}</>} title={folder} />
               <span>{formatPlaytime(instance.totalPlayTime, t)}</span>

@@ -26,7 +26,10 @@
   .vx-detail-workspace { container-type: inline-size; min-width: 0; padding: 0; border: 0; background: transparent; }
   /* One panel recipe in this file: the full-page workspace is a reading panel;
      the drawer already sits on the sheet surface and stays flush. */
-  .vx-detail-page--page .vx-detail-workspace { border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); background: var(--surface-panel); padding: 0; }
+  .vx-detail-page--page .vx-detail-workspace { border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); background: var(--surface-panel); padding: var(--inset-panel); }
+  /* On the full page the header sits on the reading plane like every other
+     page header; only the drawer needs a solid sticky band over its scroll. */
+  .vx-detail-page--page > .vx-detail-header { background: transparent; }
   .vx-detail-menu__item { display: inline-flex; align-items: center; gap: var(--space-2); }
   .vx-detail-menu__item svg { flex: none; color: var(--text-tertiary); }
   .vx-detail-link { padding: 0; border: 0; background: transparent; color: var(--text-primary); font: inherit; text-align: start; text-decoration: underline; text-decoration-color: var(--border-strong); text-underline-offset: var(--space-1); cursor: pointer; }

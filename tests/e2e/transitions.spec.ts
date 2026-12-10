@@ -174,7 +174,9 @@ async function installRecorder(page: Page) {
         flight: flightTarget ? {
           ghost: { icon: rect('[data-flight-part="icon"]'), name: rect('[data-flight-part="name"]') },
           target: identityRects(flightTarget),
-          headerOpacity: header ? Number(getComputedStyle(header).opacity) : null,
+          // The flying parts (icon and name) hide; the meta line stays in place.
+          headerOpacity: header ? Math.max(...[...header.querySelectorAll(".vx-instance-identity, h1")]
+            .map(part => Number(getComputedStyle(part).opacity))) : null,
         } : undefined,
       };
     };

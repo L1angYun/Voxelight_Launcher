@@ -293,6 +293,9 @@ export function LibraryPage({
   const [preparingName, setPreparingName] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string>();
   const [forcePage, setForcePage] = useState(false);
+  /** The drawer header read just before it grows into the full page. */
+  const expandOriginRef = useRef<DrawerIdentity | undefined>(undefined);
+  const [expandedFromDrawer, setExpandedFromDrawer] = useState(false);
   const [recessOrigin, setRecessOrigin] = useState<number | null>(null);
   // The drawer closes with the page (spec §2.6 line 182: page exit 80 ms), so
   // the close state has to follow the stage's presence, not a local flag.
@@ -413,6 +416,35 @@ export function LibraryPage({
       ({ x, y, width, height }) => ({ x: x - shift, y, width, height }));
     if (target) flightRef.current = flyDrawerIdentity(host, origin, target, "open", layer, clearFlight, hostBounds);
   }, [clearFlight, tier]);
+
+  const openFullPage = useCallback(() => {
+    if (tier === "full") {
+      expandOriginRef.current = readDrawerIdentity(
+        document.querySelector<HTMLElement>(".vx-detail-page--drawer .vx-detail-header__identity"), "header");
+    }
+    setExpandedFromDrawer(true);
+    setForcePage(true);
+  }, [tier]);
+
+  // The drawer grows into the full page: its icon and name glide from the
+  // drawer header to the page header. The page's icon stays out of the shared
+  // layout, which would fly it in from the card hidden behind the drawer.
+  useLayoutEffect(() => {
+    if (!isFullPageActive) {
+      expandOriginRef.current = undefined;
+      if (expandedFromDrawer) setExpandedFromDrawer(false);
+      return;
+    }
+    const origin = expandOriginRef.current;
+    expandOriginRef.current = undefined;
+    const root = rootRef.current;
+    const host = root?.closest<HTMLElement>(".vx-app-body");
+    if (!origin || !root || !host) return;
+    const target = readDrawerIdentity(root.querySelector<HTMLElement>(".vx-detail-header__identity"), "header");
+    if (!target) return;
+    cancelIdentityFlight();
+    flightRef.current = flyDrawerIdentity(host, origin, target, "open", root, clearFlight);
+  }, [cancelIdentityFlight, clearFlight, expandedFromDrawer, isFullPageActive]);
 
   const finishPageExit = useCallback(() => {
     if (!present) safeToRemove?.();
@@ -1095,6 +1127,7 @@ export function LibraryPage({
       onLaunch={() => void launchInstance(selectedInstance)}
       onBrowseContent={onBrowseContent ? () => onBrowseContent(selectedInstance.id) : undefined}
       onOpenSettings={onOpenSettings}
+      sharedIdentity={!expandedFromDrawer}
     />
   ) : (
     <>
@@ -1514,7 +1547,7 @@ export function LibraryPage({
         onSelectInstance={switchDrawerInstance}
         onChanged={reload}
         onLaunch={(instance) => void launchInstance(instance)}
-        onOpenFullPage={() => setForcePage(true)}
+        onOpenFullPage={openFullPage}
         onBrowseContent={onBrowseContent ? (id) => onBrowseContent(id) : undefined}
         onOpenSettings={onOpenSettings}
       />

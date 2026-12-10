@@ -19,7 +19,8 @@
     outline: var(--focus-ring-width) solid var(--accent-indicator);
     outline-offset: var(--focus-ring-offset);
   }
-  [data-drawer-identity-hidden]:is(.vx-detail-header__identity),
+  /* Only the flying parts hide; the header's meta line stays in place. */
+  .vx-detail-header__identity[data-drawer-identity-hidden] :is(.vx-instance-identity, h1),
   [data-drawer-identity-hidden] :is(.vx-instance-card__identity, .vx-instance-card__name) {
     opacity: 0;
   }

@@ -15,6 +15,14 @@
     background: var(--surface-panel);
   }
 
+  /* The full page has no sheet to scroll under, so its tabs sit on the reading
+     plane like the header instead of a square solid band. */
+  .vx-detail-page--page .vx-instance-tabstrip {
+    position: relative;
+    border-block-end: 0;
+    background: transparent;
+  }
+
   .vx-instance-tabstrip__control {
     flex: 1 1 auto;
     min-inline-size: 0;
