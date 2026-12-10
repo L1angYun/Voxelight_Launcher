@@ -241,7 +241,7 @@
 .vx-managed-overview { display: grid; gap: var(--space-3); min-width: 0; }
 .vx-managed-workbench__head {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto auto;
   align-items: start;
   gap: var(--space-3) var(--space-4);
   min-height: var(--mp-managed-head);
@@ -254,7 +254,7 @@
    share one column, so the cause sits directly above its remedy instead of
    across the header. The actions follow below in reading and tab order. */
 .vx-managed-eula-block {
-  grid-column: 2;
+  grid-column: 2 / span 2;
   grid-row: 1;
   display: grid;
   justify-self: start;
@@ -265,10 +265,12 @@
 .vx-managed-eula-block .vx-managed-start-reason { margin: 0; }
 .vx-managed-workbench__actions { display: flex; flex-wrap: wrap; align-items: center; justify-self: end; gap: var(--space-2); }
 .vx-managed-workbench__head .vx-managed-workbench__actions { grid-column: 2; grid-row: 2; }
+.vx-managed-workbench__tools { grid-column: 3; grid-row: 2; display: flex; align-items: center; justify-self: end; gap: var(--space-1); }
 @media (max-width: 1179px) {
   /* One compact row under the identity: EULA leading, actions trailing. */
   .vx-managed-workbench__head { grid-template-columns: minmax(0, 1fr) auto; }
-  .vx-managed-workbench__identity { grid-column: 1 / -1; grid-row: 1; }
+  .vx-managed-workbench__identity { grid-column: 1; grid-row: 1; }
+  .vx-managed-workbench__tools { grid-column: 2; grid-row: 1; }
   .vx-managed-eula-block { grid-column: 1; grid-row: 2; }
   /* The accepted line is the whole block: centre it on the taller action row. */
   .vx-managed-eula-block:has(> .vx-managed-eula-accepted) { align-self: center; }

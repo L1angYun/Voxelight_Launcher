@@ -166,10 +166,10 @@ describe("multiplayer stylesheet", () => {
     const head = declarations(".vx-managed-workbench__head");
     expect(head.get("min-height")).toBe("var(--mp-managed-head)");
     expect(head.get("display")).toBe("grid");
-    expect(head.get("grid-template-columns")).toBe("minmax(0, 1fr) auto");
+    expect(head.get("grid-template-columns")).toBe("minmax(0, 1fr) auto auto");
     expect(declarations(".vx-managed-workbench__identity").get("grid-row")).toBe("1 / span 2");
     const eulaBlock = declarations(".vx-managed-eula-block");
-    expect(eulaBlock.get("grid-column")).toBe("2");
+    expect(eulaBlock.get("grid-column")).toBe("2 / span 2");
     expect(eulaBlock.get("grid-row")).toBe("1");
     // One left edge per column: the reason, the consent row and the Start
     // button all start where the actions row starts, not right-aligned.

@@ -719,7 +719,8 @@ test("a server JAR is imported from its dialog, which fits the smallest window",
   await installLauncherFixture(page);
   await openMultiplayer(page);
   await page.getByRole("tab", { name: "服务端管理", exact: true }).click();
-  const actions = page.locator(".vx-managed-workbench__actions");
+  // Import acts on the whole workbench, so it sits in the header's tools group.
+  const actions = page.locator(".vx-managed-workbench__tools");
   await expect(actions.getByRole("button", { name: "导入服务端", exact: true })).toBeVisible();
   expect(await actions.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
   await actions.getByRole("button", { name: "导入服务端", exact: true }).click();

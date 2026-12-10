@@ -104,7 +104,7 @@ test("R3-3 compatible Fabric instance is offered while a vanilla instance is sel
   await dialog.getByText(/不兼容/).click();
   await expect(dialog.getByText("原版，无法加载模组", { exact: true })).toBeVisible();
   await page.screenshot({ path: info.outputPath("existing-targets.png") });
-  await dialog.getByRole("button", { name: "安装到现有 Fabric 实例", exact: true }).click();
+  await dialog.getByRole("button", { name: "安装到 现有 Fabric 实例", exact: true }).click();
   await expect.poll(async () => (await calls(page)).some(call => call.name === "install_resource")).toBe(true);
   const installed = (await calls(page)).find(call => call.name === "install_resource");
   expect(installed?.args).toMatchObject({ instanceId: "fabric-existing", versionId: "fabric-loader-0.16.9-1.21.1" });

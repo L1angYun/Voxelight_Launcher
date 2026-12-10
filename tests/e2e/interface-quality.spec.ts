@@ -342,7 +342,8 @@ nativeTest("R2-26 English wide cards retain the PCL version line and two-line na
   expect(result.title).toBe(result.nameText);
   expect.soft(result.versionText).toBe("Release 1.21.1");
   expect.soft(result.loaderText).toMatch(/Fabric/);
-  expect.soft(result.versionTitle).toContain("Release 1.21.1");
+  // The title carries the full version directory id (the label shows the clean version).
+  expect.soft(result.versionTitle).toContain("1.21.1");
   expect.soft(result.versionTitle).toContain("0.16.9");
   expect.soft(result.versionScrollWidth).toBeLessThanOrEqual(result.versionWidth);
   expect.soft(result.pathCount, "the card no longer shows a folder path").toBe(0);

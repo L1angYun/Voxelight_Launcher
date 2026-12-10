@@ -78,10 +78,10 @@ test("review D3: create tabs use the smaller natural minimum and loader height a
   const dialog = await openCreate(page);
   const panel = dialog.locator(".vx-create-column--right"), slot = dialog.locator(".vx-create-loader-slot");
   const choice = slot.locator('[role="combobox"]');
-  // R9: the right column takes its content's height; no fixed 197px floor and
-  // no stretch to the dialog body's height.
-  await expect(panel).toHaveCSS("min-block-size", "auto");
-  expect((await panel.boundingBox())!.height).toBeLessThan((await dialog.locator(".vx-dialog__body").boundingBox())!.height);
+  // Beta.5 polish: the right column is its own scroll box inside the fixed
+  // 800 x 640 body (no fixed floor; it never grows past the body and clips).
+  await expect(panel).toHaveCSS("min-block-size", "0px");
+  expect((await panel.boundingBox())!.height).toBeLessThanOrEqual((await dialog.locator(".vx-dialog__body").boundingBox())!.height + 1);
   expect((await slot.boundingBox())!.height).toBe(0);
   await expect(choice).toBeDisabled();
   await expect(slot).toHaveAttribute("inert", "");
@@ -108,6 +108,10 @@ test("review D3: create tabs use the smaller natural minimum and loader height a
   await page.screenshot({ path: info.outputPath("create-fabric.png") });
   await choice.click();
   await expect(page.getByRole("listbox", { name: "加载器版本", exact: true })).toBeVisible();
+  // In the fixed 640 px dialog the version list opens upward over the loader
+  // choices; close it first, as a user would, before switching back to vanilla.
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("listbox", { name: "加载器版本", exact: true })).toBeHidden();
   const collapsing = await sampleLoaderClick(page, "原版");
   await writeFile(info.outputPath("create-geometry.json"), JSON.stringify({ vanilla, imported, expanded, expanding, collapsing }, null, 2));
   expect(collapsing[0].height).toBe(expandedHeight);

@@ -20,6 +20,7 @@ import {
   baseGameVersion,
   formatElapsed,
   pclVersionKind,
+  pclVersionLine,
   type LibraryView,
 } from "./useLibraryInstances";
 
@@ -234,7 +235,7 @@ export function InstanceCard({
       {identity}
       <span className="vx-instance-card__name" title={instance.name}>{instance.name}</span>
       <span className="vx-instance-card__loader">{loader}</span>
-      <span className="vx-instance-card__version" title={instance.versionId}>{versionType} {gameVersion}</span>
+      <span className="vx-instance-card__version" title={versionTitle(instance, pclVersionLine(instance, t))}>{versionType} {gameVersion}</span>
       {playtimeNode}
       {date}
     </button>
@@ -248,7 +249,7 @@ export function InstanceCard({
     >
       {identity}
       <span className="vx-instance-card__name" title={instance.name}>{instance.name}</span>
-      <span className="vx-instance-card__versionline" title={instance.versionId}>
+      <span className="vx-instance-card__versionline" title={versionTitle(instance, pclVersionLine(instance, t))}>
         {versionLine}
       </span>
       <span className="vx-instance-card__meta">
@@ -297,4 +298,10 @@ export function InstanceCard({
   );
 
   return article;
+}
+
+/** The whole PCL version line, then the raw version directory id when it adds anything. */
+function versionTitle(instance: Pick<Instance, "versionId">, line: string): string {
+  const id = instance.versionId.trim();
+  return id && !line.includes(id) ? `${line} (${id})` : line;
 }

@@ -199,7 +199,7 @@ async function chooseSelect(label: string, optionText: string, scope: ParentNode
 
 async function openImport() {
   await click("Managed servers");
-  await click("Import server", container.querySelector(".vx-managed-workbench__actions")!);
+  await click("Import server", container.querySelector(".vx-managed-workbench__tools")!);
   return dialog();
 }
 
@@ -1095,7 +1095,7 @@ describe("multiplayer", () => {
     };
     const normal = commandMock.getMockImplementation()!;
     commandMock.mockImplementation(async (name, args) => name === "list_managed_servers" ? [missingArgs] : normal(name, args));
-    await act(async () => button(container.querySelector(".vx-managed-workbench__actions")!, "Refresh").click());
+    await act(async () => button(container.querySelector(".vx-managed-workbench__tools")!, "Refresh").click());
     expect(button(container, "Start server").disabled).toBe(true);
     expect(container.querySelector(".vx-notice--danger")?.textContent).toBe(
       "The imported server's win_args.txt arguments file is missing from its folder. Import the server again.",
@@ -1198,7 +1198,7 @@ describe("multiplayer", () => {
     expect(button(scope, "Choose JAR…").disabled).toBe(true);
     await click("Server folder", scope);
     expect(scope.querySelector(".vx-path")?.textContent).toBe(pickedPath);
-    expect(button(container.querySelector(".vx-managed-workbench__actions")!, "Import server").disabled).toBe(true);
+    expect(button(container.querySelector(".vx-managed-workbench__tools")!, "Import server").disabled).toBe(true);
     await act(async () => pending.reject({ code: "server.importChanged", params: {} }));
     expect(scope.querySelector(".vx-notice--danger")?.textContent).toContain("If it is running, stop it");
   });
@@ -1313,9 +1313,10 @@ describe("multiplayer", () => {
       await render();
       await click("Managed servers");
       expect(container.querySelector(".vx-managed-servers > .vx-multiplayer-toolbar")).toBeNull();
-      const actions = container.querySelector(".vx-managed-workbench__actions")!;
-      expect(button(actions, "Refresh")).toBeTruthy();
-      expect(button(actions, "Import server")).toBeTruthy();
+      // Refresh and Import act on the whole workbench: their own group in the header.
+      const tools = container.querySelector(".vx-managed-workbench__head > .vx-managed-workbench__tools")!;
+      expect(button(tools, "Refresh")).toBeTruthy();
+      expect(button(tools, "Import server")).toBeTruthy();
     });
 
     it("marks stop with a stop icon instead of an empty square", async () => {

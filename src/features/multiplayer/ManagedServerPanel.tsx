@@ -334,6 +334,12 @@ export function ManagedServerPanel({
                   >
                     {t("multiplayer:serverSettings")}
                   </Button>
+                </div>
+                {/* Workbench tools act on every managed server, not this one: they
+                    sit apart from Start and Settings (beside the title at 1050), so
+                    the EULA step keeps its width. The empty state below still
+                    uses the text Import button. */}
+                <div className="vx-managed-workbench__tools">
                   <IconButton
                     size="sm"
                     label={t("multiplayer:refresh")}
@@ -341,10 +347,6 @@ export function ManagedServerPanel({
                     disabled={Boolean(busy)}
                     onClick={() => void refreshManaged()}
                   />
-                  {/* Icon-only in the dense workbench header: a third text
-                      button would narrow the EULA column until the Russian
-                      consent label wraps at 1050. The empty state below still
-                      uses the text Import button. */}
                   <IconButton
                     size="sm"
                     label={t("multiplayer:importServer")}

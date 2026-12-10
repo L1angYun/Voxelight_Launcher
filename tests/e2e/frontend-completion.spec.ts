@@ -224,10 +224,10 @@ test(`completion: create tabs preserve native focus order, compact height and ov
   await dialog.getByRole("radio", { name: "Fabric", exact: true }).click();
   const loaderVersion = dialog.getByRole("combobox", { name: "加载器版本", exact: true });
   await expect(loaderVersion).toBeEnabled();
-  // The version list already sizes the dialog to the window, so the loader's
-  // fields scroll inside the body while the install action stays in view.
-  const body = dialog.locator(".vx-dialog__body");
-  await expect.poll(() => body.evaluate((element) => element.scrollHeight - element.clientHeight)).toBeGreaterThan(0);
+  // The version list already fills the dialog, so the loader's fields scroll
+  // inside the right column (its own scroll box) while the install action stays in view.
+  const column = dialog.locator(".vx-create-column--right");
+  await expect.poll(() => column.evaluate((element) => element.scrollHeight - element.clientHeight)).toBeGreaterThan(0);
   await loaderVersion.scrollIntoViewIfNeeded();
   await expect(loaderVersion).toBeInViewport({ ratio: 1 });
   await expect(dialog.locator(".vx-dialog__footer").getByRole("button", { name: "安装并准备游戏", exact: true })).toBeInViewport({ ratio: 1 });
