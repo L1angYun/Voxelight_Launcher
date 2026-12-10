@@ -240,6 +240,8 @@
     "dim": "背景の暗さ",
     "drift": "背景のゆっくりした動き",
     "driftDescription": "フルエフェクトかつモーション低減がオフのときのみ、背景画像をゆっくり動かします。",
+    "world": "画像の上にワールドを表示",
+    "worldDescription": "背景画像の手前で 3D ワールドを動かし続けます。",
     "percent": "{{value}}%",
     "blurPixels": "{{value}} px"
   },

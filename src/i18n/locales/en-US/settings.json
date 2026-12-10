@@ -241,6 +241,8 @@
     "dim": "Background dim",
     "drift": "Slow background drift",
     "driftDescription": "Gently shifts the background image in Full effects when reduced motion is off.",
+    "world": "World over the image",
+    "worldDescription": "Keeps the 3D world running in front of the background image.",
     "percent": "{{value}}%",
     "blurPixels": "{{value}} px"
   },

@@ -240,6 +240,8 @@
     "dim": "배경 어둡기",
     "drift": "배경 느린 이동",
     "driftDescription": "전체 효과에서 동작 줄이기가 꺼져 있을 때만 배경 이미지를 천천히 이동합니다.",
+    "world": "이미지 위에 월드 표시",
+    "worldDescription": "배경 이미지 앞에서 3D 월드를 계속 표시합니다.",
     "percent": "{{value}}%",
     "blurPixels": "{{value}} px"
   },

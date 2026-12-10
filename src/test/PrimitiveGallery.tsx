@@ -87,6 +87,7 @@ export default function PrimitiveGallery() {
     backgroundBlur: 8,
     backgroundDim: 0.35,
     backgroundDrift: false,
+    backgroundWorld: true,
     javaAutoDownload: true,
     defaultSkin: "steve",
     checkForUpdates: false,

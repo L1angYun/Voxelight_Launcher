@@ -65,6 +65,8 @@ pub struct Config {
     pub background_blur: u8,
     pub background_dim: u8,
     pub background_drift: bool,
+    /// Keep the 3D world running over a chosen background image.
+    pub background_world: bool,
     pub java_auto_download: bool,
     /// Check for launcher updates in the background after start (HSR default: on).
     pub check_for_updates: bool,
@@ -156,6 +158,7 @@ impl Default for Config {
             background_blur: 8,
             background_dim: 35,
             background_drift: false,
+            background_world: true,
             java_auto_download: true,
             check_for_updates: true,
             update_source: "auto".into(),
@@ -683,6 +686,7 @@ mod tests {
         assert_eq!(config.background_blur, 8);
         assert_eq!(config.background_dim, 35);
         assert!(!config.background_drift);
+        assert!(config.background_world);
 
         let empty: Config = serde_json::from_value(serde_json::json!({})).unwrap();
         assert!(empty.ambient_light_enabled);
@@ -690,6 +694,7 @@ mod tests {
         assert_eq!(empty.background_blur, 8);
         assert_eq!(empty.background_dim, 35);
         assert!(!empty.background_drift);
+        assert!(empty.background_world);
 
         let mut old_json = serde_json::to_value(&config).unwrap();
         let obj = old_json.as_object_mut().unwrap();
@@ -699,6 +704,7 @@ mod tests {
             "backgroundBlur",
             "backgroundDim",
             "backgroundDrift",
+            "backgroundWorld",
         ] {
             obj.remove(key);
         }
@@ -708,6 +714,7 @@ mod tests {
         assert_eq!(legacy.background_blur, 8);
         assert_eq!(legacy.background_dim, 35);
         assert!(!legacy.background_drift);
+        assert!(legacy.background_world);
 
         let custom: Config = serde_json::from_value(serde_json::json!({
             "ambientLightEnabled": false,
@@ -715,6 +722,7 @@ mod tests {
             "backgroundBlur": 16,
             "backgroundDim": 50,
             "backgroundDrift": true,
+            "backgroundWorld": false,
         }))
         .unwrap();
         assert!(!custom.ambient_light_enabled);
@@ -722,6 +730,7 @@ mod tests {
         assert_eq!(custom.background_blur, 16);
         assert_eq!(custom.background_dim, 50);
         assert!(custom.background_drift);
+        assert!(!custom.background_world);
 
         let serialized = serde_json::to_value(&custom).unwrap();
         assert_eq!(serialized["ambientLightEnabled"], false);
@@ -729,6 +738,7 @@ mod tests {
         assert_eq!(serialized["backgroundBlur"], 16);
         assert_eq!(serialized["backgroundDim"], 50);
         assert_eq!(serialized["backgroundDrift"], true);
+        assert_eq!(serialized["backgroundWorld"], false);
     }
 
     #[test]

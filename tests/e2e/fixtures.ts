@@ -56,6 +56,7 @@ export async function installLauncherFixture(
     tourCompleted?: boolean;
     /** A configured home image path; the fixture answers with a 1×1 PNG. */
     customBackground?: string;
+    backgroundWorld?: boolean;
     /** Files returned by list_local_resources for the first instance's resourcepacks. */
     localResources?: Partial<LocalResource>[];
     /** A newer stable release the update check finds (none: this build is the newest). */
@@ -189,6 +190,7 @@ export async function installLauncherFixture(
       backgroundBlur: 8,
       backgroundDim: 35,
       backgroundDrift: false,
+      backgroundWorld: options.backgroundWorld ?? true,
       javaAutoDownload: true,
       defaultSkin: options.defaultModel === "slim" ? "alex" : "steve",
       checkForUpdates: true,
@@ -864,6 +866,7 @@ export async function installLauncherFixture(
               backgroundBlur: 8,
               backgroundDim: 35,
               backgroundDrift: false,
+              backgroundWorld: true,
               javaAutoDownload: true,
               defaultSkin: "steve",
               checkForUpdates: true,

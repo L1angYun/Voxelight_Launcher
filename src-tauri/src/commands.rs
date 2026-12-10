@@ -171,6 +171,7 @@ pub struct AppearancePatch {
     background_blur: Option<u8>,
     background_dim: Option<u8>,
     background_drift: Option<bool>,
+    background_world: Option<bool>,
 }
 
 impl AppearancePatch {
@@ -189,6 +190,7 @@ impl AppearancePatch {
             && self.background_blur.is_none()
             && self.background_dim.is_none()
             && self.background_drift.is_none()
+            && self.background_world.is_none()
     }
 
     fn apply(&self, config: &mut Config) {
@@ -233,6 +235,9 @@ impl AppearancePatch {
         }
         if let Some(value) = self.background_drift {
             config.background_drift = value;
+        }
+        if let Some(value) = self.background_world {
+            config.background_world = value;
         }
     }
 
@@ -299,6 +304,7 @@ fn keep_saved_appearance(config: &mut Config, saved: &Config) {
     config.background_blur = saved.background_blur;
     config.background_dim = saved.background_dim;
     config.background_drift = saved.background_drift;
+    config.background_world = saved.background_world;
 }
 
 fn save_approved_config_with_scope(state: &LauncherState, mut config: Config, approved_against: Option<&Config>, preserve_appearance: bool) -> Result<Config, String> {

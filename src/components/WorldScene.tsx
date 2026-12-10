@@ -64,6 +64,8 @@ export interface WorldSceneProps {
   phase: WorldPhase; fraction: number | null; page: WorldPage; scene: WorldSceneId; material: WorldMaterial;
   station?: WorldStation;
   className?: string; paused?: boolean; effects?: EffectsLevel; reducedMotion?: boolean;
+  /** A chosen background image is shown; the cold intro stays off over it. */
+  customBackground?: boolean;
   /** Download finished, JVM booting: the world holds its frontier and breathes (C14). */
   starting?: boolean;
   homeCommitted?: boolean;
@@ -121,7 +123,7 @@ export function WorldScene(props: WorldSceneProps) {
       material: input.material,
       reducedMotion,
       highContrast,
-      customBackgroundShown: Boolean(input.paused),
+      customBackgroundShown: Boolean(input.customBackground),
     })) {
       publishIntroStage("pending", "cold");
     } else if (getIntroStage().stage === "off") {
@@ -253,7 +255,9 @@ export function WorldScene(props: WorldSceneProps) {
     const permitted = () => !disposed && !lost && (!current.current.paused || wakeUntilSettled || pauseFramePending) && !document.hidden && visible;
     const replayEligible = () => Boolean(renderer) && !lost && !current.current.paused && tier?.kind === "animated" &&
       current.current.phase === "idle" && requestedInputs().material === "lattice";
-    const introEligible = () => replayEligible() && current.current.page === "home";
+    // The cold intro stays off over a chosen background image; an explicit
+    // replay from Settings still runs.
+    const introEligible = () => replayEligible() && current.current.page === "home" && !current.current.customBackground;
     // A pause may not end a running intro (the modal must freeze the world, not
     // the shot), so the surface check that guards it deliberately ignores
     // `paused`. Replay still requires an unpaused, settled Home.

@@ -185,7 +185,10 @@ function AppShellContent() {
   });
   const shellReady = appearanceResolved && (bootstrapped || Boolean(bootstrapFailed))
     && (uiFontsReady || introExpected || shellShown);
-  const scenicAllowed = page === "home" && effects !== "lite" && !highContrast && !customBackgroundShown && world.phase === "idle" && introStage === "off";
+  // A chosen background image hides the world only when the user turned the
+  // world off over it; otherwise the world keeps running in front of the image.
+  const worldHiddenByImage = customBackgroundShown && config.backgroundWorld === false;
+  const scenicAllowed = page === "home" && effects !== "lite" && !highContrast && !worldHiddenByImage && world.phase === "idle" && introStage === "off";
   const scenicActive = scenicMode && scenicAllowed;
   const pageRef = useRef(page);
   pageRef.current = page;
@@ -306,7 +309,7 @@ function AppShellContent() {
     return prewarmFrostedBackdrop(document.body);
   }, [bootstrapped, effects, highContrast, introStage, reducedTransparency, shellReady]);
 
-  const worldExpectedWithoutIntro = page === "home" && bootstrapped && !introExpected && effects === "full" && !reducedMotion && !highContrast && !customBackgroundShown;
+  const worldExpectedWithoutIntro = page === "home" && bootstrapped && !introExpected && effects === "full" && !reducedMotion && !highContrast && !worldHiddenByImage;
 
   useEffect(() => {
     if (shellReady) setShellShown(true);
@@ -546,7 +549,8 @@ function AppShellContent() {
           effects={effects}
           reducedMotion={reducedMotion || highContrast}
           starting={world.starting}
-          paused={customBackgroundShown || quietMode === "unfocused" || modalPresent}
+          paused={worldHiddenByImage || quietMode === "unfocused" || modalPresent}
+          customBackground={customBackgroundShown}
           homeCommitted={homeCommitted}
           scenic={scenicActive}
           onHomeAnchorFrame={() => setHomeAnchorFrame(true)}

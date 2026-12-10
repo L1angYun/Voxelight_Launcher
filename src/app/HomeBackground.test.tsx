@@ -636,9 +636,11 @@ describe("AppBackground in the app shell", () => {
     expect(chrome).toBeGreaterThan(scene);
     expect(main).toBeGreaterThan(chrome);
     expect(layer()?.dataset.visible).toBe("true");
-    // The custom background stays visible across all pages, so the covered 3D world remains paused.
+    // The custom background stays visible across all pages, and the 3D world
+    // keeps running in front of it by default.
     const sceneHost = () => container.querySelector<HTMLElement>(".vx-global-scene")!;
-    expect(sceneHost().dataset.paused).toBe("true");
+    expect(layer()?.dataset.world).toBe("shown");
+    expect(sceneHost().dataset.paused).toBe("false");
 
     const goLibrary = container.querySelector<HTMLButtonElement>('[data-navigate="library"]');
     expect(goLibrary).not.toBeNull();
@@ -647,7 +649,25 @@ describe("AppBackground in the app shell", () => {
     });
     await flush();
     expect(layer()?.dataset.visible).toBe("true");
-    expect(sceneHost().dataset.paused).toBe("true");
+    expect(sceneHost().dataset.paused).toBe("false");
+  });
+
+  it("pauses the covered world when the user turned the world off over the image", async () => {
+    answerWith(imageUrl);
+    launcher = createLauncher({
+      bootstrapped: true,
+      config: { ...defaults, customBackground: "C:\\pictures\\background.png", backgroundWorld: false },
+    });
+    await act(async () => root.render(createElement(App)));
+    await flush();
+    await act(async () => {
+      preloadedImages[0].onload?.();
+    });
+    await flush();
+
+    expect(layer()?.dataset.visible).toBe("true");
+    expect(layer()?.dataset.world).toBe("hidden");
+    expect(container.querySelector<HTMLElement>(".vx-global-scene")!.dataset.paused).toBe("true");
   });
 });
 
@@ -714,10 +734,18 @@ describe("home-background styles", () => {
     expect(imageDecls.filter?.[0]).toContain("calc(var(--background-blur-px) * 1px)");
     expect(imageDecls.transform?.[0]).toContain("scale(calc(1 + var(--background-blur-px) / 400))");
 
-    const chrome = declarationsFor(
-      '.vx-app-body:has(> .vx-app-background[data-visible="true"]) .vx-window-chrome__bar',
+    // The bar keeps its frosted glass over a photo; the scrim band is its reading surface.
+    const css = readFileSync("src/app/home-background.css", "utf8");
+    expect(css).not.toMatch(/\.vx-window-chrome__bar\s*\{/);
+  });
+
+  it("hides the world over the photo only when the user turned it off", () => {
+    const hidden = declarationsFor(
+      '.vx-app-body:has(> .vx-app-background[data-visible="true"][data-world="hidden"]) > .vx-global-scene',
     );
-    expect(chrome.background?.[0]).toContain("--surface-bar");
+    expect(hidden.visibility).toEqual(["hidden"]);
+    const css = readFileSync("src/app/home-background.css", "utf8");
+    expect(css).not.toContain('.vx-app-background[data-visible="true"]) > .vx-global-scene');
   });
 
   it("leaves custom-photo Home out of world-intro staging", () => {

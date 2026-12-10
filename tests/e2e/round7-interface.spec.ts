@@ -59,16 +59,17 @@ test("settings search opens the section and focuses the setting at the smallest 
 
 // R9 D7 (ui-language-spec §2.11.1 and §2.11.4): the custom background is the
 // full-page layer of every page. It is mounted once outside the page
-// transitions, and the 3D world it covers stays paused and hidden on every page.
-test("a custom background stays on every page over a paused world", async ({ page }) => {
+// transitions, and the 3D world keeps running in front of it unless the user
+// turns the world off over the image.
+test("a custom background stays on every page with the world in front of it", async ({ page }) => {
   await installLauncherFixture(page, { customBackground: "C:\\SyntheticFixture\\background.png" });
   await page.goto("/?next-ui");
   const layer = page.locator("[data-app-background]");
   const scene = page.locator(".vx-global-scene");
   await expect(layer).toHaveAttribute("data-visible", "true");
+  await expect(layer).toHaveAttribute("data-world", "shown");
   await expect(layer.locator("[data-app-background-image]")).toHaveAttribute("style", /background-image: url\(/);
-  await expect(scene).toHaveAttribute("data-paused", "true");
-  await expect(scene).toBeHidden();
+  await expect(scene).toBeVisible();
   const mounted = await layer.elementHandle();
   for (const [name, heading] of [["游戏库", "游戏库"], ["设置", "设置"]] as const) {
     await navigation(page).getByRole("button", { name, exact: true }).click();
@@ -78,9 +79,18 @@ test("a custom background stays on every page over a paused world", async ({ pag
     await expect(layer).toHaveCount(1);
     await expect(layer).toHaveAttribute("data-visible", "true");
     expect(await layer.evaluate((node, original) => node === original, mounted)).toBe(true);
-    await expect(scene).toHaveAttribute("data-paused", "true");
-    await expect(scene).toBeHidden();
+    await expect(scene).toBeVisible();
   }
+});
+
+test("a custom background pauses and hides the world when the world is turned off over it", async ({ page }) => {
+  await installLauncherFixture(page, { customBackground: "C:\\SyntheticFixture\\background.png", backgroundWorld: false });
+  await page.goto("/?next-ui");
+  const layer = page.locator("[data-app-background]");
+  const scene = page.locator(".vx-global-scene");
+  await expect(layer).toHaveAttribute("data-world", "hidden");
+  await expect(scene).toHaveAttribute("data-paused", "true");
+  await expect(scene).toBeHidden();
 });
 
 test("local resource packs can be searched and disabled in a batch", async ({ page }) => {

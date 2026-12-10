@@ -310,6 +310,19 @@ export function AppearanceSettings({ config, onChange, onPersistedPatch, onError
               <small>{t("settings:background.driftDescription")}</small>
             </span>
           </label>
+          <label className="vx-settings-check" data-settings-target="appearance-background-world">
+            <input
+              type="checkbox"
+              aria-label={t("settings:background.world")}
+              checked={config.backgroundWorld !== false}
+              disabled={!config.customBackground}
+              onChange={(event) => onChange({ ...config, backgroundWorld: event.target.checked })}
+            />
+            <span>
+              {t("settings:background.world")}
+              <small>{t("settings:background.worldDescription")}</small>
+            </span>
+          </label>
         </div>
       </section>
 

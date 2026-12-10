@@ -482,7 +482,7 @@ it.each([
   { reducedMotion: true },
   { page: "content" as const },
   { material: "solid" as const },
-  { paused: true },
+  { customBackground: true },
 ])("marks %o ineligible for the cold intro", async (props) => {
   await render(props);
   await frame();

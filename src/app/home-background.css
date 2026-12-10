@@ -1,6 +1,7 @@
 @layer features {
-/* The chosen image sits across all pages below the shell navigation, ambient
-   overlay, and page content while pausing the 3D world scene. */
+/* The chosen image sits across all pages below the 3D world, the shell
+   navigation, ambient overlay, and page content. The world keeps running in
+   front of it unless the user turned the world off over the image. */
 .vx-app-background {
   position: fixed;
   inset: 0;
@@ -54,18 +55,15 @@
       color-mix(in srgb, var(--world-ink) calc(var(--background-dim) * 100%), transparent),
       color-mix(in srgb, var(--world-ink) calc(var(--background-dim) * 100%), transparent));
 }
-/* Hide the paused world scene when a custom background is active so Layer 3
-   does not cover Layer 1 or Layer 2. */
-.vx-app-body:has(> .vx-app-background[data-visible="true"]) > .vx-global-scene {
+/* With the world turned off over the image, hide the paused scene so it does
+   not cover the photo. */
+.vx-app-body:has(> .vx-app-background[data-visible="true"][data-world="hidden"]) > .vx-global-scene {
   opacity: 0;
   visibility: hidden;
 }
-/* The chrome bar is transparent over the world scene by default. Over a photo
-   the utility items and window controls need the same reading surface the
-   solid material already gives them. */
-.vx-app-body:has(> .vx-app-background[data-visible="true"]) .vx-window-chrome__bar {
-  background: var(--surface-bar);
-}
+/* The top bar keeps its frosted glass over a photo: the scrim band above
+   (82% to 52% ink across the bar) already gives its labels a calm backdrop,
+   and the blurred photo colour reading through is what makes it glass. */
 @keyframes vx-home-background-fade-in {
   from { opacity: 0; }
   to { opacity: 1; }

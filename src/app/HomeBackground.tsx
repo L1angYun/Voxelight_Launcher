@@ -29,7 +29,8 @@ interface OutgoingImage {
  */
 export function AppBackground({ onImageShownChange }: {
   page?: NavigationPage;
-  /** Lets the shell pause the covered world scene while this layer is active. */
+  /** Tells the shell an image is shown (no cold intro; the world pauses only
+   *  when the user turned it off over the image). */
   onImageShownChange?: (shown: boolean) => void;
 }) {
   const { bootstrapped, config } = useLauncher();
@@ -141,6 +142,7 @@ export function AppBackground({ onImageShownChange }: {
       data-visible="true"
       data-motion={staticMotion ? "reduced" : "full"}
       data-drift={drift ? "true" : "false"}
+      data-world={config.backgroundWorld === false ? "hidden" : "shown"}
       aria-hidden="true"
       style={{
         "--background-blur-px": String(blurPx),

@@ -79,6 +79,8 @@ export interface Config {
   backgroundBlur: number;
   backgroundDim: number;
   backgroundDrift: boolean;
+  /** Keep the 3D world running over a chosen background image. */
+  backgroundWorld: boolean;
   javaAutoDownload: boolean;
   defaultSkin: DefaultSkinId;
   checkForUpdates: boolean;
@@ -97,7 +99,7 @@ export const appearanceFields = [
   "theme", "language", "effects", "worldScene", "worldMaterial",
   "accentSource", "accentColor", "soundEnabled", "defaultSkin",
   "ambientLightEnabled", "ambientLightIntensity", "backgroundBlur",
-  "backgroundDim", "backgroundDrift",
+  "backgroundDim", "backgroundDrift", "backgroundWorld",
 ] as const satisfies ReadonlyArray<keyof Config>;
 export type AppearancePatch = Partial<Pick<Config, AppearanceField>>;
 
@@ -299,6 +301,7 @@ export const defaults: Config = {
   backgroundBlur: 8,
   backgroundDim: 35,
   backgroundDrift: false,
+  backgroundWorld: true,
   javaAutoDownload: true,
   defaultSkin: "steve",
   checkForUpdates: true,

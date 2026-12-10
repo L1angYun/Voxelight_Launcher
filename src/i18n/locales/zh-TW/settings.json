@@ -240,6 +240,8 @@
     "dim": "背景壓暗",
     "drift": "背景慢漂移",
     "driftDescription": "僅在完整特效且未開啟減弱動態時緩慢移動背景圖片。",
+    "world": "背景圖片上顯示 3D 世界",
+    "worldDescription": "在背景圖片前繼續顯示 3D 世界。",
     "percent": "{{value}}%",
     "blurPixels": "{{value}} px"
   },

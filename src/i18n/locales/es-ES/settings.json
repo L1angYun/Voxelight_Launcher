@@ -241,6 +241,8 @@
     "dim": "Oscurecimiento del fondo",
     "drift": "Desplazamiento lento del fondo",
     "driftDescription": "Desplaza suavemente la imagen de fondo con efectos completos cuando el movimiento reducido está desactivado.",
+    "world": "Mundo sobre la imagen",
+    "worldDescription": "Mantiene el mundo 3D en movimiento delante de la imagen de fondo.",
     "percent": "{{value}}%",
     "blurPixels": "{{value}} px"
   },
