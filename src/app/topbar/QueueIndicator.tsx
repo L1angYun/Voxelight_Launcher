@@ -6,13 +6,21 @@ import { StatusMark } from "../../components/ui/StatusMark";
 import { useMotionTier } from "../../design/useMotionTier";
 import { CompletionFlight } from "../../visual/lattice/CompletionFlight";
 import { LatticeProgress } from "../../visual/lattice/LatticeProgress";
-import type { DownloadTask } from "../../features/downloads/useDownloadTasks";
+import type { DownloadTask, DownloadTasksModel } from "../../features/downloads/useDownloadTasks";
 
-const QueuePopover = lazy(() => import("./QueuePopover").then(module => ({ default: module.QueuePopover })));
+const loadQueuePopover = () => import("./QueuePopover");
+const QueuePopover = lazy(() => loadQueuePopover().then(module => ({ default: module.QueuePopover })));
+// Load the popover chunk when the app is idle, so the first open shows at once
+// instead of after the chunk arrives (about 350 ms on a cold production start).
+if (typeof window !== "undefined") {
+  const idle = (window as Window & { requestIdleCallback?: (cb: () => void, opts?: { timeout?: number }) => number }).requestIdleCallback;
+  if (idle) idle(() => void loadQueuePopover().catch(() => {}), { timeout: 4000 });
+  else window.setTimeout(() => void loadQueuePopover().catch(() => {}), 2000);
+}
 
 export function QueueIndicator({
   activeCount, attentionCount, progress, recentlyCompleted, selected, onOpen, onBrowse, onOpenInstance,
-  flightEnabled, tasks, onLibraryArrival,
+  flightEnabled, tasks, model, onLibraryArrival,
 }: {
   activeCount: number;
   attentionCount: number;
@@ -24,6 +32,7 @@ export function QueueIndicator({
   onOpenInstance: (id: string) => void;
   flightEnabled?: boolean;
   tasks: readonly DownloadTask[];
+  model?: DownloadTasksModel;
   onLibraryArrival?: () => void;
 }) {
   const { t } = useTranslation();
@@ -85,7 +94,7 @@ export function QueueIndicator({
         </span>
     </Button>
     {used ? <Suspense fallback={null}>
-      <QueuePopover anchorRef={anchorRef} id={id} open={open} onOpenChange={setOpen} tasks={tasks}
+      <QueuePopover anchorRef={anchorRef} id={id} open={open} onOpenChange={setOpen} tasks={tasks} model={model}
         onOpenDownloads={onOpen} onBrowse={onBrowse} onOpenInstance={onOpenInstance} />
     </Suspense> : null}
     {tier === "full" && <div className="vx-topbar-flight" hidden={!flightEnabled} aria-hidden="true">

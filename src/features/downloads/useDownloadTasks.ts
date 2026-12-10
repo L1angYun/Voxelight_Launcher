@@ -101,6 +101,24 @@ const activeOrder: Record<string, number> = { running: 0, queued: 1, paused: 2 }
  * ones; this keeps an older in-flight snapshot from briefly showing them too.
  * A row that recorded files is kept, so real history is never hidden.
  */
+/**
+ * Splits tasks into the active list (running, then queued, then paused) and the
+ * history, both newest first. Every view of the tasks uses this one order, so a
+ * snapshot shown before a model loads lists the same rows the model will.
+ */
+export function groupDownloadTasks(tasks: readonly DownloadTask[]): { active: DownloadTask[]; history: DownloadTask[] } {
+  const active: DownloadTask[] = [], history: DownloadTask[] = [];
+  const updated = new Map<string, number>();
+  for (const task of tasks) {
+    (liveStatuses.has(task.status) ? active : history).push(task);
+    updated.set(task.id, Date.parse(task.updatedAt) || 0);
+  }
+  const newest = (a: DownloadTask, b: DownloadTask) => updated.get(b.id)! - updated.get(a.id)!;
+  active.sort((a, b) => (activeOrder[a.status] ?? 3) - (activeOrder[b.status] ?? 3) || newest(a, b));
+  history.sort(newest);
+  return { active, history };
+}
+
 export function visibleDownloadTasks(tasks: DownloadTask[]): DownloadTask[] {
   return tasks.filter(task => !(task.kind === "default-skin" && task.completed === 0 && task.total === 0));
 }
@@ -266,18 +284,7 @@ export function useDownloadTasks(): DownloadTasksModel {
   }, [refresh]);
 
   // This model outlives the Downloads page, so returning to it reuses prepared groups.
-  const { active, history } = useMemo(() => {
-    const active: DownloadTask[] = [], history: DownloadTask[] = [];
-    const updated = new Map<string, number>();
-    for (const task of tasks) {
-      (liveStatuses.has(task.status) ? active : history).push(task);
-      updated.set(task.id, Date.parse(task.updatedAt) || 0);
-    }
-    const newest = (a: DownloadTask, b: DownloadTask) => updated.get(b.id)! - updated.get(a.id)!;
-    active.sort((a, b) => (activeOrder[a.status] ?? 3) - (activeOrder[b.status] ?? 3) || newest(a, b));
-    history.sort(newest);
-    return { active, history };
-  }, [tasks]);
+  const { active, history } = useMemo(() => groupDownloadTasks(tasks), [tasks]);
 
   return {
     tasks, active, history, rates, activeCount: active.length, busyTaskId, bulkBusy,

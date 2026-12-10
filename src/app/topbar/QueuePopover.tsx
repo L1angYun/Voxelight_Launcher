@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { Archive, Box, Coffee, Download, Globe, Package, Pause, Play, X } from "lucide-react";
 import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import { useTranslation } from "react-i18next";
@@ -14,7 +14,7 @@ import { StatusMark } from "../../components/ui/StatusMark";
 import { ICON } from "../../design/icons";
 import { MOTION } from "../../design/motion";
 import { useMotionTier } from "../../design/useMotionTier";
-import { taskActions, useDownloadTasks, type DownloadTask, type DownloadTaskAction } from "../../features/downloads/useDownloadTasks";
+import { groupDownloadTasks, taskActions, useDownloadTasks, type DownloadTask, type DownloadTaskAction, type DownloadTasksModel } from "../../features/downloads/useDownloadTasks";
 import { formatNumber } from "../../i18n/format";
 import { normalizeError } from "../../lib/errors";
 import type { Instance } from "../../lib/launcher";
@@ -53,6 +53,11 @@ function taskTitle(task: DownloadTask, kind: string) {
 
 interface QueuePopoverProps {
   tasks: readonly DownloadTask[];
+  /**
+   * The app's download model. Reading it keeps the popover on the same data as
+   * the top bar from the first frame; without it the popover loads its own copy.
+   */
+  model?: DownloadTasksModel;
   onOpenDownloads: () => void;
   onBrowse: () => void;
   onOpenInstance: (id: string) => void;
@@ -73,25 +78,39 @@ export function QueuePopover({ anchorRef, open, onOpenChange, id, ...props }: Qu
   return layer.popup.portalRoot ? <QueueContents {...props} layer={layer} id={id} /> : null;
 }
 
-function QueueContents({ layer, id, tasks, onOpenDownloads, onBrowse, onOpenInstance }: QueuePopoverProps & {
+type QueueContentsProps = QueuePopoverProps & {
   layer: ReturnType<typeof useLauncherPopover>;
   id: string;
-}) {
+};
+
+function QueueContents(props: QueueContentsProps) {
+  return props.model ? <QueueBody {...props} model={props.model} /> : <QueueWithOwnModel {...props} />;
+}
+
+function QueueWithOwnModel(props: QueueContentsProps) {
+  const model = useDownloadTasks();
+  return <QueueBody {...props} model={model} />;
+}
+
+function QueueBody({ layer, id, tasks, model, onOpenDownloads, onBrowse, onOpenInstance }: QueueContentsProps & { model: DownloadTasksModel }) {
   const { t, i18n } = useTranslation();
   const { data } = useLauncher();
-  const model = useDownloadTasks();
   const openRef = useRef<HTMLButtonElement>(null);
   const [pausing, setPausing] = useState(false);
   const bulkInProgress = useRef(false);
-  const active = model.active ?? tasks.filter(task => ["running", "queued", "paused"].includes(task.status));
-  const history = model.history ?? tasks.filter(task => !active.includes(task));
+  // The indicator already has a snapshot. Use it while this layer subscribes,
+  // grouped and ordered exactly like the model, so the rows shown first are the
+  // rows that stay (a different order swapped the three "done" rows on open and
+  // the popover grew while the old rows faded out).
+  const snapshot = useMemo(() => groupDownloadTasks(tasks), [tasks]);
+  const waiting = model.loading && !model.tasks?.length;
+  const active = waiting ? snapshot.active : model.active ?? snapshot.active;
+  const history = waiting ? snapshot.history : model.history ?? snapshot.history;
   const attention = history.filter(task => task.status === "failed" || task.status === "interrupted");
   const done = history.filter(task => task.status === "completed").slice(0, 3);
-  // The indicator already has a snapshot. Use it while this layer subscribes.
-  const waiting = model.loading && !model.tasks?.length;
-  const currentActive = waiting ? tasks.filter(task => ["running", "queued", "paused"].includes(task.status)) : active;
-  const currentAttention = waiting ? tasks.filter(task => task.status === "failed" || task.status === "interrupted") : attention;
-  const currentDone = waiting ? tasks.filter(task => task.status === "completed").slice(0, 3) : done;
+  const currentActive = active;
+  const currentAttention = attention;
+  const currentDone = done;
   const hasRows = currentActive.length + currentAttention.length + currentDone.length > 0;
   const blocked = model.loading || model.busyTaskId != null || model.bulkBusy || pausing;
   const previous = useRef<Map<string, string>>(new Map(tasks.map(task => [task.id, task.status])));

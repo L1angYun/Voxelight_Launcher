@@ -57,21 +57,21 @@ function model(active: DownloadTask[], history: DownloadTask[], patch: Partial<D
   };
 }
 
-function Harness({ tasks }: { tasks: readonly DownloadTask[] }) {
+function Harness({ tasks, appModel }: { tasks: readonly DownloadTask[]; appModel?: DownloadTasksModel }) {
   const anchorRef = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(true);
   return <>
     <button ref={anchorRef} type="button" data-testid="opener" aria-expanded={open}
       onClick={() => setOpen(current => !current)}>Open queue</button>
-    <QueuePopover anchorRef={anchorRef} id="queue" open={open} onOpenChange={setOpen} tasks={tasks}
+    <QueuePopover anchorRef={anchorRef} id="queue" open={open} onOpenChange={setOpen} tasks={tasks} model={appModel}
       onOpenDownloads={openDownloads} onBrowse={browse} onOpenInstance={openInstance} />
   </>;
 }
 
-async function render(tasks: readonly DownloadTask[]) {
+async function render(tasks: readonly DownloadTask[], appModel?: DownloadTasksModel) {
   const i18n = createLauncherI18n("en-US", "en-US");
   await i18n.initPromise;
-  await act(async () => root.render(<I18nextProvider i18n={i18n}><Harness tasks={tasks} /></I18nextProvider>));
+  await act(async () => root.render(<I18nextProvider i18n={i18n}><Harness tasks={tasks} appModel={appModel} /></I18nextProvider>));
 }
 
 function opener() {
@@ -147,6 +147,36 @@ describe("QueuePopover", () => {
     expect(document.querySelectorAll(".vx-queue-popup__done-row")).toHaveLength(3);
     expect(dialog()!.querySelectorAll(".vx-lattice-progress-host")).toHaveLength(3);
     expect(dialog()!.querySelector(".vx-status-mark[data-state='error']")).not.toBeNull();
+  });
+
+  it("shows the app's newest completed rows from the first frame when given the app's model", async () => {
+    // The popover's own copy would still be loading; the app's model is ready.
+    downloadsState.model = model([], [], { tasks: [], loading: true });
+    const history = [
+      task("new", "completed", { updatedAt: "2026-12-10T09:00:00Z" }),
+      task("mid", "completed", { updatedAt: "2026-12-10T08:00:00Z" }),
+      task("old", "completed", { updatedAt: "2026-12-10T07:00:00Z" }),
+      task("oldest", "completed", { updatedAt: "2026-12-10T06:00:00Z" }),
+    ];
+    await render([...history].reverse(), model([], history));
+
+    const rows = [...document.querySelectorAll(".vx-queue-popup__done-row")].map(row => row.textContent);
+    expect(rows).toEqual([expect.stringContaining("new"), expect.stringContaining("mid"), expect.stringContaining("old")]);
+    expect(dialog()!.textContent).not.toContain("oldest");
+  });
+
+  it("orders the indicator's snapshot like the model while its own copy loads", async () => {
+    downloadsState.model = model([], [], { tasks: [], loading: true });
+    const history = [
+      task("oldest", "completed", { updatedAt: "2026-12-10T06:00:00Z" }),
+      task("old", "completed", { updatedAt: "2026-12-10T07:00:00Z" }),
+      task("mid", "completed", { updatedAt: "2026-12-10T08:00:00Z" }),
+      task("new", "completed", { updatedAt: "2026-12-10T09:00:00Z" }),
+    ];
+    await render(history);
+
+    const rows = [...document.querySelectorAll(".vx-queue-popup__done-row")].map(row => row.textContent);
+    expect(rows).toEqual([expect.stringContaining("new"), expect.stringContaining("mid"), expect.stringContaining("old")]);
   });
 
   it("pauses every running task and leaves queued or paused rows alone", async () => {

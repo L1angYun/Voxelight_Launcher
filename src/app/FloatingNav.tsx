@@ -22,7 +22,7 @@ import { clamp, jellyMatrix, Spring } from "../visual/glass/jelly";
 import { LensTrail } from "../visual/lattice/LensTrail";
 import { MOTION } from "../design/motion";
 import { ICON } from "../design/icons";
-import type { DownloadTask } from "../features/downloads/useDownloadTasks";
+import type { DownloadTask, DownloadTasksModel } from "../features/downloads/useDownloadTasks";
 import type { Instance } from "../lib/launcher";
 import { isLayerPage, type DestinationPage, type NavigationPage } from "./navigation";
 import { SearchTrigger } from "./topbar/SearchTrigger";
@@ -463,6 +463,7 @@ export function FloatingNav({
   onSearch,
   onLibraryArrival,
   flightTasks = NO_TASKS,
+  downloadModel,
   flightEnabled,
 }: {
   page: NavigationPage;
@@ -484,6 +485,8 @@ export function FloatingNav({
   onSearch: () => void;
   onLibraryArrival?: () => void;
   flightTasks?: readonly DownloadTask[];
+  /** The app's download model; the queue popover reads it instead of loading its own copy. */
+  downloadModel?: DownloadTasksModel;
   flightEnabled?: boolean;
 }) {
   const { t } = useTranslation();
@@ -798,7 +801,7 @@ export function FloatingNav({
       {implemented.has("downloads") ? <QueueIndicator activeCount={activeTaskCount} attentionCount={attentionTaskCount}
         progress={taskProgress} recentlyCompleted={recentlyCompleted} selected={page === "downloads"}
         onOpen={() => onNavigate("downloads")} onBrowse={() => onNavigate("discover")} onOpenInstance={onOpenInstance}
-        tasks={flightTasks} flightEnabled={flightEnabled} onLibraryArrival={onLibraryArrival} /> : null}
+        tasks={flightTasks} model={downloadModel} flightEnabled={flightEnabled} onLibraryArrival={onLibraryArrival} /> : null}
       {implemented.has("accounts") ? <AccountChip name={accountName} skinUrl={accountSkinUrl}
         renewalNeeded={accountRenewalNeeded} selected={page === "accounts"} onOpen={() => onNavigate("accounts")} /> : null}
     </>}>

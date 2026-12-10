@@ -45,6 +45,8 @@ export async function installLauncherFixture(
     worldScene?: WorldSceneId;
     worldMaterial?: WorldMaterial;
     stress?: boolean;
+    /** Seeds this many completed download rows (no active tasks). */
+    completedDownloads?: number;
     launchDelay?: number;
     launchProgress?: number[];
     launchStartingMs?: number;
@@ -361,7 +363,11 @@ export async function installLauncherFixture(
         retryable: true,
       },
       ...history,
-    ] : [];
+    ] : Array.from({ length: options.completedDownloads ?? 0 }, (_, index) => ({
+      id: `completed-${index + 1}`, kind: "modpack", target: "Fabulously Optimized", label: "Fabulously Optimized",
+      status: "completed", stage: "complete", completed: 1, total: 1, bytesCompleted: 1048576, bytesTotal: 1048576,
+      createdAt: `2026-12-10T08:0${index}:00Z`, updatedAt: `2026-12-10T08:0${index}:30Z`,
+    } as DownloadTask));
     const calls: { name: string; args?: Record<string, unknown> }[] = [];
     let settingsOperationLocked = options.settingsOperationLocked ?? false;
     let modrinthVersionPage = 0;

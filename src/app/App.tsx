@@ -565,6 +565,7 @@ function AppShellContent() {
           taskProgress={downloadTasks.active?.[0]}
           recentlyCompleted={recentlyCompleted}
           flightTasks={downloadTaskList}
+          downloadModel={downloadTasks}
           flightEnabled={page !== "downloads" && tier === "full" && quietMode === "none" && !scenicActive}
           onLibraryArrival={onLibraryArrival}
           implemented={implementedPages}
