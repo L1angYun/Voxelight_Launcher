@@ -1,4 +1,4 @@
-import { useState, type FocusEvent, type MouseEvent } from "react";
+import { memo, useState, type FocusEvent, type MouseEvent } from "react";
 import { motion } from "motion/react";
 import { useTranslation } from "react-i18next";
 import { Clock3, Play, ScrollText, Square, Timer } from "lucide-react";
@@ -24,7 +24,7 @@ import {
   type LibraryView,
 } from "./useLibraryInstances";
 
-export function InstanceCard({
+export const InstanceCard = memo(function InstanceCard({
   instance,
   view = "grid",
   current = false,
@@ -298,7 +298,7 @@ export function InstanceCard({
   );
 
   return article;
-}
+});
 
 /** The whole PCL version line, then the raw version directory id when it adds anything. */
 function versionTitle(instance: Pick<Instance, "versionId">, line: string): string {

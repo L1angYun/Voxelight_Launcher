@@ -13,6 +13,7 @@ import { setAmbientBackdrop, useColourSnapshot } from "../../design/colourStore"
 import type { EffectsLevel } from "../../lib/launcher";
 import { getLauncherWindow } from "../../lib/window";
 import { useModalPresence } from "../../app/modalPresence";
+import { isThemeTransitionActive, onThemeTransitionSettled } from "../../design/themeTransition";
 import {
   ambientPeakComposite,
   createAmbientController,
@@ -59,15 +60,42 @@ interface AmbientTokens {
   shellHeight: number;
 }
 
-function readAmbientTokens(theme: AmbientTheme): AmbientTokens {
+function sameAmbientTokens(a: AmbientTokens, b: AmbientTokens): boolean {
+  return (
+    a.ink === b.ink &&
+    a.veil === b.veil &&
+    a.layerOpacity === b.layerOpacity &&
+    a.halo === b.halo &&
+    a.shellHeight === b.shellHeight
+  );
+}
+
+function readAmbientTokens(theme: AmbientTheme, previousShellHeight?: number): AmbientTokens {
   const fallback: AmbientTokens = {
     ink: theme === "light" ? "#f3f1eb" : "#07080b",
-    veil: "rgb(0 0 0 / .82)",
+    veil: theme === "light" ? "rgb(0 0 0 / 0)" : "rgb(0 0 0 / .82)",
     layerOpacity: theme === "light" ? 0.85 : 0.9,
     halo: theme === "light" ? "rgb(255 255 255 / .9)" : "rgb(7 8 11 / .85)",
-    shellHeight: 82,
+    shellHeight: previousShellHeight ?? 82,
   };
-  if (typeof document === "undefined" || typeof getComputedStyle !== "function") return fallback;
+  if (typeof document === "undefined") return fallback;
+  // During a View Transition theme switch, calling getComputedStyle() inside
+  // the snapshot callback forces synchronous multi-pass layouts across the
+  // whole page. Use inline root overrides + exact theme defaults instead, and
+  // verify CSS tokens once the transition settles.
+  if (isThemeTransitionActive()) {
+    const inline = document.documentElement.style;
+    const inlineOpacity = Number.parseFloat(inline.getPropertyValue("--ambient-opacity"));
+    const inlineShell = Number.parseFloat(inline.getPropertyValue("--shell-height"));
+    return {
+      ink: inline.getPropertyValue("--world-ink").trim() || fallback.ink,
+      veil: inline.getPropertyValue("--ambient-reading-veil-color").trim() || fallback.veil,
+      layerOpacity: Number.isFinite(inlineOpacity) ? inlineOpacity : fallback.layerOpacity,
+      halo: inline.getPropertyValue("--focus-halo-color").trim() || fallback.halo,
+      shellHeight: Number.isFinite(inlineShell) ? inlineShell : fallback.shellHeight,
+    };
+  }
+  if (typeof getComputedStyle !== "function") return fallback;
   // --shell-height lives on .vx-app, not :root; theme tokens only win once
   // <html> carries `theme`, matching readPeakAlphas.
   const themeMatches = document.documentElement.dataset.theme === theme;
@@ -251,14 +279,26 @@ export function AmbientLayer({
 
     document.addEventListener("visibilitychange", handleVisibility);
     window.addEventListener("resize", handleResize);
+    let cancelSettledSync: (() => void) | null = null;
+    const syncAfterTheme = () => {
+      cancelSettledSync?.();
+      cancelSettledSync = null;
+      if (isThemeTransitionActive()) {
+        cancelSettledSync = onThemeTransitionSettled(syncAfterTheme);
+        return;
+      }
+      setTokens((prev) => {
+        const next = readAmbientTokens(latestRef.current.theme, prev.shellHeight);
+        return sameAmbientTokens(prev, next) ? prev : next;
+      });
+      controller.updateConfig({});
+      notifyAmbientStateChanged();
+    };
     // The appearance provider writes data-theme after this layer's effects ran.
-    // Re-read the ambient tokens once the attribute names the theme.
+    // Re-read the ambient tokens once the attribute names the theme (deferred
+    // past View Transition capture if a wave transition is active).
     const themeObserver = typeof MutationObserver === "function"
-      ? new MutationObserver(() => {
-          setTokens(readAmbientTokens(latestRef.current.theme));
-          controller.updateConfig({});
-          notifyAmbientStateChanged();
-        })
+      ? new MutationObserver(syncAfterTheme)
       : null;
     themeObserver?.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
 
@@ -292,6 +332,7 @@ export function AmbientLayer({
 
     return () => {
       active = false;
+      cancelSettledSync?.();
       themeObserver?.disconnect();
       pageObserver?.disconnect();
       document.removeEventListener("visibilitychange", handleVisibility);
@@ -336,7 +377,10 @@ export function AmbientLayer({
   ]);
 
   useEffect(() => {
-    setTokens(readAmbientTokens(theme));
+    setTokens((prev) => {
+      const next = readAmbientTokens(theme, prev.shellHeight);
+      return sameAmbientTokens(prev, next) ? prev : next;
+    });
   }, [theme]);
 
   // The focus ring is painted over the halo on top of the ambient light. The

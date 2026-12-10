@@ -16,7 +16,8 @@ import { navigationRegistry, type RegistryItem } from "./registry";
 import { cn } from "../lib/utils";
 import { WindowChrome } from "./WindowChrome";
 import { useAppearance } from "./AppearanceProvider";
-import { GlassSurface } from "../visual/glass/GlassSystem";
+import { GlassSurface, prewarmGlassMap } from "../visual/glass/GlassSystem";
+import { SMALL_LENS_MAX_AREA_PX2, lens as lensLevel } from "../visual/glass/levels";
 import { clamp, jellyMatrix, Spring } from "../visual/glass/jelly";
 import { LensTrail } from "../visual/lattice/LensTrail";
 import { MOTION } from "../design/motion";
@@ -202,9 +203,15 @@ function JellyNavigationIndicator({
     };
   }, [activeId, dragging, geometryRef, itemRefs, navRef]);
 
+  const readRectRef = useRef(readRect);
+  readRectRef.current = readRect;
+
+  const lastMeasuredRectRef = useRef<IndicatorRect | null>(null);
+
   const measure = useCallback((snap = false) => {
     const rect = readRect();
     if (!rect) return;
+    lastMeasuredRectRef.current = rect;
     // Only a different selected item earns travel/stretch. Layout and preference
     // updates must also clear velocity left over from an earlier navigation.
     const navigating = measuredActiveId.current !== null && measuredActiveId.current !== activeId;
@@ -259,6 +266,9 @@ function JellyNavigationIndicator({
     measureFrame.current = requestAnimationFrame(settleLayout);
   }, [setSettled, staticMotion]);
 
+  const scheduleMeasureRef = useRef(scheduleMeasure);
+  scheduleMeasureRef.current = scheduleMeasure;
+
   useLayoutEffect(() => {
     const entering = visible && !wasVisible.current;
     wasVisible.current = visible;
@@ -292,20 +302,93 @@ function JellyNavigationIndicator({
     const nav = navRef.current;
     if (!nav || typeof ResizeObserver === "undefined") return;
     // Item labels/counts can move the selected button without resizing the nav.
-    // Filter by its relative rect, so unrelated content reflows do no work.
-    let lastRect = readRect();
+    // Keep the observer stable across activeId/dragging changes so navigation
+    // never disconnects and re-reads all rects synchronously.
+    lastMeasuredRectRef.current = readRectRef.current();
     const observer = new ResizeObserver(() => {
-      const next = readRect();
-      if (!next || sameIndicatorRect(lastRect, next)) return;
-      lastRect = next;
-      scheduleMeasure(true);
+      const next = readRectRef.current();
+      if (!next || sameIndicatorRect(lastMeasuredRectRef.current, next)) return;
+      lastMeasuredRectRef.current = next;
+      scheduleMeasureRef.current(true);
     });
     observer.observe(nav);
     for (const item of itemRefs.current.values()) observer.observe(item);
     return () => {
       observer.disconnect();
     };
-  }, [itemRefs, navRef, readRect, scheduleMeasure]);
+  }, [itemRefs, navRef]);
+
+  useEffect(() => {
+    if (!visible || staticMotion || typeof window === "undefined") return;
+    if (typeof Worker === "undefined" || typeof OffscreenCanvas === "undefined") return;
+    let cancelled = false;
+    let idleHandle: number | null = null;
+    let timeoutHandle: number | null = null;
+    const cancels: Array<() => void> = [];
+
+    const run = () => {
+      idleHandle = null;
+      timeoutHandle = null;
+      if (cancelled || document.hidden) return;
+      const root = document.documentElement.dataset;
+      if (root.effects !== "full" || root.reducedTransparency === "true" || root.highContrast === "true") {
+        return;
+      }
+      const provider = navRef.current?.closest<HTMLElement>(".vx-glass-provider");
+      if (provider && provider.dataset.glassMode !== "full") return;
+      const surface = indicatorRef.current?.querySelector<HTMLElement>(".vx-glass-surface");
+      if (!surface) return;
+
+      // Batch all reads once before dispatching worker prewarm requests.
+      const computed = getComputedStyle(surface);
+      const radius = Number.parseFloat(computed.borderTopLeftRadius) || lensLevel.radiusFallbackPx;
+      const bevel = Number.parseFloat(computed.getPropertyValue("--vx-lens-edge-width")) || lensLevel.edgeWidthPx;
+      const refraction = Number.parseFloat(computed.getPropertyValue("--vx-lens-refraction")) || 0.9;
+      const rawDispersion = Number.parseFloat(computed.getPropertyValue("--vx-lens-dispersion"));
+      const dispersion = Number.isFinite(rawDispersion) ? rawDispersion : lensLevel.dispersion;
+      const sizes = new Map<string, { w: number; h: number }>();
+      for (const item of itemRefs.current.values()) {
+        const w = item.offsetWidth;
+        const h = item.offsetHeight;
+        if (w > 0 && h > 0) sizes.set(`${w}x${h}`, { w, h });
+      }
+      for (const { w, h } of sizes.values()) {
+        cancels.push(
+          prewarmGlassMap({
+            width: w + 6,
+            height: h + 6,
+            radius,
+            bevel,
+            inset: 3,
+            refraction,
+            dispersion,
+            singlePass: !(w * h <= SMALL_LENS_MAX_AREA_PX2),
+          }),
+        );
+      }
+    };
+
+    const w = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout?: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof w.requestIdleCallback === "function") {
+      idleHandle = w.requestIdleCallback(run, { timeout: 1000 });
+    } else {
+      timeoutHandle = window.setTimeout(run, 400);
+    }
+
+    return () => {
+      cancelled = true;
+      if (idleHandle !== null && typeof w.cancelIdleCallback === "function") {
+        w.cancelIdleCallback(idleHandle);
+      }
+      if (timeoutHandle !== null) {
+        window.clearTimeout(timeoutHandle);
+      }
+      for (const cancel of cancels) cancel();
+    };
+  }, [itemRefs, navRef, staticMotion, visible]);
 
   useEffect(() => {
     // Window resizes move items with the layout; snap rather than spring.

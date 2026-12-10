@@ -18,6 +18,7 @@ import { PlayerAvatar } from "../../components/PlayerAvatar";
 import { InstanceIcon } from "../../components/InstanceIcon";
 import { InstanceSwitcher, useInstanceSwitcher } from "../../components/InstanceSwitcher";
 import { AccountPopover } from "../../app/topbar/AccountPopover";
+import { useEverOpened } from "../../components/ui/useEverOpened";
 import { GlassSurface } from "../../visual/glass/GlassSystem";
 import { CreateInstanceDialog } from "../library/CreateInstanceDialog";
 import { LauncherImportDialog } from "../library/LauncherSources";
@@ -112,6 +113,9 @@ export function HomePage({
   const [createOpen, setCreateOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [launcherOpen, setLauncherOpen] = useState(false);
+  const createMounted = useEverOpened(createOpen);
+  const importMounted = useEverOpened(importOpen);
+  const launcherMounted = useEverOpened(launcherOpen);
   const [launchRequested, setLaunchRequested] = useState(false);
   const addGameFolder = useAddGameFolder();
   const [manualAnimation, setManualAnimation] = useState<CharacterAnimation | null>(null);
@@ -742,6 +746,7 @@ export function HomePage({
                 deferMs={returning && tier !== "none" && !staticScene ? MOTION.delay.characterMs : 0}
                 paused={staticScene || (anyRunning && characterResting)}
                 freeze={staticScene}
+                keepWarm
                 animation={currentAnimation}
                 headPointer={anyRunning ? null : headPointer}
                 label={previewLabel}
@@ -775,34 +780,40 @@ export function HomePage({
         onCreate={() => setCreateOpen(true)}
       />
 
-      <CreateInstanceDialog
-        open={createOpen}
-        onOpenChange={setCreateOpen}
-        onInstalled={installed} onDownloads={onDownloads}
-      />
-      <CreateInstanceDialog
-        open={importOpen}
-        onOpenChange={setImportOpen}
-        onInstalled={installed} onDownloads={onDownloads}
-        initialMode="import"
-      />
-      <LauncherImportDialog
-        open={launcherOpen}
-        onOpenChange={setLauncherOpen}
-        configuredFolders={
-          config.gameFolders.length
-            ? config.gameFolders.map((folder) => folder.path)
-            : [config.gameDirectory]
-        }
-        activeFolder={config.gameDirectory}
-        onAddGameFolder={(source) => addGameFolder(source, true)}
-        onImported={async (result) => {
-          await installed(result.instance.versionId, result.instance.id);
-          // With warnings the result view stays open: it is the only place the
-          // skipped links or unsupported loader parts are explained.
-          if (result.warnings.length === 0) setLauncherOpen(false);
-        }}
-      />
+      {createMounted ? (
+        <CreateInstanceDialog
+          open={createOpen}
+          onOpenChange={setCreateOpen}
+          onInstalled={installed} onDownloads={onDownloads}
+        />
+      ) : null}
+      {importMounted ? (
+        <CreateInstanceDialog
+          open={importOpen}
+          onOpenChange={setImportOpen}
+          onInstalled={installed} onDownloads={onDownloads}
+          initialMode="import"
+        />
+      ) : null}
+      {launcherMounted ? (
+        <LauncherImportDialog
+          open={launcherOpen}
+          onOpenChange={setLauncherOpen}
+          configuredFolders={
+            config.gameFolders.length
+              ? config.gameFolders.map((folder) => folder.path)
+              : [config.gameDirectory]
+          }
+          activeFolder={config.gameDirectory}
+          onAddGameFolder={(source) => addGameFolder(source, true)}
+          onImported={async (result) => {
+            await installed(result.instance.versionId, result.instance.id);
+            // With warnings the result view stays open: it is the only place the
+            // skipped links or unsupported loader parts are explained.
+            if (result.warnings.length === 0) setLauncherOpen(false);
+          }}
+        />
+      ) : null}
     </div>
   );
 }

@@ -233,17 +233,20 @@ export function AppearanceProvider({
 
   useLayoutEffect(() => {
     const root = document.documentElement;
-    root.dataset.theme = resolvedTheme;
+    const setData = (key: keyof DOMStringMap, value: string) => {
+      if (root.dataset[key] !== value) root.dataset[key] = value;
+    };
+    setData("theme", resolvedTheme);
     // Do not poison the next boot with the pre-bootstrap fallback: only a theme
     // resolved against the real config is worth remembering.
     if (bootstrapped && resolved) persistResolvedTheme(resolvedTheme);
-    root.dataset.overlayMaterial = OVERLAY_MATERIAL;
-    root.dataset.effects = config.effects;
-    root.dataset.reducedMotion = String(reducedMotion);
-    root.dataset.reducedTransparency = String(reducedTransparency);
-    root.dataset.highContrast = String(highContrast);
-    root.dataset.motionTier = tier;
-    root.dataset.accentSource = config.accentSource;
+    setData("overlayMaterial", OVERLAY_MATERIAL);
+    setData("effects", config.effects);
+    setData("reducedMotion", String(reducedMotion));
+    setData("reducedTransparency", String(reducedTransparency));
+    setData("highContrast", String(highContrast));
+    setData("motionTier", tier);
+    setData("accentSource", config.accentSource);
   }, [bootstrapped, config.accentSource, config.effects, highContrast, reducedMotion, reducedTransparency, resolved, resolvedTheme, tier]);
 
   // The accent tokens go into a constructed `@layer tokens` stylesheet instead
@@ -253,6 +256,7 @@ export function AppearanceProvider({
   // <style data-vx-accent> with the same text.
   const sheetRef = useRef<CSSStyleSheet | null>(null);
   const styleRef = useRef<HTMLStyleElement | null>(null);
+  const lastCssRef = useRef<string | null>(null);
   useLayoutEffect(() => {
     const css = accentTokenStyleText(accentScale);
     lastAccentStyleText = css;
@@ -267,7 +271,10 @@ export function AppearanceProvider({
         sheetRef.current = sheet;
         document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
       }
-      sheetRef.current.replaceSync(css);
+      if (lastCssRef.current !== css) {
+        lastCssRef.current = css;
+        sheetRef.current.replaceSync(css);
+      }
     } else if (typeof document !== "undefined") {
       if (!styleRef.current) {
         const style = document.createElement("style");
@@ -275,7 +282,10 @@ export function AppearanceProvider({
         document.head.append(style);
         styleRef.current = style;
       }
-      styleRef.current.textContent = css;
+      if (lastCssRef.current !== css) {
+        lastCssRef.current = css;
+        styleRef.current.textContent = css;
+      }
     }
   }, [accentScale]);
 

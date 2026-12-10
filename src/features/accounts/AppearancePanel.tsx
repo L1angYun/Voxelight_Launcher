@@ -404,6 +404,7 @@ export function AppearancePanel({
                     model={stageModel}
                     interactive
                     freeze={lite}
+                    keepWarm
                     autoRotate={rotating && autoRotateAvailable}
                     animation={reducedMotion || highContrast ? "none" : animation}
                     lighting={lighting}

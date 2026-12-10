@@ -104,6 +104,13 @@ const DEFAULT_TINT = { dark: "#0e1013", light: "#ffffff" } as const;
 const DEFAULT_PRIMARY_TEXT = { dark: "#efede9", light: "#202328" } as const;
 const DEFAULT_BAR_SECONDARY_TEXT = { dark: "#b6b4b0", light: "#484c52" } as const;
 
+export function hasVisibleCustomBackground(): boolean {
+  return (
+    typeof document !== "undefined" &&
+    Boolean(document.querySelector('.vx-app-background[data-visible="true"]'))
+  );
+}
+
 export function solveSurfaceTint({
   level,
   theme,
@@ -120,8 +127,7 @@ export function solveSurfaceTint({
     textHex ?? (level.name === "bar" ? DEFAULT_BAR_SECONDARY_TEXT[theme] : DEFAULT_PRIMARY_TEXT[theme]),
   );
   const domCustomBg =
-    typeof document !== "undefined" &&
-    Boolean(document.querySelector('.vx-app-background[data-visible="true"]'));
+    customBackgroundActive === undefined ? hasVisibleCustomBackground() : false;
   const range = provider?.(rect) ?? null;
   const customBg = Boolean(customBackgroundActive || range?.customBackgroundActive || domCustomBg);
 

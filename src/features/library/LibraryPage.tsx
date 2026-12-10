@@ -1,4 +1,5 @@
 import {
+  memo,
   useCallback,
   useEffect,
   useId,
@@ -8,6 +9,8 @@ import {
   useState,
   type CSSProperties,
   type KeyboardEvent,
+  type MouseEvent,
+  type RefObject,
 } from "react";
 import { LayoutGroup, usePresence } from "motion/react";
 import { useTranslation } from "react-i18next";
@@ -31,6 +34,7 @@ import { Button, IconButton } from "../../components/ui/Button";
 import { useCardGlowContainer } from "../../components/ui/CardGlow";
 import { useConfirm, type ConfirmOptions } from "../../components/ui/ConfirmDialog";
 import { Dialog } from "../../components/ui/Dialog";
+import { useEverOpened } from "../../components/ui/useEverOpened";
 import { EmptyState } from "../../components/ui/Feedback";
 import { Field } from "../../components/ui/Field";
 import { FluidActionTray } from "../../components/ui/FluidActionTray";
@@ -145,6 +149,89 @@ function LibrarySkeleton() {
   );
 }
 
+interface LibraryCardActions {
+  openDetail: (id: string) => void;
+  launchInstance: (instance: Instance) => void;
+  stop: (id: string) => void;
+  cancelPreparation: () => void;
+  openLogs: (instance: Instance) => void;
+  openFolder: (instance: Instance) => void;
+  hideInstance: (id: string) => void;
+  recycleInstance: (id: string) => void;
+  activateInstance: (instance: Instance, index: number, event: MouseEvent<HTMLButtonElement>) => void;
+  toggleSelected: (id: string, index: number) => void;
+}
+
+const LibraryCardItem = memo(function LibraryCardItem({
+  instance,
+  index,
+  view,
+  current,
+  running,
+  preparing,
+  runningStartedAt,
+  now,
+  checked,
+  selectionMode,
+  crystallizing,
+  layoutOrder,
+  actionsRef,
+}: {
+  instance: Instance;
+  index: number;
+  view: "grid" | "list";
+  current: boolean;
+  running: boolean;
+  preparing: boolean;
+  runningStartedAt?: string;
+  now: number;
+  checked: boolean;
+  selectionMode: boolean;
+  crystallizing: boolean;
+  layoutOrder?: string;
+  actionsRef: RefObject<LibraryCardActions>;
+}) {
+  const onOpen = useCallback(() => actionsRef.current.openDetail(instance.id), [actionsRef, instance.id]);
+  const onLaunch = useCallback(() => actionsRef.current.launchInstance(instance), [actionsRef, instance]);
+  const onStop = useCallback(() => actionsRef.current.stop(instance.id), [actionsRef, instance.id]);
+  const onCancel = useCallback(() => actionsRef.current.cancelPreparation(), [actionsRef]);
+  const onLogs = useCallback(() => actionsRef.current.openLogs(instance), [actionsRef, instance]);
+  const onOpenFolder = useCallback(() => actionsRef.current.openFolder(instance), [actionsRef, instance]);
+  const onHide = useCallback(() => actionsRef.current.hideInstance(instance.id), [actionsRef, instance.id]);
+  const onRecycle = useCallback(() => actionsRef.current.recycleInstance(instance.id), [actionsRef, instance.id]);
+  const onActivate = useCallback(
+    (event: MouseEvent<HTMLButtonElement>) => actionsRef.current.activateInstance(instance, index, event),
+    [actionsRef, index, instance],
+  );
+  const onToggle = useCallback(() => actionsRef.current.toggleSelected(instance.id, index), [actionsRef, index, instance.id]);
+
+  return (
+    <InstanceCard
+      instance={instance}
+      view={view}
+      current={current}
+      running={running}
+      preparing={preparing}
+      runningStartedAt={runningStartedAt}
+      now={now}
+      checked={checked}
+      selectionMode={selectionMode}
+      crystallizing={crystallizing}
+      layoutOrder={layoutOrder}
+      onOpen={onOpen}
+      onLaunch={onLaunch}
+      onStop={onStop}
+      onCancel={onCancel}
+      onLogs={onLogs}
+      onOpenFolder={onOpenFolder}
+      onHide={onHide}
+      onRecycle={onRecycle}
+      onActivate={onActivate}
+      onToggle={onToggle}
+    />
+  );
+});
+
 export function LibraryPage({
   navResetTick = 0,
   onDownloads,
@@ -229,6 +316,14 @@ export function LibraryPage({
   const [renameTarget, setRenameTarget] = useState<LibraryFolderRow | null>(null);
   const [renameValue, setRenameValue] = useState("");
   const [removeTarget, setRemoveTarget] = useState<LibraryFolderRow | null>(null);
+  const hiddenMounted = useEverOpened(hiddenOpen);
+  const createMounted = useEverOpened(createOpen);
+  const importMounted = useEverOpened(importOpen);
+  const launcherMounted = useEverOpened(launcherOpen);
+  const compareMounted = useEverOpened(compareOpen);
+  const addFolderMounted = useEverOpened(addRequest !== null);
+  const renameFolderMounted = useEverOpened(renameTarget !== null);
+  const removeFolderMounted = useEverOpened(removeTarget !== null);
   const [removeCleanup, setRemoveCleanup] = useState(false);
   const [folderBusy, setFolderBusy] = useState(false);
   const [pageNow, setPageNow] = useState(() => Date.now());
@@ -311,10 +406,12 @@ export function LibraryPage({
     const origin = flightOriginRef.current;
     flightOriginRef.current = undefined;
     if (!host || !layer || !origin || tier !== "full") return;
-    const shift = drawer.getBoundingClientRect().right - host.getBoundingClientRect().right;
+    const drawerBounds = drawer.getBoundingClientRect();
+    const hostBounds = host.getBoundingClientRect();
+    const shift = drawerBounds.right - hostBounds.right;
     const target = readDrawerIdentity(drawer.querySelector<HTMLElement>(".vx-detail-header__identity"), "header",
       ({ x, y, width, height }) => ({ x: x - shift, y, width, height }));
-    if (target) flightRef.current = flyDrawerIdentity(host, origin, target, "open", layer, clearFlight);
+    if (target) flightRef.current = flyDrawerIdentity(host, origin, target, "open", layer, clearFlight, hostBounds);
   }, [clearFlight, tier]);
 
   const finishPageExit = useCallback(() => {
@@ -793,27 +890,30 @@ export function LibraryPage({
     { key: "lastPlayed", label: t("library:compare.fields.lastPlayed") },
     { key: "memory", label: t("library:compare.fields.memory") },
   ], [t]);
-  const compareColumns = useMemo<CompareInstanceColumn[]>(() => model.folderInstances.map((instance) => {
-    const memory = instance.memoryMode === "auto"
-      ? t("library:compare.memoryAuto")
-      : instance.maxMemoryMb
-        ? `${instance.maxMemoryMb} MB`
-        : t("library:compare.memoryInherit");
-    return {
-      id: instance.id,
-      name: instance.name,
-      icon: <InstanceIcon instance={instance} />,
-      values: {
-        version: `${baseGameVersion(instance)} ${loaderText(instance, t)}`,
-        loader: loaderText(instance, t),
-        playtime: formatPlaytime(instance.totalPlayTime, t),
-        lastPlayed: instance.lastPlayed
-          ? formatDate(instance.lastPlayed, i18n.language)
-          : t("library:compare.neverPlayed"),
-        memory,
-      },
-    };
-  }), [i18n.language, model.folderInstances, t]);
+  const compareColumns = useMemo<CompareInstanceColumn[]>(() => {
+    if (!compareOpen) return [];
+    return model.folderInstances.map((instance) => {
+      const memory = instance.memoryMode === "auto"
+        ? t("library:compare.memoryAuto")
+        : instance.maxMemoryMb
+          ? `${instance.maxMemoryMb} MB`
+          : t("library:compare.memoryInherit");
+      return {
+        id: instance.id,
+        name: instance.name,
+        icon: <InstanceIcon instance={instance} />,
+        values: {
+          version: `${baseGameVersion(instance)} ${loaderText(instance, t)}`,
+          loader: loaderText(instance, t),
+          playtime: formatPlaytime(instance.totalPlayTime, t),
+          lastPlayed: instance.lastPlayed
+            ? formatDate(instance.lastPlayed, i18n.language)
+            : t("library:compare.neverPlayed"),
+          memory,
+        },
+      };
+    });
+  }, [compareOpen, i18n.language, model.folderInstances, t]);
 
   const summary = t("library:summary", {
     folder: model.folders.find((folder) => folder.current)?.name
@@ -833,57 +933,65 @@ export function LibraryPage({
     </MenuButton>
   );
 
+  const cardActionsRef = useRef<LibraryCardActions>(null!);
+  cardActionsRef.current = {
+    openDetail: (id) => openDetail(id),
+    launchInstance: (instance) => { void launchInstance(instance); },
+    stop: (id) => { void stop(id); },
+    cancelPreparation: () => { void cancelPreparation(); },
+    openLogs: (instance) => openInstanceAtTab(instance, "logs"),
+    openFolder: (instance) => { void model.openFolder(instance.gameFolder || config.gameDirectory); },
+    hideInstance: (id) => {
+      void afterBatchAction(async () => {
+        const result = await run("instance.hide", async () => {
+          await command("remove_instance", { instanceId: id });
+          return true;
+        });
+        return result === true;
+      });
+    },
+    recycleInstance: (id) => {
+      const options: ConfirmOptions = {
+        title: t("library:recycleTitle", { count: 1 }),
+        message: t("library:deleteRecycleHint"),
+        confirmLabel: t("library:recycle"),
+        cancelLabel: t("common:actions.cancel"),
+        tone: "danger",
+      };
+      void confirm(options.message, options).then((allowed) => {
+        if (!allowed) return;
+        void afterBatchAction(async () => {
+          const result = await run("instance.delete", async () => {
+            await command("delete_instance", { instanceId: id, confirmed: true, permanent: false });
+            return true;
+          });
+          return result === true;
+        });
+      });
+    },
+    activateInstance,
+    toggleSelected: (id, index) => model.toggleSelected(id, index),
+  };
+
   const cardNode = (instance: Instance) => {
     const index = visibleIds.indexOf(instance.id);
     const runningGame = running.find((game) => game.instanceId === instance.id);
     return (
-      <InstanceCard
+      <LibraryCardItem
         key={instance.id}
         instance={instance}
+        index={index}
         view={model.view}
         current={instance.id === activeInstance?.id}
         running={Boolean(runningGame)}
         preparing={preparing && preparingInstanceId.current === instance.id}
         runningStartedAt={runningGame?.startedAt}
-        now={pageNow}
+        now={runningGame ? pageNow : 0}
         checked={model.selectedIds.has(instance.id)}
         selectionMode={model.selectionMode}
         crystallizing={overtureCurrent?.kind === "instance-installed" && overtureCurrent.targetId === instance.id}
         layoutOrder={tier === "full" && model.visibleInstances.length <= 40 ? `${model.sort}:${model.view}:${model.groupBy}` : undefined}
-        onOpen={() => openDetail(instance.id)}
-        onLaunch={() => void launchInstance(instance)}
-        onStop={() => void stop(instance.id)}
-        onCancel={() => void cancelPreparation()}
-        onLogs={() => openInstanceAtTab(instance, "logs")}
-        onOpenFolder={() => void model.openFolder(instance.gameFolder || config.gameDirectory)}
-        onHide={() => void afterBatchAction(async () => {
-          const result = await run("instance.hide", async () => {
-            await command("remove_instance", { instanceId: instance.id });
-            return true;
-          });
-          return result === true;
-        })}
-        onRecycle={() => {
-          const options: ConfirmOptions = {
-            title: t("library:recycleTitle", { count: 1 }),
-            message: t("library:deleteRecycleHint"),
-            confirmLabel: t("library:recycle"),
-            cancelLabel: t("common:actions.cancel"),
-            tone: "danger",
-          };
-          void confirm(options.message, options).then((allowed) => {
-            if (!allowed) return;
-            void afterBatchAction(async () => {
-              const result = await run("instance.delete", async () => {
-                await command("delete_instance", { instanceId: instance.id, confirmed: true, permanent: false });
-                return true;
-              });
-              return result === true;
-            });
-          });
-        }}
-        onActivate={(event) => activateInstance(instance, index, event)}
-        onToggle={() => model.toggleSelected(instance.id, index)}
+        actionsRef={cardActionsRef}
       />
     );
   };
@@ -1199,184 +1307,200 @@ export function LibraryPage({
             ) : null}
           </div>
         </Workspace>
-        <Dialog
-          open={hiddenOpen}
-          onOpenChange={setHiddenOpen}
-          title={t("library:hiddenInstancesTitle")}
-          description={t("library:hiddenInstancesDescription")}
-          footer={<Button variant="ghost" onClick={() => setHiddenOpen(false)}>{t("common:actions.close")}</Button>}
-        >
-          {hiddenError ? <Notice tone="danger" live="off">{hiddenError}</Notice> : null}
-          {hiddenInstances.length ? (
-            <ul className="vx-hidden-instances">
-              {hiddenInstances.map((instance) => (
-                <li key={instance.id}>
-                  <span>
-                    <strong>{instance.name}</strong>
-                    <small>{instance.versionId}</small>
-                  </span>
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    icon={<RotateCcw size={ICON.sm} />}
-                    onClick={() => void restoreHidden(instance)}
-                  >
-                    {t("library:restoreInstance")}
-                  </Button>
-                </li>
-              ))}
-            </ul>
-          ) : <p>{t("library:noHiddenInstances")}</p>}
-        </Dialog>
-        <CreateInstanceDialog
-          open={createOpen}
-          onOpenChange={setCreateOpen}
-          onInstalled={installed}
-          onDownloads={onDownloads}
-        />
-        <CreateInstanceDialog
-          open={importOpen}
-          onOpenChange={setImportOpen}
-          onInstalled={installed}
-          onDownloads={onDownloads}
-          initialMode="import"
-          onImportFromLauncher={() => {
-            setImportOpen(false);
-            setLauncherSource(null);
-            setPendingImport(null);
-            setLauncherOpen(true);
-          }}
-        />
-        <LauncherImportDialog
-          open={launcherOpen}
-          onOpenChange={closeLauncher}
-          initialSource={launcherSource}
-          autoPick={!launcherSource}
-          configuredFolders={
-            config.gameFolders.length ? config.gameFolders.map((folder) => folder.path) : [config.gameDirectory]
-          }
-          activeFolder={config.gameDirectory}
-          onAddGameFolder={addGameFolder}
-          onImported={imported}
-        />
-        <InstanceCompareSheet
-          open={compareOpen}
-          onOpenChange={setCompareOpen}
-          title={t("library:compare.title")}
-          description={t("library:compare.description")}
-          selectHint={t("library:compare.selectHint")}
-          closeLabel={t("common:actions.close")}
-          pinBaselineLabel={t("library:compare.pinBaseline")}
-          baselineLabel={t("library:compare.baseline")}
-          differsLabel={t("library:compare.differs")}
-          instances={compareColumns}
-          fields={compareFields}
-          initialSelection={compareIds}
-        />
-        <Dialog
-          open={addRequest !== null}
-          onOpenChange={(open) => { if (!open && !folderBusy) setAddRequest(null); }}
-          title={addRequest?.mode === "new" ? t("library:folderName.newTitle") : t("library:folderName.existingTitle")}
-          description={t("library:folderName.description")}
-          closeLabel={t("common:a11y.closeDialog")}
-          footer={
-            <>
-              <Button variant="ghost" disabled={folderBusy} onClick={() => setAddRequest(null)}>
-                {t("common:actions.cancel")}
-              </Button>
-              <Button
-                variant="primary"
-                disabled={folderBusy || !folderName.trim()}
-                onClick={() => void submitAddFolder()}
-              >
-                {t("library:folderName.add")}
-              </Button>
-            </>
-          }
-        >
-          <Field label={t("library:folderName.label")} htmlFor="vx-library-folder-name">
-            <input
-              id="vx-library-folder-name"
-              value={folderName}
-              placeholder={folderNamePlaceholder}
-              maxLength={60}
-              onChange={(event) => setFolderName(event.target.value)}
-              onKeyDown={(event) => { if (event.key === "Enter") void submitAddFolder(); }}
-            />
-          </Field>
-          <p className="vx-library-dialog-path" title={addRequest?.path}>{addRequest?.path}</p>
-        </Dialog>
-        <Dialog
-          open={renameTarget !== null}
-          onOpenChange={(open) => { if (!open && !folderBusy) setRenameTarget(null); }}
-          title={t("library:renameFolder.title")}
-          description={t("library:renameFolder.description")}
-          closeLabel={t("common:a11y.closeDialog")}
-          footer={
-            <>
-              <Button variant="ghost" disabled={folderBusy} onClick={() => setRenameTarget(null)}>
-                {t("common:actions.cancel")}
-              </Button>
-              <Button
-                variant="primary"
-                disabled={folderBusy || !renameValue.trim()}
-                onClick={() => void submitRename()}
-              >
-                {t("library:renameFolder.save")}
-              </Button>
-            </>
-          }
-        >
-          <Field label={t("library:renameFolder.label")} htmlFor="vx-library-rename">
-            <input
-              id="vx-library-rename"
-              value={renameValue}
-              maxLength={60}
-              onChange={(event) => setRenameValue(event.target.value)}
-              onKeyDown={(event) => { if (event.key === "Enter") void submitRename(); }}
-            />
-          </Field>
-          <p className="vx-library-dialog-path" title={renameTarget?.path}>{renameTarget?.path}</p>
-        </Dialog>
-        <Dialog
-          open={removeTarget !== null}
-          onOpenChange={(open) => { if (!open && !folderBusy) setRemoveTarget(null); }}
-          title={t("library:removeFolder.title", { name: removeTarget?.name ?? "" })}
-          description={t("library:removeFolder.body")}
-          closeLabel={t("common:a11y.closeDialog")}
-          footer={
-            <>
-              <Button variant="ghost" disabled={folderBusy} onClick={() => setRemoveTarget(null)}>
-                {t("common:actions.cancel")}
-              </Button>
-              <Button variant="primary" tone="danger" loading={folderBusy} onClick={() => void submitRemove()}>
-                {t("library:removeFolder.remove")}
-              </Button>
-            </>
-          }
-        >
-          <fieldset className="vx-library-remove-choice">
-            <legend>{t("library:removeFolder.also")}</legend>
-            <label>
+        {hiddenMounted ? (
+          <Dialog
+            open={hiddenOpen}
+            onOpenChange={setHiddenOpen}
+            title={t("library:hiddenInstancesTitle")}
+            description={t("library:hiddenInstancesDescription")}
+            footer={<Button variant="ghost" onClick={() => setHiddenOpen(false)}>{t("common:actions.close")}</Button>}
+          >
+            {hiddenError ? <Notice tone="danger" live="off">{hiddenError}</Notice> : null}
+            {hiddenInstances.length ? (
+              <ul className="vx-hidden-instances">
+                {hiddenInstances.map((instance) => (
+                  <li key={instance.id}>
+                    <span>
+                      <strong>{instance.name}</strong>
+                      <small>{instance.versionId}</small>
+                    </span>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      icon={<RotateCcw size={ICON.sm} />}
+                      onClick={() => void restoreHidden(instance)}
+                    >
+                      {t("library:restoreInstance")}
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            ) : <p>{t("library:noHiddenInstances")}</p>}
+          </Dialog>
+        ) : null}
+        {createMounted ? (
+          <CreateInstanceDialog
+            open={createOpen}
+            onOpenChange={setCreateOpen}
+            onInstalled={installed}
+            onDownloads={onDownloads}
+          />
+        ) : null}
+        {importMounted ? (
+          <CreateInstanceDialog
+            open={importOpen}
+            onOpenChange={setImportOpen}
+            onInstalled={installed}
+            onDownloads={onDownloads}
+            initialMode="import"
+            onImportFromLauncher={() => {
+              setImportOpen(false);
+              setLauncherSource(null);
+              setPendingImport(null);
+              setLauncherOpen(true);
+            }}
+          />
+        ) : null}
+        {launcherMounted ? (
+          <LauncherImportDialog
+            open={launcherOpen}
+            onOpenChange={closeLauncher}
+            initialSource={launcherSource}
+            autoPick={!launcherSource}
+            configuredFolders={
+              config.gameFolders.length ? config.gameFolders.map((folder) => folder.path) : [config.gameDirectory]
+            }
+            activeFolder={config.gameDirectory}
+            onAddGameFolder={addGameFolder}
+            onImported={imported}
+          />
+        ) : null}
+        {compareMounted ? (
+          <InstanceCompareSheet
+            open={compareOpen}
+            onOpenChange={setCompareOpen}
+            title={t("library:compare.title")}
+            description={t("library:compare.description")}
+            selectHint={t("library:compare.selectHint")}
+            closeLabel={t("common:actions.close")}
+            pinBaselineLabel={t("library:compare.pinBaseline")}
+            baselineLabel={t("library:compare.baseline")}
+            differsLabel={t("library:compare.differs")}
+            instances={compareColumns}
+            fields={compareFields}
+            initialSelection={compareIds}
+          />
+        ) : null}
+        {addFolderMounted ? (
+          <Dialog
+            open={addRequest !== null}
+            onOpenChange={(open) => { if (!open && !folderBusy) setAddRequest(null); }}
+            title={addRequest?.mode === "new" ? t("library:folderName.newTitle") : t("library:folderName.existingTitle")}
+            description={t("library:folderName.description")}
+            closeLabel={t("common:a11y.closeDialog")}
+            footer={
+              <>
+                <Button variant="ghost" disabled={folderBusy} onClick={() => setAddRequest(null)}>
+                  {t("common:actions.cancel")}
+                </Button>
+                <Button
+                  variant="primary"
+                  disabled={folderBusy || !folderName.trim()}
+                  onClick={() => void submitAddFolder()}
+                >
+                  {t("library:folderName.add")}
+                </Button>
+              </>
+            }
+          >
+            <Field label={t("library:folderName.label")} htmlFor="vx-library-folder-name">
               <input
-                type="radio"
-                name="vx-library-remove-settings"
-                checked={!removeCleanup}
-                onChange={() => setRemoveCleanup(false)}
+                id="vx-library-folder-name"
+                value={folderName}
+                placeholder={folderNamePlaceholder}
+                maxLength={60}
+                onChange={(event) => setFolderName(event.target.value)}
+                onKeyDown={(event) => { if (event.key === "Enter") void submitAddFolder(); }}
               />
-              <span>{t("library:removeFolder.keep")}</span>
-            </label>
-            <label>
+            </Field>
+            <p className="vx-library-dialog-path" title={addRequest?.path}>{addRequest?.path}</p>
+          </Dialog>
+        ) : null}
+        {renameFolderMounted ? (
+          <Dialog
+            open={renameTarget !== null}
+            onOpenChange={(open) => { if (!open && !folderBusy) setRenameTarget(null); }}
+            title={t("library:renameFolder.title")}
+            description={t("library:renameFolder.description")}
+            closeLabel={t("common:a11y.closeDialog")}
+            footer={
+              <>
+                <Button variant="ghost" disabled={folderBusy} onClick={() => setRenameTarget(null)}>
+                  {t("common:actions.cancel")}
+                </Button>
+                <Button
+                  variant="primary"
+                  disabled={folderBusy || !renameValue.trim()}
+                  onClick={() => void submitRename()}
+                >
+                  {t("library:renameFolder.save")}
+                </Button>
+              </>
+            }
+          >
+            <Field label={t("library:renameFolder.label")} htmlFor="vx-library-rename">
               <input
-                type="radio"
-                name="vx-library-remove-settings"
-                checked={removeCleanup}
-                onChange={() => setRemoveCleanup(true)}
+                id="vx-library-rename"
+                value={renameValue}
+                maxLength={60}
+                onChange={(event) => setRenameValue(event.target.value)}
+                onKeyDown={(event) => { if (event.key === "Enter") void submitRename(); }}
               />
-              <span>{t("library:removeFolder.removeSettings")}</span>
-            </label>
-          </fieldset>
-        </Dialog>
+            </Field>
+            <p className="vx-library-dialog-path" title={renameTarget?.path}>{renameTarget?.path}</p>
+          </Dialog>
+        ) : null}
+        {removeFolderMounted ? (
+          <Dialog
+            open={removeTarget !== null}
+            onOpenChange={(open) => { if (!open && !folderBusy) setRemoveTarget(null); }}
+            title={t("library:removeFolder.title", { name: removeTarget?.name ?? "" })}
+            description={t("library:removeFolder.body")}
+            closeLabel={t("common:a11y.closeDialog")}
+            footer={
+              <>
+                <Button variant="ghost" disabled={folderBusy} onClick={() => setRemoveTarget(null)}>
+                  {t("common:actions.cancel")}
+                </Button>
+                <Button variant="primary" tone="danger" loading={folderBusy} onClick={() => void submitRemove()}>
+                  {t("library:removeFolder.remove")}
+                </Button>
+              </>
+            }
+          >
+            <fieldset className="vx-library-remove-choice">
+              <legend>{t("library:removeFolder.also")}</legend>
+              <label>
+                <input
+                  type="radio"
+                  name="vx-library-remove-settings"
+                  checked={!removeCleanup}
+                  onChange={() => setRemoveCleanup(false)}
+                />
+                <span>{t("library:removeFolder.keep")}</span>
+              </label>
+              <label>
+                <input
+                  type="radio"
+                  name="vx-library-remove-settings"
+                  checked={removeCleanup}
+                  onChange={() => setRemoveCleanup(true)}
+                />
+                <span>{t("library:removeFolder.removeSettings")}</span>
+              </label>
+            </fieldset>
+          </Dialog>
+        ) : null}
       </PageShell>
       <InstanceDetailDrawer
         open={isDrawerActive && present}

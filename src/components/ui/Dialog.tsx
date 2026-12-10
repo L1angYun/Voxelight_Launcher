@@ -82,10 +82,13 @@ export function Dialog({
     preferred.focus();
   }, []);
 
+  const wasOpenRef = useRef(false);
+
   useEffect(() => {
     const dialog = ref.current;
     if (!dialog) return;
     if (open && !dialog.open) {
+      wasOpenRef.current = true;
       previousFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       if (typeof dialog.showModal === "function") dialog.showModal();
       else dialog.setAttribute("open", "");
@@ -95,6 +98,7 @@ export function Dialog({
       return;
     }
     if (!open && dialog.open) {
+      wasOpenRef.current = false;
       if (typeof dialog.close === "function") dialog.close();
       else {
         dialog.removeAttribute("open");
@@ -108,7 +112,8 @@ export function Dialog({
   useEffect(() => {
     const dialog = ref.current;
     return () => {
-      if (dialog) {
+      if (dialog && (wasOpenRef.current || dialog.open)) {
+        wasOpenRef.current = false;
         setDialogPresence(dialog, false, true);
         notifyDialogLayer(dialog, false);
       }

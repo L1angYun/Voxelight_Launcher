@@ -1,4 +1,4 @@
-import { useCallback, useId, useLayoutEffect, useRef, useState, type AriaAttributes, type CSSProperties, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type AriaAttributes, type CSSProperties, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { Check, ChevronDown } from "lucide-react";
 import { useAppearance } from "../../app/AppearanceProvider";
@@ -268,23 +268,24 @@ export function AnchoredListbox({ value, onChange, onOpenChange, options, disabl
   const triggerIconNode = triggerIcon ?? selected?.icon;
   const triggerMetaText = triggerLabel ? undefined : (showSelectedMetadata ? selected?.metadata : undefined);
   const triggerMetaTitle = triggerLabel ? undefined : (showSelectedMetadata ? selected?.metadataTitle ?? selected?.metadata : undefined);
-  useLayoutEffect(() => {
-    const measure = () => {
-      const valueEl = triggerValueRef.current;
-      const metaEl = triggerMetaRef.current;
-      setValueTruncated(Boolean(valueEl && valueEl.scrollWidth > valueEl.clientWidth));
-      setMetaTruncated(Boolean(metaEl && metaEl.scrollWidth > metaEl.clientWidth));
-    };
-    measure();
-    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
+  const measureTriggerTruncation = useCallback(() => {
+    if (triggerRef.current?.closest("dialog:not([open])")) return;
+    const valueEl = triggerValueRef.current;
+    const metaEl = triggerMetaRef.current;
+    setValueTruncated(Boolean(valueEl && valueEl.scrollWidth > valueEl.clientWidth));
+    setMetaTruncated(Boolean(metaEl && metaEl.scrollWidth > metaEl.clientWidth));
+  }, []);
+  useEffect(() => {
+    measureTriggerTruncation();
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measureTriggerTruncation);
     if (triggerValueRef.current) observer?.observe(triggerValueRef.current);
     if (triggerMetaRef.current) observer?.observe(triggerMetaRef.current);
-    window.addEventListener("resize", measure);
+    window.addEventListener("resize", measureTriggerTruncation);
     return () => {
       observer?.disconnect();
-      window.removeEventListener("resize", measure);
+      window.removeEventListener("resize", measureTriggerTruncation);
     };
-  }, [triggerLabelText, triggerMetaText]);
+  }, [measureTriggerTruncation, triggerLabelText, triggerMetaText]);
   const active = enabled.includes(activeIndex) ? activeIndex : enabled.find((index) => index >= activeIndex) ?? enabled.at(-1) ?? -1;
   function openAt(index: number) {
     if (unavailable) return;
@@ -341,7 +342,8 @@ export function AnchoredListbox({ value, onChange, onOpenChange, options, disabl
     aria-expanded={open} aria-controls={open ? listId : undefined} aria-activedescendant={open && active >= 0 ? `${listId}-${active}` : undefined}
     aria-required={required || aria["aria-required"]} disabled={unavailable}
     onClick={(event) => openRef.current ? close(event.detail > 0) : openAt(selectedIndex)} onKeyDown={onKeyDown}
-    onPointerEnter={() => popup.prewarm()} onFocus={() => popup.prewarm()}
+    onPointerEnter={() => { measureTriggerTruncation(); popup.prewarm(); }}
+    onFocus={() => { measureTriggerTruncation(); popup.prewarm(); }}
     onBlur={(event) => { if (openRef.current && !popupRef.current?.contains(event.relatedTarget as Node | null)) close(); }}>
     {triggerIconNode}<span className="vx-select__text" id={valueId}>
       <span ref={triggerValueRef} className="vx-select__value" aria-hidden={describedSelection ? true : undefined}

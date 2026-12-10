@@ -1,11 +1,14 @@
 import { useOverlayGlass } from "../../visual/glass/glassContext";
+import { solveSurfaceTint } from "../../visual/glass/contrastTint";
 import { sheet } from "../../visual/glass/levels";
+import { setOverlayPresence } from "../../app/modalPresence";
 import {
   startTransition,
   useCallback,
   useEffect,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -178,6 +181,20 @@ export function InstanceDetailDrawer({
   // stage may only disappear after the drawer's own 80 ms exit transition has
   // ended (or its fallback fired), never on the page's exit clock alone.
   const [, holdStageUntilExit] = usePresence();
+  useLayoutEffect(() => {
+    const drawer = drawerRef.current;
+    if (!mounted || !drawer) return;
+    return () => {
+      setOverlayPresence(drawer, false, true);
+    };
+  }, [mounted]);
+
+  useLayoutEffect(() => {
+    const drawer = drawerRef.current;
+    if (!mounted || !drawer) return;
+    setOverlayPresence(drawer, open);
+  }, [mounted, open]);
+
   // Opening mounts at once. Closing keeps the drawer until its own exit
   // transition has finished, so it leaves the screen instead of popping away.
   useLayoutEffect(() => {
@@ -192,6 +209,7 @@ export function InstanceDetailDrawer({
     }
     const drawer = drawerRef.current;
     let finished = false;
+    let raf = 0;
     const finish = () => {
       if (finished) return;
       finished = true;
@@ -202,22 +220,27 @@ export function InstanceDetailDrawer({
       if (event.propertyName === "transform" || event.propertyName === "opacity") finish();
     };
     drawer?.addEventListener("transitionend", onTransitionEnd);
-    // Reading the animations flushes the closing style now, so the exit
-    // transition starts in this frame rather than whenever a busy incoming page
-    // lets the next style pass run. Its own `finished` then ends the drawer:
-    // the fallback timer below must never cut a transition that started late.
-    const running = typeof drawer?.getAnimations === "function"
-      ? drawer.getAnimations().filter((animation) => animation.playState !== "finished")
-      : [];
-    if (running.length > 0) {
-      void Promise.all(running.map((animation) => animation.finished)).then(finish, finish);
+    const baseDelay = MOTION.duration.exit * 1000 + EXIT_FALLBACK_EXTRA_MS;
+    let timer = window.setTimeout(finish, baseDelay);
+    const checkAnimations = () => {
+      if (finished) return;
+      const running = typeof drawer?.getAnimations === "function"
+        ? drawer.getAnimations().filter((animation) => animation.playState !== "finished")
+        : [];
+      if (running.length > 0) {
+        window.clearTimeout(timer);
+        timer = window.setTimeout(finish, baseDelay + EXIT_LATE_START_MS);
+        void Promise.all(running.map((animation) => animation.finished)).then(finish, finish);
+      }
+    };
+    if (typeof requestAnimationFrame === "function") {
+      raf = requestAnimationFrame(checkAnimations);
+    } else {
+      checkAnimations();
     }
-    const timer = window.setTimeout(
-      finish,
-      MOTION.duration.exit * 1000 + EXIT_FALLBACK_EXTRA_MS + (running.length > 0 ? EXIT_LATE_START_MS : 0),
-    );
     return () => {
       finished = true;
+      if (raf) cancelAnimationFrame(raf);
       drawer?.removeEventListener("transitionend", onTransitionEnd);
       window.clearTimeout(timer);
     };
@@ -309,9 +332,12 @@ export function InstanceDetailDrawer({
     prevInstanceIdRef.current = instance.id;
 
     if (firstOpen) {
-      if (scrollRef.current) scrollRef.current.scrollTop = 0;
+      // Batch all geometry reads before DOM writes (scrollTop reset & focus).
       if (drawerRef.current) onIdentityReady(drawerRef.current);
       const heading = document.getElementById(titleId);
+      if (scrollRef.current && scrollRef.current.scrollTop !== 0) {
+        scrollRef.current.scrollTop = 0;
+      }
       (heading ?? drawerRef.current)?.focus({ preventScroll: true });
       // A fresh drawer fades its content in as the panel mounts; a reversed
       // closing drawer keeps its panel, so it plays the same swap as a switch.
@@ -409,6 +435,19 @@ export function InstanceDetailDrawer({
     return () => document.removeEventListener("keydown", onDocumentKeyDown);
   }, [open, processKeyDown]);
 
+  const initialSheetTint = useMemo(() => {
+    if (!mounted || !activeInstance || typeof window === "undefined") return undefined;
+    const theme = document.documentElement.dataset.theme === "light" ? "light" : "dark";
+    const vw = Math.max(1, window.innerWidth || 1280);
+    const vh = Math.max(1, window.innerHeight || 720);
+    const width = Math.min(vw, Math.max(760, Math.min(1080, vw * 0.72)));
+    return solveSurfaceTint({
+      level: sheet,
+      theme,
+      rect: { x: vw - width, y: 82, width, height: Math.max(1, vh - 82) },
+    }).alpha.toFixed(3);
+  }, [activeInstance, mounted]);
+
   if (!mounted || !activeInstance) {
     return <span ref={anchorRef} hidden aria-hidden="true" />;
   }
@@ -461,6 +500,7 @@ export function InstanceDetailDrawer({
           aria-labelledby={titleId}
           className="vx-detail-drawer"
           style={{
+            "--vx-glass-tint": initialSheetTint,
             "--vx-sheet-min-tint": Math.min(sheet.tint.dark[0], sheet.tint.light[0]),
             "--vx-sheet-blur": sheet.blur,
             "--vx-sheet-radius": sheet.radius,

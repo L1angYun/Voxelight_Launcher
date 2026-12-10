@@ -11,6 +11,7 @@
 
 import type { AmbientPalette } from "../../design/ambientPresets";
 import { COLOUR_BLEND_MS } from "../../design/colourStore";
+import { isThemeTransitionActive } from "../../design/themeTransition";
 import {
   mixOklab,
   mixOklch,
@@ -199,7 +200,20 @@ export function readPeakAlphas(
   theme: AmbientTheme,
 ): readonly [number, number, number, number] {
   const defaults = PEAK_ALPHA[theme];
-  if (typeof document === "undefined" || typeof getComputedStyle !== "function") {
+  if (typeof document === "undefined") {
+    return defaults;
+  }
+  if (isThemeTransitionActive()) {
+    const inline = document.documentElement.style;
+    const resolved = defaults.map((fallback, index) => {
+      const raw = inline.getPropertyValue(`--ambient-peak-${index}`).trim();
+      if (!raw) return fallback;
+      const parsed = Number.parseFloat(raw);
+      return Number.isFinite(parsed) ? clamp(parsed, 0, 1) : fallback;
+    });
+    return [resolved[0], resolved[1], resolved[2], resolved[3]];
+  }
+  if (typeof getComputedStyle !== "function") {
     return defaults;
   }
   if (document.documentElement.dataset.theme !== theme) return defaults;

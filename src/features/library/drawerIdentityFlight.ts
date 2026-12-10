@@ -17,11 +17,18 @@ export function readDrawerIdentity(
   const icon = element?.querySelector<HTMLElement>(".vx-instance-icon");
   const name = element?.querySelector<HTMLElement>(place === "card" ? ".vx-instance-card__name" : "h1");
   if (!element || !icon || !name) return;
-  const parts = (["icon", "name"] as const).map((key) => {
-    const part = key === "icon" ? icon : name;
-    const bounds = project(part.getBoundingClientRect(), key);
-    const style = getComputedStyle(part);
-    const node = part.cloneNode(true) as HTMLElement;
+  // Batch all layout/style reads before cloning and applying inline styles.
+  const iconRect = icon.getBoundingClientRect();
+  const nameRect = name.getBoundingClientRect();
+  const iconStyle = getComputedStyle(icon);
+  const nameStyle = getComputedStyle(name);
+  const measurements = [
+    { target: icon, bounds: project(iconRect, "icon"), style: iconStyle },
+    { target: name, bounds: project(nameRect, "name"), style: nameStyle },
+  ];
+  if (measurements.some(({ bounds }) => !bounds.width || !bounds.height)) return;
+  const parts = measurements.map(({ target, bounds, style }) => {
+    const node = target.cloneNode(true) as HTMLElement;
     node.removeAttribute("id");
     node.removeAttribute("tabindex");
     Object.assign(node.style, {
@@ -32,7 +39,6 @@ export function readDrawerIdentity(
     });
     return { bounds, node };
   });
-  if (parts.some(({ bounds }) => !bounds.width || !bounds.height)) return;
   return { icon: parts[0], name: parts[1], element };
 }
 
@@ -43,12 +49,13 @@ export function flyDrawerIdentity(
   direction: "open" | "close",
   layer: HTMLElement,
   onFinish: () => void,
+  precomputedHostBounds?: Bounds,
 ): DrawerIdentityFlight {
+  const hostBounds = precomputedHostBounds ?? host.getBoundingClientRect();
   const ghost = document.createElement("div");
   ghost.className = "vx-drawer-identity-flight";
   ghost.dataset.direction = direction;
   ghost.setAttribute("aria-hidden", "true");
-  const hostBounds = host.getBoundingClientRect();
   const generator = spring({ keyframes: [0, 1], ...MOTION.identity });
   const progress = [0];
   for (let time = springStepMs; ; time += springStepMs) {

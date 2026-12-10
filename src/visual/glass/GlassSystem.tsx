@@ -40,18 +40,22 @@ import {
   RIM_COUPLING_INTERVAL_MS,
   computeLightHighlightTint,
   computeRimTint,
+  createAmbientFieldContext,
   sampleAmbientFieldSamples,
+  sampleAmbientFieldSamplesWithContext,
   syncSurfaceRimTint,
 } from "./rimCoupling";
 import {
+  hasVisibleCustomBackground,
   setBackdropLuminanceProvider,
   solveSurfaceTint,
   type BackdropLuminanceProvider,
 } from "./contrastTint";
 import { subscribeAmbientState } from "../ambient/ambientController";
+import { isThemeTransitionActive, onThemeTransitionSettled } from "../../design/themeTransition";
 import type { GlassMode, GlassOptics, GlassQuality, GlassVariant } from "./types";
 import { cn } from "../../lib/utils";
-import { GlassContext, useOverlayGlass, type GlassContextValue, type RegisteredSurface, type RegisteredTintTarget } from "./glassContext";
+import { GlassContext, GlassThemeContext, useOverlayGlass, type GlassContextValue, type RegisteredSurface, type RegisteredTintTarget } from "./glassContext";
 import "./glass.css";
 
 export { prewarmGlassMap, setBackdropLuminanceProvider };
@@ -303,11 +307,18 @@ export function GlassProvider({
   children?: ReactNode;
 }) {
   const rootRef = useRef<HTMLDivElement>(null);
+  const unmountedRef = useRef(false);
   const glintControllerRef = useRef<GlassGlintController | null>(null);
   const surfacesRef = useRef(new Map<string, RegisteredSurface>());
   const tintTargetsRef = useRef(new Map<string, RegisteredTintTarget>());
   const tintFramesRef = useRef(new Map<string, number>());
   const tintSyncFrameRef = useRef<number | null>(null);
+  const cancelSettledTintSyncRef = useRef<(() => void) | null>(null);
+  const pendingRegisterIdsRef = useRef(new Set<string>());
+  const registerFlushQueuedRef = useRef(false);
+  const poseObserverDirtyRef = useRef(false);
+  const rimTimerRef = useRef<number | null>(null);
+  const tintTimerRef = useRef<number | null>(null);
   const liveSurfacesRef = useRef(new Set<string>());
   const liveRafRef = useRef<number | null>(null);
   const capabilitySubRef = useRef<GlassCapabilitySubscription | null>(null);
@@ -322,11 +333,14 @@ export function GlassProvider({
     if (effects === "lite") return "lite";
     return "full";
   });
-  const [surfaceCount, setSurfaceCount] = useState(0);
 
   const mode: GlassMode = reducedTransparency || highContrast ? "fallback" : effects === "lite" ? "lite" : nativeMode;
   const refractionEnabled = mode === "full" && effects === "full";
   const glintActive = refractionEnabled && !reducedMotion && !reducedTransparency && !highContrast;
+  const glintActiveRef = useRef(glintActive);
+  glintActiveRef.current = glintActive;
+  const refractionEnabledRef = useRef(refractionEnabled);
+  refractionEnabledRef.current = refractionEnabled;
 
   const currentTheme = (): "dark" | "light" => {
     const snapTheme = glassColourSource?.getSnapshot?.().theme;
@@ -337,32 +351,63 @@ export function GlassProvider({
   };
   const [theme, setTheme] = useState<"dark" | "light">(currentTheme);
 
-  const applyTintToElement = useCallback((element: HTMLElement, level: GlassLevelSpec) => {
-    const theme = currentTheme();
-    const bounds = element.getBoundingClientRect();
-    const rect = { x: bounds.left, y: bounds.top, width: bounds.width, height: bounds.height };
-    const solved = solveSurfaceTint({ level, theme, rect });
-    const nextTint = solved.alpha.toFixed(3);
-    if (element.style.getPropertyValue("--vx-glass-tint") !== nextTint) {
-      element.style.setProperty("--vx-glass-tint", nextTint);
-    }
-    if (solved.blurOverride) {
-      if (element.style.getPropertyValue("--vx-lens-blur") !== solved.blurOverride) {
-        element.style.setProperty("--vx-lens-blur", solved.blurOverride);
+  const writeSurfaceTintStyles = useCallback(
+    (element: HTMLElement, solved: { alpha: number; blurOverride: string | null }) => {
+      const nextTint = solved.alpha.toFixed(3);
+      if (element.style.getPropertyValue("--vx-glass-tint") !== nextTint) {
+        element.style.setProperty("--vx-glass-tint", nextTint);
       }
-    } else if (element.style.getPropertyValue("--vx-lens-blur")) {
-      element.style.removeProperty("--vx-lens-blur");
-    }
-  }, []);
+      if (solved.blurOverride) {
+        if (element.style.getPropertyValue("--vx-lens-blur") !== solved.blurOverride) {
+          element.style.setProperty("--vx-lens-blur", solved.blurOverride);
+        }
+      } else if (element.style.getPropertyValue("--vx-lens-blur")) {
+        element.style.removeProperty("--vx-lens-blur");
+      }
+    },
+    [],
+  );
+
+  const applyTintToElement = useCallback(
+    (element: HTMLElement, level: GlassLevelSpec, themeNow = currentTheme(), customBg?: boolean) => {
+      const bounds = element.getBoundingClientRect();
+      const rect = { x: bounds.left, y: bounds.top, width: bounds.width, height: bounds.height };
+      const solved = solveSurfaceTint({ level, theme: themeNow, rect, customBackgroundActive: customBg });
+      writeSurfaceTintStyles(element, solved);
+    },
+    [writeSurfaceTintStyles],
+  );
 
   const syncAllTints = useCallback(() => {
+    const themeNow = currentTheme();
+    const customBg = hasVisibleCustomBackground();
+    // Phase 1: batch all DOM rect reads before any style writes.
+    const items: Array<{
+      element: HTMLElement;
+      level: GlassLevelSpec;
+      rect: { x: number; y: number; width: number; height: number };
+    }> = [];
     for (const surface of surfacesRef.current.values()) {
-      applyTintToElement(surface.element, surface.level);
+      if (!surface.element.isConnected) continue;
+      const b = surface.element.getBoundingClientRect();
+      items.push({ element: surface.element, level: surface.level, rect: { x: b.left, y: b.top, width: b.width, height: b.height } });
     }
     for (const target of tintTargetsRef.current.values()) {
-      if (target.overlay !== "rim") applyTintToElement(target.element, target.level);
+      if (target.overlay === "rim" || !target.element.isConnected) continue;
+      const b = target.element.getBoundingClientRect();
+      items.push({ element: target.element, level: target.level, rect: { x: b.left, y: b.top, width: b.width, height: b.height } });
     }
-  }, [applyTintToElement]);
+    // Phase 2: solve and write CSS custom properties.
+    for (const item of items) {
+      const solved = solveSurfaceTint({
+        level: item.level,
+        theme: themeNow,
+        rect: item.rect,
+        customBackgroundActive: customBg,
+      });
+      writeSurfaceTintStyles(item.element, solved);
+    }
+  }, [writeSurfaceTintStyles]);
 
   const syncSurfaceRim = useCallback((element: HTMLElement, overlay = false) => {
     if (!glintActive && !overlay) {
@@ -388,19 +433,99 @@ export function GlassProvider({
   }, [glintActive]);
 
   const syncAllRimTints = useCallback(() => {
+    const active = glintActiveRef.current;
+    const themeNow = currentTheme();
+    const needsSampling = active || [...tintTargetsRef.current.values()].some((t) => Boolean(t.overlay));
+    const fieldCtx = needsSampling ? createAmbientFieldContext(themeNow) : null;
+
+    // Phase 1: read all rects before writing rim custom properties.
+    const items: Array<{
+      element: HTMLElement;
+      overlay: boolean;
+      rect: { x: number; y: number; width: number; height: number } | null;
+    }> = [];
     for (const surface of surfacesRef.current.values()) {
-      syncSurfaceRim(surface.element);
+      if (!surface.element.isConnected) continue;
+      if (!active) {
+        items.push({ element: surface.element, overlay: false, rect: null });
+      } else {
+        const b = surface.element.getBoundingClientRect();
+        items.push({ element: surface.element, overlay: false, rect: { x: b.left, y: b.top, width: b.width, height: b.height } });
+      }
     }
     for (const target of tintTargetsRef.current.values()) {
-      if (target.overlay) syncSurfaceRim(target.element, true);
+      if (!target.overlay || !target.element.isConnected) continue;
+      const b = target.element.getBoundingClientRect();
+      items.push({ element: target.element, overlay: true, rect: { x: b.left, y: b.top, width: b.width, height: b.height } });
     }
-  }, [syncSurfaceRim]);
+
+    // Phase 2: write rim tints.
+    for (const item of items) {
+      if (!item.rect) {
+        syncSurfaceRimTint(item.element, null, null);
+        continue;
+      }
+      const samples = sampleAmbientFieldSamplesWithContext(item.rect, fieldCtx);
+      const rimTint = computeRimTint(samples, themeNow);
+      const lightHighlight = themeNow === "light" ? computeLightHighlightTint(samples) : null;
+      if (item.overlay) {
+        const tint = lightHighlight ?? rimTint;
+        if (item.element.style.getPropertyValue("--vx-overlay-rim-tint") !== tint) {
+          item.element.style.setProperty("--vx-overlay-rim-tint", tint);
+        }
+      } else {
+        syncSurfaceRimTint(item.element, rimTint, lightHighlight);
+      }
+    }
+  }, []);
+
+  const syncAllTintsRef = useRef(syncAllTints);
+  syncAllTintsRef.current = syncAllTints;
+  const syncAllRimTintsRef = useRef(syncAllRimTints);
+  syncAllRimTintsRef.current = syncAllRimTints;
+
+  const syncIntervals = useCallback(() => {
+    const count = surfacesRef.current.size;
+    const prefs = preferencesRef.current;
+    const shouldRim = glintActiveRef.current && count > 0;
+    if (shouldRim && rimTimerRef.current === null && typeof window !== "undefined") {
+      rimTimerRef.current = window.setInterval(() => {
+        if (!document.hidden && !isThemeTransitionActive()) syncAllRimTintsRef.current();
+      }, RIM_COUPLING_INTERVAL_MS);
+    } else if (!shouldRim && rimTimerRef.current !== null && typeof window !== "undefined") {
+      window.clearInterval(rimTimerRef.current);
+      rimTimerRef.current = null;
+    }
+
+    const shouldTint =
+      count > 0 &&
+      refractionEnabledRef.current &&
+      !prefs.reducedMotion &&
+      !prefs.reducedTransparency &&
+      !prefs.highContrast;
+    if (shouldTint && tintTimerRef.current === null && typeof window !== "undefined") {
+      tintTimerRef.current = window.setInterval(() => {
+        if (!document.hidden && !isThemeTransitionActive()) syncAllTintsRef.current();
+      }, 500);
+    } else if (!shouldTint && tintTimerRef.current !== null && typeof window !== "undefined") {
+      window.clearInterval(tintTimerRef.current);
+      tintTimerRef.current = null;
+    }
+  }, []);
 
   // Theme/accent/ambient events arrive inside the React commit (and inside a
-  // View Transition update callback). Re-measuring every glass surface there
-  // chains layout reads and CSS writes into that commit; one frame later the
-  // new theme is painted and the reads are free.
+  // View Transition update callback). Deferring out of the View Transition
+  // snapshot window and coalescing into one rAF avoids layout thrashing.
   const scheduleTintSync = useCallback(() => {
+    if (isThemeTransitionActive()) {
+      if (!cancelSettledTintSyncRef.current) {
+        cancelSettledTintSyncRef.current = onThemeTransitionSettled(() => {
+          cancelSettledTintSyncRef.current = null;
+          if (!unmountedRef.current) scheduleTintSync();
+        });
+      }
+      return;
+    }
     if (tintSyncFrameRef.current !== null) return;
     if (typeof requestAnimationFrame === "undefined") {
       setTheme(currentTheme());
@@ -410,21 +535,17 @@ export function GlassProvider({
     }
     tintSyncFrameRef.current = requestAnimationFrame(() => {
       tintSyncFrameRef.current = null;
-      if (document.hidden) return;
+      if (unmountedRef.current || document.hidden) return;
+      if (isThemeTransitionActive()) {
+        scheduleTintSync();
+        return;
+      }
       // Theme re-render and all measured tints land together, off the commit.
       setTheme(currentTheme());
       syncAllTints();
       syncAllRimTints();
     });
   }, [syncAllRimTints, syncAllTints]);
-
-  const syncSurface = useCallback((id: string, surface: RegisteredSurface) => {
-    applyTintToElement(surface.element, surface.level);
-    const optics = readGlassOptics(surface.element);
-    if (optics) liveSurfacesRef.current.add(id);
-    else liveSurfacesRef.current.delete(id);
-    surface.syncOptics?.(optics);
-  }, [applyTintToElement]);
 
   const scheduleLiveOptics = useCallback(() => {
     if (
@@ -482,22 +603,104 @@ export function GlassProvider({
     }
   }, []);
 
+  const flushRegistrations = useCallback(() => {
+    registerFlushQueuedRef.current = false;
+    if (unmountedRef.current) return;
+
+    if (poseObserverDirtyRef.current) {
+      poseObserverDirtyRef.current = false;
+      rebuildPoseObserver();
+    }
+
+    if (pendingRegisterIdsRef.current.size > 0) {
+      const ids = [...pendingRegisterIdsRef.current];
+      pendingRegisterIdsRef.current.clear();
+
+      const themeNow = currentTheme();
+      const customBg = hasVisibleCustomBackground();
+      const active = glintActiveRef.current;
+      const fieldCtx = active ? createAmbientFieldContext(themeNow) : null;
+
+      // Phase 1: batch all surface geometry & optics reads.
+      const items: Array<{
+        id: string;
+        surface: RegisteredSurface;
+        rect: { x: number; y: number; width: number; height: number };
+        optics: GlassOptics | undefined;
+      }> = [];
+      for (const id of ids) {
+        const surface = surfacesRef.current.get(id);
+        if (!surface || !surface.element.isConnected) continue;
+        const b = surface.element.getBoundingClientRect();
+        const optics = readGlassOptics(surface.element);
+        items.push({
+          id,
+          surface,
+          rect: { x: b.left, y: b.top, width: b.width, height: b.height },
+          optics,
+        });
+      }
+
+      // Phase 2: write tints, optics, and rim coupling in one batch.
+      for (const { id, surface, rect, optics } of items) {
+        const solved = solveSurfaceTint({
+          level: surface.level,
+          theme: themeNow,
+          rect,
+          customBackgroundActive: customBg,
+        });
+        writeSurfaceTintStyles(surface.element, solved);
+        if (optics) liveSurfacesRef.current.add(id);
+        else liveSurfacesRef.current.delete(id);
+        surface.syncOptics?.(optics);
+
+        if (!active) {
+          syncSurfaceRimTint(surface.element, null, null);
+        } else {
+          const samples = sampleAmbientFieldSamplesWithContext(rect, fieldCtx);
+          const rimTint = computeRimTint(samples, themeNow);
+          const lightHighlight = themeNow === "light" ? computeLightHighlightTint(samples) : null;
+          syncSurfaceRimTint(surface.element, rimTint, lightHighlight);
+        }
+      }
+    }
+
+    if (liveSurfacesRef.current.size > 0) scheduleLiveOptics();
+  }, [rebuildPoseObserver, scheduleLiveOptics, writeSurfaceTintStyles]);
+
+  const scheduleRegistrationFlush = useCallback(() => {
+    if (registerFlushQueuedRef.current) return;
+    registerFlushQueuedRef.current = true;
+    queueMicrotask(flushRegistrations);
+  }, [flushRegistrations]);
+
   const register = useCallback((id: string, surface: RegisteredSurface) => {
     surfacesRef.current.set(id, surface);
-    setSurfaceCount(surfacesRef.current.size);
+    rootRef.current?.setAttribute("data-glass-surface-count", String(surfacesRef.current.size));
     glintControllerRef.current?.invalidateRects();
-    rebuildPoseObserver();
-    syncSurface(id, surface);
-    if (liveSurfacesRef.current.size > 0) scheduleLiveOptics();
-  }, [rebuildPoseObserver, scheduleLiveOptics, syncSurface]);
+    syncIntervals();
+    pendingRegisterIdsRef.current.add(id);
+    poseObserverDirtyRef.current = true;
+    scheduleRegistrationFlush();
+  }, [scheduleRegistrationFlush, syncIntervals]);
+
+  const notifySurfaceResize = useCallback((id: string) => {
+    if (!surfacesRef.current.has(id)) return;
+    glintControllerRef.current?.invalidateRects();
+    pendingRegisterIdsRef.current.add(id);
+    scheduleRegistrationFlush();
+  }, [scheduleRegistrationFlush]);
 
   const unregister = useCallback((id: string) => {
     surfacesRef.current.delete(id);
     liveSurfacesRef.current.delete(id);
+    pendingRegisterIdsRef.current.delete(id);
+    rootRef.current?.setAttribute("data-glass-surface-count", String(surfacesRef.current.size));
     glintControllerRef.current?.onSurfaceRemoved(id);
-    setSurfaceCount(surfacesRef.current.size);
-    rebuildPoseObserver();
-  }, [rebuildPoseObserver]);
+    syncIntervals();
+    poseObserverDirtyRef.current = true;
+    scheduleRegistrationFlush();
+  }, [scheduleRegistrationFlush, syncIntervals]);
 
   const syncTintTarget = useCallback((id: string, target: RegisteredTintTarget) => {
     // A stale frame (unregistered or re-registered target) must not touch a
@@ -539,11 +742,25 @@ export function GlassProvider({
     }
   }, []);
 
-  useEffect(() => () => {
-    for (const frame of tintFramesRef.current.values()) cancelAnimationFrame(frame);
-    tintFramesRef.current.clear();
-    if (tintSyncFrameRef.current !== null) cancelAnimationFrame(tintSyncFrameRef.current);
-    tintSyncFrameRef.current = null;
+  useLayoutEffect(() => {
+    rootRef.current?.setAttribute("data-glass-surface-count", String(surfacesRef.current.size));
+  });
+
+  useEffect(() => {
+    unmountedRef.current = false;
+    return () => {
+      unmountedRef.current = true;
+      for (const frame of tintFramesRef.current.values()) cancelAnimationFrame(frame);
+      tintFramesRef.current.clear();
+      if (tintSyncFrameRef.current !== null) cancelAnimationFrame(tintSyncFrameRef.current);
+      tintSyncFrameRef.current = null;
+      cancelSettledTintSyncRef.current?.();
+      cancelSettledTintSyncRef.current = null;
+      if (rimTimerRef.current !== null) window.clearInterval(rimTimerRef.current);
+      rimTimerRef.current = null;
+      if (tintTimerRef.current !== null) window.clearInterval(tintTimerRef.current);
+      tintTimerRef.current = null;
+    };
   }, []);
 
   useEffect(() => {
@@ -566,7 +783,7 @@ export function GlassProvider({
 
     const onLayoutShift = () => {
       glintController.invalidateRects();
-      syncAllTints();
+      scheduleTintSync();
     };
     const resizeObserver = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(onLayoutShift);
     resizeObserver?.observe(root);
@@ -574,7 +791,8 @@ export function GlassProvider({
     const onVisibility = () => {
       glintController.onVisibilityChange(document.hidden);
       if (!document.hidden) {
-        onLayoutShift();
+        glintController.invalidateRects();
+        syncAllTintsRef.current();
         if (liveSurfacesRef.current.size > 0) scheduleLiveOptics();
       } else if (liveRafRef.current !== null && typeof cancelAnimationFrame !== "undefined") {
         cancelAnimationFrame(liveRafRef.current);
@@ -594,7 +812,10 @@ export function GlassProvider({
     root.addEventListener("pointerleave", onPointerLeave);
     root.addEventListener("scroll", onLayoutShift, { capture: true, passive: true });
 
-    const themeObserver = new MutationObserver(() => {
+    const themeObserver = new MutationObserver((records) => {
+      if (isThemeTransitionActive() && records.every((record) => record.attributeName === "style")) {
+        return;
+      }
       scheduleTintSync();
     });
     themeObserver.observe(document.documentElement, {
@@ -674,32 +895,16 @@ export function GlassProvider({
       reducedTransparency,
       highContrast,
     });
-    syncAllTints();
-  }, [effects, highContrast, reducedMotion, reducedTransparency, syncAllTints]);
+    syncIntervals();
+    if (surfacesRef.current.size > 0 || tintTargetsRef.current.size > 0) {
+      syncAllTints();
+      syncAllRimTints();
+    }
+  }, [effects, glintActive, highContrast, reducedMotion, reducedTransparency, refractionEnabled, syncAllRimTints, syncAllTints, syncIntervals]);
 
   useEffect(() => {
     glintControllerRef.current?.setActive(glintActive);
   }, [glintActive]);
-
-  useEffect(() => {
-    syncAllRimTints();
-    if (!glintActive || surfaceCount === 0) return;
-    const timer = window.setInterval(() => {
-      if (!document.hidden) syncAllRimTints();
-    }, RIM_COUPLING_INTERVAL_MS);
-    return () => window.clearInterval(timer);
-  }, [glintActive, surfaceCount, syncAllRimTints]);
-
-  useEffect(() => {
-    syncAllTints();
-    if (surfaceCount === 0 || !refractionEnabled || reducedMotion || reducedTransparency || highContrast) {
-      return;
-    }
-    const timer = window.setInterval(() => {
-      if (!document.hidden) syncAllTints();
-    }, 500);
-    return () => window.clearInterval(timer);
-  }, [highContrast, reducedMotion, reducedTransparency, refractionEnabled, surfaceCount, syncAllTints]);
 
   useEffect(() => {
     if (!refractionEnabled) clearCurvatureMapCache();
@@ -710,14 +915,14 @@ export function GlassProvider({
     () => ({
       register,
       unregister,
+      notifySurfaceResize,
       registerTintTarget,
       unregisterTintTarget,
       syncSurfaceRim,
       refractionEnabled,
       mode,
-      theme,
     }),
-    [mode, refractionEnabled, register, registerTintTarget, syncSurfaceRim, theme, unregister, unregisterTintTarget],
+    [mode, notifySurfaceResize, refractionEnabled, register, registerTintTarget, syncSurfaceRim, unregister, unregisterTintTarget],
   );
 
   return (
@@ -725,11 +930,13 @@ export function GlassProvider({
       ref={rootRef}
       className={cn("vx-glass-provider", className)}
       data-glass-mode={mode}
-      data-glass-surface-count={surfaceCount}
+      data-glass-surface-count={surfacesRef.current.size}
       data-liquid-refraction="curvature"
     >
       <GlassContext.Provider value={context}>
-        <div className="vx-glass-content">{children}</div>
+        <GlassThemeContext.Provider value={theme}>
+          <div className="vx-glass-content">{children}</div>
+        </GlassThemeContext.Provider>
       </GlassContext.Provider>
     </div>
   );
@@ -813,11 +1020,11 @@ export function GlassSurface({
     if (!element) return;
     if (image && shape) {
       syncSurfaceOptics(element, shape, readGlassOptics(element), image);
-      context.syncSurfaceRim(element);
+      context.notifySurfaceResize(surfaceId);
     } else {
       resetSurfaceOptics(element);
     }
-  }, [context, image, shape]);
+  }, [context, image, shape, surfaceId]);
 
   useLayoutEffect(() => {
     const element = elementRef.current;
@@ -909,7 +1116,7 @@ export function GlassSurface({
     const observer =
       typeof ResizeObserver === "undefined"
         ? null
-        : new ResizeObserver(() => context.register(surfaceId, surface));
+        : new ResizeObserver(() => context.notifySurfaceResize(surfaceId));
     observer?.observe(element);
     return () => {
       observer?.disconnect();
@@ -917,7 +1124,7 @@ export function GlassSurface({
     };
   }, [active, context, level, overlayRim, surfaceId, variant]);
 
-  const theme = context.theme;
+  const theme = useContext(GlassThemeContext);
 
   const showPrismLines = Boolean(shape && (level.filterTier === "single" || (!useRgb && level.name !== "bar")));
 

@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { MOTION } from "../design/motion";
 
-const dialogs = new Map<HTMLDialogElement, (() => void) | null>();
+const dialogs = new Map<HTMLElement, (() => void) | null>();
 const listeners = new Set<() => void>();
 
 export const modalPresence = {
@@ -49,11 +49,11 @@ export function afterOverlayExit(element: HTMLElement, onExit: () => void, fallb
   return () => { clearTimeout(timer); };
 }
 
-export function setDialogPresence(dialog: HTMLDialogElement, open: boolean, unmounting = false) {
-  const pending = dialogs.get(dialog);
+export function setOverlayPresence(element: HTMLElement, open: boolean, unmounting = false) {
+  const pending = dialogs.get(element);
   if (open) {
     if (pending != null) pending();
-    dialogs.set(dialog, null);
+    dialogs.set(element, null);
     if (pending === undefined) publish();
     return;
   }
@@ -63,12 +63,16 @@ export function setDialogPresence(dialog: HTMLDialogElement, open: boolean, unmo
   if (pending !== null && !unmounting) return;
   if (pending !== null) pending();
   const release = () => {
-    if (dialogs.delete(dialog)) publish();
+    if (dialogs.delete(element)) publish();
   };
   if (unmounting) {
     release();
     return;
   }
-  const cancel = afterOverlayExit(dialog, release);
-  if (dialogs.has(dialog)) dialogs.set(dialog, cancel);
+  const cancel = afterOverlayExit(element, release);
+  if (dialogs.has(element)) dialogs.set(element, cancel);
+}
+
+export function setDialogPresence(dialog: HTMLDialogElement, open: boolean, unmounting = false) {
+  setOverlayPresence(dialog, open, unmounting);
 }
