@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import { useEffect, useState } from "react";
-import { command, type Instance } from "../../lib/launcher";
+import { command, type Instance } from "./launcher";
+import { baseGameVersion, looksLikeGameVersion } from "./instanceVersion";
 
 type InstanceRef = Pick<Instance, "id" | "versionId">;
 
@@ -34,11 +35,11 @@ export function resolveInstanceGameVersion(instance: InstanceRef): Promise<strin
   return request;
 }
 
-export function useInstanceGameVersion(instance?: InstanceRef): string | null {
-  const key = instance ? keyOf(instance) : "";
+export function useInstanceGameVersion(instance?: InstanceRef, enabled = true): string | null {
+  const key = instance && enabled ? keyOf(instance) : "";
   const [state, setState] = useState<{ key: string; version: string | null }>(() => ({ key, version: resolved.get(key) ?? null }));
   useEffect(() => {
-    if (!instance) return;
+    if (!instance || !enabled) return;
     let live = true;
     void resolveInstanceGameVersion(instance).then((version) => {
       if (live) setState({ key, version });
@@ -48,6 +49,25 @@ export function useInstanceGameVersion(instance?: InstanceRef): string | null {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
   return state.key === key ? state.version : (resolved.get(key) ?? null);
+}
+
+/**
+ * The game version to show for an instance. A folder id that already names its
+ * version ("1.21.1", "fabric-loader-0.16.9-1.21.1") shows at once with no
+ * request. A folder named after a pack ("Fabulously Optimized") shows the
+ * version read from its profile once known, never the pack name.
+ */
+export function useDisplayGameVersion(instance?: Pick<Instance, "id" | "versionId" | "loader">): string {
+  const base = instance ? baseGameVersion(instance) : "";
+  const named = !instance || looksLikeGameVersion(base);
+  const resolvedVersion = useInstanceGameVersion(instance, !named);
+  return named ? base : resolvedVersion ?? "";
+}
+
+/** Shows an instance's game version, with the raw folder id as its tooltip. */
+export function GameVersion({ instance }: { instance: Pick<Instance, "id" | "versionId" | "loader"> }) {
+  const version = useDisplayGameVersion(instance);
+  return version ? <span title={instance.versionId}>{version}</span> : null;
 }
 
 /** Test seam: forget every resolved version. */

@@ -31,7 +31,7 @@ import { useIntroStage } from "../../components/world/introStage";
 import { WORLD_ISLAND_TOP_EVENT, type WorldIslandTopDetail } from "../../components/world/islandAnchor";
 import { interruptWorldGlyph, requestWorldGlyph, resolveGlyphFamily } from "../../components/world/glyphConstellation";
 import { instanceSummary, instanceVersionLine } from "./instanceSummary";
-import { useInstanceGameVersion } from "./useInstanceGameVersion";
+import { useInstanceGameVersion } from "../../lib/useInstanceGameVersion";
 import { useAddGameFolder } from "./useAddGameFolder";
 import { useJellyControl } from "./useJellyControl";
 import "./home.css";

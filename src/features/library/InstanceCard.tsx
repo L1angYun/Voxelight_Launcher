@@ -14,10 +14,10 @@ import { ICON } from "../../design/icons";
 import { formatDate } from "../../i18n/format";
 import { cn } from "../../lib/utils";
 import { instanceIssueBlocksLaunch } from "../../lib/gameFolders";
+import { useDisplayGameVersion } from "../../lib/useInstanceGameVersion";
 import { InstanceIdentity } from "./InstanceIdentity";
 import { formatPlaytime, loaderDisplayName } from "./utils";
 import {
-  baseGameVersion,
   formatElapsed,
   pclVersionKind,
   pclVersionLine,
@@ -78,7 +78,7 @@ export const InstanceCard = memo(function InstanceCard({
   const playtime = instance.totalPlayTime > 0 ? formatPlaytime(instance.totalPlayTime, t) : null;
   const versionKind = pclVersionKind(instance.versionId);
   const versionType = t(`library:pclVersion.${versionKind}`);
-  const gameVersion = baseGameVersion(instance);
+  const gameVersion = useDisplayGameVersion(instance);
   const loaderName = loaderDisplayName(instance.loader, t);
   const loader = instance.loaderVersion ? `${loaderName} ${instance.loaderVersion}` : loaderName;
   const elapsed = running ? formatElapsed(runningStartedAt, now) : "";

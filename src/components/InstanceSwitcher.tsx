@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import type { Instance } from "../lib/launcher";
 import { ICON } from "../design/icons";
 import { loaderDisplayName, loaderText } from "../lib/formatters";
-import { baseGameVersion } from "../lib/instanceVersion";
+import { GameVersion } from "../lib/useInstanceGameVersion";
 import { GlassSurface } from "../visual/glass/GlassSystem";
 import { InstanceIcon } from "./InstanceIcon";
 import { AnchoredPopup, followTriggerRect, useAnchoredPopup } from "./ui/AnchoredListbox";
@@ -269,7 +269,7 @@ export function InstanceSwitcher({
             }}>
             <ListRow divider={false} title={<span title={instance.name}>{instance.name}</span>}
               leading={<span className="vx-instance-switcher__glyph" aria-hidden="true"><InstanceIcon instance={instance} /></span>}
-              description={<span className="vx-instance-switcher__metadata"><span title={instance.versionId}>{baseGameVersion(instance)}</span><span>{loaderText(instance, t)}</span></span>}
+              description={<span className="vx-instance-switcher__metadata"><GameVersion instance={instance} /><span>{loaderText(instance, t)}</span></span>}
               meta={<>{runningIds?.has(instance.id) ? <StatusMark state="running" label={t("library:running")} /> : null}
                 <Check className="vx-instance-switcher__check" size={ICON.md} aria-hidden="true" /></>} />
           </div>)}

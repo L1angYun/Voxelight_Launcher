@@ -30,3 +30,12 @@ export function baseGameVersion(instance: Pick<Instance, "versionId" | "loader">
   const suffix = /^(?:fabric|quilt)-loader-[^-]+-(.+)$/i.exec(id);
   return suffix ? suffix[1] : id;
 }
+
+/**
+ * Whether a string is a Minecraft version id rather than a folder name: a
+ * release (1.21.1, 26.3), a pre-release or release candidate, a weekly snapshot
+ * (24w14a) or an old alpha, beta or classic id.
+ */
+export function looksLikeGameVersion(value: string): boolean {
+  return /^(?:1\.\d+(?:\.\d+)?(?:-(?:pre|rc)\d+)?|(?:2[6-9]|3\d)\.\d+(?:\.\d+)?(?:-(?:snapshot|pre|rc)-\d+)?|\d{2}w\d{2}[a-z]|[abc]\d+\.\d+(?:\.\d+)?[a-z_\d]*|rd-\d+|inf-\d+)$/i.test(value.trim());
+}
