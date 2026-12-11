@@ -29,9 +29,20 @@ it("keeps the outgoing content in place but inert under the placeholder while lo
 it("fades a placeholder in when loading starts after mount", async () => {
   await act(async () => root.render(<LoadingSwap loading={false} placeholder={<p id="skeleton">Loading</p>}><p>Rows</p></LoadingSwap>));
   expect(container.querySelector("#skeleton")).toBeNull();
+  // Read the opacity the placeholder is inserted with: the observer runs as a
+  // microtask, before any animation frame, so a slow machine cannot let the
+  // fade finish before the check.
+  const inserted: string[] = [];
+  const observer = new MutationObserver(records => {
+    for (const record of records) for (const node of record.addedNodes)
+      if (node instanceof HTMLElement && node.classList.contains("vx-loading-swap__placeholder")) inserted.push(node.style.opacity);
+  });
+  observer.observe(container, { childList: true, subtree: true });
   await act(async () => root.render(<LoadingSwap loading placeholder={<p id="skeleton">Loading</p>}><p>Rows</p></LoadingSwap>));
+  observer.disconnect();
   const placeholder = container.querySelector<HTMLElement>(".vx-loading-swap__placeholder")!;
   expect(placeholder.querySelector("#skeleton")).not.toBeNull();
   // It starts transparent (motion's initial pose) rather than popping in.
-  expect(Number(placeholder.style.opacity)).toBeLessThan(1);
+  expect(inserted).toHaveLength(1);
+  expect(Number(inserted[0])).toBeLessThan(1);
 });
