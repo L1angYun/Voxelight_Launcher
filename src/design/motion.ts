@@ -39,7 +39,9 @@ export const MOTION = {
   flightMs: 420,
   trailCooldownMs: 400,
   trailMaxDots: 10,
-  cursor: { radiusPx: 18, stiffness: 320, damping: 34, staggerSeconds: .04, lensFadeMs: 120, maxElapsedSeconds: .25, settleHeat: .01 },
+  // restMs/restFadeMs: a free orbit around a resting pointer fades out, so it never
+  // sits on screen like a loading spinner; it returns with the next movement.
+  cursor: { radiusPx: 18, stiffness: 320, damping: 34, staggerSeconds: .04, lensFadeMs: 120, restMs: 700, restFadeMs: 280, maxElapsedSeconds: .25, settleHeat: .01 },
   ease: [.23, 1, .32, 1] as const,
   easeExit: [.4, 0, 1, 1] as const,
   easeInOut: [.45, 0, .55, 1] as const,

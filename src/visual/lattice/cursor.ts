@@ -186,6 +186,11 @@ export function mountCursorHalo(container: HTMLElement): CursorHalo | null {
   let opacityFrom = 1;
   let opacityGoal = 1;
   let fadeStartedAt = 0;
+  let fadeMs: number = MOTION.cursor.lensFadeMs;
+  // A free orbit (no control under the pointer) fades once the pointer rests:
+  // a still ring of dots in empty space reads as a loading spinner.
+  let resting = false;
+  let restTimer: ReturnType<typeof setTimeout> | null = null;
   let ownedCard: HTMLElement | null = null;
   let savedFrame: SavedStyle | null = null;
   let savedOutline: SavedStyle | null = null;
@@ -319,7 +324,7 @@ export function mountCursorHalo(container: HTMLElement): CursorHalo | null {
     || pointerOverProtectedSurface();
 
   function updateOpacity(now: number) {
-    const progress = Math.max(0, Math.min(1, (now - fadeStartedAt) / MOTION.cursor.lensFadeMs));
+    const progress = Math.max(0, Math.min(1, (now - fadeStartedAt) / fadeMs));
     opacity = opacityFrom + (opacityGoal - opacityFrom) * progress;
   }
 
@@ -332,11 +337,31 @@ export function mountCursorHalo(container: HTMLElement): CursorHalo | null {
       opacity = opacityFrom = opacityGoal = 1;
       return;
     }
-    const next = pointerOverLens() ? 0 : 1;
+    const overLens = pointerOverLens();
+    const next = overLens || (resting && !target) ? 0 : 1;
     if (opacityGoal === next) return;
     opacityFrom = opacity;
     opacityGoal = next;
     fadeStartedAt = now;
+    fadeMs = next === 0 && !overLens ? MOTION.cursor.restFadeMs : MOTION.cursor.lensFadeMs;
+  }
+
+  function cancelRest() {
+    if (restTimer !== null) clearTimeout(restTimer);
+    restTimer = null;
+    resting = false;
+  }
+
+  /** Pointer activity: show the orbit again and start counting toward rest. */
+  function armRest() {
+    cancelRest();
+    restTimer = setTimeout(() => {
+      restTimer = null;
+      if (disposed || !inside || keyboardElement) return;
+      resting = true;
+      syncOpacity();
+      schedule();
+    }, MOTION.cursor.restMs);
   }
 
   const allowed = () => {
@@ -424,6 +449,7 @@ export function mountCursorHalo(container: HTMLElement): CursorHalo | null {
   }
 
   function clear() {
+    cancelRest();
     if (frame !== null) cancelAnimationFrame(frame);
     frame = null;
     previousTime = null;
@@ -564,11 +590,13 @@ export function mountCursorHalo(container: HTMLElement): CursorHalo | null {
     keyboardElement = null;
     if (wasKeyboard) restoreNativeFocus();
     initialize(px, py);
+    armRest();
     if (wasKeyboard || previous !== pointerElement) {
       syncOpacity();
       setTarget(pointerOverLens() ? null : resolveTarget(pointerElement, "pointer"));
-    } else if (savedFrame?.element.style.visibility !== "hidden") {
-      syncOwnedFrameVisibility();
+    } else {
+      syncOpacity();
+      if (savedFrame?.element.style.visibility !== "hidden") syncOwnedFrameVisibility();
     }
     schedule();
   }
@@ -581,6 +609,7 @@ export function mountCursorHalo(container: HTMLElement): CursorHalo | null {
     if (pointerElement && !pointerElement.isConnected) policyChanged();
     if (event.pointerType === "touch" || !allowed() || (!inside && !target) || (!keyboardElement && pointerOverLens()))
       return;
+    if (inside && !keyboardElement) { armRest(); syncOpacity(); }
     dots.burst(
       bounds ? bounds.left + bounds.width / 2 : px,
       bounds ? bounds.top + bounds.height / 2 : py,

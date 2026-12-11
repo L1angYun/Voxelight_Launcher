@@ -490,6 +490,44 @@ describe("Lattice cursor halo", () => {
     expect(circles.filter(point => point.alpha > 0)).toHaveLength(0);
   });
 
+  it("fades a free orbit once the pointer rests and brings it back on the next move", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      halo = mountCursorHalo(document.body);
+      pointer(document.body, 400, 300); settle();
+      expect(circles.slice(0, 30).every(point => point.alpha > 0)).toBe(true);
+      // Resting: the still ring would read as a loading spinner, so it fades.
+      vi.advanceTimersByTime(700);
+      expect(callbacks.size).toBe(1);
+      settle(3000, 30);
+      expect(circles.filter(point => point.alpha > 0)).toHaveLength(0);
+      expect(callbacks.size).toBe(0);
+      // The next movement brings it straight back.
+      pointer(document.body, 410, 300);
+      settle(4000, 30);
+      expect(circles.slice(0, 30).every(point => point.alpha > 0)).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps the brackets on a control while the pointer rests on it", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const button = document.createElement("button");
+      button.textContent = "Launch";
+      document.body.append(button);
+      box(button, 100, 100, 120, 40);
+      halo = mountCursorHalo(document.body);
+      pointer(button, 150, 120); settle();
+      vi.advanceTimersByTime(700);
+      settle(3000, 30);
+      expect(circles.some(point => point.alpha > 0)).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("fades the pointer pool over a Lens within 120 ms and keeps it idle while hidden", () => {
     const { label } = lens();
     halo = mountCursorHalo(document.body);
