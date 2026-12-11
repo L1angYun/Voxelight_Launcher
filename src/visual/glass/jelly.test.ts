@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { advanceSpring, createSpring, isMoving, keepInside, knobPose, stretchMatrix } from "./jelly";
+import { advanceSpring, createSpring, decayDragVelocity, dragStrain, isMoving, keepInside, knobPose, smoothDragVelocity, strainPose, stretchMatrix } from "./jelly";
 
 function peakOf(framesPerSecond: number): number {
   const spring = createSpring(0);
@@ -87,5 +87,41 @@ describe("knob pose and drag bounds", () => {
     const result = keepInside(-500, 900, box, { width: 400, height: 300 });
     expect(result.x).toBe(16);
     expect(result.y).toBe(300 - 16 - 50);
+  });
+});
+
+describe("drag strain", () => {
+  it("keeps a steady heading through a high-rate mouse's one-pixel steps", () => {
+    // 1000 Hz diagonal drag: the steps alternate right and down, one pixel each.
+    let velocity = { x: 0, y: 0 };
+    const headings: number[] = [];
+    for (let i = 0; i < 200; i += 1) {
+      velocity = i % 2 === 0 ? smoothDragVelocity(velocity, 1, 0, 1) : smoothDragVelocity(velocity, 0, 1, 1);
+      if (i >= 100) headings.push(Math.atan2(velocity.y, velocity.x));
+    }
+    for (const heading of headings) expect(Math.abs(heading - Math.PI / 4)).toBeLessThan(0.05);
+  });
+
+  it("caps the sway of a wide control by how far its ends move", () => {
+    const fast = { x: 4000, y: 4000 };
+    const pill = strainPose(...Object.values(dragStrain(fast, 240)) as [number, number]);
+    const round = strainPose(...Object.values(dragStrain(fast, 44)) as [number, number]);
+    expect(pill.amount * 120).toBeLessThanOrEqual(6 + 1e-9);
+    expect(round.amount).toBeCloseTo(0.175, 5);
+    expect(pill.heading).toBeCloseTo(Math.PI / 4, 5);
+  });
+
+  it("turns through rest instead of flipping its tilt", () => {
+    // A right-then-down turn: the halfway strain is smaller than either end,
+    // so the axis swings through a calm shape rather than jumping 90 degrees.
+    const right = dragStrain({ x: 1200, y: 0 }, 44);
+    const down = dragStrain({ x: 0, y: 1200 }, 44);
+    const halfway = strainPose((right.x + down.x) / 2, (right.y + down.y) / 2);
+    expect(halfway.amount).toBeLessThan(strainPose(right.x, right.y).amount);
+  });
+
+  it("lets a held pointer's drag fade once it stops", () => {
+    expect(Math.hypot(...Object.values(decayDragVelocity({ x: 900, y: 0 }, 0.4)) as [number, number])).toBeLessThan(10);
+    expect(dragStrain({ x: 10, y: 0 }, 44)).toEqual({ x: 0, y: 0 });
   });
 });

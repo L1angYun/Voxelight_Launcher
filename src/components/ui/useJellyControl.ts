@@ -6,7 +6,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
-import { clamp, jellyMatrix, Spring } from "../../visual/glass/jelly";
+import { clamp, decayDragVelocity, dragStrain, jellyMatrix, smoothDragVelocity, Spring, strainPose, type DragVelocity } from "../../visual/glass/jelly";
 import { MOTION } from "../../design/motion";
 
 /** Where the press light rises: the pointer, or the middle for a key press. */
@@ -33,10 +33,14 @@ export function useJellyControl<T extends HTMLElement>(staticMotion: boolean) {
   const frame = useRef<number | null>(null);
   const previousTime = useRef(0);
   const previousPointer = useRef({ x: 0, y: 0, time: 0 });
-  const angle = useRef(0);
+  // The drag is read from a smoothed velocity, not from each pointer step: a
+  // high-rate mouse's one-pixel steps would swing the stretch axis every event.
+  const velocity = useRef<DragVelocity>({ x: 0, y: 0 });
+  const longSide = useRef(0);
   const springs = useMemo(() => ({
     press: new Spring(),
-    stretch: new Spring(),
+    strainX: new Spring(),
+    strainY: new Spring(),
     bendX: new Spring(),
     bendY: new Spring(),
   }), []);
@@ -47,14 +51,15 @@ export function useJellyControl<T extends HTMLElement>(staticMotion: boolean) {
     const amount = staticMotion ? 0 : 0.7;
     const pressure = clamp(springs.press.value, 0, 1.16);
     const lift = 1 + pressure * amount * 0.035;
-    const matrix = jellyMatrix(staticMotion ? 0 : springs.stretch.value, angle.current, lift);
+    const strain = strainPose(springs.strainX.value, springs.strainY.value);
+    const matrix = jellyMatrix(staticMotion ? 0 : strain.amount, strain.heading, lift);
     element.style.setProperty("--jelly-matrix", matrix.css);
 
     const anyNonResting =
       moving &&
       !staticMotion &&
       (pressure > 0.001 ||
-        Math.abs(springs.stretch.value) > 0.001 ||
+        strain.amount > 0.001 ||
         Math.abs(springs.bendX.value) > 0.01 ||
         Math.abs(springs.bendY.value) > 0.01);
 
@@ -62,15 +67,15 @@ export function useJellyControl<T extends HTMLElement>(staticMotion: boolean) {
     const held = !staticMotion && pressure > 0.001;
     if (anyNonResting || held || (moving && !staticMotion)) {
       const energy =
-        Math.abs(springs.stretch.value) +
+        strain.amount +
         Math.hypot(springs.bendX.value, springs.bendY.value) * 0.015;
       element.dataset.glassLive = "true";
       element.style.setProperty("--jelly-bend-x", `${springs.bendX.value}px`);
       element.style.setProperty("--jelly-bend-y", `${springs.bendY.value}px`);
       element.style.setProperty("--jelly-energy", energy.toFixed(4));
       element.style.setProperty("--jelly-press", pressure.toFixed(4));
-      element.style.setProperty("--jelly-stretch", springs.stretch.value.toFixed(4));
-      element.style.setProperty("--jelly-heading", angle.current.toFixed(4));
+      element.style.setProperty("--jelly-stretch", strain.amount.toFixed(4));
+      element.style.setProperty("--jelly-heading", strain.heading.toFixed(4));
     } else {
       clearTransientJellyProperties(element);
       element.dataset.glassLive = "false";
@@ -83,12 +88,24 @@ export function useJellyControl<T extends HTMLElement>(staticMotion: boolean) {
     const tick = (now: number) => {
       const dt = previousTime.current ? (now - previousTime.current) / 1000 : 1 / 60;
       previousTime.current = now;
+      if (springs.press.target === 1) {
+        // A held pointer that stops moving lets the drag go: the control
+        // settles back to its pressed shape instead of keeping the last sway.
+        if (now - previousPointer.current.time > 40) velocity.current = decayDragVelocity(velocity.current, dt);
+        const strain = dragStrain(velocity.current, longSide.current);
+        springs.strainX.target = strain.x;
+        springs.strainY.target = strain.y;
+        springs.bendX.target = clamp(velocity.current.x * 0.002, -11, 11) * 0.7;
+        springs.bendY.target = clamp(velocity.current.y * 0.002, -11, 11) * 0.7;
+      }
       springs.press.step(dt, MOTION.lens.press.stiffness, MOTION.lens.press.damping);
-      springs.stretch.step(dt, MOTION.lens.stretch.stiffness, MOTION.lens.stretch.damping);
+      springs.strainX.step(dt, MOTION.lens.stretch.stiffness, MOTION.lens.stretch.damping);
+      springs.strainY.step(dt, MOTION.lens.stretch.stiffness, MOTION.lens.stretch.damping);
       springs.bendX.step(dt, MOTION.lens.bend.stiffness, MOTION.lens.bend.damping);
       springs.bendY.step(dt, MOTION.lens.bend.stiffness, MOTION.lens.bend.damping);
       springs.press.value = clamp(springs.press.value, 0, 1.16);
-      const moving = Object.values(springs).some((spring) => spring.moving);
+      const moving = Object.values(springs).some((spring) => spring.moving)
+        || Math.hypot(velocity.current.x, velocity.current.y) > 4;
       paint(moving);
       if (moving) {
         frame.current = requestAnimationFrame(tick);
@@ -102,7 +119,9 @@ export function useJellyControl<T extends HTMLElement>(staticMotion: boolean) {
 
   const release = useCallback(() => {
     springs.press.target = 0;
-    springs.stretch.target = 0;
+    velocity.current = { x: 0, y: 0 };
+    springs.strainX.target = 0;
+    springs.strainY.target = 0;
     springs.bendX.target = 0;
     springs.bendY.target = 0;
     if (staticMotion) {
@@ -117,6 +136,9 @@ export function useJellyControl<T extends HTMLElement>(staticMotion: boolean) {
     if (event.button !== 0) return;
     springs.press.target = 1;
     previousPointer.current = { x: event.clientX, y: event.clientY, time: event.timeStamp };
+    velocity.current = { x: 0, y: 0 };
+    // Layout size, not the transformed rect: the press lift must not feed back.
+    longSide.current = ref.current ? Math.max(ref.current.offsetWidth, ref.current.offsetHeight) : 0;
     if (ref.current) setPressOrigin(ref.current, event.clientX, event.clientY);
     if (!staticMotion) start();
     // Reduced motion: no lift, bounce or bending, the light simply appears.
@@ -127,16 +149,10 @@ export function useJellyControl<T extends HTMLElement>(staticMotion: boolean) {
   const onPointerMove = useCallback((event: ReactPointerEvent<T>) => {
     if (staticMotion || springs.press.target !== 1) return;
     const previous = previousPointer.current;
-    const elapsed = Math.max(1, event.timeStamp - previous.time) / 1000;
     const dx = event.clientX - previous.x;
     const dy = event.clientY - previous.y;
-    const speed = Math.hypot(dx, dy) / elapsed;
-    if (speed > 16) {
-      angle.current = Math.atan2(dy, dx);
-      springs.stretch.target = Math.min(speed / 2400, 0.25) * 0.7;
-      springs.bendX.target = clamp(dx * 0.12, -11, 11) * 0.7;
-      springs.bendY.target = clamp(dy * 0.12, -11, 11) * 0.7;
-    }
+    if (dx === 0 && dy === 0) return;
+    velocity.current = smoothDragVelocity(velocity.current, dx, dy, event.timeStamp - previous.time);
     previousPointer.current = { x: event.clientX, y: event.clientY, time: event.timeStamp };
     if (ref.current) setPressOrigin(ref.current, event.clientX, event.clientY);
     start();

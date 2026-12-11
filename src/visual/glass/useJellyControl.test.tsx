@@ -79,4 +79,58 @@ describe("useJellyControl settle cleanup", () => {
     expect(host.style.getPropertyValue("--jelly-heading")).toBe("");
     expect(host.style.getPropertyValue("--jelly-energy")).toBe("");
   });
+
+  it("sways a held pill a little and smoothly while the pointer wiggles", async () => {
+    const rafQueue = new Map<number, (now: number) => void>();
+    let rafId = 0;
+    vi.stubGlobal("requestAnimationFrame", (cb: (now: number) => void) => {
+      const id = ++rafId;
+      rafQueue.set(id, cb);
+      return id;
+    });
+    vi.stubGlobal("cancelAnimationFrame", (id: number) => {
+      rafQueue.delete(id);
+    });
+    await act(async () => {
+      root.render(createElement(TestControl, { staticMotion: false }));
+    });
+    const host = container.querySelector<HTMLElement>(".jelly-host")!;
+    Object.defineProperty(host, "offsetWidth", { configurable: true, value: 240 });
+    Object.defineProperty(host, "offsetHeight", { configurable: true, value: 44 });
+    await act(async () => {
+      host.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0, clientX: 100, clientY: 20 }));
+    });
+    let now = 0;
+    let x = 100;
+    let y = 20;
+    const headings: number[] = [];
+    const reaches: number[] = [];
+    for (let frameIndex = 0; frameIndex < 90; frameIndex += 1) {
+      // Eight one-pixel steps per frame, alternating axes, reversing every 15 frames: a wiggle.
+      const sign = Math.floor(frameIndex / 15) % 2 === 0 ? 1 : -1;
+      for (let step = 0; step < 8; step += 1) {
+        if (step % 2 === 0) x += sign; else y += sign;
+        await act(async () => {
+          host.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: x, clientY: y }));
+        });
+      }
+      const [id, cb] = [...rafQueue][0];
+      rafQueue.delete(id);
+      now += 16;
+      await act(async () => cb(now));
+      const matrix = host.style.getPropertyValue("--jelly-matrix").match(/-?[\d.]+/g)!.map(Number);
+      // How far the pill's end (120 px from the middle) moves off its rest place, press lift aside.
+      const lift = (matrix[0] + matrix[3]) / 2;
+      reaches.push(Math.hypot(matrix[0] - lift, matrix[1]) * 120);
+      const heading = Number(host.style.getPropertyValue("--jelly-heading"));
+      if (Number(host.style.getPropertyValue("--jelly-stretch")) > 0.005) headings.push(heading);
+    }
+    // The cap is 6 px; the spring may overshoot it a little on the way.
+    expect(Math.max(...reaches)).toBeLessThanOrEqual(8);
+    // Between frames the stretch axis turns smoothly (mod 180 degrees), never snapping.
+    for (let i = 1; i < headings.length; i += 1) {
+      const turn = Math.abs(Math.atan2(Math.sin(2 * (headings[i] - headings[i - 1])), Math.cos(2 * (headings[i] - headings[i - 1])))) / 2;
+      expect(turn).toBeLessThan(0.35);
+    }
+  });
 });

@@ -144,6 +144,51 @@ export function jellyMatrix(stretch: number, angle: number, lift = 1): StretchMa
   return stretchMatrix(stretch, angle, lift);
 }
 
+/** A dragging pointer's velocity in px/s. */
+export interface DragVelocity { x: number; y: number }
+
+/**
+ * Folds one pointer step into a velocity smoothed over time. A high-rate mouse
+ * reports one-pixel steps a millisecond apart, so the raw step direction jumps
+ * between 0, 45 and 90 degrees; smoothing over ~50 ms keeps the heading where
+ * the hand is actually going.
+ */
+export function smoothDragVelocity(previous: DragVelocity, dx: number, dy: number, elapsedMs: number, timeConstantMs = 48): DragVelocity {
+  const elapsed = clamp(elapsedMs, 1, 100);
+  const weight = 1 - Math.exp(-elapsed / timeConstantMs);
+  return {
+    x: previous.x + (dx / (elapsed / 1000) - previous.x) * weight,
+    y: previous.y + (dy / (elapsed / 1000) - previous.y) * weight,
+  };
+}
+
+/** A held pointer that stopped moving: its velocity fades instead of holding the last stretch. */
+export function decayDragVelocity(velocity: DragVelocity, seconds: number, timeConstantSeconds = 0.08): DragVelocity {
+  const keep = Math.exp(-Math.max(0, seconds) / timeConstantSeconds);
+  return { x: velocity.x * keep, y: velocity.y * keep };
+}
+
+/**
+ * The stretch a drag asks for, as a strain vector in double-angle form
+ * (amount * cos 2θ, amount * sin 2θ). Springing the two components moves the
+ * stretch axis continuously: a turn passes through rest instead of flipping
+ * the control from one tilt to the other. The amount is capped so the long
+ * side's ends move at most `reachPx`, so a wide pill sways a little where a
+ * round button can squash further.
+ */
+export function dragStrain(velocity: DragVelocity, longSidePx: number, reachPx = 6): { x: number; y: number } {
+  const speed = Math.hypot(velocity.x, velocity.y);
+  if (speed <= 16) return { x: 0, y: 0 };
+  const amount = Math.min((speed / 2400) * 0.7, 0.175, (2 * reachPx) / Math.max(1, longSidePx));
+  const heading = Math.atan2(velocity.y, velocity.x);
+  return { x: amount * Math.cos(2 * heading), y: amount * Math.sin(2 * heading) };
+}
+
+/** Reads a strain vector back as a stretch amount and its heading. */
+export function strainPose(x: number, y: number): { amount: number; heading: number } {
+  return { amount: Math.hypot(x, y), heading: Math.atan2(y, x) / 2 };
+}
+
 const GLINT_BASE_ANGLE_RAD = Math.atan2(-1.16, -0.76);
 
 /** Specular glint rotation toward an active pointer or focus point within radiusPx, clamped to ±maxDeg. */
