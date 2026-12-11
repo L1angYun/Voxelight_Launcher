@@ -31,8 +31,9 @@
 .vx-glass-surface[data-glass-refraction="curvature"] { box-shadow: var(--edge-glass-rim), var(--vx-lens-shadow); }
 /* Press light: a glow rises under the pointer and spreads over the
    whole lens as the press spring fills (--jelly-press, --jelly-x/y from
-   useJellyControl and the nav slider), then sinks back with it. It lies over
-   the control's content, so the press lights the label too. */
+   useJellyControl and the nav slider), then sinks back with it. Without motion
+   the light alone appears (--jelly-glow), leaving the optics at rest. It lies
+   over the control's content, so the press lights the label too. */
 :is([data-glass-live], .vx-jelly-control, .vx-floating-nav__indicator-slot) .vx-glass-surface::after {
   content: "";
   position: absolute;
@@ -40,11 +41,12 @@
   z-index: 1;
   pointer-events: none;
   border-radius: var(--vx-glass-radius, var(--radius-md));
-  --vx-press-light: color-mix(in oklab, var(--glass-sheen-top) calc(var(--glass-specular) * min(1, var(--jelly-press, 0)) * 100%), transparent);
+  --vx-press: var(--jelly-glow, var(--jelly-press, 0));
+  --vx-press-light: color-mix(in oklab, var(--glass-sheen-top) calc(var(--glass-specular) * min(1, var(--vx-press)) * 100%), transparent);
   /* A bright core under the finger and a halo that spreads with the press. */
   background:
-    radial-gradient(circle at var(--jelly-x, 50%) var(--jelly-y, 50%), var(--vx-press-light), transparent calc(10% + var(--jelly-press, 0) * 16%)),
-    radial-gradient(circle at var(--jelly-x, 50%) var(--jelly-y, 50%), color-mix(in oklab, var(--vx-press-light) 50%, transparent), transparent calc(30% + var(--jelly-press, 0) * 70%));
+    radial-gradient(circle at var(--jelly-x, 50%) var(--jelly-y, 50%), var(--vx-press-light), transparent calc(10% + var(--vx-press) * 16%)),
+    radial-gradient(circle at var(--jelly-x, 50%) var(--jelly-y, 50%), color-mix(in oklab, var(--vx-press-light) 50%, transparent), transparent calc(30% + var(--vx-press) * 70%));
   mix-blend-mode: plus-lighter;
 }
 .vx-glass-surface::before,

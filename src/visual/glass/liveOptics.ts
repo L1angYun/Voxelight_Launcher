@@ -195,11 +195,12 @@ export function syncSurfaceOptics(
   }
 
   // Active non-resting pose: update scale, affine feImage, clip-path and reflection immediately, zero encoding.
-  if (previousPoseKey.get(element) !== key || sizeChanged) {
-    applyOpticalAttributes(element, liveShape, sizeChanged ? restingHref : null);
-    previousPoseKey.set(element, key);
-    previousShape.set(element, liveShape);
-  }
+  // The same pose again (a press held still) keeps the pending rebuild, or the
+  // one already made for it, instead of pushing it back by another 120ms.
+  if (previousPoseKey.get(element) === key && !sizeChanged) return;
+  applyOpticalAttributes(element, liveShape, sizeChanged ? restingHref : null);
+  previousPoseKey.set(element, key);
+  previousShape.set(element, liveShape);
 
   // Only rebuild the curvature map once after 120ms if the spring settles at a non-resting pose.
   clearSettleTimer(element);

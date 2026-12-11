@@ -25,6 +25,7 @@ function clearTransientJellyProperties(element: HTMLElement): void {
   element.style.removeProperty("--jelly-stretch");
   element.style.removeProperty("--jelly-heading");
   element.style.removeProperty("--jelly-energy");
+  element.style.removeProperty("--jelly-glow");
 }
 
 export function useJellyControl<T extends HTMLElement>(staticMotion: boolean) {
@@ -118,8 +119,9 @@ export function useJellyControl<T extends HTMLElement>(staticMotion: boolean) {
     previousPointer.current = { x: event.clientX, y: event.clientY, time: event.timeStamp };
     if (ref.current) setPressOrigin(ref.current, event.clientX, event.clientY);
     if (!staticMotion) start();
-    // Reduced motion: no lift or bounce, the light simply appears.
-    else ref.current?.style.setProperty("--jelly-press", "1");
+    // Reduced motion: no lift, bounce or bending, the light simply appears.
+    // It has its own variable: --jelly-press would drive the refraction too.
+    else ref.current?.style.setProperty("--jelly-glow", "1");
   }, [springs, start, staticMotion]);
 
   const onPointerMove = useCallback((event: ReactPointerEvent<T>) => {
@@ -173,7 +175,7 @@ export function useJellyControl<T extends HTMLElement>(staticMotion: boolean) {
           springs.press.target = 1;
           if (ref.current) setPressOrigin(ref.current);
           if (!staticMotion) start();
-          else ref.current?.style.setProperty("--jelly-press", "1");
+          else ref.current?.style.setProperty("--jelly-glow", "1");
         }
       },
       onKeyUp: release,

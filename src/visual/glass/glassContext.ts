@@ -70,6 +70,11 @@ export function useOverlayGlass(
   useGlassTint(ref, variant, open, material ? "material" : "rim", portalTarget);
 }
 
+/** Whether glass refracts now: full mode with full effects. Without a provider (tests) it does. */
+export function useGlassRefraction() {
+  return useContext(GlassContext)?.refractionEnabled ?? true;
+}
+
 export function useGlassProviderAvailable() {
   return useContext(GlassContext) !== null;
 }

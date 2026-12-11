@@ -335,6 +335,13 @@
 }
 .vx-launch-console__tint--legacy { background: var(--surface-card); }
 .vx-launch-console__tint--blocked { background: var(--fill-selected); }
+/* The capsule carries a light label on the accent, so its press light stays on
+   the rim above and below the label: lighting the band behind the words would
+   drop them under 4.5:1 while the finger is down. */
+.vx-launch-console__launch.vx-glass-surface::after {
+  -webkit-mask-image: linear-gradient(to bottom, #000, transparent 26%, transparent 74%, #000);
+  mask-image: linear-gradient(to bottom, #000, transparent 26%, transparent 74%, #000);
+}
 .vx-launch-console__launch[data-surface-state="track"] .vx-launch-console__tint--legacy { background: var(--fill-selected); }
 /* The launch fill: a liquid accent that rises toward its frontier. The
    gradient spans only the filled run, so it always ends at its brightest, and

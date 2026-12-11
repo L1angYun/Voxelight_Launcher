@@ -18,6 +18,12 @@ function bounded(raw: string | undefined, min: number, max: number): number {
   return Number.isFinite(value) ? Math.max(min, Math.min(max, value)) : 0;
 }
 
+/** The pose an element itself publishes, or "" when it publishes none. */
+export function jellyPoseSignature(element: HTMLElement): string {
+  const values = channels.map((channel) => element.style.getPropertyValue(variables[channel]).trim());
+  return values.some(Boolean) ? values.join("|") : "";
+}
+
 /**
  * Reads the deformation a moving control publishes as CSS variables. Values are
  * looked up on the surface and the few wrappers around it, nearest first. A

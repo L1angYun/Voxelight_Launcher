@@ -18,6 +18,7 @@ import { cn } from "../lib/utils";
 import { WindowChrome } from "./WindowChrome";
 import { useAppearance } from "./AppearanceProvider";
 import { GlassSurface, prewarmGlassMap } from "../visual/glass/GlassSystem";
+import { useGlassRefraction } from "../visual/glass/glassContext";
 import { SMALL_LENS_MAX_AREA_PX2, lens as lensLevel } from "../visual/glass/levels";
 import { clamp, jellyMatrix, Spring } from "../visual/glass/jelly";
 import { labelLensMap } from "../visual/glass/labelLens";
@@ -50,7 +51,7 @@ const icons: Record<string, typeof Play> = {
 
 type IndicatorRect = { x: number; y: number; width: number; height: number };
 type NavigationGeometry = { nav: DOMRect; items: Map<string, DOMRect> };
-const jellyPose = ["matrix", "bend-x", "bend-y", "energy", "press", "stretch", "heading", "radius"];
+const jellyPose = ["matrix", "bend-x", "bend-y", "energy", "press", "stretch", "heading", "radius", "x", "y"];
 
 function sameIndicatorRect(left: IndicatorRect | null, right: IndicatorRect): boolean {
   return left !== null && Math.abs(left.x - right.x) < 0.5 && Math.abs(left.y - right.y) < 0.5
@@ -64,8 +65,10 @@ function JellyNavigationIndicator({
   navRef,
   geometryRef,
   staticMotion,
+  lens,
   dragging,
   pressRef,
+  pressPointRef,
   onSettled,
 }: {
   activeId: string;
@@ -74,8 +77,12 @@ function JellyNavigationIndicator({
   navRef: RefObject<HTMLElement | null>;
   geometryRef: MutableRefObject<NavigationGeometry | null>;
   staticMotion: boolean;
+  /** The label lens runs only while the glass system really refracts. */
+  lens: boolean;
   dragging: boolean;
   pressRef: MutableRefObject<(pressed: boolean) => void>;
+  /** The pointer of the current press in client space; null for a key press. */
+  pressPointRef: MutableRefObject<{ x: number; y: number } | null>;
   onSettled: (id: string) => void;
 }) {
   const indicatorRef = useRef<HTMLDivElement>(null);
@@ -146,7 +153,7 @@ function JellyNavigationIndicator({
     // under it. It bends the bar it sits on and never opens the bar onto the
     // world behind it.
     const travel = Math.min(1, Math.hypot(springs.x.velocity, springs.y.velocity) / 900);
-    paintLens(staticMotion ? 0 : Math.max(Math.min(1, pressure), travel), x, y, rect.width, rect.height, lift);
+    paintLens(staticMotion || !lens ? 0 : Math.max(Math.min(1, pressure), travel), x, y, rect.width, rect.height, lift);
     if (staticMotion || !Object.values(springs).some((spring) => spring.moving) && pressure === 0) {
       for (const property of jellyPose) indicator.style.removeProperty(`--jelly-${property}`);
       return;
@@ -159,7 +166,15 @@ function JellyNavigationIndicator({
     indicator.style.setProperty("--jelly-stretch", (staticMotion ? 0 : springs.stretch.value).toFixed(4));
     indicator.style.setProperty("--jelly-heading", angle.current.toFixed(4));
     indicator.style.setProperty("--jelly-radius", `${22 + pressure * 6}px`);
-  }, [paintLens, springs, staticMotion]);
+    // The press light rises under the finger, held to the slider's edge when
+    // the finger is beside it; a key press lights it from the middle.
+    const point = pressPointRef.current;
+    const nav = geometryRef.current?.nav;
+    const originX = point && nav ? clamp(((point.x - nav.left - x) / rect.width) * 100, 0, 100) : 50;
+    const originY = point && nav ? clamp(((point.y - nav.top - y) / rect.height) * 100, 0, 100) : 50;
+    indicator.style.setProperty("--jelly-x", `${originX.toFixed(1)}%`);
+    indicator.style.setProperty("--jelly-y", `${originY.toFixed(1)}%`);
+  }, [geometryRef, lens, paintLens, pressPointRef, springs, staticMotion]);
 
   const setSettled = useCallback((settled: boolean) => {
     navRef.current?.setAttribute("data-motion-settled", String(settled));
@@ -250,7 +265,7 @@ function JellyNavigationIndicator({
     if (!rect) return;
     lastMeasuredRectRef.current = rect;
     // Encode (and decode) the label lens for this size now, not on the first lifted frame.
-    const lensMap = staticMotion ? null : labelLensMap(rect.width, rect.height);
+    const lensMap = staticMotion || !lens ? null : labelLensMap(rect.width, rect.height);
     if (lensMap && lensImageRef.current?.getAttribute("href") !== lensMap.url) lensImageRef.current?.setAttribute("href", lensMap.url);
     // Only a different selected item earns travel/stretch. Layout and preference
     // updates must also clear velocity left over from an earlier navigation.
@@ -284,7 +299,7 @@ function JellyNavigationIndicator({
     paint();
     if ((snapToLayout && !springs.press.moving) || typeof requestAnimationFrame === "undefined") setSettled(true);
     else start();
-  }, [activeId, dragging, paint, readRect, setSettled, springs, start, staticMotion]);
+  }, [activeId, dragging, lens, paint, readRect, setSettled, springs, start, staticMotion]);
 
   const measureRef = useRef(measure);
   measureRef.current = measure;
@@ -472,9 +487,9 @@ function JellyNavigationIndicator({
   }, []);
 
   useEffect(() => {
-    if (staticMotion) paintLens(0, 0, 0, 0, 0, 1);
+    if (staticMotion || !lens) paintLens(0, 0, 0, 0, 0, 1);
     return () => paintLens(0, 0, 0, 0, 0, 1);
-  }, [paintLens, staticMotion]);
+  }, [lens, paintLens, staticMotion]);
 
   return (
     <div
@@ -487,7 +502,10 @@ function JellyNavigationIndicator({
     >
       <GlassSurface variant="control" className="vx-floating-nav__indicator" />
       <svg className="vx-liquid-filter-defs" aria-hidden="true" focusable="false">
-        <filter id={lensId} x="0" y="0" width="100%" height="100%" colorInterpolationFilters="sRGB">
+        {/* The region reaches past the label row so a focus ring drawn
+            outside a button is not clipped while the lens is on; the neutral
+            flood there leaves it unbent. */}
+        <filter id={lensId} x="-6%" y="-40%" width="112%" height="180%" colorInterpolationFilters="sRGB">
           <feFlood floodColor="rgb(128 128 128)" result="rest" />
           <feImage ref={lensImageRef} preserveAspectRatio="none" result="lens" />
           <feComposite in="lens" in2="rest" operator="over" result="map" />
@@ -585,6 +603,8 @@ export function FloatingNav({
   const destinations = items.filter((item) => item.placement === "primary");
   const layerPage = isLayerPage(page);
   const staticMotion = reducedMotion || reducedTransparency || highContrast || effects === "lite";
+  const glassRefracts = useGlassRefraction();
+  const pressPointRef = useRef<{ x: number; y: number } | null>(null);
   // The lens owns the "current" look: a destination label only turns current when
   // the lens settles on it, so travel never shows a second highlight.
   const settledHighlight = useCallback((id: string) => {
@@ -719,6 +739,7 @@ export function FloatingNav({
     const item = target.closest<HTMLButtonElement>(".vx-floating-nav__item[data-page]");
     if (!item || !event.currentTarget.contains(item)) return;
     clearSuppressedClick();
+    pressPointRef.current = { x: event.clientX, y: event.clientY };
     pressRef.current(true);
     if (event.button !== 0 || !item.classList.contains("is-active") || dragRef.current) return;
     const targetPage = item.dataset.page as NavigationPage;
@@ -743,6 +764,7 @@ export function FloatingNav({
   }
 
   function movePress(event: ReactPointerEvent<HTMLElement>) {
+    if (event.buttons & 1) pressPointRef.current = { x: event.clientX, y: event.clientY };
     const drag = dragRef.current;
     if (!drag || event.pointerId !== drag.pointerId) return;
     if (!drag.moved) {
@@ -831,7 +853,10 @@ export function FloatingNav({
         }}
         onPointerLeave={() => setHoveredPage((current) => current === id ? undefined : current)}
         onKeyDown={(event) => {
-          if (event.key === "Enter" || event.key === " ") pressRef.current(true);
+          if (event.key === "Enter" || event.key === " ") {
+            pressPointRef.current = null;
+            pressRef.current(true);
+          }
         }}
         onKeyUp={() => pressRef.current(false)}
         onBlur={() => pressRef.current(false)}
@@ -902,8 +927,10 @@ export function FloatingNav({
           navRef={navRef}
           geometryRef={geometryRef}
           staticMotion={staticMotion}
+          lens={glassRefracts}
           dragging={dragPage !== undefined}
           pressRef={pressRef}
+          pressPointRef={pressPointRef}
           onSettled={settledHighlight}
         />
       </nav>

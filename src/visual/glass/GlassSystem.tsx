@@ -23,7 +23,7 @@ import {
   resolveGlassLevel,
   type GlassLevelSpec,
 } from "./levels";
-import { readGlassOptics } from "./optics";
+import { jellyPoseSignature, readGlassOptics } from "./optics";
 import {
   clearCurvatureMapCache,
   curvatureMapImage,
@@ -344,7 +344,9 @@ export function GlassProvider({
   const capabilitySubRef = useRef<GlassCapabilitySubscription | null>(null);
   const poseObserverRef = useRef<MutationObserver | null>(null);
   const observedTargetsRef = useRef(new Map<HTMLElement, Set<string>>());
-  const lastJellyPressRef = useRef(new WeakMap<HTMLElement, string>());
+  const lastJellyPoseRef = useRef(new WeakMap<HTMLElement, string>());
+  // Frames each live surface has held the same optics; two still frames end its polling.
+  const liveStillRef = useRef(new Map<string, { optics: string; frames: number }>());
   const preferencesRef = useRef({ effects, reducedMotion, reducedTransparency, highContrast });
   preferencesRef.current = { effects, reducedMotion, reducedTransparency, highContrast };
 
@@ -598,9 +600,21 @@ export function GlassProvider({
         const optics = readGlassOptics(surface.element);
         if (!optics) {
           liveSurfacesRef.current.delete(id);
+          liveStillRef.current.delete(id);
           surface.syncOptics?.(undefined);
+          continue;
+        }
+        const signature = JSON.stringify(optics);
+        const still = liveStillRef.current.get(id);
+        const frames = still?.optics === signature ? still.frames + 1 : 0;
+        if (frames === 0) surface.syncOptics?.(optics);
+        if (frames >= 2) {
+          // Held still: the pose stays applied and the pose observer wakes the
+          // loop on the next write, so a held press stops polling every frame.
+          liveSurfacesRef.current.delete(id);
+          liveStillRef.current.delete(id);
         } else {
-          surface.syncOptics?.(optics);
+          liveStillRef.current.set(id, { optics: signature, frames });
         }
       }
       if (liveSurfacesRef.current.size > 0 && refractionEnabled) {
@@ -863,11 +877,11 @@ export function GlassProvider({
       let addedLive = false;
       for (const { target } of records) {
         if (!(target instanceof HTMLElement)) continue;
-        const next = target.style.getPropertyValue("--jelly-press");
-        const prev = lastJellyPressRef.current.get(target) ?? "";
+        const next = jellyPoseSignature(target);
+        const prev = lastJellyPoseRef.current.get(target) ?? "";
         if (next === prev) continue;
         if (next === "") {
-          lastJellyPressRef.current.delete(target);
+          lastJellyPoseRef.current.delete(target);
           const linked = observedTargetsRef.current.get(target);
           if (linked) {
             for (const id of linked) {
@@ -880,7 +894,7 @@ export function GlassProvider({
           }
           continue;
         }
-        lastJellyPressRef.current.set(target, next);
+        lastJellyPoseRef.current.set(target, next);
         const linked = observedTargetsRef.current.get(target);
         if (linked) {
           for (const id of linked) {

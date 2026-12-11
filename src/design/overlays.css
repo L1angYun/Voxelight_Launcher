@@ -160,47 +160,58 @@
   --overlay-rim-color: color-mix(in oklab, var(--accent-indicator) 54%, var(--vx-overlay-rim-tint, var(--accent-indicator)));
   --edge-overlay-rim: inset 0 1px 0 color-mix(in oklab, var(--overlay-rim-color) 58%, transparent), var(--glass-rim-inner);
 }
+@keyframes vx-palette-row-under { to { opacity: 0; } }
 @media (prefers-reduced-transparency: no-preference) and (forced-colors: none) {
   :root[data-overlay-material="frosted"][data-effects="full"]:where(:not([data-reduced-transparency="true"], [data-high-contrast="true"])) {
     --overlay-text-tertiary: color-mix(in oklab, var(--text-tertiary) 20%, var(--text-secondary));
-    /* Sub-windows are sheet glass: their own frost, a tint that adapts
-       within the sheet range, the lit rim over a darkened edge. The scrim
-       behind them only dims, so the glass has a world to show through. */
-    & .vx-overlay-surface {
-      --vx-sheet-tint: var(--vx-glass-tint, var(--vx-sheet-min-tint));
-      background: var(--glass-sheen), color-mix(in oklab, var(--surface-overlay) calc(var(--vx-sheet-tint) * 100%), transparent);
-      border-color: var(--glass-rim-outer);
-      box-shadow: var(--edge-overlay-rim), var(--edge-glass-shade), var(--shadow-5);
-      -webkit-backdrop-filter: blur(var(--vx-sheet-blur)) saturate(var(--glass-saturate));
-      backdrop-filter: blur(var(--vx-sheet-blur)) saturate(var(--glass-saturate));
-    }
-    & .vx-dialog::backdrop {
-      -webkit-backdrop-filter: none;
-      backdrop-filter: none;
-    }
-    /* A sticky section header hides the rows scrolling under it with the
-       sheet's own tint, not a solid strip across the glass. */
-    & .vx-command-palette__group {
-      background: color-mix(in oklab, var(--surface-overlay) calc(var(--vx-sheet-tint) * 100%), transparent);
-    }
-    /* The tour has no modal scrim of its own. */
-    & .vx-tour__card {
-      background: var(--glass-sheen), color-mix(in oklab, var(--surface-overlay) 86%, transparent);
-      box-shadow: var(--edge-overlay-rim), var(--edge-glass-shade), var(--shadow-4);
-      backdrop-filter: blur(var(--glass-blur-frosted)) saturate(var(--glass-saturate));
-    }
-    & .vx-toast {
-      --overlay-toast-blur: var(--space-4);
-      --overlay-toast-saturate: 1.4;
-      --overlay-toast-tint: 86%;
-      background: color-mix(in oklab, var(--surface-overlay) var(--overlay-toast-tint), transparent);
-      border-color: var(--glass-rim-outer);
-      box-shadow: var(--edge-overlay-rim), var(--shadow-3);
-      -webkit-backdrop-filter: blur(var(--overlay-toast-blur)) saturate(var(--overlay-toast-saturate));
-      backdrop-filter: blur(var(--overlay-toast-blur)) saturate(var(--overlay-toast-saturate));
-    }
-    & :is(.vx-overlay-surface, .vx-toast, .vx-detail-drawer) {
-      --text-tertiary: var(--overlay-text-tertiary);
+    /* Only while the glass system really runs full glass: when it falls back
+       (no WebGL2, a lost context) its surfaces turn solid, and so do these. */
+    & .vx-glass-provider[data-glass-mode="full"] {
+      /* Sub-windows are sheet glass: their own frost, a tint that adapts
+         within the sheet range, the lit rim over a darkened edge. The scrim
+         behind them only dims, so the glass has a world to show through. */
+      & .vx-overlay-surface {
+        --vx-sheet-tint: var(--vx-glass-tint, var(--vx-sheet-min-tint));
+        background: var(--glass-sheen), color-mix(in oklab, var(--surface-overlay) calc(var(--vx-sheet-tint) * 100%), transparent);
+        border-color: var(--glass-rim-outer);
+        box-shadow: var(--edge-overlay-rim), var(--edge-glass-shade), var(--shadow-5);
+        -webkit-backdrop-filter: blur(var(--vx-sheet-blur)) saturate(var(--glass-saturate));
+        backdrop-filter: blur(var(--vx-sheet-blur)) saturate(var(--glass-saturate));
+      }
+      & .vx-dialog::backdrop {
+        -webkit-backdrop-filter: none;
+        backdrop-filter: none;
+      }
+      /* A pinned section header is clear glass: a fill of its own would lay a
+         band across the sheet. The rows dissolve as they slide under it instead
+         of showing through it, by their scroll position, not by a timer. */
+      & .vx-command-palette__group { background: transparent; }
+      @supports (animation-timeline: view()) {
+        & .vx-command-palette__item {
+          animation: vx-palette-row-under linear both;
+          animation-timeline: view(block var(--lh-title) 0px);
+          animation-range: exit 0% exit 50%;
+        }
+      }
+      /* The tour has no modal scrim of its own. */
+      & .vx-tour__card {
+        background: var(--glass-sheen), color-mix(in oklab, var(--surface-overlay) 86%, transparent);
+        box-shadow: var(--edge-overlay-rim), var(--edge-glass-shade), var(--shadow-4);
+        backdrop-filter: blur(var(--glass-blur-frosted)) saturate(var(--glass-saturate));
+      }
+      & .vx-toast {
+        --overlay-toast-blur: var(--space-4);
+        --overlay-toast-saturate: 1.4;
+        --overlay-toast-tint: 86%;
+        background: color-mix(in oklab, var(--surface-overlay) var(--overlay-toast-tint), transparent);
+        border-color: var(--glass-rim-outer);
+        box-shadow: var(--edge-overlay-rim), var(--shadow-3);
+        -webkit-backdrop-filter: blur(var(--overlay-toast-blur)) saturate(var(--overlay-toast-saturate));
+        backdrop-filter: blur(var(--overlay-toast-blur)) saturate(var(--overlay-toast-saturate));
+      }
+      & :is(.vx-overlay-surface, .vx-toast, .vx-detail-drawer) {
+        --text-tertiary: var(--overlay-text-tertiary);
+      }
     }
   }
 }
@@ -210,7 +221,7 @@
     background: var(--surface-overlay);
   }
   @media (prefers-reduced-transparency: no-preference) and (forced-colors: none) {
-    :root[data-overlay-material="frosted"][data-effects="full"]:where(:not([data-reduced-transparency="true"], [data-high-contrast="true"])) .vx-detail-drawer {
+    :root[data-overlay-material="frosted"][data-effects="full"]:where(:not([data-reduced-transparency="true"], [data-high-contrast="true"])) .vx-glass-provider[data-glass-mode="full"] .vx-detail-drawer {
       --vx-sheet-tint: max(.8, var(--vx-glass-tint, var(--vx-sheet-min-tint)));
       background: color-mix(in oklab, var(--surface-overlay) calc(var(--vx-sheet-tint) * 100%), transparent);
       border-color: var(--glass-rim-outer);
@@ -218,7 +229,7 @@
       box-shadow: var(--edge-overlay-rim), var(--edge-glass-shade);
       backdrop-filter: blur(var(--vx-sheet-blur)) saturate(var(--glass-saturate));
     }
-    :root[data-overlay-material="frosted"][data-effects="full"]:where(:not([data-reduced-transparency="true"], [data-high-contrast="true"])) .vx-detail-drawer::before {
+    :root[data-overlay-material="frosted"][data-effects="full"]:where(:not([data-reduced-transparency="true"], [data-high-contrast="true"])) .vx-glass-provider[data-glass-mode="full"] .vx-detail-drawer::before {
       border-top-left-radius: var(--radius-lg);
       box-shadow: var(--shadow-overlay-sheet);
     }
