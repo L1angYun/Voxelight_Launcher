@@ -230,8 +230,8 @@
 .vx-launch-console__account { margin: 0 0 var(--space-3); }
 .vx-home__account-wrap { width: 100%; }
 .vx-home__account-glass { width: 100%; height: var(--control-two-line); border-radius: var(--radius-pill); }
-/* In full glass the dock is a container: its frost opens under these controls,
-   so they refract the world behind it. Without the holes (lite) a control
+/* In full glass the dock is a container: its frost is a layer beside these
+   controls, so they refract the dock's frost. Outside full glass a control
    nested in the backdrop-filtered dock can only sample the dock's flat fill,
    which turned the picker, the folder and the account row into grey slabs in
    the light theme; there they keep their light fill, rim and glint and leave

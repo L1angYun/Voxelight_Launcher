@@ -32,7 +32,6 @@ import {
   requestCurvatureMap,
 } from "./refractionImage";
 import { resetSurfaceOptics, syncSurfaceOptics } from "./liveOptics";
-import { applyGlassHoles, cssDurationMs, insetHole, insideBackdropRoot, layoutBoxWithin, type GlassHole } from "./glassHoles";
 import {
   subscribeGlassCapability,
   type GlassCapabilitySubscription,
@@ -972,86 +971,6 @@ export function GlassProvider({
   );
 }
 
-/**
- * A container glass keeps a hole in its frost under every glass control inside
- * it (see glassHoles.ts), following their layout boxes as they resize, move,
- * mount or unmount.
- */
-/** How often a container under a fading ancestor checks whether it has settled. */
-const BACKDROP_ROOT_POLL_MS = 80;
-
-function useContainerHoles(ref: React.RefObject<HTMLDivElement | null>, enabled: boolean): void {
-  useLayoutEffect(() => {
-    const element = ref.current;
-    if (!element || !enabled || typeof ResizeObserver === "undefined") return;
-    let frame: number | null = null;
-    let poll: ReturnType<typeof setTimeout> | null = null;
-    // How far the holes are open. While an ancestor fades (the opening, a page
-    // entrance) the controls sample the container's frost; once it settles the
-    // holes open over --duration-slow, so the world comes through without a snap.
-    let open = 1;
-    let rampFrom = 0;
-    let rampStart: number | null = null;
-    const observed = new Set<Element>();
-    const resize = new ResizeObserver(() => schedule());
-    const update = () => {
-      frame = null;
-      let next: "frame" | "poll" | null = null;
-      if (insideBackdropRoot(element)) {
-        open = 0;
-        rampStart = null;
-        next = "poll";
-      } else if (open < 1) {
-        const now = performance.now();
-        if (rampStart === null) {
-          rampStart = now;
-          rampFrom = open;
-        }
-        const duration = cssDurationMs(element, "--duration-slow");
-        const progress = duration > 0 ? Math.min(1, (now - rampStart) / duration) : 1;
-        open = progress < 1 ? rampFrom + (1 - rampFrom) * (1 - (1 - progress) ** 3) : 1;
-        if (progress < 1) next = "frame";
-        else rampStart = null;
-      }
-      const holes: GlassHole[] = [];
-      for (const child of element.querySelectorAll<HTMLElement>(".vx-glass-surface")) {
-        if (child.parentElement?.closest("[data-glass-container='true']") !== element) continue;
-        if (!observed.has(child)) {
-          observed.add(child);
-          resize.observe(child);
-          if (child.parentElement) resize.observe(child.parentElement);
-        }
-        const box = layoutBoxWithin(child, element);
-        if (box) holes.push({ ...insetHole(box, 1), open });
-      }
-      applyGlassHoles(element, holes);
-      if (next === "frame") schedule();
-      else if (next === "poll" && poll === null) {
-        poll = setTimeout(() => {
-          poll = null;
-          schedule();
-        }, BACKDROP_ROOT_POLL_MS);
-      }
-    };
-    function schedule() {
-      if (frame !== null) return;
-      frame = typeof requestAnimationFrame === "undefined" ? null : requestAnimationFrame(update);
-      if (frame === null) update();
-    }
-    update();
-    resize.observe(element);
-    const mutation = typeof MutationObserver === "undefined" ? null : new MutationObserver(schedule);
-    mutation?.observe(element, { childList: true, subtree: true });
-    return () => {
-      if (frame !== null && typeof cancelAnimationFrame !== "undefined") cancelAnimationFrame(frame);
-      if (poll !== null) clearTimeout(poll);
-      resize.disconnect();
-      mutation?.disconnect();
-      applyGlassHoles(element, []);
-    };
-  }, [enabled, ref]);
-}
-
 export function GlassSurface({
   id,
   variant = "lens",
@@ -1067,7 +986,7 @@ export function GlassSurface({
   variant?: GlassVariant;
   active?: boolean;
   overlayRim?: boolean;
-  /** Holds glass controls: its frost opens under them (Apple's GlassEffectContainer). */
+  /** Holds glass controls: its frost moves to a layer of its own, so they refract it instead of a flat fill. */
   container?: boolean;
   className?: string;
   style?: CSSProperties;
@@ -1090,7 +1009,6 @@ export function GlassSurface({
   const [asyncImage, setAsyncImage] = useState<string | null>(null);
   const context = useContext(GlassContext);
   if (!context) throw new Error("GlassSurface must be used inside GlassProvider");
-  useContainerHoles(elementRef, container && context.refractionEnabled);
 
   const filterId = `vx-liquid-refraction-${generatedId.replace(/[^a-zA-Z0-9_-]/g, "")}`;
   const shape = measurement?.shape ?? null;

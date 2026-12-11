@@ -197,11 +197,11 @@
   backdrop-filter: none;
   filter: none;
 }
-/* Container glass (Apple's GlassEffectContainer): a glass panel that holds glass
-   controls moves its frost and tint onto ::before and opens a hole there under
-   each control (glassHoles.ts). The controls then sample the world behind the
-   panel; nested inside a backdrop-filtered panel they could only sample its
-   flat fill. */
+/* Container glass: a glass panel that holds glass controls keeps its frost and
+   tint on ::before, a layer beside its children rather than an ancestor of
+   them. Nested in a backdrop-filtered panel the controls could only sample its
+   flat fill; beside the frost layer they refract the panel's own frost. Glass
+   on glass bends the glass beneath it and never opens onto the world behind. */
 [data-glass-mode="full"] .vx-glass-surface[data-glass-container="true"] {
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
@@ -214,13 +214,6 @@
 [data-glass-mode="full"] .vx-glass-surface[data-glass-container="true"][data-glass-refraction="curvature"]::before {
   -webkit-backdrop-filter: blur(var(--vx-lens-blur)) saturate(var(--glass-saturate)) var(--vx-glass-refraction);
   backdrop-filter: blur(var(--vx-lens-blur)) saturate(var(--glass-saturate)) var(--vx-glass-refraction);
-}
-[data-glass-mode="full"] .vx-glass-surface[data-glass-container="true"]::before {
-  mask-image: var(--vx-glass-holes, none);
-  mask-position: var(--vx-glass-holes-position, 0 0);
-  mask-size: var(--vx-glass-holes-size, 100% 100%);
-  mask-repeat: no-repeat;
-  mask-composite: var(--vx-glass-holes-composite, add);
 }
 [data-glass-mode="fallback"] .vx-glass-surface::before,
 [data-glass-mode="fallback"] .vx-glass-surface::after,

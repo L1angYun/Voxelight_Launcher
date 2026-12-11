@@ -21,6 +21,7 @@ export interface LabelLensMap {
 }
 
 const cache = new Map<string, LabelLensMap | null>();
+let noCanvas = false;
 
 function smoothstep(value: number): number {
   const t = Math.max(0, Math.min(1, value));
@@ -49,9 +50,12 @@ export function labelLensMap(width: number, height: number): LabelLensMap | null
   const h = Math.max(1, Math.round(height));
   const key = `${w}x${h}`;
   if (cache.has(key)) return cache.get(key) ?? null;
+  if (noCanvas) return null;
   let result: LabelLensMap | null = null;
   const canvas = typeof document === "undefined" ? null : document.createElement("canvas");
   const context = canvas?.getContext?.("2d") ?? null;
+  // Probe once: without a 2D canvas (jsdom) every size would ask again.
+  if (!context) noCanvas = true;
   if (canvas && context) {
     canvas.width = w;
     canvas.height = h;

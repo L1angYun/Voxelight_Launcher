@@ -102,6 +102,9 @@ function JellyNavigationIndicator({
     bendY: new Spring(),
   }), []);
 
+  // The label row's offset in the nav, read when the slider is measured so the
+  // per-frame lens paint never forces a layout after writing the slider's size.
+  const groupOffsetRef = useRef({ x: 0, y: 0 });
   const paintLens = useCallback((strength: number, x: number, y: number, width: number, height: number, lift: number) => {
     const nav = navRef.current;
     const group = nav?.querySelector<HTMLElement>(".vx-floating-nav__group") ?? null;
@@ -116,8 +119,8 @@ function JellyNavigationIndicator({
     if (image.getAttribute("href") !== map.url) image.setAttribute("href", map.url);
     const lensWidth = width * lift;
     const lensHeight = height * lift;
-    image.setAttribute("x", (x - group.offsetLeft - (lensWidth - width) / 2).toFixed(2));
-    image.setAttribute("y", (y - group.offsetTop - (lensHeight - height) / 2).toFixed(2));
+    image.setAttribute("x", (x - groupOffsetRef.current.x - (lensWidth - width) / 2).toFixed(2));
+    image.setAttribute("y", (y - groupOffsetRef.current.y - (lensHeight - height) / 2).toFixed(2));
     image.setAttribute("width", lensWidth.toFixed(2));
     image.setAttribute("height", lensHeight.toFixed(2));
     displacement.setAttribute("scale", (map.scale * strength).toFixed(2));
@@ -227,6 +230,8 @@ function JellyNavigationIndicator({
     const bounds = geometryRef.current?.items.get(activeId);
     if (!navBounds || !bounds) return null;
     navigationSize.current = { width: navBounds.width, height: navBounds.height };
+    const group = nav.querySelector<HTMLElement>(".vx-floating-nav__group");
+    if (group) groupOffsetRef.current = { x: group.offsetLeft, y: group.offsetTop };
     return {
       x: bounds.left - navBounds.left,
       y: bounds.top - navBounds.top,
@@ -320,13 +325,15 @@ function JellyNavigationIndicator({
       measureFrame.current = null;
       snapNextMeasure.current = false;
       springs.press.snap(0);
+      // A slider that hides while held must not leave the labels magnified.
+      paintLens(0, 0, 0, 0, 0, 1);
       if (entering) measureRef.current(true);
       else setSettled(true);
       return;
     }
     if (!dragging) scheduleMeasure(false, measuredActiveId.current !== null && measuredActiveId.current !== activeId
       ? MOTION.lens.navigationFrames : MOTION.lens.settleFrames);
-  }, [activeId, dragging, scheduleMeasure, setSettled, springs, staticMotion, visible]);
+  }, [activeId, dragging, paintLens, scheduleMeasure, setSettled, springs, staticMotion, visible]);
 
   useEffect(() => {
     // Button callback refs are reattached after child layout effects, so drag
