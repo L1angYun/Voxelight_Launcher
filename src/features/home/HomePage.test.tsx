@@ -347,7 +347,7 @@ describe("HomePage stage", () => {
     expect(heading?.textContent).toBe("合成测试世界");
     expect(Boolean(heading!.compareDocumentPosition(character) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
     expect(container.querySelector('.vx-home__animation-controls:not([role])')).not.toBeNull();
-    expect(container.querySelector('[role="combobox"][aria-label="动画模式"]')).not.toBeNull();
+    expect(container.querySelector('[role="group"][aria-label="动画模式"]')).not.toBeNull();
     // The dock and the hotbar are the two stage surfaces, not recent cards.
     expect(dock()).not.toBeNull();
     const hotbar = container.querySelector("[data-home-hotbar]")!;

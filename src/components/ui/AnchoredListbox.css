@@ -45,7 +45,6 @@
   cursor: not-allowed;
 }
 .vx-select:has(.vx-select__button:disabled) .vx-select__surface { border-color: var(--border-subtle); }
-.vx-select__button[aria-expanded="true"] .vx-select__chevron { transform: rotate(180deg); }
 .vx-select__text { display: grid; gap: var(--space-half); min-width: 0; }
 .vx-select__value {
   overflow: hidden;

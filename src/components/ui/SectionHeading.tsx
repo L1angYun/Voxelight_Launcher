@@ -10,6 +10,8 @@ export interface SectionHeadingProps {
   as?: "h2" | "h3" | "h4" | "legend" | "div";
   rule?: "none" | "below";
   variant?: "default" | "overline";
+  /** The title is a name (a folder, a loader): an overline shows it as written, not in capitals. */
+  keepCase?: boolean;
   id?: string;
   className?: string;
 }
@@ -25,6 +27,7 @@ export function SectionHeading({
   as = "h2",
   rule = "none",
   variant = "default",
+  keepCase = false,
   id,
   className,
 }: SectionHeadingProps) {
@@ -39,6 +42,7 @@ export function SectionHeading({
         className={cn("vx-section-heading", className)}
         data-rule={rule}
         data-variant={variant}
+        data-keep-case={keepCase || undefined}
       >
         <span className="vx-section-heading__row">
           <span className="vx-section-heading__title-group">
@@ -60,6 +64,7 @@ export function SectionHeading({
       className={cn("vx-section-heading", className)}
       data-rule={rule}
       data-variant={variant}
+      data-keep-case={keepCase || undefined}
     >
       <div className="vx-section-heading__row">
         <div className="vx-section-heading__title-group">

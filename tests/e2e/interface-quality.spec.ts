@@ -316,7 +316,7 @@ nativeTest("R2-25 keyboard traversal reaches the hotbar before the single animat
   await evidence(page, info, "home-tab-order", order);
   expect(order.some(row => row.recent)).toBe(true); expect(order.at(-1)?.animation).toBe(true);
   await expect(page.locator('.vx-home__animation-controls[role],.vx-home__animation-controls[aria-label]')).toHaveCount(0);
-  await expect(page.getByRole("combobox", { name: "Animation mode", exact: true })).toHaveCount(1);
+  await expect(page.getByRole("group", { name: "Animation mode", exact: true })).toHaveCount(1);
 });
 
 nativeTest("R2-26 English wide cards retain the PCL version line and two-line names", async ({ page }, info) => {

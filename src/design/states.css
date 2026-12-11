@@ -8,6 +8,15 @@
 }
 
 @layer primitives {
+/* One chevron for every control that opens a list or a panel. Closed, it
+   points where the panel will open (data-opens, down by default); open, it
+   turns back toward the control. It turns, it never flips. */
+.vx-disclosure-chevron { flex: none; transition: transform var(--duration-normal) var(--ease-out); }
+:is([data-opens="up"]:not([aria-expanded="true"]), [aria-expanded="true"]:not([data-opens="up"])) > .vx-disclosure-chevron,
+:is([data-opens="up"]:not([aria-expanded="true"]), [aria-expanded="true"]:not([data-opens="up"])) > .vx-button__label > .vx-disclosure-chevron {
+  transform: rotate(180deg);
+}
+
 :where(.vx-button, .vx-selection > button, .vx-select__option, .vx-menu__item, .vx-row-interactive, .vx-resource-row) {
   background-color: transparent;
   transition: background-color var(--duration-fast) var(--ease-out),

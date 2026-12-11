@@ -86,6 +86,9 @@ export function useAnchoredPopup({ triggerRef, count, row, minimumWidth = 280, a
   const [open, setOpen] = useState(false);
   const [portalRoot, setPortalRoot] = useState<HTMLElement | null>(null);
   const [placement, setPlacement] = useState<Placement | null>(null);
+  // Which side the menu opens on, known before it opens, so the trigger's
+  // chevron can point there while closed and turn back once open.
+  const [side, setSide] = useState<Placement["side"]>("bottom");
   const callbacks = useRef({ onClose, onExit });
   const prewarmSize = useRef("");
   const prewarmCleanup = useRef<(() => void) | undefined>(undefined);
@@ -120,6 +123,7 @@ export function useAnchoredPopup({ triggerRef, count, row, minimumWidth = 280, a
   }, [align, count, minimumWidth, row, triggerRef]);
 
   const prewarm = useCallback((size = measure()) => {
+    if (size) setSide(size.placement.side);
     if (!size || triggerRef.current?.closest(".vx-glass-provider")?.getAttribute("data-glass-mode") !== "full") return;
     const width = Math.round(size.placement.width);
     const height = Math.round(size.height);
@@ -134,6 +138,13 @@ export function useAnchoredPopup({ triggerRef, count, row, minimumWidth = 280, a
   }, [measure, triggerRef]);
   useLayoutEffect(() => () => prewarmCleanup.current?.(), []);
 
+  /** Re-reads which side the menu would open on, while it is closed. */
+  const predictSide = useCallback(() => {
+    if (openRef.current) return;
+    const size = measure();
+    if (size) setSide(size.placement.side);
+  }, [measure]);
+
   const show = useCallback(() => {
     if (openRef.current) return;
     const size = measure();
@@ -142,6 +153,7 @@ export function useAnchoredPopup({ triggerRef, count, row, minimumWidth = 280, a
     const trigger = triggerRef.current;
     setPortalRoot(trigger?.closest<HTMLDialogElement>("dialog[open]") ?? trigger?.closest<HTMLElement>(".vx-glass-provider") ?? document.body);
     setPlacement(size.placement);
+    setSide(size.placement.side);
     openRef.current = true;
     setOpen(true);
   }, [measure, prewarm, triggerRef]);
@@ -173,6 +185,7 @@ export function useAnchoredPopup({ triggerRef, count, row, minimumWidth = 280, a
       const size = measure();
       if (!size) { close(); return; }
       const next = size.placement;
+      setSide(next.side);
       setPlacement(previous => previous && Object.keys(next).every(key => previous[key as keyof Placement] === next[key as keyof Placement]) ? previous : next);
     };
     const outside = (event: PointerEvent) => {
@@ -198,7 +211,7 @@ export function useAnchoredPopup({ triggerRef, count, row, minimumWidth = 280, a
       observer?.disconnect();
     };
   }, [close, measure, open, triggerRef]);
-  return { open, openRef, show, close, prewarm, portalRoot, placement, popupRef, scrollRef };
+  return { open, openRef, show, close, prewarm, predictSide, portalRoot, placement, side, popupRef, scrollRef };
 }
 
 export function AnchoredPopup({ popup, id, className, children }: {
@@ -254,6 +267,27 @@ export function AnchoredListbox({ value, onChange, onOpenChange, options, disabl
     onExit: () => notifyOpen(false),
   });
   const { open, openRef, show, close, placement, popupRef, scrollRef: listRef } = popup;
+  // A select opens below unless there is more room above; its chevron shows
+  // that side before it opens. Read before the first paint, so the chevron
+  // never turns on arrival, then kept current on resize and scroll, once per
+  // frame (every trigger's reads share one layout).
+  const { predictSide } = popup;
+  useLayoutEffect(() => predictSide(), [predictSide]);
+  useEffect(() => {
+    if (typeof requestAnimationFrame !== "function") return;
+    let frame: number | undefined;
+    const predict = () => {
+      if (frame !== undefined) return;
+      frame = requestAnimationFrame(() => { frame = undefined; predictSide(); });
+    };
+    window.addEventListener("resize", predict);
+    window.addEventListener("scroll", predict, { capture: true, passive: true });
+    return () => {
+      if (frame !== undefined) cancelAnimationFrame(frame);
+      window.removeEventListener("resize", predict);
+      window.removeEventListener("scroll", predict, { capture: true });
+    };
+  }, [predictSide]);
   useLayoutEffect(() => {
     if (open) notifyOpen(true);
     else search.current = { value: "", time: -Infinity };
@@ -338,6 +372,7 @@ export function AnchoredListbox({ value, onChange, onOpenChange, options, disabl
   }
   const button = <button {...aria} ref={triggerRef} id={buttonId} type="button" role="combobox"
     className={cn("vx-select__button", triggerClassName)} data-has-icon={Boolean(triggerIconNode)} title={triggerTitle}
+    data-opens={popup.side === "top" ? "up" : "down"}
     aria-label={label} aria-describedby={[valueId, describedBy].filter(Boolean).join(" ")} aria-haspopup="listbox"
     aria-expanded={open} aria-controls={open ? listId : undefined} aria-activedescendant={open && active >= 0 ? `${listId}-${active}` : undefined}
     aria-required={required || aria["aria-required"]} disabled={unavailable}
@@ -350,7 +385,7 @@ export function AnchoredListbox({ value, onChange, onOpenChange, options, disabl
         title={valueTruncated ? triggerLabelText : undefined}>{triggerLabelText}</span>
       {describedSelection ? <span className="sr-only">{describedSelection}</span> : null}
       {triggerMetaText ? <span ref={triggerMetaRef} className="vx-select__metadata" title={metaTruncated ? triggerMetaTitle : undefined}>{triggerMetaText}</span> : null}
-    </span><ChevronDown className="vx-select__chevron" size={16} aria-hidden="true" />
+    </span><ChevronDown className="vx-select__chevron vx-disclosure-chevron" size={16} aria-hidden="true" />
   </button>;
   return <div className={cn("vx-select", `vx-select--${material}`, embedded && "vx-select--embedded", className)}
     data-compact={compact || undefined} ref={embedded ? undefined : jelly.ref} {...(embedded ? {} : jelly.handlers)}>

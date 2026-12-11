@@ -683,7 +683,8 @@
   left: 50%;
   bottom: 100%;
   z-index: 3;
-  width: min(100%, 180px);
+  width: max-content;
+  max-width: 100%;
   min-height: var(--control-two-line);
   margin-bottom: var(--space-2);
   transform: translateX(-50%);

@@ -132,6 +132,48 @@ describe("Anchored popup trigger follow", () => {
   });
 });
 
+describe("AnchoredListbox chevron side", () => {
+  async function renderAt(top: number) {
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      return this.classList.contains("vx-select__button") ? new DOMRect(100, top, 240, 44) : new DOMRect();
+    });
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame", vi.fn((callback: FrameRequestCallback) => { frames.push(callback); return frames.length; }));
+    vi.stubGlobal("cancelAnimationFrame", vi.fn());
+    await act(async () => root.render(createElement(AnchoredListbox, {
+      value: "a", onChange: () => {}, "aria-label": "Picker",
+      options: [{ value: "a", label: "A" }, { value: "b", label: "B" }, { value: "c", label: "C" }],
+    })));
+    while (frames.length) await act(async () => frames.shift()!(16));
+    return container.querySelector<HTMLButtonElement>(".vx-select__button")!;
+  }
+
+  it("marks a select near the bottom as opening upward before it opens", async () => {
+    // jsdom's window is 768 px tall: a trigger at 700 has no room below.
+    const trigger = await renderAt(700);
+    // The same measurement places the menu when it opens, so the two agree.
+    expect(trigger.dataset.opens).toBe("up");
+  });
+
+  it("marks a select with room below as opening downward", async () => {
+    const trigger = await renderAt(120);
+    expect(trigger.dataset.opens).toBe("down");
+  });
+
+  it("points the chevron where the panel opens and turns it back once open", () => {
+    const sheet = parse(readFileSync("src/design/states.css", "utf8"));
+    const turned: string[] = [];
+    sheet.walkRules(rule => {
+      if (rule.nodes.some(node => node.type === "decl" && node.prop === "transform" && node.value === "rotate(180deg)")
+        && rule.selector.includes("vx-disclosure-chevron")) turned.push(rule.selector);
+    });
+    // Closed-and-up, or open-and-not-up: exactly the two states that point up.
+    expect(turned.join(" ")).toContain('[data-opens="up"]:not([aria-expanded="true"])');
+    expect(turned.join(" ")).toContain('[aria-expanded="true"]:not([data-opens="up"])');
+    expect(turned.join(" ")).toContain(".vx-button__label > .vx-disclosure-chevron");
+  });
+});
+
 describe("AnchoredListbox option icon sizing", () => {
   it("matches the instance icon to the option icon column", () => {
     const option = declarationsFor("src/components/ui/AnchoredListbox.css", '.vx-select__option[data-has-icon="true"]');

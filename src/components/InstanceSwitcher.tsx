@@ -101,6 +101,8 @@ export function useLauncherPopover({
 
   return {
     id, anchorRef, contentRef, open, show, dismiss,
+    /** The side this panel always opens on, for the trigger's chevron. */
+    opens: placement === "above" ? "up" as const : "down" as const,
     toggle: () => openRef.current ? dismiss() : show(),
     popup: { ...popup, placement: geometry ?? popup.placement },
   };
@@ -164,6 +166,8 @@ interface InstanceSwitcherProps {
   selectedId?: string;
   runningIds?: ReadonlySet<string>;
   folderName: string;
+  /** The folder's path, shown on hover over its name. */
+  folderPath?: string;
   disabled?: boolean;
   onSelect: (id: string) => void;
   onManageFolders: () => void;
@@ -179,7 +183,7 @@ function instanceGroup(instance: Instance, now: number) {
 }
 
 export function InstanceSwitcher({
-  layer, instances, selectedId, runningIds, folderName, disabled, onSelect, onManageFolders, onViewDetails, onCreate,
+  layer, instances, selectedId, runningIds, folderName, folderPath, disabled, onSelect, onManageFolders, onViewDetails, onCreate,
 }: InstanceSwitcherProps) {
   const { t } = useTranslation();
   const searchRef = useRef<HTMLInputElement>(null);
@@ -254,12 +258,12 @@ export function InstanceSwitcher({
         aria-controls={matched.length ? listId : undefined} onKeyDown={move} />
     </div>
     <div className="vx-launcher-popover__body">
-      <SectionHeading as="h2" variant="overline" title={folderName}
+      <SectionHeading as="h2" variant="overline" keepCase title={<span title={folderPath}>{folderName}</span>}
         actions={<Button size="sm" variant="ghost" onClick={() => finish(onManageFolders)}>{t("shell:instanceSwitcher.manageFolders")}</Button>} />
       {sections.length ? <div id={listId} role="listbox" aria-label={t("shell:instanceSwitcher.listLabel")} onKeyDown={move}>
         {sections.map((section, index) => <div className="vx-instance-switcher__group" key={section.name}
           role="group" aria-labelledby={`${listId}-group-${index}`}>
-          <SectionHeading as="div" variant="overline" id={`${listId}-group-${index}`} title={section.name} />
+          <SectionHeading as="div" variant="overline" keepCase id={`${listId}-group-${index}`} title={section.name} />
           {section.items.map(instance => <div key={instance.id} role="option" tabIndex={instance.id === tabStop ? 0 : -1} aria-selected={instance.id === selectedId}
             data-instance-id={instance.id} className="vx-instance-switcher__option"
             onFocus={() => setFocusedId(instance.id)} onClick={() => choose(instance.id)} onKeyDown={event => {

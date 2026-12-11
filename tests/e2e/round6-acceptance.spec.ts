@@ -45,10 +45,12 @@ async function assertControlsAboveCanvas(page: Page) {
   expect(canvasBox).not.toBeNull();
   expect(groupBox!.y + groupBox!.height).toBeLessThanOrEqual(canvasBox!.y);
   expect(groupBox!.y).toBeGreaterThanOrEqual(82);
-  const triggers = controls.getByRole("combobox", { name: /动画模式|Animation mode/ });
-  await expect(triggers).toHaveCount(1);
-  for (const trigger of await triggers.all()) {
-    await assertOperableBounds(page, trigger, [".vx-select__value", ":scope > svg", ".vx-select__chevron"]);
+  const groups = controls.getByRole("group", { name: /动画模式|Animation mode/ });
+  await expect(groups).toHaveCount(1);
+  const poses = groups.getByRole("button");
+  await expect(poses).toHaveCount(3);
+  for (const pose of await poses.all()) {
+    await assertOperableBounds(page, pose, [".vx-selection__text", ".vx-selection__label > svg"]);
   }
 }
 
@@ -94,27 +96,20 @@ for (const theme of ["dark", "light"] as const) {
       await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
       await page.waitForTimeout(1050);
       await page.locator(".vx-home__character-panel").hover();
-      const trigger = page.getByRole("combobox", { name: "动画模式", exact: true });
+      const poses = page.getByRole("group", { name: "动画模式", exact: true }).getByRole("button");
       await expectAnimationSelectorShown(page);
       await assertControlsAboveCanvas(page);
-      await trigger.click();
-      const menu = page.getByRole("listbox", { name: "动画模式", exact: true });
-      await expect(menu.getByRole("option")).toHaveCount(3);
-      await expect(menu.getByRole("option")).toHaveText(["站立", "行走", "奔跑"]);
-      for (const option of await menu.getByRole("option").all()) {
-        await assertOperableBounds(page, option, [".vx-select__value", ":scope > svg"]);
-      }
-      await trigger.press("Escape");
-      await expect(trigger).toBeFocused();
+      await expect(poses).toHaveText(["站立", "行走", "奔跑"]);
+      await expect(poses.nth(0)).toHaveAttribute("aria-pressed", "true");
       await capture(page, `after-controls-${theme}-${width}`);
+      // Keyboard: the pill shows on focus without the pointer, and Enter picks a pose.
       await page.mouse.move(5, height - 5);
-      await trigger.focus();
+      const run = poses.nth(2);
+      await run.focus();
       await expectAnimationSelectorShown(page);
-      await trigger.press("End");
-      await expect(menu.getByRole("option", { name: "奔跑", exact: true })).toHaveAttribute("data-active", "true");
-      await trigger.press("Enter");
-      await expect(trigger).toContainText("奔跑");
-      await expect(trigger).toBeFocused();
+      await run.press("Enter");
+      await expect(run).toHaveAttribute("aria-pressed", "true");
+      await expect(run).toBeFocused();
       await expect(page.locator(".vx-home__character")).toHaveAttribute("data-character-animation", "run");
     });
   }
@@ -125,16 +120,13 @@ test("round6 English long names at minimum size preserve the entire launch actio
   await installLauncherFixture(page, { stress: true });
   await page.goto("/");
   await assertCompleteLaunch(page, page.getByRole("button", { name: "Launch game", exact: true }));
-  const trigger = page.getByRole("combobox", { name: "Animation mode", exact: true });
-  await trigger.focus();
+  const poses = page.getByRole("group", { name: "Animation mode", exact: true }).getByRole("button");
+  await poses.nth(2).focus();
   await expectAnimationSelectorShown(page);
   await assertControlsAboveCanvas(page);
-  await trigger.press("End");
-  const menu = page.getByRole("listbox", { name: "Animation mode", exact: true });
-  await expect(menu.getByRole("option")).toHaveCount(3);
-  await expect(menu.getByRole("option")).toHaveText(["Idle", "Walk", "Run"]);
-  await trigger.press("Enter");
-  await expect(trigger).toContainText("Run");
+  await expect(poses).toHaveText(["Idle", "Walk", "Run"]);
+  await poses.nth(2).press("Enter");
+  await expect(poses.nth(2)).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator(".vx-home__character")).toHaveAttribute("data-character-animation", "run");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await capture(page, "after-home-en-long-1050");

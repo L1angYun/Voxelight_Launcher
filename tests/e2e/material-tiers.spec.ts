@@ -23,7 +23,7 @@ const glassOwners = [
   ".vx-home__account-glass",
   ".vx-home__folder",
   ".vx-home-hotbar__bar",
-  ".vx-home-animation-selector .vx-select__surface",
+  ".vx-home-animation-selector__surface",
   ".vx-launcher-popover__surface",
   ".vx-listbox-popover > .vx-listbox-surface",
   ".vx-menu-popover > .vx-menu__surface",

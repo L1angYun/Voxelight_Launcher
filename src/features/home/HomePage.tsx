@@ -16,12 +16,13 @@ import { Notice } from "../../components/ui/Notice";
 import { StatusMark } from "../../components/ui/StatusMark";
 import { PlayerAvatar } from "../../components/PlayerAvatar";
 import { InstanceIcon } from "../../components/InstanceIcon";
-import { InstanceSwitcher, useInstanceSwitcher } from "../../components/InstanceSwitcher";
+import { InstanceSwitcher, useInstanceSwitcher, type PopupPlacement } from "../../components/InstanceSwitcher";
 import { AccountPopover } from "../../app/topbar/AccountPopover";
 import { useEverOpened } from "../../components/ui/useEverOpened";
 import { GlassSurface } from "../../visual/glass/GlassSystem";
 import { CreateInstanceDialog } from "../library/CreateInstanceDialog";
 import { LauncherImportDialog } from "../library/LauncherSources";
+import { folderDisplayName } from "../library/useLibraryInstances";
 import { LaunchConsole } from "./LaunchConsole";
 import { HomeHotbar } from "./HomeHotbar";
 import { HomeAnimationSelector } from "./HomeAnimationSelector";
@@ -452,7 +453,8 @@ export function HomePage({
   const emptyDescription = [emptyBody, t("home:nothingWillLaunch")].filter(Boolean).join(" ");
 
   const activeFolder = config.gameFolders.find(folder => sameGameFolderPath(folder.path, config.gameDirectory));
-  const folderName = activeFolder?.label?.trim() || config.gameDirectory;
+  // Named as the Library names it ("Official launcher folder"), never as a raw path.
+  const folderName = activeFolder ? folderDisplayName(activeFolder.path, activeFolder.label, t) : config.gameDirectory;
   const instanceLine = currentInstance ? instanceVersionLine(currentInstance, t, currentGameVersion) : "";
   const renewalNeeded = activeAccount?.expiresAt != null && activeAccount.expiresAt * 1000 <= Date.now();
   const accountType = activeAccount
@@ -503,6 +505,8 @@ export function HomePage({
     }
   }
 
+  // The dock sits at the bottom of Home, so its panels open upward.
+  const accountPlacement: PopupPlacement = "above";
   const accountSlot = (
     <>
       <div ref={accountJelly.ref} className="vx-jelly-control vx-home__account-wrap" {...accountJelly.handlers}>
@@ -514,6 +518,7 @@ export function HomePage({
             data-home-account
             aria-haspopup="dialog"
             aria-expanded={accountOpen}
+            data-opens={accountPlacement === "above" ? "up" : "down"}
             aria-controls={accountOpen ? "home-account-popover" : undefined}
             aria-label={accountLabel}
             title={accountLabel}
@@ -532,7 +537,7 @@ export function HomePage({
                 <span>{t("shell:topbar.signInAgain")}</span>
               </span>
             ) : null}
-            <ChevronDown size={16} className="vx-home__account-chevron" aria-hidden="true" />
+            <ChevronDown size={16} className="vx-home__account-chevron vx-disclosure-chevron" aria-hidden="true" />
           </button>
         </GlassSurface>
       </div>
@@ -541,7 +546,7 @@ export function HomePage({
         open={accountOpen}
         onOpenChange={setAccountOpen}
         id="home-account-popover"
-        placement="above"
+        placement={accountPlacement}
         align="start"
         onManage={() => { setAccountOpen(false); onOpenAccounts?.(); }}
         renewalNeeded={renewalNeeded}
@@ -560,6 +565,7 @@ export function HomePage({
             data-home-picker
             aria-haspopup="dialog"
             aria-expanded={pickerLayer.open}
+            data-opens={pickerLayer.opens}
             aria-controls={pickerLayer.open ? pickerLayer.id : undefined}
             aria-label={`${currentInstance?.name ?? t("home:instance")}, ${instanceLine}`}
             title={t("home:switchInstance")}
@@ -576,7 +582,7 @@ export function HomePage({
               </span>
             ) : null}
             <span className="vx-home__picker-label">{instanceLine}</span>
-            <ChevronDown size={16} aria-hidden="true" />
+            <ChevronDown size={16} className="vx-disclosure-chevron" aria-hidden="true" />
           </button>
         </GlassSurface>
       </div>
@@ -777,6 +783,7 @@ export function HomePage({
         selectedId={currentInstance?.id}
         runningIds={runningInstanceIds}
         folderName={folderName}
+        folderPath={config.gameDirectory}
         disabled={preparing}
         onSelect={chooseInstanceFromPicker}
         onManageFolders={() => onOpenLibrary?.()}

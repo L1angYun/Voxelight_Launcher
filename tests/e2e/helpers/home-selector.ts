@@ -10,7 +10,7 @@ export async function expectAnimationSelectorShown(page: Page) {
   const picker = page.locator(".vx-home-animation-selector");
   await expect(picker).toHaveCSS("pointer-events", "auto");
   await expect.poll(() => picker.evaluate(element => {
-    const surface = element.querySelector(".vx-select__surface");
+    const surface = element.querySelector(".vx-home-animation-selector__surface");
     if (!surface) return 0;
     return Math.min(...[element, surface, ...surface.children].map(node => Number(getComputedStyle(node).opacity)));
   })).toBe(1);

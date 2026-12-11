@@ -45,6 +45,12 @@ legend.vx-section-heading {
   text-transform: uppercase;
 }
 
+/* Names keep their own spelling: a folder path or "Fabric" is not a label. */
+.vx-section-heading[data-variant="overline"][data-keep-case] .vx-section-heading__title {
+  letter-spacing: 0;
+  text-transform: none;
+}
+
 .vx-section-heading__count {
   font: var(--type-meta);
   font-variant-numeric: tabular-nums;

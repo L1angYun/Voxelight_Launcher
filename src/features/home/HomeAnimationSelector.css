@@ -4,43 +4,53 @@
   z-index: 3;
   justify-self: center;
   align-self: start;
-  width: min(100%, 180px);
+  max-width: 100%;
   min-width: 0;
   pointer-events: none;
 }
-.vx-home-animation-selector:is([data-visible="true"], :focus-within, :has([aria-expanded="true"])) { pointer-events: auto; }
+.vx-home-animation-selector:is([data-visible="true"], :focus-within) { pointer-events: auto; }
+.vx-home-animation-selector__surface { border-radius: var(--radius-pill); }
+/* The glass is the track: the segmented group draws no panel of its own. */
+.vx-home-animation-selector__choices { flex-wrap: nowrap; background: transparent; box-shadow: none; }
+.vx-home-animation-selector__choices > button { white-space: nowrap; }
+/* On glass the plain selected fill disappears; the chosen pose wears the same
+   ringed pill as the current page in the window bar. */
+.vx-home-animation-selector__choices .vx-selection__mark {
+  background: var(--fill-pressed);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
 /* Glass never fades through an ancestor: an ancestor below full opacity
    becomes the glass's backdrop root, so the lens would sample nothing until
    the fade ended and then pop in. The selector fades what paints instead:
    the whole surface when it owns its frost, or, in full glass where the lens
    lives on its optic layer, each layer of the lens. */
-.vx-home-animation-selector .vx-select__surface,
-[data-glass-mode="full"] .vx-home-animation-selector .vx-select__surface[data-glass-dynamic="true"][data-glass-refraction="curvature"] > * {
+.vx-home-animation-selector .vx-home-animation-selector__surface,
+[data-glass-mode="full"] .vx-home-animation-selector .vx-home-animation-selector__surface[data-glass-dynamic="true"][data-glass-refraction="curvature"] > * {
   opacity: 0;
   transition: opacity var(--duration-fast) var(--ease-out), box-shadow var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out);
 }
-.vx-home-animation-selector:is([data-visible="true"], :focus-within, :has([aria-expanded="true"])) .vx-select__surface,
-[data-glass-mode="full"] .vx-home-animation-selector .vx-select__surface[data-glass-dynamic="true"][data-glass-refraction="curvature"],
-[data-glass-mode="full"] .vx-home-animation-selector:is([data-visible="true"], :focus-within, :has([aria-expanded="true"])) .vx-select__surface[data-glass-dynamic="true"][data-glass-refraction="curvature"] > * {
+.vx-home-animation-selector:is([data-visible="true"], :focus-within) .vx-home-animation-selector__surface,
+[data-glass-mode="full"] .vx-home-animation-selector .vx-home-animation-selector__surface[data-glass-dynamic="true"][data-glass-refraction="curvature"],
+[data-glass-mode="full"] .vx-home-animation-selector:is([data-visible="true"], :focus-within) .vx-home-animation-selector__surface[data-glass-dynamic="true"][data-glass-refraction="curvature"] > * {
   opacity: 1;
 }
 @media (hover: none) {
 .vx-home-animation-selector { pointer-events: auto; }
-.vx-home-animation-selector .vx-select__surface,
-[data-glass-mode="full"] .vx-home-animation-selector .vx-select__surface[data-glass-dynamic="true"][data-glass-refraction="curvature"] > * { opacity: 1; }
+.vx-home-animation-selector .vx-home-animation-selector__surface,
+[data-glass-mode="full"] .vx-home-animation-selector .vx-home-animation-selector__surface[data-glass-dynamic="true"][data-glass-refraction="curvature"] > * { opacity: 1; }
 }
-.vx-home-animation-selector[data-motion="reduced"] :is(.vx-select__surface, .vx-select__surface > *) { transition: none; }
+.vx-home-animation-selector[data-motion="reduced"] :is(.vx-home-animation-selector__surface, .vx-home-animation-selector__surface > *) { transition: none; }
 }
 @layer overrides {
 @media (hover: hover) {
 /* Hidden, the full-glass surface keeps opacity 1 (its layers fade), so its own
    paint has to go too: no shadow and no border, the disabled one included. */
-[data-glass-mode="full"] .vx-home-animation-selector:not([data-visible="true"], :focus-within, :has([aria-expanded="true"])) .vx-select__surface[data-glass-dynamic="true"][data-glass-refraction="curvature"] {
+[data-glass-mode="full"] .vx-home-animation-selector:not([data-visible="true"], :focus-within) .vx-home-animation-selector__surface[data-glass-dynamic="true"][data-glass-refraction="curvature"] {
   box-shadow: none;
   border-color: transparent;
 }
 }
 @media (prefers-reduced-motion: reduce) {
-.vx-home-animation-selector :is(.vx-select__surface, .vx-select__surface > *) { transition: none; }
+.vx-home-animation-selector :is(.vx-home-animation-selector__surface, .vx-home-animation-selector__surface > *) { transition: none; }
 }
 }
