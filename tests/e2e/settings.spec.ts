@@ -69,10 +69,11 @@ test("Settings uses the 248 px rail and the panel workspace with no save bar", a
   await page.goto("/?next-ui");
   await page.locator('[data-page="settings"]').click();
   await expect(page.getByRole("heading", { name: "Settings", exact: true })).toBeVisible();
-  const railWidth = await page.locator(".vx-settings-rail").evaluate((element) => element.getBoundingClientRect().width);
-  expect(Math.round(railWidth)).toBe(248);
-  const panelWidth = await page.locator(".vx-settings-content.vx-panel").evaluate((element) => element.getBoundingClientRect().width);
-  expect(Math.round(panelWidth)).toBe(944);
+  // The page lands with a little depth (enter scale 1.012), so the widths are
+  // read once the entrance has settled.
+  const width = (selector: string) => page.locator(selector).evaluate((element) => Math.round(element.getBoundingClientRect().width));
+  await expect.poll(() => width(".vx-settings-rail")).toBe(248);
+  await expect.poll(() => width(".vx-settings-content.vx-panel")).toBe(944);
   await expect(page.locator(".vx-settings-sticky-save")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Save settings", exact: true })).toHaveCount(0);
   await expect(page.locator(".vx-settings-save-status")).toHaveCount(1);
