@@ -319,8 +319,9 @@ for (const theme of ["dark", "light"] as const) for (const width of [1050, 1440]
     await expect(columns).toHaveCount(2);
     const left = (await columns.nth(0).boundingBox())!;
     const right = (await columns.nth(1).boundingBox())!;
-    expect.soft(Math.abs(left.width - 296)).toBeLessThanOrEqual(1);
-    expect.soft(Math.abs(right.width - 432)).toBeLessThanOrEqual(1);
+    // The wide choice column comes first and the settings sit beside it.
+    expect.soft(Math.abs(left.width - 432)).toBeLessThanOrEqual(1);
+    expect.soft(Math.abs(right.width - 296)).toBeLessThanOrEqual(1);
     expect.soft(Math.abs(right.x - (left.x + left.width + 24))).toBeLessThanOrEqual(1);
 
     // One folder shows the read-only row, and the version list owns initial focus.
