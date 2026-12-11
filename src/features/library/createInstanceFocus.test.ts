@@ -55,7 +55,8 @@ describe("create dialog close layout", () => {
     const body = focusRule(file, ".vx-create-dialog .vx-dialog__body");
     expect(body["flex"]).toBe("1 1 auto");
     expect(body["overflow-y"]).toBe("auto");
-    expect(body["scrollbar-width"]).toBe("thin");
+    // The thin bar comes from the WebKit pseudo-elements; the standard property would bring back arrow buttons.
+    expect(body["scrollbar-width"]).toBeUndefined();
     const footer = focusRule(file, ".vx-create-dialog .vx-dialog__footer");
     expect(footer["flex"]).toBe("none");
     const strip = focusRule(file, ".vx-create-footer");

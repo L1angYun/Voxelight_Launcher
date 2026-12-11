@@ -3,7 +3,7 @@
 
 * { box-sizing: border-box; }
 html, body, #root { min-width: 320px; min-height: 100%; margin: 0; }
-html { background: var(--world-ink); scrollbar-color: color-mix(in oklab, var(--text-tertiary) 55%, transparent) transparent; }
+html { background: var(--world-ink); }
 body {
   min-height: 100vh;
   background: var(--world-ink);
@@ -105,8 +105,14 @@ input[type="range"]:focus-visible { outline: var(--focus-ring); outline-offset: 
 input[type="range"]:disabled { cursor: not-allowed; }
 input[type="color"] { padding: var(--space-1); }
 a { color: var(--accent-ink); text-underline-offset: 3px; }
+/* One scrollbar everywhere: a thin thumb on a clear track, with no arrow
+   buttons. Only the WebKit pseudo-elements draw it: Chromium ignores them on
+   any element where the standard scrollbar-color or scrollbar-width is set
+   (they inherit), and draws the system bar with arrows on Windows instead. */
 ::-webkit-scrollbar { width: 7px; height: 7px; }
 ::-webkit-scrollbar-thumb { border-radius: var(--radius-sm); background: color-mix(in oklab, var(--text-tertiary) 55%, transparent); }
+::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
 ::selection { background: var(--accent-soft); color: var(--text-primary); }
 .sr-only {
   position: absolute;

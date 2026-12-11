@@ -56,8 +56,6 @@
   padding: var(--space-4) var(--create-pad);
   overflow-y: auto;
   overscroll-behavior: contain;
-  scrollbar-width: thin;
-  scrollbar-color: var(--border-strong) transparent;
 }
 .vx-create-dialog .vx-dialog__body::-webkit-scrollbar { width: var(--space-2); }
 .vx-create-dialog .vx-dialog__body::-webkit-scrollbar-thumb {
@@ -89,15 +87,13 @@
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
-  scrollbar-width: thin;
-  scrollbar-color: var(--border-strong) transparent;
 }
-.vx-create-column--main::-webkit-scrollbar { width: var(--space-2); }
-.vx-create-column--main::-webkit-scrollbar-thumb {
+.vx-create-column--main::-webkit-scrollbar, .vx-create-column--side::-webkit-scrollbar { width: var(--space-2); }
+.vx-create-column--main::-webkit-scrollbar-thumb, .vx-create-column--side::-webkit-scrollbar-thumb {
   border-radius: var(--radius-pill);
   background: var(--border-strong);
 }
-.vx-create-column--main::-webkit-scrollbar-track { background: transparent; }
+.vx-create-column--main::-webkit-scrollbar-track, .vx-create-column--side::-webkit-scrollbar-track { background: transparent; }
 /* The side column scrolls on its own only if a long locale or an open loader
    field outgrows the body; the inset keeps focus rings clear of its clip. */
 .vx-create-column--side {
@@ -105,8 +101,6 @@
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
-  scrollbar-width: thin;
-  scrollbar-color: var(--border-strong) transparent;
 }
 
 /* 72 px footer: summary on the leading edge, actions on the trailing one. */
