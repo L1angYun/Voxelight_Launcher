@@ -102,15 +102,10 @@ describe("CommandPalette", () => {
     expect(filterPaletteItems(items, "zzz")).toEqual([]);
   });
 
-  it("renders the integrated fluted band inside the dialog and outside the palette body", async () => {
+  it("draws no ribbed band across the top of the sheet", async () => {
     await renderPalette({ items: [] });
-    expect(document.querySelector(".vx-fluted-accent")).toBeNull();
     const dialog = document.querySelector("dialog.vx-command-palette");
-    const body = document.querySelector(".vx-command-palette__body");
-    const band = dialog?.querySelector(".vx-fluted-band");
-    expect(band).not.toBeNull();
-    expect(band?.getAttribute("aria-hidden")).toBe("true");
-    expect(body?.querySelector(".vx-fluted-band")).toBeNull();
+    expect(dialog?.querySelector(".vx-fluted-band, .vx-fluted-accent")).toBeNull();
     expect(document.querySelector(".vx-command-palette__body .vx-command-palette__input")).not.toBeNull();
   });
 

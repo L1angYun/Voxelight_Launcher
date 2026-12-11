@@ -54,13 +54,6 @@ export const RADIUS_ALLOWLIST = [
     reason: "FX-14 docked sheet: only the top-left corner is free of the window edge; the other three corners are flush with the viewport.",
   },
   {
-    file: "src/components/ui/fluted-surface.css",
-    selectorIncludes: ".vx-fluted-band",
-    prop: "border-radius",
-    value: "var(--radius-lg) var(--radius-lg) 0 0",
-    reason: "The P27 band is docked to the top edge of a lg dialog and follows only its two top corners.",
-  },
-  {
     file: "src/design/overlays.css",
     selectorIncludes: ".vx-detail-drawer",
     prop: "border-start-start-radius",

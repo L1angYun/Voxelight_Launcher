@@ -6,7 +6,6 @@ import { ICON } from "../../design/icons";
 import { IconButton } from "./Button";
 import { Dialog } from "./Dialog";
 import { Kbd } from "./Kbd";
-import "./fluted-surface.css";
 import "./search-field.css";
 import "./command-palette.css";
 
@@ -247,7 +246,6 @@ export function CommandPalette({
       closeLabel={closeLabel}
       className="vx-command-palette"
     >
-      <span className="vx-fluted-band" aria-hidden="true" />
       <div className="vx-command-palette__body">
         <div className="vx-search-field vx-search-field--md vx-command-palette__search">
           <span className="vx-search-field__icon" aria-hidden="true">

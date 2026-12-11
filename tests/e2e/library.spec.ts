@@ -181,7 +181,7 @@ test("selection supports the keyboard model and compares two or three instances"
   await expect(dialog).toHaveCSS("transform", "none");
   const box = await dialog.boundingBox();
   expect(Math.abs(box!.width - 800)).toBeLessThanOrEqual(2);
-  await expect(dialog.locator(".vx-fluted-band")).toHaveCount(1);
+  await expect(dialog.locator(".vx-fluted-band")).toHaveCount(0);
   await expect(dialog.locator(".vx-compare-col-head")).toHaveCount(2);
   const heads = await dialog.locator(".vx-compare-col-name").evaluateAll((elements) =>
     elements.map((element) => element.scrollWidth <= element.clientWidth));

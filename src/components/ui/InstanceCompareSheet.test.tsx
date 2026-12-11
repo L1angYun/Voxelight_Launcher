@@ -186,7 +186,7 @@ describe("InstanceCompareSheet", () => {
     expect(compareCss).toMatch(/\.vx-compare-cell\[data-diff="true"\] \.vx-compare-cell__value \{[^}]*background: var\(--accent-soft\);[^}]*font-weight: var\(--weight-strong\);/s);
   });
 
-  it("renders the integrated fluted band with aria-hidden and omits .vx-fluted-accent", async () => {
+  it("draws no ribbed band across the top of the sheet", async () => {
     await act(async () => {
       root.render(
         createElement(InstanceCompareSheet, {
@@ -205,9 +205,7 @@ describe("InstanceCompareSheet", () => {
       );
     });
 
-    expect(document.querySelector(".vx-fluted-accent")).toBeNull();
-    const band = document.querySelector("dialog.vx-compare-dialog .vx-fluted-band");
-    expect(band).not.toBeNull();
-    expect(band?.getAttribute("aria-hidden")).toBe("true");
+    expect(document.querySelector("dialog.vx-compare-dialog")).not.toBeNull();
+    expect(document.querySelector(".vx-fluted-band, .vx-fluted-accent")).toBeNull();
   });
 });
