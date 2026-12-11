@@ -25,9 +25,14 @@ describe("list arrival", () => {
     expect(declarations(".vx-arrive > :nth-child(n + 8)")["--arrive-step"]).toBe("7");
   });
 
-  it("keeps only the fade on the fade tier and nothing under reduced motion", () => {
-    expect(declarations(':root[data-motion-tier="fade"] .vx-arrive > *')["animation-name"]).toBe("vx-arrive-fade");
-    expect(declarations(':root[data-motion-tier="none"] .vx-arrive > *').animation).toBe("none");
+  it("keeps only the fade on the fade tier and nothing under reduced motion, from the tier tokens", () => {
+    // The rise is a token the fade and none tiers zero; none also zeroes the
+    // durations, so no rule here keys the motion tier itself (R18).
+    expect(css).toMatch(/from \{ opacity: 0; transform: translateY\(var\(--arrive-rise\)\); \}/);
+    expect(css).not.toMatch(/data-motion-tier="(?:fade|none)"/);
+    const tokens = readFileSync("src/design/tokens.css", "utf8");
+    expect(tokens).toContain(":root { --arrive-rise: var(--space-3); }");
+    expect(tokens).toContain(':root:is([data-motion-tier="fade"], [data-motion-tier="none"]) { --arrive-rise: 0; }');
     expect(declarations(":root:not([data-motion-tier]) .vx-arrive > *").animation).toBe("none");
   });
 

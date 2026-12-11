@@ -28,6 +28,5 @@
 /* Moving between neighbours while a tip is up: the next name simply appears there. */
 .vx-icon-tip[data-open="true"][data-instant] { animation: none; }
 @keyframes vx-icon-tip-in { from { opacity: 0; translate: 0 var(--icon-tip-rise); } }
-:root[data-reduced-motion="true"] .vx-icon-tip { animation: none; transition: none; }
 @media (prefers-reduced-motion: reduce) { .vx-icon-tip { animation: none; transition: none; } }
 }

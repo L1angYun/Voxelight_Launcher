@@ -141,6 +141,21 @@
   --accent-soft: color-mix(in oklab, var(--accent) 16%, transparent);
   --accent-border: color-mix(in oklab, var(--accent-indicator) 50%, transparent);
   --accent-edge: var(--shadow-none);
+  /* Accent light on controls: the range fill's glow and the choice-card dot's halo. */
+  --shadow-accent-glow: 0 0 var(--space-2) color-mix(in oklab, var(--accent-indicator) 35%, transparent);
+  --edge-accent-halo: 0 0 0 var(--space-half) color-mix(in oklab, var(--accent-indicator) 22%, transparent);
+  /* The Home launch capsule. The fill rises from a deep accent at its start to a
+     brighter one at its frontier (the light theme keeps both lower under its dark
+     label); the lit dot field (running, starting, unknown total), the light that
+     sweeps through it and the frontier bloom stay under about 73% accent, so the
+     stage and percent labels keep 4.5:1. */
+  --launch-fill-from: color-mix(in oklab, var(--accent-indicator) 18%, transparent);
+  --launch-fill-to: color-mix(in oklab, var(--accent-indicator) 36%, transparent);
+  --launch-field: color-mix(in oklab, var(--accent-indicator) 22%, transparent);
+  --launch-field-starting: color-mix(in oklab, var(--accent-indicator) 34%, transparent);
+  --launch-field-unknown: color-mix(in oklab, var(--accent-indicator) 14%, transparent);
+  --launch-sweep: color-mix(in oklab, var(--accent-indicator) 36%, transparent);
+  --launch-bloom: color-mix(in oklab, var(--accent-indicator) 14%, transparent);
   /* 语义色 */
   --success: #8dd7a5;
   --warning: #e4c27d;
@@ -264,6 +279,8 @@
   --row-md: 44px;
   --row-lg: 56px;
   --check-size: 18px;
+  /* The range's recessed groove. */
+  --control-groove: 6px;
   /* @reserved: shared status marks and instance glyph size tiers. */
   --mark-sm: 6px;
   --mark-md: 8px;
@@ -335,6 +352,8 @@
   --opacity-decor-faint: .35;
   --opacity-empty-grid: .36;
   --opacity-empty-shade: .14;
+  /* Content stepping back while its replacement loads (Discover results). */
+  --opacity-stale: .38;
   --vx-lens-rim-default: #ffffff;
 }
 
@@ -393,6 +412,8 @@
   --accent-indicator: #0078d4;
   --accent-soft: color-mix(in oklab, var(--accent) 18%, transparent);
   --accent-edge: inset 0 0 0 1px color-mix(in oklab, var(--accent-indicator) 45%, transparent);
+  --launch-fill-from: color-mix(in oklab, var(--accent-indicator) 14%, transparent);
+  --launch-fill-to: color-mix(in oklab, var(--accent-indicator) 34%, transparent);
   --success: #28734a;
   --warning: #87601b;
   --danger: #a03e46;
@@ -530,6 +551,10 @@
   }
 }
 /* spring-easing:end */
+/* Lists arrive with a short rise (arrive.css); the fade tier keeps only the
+   fade, and reduced motion zeroes the duration as well. */
+:root { --arrive-rise: var(--space-3); }
+:root:is([data-motion-tier="fade"], [data-motion-tier="none"]) { --arrive-rise: 0; }
 }
 
 @layer overrides {

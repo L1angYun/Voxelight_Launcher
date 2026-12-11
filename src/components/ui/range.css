@@ -6,7 +6,7 @@
      (thumb / 2 + (100% - thumb) * ratio), the native thumb's own position. */
   .vx-range {
     --vx-range-thumb: var(--check-size);
-    --vx-range-groove: 6px;
+    --vx-range-groove: var(--control-groove);
     --vx-range-ratio: 0;
     --vx-range-at: calc(var(--vx-range-thumb) / 2 + (100% - var(--vx-range-thumb)) * var(--vx-range-ratio));
     position: relative;
@@ -32,21 +32,21 @@
     position: absolute;
     inset-block: 0;
     inset-inline-start: 0;
-    border-radius: inherit;
+    border-radius: var(--radius-pill);
   }
   .vx-range__track::before {
     inline-size: var(--vx-range-at);
     background: linear-gradient(90deg,
       color-mix(in oklab, var(--accent-indicator) 55%, transparent),
       var(--accent-indicator));
-    box-shadow: 0 0 var(--space-2) color-mix(in oklab, var(--accent-indicator) 35%, transparent);
+    box-shadow: var(--shadow-accent-glow);
   }
   .vx-range__track::after {
     inset-inline-start: calc(var(--vx-range-at) - var(--vx-range-thumb));
     inline-size: calc(var(--vx-range-thumb) * 2);
     inset-block: calc(var(--vx-range-thumb) / -2);
     background: radial-gradient(closest-side, color-mix(in oklab, var(--accent-indicator) 30%, transparent), transparent);
-    opacity: .6;
+    opacity: var(--opacity-decor-strong);
     transition: opacity var(--duration-fast) var(--ease-out);
   }
   .vx-range:hover .vx-range__track::after,
@@ -57,12 +57,12 @@
     inline-size: 100%;
   }
   .vx-range > input[type="range"]::-webkit-slider-runnable-track {
-    height: var(--vx-range-groove);
+    height: var(--control-groove);
     background: transparent;
   }
   .vx-range > input[type="range"]::-webkit-slider-thumb {
-    width: var(--vx-range-thumb);
-    height: var(--vx-range-thumb);
+    width: var(--check-size);
+    height: var(--check-size);
     margin-top: calc((var(--vx-range-thumb) - var(--vx-range-groove)) / -2);
     border: 1px solid var(--border-control);
     background:

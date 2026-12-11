@@ -321,19 +321,22 @@
   from { opacity: 0; transform: translateY(var(--space-3)); }
   to { opacity: 1; transform: none; }
 }
-.vx-project-grid { --row-arrive-delay: 0ms; transition: opacity var(--duration-slow) var(--ease-out); }
-.vx-project-grid[aria-busy="true"]:not(:empty) { opacity: .38; }
+.vx-project-grid { transition: opacity var(--duration-slow) var(--ease-out); }
+.vx-project-grid[aria-busy="true"]:not(:empty) { opacity: var(--opacity-stale); }
+/* Rows start 40 ms apart for the first eight, on the motion tokens, so reduced
+   motion (zero durations) shows them at once. */
 .vx-project-grid > .vx-project-card > * {
-  animation: vx-discover-row-arrive 380ms var(--ease-out) both;
-  animation-delay: var(--row-arrive-delay);
+  --row-arrive-step: 0;
+  animation: vx-discover-row-arrive calc(var(--duration-slow) * 1.5) var(--ease-out) both;
+  animation-delay: calc(var(--duration-exit) / 2 * var(--row-arrive-step));
 }
-.vx-project-grid > .vx-project-card:nth-child(2) > * { --row-arrive-delay: 45ms; }
-.vx-project-grid > .vx-project-card:nth-child(3) > * { --row-arrive-delay: 90ms; }
-.vx-project-grid > .vx-project-card:nth-child(4) > * { --row-arrive-delay: 135ms; }
-.vx-project-grid > .vx-project-card:nth-child(5) > * { --row-arrive-delay: 180ms; }
-.vx-project-grid > .vx-project-card:nth-child(6) > * { --row-arrive-delay: 225ms; }
-.vx-project-grid > .vx-project-card:nth-child(7) > * { --row-arrive-delay: 270ms; }
-.vx-project-grid > .vx-project-card:nth-child(n + 8) > * { --row-arrive-delay: 315ms; }
+.vx-project-grid > .vx-project-card:nth-child(2) > * { --row-arrive-step: 1; }
+.vx-project-grid > .vx-project-card:nth-child(3) > * { --row-arrive-step: 2; }
+.vx-project-grid > .vx-project-card:nth-child(4) > * { --row-arrive-step: 3; }
+.vx-project-grid > .vx-project-card:nth-child(5) > * { --row-arrive-step: 4; }
+.vx-project-grid > .vx-project-card:nth-child(6) > * { --row-arrive-step: 5; }
+.vx-project-grid > .vx-project-card:nth-child(7) > * { --row-arrive-step: 6; }
+.vx-project-grid > .vx-project-card:nth-child(n + 8) > * { --row-arrive-step: 7; }
 
 /* Result rows rise into the reading plane as they scroll in: 24 px up, 96 % to
    full scale and 30 % to full opacity across the row's whole entry, so every
@@ -393,7 +396,10 @@
 .vx-project-details__art[data-loaded="true"] > svg {
   opacity: 0;
   visibility: hidden;
-  transition: opacity var(--duration-fast) var(--ease-out), visibility 0s linear var(--duration-fast);
+  transition-property: opacity, visibility;
+  transition-duration: var(--duration-fast), 0s;
+  transition-timing-function: var(--ease-out), linear;
+  transition-delay: 0s, var(--duration-fast);
 }
 
 .vx-project-card__body { display: grid; min-width: 0; }
@@ -629,7 +635,6 @@
   .vx-project-card { animation: none; }
   .vx-project-grid > .vx-project-card > * { animation: none; }
 }
-[data-reduced-motion="true"] .vx-project-grid > .vx-project-card > * { animation: none; }
 @media (prefers-reduced-transparency: reduce) {
   .vx-project-card { animation: none; }
 }

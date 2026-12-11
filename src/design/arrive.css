@@ -3,16 +3,13 @@
    arrive). A row rises 12 px from transparent as it mounts, and the first
    eight rows of a batch start 40 ms apart. Rows mount with their data, so a
    new folder, category, filter or result set replays the entry, and a row
-   added later arrives on its own. The fade tier keeps only the fade; reduced
-   motion and high contrast zero the durations, so rows show at once. The
+   added later arrives on its own. The fade tier keeps only the fade (the rise,
+   --arrive-rise in tokens.css, is 0 there); reduced motion and high contrast
+   zero the durations, so rows show at once. The
    fill is backwards only: a finished row carries no animation styles. */
 @keyframes vx-arrive-rise {
-  from { opacity: 0; transform: translateY(var(--space-3)); }
+  from { opacity: 0; transform: translateY(var(--arrive-rise)); }
   to { opacity: 1; transform: none; }
-}
-@keyframes vx-arrive-fade {
-  from { opacity: 0; }
-  to { opacity: 1; }
 }
 .vx-arrive > * {
   --arrive-step: 0;
@@ -26,8 +23,6 @@
 .vx-arrive > :nth-child(6) { --arrive-step: 5; }
 .vx-arrive > :nth-child(7) { --arrive-step: 6; }
 .vx-arrive > :nth-child(n + 8) { --arrive-step: 7; }
-:root[data-motion-tier="fade"] .vx-arrive > * { animation-name: vx-arrive-fade; }
-:root[data-motion-tier="none"] .vx-arrive > * { animation: none; }
 @media (prefers-reduced-motion: reduce) {
   :root:not([data-motion-tier]) .vx-arrive > * { animation: none; }
 }

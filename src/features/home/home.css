@@ -38,10 +38,6 @@
      sits one step below the hover fill so the danger Stop label clears 4.5:1
      over the composite (the old 9% white hover measured 4.44:1). */
   --home-capsule-running-backing: var(--surface-control-hover);
-  /* The launch fill rises from a deep accent at its start to a brighter one at
-     its frontier; the light theme keeps both lower under its dark label. */
-  --home-fill-from: 14%;
-  --home-fill-to: 34%;
   --home-meta-ink: var(--text-secondary);
   position: relative;
   height: calc(100dvh - var(--shell-height, 82px));
@@ -51,8 +47,6 @@
 [data-theme="light"] .vx-home { --home-capsule-tint: var(--accent-hover); }
 [data-theme="dark"] .vx-home {
   --home-capsule-running-backing: var(--surface-control);
-  --home-fill-from: 18%;
-  --home-fill-to: 36%;
   --home-meta-ink: var(--text-primary);
 }
 .vx-home__layout {
@@ -344,9 +338,7 @@
   position: absolute;
   inset: 0;
   z-index: 1;
-  background: linear-gradient(90deg,
-    color-mix(in oklab, var(--accent-indicator) var(--home-fill-from), transparent),
-    color-mix(in oklab, var(--accent-indicator) var(--home-fill-to), transparent))
+  background: linear-gradient(90deg, var(--launch-fill-from), var(--launch-fill-to))
     0 0 / max(1px, calc(var(--launch-fill) * 100%)) 100% no-repeat;
   -webkit-mask-image: linear-gradient(90deg, #000 calc(var(--launch-fill) * 100% - min(var(--space-7), var(--launch-fill) * 50%)), transparent calc(var(--launch-fill) * 100% + var(--space-1)));
   mask-image: linear-gradient(90deg, #000 calc(var(--launch-fill) * 100% - min(var(--space-7), var(--launch-fill) * 50%)), transparent calc(var(--launch-fill) * 100% + var(--space-1)));
@@ -364,11 +356,11 @@
   position: absolute;
   inset: 0;
   z-index: 1;
-  border-radius: inherit;
+  border-radius: var(--radius-pill);
   background:
-    linear-gradient(90deg, transparent 36%, color-mix(in oklab, var(--accent-indicator) 36%, transparent) 50%, transparent 64%)
+    linear-gradient(90deg, transparent 36%, var(--launch-sweep) 50%, transparent 64%)
       0 0 / 300% 100% no-repeat,
-    color-mix(in oklab, var(--accent-indicator) 22%, transparent);
+    var(--launch-field);
   -webkit-mask:
     var(--lattice-tile-fine) 0 0 / var(--lattice-pitch-fine-snap) var(--lattice-pitch-fine-snap) repeat,
     linear-gradient(90deg, #000 calc(var(--launch-fill) * 100% - min(var(--space-7), var(--launch-fill) * 50%)), transparent calc(var(--launch-fill) * 100%));
@@ -391,20 +383,19 @@
   inset-inline-start: calc(var(--launch-fill) * 100% - min(var(--space-7), var(--launch-fill) * 50%));
   z-index: 1;
   inline-size: var(--space-8);
-  background: radial-gradient(closest-side, color-mix(in oklab, var(--accent-indicator) 16%, transparent), transparent);
-  opacity: .85;
+  background: radial-gradient(closest-side, var(--launch-bloom), transparent);
   pointer-events: none;
 }
 /* Starting: the field brightens and the light runs faster for the last beat. */
 .vx-launch-console__field[data-phase="starting"] {
-  background-color: color-mix(in oklab, var(--accent-indicator) 34%, transparent);
-  animation-duration: calc(var(--duration-slow) * 3);
+  background-color: var(--launch-field-starting);
+  animation: vx-launch-sweep calc(var(--duration-slow) * 3) linear infinite;
 }
 /* An unknown total lights the whole field faintly and lets the light run
    through it, so a stalled or sizeless step still reads as working. */
 .vx-launch-console__field[data-phase="unknown"] {
   --launch-fill: 1;
-  background-color: color-mix(in oklab, var(--accent-indicator) 14%, transparent);
+  background-color: var(--launch-field-unknown);
 }
 /* Ignition: the lit capsule gathers into a bead at its start, where the fill
    then grows from, instead of cutting to the dark track. */
@@ -419,7 +410,7 @@
 }
 @keyframes vx-launch-ignition {
   from { clip-path: inset(0 0 0 0 round var(--radius-pill)); opacity: 1; }
-  62% { clip-path: inset(0 calc(100% - var(--home-capsule-h)) 0 0 round var(--radius-pill)); opacity: .9; }
+  62% { clip-path: inset(0 calc(100% - var(--home-capsule-h)) 0 0 round var(--radius-pill)); opacity: 1; }
   to { clip-path: inset(0 calc(100% - var(--home-capsule-h)) 0 0 round var(--radius-pill)); opacity: 0; }
 }
 .vx-launch-console__content {

@@ -186,7 +186,7 @@
   ::view-transition-group(vx-detail-sheet),
   ::view-transition-group(vx-detail-icon),
   ::view-transition-group(vx-detail-name) {
-    animation-duration: calc(var(--duration-slow) * 1.75);
+    animation-duration: var(--duration-sweep);
     animation-timing-function: var(--ease-out);
   }
   ::view-transition-group(vx-detail-sheet) {

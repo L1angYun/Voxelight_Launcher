@@ -19,8 +19,7 @@
 .vx-rolling-digits__char[data-unit="true"] {
   margin-inline-start: .06em;
   color: var(--text-secondary);
-  font-size: .7em;
-  font-weight: var(--weight-regular);
+  font: var(--type-body);
 }
 
 /* A changed digit rises into place from just below the baseline and fades in:
@@ -42,13 +41,6 @@
 }
 
 @layer overrides {
-[data-effects="lite"] .vx-rolling-digits__char[data-rolled="true"],
-[data-reduced-motion="true"] .vx-rolling-digits__char[data-rolled="true"],
-[data-high-contrast="true"] .vx-rolling-digits__char[data-rolled="true"],
-[data-motion-tier="none"] .vx-rolling-digits__char[data-rolled="true"] {
-  animation: none;
-}
-
 @media (prefers-reduced-motion: reduce), (forced-colors: active) {
   .vx-rolling-digits__char[data-rolled="true"] {
     animation: none;
