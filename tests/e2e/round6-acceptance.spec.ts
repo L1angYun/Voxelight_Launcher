@@ -5,6 +5,7 @@ import { installLauncherFixture } from "./fixtures";
 import { changedPixels, withWorldView } from "./helpers/world-image";
 import { encodePng, probeGlassRefraction } from "./helpers/glass-pixel-probe.mjs";
 import { evidenceDirectory } from "./helpers/evidence-directory";
+import { expectAnimationSelectorShown } from "./helpers/home-selector";
 
 const evidence = evidenceDirectory("round6");
 
@@ -93,9 +94,8 @@ for (const theme of ["dark", "light"] as const) {
       await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
       await page.waitForTimeout(1050);
       await page.locator(".vx-home__character-panel").hover();
-      const picker = page.locator(".vx-home-animation-selector");
       const trigger = page.getByRole("combobox", { name: "动画模式", exact: true });
-      await expect(picker).toHaveCSS("pointer-events", "auto");
+      await expectAnimationSelectorShown(page);
       await assertControlsAboveCanvas(page);
       await trigger.click();
       const menu = page.getByRole("listbox", { name: "动画模式", exact: true });
@@ -109,7 +109,7 @@ for (const theme of ["dark", "light"] as const) {
       await capture(page, `after-controls-${theme}-${width}`);
       await page.mouse.move(5, height - 5);
       await trigger.focus();
-      await expect(picker).toHaveCSS("pointer-events", "auto");
+      await expectAnimationSelectorShown(page);
       await trigger.press("End");
       await expect(menu.getByRole("option", { name: "奔跑", exact: true })).toHaveAttribute("data-active", "true");
       await trigger.press("Enter");
@@ -127,7 +127,7 @@ test("round6 English long names at minimum size preserve the entire launch actio
   await assertCompleteLaunch(page, page.getByRole("button", { name: "Launch game", exact: true }));
   const trigger = page.getByRole("combobox", { name: "Animation mode", exact: true });
   await trigger.focus();
-  await expect(page.locator(".vx-home-animation-selector")).toHaveCSS("pointer-events", "auto");
+  await expectAnimationSelectorShown(page);
   await assertControlsAboveCanvas(page);
   await trigger.press("End");
   const menu = page.getByRole("listbox", { name: "Animation mode", exact: true });
@@ -218,7 +218,7 @@ test("round6 four instances fit the minimum viewport hotbar without decorative o
   await page.waitForTimeout(1050);
   expect(await page.locator(".vx-home").evaluate(el => el.scrollHeight <= el.clientHeight)).toBe(true);
   await page.locator(".vx-home__character-panel").hover();
-  await expect(page.locator(".vx-home-animation-selector")).toHaveCSS("pointer-events", "auto");
+  await expectAnimationSelectorShown(page);
   await assertControlsAboveCanvas(page);
   await capture(page, "after-four-instances-1050");
 });

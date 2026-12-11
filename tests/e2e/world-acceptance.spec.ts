@@ -7,6 +7,7 @@ import { installLauncherFixture } from "./fixtures";
 import { selectValue } from "./select-helpers";
 import { captureTextContrast, type ContrastTarget, type WorldContrastReport } from "./helpers/world-contrast-probe";
 import { prepareIntroContrast } from "./helpers/world-intro-compositor";
+import { expectAnimationSelectorShown } from "./helpers/home-selector";
 import { installWorldResourceProbe, snapshotWorldResources, type WorldResourceSnapshot } from "./helpers/world-resource-probe";
 import { decodePng } from "./helpers/glass-pixel-probe.mjs";
 import { worldAppearanceMetrics } from "./helpers/world-appearance";
@@ -663,7 +664,7 @@ test("30 page cycles and 10 scene/material changes retain one context without GP
   // Motion's document projection installs one shared resize listener on its
   // first popup. Include that genuine one-time setup in the home baseline.
   await page.locator(".vx-home__character-panel").hover();
-  await expect(page.locator(".vx-home-animation-selector")).toHaveCSS("pointer-events", "auto");
+  await expectAnimationSelectorShown(page);
   const pose = page.getByRole("combobox", { name: "动画模式", exact: true });
   await pose.click();
   await expect(page.getByRole("listbox", { name: "动画模式", exact: true })).toBeVisible();

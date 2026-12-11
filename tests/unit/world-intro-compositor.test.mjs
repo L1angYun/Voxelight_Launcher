@@ -81,6 +81,19 @@ test("a target that slides as one piece leaves its frame unsampled instead of fa
   assert.deepEqual(settled.map(candidate => candidate.frame.id), ["frame-1150"]);
 });
 
+test("a sliding target still has its color checked and leaves the still targets sampled", () => {
+  const status = region({ name: "status", selector: ".vx-launch-console__status", elementIndex: 0,
+    elementBounds: { x: 0, y: 40, width: 80, height: 16 }, bounds: [{ x: 0, y: 40, width: 80, height: 16 }] });
+  const at = (epochMs, titleY, foreground = [0, 0, 0, 1]) => observation(epochMs, { regions: [
+    region({ foreground, elementBounds: { x: 0, y: titleY, width: 100, height: 20 }, bounds: [{ x: 0, y: titleY, width: 100, height: 20 }] }),
+    status] });
+  const [candidate] = bracketIntroFrames([frame(1050)], [at(1000, 0), at(1100, 3)], undefined, 1200);
+  assert.deepEqual(candidate.before.regions.map(item => item.name), ["status"]);
+  assert.deepEqual(candidate.after.regions.map(item => item.name), ["status"]);
+  assert.throws(() => bracketIntroFrames([frame(1050)], [at(1000, 0), at(1100, 3, [1, 1, 1, 1])], undefined, 1200),
+    /text color or scrim changed/);
+});
+
 test("a frame cannot be bracketed by the same observation on both sides", () => {
   const candidates = bracketIntroFrames([frame(1000)], [observation(1000)], undefined, 1100);
   assert.equal(candidates.length, 0);

@@ -141,6 +141,27 @@ export function targetsSlidRigidly(beforeMetadata: TextContrastMetadata, afterMe
   return moved;
 }
 
+/**
+ * The targets that kept their box and glyphs across a bracket, on both sides,
+ * or null when none did. A frame between two observations knows where these
+ * glyphs are even while another target slides.
+ */
+export function stationaryTargets(beforeMetadata: TextContrastMetadata, afterMetadata: TextContrastMetadata):
+  { before: TextContrastMetadata; after: TextContrastMetadata } | null {
+  const same = (a: TextContrastMetadata["regions"][number]["elementBounds"], b: typeof a) =>
+    (["x", "y", "width", "height"] as const).every(key => Math.abs(a[key] - b[key]) <= .05);
+  const kept = beforeMetadata.regions.flatMap((before, index) => {
+    const after = afterMetadata.regions[index];
+    return same(before.elementBounds, after.elementBounds) && before.bounds.length === after.bounds.length &&
+      before.bounds.every((bound, boundIndex) => same(bound, after.bounds[boundIndex])) ? [index] : [];
+  });
+  if (!kept.length) return null;
+  return {
+    before: { ...beforeMetadata, regions: kept.map(index => beforeMetadata.regions[index]) },
+    after: { ...afterMetadata, regions: kept.map(index => afterMetadata.regions[index]) },
+  };
+}
+
 export function validateContrastLayout(beforeMetadata: TextContrastMetadata, afterMetadata: TextContrastMetadata): void {
   if (beforeMetadata.viewport.width !== afterMetadata.viewport.width || beforeMetadata.viewport.height !== afterMetadata.viewport.height)
     throw new Error("Contrast viewport changed while glyph paint was hidden");
@@ -204,11 +225,19 @@ export function bracketIntroFrames<Frame extends { timestampEpochMs: number }>(
     const trailing = after === final;
     if (trailing ? after.before.intro !== "off" : after.before.intro !== "on" || after.before.stage !== "console") continue;
     if (!isFullyPainted(before) || !isFullyPainted(after)) continue;
-    if (targetsSlidRigidly(before, after)) continue;
-    validateContrastLayout(before, after);
+    // Color and scrim hold across every bracket, a sliding one included.
     if (before.scrim !== after.scrim || paintedSignature(before) !== paintedSignature(after))
       throw new Error("Intro text color or scrim changed across a compositor bracket");
-    candidates.push({ frame, before, after, kind: trailing ? "trailing" : "console" });
+    const kind = trailing ? "trailing" : "console";
+    if (targetsSlidRigidly(before, after)) {
+      // A target that slid as one piece sits somewhere between its two boxes
+      // in this frame, so only the targets that stayed put are sampled.
+      const still = stationaryTargets(before, after);
+      if (still) candidates.push({ frame, before: still.before, after: still.after, kind });
+      continue;
+    }
+    validateContrastLayout(before, after);
+    candidates.push({ frame, before, after, kind });
   }
   return candidates;
 }
