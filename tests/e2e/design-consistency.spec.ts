@@ -78,7 +78,7 @@ async function readDesign(page: Page, pageId: string) {
         size: (element.classList.contains("vx-button--sm") ? "sm" : element.classList.contains("vx-button--lg") ? "lg" : "md") as "sm" | "md" | "lg",
         // Hundredths of a pixel: a card still settling from its arrival can report 32.00003.
         height: Math.round(rect.height * 100) / 100, radius: css.borderRadius, x: rect.x, right: rect.right,
-        icon: icon ? { width: icon.width, height: icon.height } : null };
+        icon: icon ? { width: Math.round(icon.width * 100) / 100, height: Math.round(icon.height * 100) / 100 } : null };
     });
     const surfaces = [...stage.querySelectorAll<HTMLElement>(".vx-panel,.vx-card,.vx-appearance-preview")].filter(shown).map(element => {
       const css = getComputedStyle(element);
@@ -422,7 +422,7 @@ nativeTest("R2-05 library primary controls are 38px pills with 16px icons", asyn
   const controls = await page.locator(".vx-library-commandbar__actions .vx-button").evaluateAll(elements => elements.map(element => {
     const style = getComputedStyle(element), bounds = element.getBoundingClientRect();
     const icon = element.querySelector(".vx-button__icon svg")?.getBoundingClientRect();
-    return { text: element.textContent, height: bounds.height, radius: style.borderRadius, icon: icon ? { width: icon.width, height: icon.height } : null };
+    return { text: element.textContent, height: bounds.height, radius: style.borderRadius, icon: icon ? { width: Math.round(icon.width * 100) / 100, height: Math.round(icon.height * 100) / 100 } : null };
   }));
   await writeFile(info.outputPath("library-primary-controls.json"), JSON.stringify(controls, null, 2));
   await page.screenshot({ path: info.outputPath("library-primary-controls.png"), scale: "css" });
