@@ -756,7 +756,7 @@ if (!HARDWARE) {
           await expect(stage).toHaveAttribute("inert", "");
           await expect(stage).toHaveAttribute("data-drawer-recessed", "true");
           await expect(page.locator(cardSelector)).toHaveAttribute("data-drawer-current", "");
-          await expect(stage).toHaveCSS("transform", "matrix(0.97, 0, 0, 0.97, 0, 0)");
+          await expect(stage).toHaveCSS("transform", "matrix(0.98, 0, 0, 0.98, 0, 0)"); // --overlay-scale
           expect(await main.evaluate(element => element.scrollTop)).toBe(savedScrollTop);
           // Real frames show the drawer sliding in from the right edge.
           const finalDrawer = await page.locator(drawerIdentity).boundingBox();

@@ -185,8 +185,8 @@ test("R2-10 light lens selector has a readable left boundary against its adjacen
   await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
   // L-03: the old Select glass became the shared switcher trigger in the dock.
-  // It keeps the control lens boundary even though the light nested control
-  // deliberately takes its backdrop from the dock panel (home.css).
+  // It keeps the control lens boundary; in full glass the dock is a container,
+  // so the picker refracts the dock's own frost layer (glass.css, home.css).
   const selector = page.locator(".vx-home__picker-glass");
   await expect(selector).toHaveAttribute("data-glass-refraction", "curvature");
   await page.mouse.move(1420, 910);
@@ -248,10 +248,9 @@ test("R2-10 light lens selector has a readable left boundary against its adjacen
   }
   await writeFile(info.outputPath("light-selector-boundary.json"), JSON.stringify({ geometry, rows }, null, 2));
   expect(geometry.variant).toBe("control");
-  // The light dock is the picker's backdrop root by design (home.css disables the
-  // nested control's own blur/filter so it cannot sample the world behind the
-  // panel and turn grey). The readable contour is still drawn by the lens.
-  expect(geometry.backdrop).toBe("none");
+  // Glass on glass: the picker's optic refracts the dock's frost, which lies
+  // beside it rather than above it (R12). The readable contour is the lens's.
+  expect(geometry.backdrop).toContain("url(");
   expect(geometry.refraction).toBe(.9);
   expect(geometry.dispersion).toBe(1.15); // DL-04 level table: small lenses show visible dispersion
   expect(geometry.boundaryStrokeWidth).toBe("2");

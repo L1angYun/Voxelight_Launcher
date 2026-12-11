@@ -116,6 +116,31 @@ export function glyphHidingStyle(targets: ContrastTarget[]): string {
     -webkit-text-fill-color: transparent !important; text-shadow: none !important; text-decoration-color: transparent !important; }`;
 }
 
+/**
+ * True when some target slid between two observations as one rigid piece: its
+ * box and every glyph box moved by the same offset at the same size. That is the
+ * scene moving (the preview source follows the island while the camera settles
+ * in the console stage), not a reflow, so a frame between the observations has
+ * no single known glyph position and cannot be sampled. A reflow is not rigid
+ * and still fails in validateContrastLayout.
+ */
+export function targetsSlidRigidly(beforeMetadata: TextContrastMetadata, afterMetadata: TextContrastMetadata): boolean {
+  if (beforeMetadata.regions.length !== afterMetadata.regions.length) return false;
+  let moved = false;
+  for (const [index, before] of beforeMetadata.regions.entries()) {
+    const after = afterMetadata.regions[index];
+    if (before.selector !== after.selector || before.elementIndex !== after.elementIndex || before.bounds.length !== after.bounds.length) return false;
+    const dx = after.elementBounds.x - before.elementBounds.x, dy = after.elementBounds.y - before.elementBounds.y;
+    const same = (a: number, b: number) => Math.abs(a - b) <= .05;
+    const rigid = (from: TextContrastMetadata["regions"][number]["elementBounds"], to: typeof from) =>
+      same(to.x - from.x, dx) && same(to.y - from.y, dy) && same(to.width, from.width) && same(to.height, from.height);
+    if (!rigid(before.elementBounds, after.elementBounds)) return false;
+    if (!before.bounds.every((bound, boundIndex) => rigid(bound, after.bounds[boundIndex]))) return false;
+    if (!same(dx, 0) || !same(dy, 0)) moved = true;
+  }
+  return moved;
+}
+
 export function validateContrastLayout(beforeMetadata: TextContrastMetadata, afterMetadata: TextContrastMetadata): void {
   if (beforeMetadata.viewport.width !== afterMetadata.viewport.width || beforeMetadata.viewport.height !== afterMetadata.viewport.height)
     throw new Error("Contrast viewport changed while glyph paint was hidden");
@@ -179,6 +204,7 @@ export function bracketIntroFrames<Frame extends { timestampEpochMs: number }>(
     const trailing = after === final;
     if (trailing ? after.before.intro !== "off" : after.before.intro !== "on" || after.before.stage !== "console") continue;
     if (!isFullyPainted(before) || !isFullyPainted(after)) continue;
+    if (targetsSlidRigidly(before, after)) continue;
     validateContrastLayout(before, after);
     if (before.scrim !== after.scrim || paintedSignature(before) !== paintedSignature(after))
       throw new Error("Intro text color or scrim changed across a compositor bracket");

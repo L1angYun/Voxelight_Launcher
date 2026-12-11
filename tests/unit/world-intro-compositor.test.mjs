@@ -65,6 +65,20 @@ test("changed text, color, scrim or layout across the bracket fails", () => {
     assert.throws(() => bracketIntroFrames([frame(1050)], before, after, 1070), /text color or scrim changed/);
   const changedLayout = revealed(1100, { regions: [region({ bounds: [{ x: 1, y: 0, width: 100, height: 20 }] })] });
   assert.throws(() => bracketIntroFrames([frame(1050)], before, changedLayout, 1070), /changed title glyph layout/);
+  const resized = revealed(1100, { regions: [region({ elementBounds: { x: 0, y: 2, width: 100, height: 22 },
+    bounds: [{ x: 0, y: 2, width: 100, height: 20 }] })] });
+  assert.throws(() => bracketIntroFrames([frame(1050)], before, resized, 1070), /changed title layout/);
+});
+
+test("a target that slides as one piece leaves its frame unsampled instead of failing", () => {
+  // The preview source follows the island while the camera settles in the
+  // console stage: box and glyphs move together, so no frame between the two
+  // observations has a known glyph position.
+  const slid = (epochMs) => observation(epochMs, { regions: [region({ elementBounds: { x: 0, y: 3, width: 100, height: 20 },
+    bounds: [{ x: 0, y: 3, width: 100, height: 20 }] })] });
+  assert.equal(bracketIntroFrames([frame(1050)], [observation(1000), slid(1100)], undefined, 1200).length, 0);
+  const settled = bracketIntroFrames([frame(1050), frame(1150)], [observation(1000), slid(1100), slid(1200)], undefined, 1300);
+  assert.deepEqual(settled.map(candidate => candidate.frame.id), ["frame-1150"]);
 });
 
 test("a frame cannot be bracketed by the same observation on both sides", () => {

@@ -32,6 +32,9 @@ async function assertOperableBounds(page: Page, control: Locator, parts: string[
   await control.click({ trial: true });
 }
 
+// The selector fades its glass layers, not its wrapper (glass never fades
+// through an ancestor), so readiness is the wrapper taking pointer events once
+// it is shown by hover or focus, not the wrapper's opacity.
 async function assertControlsAboveCanvas(page: Page) {
   const controls = page.locator(".vx-home__animation-controls");
   const canvas = page.locator(".vx-home__character canvas");
@@ -92,7 +95,7 @@ for (const theme of ["dark", "light"] as const) {
       await page.locator(".vx-home__character-panel").hover();
       const picker = page.locator(".vx-home-animation-selector");
       const trigger = page.getByRole("combobox", { name: "动画模式", exact: true });
-      await expect(picker).toHaveCSS("opacity", "1");
+      await expect(picker).toHaveCSS("pointer-events", "auto");
       await assertControlsAboveCanvas(page);
       await trigger.click();
       const menu = page.getByRole("listbox", { name: "动画模式", exact: true });
@@ -106,7 +109,7 @@ for (const theme of ["dark", "light"] as const) {
       await capture(page, `after-controls-${theme}-${width}`);
       await page.mouse.move(5, height - 5);
       await trigger.focus();
-      await expect(picker).toHaveCSS("opacity", "1");
+      await expect(picker).toHaveCSS("pointer-events", "auto");
       await trigger.press("End");
       await expect(menu.getByRole("option", { name: "奔跑", exact: true })).toHaveAttribute("data-active", "true");
       await trigger.press("Enter");
@@ -124,7 +127,7 @@ test("round6 English long names at minimum size preserve the entire launch actio
   await assertCompleteLaunch(page, page.getByRole("button", { name: "Launch game", exact: true }));
   const trigger = page.getByRole("combobox", { name: "Animation mode", exact: true });
   await trigger.focus();
-  await expect(page.locator(".vx-home-animation-selector")).toHaveCSS("opacity", "1");
+  await expect(page.locator(".vx-home-animation-selector")).toHaveCSS("pointer-events", "auto");
   await assertControlsAboveCanvas(page);
   await trigger.press("End");
   const menu = page.getByRole("listbox", { name: "Animation mode", exact: true });
@@ -215,7 +218,7 @@ test("round6 four instances fit the minimum viewport hotbar without decorative o
   await page.waitForTimeout(1050);
   expect(await page.locator(".vx-home").evaluate(el => el.scrollHeight <= el.clientHeight)).toBe(true);
   await page.locator(".vx-home__character-panel").hover();
-  await expect(page.locator(".vx-home-animation-selector")).toHaveCSS("opacity", "1");
+  await expect(page.locator(".vx-home-animation-selector")).toHaveCSS("pointer-events", "auto");
   await assertControlsAboveCanvas(page);
   await capture(page, "after-four-instances-1050");
 });
