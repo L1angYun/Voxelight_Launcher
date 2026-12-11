@@ -3,55 +3,15 @@ import { describe, expect, it } from "vitest";
 import { MOTION } from "../../design/motion";
 import {
   CONSOLE_REVEAL_SETTLE_MS,
-  WORDMARK_CELL_COUNT,
-  WORDMARK_COLUMNS,
-  WORDMARK_ROWS,
-  evaluateDot,
-  evaluateWordmark,
+  INTRO_CAMERA_END_MS,
+  INTRO_WAKE_START_MS,
+  introDollyAt,
   introKeepsHomeWarm,
   introStageAt,
-  layoutWordmark,
+  introWakeRing,
 } from "./introTimeline";
 
 describe("introTimeline", () => {
-  it("lays out VOXELIGHT as 51 columns, 7 rows, 127 lit cells with proportional I and empty gaps", () => {
-    const layout = layoutWordmark(1440, 930);
-    expect(layout.columns).toBe(51);
-    expect(layout.rows).toBe(7);
-    expect(layout.cells).toHaveLength(127);
-    expect(WORDMARK_COLUMNS).toBe(51);
-    expect(WORDMARK_ROWS).toBe(7);
-    expect(WORDMARK_CELL_COUNT).toBe(127);
-
-    const occupiedCols = new Set(layout.cells.map((c) => c.col));
-    // Gaps after V(0..4), O(6..10), X(12..16), E(18..22), L(24..28), I(30..32), G(34..38), H(40..44), T(46..50)
-    for (const gapCol of [5, 11, 17, 23, 29, 33, 39, 45]) {
-      expect(occupiedCols.has(gapCol), `gap column ${gapCol}`).toBe(false);
-    }
-    // Letter I occupies 3 columns (30, 31, 32)
-    expect(occupiedCols.has(30)).toBe(true);
-    expect(occupiedCols.has(31)).toBe(true);
-    expect(occupiedCols.has(32)).toBe(true);
-    expect(layout.bounds.width).toBe(554 + 16);
-    expect(layout.bounds.height).toBe(70 + 16);
-  });
-
-  it("places every cell on the 11 px lattice and every even/even cell on a 22 px backdrop dot", () => {
-    for (const [hostW, hostH] of [[1440, 930], [1051, 721], [1280, 720]] as const) {
-      const layout = layoutWordmark(hostW, hostH);
-      expect((layout.originX - 11) % 22).toBe(0);
-      expect((layout.originY - 11) % 22).toBe(0);
-      for (const cell of layout.cells) {
-        expect(cell.x).toBe(layout.originX + cell.col * 11);
-        expect(cell.y).toBe(layout.originY + cell.row * 11);
-        if (cell.col % 2 === 0 && cell.row % 2 === 0) {
-          expect((cell.x - 11) % 22).toBe(0);
-          expect((cell.y - 11) % 22).toBe(0);
-        }
-      }
-    }
-  });
-
   it("keeps the Home reveal warm through every stage until the intro closes", () => {
     for (const stage of ["pending", "word", "world", "character", "console", "skip"] as const) {
       expect(introKeepsHomeWarm(stage), stage).toBe(true);
@@ -79,64 +39,73 @@ describe("introTimeline", () => {
     expect(introStageAt(deadlineMs, deadlineMs - 150)).toBe("off");
   });
 
-  it("keeps the opening beats in order: one sweep, the word gone before the world, launch before the deadline", () => {
+  it("keeps the beats in order: gather, a held word, the fall, the wake, then character and console", () => {
     const m = MOTION.intro;
-    const formedAt = m.restMs + m.formStaggerMs + m.dotMs;
-    const leftAt = m.leaveStartMs + m.leaveStaggerMs + m.leaveDotMs;
-    expect(m.sweepStartMs).toBeLessThan(formedAt);
-    expect(m.sweepStartMs + m.sweepMs).toBeLessThanOrEqual(m.leaveStartMs);
-    expect(m.worldStartMs).toBeGreaterThanOrEqual(m.leaveStartMs + m.leaveStaggerMs + .75 * m.leaveDotMs);
-    expect(m.worldStartMs).toBeLessThan(leftAt + m.worldMs);
-    expect(m.worldStartMs).toBeLessThan(m.characterStartMs);
+    const gatheredAt = m.restMs + m.gatherStaggerMs + m.gatherDotMs;
+    // The lit word holds long enough to read before it breaks.
+    expect(m.leaveStartMs - gatheredAt).toBeGreaterThanOrEqual(400);
+    // The world stage begins as the word breaks; the first landing starts the wake.
+    expect(m.worldStartMs).toBe(m.leaveStartMs);
+    expect(INTRO_WAKE_START_MS).toBe(m.leaveStartMs + m.leaveDotMs);
+    // The character arrives after the rain has started landing, the console after it.
+    expect(m.characterStartMs).toBeGreaterThan(INTRO_WAKE_START_MS + 100);
     expect(m.characterStartMs).toBeLessThan(m.consoleStartMs);
-    expect(m.consoleStartMs).toBeLessThan(m.endMs);
+    expect(m.consoleStartMs + m.consoleMs).toBeLessThanOrEqual(m.endMs);
+    // The camera comes to rest as the console finishes, before the deadline.
+    expect(INTRO_CAMERA_END_MS).toBe(m.endMs);
     expect(m.endMs).toBeLessThan(m.deadlineMs);
+    expect(m.dormantOpacity).toBeGreaterThan(0);
+    expect(m.dormantOpacity).toBeLessThan(.5);
   });
 
-  it("evaluates dot lifecycle at rest, forming, sweep hold, and leaving with constant positions", () => {
-    const layout = layoutWordmark(1440, 930);
-    const atRest = evaluateWordmark(layout.cells, 0);
-    expect(atRest.every((d) => d.alpha === 0 && d.size === MOTION.intro.restDotPx)).toBe(true);
-
-    const atStart = evaluateWordmark(layout.cells, MOTION.intro.restMs);
-    expect(atStart.every((d) => d.alpha === 0)).toBe(true);
-
-    const formedAt = MOTION.intro.restMs + MOTION.intro.formStaggerMs + MOTION.intro.dotMs;
-    const leftAt = MOTION.intro.leaveStartMs + MOTION.intro.leaveStaggerMs + MOTION.intro.leaveDotMs;
-    const atFormed = evaluateWordmark(layout.cells, formedAt);
-    expect(atFormed.every((d) => Math.abs(d.size - MOTION.intro.dotPx) < 1e-6 && d.radius === 1)).toBe(true);
-    expect(atFormed.every((d) => Math.abs(d.alpha - MOTION.intro.inkAlpha) < 1e-6)).toBe(true);
-
-    const atHoldEnd = evaluateWordmark(layout.cells, MOTION.intro.leaveStartMs);
-    expect(atHoldEnd.every((d) => Math.abs(d.accentMix - MOTION.intro.accentRest) < 1e-4)).toBe(true);
-
-    const atLeft = evaluateWordmark(layout.cells, leftAt);
-    expect(atLeft.every((d) => Math.abs(d.size - MOTION.intro.restDotPx) < 1e-6 && d.alpha === 0)).toBe(true);
-
-    // Positions never translate across time.
-    for (const t of [0, MOTION.intro.restMs, 400, formedAt, MOTION.intro.sweepStartMs + 100, MOTION.intro.leaveStartMs, MOTION.intro.leaveStartMs + 150, leftAt]) {
-      const frame = evaluateWordmark(layout.cells, t);
-      frame.forEach((dot, idx) => {
-        expect(dot.x).toBe(layout.cells[idx].x);
-        expect(dot.y).toBe(layout.cells[idx].y);
-      });
+  it("holds the camera still until the word breaks, then pushes in once to the Home framing", () => {
+    const m = MOTION.intro;
+    for (const t of [0, 300, m.leaveStartMs]) expect(introDollyAt(t)).toBeCloseTo(m.dolly, 9);
+    let last = Infinity;
+    for (let t = m.leaveStartMs; t <= INTRO_CAMERA_END_MS + 100; t += 10) {
+      const amount = introDollyAt(t);
+      expect(amount, String(t)).toBeLessThanOrEqual(last + 1e-12);
+      expect(amount).toBeGreaterThanOrEqual(0);
+      last = amount;
     }
+    expect(introDollyAt(INTRO_CAMERA_END_MS)).toBe(0);
+    // Eased at both ends: tiny steps at the start and end of the push.
+    const step = (t: number) => Math.abs(introDollyAt(t + 16) - introDollyAt(t));
+    const mid = (m.leaveStartMs + INTRO_CAMERA_END_MS) / 2;
+    expect(step(m.leaveStartMs)).toBeLessThan(step(mid) / 4);
+    expect(step(INTRO_CAMERA_END_MS - 16)).toBeLessThan(step(mid) / 4);
   });
 
-  it("grows monotonically during forming and fades cleanly on skip", () => {
-    const layout = layoutWordmark(1440, 930);
-    const cell = layout.cells[0];
-    let prevSize = 0;
-    for (let t = 150; t <= 680; t += 20) {
-      const dot = evaluateDot(cell, t);
-      expect(dot.size).toBeGreaterThanOrEqual(prevSize - 1e-9);
-      prevSize = dot.size;
+  it("starts a replay on the settled Home camera and eases out before the push", () => {
+    expect(introDollyAt(0, "replay")).toBe(0);
+    let last = 0;
+    for (let t = 0; t <= MOTION.intro.leaveStartMs; t += 10) {
+      const amount = introDollyAt(t, "replay");
+      expect(amount, String(t)).toBeGreaterThanOrEqual(last - 1e-12);
+      last = amount;
     }
-    const midHold = evaluateDot(cell, 900);
-    const skipMid = evaluateDot(cell, 900, MOTION.intro.skipMs * 0.5);
-    const skipEnd = evaluateDot(cell, 900, MOTION.intro.skipMs);
-    expect(skipMid.alpha).toBeGreaterThan(0);
-    expect(skipMid.alpha).toBeLessThan(midHold.alpha);
-    expect(skipEnd.alpha).toBe(0);
+    expect(introDollyAt(MOTION.intro.leaveStartMs, "replay")).toBeCloseTo(MOTION.intro.dolly, 9);
+    expect(introDollyAt(INTRO_CAMERA_END_MS, "replay")).toBe(0);
+  });
+
+  it("sends one ring out from the island: growing radius, quick rise, faded out by the end", () => {
+    const ms = MOTION.intro.wakeRingMs;
+    expect(introWakeRing(0)).toEqual({ radius: 0, amp: 0 });
+    expect(introWakeRing(-10)).toEqual({ radius: 0, amp: 0 });
+    expect(introWakeRing(ms)).toEqual({ radius: 0, amp: 0 });
+    let lastRadius = 0;
+    for (let t = 10; t < ms; t += 10) {
+      const ring = introWakeRing(t);
+      expect(ring.radius, String(t)).toBeGreaterThan(lastRadius);
+      expect(ring.radius).toBeLessThanOrEqual(1);
+      expect(ring.amp).toBeGreaterThanOrEqual(0);
+      expect(ring.amp).toBeLessThanOrEqual(1);
+      lastRadius = ring.radius;
+    }
+    expect(introWakeRing(.1 * ms).amp).toBe(1);
+    expect(introWakeRing(.45 * ms).amp).toBe(1);
+    expect(introWakeRing(.98 * ms).amp).toBeLessThan(.01);
+    // The ring leaves the island fast and slows toward the edge.
+    expect(introWakeRing(.25 * ms).radius).toBeGreaterThan(.4);
   });
 });

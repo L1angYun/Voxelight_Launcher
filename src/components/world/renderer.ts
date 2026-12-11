@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import { MOTION } from "../../design/motion";
-import { ISLAND_TOP_Y, groundHit, makeCamera, projectPoint, type Camera, type Vec3 } from "./camera";
+import { ISLAND_TOP_Y, dollyEye, groundHit, makeCamera, projectPoint, type Camera, type Vec3 } from "./camera";
 import type { Tier } from "./qualityTier";
 import type { WorldMaterial, RGB, WorldPalette } from "./types";
 export type { RGB, WorldPalette } from "./types";
@@ -549,20 +549,26 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
     const animated = tier.kind === "animated";
     terrainTime += animated ? dt * frame.timeScale : 0;
     const aspect = cssWidth / cssHeight;
-    const camera = makeCamera(frame.eye, frame.at, frame.fov, aspect);
+    // The intro's camera push moves only the drawing camera. The island is seated
+    // with the settled Home camera, so it stays put in world space and comes closer
+    // with the terrain (and the character on it) instead of sliding under its seat.
+    const homeCamera = makeCamera(frame.eye, frame.at, frame.fov, aspect);
+    const dolly = Number.isFinite(frame.introDolly) ? frame.introDolly : 0;
+    const camera = Math.abs(dolly) > 1e-6 ? makeCamera(dollyEye(frame.eye, frame.at, dolly), frame.at, frame.fov, aspect) : homeCamera;
     // Keep the departing island in world space while the content camera rises.
     // The island follows the stable Home seat, never the character's feet, so the
     // projected top published back to the character cannot feed its own anchor.
     const seat = islandSeat ?? anchor;
     if (frame.page === "home" || islandOrigin === null)
-      islandOrigin = groundHit(camera, aspect, seat[0], seat[1]) ?? [16, 6];
+      islandOrigin = groundHit(homeCamera, aspect, seat[0], seat[1]) ?? [16, 6];
     const origin = islandOrigin;
     const top = projectPoint(camera, aspect, [origin[0], ISLAND_TOP_Y, origin[1]]);
     islandTop = top
       ? { x: (top[0] * .5 + .5) * cssWidth, y: (.5 - top[1] * .5) * cssHeight }
       : null;
     lastFrontMax = computeVisibleRadius(origin);
-    const band = (SPAN / f.grid) * MOTION.world.bandCells;
+    // The intro's landing ring is a broader wave than the launch frontier.
+    const band = (SPAN / f.grid) * MOTION.world.bandCells * (1 + .7 * (Number.isFinite(frame.ringGlow) ? frame.ringGlow : 0));
     const pointerInteractive = animated && frame.page === "home";
     const hit = pointerInteractive && pointer ? groundHit(camera, aspect, pointer[0], pointer[1]) : null;
     if (!pointerInteractive) {
@@ -670,6 +676,7 @@ export function createWorldRenderer(canvas: HTMLCanvasElement, callbacks: Callba
       vector3(points, "uAmbient", active.ambient ?? active.haze);
       scalar(points, "uLight", Number(active.light));
       scalar(points, "uPaperInk", frame.paperInk); scalar(points, "uFront", frame.ring);
+      scalar(points, "uRingGlow", Number.isFinite(frame.ringGlow) ? frame.ringGlow : 0);
       crystalUniforms(points, frame, lat, origin, band); gl.drawArrays(gl.POINTS, 0, p.side * p.side);
       pointsSubmitted = true;
       gl.disable(gl.BLEND); gl.depthMask(true);

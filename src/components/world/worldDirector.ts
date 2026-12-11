@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import type { Vec3 } from "./camera";
+import { INTRO_WAKE_START_MS, introDollyAt, introWakeRing } from "./introTimeline";
 import { LIST_CAM, WORLD_PRESETS } from "./presets";
 import type { WorldMaterial, WorldPage, WorldPhase, WorldSceneId } from "./types";
 import { createSpring, advanceSpring, isMoving, snapSpring } from "../../visual/glass/jelly";
@@ -46,58 +47,51 @@ function easeInOut(t: number): number {
   return cubicBezierY(t, x1, y1, x2, y2);
 }
 
-function easeOut(t: number): number {
-  const [x1, y1, x2, y2] = MOTION.ease;
-  return cubicBezierY(t, x1, y1, x2, y2);
-}
-
 /**
  * The capped visual clock can lag the wall clock on a slow frame. The deadline and
  * a user skip must never cut the wordmark off, so the remaining intro plays as one
- * short finish driven by real time. The fall keeps the largest share of the span;
- * if the sweep is still running, the first share lights the remaining cells before
- * the same fall. Every segment is eased with the app's --ease-out curve.
+ * short finish driven by real time, through the fall, the landing and the camera's
+ * arrival on the Home framing.
  */
 export const INTRO_FINISH_MS = 440;
-const INTRO_SWEEP_END_MS = MOTION.intro.restMs + 40 + MOTION.intro.sweepMs;
+const INTRO_GATHER_END_MS = MOTION.intro.restMs + MOTION.intro.gatherStaggerMs + MOTION.intro.gatherDotMs;
 const INTRO_FALL_START_MS = MOTION.intro.leaveStartMs;
-const INTRO_FALL_END_MS = MOTION.intro.leaveStartMs + MOTION.intro.leaveStaggerMs + MOTION.intro.leaveDotMs;
+const INTRO_LAND_END_MS = MOTION.intro.leaveStartMs + MOTION.intro.leaveStaggerMs + MOTION.intro.leaveDotMs;
 
 export function compressedIntroTime(fromMs: number, toMs: number, progress: number): number {
   const start = Math.max(0, Number.isFinite(fromMs) ? fromMs : 0);
   const end = Math.max(start + 1, Number.isFinite(toMs) ? toMs : start + 1);
   if (!(progress > 0)) return start;
   if (progress >= 1) return end;
-  // The fall owns 72% of the wall-clock finish: even a deadline that arrives in
-  // the middle of the sweep still gives the cells ~317 ms of real frames to
-  // travel into the terrain. The sweep/hold prelude and the final fade are
-  // deliberately short; the console is usable from the start of the finish.
+  // One eased progress drives the whole finish, mapped piecewise-linearly over the
+  // remaining beats, so the shot speeds up and settles once instead of stopping at
+  // every beat. The fall owns the largest share and the ease is mild, so even a
+  // deadline that arrives while the dots gather gives them ~220 ms of real frames
+  // to drop and land.
   const boundaries: Array<{ at: number; weight: number }> = [
-    { at: INTRO_SWEEP_END_MS, weight: .10 },
-    { at: INTRO_FALL_START_MS, weight: .06 },
-    { at: INTRO_FALL_END_MS, weight: .72 },
-    { at: end, weight: .12 },
+    { at: INTRO_GATHER_END_MS, weight: .08 },
+    { at: INTRO_FALL_START_MS, weight: .02 },
+    { at: INTRO_LAND_END_MS, weight: .62 },
+    { at: end, weight: .28 },
   ];
   const segments: Array<{ from: number; to: number; weight: number }> = [];
   let cursor = start;
   for (const boundary of boundaries) {
     if (boundary.at <= cursor) continue;
-    if (boundary.at >= end && boundary !== boundaries[boundaries.length - 1]) break;
-    segments.push({ from: cursor, to: Math.min(boundary.at, end), weight: boundary.weight });
-    cursor = Math.min(boundary.at, end);
+    const to = Math.min(boundary.at, end);
+    segments.push({ from: cursor, to, weight: boundary.weight * (to - cursor) / Math.max(1, boundary.at - cursor) });
+    cursor = to;
     if (cursor >= end) break;
   }
   if (cursor < end) segments.push({ from: cursor, to: end, weight: .16 });
-  if (!segments.length) return end;
   const total = segments.reduce((sum, segment) => sum + segment.weight, 0);
-  let remaining = progress;
+  let remaining = (1 - Math.pow(1 - progress, 1.5)) * total;
   for (const segment of segments) {
-    const share = segment.weight / total;
-    if (remaining <= share || segment === segments[segments.length - 1]) {
-      const local = share <= 0 ? 1 : Math.min(1, remaining / share);
-      return segment.from + (segment.to - segment.from) * easeOut(local);
+    if (remaining <= segment.weight || segment === segments[segments.length - 1]) {
+      const local = segment.weight <= 0 ? 1 : Math.min(1, remaining / segment.weight);
+      return segment.from + (segment.to - segment.from) * local;
     }
-    remaining -= share;
+    remaining -= segment.weight;
   }
   return end;
 }
@@ -190,9 +184,14 @@ export interface WorldFrame {
   exposure: number; fogD: number; bloom: number; horizon: number; runDim: number; dim: number;
   front: number; frontMax: number; cry: number; thaw: number; charge: number; timeScale: number; simTime: number;
   ring: number; ringAmp: number;
+  /** 1 while the ring is the intro's landing wave (broader, brighter points), 0 for the launch frontier. */
+  ringGlow: number;
   morph: { start: number; dur: number; toWord: boolean; fromWord: boolean; transit: number };
   glyph: WorldGlyphFrame;
   intro: WorldIntroFrame;
+  /** The intro's camera push (a fraction of the eye-to-target distance, 0 outside the
+   *  intro): the renderer draws from that far out and seats the island with the Home camera. */
+  introDolly: number;
   introTime: number; introActive: boolean; settled: boolean; active: boolean;
 }
 export interface WorldDirector {
@@ -285,9 +284,11 @@ export function createWorldDirector(initial: WorldInputs): WorldDirector {
     simTime: 0,
     ring: inputs.phase === "preparing" ? FRONT_START : 0,
     ringAmp: inputs.phase === "preparing" ? 1 : 0,
+    ringGlow: 0,
     morph: { start: -1, dur: .001, toWord: false, fromWord: false, transit: 0 },
     glyph: { ...IDLE_GLYPH_FRAME },
     intro: { ...IDLE_INTRO_FRAME },
+    introDolly: 0,
     introTime: 0,
     introActive: false,
     settled: false,
@@ -319,6 +320,10 @@ export function createWorldDirector(initial: WorldInputs): WorldDirector {
   let glyphInterruptAt: number | null = null;
   let glyphInterruptGlow = 1;
   let introMode: WorldIntroMode | null = null;
+  // Visual-clock time of the intro's first landing. The light ring it sends out
+  // runs on from here, past the end of the shot; only a composition change ends it.
+  let wakeAt: number | null = null;
+  let wakeFired = false;
   let introTime = 0;
   let introSeeded = false;
   let introSkipAt: number | null = null;
@@ -374,6 +379,12 @@ export function createWorldDirector(initial: WorldInputs): WorldDirector {
     return [0, 1, 2].map(index => at[index] + (eye[index] - at[index]) * (1 + dolly)) as Vec3;
   }
 
+  /** The camera push belongs to the Home shot; a replay over a reading page keeps its camera. */
+  function introCameraDolly(timeMs: number): number {
+    if (introMode === null || inputs.page !== "home") return 0;
+    return introDollyAt(timeMs, introMode);
+  }
+
   function endIntro() {
     introMode = null;
     introTime = 0;
@@ -387,6 +398,7 @@ export function createWorldDirector(initial: WorldInputs): WorldDirector {
     frame.introActive = false;
     frame.introTime = 0;
     frame.intro = { ...IDLE_INTRO_FRAME };
+    frame.introDolly = 0;
   }
 
   function beginIntro(mode: WorldIntroMode = "cold") {
@@ -396,6 +408,8 @@ export function createWorldDirector(initial: WorldInputs): WorldDirector {
     if (inputs.phase !== "idle" || inputs.material !== "lattice" || inputs.scenic) return;
     if (mode === "cold" && inputs.page !== "home") return;
     introMode = mode;
+    wakeAt = null;
+    wakeFired = false;
     introTime = 0;
     introSeeded = false;
     introSkipAt = null;
@@ -407,6 +421,7 @@ export function createWorldDirector(initial: WorldInputs): WorldDirector {
     frame.introActive = true;
     frame.introTime = 0;
     frame.intro = { active: true, mode, timeMs: 0, sweep: 0, fall: 0, skip: 0 };
+    frame.introDolly = introCameraDolly(0);
   }
 
   function beginIntroFinish(now: number, toMs: number, spanMs = INTRO_FINISH_MS): boolean {
@@ -518,7 +533,7 @@ export function createWorldDirector(initial: WorldInputs): WorldDirector {
       const compositionChanged = pageChanged || appearanceChanged;
       // A page, scene, material, phase or scenic change always ends the intro: the
       // wordmark belongs to the untouched idle Home, not to a world already moving.
-      if (compositionChanged || next.phase !== "idle" || next.scenic) endIntro();
+      if (compositionChanged || next.phase !== "idle" || next.scenic) { endIntro(); wakeAt = null; }
       if (next.phase === "idle" && inputs.phase !== "idle") {
         retreatAt = null;
         retreatFrom = frame.cry;
@@ -627,10 +642,13 @@ export function createWorldDirector(initial: WorldInputs): WorldDirector {
           active: true,
           mode: introMode,
           timeMs: introTime,
-          sweep: clamp01((introTime - MOTION.intro.restMs - 40) / Math.max(1, MOTION.intro.sweepMs)),
+          sweep: clamp01((introTime - MOTION.intro.restMs) / Math.max(1, MOTION.intro.gatherStaggerMs + MOTION.intro.gatherDotMs)),
           fall: clamp01((introTime - MOTION.intro.leaveStartMs) / Math.max(1, MOTION.intro.leaveStaggerMs + MOTION.intro.leaveDotMs)),
           skip,
         };
+        // The push is a pure function of the intro clock: a stall holds the shot,
+        // and it reaches exactly 0 (the Home pose) at rest, so nothing snaps after it.
+        frame.introDolly = introCameraDolly(introTime);
       }
       const flashElapsed = flashAt === null ? Infinity : clock - flashAt;
       frame.flash = flashElapsed < MOTION.overture.maxMs - 1e-6
@@ -766,6 +784,20 @@ export function createWorldDirector(initial: WorldInputs): WorldDirector {
           }
         }
       }
+      if (introMode !== null && !wakeFired && introTime >= INTRO_WAKE_START_MS && inputs.page === "home") {
+        wakeFired = true;
+        wakeAt = clock - Math.min(introTime - INTRO_WAKE_START_MS, 34);
+      }
+      if (wakeAt !== null) {
+        // The landing's light ring: the launch frontier's own band and swell, rolled
+        // out of the island across the visible ground. The swell (which lifts the
+        // particles regardless of the band's strength) stops while the band fades.
+        const wake = inputs.phase === "idle" ? introWakeRing(clock - wakeAt) : { radius: 0, amp: 0 };
+        frame.ring = wake.amp > .05 ? Math.max(.001, wake.radius * frontMax) : 0;
+        frame.ringAmp = wake.amp;
+        frame.ringGlow = wake.amp > 0 ? 1 : 0;
+        if (!(wake.amp > 0) && clock - wakeAt > 0) wakeAt = null;
+      } else frame.ringGlow = 0;
       frame.settled = inputs.phase === "running" && frame.front === frontMax &&
         Math.abs(frame.exposure - .3) < .001 && Math.abs(frame.bloom - .1) < .001 && Math.abs(frame.runDim - .3) < .001 &&
         Math.abs(frame.timeScale - .12) < .001 && frame.charge === 0 && frame.flash === 0 && frame.ringAmp === 0;

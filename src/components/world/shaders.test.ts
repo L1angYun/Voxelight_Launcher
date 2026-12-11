@@ -9,7 +9,8 @@ import { CRYSTAL_GLSL, POINT_FRAGMENT, POINT_VERTEX, SIMULATION_FRAGMENT, SKY_FR
 // the dark path changes this hash; light-branch edits do not.
 // C8b: the ring band now rides uRingAmp so the running/idle phase edges fade instead of
 // cutting. That is the only intentional dark-path change; the rest is byte-identical.
-const DARK_ONLY_POINT_SHA256 = "64760233c2715046c248b6557d48d48131e317358edf46caed565d6e926baf05";
+// Updated for the intro's landing-ring glow (uRingGlow), which is 0 outside that wave.
+const DARK_ONLY_POINT_SHA256 = "60767350e20216c319a436d431b957d9e6816d4f6d2d60c09dd196b69acfb552";
 
 function darkOnly(vertex: string) {
   const start = vertex.indexOf("  if (uLight > .5) {");

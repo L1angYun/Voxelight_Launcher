@@ -20,16 +20,27 @@ export const MOTION = {
     startingBreathMs: 1200,
   },
   intro: {
-    // The word forms by 540 ms, one light sweep runs to 900 ms, the dots leave by 1220 ms, and the
-    // world rises only once the last dots are in their final fade. Launch is ready at about 1.4 s.
-    restMs: 60, dotMs: 280, formStaggerMs: 200,
-    sweepStartMs: 520, sweepMs: 380,
-    leaveStartMs: 900, leaveDotMs: 220, leaveStaggerMs: 100,
-    worldStartMs: 1170, worldMs: 520, dolly: .03,
-    characterStartMs: 1300, characterMs: 240,
-    consoleStartMs: 1360, consoleMs: 300, recentDelayMs: 60,
-    endMs: 1680, deadlineMs: 2400, pendingLimitMs: 800, skipMs: 180,
-    pitchPx: 11, dotPx: 4, restDotPx: 1.6, inkAlpha: .85, accentRest: .6,
+    // One continuous shot, from the dim terrain to the live Home. The world is in view from
+    // the first frame at dormantOpacity. The 125 Doto dots lift out of it, left to right,
+    // and fly up into the word (gather*), each lighting as it lands; the lit word holds.
+    // At leaveStartMs the word breaks: each dot drops back down with gravity, left to
+    // right, into the ground around the character's island. The first landing (at
+    // leaveStartMs + leaveDotMs) sends a light ring out across the terrain over
+    // wakeRingMs (on its own clock, so the end of the shot never cuts it), and the world
+    // wakes from dormant to full ink over wakeMs. The camera starts `dolly` further out
+    // and pushes in from the break to dollyEndMs on one ease-in-out, so it starts and
+    // ends at rest and a start-up hold before the break never freezes a moving camera.
+    // The character arrives on its lit island, the console rises while the camera
+    // settles, and the shot ends at endMs (launch is ready at about 1.9 s).
+    restMs: 40, gatherStaggerMs: 260, gatherDotMs: 280,
+    dormantMs: 420, dormantOpacity: .24,
+    leaveStartMs: 1020, leaveStaggerMs: 160, leaveDotMs: 300,
+    wakeMs: 600, wakeRingMs: 1100, dolly: .06, dollyEndMs: 1960,
+    worldStartMs: 1020,
+    characterStartMs: 1460, characterMs: 300,
+    consoleStartMs: 1540, consoleMs: 300, recentDelayMs: 60,
+    endMs: 1960, deadlineMs: 2400, pendingLimitMs: 800, skipMs: 180,
+    pitchPx: 11,
   },
   // The new content starts fading in while the old one fades out (80 ms exit), and the old layer
   // unmounts once its fade is done: a short dissolve with no empty capsule and no legible double label.

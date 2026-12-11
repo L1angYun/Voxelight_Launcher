@@ -195,6 +195,8 @@ uniform mat4 uVP;
 uniform vec3 uEye;
 uniform vec2 uOffset, uCssSize;
 uniform float uN, uS, uSpan, uDpr, uFogD, uRunDim, uFront, uPointGain, uHome, uLight;
+// The intro's landing ring (0 for the launch frontier): the band's points swell and brighten.
+uniform float uRingGlow;
 ${CRYSTAL_GLSL}
 out float vAlpha, vHot, vSoft;
 float decH(vec4 fx) { return (fx.r * 255. * 256. + fx.g * 255.) / 65535. * 40.; }
@@ -220,10 +222,12 @@ void main() {
   darkAlpha = min(max(darkAlpha, flying * .55) * fog * uRunDim * uPointGain, .85);
   float darkHot = clamp((speed - 7.) * .035 + V.w * 1.2, 0., 1.);
   float d0 = length(c - uOrigin);
+  float ringLight = 0.;
   if (uFront > 0.) {
     float bandW = max(uBand, .5);
     float bandMask = (1. - smoothstep(bandW * 1.5, bandW * 2., abs(d0 - uFront))) * smoothstep(uThaw - bandW, uThaw, d0);
     darkHot = max(darkHot, exp(-pow((d0 - uFront) / bandW, 2.)) * bandMask * uRingAmp);
+    ringLight = exp(-pow((d0 - uFront) / bandW, 2.)) * bandMask * uRingAmp * uRingGlow;
   }
   vec4 clipPos = uVP * vec4(P.xyz, 1.);
   float darkSize = uDpr * (1.15 + P.w * .9 + min(speed, 30.) * .035) * clamp(58. / max(dist, .001), mix(.72, 1.05, uHome), 2.7) * (1. + .45 * uHome * smoothstep(8., 26., h)) * (1. + 0.75 * ridge);
@@ -262,6 +266,7 @@ void main() {
     float glyphPx = max(1., floor(mix(1.6, 3.8, smoothstep(.04, .4, P.w)) * uDpr + .5));
     float glyphAlpha = (.55 + .4 * P.w) * uRunDim * uPointGain;
     vSoft = (1. - crisp) * (1. - glyphMix);
+    lightAlpha = max(lightAlpha, ringLight * .7 * shade);
     vAlpha = mix(clamp(lightAlpha, 0., .85), clamp(glyphAlpha, 0., .92), glyphMix) * uLat;
     vHot = clamp(V.w * mix(.45, .75, glyphMix), 0., 1.);
     if (uFront > 0.) {
@@ -279,12 +284,17 @@ void main() {
     }
     gl_Position = clipPos;
     gl_PointSize = mix(snappedPx, glyphPx, glyphMix);
+    gl_PointSize *= 1. + .8 * ringLight * (1. - glyphMix);
   } else {
     vAlpha = mix(darkAlpha, .95, P.w) * uLat;
     vHot = darkHot;
     vSoft = 0.;
     gl_Position = clipPos;
     gl_PointSize = darkSize;
+    // The intro's landing ring only (uRingGlow is 0 for the launch frontier): its
+    // points swell and brighten, so the wave reads on the thin dark lattice.
+    vAlpha = max(vAlpha, ringLight * .8 * fog * uLat);
+    gl_PointSize *= 1. + 1.1 * ringLight;
   }
 }`;
 

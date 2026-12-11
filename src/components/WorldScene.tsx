@@ -25,16 +25,16 @@ import {
 import { WORLD_ISLAND_TOP_EVENT, type WorldIslandTopDetail } from "./world/islandAnchor";
 import { WORLD_INTRO_REPLAY_EVENT } from "./world/worldReplay";
 import { getIntroStage, predictColdIntroEligible, publishIntroStage, type IntroMode } from "./world/introStage";
-import { introKeepsHomeWarm, introStageAt } from "./world/introTimeline";
+import { INTRO_CAMERA_END_MS, INTRO_WAKE_START_MS, introKeepsHomeWarm, introStageAt } from "./world/introTimeline";
 import {
   createWordmarkPainter,
   WORDMARK_CELL_COUNT,
   WORDMARK_FADE_END_MS,
-  WORDMARK_FALL_END_MS,
   WORDMARK_FALL_START_MS,
+  WORDMARK_GATHER_END_MS,
+  WORDMARK_GATHER_START_MS,
+  WORDMARK_LAND_END_MS,
   WORDMARK_HOLD_MS,
-  WORDMARK_SWEEP_END_MS,
-  WORDMARK_SWEEP_START_MS,
   type WordmarkPainter,
   type WordmarkStats,
 } from "./world/wordmarkPainter";
@@ -211,6 +211,7 @@ export function WorldScene(props: WorldSceneProps) {
     let coldConsolePaintAtMs: number | undefined;
     let coldConsolePaintAtRealMs: number | undefined;
     let introWorldStarted = false;
+    let introWorldWoken = false;
     let pendingTimer: ReturnType<typeof setTimeout> | null = null;
     let deadlineTimer: ReturnType<typeof setTimeout> | null = null;
     let finishTimer: ReturnType<typeof setTimeout> | null = null;
@@ -484,27 +485,26 @@ export function WorldScene(props: WorldSceneProps) {
     function paintWordmarkTail(now: number) {
       if (!introTail || !wordmark) return;
       const elapsed = Math.max(0, now - introTail.startedAtReal);
-      const fallRemaining = Math.max(0, WORDMARK_FALL_END_MS - introTail.fromTime);
-      const fallRun = fallRemaining / Math.max(1e-9, introTail.rate);
-      // The reduced rate belongs to the fall only; the cooling fade then runs at
-      // real time so the tail cannot outlive the shot. A tail that starts in
-      // the fade keeps its current visual position instead of rewinding.
-      const timeMs = introTail.fromTime >= WORDMARK_FALL_END_MS
+      const riseRemaining = Math.max(0, WORDMARK_LAND_END_MS - introTail.fromTime);
+      const riseRun = riseRemaining / Math.max(1e-9, introTail.rate);
+      // The reduced rate belongs to the departure only; a tail that starts in the
+      // fade keeps its current visual position instead of rewinding.
+      const timeMs = introTail.fromTime >= WORDMARK_LAND_END_MS
         ? Math.min(WORDMARK_FADE_END_MS, introTail.fromTime + elapsed)
-        : elapsed < fallRun
-          ? Math.min(WORDMARK_FALL_END_MS, introTail.fromTime + elapsed * introTail.rate)
-          : Math.min(WORDMARK_FADE_END_MS, WORDMARK_FALL_END_MS + (elapsed - fallRun));
+        : elapsed < riseRun
+          ? Math.min(WORDMARK_LAND_END_MS, introTail.fromTime + elapsed * introTail.rate)
+          : Math.min(WORDMARK_FADE_END_MS, WORDMARK_LAND_END_MS + (elapsed - riseRun));
       const intro: WorldIntroFrame = {
         active: true,
         mode: introTail.mode,
         timeMs,
-        sweep: Math.min(1, Math.max(0, (timeMs - WORDMARK_SWEEP_START_MS)
-          / Math.max(1, WORDMARK_SWEEP_END_MS - WORDMARK_SWEEP_START_MS))),
+        sweep: Math.min(1, Math.max(0, (timeMs - WORDMARK_GATHER_START_MS)
+          / Math.max(1, WORDMARK_GATHER_END_MS - WORDMARK_GATHER_START_MS))),
         fall: Math.min(1, Math.max(0, (timeMs - WORDMARK_FALL_START_MS)
-          / Math.max(1, WORDMARK_FALL_END_MS - WORDMARK_FALL_START_MS))),
+          / Math.max(1, WORDMARK_LAND_END_MS - WORDMARK_FALL_START_MS))),
         skip: 0,
       };
-      try { publishWordmarkStats(wordmark.paint(intro), intro); }
+      try { publishWordmarkStats(wordmark.paint(intro, islandAnchor()), intro); }
       catch { /* decorative layer */ }
       if (timeMs >= WORDMARK_FADE_END_MS) {
         introTail = null;
@@ -514,11 +514,11 @@ export function WorldScene(props: WorldSceneProps) {
 
     function beginWordmarkTail(timeMs: number, mode: IntroMode, now: number): boolean {
       if (!wordmark || timeMs >= WORDMARK_FADE_END_MS) return false;
-      // When the console lands before the cells have landed, slow the tail's
-      // visual rate so even this late fall still spans roughly 320 ms of real
-      // frames instead of flashing through the remaining 50 ms.
-      const fallRemaining = WORDMARK_FALL_END_MS - timeMs;
-      const rate = fallRemaining > 0 ? Math.min(1, Math.max(.22, fallRemaining / 320)) : 1;
+      // When the console lands before the cells have left, slow the tail's
+      // visual rate so even this late departure still spans roughly 320 ms of
+      // real frames instead of flashing through the remaining 50 ms.
+      const riseRemaining = WORDMARK_LAND_END_MS - timeMs;
+      const rate = riseRemaining > 0 ? Math.min(1, Math.max(.22, riseRemaining / 320)) : 1;
       introTail = { startedAtReal: now, fromTime: timeMs, mode, rate };
       return true;
     }
@@ -603,8 +603,8 @@ export function WorldScene(props: WorldSceneProps) {
       }
       const stage = getIntroStage().stage;
       if (stage === "pending" || stage === "word") {
-        // The world reveal starts with the fall (900 ms) while the stage is still
-        // "word"; once it is in flight, the word-stage hide must not cancel it.
+        // The dim world is in view from the intro's first frame while the stage is
+        // still "word"; once it is in, the word-stage hide must not cancel it.
         if (!introWorldStarted) setReveal("hidden");
         return;
       }
@@ -637,6 +637,7 @@ export function WorldScene(props: WorldSceneProps) {
       introMode = null;
       introT0 = null;
       introWorldStarted = false;
+      introWorldWoken = false;
       introFinish = null;
       introFinishComplete = false;
       introTail = null;
@@ -647,7 +648,6 @@ export function WorldScene(props: WorldSceneProps) {
       disposeWordmark();
       disposeCalmWordmark();
       director.endIntro();
-      if (snapImmediate) director.setCameraOffset({ dolly: 0 }, "snap");
       publishIntroStage("off", null);
       if (wasActive && !disposed) {
         hoverSuppressUntil = Math.max(hoverSuppressUntil, performance.now() + 1000);
@@ -679,13 +679,14 @@ export function WorldScene(props: WorldSceneProps) {
       introTail = null;
       director.holdIntroAt(null);
       clearIntroTimers();
-      if (!director.beginIntroFinish(now, WORDMARK_FADE_END_MS, INTRO_FINISH_MS)) {
+      // The finish always carries the camera all the way down to the Home framing.
+      if (!director.beginIntroFinish(now, Math.max(WORDMARK_FADE_END_MS, INTRO_CAMERA_END_MS), INTRO_FINISH_MS)) {
         finishIntro();
         return;
       }
       introFinish = { startedAtReal: now, stage };
-      if (!introWorldStarted) {
-        startWorldRevealBeat();
+      if (!introWorldStarted) startWorldDormant(true);
+      if ((lastFrame?.intro.timeMs ?? 0) < WORDMARK_FALL_START_MS) {
         host!.dataset.worldFallAt = String(Math.round(lastFrame?.intro.timeMs ?? 0));
       }
       publishIntroStage(stage, introMode);
@@ -726,6 +727,7 @@ export function WorldScene(props: WorldSceneProps) {
       coldConsolePaintAtMs = undefined;
       coldConsolePaintAtRealMs = undefined;
       introWorldStarted = false;
+      introWorldWoken = false;
       introFinish = null;
       introFinishComplete = false;
       introTail = null;
@@ -746,6 +748,7 @@ export function WorldScene(props: WorldSceneProps) {
       clearIntroTimers();
       disposeWordmark();
       director.beginIntro(mode);
+      delete host!.dataset.worldFallAt;
       wordmark = createWordmarkPainter(host!, width, height);
       publishIntroStage("word", mode);
       syncHomeWarm();
@@ -773,13 +776,41 @@ export function WorldScene(props: WorldSceneProps) {
       }, MOTION.intro.pendingLimitMs);
     }
 
-    function startWorldRevealBeat() {
-      if (introWorldStarted) return;
+    /** The island's projected top centre in host pixels, where the falling dots land. */
+    function islandAnchor(): { x: number; y: number } | null {
+      if (lost || current.current.page !== "home") return null;
+      return renderer?.islandTop ?? null;
+    }
+
+    /**
+     * The world is in the shot from the first frame, dim: the dots lift out of it.
+     * The canvas fades up to the dormant level and holds there (fill forwards)
+     * until the landing wakes it. `force` skips the first-draw check for a
+     * finish that must show the world now.
+     */
+    function startWorldDormant(force = false) {
+      if (introWorldStarted || tier.kind === "css") return;
+      if (!force && (drawn === 0
+        || (current.current.page === "home" && !hasMeasuredAnchor && !homeAnchorDeadlineReached))) return;
       introWorldStarted = true;
-      director.setCameraOffset({ dolly: MOTION.intro.dolly }, "snap");
-      director.setCameraOffset({ dolly: 0 }, "spring");
+      // Read where the canvas is before un-hiding it: a hidden canvas starts from 0.
+      const from = revealState === "hidden" ? 0 : Number(getComputedStyle(activeCanvas).opacity || 0);
       setReveal("reveal");
-      animateCanvasOpacity(0, 1, MOTION.intro.worldMs, cubicCss(MOTION.ease), () => {
+      animateCanvasOpacity(Math.min(from, MOTION.intro.dormantOpacity), MOTION.intro.dormantOpacity,
+        MOTION.intro.dormantMs, cubicCss(MOTION.ease));
+    }
+
+    /**
+     * The first fallen dot reaches the ground: the world wakes from dormant to full
+     * ink while the light ring (director) rolls out of the island.
+     */
+    function startWorldWake() {
+      if (introWorldWoken) return;
+      if (!introWorldStarted) startWorldDormant(true);
+      introWorldWoken = true;
+      let from: number = MOTION.intro.dormantOpacity;
+      try { from = Number(getComputedStyle(activeCanvas).opacity || from); } catch { /* keep the dormant level */ }
+      animateCanvasOpacity(Math.min(1, from), 1, MOTION.intro.wakeMs, cubicCss(MOTION.ease), () => {
         if (!disposed && getIntroStage().stage !== "word" && getIntroStage().stage !== "pending") {
           setReveal("shown");
         }
@@ -815,6 +846,8 @@ export function WorldScene(props: WorldSceneProps) {
       host!.dataset.worldStartupWarm = "off";
       hoverSuppressUntil = Math.max(hoverSuppressUntil, performance.now() + 1000);
       renderer?.setPointer(null);
+      // A shot that ends before its landing still wakes the world on its own beat.
+      if (introWorldStarted && !introWorldWoken) startWorldWake();
       if (!introWorldStarted && !wasReplay) syncHomeReveal();
       if (introTail) start();
       schedulePrewarm();
@@ -843,8 +876,9 @@ export function WorldScene(props: WorldSceneProps) {
       }
       if (introFinish) {
         const progress = Math.min(1, Math.max(0, (now - introFinish.startedAtReal) / INTRO_FINISH_MS));
-        // The world rise is anchored to the fall, whichever clock the deadline used.
-        if (!introWorldStarted) startWorldRevealBeat();
+        // The wake is anchored to the first landing, whichever clock the finish uses.
+        if (!introWorldStarted) startWorldDormant(true);
+        if (frame.intro.timeMs >= INTRO_WAKE_START_MS) startWorldWake();
         if (getIntroStage().stage !== introFinish.stage) {
           publishIntroStage(introFinish.stage, introMode);
           syncHomeWarm();
@@ -856,12 +890,11 @@ export function WorldScene(props: WorldSceneProps) {
         return false;
       }
       let stageElapsed = elapsed;
-      // The console's CSS reveal is launch-readiness, not part of the wordmark's
-      // choreography: its stage boundary is the wall clock from t0, even while the
-      // capped visual clock (or the start-up hold) is still behind. The wordmark
-      // itself keeps the visual clock and finishes in its tail.
+      // The stages follow the one visual clock, in order: the console never rises
+      // before the camera has brought the world in, even when a slow start-up frame
+      // held that clock. Only once the console stage is painted does its own CSS
+      // reveal (launch-readiness) count on the wall clock from that first paint.
       const consoleActive = introMode === "cold" && getIntroStage().stage === "console";
-      const consoleDue = introMode === "cold" && realElapsed >= MOTION.intro.consoleStartMs;
       if (consoleActive) {
         // Anchor the reveal at the first paint after the stage changed: the CSS
         // transition starts when the browser renders it, not when React commits.
@@ -872,26 +905,15 @@ export function WorldScene(props: WorldSceneProps) {
         const paintedAtMs = coldConsolePaintAtMs ?? elapsed;
         const paintedAtRealMs = coldConsolePaintAtRealMs ?? realElapsed;
         stageElapsed = paintedAtMs + Math.max(0, realElapsed - paintedAtRealMs);
-      } else if (consoleDue) {
-        // The console is due on the wall clock while the visual clock still shows
-        // an earlier stage: move the stage clock to the boundary so the stage
-        // function returns "console" instead of sticking on the wordmark.
-        stageElapsed = Math.max(elapsed, MOTION.intro.consoleStartMs);
       }
       const nextStage = introStageAt(stageElapsed, coldConsolePaintAtMs);
-      if (nextStage === "console" && !introWorldStarted) {
-        // The wall-clock console can arrive before the visual fall has started
-        // the rise; launch must never open over a canvas still hidden.
-        startWorldRevealBeat();
-        host!.dataset.worldFallAt = String(Math.round(elapsed));
-      }
       if (nextStage === "off") {
-        // The console's reveal runs on the wall clock; the wordmark stays on the
-        // visual clock. If a stall left the cells before the fall, the compressed
-        // finish is the only way not to cut them. Once the fall has begun, the
-        // launch flag closes on schedule and the same painter finishes in a
-        // short tail, so launch-readiness is never held by the landing.
-        if (frame.intro.timeMs < WORDMARK_FALL_START_MS) {
+        // The console's reveal runs on the wall clock from its first paint; the
+        // camera stays on the visual clock. If a stall left the camera short of
+        // the Home framing, the compressed finish brings it down in one eased
+        // move: ending the intro here would snap the camera. The cells are gone
+        // before the tilt ends, so a tail is only a fallback.
+        if (frame.intro.timeMs < INTRO_CAMERA_END_MS) {
           beginCompressedFinish(now, "console");
           return false;
         }
@@ -902,14 +924,13 @@ export function WorldScene(props: WorldSceneProps) {
         finishIntro();
         return true;
       }
-      // The world starts fading in exactly as the lit cells start falling, on the
-      // same visual clock (`WORDMARK_FALL_START_MS` is the Doto timeline's fall
-      // start, not a second clock). The stage still publishes "world" at its own
-      // token boundary, but the rise is already under the falling cells.
-      if (elapsed >= WORDMARK_FALL_START_MS && !introWorldStarted) {
-        startWorldRevealBeat();
+      // The dim world comes in with the first frame; the first landing wakes it.
+      // Both run on the intro's visual clock, with the dots.
+      if (!introWorldStarted) startWorldDormant();
+      if (elapsed >= WORDMARK_FALL_START_MS && host!.dataset.worldFallAt === undefined) {
         host!.dataset.worldFallAt = String(Math.round(elapsed));
       }
+      if (elapsed >= INTRO_WAKE_START_MS) startWorldWake();
       if (getIntroStage().stage !== nextStage) {
         publishIntroStage(nextStage, introMode);
         syncHomeWarm();
@@ -924,18 +945,20 @@ export function WorldScene(props: WorldSceneProps) {
       introPending = false;
       introT0 = null;
       introWorldStarted = false;
+      introWorldWoken = false;
       introFinish = null;
       introFinishComplete = false;
       clearIntroTimers();
       disposeWordmark();
       director.step(0, now);
-      director.setCameraOffset({ dolly: 0 }, "snap");
       beginIntroTimeline(now, "replay");
-      if (revealState !== "hidden") {
+      if (revealState !== "hidden" && tier.kind !== "css") {
+        // The world stays in view and dims to the same dormant level a cold start
+        // opens on, while the camera eases back out; the landing wakes it again.
+        introWorldStarted = true;
+        setReveal("reveal");
         const currentOpacity = Number(getComputedStyle(activeCanvas).opacity || 1);
-        animateCanvasOpacity(currentOpacity, 0, MOTION.intro.skipMs, cubicCss(MOTION.easeExit), () => {
-          if (!disposed && getIntroStage().stage === "word") setReveal("hidden");
-        });
+        animateCanvasOpacity(currentOpacity, MOTION.intro.dormantOpacity, MOTION.intro.dormantMs, cubicCss(MOTION.easeInOut));
       } else {
         setReveal("hidden");
       }
@@ -1269,7 +1292,7 @@ export function WorldScene(props: WorldSceneProps) {
       if (introTail) {
         paintWordmarkTail(now);
       } else if (wordmark) {
-        try { publishWordmarkStats(wordmark.paint(frame.intro), frame.intro); }
+        try { publishWordmarkStats(wordmark.paint(frame.intro, islandAnchor()), frame.intro); }
         catch { /* the wordmark is decorative; never let it take the world down */ }
       }
       try {

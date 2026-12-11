@@ -4,7 +4,7 @@ import type { Root } from "react-dom/client";
 import type { WorldDrawMetrics } from "./world/renderer";
 import { WORLD_INTRO_REPLAY_EVENT } from "./world/worldReplay";
 import { INTRO_FINISH_MS } from "./world/worldDirector";
-import { CONSOLE_REVEAL_SETTLE_MS } from "./world/introTimeline";
+import { CONSOLE_REVEAL_SETTLE_MS, INTRO_WAKE_START_MS } from "./world/introTimeline";
 import { MOTION } from "../design/motion";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
@@ -173,7 +173,7 @@ it("survives StrictMode setup, creates a 2D wordmark canvas, and plays only once
   expect(fake.draw.mock.calls.every(([drawn]) => !drawn.morph.toWord && !drawn.morph.fromWord)).toBe(true);
   expect(fake.draw.mock.calls.some(([drawn]) => drawn.introActive)).toBe(true);
   expect(container.querySelector<HTMLElement>(".world-scene")?.dataset.worldWordmark).toBe("on");
-  expect(container.querySelector<HTMLElement>(".world-scene")?.dataset.worldWordmarkPhase).toBe("dim");
+  expect(container.querySelector<HTMLElement>(".world-scene")?.dataset.worldWordmarkPhase).toBe("gather");
 
   await react.act(async () => root.unmount());
   expect(document.documentElement.dataset.worldIntro).toBe("off");
@@ -193,37 +193,48 @@ it("follows the cold-start stage boundaries and ends one console span after the 
   expect(document.documentElement.dataset.worldIntroStage).toBe("word");
   expect(container.querySelector<HTMLElement>(".world-scene")?.dataset.worldReveal).toBe("hidden");
   const scene = () => container.querySelector<HTMLElement>(".world-scene")!;
+  const lastDrawn = () => fake.draw.mock.calls[fake.draw.mock.calls.length - 1][0];
+  const gatherEnd = MOTION.intro.restMs + MOTION.intro.gatherStaggerMs + MOTION.intro.gatherDotMs;
 
-  await advance(MOTION.intro.restMs + 40);
-  expect(scene().dataset.worldWordmarkPhase).toBe("sweep");
+  // advanceFinish moves the timers too, so the Home anchor's bounded wait can
+  // let the dim world in as it would on a real start.
+  await advanceFinish(MOTION.intro.restMs + 100);
+  expect(scene().dataset.worldWordmarkPhase).toBe("gather");
   expect(document.documentElement.dataset.worldIntroStage).toBe("word");
-  // The start-up probes must be ready while the wordmark is still dim/sweeping:
-  // the first fall frame may not be the one that pays for the renderer,
-  // character canvas or dock first frame.
+  // The start-up probes must be ready while the dots still gather: the first
+  // fall frame may not be the one that pays for the renderer, character canvas
+  // or dock first frame.
   expect(scene().dataset.worldStartup).toBe("ready");
   expect(scene().dataset.worldStartupBeforeFall).toBe("true");
+  // The camera starts pushed back, and holds there until the word breaks.
+  expect(lastDrawn().introDolly).toBeCloseTo(MOTION.intro.dolly, 6);
 
-  await advance(MOTION.intro.sweepMs);
+  await advanceFinish(gatherEnd + 32 - (MOTION.intro.restMs + 100));
   expect(scene().dataset.worldWordmarkPhase).toBe("hold");
   expect(scene().dataset.worldWordmarkLit).toBe("125");
-
-  await advance(MOTION.intro.leaveStartMs - MOTION.intro.restMs - 40 - MOTION.intro.sweepMs);
-  expect(document.documentElement.dataset.worldIntroStage).toBe("word");
-  // The normal path must show the fall in real frames: the world rise starts on
-  // the same visual frame as the Doto fall, not after it.
-  expect(scene().dataset.worldWordmarkPhase).toBe("fall");
+  // The dim world is already in the shot behind the lit word.
   expect(scene().dataset.worldReveal).toBe("reveal");
 
-  await advance(MOTION.intro.worldStartMs - MOTION.intro.leaveStartMs);
+  await advanceFinish(MOTION.intro.leaveStartMs - gatherEnd - 32);
+  // The word breaks and the world stage starts on the same visual frame.
   expect(document.documentElement.dataset.worldIntroStage).toBe("world");
-  expect(container.querySelector<HTMLElement>(".world-scene")?.dataset.worldReveal).toBe("reveal");
+  expect(scene().dataset.worldWordmarkPhase).toBe("fall");
+  expect(scene().dataset.worldReveal).toBe("reveal");
+  expect(lastDrawn().ring).toBe(0);
 
-  await advance(MOTION.intro.characterStartMs - MOTION.intro.worldStartMs);
+  // The first landing sends the glowing ring out from the island and wakes the world.
+  await advanceFinish(INTRO_WAKE_START_MS + 48 - MOTION.intro.leaveStartMs);
+  expect(lastDrawn().ring).toBeGreaterThan(0);
+  expect(lastDrawn().ringGlow).toBe(1);
+  expect(lastDrawn().introDolly).toBeLessThan(MOTION.intro.dolly);
+  expect(scene().dataset.worldReveal).toBe("shown");
+
+  await advanceFinish(MOTION.intro.characterStartMs - INTRO_WAKE_START_MS - 48);
   expect(document.documentElement.dataset.worldIntroStage).toBe("character");
   // The reveal surfaces keep their compositor hint while the fade is running.
   expect(document.documentElement.dataset.homeWarm).toBe("true");
 
-  await advance(MOTION.intro.consoleStartMs - MOTION.intro.characterStartMs);
+  await advanceFinish(MOTION.intro.consoleStartMs - MOTION.intro.characterStartMs);
   expect(document.documentElement.dataset.worldIntroStage).toBe("console");
   // The console boundary must not release the hint: the dock rise and the
   // character fade are still in flight.
@@ -232,25 +243,25 @@ it("follows the cold-start stage boundaries and ends one console span after the 
 
   // The next frame is the first one after the console stage was painted; the
   // console's reveal span (endMs - consoleStartMs) plus the compositor settle
-  // frames is timed from there.
+  // frames is timed from there. Real 60 Hz frames keep the camera's visual
+  // clock in step, so this is the normal ending, not the compressed one.
   const paintFrameMs = 16;
   const consoleSpanMs = MOTION.intro.endMs - MOTION.intro.consoleStartMs + CONSOLE_REVEAL_SETTLE_MS;
   await frame(paintFrameMs);
-  await frame(consoleSpanMs - 1);
+  await advance(consoleSpanMs - 1);
   expect(document.documentElement.dataset.worldIntroStage).toBe("console");
 
   await frame(1);
   expect(document.documentElement.dataset.worldIntro).toBe("off");
   expect(document.documentElement.dataset.worldIntroStage).toBeUndefined();
   expect(document.documentElement.dataset.homeWarm).toBeUndefined();
-  // The launch flag closed on schedule; the last cooling cells may still be
-  // painted by the tail, but they may never hold the flag.
-  expect(container.querySelector(".world-scene__wordmark")).not.toBeNull();
+  // The camera has come to rest on the Home framing.
+  expect(lastDrawn().introDolly).toBe(0);
   await advance(400);
   expect(container.querySelector(".world-scene__wordmark")).toBeNull();
 });
 
-it("reveals the console at t0 + console start on the wall clock while the visual clock is held", async () => {
+it("holds the visual clock at the startup gate for a bounded time, then plays the fall in order", async () => {
   // A renderer that never completes a frame keeps the start-up probe warming,
   // so the director holds the wordmark's visual clock at the gate.
   const gate = MOTION.intro.leaveStartMs - 1;
@@ -269,26 +280,36 @@ it("reveals the console at t0 + console start on the wall clock while the visual
   expect(scene().dataset.worldStartup).not.toBe("ready");
   expect(Number(scene().dataset.worldWordmarkTime)).toBe(gate);
 
-  await advance(MOTION.intro.consoleStartMs - 12 - (gate + 1));
+  // While held, nothing moves on: the word stays lit and the stage stays "word".
+  await advance(300);
   expect(document.documentElement.dataset.worldIntroStage).toBe("word");
   expect(Number(scene().dataset.worldWordmarkTime)).toBe(gate);
+  expect(scene().dataset.worldWordmarkPhase).toBe("hold");
 
-  // The console is due 1360 ms after t0 on the wall clock, not after the held
-  // visual clock; the launch control must not wait for the wordmark. The hold
-  // releases at the same boundary even though the startup probe is not ready.
-  await frame(12);
-  expect(document.documentElement.dataset.worldIntroStage).toBe("console");
-  expect(Number(scene().dataset.worldWordmarkTime)).toBeGreaterThan(gate);
-  expect(Number(scene().dataset.worldWordmarkTime)).toBeLessThan(MOTION.intro.consoleStartMs);
-  expect(scene().dataset.worldStartup).not.toBe("ready");
-  expect(document.documentElement.dataset.worldIntro).toBe("on");
+  // The hold is bounded: the shot proceeds (reported as degraded) and plays the
+  // fall in real frames, then the stages in order, all before the deadline.
+  const phases: string[] = [];
+  const stages: string[] = [];
+  let consoleAt: number | null = null;
+  for (let step = 0; step < 80; step++) {
+    await frame(16);
+    phases.push(scene().dataset.worldWordmarkPhase ?? "off");
+    stages.push(document.documentElement.dataset.worldIntroStage ?? "off");
+    if (consoleAt === null && stages[stages.length - 1] === "console") consoleAt = now - 1000;
+  }
+  expect(scene().dataset.worldStartupDegraded).toBe("true");
+  expect(phases.filter(phase => phase === "fall").length).toBeGreaterThanOrEqual(8);
+  const order = ["word", "world", "character", "console"];
+  const seen = stages.filter((stage, index) => stage !== stages[index - 1]);
+  expect(seen.slice(0, 4)).toEqual(order);
+  expect(consoleAt).not.toBeNull();
+  expect(consoleAt!).toBeLessThan(MOTION.intro.deadlineMs);
 });
 
-it("keeps the warm probe on when the wall-clock console reaches the wordmark before its hold", async () => {
-  // A renderer that never submits a frame keeps the visual clock far behind
-  // the wall clock. A long stall lets the console become due while the
-  // wordmark is still sweeping; the lit hold that follows is painted under the
-  // already revealed Home, and the probe must still report that first frame.
+it("keeps the warm probe on through the hold after a long main-thread stall", async () => {
+  // A renderer that never submits a frame keeps the probe warming. A long stall
+  // at the start moves the wall clock far ahead; the capped visual clock still
+  // plays the shot in order, and the probe still reports the held word's frames.
   fake.draw.mockReturnValue({ cpuMs: 1, gpuMs: null, submitted: false, pointsSubmitted: false });
   await render();
   await frame(0);
@@ -296,13 +317,16 @@ it("keeps the warm probe on when the wall-clock console reaches the wordmark bef
   expect(document.documentElement.dataset.worldIntroStage).toBe("word");
   await react.act(async () => { now += MOTION.intro.consoleStartMs - 4; });
   await frame(16);
-  expect(document.documentElement.dataset.worldIntroStage).toBe("console");
+  // The stall moved the visual clock one capped step, not 1.5 s.
+  expect(Number(scene().dataset.worldWordmarkTime)).toBeLessThanOrEqual(1000 / 30 + 1);
+  expect(document.documentElement.dataset.worldIntroStage).toBe("word");
   let sampled = false;
   for (let step = 0; step < 120 && !sampled; step++) {
     await frame(16);
     sampled = scene().dataset.worldWordmarkPhase === "hold";
   }
-  expect(sampled, "the held wordmark is observed after the console is revealed").toBe(true);
+  expect(sampled, "the held wordmark is observed after the stall").toBe(true);
+  expect(document.documentElement.dataset.worldIntroStage).toBe("word");
   expect(scene().dataset.worldStartupWarm).toBe("on");
 });
 
@@ -349,12 +373,12 @@ it("plays a compressed fall from a mid-hold deadline over the fixed span", async
   expect(scene.dataset.worldWordmarkVisible).toBe("0");
 });
 
-it("lights the rest of a mid-sweep wordmark before the deadline fall instead of popping it", async () => {
+it("finishes a mid-gather wordmark before the deadline fall instead of popping it", async () => {
   await render();
   await frame(0);
-  await advance(300);
+  await advance(450);
   const scene = container.querySelector<HTMLElement>(".world-scene")!;
-  expect(scene.dataset.worldWordmarkPhase).toBe("sweep");
+  expect(scene.dataset.worldWordmarkPhase).toBe("gather");
   const litAtDeadline = Number(scene.dataset.worldWordmarkLit);
   expect(litAtDeadline).toBeGreaterThan(0);
   expect(litAtDeadline).toBeLessThan(125);
@@ -366,8 +390,10 @@ it("lights the rest of a mid-sweep wordmark before the deadline fall instead of 
   expect(document.documentElement.dataset.worldIntroStage).toBe("console");
 
   const samples = await advanceFullFinish();
-  expectSeveralFrames(samples, 300);
-  expect(samples.some((sample) => sample.phase === "sweep")).toBe(true);
+  expectSeveralFrames(samples, 450);
+  expect(samples.some((sample) => sample.phase === "gather")).toBe(true);
+  // The compressed fall still gets real frames of its own.
+  expect(samples.filter((sample) => sample.phase === "fall").length).toBeGreaterThanOrEqual(8);
   const lit = samples.map((sample) => sample.lit).filter((value) => value > 0);
   for (let index = 1; index < lit.length; index++) expect(lit[index]).toBeGreaterThanOrEqual(lit[index - 1]);
   expect(Math.max(...samples.map((sample) => sample.lit))).toBe(125);

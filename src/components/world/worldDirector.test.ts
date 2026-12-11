@@ -626,14 +626,41 @@ describe("crystal world director", () => {
     expect(afterStall.intro.timeMs).toBeLessThanOrEqual(1000 / 30 + 1e-6);
     expect(afterStall.intro.timeMs).toBeGreaterThan(0);
 
-    const fullSweep = time.advance((MOTION.intro.restMs + 40 + MOTION.intro.sweepMs) / 1000 - afterStall.intro.timeMs / 1000);
-    expect(fullSweep.intro.sweep).toBeCloseTo(1, 5);
-    const holdStart = fullSweep.intro.timeMs;
-    const beforeFall = time.advance((MOTION.intro.leaveStartMs - MOTION.intro.restMs - 40 - MOTION.intro.sweepMs) / 1000);
+    const gatherEnd = MOTION.intro.restMs + MOTION.intro.gatherStaggerMs + MOTION.intro.gatherDotMs;
+    const gathered = time.advance(gatherEnd / 1000 - afterStall.intro.timeMs / 1000);
+    expect(gathered.intro.sweep).toBeCloseTo(1, 5);
+    const holdStart = gathered.intro.timeMs;
+    const beforeFall = time.advance((MOTION.intro.leaveStartMs - gatherEnd) / 1000);
     expect(beforeFall.intro.fall).toBeLessThan(.05);
     expect(beforeFall.intro.timeMs - holdStart).toBeGreaterThanOrEqual(400);
     const landed = time.advance((MOTION.intro.leaveStaggerMs + MOTION.intro.leaveDotMs) / 1000);
     expect(landed.intro.fall).toBeCloseTo(1, 5);
+  });
+
+  it("pushes the camera in and sends one glowing ring out from the landing, once per intro", () => {
+    const time = timeline();
+    time.director.beginIntro();
+    expect(time.director.step(0, time.now).introDolly).toBeCloseTo(MOTION.intro.dolly, 9);
+    const beforeWake = time.advance((MOTION.intro.leaveStartMs + MOTION.intro.leaveDotMs - 20) / 1000);
+    expect(beforeWake.ring).toBe(0);
+    expect(beforeWake.ringGlow).toBe(0);
+    const rings: number[] = [];
+    let glowFrames = 0;
+    for (let i = 0; i < 180; i++) {
+      const frame = time.advance(1 / 60);
+      rings.push(frame.ring);
+      if (frame.ringGlow > 0) glowFrames++;
+    }
+    const lit = rings.map((ring, index) => ({ ring, index })).filter(entry => entry.ring > 0);
+    expect(lit.length).toBeGreaterThan(30);
+    // One ring: a single unbroken run of frames, growing outward.
+    expect(lit[lit.length - 1].index - lit[0].index + 1).toBe(lit.length);
+    for (let i = 1; i < lit.length; i++) expect(lit[i].ring).toBeGreaterThan(lit[i - 1].ring);
+    expect(Math.max(...rings)).toBeLessThanOrEqual(time.frame.frontMax);
+    expect(glowFrames).toBeGreaterThanOrEqual(lit.length);
+    expect(time.frame.ring).toBe(0);
+    expect(time.frame.ringGlow).toBe(0);
+    expect(time.frame.introDolly).toBe(0);
   });
 
   it("holds the visual clock at the startup gate and releases it without rewinding", () => {
@@ -649,26 +676,32 @@ describe("crystal world director", () => {
     expect(released.intro.timeMs).toBeGreaterThan(held.intro.timeMs);
   });
 
-  it("compresses the remaining sweep, fall and fade into one monotonic eased finish", () => {
-    const target = MOTION.intro.leaveStartMs + MOTION.intro.leaveStaggerMs + MOTION.intro.leaveDotMs + 400;
-    const sweepEnd = MOTION.intro.restMs + 40 + MOTION.intro.sweepMs;
-    expect(compressedIntroTime(300, target, 0)).toBe(300);
-    expect(compressedIntroTime(300, target, 1)).toBe(target);
-    // 10% of the finish lights the rest of a mid-sweep word; the fall then owns
-    // 72% of the wall-clock span, so even a compressed fall keeps ~317 ms.
-    expect(compressedIntroTime(300, target, .10)).toBeCloseTo(sweepEnd, 6);
-    expect(compressedIntroTime(300, target, .16)).toBeCloseTo(MOTION.intro.leaveStartMs, 6);
-    expect(INTRO_FINISH_MS * .72).toBeGreaterThanOrEqual(300);
-    let previous = 300;
-    for (let progress = .05; progress <= 1.0001; progress += .05) {
-      const next = compressedIntroTime(300, target, Math.min(1, progress));
-      expect(next).toBeGreaterThan(previous);
-      previous = next;
+  it("compresses the remaining gather, fall and fade into one monotonic eased finish", () => {
+    const fallStart = MOTION.intro.leaveStartMs;
+    const landEnd = MOTION.intro.leaveStartMs + MOTION.intro.leaveStaggerMs + MOTION.intro.leaveDotMs;
+    const target = landEnd + 400;
+    // Wall-clock ms of the finish the fall gets, starting from `from`.
+    const fallWallMs = (from: number) => {
+      let enter = -1, leave = -1;
+      for (let p = 0; p <= 1.0000001; p += .001) {
+        const t = compressedIntroTime(from, target, Math.min(1, p));
+        if (enter < 0 && t >= fallStart) enter = p;
+        if (leave < 0 && t >= landEnd) leave = p;
+      }
+      return (leave - enter) * INTRO_FINISH_MS;
+    };
+    for (const from of [300, 700, 1100]) {
+      expect(compressedIntroTime(from, target, 0)).toBe(from);
+      expect(compressedIntroTime(from, target, 1)).toBe(target);
+      let previous = from;
+      for (let progress = .05; progress <= 1.0001; progress += .05) {
+        const next = compressedIntroTime(from, target, Math.min(1, progress));
+        expect(next).toBeGreaterThan(previous);
+        previous = next;
+      }
+      // Even a deadline that lands mid-gather leaves the dots a readable drop.
+      expect(fallWallMs(from), String(from)).toBeGreaterThanOrEqual(200);
     }
-    // From the hold there is no sweep left: the same span still reaches every
-    // landing and the fade, and it starts exactly where the visual clock stopped.
-    expect(compressedIntroTime(700, target, 0)).toBe(700);
-    expect(compressedIntroTime(700, target, 1)).toBe(target);
   });
 
   it("drives the finish on the wall clock while the visual clock lags", () => {

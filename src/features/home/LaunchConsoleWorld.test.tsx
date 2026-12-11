@@ -63,7 +63,8 @@ it("keeps a running launch pill's bare area out of the actual world's press and 
   vi.useFakeTimers();
   await render(false);
   await act(async () => {
-    vi.advanceTimersByTime(2000);
+    // Past the intro deadline, so the world is interactive whatever the intro length.
+    vi.advanceTimersByTime(2600);
   });
   vi.useRealTimers();
   await tap(container.querySelector('[data-testid="blank-world"]')!);

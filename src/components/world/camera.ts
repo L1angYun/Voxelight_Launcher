@@ -37,6 +37,12 @@ export function makeCamera(eye: Vec3, at: Vec3, fovDeg: number, aspect: number):
   return { viewProj, forward, right, up, tanHalfFov, eye: [...eye] };
 }
 
+/** The eye moved along the view axis by `amount` of its distance to the target (> 0: further out). */
+export function dollyEye(eye: Vec3, at: Vec3, amount: number): Vec3 {
+  if (!Number.isFinite(amount) || amount === 0) return [...eye];
+  return [0, 1, 2].map(index => at[index] + (eye[index] - at[index]) * (1 + amount)) as Vec3;
+}
+
 /** The terrain interaction plane; the same height the island's top centre uses. */
 export const ISLAND_TOP_Y = 3;
 

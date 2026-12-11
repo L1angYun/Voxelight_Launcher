@@ -745,10 +745,10 @@ interface CalmWordmarkSample {
   tier: string | null;
 }
 
-appearanceTest.describe("L-21 light-sweep wordmark", () => {
+appearanceTest.describe("L-21 terrain uprising wordmark", () => {
   for (const theme of ["dark", "light"] as const) {
     for (const [width, height] of [[1440, 930], [1050, 720]] as const) {
-      appearanceTest(`${theme} ${width}x${height}: the Doto wordmark sweeps, holds and lands into the world`, async ({ page }) => {
+      appearanceTest(`${theme} ${width}x${height}: the Doto wordmark rises from the terrain, holds and falls into the world`, async ({ page }) => {
         appearanceTest.setTimeout(90_000);
         const directory = resolve(evidence, `l21-wordmark-${theme}-${width}x${height}`);
         await mkdir(directory, { recursive: true });
@@ -854,7 +854,9 @@ appearanceTest.describe("L-21 light-sweep wordmark", () => {
         expect(active.length, "the intro is sampled on real animation frames").toBeGreaterThan(25);
         const cells = Math.max(...active.map(sample => sample.cells));
         expect(cells, "the wordmark is built from Doto's 125 lit VOXELIGHT cells").toBe(125);
-        expect(active.filter(sample => sample.time < 1500).every(sample => sample.visible > 0), "no wordmark frame is blank").toBe(true);
+        // The seeds fade in with the dim world over the first frames; after that
+        // no frame of the shot is blank until the landed dots cool away.
+        expect(active.filter(sample => sample.time > 16 && sample.time < 1500).every(sample => sample.visible > 0), "no wordmark frame is blank").toBe(true);
         expect(Math.max(...active.map(sample => sample.lit))).toBe(cells);
         const full = active.find(sample => sample.lit === cells);
         expect(full, "the fully lit wordmark is observable").toBeTruthy();
@@ -866,7 +868,7 @@ appearanceTest.describe("L-21 light-sweep wordmark", () => {
         expect(fronts.length).toBeGreaterThan(5);
         for (let index = 1; index < fronts.length; index++) expect(fronts[index]).toBeGreaterThanOrEqual(fronts[index - 1] - .01);
         expect(fronts.at(-1)!).toBeGreaterThan(fronts[0]);
-        expect([...new Set(wholeShot.map(sample => sample.phase))]).toEqual(expect.arrayContaining(["sweep", "hold", "fall"]));
+        expect([...new Set(wholeShot.map(sample => sample.phase))]).toEqual(expect.arrayContaining(["gather", "hold", "fall"]));
         // The fall must already follow a fully warmed renderer, character
         // canvas/skin and dock; otherwise the first fall frame pays for their
         // first paint and the viewer sees a cut.
@@ -883,8 +885,10 @@ appearanceTest.describe("L-21 light-sweep wordmark", () => {
         const firstOn = samples.find(sample => sample.intro === "on");
         const off = samples.find(sample => sample.intro === "off" && sample.at >= (firstOn?.at ?? 0));
         expect(off, "the intro reaches off").toBeTruthy();
-        expect(off!.at - active[0].at, "launch-ready stays inside today's budget").toBeLessThanOrEqual(2000);
-        expect(active.at(-1)!.time).toBeLessThanOrEqual(1700);
+        // The shot is ~2 s by design (it ends when the camera settles and the
+        // console has risen); launch-ready stays well inside the 2.4 s deadline.
+        expect(off!.at - active[0].at, "launch-ready stays inside today's budget").toBeLessThanOrEqual(2250);
+        expect(active.at(-1)!.time).toBeLessThanOrEqual(2100);
 
         expect(failures).toEqual([]);
         const composited = frames.filter(frame => timing.firstOnAt !== null &&
