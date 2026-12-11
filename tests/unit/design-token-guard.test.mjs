@@ -287,6 +287,6 @@ test("the repository keeps one declaration per token, no dead fallbacks and no u
   for (const rule of ["R20", "R21", "R22"]) assert.deepEqual(ruleErrors(result, rule), [], rule);
   assert.ok(result.tokens.declared > 200);
   // The pre-seeded tokens for later packages are reserved, not deleted.
-  for (const name of ["--weight-medium", "--lh-prose", "--mark-sm", "--glyph-lg", "--matrix-pitch", "--lattice-pitch-snap", "--glass-rim-inner", "--glass-blur-bar"])
+  for (const name of ["--weight-medium", "--lh-prose", "--mark-sm", "--glyph-lg", "--lattice-pitch-snap", "--glass-rim-inner", "--glass-blur-bar"])
     assert.ok(result.tokens.reserved.includes(name), name);
 });

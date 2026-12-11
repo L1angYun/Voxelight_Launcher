@@ -6,7 +6,6 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse, type AtRule, type ChildNode, type Root, type Rule } from "postcss";
 import { describe, expect, it } from "vitest";
-import { MATRIX_READOUT } from "../visual/lattice/grammar";
 
 function sourceFiles(directory: string): string[] {
   return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
@@ -162,7 +161,7 @@ describe("tokens seeded for later packages (DL-01 goal 6)", () => {
   it("seeds the lattice grammar with DPR-snapped pitches", () => {
     expect(root).toMatchObject({
       "--lattice-pitch": "22px", "--lattice-pitch-fine": "6px", "--lattice-pitch-card": "var(--space-2)",
-      "--lattice-dot-size": "2px", "--matrix-pitch": "3px", "--matrix-dot": "2px", "--dpr": "1",
+      "--lattice-dot-size": "2px", "--dpr": "1",
       "--lattice-pitch-snap": "var(--lattice-pitch)", "--lattice-pitch-fine-snap": "var(--lattice-pitch-fine)",
       "--lattice-frame": "2px dotted var(--text-primary)",
     });
@@ -180,31 +179,6 @@ describe("tokens seeded for later packages (DL-01 goal 6)", () => {
     expect(light["--lattice-dot-macro"]).toBe("rgb(36 37 34 / 12%)");
     expect(root["--lattice-dot"]).toBe("var(--lattice-dot-macro)");
     expect(light["--lattice-dot"]).toBeUndefined();
-  });
-
-  it("keeps the matrix readout geometry to one source across TS and CSS", () => {
-    // tokens.css owns the base pair; the large pair is derived with the
-    // component because tokens.css is frozen this round. The base pair must
-    // equal the TS values, and the same +1 px in CSS and +1 in MATRIX_READOUT
-    // keeps the large pair equal too.
-    expect(root["--matrix-pitch"]).toBe(`${MATRIX_READOUT.md.pitch}px`);
-    expect(root["--matrix-dot"]).toBe(`${MATRIX_READOUT.md.dot}px`);
-    const matrix = "src/components/ui/matrix-digits.css";
-    expect(declarations(matrix, ":root")).toEqual({
-      "--matrix-pitch-lg": "calc(var(--matrix-pitch) + 1px)",
-      "--matrix-dot-lg": "calc(var(--matrix-dot) + 1px)",
-    });
-    expect(MATRIX_READOUT.lg.pitch - MATRIX_READOUT.md.pitch).toBe(1);
-    expect(MATRIX_READOUT.lg.dot - MATRIX_READOUT.md.dot).toBe(1);
-    // The block is eight cells tall at both sizes: 24px regular, 32px large.
-    expect(MATRIX_READOUT.md.pitch * 8).toBe(24);
-    expect(MATRIX_READOUT.lg.pitch * 8).toBe(32);
-    expect(declarations(matrix, ".vx-matrix-digits")).toMatchObject({
-      "block-size": "calc(var(--matrix-pitch) * 8)",
-    });
-    expect(declarations(matrix, '.vx-matrix-digits[data-size="lg"]')).toEqual({
-      "block-size": "calc(var(--matrix-pitch-lg) * 8)",
-    });
   });
 
   it("gives the glass the same two-tone rim in both themes", () => {

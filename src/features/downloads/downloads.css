@@ -147,17 +147,17 @@
 }
 
 .vx-task-row__percent {
-  /* L-17: the lg matrix readout is three monospace glyphs wide (six cells each,
-     4 px pitch) and eight rows tall. Reserving that box, bottom-aligned, keeps
-     the Lite and reduced-motion Doto text on the same baseline as the dots. */
+  /* The row's one large figure: the UI face at title size with tabular digits,
+     the sign set smaller by RollingDigits. The box is sized for "100%" so the
+     progress field never shifts while digits roll. */
   display: inline-flex;
   flex: none;
-  align-items: flex-end;
+  align-items: center;
   justify-content: flex-end;
-  min-inline-size: calc(var(--matrix-pitch-lg) * 6 * 3);
-  min-block-size: calc(var(--matrix-pitch-lg) * 8);
+  min-inline-size: calc(var(--text-title) * 2.6);
+  min-block-size: var(--lh-title);
   color: var(--text-primary);
-  font: var(--type-matrix);
+  font: var(--type-title);
   font-variant-numeric: tabular-nums;
 }
 

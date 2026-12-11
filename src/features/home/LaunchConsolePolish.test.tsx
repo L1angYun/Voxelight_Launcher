@@ -100,10 +100,10 @@ describe("launch console progress figure", () => {
     await renderConsole(locale, { preparing: true, progress: progress(37, 100) });
     const figure = () => container.querySelector<HTMLElement>(".vx-launch-console__progress-text");
     expect(figure()?.textContent).toMatch(/37/);
-    // Below the Downloads page's `lg` dot readout the capsule uses the UI face
-    // with tabular numerals; there is no second, per-glyph readout in the pill.
+    // The capsule uses the UI face with tabular numerals; there is no second,
+    // per-glyph readout in the pill.
     expect(figure()?.dataset.matrix).toBeUndefined();
-    expect(figure()?.querySelector(".vx-matrix-digits")).toBeNull();
+    expect(figure()?.querySelector(".vx-rolling-digits")).toBeNull();
     expect(figure()?.childElementCount).toBe(0);
     // The atomic announcement and the progress field stay alongside the plain figure.
     expect(container.querySelector("[data-launch-announcement]")).not.toBeNull();

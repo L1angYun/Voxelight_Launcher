@@ -427,11 +427,11 @@ test("launch state: home preparation follows real 37% progress and cancellation 
     probe.remove();
     return {
       family: style.fontFamily, uiFamily, size: parseFloat(style.fontSize), weight: style.fontWeight,
-      numeric: style.fontVariantNumeric, matrix: element.hasAttribute("data-matrix") || Boolean(element.querySelector(".vx-matrix-digits")),
+      numeric: style.fontVariantNumeric, matrix: element.hasAttribute("data-matrix") || Boolean(element.querySelector(".vx-rolling-digits")),
     };
   });
-  // Below the Downloads page's `lg` dot readout the capsule uses the UI face:
-  // tabular numerals at 600, not a 14 px Doto glyph.
+  // The capsule uses the UI face: tabular numerals at 600, not a 14 px Doto
+  // glyph, and no per-glyph readout.
   expect(typography.family).not.toContain("Doto");
   expect(typography.family).toBe(typography.uiFamily);
   expect(typography.size).toBe(14);

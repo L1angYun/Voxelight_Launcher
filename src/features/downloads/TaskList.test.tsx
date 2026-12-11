@@ -77,7 +77,7 @@ describe("active task list in full motion", () => {
     expect(slots()).toHaveLength(1);
   });
 
-  it("mounts the atomic matrix readout and compact oscilloscope on a running card", async () => {
+  it("mounts the atomic rolling figure and compact oscilloscope on a running card", async () => {
     const i18n = createLauncherI18n("en-US", "en-US");
     await i18n.initPromise;
     await act(async () => root.render(
@@ -89,8 +89,9 @@ describe("active task list in full motion", () => {
       })),
     ));
     const percent = container.querySelector(".vx-task-row__percent");
-    expect(percent?.querySelector(".vx-matrix-digits")).not.toBeNull();
-    expect(percent?.querySelector(".vx-matrix-digits")?.getAttribute("data-size")).toBe("lg");
+    expect(percent?.querySelector(".vx-rolling-digits")).not.toBeNull();
+    expect(percent?.querySelector(".vx-rolling-digits")?.getAttribute("data-animated")).toBe("true");
+    expect(percent?.querySelector("svg")).toBeNull();
     expect(percent?.querySelectorAll(".sr-only")).toHaveLength(1);
     expect(percent?.querySelector(".sr-only")?.textContent).toBe("50%");
     const scope = container.querySelector(".vx-rate-oscilloscope");

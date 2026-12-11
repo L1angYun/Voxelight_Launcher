@@ -1,0 +1,57 @@
+@layer primitives {
+.vx-rolling-digits {
+  display: inline-flex;
+  align-items: baseline;
+  font-variant-numeric: tabular-nums;
+}
+
+.vx-rolling-digits__visual {
+  display: inline-flex;
+  align-items: baseline;
+}
+
+.vx-rolling-digits__char {
+  display: inline-block;
+}
+
+/* The sign after the figure: smaller, lighter and a hair apart, so the number
+   carries the weight (20 px figure, 14 px sign in the downloads row). */
+.vx-rolling-digits__char[data-unit="true"] {
+  margin-inline-start: .06em;
+  color: var(--text-secondary);
+  font-size: .7em;
+  font-weight: var(--weight-regular);
+}
+
+/* A changed digit rises into place from just below the baseline and fades in:
+   no jump between values, and the row does not move. */
+@keyframes vx-rolling-digit-in {
+  from {
+    opacity: 0;
+    transform: translateY(.42em);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.vx-rolling-digits__char[data-rolled="true"] {
+  animation: vx-rolling-digit-in var(--duration-slow) var(--ease-out) 1 both;
+}
+}
+
+@layer overrides {
+[data-effects="lite"] .vx-rolling-digits__char[data-rolled="true"],
+[data-reduced-motion="true"] .vx-rolling-digits__char[data-rolled="true"],
+[data-high-contrast="true"] .vx-rolling-digits__char[data-rolled="true"],
+[data-motion-tier="none"] .vx-rolling-digits__char[data-rolled="true"] {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce), (forced-colors: active) {
+  .vx-rolling-digits__char[data-rolled="true"] {
+    animation: none;
+  }
+}
+}

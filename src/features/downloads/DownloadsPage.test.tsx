@@ -404,14 +404,14 @@ describe("download task center", () => {
     expect(unknownProgress?.hasAttribute("aria-valuenow")).toBe(false);
   });
 
-  it("draws the same static dot readout and no rate oscilloscope on a calm tier", async () => {
+  it("draws the same figure without the roll and no rate oscilloscope on a calm tier", async () => {
     currentTasks = [task({ id: "plain", bytesCompleted: 1024, bytesTotal: 2048 })];
     await render();
     const row = article("plain");
     expect(row.querySelector(".vx-task-row__percent")?.textContent).toContain("50%");
-    const digits = row.querySelector(".vx-matrix-digits");
+    const digits = row.querySelector(".vx-rolling-digits");
     expect(digits).not.toBeNull();
-    expect(digits?.getAttribute("data-matrix-animated")).toBe("false");
+    expect(digits?.getAttribute("data-animated")).toBe("false");
     expect(row.querySelector(".vx-rate-oscilloscope")).toBeNull();
 
     currentTasks = [task({

@@ -1,7 +1,6 @@
 import { readFileSync } from "node:fs";
 import { parse, type AtRule, type Rule } from "postcss";
 import { describe, expect, it } from "vitest";
-import { MATRIX_READOUT } from "../../visual/lattice/grammar";
 
 const css = readFileSync("src/features/downloads/downloads.css", "utf8");
 const taskListSource = readFileSync("src/features/downloads/TaskList.tsx", "utf8");
@@ -125,14 +124,14 @@ describe("downloads stylesheet", () => {
 
     const percent = declarationMap(".vx-task-row__percent");
     expect(percent.get("display")).toBe("inline-flex");
-    expect(percent.get("align-items")).toBe("flex-end");
+    expect(percent.get("align-items")).toBe("center");
     expect(percent.get("justify-content")).toBe("flex-end");
-    // Three six-cell glyphs wide, eight rows tall, at the lg 4 px pitch.
-    expect(percent.get("min-inline-size")).toBe("calc(var(--matrix-pitch-lg) * 6 * 3)");
-    expect(percent.get("min-block-size")).toBe("calc(var(--matrix-pitch-lg) * 8)");
-    expect(MATRIX_READOUT.lg.pitch * 6 * 3).toBe(72);
-    expect(MATRIX_READOUT.lg.pitch * 8).toBe(32);
-    expect(percent.get("font")).toBe("var(--type-matrix)");
+    // The UI face at title size, never the Doto dot face; the box fits "100%"
+    // so rolling digits cannot shift the progress field.
+    expect(percent.get("min-inline-size")).toBe("calc(var(--text-title) * 2.6)");
+    expect(percent.get("min-block-size")).toBe("var(--lh-title)");
+    expect(percent.get("font")).toBe("var(--type-title)");
+    expect(percent.get("font-variant-numeric")).toBe("tabular-nums");
   });
 
   it("folds the oscilloscope under the meta line at 1050 and keeps the row at 168", () => {

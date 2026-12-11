@@ -113,7 +113,7 @@
   background: var(--accent-indicator);
   flex: 0 0 auto;
 }
-/* Doto is kept for figures of 20px and up; the small wordmark uses the UI face. */
+/* The small wordmark uses the UI face. */
 .vx-oobe__wordmark {
   color: var(--text-primary);
   font: var(--type-caption-strong);

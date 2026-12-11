@@ -174,17 +174,14 @@
   /* Device pixel ratio, written once per resolution change by AppearanceProvider. */
   --dpr: 1;
   /* @reserved: DL-02 and DL-09 lattice grammar (selection frame, dot size, DPR-snapped
-     pitches, matrix digit grid). */
+     pitches). */
   --lattice-frame: 2px dotted var(--text-primary);
   --lattice-dot-size: 2px;
   --lattice-pitch-snap: var(--lattice-pitch);
   --lattice-pitch-fine-snap: var(--lattice-pitch-fine);
-  --matrix-pitch: 3px;
-  --matrix-dot: 2px;
   /* 字体 */
   --font-ui: "MiSans", "Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
   --font-mono: "Cascadia Code", "SFMono-Regular", Consolas, monospace;
-  --font-matrix: "Doto", var(--font-mono);
   --text-caption: 12px;
   --text-body: 14px;
   --text-subhead: 16px;
@@ -193,7 +190,6 @@
   --text-display: 40px;
   --weight-regular: 400;
   --weight-strong: 600;
-  --weight-matrix: 900;
   /* @reserved: a later MiSans Medium face. fonts.css ships 400 and 600 only, so until
      then this weight renders with the Regular face, never a synthesized one. */
   --weight-medium: 500;
@@ -217,8 +213,6 @@
   --lh-display: 48px;
   /* @reserved: Lumen reading text (DL-06). */
   --lh-prose: 24px;
-  /* The dot-matrix face keeps its 1:1 line box in every script. */
-  --lh-matrix: 20px;
   --type-display: var(--weight-strong) var(--text-display)/var(--lh-display) var(--font-ui);
   --type-heading: var(--weight-strong) var(--text-heading)/var(--lh-heading) var(--font-ui);
   --type-title: var(--weight-strong) var(--text-title)/var(--lh-title) var(--font-ui);
@@ -231,7 +225,6 @@
   --type-meta: var(--weight-regular) var(--text-caption)/var(--lh-caption) var(--font-ui);
   --type-caption-strong: var(--weight-strong) var(--text-caption)/var(--lh-caption) var(--font-ui);
   --type-code: var(--weight-regular) var(--text-caption)/var(--lh-code) var(--font-mono);
-  --type-matrix: var(--weight-matrix) var(--text-title)/var(--lh-matrix) var(--font-matrix);
   /* 间距与宽度 */
   --space-half: 2px;
   --space-1: 4px;

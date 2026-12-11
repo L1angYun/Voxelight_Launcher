@@ -24,7 +24,7 @@ import {
 } from "../../app/registry";
 import { Badge } from "../../components/ui/Badge";
 import { IconButton } from "../../components/ui/Button";
-import { MatrixDigits } from "../../components/ui/MatrixDigits";
+import { RollingDigits } from "../../components/ui/RollingDigits";
 import { RateOscilloscope } from "../../components/ui/RateOscilloscope";
 import { StatusWeave, type StatusWeaveKind } from "../../components/ui/StatusWeave";
 import { ICON } from "../../design/icons";
@@ -323,11 +323,10 @@ function TaskRow({
         />
         {percentText !== null ? (
           <strong className="vx-task-row__percent">
-            {/* Every tier draws the same dot readout (L-17 acceptance); calm tiers get it static. */}
-            <MatrixDigits
+            {/* Every tier draws the same figure; calm tiers get it without the roll. */}
+            <RollingDigits
               text={percentText}
               animated={fullMotion && task.status === "running"}
-              size="lg"
             />
           </strong>
         ) : null}

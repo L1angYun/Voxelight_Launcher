@@ -51,7 +51,7 @@ describe("type foundations (DL-01)", () => {
   it("defines every line height step as whole pixels", () => {
     const steps = [...tokens.matchAll(/(--lh-[\w-]+):\s*([^;]+);/g)];
     expect(new Set(steps.map((match) => match[1]))).toEqual(new Set([
-      "--lh-caption", "--lh-body", "--lh-control", "--lh-subhead", "--lh-title", "--lh-heading", "--lh-display", "--lh-prose", "--lh-matrix", "--lh-code",
+      "--lh-caption", "--lh-body", "--lh-control", "--lh-subhead", "--lh-title", "--lh-heading", "--lh-display", "--lh-prose", "--lh-code",
     ]));
     for (const [, name, value] of steps) expect(value, name).toMatch(/^\d+px$/);
     // The ratio leadings (1.25 / 1.4 / 1.6) are gone, so nothing can compute a fractional line.
@@ -64,7 +64,7 @@ describe("type foundations (DL-01)", () => {
   it("builds every --type-* composite on an integer step, never a ratio", () => {
     expect(composites.map(([name]) => name)).toEqual(expect.arrayContaining([
       "--type-display", "--type-heading", "--type-title", "--type-section", "--type-body", "--type-body-strong",
-      "--type-control", "--type-button", "--type-label", "--type-meta", "--type-caption-strong", "--type-code", "--type-matrix",
+      "--type-control", "--type-button", "--type-label", "--type-meta", "--type-caption-strong", "--type-code",
     ]));
     for (const [name, value] of composites) expect(value, name).toMatch(/\/var\(--lh-[\w-]+\) /);
     const steps = Object.fromEntries(composites.map(([name, value]) => [name, value.match(/\/var\((--lh-[\w-]+)\)/)?.[1]]));
@@ -73,7 +73,6 @@ describe("type foundations (DL-01)", () => {
       "--type-section": "--lh-subhead", "--type-body": "--lh-body", "--type-body-strong": "--lh-control",
       "--type-control": "--lh-control", "--type-button": "--lh-control", "--type-label": "--lh-control",
       "--type-meta": "--lh-caption", "--type-caption-strong": "--lh-caption", "--type-code": "--lh-code",
-      "--type-matrix": "--lh-matrix",
     });
   });
 

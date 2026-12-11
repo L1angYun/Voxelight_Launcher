@@ -387,8 +387,8 @@ nativeTest("R2-16/21 small counts use meta typography and resource titles keep w
     return { size: style.fontSize, weight: style.fontWeight, family: style.fontFamily, numeric: style.fontVariantNumeric,
       color: style.color, tertiary, uiFamily, text: element.textContent };
   });
-  // ui-language-spec §2.4 limits Doto (--font-matrix) to ASCII figures of 20px or
-  // more, and §4.6.1 moves the server count to --type-meta + tabular-nums + --text-tertiary.
+  // §4.6.1 sets the server count in --type-meta + tabular-nums + --text-tertiary,
+  // never the Doto dot face.
   expect.soft(count.size).toBe("12px");
   expect.soft(count.weight).toBe("400");
   expect.soft(count.family).not.toContain("Doto");
