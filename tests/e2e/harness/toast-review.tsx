@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import "../../../src/design/tokens.css";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { I18nextProvider } from "react-i18next";
-import { AppearanceProvider } from "../../../src/app/AppearanceProvider";
+import { AppearanceProvider, useAppearance } from "../../../src/app/AppearanceProvider";
 import { Dialog } from "../../../src/components/ui/Dialog";
 import { ToastProvider, useToast } from "../../../src/components/ui/ToastProvider";
+import { GlassProvider } from "../../../src/visual/glass/GlassSystem";
 import { createLauncherI18n } from "../../../src/i18n";
 import { defaults, type Config } from "../../../src/lib/launcher";
 import "../../../src/design/global.css";
@@ -46,8 +47,15 @@ function Harness() {
   </main>;
 }
 
+/** As in the app (AppProviders): notifications and dialogs live inside the glass system. */
+function AppGlass({ children }: { children: ReactNode }) {
+  const { effects, reducedMotion, reducedTransparency, highContrast } = useAppearance();
+  return <GlassProvider effects={effects} reducedMotion={reducedMotion} reducedTransparency={reducedTransparency}
+    highContrast={highContrast} className="vx-app">{children}</GlassProvider>;
+}
+
 const i18n = createLauncherI18n("en-US", "en-US");
 await i18n.initPromise;
 createRoot(document.getElementById("root")!).render(<I18nextProvider i18n={i18n}>
-  <AppearanceProvider config={config}><ToastProvider><Harness /></ToastProvider></AppearanceProvider>
+  <AppearanceProvider config={config}><AppGlass><ToastProvider><Harness /></ToastProvider></AppGlass></AppearanceProvider>
 </I18nextProvider>);
