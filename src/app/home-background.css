@@ -31,7 +31,7 @@
   animation: vx-home-background-crossfade-out var(--duration-slow) var(--ease-out) forwards;
 }
 .vx-app-background[data-drift="true"] .vx-app-background__image {
-  animation: vx-app-background-drift var(--background-drift-duration) var(--ease-out) infinite alternate;
+  animation: vx-app-background-drift calc(var(--duration-slow) * 375) var(--ease-out) infinite alternate;
 }
 /* Global dim scrim, a light band at the top and a stronger band behind the
    left Home launch controls. The top bar's glass is tinted against the photo

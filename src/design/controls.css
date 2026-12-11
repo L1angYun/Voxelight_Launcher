@@ -16,7 +16,7 @@
   /* box-shadow carries the focus halo, which appears with the ring at once, so it does not transition. */
   transition: background-color var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out), transform var(--duration-spring-press) var(--ease-spring-press);
 }
-.vx-button--primary { background: var(--accent); color: var(--text-on-accent); --button-shadow: var(--accent-edge); }
+.vx-button--primary { background: var(--accent); color: var(--accent-foreground); --button-shadow: var(--accent-edge); }
 .vx-button--secondary { background: var(--surface-control); color: var(--text-primary); border-color: var(--border-control); --button-shadow: var(--edge-light); }
 .vx-button--ghost { background: transparent; color: var(--text-secondary); }
 .vx-button--tone-danger { color: var(--danger); }
@@ -40,7 +40,7 @@
     background: var(--fill-pressed);
     border-color: var(--border-strong);
   }
-  .vx-button--tone-danger.vx-button--primary:hover:not(:disabled):not([aria-disabled="true"]) { background: var(--danger-fill-hover); }
+  .vx-button--tone-danger.vx-button--primary:hover:not(:disabled):not([aria-disabled="true"]) { background: linear-gradient(var(--fill-hover), var(--fill-hover)), var(--danger-fill); }
   .vx-button--primary:is(:disabled,[aria-disabled="true"]):hover { background: var(--surface-panel); }
 }
 .vx-button:active:not(:disabled):not([aria-disabled="true"]) {
@@ -120,7 +120,7 @@ input[type="range"]::-webkit-slider-thumb {
   border: 2px solid var(--surface-overlay);
   border-radius: 50%;
   background: var(--accent-indicator);
-  box-shadow: var(--shadow-1);
+  box-shadow: var(--shadow-2);
 }
 /* Boxes and radios share the recessed control well of the range groove. A
    checked box fills with the accent and its check draws in from the leading
@@ -136,7 +136,7 @@ input[type="radio"] {
   border-radius: var(--radius-sm);
   background: var(--surface-control);
   box-shadow: var(--edge-shade);
-  color: var(--text-on-accent);
+  color: var(--accent-foreground);
   cursor: pointer;
   transition:
     background-color var(--duration-fast) var(--ease-out),
@@ -167,7 +167,7 @@ input[type="radio"]::before {
 input[type="checkbox"]:is(:checked, :indeterminate) {
   border-color: var(--accent-indicator);
   background: var(--accent-indicator);
-  box-shadow: none;
+  box-shadow: var(--accent-edge);
 }
 input[type="radio"]:checked { border-color: var(--accent-indicator); }
 input[type="checkbox"]:is(:checked, :indeterminate)::before { clip-path: inset(0); }

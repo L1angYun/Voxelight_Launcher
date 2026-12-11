@@ -9,7 +9,7 @@
     transition: transform var(--duration-slow) var(--ease-out);
   }
   .vx-library-stage[data-drawer-recessed="true"] {
-    transform: scale(.97);
+    transform: scale(var(--overlay-scale));
     will-change: transform;
   }
   .vx-library-stage[data-drawer-recessed="true"] .vx-lattice-frame {

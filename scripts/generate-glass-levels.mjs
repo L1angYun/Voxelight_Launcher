@@ -21,6 +21,8 @@ const LEVELS_PATH = resolve(ROOT, "src/visual/glass/levels.ts");
 const GLASS_CSS_PATH = resolve(ROOT, "src/visual/glass/glass.css");
 
 const LEVEL_NAMES = ["lens", "bar", "menu", "sheet"];
+// lensMaterial knobs written as :root --vx-lens-* custom properties.
+const MATERIAL_KNOBS = ["refraction", "frost", "dispersion"];
 
 function unwrapExpression(node) {
   let current = node;
@@ -95,6 +97,11 @@ export function readGlassLevels(sourceText, filename = "levels.ts") {
       dispersion: readNumber(property(object, "dispersion"), `${levelName}.dispersion`),
     };
   }
+  const materialObj = findExportedObject(sourceText, "lensMaterial", filename);
+  const material = {};
+  for (const knob of MATERIAL_KNOBS) {
+    material[knob] = readNumber(property(materialObj, knob), `lensMaterial.${knob}`);
+  }
   const aliasObj = findExportedObject(sourceText, "DEPRECATED_VARIANT_ALIASES", filename);
   const aliases = {};
   for (const item of aliasObj.properties) {
@@ -103,11 +110,14 @@ export function readGlassLevels(sourceText, filename = "levels.ts") {
     if (!key) continue;
     aliases[key] = readStringOrNull(unwrapExpression(item.initializer), `DEPRECATED_VARIANT_ALIASES.${key}`);
   }
-  return { levels, aliases };
+  return { levels, aliases, material };
 }
 
-export function buildGlassLevelsBlock({ levels, aliases }) {
+export function buildGlassLevelsBlock({ levels, aliases, material }) {
   const lines = [START_MARKER];
+  lines.push(":root {");
+  for (const knob of MATERIAL_KNOBS) lines.push(`  --vx-lens-${knob}: ${material[knob]};`);
+  lines.push("}");
   for (const levelName of LEVEL_NAMES) {
     const spec = levels[levelName];
     const variantNames = [

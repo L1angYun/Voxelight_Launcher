@@ -98,18 +98,15 @@ describe("CSS ↔ TypeScript motion durations", () => {
 
   it("derives the effect, highlight and overlay tokens from MOTION as well", () => {
     const { resolve } = cssDurations();
-    expect(resolve("--duration-theme-wave")).toBe(Math.round(MOTION.duration.themeWave * 1000));
     expect(resolve("--duration-sweep")).toBe(MOTION.sweepMs);
     expect(resolve("--duration-highlight")).toBe(Math.round(MOTION.duration.highlight * 1000));
-    expect(resolve("--duration-morph")).toBe(MOTION.launch.morphMs);
     expect(resolve("--duration-ambient")).toBe(Math.round(MOTION.duration.ambient * 1000));
     const root = generatedRules(tokensCss).get(":root")!;
     expect(root.get("--overlay-offset")).toBe(`${MOTION.overlay.offset}px`);
-    expect(root.get("--overlay-offset-menu")).toBe(`${MOTION.overlay.menuOffset}px`);
     expect(Number(root.get("--overlay-scale"))).toBe(MOTION.overlay.scale);
     // Durations are written only by the generator: no hand-written duplicate outside it.
     const outside = tokensCss.replace(springEasing.extractSpringTokenBlock(tokensCss), "");
-    expect(outside).not.toMatch(/--(?:duration-(?:exit|fast|normal|slow|theme-wave|sweep|highlight|morph|ambient|world)|overlay-(?:offset|scale)[\w-]*)\s*:/);
+    expect(outside).not.toMatch(/--(?:duration-(?:exit|fast|normal|slow|sweep|highlight|ambient|world)|overlay-(?:offset|scale)[\w-]*)\s*:/);
     expect(outside).not.toMatch(/--ease-world\s*:/);
   });
 
@@ -233,10 +230,9 @@ describe("spring easing tokens", () => {
   it("reads every timing token straight from motion.ts", () => {
     expect(timings).toMatchObject({
       "duration-exit": "80ms", "duration-fast": "140ms", "duration-normal": "180ms", "duration-slow": "240ms",
-      // The theme wave token carries the 240 ms the View Transition has run since it was calmed.
-      "duration-theme-wave": "240ms", "duration-sweep": "360ms", "duration-highlight": "1500ms",
-      "duration-morph": "160ms", "duration-ambient": "450ms", "duration-world": "1250ms",
-      "overlay-offset": "8px", "overlay-offset-menu": "4px", "overlay-scale": "0.98",
+      "duration-sweep": "360ms", "duration-highlight": "1500ms",
+      "duration-ambient": "450ms", "duration-world": "1250ms",
+      "overlay-offset": "8px", "overlay-scale": "0.98",
     });
     expect(Object.keys(timings)).toEqual(springEasing.TIMING_TOKEN_SOURCES.map(source => source.token));
   });
@@ -335,9 +331,9 @@ describe("spring easing tokens", () => {
       expect(tier.get(`--${source.token}`), source.token).toBe("0s");
       expect(firstFrame.get(`--${source.token}`), source.token).toBe("0s");
     }
-    // Fade turns off only the sweep and the theme wave; it keeps everyday durations.
+    // Fade turns off only the sweep (the theme wave never runs there); it keeps everyday durations.
     expect([...calm.keys()].filter(name => name.startsWith("--duration-")).sort())
-      .toEqual(["--duration-sweep", "--duration-theme-wave"]);
+      .toEqual(["--duration-sweep"]);
   });
 
   it("uses the spring tokens in the full-tier CSS transitions", () => {

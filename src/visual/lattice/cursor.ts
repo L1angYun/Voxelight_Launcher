@@ -149,7 +149,7 @@ export function mountCursorHalo(container: HTMLElement): CursorHalo | null {
   canvas.dataset.haloPoints = String(CURSOR_HALO_POINT_COUNT);
   canvas.dataset.haloState = "inactive";
   canvas.style.cssText =
-    "position:fixed;top:0;left:0;pointer-events:none;z-index:var(--z-cursor);will-change:transform;image-rendering:pixelated";
+    "position:fixed;top:0;left:0;pointer-events:none;z-index:var(--z-top);will-change:transform;image-rendering:pixelated";
   let context: CanvasRenderingContext2D | null;
   try {
     context = canvas.getContext("2d");

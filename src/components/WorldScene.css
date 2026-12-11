@@ -62,6 +62,6 @@
 @media (forced-colors: active) {
   .world-scene { background-color: Canvas; }
   .world-scene[data-world-tier="css"]::before { display: none; }
-  .world-scene__canvas { opacity: var(--opacity-scene-ghost); }
+  .world-scene__canvas { opacity: var(--opacity-faint); }
 }
 }

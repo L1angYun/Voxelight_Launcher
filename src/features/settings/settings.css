@@ -1028,8 +1028,8 @@
 
 /* Pixel status: hollow square = stopped, filled square = running (spec 3.10). */
 .vx-status-pixel {
-  inline-size: var(--space-2);
-  block-size: var(--space-2);
+  inline-size: var(--mark-md);
+  block-size: var(--mark-md);
   flex: 0 0 auto;
   border: var(--space-half) solid var(--text-tertiary);
   border-radius: 0;

@@ -163,7 +163,6 @@ describe("tokens seeded for later packages (DL-01 goal 6)", () => {
       "--lattice-pitch": "22px", "--lattice-pitch-fine": "6px", "--lattice-pitch-card": "var(--space-2)",
       "--lattice-dot-size": "2px", "--dpr": "1",
       "--lattice-pitch-snap": "var(--lattice-pitch)", "--lattice-pitch-fine-snap": "var(--lattice-pitch-fine)",
-      "--lattice-frame": "2px dotted var(--text-primary)",
     });
     expect(declarations(TOKENS, ":root", "@supports (width: round(22px, 1px))")).toEqual({
       "--lattice-pitch-snap": "calc(round(var(--lattice-pitch) * var(--dpr), 1px) / var(--dpr))",
@@ -184,23 +183,23 @@ describe("tokens seeded for later packages (DL-01 goal 6)", () => {
   it("gives the glass the same two-tone rim in both themes", () => {
     expect(root).toMatchObject({
       "--glass-rim-outer": "rgb(237 233 224 / .22)", "--glass-rim-inner": "inset 0 1px 0 rgb(255 255 255 / .24)",
-      "--glass-boundary": "var(--glass-rim-outer)", "--glass-blur-bar": "14px",
+      "--glass-blur-bar": "14px",
     });
     expect(light).toMatchObject({
       "--glass-rim-outer": "rgb(50 45 36 / .22)",
       "--glass-rim-inner": "inset 0 1px 0 rgb(255 255 255 / .95), inset 0 -1px 0 rgb(50 45 36 / .06)",
     });
-    // The boundary follows the theme's rim through var(), so the light theme no longer draws the dark rim.
-    expect(light["--glass-boundary"]).toBeUndefined();
+    // The lens boundary reads the rim directly; there is no second boundary token.
+    expect(root["--glass-boundary"]).toBeUndefined();
   });
 
   it("seeds the status marks, glyph sizes, menu offset and the cold-ink overlay", () => {
     expect(root).toMatchObject({
-      "--mark-sm": "6px", "--mark-md": "8px", "--glyph-sm": "24px", "--glyph-md": "32px", "--glyph-lg": "48px",
+      "--control-groove": "6px", "--mark-sm": "var(--control-groove)", "--mark-md": "8px", "--glyph-sm": "24px", "--glyph-md": "32px", "--glyph-lg": "48px",
       "--surface-overlay": "#22252b",
     });
     const generated = declarations(TOKENS, ":root");
-    expect(generated["--overlay-offset-menu"]).toBe("4px");
+    expect(generated["--overlay-offset-menu"]).toBeUndefined();
     expect(generated["--overlay-offset"]).toBe("8px");
   });
 
@@ -209,7 +208,7 @@ describe("tokens seeded for later packages (DL-01 goal 6)", () => {
       expect(registered(`--ambient-color-${index}`)).toEqual({ syntax: '"<color>"', inherits: "true", "initial-value": "transparent" });
     for (const name of ["--accent", "--accent-hover", "--accent-active", "--accent-ink", "--accent-indicator", "--accent-foreground"])
       expect(registered(name)?.syntax, name).toBe('"<color>"');
-    const accent = declarations(TOKENS, ":root").transition.split(",").map((part) => part.trim());
+    const accent = declarations(TOKENS, ":root").transition.split(/,\s*(?=--)/).map((part) => part.trim());
     expect(accent).toEqual([
       "--accent var(--duration-slow) var(--ease-out)",
       "--accent-hover var(--duration-slow) var(--ease-out)",
@@ -217,9 +216,9 @@ describe("tokens seeded for later packages (DL-01 goal 6)", () => {
       "--accent-ink var(--duration-slow) var(--ease-out)",
       "--accent-indicator var(--duration-slow) var(--ease-out)",
       // The text on the accent flips at the midpoint instead of passing through grey.
-      "--accent-foreground var(--duration-slow) var(--ease-color-switch)",
+      "--accent-foreground var(--duration-slow) steps(2,jump-none)",
     ]);
-    expect(root["--ease-color-switch"]).toBe("linear(0, 0 50%, 1 50%, 1)");
+    expect(root["--ease-color-switch"]).toBeUndefined();
     const ambient = declarations(TOKENS, ':root:where([data-motion-tier="fade"], [data-motion-tier="none"]) :is(.vx-ambient, .vx-ambient-overlay)');
     expect(ambient.transition.split(",").map((part) => part.trim()))
       .toEqual([0, 1, 2, 3].map((index) => `--ambient-color-${index} var(--duration-ambient) var(--ease-out)`));

@@ -41,7 +41,7 @@
   .vx-lattice-progress-host {
     position: relative;
     width: 100%;
-    height: var(--lattice-progress-height);
+    height: var(--control-sm);
     min-width: 0;
   }
   .vx-launch-status .vx-lattice-progress-host { height: calc(var(--space-4) + var(--space-1)); }

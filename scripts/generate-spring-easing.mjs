@@ -33,7 +33,6 @@ const SAMPLE_SUBSTEPS = 8;
 // are hand-tuned cubic-beziers for WebView2 builds without linear() support.
 export const SPRING_TOKEN_SOURCES = [
   { token: "enter", path: ["identity"], fallback: "cubic-bezier(0.22, 1, 0.36, 1)" },
-  { token: "section", path: ["section"], fallback: "cubic-bezier(0.22, 1, 0.36, 1)" },
   { token: "press", path: ["lens", "press"], fallback: "cubic-bezier(0.34, 1.08, 0.64, 1)" },
 ];
 // Durations and overlay geometry are generated from the same MOTION table, so
@@ -45,10 +44,8 @@ export const TIMING_TOKEN_SOURCES = [
   { token: "duration-fast", path: ["duration", "content"], scale: 1000, unit: "ms" },
   { token: "duration-normal", path: ["duration", "enter"], scale: 1000, unit: "ms" },
   { token: "duration-slow", path: ["duration", "slow"], scale: 1000, unit: "ms" },
-  { token: "duration-theme-wave", path: ["duration", "themeWave"], scale: 1000, unit: "ms", calm: true },
   { token: "duration-sweep", path: ["sweepMs"], scale: 1, unit: "ms", calm: true },
   { token: "duration-highlight", path: ["duration", "highlight"], scale: 1000, unit: "ms" },
-  { token: "duration-morph", path: ["launch", "morphMs"], scale: 1, unit: "ms" },
   { token: "duration-ambient", path: ["duration", "ambient"], scale: 1000, unit: "ms" },
   // The world settle follows MOTION.world.settleMs. It is deliberately not a
   // `calm` token: the fade tier also contains reduced transparency, where the
@@ -56,8 +53,6 @@ export const TIMING_TOKEN_SOURCES = [
   // terrain again. The static (Lite) ambient path uses its own 240 ms fade.
   { token: "duration-world", path: ["world", "settleMs"], scale: 1, unit: "ms" },
   { token: "overlay-offset", path: ["overlay", "offset"], scale: 1, unit: "px" },
-  { token: "overlay-offset-menu", path: ["overlay", "menuOffset"], scale: 1, unit: "px",
-    note: "@reserved: the shared menu offset (DL-06); dialogs keep --overlay-offset." },
   { token: "overlay-scale", path: ["overlay", "scale"], scale: 1, unit: "" },
 ];
 

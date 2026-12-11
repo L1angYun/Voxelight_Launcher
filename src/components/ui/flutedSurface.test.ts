@@ -25,7 +25,7 @@ describe("fluted-surface.css", () => {
         const decls = new Map<string, string>();
         rule.walkDecls((decl) => { decls.set(decl.prop, decl.value); });
         expect(decls.get("border")).toBe("0");
-        expect(decls.get("background-image")).toContain("var(--lattice-pitch-fine)");
+        expect(decls.get("background-image")).toContain("var(--lattice-pitch-fine-snap)");
         expect(decls.get("mask-image")).toContain("linear-gradient");
         expect(decls.get("-webkit-mask-image")).toContain("linear-gradient");
       }

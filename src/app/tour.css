@@ -58,7 +58,7 @@
 
 /* First-run tour: a 560 px card on the reading-page left edge. At 1440 it
    starts at x=112, at 1050 at x=24; the bar above stays visible as the map. */
-.vx-tour { position: fixed; inset: 0; z-index: var(--z-tour); pointer-events: auto; }
+.vx-tour { position: fixed; inset: 0; z-index: var(--z-popover); pointer-events: auto; }
 .vx-tour[data-present="false"] { pointer-events: none; }
 /* The card owns the screen while it is open: the Home dock and Recent step
    back completely. Visibility also removes them from the tab order. */
@@ -107,8 +107,8 @@
 .vx-oobe__brand { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
 /* A single voxel, not a status dot: the pixel square is the brand mark. */
 .vx-oobe__dot {
-  width: var(--space-2);
-  height: var(--space-2);
+  width: var(--mark-md);
+  height: var(--mark-md);
   border-radius: 0;
   background: var(--accent-indicator);
   flex: 0 0 auto;

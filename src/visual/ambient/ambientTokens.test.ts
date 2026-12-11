@@ -147,9 +147,9 @@ describe("Lite static field (DL-03)", () => {
         expect(value).toContain(stop);
       }
     }
-    // The retired blur token is documented rather than silently dropped; the
-    // token file belongs to DL-01 and cannot be pruned here.
-    expect(ambientCss).toContain("--ambient-static-blur");
+    // The retired static blur is gone from the token file as well.
+    expect(ambientCss).not.toContain("--ambient-static-blur");
+    expect(() => token("--ambient-static-blur", "dark")).toThrow();
   });
 
   it("uses a 64px display-resolution grain tile at roughly one 8-bit level", () => {
@@ -158,8 +158,7 @@ describe("Lite static field (DL-03)", () => {
     const backgroundSize = declaration(".vx-ambient::before", "background-size");
     expect(backgroundSize).toBe("64px 64px");
     const grainOpacity = declaration(".vx-ambient::before", "opacity") ?? "";
-    expect(grainOpacity).toContain("/ 5");
-    expect(Number(token("--ambient-grain-opacity", "dark")) / 5).toBeLessThanOrEqual(1 / 255 + 0.0005);
+    expect(grainOpacity).toBe("calc(1 / 255)");
     const image = before!.declarations.find(([name]) => name === "background-image")?.[1] ?? "";
     expect(image).toContain("data:image/png;base64,");
   });
@@ -231,7 +230,7 @@ describe("ambient on the world clock", () => {
     // The fade is look-neutral: the quiet endpoint stays today's double-applied
     // opacity; the optional light-theme A/B is a separate owner decision.
     expect(declaration(".vx-app-body[data-quiet-mode] > .vx-ambient", "opacity"))
-      .toBe("calc(var(--ambient-opacity) * var(--ambient-quiet-opacity))");
+      .toBe("calc(var(--ambient-opacity) * var(--opacity-decor))");
 
     // The static path keeps the existing 240 ms fade; the world curve never
     // reaches it, so Lite behaves exactly as before.

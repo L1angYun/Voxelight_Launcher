@@ -14,7 +14,7 @@
 .vx-arrive > * {
   --arrive-step: 0;
   animation: vx-arrive-rise calc(var(--duration-slow) * 1.5) var(--ease-out) backwards;
-  animation-delay: calc(var(--duration-exit) / 2 * var(--arrive-step));
+  animation-delay: calc(var(--delay-stagger) * var(--arrive-step));
 }
 .vx-arrive > :nth-child(2) { --arrive-step: 1; }
 .vx-arrive > :nth-child(3) { --arrive-step: 2; }

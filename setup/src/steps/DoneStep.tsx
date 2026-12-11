@@ -33,7 +33,7 @@ export function DoneStep({
         <div className="vx-setup-done-emblem" aria-hidden="true">
           <Check size={22} strokeWidth={2.2} />
         </div>
-        <div className="vx-setup-heading">
+        <div className="vx-setup-heading vx-setup-heading--moment">
           <h1 ref={headingRef} tabIndex={-1}>
             {t("done.title")}
           </h1>

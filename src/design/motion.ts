@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 export type MotionTier = "full" | "fade" | "none";
 export const MOTION = {
-  // themeWave is the light/dark View Transition (the calmer 240 ms wave); ambient is the Lite
-  // palette cross-fade. The CSS --duration-* tokens are generated from this table.
-  duration: { exit: .08, enter: .18, content: .14, slow: .24, themeWave: .24, highlight: 1.5, ambient: .45 },
+  // The light/dark View Transition wave takes slow; ambient is the Lite palette cross-fade.
+  // The CSS --duration-* tokens are generated from this table.
+  duration: { exit: .08, enter: .18, content: .14, slow: .24, highlight: 1.5, ambient: .45 },
   delay: { characterMs: 80, loadingMs: 150, cancelGuardMs: 250, characterIdleMs: 1500 },
   overture: { flashStrength: 1.1, decayMs: 450, maxMs: 1400 },
   world: {
@@ -38,13 +38,13 @@ export const MOTION = {
     wakeMs: 600, wakeRingMs: 1100, dolly: .06, dollyEndMs: 1960,
     worldStartMs: 1020,
     characterStartMs: 1460, characterMs: 300,
-    consoleStartMs: 1540, consoleMs: 300, recentDelayMs: 60,
+    consoleStartMs: 1540, consoleMs: 300,
     endMs: 1960, deadlineMs: 2400, pendingLimitMs: 800, skipMs: 180,
     pitchPx: 11,
   },
   // The new content starts fading in while the old one fades out (80 ms exit), and the old layer
   // unmounts once its fade is done: a short dissolve with no empty capsule and no legible double label.
-  launch: { outMs: 90, morphMs: 160, inAtMs: 50, inMs: 140, igniteMs: 260, startingPulseMs: 1200 },
+  launch: { outMs: 90, inAtMs: 50, inMs: 140, igniteMs: 260, startingPulseMs: 1200 },
   // The combined effect system (round7/R11/effects): sweeps, the completion flight and the nav trail.
   sweepMs: 360,
   flightMs: 420,
@@ -59,7 +59,7 @@ export const MOTION = {
   // Page changes have depth: the old page recedes a little as it leaves and the
   // new one lands from just in front, on top of the sideways slide.
   page: { enterOffset: 10, exitOffset: 6, enterScale: 1.012, exitScale: .985 },
-  overlay: { offset: 8, scale: .98, menuOffset: 4, menuScale: .97 },
+  overlay: { offset: 8, scale: .98 },
   toast: { offset: 8, dwellMs: 5000, errorDwellMs: 11000 },
   lens: {
     x: { stiffness: 340, damping: 30, pressedDamping: 34 },

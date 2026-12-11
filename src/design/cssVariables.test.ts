@@ -37,10 +37,8 @@ describe("combined effect system tokens", () => {
     expect(tokens).toMatch(/--lattice-pitch-card:\s*var\(--space-2\);/);
     expect(tokens).toMatch(/--duration-sweep:\s*360ms;/);
   });
-  it("turns sweeps off wherever the calm tiers turn the theme wave off", () => {
-    const waveOff = [...tokens.matchAll(/--duration-theme-wave: 0s;\n(\s*)(.*)/g)];
-    expect(waveOff.length).toBeGreaterThanOrEqual(2);
-    for (const match of waveOff) expect(match[2]).toBe("--duration-sweep: 0s;");
+  it("turns sweeps off in the calm tiers and on the reduced-motion first frame", () => {
+    expect([...tokens.matchAll(/--duration-sweep: 0s;/g)].length).toBeGreaterThanOrEqual(2);
   });
 });
 describe("type foundations (DL-01)", () => {
@@ -51,7 +49,7 @@ describe("type foundations (DL-01)", () => {
   it("defines every line height step as whole pixels", () => {
     const steps = [...tokens.matchAll(/(--lh-[\w-]+):\s*([^;]+);/g)];
     expect(new Set(steps.map((match) => match[1]))).toEqual(new Set([
-      "--lh-caption", "--lh-body", "--lh-control", "--lh-subhead", "--lh-title", "--lh-heading", "--lh-display", "--lh-prose", "--lh-code",
+      "--lh-caption", "--lh-body", "--lh-control", "--lh-subhead", "--lh-title", "--lh-heading", "--lh-display", "--lh-code",
     ]));
     for (const [, name, value] of steps) expect(value, name).toMatch(/^\d+px$/);
     // The ratio leadings (1.25 / 1.4 / 1.6) are gone, so nothing can compute a fractional line.
@@ -77,10 +75,10 @@ describe("type foundations (DL-01)", () => {
   });
 
   it("keeps the base steps and raises the CJK ones in the existing :lang rule", () => {
-    expect(Object.fromEntries(["--lh-caption", "--lh-body", "--lh-control", "--lh-subhead", "--lh-title", "--lh-heading", "--lh-display", "--lh-prose"]
+    expect(Object.fromEntries(["--lh-caption", "--lh-body", "--lh-control", "--lh-subhead", "--lh-title", "--lh-heading", "--lh-display"]
       .map((name) => [name, declared(name)[0]]))).toEqual({
       "--lh-caption": "18px", "--lh-body": "22px", "--lh-control": "20px", "--lh-subhead": "24px",
-      "--lh-title": "28px", "--lh-heading": "36px", "--lh-display": "48px", "--lh-prose": "24px",
+      "--lh-title": "28px", "--lh-heading": "36px", "--lh-display": "48px",
     });
     const cjk = tokens.match(/:root:is\(:lang\(zh\), :lang\(ja\), :lang\(ko\)\) \{([^}]*)\}/)?.[1] ?? "";
     expect(cjk).toMatch(/--lh-caption: 20px;/);
@@ -90,9 +88,9 @@ describe("type foundations (DL-01)", () => {
     expect(cjk).not.toMatch(/--lh-(?:body|subhead|title|prose|matrix):/);
   });
 
-  it("keeps the two weights in use and adds Medium only as a token", () => {
+  it("keeps the two weights in use and no unused Medium step", () => {
     expect(declared("--weight-regular")).toEqual(["400"]);
-    expect(declared("--weight-medium")).toEqual(["500"]);
+    expect(declared("--weight-medium")).toEqual([]);
     expect(declared("--weight-strong")).toEqual(["600"]);
     const weights = Object.fromEntries(composites.map(([name, value]) => [name, value.split(" ")[0]]));
     for (const name of ["--type-button", "--type-caption-strong", "--type-body-strong", "--type-section", "--type-title", "--type-heading", "--type-display"])

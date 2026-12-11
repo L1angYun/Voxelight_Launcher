@@ -21,7 +21,7 @@ describe("list arrival", () => {
   it("rises each row in on the motion tokens, 40 ms apart for the first eight", () => {
     const row = declarations(".vx-arrive > *");
     expect(row.animation).toBe("vx-arrive-rise calc(var(--duration-slow) * 1.5) var(--ease-out) backwards");
-    expect(row["animation-delay"]).toBe("calc(var(--duration-exit) / 2 * var(--arrive-step))");
+    expect(row["animation-delay"]).toBe("calc(var(--delay-stagger) * var(--arrive-step))");
     expect(declarations(".vx-arrive > :nth-child(n + 8)")["--arrive-step"]).toBe("7");
   });
 

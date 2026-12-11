@@ -1,5 +1,6 @@
 import type { GlassOptics, GlassRect } from "./types";
 import { createNormalDerivativeCheck } from "./curvatureBounds";
+import { lensMaterial } from "./levels";
 
 export function intersectRects(first: GlassRect, second: GlassRect): GlassRect {
   const x = Math.max(first.x, second.x);
@@ -53,8 +54,8 @@ export interface CurvatureGeometry {
 export const curvatureMapLimit = 512;
 export const curvatureDisplacementScale = 24;
 
-/** Base material tuning; levels.ts overrides dispersion/edge-width per elevation. */
-export const lensMaterial = { refraction: 0.9, frost: 0.24, dispersion: 1.15, elasticity: 0.7 } as const;
+/** Base material tuning lives in levels.ts (one source with glass.css); levels override dispersion/edge-width per elevation. */
+export { lensMaterial };
 
 const SCALE_GAIN = 17;
 

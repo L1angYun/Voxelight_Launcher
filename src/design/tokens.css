@@ -66,7 +66,9 @@
   --surface-control: rgb(237 233 224 / .06);
   --surface-control-hover: rgb(237 233 224 / .09);
   --surface-overlay: #22252b;
-  --surface-bar: color-mix(in oklab, var(--surface-overlay) 88%, transparent);
+  /* The frosted fallback of glass: the window bar in Lite and solid modes, and the
+     installer's chrome and card. */
+  --surface-frosted: color-mix(in oklab, var(--surface-overlay) 88%, transparent);
   /* 状态调色：朝文字色 */
   --fill-hover: rgb(237 233 224 / .06);
   --fill-selected: rgb(237 233 224 / .10);
@@ -101,33 +103,26 @@
   /* The static field 1 sits where the canvas anchors it (LIGHT_ANCHORS in light). */
   --ambient-anchor-1: 78% 24%;
   --ambient-intensity: .60;
-  --ambient-static-blur: 72px;
-  --ambient-overlay-opacity: .55;
-  --ambient-grain-opacity: .02;
-  --ambient-quiet-opacity: .5;
   --background-blur-px: 8;
   --background-dim: .35;
-  --background-drift-duration: 90s;
+  /* The ambient fields' peaks: the static (Lite) gradients here and the canvas
+     controller (PEAK_ALPHA) read the same four values. */
   --ambient-peak-0: .66;
   --ambient-peak-1: .54;
   --ambient-peak-2: .46;
   --ambient-peak-3: .40;
-  --home-scrim-opacity: .94;
   --glass-tint-color: var(--surface-panel);
   --glass-saturate: 1.75;
   --glass-sheen-top: rgb(255 255 255 / .15);
   --glass-sheen-bottom: rgb(255 255 255 / .04);
   --glass-rim-highlight: inset 0 1px 0 rgb(255 255 255 / .24), inset 0 -1px 0 rgb(255 255 255 / .06);
-  --chrome-bar-bg: linear-gradient(180deg, rgb(255 255 255 / .06), rgb(255 255 255 / .02));
+  /* One sheen for every glass surface: the glass controls and the window bar. */
+  --glass-sheen: linear-gradient(155deg, var(--glass-sheen-top) 0%, transparent 46%, var(--glass-sheen-bottom) 100%);
   /* Border tiers: --border-subtle / --border-strong / --border-control, plus the glass
-     control boundary. The window chrome bar draws the subtle tier, so it shares the
-     cold ink hue in the light theme. */
-  --chrome-bar-border: var(--border-subtle);
+     control boundary. */
   /* The two-tone glass rim (G3): a fine outer line in every theme and tier. */
   --glass-rim-outer: rgb(237 233 224 / .22);
-  --glass-boundary: var(--glass-rim-outer);
   --glass-control-boundary: var(--border-control);
-  /* @reserved: DL-04 glass engine (inner rim highlight, frosted bar blur). */
   --glass-rim-inner: inset 0 1px 0 rgb(255 255 255 / .24);
   --glass-blur-bar: 14px;
   /* 强调色首帧默认值（无品牌色：Windows 回退蓝 #0078d4，运行时由 fb-accent 覆盖） */
@@ -135,27 +130,16 @@
   --accent-hover: #006cc7;
   --accent-active: #0065c0;
   --accent-foreground: #ffffff;
-  --text-on-accent: var(--accent-foreground);
   --accent-ink: #399af9;
   --accent-indicator: #077bd7;
   --accent-soft: color-mix(in oklab, var(--accent) 16%, transparent);
   --accent-border: color-mix(in oklab, var(--accent-indicator) 50%, transparent);
   --accent-edge: var(--shadow-none);
-  /* Accent light on controls: the range fill's glow and the choice-card dot's halo. */
-  --shadow-accent-glow: 0 0 var(--space-2) color-mix(in oklab, var(--accent-indicator) 35%, transparent);
-  --edge-accent-halo: 0 0 0 var(--space-half) color-mix(in oklab, var(--accent-indicator) 22%, transparent);
-  /* The Home launch capsule. The fill rises from a deep accent at its start to a
-     brighter one at its frontier (the light theme keeps both lower under its dark
-     label); the lit dot field (running, starting, unknown total), the light that
-     sweeps through it and the frontier bloom stay under about 73% accent, so the
-     stage and percent labels keep 4.5:1. */
-  --launch-fill-from: color-mix(in oklab, var(--accent-indicator) 18%, transparent);
-  --launch-fill-to: color-mix(in oklab, var(--accent-indicator) 36%, transparent);
-  --launch-field: color-mix(in oklab, var(--accent-indicator) 22%, transparent);
-  --launch-field-starting: color-mix(in oklab, var(--accent-indicator) 34%, transparent);
-  --launch-field-unknown: color-mix(in oklab, var(--accent-indicator) 14%, transparent);
-  --launch-sweep: color-mix(in oklab, var(--accent-indicator) 36%, transparent);
-  --launch-bloom: color-mix(in oklab, var(--accent-indicator) 14%, transparent);
+  /* The accent wash: lit accent light over a surface (the launch capsule's fill and
+     dot field, the range fill). --accent-soft is the faint step below it. */
+  --accent-wash: color-mix(in oklab, var(--accent-indicator) 36%, transparent);
+  /* Accent light on controls: the range fill and the chosen choice-card dot glow. */
+  --shadow-accent-glow: 0 0 var(--space-2) var(--accent-wash);
   /* 语义色 */
   --success: #8dd7a5;
   --warning: #e4c27d;
@@ -172,15 +156,15 @@
   --danger-border: color-mix(in oklab, var(--danger) 45%, transparent);
   --info-border: color-mix(in oklab, var(--info) 45%, transparent);
   --danger-fill: #b43842;
-  --danger-fill-hover: #c2454d;
   /* 点阵 */
   --lattice-pitch: 22px;
   --lattice-pitch-fine: 6px;
   /* Card near-field glow and the latency radar grid share one step. */
   --lattice-pitch-card: var(--space-2);
   --lattice-dot-color: color-mix(in oklab, var(--text-tertiary) 45%, transparent);
+  /* The selection frame's outset; the canvas contour and cursor halo use the same
+     LATTICE_CONTOUR_OUTSET_PX. */
   --lattice-outset: 3px;
-  --lattice-progress-height: 32px;
   /* Lattice colours are named by role: world dots (the 22px field) and interface dots
      (--lattice-dot-color above). --lattice-dot is the old name, kept as an alias for one
      release. */
@@ -188,9 +172,7 @@
   --lattice-dot: var(--lattice-dot-macro);
   /* Device pixel ratio, written once per resolution change by AppearanceProvider. */
   --dpr: 1;
-  /* @reserved: DL-02 and DL-09 lattice grammar (selection frame, dot size, DPR-snapped
-     pitches). */
-  --lattice-frame: 2px dotted var(--text-primary);
+  /* DL-02 and DL-09 lattice grammar: the dot size and the DPR-snapped pitches. */
   --lattice-dot-size: 2px;
   --lattice-pitch-snap: var(--lattice-pitch);
   --lattice-pitch-fine-snap: var(--lattice-pitch-fine);
@@ -205,14 +187,10 @@
   --text-display: 40px;
   --weight-regular: 400;
   --weight-strong: 600;
-  /* @reserved: a later MiSans Medium face. fonts.css ships 400 and 600 only, so until
-     then this weight renders with the Regular face, never a synthesized one. */
-  --weight-medium: 500;
   /* Tracking */
   --tracking-heading: -0.02em;
   --tracking-title: -0.01em;
   --tracking-caps: 0.06em;
-  --tracking-matrix: 0.08em;
   /* Integer line heights (DL-01): every line height is one of these pixel steps, so rows
      land on whole pixels, where the old ratios gave 14px x 1.6 = 22.4px and rows of 132
      or 133px. A pixel line height inherits as pixels, so a rule that changes font-size
@@ -226,8 +204,6 @@
   --lh-title: 28px;
   --lh-heading: 36px;
   --lh-display: 48px;
-  /* @reserved: Lumen reading text (DL-06). */
-  --lh-prose: 24px;
   --type-display: var(--weight-strong) var(--text-display)/var(--lh-display) var(--font-ui);
   --type-heading: var(--weight-strong) var(--text-heading)/var(--lh-heading) var(--font-ui);
   --type-title: var(--weight-strong) var(--text-title)/var(--lh-title) var(--font-ui);
@@ -251,7 +227,6 @@
   --space-7: 48px;
   --space-8: 64px;
   --inset-control: var(--space-3);
-  /* @reserved: DL-05 surface roles (.vx-card and .vx-panel padding). */
   --inset-card: var(--space-4);
   --inset-panel: var(--space-5);
   /* Gaps, gutters and measures */
@@ -263,8 +238,7 @@
   --rail-w: 248px;
   --measure-prose: 36em;
   --measure-short: 28em;
-  --measure-title: 34em; /* @reserved: DL-08a detail-page titles. */
-  --field-width-number: 128px; /* @reserved: DL-08b number and port fields. */
+  --field-width-number: 128px;
   --field-width-sm: 160px;
   --field-width-md: 200px;
   --dialog-width: 560px;
@@ -277,18 +251,18 @@
   --control-lg: 56px;
   --row-sm: 36px;
   --row-md: 44px;
-  --row-lg: 56px;
+  --row-lg: var(--control-lg);
   --check-size: 18px;
-  /* The range's recessed groove. */
+  /* The range's recessed groove; a small status mark is one groove across. */
   --control-groove: 6px;
-  /* @reserved: shared status marks and instance glyph size tiers. */
-  --mark-sm: 6px;
+  /* Status marks and instance glyph size tiers. */
+  --mark-sm: var(--control-groove);
   --mark-md: 8px;
   --glyph-sm: 24px;
   --glyph-md: 32px;
   --glyph-lg: 48px;
   /* Icon scale */
-  --icon-xs: 12px; /* @reserved: DL-05 icon scale, the 12px meta icon beside caption text. */
+  --icon-xs: 12px;
   --icon-sm: 14px;
   --icon-md: 16px;
   --icon-lg: 20px;
@@ -301,12 +275,10 @@
   --radius-sm: 6px;
   --radius-md: 12px;
   --radius-lg: 16px;
-  --radius-xl: 20px; /* @reserved: L-23 legacy 20px level; panels, dialogs and popovers use --radius-lg. */
   --radius-pill: 999px;
-  --radius-window-control: 8px;
   /* 海拔与玻璃 */
   --shadow-1: 0 1px 2px rgb(0 0 0 / .45);
-  --shadow-2: 0 1px 2px rgb(0 0 0 / .40), 0 4px 12px -2px rgb(0 0 0 / .35); /* @reserved: DL-07 dragged nav indicator. */
+  --shadow-2: 0 1px 2px rgb(0 0 0 / .40), 0 4px 12px -2px rgb(0 0 0 / .35);
   --shadow-3: 0 2px 4px rgb(0 0 0 / .35), 0 12px 28px -6px rgb(0 0 0 / .45);
   --shadow-4: 0 4px 8px rgb(0 0 0 / .30), 0 20px 44px -10px rgb(0 0 0 / .55);
   --shadow-5: 0 6px 12px rgb(0 0 0 / .28), 0 32px 72px -16px rgb(0 0 0 / .65);
@@ -314,7 +286,7 @@
   --edge-shade: inset 0 1px 2px rgb(0 0 0 / .45);
   --glass-edge: inset 0 1px 0 rgb(237 233 224 / .14);
   --glass-blur-frosted: 10px;
-  --glass-blur-lite: 8px; /* @reserved: DL-04 Lite glass blur (glass.css still writes 8px). */
+  --glass-blur-lite: 8px;
   /* A shadow layer that draws nothing, for a slot in a shadow list (a list cannot hold none). */
   --shadow-none: 0 0 #0000;
   /* 焦点：2px 强调色环；环外（或环内）一圈对比晕，任何背景上环都 ≥ 3:1（C2） */
@@ -334,27 +306,23 @@
   --focus-halo-field: 0 0 0 2px var(--focus-halo-color);
   --field-focus: 0 0 0 1px var(--focus-ring-color);
   /* 动效 */
-  --delay-home-recent: 60ms;
+  /* Items that arrive together start half an exit apart, so a list reads as one
+     motion; the none tier zeroes it with the exit. */
+  --delay-stagger: calc(var(--duration-exit) / 2);
   --ease-out: cubic-bezier(.23, 1, .32, 1);
-  --ease-color-switch: linear(0, 0 50%, 1 50%, 1);
   --ease-exit: cubic-bezier(.4, 0, 1, 1);
   /* 层级与不透明度 */
   --z-chrome: 10;
-  --z-tour: 40;
   --z-popover: 60;
   --z-toast: 100;
-  --z-skip-link: 110;
-  --z-cursor: 1000;
+  /* Above everything: the skip link and the lattice cursor. */
+  --z-top: 1000;
   --opacity-disabled: .48;
-  --opacity-scene-ghost: .12;
   --opacity-decor-strong: .7;
   --opacity-decor: .48;
   --opacity-decor-faint: .35;
-  --opacity-empty-grid: .36;
-  --opacity-empty-shade: .14;
-  /* Content stepping back while its replacement loads (Discover results). */
-  --opacity-stale: .38;
-  --vx-lens-rim-default: #ffffff;
+  /* Barely there: the world ghost behind reading pages, the empty-state shade. */
+  --opacity-faint: .14;
 }
 
 [data-theme="light"] {
@@ -389,9 +357,7 @@
   --optical-cold: #606e9b;
   --optical-warm: #9a7153;
   --ambient-opacity: .85;
-  --ambient-quiet-opacity: .55;
-  --opacity-empty-grid: .42;
-  --opacity-empty-shade: .12;
+  --opacity-faint: .12;
   /* Multiply darkens the light page, which keeps the surfaces above it. */
   --ambient-reading-veil: 0;
   --ambient-anchor-1: 78% 56%;
@@ -399,21 +365,17 @@
   --ambient-peak-1: .44;
   --ambient-peak-2: .40;
   --ambient-peak-3: .36;
-  --home-scrim-opacity: .92;
   --glass-tint-color: #ffffff;
   --glass-saturate: 1.65;
   --glass-sheen-top: rgb(255 255 255 / .58);
   --glass-sheen-bottom: rgb(255 255 255 / .14);
   --glass-rim-highlight: inset 0 1px 0 rgb(255 255 255 / .95), inset 0 -1px 0 rgb(36 37 34 / .08);
-  --chrome-bar-bg: linear-gradient(180deg, rgb(255 255 255 / .46), rgb(255 255 255 / .24));
   --accent-hover: #006cc7;
   --accent-active: #0059b3;
   --accent-ink: #006fca;
   --accent-indicator: #0078d4;
   --accent-soft: color-mix(in oklab, var(--accent) 18%, transparent);
   --accent-edge: inset 0 0 0 1px color-mix(in oklab, var(--accent-indicator) 45%, transparent);
-  --launch-fill-from: color-mix(in oklab, var(--accent-indicator) 14%, transparent);
-  --launch-fill-to: color-mix(in oklab, var(--accent-indicator) 34%, transparent);
   --success: #28734a;
   --warning: #87601b;
   --danger: #a03e46;
@@ -425,7 +387,6 @@
   --success-on-soft: #1f5f3a;
   --warning-on-soft: #7a5616;
   --danger-fill: #a03e46;
-  --danger-fill-hover: #93323b;
   --shadow-1: 0 1px 2px rgb(50 45 36 / .10);
   --shadow-2: 0 1px 2px rgb(50 45 36 / .08), 0 4px 12px -2px rgb(50 45 36 / .10);
   --shadow-3: 0 2px 4px rgb(50 45 36 / .07), 0 12px 28px -6px rgb(50 45 36 / .14);
@@ -474,24 +435,17 @@
   --duration-fast: 140ms;
   --duration-normal: 180ms;
   --duration-slow: 240ms;
-  --duration-theme-wave: 240ms;
   --duration-sweep: 360ms;
   --duration-highlight: 1500ms;
-  --duration-morph: 160ms;
   --duration-ambient: 450ms;
   --duration-world: 1250ms;
   --overlay-offset: 8px;
-  /* @reserved: the shared menu offset (DL-06); dialogs keep --overlay-offset. */
-  --overlay-offset-menu: 4px;
   --overlay-scale: 0.98;
   /* MOTION.world settle: rate 2.4/s over 1250 ms; the sampled form below replaces this fallback. */
   --ease-world: cubic-bezier(0.22, 1, 0.36, 1);
   /* MOTION.identity 380/36; 300ms, peak 0.04%. */
   --duration-spring-enter: 300ms;
   --ease-spring-enter: cubic-bezier(0.22, 1, 0.36, 1);
-  /* MOTION.section 420/38; 300ms, peak 0.03%. */
-  --duration-spring-section: 300ms;
-  --ease-spring-section: cubic-bezier(0.22, 1, 0.36, 1);
   /* MOTION.lens.press 310/18, damping raised from 18 to 27.5 for the 2% overshoot limit; 300ms, peak 1.90%. */
   --duration-spring-press: 300ms;
   --ease-spring-press: cubic-bezier(0.34, 1.08, 0.64, 1);
@@ -499,7 +453,6 @@
 @supports (transition-timing-function: linear(0, 1)) {
   :root {
     --ease-spring-enter: linear(0, 0.0181, 0.0607, 0.1192, 0.187, 0.2594, 0.3326, 0.4043, 0.4727, 0.5367, 0.5956, 0.6492, 0.6975, 0.7405, 0.7786, 0.812, 0.8411, 0.8664, 0.8882, 0.9068, 0.9227, 0.9362, 0.9476, 0.9572, 0.9652, 0.9719, 0.9774, 0.982, 0.9857, 0.9888, 0.9913, 1);
-    --ease-spring-section: linear(0, 0.0198, 0.0662, 0.1293, 0.2017, 0.2781, 0.3547, 0.4288, 0.4988, 0.5636, 0.6226, 0.6758, 0.7231, 0.7648, 0.8013, 0.833, 0.8604, 0.8838, 0.9038, 0.9207, 0.935, 0.9469, 0.9569, 0.9652, 0.9721, 0.9777, 0.9823, 0.9861, 0.9891, 0.9916, 0.9935, 1);
     --ease-spring-press: linear(0, 0.0151, 0.052, 0.1046, 0.1679, 0.2376, 0.3105, 0.3839, 0.4558, 0.5246, 0.5895, 0.6495, 0.7043, 0.7538, 0.7979, 0.8368, 0.8706, 0.8998, 0.9246, 0.9455, 0.9628, 0.977, 0.9885, 0.9975, 1.0044, 1.0096, 1.0133, 1.0158, 1.0173, 1.0179, 1.018, 1);
     --ease-world: linear(0, 0.18, 0.329, 0.453, 0.555, 0.64, 0.711, 0.769, 0.818, 0.858, 0.891, 0.919, 0.941, 0.96, 0.976, 0.989, 1);
   }
@@ -510,10 +463,8 @@
 /* zeroes every duration. --duration-world is deliberately not calmed: reduced transparency */
 /* still animates the world, and Lite's static ambient keeps its own --duration-slow fade. */
 :root:is([data-motion-tier="fade"], [data-motion-tier="none"]) {
-  --duration-theme-wave: 0s;
   --duration-sweep: 0s;
   --ease-spring-enter: var(--ease-out);
-  --ease-spring-section: var(--ease-out);
   --ease-spring-press: var(--ease-out);
 }
 :root[data-motion-tier="none"] {
@@ -522,11 +473,9 @@
   --duration-normal: 0s;
   --duration-slow: 0s;
   --duration-highlight: 0s;
-  --duration-morph: 0s;
   --duration-ambient: 0s;
   --duration-world: 0s;
   --duration-spring-enter: 0s;
-  --duration-spring-section: 0s;
   --duration-spring-press: 0s;
 }
 /* The OS preference covers the first frame, before AppearanceProvider writes the tier. */
@@ -536,16 +485,12 @@
     --duration-fast: 0s;
     --duration-normal: 0s;
     --duration-slow: 0s;
-    --duration-theme-wave: 0s;
     --duration-sweep: 0s;
     --duration-highlight: 0s;
-    --duration-morph: 0s;
     --duration-ambient: 0s;
     --duration-world: 0s;
     --ease-spring-enter: var(--ease-out);
     --duration-spring-enter: 0s;
-    --ease-spring-section: var(--ease-out);
-    --duration-spring-section: 0s;
     --ease-spring-press: var(--ease-out);
     --duration-spring-press: 0s;
   }
@@ -562,7 +507,7 @@
   --surface-panel: var(--surface-overlay);
   --surface-card: var(--surface-overlay);
   --surface-control: var(--surface-overlay);
-  --surface-bar: var(--surface-overlay);
+  --surface-frosted: var(--surface-overlay);
   --text-primary: #ffffff;
   --text-secondary: #d9d7d4;
   --text-tertiary: #b9b7b4;
@@ -585,7 +530,7 @@
   --fill-selected: rgb(32 35 40 / .16);
 }
 [data-reduced-transparency="true"] {
-  --surface-bar: var(--surface-overlay);
+  --surface-frosted: var(--surface-overlay);
 }
 @media (forced-colors: active) {
   :root {
@@ -593,7 +538,7 @@
     --surface-card: Canvas;
     --surface-control: Canvas;
     --surface-overlay: Canvas;
-    --surface-bar: Canvas;
+    --surface-frosted: Canvas;
     --text-primary: CanvasText;
     --text-secondary: CanvasText;
     --text-tertiary: GrayText;
@@ -627,7 +572,7 @@
     --accent-active var(--duration-slow) var(--ease-out),
     --accent-ink var(--duration-slow) var(--ease-out),
     --accent-indicator var(--duration-slow) var(--ease-out),
-    --accent-foreground var(--duration-slow) var(--ease-color-switch);
+    --accent-foreground var(--duration-slow) steps(2,jump-none);
 }
 :root:is([data-theme-switching="true"], [data-theme-wave="running"]) {
   transition: none;
@@ -648,14 +593,14 @@
   animation: none;
   mix-blend-mode: normal;
 }
-/* The light/dark wave runs only in the full tier (runThemeWaveTransition); its token
-   is zero in the calmer tiers as well. The animation is armed by the ready promise,
+/* The light/dark wave runs only in the full tier (runThemeWaveTransition) and takes the
+   slow step, which the none tier zeroes as well. The animation is armed by the ready promise,
    not by the old-state snapshot: until then the frozen old frame must stay on screen
    at circle(0) instead of letting the first animation frames run unseen. */
 :root[data-theme-switching="true"]::view-transition-new(root) {
   clip-path: circle(0 at var(--vx-theme-wave-x, 50%) var(--vx-theme-wave-y, 50%));
 }
 :root[data-theme-wave="running"]::view-transition-new(root) {
-  animation: vx-theme-voxel-wave var(--duration-theme-wave) var(--ease-out) both;
+  animation: vx-theme-voxel-wave var(--duration-slow) var(--ease-out) both;
 }
 }

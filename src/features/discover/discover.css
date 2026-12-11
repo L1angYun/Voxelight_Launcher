@@ -318,17 +318,17 @@
    than the card, so the card keeps its scroll-driven entry below. While the next
    batch loads, the outgoing rows step back, so a switch reads as out, then in. */
 @keyframes vx-discover-row-arrive {
-  from { opacity: 0; transform: translateY(var(--space-3)); }
+  from { opacity: 0; transform: translateY(var(--arrive-rise)); }
   to { opacity: 1; transform: none; }
 }
 .vx-project-grid { transition: opacity var(--duration-slow) var(--ease-out); }
-.vx-project-grid[aria-busy="true"]:not(:empty) { opacity: var(--opacity-stale); }
+.vx-project-grid[aria-busy="true"]:not(:empty) { opacity: var(--opacity-decor-faint); }
 /* Rows start 40 ms apart for the first eight, on the motion tokens, so reduced
    motion (zero durations) shows them at once. */
 .vx-project-grid > .vx-project-card > * {
   --row-arrive-step: 0;
   animation: vx-discover-row-arrive calc(var(--duration-slow) * 1.5) var(--ease-out) both;
-  animation-delay: calc(var(--duration-exit) / 2 * var(--row-arrive-step));
+  animation-delay: calc(var(--delay-stagger) * var(--row-arrive-step));
 }
 .vx-project-grid > .vx-project-card:nth-child(2) > * { --row-arrive-step: 1; }
 .vx-project-grid > .vx-project-card:nth-child(3) > * { --row-arrive-step: 2; }

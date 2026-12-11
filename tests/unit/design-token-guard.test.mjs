@@ -2,14 +2,14 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { inspectStylesheet, compareSpacingBudget, compareMotionTierBaseline, compareFontSizeBaseline, repeatedSelectorLists,
-  alwaysDefinedTokens, definedTokenFallbacks, tokenUsage, inspectDesign } from "../../scripts/check-design-tokens.mjs";
+  alwaysDefinedTokens, definedTokenFallbacks, tokenConsumers, mirroredTokenReaders, inspectDesign } from "../../scripts/check-design-tokens.mjs";
 
 const inspect = (css, filename = "src/features/demo.css") => inspectStylesheet(css, filename);
 const has = (result, fragment) => result.errors.some(error => error.includes(fragment));
 
-test("R1 panel curves keep the full six–twelve–sixteen–twenty–pill scale", () => {
-  assert.deepEqual(inspect(":root { --radius-sm: 6px; --radius-md: 12px; --radius-lg: 16px; --radius-xl: 20px; --radius-pill: 999px; }", "src/design/tokens.css").errors, []);
-  for (const declaration of ["--radius-lg: 12px", "--radius-xl: 24px", "--radius-sm: 4px"])
+test("R1 panel curves keep the full six–twelve–sixteen–pill scale", () => {
+  assert.deepEqual(inspect(":root { --radius-sm: 6px; --radius-md: 12px; --radius-lg: 16px; --radius-pill: 999px; }", "src/design/tokens.css").errors, []);
+  for (const declaration of ["--radius-lg: 12px", "--radius-md: 10px", "--radius-sm: 4px"])
     assert(has(inspect(`:root { ${declaration}; }`, "src/design/tokens.css"), declaration.split(":")[0]), declaration);
 });
 
@@ -63,7 +63,7 @@ test("R8 control heights only use control, row or check tokens", () => {
     "input[type='color'] { block-size: 36px; }",
   ]) assert(has(inspect(css), "control height must use"), css);
   assert.deepEqual(inspect(".card { height: 123px; }").errors, []);
-  const window = "@layer features { .vx-window-chrome__controls .vx-button { min-height: var(--control-sm); border-radius: var(--radius-window-control); } }";
+  const window = "@layer features { .vx-window-chrome__controls .vx-button { min-height: var(--control-sm); border-radius: var(--radius-pill); } }";
   assert.deepEqual(inspect(window, "src/app/shell.css").errors, []);
   assert(has(inspect("@layer features { .vx-window-chrome__controls .vx-button { min-height: 34px; } }", "src/app/shell.css"), "button geometry"));
 });
@@ -246,47 +246,44 @@ test("R21 a token tokens.css always defines takes no var() fallback (DL-01)", ()
   assert.deepEqual(definedTokenFallbacks('canvas.style.cssText = "z-index:var(--a, 1000)";\nconst b = "var(--e, 1px)";', defined), [{ name: "--a", line: 1 }]);
 });
 
-test("R22 every declared token is read somewhere or marked @reserved (DL-01)", () => {
+test("R23 every token is read by at least two files, composition and mirrors included (R12)", () => {
   const tokensCss = [
     ":root {",
-    "  --read: 1px;",
-    "  --chained: var(--read);",
+    "  --shared: 1px;",
+    "  --chained: var(--shared);",
     "  --orphan: 2px;",
-    "  --trailing: 3px; /* @reserved: DL-05 rows. */",
-    "  --after-trailing: 4px;",
-    "  /* @reserved: DL-02 lattice. */",
-    "  --group-a: 5px;",
-    "  --group-b: 6px;",
-    "  /* Section */",
-    "  --after-group: 7px;",
+    "  --single: 3px;",
     "  --scripted: 8px;",
+    "  --built-0: 1;",
     "  --transitioned: red;",
-    "  transition: --transitioned var(--read) linear;",
+    "  --icon-sm: 14px;",
+    "  transition: --transitioned var(--shared) linear;",
     "}",
-    "/* spring-easing:start (generated) */",
-    ":root { --duration-generated: 1ms; }",
-    "/* spring-easing:end */",
   ].join("\n");
   const sources = [
-    { name: "src/a.css", text: ".a { width: var(--chained); }" },
-    { name: "src/a.ts", text: 'root.style.setProperty("--scripted", "1");' },
+    { name: "src/a.css", text: ".a { width: var(--chained); height: var(--single); color: var(--transitioned); }" },
+    { name: "src/b.css", text: ".b { width: var(--chained); }" },
+    { name: "src/a.ts", text: 'root.style.setProperty("--scripted", "1"); read(`--built-${index}`); size(ICON.sm);' },
+    { name: "src/b.ts", text: 'size(ICON.sm); el.style.setProperty("--scripted", "2"); read(`--built-${i}`);' },
+    // The primitive gallery only shows tokens and never counts as a reader.
+    { name: "src/test/gallery.css", text: ".g { width: var(--single); height: var(--orphan); }" },
   ];
-  const usage = tokenUsage(tokensCss, sources);
-  assert.equal(usage.declared, 10);
-  assert.deepEqual(usage.unused.map(({ name }) => name).sort(), ["--after-group", "--after-trailing", "--orphan"]);
-  assert.deepEqual(usage.unused.find(({ name }) => name === "--orphan").line, 4);
-  assert.deepEqual(usage.reserved.sort(), ["--group-a", "--group-b", "--trailing"]);
-  assert.deepEqual(usage.reservedButRead, []);
-  // A reserved token that gains a reader is reported (not failed), so the package that reads it need not edit tokens.css.
-  assert.deepEqual(tokenUsage(tokensCss, [...sources, { name: "src/b.css", text: ".b { gap: var(--group-a); }" }]).reservedButRead,
-    ["--group-a (read in src/b.css)"]);
+  const usage = tokenConsumers(tokensCss, sources);
+  assert.equal(usage.declared, 8);
+  // --shared is read by tokens.css's own transition and, through --chained, by a.css and b.css.
+  assert.deepEqual(usage.thin.map(({ name, files }) => [name, files]).sort(), [
+    ["--orphan", []],
+    ["--single", ["src/a.css"]],
+  ]);
+  assert.equal(usage.thin.find(({ name }) => name === "--orphan").line, 4);
+  // A mirrored token counts its TypeScript table's readers.
+  assert.ok(mirroredTokenReaders().get("--icon-sm").test("size(ICON.sm)"));
+  assert.ok(!mirroredTokenReaders().get("--icon-stroke").test("ICON_STROKE_SMALL"));
 });
 
-test("the repository keeps one declaration per token, no dead fallbacks and no unread tokens (DL-01)", () => {
+test("the repository keeps one declaration per token, no dead fallbacks and no single-reader tokens (R12)", () => {
   const result = inspectDesign(fileURLToPath(new URL("../../", import.meta.url)));
-  for (const rule of ["R20", "R21", "R22"]) assert.deepEqual(ruleErrors(result, rule), [], rule);
+  for (const rule of ["R20", "R21", "R23"]) assert.deepEqual(ruleErrors(result, rule), [], rule);
   assert.ok(result.tokens.declared > 200);
-  // The pre-seeded tokens for later packages are reserved, not deleted.
-  for (const name of ["--weight-medium", "--lh-prose", "--mark-sm", "--glyph-lg", "--lattice-pitch-snap", "--glass-rim-inner", "--glass-blur-bar"])
-    assert.ok(result.tokens.reserved.includes(name), name);
+  assert.deepEqual(result.tokens.thin, []);
 });

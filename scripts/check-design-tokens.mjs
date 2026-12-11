@@ -2,6 +2,7 @@ import { parse } from "postcss";
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { resolve, relative, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { SPRING_TOKEN_SOURCES, TIMING_TOKEN_SOURCES, WORLD_EASE_TOKEN } from "./generate-spring-easing.mjs";
 
 // These surfaces inherit a changing host curve. A new independent radius must
 // use a token; adding another inheritance exception requires explicit review.
@@ -17,15 +18,14 @@ const spacingScale = new Map(Object.entries({
   "--space-5": "24px", "--space-6": "32px", "--space-7": "48px", "--space-8": "64px",
 }));
 const spacingValues = new Set([0, 2, 4, 8, 12, 16, 24, 32, 48, 64]);
-// R1: the full panel curve scale. --radius-window-control is a documented
-// concentric exception (md - space-1) and is checked separately.
+// R1: the full panel curve scale.
 const panelCurves = new Map([
   ["--radius-sm", "6px"], ["--radius-md", "12px"], ["--radius-lg", "16px"],
-  ["--radius-xl", "20px"], ["--radius-pill", "999px"],
+  ["--radius-pill", "999px"],
 ]);
 // R8: the window chrome keeps its documented R2-05 geometry. WP-11 moved the
 // window control height to the shared sm control step.
-const windowControlGeometry = new Map([["min-height", "var(--control-sm)"], ["border-radius", "var(--radius-window-control)"]]);
+const windowControlGeometry = new Map([["min-height", "var(--control-sm)"], ["border-radius", "var(--radius-pill)"]]);
 // R15: stage-1 aliases and directly retired one-off names. The block is gone,
 // so any remaining reference is a migration leak.
 const legacyTokens = new Set([
@@ -58,7 +58,7 @@ const cssNamedColors = new Set((
   "teal thistle tomato turquoise violet wheat white whitesmoke yellow yellowgreen"
 ).split(" "));
 const runtimeMotionVariables = new Set([
-  "--section-duration", "--vx-drill-content-duration", "--background-drift-duration",
+  "--section-duration", "--vx-drill-content-duration",
 ]);
 const motionEasingFunctions = /^(?:linear|ease|ease-in|ease-out|ease-in-out|step-start|step-end|steps\([^)]*\)|cubic-bezier\([^)]*\))$/i;
 
@@ -467,55 +467,77 @@ export function definedTokenFallbacks(text, defined) {
     if (defined.has(match[1])) found.push({ name: match[1], line: text.slice(0, match.index).split("\n").length });
   return found;
 }
-// R22 (DL-01): every token tokens.css declares is read somewhere (a stylesheet,
-// a script or the setup app), or carries an @reserved marker that names the
-// package that will read it. A marker comment on its own line covers the
-// declarations after it up to the next comment; a marker at the end of a
-// declaration's line covers that declaration. Tokens generated from MOTION
-// mirror the motion table and need no reader.
-export function reservedTokenNames(sheet) {
-  const reserved = new Set();
-  sheet.walkRules(rule => {
-    let covering = false, previous = null;
-    for (const node of rule.nodes ?? []) {
-      if (node.type === "comment") {
-        const marked = /@reserved\b/.test(node.text);
-        const trailing = previous?.type === "decl" && previous.source?.end?.line === node.source?.start?.line;
-        if (trailing) { if (marked) reserved.add(previous.prop); }
-        else covering = marked;
-      } else if (node.type === "decl" && covering && node.prop.startsWith("--")) reserved.add(node.prop);
-      previous = node;
+// R23 (R12): a token is a shared design decision, so at least two files read it
+// (a stylesheet, a script, tokens.css's own base rules, or the setup app). A
+// token composed into another token is read wherever that token is read. A
+// token mirrored by a TypeScript table also counts that table's readers: the
+// MOTION values the generator writes (read through their MOTION path) and the
+// icon steps (read through ICON.<step>, ICON_STROKE and ICON_STROKE_SMALL) and the
+// lattice outset (LATTICE_CONTOUR_OUTSET_PX). A
+// script that builds a token name from a prefix reads every token with it. The
+// primitive gallery under src/test/ only shows the tokens, so it does not count.
+// A value only one place uses belongs on a shared step, not in its own token.
+const MIRROR_TABLES = new Set(["src/design/motion.ts", "src/design/icons.ts", "src/visual/lattice/grammar.ts"]);
+export function mirroredTokenReaders() {
+  const motionPath = path => path.length === 1 ? `MOTION.${path[0]}` : path.join(".");
+  const mirrors = new Map();
+  for (const { token, path } of TIMING_TOKEN_SOURCES) mirrors.set(`--${token}`, motionPath(path));
+  for (const { token, path } of SPRING_TOKEN_SOURCES) {
+    mirrors.set(`--duration-spring-${token}`, motionPath(path));
+    mirrors.set(`--ease-spring-${token}`, motionPath(path));
+  }
+  mirrors.set(`--${WORLD_EASE_TOKEN}`, "world.settleRate");
+  for (const step of ["xs", "sm", "md", "lg", "xl"]) mirrors.set(`--icon-${step}`, `ICON.${step}`);
+  mirrors.set("--icon-stroke", "ICON_STROKE");
+  mirrors.set("--icon-stroke-small", "ICON_STROKE_SMALL");
+  mirrors.set("--lattice-outset", "LATTICE_CONTOUR_OUTSET_PX");
+  const escape = text => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new Map([...mirrors].map(([token, reader]) => [token, new RegExp(`(?<![\\w$])${escape(reader)}(?![\\w])`)]));
+}
+export function tokenConsumers(tokensCss, sources) {
+  const sheet = parse(tokensCss, { from: "src/design/tokens.css" });
+  const declared = new Map(), composedInto = new Map(), direct = new Map();
+  const add = (map, key, value) => { if (!map.has(key)) map.set(key, new Set()); map.get(key).add(value); };
+  sheet.walkDecls(declaration => {
+    if (declaration.prop.startsWith("--") && !declared.has(declaration.prop))
+      declared.set(declaration.prop, declaration.source?.start?.line ?? 0);
+  });
+  sheet.walkDecls(declaration => {
+    // A registered property also transitions by name: `transition: --accent var(--duration-slow) ...`.
+    for (const name of new Set([...declaration.value.matchAll(/--[\w-]+/g)].map(match => match[0]))) {
+      if (!declared.has(name) || name === declaration.prop) continue;
+      if (declared.has(declaration.prop)) add(composedInto, name, declaration.prop);
+      else add(direct, name, "src/design/tokens.css");
     }
   });
-  return reserved;
-}
-export function tokenUsage(tokensCss, sources) {
-  const sheet = parse(tokensCss, { from: "src/design/tokens.css" });
-  let generatedFrom = Infinity, generatedTo = -Infinity;
-  sheet.walkComments(comment => {
-    if (comment.text.includes("spring-easing:start")) generatedFrom = comment.source.start.line;
-    if (comment.text.includes("spring-easing:end")) generatedTo = comment.source.start.line;
-  });
-  const declared = new Map(), reads = new Map();
-  const read = (name, where) => { if (!reads.has(name)) reads.set(name, new Set()); reads.get(name).add(where); };
-  sheet.walkDecls(declaration => {
-    const line = declaration.source?.start?.line ?? 0;
-    if (declaration.prop.startsWith("--") && !(line > generatedFrom && line < generatedTo) && !declared.has(declaration.prop))
-      declared.set(declaration.prop, line);
-    for (const name of variableReferences(declaration.value)) read(name, "src/design/tokens.css");
-    // A registered property transitions by name: `transition: --accent var(--duration-slow) ...`.
-    if (declaration.prop.startsWith("transition")) for (const match of declaration.value.matchAll(/--[\w-]+/g)) read(match[0], "src/design/tokens.css");
-  });
-  for (const { name: file, text } of sources) for (const match of text.matchAll(/--[\w-]+/g)) read(match[0], file);
-  const reserved = reservedTokenNames(sheet);
-  const unused = [], reservedTokens = [], reservedButRead = [];
-  for (const [name, line] of declared) {
-    if (reserved.has(name)) {
-      reservedTokens.push(name);
-      if (reads.has(name)) reservedButRead.push(`${name} (read in ${[...reads.get(name)].join(", ")})`);
-    } else if (!reads.has(name)) unused.push({ name, line });
+  const readers = sources.filter(({ name }) => !name.startsWith("src/test/"));
+  for (const { name, text } of readers)
+    for (const match of text.matchAll(/--[\w-]+/g)) if (declared.has(match[0])) add(direct, match[0], name);
+  // A script that builds the name, `--ambient-peak-${index}`, reads every token with that prefix.
+  for (const { name, text } of readers)
+    for (const match of text.matchAll(/--([\w-]+-)\$\{/g))
+      for (const token of declared.keys()) if (token.startsWith(`--${match[1]}`)) add(direct, token, name);
+  for (const [token, reader] of mirroredTokenReaders()) {
+    if (!declared.has(token)) continue;
+    for (const { name, text } of readers) if (!MIRROR_TABLES.has(name) && reader.test(text)) add(direct, token, name);
   }
-  return { declared: declared.size, unused, reserved: reservedTokens, reservedButRead };
+  const resolved = new Map();
+  const consumersOf = (token, path = new Set()) => {
+    if (resolved.has(token)) return resolved.get(token);
+    if (path.has(token)) return new Set();
+    path.add(token);
+    const found = new Set(direct.get(token) ?? []);
+    for (const parent of composedInto.get(token) ?? []) for (const file of consumersOf(parent, path)) found.add(file);
+    path.delete(token);
+    resolved.set(token, found);
+    return found;
+  };
+  const thin = [];
+  for (const [name, line] of declared) {
+    const files = [...consumersOf(name)].sort();
+    if (files.length < 2) thin.push({ name, line, files });
+  }
+  return { declared: declared.size, thin };
 }
 
 export function inspectStylesheet(css, filename, { definedTokens } = {}) {
@@ -544,8 +566,6 @@ export function inspectStylesheet(css, filename, { definedTokens } = {}) {
       errors.push(`${label}: ${declaration.prop} must retain its scale value ${spacingScale.get(declaration.prop)}`);
     if (panelCurves.has(declaration.prop) && declaration.value !== panelCurves.get(declaration.prop))
       errors.push(`${label}: ${declaration.prop} must resolve to ${panelCurves.get(declaration.prop)}`);
-    if (declaration.prop === "--radius-window-control" && declaration.value !== "8px")
-      errors.push(`${label}: --radius-window-control must retain the R2-05 window-control radius 8px`);
     for (const name of names) if (legacyTokens.has(name))
       errors.push(`${label}: retired token is still referenced (${name})`);
     if (legacyTokens.has(declaration.prop))
@@ -694,9 +714,10 @@ export function inspectDesign(root) {
   let setupFiles = [];
   try { setupFiles = collect(join(root, "setup/src")); } catch { /* no setup app in this tree */ }
   for (const file of setupFiles) sources.push({ name: relative(root, file).replaceAll("\\", "/"), text: readFileSync(file, "utf8") });
-  const tokens = tokenUsage(tokensCss, sources);
-  for (const { name, line } of tokens.unused)
-    errors.push(`src/design/tokens.css:${line}: ${name} is declared but nothing reads it; delete it or mark it /* @reserved: <package> */ (R22)`);
+  const tokens = tokenConsumers(tokensCss, sources);
+  for (const { name, line, files } of tokens.thin)
+    errors.push(`src/design/tokens.css:${line}: ${name} is read by ${files.length ? `only ${files[0]}` : "nothing"}; `
+      + "put the value on a shared step or give the token a second reader (R23)");
   const library = {};
   for (const name of ["library-grid.css", "instance-detail.css"]) {
     const filename = `src/features/library/${name}`;
@@ -727,14 +748,9 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     for (const entries of Object.values(result.motionOverrides)) for (const entry of entries) console.log(`  motion-tier override: ${entry}`);
   if (process.argv.includes("--report-font-size"))
     for (const entries of Object.values(result.unpairedFontSizes)) for (const entry of entries) console.log(`  font-size without line height: ${entry}`);
-  if (process.argv.includes("--report-tokens")) {
-    for (const name of result.tokens.reserved) console.log(`  reserved token: ${name}`);
-    for (const entry of result.tokens.reservedButRead) console.log(`  reserved token already read (drop its @reserved marker): ${entry}`);
-  }
   if (result.errors.length) { console.error(result.errors.join("\n")); process.exitCode = 1; }
   else console.log(`Design tokens passed: ${Object.keys(result.files).length} stylesheets, ${result.spacingPixels} spacing pixel literals; `
-    + `tokens: ${result.tokens.declared} declared, every one read or reserved (${result.tokens.reserved.length} @reserved for later packages, `
-    + `${result.tokens.reservedButRead.length} of them already read; --report-tokens lists them); `
+    + `tokens: ${result.tokens.declared} declared, every one read by at least two files; `
     + `motion-tier report: ${reportTotal(result.motionOverrides)} override blocks in ${Object.keys(result.motionOverrides).length} stylesheets still duplicate data-motion-tier `
     + `(baseline, migrate in DL-08; --report-motion lists them); font-size report: ${reportTotal(result.unpairedFontSizes)} rules in `
     + `${Object.keys(result.unpairedFontSizes).length} stylesheets set font-size without a line height (baseline, migrate in DL-08; --report-font-size lists them).`);

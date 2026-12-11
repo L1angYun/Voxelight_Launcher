@@ -22,6 +22,29 @@ export interface GlassLevelSpec {
 /** Small lenses (<= 40,000 CSS px^2) keep the 3-channel RGB dispersion chain. */
 export const SMALL_LENS_MAX_AREA_PX2 = 40000;
 
+/**
+ * Base lens material. scripts/generate-glass-levels.mjs writes refraction,
+ * frost and dispersion into glass.css as --vx-lens-*; the curvature maps read
+ * the same object, so CSS and the maps never drift apart.
+ */
+export const lensMaterial = {
+  refraction: 0.9,
+  frost: 0.24,
+  dispersion: 1.15,
+  elasticity: 0.7,
+} as const;
+
+/**
+ * The top bar lens refracts the destination labels under it while it is
+ * pressed, dragged or travelling: the middle magnifies, a rim band half the
+ * lens edge width squeezes, and the lens's own frost softens what it bends.
+ * At rest the strength is 0 and the labels render exactly as without the lens.
+ */
+export const labelLensMagnification = 1.14;
+
+/** The lens frost is a blur of frost × this many CSS px (lens.blur below). */
+export const LENS_FROST_BLUR_PX = 1.875;
+
 export const lens: GlassLevelSpec = {
   name: "lens",
   elevation: "E2",

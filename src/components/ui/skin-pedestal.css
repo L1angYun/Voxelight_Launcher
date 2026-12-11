@@ -47,7 +47,7 @@
     fill: none;
     stroke: currentColor;
     stroke-width: 1;
-    opacity: var(--opacity-empty-shade);
+    opacity: var(--opacity-faint);
   }
 
   .vx-skin-pedestal__dial {

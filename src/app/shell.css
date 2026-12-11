@@ -36,7 +36,7 @@ input, textarea, [contenteditable="true"] { user-select: text; }
 }
 
 /* The shared scene remains visible across pages; content manages local contrast. */
-.vx-skip-link { position: fixed; top: var(--space-3); left: var(--space-3); z-index: var(--z-skip-link); padding: var(--space-2) var(--space-4); border-radius: var(--radius-md); background: var(--surface-overlay); color: var(--text-primary); font: var(--type-button); box-shadow: var(--shadow-3), var(--focus-halo-active, var(--shadow-none)); transform: translateY(-160%); }
+.vx-skip-link { position: fixed; top: var(--space-3); left: var(--space-3); z-index: var(--z-top); padding: var(--space-2) var(--space-4); border-radius: var(--radius-md); background: var(--surface-overlay); color: var(--text-primary); font: var(--type-button); box-shadow: var(--shadow-3), var(--focus-halo-active, var(--shadow-none)); transform: translateY(-160%); }
 .vx-skip-link:focus { transform: none; }
 
 .vx-window-chrome {
@@ -55,9 +55,9 @@ input, textarea, [contenteditable="true"] { user-select: text; }
   gap: var(--space-3);
   block-size: 58px;
   padding: var(--space-1) var(--space-2) var(--space-1) var(--space-4);
-  border: 1px solid var(--chrome-bar-border);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
-  background: var(--chrome-bar-bg);
+  background: var(--glass-sheen);
   box-shadow: var(--glass-edge);
 }
 .vx-window-chrome__bar:is([data-bar-material="light"], [data-bar-material="frosted"]) {
@@ -248,7 +248,7 @@ input, textarea, [contenteditable="true"] { user-select: text; }
 .vx-floating-nav[data-motion-settled="false"] .vx-floating-nav__item.is-active { background-color: transparent; }
 
 .vx-window-chrome__controls { display: flex; align-items: center; justify-content: flex-end; gap: var(--space-1); }
-.vx-window-chrome__controls .vx-button { border: 0; border-radius: var(--radius-window-control); color: var(--text-secondary); }
+.vx-window-chrome__controls .vx-button { border: 0; border-radius: var(--radius-pill); color: var(--text-secondary); }
 .vx-app-main { position: absolute; inset: var(--shell-height) 0 0; z-index: 1; isolation: isolate; min-height: 0; overflow-x: hidden; overflow-y: auto; scrollbar-gutter: stable; scroll-padding-top: var(--space-4); scroll-padding-bottom: var(--space-5); }
 /* WP-FX4: as the reading plane scrolls under the floating chrome, its top
    edge fades into the page. It has no hairline: a dotted rule under the bar
@@ -337,7 +337,7 @@ input, textarea, [contenteditable="true"] { user-select: text; }
   .vx-window-chrome[data-expanded-labels] .vx-window-chrome__brand span { display: none; }
   .vx-window-chrome[data-expanded-labels] .vx-floating-nav__item { padding-inline: var(--space-2); }
 }
-.vx-app-body:has(> .world-scene[data-world-material="solid"]) .vx-window-chrome__bar, [data-effects="lite"] .vx-window-chrome__bar { background: var(--surface-bar); }
+.vx-app-body:has(> .world-scene[data-world-material="solid"]) .vx-window-chrome__bar, [data-effects="lite"] .vx-window-chrome__bar { background: var(--surface-frosted); }
 .vx-app-body[data-scenic="true"] > .vx-window-chrome,
 .vx-app-body[data-scenic="true"] > .vx-app-main {
   opacity: 0;

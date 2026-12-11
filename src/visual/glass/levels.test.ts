@@ -5,13 +5,16 @@ import { describe, expect, it } from "vitest";
 import {
   DEPRECATED_VARIANT_ALIASES,
   GLASS_LEVELS,
+  LENS_FROST_BLUR_PX,
   SMALL_LENS_MAX_AREA_PX2,
   bar,
   lens,
+  lensMaterial,
   menu,
   resolveGlassLevel,
   sheet,
 } from "./levels";
+import { lensMaterial as geometryLensMaterial } from "./geometry";
 interface GlassLevelsGenerator {
   readGlassLevels(sourceText: string, filename?: string): unknown;
   checkGlassLevels(css: string, parsed: unknown): string[];
@@ -91,5 +94,23 @@ describe("glass levels single source of truth", () => {
       const lightDecls = declarations(`[data-theme="light"] .vx-glass-surface--${name}`);
       expect(lightDecls["--vx-glass-tint"]).toBe(String(level.tint.light[0]));
     }
+  });
+
+  it("writes the lens material knobs once, from lensMaterial", () => {
+    const cssSource = readFileSync("src/visual/glass/glass.css", "utf8");
+    const root = parse(cssSource);
+    const knobs: Record<string, string[]> = {};
+    root.walkDecls(/^--vx-lens-(?:refraction|frost|dispersion)$/, (decl) => {
+      const rule = decl.parent as Rule;
+      if (!rule.selectors?.some((selector) => selector.trim() === ":root")) return;
+      (knobs[decl.prop] ??= []).push(decl.value);
+    });
+    expect(knobs).toEqual({
+      "--vx-lens-refraction": [String(lensMaterial.refraction)],
+      "--vx-lens-frost": [String(lensMaterial.frost)],
+      "--vx-lens-dispersion": [String(lensMaterial.dispersion)],
+    });
+    expect(geometryLensMaterial).toBe(lensMaterial);
+    expect(lens.blur).toBe(`calc(var(--vx-lens-frost) * ${LENS_FROST_BLUR_PX}px)`);
   });
 });

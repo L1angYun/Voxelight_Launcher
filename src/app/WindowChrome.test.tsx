@@ -144,15 +144,15 @@ describe("shell stylesheets", () => {
   }
 
   it("lifts the skip link above every overlay and drops the dead scene opacity", () => {
-    expect(declarations(shell, ".vx-skip-link")["z-index"]).toBe("var(--z-skip-link)");
+    expect(declarations(shell, ".vx-skip-link")["z-index"]).toBe("var(--z-top)");
     expect(declarations(shell, ".vx-app-body > .vx-global-scene.world-scene").opacity).toBeUndefined();
   });
 
-  it("keeps window controls on the shared sm geometry with the concentric window radius", () => {
+  it("keeps window controls on the shared sm geometry as bar pills (R2-05)", () => {
     const controls = declarations(shell, ".vx-window-chrome__controls .vx-button");
     expect(controls["min-height"]).toBeUndefined();
     expect(controls["min-width"]).toBeUndefined();
-    expect(controls["border-radius"]).toBe("var(--radius-window-control)");
+    expect(controls["border-radius"]).toBe("var(--radius-pill)");
     const close = declarations(shell, ".vx-window-chrome__controls .vx-button:last-child:hover", /hover: hover/);
     expect(close.background).toBe("var(--danger-fill)");
     expect(close.color).toBe("var(--text-on-danger)");

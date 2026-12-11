@@ -10,7 +10,6 @@
 //                          states, menus and popovers
 //   --radius-pill (999)    things you press: buttons, selects, nav items, chips,
 //                          segmented controls, hotbar slots, launch capsule
-//   --radius-window-control (8)  only the three window buttons
 // plus inherit, 0 and 50% for circles.
 //
 // A feature-local variable is accepted when every one of its definitions is a
@@ -30,7 +29,6 @@ const ROLE_VARS = new Set([
   "--radius-md",
   "--radius-lg",
   "--radius-pill",
-  "--radius-window-control",
 ]);
 // The glass level variable is the effect system's own radius channel; its
 // definitions (glass.css) are role values.
@@ -73,7 +71,6 @@ export const RADIUS_ALLOWLIST = [
 
 const RADIUS_PROP = /^border(?:-(?:top|bottom|start|end)-(?:left|right|start|end))?-radius$/;
 const CUSTOM_RADIUS_PROP = /^--[\w-]*radius$/;
-const WINDOW_CONTROL_SELECTOR = ".vx-window-chrome__controls";
 
 function normalize(value) {
   return value.replace(/\s+/g, " ").trim();
@@ -212,10 +209,6 @@ export function scanRadiusRoles(css, file = "src/features/demo.css", allowlist =
   const errors = [];
   for (const item of declarations) {
     const { file: name, selector, prop, value } = item;
-    if (readMatches(value).includes("--radius-window-control")
-      && !(name === "src/app/shell.css" && selector.includes(WINDOW_CONTROL_SELECTOR))) {
-      errors.push(`${name}:${item.line}: --radius-window-control is reserved for the window controls (${WINDOW_CONTROL_SELECTOR})`);
-    }
     const allowed = allowlist.filter(entry => matchesAllowlist(entry, item));
     if (allowed.length) {
       for (const entry of allowed) used.set(entry, (used.get(entry) ?? 0) + 1);
@@ -260,12 +253,12 @@ test("radiusValueIsRole accepts one role per role and the documented shapes", ()
   ]);
   for (const value of [
     "var(--radius-sm)", "var(--radius-md)", "var(--radius-lg)", "var(--radius-pill)",
-    "var(--radius-window-control)", "inherit", "0", "50%",
+    "inherit", "0", "50%",
     "var(--radius-lg) 0 0 0", "var(--radius-lg) var(--radius-lg) 0 0",
     "var(--vx-glass-radius, var(--radius-md))", "var(--menu-item-radius)", "var(--vx-choice-radius)",
   ]) assert.equal(radiusValueIsRole(value, definitions).ok, true, value);
   for (const value of [
-    "20px", "999px", "var(--radius-xl)", "calc(var(--radius-lg) - var(--space-1))",
+    "20px", "999px", "var(--radius-xl)", "var(--radius-window-control)", "calc(var(--radius-lg) - var(--space-1))",
     "var(--jelly-radius, 22px)", "var(--unknown-radius)", "12px 0 0 0",
   ]) assert.equal(radiusValueIsRole(value, definitions).ok, false, value);
 });
@@ -293,12 +286,12 @@ test("scanRadiusRoles reports role violations and honours the allowlist", () => 
   assert.equal(result.errors.filter(error => error.includes(".h ")).length, 1);
 });
 
-test("scanRadii refuses window-control outside the window chrome and inline borderRadius", () => {
+test("scanRadii refuses the retired window-control radius and inline borderRadius", () => {
   const sandbox = mkdtempSync(join(tmpdir(), "vx-radius-role-"));
   try {
     mkdirSync(join(sandbox, "src/app"), { recursive: true });
     mkdirSync(join(sandbox, "src/features/demo"), { recursive: true });
-    writeFileSync(join(sandbox, "src/app/shell.css"), "@layer features { .vx-window-chrome__controls .vx-button { border-radius: var(--radius-window-control); } }");
+    writeFileSync(join(sandbox, "src/app/shell.css"), "@layer features { .vx-window-chrome__controls .vx-button { border-radius: var(--radius-pill); } }");
     writeFileSync(join(sandbox, "src/features/demo/demo.css"), "@layer features { .demo { border-radius: var(--radius-window-control); } }");
     writeFileSync(join(sandbox, "src/features/demo/Demo.tsx"), "export const Demo = () => <div style={{ borderRadius: 8 }} />;");
     const result = scanRadii(sandbox, []);

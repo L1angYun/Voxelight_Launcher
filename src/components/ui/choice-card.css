@@ -129,12 +129,12 @@
 .vx-choice-card__dot {
   flex: none;
   align-self: center;
-  inline-size: var(--space-2);
-  block-size: var(--space-2);
+  inline-size: var(--mark-md);
+  block-size: var(--mark-md);
   margin-inline-start: auto;
   border-radius: var(--radius-pill);
   background: var(--accent-indicator);
-  box-shadow: var(--edge-accent-halo);
+  box-shadow: var(--shadow-accent-glow);
   opacity: 0;
   transform: scale(.4);
   transition: opacity var(--duration-fast) var(--ease-out), transform var(--duration-normal) var(--ease-out);

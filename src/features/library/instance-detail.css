@@ -205,7 +205,7 @@
   .vx-logs__no-match { margin: 0; color: var(--text-secondary); font: var(--type-control); }
   .vx-logs__advice { display: grid; gap: var(--space-2); margin: 0; padding-inline-start: var(--space-5); color: var(--text-secondary); font: var(--type-control); }
   /* Instance settings ---------------------------------------------------- */
-  .vx-settings-form { display: grid; gap: var(--space-6); max-inline-size: 820px; padding-block-end: var(--space-6); }
+  .vx-settings-form { display: grid; gap: var(--gap-section); max-inline-size: 820px; padding-block-end: var(--space-6); }
   .vx-inheritance { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-block-size: var(--vx-inherit-height); padding-inline: var(--space-3); border-radius: var(--radius-md); background: var(--fill-hover); color: var(--text-secondary); font: var(--type-meta); }
   .vx-inheritance .vx-button { margin-inline-start: auto; }
   .vx-settings-group { display: grid; gap: var(--space-3); min-width: 0; padding-block-start: var(--space-5); border-block-start: var(--rule); }

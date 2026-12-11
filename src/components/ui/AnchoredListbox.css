@@ -66,7 +66,7 @@
 }
 .vx-select__chevron, .vx-select__button > svg { color: var(--text-secondary); }
 .vx-anchored-popup {
-  --overlay-offset: var(--overlay-offset-menu);
+  --overlay-offset: var(--space-1);
   inset: auto;
   z-index: var(--z-popover);
   margin: 0;
@@ -78,7 +78,7 @@
   font-family: var(--font-ui);
   transition: display var(--duration-exit) var(--ease-exit) allow-discrete, overlay var(--duration-exit) var(--ease-exit) allow-discrete;
 }
-.vx-anchored-popup[data-placement="top"] { --overlay-offset: calc(-1 * var(--overlay-offset-menu)); }
+.vx-anchored-popup[data-placement="top"] { --overlay-offset: calc(-1 * var(--space-1)); }
 .vx-anchored-popup[data-present="true"] { transition-duration: var(--duration-fast); transition-timing-function: var(--ease-spring-enter); }
 .vx-anchored-popup[data-present="false"] { pointer-events: none; }
 .vx-anchored-popup::backdrop { background: transparent; pointer-events: none; }

@@ -37,7 +37,7 @@
   .vx-range__track::before {
     inline-size: var(--vx-range-at);
     background: linear-gradient(90deg,
-      color-mix(in oklab, var(--accent-indicator) 55%, transparent),
+      var(--accent-wash),
       var(--accent-indicator));
     box-shadow: var(--shadow-accent-glow);
   }
@@ -45,7 +45,7 @@
     inset-inline-start: calc(var(--vx-range-at) - var(--vx-range-thumb));
     inline-size: calc(var(--vx-range-thumb) * 2);
     inset-block: calc(var(--vx-range-thumb) / -2);
-    background: radial-gradient(closest-side, color-mix(in oklab, var(--accent-indicator) 30%, transparent), transparent);
+    background: radial-gradient(closest-side, var(--accent-wash), transparent);
     opacity: var(--opacity-decor-strong);
     transition: opacity var(--duration-fast) var(--ease-out);
   }

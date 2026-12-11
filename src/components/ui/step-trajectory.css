@@ -27,8 +27,8 @@
 
 .vx-step-trajectory__node {
   flex: 0 0 auto;
-  width: var(--space-2);
-  height: var(--space-2);
+  width: var(--mark-md);
+  height: var(--mark-md);
   box-sizing: border-box;
   border: var(--space-half) solid var(--text-tertiary);
   border-radius: 0;

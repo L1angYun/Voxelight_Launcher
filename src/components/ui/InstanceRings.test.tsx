@@ -276,14 +276,15 @@ describe("instance rings styles", () => {
     expect(declarations(".vx-instance-rings__track", "stroke")[0]).toBe("var(--lattice-dot-color)");
     const [arcStroke] = declarations(".vx-instance-rings__arc", "stroke");
     expect(arcStroke).toMatch(/color-mix\(\s*in oklab,\s*var\(--accent-indicator\) var\(--vx-ring-mix, 100%\),\s*var\(--text-tertiary\)\s*\)/);
+    // The arcs draw at the small icon stroke (1.25), heavier than the unlit track.
     const [trackWidth] = declarations(".vx-instance-rings__track", "stroke-width").map(Number);
-    const [arcWidth] = declarations(".vx-instance-rings__arc", "stroke-width").map(Number);
-    expect(arcWidth).toBeGreaterThan(trackWidth);
+    expect(declarations(".vx-instance-rings__arc", "stroke-width")).toEqual(["var(--icon-stroke-small)"]);
+    expect(1.25).toBeGreaterThan(trackWidth);
   });
 
-  it("draws the newest arc in 160 ms only while React marks the single draw", () => {
+  it("draws the newest arc on the normal step only while React marks the single draw", () => {
     const draw = '.vx-instance-rings[data-drawing="true"] .vx-instance-rings__arc[data-newest="true"]';
-    expect(declarations(draw, "animation")).toEqual(["vx-instance-rings-draw var(--duration-morph) var(--ease-out) backwards"]);
+    expect(declarations(draw, "animation")).toEqual(["vx-instance-rings-draw var(--duration-normal) var(--ease-out) backwards"]);
     expect(css).toMatch(/@keyframes vx-instance-rings-draw[\s\S]*?from\s*\{\s*stroke-dasharray:\s*0 100;\s*\}\s*to\s*\{\s*stroke-dasharray:\s*var\(--vx-ring-draw\);/);
     expect(declarations(".vx-instance-rings__arc", "stroke-dasharray")).toEqual(["var(--vx-ring-arc)"]);
     expect(css).not.toContain("data-animated");

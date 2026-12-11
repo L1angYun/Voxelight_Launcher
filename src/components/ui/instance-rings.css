@@ -34,7 +34,7 @@
       var(--accent-indicator) var(--vx-ring-mix, 100%),
       var(--text-tertiary)
     );
-    stroke-width: 1.25;
+    stroke-width: var(--icon-stroke-small);
     stroke-linecap: butt;
     stroke-dasharray: var(--vx-ring-arc);
   }
@@ -43,7 +43,7 @@
      `data-drawing` for that single run and clears it on `animationend`, so no
      later state change can restart the draw. */
   .vx-instance-rings[data-drawing="true"] .vx-instance-rings__arc[data-newest="true"] {
-    animation: vx-instance-rings-draw var(--duration-morph) var(--ease-out) backwards;
+    animation: vx-instance-rings-draw var(--duration-normal) var(--ease-out) backwards;
   }
 
   /* `--vx-ring-draw` is always a dash, so the draw interpolates even for a

@@ -15,8 +15,8 @@
     repeating-linear-gradient(
       90deg,
       transparent 0,
-      color-mix(in oklab, var(--glass-sheen-top) 40%, transparent) calc(var(--lattice-pitch-fine) / 2),
-      transparent var(--lattice-pitch-fine)
+      color-mix(in oklab, var(--glass-sheen-top) 40%, transparent) calc(var(--lattice-pitch-fine-snap) / 2),
+      transparent var(--lattice-pitch-fine-snap)
     ),
     linear-gradient(
       180deg,
@@ -32,8 +32,8 @@
     repeating-linear-gradient(
       90deg,
       transparent 0,
-      color-mix(in oklab, var(--glass-control-boundary) 9%, transparent) calc(var(--lattice-pitch-fine) / 2),
-      transparent var(--lattice-pitch-fine)
+      color-mix(in oklab, var(--glass-control-boundary) 9%, transparent) calc(var(--lattice-pitch-fine-snap) / 2),
+      transparent var(--lattice-pitch-fine-snap)
     ),
     linear-gradient(
       180deg,

@@ -13,11 +13,11 @@
 }
 
 .vx-empty-graphic__grid {
-  opacity: var(--opacity-empty-grid);
+  opacity: var(--opacity-decor-faint);
 }
 
 .vx-empty-graphic__lattice {
-  opacity: var(--opacity-empty-grid);
+  opacity: var(--opacity-decor-faint);
 }
 .vx-empty-graphic__lattice rect {
   width: var(--lattice-dot-size-snap);
@@ -26,7 +26,7 @@
 
 .vx-empty-graphic__fill {
   fill: currentColor;
-  opacity: var(--opacity-empty-shade);
+  opacity: var(--opacity-faint);
 }
 
 @keyframes vx-empty-draw {

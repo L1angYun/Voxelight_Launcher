@@ -91,7 +91,6 @@
   border-radius: 50%;
   background: radial-gradient(ellipse at 30% 52%, var(--scrim-strong), transparent 72%);
   filter: blur(var(--space-3));
-  opacity: calc(var(--home-scrim-opacity) * 1);
   pointer-events: none;
 }
 .vx-home__title-swap {
@@ -327,6 +326,7 @@
 .vx-launch-console__tint--track { background: var(--surface-control); }
 .vx-launch-console__tint--running {
   background: linear-gradient(var(--accent-soft), var(--accent-soft)), var(--home-capsule-running-backing);
+  box-shadow: var(--accent-edge);
 }
 .vx-launch-console__tint--legacy { background: var(--surface-card); }
 .vx-launch-console__tint--blocked { background: var(--fill-selected); }
@@ -338,7 +338,7 @@
   position: absolute;
   inset: 0;
   z-index: 1;
-  background: linear-gradient(90deg, var(--launch-fill-from), var(--launch-fill-to))
+  background: linear-gradient(90deg, var(--accent-soft), var(--accent-wash))
     0 0 / max(1px, calc(var(--launch-fill) * 100%)) 100% no-repeat;
   -webkit-mask-image: linear-gradient(90deg, #000 calc(var(--launch-fill) * 100% - min(var(--space-7), var(--launch-fill) * 50%)), transparent calc(var(--launch-fill) * 100% + var(--space-1)));
   mask-image: linear-gradient(90deg, #000 calc(var(--launch-fill) * 100% - min(var(--space-7), var(--launch-fill) * 50%)), transparent calc(var(--launch-fill) * 100% + var(--space-1)));
@@ -358,9 +358,9 @@
   z-index: 1;
   border-radius: var(--radius-pill);
   background:
-    linear-gradient(90deg, transparent 36%, var(--launch-sweep) 50%, transparent 64%)
+    linear-gradient(90deg, transparent 36%, var(--accent-wash) 50%, transparent 64%)
       0 0 / 300% 100% no-repeat,
-    var(--launch-field);
+    var(--accent-soft);
   -webkit-mask:
     var(--lattice-tile-fine) 0 0 / var(--lattice-pitch-fine-snap) var(--lattice-pitch-fine-snap) repeat,
     linear-gradient(90deg, #000 calc(var(--launch-fill) * 100% - min(var(--space-7), var(--launch-fill) * 50%)), transparent calc(var(--launch-fill) * 100%));
@@ -383,19 +383,19 @@
   inset-inline-start: calc(var(--launch-fill) * 100% - min(var(--space-7), var(--launch-fill) * 50%));
   z-index: 1;
   inline-size: var(--space-8);
-  background: radial-gradient(closest-side, var(--launch-bloom), transparent);
+  background: radial-gradient(closest-side, var(--accent-soft), transparent);
   pointer-events: none;
 }
 /* Starting: the field brightens and the light runs faster for the last beat. */
 .vx-launch-console__field[data-phase="starting"] {
-  background-color: var(--launch-field-starting);
+  background-color: var(--accent-wash);
   animation: vx-launch-sweep calc(var(--duration-slow) * 3) linear infinite;
 }
 /* An unknown total lights the whole field faintly and lets the light run
    through it, so a stalled or sizeless step still reads as working. */
 .vx-launch-console__field[data-phase="unknown"] {
   --launch-fill: 1;
-  background-color: var(--launch-field-unknown);
+  background-color: var(--accent-soft);
 }
 /* Ignition: the lit capsule gathers into a bead at its start, where the fill
    then grows from, instead of cutting to the dark track. */
@@ -824,7 +824,7 @@
   transition-property: opacity, transform, visibility;
   transition-duration: var(--duration-spring-enter), var(--duration-spring-enter), 0s;
   transition-timing-function: var(--ease-spring-enter), var(--ease-spring-enter), linear;
-  transition-delay: var(--delay-home-recent), var(--delay-home-recent), 0s;
+  transition-delay: var(--delay-stagger), var(--delay-stagger), 0s;
 }
 :root[data-world-intro-mode="replay"]:is([data-world-intro-stage="pending"], [data-world-intro-stage="word"], [data-world-intro-stage="world"]) .vx-home__character-panel {
   opacity: 0;

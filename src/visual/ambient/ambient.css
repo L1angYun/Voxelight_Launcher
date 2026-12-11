@@ -36,7 +36,7 @@
 }
 
 .vx-app-body[data-quiet-mode] > .vx-ambient {
-  opacity: calc(var(--ambient-opacity) * var(--ambient-quiet-opacity));
+  opacity: calc(var(--ambient-opacity) * var(--opacity-decor));
 }
 
 /* The sky is the world's ambient light, so the game's quiet change rides the
@@ -53,15 +53,14 @@
 }
 
 /* A 64×64 display-resolution blue-noise tile (void-and-cluster, 50% coverage).
-   The element opacity divides the 2% grain token down to roughly one 8-bit
-   level peak to peak: the tile dithers the baked gradient without reading as
+   The element opacity is one 8-bit level (1/255) peak to peak: the tile dithers the baked gradient without reading as
    texture and without the old 8 px screen-door pattern. */
 .vx-ambient::before {
   content: "";
   position: absolute;
   inset: 0;
   pointer-events: none;
-  opacity: calc(var(--ambient-grain-opacity) / 5);
+  opacity: calc(1 / 255);
   background-image: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAADvElEQVR42rWb2W7kQAwD+f8/rTwsNshhu6soJ8AgHh/tnrYoUZScmcn8+/v/f758z4/vZvt07Gk/ue7rHHOY/915uTrpagK5GfB0I3L+3XX02NU8T4ubqwUYuBjzcHOy3yz6yGNmfD2YMf2rBZ3FdiAE9GJQ0yLn5sEUR4xtIDbAgh8X9WnVAp/Ao5OBfoGaeaRVPvmTTx9gzJ0uToT5/hUE0LZ5Iu05I56ssYwAL3900gE3IDeioSvQiow/mMP3p0U/Yrd9UiNg0oRSYpkIminCFoHAAAicHFskBJ7mcmt1lpQQD58FI9z4ALIfe1E6uQH8npgwwfGIaEOsKldOcOuE3qbMljBZKn7E/OmpUrMn14309DQEDskFQpmTMHs7qfZHBdLl3GWDlNRY1hXJHG0uMIX5/5ojic8GBg11tZ48Yo5HymxEiI0qFMELaLrdwvbbeVl4fhOrW+swsf8EkctFJDGdxF4yMaNBmDCI5a+r+1ITMuGKOrqtIrTNXHMXBWimloVlTJE92qwT8ZtAcmHz7xGkiPKBESFw6CIF5tFvmT9NVRt2R1TtoyZoc/zIm2/qAJvs8tayInNv46gin4ghYym2j3qAtQibfdFU2OqMU0SVeVqAt3Q6yt5sfpCynjF36bAZgDK8NxykVYUqtWjj2Sk+LWszFkUgEFoXsJNs9QJi/jZFrws7ET/MHiN1xEYLoHVKBCXKs63UlOK4LXFZiwl1gm2xI4V/GKn4WkigMDgy+9t8tqwyUlU67qMhp0lJadij92qs5did0jQ40WtoSWwKv0AV5KN1keSEKr0pGWJTFzAQe1wM6/BS4nfKZqmm9qCqTKa6uglFTfnLkiYrvX9jgsartpVeywcoBExYfewRmsK8mlhsulDaeeF8IAUXaJTZtrOrCY1Uck9bAWr6dUZ4+XnZ/EOLo28UQ9rGa5PyzkKPjK2cNInQSFq8jfO0sfo2DKakxCaJeo26iq5wJMMR9mTxm5dp9EYkOY5rOiwaKazV9O17DFSOyx0EiL5vuz3nhYiSQrMwITlmIMO5t03QjchJ5Lc/g4Ate21Y3VsJl4aAwVlby297EwyJmqsosMJR2UPUyOKm4wTBOhIKm6KI6R6vKr0CCo+yeMO6RmB8Cq0/Bb7Rg6ACBUlI3lJvbCSaUtqvKi8kmmw9+0jL2tDttI3IjWLTLrp5rUen9o3XniIhGSmZTZnuGshdFkdJkcK+EGlMuG2XbVlrKLtqK7bbim8TFdS7xc37OFN63Ahf0tBf4kB/jfkBZDDLOqCuYdEAAAAASUVORK5CYII=");
   background-size: 64px 64px;
   image-rendering: pixelated;
@@ -96,10 +95,8 @@
 
 /* Lite static field (DL-03): one eased six-stop falloff per field, no 72 px
    blur raster. The stops are the plan's 0:1, 32%:.72, 62%:.26, 85%:.06,
-   100%:0 curve, interpolated in OKLab by color-mix. The former
-   --ambient-static-blur token is deliberately no longer applied here; the
-   gradient itself is the falloff, so a theme change does not rasterise a
-   72 px blur. */
+   100%:0 curve, interpolated in OKLab by color-mix. The gradient itself is
+   the falloff, so a theme change does not rasterise a blur. */
 .vx-ambient__static {
   position: absolute;
   inset: 0;
@@ -162,7 +159,7 @@
   z-index: 0;
   pointer-events: none;
   mix-blend-mode: screen;
-  opacity: calc(var(--ambient-overlay-opacity) * var(--ambient-intensity));
+  opacity: calc(var(--opacity-decor) * var(--ambient-intensity));
   background:
     radial-gradient(ellipse 66% 58% at 24% 26%, color-mix(in srgb, var(--ambient-color-0) 44%, transparent), transparent 74%),
     radial-gradient(ellipse 56% 50% at 76% 72%, color-mix(in srgb, var(--ambient-color-1) 34%, transparent), transparent 74%);
