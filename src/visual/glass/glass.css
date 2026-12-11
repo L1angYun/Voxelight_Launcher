@@ -141,6 +141,11 @@
 }
 [data-theme="light"] .vx-glass-surface--sheet { --vx-glass-tint: 0.58; }
 /* glass-levels:end */
+/* Deep light glass (A/B): a control lifts off the world too (the floating
+   levels lift through the deeper --shadow-3..5 of that look). */
+[data-theme="light"][data-light-glass="deep"] :is(.vx-glass-surface--lens, .vx-glass-surface--control, .vx-glass-surface--nav) {
+  --vx-lens-shadow: var(--shadow-2);
+}
 
 .vx-glass-surface:is([data-glass-variant="lens"], [data-glass-variant="control"], [data-glass-variant="nav"]) {
   border-color: transparent;

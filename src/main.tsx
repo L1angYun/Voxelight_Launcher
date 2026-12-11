@@ -9,6 +9,7 @@ import './design/controls.css';
 import './design/states.css';
 import './design/arrive.css';
 import './design/overlays.css';
+import './design/panel-material.css';
 import { App } from './app/App';
 
 const PrimitiveGallery = import.meta.env.DEV

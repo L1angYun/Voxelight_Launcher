@@ -1,4 +1,5 @@
 import { OVERLAY_MATERIAL } from "./overlayMaterial";
+import { LIGHT_GLASS, PANEL_MATERIAL } from "./lookMaterial";
 import {
   createContext,
   useCallback,
@@ -241,6 +242,8 @@ export function AppearanceProvider({
     // resolved against the real config is worth remembering.
     if (bootstrapped && resolved) persistResolvedTheme(resolvedTheme);
     setData("overlayMaterial", OVERLAY_MATERIAL);
+    setData("lightGlass", LIGHT_GLASS);
+    setData("panelMaterial", PANEL_MATERIAL);
     setData("effects", config.effects);
     setData("reducedMotion", String(reducedMotion));
     setData("reducedTransparency", String(reducedTransparency));

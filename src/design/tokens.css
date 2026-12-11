@@ -400,6 +400,26 @@
   --glass-edge: inset 0 1px 0 rgb(255 255 255 / .90);
   --lattice-dot-macro: rgb(36 37 34 / 12%);
 }
+/* Light glass "deep" (data-light-glass, A/B): white glass on the paper world
+   is read by its dark edge, its shading and its contact shadow, not by more
+   white. The edge shade and the lower rim deepen, saturation lifts the colour
+   behind, and a two-layer shadow lifts each pane off the world. */
+[data-theme="light"][data-light-glass="deep"] {
+  --glass-saturate: 1.9;
+  /* The body falls from lit white at the top left into a faint shade at the
+     bottom right, as the dark glass does, and its lower edge thickens. */
+  --glass-sheen-top: rgb(255 255 255 / .62);
+  --glass-sheen-bottom: rgb(50 45 36 / .09);
+  --glass-specular: .82;
+  --glass-edge-shade: rgb(50 45 36 / .26);
+  --glass-rim-outer: rgb(50 45 36 / .24);
+  --glass-rim-inner: inset 0 1px 0 rgb(255 255 255 / .95), inset 0 -1px 0 rgb(50 45 36 / .16), inset 0 -14px 24px -18px rgb(50 45 36 / .16);
+  --glass-rim-highlight: inset 0 1px 0 rgb(255 255 255 / .95), inset 0 -1px 0 rgb(36 37 34 / .16);
+  /* The elevation shadows of everything that floats above the world. */
+  --shadow-3: 0 1px 3px rgb(50 45 36 / .12), 0 16px 36px -10px rgb(50 45 36 / .28);
+  --shadow-4: 0 2px 6px rgb(50 45 36 / .12), 0 24px 52px -12px rgb(50 45 36 / .30);
+  --shadow-5: 0 4px 10px rgb(50 45 36 / .12), 0 36px 80px -18px rgb(50 45 36 / .34);
+}
 
 @media (max-width: 1179px) {
   :root { --page-gutter: var(--space-5); --inset-card: var(--space-3); }
