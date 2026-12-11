@@ -246,14 +246,22 @@ describe("CardGlow", () => {
     });
   });
 
-  it("keeps the near-field at the shared card pitch and safe contrast ceilings", () => {
+  it("lights the frame and washes the row without any pattern behind the text", () => {
     const css = readFileSync("src/components/ui/card-glow.css", "utf8");
-    expect(css).toMatch(/background-size:\s*var\(--lattice-pitch-card\) var\(--lattice-pitch-card\)/);
-    expect(css).toMatch(/112px circle at var\(--vx-card-glow-x/);
-    expect(css).toMatch(/--opacity-card-glow:\s*\.28/);
-    expect(css).toMatch(/--opacity-card-glow:\s*\.14/);
-    expect(css).toMatch(/radial-gradient\(circle, var\(--accent-ink\)/);
-    expect(css).toMatch(/radial-gradient\(circle, var\(--text-primary\)/);
+    // No texture: a repeating dot field behind body text cost reading (owner, 2026-12-11).
+    expect(css).not.toMatch(/background-size|lattice-pitch|repeating-/);
+    expect(css).toMatch(/240px circle at var\(--vx-card-glow-x/);
+    expect(css).toMatch(/color-mix\(in oklab, var\(--accent-soft\) 55%, transparent\)/);
+    // The ring runs on the hover frame's outline band, lit in the accent ink.
+    expect(css).toMatch(/--card-glow-reach:\s*calc\(var\(--lattice-host-border, 1px\) \+ var\(--lattice-outset\) \+ 1px\)/);
+    expect(css).toMatch(/\.vx-card-glow::after\s*\{[^}]*inset:\s*calc\(-1 \* var\(--card-glow-reach\)\)/);
+    expect(css).toMatch(/var\(--accent-ink\),\s*transparent 78%/);
+    expect(css).toMatch(/mask-composite:\s*xor/);
+    // The ring's radius is the outline's outer curve, which equals the 16 step.
+    const tokens = readFileSync("src/design/tokens.css", "utf8");
+    const px = (name: string) => Number(tokens.match(new RegExp(`${name}:\\s*(\\d+)px;`))![1]);
+    expect(px("--radius-md") + px("--lattice-outset") + 1).toBe(px("--radius-lg"));
+    expect(css).toMatch(/\.vx-card-glow::after\s*\{[^}]*border-radius:\s*var\(--radius-lg\)/);
     expect(css).toMatch(/\*:not\(\.vx-card-glow\):not\(\.vx-lattice-frame\)[^{]*\{[^}]*z-index:\s*1/);
     expect(css).not.toContain('data-motion="static"');
     for (const state of [

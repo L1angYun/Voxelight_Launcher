@@ -1,55 +1,61 @@
-/* FX10: an 8 px pointer-proximity dot lattice that lives on the card's own
-   child layer. The list container owns the single delegated listener; this
-   sheet only paints the near-field field and keeps it out of the reading text. */
+/* Pointer light for cards. The list container owns the single delegated
+   listener; this sheet paints two things, and neither has a pattern: a
+   texture behind body text costs reading, a smooth tint does not.
+   - the hover frame catches the light: an accent ring on the frame's own
+     outline band, brightest where the pointer is;
+   - a faint accent wash under the row, smooth and low enough that the text
+     keeps its contrast. */
 @layer primitives {
 [data-card-glow-host] {
   isolation: isolate;
 }
 
-/* Reading content stays above the near-field field. Direct children are flex
-   or grid items, so z-index applies without position: relative; the project
-   actions stay in flow, which keeps the stretched Details ::after anchored to
-   the card instead of shrinking to the actions column. */
+/* Reading content stays above the light. Direct children are flex or grid
+   items, so z-index applies without position: relative; the project actions
+   stay in flow, which keeps the stretched Details ::after anchored to the card
+   instead of shrinking to the actions column. */
 [data-card-glow-host] > *:not(.vx-card-glow):not(.vx-lattice-frame) {
   z-index: 1;
 }
 
 .vx-card-glow {
-  --opacity-card-glow: .28;
+  /* The ring sits on the hover frame's outline: past the host border, the
+     lattice outset, then one pixel of outline. */
+  --card-glow-reach: calc(var(--lattice-host-border, 1px) + var(--lattice-outset) + 1px);
   position: absolute;
   inset: 0;
   z-index: 0;
   pointer-events: none;
   border-radius: var(--radius-md);
   opacity: 0;
-  background-image: radial-gradient(circle, var(--accent-ink) 1px, transparent 1.5px);
-  background-size: var(--lattice-pitch-card) var(--lattice-pitch-card);
-  background-position: 0 0;
-  -webkit-mask-image: radial-gradient(
-    112px circle at var(--vx-card-glow-x, -160px) var(--vx-card-glow-y, -160px),
-    #000 0%,
-    transparent 100%
-  );
-  mask-image: radial-gradient(
-    112px circle at var(--vx-card-glow-x, -160px) var(--vx-card-glow-y, -160px),
-    #000 0%,
-    transparent 100%
+  background: radial-gradient(
+    240px circle at var(--vx-card-glow-x, -240px) var(--vx-card-glow-y, -240px),
+    color-mix(in oklab, var(--accent-soft) 55%, transparent),
+    transparent 72%
   );
   transition: opacity var(--duration-fast) var(--ease-out);
 }
 
-.vx-project-card > .vx-card-glow {
-  border-radius: 0;
+.vx-card-glow::after {
+  content: "";
+  position: absolute;
+  inset: calc(-1 * var(--card-glow-reach));
+  border: 1px solid transparent;
+  /* The outline's outer curve: the card's twelve, the three-pixel outset and
+     the one-pixel outline, which is the sixteen step (pinned by a test). */
+  border-radius: var(--radius-lg);
+  background: radial-gradient(
+    180px circle at calc(var(--vx-card-glow-x, -240px) + var(--card-glow-reach)) calc(var(--vx-card-glow-y, -240px) + var(--card-glow-reach)),
+    var(--accent-ink),
+    transparent 78%
+  ) border-box;
+  -webkit-mask: linear-gradient(#000 0 0) padding-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) padding-box exclude, linear-gradient(#000 0 0);
 }
 
 .vx-card-glow[data-active="true"] {
-  opacity: var(--opacity-card-glow);
-}
-
-/* The light porcelain card keeps an ink dot field instead of a white bloom. */
-[data-theme="light"] .vx-card-glow {
-  --opacity-card-glow: .14;
-  background-image: radial-gradient(circle, var(--text-primary) 1px, transparent 1.5px);
+  opacity: 1;
 }
 }
 
