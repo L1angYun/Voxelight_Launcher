@@ -101,7 +101,9 @@
     "minutes":  "{{count}} мин",
     "playtimeHoursMinutes":  "{{hours}} ч {{minutes}} мин",
     "rings":  {
-                  "summary":  "За последние 8 недель: {{recent}}"
+                  "summary":  "За последние 8 недель: {{recent}}",
+                  "caption":  "За 8 недель",
+                  "legend":  "Каждое кольцо — неделя, внешнее — текущая; чем длиннее дуга, тем больше игры."
               },
     "openFolder":  "Открыть папку",
     "copyInstance":  "Копировать экземпляр",

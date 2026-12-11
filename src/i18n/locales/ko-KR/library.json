@@ -95,7 +95,9 @@
     "minutes":  "{{count}}분",
     "playtimeHoursMinutes":  "{{hours}}시간 {{minutes}}분",
     "rings":  {
-                  "summary":  "최근 8주 플레이 시간: {{recent}}"
+                  "summary":  "최근 8주 플레이 시간: {{recent}}",
+                  "caption":  "최근 8주",
+                  "legend":  "고리 하나가 한 주이고 가장 바깥이 이번 주입니다. 호가 길수록 많이 플레이했습니다."
               },
     "openFolder":  "폴더 열기",
     "copyInstance":  "인스턴스 복사",

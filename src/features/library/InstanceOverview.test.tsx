@@ -124,6 +124,8 @@ describe("instance overview", () => {
       .find((cell) => cell.querySelector(".vx-instance-rings"))!;
     expect(row.textContent).toContain("1 h 0 min");
     expect(row.querySelector(".vx-instance-rings")).not.toBeNull();
+    // The chart is captioned: what span it covers, and the play time in it.
+    expect(row.querySelector(".vx-overview__recent-text")?.textContent).toContain("Last 8 weeks");
   });
 
   it("names the containing game folder, not the instance subdirectory", async () => {

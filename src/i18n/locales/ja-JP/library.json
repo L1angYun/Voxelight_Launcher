@@ -95,7 +95,9 @@
     "minutes":  "{{count}} 分",
     "playtimeHoursMinutes":  "{{hours}} 時間 {{minutes}} 分",
     "rings":  {
-                  "summary":  "過去 8 週間のプレイ時間：{{recent}}"
+                  "summary":  "過去 8 週間のプレイ時間：{{recent}}",
+                  "caption":  "過去 8 週間",
+                  "legend":  "輪 1 つが 1 週間で、いちばん外側が今週です。弧が長いほど長く遊んでいます。"
               },
     "openFolder":  "フォルダを開く",
     "copyInstance":  "インスタンスをコピー",

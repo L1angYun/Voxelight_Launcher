@@ -95,7 +95,9 @@
     "minutes":  "{{count}} 分钟",
     "playtimeHoursMinutes":  "{{hours}} 小时 {{minutes}} 分",
     "rings":  {
-                  "summary":  "最近 8 周游玩 {{recent}}"
+                  "summary":  "最近 8 周游玩 {{recent}}",
+                  "caption":  "近 8 周",
+                  "legend":  "每一圈是一周，最外圈是本周；弧越长，玩得越多。"
               },
     "openFolder":  "打开目录",
     "copyInstance":  "复制实例",

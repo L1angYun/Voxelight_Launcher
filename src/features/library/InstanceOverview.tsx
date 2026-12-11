@@ -8,7 +8,7 @@ import { Button } from "../../components/ui/Button";
 import { useConfirm } from "../../components/ui/ConfirmDialog";
 import { Dialog } from "../../components/ui/Dialog";
 import { Notice } from "../../components/ui/Notice";
-import { InstanceRings } from "../../components/ui/InstanceRings";
+import { derivePlayRings, InstanceRings } from "../../components/ui/InstanceRings";
 import {
   evaluatePreflightStatuses,
   PreflightChecklist,
@@ -174,6 +174,7 @@ export function InstanceOverview({
     if (code === "backup.restoreRecoveryRequired" || code === "backup.restoreRolledBack") onRequestBackup?.();
   };
 
+  const recentSeconds = derivePlayRings(instance.playDays).recentSeconds;
   return (
     <div className="vx-overview vx-overview-ledger">
       <div className="vx-overview__left">
@@ -209,9 +210,19 @@ export function InstanceOverview({
             </div>
             <div>
               <dt>{t("library:playtime")}</dt>
-              <dd>
-                {formatPlaytime(instance.totalPlayTime, t)}
-                <InstanceRings key={instance.id} playDays={instance.playDays} className="vx-overview__rings" />
+              <dd className="vx-overview__playtime">
+                <span>{formatPlaytime(instance.totalPlayTime, t)}</span>
+                {/* The rings are a chart, so they carry a visible caption: what
+                    they cover and how much was played in that span. */}
+                {recentSeconds > 0 ? (
+                  <span className="vx-overview__recent">
+                    <InstanceRings key={instance.id} playDays={instance.playDays} className="vx-overview__rings" />
+                    <span className="vx-overview__recent-text">
+                      <span>{t("library:rings.caption")}</span>
+                      <span>{formatPlaytime(recentSeconds, t)}</span>
+                    </span>
+                  </span>
+                ) : null}
               </dd>
             </div>
           </dl>

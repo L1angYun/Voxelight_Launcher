@@ -81,8 +81,14 @@
   }
   .vx-facts dt { color: var(--text-tertiary); font: var(--type-meta); }
   .vx-facts dd { margin: 0; color: var(--text-primary); font: var(--type-control); overflow-wrap: anywhere; }
-  .vx-facts > div:has(> dd > .vx-instance-rings) { position: relative; padding-inline-end: calc(var(--space-4) + var(--glyph-md) + var(--space-3)); }
-  .vx-overview__rings { position: absolute; inset-block: 0; inset-inline-end: var(--space-4); margin-block: auto; inline-size: var(--glyph-md); block-size: var(--glyph-md); }
+  /* Playtime reads left; the 8-week rings sit right with their caption. */
+  /* The column is narrow: the total keeps its line, the 8-week rings sit under it. */
+  .vx-overview__playtime { display: grid; justify-items: start; gap: var(--space-2); }
+  .vx-overview__playtime > :first-child { white-space: nowrap; }
+  .vx-overview__recent { display: flex; align-items: center; gap: var(--space-2); }
+  .vx-overview__recent-text { display: grid; color: var(--text-tertiary); font: var(--type-meta); white-space: nowrap; }
+  .vx-overview__recent-text > :last-child { color: var(--text-secondary); }
+  .vx-overview__rings { inline-size: var(--glyph-md); block-size: var(--glyph-md); }
   .vx-overview__rings .vx-instance-rings__svg { inline-size: 100%; block-size: 100%; }
   .vx-overview__preflight { padding: var(--space-4); }
   .vx-overview__rule { border-block-start: var(--rule); }

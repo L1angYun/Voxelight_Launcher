@@ -95,7 +95,9 @@
     "minutes":  "{{count}} min",
     "playtimeHoursMinutes":  "{{hours}} h {{minutes}} min",
     "rings":  {
-                  "summary":  "Played {{recent}} in the last 8 weeks"
+                  "summary":  "Played {{recent}} in the last 8 weeks",
+                  "caption":  "Last 8 weeks",
+                  "legend":  "Each ring is a week, the outermost is this week; a longer arc means more play."
               },
     "openFolder":  "Open folder",
     "copyInstance":  "Copy instance",

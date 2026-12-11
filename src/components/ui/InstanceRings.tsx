@@ -167,7 +167,7 @@ export function InstanceRings({
       className={cn("vx-instance-rings", className)}
       data-drawing={drawing ? "true" : undefined}
       role="img"
-      title={summary}
+      title={`${summary}\n${t("library:rings.legend")}`}
       onAnimationEnd={finish}
     >
       <svg

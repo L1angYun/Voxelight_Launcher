@@ -150,7 +150,8 @@ describe("InstanceRings", () => {
     await render({ playDays, now: NOW });
     const rings = ringsElement()!;
     expect(rings.getAttribute("role")).toBe("img");
-    expect(rings.getAttribute("title")).toBe(summary);
+    // The tooltip also says how to read the rings.
+    expect(rings.getAttribute("title")).toBe(`${summary}\nEach ring is a week, the outermost is this week; a longer arc means more play.`);
     expect(rings.hasAttribute("aria-label")).toBe(false);
     const svg = rings.querySelector("svg")!;
     expect(svg.getAttribute("aria-hidden")).toBe("true");

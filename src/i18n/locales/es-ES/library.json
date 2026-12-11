@@ -95,7 +95,9 @@
     "minutes":  "{{count}} min",
     "playtimeHoursMinutes":  "{{hours}} h {{minutes}} min",
     "rings":  {
-                  "summary":  "{{recent}} de juego en las últimas 8 semanas"
+                  "summary":  "{{recent}} de juego en las últimas 8 semanas",
+                  "caption":  "Últimas 8 semanas",
+                  "legend":  "Cada anillo es una semana y el exterior es la actual; cuanto más largo el arco, más se jugó."
               },
     "openFolder":  "Abrir carpeta",
     "copyInstance":  "Copiar instancia",
