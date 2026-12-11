@@ -89,7 +89,7 @@ export function useLauncherController(): LauncherContextValue {
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [busy, setBusy] = useState("");
   const [notice, setNotice] = useState<LauncherNotice | null>(null);
-  const [lastLaunched, setLastLaunched] = useState<LaunchResult>();
+  const [lastLaunched, setLastLaunched] = useState<LaunchResult & { instanceId?: string }>();
   const recentlyExitedGames = useRef<string[]>([]);
   const stoppingGames = useRef(new Set<string>());
   const requestedStopGames = useRef(new Set<string>());
@@ -116,6 +116,9 @@ export function useLauncherController(): LauncherContextValue {
   // A selected instance implies its version, whatever order the two were set in.
   const selectedVersionId = selectedInstance?.versionId ?? selection.versionId;
   const selectedVersion = data.installedVersions.find((version) => version.id === selectedVersionId);
+  const selectedGamePid = lastLaunched
+    && (selectedInstance ? lastLaunched.instanceId === selectedInstance.id : !lastLaunched.instanceId)
+    ? lastLaunched.pid : undefined;
   const selectedRunningGame = running.find((game) =>
     selectedInstance
       ? game.instanceId === selectedInstance.id
@@ -289,7 +292,7 @@ export function useLauncherController(): LauncherContextValue {
       }
     });
     if (result) {
-      if (!recentlyExitedGames.current.includes(result.gameId)) setLastLaunched(result);
+      if (!recentlyExitedGames.current.includes(result.gameId)) setLastLaunched({ ...result, instanceId });
       const name = resolveGameName(result.gameId, instanceId, versionId);
       if (name) runningGameNames.current.set(result.gameId, name);
       showNotice(name ? "game.launchedNamed" : "game.launched", "success", name ? { name } : undefined);
@@ -468,6 +471,7 @@ export function useLauncherController(): LauncherContextValue {
     busy,
     notice,
     gamePid,
+    selectedGamePid,
     reload,
     saveConfig,
     setTourCompleted,

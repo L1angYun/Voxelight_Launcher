@@ -41,7 +41,11 @@ export interface LauncherContextValue {
   logs: LogEntry[];
   busy: string;
   notice: LauncherNotice | null;
+  /** The last game this launcher started, whichever instance it belongs to. */
   gamePid?: number;
+  /** The last started game's pid only while it belongs to the selected instance, so
+      switching to another instance while one runs offers Launch for that one. */
+  selectedGamePid?: number;
   reload(): Promise<void>;
   saveConfig(next: Config, options?: { appearancePatch: AppearancePatch } | { preserveAppearance: true }): Promise<Config>;
   /** Records the one first-run flag without touching the rest of the config. */

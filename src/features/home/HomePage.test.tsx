@@ -160,6 +160,7 @@ function fixture(): LauncherContextValue {
     busy: "",
     notice: null,
     gamePid: undefined,
+    selectedGamePid: undefined,
     reload: vi.fn(async () => {}),
     saveConfig: vi.fn(async (next) => next),
     setTourCompleted: vi.fn(async (completed) => ({ ...defaults, tourCompleted: completed })),
@@ -468,14 +469,14 @@ describe("HomePage stage", () => {
     expect(document.activeElement).toBe(cancel);
     mockLauncher.preparing = false;
     mockLauncher.busy = "";
-    mockLauncher.gamePid = 42;
+    mockLauncher.gamePid = mockLauncher.selectedGamePid = 42;
     await render();
     const stop = currentAction();
     expect(stop.textContent).toContain("停止");
     expect(document.activeElement).toBe(stop);
     await act(async () => stop.click());
     expect(mockLauncher.stop).toHaveBeenCalledOnce();
-    mockLauncher.gamePid = undefined;
+    mockLauncher.gamePid = mockLauncher.selectedGamePid = undefined;
     await render();
     expect(currentAction().textContent).toContain("启动游戏");
     expect(document.activeElement).toBe(currentAction());
@@ -507,7 +508,7 @@ describe("HomePage stage", () => {
 
     mockLauncher.preparing = false;
     mockLauncher.busy = "";
-    mockLauncher.gamePid = 42;
+    mockLauncher.gamePid = mockLauncher.selectedGamePid = 42;
     await render();
     expect(container.querySelector(".vx-launch-console__launch")).toBe(surface);
     expect(surface.dataset.surfaceState).toBe("running");
@@ -549,7 +550,7 @@ describe("HomePage stage", () => {
     }
   });
 
-  it("hides the hotbar while preparing or running and refuses keys there", async () => {
+  it("hides the hotbar while preparing and refuses keys there", async () => {
     mockLauncher.data.instances = [
       instance("fixture-world", "合成测试世界"),
       instance("fixture-b", "最近 B", { lastPlayed: "2026-12-02T12:00:00Z" }),
@@ -581,6 +582,21 @@ describe("HomePage stage", () => {
     expect(incoming?.textContent).toBe("第二个测试世界");
     await act(async () => vi.advanceTimersByTime(300));
     expect(container.querySelector(".vx-home__title-line[data-swap='out']")).toBeNull();
+  });
+
+  it("keeps the hotbar while a game runs and offers Launch after switching to another instance", async () => {
+    const other = instance("fixture-other", "其他世界");
+    mockLauncher.data.instances.push(other);
+    // The other instance was the last one launched; the current one is idle.
+    mockLauncher.running = [{ gameId: "other", pid: 9, versionId: "1.21.1", instanceId: "fixture-other" }];
+    mockLauncher.gamePid = 9;
+    mockLauncher.selectedGamePid = undefined;
+    await render();
+    const hotbar = container.querySelector<HTMLElement>("[data-home-hotbar]")!;
+    expect(hotbar.dataset.visible).toBe("true");
+    expect(hotbar.hasAttribute("inert")).toBe(false);
+    expect(container.querySelector(".vx-launch-console__content:not([inert])")?.textContent).toContain("启动游戏");
+    expect(container.textContent).toContain("另一个实例正在运行");
   });
 
   it("shows another running instance with a Show action instead of launching it", async () => {
@@ -640,7 +656,7 @@ describe("HomePage stage", () => {
     mockLauncher.data.config = mockLauncher.config;
     await render();
     const actions = [...container.querySelectorAll<HTMLButtonElement>(".vx-home__empty-actions button")];
-    expect(actions.map(button => button.textContent?.trim())).toEqual(["创建实例", "导入整合包", "从其他启动器导入…"]);
+    expect(actions.map(button => button.textContent?.trim())).toEqual(["创建实例", "导入整合包", "导入已有游戏…"]);
     expect(actions.map(button => button.dataset.variant)).toEqual(["primary", "secondary", "ghost"]);
     await act(async () => actions[2].click());
     await act(async () => { for (let i = 0; i < 6; i++) await Promise.resolve(); });
@@ -822,7 +838,7 @@ describe("HomePage stage", () => {
     await render();
     mockLauncher.preparing = false;
     mockLauncher.busy = "";
-    mockLauncher.gamePid = 42;
+    mockLauncher.gamePid = mockLauncher.selectedGamePid = 42;
     await render();
     const character = () => container.querySelector('[data-testid="character-canvas"]')!;
     expect(character().getAttribute("data-animation")).toBe("run");
@@ -831,7 +847,7 @@ describe("HomePage stage", () => {
     await act(async () => vi.advanceTimersByTime(1));
     expect(character().getAttribute("data-animation")).toBe("idle");
     expect(character().getAttribute("data-paused")).toBe("true");
-    mockLauncher.gamePid = undefined;
+    mockLauncher.gamePid = mockLauncher.selectedGamePid = undefined;
     await render();
     expect(character().getAttribute("data-paused")).toBe("false");
   });

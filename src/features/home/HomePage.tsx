@@ -92,6 +92,7 @@ export function HomePage({
     preparing,
     busy,
     gamePid,
+    selectedGamePid,
     selectInstance,
     launch,
     stop,
@@ -148,7 +149,9 @@ export function HomePage({
     pillSuppressUntilRef.current = Math.max(pillSuppressUntilRef.current, performance.now() + ms);
   };
   useEffect(() => () => clearPillTimers(), []);
-  const running = Boolean(selectedRunningGame || gamePid);
+  // Only the current instance's own game counts: after switching to another
+  // instance while one runs, the console offers Launch for the new one.
+  const running = Boolean(selectedRunningGame || selectedGamePid);
   const runningInstanceIds = useMemo(() => {
     const ids = new Set<string>();
     for (const game of runningGames) {
@@ -696,7 +699,7 @@ export function HomePage({
                           </Button>
                         ) : (
                           <Button variant="ghost" size="sm" icon={<FolderInput size={16} />} onClick={() => setLauncherOpen(true)}>
-                            {t("home:importFromLauncher")}
+                            {t("home:importGame")}
                           </Button>
                         )}
                       </div>
@@ -715,8 +718,8 @@ export function HomePage({
           selectedId={currentInstance?.id}
           onSelect={chooseInstanceFromPicker}
           onCreate={() => setCreateOpen(true)}
-          disabled={preparing || anyRunning}
-          hidden={introHidden || preparing || anyRunning || launchRequested || !currentInstance}
+          disabled={preparing}
+          hidden={introHidden || preparing || launchRequested || !currentInstance}
         />
 
         <div
