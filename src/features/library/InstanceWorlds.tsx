@@ -12,6 +12,7 @@ import { Notice } from "../../components/ui/Notice";
 import { PageToolbar } from "../../components/ui/PageToolbar";
 import { SearchField } from "../../components/ui/SearchField";
 import { ICON } from "../../design/icons";
+import { LoadingSwap } from "../../components/ui/LoadingSwap";
 import { LatticePlaceholder } from "../../visual/lattice/LatticePlaceholder";
 import { ResourceSwitch } from "./InstanceContent";
 import { useWorlds } from "./useInstanceContent";
@@ -66,60 +67,61 @@ export function InstanceWorlds({ versionId, instanceId }: { versionId: string; i
       ) : null}
       {notice ? <Notice tone="success" live="status">{noticeText(notice, t)}</Notice> : null}
 
-      {busy === "worlds" && !worlds.length ? (
-        <div className="vx-worlds__skeleton" aria-busy="true">
-          <span className="sr-only" role="status">{t("common:status.loading")}</span>
+      {busy === "worlds" && !worlds.length ? <span className="sr-only" role="status">{t("common:status.loading")}</span> : null}
+      {/* The skeleton rows dissolve while the worlds (or the empty state) arrive under them. */}
+      <LoadingSwap loading={busy === "worlds" && !worlds.length} placeholder={
+        <div className="vx-worlds__skeleton">
           {Array.from({ length: 3 }, (_, index) => <div className="vx-worlds__skeleton-row" key={index} aria-hidden="true"><LatticePlaceholder active rows={1} delayMs={0} minHoldMs={0} /></div>)}
         </div>
-      ) : null}
+      }>
+        {!busy && !error && worlds.length === 0 ? (
+          <div className="vx-panel">
+            <EmptyState
+              title={t("library:noWorlds")}
+              description={t("library:noWorldsDescription")}
+              action={<div className="vx-empty__actions">
+                <Button variant="secondary" icon={<Upload size={ICON.md} />} onClick={() => setImportOpen(true)}>{t("library:importWorld")}</Button>
+                <Button variant="ghost" onClick={openInstanceFolder}>{t("library:openFolder")}</Button>
+              </div>}
+            />
+          </div>
+        ) : null}
 
-      {!busy && !error && worlds.length === 0 ? (
-        <div className="vx-panel">
-          <EmptyState
-            title={t("library:noWorlds")}
-            description={t("library:noWorldsDescription")}
-            action={<div className="vx-empty__actions">
-              <Button variant="secondary" icon={<Upload size={ICON.md} />} onClick={() => setImportOpen(true)}>{t("library:importWorld")}</Button>
-              <Button variant="ghost" onClick={openInstanceFolder}>{t("library:openFolder")}</Button>
-            </div>}
-          />
-        </div>
-      ) : null}
-
-      {visible.length ? (
-        <div className="vx-worlds__list vx-arrive" role="list" aria-label={t("library:worlds")}>
-          {visible.map((world) => (
-            <div className="vx-world-row" role="listitem" key={world.folderName}>
-              <span className="vx-world-row__icon" aria-hidden="true">
-                {world.iconDataUrl ? <img src={world.iconDataUrl} alt="" /> : <Globe2 size={ICON.xl} />}
-              </span>
-              <div className="vx-world-row__name">
-                <strong>{world.name}</strong>
-                <small>
-                  {world.versionName ? <span>{world.versionName}</span> : null}
-                  <span>{sizeText(world.sizeBytes, i18n.language)}</span>
-                  {world.lastPlayed ? <span>{t("library:lastPlayed")} {formatDate(world.lastPlayed, i18n.language)}</span> : null}
-                </small>
+        {visible.length ? (
+          <div className="vx-worlds__list vx-arrive" role="list" aria-label={t("library:worlds")}>
+            {visible.map((world) => (
+              <div className="vx-world-row" role="listitem" key={world.folderName}>
+                <span className="vx-world-row__icon" aria-hidden="true">
+                  {world.iconDataUrl ? <img src={world.iconDataUrl} alt="" /> : <Globe2 size={ICON.xl} />}
+                </span>
+                <div className="vx-world-row__name">
+                  <strong>{world.name}</strong>
+                  <small>
+                    {world.versionName ? <span>{world.versionName}</span> : null}
+                    <span>{sizeText(world.sizeBytes, i18n.language)}</span>
+                    {world.lastPlayed ? <span>{t("library:lastPlayed")} {formatDate(world.lastPlayed, i18n.language)}</span> : null}
+                  </small>
+                </div>
+                <span className="vx-world-row__mode">{world.gameMode ? <Badge variant="outline">{world.gameMode}</Badge> : null}</span>
+                <IconButton size="sm" label={t("library:backupWorld")} icon={<Archive />} onClick={() => void manager.backupWorld(world)} />
+                <MenuButton
+                  label={t("library:workspace.worldActions", { name: world.name })}
+                  title={t("library:moreActions")}
+                  size="md"
+                  minimumWidth={200}
+                >
+                  <MenuItem onSelect={() => setDatapackWorld(world.folderName)}>
+                    <span className="vx-detail-menu__item"><Package size={ICON.md} aria-hidden="true" />{t("library:datapacks")}</span>
+                  </MenuItem>
+                  <MenuItem onSelect={() => void manager.backupWorld(world)}>
+                    <span className="vx-detail-menu__item"><Archive size={ICON.md} aria-hidden="true" />{t("library:backupWorld")}</span>
+                  </MenuItem>
+                </MenuButton>
               </div>
-              <span className="vx-world-row__mode">{world.gameMode ? <Badge variant="outline">{world.gameMode}</Badge> : null}</span>
-              <IconButton size="sm" label={t("library:backupWorld")} icon={<Archive />} onClick={() => void manager.backupWorld(world)} />
-              <MenuButton
-                label={t("library:workspace.worldActions", { name: world.name })}
-                title={t("library:moreActions")}
-                size="md"
-                minimumWidth={200}
-              >
-                <MenuItem onSelect={() => setDatapackWorld(world.folderName)}>
-                  <span className="vx-detail-menu__item"><Package size={ICON.md} aria-hidden="true" />{t("library:datapacks")}</span>
-                </MenuItem>
-                <MenuItem onSelect={() => void manager.backupWorld(world)}>
-                  <span className="vx-detail-menu__item"><Archive size={ICON.md} aria-hidden="true" />{t("library:backupWorld")}</span>
-                </MenuItem>
-              </MenuButton>
-            </div>
-          ))}
-        </div>
-      ) : null}
+            ))}
+          </div>
+        ) : null}
+      </LoadingSwap>
 
       {!busy && !error && worlds.length > 0 && visible.length === 0 ? (
         <p className="vx-worlds__no-match">{t("library:resourceNoMatch")}</p>

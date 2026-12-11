@@ -7,6 +7,7 @@ import { useViewState } from "../../app/viewState";
 import { EmptyState } from "../../components/ui/Feedback";
 import { PageHeader, PageShell } from "../../components/ui/PageShell";
 import { LoadingStatus } from "../../components/ui/LoadingStatus";
+import { LoadingSwap } from "../../components/ui/LoadingSwap";
 import { Button, IconButton } from "../../components/ui/Button";
 import { ErrorBanner } from "../../components/ui/ErrorSurface";
 import { Notice } from "../../components/ui/Notice";
@@ -174,7 +175,8 @@ export function DownloadsPage({ model, onNavigate, onFlightArrive }: {
       ) : null}
       <LoadingStatus active={showSkeleton} visuallyHidden>{t("common:status.loading")}</LoadingStatus>
 
-      {showSkeleton ? (
+      {/* The skeleton dissolves while the list or the empty state arrives under it. */}
+      <LoadingSwap loading={showSkeleton} placeholder={
         <div className="vx-downloads-stack" aria-hidden="true">
           <div className="vx-panel vx-downloads-skeleton">
             <LatticePlaceholder active rows={3} variant="row" />
@@ -183,164 +185,164 @@ export function DownloadsPage({ model, onNavigate, onFlightArrive }: {
             <LatticePlaceholder active rows={5} variant="row" />
           </div>
         </div>
-      ) : null}
-
-      {!loading && !hasTasks && !errorText ? (
-        <div className="vx-panel vx-downloads-empty">
-          <EmptyState
-            variant="panel"
-            icon={<Download size={ICON.xl} />}
-            title={t("downloads:empty.title")}
-            description={t("downloads:empty.description")}
-            action={
-              <div className="vx-action-row">
-                {/* The same icons as the Discover and Library entries in the navigation. */}
-                <Button variant="primary" icon={<Globe size={ICON.md} />} onClick={() => onNavigate?.("discover")}>
-                  {t("downloads:empty.discover")}
-                </Button>
-                <Button variant="secondary" icon={<Library size={ICON.md} />} onClick={() => onNavigate?.("library")}>
-                  {t("downloads:empty.installGame")}
-                </Button>
-              </div>
-            }
-          />
-        </div>
-      ) : null}
-
-      {hasTasks ? (
-        <div className="vx-downloads-stack">
-          <section
-            className="vx-panel vx-task-section--active vx-downloads-active"
-            aria-labelledby="downloads-active"
-          >
-            <SectionHeading
-              id="downloads-active"
-              title={t("downloads:active")}
-              count={<span aria-label={t("downloads:activeCount", { count: active.length })}>{active.length}</span>}
-              actions={totalRate > 0 ? <span className="vx-downloads-total-rate"
-                aria-label={t("downloads:totalSpeed", { rate: formatBytes(totalRate, i18n.language) })}>
-                {t("downloads:progress.rate", { rate: formatBytes(totalRate, i18n.language) })}
-              </span> : undefined}
-            />
-            {active.length ? (
-              <TaskList tasks={active} {...listProps} animateFirst />
-            ) : (
-              <EmptyState
-                variant="inline"
-                title={t("downloads:empty.activeTitle")}
-                description={t("downloads:empty.activeDescription")}
-              />
-            )}
-          </section>
-
-          <AnimatePresence initial={false} onExitComplete={() => {
-            // A retried task can leave the attention queue while its Retry
-            // button owns focus; never strand focus on <body>.
-            if (document.activeElement === document.body && titleRef.current?.isConnected) {
-              titleRef.current.focus();
-            }
-          }}>
-            {attention.length ? (
-              <motion.section
-                key="downloads-attention"
-                className="vx-downloads-attention"
-                aria-labelledby="downloads-attention"
-                initial={tier === "full" ? { opacity: 0, y: -4 } : tier === "fade" ? { opacity: 0 } : false}
-                animate={{ opacity: 1, y: 0 }}
-                exit={tier === "none"
-                  ? { opacity: 0, transition: { duration: 0 } }
-                  : { opacity: 0 }}
-                transition={{ duration: motionDuration(tier, "enter"), ease: MOTION.ease }}
-              >
-                <SectionHeading
-                  id="downloads-attention"
-                  title={t("downloads:attention")}
-                  count={<span aria-label={t("downloads:attentionCount", { count: attention.length })}>{attention.length}</span>}
-                  actions={<>
-                    {retryableFailed > 0 ? <Button size="sm" variant="secondary" disabled={busy}
-                      onClick={() => void retryAllFailed()}>{t("downloads:retryFailed")}</Button> : null}
-                    <LumenHelpButton
-                      size="sm"
-                      when={failedCount > 0}
-                      label={t("shell:assistant.wake.askDownloads")}
-                      reason={t("shell:assistant.wake.downloadsReason", { count: failedCount })}
-                      prompt={t("shell:assistant.wake.downloadsPrompt", { count: failedCount })}
-                    />
-                  </>}
-                />
-                <div className="vx-downloads-attention__rows">
-                  {attention.map(task => {
-                    const kind = t(registeredLabel(downloadKindRegistry, task.kind), { ns: "downloads" });
-                    const title = downloadTaskTitle(task, kind, t);
-                    const canRetry = taskActions(task.status, task.retryable).includes("retry");
-                    const cause = task.status === "interrupted"
-                      ? t(task.retryable ? "downloads:interruptedDescription" : "downloads:interruptedNoRetry")
-                      : t("downloads:errors.taskFailed");
-                    return (
-                      <Notice
-                        key={task.id}
-                        className="vx-downloads-attention__row"
-                        tone="danger"
-                        live="off"
-                        title={title}
-                        data-attention-task-id={task.id}
-                        actions={<>
-                          {canRetry ? <Button size="sm" variant="secondary"
-                            loading={busyTaskId === task.id} disabled={busyTaskId !== null || bulkBusy}
-                            onClick={() => void act(task, "retry")}>{t("common:actions.retry")}</Button> : null}
-                          <Button size="sm" variant="ghost"
-                            aria-label={`${t("downloads:details")}: ${title}`}
-                            onClick={() => showHistoryDetails(task)}>{t("downloads:details")}</Button>
-                        </>}
-                      >
-                        <p className="vx-downloads-attention__cause">{cause}</p>
-                      </Notice>
-                    );
-                  })}
+      }>
+        {!loading && !hasTasks && !errorText ? (
+          <div className="vx-panel vx-downloads-empty">
+            <EmptyState
+              variant="panel"
+              icon={<Download size={ICON.xl} />}
+              title={t("downloads:empty.title")}
+              description={t("downloads:empty.description")}
+              action={
+                <div className="vx-action-row">
+                  {/* The same icons as the Discover and Library entries in the navigation. */}
+                  <Button variant="primary" icon={<Globe size={ICON.md} />} onClick={() => onNavigate?.("discover")}>
+                    {t("downloads:empty.discover")}
+                  </Button>
+                  <Button variant="secondary" icon={<Library size={ICON.md} />} onClick={() => onNavigate?.("library")}>
+                    {t("downloads:empty.installGame")}
+                  </Button>
                 </div>
-              </motion.section>
-            ) : null}
-          </AnimatePresence>
-
-          <section
-            ref={historyPanel}
-            className="vx-panel vx-task-section--history vx-downloads-history"
-            aria-labelledby="downloads-history"
-          >
-            <SectionHeading
-              id="downloads-history"
-              className="vx-downloads-history__heading"
-              title={t("downloads:history")}
-              count={<span aria-label={t("downloads:historyCount", { count: history.length })}>{history.length}</span>}
-              actions={history.length ? <>
-                <Segmented semantic="toggle"
-                  label={t("downloads:historyFilter")} value={historyFilter}
-                  onChange={value => { setHistoryFilter(value); setHistoryLimit(30); }}
-                  options={(["all", "completed", "failed"] as const).map(value => ({ value, label: t(`downloads:historyFilters.${value}`) }))} />
-                {clearable > 0 ? <Button size="sm" variant="ghost" tone="danger" disabled={busy}
-                  onClick={() => void clearHistory()}>{t("downloads:clearUnfinished")}</Button> : null}
-              </> : undefined}
+              }
             />
-            {filteredHistory.length ? (
-              <TaskList tasks={filteredHistory.slice(0, historyLimit)} {...listProps} compact />
-            ) : (
-              <div className="vx-downloads-history__empty">
+          </div>
+        ) : null}
+
+        {hasTasks ? (
+          <div className="vx-downloads-stack">
+            <section
+              className="vx-panel vx-task-section--active vx-downloads-active"
+              aria-labelledby="downloads-active"
+            >
+              <SectionHeading
+                id="downloads-active"
+                title={t("downloads:active")}
+                count={<span aria-label={t("downloads:activeCount", { count: active.length })}>{active.length}</span>}
+                actions={totalRate > 0 ? <span className="vx-downloads-total-rate"
+                  aria-label={t("downloads:totalSpeed", { rate: formatBytes(totalRate, i18n.language) })}>
+                  {t("downloads:progress.rate", { rate: formatBytes(totalRate, i18n.language) })}
+                </span> : undefined}
+              />
+              {active.length ? (
+                <TaskList tasks={active} {...listProps} animateFirst />
+              ) : (
                 <EmptyState
                   variant="inline"
-                  title={t(history.length ? "downloads:empty.filteredTitle" : "downloads:empty.historyTitle")}
-                  description={t(history.length ? "downloads:empty.filteredDescription" : "downloads:empty.historyDescription")}
+                  title={t("downloads:empty.activeTitle")}
+                  description={t("downloads:empty.activeDescription")}
                 />
-              </div>
-            )}
-            {filteredHistory.length > historyLimit ? (
-              <div className="vx-downloads-history__more">
-                <Button size="sm" variant="secondary"
-                  onClick={() => setHistoryLimit(limit => limit + 30)}>{t("downloads:showMore")}</Button>
-              </div>
-            ) : null}
-          </section>
-        </div>
-      ) : null}
+              )}
+            </section>
+
+            <AnimatePresence initial={false} onExitComplete={() => {
+              // A retried task can leave the attention queue while its Retry
+              // button owns focus; never strand focus on <body>.
+              if (document.activeElement === document.body && titleRef.current?.isConnected) {
+                titleRef.current.focus();
+              }
+            }}>
+              {attention.length ? (
+                <motion.section
+                  key="downloads-attention"
+                  className="vx-downloads-attention"
+                  aria-labelledby="downloads-attention"
+                  initial={tier === "full" ? { opacity: 0, y: -4 } : tier === "fade" ? { opacity: 0 } : false}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={tier === "none"
+                    ? { opacity: 0, transition: { duration: 0 } }
+                    : { opacity: 0 }}
+                  transition={{ duration: motionDuration(tier, "enter"), ease: MOTION.ease }}
+                >
+                  <SectionHeading
+                    id="downloads-attention"
+                    title={t("downloads:attention")}
+                    count={<span aria-label={t("downloads:attentionCount", { count: attention.length })}>{attention.length}</span>}
+                    actions={<>
+                      {retryableFailed > 0 ? <Button size="sm" variant="secondary" disabled={busy}
+                        onClick={() => void retryAllFailed()}>{t("downloads:retryFailed")}</Button> : null}
+                      <LumenHelpButton
+                        size="sm"
+                        when={failedCount > 0}
+                        label={t("shell:assistant.wake.askDownloads")}
+                        reason={t("shell:assistant.wake.downloadsReason", { count: failedCount })}
+                        prompt={t("shell:assistant.wake.downloadsPrompt", { count: failedCount })}
+                      />
+                    </>}
+                  />
+                  <div className="vx-downloads-attention__rows">
+                    {attention.map(task => {
+                      const kind = t(registeredLabel(downloadKindRegistry, task.kind), { ns: "downloads" });
+                      const title = downloadTaskTitle(task, kind, t);
+                      const canRetry = taskActions(task.status, task.retryable).includes("retry");
+                      const cause = task.status === "interrupted"
+                        ? t(task.retryable ? "downloads:interruptedDescription" : "downloads:interruptedNoRetry")
+                        : t("downloads:errors.taskFailed");
+                      return (
+                        <Notice
+                          key={task.id}
+                          className="vx-downloads-attention__row"
+                          tone="danger"
+                          live="off"
+                          title={title}
+                          data-attention-task-id={task.id}
+                          actions={<>
+                            {canRetry ? <Button size="sm" variant="secondary"
+                              loading={busyTaskId === task.id} disabled={busyTaskId !== null || bulkBusy}
+                              onClick={() => void act(task, "retry")}>{t("common:actions.retry")}</Button> : null}
+                            <Button size="sm" variant="ghost"
+                              aria-label={`${t("downloads:details")}: ${title}`}
+                              onClick={() => showHistoryDetails(task)}>{t("downloads:details")}</Button>
+                          </>}
+                        >
+                          <p className="vx-downloads-attention__cause">{cause}</p>
+                        </Notice>
+                      );
+                    })}
+                  </div>
+                </motion.section>
+              ) : null}
+            </AnimatePresence>
+
+            <section
+              ref={historyPanel}
+              className="vx-panel vx-task-section--history vx-downloads-history"
+              aria-labelledby="downloads-history"
+            >
+              <SectionHeading
+                id="downloads-history"
+                className="vx-downloads-history__heading"
+                title={t("downloads:history")}
+                count={<span aria-label={t("downloads:historyCount", { count: history.length })}>{history.length}</span>}
+                actions={history.length ? <>
+                  <Segmented semantic="toggle"
+                    label={t("downloads:historyFilter")} value={historyFilter}
+                    onChange={value => { setHistoryFilter(value); setHistoryLimit(30); }}
+                    options={(["all", "completed", "failed"] as const).map(value => ({ value, label: t(`downloads:historyFilters.${value}`) }))} />
+                  {clearable > 0 ? <Button size="sm" variant="ghost" tone="danger" disabled={busy}
+                    onClick={() => void clearHistory()}>{t("downloads:clearUnfinished")}</Button> : null}
+                </> : undefined}
+              />
+              {filteredHistory.length ? (
+                <TaskList tasks={filteredHistory.slice(0, historyLimit)} {...listProps} compact />
+              ) : (
+                <div className="vx-downloads-history__empty">
+                  <EmptyState
+                    variant="inline"
+                    title={t(history.length ? "downloads:empty.filteredTitle" : "downloads:empty.historyTitle")}
+                    description={t(history.length ? "downloads:empty.filteredDescription" : "downloads:empty.historyDescription")}
+                  />
+                </div>
+              )}
+              {filteredHistory.length > historyLimit ? (
+                <div className="vx-downloads-history__more">
+                  <Button size="sm" variant="secondary"
+                    onClick={() => setHistoryLimit(limit => limit + 30)}>{t("downloads:showMore")}</Button>
+                </div>
+              ) : null}
+            </section>
+          </div>
+        ) : null}
+      </LoadingSwap>
       <CompletionFlight items={visibleTasks} enabled={tier === "full"} onArrive={onFlightArrive} />
     </PageShell>
   );
