@@ -189,10 +189,10 @@ describe("the empty library", () => {
     await render();
     await settle();
     expect(container.textContent).toContain("This game folder is empty");
-    expect(container.textContent).toContain("Import from another launcher");
-    await act(async () => button("Import from another launcher").click());
+    expect(container.textContent).toContain("Import existing games");
+    await act(async () => button("Import existing games").click());
     await settle();
-    expect(container.textContent).toContain("Bring over another launcher's instances");
+    expect(container.textContent).toContain("Import existing games");
     expect(container.textContent).toContain("Version folders found: 3");
     expect(container.textContent).toContain("Minecraft game folder");
     expect(container.textContent).not.toContain("·");
@@ -214,7 +214,7 @@ describe("the empty library", () => {
     expect(container.querySelector("dialog[open]")).toBeNull();
     // Opening it again rescans, and the folder added a moment ago is no longer
     // offered as a suggestion, so its "Add game folder" action is gone.
-    await act(async () => button("Import from another launcher").click());
+    await act(async () => button("Import existing games").click());
     await settle();
     expect(scans).toBeGreaterThanOrEqual(2);
     expect(importDialog.hasAttribute("open")).toBe(true);
@@ -233,7 +233,7 @@ describe("the empty library", () => {
     });
     await render();
     await settle();
-    await act(async () => button("Import from another launcher").click());
+    await act(async () => button("Import existing games").click());
     await settle();
     await act(async () => button("Import…").click());
     await settle();
@@ -253,11 +253,11 @@ describe("the empty library", () => {
     await render();
     await settle();
     const launcherButtons = [...container.querySelectorAll<HTMLButtonElement>("button")]
-      .filter((candidate) => candidate.textContent?.trim() === "Import from another launcher");
+      .filter((candidate) => candidate.textContent?.trim() === "Import existing games");
     expect(launcherButtons.length).toBeGreaterThan(0);
     await act(async () => launcherButtons.at(-1)!.click());
     await settle();
-    expect(container.textContent).toContain("Bring over another launcher's instances");
+    expect(container.textContent).toContain("Import existing games");
   });
 
   it("keeps the import dialog and focus when the folder save is cancelled", async () => {
@@ -273,7 +273,7 @@ describe("the empty library", () => {
     }) as unknown as LauncherContextValue["run"];
     await render();
     await settle();
-    await act(async () => button("Import from another launcher").click());
+    await act(async () => button("Import existing games").click());
     await settle();
     const dialog = container.querySelector<HTMLDialogElement>("dialog.vx-launcher-import-dialog")!;
     const add = Array.from(dialog.querySelectorAll<HTMLButtonElement>("button"))
@@ -302,7 +302,7 @@ describe("the empty library", () => {
     }) as unknown as LauncherContextValue["run"];
     await render();
     await settle();
-    await act(async () => button("Import from another launcher").click());
+    await act(async () => button("Import existing games").click());
     await settle();
     const dialog = container.querySelector<HTMLDialogElement>("dialog.vx-launcher-import-dialog")!;
     const add = Array.from(dialog.querySelectorAll<HTMLButtonElement>("button"))

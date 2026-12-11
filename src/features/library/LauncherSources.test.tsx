@@ -246,7 +246,7 @@ describe("LauncherImportDialog", () => {
       onImported: vi.fn(),
     }));
     await settle();
-    expect(container.textContent).toContain("Bring over another launcher's instances");
+    expect(container.textContent).toContain("Import existing games");
     expect(container.textContent).toContain("Minecraft game folder");
     expect(container.textContent).toContain("Official launcher");
     expect(container.textContent).toContain("Version folders found: 3");
@@ -599,7 +599,7 @@ describe("the Import tab", () => {
       onImportFromLauncher: open,
     }));
     await settle();
-    await click("From another launcher…");
+    await click("Import existing games…");
     expect(open).toHaveBeenCalledTimes(1);
   });
 });

@@ -481,14 +481,13 @@
     "addOrImport":  {
                         "title":  "Add or import",
                         "newFolder":  "New game folder",
-                        "addExisting":  "Add an existing folder",
-                        "importLauncher":  "Import from another launcher",
+                        "importGame":  "Import existing games",
                         "importModpack":  "Import modpack"
                     },
     "import":  {
                    "action":  "Import",
                    "modpackFile":  "Import modpack file…",
-                   "launcher":  "Import from another launcher…",
+                   "game":  "Import existing games…",
                    "addFolder":  "Add a game folder…",
                    "server":  "Import a server folder…"
                },
@@ -609,9 +608,9 @@
                           "metadataInvalid":  "The version profile cannot be read or verified. Reinstall this version."
                       },
     "launcherSources":  {
-                            "title":  "Bring over another launcher\u0027s instances",
-                            "description":  "Pick a .minecraft game folder to use in place, or an instance folder from Prism Launcher, MultiMC, Modrinth App or the CurseForge app to import as a copy.",
-                            "fromAnotherLauncher":  "From another launcher…",
+                            "title":  "Import existing games",
+                            "description":  "Games found on this PC are listed below, or choose a folder yourself. Voxelight works out what it is: a game folder is added and used where it is, with nothing copied; an instance from Prism, MultiMC, Modrinth or CurseForge is copied into a new instance, and the original stays as it was.",
+                            "importGame":  "Import existing games…",
                             "chooseFolder":  "Choose a folder…",
                             "scanning":  "Looking for game folders and other launchers…",
                             "inspecting":  "Reading the selected folder…",

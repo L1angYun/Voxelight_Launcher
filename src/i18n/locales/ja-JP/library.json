@@ -477,14 +477,13 @@
     "addOrImport":  {
                         "title":  "追加またはインポート",
                         "newFolder":  "新しいゲームフォルダー",
-                        "addExisting":  "既存のフォルダーを追加",
-                        "importLauncher":  "他のランチャーからインポート",
+                        "importGame":  "既存のゲームをインポート",
                         "importModpack":  "MODパックをインポート"
                     },
     "import":  {
                    "action":  "インポート",
                    "modpackFile":  "MODパックファイルをインポート…",
-                   "launcher":  "他のランチャーからインポート…",
+                   "game":  "既存のゲームをインポート…",
                    "addFolder":  "ゲームフォルダーを追加…",
                    "server":  "サーバーフォルダーをインポート…"
                },
@@ -603,9 +602,9 @@
                           "metadataInvalid":  "バージョン設定を読み取れないか検証できません。このバージョンを再インストールしてください。"
                       },
     "launcherSources":  {
-                            "title":  "他のランチャーのインスタンスを引き継ぐ",
-                            "description":  ".minecraft ゲームフォルダーをそのまま使うか、Prism Launcher、MultiMC、Modrinth App、CurseForge アプリのインスタンスフォルダーを選んでコピーとしてインポートします。",
-                            "fromAnotherLauncher":  "他のランチャーから…",
+                            "title":  "既存のゲームをインポート",
+                            "description":  "この PC で見つかったゲームが下に表示されます。フォルダーを自分で選ぶこともできます。Voxelight が自動で判断します。ゲームフォルダーはその場所のまま追加し、コピーはしません。Prism、MultiMC、Modrinth、CurseForge のインスタンスは新しいインスタンスとしてコピーし、元のインスタンスは変わりません。",
+                            "importGame":  "既存のゲームをインポート…",
                             "chooseFolder":  "フォルダーを選択…",
                             "scanning":  "ゲームフォルダーと他のランチャーを探しています…",
                             "inspecting":  "選択したフォルダーを読み込んでいます…",

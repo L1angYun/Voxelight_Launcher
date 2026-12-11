@@ -6,7 +6,7 @@
   "nothingWillLaunch": "No se iniciará nada hasta que crees una instancia.",
   "createInstance": "Crear instancia",
   "importPack": "Importar modpack",
-  "importFromLauncher": "Importar desde otro iniciador…",
+  "importGame": "Importar juegos existentes…",
   "openLibrary": "Abrir biblioteca",
   "instance": "Instancia actual",
   "switchInstance": "Cambiar instancia",

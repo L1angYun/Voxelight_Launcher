@@ -6,7 +6,7 @@
   "nothingWillLaunch": "Nothing will launch until you create an instance.",
   "createInstance": "Create instance",
   "importPack": "Import modpack",
-  "importFromLauncher": "Import from another launcher…",
+  "importGame": "Import existing games…",
   "openLibrary": "Open Library",
   "instance": "Current instance",
   "switchInstance": "Switch instance",

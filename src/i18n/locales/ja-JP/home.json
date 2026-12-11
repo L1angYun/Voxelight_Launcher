@@ -6,7 +6,7 @@
   "nothingWillLaunch": "インスタンスを作成するまでゲームは起動しません。",
   "createInstance": "インスタンスを作成",
   "importPack": "MODパックをインポート",
-  "importFromLauncher": "他のランチャーからインポート…",
+  "importGame": "既存のゲームをインポート…",
   "openLibrary": "ライブラリを開く",
   "instance": "現在のインスタンス",
   "switchInstance": "インスタンスを切り替え",

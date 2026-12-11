@@ -387,7 +387,7 @@ function SourceDetails({
 export function LauncherImportDialog({
   open,
   onOpenChange,
-  autoPick = true,
+  autoPick = false,
   initialSource = null,
   configuredFolders = [],
   activeFolder,
@@ -396,7 +396,8 @@ export function LauncherImportDialog({
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** Open the native folder picker as soon as the dialog opens. */
+  /** Open the native folder picker as soon as the dialog opens. Off by default:
+      the dialog first shows what it found, with "Choose folder…" beside it. */
   autoPick?: boolean;
   initialSource?: LauncherSource | null;
   /** Game folders already configured, used to explain an add that is a no-op. */
@@ -728,7 +729,7 @@ export function LauncherSourcesEmpty({
       ) : null}
       <div className="vx-launcher-empty__action">
         <Button variant="secondary" icon={<PackageOpen size={ICON.md} />} onClick={() => onOpenDialog()}>
-          {t("library:launcherSources.fromAnotherLauncher")}
+          {t("library:launcherSources.importGame")}
         </Button>
       </div>
     </section>

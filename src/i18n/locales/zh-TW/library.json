@@ -477,14 +477,13 @@
     "addOrImport":  {
                         "title":  "新增或匯入",
                         "newFolder":  "新增遊戲資料夾",
-                        "addExisting":  "加入現有資料夾",
-                        "importLauncher":  "從其他啟動器匯入",
+                        "importGame":  "匯入現有遊戲",
                         "importModpack":  "匯入整合包"
                     },
     "import":  {
                    "action":  "匯入",
                    "modpackFile":  "匯入整合包檔案…",
-                   "launcher":  "從其他啟動器匯入…",
+                   "game":  "匯入現有遊戲…",
                    "addFolder":  "新增遊戲資料夾…",
                    "server":  "匯入伺服器資料夾…"
                },
@@ -603,9 +602,9 @@
                           "metadataInvalid":  "無法讀取或驗證版本設定。請重新安裝此版本。"
                       },
     "launcherSources":  {
-                            "title":  "從其他啟動器帶入實例",
-                            "description":  "選擇一個 .minecraft 遊戲資料夾就地使用，或選擇 Prism Launcher、MultiMC、Modrinth App、CurseForge 應用程式中的實例資料夾，複製匯入為新實例。",
-                            "fromAnotherLauncher":  "從其他啟動器匯入…",
+                            "title":  "匯入現有遊戲",
+                            "description":  "下方列出在這台電腦上找到的遊戲，也可以自行選擇資料夾。Voxelight 會自動判斷：遊戲資料夾直接加入使用，不複製；Prism、MultiMC、Modrinth、CurseForge 的實例會複製成新實例，原實例保持不變。",
+                            "importGame":  "匯入現有遊戲…",
                             "chooseFolder":  "選擇資料夾…",
                             "scanning":  "正在尋找遊戲資料夾和其他啟動器…",
                             "inspecting":  "正在讀取所選資料夾…",

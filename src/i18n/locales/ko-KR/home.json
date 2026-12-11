@@ -6,7 +6,7 @@
   "nothingWillLaunch": "인스턴스를 만들기 전에는 게임이 실행되지 않습니다.",
   "createInstance": "인스턴스 만들기",
   "importPack": "모드팩 가져오기",
-  "importFromLauncher": "다른 런처에서 가져오기…",
+  "importGame": "기존 게임 가져오기…",
   "openLibrary": "라이브러리 열기",
   "instance": "현재 인스턴스",
   "switchInstance": "인스턴스 전환",

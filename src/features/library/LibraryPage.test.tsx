@@ -1584,7 +1584,7 @@ describe("library and instance details", () => {
     expect(primaries).toHaveLength(1);
     expect(primaries[0].textContent).toBe("Create instance");
     const buttons = [...empty.querySelectorAll<HTMLButtonElement>("button")].map((button) => button.textContent);
-    expect(buttons).toEqual(["Create instance", "Import modpack", "Import from another launcher"]);
+    expect(buttons).toEqual(["Create instance", "Import modpack", "Import existing games"]);
     // An empty folder has no use for a toolbar; its folder actions live in the header.
     expect(container.querySelector(".vx-library-toolbar")).toBeNull();
     expect(container.querySelector(".vx-page-header__actions .vx-library-more")).not.toBeNull();

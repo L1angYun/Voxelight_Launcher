@@ -6,7 +6,7 @@
   "nothingWillLaunch": "创建实例后才能启动游戏。",
   "createInstance": "创建实例",
   "importPack": "导入整合包",
-  "importFromLauncher": "从其他启动器导入…",
+  "importGame": "导入已有游戏…",
   "openLibrary": "打开游戏库",
   "instance": "当前实例",
   "switchInstance": "切换实例",

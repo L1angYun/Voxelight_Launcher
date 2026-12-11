@@ -481,14 +481,13 @@
     "addOrImport":  {
                         "title":  "Añadir o importar",
                         "newFolder":  "Nueva carpeta",
-                        "addExisting":  "Añadir una carpeta existente",
-                        "importLauncher":  "Importar desde otro iniciador",
+                        "importGame":  "Importar juegos existentes",
                         "importModpack":  "Importar modpack"
                     },
     "import":  {
                    "action":  "Importar",
                    "modpackFile":  "Importar archivo de modpack…",
-                   "launcher":  "Importar desde otro iniciador…",
+                   "game":  "Importar juegos existentes…",
                    "addFolder":  "Añadir carpeta de juego…",
                    "server":  "Importar servidor…"
                },
@@ -609,9 +608,9 @@
                           "metadataInvalid":  "No se puede leer o verificar el perfil de la versión. Reinstala esta versión."
                       },
     "launcherSources":  {
-                            "title":  "Trae instancias de otros iniciadores",
-                            "description":  "Elige una carpeta .minecraft para usarla tal cual, o una carpeta de instancia de Prism Launcher, MultiMC, Modrinth App o la aplicación de CurseForge para importarla como copia.",
-                            "fromAnotherLauncher":  "Desde otro iniciador…",
+                            "title":  "Importar juegos existentes",
+                            "description":  "Abajo aparecen los juegos encontrados en este PC; también puedes elegir una carpeta tú mismo. Voxelight detecta qué es: una carpeta de juego se añade y se usa donde está, sin copiar nada; una instancia de Prism, MultiMC, Modrinth o CurseForge se copia en una instancia nueva y la original no cambia.",
+                            "importGame":  "Importar juegos existentes…",
                             "chooseFolder":  "Elegir carpeta…",
                             "scanning":  "Buscando carpetas de juego y otros iniciadores…",
                             "inspecting":  "Leyendo la carpeta seleccionada…",

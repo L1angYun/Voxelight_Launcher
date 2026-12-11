@@ -6,7 +6,7 @@
   "nothingWillLaunch": "Игра не запустится, пока вы не создадите экземпляр.",
   "createInstance": "Создать экземпляр",
   "importPack": "Импорт сборки",
-  "importFromLauncher": "Импорт из другого лаунчера…",
+  "importGame": "Импортировать имеющиеся игры…",
   "openLibrary": "Открыть библиотеку",
   "instance": "Текущий экземпляр",
   "switchInstance": "Сменить экземпляр",

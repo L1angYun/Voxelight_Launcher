@@ -31,7 +31,7 @@ describe("launcher source styles and icons", () => {
     const rail = read("./LibraryRail.tsx");
     expect(rail).toContain('from "../../design/icons"');
     expect(rail).not.toMatch(/size=\{(?:15|18)\}/);
-    for (const icon of ["FolderPlus", "FolderInput", "Download"]) {
+    for (const icon of ["FolderPlus", "FolderInput", "PackageOpen"]) {
       expect(rail).toContain(icon);
     }
   });

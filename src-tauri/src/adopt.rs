@@ -1229,6 +1229,34 @@ fn classify_resolved(root: &Path, deadline: Instant) -> Result<LauncherSource, S
             }
         }
     }
+    // A game root whose versions were removed still has the files only a game
+    // root keeps (shared libraries and assets, the official launcher profile, an
+    // HMCL marker). Game data alone (mods, saves) stays unsupported: it cannot
+    // tell a game root from an instance. Launcher installs and anything the save
+    // step refuses stay unsupported too.
+    let root_marker = ["libraries", "assets", "launcher_profiles.json", "hmclversion.cfg"]
+        .iter()
+        .any(|name| root.join(name).exists());
+    if root_marker
+        && !launcher_installation_marker(&root)
+        && crate::path_grants::validate_game_folder_candidate(&root).is_ok()
+    {
+        let display = crate::storage::display_profile_path(&root);
+        return Ok(LauncherSource {
+            path: display.clone(),
+            kind: LauncherSourceKind::GameFolder,
+            label: folder_label(&root),
+            game_data_path: display,
+            game_version: None,
+            loader: None,
+            loader_version: None,
+            version_count: 0,
+            empty: false,
+            requires_version: false,
+            importable: false,
+            warnings: Vec::new(),
+        });
+    }
     Err(SOURCE_UNSUPPORTED.into())
 }
 
@@ -2367,6 +2395,32 @@ mod tests {
         let standalone = root.join("custom-launcher/instances/Standalone");
         version_folder(&standalone, "1.21.1");
         assert!(crate::path_grants::validate_game_folder_candidate(&standalone).is_ok());
+        cleanup(&root);
+    }
+
+    #[test]
+    fn a_game_root_without_versions_is_accepted_by_an_explicit_pick() {
+        let root = test_root();
+        let pruned = root.join("Games/pruned");
+        fs::create_dir_all(pruned.join("saves/World")).unwrap();
+        fs::create_dir_all(pruned.join("libraries/org")).unwrap();
+        write(&pruned.join("launcher_profiles.json"), b"{}");
+        assert!(crate::path_grants::validate_game_folder_candidate(&pruned).is_ok());
+        let source = classify_source(&pruned, None).unwrap();
+        assert_eq!(source.kind, LauncherSourceKind::GameFolder);
+        assert_eq!(source.version_count, 0);
+        assert!(!source.empty);
+        assert!(!source.importable);
+        // A folder the save step refuses stays unsupported.
+        let photos = root.join("Pictures");
+        write(&photos.join("holiday.jpg"), b"jpeg");
+        assert!(crate::path_grants::validate_game_folder_candidate(&photos).is_err());
+        assert_eq!(classify_source(&photos, None).unwrap_err(), SOURCE_UNSUPPORTED);
+        // A launcher's own install folder is not a game folder either.
+        let hmcl = root.join("HMCL");
+        write(&hmcl.join("HMCL-3.6.exe"), b"exe");
+        fs::create_dir_all(hmcl.join("logs")).unwrap();
+        assert_eq!(classify_source(&hmcl, None).unwrap_err(), SOURCE_UNSUPPORTED);
         cleanup(&root);
     }
 

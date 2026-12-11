@@ -1035,7 +1035,7 @@ export function LibraryPage({
                   {t("library:importPack")}
                 </Button>
                 <Button variant="ghost" onClick={() => setLauncherOpen(true)}>
-                  {t("library:addOrImport.importLauncher")}
+                  {t("library:addOrImport.importGame")}
                 </Button>
               </div>
             }
@@ -1152,11 +1152,10 @@ export function LibraryPage({
                 size="md"
                 minimumWidth={224}
               >
-                <MenuItem onSelect={() => setImportOpen(true)}>{t("library:import.modpackFile")}</MenuItem>
                 <MenuItem onSelect={() => { setLauncherSource(null); setPendingImport(null); setLauncherOpen(true); }}>
-                  {t("library:import.launcher")}
+                  {t("library:import.game")}
                 </MenuItem>
-                <MenuItem onSelect={() => addFolder("existing")}>{t("library:import.addFolder")}</MenuItem>
+                <MenuItem onSelect={() => setImportOpen(true)}>{t("library:import.modpackFile")}</MenuItem>
                 <MenuItem onSelect={() => requestServerFolderImport(t)}>{t("library:import.server")}</MenuItem>
               </MenuButton>
               {model.totalCount > 0 ? (
@@ -1392,7 +1391,6 @@ export function LibraryPage({
             open={launcherOpen}
             onOpenChange={closeLauncher}
             initialSource={launcherSource}
-            autoPick={!launcherSource}
             configuredFolders={
               config.gameFolders.length ? config.gameFolders.map((folder) => folder.path) : [config.gameDirectory]
             }

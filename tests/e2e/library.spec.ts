@@ -246,7 +246,7 @@ test("an empty folder keeps the rail and one primary, with no create tile", asyn
   await expect(page.locator(".vx-library-empty-panel")).toBeVisible();
   await expect(page.locator(".vx-page-header__actions [data-variant='primary']")).toHaveCount(0);
   await expect(page.locator(".vx-library-empty-panel [data-variant='primary']")).toHaveCount(1);
-  await expect(page.locator(".vx-library-empty-panel button")).toHaveText(["创建实例", "导入整合包", "从其他启动器导入"]);
+  await expect(page.locator(".vx-library-empty-panel button")).toHaveText(["创建实例", "导入整合包", "导入已有游戏"]);
   await expect(page.locator(".vx-library-rail")).toBeVisible();
   // The empty folder has no toolbar; its actions are in the header instead.
   await expect(page.locator(".vx-library-toolbar")).toHaveCount(0);

@@ -477,14 +477,13 @@
     "addOrImport":  {
                         "title":  "추가 또는 가져오기",
                         "newFolder":  "새 게임 폴더",
-                        "addExisting":  "기존 폴더 추가",
-                        "importLauncher":  "다른 런처에서 가져오기",
+                        "importGame":  "기존 게임 가져오기",
                         "importModpack":  "모드팩 가져오기"
                     },
     "import":  {
                    "action":  "가져오기",
                    "modpackFile":  "모드팩 파일 가져오기…",
-                   "launcher":  "다른 런처에서 가져오기…",
+                   "game":  "기존 게임 가져오기…",
                    "addFolder":  "게임 폴더 추가…",
                    "server":  "서버 폴더 가져오기…"
                },
@@ -603,9 +602,9 @@
                           "metadataInvalid":  "버전 프로필을 읽거나 확인할 수 없습니다. 이 버전을 다시 설치하세요."
                       },
     "launcherSources":  {
-                            "title":  "다른 런처의 인스턴스 가져오기",
-                            "description":  ".minecraft 게임 폴더를 그대로 사용하거나 Prism Launcher, MultiMC, Modrinth App, CurseForge 앱의 인스턴스 폴더를 선택해 복사본으로 가져옵니다.",
-                            "fromAnotherLauncher":  "다른 런처에서 가져오기…",
+                            "title":  "기존 게임 가져오기",
+                            "description":  "이 PC에서 찾은 게임이 아래에 표시됩니다. 폴더를 직접 선택할 수도 있습니다. Voxelight가 자동으로 판단합니다. 게임 폴더는 그 자리에서 그대로 추가하며 복사하지 않고, Prism, MultiMC, Modrinth, CurseForge 인스턴스는 새 인스턴스로 복사하며 원본은 그대로 둡니다.",
+                            "importGame":  "기존 게임 가져오기…",
                             "chooseFolder":  "폴더 선택…",
                             "scanning":  "게임 폴더와 다른 런처를 찾는 중…",
                             "inspecting":  "선택한 폴더를 읽는 중…",

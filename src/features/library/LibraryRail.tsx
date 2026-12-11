@@ -4,12 +4,12 @@ import { motion } from "motion/react";
 import {
   Check,
   Clock3,
-  Download,
   EyeOff,
   Folder,
   FolderInput,
   FolderPlus,
   MoreHorizontal,
+  PackageOpen,
   Play,
   TriangleAlert,
 } from "lucide-react";
@@ -215,21 +215,19 @@ export function LibraryRail({
       <div className="vx-library-rail__divider" role="separator" />
       <p className="vx-library-rail__label">{t("library:addOrImport.title")}</p>
       <div className="vx-library-add" role="group" aria-label={t("library:addOrImport.title")}>
+        {/* One import for anything already on this PC: the dialog lists what it
+            found, and a picked folder is used in place or copied as it needs. */}
+        <button type="button" className="vx-library-rail__action vx-row-interactive" onClick={onImportLauncher}>
+          <span className="vx-library-rail__action-icon" aria-hidden="true"><FolderInput size={ICON.sm} /></span>
+          <span>{t("library:addOrImport.importGame")}</span>
+        </button>
+        <button type="button" className="vx-library-rail__action vx-row-interactive" onClick={onImportModpack}>
+          <span className="vx-library-rail__action-icon" aria-hidden="true"><PackageOpen size={ICON.sm} /></span>
+          <span>{t("library:addOrImport.importModpack")}</span>
+        </button>
         <button type="button" className="vx-library-rail__action vx-row-interactive" onClick={() => onAddFolder("new")}>
           <span className="vx-library-rail__action-icon" aria-hidden="true"><FolderPlus size={ICON.sm} /></span>
           <span>{t("library:addOrImport.newFolder")}</span>
-        </button>
-        <button type="button" className="vx-library-rail__action vx-row-interactive" onClick={() => onAddFolder("existing")}>
-          <span className="vx-library-rail__action-icon" aria-hidden="true"><FolderInput size={ICON.sm} /></span>
-          <span>{t("library:addOrImport.addExisting")}</span>
-        </button>
-        <button type="button" className="vx-library-rail__action vx-row-interactive" onClick={onImportLauncher}>
-          <span className="vx-library-rail__action-icon" aria-hidden="true"><Download size={ICON.sm} /></span>
-          <span>{t("library:addOrImport.importLauncher")}</span>
-        </button>
-        <button type="button" className="vx-library-rail__action vx-row-interactive" onClick={onImportModpack}>
-          <span className="vx-library-rail__action-icon" aria-hidden="true"><Download size={ICON.sm} /></span>
-          <span>{t("library:addOrImport.importModpack")}</span>
         </button>
       </div>
     </Rail>

@@ -716,7 +716,7 @@ export function CreateInstanceDialog({
           {onImportFromLauncher ? (
             <div className="vx-action-row">
               <Button type="button" variant="ghost" size="sm" onClick={onImportFromLauncher}>
-                {t("library:launcherSources.fromAnotherLauncher")}
+                {t("library:launcherSources.importGame")}
               </Button>
             </div>
           ) : null}
