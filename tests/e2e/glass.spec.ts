@@ -22,6 +22,11 @@ test("full glass holds no glass canvas and no window-sized WebGL backbuffer", as
   await expect(root).toHaveAttribute("data-glass-mode", "full");
   // DL-04: the capability probe drops its off-DOM context at once, so no glass canvas exists any more.
   await expect(page.locator(".vx-glass-canvas")).toHaveCount(0);
+  // The opening paints its wordmark on a 2D canvas over the whole world while
+  // the word rises out of the terrain and falls back; it is released when the
+  // opening ends, so the steady state below holds no extra backbuffer.
+  await expect(page.locator(".world-scene__wordmark")).toHaveCount(0, { timeout: 20_000 });
+  await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
   // Memory stays bounded: only the world and ambient canvases may hold a window-sized backbuffer.
   const canvases = await page.evaluate(() => [...document.querySelectorAll<HTMLCanvasElement>("canvas")]
     .map(node => ({ cls: node.className, width: node.width, height: node.height, windowWidth: innerWidth, windowHeight: innerHeight })));

@@ -102,6 +102,10 @@ async function openMultiplayer(page: Page) {
   await page.goto("/?next-ui");
   await page.getByRole("navigation", { name: "主导航" }).getByRole("button", { name: "联机", exact: true }).click();
   await expect(page.getByRole("heading", { name: "联机", exact: true })).toBeVisible();
+  // Pages land with a little depth (enter scale 1.012); geometry is read once
+  // the stage has settled.
+  await expect.poll(() => page.locator('[data-page-stage="multiplayer"]').evaluate((stage) => getComputedStyle(stage).transform))
+    .toMatch(/^(?:none|matrix\(1, 0, 0, 1, 0, 0\))$/);
 }
 
 async function calls(page: Page) {

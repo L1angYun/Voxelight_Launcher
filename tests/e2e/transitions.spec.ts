@@ -735,8 +735,15 @@ if (!HARDWARE) {
           await expect(page.locator(cardIdentity)).toHaveAttribute("data-layout-id", "instance-identity-" + id);
           const main = page.locator("#main-content");
           const historyLength = await page.evaluate(() => history.length);
+          // Cards arrive one by one (.vx-arrive). The scroll position is read
+          // once they have landed: a click on a card still rising makes the
+          // browser scroll it into view again before the drawer opens.
+          const arrivalsSettled = () => expect.poll(() => page.evaluate(() => document.getAnimations()
+            .filter(animation => (animation as CSSAnimation).animationName?.startsWith("vx-arrive")).length)).toBe(0);
+          await arrivalsSettled();
           if (input === "keyboard") await tabTo(page, openSelector);
           else await page.locator(openSelector).scrollIntoViewIfNeeded();
+          await arrivalsSettled();
           const savedScrollTop = await main.evaluate(element => element.scrollTop);
           expect(savedScrollTop).toBeGreaterThan(100);
           const openTrace = await capture(page, info, "open", { trigger: openSelector, source: cardIdentity, target: drawerIdentity,
