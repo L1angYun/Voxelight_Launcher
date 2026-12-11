@@ -11,6 +11,7 @@ import { GlassProvider, setBackdropLuminanceProvider } from "../visual/glass/Gla
 import type { GlassRect } from "../visual/glass/types";
 import { getBackdropLuminanceRange } from "../visual/ambient/ambientController";
 import { mountCursorHalo } from "../visual/lattice/cursor";
+import { mountIconTips } from "../components/ui/iconTip";
 
 export function useSystemAppearance(): { value: SystemAppearance; resolved: boolean } {
   const [state, setState] = useState<{ value: SystemAppearance; resolved: boolean }>({
@@ -39,6 +40,11 @@ export function useSystemAppearance(): { value: SystemAppearance; resolved: bool
     };
   }, []);
   return state;
+}
+
+/** Name tips for icon-only controls, for every pointer and keyboard user. */
+export function useIconTips() {
+  useEffect(() => mountIconTips(document), []);
 }
 
 export function useCursorHalo(effects: string, reducedMotion: boolean, highContrast = false) {
@@ -78,6 +84,7 @@ function VisualProviders({ children }: { children?: ReactNode }) {
   const { effects, reducedMotion, reducedTransparency, highContrast, systemLocale } = useAppearance();
   const { tier } = useMotionTier();
   useCursorHalo(effects, reducedMotion, highContrast);
+  useIconTips();
   const pseudoLocale = import.meta.env.DEV && new URLSearchParams(window.location.search).has("stress-locale");
   const i18n = useMemo(
     () => createLauncherI18n(config.language, systemLocale, pseudoLocale),

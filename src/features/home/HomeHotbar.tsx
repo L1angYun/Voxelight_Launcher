@@ -106,6 +106,8 @@ export function HomeHotbar({
       className="vx-home-hotbar"
       data-visible={visible ? "true" : "false"}
       data-home-hotbar
+      // The slots show their own richer tip (name, version, key).
+      data-no-tip
       inert={!visible ? true : undefined}
       onPointerLeave={() => setHovered(null)}
     >
