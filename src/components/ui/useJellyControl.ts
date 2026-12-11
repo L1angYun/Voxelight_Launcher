@@ -9,6 +9,15 @@ import {
 import { clamp, jellyMatrix, Spring } from "../../visual/glass/jelly";
 import { MOTION } from "../../design/motion";
 
+/** Where the press light rises: the pointer, or the middle for a key press. */
+function setPressOrigin(element: HTMLElement, clientX?: number, clientY?: number): void {
+  const bounds = element.getBoundingClientRect();
+  const x = clientX === undefined || !(bounds.width > 0) ? 50 : ((clientX - bounds.left) / bounds.width) * 100;
+  const y = clientY === undefined || !(bounds.height > 0) ? 50 : ((clientY - bounds.top) / bounds.height) * 100;
+  element.style.setProperty("--jelly-x", `${Math.max(0, Math.min(100, x)).toFixed(1)}%`);
+  element.style.setProperty("--jelly-y", `${Math.max(0, Math.min(100, y)).toFixed(1)}%`);
+}
+
 function clearTransientJellyProperties(element: HTMLElement): void {
   element.style.removeProperty("--jelly-bend-x");
   element.style.removeProperty("--jelly-bend-y");
@@ -48,7 +57,9 @@ export function useJellyControl<T extends HTMLElement>(staticMotion: boolean) {
         Math.abs(springs.bendX.value) > 0.01 ||
         Math.abs(springs.bendY.value) > 0.01);
 
-    if (anyNonResting || (moving && !staticMotion)) {
+    // A held press stays lit (and refracting) after its spring settles.
+    const held = !staticMotion && pressure > 0.001;
+    if (anyNonResting || held || (moving && !staticMotion)) {
       const energy =
         Math.abs(springs.stretch.value) +
         Math.hypot(springs.bendX.value, springs.bendY.value) * 0.015;
@@ -105,7 +116,10 @@ export function useJellyControl<T extends HTMLElement>(staticMotion: boolean) {
     if (event.button !== 0) return;
     springs.press.target = 1;
     previousPointer.current = { x: event.clientX, y: event.clientY, time: event.timeStamp };
+    if (ref.current) setPressOrigin(ref.current, event.clientX, event.clientY);
     if (!staticMotion) start();
+    // Reduced motion: no lift or bounce, the light simply appears.
+    else ref.current?.style.setProperty("--jelly-press", "1");
   }, [springs, start, staticMotion]);
 
   const onPointerMove = useCallback((event: ReactPointerEvent<T>) => {
@@ -122,6 +136,7 @@ export function useJellyControl<T extends HTMLElement>(staticMotion: boolean) {
       springs.bendY.target = clamp(dy * 0.12, -11, 11) * 0.7;
     }
     previousPointer.current = { x: event.clientX, y: event.clientY, time: event.timeStamp };
+    if (ref.current) setPressOrigin(ref.current, event.clientX, event.clientY);
     start();
   }, [springs, start, staticMotion]);
 
@@ -156,7 +171,9 @@ export function useJellyControl<T extends HTMLElement>(staticMotion: boolean) {
       onKeyDown: (event: ReactKeyboardEvent<T>) => {
         if (event.key === "Enter" || event.key === " ") {
           springs.press.target = 1;
+          if (ref.current) setPressOrigin(ref.current);
           if (!staticMotion) start();
+          else ref.current?.style.setProperty("--jelly-press", "1");
         }
       },
       onKeyUp: release,

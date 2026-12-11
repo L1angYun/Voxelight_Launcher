@@ -244,8 +244,10 @@ input, textarea, [contenteditable="true"] { user-select: text; }
 }
 .vx-floating-nav[data-motion-settled="false"] .vx-floating-nav__indicator-slot:not(.is-static) { will-change: transform; }
 .vx-floating-nav[data-motion-settled="false"] .vx-floating-nav__indicator-slot:not(.is-static) .vx-floating-nav__indicator { will-change: transform, border-radius; }
-/* While the lens travels, the destination shows no second (hover) fill. */
-.vx-floating-nav[data-motion-settled="false"] .vx-floating-nav__item.is-active { background-color: transparent; }
+/* While the lens travels, the destination shows no second (hover) fill; while
+   it is dragged, the item it left shows no pressed fill once the lens settles. */
+.vx-floating-nav[data-motion-settled="false"] .vx-floating-nav__item.is-active,
+.vx-floating-nav[data-dragging="true"] .vx-floating-nav__item.is-active { background-color: transparent; }
 
 .vx-window-chrome__controls { display: flex; align-items: center; justify-content: flex-end; gap: var(--space-1); }
 .vx-window-chrome__controls .vx-button { border: 0; border-radius: var(--radius-pill); color: var(--text-secondary); }

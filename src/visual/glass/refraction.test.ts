@@ -17,11 +17,11 @@ describe("rounded glass curvature", () => {
     const bottom = sampleCurvatureDisplacement(shape, 110, 97);
     const maxScale = Math.max(...geometry.lensChromaticScales());
     expect(left.x).toBeGreaterThan(0);
-    expect(left.x * maxScale).toBeLessThanOrEqual(shape.bevel / 4);
+    expect(left.x * maxScale).toBeLessThanOrEqual((shape.bevel * 0.7) / (4 / 3));
     expect(left.y).toBe(0);
     expect(right.x).toBeCloseTo(-left.x, 8);
     expect(top.y).toBeGreaterThan(0);
-    expect(top.y * maxScale).toBeLessThanOrEqual(shape.bevel / 4);
+    expect(top.y * maxScale).toBeLessThanOrEqual((shape.bevel * 0.7) / (4 / 3));
     expect(top.x).toBe(0);
     expect(bottom.y).toBeCloseTo(-top.y, 8);
     expect(sampleCurvatureDisplacement(shape, 12, 50).x).toBeLessThan(left.x);
@@ -81,7 +81,7 @@ describe("rounded glass curvature", () => {
     expect(geometry.lensBoundaryPath(shape, 0.5)).not.toBe(geometry.lensBoundaryPath(shape, -0.5));
   });
 
-  it("delivers visible 1.0–1.4px prismatic edge separation on small lenses and >= 7px peak on E4 menu", () => {
+  it("delivers visible 1.0–1.4px prismatic edge separation on small lenses and >= 12px peak on E4 menu", () => {
     const rest = geometry.lensChromaticScales(0, 0, 0.9, 1.15);
     const held = geometry.lensChromaticScales(1, 0.2, 0.9, 1.15);
     expect(rest[0]).toBeGreaterThan(rest[1]);
@@ -115,6 +115,6 @@ describe("rounded glass curvature", () => {
         Math.hypot(menuMap.data[i] / 255 - 0.5, menuMap.data[i + 1] / 255 - 0.5) * menuScale,
       );
     }
-    expect(menuPeak).toBeGreaterThanOrEqual(7);
+    expect(menuPeak).toBeGreaterThanOrEqual(12);
   });
 });

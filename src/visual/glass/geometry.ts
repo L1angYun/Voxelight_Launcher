@@ -57,7 +57,33 @@ export const curvatureDisplacementScale = 24;
 /** Base material tuning lives in levels.ts (one source with glass.css); levels override dispersion/edge-width per elevation. */
 export { lensMaterial };
 
-const SCALE_GAIN = 17;
+/**
+ * Filter scale per unit of refraction. A map byte can pull at most half the
+ * scale, so the gain leaves room for the deepest R12 bevel (28 px pulls about
+ * 14.7 px); a step of the map is then about 0.12 px.
+ */
+const SCALE_GAIN = 34;
+
+/**
+ * R12 bevel: the pull follows A·(2t² − t³). It leaves the flat centre with zero
+ * slope (C1, no crease) and is steepest, 4A/3 per bevel width, two thirds of the
+ * way to the rim. At rest the steepest stretch is 0.7 px/px, so the rim pulls the
+ * world about twice as far as the old A·t² bevel (0.5 px/px). A press may raise it
+ * to the fold limit of 0.85 (the mapping keeps at least 0.15 of its length);
+ * lensFoldRoom holds a pressed or stretched resting map under that limit.
+ */
+export const LENS_SLOPE_LIMIT = 0.85;
+export const LENS_REST_SLOPE = 0.7;
+const LENS_PROFILE_PEAK_SLOPE = 4 / 3;
+/**
+ * A bevel deeper than its corner meets itself along the corner diagonal, where
+ * the pulls from the two sides converge and fold; the fold check then shrinks
+ * the whole map (a 28 px bevel on a 16 px corner kept a third of its pull). The
+ * bevel follows the corner instead, up to this multiple of the radius.
+ */
+const LENS_BEVEL_PER_RADIUS = 1.25;
+/** RGB split per unit of dispersion; the fringe stays near 1.2 px now that the bevel pulls twice as far. */
+const DISPERSION_SPLIT = 0.055;
 
 export function lensSingleScale(
   pressure = 0,
@@ -78,8 +104,21 @@ export function lensChromaticScales(
   dispersion: number = lensMaterial.dispersion,
 ): [number, number, number] {
   const scale = lensSingleScale(pressure, stretch, refraction);
-  const split = Math.max(0, Math.min(1.5, dispersion)) * 0.12;
+  const split = Math.max(0, Math.min(1.5, dispersion)) * DISPERSION_SPLIT;
   return [scale * (1 + split), scale, scale * (1 - split)];
+}
+
+/**
+ * Live optics reuse the resting map: a press raises its filter scale and a
+ * stretch squeezes it by up to 1/1.34 across the heading. Both steepen the
+ * bevel, so this is the scale multiplier (at most 1) that keeps it under
+ * LENS_SLOPE_LIMIT.
+ */
+export function lensFoldRoom(pressure = 0, stretch = 0): number {
+  const clamped = Math.max(-0.2, Math.min(0.34, stretch));
+  const squeeze = Math.min(1 + clamped, 1 / (1 + clamped));
+  const growth = lensSingleScale(pressure, stretch, 1) / lensSingleScale(0, 0, 1);
+  return Math.min(1, (LENS_SLOPE_LIMIT * squeeze) / (LENS_REST_SLOPE * growth));
 }
 
 function lensBody(shape: CurvatureGeometry) {
@@ -156,6 +195,7 @@ function curvatureField(shape: CurvatureGeometry, body: ReturnType<typeof lensBo
     positiveSize(shape.bevel ?? 20) * (1 + body.pressure * 0.16 + anisotropy * 0.2),
     (body.width - 2 * body.inset) * 0.44,
     (body.height - 2 * body.inset) * 0.44,
+    Math.max(4, body.radius * LENS_BEVEL_PER_RADIUS),
   );
   const scales = shape.singlePass
     ? [lensSingleScale(body.pressure, shape.optics?.stretch ?? 0, shape.refraction)]
@@ -166,8 +206,8 @@ function curvatureField(shape: CurvatureGeometry, body: ReturnType<typeof lensBo
         shape.dispersion,
       );
   const scale = Math.max(...scales, ...scales.map((value) => Number(value.toFixed(3))));
-  // C1 convex bevel: t = clamp(1 + d/pw, 0, 1), pull = A * t^2 with A = pw / 4 (slope <= 0.5 px/px).
-  const amplitudePx = bevel / 4;
+  // t = clamp(1 + d/pw, 0, 1), pull = A·(2t² − t³), steepest slope LENS_REST_SLOPE.
+  const amplitudePx = (bevel * LENS_REST_SLOPE) / LENS_PROFILE_PEAK_SLOPE;
   return { bevel, scale, amplitudePx };
 }
 
@@ -184,7 +224,7 @@ function sampleField(
     return { x: 0, y: 0 };
   }
   const t = Math.max(0, Math.min(1, 1 + distance / bevel));
-  const pull = (amplitudePx / scale) * t * t;
+  const pull = (amplitudePx / scale) * t * t * (2 - t);
   const dx = lensDistance(body, x + 0.25, y) - lensDistance(body, x - 0.25, y);
   const dy = lensDistance(body, x, y + 0.25) - lensDistance(body, x, y - 0.25);
   const length = (dx === 0 ? Math.abs(dy) : dy === 0 ? Math.abs(dx) : Math.hypot(dx, dy)) || 1;
@@ -288,7 +328,7 @@ export function createCurvatureMap(shape: CurvatureGeometry): {
       data[at] = Math.max(0, Math.min(255, Math.round((0.5 + smoothX[index] * ratio) * 255)));
       data[at + 1] = Math.max(0, Math.min(255, Math.round((0.5 + smoothY[index] * ratio) * 255)));
     }
-    if (lowerBound.accepts(data, field.scale, 0.5 + 1e-7)) break;
+    if (lowerBound.accepts(data, field.scale, 1 - LENS_SLOPE_LIMIT + 1e-7)) break;
     ratio = attempt >= 258 ? 0 : ratio * 0.995;
   }
 

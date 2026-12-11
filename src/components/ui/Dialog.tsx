@@ -5,6 +5,7 @@ import { IconButton } from "./Button";
 import { Notice } from "./Notice";
 import { setDialogPresence } from "../../app/modalPresence";
 import { useOverlayGlass } from "../../visual/glass/glassContext";
+import { sheet } from "../../visual/glass/levels";
 import { cn } from "../../lib/utils";
 import { notifyDialogLayer } from "./ToastProvider";
 import { SelectionProjectionContext } from "./SelectionMark";
@@ -63,7 +64,8 @@ export function Dialog({
 }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const { t } = useTranslation();
-  useOverlayGlass(ref, "sheet", open);
+  // A dialog is sheet glass: its frost tint adapts within the sheet range.
+  useOverlayGlass(ref, "sheet", open, true);
   const previousFocus = useRef<HTMLElement | null>(null);
   const titleId = useId();
   const descriptionId = useId();
@@ -183,6 +185,10 @@ export function Dialog({
     <dialog
       ref={ref}
       className={cn("vx-dialog vx-overlay-motion vx-overlay-surface", className)}
+      style={{
+        "--vx-sheet-min-tint": Math.min(sheet.tint.dark[0], sheet.tint.light[0]),
+        "--vx-sheet-blur": sheet.blur,
+      } as React.CSSProperties}
       aria-labelledby={titleId}
       aria-describedby={paragraphIds.length ? paragraphIds.join(" ") : undefined}
       tabIndex={-1}

@@ -230,13 +230,14 @@
 .vx-launch-console__account { margin: 0 0 var(--space-3); }
 .vx-home__account-wrap { width: 100%; }
 .vx-home__account-glass { width: 100%; height: var(--control-two-line); border-radius: var(--radius-pill); }
-/* The dock is a glass panel itself. A glass control nested inside it starts a
-   second backdrop root: its lens filter then samples the world behind the
-   panel instead of the bright panel, which is why the picker, the folder and
-   the account row turned into grey slabs in the light theme. Keep their light
-   glass fill, rim and glint, but let the dock panel be their backdrop. */
-[data-theme="light"] .vx-home__dock :is(.vx-home__picker-glass, .vx-home__folder, .vx-home__account-glass),
-[data-theme="light"] .vx-home__dock :is(.vx-home__picker-glass, .vx-home__folder, .vx-home__account-glass) > .vx-glass-surface__optic {
+/* In full glass the dock is a container: its frost opens under these controls,
+   so they refract the world behind it. Without the holes (lite) a control
+   nested in the backdrop-filtered dock can only sample the dock's flat fill,
+   which turned the picker, the folder and the account row into grey slabs in
+   the light theme; there they keep their light fill, rim and glint and leave
+   the dock as their backdrop. */
+[data-theme="light"] .vx-glass-provider:not([data-glass-mode="full"]) .vx-home__dock :is(.vx-home__picker-glass, .vx-home__folder, .vx-home__account-glass),
+[data-theme="light"] .vx-glass-provider:not([data-glass-mode="full"]) .vx-home__dock :is(.vx-home__picker-glass, .vx-home__folder, .vx-home__account-glass) > .vx-glass-surface__optic {
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
@@ -302,8 +303,10 @@
 }
 .vx-launch-console__launch-wrap .vx-button:focus-visible { outline: none; box-shadow: none; }
 .vx-launch-console__launch-wrap .vx-button:active:not(:disabled):not([aria-disabled="true"]) { transform: none; }
-.vx-launch-console__launch-wrap[data-state="hover"] > .vx-launch-console__launch { filter: brightness(1.04); }
-.vx-launch-console__launch-wrap[data-state="pressed"] > .vx-launch-console__launch { filter: brightness(.97); }
+/* Hover and press tone the accent fill, not the lens: a filter on the lens
+   would make it its own optic's backdrop root and flatten the refraction. */
+.vx-launch-console__launch-wrap[data-state="hover"] .vx-launch-console__tint { filter: brightness(1.04); }
+.vx-launch-console__launch-wrap[data-state="pressed"] .vx-launch-console__tint { filter: brightness(.97); }
 .vx-launch-console__launch {
   display: block;
   width: 100%;

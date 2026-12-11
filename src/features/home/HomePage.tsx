@@ -641,7 +641,7 @@ export function HomePage({
 
           <div className="vx-home__dock-wrap vx-home__console-wrap" inert={introHidden || undefined}>
             {currentInstance ? (
-              <GlassSurface variant="bar" className="vx-home__dock" data-home-dock>
+              <GlassSurface variant="bar" container className="vx-home__dock" data-home-dock>
                 <div className="vx-home__dock-inner">
                   {noticeSlot}
                   <LaunchConsole
@@ -678,7 +678,7 @@ export function HomePage({
                 </div>
               </GlassSurface>
             ) : (
-              <GlassSurface variant="bar" className="vx-home__dock vx-home__dock--empty" data-home-dock>
+              <GlassSurface variant="bar" container className="vx-home__dock vx-home__dock--empty" data-home-dock>
                 <div className="vx-home__dock-inner vx-home__dock-inner--empty">
                   <EmptyState
                     variant="inline"

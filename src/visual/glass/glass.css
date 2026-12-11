@@ -23,9 +23,29 @@
   --vx-lens-boundary: var(--glass-rim-outer);
   border: 1px solid var(--glass-rim-outer);
   background: transparent;
-  box-shadow: var(--edge-glass-rim), var(--vx-lens-shadow);
+  box-shadow: var(--edge-glass-rim), var(--edge-glass-shade), var(--vx-lens-shadow);
   -webkit-backdrop-filter: blur(var(--glass-blur-lite)) saturate(var(--glass-saturate));
   backdrop-filter: blur(var(--glass-blur-lite)) saturate(var(--glass-saturate));
+}
+/* A curvature surface draws its dark edge on its own contour (LensReflection). */
+.vx-glass-surface[data-glass-refraction="curvature"] { box-shadow: var(--edge-glass-rim), var(--vx-lens-shadow); }
+/* Press light: a glow rises under the pointer and spreads over the
+   whole lens as the press spring fills (--jelly-press, --jelly-x/y from
+   useJellyControl and the nav slider), then sinks back with it. It lies over
+   the control's content, so the press lights the label too. */
+:is([data-glass-live], .vx-jelly-control, .vx-floating-nav__indicator-slot) .vx-glass-surface::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  border-radius: var(--vx-glass-radius, var(--radius-md));
+  --vx-press-light: color-mix(in oklab, var(--glass-sheen-top) calc(var(--glass-specular) * min(1, var(--jelly-press, 0)) * 100%), transparent);
+  /* A bright core under the finger and a halo that spreads with the press. */
+  background:
+    radial-gradient(circle at var(--jelly-x, 50%) var(--jelly-y, 50%), var(--vx-press-light), transparent calc(10% + var(--jelly-press, 0) * 16%)),
+    radial-gradient(circle at var(--jelly-x, 50%) var(--jelly-y, 50%), color-mix(in oklab, var(--vx-press-light) 50%, transparent), transparent calc(30% + var(--jelly-press, 0) * 70%));
+  mix-blend-mode: plus-lighter;
 }
 .vx-glass-surface::before,
 .vx-glass-surface__optic::before {
@@ -125,14 +145,16 @@
 }
 .vx-glass-provider[data-glass-mode="lite"] .vx-glass-surface {
   border-color: var(--glass-rim-outer);
-  box-shadow: var(--edge-glass-rim), var(--vx-lens-shadow);
+  box-shadow: var(--edge-glass-rim), var(--edge-glass-shade), var(--vx-lens-shadow);
   -webkit-backdrop-filter: blur(var(--glass-blur-lite)) saturate(var(--glass-saturate));
   backdrop-filter: blur(var(--glass-blur-lite)) saturate(var(--glass-saturate));
 }
 .vx-glass-provider[data-glass-mode="lite"] .vx-glass-surface:is([data-glass-variant="lens"], [data-glass-variant="control"], [data-glass-variant="nav"]) {
   border-color: transparent;
-  box-shadow: var(--glass-edge);
+  box-shadow: var(--glass-edge), var(--edge-glass-shade);
 }
+/* Lite keeps the scale but not the press light. */
+.vx-glass-provider[data-glass-mode="lite"] .vx-glass-surface::after { display: none; }
 [data-glass-mode="full"] .vx-glass-surface[data-glass-dynamic="false"][data-glass-refraction="curvature"] {
   -webkit-backdrop-filter: blur(var(--vx-lens-blur)) saturate(var(--glass-saturate)) var(--vx-glass-refraction);
   backdrop-filter: blur(var(--vx-lens-blur)) saturate(var(--glass-saturate)) var(--vx-glass-refraction);
@@ -174,6 +196,31 @@
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
   filter: none;
+}
+/* Container glass (Apple's GlassEffectContainer): a glass panel that holds glass
+   controls moves its frost and tint onto ::before and opens a hole there under
+   each control (glassHoles.ts). The controls then sample the world behind the
+   panel; nested inside a backdrop-filtered panel they could only sample its
+   flat fill. */
+[data-glass-mode="full"] .vx-glass-surface[data-glass-container="true"] {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+[data-glass-mode="full"] .vx-glass-surface[data-glass-container="true"]::before {
+  inset: calc(var(--vx-glass-border) * -1);
+  -webkit-backdrop-filter: blur(var(--glass-blur-lite)) saturate(var(--glass-saturate));
+  backdrop-filter: blur(var(--glass-blur-lite)) saturate(var(--glass-saturate));
+}
+[data-glass-mode="full"] .vx-glass-surface[data-glass-container="true"][data-glass-refraction="curvature"]::before {
+  -webkit-backdrop-filter: blur(var(--vx-lens-blur)) saturate(var(--glass-saturate)) var(--vx-glass-refraction);
+  backdrop-filter: blur(var(--vx-lens-blur)) saturate(var(--glass-saturate)) var(--vx-glass-refraction);
+}
+[data-glass-mode="full"] .vx-glass-surface[data-glass-container="true"]::before {
+  mask-image: var(--vx-glass-holes, none);
+  mask-position: var(--vx-glass-holes-position, 0 0);
+  mask-size: var(--vx-glass-holes-size, 100% 100%);
+  mask-repeat: no-repeat;
+  mask-composite: var(--vx-glass-holes-composite, add);
 }
 [data-glass-mode="fallback"] .vx-glass-surface::before,
 [data-glass-mode="fallback"] .vx-glass-surface::after,

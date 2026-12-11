@@ -32,6 +32,7 @@ import {
   requestCurvatureMap,
 } from "./refractionImage";
 import { resetSurfaceOptics, syncSurfaceOptics } from "./liveOptics";
+import { applyGlassHoles, cssDurationMs, insetHole, insideBackdropRoot, layoutBoxWithin, type GlassHole } from "./glassHoles";
 import {
   subscribeGlassCapability,
   type GlassCapabilitySubscription,
@@ -217,14 +218,16 @@ function LensReflection({
   theme: "dark" | "light";
 }) {
   const path = lensBoundaryPath(shape);
-  const coolPrismPath = showPrismLines ? lensBoundaryPath(shape, 0.5) : null;
+  const outerPath = lensBoundaryPath(shape, 0.5);
+  const coolPrismPath = showPrismLines ? outerPath : null;
   const warmPrismPath = showPrismLines ? lensBoundaryPath(shape, -0.5) : null;
   const topHighlightColor =
     theme === "light"
       ? "var(--vx-lens-light-highlight, var(--vx-lens-rim-tint, white))"
       : "var(--vx-lens-rim-tint, white)";
-  const topStopOpacity = theme === "light" ? "0.35" : "0.86";
-  const midStopOpacity = theme === "light" ? "0.18" : "0.3";
+  // The glass edge: a bright specular along the lit rim (--glass-specular per
+  // theme) over a darkened outer edge (--glass-edge-shade).
+  const stop = (share: number) => ({ stopOpacity: `calc(var(--glass-specular) * ${share})` });
 
   return (
     <svg
@@ -236,16 +239,25 @@ function LensReflection({
     >
       <defs>
         <linearGradient id={`${id}-light`} data-vx-reflection x1="12%" y1="-8%" x2="88%" y2="108%">
-          <stop offset="0" stopColor={topHighlightColor} stopOpacity={topStopOpacity} />
-          <stop offset="0.27" stopColor={topHighlightColor} stopOpacity={midStopOpacity} />
+          <stop offset="0" stopColor={topHighlightColor} style={stop(1)} />
+          <stop offset="0.27" stopColor={topHighlightColor} style={stop(0.38)} />
           <stop offset="0.52" stopColor="white" stopOpacity="0" />
-          <stop offset="0.82" stopColor="white" stopOpacity="0.04" />
-          <stop offset="1" stopColor="var(--vx-lens-rim-tint, white)" stopOpacity="0.18" />
+          <stop offset="0.82" stopColor="white" style={stop(0.05)} />
+          <stop offset="1" stopColor="var(--vx-lens-rim-tint, white)" style={stop(0.22)} />
         </linearGradient>
         <filter id={`${id}-soft`} x="-15%" y="-15%" width="130%" height="130%">
           <feGaussianBlur stdDeviation="2.2" />
         </filter>
       </defs>
+      <path
+        data-vx-contour
+        data-vx-normal-offset="0.5"
+        data-vx-edge-shade
+        d={outerPath}
+        fill="none"
+        style={{ stroke: "var(--glass-edge-shade)" }}
+        strokeWidth="1"
+      />
       <path
         data-vx-contour
         data-vx-glint="soft"
@@ -960,11 +972,92 @@ export function GlassProvider({
   );
 }
 
+/**
+ * A container glass keeps a hole in its frost under every glass control inside
+ * it (see glassHoles.ts), following their layout boxes as they resize, move,
+ * mount or unmount.
+ */
+/** How often a container under a fading ancestor checks whether it has settled. */
+const BACKDROP_ROOT_POLL_MS = 80;
+
+function useContainerHoles(ref: React.RefObject<HTMLDivElement | null>, enabled: boolean): void {
+  useLayoutEffect(() => {
+    const element = ref.current;
+    if (!element || !enabled || typeof ResizeObserver === "undefined") return;
+    let frame: number | null = null;
+    let poll: ReturnType<typeof setTimeout> | null = null;
+    // How far the holes are open. While an ancestor fades (the opening, a page
+    // entrance) the controls sample the container's frost; once it settles the
+    // holes open over --duration-slow, so the world comes through without a snap.
+    let open = 1;
+    let rampFrom = 0;
+    let rampStart: number | null = null;
+    const observed = new Set<Element>();
+    const resize = new ResizeObserver(() => schedule());
+    const update = () => {
+      frame = null;
+      let next: "frame" | "poll" | null = null;
+      if (insideBackdropRoot(element)) {
+        open = 0;
+        rampStart = null;
+        next = "poll";
+      } else if (open < 1) {
+        const now = performance.now();
+        if (rampStart === null) {
+          rampStart = now;
+          rampFrom = open;
+        }
+        const duration = cssDurationMs(element, "--duration-slow");
+        const progress = duration > 0 ? Math.min(1, (now - rampStart) / duration) : 1;
+        open = progress < 1 ? rampFrom + (1 - rampFrom) * (1 - (1 - progress) ** 3) : 1;
+        if (progress < 1) next = "frame";
+        else rampStart = null;
+      }
+      const holes: GlassHole[] = [];
+      for (const child of element.querySelectorAll<HTMLElement>(".vx-glass-surface")) {
+        if (child.parentElement?.closest("[data-glass-container='true']") !== element) continue;
+        if (!observed.has(child)) {
+          observed.add(child);
+          resize.observe(child);
+          if (child.parentElement) resize.observe(child.parentElement);
+        }
+        const box = layoutBoxWithin(child, element);
+        if (box) holes.push({ ...insetHole(box, 1), open });
+      }
+      applyGlassHoles(element, holes);
+      if (next === "frame") schedule();
+      else if (next === "poll" && poll === null) {
+        poll = setTimeout(() => {
+          poll = null;
+          schedule();
+        }, BACKDROP_ROOT_POLL_MS);
+      }
+    };
+    function schedule() {
+      if (frame !== null) return;
+      frame = typeof requestAnimationFrame === "undefined" ? null : requestAnimationFrame(update);
+      if (frame === null) update();
+    }
+    update();
+    resize.observe(element);
+    const mutation = typeof MutationObserver === "undefined" ? null : new MutationObserver(schedule);
+    mutation?.observe(element, { childList: true, subtree: true });
+    return () => {
+      if (frame !== null && typeof cancelAnimationFrame !== "undefined") cancelAnimationFrame(frame);
+      if (poll !== null) clearTimeout(poll);
+      resize.disconnect();
+      mutation?.disconnect();
+      applyGlassHoles(element, []);
+    };
+  }, [enabled, ref]);
+}
+
 export function GlassSurface({
   id,
   variant = "lens",
   active = true,
   overlayRim = false,
+  container = false,
   className,
   style,
   children,
@@ -974,6 +1067,8 @@ export function GlassSurface({
   variant?: GlassVariant;
   active?: boolean;
   overlayRim?: boolean;
+  /** Holds glass controls: its frost opens under them (Apple's GlassEffectContainer). */
+  container?: boolean;
   className?: string;
   style?: CSSProperties;
   children?: ReactNode;
@@ -995,6 +1090,7 @@ export function GlassSurface({
   const [asyncImage, setAsyncImage] = useState<string | null>(null);
   const context = useContext(GlassContext);
   if (!context) throw new Error("GlassSurface must be used inside GlassProvider");
+  useContainerHoles(elementRef, container && context.refractionEnabled);
 
   const filterId = `vx-liquid-refraction-${generatedId.replace(/[^a-zA-Z0-9_-]/g, "")}`;
   const shape = measurement?.shape ?? null;
@@ -1160,6 +1256,7 @@ export function GlassSurface({
       data-glass-dynamic={isDynamic ? "true" : "false"}
       data-visual-owner={overlayRim ? "overlay" : "lens"}
       data-glass-refraction={image ? "curvature" : "none"}
+      data-glass-container={container ? "true" : undefined}
     >
       {image && shape ? (
         <LiquidRefractionDefs id={filterId} shape={shape} image={image} useRgb={useRgb} />

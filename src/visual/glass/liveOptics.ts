@@ -1,6 +1,7 @@
 import {
   lensBoundaryPath,
   lensChromaticScales,
+  lensFoldRoom,
   lensSingleScale,
   type CurvatureGeometry,
 } from "./geometry";
@@ -104,8 +105,9 @@ function applyOpticalAttributes(
   }
 
   const channels = element.querySelectorAll<SVGFEDisplacementMapElement>("[data-vx-channel]");
+  const room = lensFoldRoom(optics.pressure, optics.stretch ?? 0);
   if (channels.length === 1) {
-    const scale = lensSingleScale(optics.pressure, optics.stretch ?? 0, liveShape.refraction);
+    const scale = lensSingleScale(optics.pressure, optics.stretch ?? 0, liveShape.refraction) * room;
     channels[0].setAttribute("scale", scale.toFixed(3));
   } else if (channels.length > 1) {
     const scales = lensChromaticScales(
@@ -116,7 +118,7 @@ function applyOpticalAttributes(
     );
     channels.forEach((channel) => {
       const idx = Number(channel.dataset.vxChannel);
-      const val = scales[idx] ?? scales[1];
+      const val = (scales[idx] ?? scales[1]) * room;
       channel.setAttribute("scale", val.toFixed(3));
     });
   }

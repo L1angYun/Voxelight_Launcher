@@ -65,7 +65,9 @@ test("backdrop filters belong to the glass system and approved overlays", () => 
         if (selector === ".vx-dialog::backdrop" && decl.value === "blur(12px)") return;
         const frosted = [decl.parent, decl.parent.parent].some(rule =>
           rule?.type === "rule" && rule.selector.includes('[data-overlay-material="frosted"][data-effects="full"]'));
-        if (frosted && /(?:\.vx-tour__card|\.vx-toast|\.vx-detail-drawer)$/.test(selector)) return;
+        // Sub-windows are sheet glass in the frosted material (R12): dialogs and
+        // the command palette (.vx-overlay-surface), the tour card, toasts, the drawer.
+        if (frosted && /(?:\.vx-overlay-surface|\.vx-tour__card|\.vx-toast|\.vx-detail-drawer)$/.test(selector)) return;
       }
       offenders.push(`${rel}: ${selector} { backdrop-filter: ${decl.value} }`);
     });

@@ -2,6 +2,7 @@ import {
   Fragment,
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -19,6 +20,7 @@ import { useAppearance } from "./AppearanceProvider";
 import { GlassSurface, prewarmGlassMap } from "../visual/glass/GlassSystem";
 import { SMALL_LENS_MAX_AREA_PX2, lens as lensLevel } from "../visual/glass/levels";
 import { clamp, jellyMatrix, Spring } from "../visual/glass/jelly";
+import { labelLensMap } from "../visual/glass/labelLens";
 import { LensTrail } from "../visual/lattice/LensTrail";
 import { MOTION } from "../design/motion";
 import { ICON } from "../design/icons";
@@ -77,6 +79,9 @@ function JellyNavigationIndicator({
   onSettled: (id: string) => void;
 }) {
   const indicatorRef = useRef<HTMLDivElement>(null);
+  const lensImageRef = useRef<SVGFEImageElement>(null);
+  const lensMapRef = useRef<SVGFEDisplacementMapElement>(null);
+  const lensId = `vx-nav-label-lens-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
   const target = useRef<IndicatorRect | null>(null);
   const frame = useRef<number | null>(null);
   const measureFrame = useRef<number | null>(null);
@@ -97,6 +102,28 @@ function JellyNavigationIndicator({
     bendY: new Spring(),
   }), []);
 
+  const paintLens = useCallback((strength: number, x: number, y: number, width: number, height: number, lift: number) => {
+    const nav = navRef.current;
+    const group = nav?.querySelector<HTMLElement>(".vx-floating-nav__group") ?? null;
+    const image = lensImageRef.current;
+    const displacement = lensMapRef.current;
+    if (strength < 0.01 || !group) {
+      if (group?.style.filter) group.style.removeProperty("filter");
+      return;
+    }
+    const map = labelLensMap(width, height);
+    if (!map || !image || !displacement) return;
+    if (image.getAttribute("href") !== map.url) image.setAttribute("href", map.url);
+    const lensWidth = width * lift;
+    const lensHeight = height * lift;
+    image.setAttribute("x", (x - group.offsetLeft - (lensWidth - width) / 2).toFixed(2));
+    image.setAttribute("y", (y - group.offsetTop - (lensHeight - height) / 2).toFixed(2));
+    image.setAttribute("width", lensWidth.toFixed(2));
+    image.setAttribute("height", lensHeight.toFixed(2));
+    displacement.setAttribute("scale", (map.scale * strength).toFixed(2));
+    if (!group.style.filter) group.style.filter = `url(#${lensId})`;
+  }, [lensId, navRef]);
+
   const paint = useCallback(() => {
     const indicator = indicatorRef.current;
     const rect = target.current;
@@ -112,6 +139,11 @@ function JellyNavigationIndicator({
     const x = clamp(springs.x.value, overspill, Math.max(overspill, navigationSize.current.width - rect.width - overspill));
     const y = clamp(springs.y.value, 0, Math.max(0, navigationSize.current.height - rect.height));
     indicator.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+    // Lifted (pressed, dragged or travelling) the slider magnifies the labels
+    // under it. It bends the bar it sits on and never opens the bar onto the
+    // world behind it.
+    const travel = Math.min(1, Math.hypot(springs.x.velocity, springs.y.velocity) / 900);
+    paintLens(staticMotion ? 0 : Math.max(Math.min(1, pressure), travel), x, y, rect.width, rect.height, lift);
     if (staticMotion || !Object.values(springs).some((spring) => spring.moving) && pressure === 0) {
       for (const property of jellyPose) indicator.style.removeProperty(`--jelly-${property}`);
       return;
@@ -124,7 +156,7 @@ function JellyNavigationIndicator({
     indicator.style.setProperty("--jelly-stretch", (staticMotion ? 0 : springs.stretch.value).toFixed(4));
     indicator.style.setProperty("--jelly-heading", angle.current.toFixed(4));
     indicator.style.setProperty("--jelly-radius", `${22 + pressure * 6}px`);
-  }, [springs, staticMotion]);
+  }, [paintLens, springs, staticMotion]);
 
   const setSettled = useCallback((settled: boolean) => {
     navRef.current?.setAttribute("data-motion-settled", String(settled));
@@ -212,6 +244,9 @@ function JellyNavigationIndicator({
     const rect = readRect();
     if (!rect) return;
     lastMeasuredRectRef.current = rect;
+    // Encode (and decode) the label lens for this size now, not on the first lifted frame.
+    const lensMap = staticMotion ? null : labelLensMap(rect.width, rect.height);
+    if (lensMap && lensImageRef.current?.getAttribute("href") !== lensMap.url) lensImageRef.current?.setAttribute("href", lensMap.url);
     // Only a different selected item earns travel/stretch. Layout and preference
     // updates must also clear velocity left over from an earlier navigation.
     const navigating = measuredActiveId.current !== null && measuredActiveId.current !== activeId;
@@ -429,6 +464,11 @@ function JellyNavigationIndicator({
     previousTime.current = 0;
   }, []);
 
+  useEffect(() => {
+    if (staticMotion) paintLens(0, 0, 0, 0, 0, 1);
+    return () => paintLens(0, 0, 0, 0, 0, 1);
+  }, [paintLens, staticMotion]);
+
   return (
     <div
       ref={indicatorRef}
@@ -439,6 +479,14 @@ function JellyNavigationIndicator({
       aria-hidden="true"
     >
       <GlassSurface variant="control" className="vx-floating-nav__indicator" />
+      <svg className="vx-liquid-filter-defs" aria-hidden="true" focusable="false">
+        <filter id={lensId} x="0" y="0" width="100%" height="100%" colorInterpolationFilters="sRGB">
+          <feFlood floodColor="rgb(128 128 128)" result="rest" />
+          <feImage ref={lensImageRef} preserveAspectRatio="none" result="lens" />
+          <feComposite in="lens" in2="rest" operator="over" result="map" />
+          <feDisplacementMap ref={lensMapRef} in="SourceGraphic" in2="map" scale="0" xChannelSelector="R" yChannelSelector="G" />
+        </filter>
+      </svg>
     </div>
   );
 }

@@ -116,6 +116,9 @@
   --glass-sheen-top: rgb(255 255 255 / .15);
   --glass-sheen-bottom: rgb(255 255 255 / .04);
   --glass-rim-highlight: inset 0 1px 0 rgb(255 255 255 / .24), inset 0 -1px 0 rgb(255 255 255 / .06);
+  /* Glass edge: a bright specular on the lit rim, over a darkened outer edge. */
+  --glass-specular: .94;
+  --glass-edge-shade: rgb(0 0 0 / .4);
   /* One sheen for every glass surface: the glass controls and the window bar. */
   --glass-sheen: linear-gradient(155deg, var(--glass-sheen-top) 0%, transparent 46%, var(--glass-sheen-bottom) 100%);
   /* Border tiers: --border-subtle / --border-strong / --border-control, plus the glass
@@ -285,6 +288,7 @@
   --edge-light: inset 0 1px 0 rgb(237 233 224 / .06);
   --edge-shade: inset 0 1px 2px rgb(0 0 0 / .45);
   --glass-edge: inset 0 1px 0 rgb(237 233 224 / .14);
+  --edge-glass-shade: 0 0 0 1px var(--glass-edge-shade);
   --glass-blur-frosted: 10px;
   --glass-blur-lite: 8px;
   /* A shadow layer that draws nothing, for a slot in a shadow list (a list cannot hold none). */
@@ -370,6 +374,8 @@
   --glass-sheen-top: rgb(255 255 255 / .58);
   --glass-sheen-bottom: rgb(255 255 255 / .14);
   --glass-rim-highlight: inset 0 1px 0 rgb(255 255 255 / .95), inset 0 -1px 0 rgb(36 37 34 / .08);
+  --glass-specular: .5;
+  --glass-edge-shade: rgb(50 45 36 / .16);
   --accent-hover: #006cc7;
   --accent-active: #0059b3;
   --accent-ink: #006fca;
