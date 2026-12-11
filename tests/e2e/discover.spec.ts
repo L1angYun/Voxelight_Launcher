@@ -110,6 +110,40 @@ test("results keep the 112/120 row rhythm and start above 320 with no solid prim
   }
 });
 
+test("the pointer glow fades from every row the pointer leaves, after the rows have arrived", async ({ page }) => {
+  const second = { ...project, project_id: "lithium", slug: "lithium", title: "Lithium" };
+  await installLauncherFixture(page, {
+    instanceLoader: "fabric",
+    modrinthSearch: { hits: [project, second], totalHits: 2 },
+  });
+  await mockRemote(page);
+  await page.setViewportSize({ width: 1440, height: 930 });
+  await page.goto("/");
+  await page.getByRole("button", { name: "探索", exact: true }).click();
+  const cards = page.locator(".vx-project-card");
+  await expect(cards).toHaveCount(2);
+  // The rows' arrival fills forwards; the glow must still fade once it is over.
+  await expect.poll(() => page.evaluate(() => document.getAnimations()
+    .filter(animation => animation.timeline === document.timeline && animation.playState === "running").length)).toBe(0);
+  const glow = (index: number) => cards.nth(index).locator(":scope > .vx-card-glow");
+  const opacity = (index: number) => glow(index).evaluate(element => Number(getComputedStyle(element).opacity));
+  const point = async (index: number) => {
+    const box = (await cards.nth(index).boundingBox())!;
+    return { x: box.x + box.width * .55, y: box.y + box.height / 2 };
+  };
+  const first = await point(0), next = await point(1);
+  await page.mouse.move(first.x, first.y, { steps: 4 });
+  await expect.poll(() => opacity(0)).toBeGreaterThan(0);
+  await page.mouse.move(next.x, next.y, { steps: 6 });
+  await expect.poll(() => opacity(1)).toBeGreaterThan(0);
+  await expect.poll(() => opacity(0), "the row the pointer left keeps no glow").toBe(0);
+  const rail = (await page.locator(".vx-discover-rail").boundingBox())!;
+  await page.mouse.move(rail.x + rail.width / 2, rail.y + rail.height - 40, { steps: 6 });
+  await expect.poll(() => opacity(1), "leaving the list clears the last glow").toBe(0);
+  for (const index of [0, 1])
+    await expect(cards.nth(index).locator(":scope > .vx-lattice-frame")).toHaveCSS("opacity", "0");
+});
+
 test("a failed search keeps earlier rows and Retry restores results", async ({ page }) => {
   await installLauncherFixture(page, {
     instanceLoader: "fabric",

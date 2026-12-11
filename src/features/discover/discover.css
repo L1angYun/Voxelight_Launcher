@@ -324,8 +324,11 @@
 .vx-project-grid { transition: opacity var(--duration-slow) var(--ease-out); }
 .vx-project-grid[aria-busy="true"]:not(:empty) { opacity: var(--opacity-decor-faint); }
 /* Rows start 40 ms apart for the first eight, on the motion tokens, so reduced
-   motion (zero durations) shows them at once. */
-.vx-project-grid > .vx-project-card > * {
+   motion (zero durations) shows them at once. The pointer glow and the hover
+   frame are not content and take no part: an arrival that fills forwards at
+   opacity 1 would pin them visible, and the glow would stay wherever the
+   pointer last left a row. */
+.vx-project-grid > .vx-project-card > :not(.vx-card-glow, .vx-lattice-frame) {
   --row-arrive-step: 0;
   animation: vx-discover-row-arrive calc(var(--duration-slow) * 1.5) var(--ease-out) both;
   animation-delay: calc(var(--delay-stagger) * var(--row-arrive-step));
