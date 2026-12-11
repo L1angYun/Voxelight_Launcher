@@ -557,12 +557,21 @@ describe("auto-save", () => {
   it("saves a select change at once and confirms Saved within 700 ms", async () => {
     await render();
     await click("Appearance");
-    await select("Theme", "light");
-    expect(saveHint()).toBe("Changes save automatically");
-    expect(saveStatus()).toBe("");
-    await wait(300);
-    expect(saveConfigMock).not.toHaveBeenCalled();
-    await settleSave();
+    // Fake timers: a real 300 ms wait could outlast the 400 ms debounce on a
+    // loaded machine (the gate builds Rust beside these tests).
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await select("Theme", "light");
+      expect(saveHint()).toBe("Changes save automatically");
+      expect(saveStatus()).toBe("");
+      await act(async () => { vi.advanceTimersByTime(399); });
+      expect(saveConfigMock).not.toHaveBeenCalled();
+      await act(async () => { vi.advanceTimersByTime(81); });
+      await settle();
+    } finally {
+      vi.useRealTimers();
+    }
+    await settle();
     expect(saveConfigMock).toHaveBeenCalledWith(
       expect.objectContaining({ theme: "light" }),
       { appearancePatch: expect.objectContaining({ theme: "light" }) },
