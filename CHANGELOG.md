@@ -9,6 +9,32 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.7.0-rc.1] - 2026-12-11
+
+The first release candidate. Features are frozen from here; the next builds fix and polish.
+
+### Changed
+- **Liquid glass you can see.** Glass controls, menus and bars visibly bend the world behind them at their rims. Edges have a brighter highlight on the lit side over a darker outer line.
+- **Press light.** Pressing a glass control lights it from under the pointer, and the light spreads while you hold.
+- **The top bar's slider is a lens.** Hold or drag it and it lifts, magnifying the icon and label beneath it; let go and it settles back into the bar.
+- **Glass on glass.** The picker, folder, account and launch controls in the Home dock bend the dock's own frost instead of showing a flat fill, the way the slider bends the top bar.
+- **Dialogs are glass.** Dialogs and the command palette are frosted glass sheets; the backdrop behind them dims the world without blurring it.
+- The Home animation selector appears as glass when you point at the stage.
+- **Card light.** Pointing at a card in Explore or the Library lights the edge of its frame nearest the pointer, over a faint tint; the dot field that sat behind the text is gone.
+- One set of design values: colours, sizes, shadows and timings now come from a shared set of design tokens, so matching parts look the same everywhere.
+
+### Fixed
+- While you drag the navigation slider, the item it left no longer shows a grey pressed fill.
+- The command palette's section headings no longer cut a solid band across it; rows fade as they scroll under them.
+- The command palette and the instance comparison no longer draw stray vertical lines along their top edge.
+- Holding the launch button keeps its label readable in the light theme.
+- With reduced motion, pressing a glass control only lights it; it no longer bends.
+- On computers without WebGL2, dialogs, toasts and the instance drawer turn solid along with the other glass, and the top bar's lens stays off.
+- A keyboard focus ring in the top bar is no longer clipped while the slider is held.
+- The Home animation selector leaves no outline behind while it is hidden during a launch.
+- Holding a glass control still no longer keeps the computer redrawing it every frame.
+- In Explore, moving the pointer across results no longer leaves the pointer light behind on the rows it passed.
+
 ## [0.7.0-beta.6] - 2026-12-11
 
 ### Added
