@@ -734,9 +734,14 @@ describe("home-background styles", () => {
     expect(imageDecls.filter?.[0]).toContain("calc(var(--background-blur-px) * 1px)");
     expect(imageDecls.transform?.[0]).toContain("scale(calc(1 + var(--background-blur-px) / 400))");
 
-    // The bar keeps its frosted glass over a photo; the scrim band is its reading surface.
+    // The bar keeps its frosted glass over a photo: no rule here paints it a
+    // surface; the contrast solver tints it against the measured photo.
     const css = readFileSync("src/app/home-background.css", "utf8");
-    expect(css).not.toMatch(/\.vx-window-chrome__bar\s*\{/);
+    const barRules = [...css.matchAll(/\.vx-window-chrome__bar\s*\{([^}]*)\}/g)].map(match => match[1]);
+    for (const body of barRules) expect(body).not.toMatch(/(^|[\s;])background(-color)?\s*:/);
+    // The band behind the bar comes from the shared scrim values.
+    expect(background).toContain("var(--background-scrim-top)");
+    expect(background).not.toMatch(/var\(--world-ink\) 82%/);
   });
 
   it("hides the world over the photo only when the user turned it off", () => {

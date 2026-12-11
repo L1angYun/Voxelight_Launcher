@@ -217,6 +217,6 @@ npm run desktop:build    # 构建安装包
 <br>
 
 <sub>Minecraft 是 Mojang 和 Microsoft 的商标。</sub><br>
-<sub>源码：<a href="https://github.com/L1angYun/Voxelight_Launcher">GitHub</a> · <a href="https://gitee.com/L1angyun/Voxelight_Launcher">Gitee</a></sub>
+<sub>源码：[GitHub](https://github.com/L1angYun/Voxelight_Launcher) · [Gitee](https://gitee.com/L1angyun/Voxelight_Launcher)</sub>
 
 </div>

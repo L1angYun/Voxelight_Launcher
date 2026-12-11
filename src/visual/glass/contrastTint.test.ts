@@ -70,6 +70,29 @@ describe("G8 contrast-solved glass tint", () => {
     expect(menuResult.blurOverride).toBeNull();
   });
 
+  it("holds the contrast floor on the painted tint when the material scales it", () => {
+    const bright = () => ({ minLuminance: 0.6, maxLuminance: 0.62, worstLightHex: "#cfcfcf", calm: false });
+    const full = solveSurfaceTint({ level: bar, theme: "dark", rect, provider: bright });
+    const light = solveSurfaceTint({ level: bar, theme: "dark", rect, provider: bright, tintScale: 0.72 });
+    // The bar paints the written value × 0.72, which must equal what the full material needs.
+    expect(full.alpha).toBeGreaterThan(bar.tint.dark[0]);
+    expect(light.alpha * 0.72).toBeCloseTo(full.alpha, 3);
+
+    // Calm backdrops keep the material's lighter look: written base, painted base × scale.
+    const calm = solveSurfaceTint({
+      level: bar, theme: "dark", rect, tintScale: 0.72,
+      provider: () => ({ minLuminance: 0.005, maxLuminance: 0.02, calm: false }),
+    });
+    expect(calm.alpha).toBeCloseTo(bar.tint.dark[0], 6);
+
+    // The cap is a painted limit too.
+    const white = solveSurfaceTint({
+      level: bar, theme: "dark", rect, tintScale: 0.72,
+      provider: () => ({ minLuminance: 1, maxLuminance: 1, worstLightHex: "#ffffff", calm: false }),
+    });
+    expect(white.alpha * 0.72).toBeCloseTo(bar.contrastCap, 6);
+  });
+
   it("falls back cleanly to fixed tint ranges when DL-03 provider is absent", () => {
     const fallback = solveSurfaceTint({
       level: lens,

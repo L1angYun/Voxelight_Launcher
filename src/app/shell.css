@@ -1,3 +1,10 @@
+/* The tint the glass system solves is scaled by the bar's material; only the
+   element that declares the scale has one, so it does not inherit. */
+@property --vx-glass-tint-scale {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 1;
+}
 @layer features {
 .vx-app {
   --shell-height: 82px;
@@ -56,6 +63,7 @@ input, textarea, [contenteditable="true"] { user-select: text; }
 .vx-window-chrome__bar:is([data-bar-material="light"], [data-bar-material="frosted"]) {
   --vx-bar-tint-scale: 1;
   --vx-bar-tint: calc(var(--vx-glass-tint, .4) * var(--vx-bar-tint-scale));
+  --vx-glass-tint-scale: var(--vx-bar-tint-scale);
   border-color: var(--glass-rim-outer);
   background: transparent;
   box-shadow: var(--edge-glass-rim), var(--shadow-3);

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { command } from "../lib/launcher";
+import { notifyAmbientStateChanged, registerCustomBackdropGrid } from "../visual/ambient/ambientController";
+import { measureBackdrop, photoBarTint, scrimStyle } from "./backgroundBackdrop";
 import { useLauncher } from "./controller/LauncherProvider";
 import { useAppearance } from "./AppearanceProvider";
 import type { NavigationPage } from "./FloatingNav";
@@ -12,6 +14,12 @@ import "./home-background.css";
  *  settings section independent from this component and its stylesheet. */
 const REFRESH_EVENT = "vx:home-background-refresh";
 const CROSSFADE_MS = 220;
+/** Owner A/B (2026-12-11): ?bar-tint=photo deepens the dark top bar with the
+ *  photo's own hue instead of the neutral panel. Off by default. */
+const PHOTO_BAR_TINT_VAR = "--vx-bar-photo-tint";
+function photoBarTintRequested() {
+  return typeof window !== "undefined" && new URLSearchParams(window.location.search).get("bar-tint") === "photo";
+}
 
 interface LoadedImage {
   url: string;
@@ -45,6 +53,10 @@ export function AppBackground({ onImageShownChange }: {
   const generation = useRef(0);
   const swapToken = useRef(0);
   const currentImageRef = useRef<LoadedImage | null>(null);
+  const hostRef = useRef<HTMLDivElement | null>(null);
+  /** The decoded photo behind `image`, measured for the glass contrast solver. */
+  const decodedRef = useRef<HTMLImageElement | null>(null);
+  const [photoTint] = useState(photoBarTintRequested);
   const canCrossfadeRef = useRef(false);
   canCrossfadeRef.current = !staticMotion;
 
@@ -70,6 +82,7 @@ export function AppBackground({ onImageShownChange }: {
       const previous = currentImageRef.current;
       if (!nextUrl) {
         currentImageRef.current = null;
+        decodedRef.current = null;
         setOutgoing(null);
         setImage(null);
         return;
@@ -99,8 +112,11 @@ export function AppBackground({ onImageShownChange }: {
         }
         preload = new Image();
         preload.onload = () => {
+          const decoded = preload;
           releasePreload();
-          if (isCurrent()) commitImage(url);
+          if (!isCurrent()) return;
+          decodedRef.current = decoded;
+          commitImage(url);
         };
         preload.onerror = () => {
           releasePreload();
@@ -132,10 +148,52 @@ export function AppBackground({ onImageShownChange }: {
     onImageShownChange?.(Boolean(image));
   }, [image, onImageShownChange]);
 
+  // Glass over the photo is tinted against the photo itself (as dimmed and
+  // scrimmed), so the top bar can stay clear frost over calm images and only
+  // deepens where a bright patch would wash out its labels.
+  useEffect(() => {
+    const host = hostRef.current;
+    const decoded = decodedRef.current;
+    if (!image || !host || !decoded) return;
+    let frame = 0;
+    let timer = 0;
+    const shell = host.parentElement;
+    const measure = () => {
+      frame = 0;
+      const measured = measureBackdrop(host, decoded, blurPx, dim / 100);
+      registerCustomBackdropGrid(measured?.grid ?? null);
+      if (photoTint && measured) shell?.style.setProperty(PHOTO_BAR_TINT_VAR, photoBarTint(measured.barColor));
+      else shell?.style.removeProperty(PHOTO_BAR_TINT_VAR);
+      notifyAmbientStateChanged();
+    };
+    const schedule = () => {
+      if (!frame) frame = requestAnimationFrame(measure);
+    };
+    const settle = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(schedule, 120);
+    };
+    schedule();
+    window.addEventListener("resize", settle);
+    // The ink under the scrim follows the theme, which can land after this commit.
+    const themeObserver = typeof MutationObserver === "undefined" ? null : new MutationObserver(settle);
+    themeObserver?.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+    return () => {
+      cancelAnimationFrame(frame);
+      window.clearTimeout(timer);
+      window.removeEventListener("resize", settle);
+      themeObserver?.disconnect();
+      shell?.style.removeProperty(PHOTO_BAR_TINT_VAR);
+      registerCustomBackdropGrid(null);
+      notifyAmbientStateChanged();
+    };
+  }, [image, blurPx, dim, photoTint]);
+
   if (!image) return null;
 
   return (
     <div
+      ref={hostRef}
       className="vx-app-background vx-home-background"
       data-app-background=""
       data-home-background=""
@@ -143,10 +201,12 @@ export function AppBackground({ onImageShownChange }: {
       data-motion={staticMotion ? "reduced" : "full"}
       data-drift={drift ? "true" : "false"}
       data-world={config.backgroundWorld === false ? "hidden" : "shown"}
+      data-bar-tint={photoTint ? "photo" : undefined}
       aria-hidden="true"
       style={{
         "--background-blur-px": String(blurPx),
         "--background-dim": (dim / 100).toFixed(2),
+        ...scrimStyle(),
         opacity: 1,
         pointerEvents: "none",
       } as CSSProperties}

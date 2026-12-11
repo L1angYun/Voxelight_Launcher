@@ -82,6 +82,15 @@ export function setGlassColourSource(source: GlassColourSource | null): void {
 const DYNAMIC_INSET_PX = 3;
 const PUBLISHER_REACH = 4;
 
+/** A tint target that paints `--vx-glass-tint` scaled by its material (the
+ *  top bar's light frost) declares `--vx-glass-tint-scale`, a non-inherited
+ *  property, so the contrast solver can hold the floor after the scale. */
+function readTintScale(element: HTMLElement): number | undefined {
+  if (typeof getComputedStyle === "undefined") return undefined;
+  const value = Number.parseFloat(getComputedStyle(element).getPropertyValue("--vx-glass-tint-scale"));
+  return Number.isFinite(value) && value > 0 ? value : undefined;
+}
+
 function hasLiveOpticsHost(element: HTMLElement): boolean {
   let node: HTMLElement | null = element;
   for (let depth = 0; node && depth <= PUBLISHER_REACH; depth += 1) {
@@ -372,7 +381,9 @@ export function GlassProvider({
     (element: HTMLElement, level: GlassLevelSpec, themeNow = currentTheme(), customBg?: boolean) => {
       const bounds = element.getBoundingClientRect();
       const rect = { x: bounds.left, y: bounds.top, width: bounds.width, height: bounds.height };
-      const solved = solveSurfaceTint({ level, theme: themeNow, rect, customBackgroundActive: customBg });
+      const solved = solveSurfaceTint({
+        level, theme: themeNow, rect, customBackgroundActive: customBg, tintScale: readTintScale(element),
+      });
       writeSurfaceTintStyles(element, solved);
     },
     [writeSurfaceTintStyles],
@@ -386,6 +397,7 @@ export function GlassProvider({
       element: HTMLElement;
       level: GlassLevelSpec;
       rect: { x: number; y: number; width: number; height: number };
+      tintScale?: number;
     }> = [];
     for (const surface of surfacesRef.current.values()) {
       if (!surface.element.isConnected) continue;
@@ -395,7 +407,12 @@ export function GlassProvider({
     for (const target of tintTargetsRef.current.values()) {
       if (target.overlay === "rim" || !target.element.isConnected) continue;
       const b = target.element.getBoundingClientRect();
-      items.push({ element: target.element, level: target.level, rect: { x: b.left, y: b.top, width: b.width, height: b.height } });
+      items.push({
+        element: target.element,
+        level: target.level,
+        rect: { x: b.left, y: b.top, width: b.width, height: b.height },
+        tintScale: readTintScale(target.element),
+      });
     }
     // Phase 2: solve and write CSS custom properties.
     for (const item of items) {
@@ -404,6 +421,7 @@ export function GlassProvider({
         theme: themeNow,
         rect: item.rect,
         customBackgroundActive: customBg,
+        tintScale: item.tintScale,
       });
       writeSurfaceTintStyles(item.element, solved);
     }

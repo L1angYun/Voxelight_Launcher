@@ -92,6 +92,10 @@ export interface SolveSurfaceTintInput {
   textHex?: string;
   customBackgroundActive?: boolean;
   provider?: BackdropLuminanceProvider | null;
+  /** The surface paints `--vx-glass-tint × tintScale` (the top bar's light
+   *  material is 0.72). The solver works on the painted alpha and returns
+   *  the value to write, so the contrast floor holds after the scale. */
+  tintScale?: number;
 }
 
 export interface SolvedSurfaceTint {
@@ -119,9 +123,14 @@ export function solveSurfaceTint({
   textHex,
   customBackgroundActive,
   provider = backdropProvider,
+  tintScale = 1,
 }: SolveSurfaceTintInput): SolvedSurfaceTint {
-  const [baseAlpha, maxAlpha] = level.tint[theme];
-  const capAlpha = Math.max(maxAlpha, level.contrastCap);
+  const scale = Number.isFinite(tintScale) ? Math.min(1, Math.max(0.05, tintScale)) : 1;
+  const [levelBase, levelMax] = level.tint[theme];
+  // Painted alphas: the calm look scales with the material; the cap does not.
+  const baseAlpha = levelBase * scale;
+  const maxAlpha = levelMax * scale;
+  const capAlpha = Math.max(levelMax, level.contrastCap);
   const resolvedTint = normalizeHex(tintHex ?? DEFAULT_TINT[theme]);
   const resolvedText = normalizeHex(
     textHex ?? (level.name === "bar" ? DEFAULT_BAR_SECONDARY_TEXT[theme] : DEFAULT_PRIMARY_TEXT[theme]),
@@ -185,5 +194,5 @@ export function solveSurfaceTint({
       ? LENS_BUSY_BLUR_PX
       : null;
 
-  return { alpha, blurOverride, usedProvider };
+  return { alpha: alpha / scale, blurOverride, usedProvider };
 }

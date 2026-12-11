@@ -217,6 +217,6 @@ Versioning, testing, source packages and release steps: [docs/development.md](do
 <br>
 
 <sub>Minecraft is a trademark of Mojang and Microsoft.</sub><br>
-<sub>Source: <a href="https://github.com/L1angYun/Voxelight_Launcher">GitHub</a> · <a href="https://gitee.com/L1angyun/Voxelight_Launcher">Gitee</a></sub>
+<sub>Source: [GitHub](https://github.com/L1angYun/Voxelight_Launcher) · [Gitee](https://gitee.com/L1angyun/Voxelight_Launcher)</sub>
 
 </div>
