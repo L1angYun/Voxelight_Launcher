@@ -250,7 +250,27 @@ mod tests {
             .any(|s| s == b"replacement-private-value"));
         store.remove("account:test").unwrap();
         assert!(store.get("account:test").unwrap().is_none());
-        fs::remove_dir(root.join("secrets")).unwrap();
-        fs::remove_dir(root).unwrap();
+        remove_empty_dir(&root.join("secrets"));
+        remove_empty_dir(&root);
+    }
+
+    /// Removes a directory that must be empty: nothing (no ciphertext, no
+    /// temporary file) may be left behind. Windows keeps a deleted file listed
+    /// while a scanner still holds it open, so an emptied directory can refuse
+    /// removal for a moment; a file that was really left behind never goes away.
+    fn remove_empty_dir(path: &std::path::Path) {
+        for _ in 0..40 {
+            match fs::remove_dir(path) {
+                Ok(()) => return,
+                Err(error) if error.kind() == std::io::ErrorKind::DirectoryNotEmpty => {
+                    std::thread::sleep(std::time::Duration::from_millis(50))
+                }
+                Err(error) => panic!("cannot remove {}: {error}", path.display()),
+            }
+        }
+        let left: Vec<_> = fs::read_dir(path)
+            .map(|entries| entries.flatten().map(|entry| entry.file_name()).collect())
+            .unwrap_or_default();
+        panic!("{} still holds {left:?}", path.display());
     }
 }
