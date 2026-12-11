@@ -14,11 +14,11 @@ import "./home-background.css";
  *  settings section independent from this component and its stylesheet. */
 const REFRESH_EVENT = "vx:home-background-refresh";
 const CROSSFADE_MS = 220;
-/** Owner A/B (2026-12-11): ?bar-tint=photo deepens the dark top bar with the
- *  photo's own hue instead of the neutral panel. Off by default. */
+/** Owner A/B 2026-12-11 chose B: over a photo the dark top bar deepens with
+ *  the photo's own hue; ?bar-tint=neutral keeps the neutral panel (A). */
 const PHOTO_BAR_TINT_VAR = "--vx-bar-photo-tint";
-function photoBarTintRequested() {
-  return typeof window !== "undefined" && new URLSearchParams(window.location.search).get("bar-tint") === "photo";
+function photoBarTintEnabled() {
+  return typeof window === "undefined" || new URLSearchParams(window.location.search).get("bar-tint") !== "neutral";
 }
 
 interface LoadedImage {
@@ -56,7 +56,7 @@ export function AppBackground({ onImageShownChange }: {
   const hostRef = useRef<HTMLDivElement | null>(null);
   /** The decoded photo behind `image`, measured for the glass contrast solver. */
   const decodedRef = useRef<HTMLImageElement | null>(null);
-  const [photoTint] = useState(photoBarTintRequested);
+  const [photoTint] = useState(photoBarTintEnabled);
   const canCrossfadeRef = useRef(false);
   canCrossfadeRef.current = !staticMotion;
 

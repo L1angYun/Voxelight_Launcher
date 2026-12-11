@@ -640,6 +640,8 @@ describe("AppBackground in the app shell", () => {
     // keeps running in front of it by default.
     const sceneHost = () => container.querySelector<HTMLElement>(".vx-global-scene")!;
     expect(layer()?.dataset.world).toBe("shown");
+    // The dark top bar takes the photo's hue by default (owner A/B, B).
+    expect(layer()?.dataset.barTint).toBe("photo");
     expect(sceneHost().dataset.paused).toBe("false");
 
     const goLibrary = container.querySelector<HTMLButtonElement>('[data-navigate="library"]');

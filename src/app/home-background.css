@@ -67,9 +67,9 @@
 /* The top bar keeps its frosted glass over a photo: the blurred photo colour
    reading through is what makes it glass, and the contrast solver deepens its
    tint only where the photo under it is bright enough to need it. */
-/* Owner A/B (?bar-tint=photo, off by default): over a photo the dark bar
-   deepens with the photo's own hue, measured under the bar, instead of the
-   neutral panel. Same lightness, so the solved label contrast holds. */
+/* Over a photo the dark bar deepens with the photo's own hue, measured under
+   the bar, instead of the neutral panel (owner A/B 2026-12-11; ?bar-tint=neutral
+   keeps the panel). Same lightness, so the solved label contrast holds. */
 :root[data-theme="dark"] .vx-app-body:has(> .vx-app-background[data-visible="true"][data-bar-tint="photo"]) .vx-window-chrome__bar {
   --glass-tint-color: var(--vx-bar-photo-tint, var(--surface-panel));
 }
