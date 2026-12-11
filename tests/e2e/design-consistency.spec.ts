@@ -76,7 +76,8 @@ async function readDesign(page: Page, pageId: string) {
       const icon = element.querySelector<HTMLElement>(".vx-button__icon svg")?.getBoundingClientRect();
       return { text: element.textContent?.trim(), classes: element.className,
         size: (element.classList.contains("vx-button--sm") ? "sm" : element.classList.contains("vx-button--lg") ? "lg" : "md") as "sm" | "md" | "lg",
-        height: rect.height, radius: css.borderRadius, x: rect.x, right: rect.right,
+        // Hundredths of a pixel: a card still settling from its arrival can report 32.00003.
+        height: Math.round(rect.height * 100) / 100, radius: css.borderRadius, x: rect.x, right: rect.right,
         icon: icon ? { width: icon.width, height: icon.height } : null };
     });
     const surfaces = [...stage.querySelectorAll<HTMLElement>(".vx-panel,.vx-card,.vx-appearance-preview")].filter(shown).map(element => {

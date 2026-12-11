@@ -103,6 +103,10 @@ export async function installWorldResourceProbe(page: Page): Promise<void> {
       const [type, listener, options] = args;
       if (!listener || typeof listener !== "function" && typeof listener !== "object")
         return Reflect.apply(nativeAddListener, this, args);
+      // A script injected from another origin (an antivirus's web shield adds
+      // a beforeunload listener on form submits) is not the launcher's to clean up.
+      const caller = (new Error().stack ?? "").split("\n")[2] ?? "";
+      if (/https?:\/\//.test(caller) && !caller.includes(location.origin)) return Reflect.apply(nativeAddListener, this, args);
       const state = listenerStateFor(this, true);
       if (!state) return Reflect.apply(nativeAddListener, this, args);
       const settings = typeof options === "object" && options ? options : undefined;
