@@ -97,6 +97,9 @@
    blur raster. The stops are the plan's 0:1, 32%:.72, 62%:.26, 85%:.06,
    100%:0 curve, interpolated in OKLab by color-mix. The gradient itself is
    the falloff, so a theme change does not rasterise a blur. */
+/* Field 1 sits where the canvas anchors it, per theme (ANCHORS, LIGHT_ANCHORS). */
+.vx-ambient__static { --vx-ambient-anchor-1: 78% 24%; }
+[data-theme="light"] .vx-ambient__static { --vx-ambient-anchor-1: 78% 56%; }
 .vx-ambient__static {
   position: absolute;
   inset: 0;
@@ -109,7 +112,7 @@
       color-mix(in oklab, var(--ambient-color-0) calc(var(--ambient-peak-0) * 26%), transparent) 62%,
       color-mix(in oklab, var(--ambient-color-0) calc(var(--ambient-peak-0) * 6%), transparent) 85%,
       transparent 100%),
-    radial-gradient(ellipse 62% 54% at var(--ambient-anchor-1),
+    radial-gradient(ellipse 62% 54% at var(--vx-ambient-anchor-1),
       color-mix(in oklab, var(--ambient-color-1) calc(var(--ambient-peak-1) * 100%), transparent) 0%,
       color-mix(in oklab, var(--ambient-color-1) calc(var(--ambient-peak-1) * 72%), transparent) 32%,
       color-mix(in oklab, var(--ambient-color-1) calc(var(--ambient-peak-1) * 26%), transparent) 62%,
@@ -132,7 +135,7 @@
         color-mix(in oklab, var(--ambient-color-0) calc(var(--ambient-peak-0) * 26%), transparent) 62%,
         color-mix(in oklab, var(--ambient-color-0) calc(var(--ambient-peak-0) * 6%), transparent) 85%,
         transparent 100%),
-      radial-gradient(ellipse 62% 54% at var(--ambient-anchor-1),
+      radial-gradient(ellipse 62% 54% at var(--vx-ambient-anchor-1),
         color-mix(in oklab, var(--ambient-color-1) calc(var(--ambient-peak-1) * 100%), transparent) 0%,
         color-mix(in oklab, var(--ambient-color-1) calc(var(--ambient-peak-1) * 72%), transparent) 32%,
         color-mix(in oklab, var(--ambient-color-1) calc(var(--ambient-peak-1) * 26%), transparent) 62%,

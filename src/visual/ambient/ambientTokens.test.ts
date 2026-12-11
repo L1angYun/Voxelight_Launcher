@@ -192,12 +192,14 @@ describe("ambient light above the light horizon ridge", () => {
 
   it("places the static field 1 where the canvas anchors it in each theme", () => {
     const percent = ([x, y]: readonly [number, number]) => `${Math.round(x * 100)}% ${Math.round(y * 100)}%`;
-    expect(token("--ambient-anchor-1", "dark")).toBe(percent(ANCHORS[1]));
-    expect(token("--ambient-anchor-1", "light")).toBe(percent(LIGHT_ANCHORS[1]));
+    const anchor = (selector: string) => ambientRules.filter((rule) => rule.selector === selector)
+      .flatMap((rule) => rule.declarations).find(([name]) => name === "--vx-ambient-anchor-1")?.[1];
+    expect(anchor(".vx-ambient__static")).toBe(percent(ANCHORS[1]));
+    expect(anchor('[data-theme="light"] .vx-ambient__static')).toBe(percent(LIGHT_ANCHORS[1]));
     const statics = ambientRules.filter((rule) => rule.selector === ".vx-ambient__static")
       .flatMap((rule) => rule.declarations).filter(([name]) => name === "background").map(([, value]) => value);
     expect(statics.length).toBeGreaterThanOrEqual(2);
-    for (const value of statics) expect(value).toContain("ellipse 62% 54% at var(--ambient-anchor-1)");
+    for (const value of statics) expect(value).toContain("ellipse 62% 54% at var(--vx-ambient-anchor-1)");
   });
 
   it("keeps the light fields inside WP-01's 18-28% washes at the default intensity", () => {

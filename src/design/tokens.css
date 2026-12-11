@@ -100,8 +100,6 @@
      light's brightest drift (R2-06). */
   --ambient-reading-veil: .82;
   --ambient-reading-veil-color: rgb(0 0 0 / var(--ambient-reading-veil));
-  /* The static field 1 sits where the canvas anchors it (LIGHT_ANCHORS in light). */
-  --ambient-anchor-1: 78% 24%;
   --ambient-intensity: .60;
   --background-blur-px: 8;
   --background-dim: .35;
@@ -364,7 +362,6 @@
   --opacity-faint: .12;
   /* Multiply darkens the light page, which keeps the surfaces above it. */
   --ambient-reading-veil: 0;
-  --ambient-anchor-1: 78% 56%;
   --ambient-peak-0: .48;
   --ambient-peak-1: .44;
   --ambient-peak-2: .40;

@@ -1,4 +1,5 @@
 import { parse } from "postcss";
+import ts from "typescript";
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { resolve, relative, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -494,6 +495,49 @@ export function mirroredTokenReaders() {
   const escape = text => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   return new Map([...mirrors].map(([token, reader]) => [token, new RegExp(`(?<![\\w$])${escape(reader)}(?![\\w])`)]));
 }
+/** Script text with its comments blanked, parsed rather than pattern-matched. */
+export function scriptCode(text, fileName) {
+  const source = ts.createSourceFile(fileName, text, ts.ScriptTarget.Latest, false);
+  const comments = new Map();
+  const visit = node => {
+    for (const range of ts.getLeadingCommentRanges(text, node.pos) ?? []) comments.set(range.pos, range.end);
+    for (const range of ts.getTrailingCommentRanges(text, node.end) ?? []) comments.set(range.pos, range.end);
+    for (const child of node.getChildren(source)) visit(child);
+  };
+  visit(source);
+  let code = "", at = 0;
+  for (const [pos, end] of [...comments].sort((left, right) => left[0] - right[0])) {
+    if (pos < at) continue;
+    code += `${text.slice(at, pos)} `;
+    at = end;
+  }
+  return code + text.slice(at);
+}
+
+/**
+ * The part of a file that uses a token: its code, never its comments. A
+ * stylesheet uses a token in a value or an at-rule prelude, or by setting it
+ * for a scope (another surface tuning a shared knob). A script uses it in code,
+ * writes included: the script that feeds a token (a setting, a measured value)
+ * and the stylesheet that paints with it are the two ends of one contract.
+ * removeProperty only clears the script's own write and is not a use.
+ */
+export function tokenReadingText(name, text) {
+  if (name.endsWith(".css")) {
+    let sheet;
+    try { sheet = parse(text, { from: name }); } catch { return ""; }
+    const parts = [];
+    sheet.walkDecls(declaration => {
+      parts.push(declaration.value);
+      if (declaration.prop.startsWith("--")) parts.push(declaration.prop);
+    });
+    sheet.walkAtRules(rule => { parts.push(rule.params); });
+    return parts.join("\n");
+  }
+  if (!/\.[cm]?[jt]sx?$/.test(name)) return text;
+  return scriptCode(text, name).replace(/\.removeProperty\(\s*(["'`])--[\w-]+\1/g, ".removeProperty($1$1");
+}
+
 export function tokenConsumers(tokensCss, sources) {
   const sheet = parse(tokensCss, { from: "src/design/tokens.css" });
   const declared = new Map(), composedInto = new Map(), direct = new Map();
@@ -510,7 +554,8 @@ export function tokenConsumers(tokensCss, sources) {
       else add(direct, name, "src/design/tokens.css");
     }
   });
-  const readers = sources.filter(({ name }) => !name.startsWith("src/test/"));
+  const readers = sources.filter(({ name }) => !name.startsWith("src/test/"))
+    .map(({ name, text }) => ({ name, text: tokenReadingText(name, text) }));
   for (const { name, text } of readers)
     for (const match of text.matchAll(/--[\w-]+/g)) if (declared.has(match[0])) add(direct, match[0], name);
   // A script that builds the name, `--ambient-peak-${index}`, reads every token with that prefix.

@@ -42,8 +42,8 @@ export const ANCHORS = [
  * Light fields multiply. Field 1 centred over the sky above Home's horizon
  * ridge darkened that sky more than the ridge and flattened the silhouette
  * (ui-language-spec 2.11.4, R3-4), so in light it orbits the ridge line
- * instead: its centre never rises above 38% of the viewport. tokens.css
- * --ambient-anchor-1 places the static field the same way.
+ * instead: its centre never rises above 38% of the viewport. ambient.css
+ * places the static field 1 the same way.
  */
 export const LIGHT_ANCHORS = [
   [0.22, 0.28],

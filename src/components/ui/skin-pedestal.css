@@ -53,7 +53,8 @@
   .vx-skin-pedestal__dial {
     fill: none;
     stroke: currentColor;
-    stroke-width: 1.5;
+    /* Drawn at the icon stroke, so the dial reads as one line weight with the icons. */
+    stroke-width: var(--icon-stroke);
     stroke-linecap: butt;
     opacity: var(--opacity-decor-strong);
   }

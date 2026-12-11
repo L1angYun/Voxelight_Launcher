@@ -254,6 +254,9 @@ test("R23 every token is read by at least two files, composition and mirrors inc
     "  --orphan: 2px;",
     "  --single: 3px;",
     "  --scripted: 8px;",
+    "  --commented: 4px;",
+    "  --written: 5px;",
+    "  --fed: 6px;",
     "  --built-0: 1;",
     "  --transitioned: red;",
     "  --icon-sm: 14px;",
@@ -261,19 +264,24 @@ test("R23 every token is read by at least two files, composition and mirrors inc
     "}",
   ].join("\n");
   const sources = [
-    { name: "src/a.css", text: ".a { width: var(--chained); height: var(--single); color: var(--transitioned); }" },
+    { name: "src/a.css", text: "/* var(--commented) */ .a { width: var(--chained); height: var(--single); color: var(--transitioned); --written: 1px; }" },
     { name: "src/b.css", text: ".b { width: var(--chained); }" },
-    { name: "src/a.ts", text: 'root.style.setProperty("--scripted", "1"); read(`--built-${index}`); size(ICON.sm);' },
-    { name: "src/b.ts", text: 'size(ICON.sm); el.style.setProperty("--scripted", "2"); read(`--built-${i}`);' },
+    // A comment and removeProperty name a token without using it; a script that
+    // feeds a token, or a stylesheet that sets it for a scope, uses it.
+    { name: "src/a.ts", text: 'root.style.getPropertyValue("--scripted"); read(`--built-${index}`); size(ICON.sm); // --commented\nel.style.removeProperty("--written"); el.style.setProperty("--fed", "1");' },
+    { name: "src/b.ts", text: 'size(ICON.sm); const width = "var(--scripted)"; read(`--built-${i}`); /* --commented */' },
+    { name: "src/c.css", text: ".c { width: var(--fed); }" },
+    { name: "src/d.css", text: "/* var(--written) */ .d { --single: 4px; }" },
     // The primitive gallery only shows tokens and never counts as a reader.
     { name: "src/test/gallery.css", text: ".g { width: var(--single); height: var(--orphan); }" },
   ];
   const usage = tokenConsumers(tokensCss, sources);
-  assert.equal(usage.declared, 8);
+  assert.equal(usage.declared, 11);
   // --shared is read by tokens.css's own transition and, through --chained, by a.css and b.css.
   assert.deepEqual(usage.thin.map(({ name, files }) => [name, files]).sort(), [
+    ["--commented", []],
     ["--orphan", []],
-    ["--single", ["src/a.css"]],
+    ["--written", ["src/a.css"]],
   ]);
   assert.equal(usage.thin.find(({ name }) => name === "--orphan").line, 4);
   // A mirrored token counts its TypeScript table's readers.
