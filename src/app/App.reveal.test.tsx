@@ -134,7 +134,9 @@ describe("first paint gating and window reveal", () => {
     expect(container.textContent).not.toContain("Players");
     expect(mocks.show).toHaveBeenCalledTimes(1);
     expect(mocks.setFocus).toHaveBeenCalledTimes(1);
-  });
+  // The first test pays the whole app's cold import (about 4.5 s alone), which
+  // ran past the 5 s default while the gate compiled Rust beside it.
+  }, 20_000);
 
   it("holds the first non-intro reveal for the MiSans faces, 300 ms at most (DL-01)", async () => {
     const load = vi.fn((_font: string) => new Promise<FontFace[]>(() => {}));
