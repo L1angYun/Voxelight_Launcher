@@ -7,6 +7,7 @@ import { MOTION } from "../../design/motion";
 import { cn } from "../../lib/utils";
 import { stepHeadAnglesInto, type HeadAngles, type HeadPointer } from "./headTracking";
 import { applySkinLighting, type SkinLightingPreset } from "./lightingPresets";
+import { SPIN, spinAtRest, stepSpinReturn, wrapAngle } from "./spin";
 import "./character.css";
 
 export type CharacterAnimation = "idle" | "walk" | "run" | "none";
@@ -21,6 +22,8 @@ const REST_BLEND_MS = 300;
 // full swing. The run then joins the world's slow motion, easing to ~.4.
 const RUN_AMPLITUDE_MS = 250;
 const RUN_SPEED_FLOOR = .4;
+// The resting three-quarter turn every view starts from and returns to.
+const REST_YAW = -0.28;
 
 interface JointPose { x: number; y: number; z: number }
 
@@ -335,6 +338,7 @@ export function CharacterCanvas({
   keepWarm = false,
   tieRunToWorld = false,
   lighting = "celadon",
+  spin = false,
 }: {
   skinUrl?: string | null;
   capeUrl?: string | null;
@@ -365,6 +369,10 @@ export function CharacterCanvas({
   tieRunToWorld?: boolean;
   /** Traditional stage lighting rig for Skin Workshop views. */
   lighting?: SkinLightingPreset;
+  /** Drag sideways to turn the character and see all of it (Home hero). On
+    release it eases back to the resting angle. Ignored with `interactive`,
+    which has its own orbit controls, and on a frozen still. */
+  spin?: boolean;
 }) {
   const mountRef = useRef<HTMLDivElement>(null);
   const { t } = useTranslation();
@@ -449,6 +457,13 @@ export function CharacterCanvas({
   // True only while the app asked to pause but the 300 ms rest blend is still
   // playing its final frames; rendering pauses when it lands.
   const restBlendActiveRef = useRef(false);
+  const spinRef = useRef(spin && !interactive);
+  spinRef.current = spin && !interactive;
+  // True from the press until the turn is back at rest; the head stops
+  // following the pointer meanwhile, since the pointer is turning the body.
+  const spinActiveRef = useRef(false);
+  const endSpinRef = useRef<(() => void) | null>(null);
+  const resetSpinRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     canvasRef.current?.setAttribute("aria-label", label);
@@ -530,7 +545,7 @@ export function CharacterCanvas({
         instance.controls.maxDistance = 140;
         instance.autoRotateSpeed = 0.32;
         cameraTouched.current = false;
-        instance.playerWrapper.rotation.set(0, -0.28, 0);
+        instance.playerWrapper.rotation.set(0, REST_YAW, 0);
         instance.resetCameraPose();
         instance.controls.update();
         viewerRef.current = instance;
@@ -564,7 +579,7 @@ export function CharacterCanvas({
           instance.controls.minDistance = 30;
           instance.controls.maxDistance = 140;
           instance.autoRotateSpeed = 0.32;
-          instance.playerWrapper.rotation.y = -0.28;
+          instance.playerWrapper.rotation.y = REST_YAW;
           viewerRef.current = instance;
           loaderRef.current = new SkinTextureLoader(instance);
           capeLoaderRef.current = new CapeTextureLoader(instance);
@@ -621,6 +636,99 @@ export function CharacterCanvas({
         }
         render();
       };
+      // Drag-to-turn: the yaw follows the pointer while held, then a critically
+      // damped spring carries the release speed back to the resting angle.
+      let spinPointer: number | null = null;
+      let spinOffset = 0;
+      let spinVelocity = 0;
+      let spinLastX = 0;
+      let spinLastTime = 0;
+      let spinFrame: number | undefined;
+      const applySpin = () => {
+        if (instance.disposed) return;
+        instance.playerWrapper.rotation.y = REST_YAW + spinOffset;
+        // A paused viewer draws only on request; a playing one picks it up next frame.
+        if (instance.renderPaused) render();
+      };
+      const stopSpinFrame = () => {
+        if (spinFrame !== undefined) cancelAnimationFrame(spinFrame);
+        spinFrame = undefined;
+      };
+      const settleSpin = (now: number) => {
+        spinFrame = undefined;
+        if (!active || instance.disposed) return;
+        const next = stepSpinReturn(spinOffset, spinVelocity, Math.min(.1, Math.max(0, now - spinLastTime) / 1000));
+        spinLastTime = now;
+        spinOffset = next.offset;
+        spinVelocity = next.velocity;
+        if (spinAtRest(spinOffset, spinVelocity)) {
+          spinOffset = 0;
+          spinVelocity = 0;
+          spinActiveRef.current = false;
+          canvas.dataset.spin = "idle";
+        } else spinFrame = requestAnimationFrame(settleSpin);
+        applySpin();
+      };
+      const releaseSpin = (fling: boolean) => {
+        if (spinPointer === null) return;
+        const pointer = spinPointer;
+        spinPointer = null;
+        try { if (canvas.hasPointerCapture?.(pointer)) canvas.releasePointerCapture(pointer); } catch { /* already released */ }
+        const now = performance.now();
+        if (!fling || now - spinLastTime > SPIN.flingWindowMs) spinVelocity = 0;
+        spinVelocity = Math.max(-SPIN.maxVelocity, Math.min(SPIN.maxVelocity, spinVelocity));
+        // The same pose at the nearest equivalent angle: the way home is the short one.
+        spinOffset = wrapAngle(spinOffset);
+        spinLastTime = now;
+        canvas.dataset.spin = "returning";
+        stopSpinFrame();
+        spinFrame = requestAnimationFrame(settleSpin);
+      };
+      const spinDown = (event: PointerEvent) => {
+        if (!spinRef.current || event.button !== 0 || !event.isPrimary || spinPointer !== null) return;
+        event.preventDefault();
+        // A press during the return picks the turn up where it is.
+        stopSpinFrame();
+        spinPointer = event.pointerId;
+        spinLastX = event.clientX;
+        spinLastTime = performance.now();
+        spinVelocity = 0;
+        spinActiveRef.current = true;
+        canvas.dataset.spin = "dragging";
+        try { canvas.setPointerCapture?.(event.pointerId); } catch { /* the pointer is already gone */ }
+      };
+      const spinMove = (event: PointerEvent) => {
+        if (event.pointerId !== spinPointer) return;
+        const now = performance.now();
+        const step = (event.clientX - spinLastX) * SPIN.radPerPx;
+        const dt = Math.max(8, now - spinLastTime) / 1000;
+        spinLastX = event.clientX;
+        spinLastTime = now;
+        spinOffset += step;
+        // The fling is the recent speed, not one noisy sample.
+        spinVelocity = spinVelocity * .6 + (step / dt) * .4;
+        applySpin();
+      };
+      const spinUp = (event: PointerEvent) => {
+        if (event.pointerId === spinPointer) releaseSpin(event.type === "pointerup");
+      };
+      const spinBlur = () => releaseSpin(false);
+      endSpinRef.current = () => releaseSpin(false);
+      resetSpinRef.current = () => {
+        spinPointer = null;
+        stopSpinFrame();
+        spinOffset = 0;
+        spinVelocity = 0;
+        spinActiveRef.current = false;
+        canvas.dataset.spin = "idle";
+      };
+      canvas.dataset.spin = "idle";
+      canvas.addEventListener("pointerdown", spinDown);
+      canvas.addEventListener("pointermove", spinMove);
+      canvas.addEventListener("pointerup", spinUp);
+      canvas.addEventListener("pointercancel", spinUp);
+      canvas.addEventListener("lostpointercapture", spinUp);
+      window.addEventListener("blur", spinBlur);
       instance.controls.addEventListener("change", render);
       instance.controls.addEventListener("start", touchCamera);
       canvas.addEventListener("keydown", keydown);
@@ -652,6 +760,22 @@ export function CharacterCanvas({
         window.removeEventListener("pointerup", release);
         window.removeEventListener("pointercancel", release);
         window.removeEventListener("blur", release);
+        window.removeEventListener("blur", spinBlur);
+        canvas.removeEventListener("pointerdown", spinDown);
+        canvas.removeEventListener("pointermove", spinMove);
+        canvas.removeEventListener("pointerup", spinUp);
+        canvas.removeEventListener("pointercancel", spinUp);
+        canvas.removeEventListener("lostpointercapture", spinUp);
+        stopSpinFrame();
+        if (spinPointer !== null) {
+          try { canvas.releasePointerCapture(spinPointer); } catch { /* already released */ }
+        }
+        spinActiveRef.current = false;
+        delete canvas.dataset.spin;
+        if (endSpinRef.current) endSpinRef.current = null;
+        if (resetSpinRef.current) resetSpinRef.current = null;
+        // A parked viewer goes back into the pool at rest.
+        if (!instance.disposed) instance.playerWrapper.rotation.y = REST_YAW;
         canvas.removeEventListener("keydown", keydown);
         canvas.removeEventListener("webglcontextlost", contextLost);
         instance.controls.removeEventListener("change", render);
@@ -843,7 +967,7 @@ export function CharacterCanvas({
         }
         const restX = mode === "walk" ? head.rotation.x : 0;
         const restY = mode === "walk" ? head.rotation.y : 0;
-        const pointer = windowBlurredRef.current ? null : headPointerRef.current;
+        const pointer = windowBlurredRef.current || spinActiveRef.current ? null : headPointerRef.current;
         const angles = stepHeadAnglesInto(headAnglesRef.current, pointer, restX, restY, frameDelta);
         head.rotation.x = angles.x;
         head.rotation.y = angles.y;
@@ -927,13 +1051,19 @@ export function CharacterCanvas({
   useEffect(() => {
     if (!resetToken || !viewer || viewer.disposed) return;
     cameraTouched.current = false;
-    viewer.playerWrapper.rotation.set(0, -0.28, 0);
+    resetSpinRef.current?.();
+    viewer.playerWrapper.rotation.set(0, REST_YAW, 0);
     const mount = mountRef.current;
     viewer.zoom = Math.max(0.3, Math.min(0.76, (mount?.clientWidth || 300) / (mount?.clientHeight || 400)));
     viewer.resetCameraPose();
     viewer.controls.update();
     viewer.render();
   }, [resetToken, viewer]);
+
+  useEffect(() => {
+    // Turning the spin off mid-drag (a launch starts, say) lets go and eases home.
+    if (!spin || interactive) endSpinRef.current?.();
+  }, [spin, interactive]);
 
   useEffect(() => {
     if (freeze) disposeWarmCharacterViewer();
@@ -1004,6 +1134,7 @@ export function CharacterCanvas({
       data-character-animation={mode}
       data-character-paused={playbackPaused}
       data-character-frozen={frozen}
+      data-character-spin={spin && !interactive && !frozen ? "true" : "false"}
     >
       <div className="vx-character-canvas__mount" ref={mountRef} aria-busy={loading} />
       {error || capeError ? (

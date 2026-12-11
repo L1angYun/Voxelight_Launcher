@@ -2,6 +2,10 @@
 .vx-character-canvas { position: relative; min-width: 0; min-height: 0; }
 .vx-character-canvas__mount { width: 100%; height: 100%; min-height: 120px; }
 .vx-character-canvas__mount canvas { display: block; width: 100%; height: 100%; }
+/* Drag-to-turn: a grab hand over the figure; horizontal drags belong to the
+   turn, vertical touch drags still scroll. */
+.vx-character-canvas[data-character-spin="true"] .vx-character-canvas__mount canvas { cursor: grab; touch-action: pan-y; }
+.vx-character-canvas[data-character-spin="true"] .vx-character-canvas__mount canvas[data-spin="dragging"] { cursor: grabbing; }
 .vx-character-canvas__error {
   position: absolute;
   inset: auto 12px 12px;

@@ -179,7 +179,107 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+function pointer(type: string, clientX: number, pointerId = 1) {
+  const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientX, button: 0 });
+  Object.defineProperties(event, { pointerId: { value: pointerId }, isPrimary: { value: true } });
+  return event;
+}
+
+function drag(canvas: HTMLCanvasElement, from: number, to: number, stepPx = 5) {
+  canvas.dispatchEvent(pointer("pointerdown", from));
+  for (let x = from + Math.sign(to - from) * stepPx; Math.sign(to - from) * (to - x) >= 0; x += Math.sign(to - from) * stepPx) {
+    frameTime += 16;
+    canvas.dispatchEvent(pointer("pointermove", x));
+  }
+}
+
 describe("CharacterCanvas", () => {
+  it("turns with a sideways drag and eases back to the resting angle on release, without a jump", async () => {
+    await render({ skinUrl: "skin.png", animation: "idle", paused: true, spin: true, headPointer: { x: 1, y: 0 }, label: "Preview" });
+    const viewer = viewers[0];
+    const canvas = container.querySelector("canvas")!;
+    expect(container.querySelector(".vx-character-canvas")?.getAttribute("data-character-spin")).toBe("true");
+    expect(viewer.playerWrapper.rotation.y).toBeCloseTo(-0.28, 9);
+
+    drag(canvas, 100, 200);
+    expect(canvas.dataset.spin).toBe("dragging");
+    const turned = viewer.playerWrapper.rotation.y;
+    expect(turned).toBeCloseTo(-0.28 + 100 * .011, 6);
+    // A paused viewer draws each turned frame on request.
+    expect(viewer.render).toHaveBeenCalled();
+    // The pointer is turning the body, so the head stops following it.
+    viewer.animation!.update(viewer.playerObject, 1 / 60);
+    expect(viewer.playerObject.skin.head.rotation.y).toBe(0);
+
+    frameTime += 16;
+    canvas.dispatchEvent(pointer("pointerup", 200));
+    expect(canvas.dataset.spin).toBe("returning");
+    let previous = turned;
+    let frames = 0;
+    while (canvas.dataset.spin === "returning" && frames < 240) {
+      advanceFrame(16);
+      frames += 1;
+      const yaw = viewer.playerWrapper.rotation.y;
+      expect(Math.abs(yaw - previous)).toBeLessThan(.12);
+      previous = yaw;
+    }
+    expect(canvas.dataset.spin).toBe("idle");
+    expect(viewer.playerWrapper.rotation.y).toBeCloseTo(-0.28, 9);
+    expect(frames).toBeLessThan(120);
+    // At rest the head follows the pointer again.
+    viewer.animation!.update(viewer.playerObject, 1 / 60);
+    expect(viewer.playerObject.skin.head.rotation.y).toBeGreaterThan(0);
+  });
+
+  it("returns a full turn the short way round and picks a new drag up mid-return", async () => {
+    await render({ skinUrl: "skin.png", animation: "idle", paused: true, spin: true, label: "Preview" });
+    const viewer = viewers[0];
+    const canvas = container.querySelector("canvas")!;
+    // About 330 degrees to the right is 30 degrees short of a full turn.
+    drag(canvas, 0, 525);
+    frameTime += 200;
+    canvas.dispatchEvent(pointer("pointerup", 525));
+    advanceFrame(16);
+    const first = viewer.playerWrapper.rotation.y;
+    expect(Math.abs(first - -0.28)).toBeLessThan(.6);
+    advanceFrame(16);
+    const second = viewer.playerWrapper.rotation.y;
+    // Still easing, with no jump between the two frames.
+    expect(Math.abs(second - first)).toBeLessThan(.12);
+    expect(second).not.toBeCloseTo(-0.28, 3);
+
+    canvas.dispatchEvent(pointer("pointerdown", 300));
+    expect(canvas.dataset.spin).toBe("dragging");
+    expect(viewer.playerWrapper.rotation.y).toBe(second);
+    frameTime += 16;
+    canvas.dispatchEvent(pointer("pointermove", 310));
+    expect(viewer.playerWrapper.rotation.y).toBeCloseTo(second + 10 * .011, 6);
+  });
+
+  it("lets go and eases home when the spin is switched off mid-drag", async () => {
+    await render({ skinUrl: "skin.png", animation: "idle", paused: true, spin: true, label: "Preview" });
+    const viewer = viewers[0];
+    const canvas = container.querySelector("canvas")!;
+    drag(canvas, 100, 160);
+    await render({ skinUrl: "skin.png", animation: "idle", paused: true, spin: false, label: "Preview" });
+    expect(canvas.dataset.spin).toBe("returning");
+    for (let i = 0; i < 120 && canvas.dataset.spin === "returning"; i += 1) advanceFrame(16);
+    expect(viewer.playerWrapper.rotation.y).toBeCloseTo(-0.28, 9);
+    // Off means presses no longer turn it.
+    canvas.dispatchEvent(pointer("pointerdown", 100));
+    canvas.dispatchEvent(pointer("pointermove", 180));
+    expect(viewer.playerWrapper.rotation.y).toBeCloseTo(-0.28, 9);
+    expect(container.querySelector(".vx-character-canvas")?.getAttribute("data-character-spin")).toBe("false");
+  });
+
+  it("leaves the orbit-controlled workshop viewer and unrequested views alone", async () => {
+    await render({ skinUrl: "skin.png", animation: "idle", paused: true, interactive: true, spin: true, label: "Preview" });
+    const canvas = container.querySelector("canvas")!;
+    expect(container.querySelector(".vx-character-canvas")?.getAttribute("data-character-spin")).toBe("false");
+    drag(canvas, 100, 200);
+    expect(canvas.dataset.spin).toBe("idle");
+    expect(viewers[0].playerWrapper.rotation.y).toBeCloseTo(-0.28, 9);
+  });
   it("reports an immediate constructor failure once and waits for explicit retry", async () => {
     const construct = vi.spyOn(viewerBackend, "createPlayer").mockImplementation(() => { throw new Error("WebGL unavailable"); });
     const onError = vi.fn();

@@ -752,6 +752,7 @@ export function HomePage({
                 keepWarm
                 animation={currentAnimation}
                 headPointer={anyRunning ? null : headPointer}
+                spin={!staticScene && !preparing && !launchRequested}
                 label={previewLabel}
               />
             ) : characterFallback}
