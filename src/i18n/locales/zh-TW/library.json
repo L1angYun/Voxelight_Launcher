@@ -460,6 +460,8 @@
     "openDetails":  "開啟詳細資料",
     "folders":  "遊戲資料夾",
     "current":  "目前",
+    "folderInstances_one":  "{{count}} 個實例",
+    "folderInstances_other":  "{{count}} 個實例",
     "emptyFolder":  "這個遊戲資料夾還是空的",
     "emptyBody":  "建立實例或匯入整合包。其他遊戲資料夾仍會保留。",
     "folderBuiltIn":  {
@@ -546,7 +548,7 @@
                      },
     "switchBlocked":  "有下載正在安裝到這個資料夾，完成後再切換。",
     "loading":  "正在讀取實例",
-    "select":  "選取",
+    "select":  "批次選取",
     "selectHint":  "選取實例以比較、隱藏或移到資源回收筒",
     "selectInstance":  "選取 {{name}}",
     "selected":  "已選取 {{count}} 個",

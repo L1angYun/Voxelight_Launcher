@@ -123,7 +123,6 @@
 .vx-server-rail__name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .vx-server-rail__address { display: block; min-width: 0; overflow: hidden; color: var(--text-tertiary); font: var(--type-code); text-overflow: ellipsis; white-space: nowrap; }
 .vx-server-rail__latency { flex: none; margin-inline-start: auto; color: var(--text-secondary); font: var(--type-meta); font-variant-numeric: tabular-nums; }
-.vx-server-rail__empty { margin: 0; color: var(--text-secondary); font: var(--type-meta); }
 
 .vx-server-detail { min-width: 0; }
 

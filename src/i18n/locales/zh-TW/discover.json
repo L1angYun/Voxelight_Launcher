@@ -6,6 +6,12 @@
   "source": "來源",
   "sourceMissing": "在設定中加入 CurseForge API 金鑰後即可搜尋 CurseForge。",
   "vanillaNotice": "沒有模組載入器。模組需要 Fabric、Forge 或 NeoForge。",
+  "vanillaEmpty": {
+    "title": "這個實例沒有模組載入器",
+    "description": "模組需要 Fabric、Forge 或 NeoForge。可以瀏覽全部模組，或者換一個裝了載入器的實例。",
+    "descriptionBound": "模組需要 Fabric、Forge 或 NeoForge。原版實例可以安裝資源包。",
+    "browseAll": "瀏覽全部模組"
+  },
   "openSettings": "開啟設定",
   "openProxySettings": "開啟代理設定",
   "openDownloadSettings": "開啟下載設定",

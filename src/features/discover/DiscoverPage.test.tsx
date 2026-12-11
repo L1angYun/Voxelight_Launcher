@@ -834,6 +834,21 @@ describe("DiscoverPage", () => {
     expect(container.querySelector(".vx-discover-vanilla")?.textContent).toContain("No mod loader");
   });
 
+  it("explains an empty mod list on a vanilla instance and offers every mod instead", async () => {
+    searchMock.mockResolvedValue(searchPage([]));
+    await render(true, "en-US");
+    const empty = container.querySelector(".vx-discover-results .vx-empty-state, .vx-discover-results [class*='empty']");
+    expect(container.textContent).toContain("This instance has no mod loader");
+    expect(container.textContent).not.toContain("No results");
+    // One explanation: the heading notice steps aside while the empty state says it.
+    expect(container.querySelector(".vx-discover-vanilla")).toBeNull();
+    expect(empty).not.toBeNull();
+    const browse = [...container.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === "Browse all mods")!;
+    await act(async () => browse.click());
+    const match = [...container.querySelectorAll("label")].find(label => label.textContent?.includes("Match this instance"));
+    expect(match?.querySelector<HTMLInputElement>("input[type='checkbox']")?.checked).toBe(false);
+  });
+
   it("says only what is shown when the source gives no total", async () => {
     searchMock.mockResolvedValue(searchPage([project]));
     await render(true, "en-US");

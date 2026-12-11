@@ -44,9 +44,6 @@
     flex: none; margin-inline-start: auto; color: var(--text-tertiary); font: var(--type-meta);
     font-variant-numeric: tabular-nums;
   }
-  .vx-library-folder__current {
-    display: inline-flex; align-items: center; gap: var(--space-half); flex: none; color: var(--accent-ink);
-  }
   .vx-library-folder__actions { padding-inline-end: 0; }
   .vx-library-folder[data-busy] .vx-rail-list__button { cursor: progress; }
   .vx-library-folder[data-drop-target] {
@@ -392,7 +389,6 @@
       outline: 2px solid Highlight; outline-offset: calc(var(--focus-ring-offset) * -1);
     }
     .vx-instance-card__more { opacity: 1; }
-    .vx-library-folder__current { color: CanvasText; }
   }
   @media (prefers-reduced-motion: reduce) {
     .vx-library-strip-slot, .vx-instance-card__more, .vx-library-rail__action { transition: none; }

@@ -6,6 +6,12 @@
   "source": "Source",
   "sourceMissing": "Add a CurseForge API key in Settings to search CurseForge.",
   "vanillaNotice": "No mod loader. Mods need Fabric, Forge or NeoForge.",
+  "vanillaEmpty": {
+    "title": "This instance has no mod loader",
+    "description": "Mods need Fabric, Forge or NeoForge. Browse all mods, or pick an instance that has a loader.",
+    "descriptionBound": "Mods need Fabric, Forge or NeoForge. A vanilla instance can take resource packs.",
+    "browseAll": "Browse all mods"
+  },
   "openSettings": "Open settings",
   "openProxySettings": "Open proxy settings",
   "openDownloadSettings": "Open download settings",

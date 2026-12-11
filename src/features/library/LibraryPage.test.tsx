@@ -230,7 +230,7 @@ describe("library and instance details", () => {
     mockLauncher.data.instances = [instance, { ...instance, id: "second", name: "Second world" }];
     await render(createElement(LibraryPage), "en-US");
     const selectMode = [...container.querySelectorAll<HTMLButtonElement>("button")]
-      .find((button) => button.getAttribute("aria-label") === "Select")!;
+      .find((button) => button.getAttribute("aria-label") === "Select multiple")!;
     await act(async () => selectMode.click());
     const cards = [...container.querySelectorAll<HTMLButtonElement>(".vx-instance-card__select")];
     await act(async () => { cards[0].click(); cards[1].click(); });

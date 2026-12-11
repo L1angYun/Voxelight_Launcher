@@ -460,6 +460,8 @@
     "openDetails":  "打开详情",
     "folders":  "游戏文件夹",
     "current":  "当前",
+    "folderInstances_one":  "{{count}} 个实例",
+    "folderInstances_other":  "{{count}} 个实例",
     "emptyFolder":  "这个游戏文件夹还是空的",
     "emptyBody":  "创建实例或导入整合包。其他游戏文件夹仍会保留。",
     "folderBuiltIn":  {
@@ -546,7 +548,7 @@
                      },
     "switchBlocked":  "有下载正在安装到这个文件夹，完成后再切换。",
     "loading":  "正在读取实例",
-    "select":  "选择",
+    "select":  "批量选择",
     "selectHint":  "选择实例以比较、隐藏或移到回收站",
     "selectInstance":  "选择 {{name}}",
     "selected":  "已选择 {{count}} 个",

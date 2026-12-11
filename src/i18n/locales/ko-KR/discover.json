@@ -6,6 +6,12 @@
   "source": "소스",
   "sourceMissing": "설정에서 CurseForge API 키를 추가하면 CurseForge를 검색할 수 있습니다.",
   "vanillaNotice": "모드 로더가 없습니다. 모드에는 Fabric, Forge 또는 NeoForge가 필요합니다.",
+  "vanillaEmpty": {
+    "title": "이 인스턴스에는 모드 로더가 없습니다",
+    "description": "모드에는 Fabric, Forge 또는 NeoForge가 필요합니다. 모든 모드를 둘러보거나 로더가 있는 인스턴스를 고르세요.",
+    "descriptionBound": "모드에는 Fabric, Forge 또는 NeoForge가 필요합니다. 바닐라 인스턴스에는 리소스 팩을 설치할 수 있습니다.",
+    "browseAll": "모든 모드 보기"
+  },
   "openSettings": "설정 열기",
   "openProxySettings": "프록시 설정 열기",
   "openDownloadSettings": "다운로드 설정 열기",

@@ -206,10 +206,17 @@ export const InstanceCard = memo(function InstanceCard({
       <span className="vx-instance-card__loader">{loader}</span>
     </>
   );
+  // This year's dates drop the year, so the date fits beside the playtime and
+  // rings instead of being cut to "2026年1…"; the full date is its title.
+  // formatDate reads dates in UTC and defaults to dateStyle, which cannot mix with fields.
+  const playedYear = new Date(playedDate).getUTCFullYear();
+  const shortDate = formatDate(playedDate, i18n.language, playedYear === new Date().getUTCFullYear()
+    ? { dateStyle: undefined, month: "short", day: "numeric" }
+    : { dateStyle: undefined, year: "numeric", month: "short", day: "numeric" });
   const date = (
     <span className="vx-instance-card__date" title={t("library:lastPlayed")}>
       <Clock3 size={ICON.xs} aria-hidden="true" />
-      <time dateTime={playedDate}>{formatDate(playedDate, i18n.language)}</time>
+      <time dateTime={playedDate} title={formatDate(playedDate, i18n.language)}>{shortDate}</time>
     </span>
   );
   const playtimeNode = playtime ? (

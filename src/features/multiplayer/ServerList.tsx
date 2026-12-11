@@ -323,7 +323,7 @@ export function ServerList({ model, onImport }: {
                       );
                     })}
                   </RailList>
-                ) : <p className="vx-server-rail__empty">{t("multiplayer:emptyServers.description")}</p>}
+                ) : null /* the main panel's empty state says how to add one; the count above says 0 */}
               </div>
             </Rail>
 

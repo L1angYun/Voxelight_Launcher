@@ -464,6 +464,8 @@
     "openDetails":  "Open details",
     "folders":  "Game folders",
     "current":  "Current",
+    "folderInstances_one":  "{{count}} instance",
+    "folderInstances_other":  "{{count}} instances",
     "emptyFolder":  "This game folder is empty",
     "emptyBody":  "Create an instance or import a modpack. Other game folders stay where they are.",
     "folderBuiltIn":  {
@@ -550,7 +552,7 @@
                      },
     "switchBlocked":  "A download is installing into this folder. Switch folders when it finishes.",
     "loading":  "Loading instances",
-    "select":  "Select",
+    "select":  "Select multiple",
     "selectHint":  "Select instances to compare, hide or recycle",
     "selectInstance":  "Select {{name}}",
     "selected_one":  "{{count}} selected",

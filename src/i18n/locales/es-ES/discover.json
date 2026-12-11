@@ -6,6 +6,12 @@
   "source": "Fuente",
   "sourceMissing": "Añade una clave de API de CurseForge en Ajustes para buscar en CurseForge.",
   "vanillaNotice": "No hay cargador de mods. Los mods necesitan Fabric, Forge o NeoForge.",
+  "vanillaEmpty": {
+    "title": "Esta instancia no tiene cargador de mods",
+    "description": "Los mods necesitan Fabric, Forge o NeoForge. Explora todos los mods o elige una instancia con cargador.",
+    "descriptionBound": "Los mods necesitan Fabric, Forge o NeoForge. Una instancia vanilla admite paquetes de recursos.",
+    "browseAll": "Ver todos los mods"
+  },
   "openSettings": "Abrir ajustes",
   "openProxySettings": "Abrir ajustes del proxy",
   "openDownloadSettings": "Abrir ajustes de descargas",

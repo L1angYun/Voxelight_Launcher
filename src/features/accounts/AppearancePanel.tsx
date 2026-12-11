@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ChangeEvent, type DragEv
 import { useTranslation } from "react-i18next";
 import { pickLauncherPath } from "../../lib/nativePaths";
 import { droppedFileName, useFileDrop } from "../../app/FileDropContext";
-import { Ban, Check, Image, RefreshCw, RotateCcw, RotateCw, Upload, UserRound } from "lucide-react";
+import { Ban, Check, Image, RefreshCw, Rotate3d, RotateCcw, Upload, UserRound } from "lucide-react";
 import { command, type Account, type Config } from "../../lib/launcher";
 import type { useAccountSkin } from "../../lib/accountSkin";
 import { useDefaultSkin, type DefaultSkinId } from "../../lib/defaultSkin";
@@ -426,7 +426,7 @@ export function AppearancePanel({
                       size="sm"
                       variant="secondary"
                       label={t("accounts:preview.autoRotate")}
-                      icon={<RotateCw />}
+                      icon={<Rotate3d />}
                       aria-pressed={rotating && autoRotateAvailable}
                       disabled={!autoRotateAvailable}
                       onClick={() => setRotating((value) => !value)}
@@ -443,6 +443,8 @@ export function AppearancePanel({
               <span title={stageNotice}>{stageNotice}</span>
             </div>
             <div className="vx-appearance-lighting">
+              {/* A visible name: the three presets alone do not say they are lighting. */}
+              <span className="vx-appearance-lighting__caption" aria-hidden="true">{t("accounts:preview.lighting")}</span>
               <Segmented
                 className="vx-appearance-lighting-tabs"
                 semantic="toggle"

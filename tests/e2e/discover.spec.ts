@@ -186,7 +186,8 @@ test("empty results and remote failure stay distinct", async ({ page }) => {
   });
   await page.goto("/?next-ui");
   await page.getByRole("button", { name: "探索", exact: true }).click();
-  await expect(page.getByText("没有找到相关资源", { exact: true })).toBeVisible();
+  // The fixture instance is vanilla, so its empty mod list says why (no loader).
+  await expect(page.getByText("这个实例没有模组加载器", { exact: true })).toBeVisible();
   await page.evaluate(() => { (window as unknown as { __failDiscoverSearch?: boolean }).__failDiscoverSearch = true; });
   // The top bar search (§4.4 line 476) and the Discover toolbar search (§3.5 line 306)
   // are both named "搜索"; scope the page's fields and submit button to #main-content.

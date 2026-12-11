@@ -464,6 +464,8 @@
     "openDetails":  "Abrir detalles",
     "folders":  "Carpetas de juego",
     "current":  "Actual",
+    "folderInstances_one":  "{{count}} instancia",
+    "folderInstances_other":  "{{count}} instancias",
     "emptyFolder":  "Esta carpeta de juego está vacía",
     "emptyBody":  "Crea una instancia o importa un modpack. Las demás carpetas de juego se quedan donde están.",
     "folderBuiltIn":  {
@@ -550,7 +552,7 @@
                      },
     "switchBlocked":  "Una descarga se está instalando en esta carpeta. Cambia de carpeta cuando termine.",
     "loading":  "Cargando instancias",
-    "select":  "Seleccionar",
+    "select":  "Seleccionar varias",
     "selectHint":  "Selecciona instancias para comparar, ocultar o mover a la papelera",
     "selectInstance":  "Seleccionar {{name}}",
     "selected_one":  "{{count}} seleccionada",

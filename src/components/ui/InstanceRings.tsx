@@ -167,6 +167,8 @@ export function InstanceRings({
       className={cn("vx-instance-rings", className)}
       data-drawing={drawing ? "true" : undefined}
       role="img"
+      // The name is the summary; the tooltip adds how to read the chart.
+      aria-label={summary}
       title={`${summary}\n${t("library:rings.legend")}`}
       onAnimationEnd={finish}
     >

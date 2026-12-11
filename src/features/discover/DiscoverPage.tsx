@@ -159,9 +159,12 @@ export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, 
   // `get_resource_context` resolves to a context or rejects; a missing answer
   // still leaves the browsing UI usable instead of dereferencing nothing.
   const vanillaTarget = resourceType === "mod" && context != null && (!context.loader || context.loader.toLowerCase() === "vanilla");
-  const headingActions = vanillaTarget || chips.length ? (
+  // Matching a vanilla instance can find no mods at all: the empty state says
+  // why and how to go on, instead of "nothing found" beside a loader notice.
+  const vanillaEmpty = vanillaTarget && (matchInstance || Boolean(boundInstance)) && !loading && !error && resources.length === 0;
+  const headingActions = (vanillaTarget && !vanillaEmpty) || chips.length ? (
     <div className="vx-discover-heading__actions">
-      {vanillaTarget ? <Notice className="vx-discover-vanilla" tone="info" live="off">{t("discover:vanillaNotice")}</Notice> : null}
+      {vanillaTarget && !vanillaEmpty ? <Notice className="vx-discover-vanilla" tone="info" live="off">{t("discover:vanillaNotice")}</Notice> : null}
       {chips.length ? <div className="vx-discover-heading__chips">{chips.map(chip => <Chip key={chip} label={chip} />)}</div> : null}
     </div>
   ) : undefined;
@@ -353,7 +356,12 @@ export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, 
             count={countText || undefined} actions={headingActions} />
           {error && resources.length ? <p className="vx-discover-earlier" role="status">{t("discover:results.earlier")}</p> : null}
           <LoadingStatus active={loading} visuallyHidden>{t("common:status.loading")}</LoadingStatus>
-          {!loading && !error && resources.length === 0 ? <EmptyState graphic="blueprint"
+          {vanillaEmpty ? <EmptyState graphic="blueprint" title={t("discover:vanillaEmpty.title")}
+            description={boundInstance ? t("discover:vanillaEmpty.descriptionBound") : t("discover:vanillaEmpty.description")}
+            action={boundInstance ? undefined : <div className="vx-action-row">
+              <Button variant="secondary" size="sm" onClick={() => setMatchInstance(false)}>{t("discover:vanillaEmpty.browseAll")}</Button>
+            </div>} /> : null}
+          {!vanillaEmpty && !loading && !error && resources.length === 0 ? <EmptyState graphic="blueprint"
             title={trimmedQuery ? t("discover:noResultsFor", { query: trimmedQuery }) : t("discover:noResults")}
             description={trimmedQuery ? t("discover:noResultsDescriptionQuery") : t("discover:noResultsDescription")}
             action={<div className="vx-action-row">

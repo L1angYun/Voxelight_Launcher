@@ -460,6 +460,8 @@
     "openDetails":  "세부 정보 열기",
     "folders":  "게임 폴더",
     "current":  "현재",
+    "folderInstances_one":  "인스턴스 {{count}}개",
+    "folderInstances_other":  "인스턴스 {{count}}개",
     "emptyFolder":  "이 게임 폴더는 비어 있습니다",
     "emptyBody":  "인스턴스를 만들거나 모드팩을 가져오세요. 다른 게임 폴더는 그대로 남습니다.",
     "folderBuiltIn":  {
@@ -546,7 +548,7 @@
                      },
     "switchBlocked":  "이 폴더에 다운로드를 설치하는 중입니다. 완료된 후 폴더를 전환하세요.",
     "loading":  "인스턴스 불러오는 중",
-    "select":  "선택",
+    "select":  "여러 개 선택",
     "selectHint":  "비교, 숨기기 또는 휴지통 이동할 인스턴스 선택",
     "selectInstance":  "{{name}} 선택",
     "selected":  "{{count}}개 선택됨",

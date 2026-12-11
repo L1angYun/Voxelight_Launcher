@@ -20,11 +20,11 @@ const strokes = (page: Page) => page.evaluate(() => {
   return { arc: getComputedStyle(arc).stroke, track: getComputedStyle(track).stroke };
 });
 
-test("play rings: a played instance shows one 32 px instrument beside an unchanged playtime line", async ({ page }) => {
+test("play rings: a played instance shows one captioned 32 px instrument under an unchanged playtime line", async ({ page }) => {
   await openDetail(page);
   const rings = page.locator(".vx-detail-workspace").getByRole("img", { name: "Played 13 h 0 min in the last 8 weeks", exact: true });
   await expect(rings).toBeVisible();
-  await expect(rings).toHaveAttribute("title", "Played 13 h 0 min in the last 8 weeks");
+  await expect(rings).toHaveAttribute("title", "Played 13 h 0 min in the last 8 weeks\nEach ring is a week, the outermost is this week; a longer arc means more play.");
   await expect(rings.locator(".vx-instance-rings__track")).toHaveCount(8);
   await expect(rings.locator(".vx-instance-rings__arc")).toHaveCount(8);
   await expect(page.locator("canvas.vx-instance-rings, .vx-instance-rings canvas")).toHaveCount(0);
@@ -41,21 +41,23 @@ test("play rings: a played instance shows one 32 px instrument beside an unchang
     };
     return {
       ring: box(playtime.querySelector(".vx-instance-rings")!),
-      playtime: box(playtime), lastPlayed: box(lastPlayed), first: box(cells[0]),
+      playtime: box(playtime), lastPlayed: box(lastPlayed),
       playtimeText: text(playtime), lastPlayedText: text(lastPlayed),
-      playtimeValue: playtime.querySelector("dd")!.textContent,
+      playtimeValue: playtime.querySelector("dd > span")!.textContent,
+      caption: playtime.querySelector(".vx-overview__recent-text")?.textContent,
     };
   });
   expect(geometry.ring.width).toBe(32);
   expect(geometry.ring.height).toBe(32);
-  // The value keeps its own line box: level with its neighbour, no taller row.
+  // The total keeps its own line, level with its neighbour's value.
   expect(geometry.playtimeValue).toBe("13 h 0 min");
   expect(Math.abs(geometry.playtimeText.y - geometry.lastPlayedText.y)).toBeLessThan(0.5);
-  expect(Math.abs(geometry.playtime.height - geometry.first.height)).toBeLessThan(0.5);
-  // The instrument is centred on the whole cell, inside its inline end, clear of the text.
-  expect(Math.abs((geometry.ring.y + geometry.ring.height / 2) - (geometry.playtime.y + geometry.playtime.height / 2))).toBeLessThan(1);
+  // The chart is captioned: its span and the playtime in it.
+  expect(geometry.caption).toBe("Last 8 weeks13 h 0 min");
+  // The instrument sits under the total, from the same start, inside the cell.
+  expect(geometry.ring.y).toBeGreaterThanOrEqual(geometry.playtimeText.y + geometry.playtimeText.height - 0.5);
+  expect(Math.abs(geometry.ring.x - geometry.playtimeText.x)).toBeLessThan(1);
   expect(geometry.ring.x + geometry.ring.width).toBeLessThanOrEqual(geometry.playtime.x + geometry.playtime.width);
-  expect(geometry.ring.x).toBeGreaterThan(geometry.playtimeText.x + geometry.playtimeText.width);
 
   const { arc, track } = await strokes(page);
   expect(arc).not.toBe(track);

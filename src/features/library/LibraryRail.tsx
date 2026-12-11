@@ -2,7 +2,6 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { motion } from "motion/react";
 import {
-  Check,
   Clock3,
   EyeOff,
   Folder,
@@ -157,13 +156,11 @@ export function LibraryRail({
                   <span className="vx-rail-list__title">{folder.name}</span>
                   <span className="vx-rail-list__meta" title={folder.detail}>{folder.detail}</span>
                 </span>
-                {folder.current ? (
-                  <span className="vx-library-folder__current">
-                    <Check size={ICON.sm} aria-hidden="true" />
-                    <span className="sr-only">{t("library:current")}</span>
-                  </span>
-                ) : null}
-                <span className="vx-library-folder__count" aria-hidden={folder.count === undefined || undefined}>
+                {/* The row's selected fill already marks the current folder; a check
+                    beside the count read as "4 verified". The count says what it is. */}
+                {folder.current ? <span className="sr-only">{t("library:current")}</span> : null}
+                <span className="vx-library-folder__count" aria-hidden={folder.count === undefined || undefined}
+                  title={folder.count === undefined ? undefined : t("library:folderInstances", { count: folder.count })}>
                   {folder.count ?? "—"}
                 </span>
               </button>

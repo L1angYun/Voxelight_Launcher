@@ -6,6 +6,12 @@
   "source": "来源",
   "sourceMissing": "在设置中添加 CurseForge API 密钥后即可搜索 CurseForge。",
   "vanillaNotice": "没有模组加载器。模组需要 Fabric、Forge 或 NeoForge。",
+  "vanillaEmpty": {
+    "title": "这个实例没有模组加载器",
+    "description": "模组需要 Fabric、Forge 或 NeoForge。可以浏览全部模组，或者换一个装了加载器的实例。",
+    "descriptionBound": "模组需要 Fabric、Forge 或 NeoForge。原版实例可以安装资源包。",
+    "browseAll": "浏览全部模组"
+  },
   "openSettings": "打开设置",
   "openProxySettings": "打开代理设置",
   "openDownloadSettings": "打开下载设置",

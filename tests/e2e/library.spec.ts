@@ -155,7 +155,7 @@ test("selection supports the keyboard model and compares two or three instances"
   await page.setViewportSize({ width: 1440, height: 930 });
   await installLauncherFixture(page, { instanceCount: 3 });
   await openLibrary(page);
-  const selectMode = page.getByRole("button", { name: "选择", exact: true });
+  const selectMode = page.getByRole("button", { name: "批量选择", exact: true });
   await selectMode.click();
   await expect(selectMode).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator(".vx-instance-card__check input")).toHaveCount(3);

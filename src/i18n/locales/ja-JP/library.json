@@ -460,6 +460,8 @@
     "openDetails":  "詳細を開く",
     "folders":  "ゲームフォルダー",
     "current":  "現在",
+    "folderInstances_one":  "{{count}} 個のインスタンス",
+    "folderInstances_other":  "{{count}} 個のインスタンス",
     "emptyFolder":  "このゲームフォルダーは空です",
     "emptyBody":  "インスタンスを作成するか、MODパックをインポートしてください。他のゲームフォルダーはそのまま残ります。",
     "folderBuiltIn":  {
@@ -546,7 +548,7 @@
                      },
     "switchBlocked":  "このフォルダーにダウンロードをインストール中です。完了してから切り替えてください。",
     "loading":  "インスタンスを読み込み中",
-    "select":  "選択",
+    "select":  "複数選択",
     "selectHint":  "比較、非表示、ゴミ箱への移動のためにインスタンスを選択",
     "selectInstance":  "{{name}} を選択",
     "selected":  "{{count}} 個を選択中",

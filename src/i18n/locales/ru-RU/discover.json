@@ -6,6 +6,12 @@
   "source": "Источник",
   "sourceMissing": "Добавьте ключ API CurseForge в настройках, чтобы искать на CurseForge.",
   "vanillaNotice": "Нет загрузчика модов. Модам нужны Fabric, Forge или NeoForge.",
+  "vanillaEmpty": {
+    "title": "У этого экземпляра нет загрузчика модов",
+    "description": "Модам нужны Fabric, Forge или NeoForge. Посмотрите все моды или выберите экземпляр с загрузчиком.",
+    "descriptionBound": "Модам нужны Fabric, Forge или NeoForge. В ванильный экземпляр можно ставить наборы ресурсов.",
+    "browseAll": "Все моды"
+  },
   "openSettings": "Открыть настройки",
   "openProxySettings": "Открыть настройки прокси",
   "openDownloadSettings": "Открыть настройки загрузок",

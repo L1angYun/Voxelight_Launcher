@@ -6,6 +6,12 @@
   "source": "ソース",
   "sourceMissing": "設定で CurseForge API キーを追加すると CurseForge を検索できます。",
   "vanillaNotice": "MODローダーがありません。MODには Fabric、Forge、NeoForge が必要です。",
+  "vanillaEmpty": {
+    "title": "このインスタンスには MODローダーがありません",
+    "description": "MODには Fabric、Forge、NeoForge が必要です。すべての MOD を見るか、ローダーのあるインスタンスを選んでください。",
+    "descriptionBound": "MODには Fabric、Forge、NeoForge が必要です。バニラのインスタンスにはリソースパックを入れられます。",
+    "browseAll": "すべての MOD を見る"
+  },
   "openSettings": "設定を開く",
   "openProxySettings": "プロキシ設定を開く",
   "openDownloadSettings": "ダウンロード設定を開く",

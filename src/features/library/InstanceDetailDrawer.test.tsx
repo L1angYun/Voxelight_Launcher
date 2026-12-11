@@ -541,7 +541,7 @@ describe("InstanceDetailDrawer (FX-14)", () => {
 
     // Compare is the selection tray's 2-3 instance action, never a toolbar
     // menu item, and its sheet still opens outside the library stage.
-    const selectMode = container.querySelector<HTMLButtonElement>("button[aria-label='选择']")!;
+    const selectMode = container.querySelector<HTMLButtonElement>("button[aria-label='批量选择']")!;
     await act(async () => selectMode.click());
     const cards = [...container.querySelectorAll<HTMLButtonElement>(".vx-instance-card__select")];
     await act(async () => {

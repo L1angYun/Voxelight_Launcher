@@ -152,7 +152,8 @@ describe("InstanceRings", () => {
     expect(rings.getAttribute("role")).toBe("img");
     // The tooltip also says how to read the rings.
     expect(rings.getAttribute("title")).toBe(`${summary}\nEach ring is a week, the outermost is this week; a longer arc means more play.`);
-    expect(rings.hasAttribute("aria-label")).toBe(false);
+    // The summary is the name; the title adds the legend as its description.
+    expect(rings.getAttribute("aria-label")).toBe(summary);
     const svg = rings.querySelector("svg")!;
     expect(svg.getAttribute("aria-hidden")).toBe("true");
     expect(svg.hasAttribute("role")).toBe(false);
