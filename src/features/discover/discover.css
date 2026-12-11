@@ -375,8 +375,26 @@
   box-shadow: inset 0 0 0 1px var(--border-subtle);
   pointer-events: none;
 }
+/* A remote icon arrives softly, from a light blur and a touch of scale to sharp,
+   while the placeholder glyph fades out under it instead of the icon popping in. */
+.vx-project-card__art > img,
+.vx-project-details__art > img {
+  opacity: 0;
+  filter: blur(6px);
+  scale: 1.08;
+  transition: opacity var(--duration-slow) var(--ease-out), filter var(--duration-slow) var(--ease-out), scale var(--duration-slow) var(--ease-out);
+}
+.vx-project-card__art > svg,
+.vx-project-details__art > svg { transition: opacity var(--duration-fast) var(--ease-out); }
+/* Hidden once its fade ends, so a transparent icon never shows the glyph through. */
+.vx-project-card__art[data-loaded="true"] > img,
+.vx-project-details__art[data-loaded="true"] > img { opacity: 1; filter: none; scale: 1; }
 .vx-project-card__art[data-loaded="true"] > svg,
-.vx-project-details__art[data-loaded="true"] > svg { visibility: hidden; }
+.vx-project-details__art[data-loaded="true"] > svg {
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity var(--duration-fast) var(--ease-out), visibility 0s linear var(--duration-fast);
+}
 
 .vx-project-card__body { display: grid; min-width: 0; }
 .vx-project-card__identity { display: flex; align-items: baseline; gap: var(--space-2); min-block-size: var(--lh-subhead); min-width: 0; }

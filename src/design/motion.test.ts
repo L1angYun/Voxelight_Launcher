@@ -167,10 +167,13 @@ describe("frontend motion policy", () => {
     expect(sectionTransition("none")).toEqual({ duration: 0 });
   });
   it("starts content from the selected navigation side and keeps home still", () => {
-    expect(pageVariants("full", false).enter(1)).toMatchObject({ opacity: 0, transform: "translateX(10px)" });
-    expect(pageVariants("full", false).enter(-1)).toMatchObject({ opacity: 0, transform: "translateX(-10px)" });
-    expect(pageVariants("full", true).enter(1)).toMatchObject({ opacity: 1, transform: "none" });
-    expect(pageVariants("full", false).exit(-1)).toMatchObject({ opacity: 0, transform: "translateX(6px)" });
+    expect(pageVariants("full", false).enter(1)).toMatchObject({ opacity: 0, x: 10, scale: 1.012 });
+    expect(pageVariants("full", false).enter(-1)).toMatchObject({ opacity: 0, x: -10, scale: 1.012 });
+    expect(pageVariants("full", true).enter(1)).toMatchObject({ opacity: 1, x: 0, scale: 1 });
+    expect(pageVariants("full", false).exit(-1)).toMatchObject({ opacity: 0, x: 6, scale: .985 });
+    // Fade and none tiers only fade.
+    expect(pageVariants("fade", false).enter(1)).toMatchObject({ x: 0, scale: 1 });
+    expect(pageVariants("full", false).ready).toMatchObject({ opacity: 1, x: 0, scale: 1 });
   });
   it("accelerates content out while keeping its arrival ease-out", () => {
     for (const tier of ["full", "fade"] as const) {
@@ -181,17 +184,17 @@ describe("frontend motion policy", () => {
   });
   it.each(["full", "fade", "none"] as const)("keeps home glass opaque throughout every %s page transition", (tier) => {
     const variants = pageVariants(tier, true);
-    expect(variants.ready).toMatchObject({ opacity: 1, transform: "none", transition: { duration: 0 } });
+    expect(variants.ready).toMatchObject({ opacity: 1, x: 0, scale: 1, transition: { duration: 0 } });
     for (const direction of [-1, 1]) {
-      expect(variants.enter(direction)).toEqual({ opacity: 1, transform: "none" });
-      expect(variants.exit(direction)).toMatchObject({ opacity: 1, transform: "none", transition: { duration: 0 } });
+      expect(variants.enter(direction)).toEqual({ opacity: 1, x: 0, scale: 1 });
+      expect(variants.exit(direction)).toMatchObject({ opacity: 1, x: 0, scale: 1, transition: { duration: 0 } });
     }
   });
   it("fades flat Lite content, keeps its home glass stable and makes reduced motion immediate", () => {
-    expect(pageVariants("fade", false).enter(1)).toMatchObject({ opacity: 0, transform: "none" });
-    expect(pageVariants("fade", true).enter(1)).toMatchObject({ opacity: 1, transform: "none" });
+    expect(pageVariants("fade", false).enter(1)).toMatchObject({ opacity: 0, x: 0, scale: 1 });
+    expect(pageVariants("fade", true).enter(1)).toMatchObject({ opacity: 1, x: 0, scale: 1 });
     for (const home of [false, true]) {
-      expect(pageVariants("none", home).exit(1)).toMatchObject({ opacity: 1, transform: "none" });
+      expect(pageVariants("none", home).exit(1)).toMatchObject({ opacity: 1, x: 0, scale: 1 });
     }
     expect(motionDuration("none", "enter")).toBe(0);
   });

@@ -45,7 +45,9 @@ export const MOTION = {
   ease: [.23, 1, .32, 1] as const,
   easeExit: [.4, 0, 1, 1] as const,
   easeInOut: [.45, 0, .55, 1] as const,
-  page: { enterOffset: 10, exitOffset: 6 },
+  // Page changes have depth: the old page recedes a little as it leaves and the
+  // new one lands from just in front, on top of the sideways slide.
+  page: { enterOffset: 10, exitOffset: 6, enterScale: 1.012, exitScale: .985 },
   overlay: { offset: 8, scale: .98, menuOffset: 4, menuScale: .97 },
   toast: { offset: 8, dwellMs: 5000, errorDwellMs: 11000 },
   lens: {
@@ -89,11 +91,14 @@ export function sectionTransition(tier: MotionTier) {
 
 export function pageVariants(tier: MotionTier, home: boolean) {
   const animated = !home && tier !== "none";
-  const shift = (offset: number) => tier === "full" && !home ? `translateX(${offset}px)` : "none";
+  // Separate x and scale values: Motion writes transform "none" once both are at
+  // rest, and never interpolates a scale towards an "animatable none" of 0.
+  const moving = tier === "full" && !home;
+  const pose = (offset: number, scale: number) => moving ? { x: offset, scale } : { x: 0, scale: 1 };
   return {
-    enter: (direction: number) => ({ opacity: animated ? 0 : 1, transform: shift(direction * MOTION.page.enterOffset) }),
-    ready: { opacity: 1, transform: "none", transition: { duration: animated ? motionDuration(tier, "enter") : 0, ease: MOTION.ease } },
-    exit: (direction: number) => ({ opacity: animated ? 0 : 1, transform: shift(-direction * MOTION.page.exitOffset),
+    enter: (direction: number) => ({ opacity: animated ? 0 : 1, ...pose(direction * MOTION.page.enterOffset, MOTION.page.enterScale) }),
+    ready: { opacity: 1, x: 0, scale: 1, transition: { duration: animated ? motionDuration(tier, "enter") : 0, ease: MOTION.ease } },
+    exit: (direction: number) => ({ opacity: animated ? 0 : 1, ...pose(-direction * MOTION.page.exitOffset, MOTION.page.exitScale),
       transition: { duration: animated ? motionDuration(tier, "exit") : 0, ease: MOTION.easeExit } }),
   };
 }
