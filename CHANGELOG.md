@@ -9,6 +9,40 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.7.0-beta.6] - 2026-12-11
+
+### Added
+- **Turn your character.** Drag the Home character sideways to see it from every side; it eases back when you let go.
+- **Icon names.** Buttons that show only an icon show their name in a small tip on hover or keyboard focus.
+- **Lists arrive row by row**: Library cards, worlds, content, the version list, downloads and saved servers. Discover results rise into place as they scroll into view.
+- **Clear the whole download history** from Downloads.
+- The play rings in an instance's overview are captioned "Last 8 weeks" and show that span's playtime.
+
+### Changed
+- **New opening.** The VOXELIGHT wordmark rises out of the terrain and falls back to wake the world.
+- **Page changes have depth**: the old page recedes as the new one lands.
+- **Loading turns into content without a cut.** Discover, Downloads, Worlds and Content skeletons dissolve into their rows, and switching game folders crossfades through the skeleton. Discover's icons sharpen in instead of popping.
+- **The instance drawer grows into the full page**, with its icon and name moving to the page header.
+- **Launch progress** is a lit dot field with a soft frontier, a passing light, an edge glow and an ignition; the preparing spinner turns.
+- **Downloads percent** uses the interface typeface, and changed digits roll into place. The dot-matrix digits are gone.
+- **Background images.** The 3D world stays in front of a chosen image; turn off **World over the image** in Settings → Appearance to show the image alone. The top bar stays glass over the photo, and in the dark theme it takes on the photo's colour. It deepens only where the photo would make its labels hard to read.
+- **Controls.** Selected items use a solid ring with corner marks; the slider is glass; check marks are smooth; dotted rules are solid.
+- **Create instance** has one wide column of choices with the settings beside it.
+- **One "Import existing games" entry** replaces two. Game folders are added in place, and other launchers' instances are copied; the dialog says which.
+- The fluted header of the command palette and the instance comparison reads as soft glass instead of hard stripes.
+- Clearer icons, labels and empty states across the app. For example, Discover on a vanilla instance says it has no mod loader, and card dates leave out the current year.
+
+### Fixed
+- **CurseForge showed as unavailable in official builds** unless you had saved your own key. The built-in key now counts.
+- Another instance can be launched while a game is running.
+- A modpack instance shows its real game version instead of its folder name.
+- The full instance page no longer flashes the version icon when it opens from the drawer.
+- Headings in release notes inside the app show as headings instead of `####` text.
+- The Downloads popover opens at its final size.
+- No dotted line under the top bar after choosing a background image.
+- A resting pointer's orbit fades out instead of looking like a loading spinner; trailing pointer dots are no longer cut off.
+- The navigation lens slides again while it is dragged, and the session mark no longer overlaps the account ring.
+
 ## [0.7.0-beta.5] - 2026-12-10
 
 ### Notes
