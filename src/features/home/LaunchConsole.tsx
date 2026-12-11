@@ -68,8 +68,8 @@ function supportsWaapi(): boolean {
 
 /** The accent tint: §3.1's 58→74% (dark) and 80→92% (light) mixes. The values
  * are composition, not another colour; the accent token itself still owns the
- * hue. The light theme supplies a slightly deeper accent through the local
- * `--home-capsule-tint` so the white label keeps 4.5:1 on the C capsule. */
+ * hue. The light theme supplies a deeper accent (--accent-active) through the
+ * local `--home-capsule-tint` so the white label keeps 4.5:1 over the dock's frost. */
 function accentTint(theme: "dark" | "light"): string {
   const [top, bottom] = theme === "light" ? [80, 92] : [58, 74];
   const accent = "var(--home-capsule-tint, var(--accent))";

@@ -44,7 +44,9 @@
   min-height: 0;
   color: var(--text-primary);
 }
-[data-theme="light"] .vx-home { --home-capsule-tint: var(--accent-hover); }
+/* The launch capsule bends the dock's bright frost through its tint, so the
+   light theme takes the deepest accent step to keep the white label at 4.5:1. */
+[data-theme="light"] .vx-home { --home-capsule-tint: var(--accent-active); }
 [data-theme="dark"] .vx-home {
   --home-capsule-running-backing: var(--surface-control);
   --home-meta-ink: var(--text-primary);

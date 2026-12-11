@@ -363,7 +363,7 @@ describe("capsule and dock contrast", () => {
     expect(base["--home-capsule-tint"]).toBe("var(--accent)");
     expect(base["--home-capsule-running-backing"]).toBe("var(--surface-control-hover)");
     expect(base["--home-meta-ink"]).toBe("var(--text-secondary)");
-    expect(declarations('[data-theme="light"] .vx-home')["--home-capsule-tint"]).toBe("var(--accent-hover)");
+    expect(declarations('[data-theme="light"] .vx-home')["--home-capsule-tint"]).toBe("var(--accent-active)");
     expect(declarations('[data-theme="dark"] .vx-home')["--home-capsule-running-backing"]).toBe("var(--surface-control)");
     expect(declarations('[data-theme="dark"] .vx-home')["--home-meta-ink"]).toBe("var(--text-primary)");
     expect(declarations(".vx-home__meta").color).toBe("var(--home-meta-ink, var(--text-secondary))");
