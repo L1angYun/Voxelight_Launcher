@@ -335,7 +335,7 @@ fn read_package(root: &Map<String, Value>, version: SemVer, tag: &str, source: S
 pub(crate) fn pick_github_release(value: &Value, channel: Channel) -> Result<Release, String> {
     let list = value.as_array().filter(|list| list.len() <= 100).ok_or_else(|| invalid("GitHub 发布列表无效"))?;
     let mut seen = std::collections::HashSet::new();
-    let mut best: Option<Release> = None;
+    let mut best: Option<(SemVer, &Value, &str)> = None;
     for item in list {
         let Some(obj) = item.as_object() else { continue };
         if obj.get("draft") != Some(&Value::Bool(false)) {
@@ -353,12 +353,14 @@ pub(crate) fn pick_github_release(value: &Value, channel: Channel) -> Result<Rel
         if !seen.insert(version) {
             return Err(invalid("发布列表有重复的发布版本"));
         }
-        let parsed = parse_release_for_channel(item, Source::GitHub, Some(tag), channel)?;
-        if best.as_ref().is_none_or(|current| parsed.version > current.version) {
-            best = Some(parsed);
+        if best.as_ref().is_none_or(|(current, ..)| version > *current) {
+            best = Some((version, item, tag));
         }
     }
-    best.ok_or_else(|| invalid("没有找到可用的发布版本"))
+    // Only the chosen release is read in full: a damaged attachment on an
+    // older one never blocks the update.
+    let (_, item, tag) = best.ok_or_else(|| invalid("没有找到可用的发布版本"))?;
+    parse_release_for_channel(item, Source::GitHub, Some(tag), channel)
 }
 
 /// The mirror's release list: the highest stable release that carries exactly
@@ -378,6 +380,10 @@ pub(crate) fn pick_gitee_release_for_channel(
     let mut best: Option<(SemVer, String, Option<String>)> = None;
     for release in list {
         let Some(release) = release.as_object() else { continue };
+        // Gitee leaves the field out of published releases; anything but false is unpublished.
+        if release.get("draft").is_some_and(|draft| draft != &Value::Bool(false)) {
+            continue;
+        }
         let Some(is_prerelease) = release.get("prerelease").and_then(Value::as_bool) else { continue };
         if !channel.includes_prerelease() && is_prerelease {
             continue;

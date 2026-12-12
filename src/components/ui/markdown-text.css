@@ -84,6 +84,14 @@
   overflow-wrap: anywhere;
 }
 
+.vx-markdown__address {
+  color: var(--text-primary);
+  user-select: text;
+  animation: vx-markdown-address-in var(--duration-normal) var(--ease-out) both;
+}
+
+@keyframes vx-markdown-address-in { from { opacity: 0; } }
+
 .vx-markdown a:hover { color: var(--accent-hover); }
 .vx-markdown a:focus-visible {
   outline: var(--focus-ring);

@@ -1,4 +1,4 @@
-import { createElement, useMemo, type ReactNode } from "react";
+import { createElement, useMemo, useState, type ReactNode } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { cn } from "../../lib/utils";
 import "./markdown-text.css";
@@ -173,7 +173,9 @@ function parseList(lines: string[], start: number): { items: ListItem[]; next: n
 }
 
 function parseBlocks(source: string): MarkdownBlock[] {
-  const lines = source.replace(/\r\n?/g, "\n").split("\n");
+  // Every line terminator a pattern's `.` stops at is a line end here too, so
+  // no block can stall on a separator embedded in one of its lines.
+  const lines = source.replace(/\r\n?|[\u2028\u2029]/g, "\n").split("\n");
   const blocks: MarkdownBlock[] = [];
   let at = 0;
 
@@ -223,6 +225,31 @@ function parseBlocks(source: string): MarkdownBlock[] {
   return blocks;
 }
 
+/**
+ * The desktop opener owns the browser; the webview never navigates. It opens
+ * the launcher's own pages only, so an address it refuses is written out
+ * beside the link, where it can be selected and copied.
+ */
+function MarkdownLink({ href, children }: { href: string; children: ReactNode }) {
+  const [refused, setRefused] = useState(false);
+  return (
+    <>
+      <a
+        href={href}
+        rel="noreferrer"
+        onAuxClick={(event) => event.preventDefault()}
+        onClick={(event) => {
+          event.preventDefault();
+          openUrl(href).then(() => setRefused(false), () => setRefused(true));
+        }}
+      >
+        {children}
+      </a>
+      <span role="status">{refused ? <span className="vx-markdown__address">{` (${href})`}</span> : null}</span>
+    </>
+  );
+}
+
 function renderInline(nodes: InlineNode[], prefix: string): ReactNode[] {
   return nodes.map((node, index) => {
     const key = `${prefix}-${index}`;
@@ -234,27 +261,7 @@ function renderInline(nodes: InlineNode[], prefix: string): ReactNode[] {
       case "code":
         return <code key={key}>{node.text}</code>;
       case "link":
-        return (
-          <a
-            key={key}
-            href={node.href}
-            rel="noreferrer"
-            onAuxClick={(event) => event.preventDefault()}
-            onClick={(event) => {
-              // The desktop opener owns the browser; the webview never navigates.
-              event.preventDefault();
-              void (async () => {
-                try {
-                  await openUrl(node.href);
-                } catch {
-                  // The link stays selectable text if the system opener is unavailable.
-                }
-              })();
-            }}
-          >
-            {renderInline(node.children, key)}
-          </a>
-        );
+        return <MarkdownLink key={key} href={node.href}>{renderInline(node.children, key)}</MarkdownLink>;
     }
   });
 }

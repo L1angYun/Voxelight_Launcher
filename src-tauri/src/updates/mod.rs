@@ -210,18 +210,36 @@ impl Transport for HttpTransport {
     }
 }
 
+/// The verified installer and the source/channel preference whose check
+/// offered it: the install refuses it once either saved value changed.
+struct Staged {
+    update: download::StagedUpdate,
+    preference: Preference,
+    channel: Channel,
+}
+
+/// What the newest check left. One lock, so the package that can be
+/// downloaded always belongs to the result the window shows.
+#[derive(Default)]
+struct CheckResult {
+    /// Counts checks and everything that clears them: a check that is no
+    /// longer the newest publishes nothing.
+    run: u64,
+    /// The offered package and the source/channel preference its check used
+    /// (HSR binds the preference into the package).
+    offered: Option<(manifest::Package, Preference, Channel)>,
+    /// The last check's view and the source/channel it used, for a window that
+    /// reloads (get_launcher_update_state).
+    last: Option<(UpdateView, Preference, Channel)>,
+}
+
 /// Per-session update state (managed by Tauri). The renderer never supplies
 /// a URL, hash or path: the download uses the package of the last check.
 #[derive(Default)]
 pub(crate) struct UpdateService {
     rate_limit: checker::RateLimit,
-    /// The offered package and the source/channel preference its check used
-    /// (HSR binds the preference into the package).
-    offered: std::sync::Mutex<Option<(manifest::Package, Preference, Channel)>>,
-    staged: tokio::sync::Mutex<Option<download::StagedUpdate>>,
-    /// The last check's view and the source/channel it used, for a window that
-    /// reloads (get_launcher_update_state).
-    last_check: std::sync::Mutex<Option<(UpdateView, Preference, Channel)>>,
+    check: std::sync::Mutex<CheckResult>,
+    staged: tokio::sync::Mutex<Option<Staged>>,
     /// IDLE, RUNNING or CANCELLING: one atomic, so a cancel can never land
     /// after a finished download cleared it.
     download_state: std::sync::atomic::AtomicU8,
@@ -277,9 +295,15 @@ pub(crate) async fn check_with(
     let preference = Preference::parse(&config.update_source).ok_or("更新来源无效")?;
     let channel = Channel::parse(&config.update_channel).ok_or("更新通道无效")?;
     // HSR clears the result when a check starts: a failed check offers nothing.
-    service.forget_check();
+    let run = service.forget_check()?;
     let release = checker::check_channel(transport, preference, channel, &service.rate_limit, now).await?;
     let snap = state.snapshot()?;
+    // Saved another way meanwhile (a factory reset writes the defaults).
+    if Preference::parse(&snap.config.update_source) != Some(preference)
+        || Channel::parse(&snap.config.update_channel) != Some(channel)
+    {
+        return Err(SOURCE_CHANGED.into());
+    }
     let seen_stable = snap.update_highest_seen.as_deref().and_then(parse_semver);
     let seen_beta = snap.update_highest_seen_beta.as_deref().and_then(parse_semver);
     let seen = match channel {
@@ -287,7 +311,9 @@ pub(crate) async fn check_with(
         Channel::Beta => seen_stable.into_iter().chain(seen_beta).max(),
     };
     let offer = checker::classify_semver(&release, current_semver(), seen);
-    if offer != checker::Offer::Stale {
+    // Only a release that can be installed moves the watermark: one whose
+    // installer never appears must not hide the lower versions that have one.
+    if offer != checker::Offer::Stale && release.package.is_some() {
         let release_version = release.version;
         let highest = release_version.display();
         let update_stable = !release_version.is_prerelease() && seen_stable.is_none_or(|s| release_version > s);
@@ -310,27 +336,27 @@ pub(crate) async fn check_with(
             })?;
         }
     }
-    if let Ok(mut offered) = service.offered.lock() {
-        *offered = match (offer, release.package.clone()) {
-            (checker::Offer::Newer, Some(package)) => Some((package, preference, channel)),
-            _ => None,
-        };
-    }
     let view = view(&release, offer);
-    if let Ok(mut last) = service.last_check.lock() {
-        *last = Some((view.clone(), preference, channel));
+    let mut check = service.check.lock().map_err(|_| "更新状态异常")?;
+    // A reloaded window starts its own check while this one still waits for
+    // the network: only the newest may replace what can be downloaded.
+    if check.run != run {
+        return Err(SUPERSEDED.into());
     }
+    check.offered = match (offer, release.package) {
+        (checker::Offer::Newer, Some(package)) => Some((package, preference, channel)),
+        _ => None,
+    };
+    check.last = Some((view.clone(), preference, channel));
     Ok(view)
 }
 
 impl UpdateService {
-    fn forget_check(&self) {
-        if let Ok(mut offered) = self.offered.lock() {
-            *offered = None;
-        }
-        if let Ok(mut last) = self.last_check.lock() {
-            *last = None;
-        }
+    /// Clears the result; the returned number identifies a check that starts now.
+    fn forget_check(&self) -> Result<u64, String> {
+        let mut check = self.check.lock().map_err(|_| "更新状态异常")?;
+        *check = CheckResult { run: check.run + 1, ..Default::default() };
+        Ok(check.run)
     }
 }
 
@@ -344,6 +370,8 @@ pub(crate) fn check_error(detail: String) -> crate::errors::AppError {
         "update.rateLimited"
     } else if detail.ends_with(checker::TIMED_OUT) {
         "update.timedOut"
+    } else if detail == SOURCE_CHANGED {
+        "update.sourceChanged"
     } else {
         "update.checkFailed"
     };
@@ -353,6 +381,8 @@ pub(crate) fn check_error(detail: String) -> crate::errors::AppError {
 pub(crate) const ALREADY_DOWNLOADING: &str = "更新已在下载中";
 pub(crate) const NOT_OFFERED: &str = "没有可下载的更新，请先检查更新";
 pub(crate) const SOURCE_CHANGED: &str = "更新来源已更改，请重新检查更新";
+/// A newer check already owns the result; only a window that is gone waits for this one.
+pub(crate) const SUPERSEDED: &str = "已有更新的检查，本次结果已忽略";
 
 pub(crate) fn download_error(detail: String) -> crate::errors::AppError {
     use crate::errors::AppError;
@@ -430,7 +460,7 @@ pub(crate) async fn download_with(
     }
     let _downloading = Downloading(service);
     let (package, checked_with, checked_channel) =
-        service.offered.lock().map_err(|_| "更新状态异常")?.clone().ok_or(NOT_OFFERED)?;
+        service.check.lock().map_err(|_| "更新状态异常")?.offered.clone().ok_or(NOT_OFFERED)?;
     let view = StagedView::of(&package);
     let mut staged = service.staged.lock().await;
     // A source or channel change after the check needs a new check (HSR clears the
@@ -443,9 +473,14 @@ pub(crate) async fn download_with(
         return Err(SOURCE_CHANGED.into());
     }
     let cancelled = || service.download_state.load(Ordering::SeqCst) == CANCELLING;
-    if !staged.as_ref().is_some_and(|current| same_installer(&current.package, &package)) {
-        *staged = None;
-        *staged = Some(download::download(transport, &package, preference, root, progress, &cancelled).await?);
+    match staged.as_mut().filter(|current| same_installer(&current.update.package, &package)) {
+        // Reused for this check, which may have used another source.
+        Some(current) => (current.preference, current.channel) = (preference, channel),
+        // The earlier verified file goes only once its replacement is verified.
+        None => {
+            let update = download::download(transport, &package, preference, root, progress, &cancelled).await?;
+            *staged = Some(Staged { update, preference, channel });
+        }
     }
     // A cancel that arrived while the file was being published and re-checked
     // still wins (HSR checks the token after DownloadAsync); the verified file
@@ -499,8 +534,10 @@ pub(crate) fn state_with(
     let cfg = state.snapshot()?.config;
     let preference = Preference::parse(&cfg.update_source);
     let channel = Channel::parse(&cfg.update_channel);
-    let check = service.last_check.lock().ok().and_then(|last| {
-        last.as_ref()
+    let check = service.check.lock().ok().and_then(|check| {
+        check
+            .last
+            .as_ref()
             .filter(|(_, used_source, used_channel)| Some(*used_source) == preference && Some(*used_channel) == channel)
             .map(|(view, ..)| view.clone())
     });
@@ -510,7 +547,8 @@ pub(crate) fn state_with(
         INSTALLING => "installing",
         _ => "idle",
     };
-    let staged = service.staged.try_lock().ok().and_then(|slot| slot.as_ref().map(|staged| StagedView::of(&staged.package)));
+    let staged =
+        service.staged.try_lock().ok().and_then(|slot| slot.as_ref().map(|staged| StagedView::of(&staged.update.package)));
     // The same order as hold_idle: the operation lock, then what is running.
     let busy = match state.operation.try_lock() {
         Err(_) => Some("update.tasksRunning"),
@@ -565,7 +603,7 @@ pub(crate) fn set_preferences_with(
         Ok(data.config.clone())
     })?;
     if changed {
-        service.forget_check();
+        service.forget_check()?;
     }
     Ok(config)
 }
@@ -654,6 +692,25 @@ pub(crate) fn hold_idle<'a>(
     }
 }
 
+/// Takes the staged installer for the hand-off, re-verified. The saved source
+/// or channel may have changed since its check (a factory reset during the
+/// download): that installer is refused, so a beta never installs on Stable.
+/// The caller holds the operation lock, so neither can change after this.
+fn take_verified(state: &LauncherState, slot: &mut Option<Staged>) -> AppResult<Staged> {
+    use crate::errors::AppError;
+    let staged = slot.as_ref().ok_or_else(|| AppError::new("update.notStaged"))?;
+    let config = state.snapshot()?.config;
+    if Preference::parse(&config.update_source) != Some(staged.preference)
+        || Channel::parse(&config.update_channel) != Some(staged.channel)
+    {
+        return Err(AppError::new("update.sourceChanged"));
+    }
+    let mut staged = slot.take().ok_or_else(|| AppError::new("update.notStaged"))?;
+    // A failed re-check drops the staged update, which removes its files.
+    staged.update.verify()?;
+    Ok(staged)
+}
+
 /// Installs the staged update on exit. Refused unless the launcher is idle:
 /// no game, no managed server, no download or launch task, no update
 /// download. The operation and server locks are taken here and never
@@ -679,17 +736,15 @@ pub(crate) async fn install_launcher_update_and_exit(
     let parent = install::current_identity()?;
     let gate = hold_idle(&state, &service, &servers, &executable, parent, process::other_users)?;
     let mut slot = service.staged.lock().await;
-    let mut staged = slot.take().ok_or_else(|| AppError::new("update.notStaged"))?;
-    // A failed re-check drops the staged update, which removes its files.
-    staged.verify()?;
-    let helper_exe = install::copy_helper(&executable, &staged)?;
-    let command = install::helper_command(&helper_exe, &staged, parent, &executable, &error_text, &logs_text);
+    let staged = take_verified(&state, &mut slot)?;
+    let helper_exe = install::copy_helper(&executable, &staged.update)?;
+    let command = install::helper_command(&helper_exe, &staged.update, parent, &executable, &error_text, &logs_text);
     if let Err(error) = install::hand_off(command).await {
         let _ = std::fs::remove_file(&helper_exe);
         *slot = Some(staged);
         return Err(AppError::new("update.handOffFailed").with_detail(error));
     }
-    staged.hand_off();
+    staged.update.hand_off();
     state.control.unbind_events();
     // Keep the locks and the INSTALLING state for the rest of this process's life.
     std::mem::forget(gate);

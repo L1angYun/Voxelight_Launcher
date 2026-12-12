@@ -55,6 +55,12 @@
           "url": "https://github.com/L1angYun/Voxelight_Launcher/releases/tag/*"
         },
         {
+          "url": "https://github.com/L1angYun/Voxelight_Launcher/issues/*"
+        },
+        {
+          "url": "https://github.com/L1angYun/Voxelight_Launcher/pull/*"
+        },
+        {
           "url": "https://gitee.com/L1angyun/Voxelight_Launcher/releases/tag/*"
         },
         {

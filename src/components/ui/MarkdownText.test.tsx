@@ -86,6 +86,20 @@ describe("MarkdownText", () => {
     expect(openUrl).toHaveBeenCalledWith("https://example.com/notes");
   });
 
+  it("ends a quoted line at an embedded Unicode separator instead of stalling on it", async () => {
+    await render("> before\u2028after\n> next\u2029\n\nPlain\u2028text");
+    expect([...container.querySelectorAll("blockquote p")].map((node) => node.textContent)).toEqual(["before", "next"]);
+    expect([...container.querySelectorAll(".vx-markdown > p")].map((node) => node.textContent)).toContain("Plain text");
+  });
+
+  it("writes out an address the desktop opener refuses", async () => {
+    vi.mocked(openUrl).mockRejectedValue(new Error("not allowed"));
+    await render("See [the page](https://example.com/notes).");
+    expect(container.querySelector("[role=status]")?.textContent).toBe("");
+    await act(async () => container.querySelector("a")!.click());
+    expect(container.querySelector("[role=status]")?.textContent).toContain("https://example.com/notes");
+  });
+
   it("accepts http as well as https links", async () => {
     await render("[plain](http://example.com/page)");
     expect(container.querySelector("a")?.getAttribute("href")).toBe("http://example.com/page");

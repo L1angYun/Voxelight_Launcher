@@ -134,7 +134,10 @@ async fn read_github_fallback(transport: &dyn Transport) -> Result<Release, Stri
         if !(200..300).contains(&response.status) {
             return Err(format!("GitHub 更新信息读取失败（HTTP {}）", response.status));
         }
-        return parse_release_for_channel(&json_of(response).await?, Source::GitHub, expected.as_deref(), Channel::Stable);
+        // The answer's own tag is checked against the one GitHub redirected to,
+        // so a chain that never named a release binds nothing.
+        let tag = expected.as_deref().ok_or("更新信息跳转没有经过任何发布标签")?;
+        return parse_release_for_channel(&json_of(response).await?, Source::GitHub, Some(tag), Channel::Stable);
     }
     Err("更新跳转次数过多".into())
 }
@@ -169,7 +172,9 @@ async fn read_source(
 }
 
 /// Picks between the two answers (HSR `Select`): a higher version wins; the
-/// same version must have the same installer bytes, or the check fails.
+/// same version must have the same installer bytes, or the check fails. A
+/// higher version without an installer yields to a lower one that is an
+/// update with an installer: that one can be installed.
 pub(crate) fn select(first: Result<Release, String>, second: Option<Result<Release, String>>) -> Result<Release, String> {
     let (a, b) = match (first, second.and_then(Result::ok)) {
         (Ok(a), Some(b)) => (a, b),
@@ -178,7 +183,9 @@ pub(crate) fn select(first: Result<Release, String>, second: Option<Result<Relea
         (Err(error), None) => return Err(error),
     };
     if a.version != b.version {
-        return Ok(if a.version > b.version { a } else { b });
+        let (higher, lower) = if a.version > b.version { (a, b) } else { (b, a) };
+        let installable = higher.package.is_none() && lower.package.is_some() && lower.version > super::current_semver();
+        return Ok(if installable { lower } else { higher });
     }
     match (&a.package, &b.package) {
         (Some(x), Some(y)) if x.size != y.size || x.sha256 != y.sha256 => {

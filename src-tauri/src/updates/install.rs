@@ -69,6 +69,28 @@ pub(crate) fn helper_command(
     command
 }
 
+/// The profile this session runs with, as the hand-off variables: the same
+/// precedence as a normal start (the current name, then the legacy one), made
+/// absolute because the relaunched launcher starts in another folder.
+pub(crate) fn profile_overrides(
+    read: impl Fn(&str) -> Option<std::ffi::OsString>,
+) -> Vec<(&'static str, std::ffi::OsString)> {
+    [
+        (["VOXELIGHT_LAUNCHER_DATA_DIR", "MINECRAFT_LAUNCHER_DATA_DIR"], env::DATA_DIR),
+        (["VOXELIGHT_LAUNCHER_GAME_DIR", "MINECRAFT_LAUNCHER_GAME_DIR"], env::GAME_DIR),
+    ]
+    .into_iter()
+    .filter_map(|(names, to)| {
+        let value = names
+            .into_iter()
+            .filter_map(&read)
+            .find(|value| !value.to_string_lossy().trim().is_empty())?;
+        let absolute = std::path::absolute(&value).map(PathBuf::into_os_string).unwrap_or(value);
+        Some((to, absolute))
+    })
+    .collect()
+}
+
 /// The helper's environment and stdio, on any command (a test runs a probe).
 pub(crate) fn apply_helper_environment(
     command: &mut std::process::Command,
@@ -90,10 +112,8 @@ pub(crate) fn apply_helper_environment(
         }
     }
     // A session-only profile override survives the update relaunch.
-    for (from, to) in [("VOXELIGHT_LAUNCHER_DATA_DIR", env::DATA_DIR), ("VOXELIGHT_LAUNCHER_GAME_DIR", env::GAME_DIR)] {
-        if let Some(value) = std::env::var_os(from).filter(|value| !value.is_empty()) {
-            command.env(to, value);
-        }
+    for (name, value) in profile_overrides(|name| std::env::var_os(name)) {
+        command.env(name, value);
     }
     command
         .env(env::PARENT_PID, parent.pid.to_string())

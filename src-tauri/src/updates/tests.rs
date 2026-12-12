@@ -961,10 +961,8 @@ fn the_download_uses_only_the_offered_package_and_reuses_a_staged_one() {
     assert_eq!(fake.urls().len(), 1, "an already staged package is reused");
 
     // An Auto re-check answered by the other source offers the same bytes: still reused.
-    if let Ok(mut offered) = service.offered.lock() {
-        if let Some((package, ..)) = offered.as_mut() {
-            package.source = Source::Gitee;
-        }
+    if let Some((package, ..)) = service.check.lock().unwrap().offered.as_mut() {
+        package.source = Source::Gitee;
     }
     run(download_with(&state, &service, &Fake::default(), root.path(), &|_, _| {})).unwrap();
 
@@ -1026,7 +1024,7 @@ fn the_state_reports_the_last_check_for_the_saved_source_and_the_download_phase(
     let failed = run(check_with(&state, &service, &Fake::with(vec![(API_LATEST, status(500))]), chrono::Utc::now()));
     assert!(failed.is_err());
     assert_eq!(state_with(&state, &service, &servers).unwrap().check, None);
-    assert!(service.offered.lock().unwrap().is_none(), "a failed check leaves nothing to download");
+    assert!(service.check.lock().unwrap().offered.is_none(), "a failed check leaves nothing to download");
     drop(state);
 }
 
@@ -1064,7 +1062,7 @@ fn update_preferences_save_at_once_and_a_new_source_clears_the_check() {
     let config = set_preferences_with(&state, &service, false, "github", None).unwrap();
     assert!(!config.check_for_updates);
     assert!(!state.snapshot().unwrap().config.check_for_updates, "saved, not only returned");
-    assert!(service.offered.lock().unwrap().is_some());
+    assert!(service.check.lock().unwrap().offered.is_some());
     assert!(state_with(&state, &service, &servers).unwrap().check.is_some());
 
     // While a download runs (or the install holds the service) neither source nor channel can change; the toggle can.
@@ -1082,7 +1080,7 @@ fn update_preferences_save_at_once_and_a_new_source_clears_the_check() {
 
     let config = set_preferences_with(&state, &service, true, "gitee", Some("beta")).unwrap();
     assert_eq!((config.check_for_updates, config.update_source.as_str(), config.update_channel.as_str()), (true, "gitee", "beta"));
-    assert!(service.offered.lock().unwrap().is_none(), "the next download needs a check with the new source/channel");
+    assert!(service.check.lock().unwrap().offered.is_none(), "the next download needs a check with the new source/channel");
     assert_eq!(state_with(&state, &service, &servers).unwrap().check, None);
     drop(state);
 }
@@ -1276,4 +1274,186 @@ fn beta_channel_supports_semver_prerelease_checks_downloads_and_separate_waterma
     drop(service);
     assert!(root.leftovers().is_empty());
     drop(state);
+}
+
+#[test]
+fn an_older_check_never_replaces_the_offer_of_a_newer_one() {
+    let (_dir, state) = preference_fixture("github");
+    let service = UpdateService::default();
+    let servers = crate::server_manager::ServerRegistry::default();
+    // The first window's check waits for the network; the reloaded window's check ends first.
+    let answer = || Fake::with(vec![(API_LATEST, delayed(ok(release_json("v98.0.0", SHA, 5)), 200))]);
+    let (slow, again) = (answer(), answer());
+    let fast = Fake::with(vec![(API_LATEST, ok(newer_release()))]);
+    run(async {
+        let older = check_with(&state, &service, &slow, chrono::Utc::now());
+        let newer = async {
+            tokio::time::sleep(Duration::from_millis(40)).await;
+            check_with(&state, &service, &fast, chrono::Utc::now()).await
+        };
+        let (older, newer) = futures_util::future::join(older, newer).await;
+        assert_eq!(newer.unwrap().latest_version, "99.0.0");
+        assert_eq!(older.err().as_deref(), Some(SUPERSEDED));
+    });
+    assert_eq!(state_with(&state, &service, &servers).unwrap().check.unwrap().latest_version, "99.0.0");
+    let offered = service.check.lock().unwrap().offered.as_ref().map(|(package, ..)| package.tag.clone());
+    assert_eq!(offered.as_deref(), Some("v99.0.0"), "the displayed result stays the one that can be downloaded");
+
+    // A preference saved another way while a check runs makes its answer unusable.
+    run(async {
+        let check = check_with(&state, &service, &again, chrono::Utc::now());
+        let change = async {
+            tokio::time::sleep(Duration::from_millis(40)).await;
+            set_source(&state, "gitee");
+        };
+        let (result, ()) = futures_util::future::join(check, change).await;
+        assert_eq!(result.err().as_deref(), Some(SOURCE_CHANGED));
+    });
+    assert!(service.check.lock().unwrap().offered.is_none());
+    assert_eq!(check_error(SOURCE_CHANGED.into()).code, "update.sourceChanged");
+    drop(state);
+}
+
+#[test]
+fn a_staged_installer_is_refused_once_the_channel_or_source_changed() {
+    let (_dir, state) = preference_fixture("github");
+    let service = UpdateService::default();
+    let root = Root::new();
+    set_preferences_with(&state, &service, true, "github", Some("beta")).unwrap();
+    let list = json!([release_json("v99.0.0-beta.2", &sha_of(BYTES), BYTES.len() as u64)]);
+    run(check_with(&state, &service, &Fake::with(vec![(API_RELEASES, ok(list))]), chrono::Utc::now())).unwrap();
+    let url = super::sources::file_url(Source::GitHub, "v99.0.0-beta.2", "VoxelightLauncher-99.0.0-beta.2-x64-setup.exe");
+    run(download_with(&state, &service, &Fake::with(vec![(&url, body(BYTES))]), root.path(), &|_, _| {})).unwrap();
+
+    // A factory reset writes the defaults without going through the updater.
+    state.update(|data| { data.config.update_channel = "stable".into(); Ok(()) }).unwrap();
+    let mut slot = run(async { service.staged.lock().await });
+    let refused = take_verified(&state, &mut slot).err().map(|error| error.code);
+    assert_eq!(refused.as_deref(), Some("update.sourceChanged"), "a beta never installs on Stable");
+    state.update(|data| { data.config.update_channel = "beta".into(); Ok(()) }).unwrap();
+    let taken = take_verified(&state, &mut slot).unwrap();
+    assert_eq!(taken.update.package.tag, "v99.0.0-beta.2");
+    assert_eq!(take_verified(&state, &mut slot).err().map(|error| error.code).as_deref(), Some("update.notStaged"));
+    drop(taken);
+    drop(slot);
+    drop(service);
+    assert!(root.leftovers().is_empty());
+    drop(state);
+}
+
+#[test]
+fn a_failed_replacement_download_keeps_the_verified_installer() {
+    let (_dir, state) = preference_fixture("github");
+    let service = UpdateService::default();
+    let root = Root::new();
+    run(check_with(&state, &service, &Fake::with(vec![(API_LATEST, ok(newer_release()))]), chrono::Utc::now())).unwrap();
+    let url = super::sources::file_url(Source::GitHub, "v99.0.0", &installer_name((99, 0, 0)));
+    let staged = run(download_with(&state, &service, &Fake::with(vec![(&url, body(BYTES))]), root.path(), &|_, _| {})).unwrap();
+    let later = release_json("v99.0.1", &sha_of(b"later"), 5);
+    run(check_with(&state, &service, &Fake::with(vec![(API_LATEST, ok(later))]), chrono::Utc::now())).unwrap();
+    let url = super::sources::file_url(Source::GitHub, "v99.0.1", &installer_name((99, 0, 1)));
+    let failed = run(download_with(&state, &service, &Fake::with(vec![(&url, status(500))]), root.path(), &|_, _| {}));
+    assert!(failed.is_err());
+    let servers = crate::server_manager::ServerRegistry::default();
+    assert_eq!(state_with(&state, &service, &servers).unwrap().staged, Some(staged));
+    drop(service);
+    assert!(root.leftovers().is_empty());
+    drop(state);
+}
+
+#[test]
+fn a_release_without_an_installer_never_hides_one_that_has_it() {
+    let bare = |version| Release { package: None, ..release(version, SHA, 5, Source::GitHub) };
+    let complete = release((98, 0, 0), SHA, 5, Source::Gitee);
+    assert_eq!(select(Ok(bare((99, 0, 0))), Some(Ok(complete.clone()))).unwrap().tag, "v98.0.0");
+    assert_eq!(select(Ok(complete), Some(Ok(bare((99, 0, 0))))).unwrap().tag, "v98.0.0");
+    // Nothing to install either way: the newer version is still worth naming.
+    let old = release((0, 0, 1), SHA, 5, Source::Gitee);
+    assert_eq!(select(Ok(bare((99, 0, 0))), Some(Ok(old))).unwrap().tag, "v99.0.0");
+
+    let (_dir, state) = preference_fixture("github");
+    let service = UpdateService::default();
+    let empty = json!({"tag_name": "v99.0.0", "draft": false, "prerelease": false, "assets": []});
+    let view = run(check_with(&state, &service, &Fake::with(vec![(API_LATEST, ok(empty))]), chrono::Utc::now())).unwrap();
+    assert_eq!((view.status, view.installer_size), ("newer", None));
+    assert_eq!(state.snapshot().unwrap().update_highest_seen, None, "an uninstallable release is not a watermark");
+    let lower = Fake::with(vec![(API_LATEST, ok(release_json("v98.0.0", SHA, 5)))]);
+    assert_eq!(run(check_with(&state, &service, &lower, chrono::Utc::now())).unwrap().status, "newer");
+    drop(state);
+}
+
+#[test]
+fn only_the_chosen_github_release_is_read_in_full_and_gitee_drafts_are_skipped() {
+    let mut damaged = release_json("v98.0.0-beta.1", SHA, 5);
+    damaged["assets"][0]["digest"] = serde_json::Value::Null;
+    let list = json!([damaged.clone(), release_json("v99.0.0-beta.2", SHA, 5)]);
+    assert_eq!(pick_github_release(&list, Channel::Beta).unwrap().tag, "v99.0.0-beta.2");
+    assert!(pick_github_release(&json!([damaged]), Channel::Beta).is_err(), "the chosen one is still checked");
+    let twice = json!([release_json("v99.0.0", SHA, 5), release_json("v99.0.0", SHA, 5)]);
+    assert!(pick_github_release(&twice, Channel::Beta).is_err());
+
+    let assets = json!([{"name": "update.json"}]);
+    let mirror = json!([
+        {"tag_name": "v99.1.0", "prerelease": false, "draft": true, "assets": assets},
+        {"tag_name": "v99.0.0", "prerelease": false, "assets": assets}
+    ]);
+    assert_eq!(pick_gitee_release(&mirror).unwrap().0, "v99.0.0");
+}
+
+#[test]
+fn the_fallback_manifest_needs_a_release_tag_from_the_redirect_chain() {
+    let limit = RateLimit::default();
+    let now = chrono::Utc::now();
+    let limited = Reply { headers: vec![("x-ratelimit-remaining", "0".into()), ("x-ratelimit-reset", "4102444800".into())], ..status(403) };
+    let cdn = "https://release-assets.githubusercontent.com/m?sig=1";
+    let fake = Fake::with(vec![
+        (API_LATEST, limited),
+        (MANIFEST_LATEST, moved(cdn)),
+        (cdn, ok(release_json("v99.0.0", SHA, 5))),
+    ]);
+    assert!(run(check(&fake, Preference::GitHub, &limit, now)).is_err(), "no tagged address was ever seen");
+    fake.done();
+}
+
+#[test]
+fn a_file_that_was_already_in_the_staging_directory_survives_the_cleanup() {
+    let root = Root::new();
+    let package = package_of(BYTES, Source::GitHub);
+    let planted = Mutex::new(None);
+    let fake = Fake::with(vec![(&file_on(Source::GitHub), body(BYTES))]);
+    let result = run(super::download::download(&fake, &package, Preference::GitHub, root.path(), &|_, _| {
+        // Another process takes the installer's name while the part is written.
+        let directory = std::fs::read_dir(root.path()).unwrap().next().unwrap().unwrap().path();
+        let file = directory.join(&package.file_name);
+        std::fs::write(&file, b"someone else's").unwrap();
+        *planted.lock().unwrap() = Some(file);
+    }, &|| false));
+    assert!(result.is_err());
+    let file = planted.lock().unwrap().clone().unwrap();
+    assert_eq!(std::fs::read(&file).unwrap(), b"someone else's");
+    std::fs::remove_dir_all(file.parent().unwrap()).unwrap();
+}
+
+#[test]
+fn the_relaunch_profile_follows_the_launchers_own_precedence() {
+    let read = |pairs: &'static [(&'static str, &'static str)]| {
+        super::install::profile_overrides(move |name| {
+            pairs.iter().find(|(key, _)| *key == name).map(|(_, value)| std::ffi::OsString::from(value))
+        })
+    };
+    let names = |pairs: &'static [(&'static str, &'static str)]| {
+        read(pairs).into_iter().map(|(name, value)| (name, value.to_string_lossy().into_owned())).collect::<Vec<_>>()
+    };
+    assert!(names(&[]).is_empty());
+    let legacy = names(&[("MINECRAFT_LAUNCHER_DATA_DIR", "D:\\old"), ("VOXELIGHT_LAUNCHER_DATA_DIR", "")]);
+    assert_eq!(legacy, [(super::helper::env::DATA_DIR, "D:\\old".to_owned())], "the legacy name still selects the profile");
+    let both = names(&[("MINECRAFT_LAUNCHER_DATA_DIR", "D:\\old"), ("VOXELIGHT_LAUNCHER_DATA_DIR", "D:\\new")]);
+    assert_eq!(both[0].1, "D:\\new");
+    // The relaunched launcher starts in another folder.
+    let relative = names(&[("VOXELIGHT_LAUNCHER_DATA_DIR", "profile"), ("MINECRAFT_LAUNCHER_GAME_DIR", "game")]);
+    let here = std::env::current_dir().unwrap();
+    assert_eq!(relative, [
+        (super::helper::env::DATA_DIR, here.join("profile").to_string_lossy().into_owned()),
+        (super::helper::env::GAME_DIR, here.join("game").to_string_lossy().into_owned()),
+    ]);
 }

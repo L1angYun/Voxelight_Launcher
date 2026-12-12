@@ -57,13 +57,16 @@ pub(crate) struct StagedUpdate {
     pub(crate) installer: PathBuf,
     /// Held open with writers denied until the hand-off.
     handle: Option<std::fs::File>,
+    /// Whether this update committed the installer name; a file that was
+    /// there before is never removed.
+    committed: bool,
     handed_off: bool,
 }
 
 impl StagedUpdate {
     #[cfg(test)]
     pub(crate) fn for_test(directory: PathBuf, installer: PathBuf, package: Package) -> Self {
-        Self { package, directory, installer, handle: None, handed_off: false }
+        Self { package, directory, installer, handle: None, committed: true, handed_off: false }
     }
 
     /// Keeps the files on disk: the helper process owns them from now on.
@@ -84,8 +87,10 @@ impl Drop for StagedUpdate {
     fn drop(&mut self) {
         self.handle = None;
         if !self.handed_off && checked_ancestors(&self.directory) {
-            let _ = std::fs::remove_file(self.directory.join(PART));
-            let _ = std::fs::remove_file(&self.installer);
+            // The part file is removed by the DownloadPart that created it.
+            if self.committed {
+                let _ = std::fs::remove_file(&self.installer);
+            }
             let _ = std::fs::remove_dir(&self.directory);
         }
     }
@@ -292,6 +297,7 @@ pub(crate) async fn download_with_limits(
         installer: directory.join(&package.file_name),
         directory: directory.clone(),
         handle: None,
+        committed: false,
         handed_off: false,
     };
     let part = directory.join(PART);
@@ -314,6 +320,7 @@ pub(crate) async fn download_with_limits(
         Err(last)
     };
     tokio::time::timeout(limits.total, run).await.map_err(|_| "更新下载超时".to_owned())??;
+    staged.committed = true;
     hold(&mut staged)?;
     Ok(staged)
 }
@@ -342,6 +349,7 @@ mod tests {
             directory: root.clone(),
             package,
             handle: None,
+            committed: true,
             handed_off: false,
         };
         // The same length, different bytes: only a re-read can tell.

@@ -160,6 +160,11 @@ export function LauncherUpdateProvider({ children, pollMs = 1000 }: { children?:
         setStatus({ key: "blocked", error: new LauncherError(ready.busy) });
         return;
       }
+      // Cancel is offered from the click on: nothing is downloaded after it.
+      if (cancelRequested.current) {
+        setStatus({ key: "cancelled" });
+        return;
+      }
       await command<StagedView>("download_launcher_update");
       downloaded = true;
       if (!mounted.current || run !== generation.current) return;
@@ -221,6 +226,8 @@ export function LauncherUpdateProvider({ children, pollMs = 1000 }: { children?:
     let stop: (() => void) | undefined;
     void events<{ downloaded: number; total: number }>("launcher://update-progress", ({ downloaded, total }) => {
       if (total > 0) setProgress(Math.min(1, Math.max(0, downloaded / total)));
+      // A cancel that overtook the download command found nothing to stop; repeat it.
+      if (cancelRequested.current) void command("cancel_launcher_update").catch(() => {});
     }).then((unlisten) => {
       if (active) stop = unlisten;
       else unlisten();

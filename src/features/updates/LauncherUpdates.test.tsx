@@ -429,6 +429,36 @@ describe("launcher update review fixes", () => {
     }
   });
 
+  it("a Cancel during the readiness check downloads nothing, and one that came too early is repeated", async () => {
+    let answer: (state: UpdateState) => void = () => {};
+    let hold = false;
+    respond({
+      get_launcher_update_state: () => hold ? new Promise((resolve) => { answer = resolve; }) : idleState,
+      check_launcher_update: () => newer,
+      cancel_launcher_update: () => undefined,
+      download_launcher_update: () => new Promise(() => {}),
+    });
+    await render();
+    await flush();
+    hold = true;
+    await act(async () => { void latest.install(); });
+    await act(async () => latest.cancel());
+    await act(async () => answer(idleState));
+    await flush();
+    expect(calls("download_launcher_update")).toHaveLength(0);
+    expect(latest.status).toEqual({ key: "cancelled" });
+    expect(latest.installing).toBe(false);
+
+    hold = false;
+    await act(async () => { void latest.install(); });
+    await flush();
+    expect(calls("download_launcher_update")).toHaveLength(1);
+    await act(async () => latest.cancel());
+    const sent = calls("cancel_launcher_update").length;
+    await act(async () => progress!({ downloaded: 1, total: 100 }));
+    expect(calls("cancel_launcher_update")).toHaveLength(sent + 1);
+  });
+
   it("a followed operation shows its phase and offers no Cancel once cancelling or installing", async () => {
     let current: UpdateState["download"] = "downloading";
     respond({ get_launcher_update_state: () => ({ ...idleState, check: newer, download: current }) });
