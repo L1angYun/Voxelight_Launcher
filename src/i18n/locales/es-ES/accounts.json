@@ -63,6 +63,8 @@
     "deviceInstruction": "Introduce este código en la página oficial de Microsoft:",
     "openVerification": "Abrir autorización de Microsoft",
     "waiting": "Esperando autorización. Quedan {{minutes}}:{{seconds}}; se consulta cada {{interval}} s.",
+    "waitingStatus": "Esperando autorización.",
+    "expiresSoon": "El código caduca en menos de un minuto.",
     "cancel": "Cancelar autorización",
     "copyCode": "Copiar",
     "steps": {

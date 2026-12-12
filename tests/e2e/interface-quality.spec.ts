@@ -121,7 +121,8 @@ nativeTest("R2-08 login tabs automatically activate until a device session requi
   const microsoft = dialog.getByRole("tab", { name: "Microsoft", exact: true }), offline = dialog.getByRole("tab", { name: "Offline", exact: true });
   await microsoft.focus(); await page.keyboard.press("ArrowRight");
   await expect(offline).toBeFocused(); await expect(offline).toHaveAttribute("aria-selected", "true");
-  await expect(dialog.locator('[role="tabpanel"]')).toHaveAttribute("aria-labelledby", "login-method-offline");
+  const offlineTab = await dialog.locator('[role="tab"][aria-selected="true"]').getAttribute("id");
+  await expect(dialog.locator('[role="tabpanel"]')).toHaveAttribute("aria-labelledby", offlineTab!);
   await page.keyboard.press("ArrowLeft"); await expect(microsoft).toHaveAttribute("aria-selected", "true");
   await dialog.getByRole("button", { name: "Start Microsoft login", exact: true }).click();
   await expect(dialog.getByText("INTERFACE-CODE", { exact: true })).toBeVisible();

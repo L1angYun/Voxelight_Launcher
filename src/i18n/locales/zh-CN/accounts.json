@@ -63,6 +63,8 @@
     "deviceInstruction": "在 Microsoft 官方页面输入以下代码：",
     "openVerification": "打开 Microsoft 授权页面",
     "waiting": "正在等待授权，剩余 {{minutes}}:{{seconds}}，每 {{interval}} 秒检查一次。",
+    "waitingStatus": "正在等待授权。",
+    "expiresSoon": "代码将在一分钟内过期。",
     "cancel": "取消此次授权",
     "copyCode": "复制代码",
     "steps": {

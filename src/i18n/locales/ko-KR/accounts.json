@@ -63,6 +63,8 @@
     "deviceInstruction": "Microsoft 공식 페이지에서 아래 코드를 입력하세요:",
     "openVerification": "Microsoft 인증 페이지 열기",
     "waiting": "인증 대기 중입니다. {{minutes}}:{{seconds}} 남았으며 {{interval}}초마다 확인합니다.",
+    "waitingStatus": "인증을 기다리는 중입니다.",
+    "expiresSoon": "코드가 1분 안에 만료됩니다.",
     "cancel": "인증 취소",
     "copyCode": "코드 복사",
     "steps": {

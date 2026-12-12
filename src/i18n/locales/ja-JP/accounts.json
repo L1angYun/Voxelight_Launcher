@@ -63,6 +63,8 @@
     "deviceInstruction": "Microsoft 公式ページで次のコードを入力してください：",
     "openVerification": "Microsoft 認証ページを開く",
     "waiting": "認証を待機しています。残り {{minutes}}:{{seconds}}。{{interval}} 秒ごとに確認します。",
+    "waitingStatus": "認証を待機しています。",
+    "expiresSoon": "コードの有効期限は残り 1 分未満です。",
     "cancel": "認証をキャンセル",
     "copyCode": "コードをコピー",
     "steps": {

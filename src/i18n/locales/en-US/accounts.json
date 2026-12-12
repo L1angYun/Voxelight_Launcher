@@ -63,6 +63,8 @@
     "deviceInstruction": "Enter this code on Microsoft's official page:",
     "openVerification": "Open Microsoft authorization",
     "waiting": "Waiting for authorization. {{minutes}}:{{seconds}} remaining; polling every {{interval}}s.",
+    "waitingStatus": "Waiting for authorization.",
+    "expiresSoon": "The code expires in less than a minute.",
     "cancel": "Cancel authorization",
     "copyCode": "Copy code",
     "steps": {

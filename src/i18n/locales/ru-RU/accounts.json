@@ -63,6 +63,8 @@
     "deviceInstruction": "Введите этот код на официальной странице Microsoft:",
     "openVerification": "Открыть страницу авторизации Microsoft",
     "waiting": "Ожидание авторизации. Осталось {{minutes}}:{{seconds}}; опрос раз в {{interval}} с.",
+    "waitingStatus": "Ожидание авторизации.",
+    "expiresSoon": "Код истечёт менее чем через минуту.",
     "cancel": "Отменить авторизацию",
     "copyCode": "Копировать",
     "steps": {

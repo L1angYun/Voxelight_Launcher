@@ -63,6 +63,8 @@
     "deviceInstruction": "在 Microsoft 官方頁面輸入以下代碼：",
     "openVerification": "開啟 Microsoft 授權頁面",
     "waiting": "正在等待授權，剩餘 {{minutes}}:{{seconds}}，每 {{interval}} 秒檢查一次。",
+    "waitingStatus": "正在等待授權。",
+    "expiresSoon": "代碼將在一分鐘內過期。",
     "cancel": "取消此次授權",
     "copyCode": "複製代碼",
     "steps": {

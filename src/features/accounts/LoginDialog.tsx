@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { command, desktop, type Account, type Config } from "../../lib/launcher";
@@ -59,6 +59,8 @@ export function LoginDialog({
   const [retryAfter, setRetryAfter] = useState(0);
   const active = useRef<ActiveLogin | null>(null);
   const mounted = useRef(true);
+  // Accounts and the account menu each keep a dialog of their own in the page.
+  const ids = useId();
   const deadline = useRef(0);
   const callbacks = useRef({ onChanged, onOpenChange, onSignedIn });
   callbacks.current = { onChanged, onOpenChange, onSignedIn };
@@ -127,19 +129,24 @@ export function LoginDialog({
     return mounted.current && active.current === attempt && !attempt.controller.signal.aborted;
   }
 
+  /** The launcher has saved the account by now, whether or not this attempt still owns the dialog. */
   async function finished(attempt: ActiveLogin, accountId?: string) {
-    if (!isCurrent(attempt)) return;
-    // The launcher has already saved the account, even if the reload below fails.
     if (accountId) callbacks.current.onSignedIn?.(accountId);
-    active.current = null;
+    if (!isCurrent(attempt)) {
+      await callbacks.current.onChanged().catch(() => {});
+      return;
+    }
+    // There is nothing left to cancel natively. The attempt keeps the dialog
+    // until the new list is read, so no other one can start under it.
+    attempt.sessionId = undefined;
     setDevice(null);
     setProfiles([]);
-    setBusy(false);
+    setBusy(true);
     try {
       await callbacks.current.onChanged();
-      if (mounted.current) callbacks.current.onOpenChange(false);
+      if (isCurrent(attempt)) close();
     } catch (cause) {
-      report(cause);
+      fail(attempt, cause);
     }
   }
 
@@ -221,7 +228,12 @@ export function LoginDialog({
       setDevice(result);
       const account = await waitForMicrosoftLogin(
         result,
-        (sessionId) => command<DevicePoll>("poll_microsoft_login", { sessionId }),
+        async (sessionId) => {
+          const answer = await command<DevicePoll>("poll_microsoft_login", { sessionId });
+          // A sign-in approved while it was being cancelled is saved all the same.
+          if (answer.status === "complete" && !isCurrent(attempt)) await finished(attempt, answer.account?.id);
+          return answer;
+        },
         attempt.controller.signal,
         {
           deadline: deadline.current,
@@ -268,7 +280,8 @@ export function LoginDialog({
       });
       attempt.sessionId = result.sessionId ?? undefined;
       if (!isCurrent(attempt)) {
-        if (result.sessionId) void command("cancel_auth_login", { sessionId: result.sessionId }).catch(() => {});
+        if (result.status === "complete") await finished(attempt, result.account?.id);
+        else if (result.sessionId) void command("cancel_auth_login", { sessionId: result.sessionId }).catch(() => {});
         return;
       }
       if (result.status === "complete" && result.account) {
@@ -419,8 +432,8 @@ export function LoginDialog({
         value={tab}
         onChange={changeTab}
         className="vx-account-login-tabs"
-        idPrefix="login-method"
-        panelId={(id) => `login-panel-${id}`}
+        idPrefix={`${ids}-method`}
+        panelId={(id) => `${ids}-panel-${id}`}
         activation={device ? "manual" : "automatic"}
         options={(["microsoft", "offline", "authlib"] as const).map(value => ({
           value,
@@ -433,8 +446,8 @@ export function LoginDialog({
       <SectionPanel
         selectionKey={`${tab}:${device ? "device" : profiles.length ? "profiles" : "form"}`}
         role="tabpanel"
-        id={`login-panel-${tab}`}
-        aria-labelledby={`login-method-${tab}`}
+        id={`${ids}-panel-${tab}`}
+        aria-labelledby={`${ids}-method-${tab}`}
         className="vx-account-login__panel"
       >
         {tab === "microsoft" ? (
@@ -473,7 +486,10 @@ export function LoginDialog({
                       <p>{t("accounts:microsoft.deviceInstruction")}</p>
                       <strong className="vx-well vx-account-device__code">{device.userCode}</strong>
                       <code className="vx-account-device__uri">{device.verificationUri}</code>
-                      <p className="vx-account-device__waiting" role="status">
+                      <p className="sr-only" role="status">
+                        {t(remaining > 0 && remaining <= 60 ? "accounts:microsoft.expiresSoon" : "accounts:microsoft.waitingStatus")}
+                      </p>
+                      <p className="vx-account-device__waiting" role="timer" aria-live="off">
                         <StatusMark state="busy" size="sm" />
                         <span>{t("accounts:microsoft.waiting", {
                           minutes: Math.floor(remaining / 60),
@@ -498,7 +514,6 @@ export function LoginDialog({
 
         {tab === "offline" ? (
           <form
-            id="login-form-offline"
             className="vx-account-login__form"
             onSubmit={(event) => {
               event.preventDefault();
@@ -537,7 +552,6 @@ export function LoginDialog({
           </>
         ) : (
           <form
-            id="login-form-authlib"
             className="vx-account-login__form"
             onSubmit={(event) => {
               event.preventDefault();

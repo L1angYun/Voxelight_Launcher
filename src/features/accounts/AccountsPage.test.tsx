@@ -14,6 +14,7 @@ import type { LauncherContextValue } from "../../app/controller/types";
 import { createLauncherI18n } from "../../i18n";
 import { ConfirmContext, ConfirmProvider, type ConfirmFn } from "../../components/ui/ConfirmDialog";
 import { AccountsPage } from "./AccountsPage";
+import { LoginDialog } from "./LoginDialog";
 
 const mocks = vi.hoisted(() => ({
   character: vi.fn(),
@@ -866,8 +867,77 @@ describe("login dialog", () => {
     const attemptId = commandMock.mock.calls.find(([name]) => name === "login_authlib")![1]!.attemptId;
     await click("Offline");
     expect(commandMock).toHaveBeenCalledWith("cancel_auth_login", { sessionId: attemptId });
+    // The launcher saved that account before the cancel reached it: the list
+    // shows it, and the method chosen meanwhile stays open.
     await act(async () => answer({ status: "complete", sessionId: null, profiles: [], account: { id: "late" } }));
-    expect(mockLauncher.reload).not.toHaveBeenCalled();
+    expect(mockLauncher.reload).toHaveBeenCalledTimes(1);
+    expect(container.querySelector("dialog")?.open).toBe(true);
+  });
+
+  it("lists an offline account that was saved after its dialog was closed", async () => {
+    await openLogin();
+    await click("Offline");
+    await fill("Player name", "Fixture_Player");
+    const previous = commandMock.getMockImplementation()!;
+    let saved: (value: unknown) => void = () => {};
+    commandMock.mockImplementation((name: string, args?: Record<string, unknown>) =>
+      name === "add_offline_account" ? new Promise((resolve) => { saved = resolve; }) : previous(name, args));
+    await click("Add offline account");
+    await click("Close");
+    expect(container.querySelector("dialog")?.open).toBe(false);
+    await act(async () => saved(null));
+    expect(mockLauncher.reload).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the dialog busy until the new list is read, and leaves a later attempt alone", async () => {
+    const lists: (() => void)[] = [];
+    mockLauncher.reload = vi.fn(() => new Promise<void>((resolve) => { lists.push(resolve); }));
+    await openLogin();
+    await click("Offline");
+    await fill("Player name", "Fixture_Player");
+    await click("Add offline account");
+    expect(button("Add offline account").disabled).toBe(true);
+
+    // Changing the method gives this attempt up; its late list must not close the next one.
+    await click("Microsoft");
+    vi.useFakeTimers();
+    await click("Start Microsoft login");
+    expect(container.textContent).toContain("TEST-CODE");
+    commandMock.mockClear();
+    await act(async () => lists[0]());
+    expect(container.querySelector("dialog")?.open).toBe(true);
+    expect(container.textContent).toContain("TEST-CODE");
+    expect(commandMock).not.toHaveBeenCalledWith("cancel_auth_login", expect.anything());
+  });
+
+  it("counts down without speaking every second", async () => {
+    await openLogin();
+    vi.useFakeTimers();
+    commandMock.mockImplementation(async (name) => name === "begin_microsoft_login" ? { ...device, expiresIn: 90 }
+      : { status: "pending", retryAfterSeconds: 5, account: null });
+    await click("Start Microsoft login");
+    const live = () => [...container.querySelectorAll(".vx-account-device [role=status]")].map((node) => node.textContent);
+    const timer = container.querySelector(".vx-account-device [role=timer]")!;
+    expect(timer.textContent).toContain("1:30");
+    expect(live()).toEqual(["Waiting for authorization."]);
+    await act(async () => vi.advanceTimersByTimeAsync(10_000));
+    expect(timer.textContent).toContain("1:20");
+    expect(live()).toEqual(["Waiting for authorization."]);
+    await act(async () => vi.advanceTimersByTimeAsync(25_000));
+    expect(live()).toEqual(["The code expires in less than a minute."]);
+  });
+
+  it("gives two login dialogs in one page ids of their own", async () => {
+    const i18n = createLauncherI18n("en-US", "en-US");
+    await i18n.initPromise;
+    const dialog = (key: string) => createElement(LoginDialog, {
+      key, open: key === "a", onOpenChange: () => {}, config: mockLauncher.config, builtinClientId: true, onChanged: async () => {},
+    });
+    await act(async () => root.render(createElement(I18nextProvider, { i18n },
+      createElement(GlassProvider, { effects: "lite", reducedMotion: true }, dialog("a"), dialog("b")))));
+    const named = [...container.querySelectorAll('[role="tab"], [role="tabpanel"]')].map((node) => node.id);
+    expect(named).toHaveLength(8);
+    expect(new Set(named).size).toBe(8);
   });
 
   it("keeps the Authlib profile rows as their own choice list and puts the cancel action in the footer", async () => {
