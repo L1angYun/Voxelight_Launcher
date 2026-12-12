@@ -66,7 +66,7 @@ import { cn } from "../../lib/utils";
 import type { Instance } from "../../lib/launcher";
 import { InstanceCard } from "./InstanceCard";
 import { InstanceDetailDrawer } from "./InstanceDetailDrawer";
-import { InstanceDetailPage } from "./InstanceDetailPage";
+import { InstanceDetailPage, type InstanceDetailPageProps } from "./InstanceDetailPage";
 import { LibraryRail } from "./LibraryRail";
 import { RunningStrip } from "./RunningStrip";
 import { CreateInstanceDialog } from "./CreateInstanceDialog";
@@ -83,7 +83,8 @@ import {
 } from "./useLibraryInstances";
 import { flyDrawerIdentity, readDrawerIdentity, type DrawerIdentity, type DrawerIdentityFlight } from "./drawerIdentityFlight";
 import { expandDetailWithTransition } from "./detailExpandTransition";
-import { createInstanceDiscardGuard } from "./instanceDiscardGuard";
+import { createInstanceDiscardGuard, InstanceDiscardGuardContext } from "./instanceDiscardGuard";
+import type { InstanceTab } from "./types";
 import "./library-grid.css";
 
 // The drawer owns one browser-history entry while it is open, so Back closes
@@ -157,7 +158,7 @@ interface LibraryCardActions {
   cancelPreparation: () => void;
   openLogs: (instance: Instance) => void;
   openFolder: (instance: Instance) => void;
-  hideInstance: (id: string) => void;
+  hideInstance: (instance: Instance) => void;
   recycleInstance: (id: string) => void;
   activateInstance: (instance: Instance, index: number, event: MouseEvent<HTMLButtonElement>) => void;
   toggleSelected: (id: string, index: number) => void;
@@ -198,7 +199,7 @@ const LibraryCardItem = memo(function LibraryCardItem({
   const onCancel = useCallback(() => actionsRef.current.cancelPreparation(), [actionsRef]);
   const onLogs = useCallback(() => actionsRef.current.openLogs(instance), [actionsRef, instance]);
   const onOpenFolder = useCallback(() => actionsRef.current.openFolder(instance), [actionsRef, instance]);
-  const onHide = useCallback(() => actionsRef.current.hideInstance(instance.id), [actionsRef, instance.id]);
+  const onHide = useCallback(() => actionsRef.current.hideInstance(instance), [actionsRef, instance]);
   const onRecycle = useCallback(() => actionsRef.current.recycleInstance(instance.id), [actionsRef, instance.id]);
   const onActivate = useCallback(
     (event: MouseEvent<HTMLButtonElement>) => actionsRef.current.activateInstance(instance, index, event),
@@ -265,9 +266,11 @@ export function LibraryPage({
     config,
     running,
     reload,
+    refresh,
     selectInstance,
     launch,
     preparing,
+    preparingInstanceId,
     selectedInstance: activeInstance,
     cancelPreparation,
     stop,
@@ -288,10 +291,9 @@ export function LibraryPage({
   const previousDetail = useRef<{ key: string; id: string; fullPage: boolean } | null>(null);
   const previousResetTick = useRef(navResetTick);
   const resetReturn = useRef(false);
-  const pendingTabRef = useRef<string | null>(null);
   const pendingFocusRef = useRef<"first" | null>(null);
-  const preparingInstanceId = useRef<string | null>(null);
-  const [preparingName, setPreparingName] = useState<string | null>(null);
+  const tabRequestId = useRef(0);
+  const [tabRequest, setTabRequest] = useState<InstanceDetailPageProps["tabRequest"]>();
   const [selectedId, setSelectedId] = useState<string>();
   const [forcePage, setForcePage] = useState(false);
   /** The drawer header read just before it grows into the full page. */
@@ -303,14 +305,22 @@ export function LibraryPage({
   // releases it once its own exit has finished (see InstanceDetailDrawer).
   const [present, safeToRemove] = usePresence();
   const discardGuard = useMemo(createInstanceDiscardGuard, []);
-  const [createOpen, setCreateOpen] = useState(false);
-  const [importOpen, setImportOpen] = useState(false);
+  const [createOpen, showCreate] = useState(false);
+  const [importOpen, showImport] = useState(false);
+  // The creation dialog closes in the same tick its background install starts,
+  // before a render could tell.
+  const creating = useRef(false);
+  const setCreateOpen = useCallback((open: boolean) => { creating.current = open; showCreate(open); }, []);
+  const setImportOpen = useCallback((open: boolean) => { creating.current = open; showImport(open); }, []);
   const [launcherOpen, setLauncherOpen] = useState(false);
   const [launcherSource, setLauncherSource] = useState<LauncherSource | null>(null);
   const [pendingImport, setPendingImport] = useState<LauncherImportResult | null>(null);
   const [hiddenOpen, setHiddenOpen] = useState(false);
   const [hiddenInstances, setHiddenInstances] = useState<Instance[]>([]);
   const [hiddenError, setHiddenError] = useState("");
+  const [hiddenLoading, setHiddenLoading] = useState(false);
+  const batchBusy = useRef(false);
+  const [batchPending, setBatchPending] = useState(false);
   const [revealListing, setRevealListing] = useState(false);
   const [compareOpen, setCompareOpen] = useState(false);
   const [compareIds, setCompareIds] = useState<string[]>([]);
@@ -338,7 +348,7 @@ export function LibraryPage({
     running,
     preparing,
     activeInstanceId: activeInstance?.id,
-    preparingInstanceId: preparingInstanceId.current,
+    preparingInstanceId,
     reload,
     saveConfig,
   });
@@ -453,7 +463,7 @@ export function LibraryPage({
     setRecessOrigin(Math.round((viewport.top + main.clientHeight / 2 - box.top) / (scale || 1)));
   }, []);
 
-  const openDetail = useCallback((id: string, page = forcePage) => {
+  const openDetail = useCallback((id: string, page = forcePage, tab?: InstanceTab) => {
     if (!detailKey) {
       listScroll.current = rootRef.current?.closest("main")?.scrollTop ?? 0;
       openerIdRef.current = id;
@@ -466,9 +476,13 @@ export function LibraryPage({
       }
     }
     resetReturn.current = false;
+    setTabRequest(tab ? { tab, id: ++tabRequestId.current } : undefined);
     setSelectedId(id);
     if (!page && detailPresentation !== "page") pushDrawerHistory(id);
   }, [cancelIdentityFlight, detailKey, detailPresentation, findCard, forcePage, measureRecessOrigin, pushDrawerHistory, tier]);
+
+  const openDetailRef = useRef(openDetail);
+  openDetailRef.current = openDetail;
 
   const switchDrawerInstance = useCallback((id: string) => {
     cancelIdentityFlight();
@@ -489,6 +503,14 @@ export function LibraryPage({
     setSelectedId(undefined);
     setForcePage(false);
   }, [cancelIdentityFlight, releaseDrawerHistory, tier]);
+
+  /** The full page's Back: unsaved settings are asked about first, as the drawer does. */
+  const leaveFullPage = useCallback(() => {
+    const leaving = previousDetail.current?.key;
+    const allowed = discardGuard.confirm();
+    if (allowed === true) closeDetail();
+    else void allowed.then((ok) => { if (ok && previousDetail.current?.key === leaving) closeDetail(); });
+  }, [closeDetail, discardGuard]);
 
   useEffect(() => {
     listenForDrawerBack();
@@ -522,6 +544,10 @@ export function LibraryPage({
     const main = root.closest("main");
     if (previousResetTick.current !== navResetTick) {
       previousResetTick.current = navResetTick;
+      if (detailKey && discardGuard.isDirty()) {
+        leaveFullPage();
+        return;
+      }
       if (main) main.scrollTop = 0;
       resetReturn.current = true;
       releaseDrawerHistory();
@@ -587,7 +613,7 @@ export function LibraryPage({
     }
     if (previous.fullPage) setRevealListing(contentDuration > 0);
   }, [
-    clearFlight, contentDuration, detailKey, findCard, isFullPageActive, modelClearSelection,
+    clearFlight, contentDuration, detailKey, discardGuard, findCard, isFullPageActive, leaveFullPage, modelClearSelection,
     modelExitSelection, modelSetQuery, navResetTick, pushDrawerHistory, releaseDrawerHistory,
     selectedId, selectedInstance,
   ]);
@@ -628,26 +654,8 @@ export function LibraryPage({
     handledIntent.current = detailRequest.requestId;
     const page = detailRequest.presentation === "page" || detailPresentation === "page";
     setForcePage(page);
-    openDetail(detailRequest.instanceId, page);
-    pendingTabRef.current = detailRequest.tab ?? null;
+    openDetail(detailRequest.instanceId, page, detailRequest.tab);
   }, [detailPresentation, detailRequest, openDetail]);
-
-  useLayoutEffect(() => {
-    if (!pendingTabRef.current || !isDrawerActive) return;
-    const tabName = pendingTabRef.current;
-    let frame = 0;
-    const tryFocus = () => {
-      const tab = rootRef.current?.querySelector<HTMLElement>(`[role="tab"][data-tab="${tabName}"]`);
-      if (tab) {
-        pendingTabRef.current = null;
-        tab.click();
-        return;
-      }
-      frame = requestAnimationFrame(tryFocus);
-    };
-    frame = requestAnimationFrame(tryFocus);
-    return () => cancelAnimationFrame(frame);
-  }, [detailKey, detailRequest?.requestId, isDrawerActive]);
 
   // After a batch action the tray leaves and focus goes to the first remaining
   // card, or the page heading when the folder is empty.
@@ -667,15 +675,10 @@ export function LibraryPage({
   }, [model.strip?.kind, model.strip?.startedAt]);
 
   async function launchInstance(instance: Instance) {
-    selectInstance(instance.id);
-    preparingInstanceId.current = instance.id;
-    setPreparingName(instance.name);
-    try {
-      await launch(instance.id);
-    } finally {
-      preparingInstanceId.current = null;
-      setPreparingName(null);
-    }
+    // One launch is prepared at a time. A second press keeps the selection, and
+    // the controller answers it with the name of the game it is preparing.
+    if (!preparing) selectInstance(instance.id);
+    await launch(instance.id);
   }
 
   function activateInstance(instance: Instance, index: number, event: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean }) {
@@ -686,10 +689,8 @@ export function LibraryPage({
     openDetail(instance.id);
   }
 
-  function openInstanceAtTab(instance: Instance | undefined, tab: string) {
-    if (!instance) return;
-    openDetail(instance.id);
-    pendingTabRef.current = tab;
+  function openInstanceAtTab(instance: Instance | undefined, tab: InstanceTab) {
+    if (instance) openDetail(instance.id, forcePage, tab);
   }
 
   function onGridKeyDown(event: KeyboardEvent<HTMLDivElement>) {
@@ -736,33 +737,52 @@ export function LibraryPage({
     findCard(nextId)?.querySelector<HTMLElement>(".vx-instance-card__select")?.focus();
   }
 
-  async function afterBatchAction(action: () => Promise<boolean>) {
-    const ok = await action();
-    if (!ok) return;
+  /**
+   * Applies one command to each instance in turn. The ones done before a
+   * failure stay done, so the list is always read again and only the rest
+   * stays selected for another try.
+   */
+  async function applyToInstances(labelKey: string, ids: readonly string[], act: (id: string) => Promise<unknown>) {
+    if (!ids.length || batchBusy.current) return;
+    batchBusy.current = true;
+    setBatchPending(true);
+    let done = 0;
     try {
-      await reload();
-    } catch (cause) {
-      const normalized = normalizeError(cause);
-      toast.notify({ message: errorText(normalized.code, t, normalized.params), kind: "error" });
+      await run(labelKey, async () => {
+        for (const id of ids) {
+          await act(id);
+          done += 1;
+        }
+      });
+      if (done > 0) await refresh();
+    } finally {
+      batchBusy.current = false;
+      setBatchPending(false);
     }
+    if (done < ids.length) return;
     model.exitSelection();
     pendingFocusRef.current = "first";
   }
 
-  async function hideSelected() {
-    if (model.selectedCount === 0) return;
-    const ids = model.selectedInstances.map((instance) => instance.id);
-    await afterBatchAction(async () => {
-      const result = await run("instance.hide", async () => {
-        for (const id of ids) await command("remove_instance", { instanceId: id });
-        return true;
-      });
-      return result === true;
-    });
+  /**
+   * Hiding keeps a version folder's record, and Show hidden instances brings it
+   * back. A record from before version folders is dropped for good instead, so
+   * it goes through the confirmed Remove.
+   */
+  async function hideInstances(instances: readonly Instance[]) {
+    const ids: string[] = [];
+    for (const instance of instances) {
+      if (instance.kind === "version"
+        || await confirm(t("library:removeConfirm", { name: instance.name }), { tone: "danger" })) ids.push(instance.id);
+    }
+    await applyToInstances("instance.hide", ids, (id) => command("remove_instance", { instanceId: id }));
   }
 
+  const recycle = (ids: readonly string[]) => applyToInstances("instance.delete", ids, (id) =>
+    command("delete_instance", { instanceId: id, confirmed: true, permanent: false }));
+
   async function recycleSelected() {
-    if (model.selectedCount === 0) return;
+    if (model.selectedCount === 0 || batchBusy.current) return;
     const count = model.selectedCount;
     const options: ConfirmOptions = {
       title: t("library:recycleTitle", { count }),
@@ -772,52 +792,45 @@ export function LibraryPage({
       tone: "danger",
     };
     if (!(await confirm(options.message, options))) return;
-    const ids = model.selectedInstances.map((instance) => instance.id);
-    await afterBatchAction(async () => {
-      const result = await run("instance.delete", async () => {
-        for (const id of ids) {
-          await command("delete_instance", { instanceId: id, confirmed: true, permanent: false });
-        }
-        return true;
-      });
-      return result === true;
-    });
+    await recycle(model.selectedInstances.map((instance) => instance.id));
   }
 
   async function openHidden() {
+    setHiddenError("");
+    setHiddenLoading(true);
     try {
-      setHiddenError("");
       setHiddenInstances(await command<Instance[]>("list_hidden_instances"));
-      setHiddenOpen(true);
     } catch (cause) {
       const normalized = normalizeError(cause);
+      setHiddenInstances([]);
       setHiddenError(errorText(normalized.code, t, normalized.params));
+    } finally {
+      setHiddenLoading(false);
+      setHiddenOpen(true);
     }
   }
 
   async function restoreHidden(instance: Instance) {
     const result = await run("instance.restore", async () => {
       await command("restore_instance", { instanceId: instance.id });
-      await reload();
       setHiddenInstances((list) => list.filter((item) => item.id !== instance.id));
+      await refresh();
       return true;
     });
     if (result) setHiddenOpen(true);
   }
 
-  async function installed(versionId: string, instanceId?: string) {
-    try {
-      await reload();
-    } catch (cause) {
-      const normalized = normalizeError(cause);
-      toast.notify({ message: errorText(normalized.code, t, normalized.params), kind: "error" });
-    }
-    if (instanceId) {
-      selectInstance(instanceId);
-      openDetail(instanceId);
-    }
-    setCreateOpen(false);
-    setImportOpen(false);
+  // Read when a background install ends, long after the render that started it.
+  const pageIdle = useRef<() => boolean>(() => false);
+  pageIdle.current = () => rootRef.current !== null && !creating.current && selectedId === undefined
+    && !model.selectionMode && !launcherOpen && !compareOpen && !hiddenOpen
+    && !addRequest && !renameTarget && !removeTarget;
+
+  /** The creation dialog has already read the list again and settled the selection. */
+  function installed(versionId: string, instanceId?: string) {
+    // Open the new instance only where the user still waits for it; anything
+    // they opened meanwhile, with its unsaved edits, stays.
+    if (instanceId && pageIdle.current()) openDetailRef.current(instanceId);
     play({
       id: `instance-installed-${instanceId ?? versionId}-${Date.now()}`,
       kind: "instance-installed",
@@ -832,12 +845,7 @@ export function LibraryPage({
   }
 
   async function imported(result: LauncherImportResult) {
-    try {
-      await reload();
-    } catch (cause) {
-      const normalized = normalizeError(cause);
-      toast.notify({ message: errorText(normalized.code, t, normalized.params), kind: "error" });
-    }
+    await refresh();
     selectInstance(result.instance.id);
     play({ id: `instance-imported-${result.instance.id}`, kind: "instance-installed", targetId: result.instance.id });
     if (result.warnings.length === 0) {
@@ -898,8 +906,21 @@ export function LibraryPage({
     setFolderBusy(true);
     const ok = await model.removeFolder(removeTarget.path, removeCleanup);
     setFolderBusy(false);
-    if (ok) setRemoveTarget(null);
+    if (!ok) return;
+    setRemoveTarget(null);
+    focusFolderAfterRemoval.current = true;
   }
+  // The dialog gives focus back to the menu of the row it was opened from, and
+  // that row is gone with the folder.
+  const focusFolderAfterRemoval = useRef(false);
+  useEffect(() => {
+    if (!focusFolderAfterRemoval.current || removeTarget) return;
+    focusFolderAfterRemoval.current = false;
+    const active = document.activeElement;
+    if (active && active !== document.body && !active.closest("dialog:not([open])")) return;
+    (rootRef.current?.querySelector<HTMLElement>('.vx-library-folder [role="option"][aria-selected="true"]')
+      ?? rootRef.current?.querySelector<HTMLElement>(".vx-library-page h1"))?.focus({ preventScroll: true });
+  }, [removeTarget]);
 
   const compareFields = useMemo<CompareFieldSpec[]>(() => [
     { key: "version", label: t("library:compare.fields.version") },
@@ -959,15 +980,7 @@ export function LibraryPage({
     cancelPreparation: () => { void cancelPreparation(); },
     openLogs: (instance) => openInstanceAtTab(instance, "logs"),
     openFolder: (instance) => { void model.openFolder(instance.gameFolder || config.gameDirectory); },
-    hideInstance: (id) => {
-      void afterBatchAction(async () => {
-        const result = await run("instance.hide", async () => {
-          await command("remove_instance", { instanceId: id });
-          return true;
-        });
-        return result === true;
-      });
-    },
+    hideInstance: (instance) => void hideInstances([instance]),
     recycleInstance: (id) => {
       const options: ConfirmOptions = {
         title: t("library:recycleTitle", { count: 1 }),
@@ -976,16 +989,7 @@ export function LibraryPage({
         cancelLabel: t("common:actions.cancel"),
         tone: "danger",
       };
-      void confirm(options.message, options).then((allowed) => {
-        if (!allowed) return;
-        void afterBatchAction(async () => {
-          const result = await run("instance.delete", async () => {
-            await command("delete_instance", { instanceId: id, confirmed: true, permanent: false });
-            return true;
-          });
-          return result === true;
-        });
-      });
+      void confirm(options.message, options).then((allowed) => { if (allowed) void recycle([id]); });
     },
     activateInstance,
     toggleSelected: (id, index) => model.toggleSelected(id, index),
@@ -1002,7 +1006,7 @@ export function LibraryPage({
         view={model.view}
         current={instance.id === activeInstance?.id}
         running={Boolean(runningGame)}
-        preparing={preparing && preparingInstanceId.current === instance.id}
+        preparing={preparing && preparingInstanceId === instance.id}
         runningStartedAt={runningGame?.startedAt}
         now={runningGame ? pageNow : 0}
         checked={model.selectedIds.has(instance.id)}
@@ -1104,17 +1108,20 @@ export function LibraryPage({
   );
 
   const content = isFullPageActive && selectedInstance ? (
-    <InstanceDetailPage
-      key={detailKey}
-      instance={selectedInstance}
-      running={model.runningIds.has(selectedInstance.id)}
-      onBack={closeDetail}
-      onChanged={reload}
-      onLaunch={() => void launchInstance(selectedInstance)}
-      onBrowseContent={onBrowseContent ? () => onBrowseContent(selectedInstance.id) : undefined}
-      onOpenSettings={onOpenSettings}
-      sharedIdentity={!expandedFromDrawer}
-    />
+    <InstanceDiscardGuardContext.Provider value={discardGuard}>
+      <InstanceDetailPage
+        key={detailKey}
+        instance={selectedInstance}
+        running={model.runningIds.has(selectedInstance.id)}
+        tabRequest={tabRequest}
+        onBack={leaveFullPage}
+        onChanged={reload}
+        onLaunch={() => void launchInstance(selectedInstance)}
+        onBrowseContent={onBrowseContent ? () => onBrowseContent(selectedInstance.id) : undefined}
+        onOpenSettings={onOpenSettings}
+        sharedIdentity={!expandedFromDrawer}
+      />
+    </InstanceDiscardGuardContext.Provider>
   ) : (
     <>
       <PageShell
@@ -1241,7 +1248,7 @@ export function LibraryPage({
         />
         ) : null}
         <RunningStrip
-          strip={model.strip ? { ...model.strip, name: preparingName ?? model.strip.name } : null}
+          strip={model.strip}
           now={pageNow}
           onCancel={() => void cancelPreparation()}
           onStop={() => void stop(model.strip?.instance?.id)}
@@ -1254,7 +1261,7 @@ export function LibraryPage({
             className="vx-library-error"
             actions={
               <>
-                <Button variant="secondary" size="sm" onClick={() => { model.noteFolderError(null); void reload(); }}>
+                <Button variant="secondary" size="sm" onClick={() => void model.retryFolderAction()}>
                   {t("common:actions.retry")}
                 </Button>
                 <Button variant="ghost" size="sm" icon={<FolderOpen size={ICON.sm} />} onClick={() => void model.openFolder(config.gameDirectory)}>
@@ -1315,14 +1322,14 @@ export function LibraryPage({
                   variant="secondary"
                   size="sm"
                   disabled={model.selectedCount < 2 || model.selectedCount > 3}
-                  onClick={() => { setCompareIds([...model.selectedIds]); setCompareOpen(true); }}
+                  onClick={() => { setCompareIds(model.selectedInstances.map((instance) => instance.id)); setCompareOpen(true); }}
                 >
                   {t("library:compare.action")}
                 </Button>
-                <Button variant="secondary" size="sm" disabled={model.selectedCount === 0} onClick={() => void hideSelected()}>
+                <Button variant="secondary" size="sm" disabled={model.selectedCount === 0 || batchPending} onClick={() => void hideInstances(model.selectedInstances)}>
                   {t("library:hide")}
                 </Button>
-                <Button variant="ghost" size="sm" tone="danger" disabled={model.selectedCount === 0} onClick={() => void recycleSelected()}>
+                <Button variant="ghost" size="sm" tone="danger" disabled={model.selectedCount === 0 || batchPending} onClick={() => void recycleSelected()}>
                   {t("library:recycle")}
                 </Button>
                 <Button variant="ghost" size="sm" onClick={model.exitSelection}>
@@ -1340,7 +1347,11 @@ export function LibraryPage({
             description={t("library:hiddenInstancesDescription")}
             footer={<Button variant="ghost" onClick={() => setHiddenOpen(false)}>{t("common:actions.close")}</Button>}
           >
-            {hiddenError ? <Notice tone="danger" live="off">{hiddenError}</Notice> : null}
+            {hiddenError ? (
+              <Notice tone="danger" actions={<Button variant="secondary" size="sm" loading={hiddenLoading} onClick={() => void openHidden()}>{t("common:actions.retry")}</Button>}>
+                {hiddenError}
+              </Notice>
+            ) : null}
             {hiddenInstances.length ? (
               <ul className="vx-hidden-instances">
                 {hiddenInstances.map((instance) => (
@@ -1360,7 +1371,7 @@ export function LibraryPage({
                   </li>
                 ))}
               </ul>
-            ) : <p>{t("library:noHiddenInstances")}</p>}
+            ) : hiddenError ? null : <p>{t("library:noHiddenInstances")}</p>}
           </Dialog>
         ) : null}
         {createMounted ? (
@@ -1532,6 +1543,7 @@ export function LibraryPage({
         instances={model.visibleInstances}
         runningInstanceIds={model.runningIds}
         discardGuard={discardGuard}
+        tabRequest={tabRequest}
         onIdentityReady={onIdentityReady}
         onExitComplete={finishPageExit}
         onClose={closeDetail}

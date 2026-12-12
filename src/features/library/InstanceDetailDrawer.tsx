@@ -21,7 +21,7 @@ import type { Instance } from "../../lib/launcher";
 import { MOTION } from "../../design/motion";
 import { useMotionTier } from "../../design/useMotionTier";
 import { IconButton } from "../../components/ui/Button";
-import { InstanceDetailPage } from "./InstanceDetailPage";
+import { InstanceDetailPage, type InstanceDetailPageProps } from "./InstanceDetailPage";
 import { InstanceDiscardGuardContext, type InstanceDiscardGuard } from "./instanceDiscardGuard";
 import "./instance-detail-drawer.css";
 /** Two frames past the exit transition, in case `transitionend` never arrives. */
@@ -95,6 +95,7 @@ export interface InstanceDetailDrawerProps {
   instances: readonly Instance[];
   runningInstanceIds?: ReadonlySet<string>;
   discardGuard: InstanceDiscardGuard;
+  tabRequest?: InstanceDetailPageProps["tabRequest"];
   onIdentityReady: (drawer: HTMLElement) => void;
   onExitComplete: () => void;
   onClose: () => void;
@@ -113,6 +114,7 @@ export function InstanceDetailDrawer({
   instances,
   runningInstanceIds,
   discardGuard,
+  tabRequest,
   onIdentityReady,
   onExitComplete,
   onClose,
@@ -518,6 +520,7 @@ export function InstanceDetailDrawer({
                   titleId={titleId}
                   headerSwitcher={switcher}
                   deferContent={!contentReady}
+                  tabRequest={tabRequest}
                   instance={activeInstance}
                   running={runningInstanceIds?.has(activeInstance.id) ?? false}
                   onBack={handleCloseAction}

@@ -140,8 +140,8 @@ export function ModpackUpdate({
         setRegenerated(false);
         setAppliedVersion(approved.to.versionNumber);
         setKeptDirectory(result.previousDirectory ?? "");
-        await onChanged();
         await onBackupsChanged();
+        await onChanged();
         await checkForUpdate(true);
       } catch (fault) {
         const failure = normalizeError(fault);
@@ -149,10 +149,11 @@ export function ModpackUpdate({
           await loadPlan(approved.to.versionId, approved.includeOptional, true);
         } else {
           setError(updateFailureText(failure));
+          // The recovery action is part of the backup list, so read it before its dialog opens.
+          await onBackupsChanged();
           if (failure.code === "backup.restoreRecoveryRequired" || failure.code === "backup.restoreRolledBack") {
             onRecoveryFault(fault);
           }
-          await onBackupsChanged();
         }
       } finally {
         setBusy(false);

@@ -68,7 +68,8 @@ export function CreateInstanceDialog({
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onInstalled: (versionId: string, instanceId?: string) => void | Promise<void>;
+  /** Called once the instance exists, the data is read again and the selection settled. */
+  onInstalled?: (versionId: string, instanceId?: string) => void | Promise<void>;
   initialMode?: "version" | "import";
   initialPackPath?: string | null;
   project?: ResourceProject;
@@ -81,7 +82,7 @@ export function CreateInstanceDialog({
   const { t, i18n } = useTranslation();
   const modeId = useId();
   const { tier: motionTier } = useMotionTier();
-  const { data, manifest: initialManifest, run, reload, selectInstance, busy, saveConfig } = useLauncher();
+  const { data, manifest: initialManifest, run, reload, refresh, selectInstance, watchSelection, busy, saveConfig } = useLauncher();
   const { notify } = useToast();
   const [creationMode, setMode] = useState<"version" | "import">(initialMode);
   const [droppedPackPath, setDroppedPackPath] = useState<string | null>(initialPackPath);
@@ -334,22 +335,38 @@ export function CreateInstanceDialog({
     await reload();
   }
 
+  /**
+   * The instance exists from here on, so a failed read of the launcher's data
+   * only says so. It becomes the selected one unless the user picked another
+   * while it installed.
+   */
+  async function finishInstall(versionId: string, instanceId: string, selectionKept: () => boolean) {
+    await refresh();
+    if (selectionKept()) selectInstance(instanceId);
+    await onInstalled?.(versionId, instanceId);
+  }
+
+  /** A suggested name was checked against the open folder only; another folder gets its own. */
+  const requestedName = () => nameEdited || !targetFolder || sameGameFolderPath(targetFolder, data.config.gameDirectory)
+    ? instanceName.trim() || undefined
+    : undefined;
+
   async function installNow() {
     if (!isOpen || busy || !validSelection || submitting.current) return;
     submitting.current = true;
+    const selectionKept = watchSelection();
+    const name = requestedName();
     try {
       await run("instance.install", async () => {
         await enterTargetFolder();
         continueInBackground(instanceName.trim() || chosenVersion);
         const instance = await command<Instance>("create_game_instance", {
-          name: instanceName.trim() || undefined,
+          name,
           gameVersion: chosenVersion,
           loader,
           loaderVersion,
         });
-        await reload();
-        selectInstance(instance.id);
-        await onInstalled(instance.versionId, instance.id);
+        await finishInstall(instance.versionId, instance.id, selectionKept);
       });
     } finally {
       submitting.current = false;
@@ -360,6 +377,8 @@ export function CreateInstanceDialog({
     if (busy || submitting.current) return;
     setError("");
     submitting.current = true;
+    const selectionKept = watchSelection();
+    const name = requestedName();
     try {
       await run("instance.install", async () => {
         const path = await pickLauncherPath("optifineInstaller");
@@ -373,12 +392,10 @@ export function CreateInstanceDialog({
         // The installer writes a shared loader profile. Promote it into the
         // standard named instance folder so it behaves like every other instance.
         const instance = await command<Instance>("create_instance_from_version", {
-          name: instanceName.trim() || undefined,
+          name,
           versionId: installed.versionId,
         });
-        await reload();
-        selectInstance(instance.id);
-        await onInstalled(installed.versionId, instance.id);
+        await finishInstall(installed.versionId, instance.id, selectionKept);
       });
     } finally {
       submitting.current = false;
@@ -389,6 +406,7 @@ export function CreateInstanceDialog({
     if (!isOpen || busy || submitting.current) return;
     setError("");
     submitting.current = true;
+    const selectionKept = watchSelection();
     try {
       await run("instance.import", async () => {
         const preselected = useDropped ? droppedPackPath : null;
@@ -406,7 +424,7 @@ export function CreateInstanceDialog({
           curseforgeApiKey: project ? undefined : curseforgeKey.trim() || undefined,
           includeOptional,
         });
-        await onInstalled(result.instance.versionId, result.instance.id);
+        await finishInstall(result.instance.versionId, result.instance.id, selectionKept);
       });
     } finally {
       submitting.current = false;
@@ -416,6 +434,7 @@ export function CreateInstanceDialog({
   async function installModpackNow() {
     if (!isOpen || busy || submitting.current || !project || packState !== "ready" || !validPackVersion || !instanceName.trim()) return;
     const name = instanceName.trim();
+    const selectionKept = watchSelection();
     submitting.current = true;
     try {
       await run("instance.modpack", async () => {
@@ -437,7 +456,7 @@ export function CreateInstanceDialog({
             includeOptional,
           });
         }
-        await onInstalled(result.instance.versionId, result.instance.id);
+        await finishInstall(result.instance.versionId, result.instance.id, selectionKept);
       });
     } finally {
       submitting.current = false;

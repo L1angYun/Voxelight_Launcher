@@ -982,8 +982,10 @@ export function useInstanceBackups(instanceId: string) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const generation = useRef(0);
+  const shown = useRef(instanceId);
   const refresh = useCallback(async () => {
-    if (!desktop) return;
+    // A refresh kept from before an instance switch must not list its own backups here.
+    if (!desktop || shown.current !== instanceId) return;
     const request = ++generation.current;
     setBusy(true);
     setError("");
@@ -997,9 +999,10 @@ export function useInstanceBackups(instanceId: string) {
     }
   }, [instanceId]);
   useEffect(() => {
+    shown.current = instanceId;
     setSnapshot({ backups: [], warnings: [], recovery: null });
     void refresh();
     return () => { generation.current++; };
-  }, [refresh]);
+  }, [instanceId, refresh]);
   return { ...snapshot, busy, error, refresh };
 }

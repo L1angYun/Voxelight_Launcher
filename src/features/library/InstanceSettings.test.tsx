@@ -147,6 +147,69 @@ describe("instance settings inheritance and save bar", () => {
     expect(container.querySelector<HTMLButtonElement>("#instance-game-proxy")?.disabled).toBe(true);
   });
 
+  it("keeps unsaved edits when the same instance is read again, and takes the fields nobody touched", async () => {
+    await render();
+    await change(input("instance-name"), "Draft name");
+    await render(false, { ...instance, isolated: false, category: "Adventure", totalPlayTime: 90 });
+    expect(input("instance-name").value).toBe("Draft name");
+    expect(input("instance-category").value).toBe("Adventure");
+    expect(container.querySelector(".vx-detail-savebar")).not.toBeNull();
+    await render(false, { ...instance, id: "other", name: "Other" });
+    expect(input("instance-name").value).toBe("Other");
+    expect(container.querySelector(".vx-detail-savebar")).toBeNull();
+  });
+
+  it("submits once while a save is pending, keeps what was typed meanwhile, and leaves focus in the form", async () => {
+    let finish = () => {};
+    commandMock.mockImplementation(async (name) => {
+      if (name === "get_resource_context") return { gameVersion: "1.21.1" };
+      if (name === "update_instance") return new Promise((resolve) => { finish = () => resolve(null); });
+      return [];
+    });
+    await render();
+    await change(input("instance-name"), " Renamed ");
+    const save = buttons().find((button) => button.textContent === "Save")!;
+    save.focus();
+    await act(async () => save.click());
+    await act(async () => { container.querySelector("form")!.requestSubmit(); });
+    expect(commandMock.mock.calls.filter(([name]) => name === "update_instance")).toHaveLength(1);
+    expect(save.disabled).toBe(true);
+    onChanged = vi.fn(async () => {});
+    await act(async () => finish());
+    expect(container.querySelector(".vx-detail-savebar")).toBeNull();
+    expect(document.activeElement?.id).toBe("instance-identity-heading");
+    await render(false, { ...instance, name: "Renamed" });
+    expect(input("instance-name").value).toBe("Renamed");
+    expect(container.querySelector(".vx-detail-savebar")).toBeNull();
+
+    await change(input("instance-name"), "First");
+    await act(async () => buttons().find((button) => button.textContent === "Save")!.click());
+    await change(input("instance-name"), "Second");
+    await act(async () => finish());
+    await render(false, { ...instance, name: "First" });
+    expect(input("instance-name").value).toBe("Second");
+    expect(container.querySelector(".vx-detail-savebar")).not.toBeNull();
+  });
+
+  it("keeps automatic memory when another field is saved", async () => {
+    await render(false, { ...instance, memoryMode: "auto" });
+    const memory = container.querySelector<HTMLElement>('[role="group"][aria-label="Memory allocation"], [role="radiogroup"][aria-label="Memory allocation"]')!;
+    expect(memory.querySelector('[aria-pressed="true"], [aria-checked="true"]')?.textContent).toBe("Auto");
+    await change(input("instance-name"), "Fixture edited");
+    await act(async () => buttons().find((button) => button.textContent === "Save")!.click());
+    expect(commandMock).toHaveBeenCalledWith("update_instance", expect.objectContaining({ memoryMode: "auto" }));
+  });
+
+  it("asks the backend to clear the window size when it is reset", async () => {
+    await render(false, { ...instance, screenWidth: 1600, screenHeight: 900 });
+    const group = container.querySelector<HTMLElement>('[aria-labelledby="instance-window-heading"]')!;
+    await act(async () => [...group.querySelectorAll("button")].find((button) => button.textContent === "Reset to launcher default")!.click());
+    await act(async () => buttons().find((button) => button.textContent === "Save")!.click());
+    expect(commandMock).toHaveBeenCalledWith("update_instance", expect.objectContaining({
+      clearWindowSize: true, screenWidth: null, screenHeight: null,
+    }));
+  });
+
   it("uses the launcher values as placeholders rather than as instance overrides", async () => {
     await render();
     expect(input("instance-min-memory").getAttribute("placeholder")).toBe("2 GB, launcher default");

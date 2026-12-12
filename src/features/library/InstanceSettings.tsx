@@ -21,6 +21,7 @@ import type { Loader, LoaderResult, LoaderVersion } from "./types";
 import { errorText, loaderDisplayName } from "./utils";
 import { useInstanceDiscardCheck } from "./instanceDiscardGuard";
 import { instanceOverrides } from "./instanceOverrides";
+import { useLeaveGuard, useSharedSave } from "../../app/leaveGuard";
 
 function normalizeLoader(value?: string): Loader {
   const lower = (value ?? "").trim().toLowerCase();
@@ -28,10 +29,11 @@ function normalizeLoader(value?: string): Loader {
   return "vanilla";
 }
 
-type MemoryMode = "inherit" | "manual";
+type MemoryMode = "inherit" | "auto" | "manual";
 
-const fromInstance = (row: Instance): MemoryMode =>
-  row.memoryMode === "manual" || row.maxMemoryMb != null || row.minMemoryMb != null ? "manual" : "inherit";
+const fromInstance = (row: Instance): MemoryMode => row.memoryMode === "auto"
+  ? "auto"
+  : row.memoryMode === "manual" || row.maxMemoryMb != null || row.minMemoryMb != null ? "manual" : "inherit";
 
 /** The saved values of the instance as the form holds them, for reset and the unsaved-changes check. */
 const formOf = (row: Instance) => ({
@@ -48,6 +50,14 @@ const formOf = (row: Instance) => ({
   screenWidth: row.screenWidth?.toString() ?? "",
   screenHeight: row.screenHeight?.toString() ?? "",
 });
+
+type InstanceForm = ReturnType<typeof formOf>;
+
+/** Take the newly saved values for the fields nobody edited since `base`, and keep the edits. */
+function mergeForm(draft: InstanceForm, base: InstanceForm, saved: InstanceForm): InstanceForm {
+  const keys = Object.keys(saved) as (keyof InstanceForm)[];
+  return Object.fromEntries(keys.map((key) => [key, draft[key] === base[key] ? saved[key] : draft[key]])) as InstanceForm;
+}
 
 export function InstanceSettings({
   instance,
@@ -70,18 +80,12 @@ export function InstanceSettings({
   const toast = useToast();
   const { run, busy, config } = useLauncher();
   const currentLoader = normalizeLoader(instance.loader);
-  const [memoryMode, setMemoryMode] = useState<MemoryMode>(fromInstance(instance));
-  const [name, setName] = useState(instance.name);
-  const [category, setCategory] = useState(instance.category);
-  const [notes, setNotes] = useState(instance.notes);
-  const [iconPath, setIconPath] = useState(instance.iconPath ?? "");
-  const [maxMemoryMb, setMaxMemoryMb] = useState(instance.maxMemoryMb?.toString() ?? "");
-  const [minMemoryMb, setMinMemoryMb] = useState(instance.minMemoryMb?.toString() ?? "");
-  const [javaPath, setJavaPath] = useState(instance.javaPath ?? "");
-  const [jvmArguments, setJvmArguments] = useState(instance.jvmArguments ?? "");
-  const [gameProxyMode, setGameProxyMode] = useState(instance.gameProxyMode ?? "default");
-  const [screenWidth, setScreenWidth] = useState(instance.screenWidth?.toString() ?? "");
-  const [screenHeight, setScreenHeight] = useState(instance.screenHeight?.toString() ?? "");
+  const [form, setForm] = useState(() => formOf(instance));
+  // The values the draft is compared with: what the instance held when it was
+  // last read, or what a save that just succeeded stored.
+  const [base, setBase] = useState(form);
+  const { name, category, notes, iconPath, memoryMode, maxMemoryMb, minMemoryMb, javaPath, jvmArguments, gameProxyMode, screenWidth, screenHeight } = form;
+  const edit = (changes: Partial<InstanceForm>) => setForm((current) => ({ ...current, ...changes }));
   const [saveError, setSaveError] = useState("");
   const [isolationOpen, setIsolationOpen] = useState(false);
   const [loaderOpen, setLoaderOpen] = useState(false);
@@ -95,35 +99,41 @@ export function InstanceSettings({
   const [loaderAttempt, retryLoader] = useState(0);
   const loaderGen = useRef(0);
   const formRef = useRef<HTMLFormElement>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const saving = useSharedSave<boolean>();
+  const [savePending, setSavePending] = useState(false);
 
-  const loadForm = (row: Instance) => {
-    const form = formOf(row);
-    setName(form.name);
-    setCategory(form.category);
-    setNotes(form.notes);
-    setIconPath(form.iconPath);
-    setMaxMemoryMb(form.maxMemoryMb);
-    setMemoryMode(form.memoryMode);
-    setMinMemoryMb(form.minMemoryMb);
-    setJavaPath(form.javaPath);
-    setJvmArguments(form.jvmArguments);
-    setGameProxyMode(form.gameProxyMode);
-    setScreenWidth(form.screenWidth);
-    setScreenHeight(form.screenHeight);
-  };
-  useEffect(() => {
-    loadForm(instance);
-    setTargetLoader(normalizeLoader(instance.loader));
-    setTargetLoaderVersion(instance.loaderVersion ?? "");
+  // Every reload brings a new object for the same instance (a launch, a save,
+  // an isolation change). Only the fields without edits follow it.
+  const [loaded, setLoaded] = useState(instance);
+  if (loaded !== instance) {
+    setLoaded(instance);
+    const saved = formOf(instance);
+    const same = loaded.id === instance.id;
+    setForm(same ? mergeForm(form, base, saved) : saved);
+    setBase(saved);
+    if (!same) {
+      setSaveError("");
+      setIsolationOpen(false);
+    }
+    if (!same || loaded.loader !== instance.loader || loaded.loaderVersion !== instance.loaderVersion) {
+      setTargetLoader(normalizeLoader(instance.loader));
+      setTargetLoaderVersion(instance.loaderVersion ?? "");
+      setLoaderOpen(false);
+    }
+  }
+
+  const dirty = (Object.keys(base) as (keyof InstanceForm)[]).some((key) => form[key] !== base[key]);
+  // The bar leaves with its focused button, so focus goes to the form's first
+  // heading instead of falling to the page. The button is disabled while the
+  // save runs, which already drops its focus.
+  const inSaveBar = () => Boolean(document.activeElement?.closest(".vx-detail-savebar"));
+  const focusHeading = () => headingRef.current?.focus({ preventScroll: true });
+  const discard = () => {
+    if (inSaveBar()) focusHeading();
+    setForm(base);
     setSaveError("");
-    setIsolationOpen(false);
-    setLoaderOpen(false);
-  }, [instance]);
-
-  const current = { name, category, notes, iconPath, memoryMode, maxMemoryMb, minMemoryMb, javaPath, jvmArguments, gameProxyMode, screenWidth, screenHeight };
-  const saved = formOf(instance);
-  const dirty = (Object.keys(saved) as (keyof typeof saved)[]).some((key) => current[key] !== saved[key]);
-  const discard = () => { loadForm(instance); setSaveError(""); };
+  };
   const confirmDiscardEdits = async () => !dirty || confirm(t("common:leaveGuard.sectionDescription"), {
     title: t("common:leaveGuard.title"),
     confirmLabel: t("library:discardChanges"),
@@ -131,6 +141,7 @@ export function InstanceSettings({
     tone: "danger",
   });
   useInstanceDiscardCheck(dirty, confirmDiscardEdits);
+  useLeaveGuard(dirty, { save: () => save(), discard, running: () => saving.current() });
 
   useEffect(() => {
     if (!dirty) return;
@@ -147,7 +158,7 @@ export function InstanceSettings({
   const isolated = instance.kind === "version" ? instance.isolated !== false : true;
   const formOverrides = instanceOverrides({
     ...instance,
-    memoryMode: memoryMode === "manual" ? "manual" : null,
+    memoryMode: memoryMode === "inherit" ? null : memoryMode,
     maxMemoryMb: maxMemoryMb ? Number(maxMemoryMb) : null,
     minMemoryMb: minMemoryMb ? Number(minMemoryMb) : null,
     javaPath: javaPath || null,
@@ -255,7 +266,6 @@ export function InstanceSettings({
       name: instance.name,
       loader: loaderNames[targetLoader],
     }), { tone: "danger" })) return;
-    if (!await confirmDiscardEdits()) return;
     void run("instance.loader", async () => {
       const result = await withBackupChoice((skipBackup) => command<Instance & { backupId?: string | null }>("change_instance_loader", {
         instanceId: instance.id,
@@ -270,7 +280,6 @@ export function InstanceSettings({
 
   const importOptifine = async () => {
     if (busy || !baseGameVersion) return;
-    if (!await confirmDiscardEdits()) return;
     void run("instance.loader", async () => {
       const path = await pickLauncherPath("optifineInstaller");
       if (!path) return;
@@ -284,10 +293,12 @@ export function InstanceSettings({
     });
   };
 
-  const save = (event: FormEvent) => {
-    event.preventDefault();
-    void run("instance.settings", async () => {
-      setSaveError("");
+  const save = () => saving.run(async () => {
+    const submitted = form;
+    const fromBar = inSaveBar();
+    setSaveError("");
+    setSavePending(true);
+    const stored = await run("instance.settings", async () => {
       try {
         await command("update_instance", {
           instanceId: instance.id,
@@ -302,15 +313,29 @@ export function InstanceSettings({
           javaPath,
           jvmArguments,
           gameProxyMode,
+          clearWindowSize: !screenWidth || !screenHeight,
           screenWidth: screenWidth ? Number(screenWidth) : null,
           screenHeight: screenHeight ? Number(screenHeight) : null,
         });
-        toast.notify({ message: t("library:notice.settingsSaved"), kind: "success" });
-        await onChanged();
+        return true;
       } catch (cause) {
-        setSaveError(errorText(normalizeError(cause).code, t));
+        const fault = normalizeError(cause);
+        setSaveError(errorText(fault.code, t, fault.params));
+        return false;
       }
     });
+    setSavePending(false);
+    if (!stored) return false;
+    if (fromBar && (inSaveBar() || document.activeElement === document.body)) focusHeading();
+    setBase(submitted);
+    toast.notify({ message: t("library:notice.settingsSaved"), kind: "success" });
+    // The save stands even when the list cannot be read again right after it.
+    await run("instance.settings", onChanged);
+    return true;
+  });
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    void save();
   };
 
   const switchIsolation = async (next: "isolated" | "isolated-empty" | "shared") => {
@@ -326,12 +351,12 @@ export function InstanceSettings({
     });
   };
 
-  const resetMemory = () => { setMemoryMode("inherit"); setMaxMemoryMb(""); setMinMemoryMb(""); };
-  const resetJava = () => { setJavaPath(""); setJvmArguments(""); };
-  const resetWindow = () => { setScreenWidth(""); setScreenHeight(""); };
+  const resetMemory = () => edit({ memoryMode: "inherit", maxMemoryMb: "", minMemoryMb: "" });
+  const resetJava = () => edit({ javaPath: "", jvmArguments: "" });
+  const resetWindow = () => edit({ screenWidth: "", screenHeight: "" });
 
   return (
-    <form ref={formRef} className="vx-settings-form" onSubmit={save} noValidate>
+    <form ref={formRef} className="vx-settings-form" onSubmit={submit} noValidate>
       <div className="vx-inheritance">
         <StatusMark state="ok" size="sm" label={t("library:workspace.inheritanceDefault")} />
         <span>
@@ -354,12 +379,12 @@ export function InstanceSettings({
       {saveError ? <Notice tone="danger">{saveError}</Notice> : null}
 
       <section className="vx-settings-group" aria-labelledby="instance-identity-heading">
-        <h2 id="instance-identity-heading">{t("library:workspace.identity")}</h2>
+        <h2 id="instance-identity-heading" ref={headingRef} tabIndex={-1}>{t("library:workspace.identity")}</h2>
         <Field label={t("library:instanceName")} htmlFor="instance-name">
-          <input id="instance-name" required maxLength={80} value={name} onChange={(event) => setName(event.target.value)} />
+          <input id="instance-name" required maxLength={80} value={name} onChange={(event) => edit({ name: event.target.value })} />
         </Field>
         <Field label={t("library:category")} htmlFor="instance-category">
-          <input id="instance-category" maxLength={80} value={category} onChange={(event) => setCategory(event.target.value)} />
+          <input id="instance-category" maxLength={80} value={category} onChange={(event) => edit({ category: event.target.value })} />
         </Field>
         <div className="vx-settings-group__row">
           <span className="vx-settings-group__label">{t("library:workspace.icon")}</span>
@@ -367,14 +392,14 @@ export function InstanceSettings({
             <span className="vx-settings-icon__preview" aria-hidden="true">
               <InstanceIcon instance={{ ...instance, iconPath: iconPath || null }} />
             </span>
-            <Button type="button" variant="secondary" onClick={() => void run("instance.settings", () => pickLauncherPath("instanceIcon").then((path) => { if (typeof path === "string") setIconPath(path); }))}>
+            <Button type="button" variant="secondary" onClick={() => void run("instance.settings", () => pickLauncherPath("instanceIcon").then((path) => { if (typeof path === "string") edit({ iconPath: path }); }))}>
               {t("library:chooseIcon")}
             </Button>
-            {iconPath ? <Button type="button" variant="ghost" onClick={() => setIconPath("")}>{t("library:workspace.reset")}</Button> : null}
+            {iconPath ? <Button type="button" variant="ghost" onClick={() => edit({ iconPath: "" })}>{t("library:workspace.reset")}</Button> : null}
           </div>
         </div>
         <Field label={t("library:notes")} htmlFor="instance-notes">
-          <textarea id="instance-notes" value={notes} onChange={(event) => setNotes(event.target.value)} rows={3} />
+          <textarea id="instance-notes" value={notes} onChange={(event) => edit({ notes: event.target.value })} rows={3} />
         </Field>
       </section>
 
@@ -392,14 +417,12 @@ export function InstanceSettings({
             label={t("settings:memory.mode")}
             value={memoryMode}
             onChange={(next) => {
-              setMemoryMode(next);
-              if (next === "inherit") {
-                setMaxMemoryMb("");
-                setMinMemoryMb("");
-              }
+              if (next === "inherit") resetMemory();
+              else edit({ memoryMode: next });
             }}
             options={[
               { value: "inherit", label: t("library:workspace.useDefault"), disabled: running },
+              { value: "auto", label: t("library:preflight.memoryAuto"), disabled: running },
               { value: "manual", label: t("library:workspace.custom"), disabled: running },
             ]}
           />
@@ -408,12 +431,12 @@ export function InstanceSettings({
           <Field label={t("library:maxMemory")} htmlFor="instance-memory">
             <input id="instance-memory" type="number" min={512} max={65536} disabled={running || memoryMode !== "manual"}
               placeholder={defaultMemory} value={maxMemoryMb}
-              onChange={(event) => setMaxMemoryMb(event.target.value)} />
+              onChange={(event) => edit({ maxMemoryMb: event.target.value })} />
           </Field>
           <Field label={t("settings:memory.initial")} htmlFor="instance-min-memory">
             <input id="instance-min-memory" type="number" min={256} max={65536} disabled={running || memoryMode !== "manual"}
               placeholder={memoryPlaceholder(config?.minMemoryMb)} value={minMemoryMb}
-              onChange={(event) => setMinMemoryMb(event.target.value)} />
+              onChange={(event) => edit({ minMemoryMb: event.target.value })} />
           </Field>
         </div>
         <MemoryOverviewHint instanceId={instance.id} />
@@ -424,12 +447,12 @@ export function InstanceSettings({
         </div>
         <Field label={t("library:javaPath")} htmlFor="instance-java">
           <div className="vx-detail-input-action">
-            <input id="instance-java" disabled={running} placeholder={config?.javaPath || t("library:workspace.launcherDefault")} value={javaPath} onChange={(event) => setJavaPath(event.target.value)} />
-            <Button type="button" variant="secondary" disabled={running} onClick={() => void run("instance.settings", () => pickLauncherPath("java").then((path) => { if (typeof path === "string") setJavaPath(path); }))}>{t("library:chooseJava")}</Button>
+            <input id="instance-java" disabled={running} placeholder={config?.javaPath || t("library:workspace.launcherDefault")} value={javaPath} onChange={(event) => edit({ javaPath: event.target.value })} />
+            <Button type="button" variant="secondary" disabled={running} onClick={() => void run("instance.settings", () => pickLauncherPath("java").then((path) => { if (typeof path === "string") edit({ javaPath: path }); }))}>{t("library:chooseJava")}</Button>
           </div>
         </Field>
         <Field label={t("library:jvmArguments")} htmlFor="instance-jvm">
-          <input id="instance-jvm" className="vx-mono" disabled={running} placeholder={config?.jvmArguments || t("library:workspace.launcherDefault")} value={jvmArguments} onChange={(event) => setJvmArguments(event.target.value)} />
+          <input id="instance-jvm" className="vx-mono" disabled={running} placeholder={config?.jvmArguments || t("library:workspace.launcherDefault")} value={jvmArguments} onChange={(event) => edit({ jvmArguments: event.target.value })} />
         </Field>
       </section>
 
@@ -441,10 +464,10 @@ export function InstanceSettings({
         </div>
         <div className="vx-settings-inline-fields">
           <Field label={t("library:windowWidth")} htmlFor="instance-width">
-            <input id="instance-width" type="number" min={320} max={16384} disabled={running} placeholder={inherited(config?.screenWidth)} value={screenWidth} onChange={(event) => setScreenWidth(event.target.value)} />
+            <input id="instance-width" type="number" min={320} max={16384} disabled={running} placeholder={inherited(config?.screenWidth)} value={screenWidth} onChange={(event) => edit({ screenWidth: event.target.value })} />
           </Field>
           <Field label={t("library:windowHeight")} htmlFor="instance-height">
-            <input id="instance-height" type="number" min={240} max={16384} disabled={running} placeholder={inherited(config?.screenHeight)} value={screenHeight} onChange={(event) => setScreenHeight(event.target.value)} />
+            <input id="instance-height" type="number" min={240} max={16384} disabled={running} placeholder={inherited(config?.screenHeight)} value={screenHeight} onChange={(event) => edit({ screenHeight: event.target.value })} />
           </Field>
         </div>
       </section>
@@ -461,7 +484,7 @@ export function InstanceSettings({
           </div>
         </div>
         <Field label={t("settings:proxy.gameMode")} htmlFor="instance-game-proxy">
-          <Select id="instance-game-proxy" aria-label={t("settings:proxy.gameMode")} value={gameProxyMode} onChange={setGameProxyMode} disabled={running}
+          <Select id="instance-game-proxy" aria-label={t("settings:proxy.gameMode")} value={gameProxyMode} onChange={(value) => edit({ gameProxyMode: value })} disabled={running}
             options={["default", "system", "off", "launcher"].map((value) => ({ value, label: t(`settings:proxy.gameModes.${value}`) }))} />
         </Field>
       </section>
@@ -515,7 +538,7 @@ export function InstanceSettings({
         <div className="vx-settings-savebar vx-detail-savebar">
           <span className="vx-settings-savebar__status" role="status">{t("library:unsavedChanges")}</span>
           <Button type="button" variant="ghost" onClick={discard}>{t("library:discardChanges")}</Button>
-          <Button type="submit" variant="primary" disabled={!dirty}>{t("common:actions.save")}</Button>
+          <Button type="submit" variant="primary" loading={savePending}>{t("common:actions.save")}</Button>
         </div>
       ) : null}
 

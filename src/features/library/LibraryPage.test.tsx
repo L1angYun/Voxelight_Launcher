@@ -139,6 +139,8 @@ function fixture(): LauncherContextValue {
     cancelPreparation: vi.fn(async () => {}),
     run: vi.fn(async (_key, action) => action()),
     dismissNotice: vi.fn(),
+    refresh: vi.fn(async () => { await mockLauncher.reload(); return true; }),
+    watchSelection: () => () => true,
   };
 }
 

@@ -152,7 +152,8 @@ export const InstanceCard = memo(function InstanceCard({
         <MenuItem onSelect={onLaunch} disabled={blocked || preparing}>{t("library:play")}</MenuItem>
       )}
       <MenuItem onSelect={onOpenFolder}>{t("library:openFolder")}</MenuItem>
-      <MenuItem onSelect={onHide}>{t("library:hide")}</MenuItem>
+      {/* Only a version folder's record can be shown again; another one is removed for good. */}
+      <MenuItem onSelect={onHide}>{t(instance.kind === "version" ? "library:hide" : "library:remove")}</MenuItem>
       <MenuItem onSelect={onRecycle} tone="danger">{t("library:recycle")}</MenuItem>
     </MenuButton>
   );

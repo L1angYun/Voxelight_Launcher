@@ -7,7 +7,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createLauncherI18n } from "../../i18n";
 import { command, defaults, type Instance } from "../../lib/launcher";
-import { InstanceDetailPage } from "./InstanceDetailPage";
+import { InstanceDetailPage, type InstanceDetailPageProps } from "./InstanceDetailPage";
+import { createInstanceDiscardGuard, InstanceDiscardGuardContext, type InstanceDiscardGuard } from "./instanceDiscardGuard";
 
 const read = (name: string) => readFileSync(join(process.cwd(), "src/features/library", name), "utf8");
 const detailCss = read("instance-detail.css");
@@ -49,26 +50,56 @@ const instance: Instance = {
   kind: "version", isolated: true,
 };
 
-async function render(mode: "drawer" | "page" = "drawer", deferContent = false) {
+const second: Instance = { ...instance, id: "second", name: "Second" };
+const onBack = vi.fn();
+
+async function render(
+  mode: "drawer" | "page" = "drawer",
+  deferContent = false,
+  shown: Instance = instance,
+  extra: Partial<InstanceDetailPageProps> & { guard?: InstanceDiscardGuard } = {},
+) {
   const i18n = createLauncherI18n("en-US", "en-US");
   await i18n.initPromise;
+  const { guard = null, ...props } = extra;
   await act(async () => root.render(createElement(I18nextProvider, { i18n },
-    createElement(InstanceDetailPage, {
-      instance,
+    createElement(InstanceDiscardGuardContext.Provider, { value: guard }, createElement(InstanceDetailPage, {
+      instance: shown,
       mode,
       titleId: "detail-title",
       deferContent,
-      onBack: vi.fn(),
+      onBack,
       onChanged: vi.fn(async () => {}),
       onLaunch: vi.fn(),
       onOpenFullPage: mode === "drawer" ? vi.fn() : undefined,
       onOpenSettings: vi.fn(),
-    }))));
+      ...props,
+    })))));
 }
+
+async function openMore(item: string) {
+  const more = container.querySelector<HTMLButtonElement>(".vx-detail-header .vx-menu__trigger")!;
+  Object.defineProperty(more, "getBoundingClientRect", { configurable: true, value: () => new DOMRect(900, 160, 32, 32) });
+  await act(async () => more.click());
+  await act(async () => [...document.querySelectorAll<HTMLButtonElement>(".vx-menu__item")]
+    .find((entry) => entry.textContent?.includes(item))!.click());
+}
+const dialogButton = (label: string) => [...document.querySelectorAll<HTMLButtonElement>("dialog[open] button")]
+  .find((item) => item.textContent === label)!;
+/** A command that answers only when the test says so; the others keep their default answer. */
+function holdCommand(held: string) {
+  const answers: Array<(value: unknown) => void> = [];
+  const rest = commandMock.getMockImplementation()!;
+  commandMock.mockImplementation(async (name, args) => name === held
+    ? new Promise((resolve) => answers.push(resolve)) : rest(name, args));
+  return answers;
+}
+const selectedTab = () => container.querySelector('[role="tab"][aria-selected="true"]')?.id;
 
 beforeEach(() => {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   commandMock.mockReset();
+  onBack.mockReset();
   commandMock.mockImplementation(async (name) => {
     if (name === "list_instance_backups") return { backups: [], warnings: [], recovery: null };
     if (name === "list_instance_dependants") return [];
@@ -167,5 +198,60 @@ describe("instance workspace frame", () => {
     expect(permanent.dataset.tone).toBe("danger");
     expect(recycle.dataset.variant).toBe("primary");
     expect(document.querySelector("dialog[open] h2")?.textContent).toBe("Delete Fixture?");
+  });
+});
+
+describe("work that outlives the instance on screen", () => {
+  it("opens no delete dialog for an instance switched to while the check ran", async () => {
+    const answers = holdCommand("list_instance_dependants");
+    await render();
+    await openMore("Delete instance folder");
+    await render("drawer", false, second);
+    await act(async () => answers[0](["Other"]));
+    expect(document.querySelector("dialog[open]")).toBeNull();
+  });
+
+  it("does not close the instance switched to when the earlier deletion ends", async () => {
+    const answers = holdCommand("delete_instance");
+    await render();
+    await openMore("Delete instance folder");
+    await act(async () => document.querySelector<HTMLButtonElement>("[data-delete-recycle]")!.click());
+    await render("drawer", false, second);
+    await act(async () => answers[0](null));
+    expect(onBack).not.toHaveBeenCalled();
+    expect(container.querySelector(".vx-detail-header h1")?.textContent).toBe("Second");
+  });
+
+  it("makes one backup for a double click and reports it only on its own instance", async () => {
+    const answers = holdCommand("backup_instance");
+    await render();
+    await openMore("Backups and restore");
+    const create = dialogButton("Create backup");
+    await act(async () => { create.click(); create.click(); });
+    expect(answers).toHaveLength(1);
+    expect(dialogButton("Create backup").disabled).toBe(true);
+    await render("drawer", false, second);
+    await act(async () => answers[0](null));
+    await openMore("Backups and restore");
+    expect(document.querySelector("dialog[open] .vx-notice--success, dialog[open] .vx-notice--info")).toBeNull();
+    expect(dialogButton("Create backup").disabled).toBe(false);
+  });
+});
+
+describe("tabs of an open instance", () => {
+  it("opens a requested tab, and asks before unsaved settings leave with the old one", async () => {
+    const guard = createInstanceDiscardGuard();
+    const answer = { allowed: false };
+    const asked = vi.fn(async () => answer.allowed);
+    await render("drawer", false, instance, { guard, tabRequest: { tab: "settings", id: 1 } });
+    expect(selectedTab()).toBe("instance-tab-settings");
+    guard.register({ dirty: () => true, confirm: asked });
+    await act(async () => container.querySelector<HTMLButtonElement>("#instance-tab-overview")!.click());
+    expect(asked).toHaveBeenCalledTimes(1);
+    expect(selectedTab()).toBe("instance-tab-settings");
+    answer.allowed = true;
+    await render("drawer", false, instance, { guard, tabRequest: { tab: "logs", id: 2 } });
+    expect(asked).toHaveBeenCalledTimes(2);
+    expect(selectedTab()).toBe("instance-tab-logs");
   });
 });

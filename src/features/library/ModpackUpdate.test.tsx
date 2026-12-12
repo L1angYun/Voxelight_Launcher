@@ -31,6 +31,10 @@ const instance: Instance = {
   loader: "fabric", loaderVersion: "0.16.9",
 };
 
+const onChanged = vi.fn(async () => {});
+const onBackupsChanged = vi.fn(async () => {});
+const onRecoveryFault = vi.fn();
+
 async function render() {
   const i18n = createLauncherI18n("en-US", "en-US");
   await i18n.initPromise;
@@ -38,9 +42,9 @@ async function render() {
     createElement(ConfirmContext.Provider, { value: confirmMock },
       createElement(ModpackUpdate, {
         instance,
-        onChanged: vi.fn(async () => {}),
-        onBackupsChanged: vi.fn(async () => {}),
-        onRecoveryFault: vi.fn(),
+        onChanged,
+        onBackupsChanged,
+        onRecoveryFault,
       })))));
 }
 
@@ -108,5 +112,33 @@ describe("modpack card", () => {
     expect(container.querySelector(".vx-notice--danger")).not.toBeNull();
     expect(container.querySelector(".vx-notice--danger button")?.textContent).toBe("Retry");
     expect(container.querySelector(".vx-card")).toBeNull();
+  });
+
+  it("reads the backups again before it opens their recovery for a failed update", async () => {
+    commandMock.mockImplementation(async (name) => {
+      if (name === "check_modpack_update") return {
+        managed: true, current: { versionId: "v1", versionNumber: "1.2.3" }, currentMissing: false, includeOptional: false,
+        newer: [{ id: "v2", name: "Release", versionNumber: "1.3.0", gameVersions: ["1.21.1"], loaders: ["fabric"], datePublished: "2026-01-01T00:00:00Z" }],
+      };
+      if (name === "plan_modpack_update") return {
+        from: { versionId: "v1", versionNumber: "1.2.3" }, to: { versionId: "v2", versionNumber: "1.3.0" },
+        add: 1, replace: 0, remove: 0, unchanged: 0, conflicts: [], droppedIntents: [], kept: [], optionalRemoved: [],
+        skipped: [], dependencyChange: null, downloadBytes: 1, includeOptional: false, fingerprint: "f",
+      };
+      if (name === "apply_modpack_update") throw { code: "backup.restoreRecoveryRequired", params: { kind: "packUpdate" } };
+      return null;
+    });
+    const order: string[] = [];
+    onBackupsChanged.mockImplementation(async () => { await Promise.resolve(); order.push("backups"); });
+    onRecoveryFault.mockImplementation(() => order.push("recovery"));
+    await render();
+    await act(async () => { await Promise.resolve(); });
+    const press = async (label: string) => act(async () => {
+      buttons().find((button) => button.textContent === label)!.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await press("Show update plan");
+    await press("Apply update");
+    expect(order).toEqual(["backups", "recovery"]);
   });
 });

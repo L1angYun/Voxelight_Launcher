@@ -37,11 +37,14 @@ export function InstanceOverview({
   instance,
   onChanged,
   onRequestBackup,
+  onBackupsChanged,
   onOpenSettings,
 }: {
   instance: Instance;
   onChanged: () => Promise<void>;
   onRequestBackup?: () => void;
+  /** Reads the backup list again after a modpack update wrote or restored one. */
+  onBackupsChanged?: () => Promise<void>;
   onBrowseContent?: () => void;
   onOpenSettings?: () => void;
 }) {
@@ -243,7 +246,7 @@ export function InstanceOverview({
           key={instance.id}
           instance={instance}
           onChanged={onChanged}
-          onBackupsChanged={async () => {}}
+          onBackupsChanged={onBackupsChanged ?? (async () => {})}
           onRecoveryFault={onModpackRecovery}
         />
 

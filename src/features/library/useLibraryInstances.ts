@@ -346,7 +346,7 @@ export interface LibraryInstancesModel {
   selectedInstances: Instance[];
   selectedCount: number;
   beginSelection: () => void;
-  enterSelection: (id: string, index: number) => void;
+  enterSelection: (id: string) => void;
   toggleSelected: (id: string, index: number, range?: boolean) => void;
   selectAllVisible: () => void;
   clearSelection: () => void;
@@ -359,7 +359,7 @@ export interface LibraryInstancesModel {
   addFolder: (path: string, name: string) => Promise<boolean>;
   openFolder: (path: string) => Promise<void>;
   rescan: (path: string) => Promise<void>;
-  noteFolderError: (message: string | null) => void;
+  retryFolderAction: () => Promise<void>;
 }
 
 export function useLibraryInstances({
@@ -396,7 +396,9 @@ export function useLibraryInstances({
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(() => new Set());
   const [now, setNow] = useState(() => Date.now());
-  const lastSelectedIndex = useRef<number | null>(null);
+  const lastSelectedId = useRef<string | null>(null);
+  // What the folder error's Retry repeats.
+  const failedFolderAction = useRef<(() => Promise<unknown>) | null>(null);
 
   const currentPath = config.gameDirectory;
   const runningIds = useMemo(
@@ -480,14 +482,13 @@ export function useLibraryInstances({
     const byQuery = folderInstances.filter((instance) => matchesLibraryQuery(instance, query));
     return sortLibraryInstances(applyLibraryFilter(byQuery, filter, runningIds, now), sort);
   }, [filter, folderInstances, now, query, runningIds, sort]);
-  const visibleInstances = useMemo(
-    () => filtered.slice(0, visibleLimit),
-    [filtered, visibleLimit],
-  );
   const groups = useMemo(
-    () => groupLibraryInstances(visibleInstances, groupBy, t),
-    [groupBy, t, visibleInstances],
+    () => groupLibraryInstances(filtered.slice(0, visibleLimit), groupBy, t),
+    [filtered, groupBy, t, visibleLimit],
   );
+  // In the order the groups draw them: arrow keys, a Shift range and the
+  // drawer's previous and next all walk this list.
+  const visibleInstances = useMemo(() => groups.flatMap((group) => group.instances), [groups]);
   const selectedInstances = useMemo(
     () => visibleInstances.filter((instance) => selectedIds.has(instance.id)),
     [selectedIds, visibleInstances],
@@ -511,11 +512,12 @@ export function useLibraryInstances({
 
   const toggleSelected = useCallback((id: string, index: number, range = false) => {
     setSelectionMode(true);
+    // By ID: sorting, grouping or a filter can move the first one since.
+    const anchor = range ? visibleInstances.findIndex((instance) => instance.id === lastSelectedId.current) : -1;
     setSelectedIds((current) => {
       const next = new Set(current);
-      if (range && lastSelectedIndex.current !== null) {
-        const from = Math.min(lastSelectedIndex.current, index);
-        const to = Math.max(lastSelectedIndex.current, index);
+      if (anchor >= 0) {
+        const [from, to] = [Math.min(anchor, index), Math.max(anchor, index)];
         for (const instance of visibleInstances.slice(from, to + 1)) next.add(instance.id);
       } else if (next.has(id)) {
         next.delete(id);
@@ -524,15 +526,15 @@ export function useLibraryInstances({
       }
       return next;
     });
-    lastSelectedIndex.current = index;
+    lastSelectedId.current = id;
   }, [visibleInstances]);
 
   const beginSelection = useCallback(() => setSelectionMode(true), []);
 
-  const enterSelection = useCallback((id: string, index: number) => {
+  const enterSelection = useCallback((id: string) => {
     setSelectionMode(true);
     setSelectedIds((current) => new Set(current).add(id));
-    lastSelectedIndex.current = index;
+    lastSelectedId.current = id;
   }, []);
 
   const selectAllVisible = useCallback(() => {
@@ -542,11 +544,11 @@ export function useLibraryInstances({
 
   const clearSelection = useCallback(() => {
     setSelectedIds(new Set());
-    lastSelectedIndex.current = null;
+    lastSelectedId.current = null;
   }, []);
   const exitSelection = useCallback(() => {
     setSelectedIds(new Set());
-    lastSelectedIndex.current = null;
+    lastSelectedId.current = null;
     setSelectionMode(false);
   }, []);
 
@@ -554,14 +556,30 @@ export function useLibraryInstances({
     setVisibleLimit((current) => current + LIBRARY_BATCH);
   }, []);
 
-  const report = useCallback((cause: unknown) => {
+  const report = useCallback((cause: unknown, again: () => Promise<unknown>) => {
     const normalized = normalizeError(cause);
     const message = errorText(normalized.code, t, normalized.params);
+    failedFolderAction.current = again;
     setFolderError(message);
     toast.notify({ message, kind: "error", id: "library-folder" });
   }, [t, toast]);
 
-  const noteFolderError = useCallback((message: string | null) => setFolderError(message), []);
+  const readAgain = useCallback(async () => {
+    try {
+      await reload();
+    } catch (cause) {
+      report(cause, () => readAgainRef.current());
+    }
+  }, [reload, report]);
+  const readAgainRef = useRef(readAgain);
+  readAgainRef.current = readAgain;
+
+  const retryFolderAction = useCallback(async () => {
+    const again = failedFolderAction.current ?? readAgain;
+    failedFolderAction.current = null;
+    setFolderError(null);
+    await again();
+  }, [readAgain]);
 
   const switchFolder = useCallback(async (path: string) => {
     if (sameGameFolderPath(path, currentPath) || busyPath) return false;
@@ -583,7 +601,7 @@ export function useLibraryInstances({
       setSelectionMode(false);
       return true;
     } catch (cause) {
-      report(cause);
+      report(cause, () => latest.current.switchFolder(path));
       return false;
     } finally {
       setBusyPath(null);
@@ -600,18 +618,14 @@ export function useLibraryInstances({
         { preserveAppearance: true },
       );
     } catch (cause) {
-      report(cause);
+      report(cause, () => latest.current.persistFolders(folders, gameDirectory));
       return false;
     }
     // A saved config is the result; a failed rescan must not report it as not
     // saved (the folder row is gone either way and the page keeps the last list).
-    try {
-      await reload();
-    } catch (cause) {
-      report(cause);
-    }
+    await readAgain();
     return true;
-  }, [config, reload, report, saveConfig]);
+  }, [config, readAgain, report, saveConfig]);
 
   const renameFolder = useCallback(async (path: string, name: string) => {
     const label = name.trim();
@@ -647,13 +661,21 @@ export function useLibraryInstances({
     setBusyPath(path);
     setFolderError(null);
     try {
-      if (cleanup) await command("remove_game_folder_settings", { path });
       const active = preferred && remaining.some((folder) => sameGameFolderPath(folder.path, preferred))
         ? preferred
         : remaining.find((folder) => folder.active)?.path ?? remaining[0].path;
       const nextDirectory = sameGameFolderPath(path, config.gameDirectory)
         ? active
         : config.gameDirectory;
+      if (cleanup) {
+        // The folder and its instances' settings leave in one native write, so
+        // neither can be lost while the other stays.
+        await command("remove_game_folder_settings", { path, nextActive: nextDirectory });
+        await readAgain();
+        clearSelection();
+        setSelectionMode(false);
+        return true;
+      }
       const nextFolders = remaining.map((folder) => ({
         ...folder,
         active: sameGameFolderPath(folder.path, nextDirectory),
@@ -665,12 +687,12 @@ export function useLibraryInstances({
       }
       return saved;
     } catch (cause) {
-      report(cause);
+      report(cause, () => latest.current.removeFolder(path, cleanup));
       return false;
     } finally {
       setBusyPath(null);
     }
-  }, [clearSelection, config.gameDirectory, config.gameFolders, currentPath, folders, persistFolders, report, t, toast]);
+  }, [clearSelection, config.gameDirectory, config.gameFolders, currentPath, folders, persistFolders, readAgain, report, t, toast]);
 
   const addFolder = useCallback(async (path: string, name: string) => {
     const label = name.trim();
@@ -697,17 +719,17 @@ export function useLibraryInstances({
         await command("set_active_game_folder", { path });
         await reload();
       } catch (cause) {
-        report(cause);
+        report(cause, () => latest.current.switchFolder(path));
       }
     }
     return saved;
-  }, [config.gameDirectory, config.gameFolders, folderInstances.length, persistFolders, switchFolder]);
+  }, [config.gameDirectory, config.gameFolders, folderInstances.length, persistFolders, reload, report, switchFolder]);
 
   const openFolder = useCallback(async (path: string) => {
     try {
       await command("open_game_folder", { path });
     } catch (cause) {
-      report(cause);
+      report(cause, () => latest.current.openFolder(path));
     }
   }, [report]);
 
@@ -718,11 +740,15 @@ export function useLibraryInstances({
       await command("scan_versions");
       await reload();
     } catch (cause) {
-      report(cause);
+      report(cause, () => latest.current.rescan(path));
     } finally {
       setBusyPath(null);
     }
   }, [reload, report]);
+  // A retry runs against the folders as they are by then.
+  const actions = { switchFolder, persistFolders, removeFolder, openFolder, rescan };
+  const latest = useRef(actions);
+  latest.current = actions;
 
   return {
     folders,
@@ -767,7 +793,7 @@ export function useLibraryInstances({
     addFolder,
     openFolder,
     rescan,
-    noteFolderError,
+    retryFolderAction,
   };
 }
 

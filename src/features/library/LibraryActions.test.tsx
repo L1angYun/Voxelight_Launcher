@@ -1,0 +1,292 @@
+// @vitest-environment jsdom
+import { act, type ReactNode } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { I18nextProvider } from "react-i18next";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { resetViewState } from "../../app/viewState";
+import type { LauncherContextValue } from "../../app/controller/types";
+import { ConfirmContext, type ConfirmFn } from "../../components/ui/ConfirmDialog";
+import { createLauncherI18n } from "../../i18n";
+import { command, defaults, type Config, type Instance } from "../../lib/launcher";
+import { LibraryPage } from "./LibraryPage";
+
+vi.mock("../../lib/launcher", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../lib/launcher")>()), command: vi.fn(), desktop: true,
+}));
+vi.mock("../../app/controller/LauncherProvider", () => ({ useLauncher: () => launcher }));
+vi.mock("../../app/AppearanceProvider", () => ({
+  useAppearance: () => ({ effects: "lite", reducedMotion: true, reducedTransparency: false, highContrast: false }),
+}));
+vi.mock("../../visual/glass/GlassSystem", () => ({
+  GlassSurface: ({ children, className }: { children: ReactNode; className?: string }) => <div className={className}>{children}</div>,
+}));
+vi.mock("../../visual/overture/OvertureProvider", () => ({ useOverture: () => ({ play: vi.fn() }) }));
+
+const MAIN = "C:\\Games\\Main";
+const OTHER = "D:\\Games\\Other";
+const commandMock = vi.mocked(command);
+const confirmMock = vi.fn<ConfirmFn>();
+let launcher: LauncherContextValue;
+let root: Root;
+let container: HTMLDivElement;
+
+function instance(id: string, name: string, overrides: Partial<Instance> = {}): Instance {
+  return {
+    id, name, versionId: name, gameDirectory: `${MAIN}\\versions\\${name}`, gameFolder: MAIN, kind: "version",
+    createdAt: "2026-11-03T08:00:00Z", category: "", notes: "", totalPlayTime: 0, loader: "vanilla", loaderVersion: "", ...overrides,
+  };
+}
+
+function fixture(instances: Instance[], config: Partial<Config> = {}): LauncherContextValue {
+  const shown: Config = { ...defaults, gameDirectory: MAIN, gameFolders: [
+    { path: MAIN, label: "Main", active: true }, { path: OTHER, label: "Other", active: false },
+  ], ...config };
+  return {
+    bootstrapped: true, data: { config: shown, accounts: [], instances, installedVersions: [], capabilities: {} }, config: shown,
+    manifest: { latestRelease: "1.21.1", latestSnapshot: "", versions: [] }, activeAccount: undefined,
+    accountAppearance: { profile: null, setProfile: vi.fn(), skinUrl: undefined, model: "auto", capeUrl: undefined,
+      hasAccountSkin: false, loading: false, error: "", refresh: vi.fn() },
+    selectedInstance: instances[0], selectedVersion: undefined, selectedVersionId: instances[0]?.versionId ?? "",
+    selectedRunningGame: undefined, running: [], preparing: false, progress: null, resourceProgress: null, logs: [], busy: "",
+    notice: null, gamePid: undefined,
+    reload: vi.fn(async () => {}), refresh: vi.fn(async () => { await launcher.reload(); return true; }),
+    saveConfig: vi.fn(async (next) => next), setTourCompleted: vi.fn(async () => shown), setConfig: vi.fn(),
+    selectInstance: vi.fn(), selectVersion: vi.fn(), watchSelection: () => () => true,
+    launch: vi.fn(async () => {}), launchMultiplayer: vi.fn(async () => {}), stop: vi.fn(async () => {}),
+    cancelPreparation: vi.fn(async () => {}),
+    run: vi.fn(async (_key, action) => { try { return await action(); } catch { return undefined; } }), dismissNotice: vi.fn(),
+  };
+}
+
+async function render(props: Parameters<typeof LibraryPage>[0] = {}) {
+  const i18n = createLauncherI18n("en-US", "en-US");
+  await i18n.initPromise;
+  await act(async () => root.render(<I18nextProvider i18n={i18n}>
+    <ConfirmContext.Provider value={confirmMock}><LibraryPage {...props} /></ConfirmContext.Provider>
+  </I18nextProvider>));
+}
+const buttons = (scope: ParentNode = document) => [...scope.querySelectorAll<HTMLButtonElement>("button")];
+function button(label: string, scope: ParentNode = document) {
+  const found = buttons(scope).find((item) => item.textContent?.trim() === label || item.getAttribute("aria-label") === label);
+  if (!found) throw new Error(`Missing button: ${label}`);
+  return found;
+}
+const click = (target: HTMLElement, init: MouseEventInit = {}) =>
+  act(async () => { target.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, ...init })); });
+const card = (id: string) => container.querySelector<HTMLElement>(`[data-instance-id="${id}"]`)!;
+const select = (id: string) => card(id).querySelector<HTMLButtonElement>(".vx-instance-card__select")!;
+const checked = () => [...container.querySelectorAll<HTMLElement>("[data-instance-id]")]
+  .filter((item) => item.querySelector<HTMLInputElement>('input[type="checkbox"]')?.checked)
+  .map((item) => item.dataset.instanceId);
+const calls = (name: string) => commandMock.mock.calls.filter(([called]) => called === name).map(([, args]) => args);
+async function selectCards(...ids: string[]) {
+  await click(button("Select multiple"));
+  for (const id of ids) await click(select(id));
+}
+async function chooseInMenu(trigger: HTMLElement, label: string) {
+  vi.spyOn(trigger, "getBoundingClientRect").mockReturnValue(new DOMRect(400, 160, 38, 38));
+  await click(trigger);
+  const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((entry) => entry.textContent === label);
+  if (!item) throw new Error(`Missing menu item: ${label}`);
+  await click(item);
+}
+
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  resetViewState();
+  launcher = fixture([instance("a", "Alpha"), instance("b", "Beta"), instance("c", "Gamma")]);
+  confirmMock.mockReset().mockResolvedValue(true);
+  commandMock.mockReset().mockImplementation(async (name) => {
+    if (name === "list_instance_backups") return { backups: [], warnings: [], recovery: null };
+    if (["list_local_resources", "list_worlds", "list_screenshots"].includes(name)) return [];
+    return null;
+  });
+  Object.defineProperty(HTMLDialogElement.prototype, "showModal", { configurable: true, value: function () { this.open = true; } });
+  Object.defineProperty(HTMLDialogElement.prototype, "close", { configurable: true, value: function () { this.open = false; this.dispatchEvent(new Event("close")); } });
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+});
+afterEach(() => {
+  act(() => root.unmount());
+  container.remove();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+describe("library actions on several instances", () => {
+  it("asks before an instance that hiding would remove for good, and hides the rest", async () => {
+    launcher = fixture([instance("a", "Alpha"), instance("managed", "Old record", { kind: "managed", gameFolder: "" })]);
+    confirmMock.mockResolvedValue(false);
+    await render();
+    await selectCards("a", "managed");
+    await click(button("Hide"));
+    expect(confirmMock).toHaveBeenCalledTimes(1);
+    expect(confirmMock.mock.calls[0][0]).toContain("Old record");
+    expect(calls("remove_instance")).toEqual([{ instanceId: "a" }]);
+  });
+
+  it("offers Remove, not Hide, on the card of an instance that cannot be shown again", async () => {
+    launcher = fixture([instance("managed", "Old record", { kind: "managed", gameFolder: "" })]);
+    confirmMock.mockResolvedValue(false);
+    await render();
+    await chooseInMenu(button("More", card("managed")), "Remove instance");
+    expect(confirmMock).toHaveBeenCalledTimes(1);
+    expect(calls("remove_instance")).toEqual([]);
+  });
+
+  it("reads the list again after a batch that failed midway and keeps the rest selected", async () => {
+    commandMock.mockImplementation(async (name, args) => {
+      if (name === "remove_instance" && args?.instanceId === "b") throw { code: "internal.unexpected" };
+      return null;
+    });
+    vi.mocked(launcher.reload).mockImplementation(async () => {
+      launcher.data = { ...launcher.data, instances: launcher.data.instances.filter((item) => item.id !== "a") };
+    });
+    await render();
+    await selectCards("a", "b");
+    await click(button("Hide"));
+    expect(launcher.reload).toHaveBeenCalledTimes(1);
+    await render();
+    expect(checked()).toEqual(["b"]);
+    expect(button("Hide").disabled).toBe(false);
+  });
+
+  it("runs one batch however often its action is pressed", async () => {
+    let finish!: () => void;
+    commandMock.mockImplementation(async (name) => {
+      if (name === "remove_instance") await new Promise<void>((resolve) => { finish = resolve; });
+      return null;
+    });
+    await render();
+    await selectCards("a");
+    const hide = button("Hide");
+    await act(async () => { hide.click(); hide.click(); });
+    expect(calls("remove_instance")).toHaveLength(1);
+    expect(button("Hide").disabled).toBe(true);
+    await act(async () => finish());
+  });
+
+  it("selects the range as the groups draw it", async () => {
+    // Drawn as Fabric, Forge, then the plain ones, whatever the sort order is.
+    launcher = fixture([
+      instance("plain", "Alpha"), instance("forge", "Beta", { loader: "forge" }),
+      instance("fabric", "Gamma", { loader: "fabric" }), instance("plain-2", "Omega"),
+    ]);
+    await render();
+    const drawn = [...container.querySelectorAll<HTMLElement>("[data-instance-id]")].map((item) => item.dataset.instanceId);
+    expect(drawn.slice(0, 2)).toEqual(["fabric", "forge"]);
+    await selectCards("fabric");
+    await click(select("forge"), { shiftKey: true });
+    expect(checked()).toEqual(["fabric", "forge"]);
+  });
+});
+
+describe("library details", () => {
+  it.each(["drawer", "page"] as const)("opens the requested tab in the %s at once", async (presentation) => {
+    await render({ detailRequest: { instanceId: "b", tab: "content", requestId: 1, presentation } });
+    expect(container.querySelector('.vx-instance-tabstrip [role="tab"][aria-selected="true"]')?.getAttribute("data-tab")).toBe("content");
+  });
+
+  it("asks about unsaved settings before Back leaves the full page", async () => {
+    confirmMock.mockResolvedValue(false);
+    await render({ detailRequest: { instanceId: "a", tab: "settings", requestId: 1, presentation: "page" } });
+    const name = container.querySelector<HTMLInputElement>(".vx-settings-form input")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(name, "Draft name");
+      name.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await click(button("Back"));
+    expect(confirmMock).toHaveBeenCalledTimes(1);
+    expect(container.querySelector<HTMLInputElement>(".vx-settings-form input")?.value).toBe("Draft name");
+    confirmMock.mockResolvedValue(true);
+    await click(button("Back"));
+    expect(container.querySelector(".vx-settings-form")).toBeNull();
+  });
+
+  it("leaves the details the user opened alone when a background install ends", async () => {
+    let finish!: (value: Instance) => void;
+    launcher.manifest = { latestRelease: "1.21.1", latestSnapshot: "", versions: [{ id: "1.21.1", type: "release", releaseTime: "2024-08-08T00:00:00Z", url: "" }] };
+    commandMock.mockImplementation(async (name) => {
+      if (name === "list_versions") return launcher.manifest;
+      if (name === "suggest_instance_name") return "1.21.1";
+      if (name === "create_game_instance") return new Promise((resolve) => { finish = resolve; });
+      if (name === "list_instance_backups") return { backups: [], warnings: [], recovery: null };
+      return null;
+    });
+    await render();
+    await click(button("Create instance"));
+    await click(container.querySelector<HTMLButtonElement>('[data-create-primary="version"]')!);
+    await click(select("b"));
+    const title = () => container.querySelector(".vx-detail-header h1")?.textContent;
+    expect(title()).toBe("Beta");
+    vi.mocked(launcher.reload).mockImplementation(async () => {
+      launcher.data = { ...launcher.data, instances: [...launcher.data.instances, instance("new", "Newest")] };
+    });
+    await act(async () => finish(instance("new", "Newest")));
+    expect(launcher.selectInstance).toHaveBeenCalledWith("new");
+    expect(title()).toBe("Beta");
+  });
+
+  it("keeps the selection when Play is pressed while another game is being prepared", async () => {
+    launcher = { ...launcher, preparing: true, preparingInstanceId: "a" };
+    await render();
+    expect(button("Cancel", card("a"))).toBeDefined();
+    await click(button("Play", card("b")));
+    expect(launcher.selectInstance).not.toHaveBeenCalled();
+    expect(launcher.launch).toHaveBeenCalledWith("b");
+  });
+});
+
+describe("library folders", () => {
+  const folderRow = (label: string) => [...container.querySelectorAll<HTMLElement>(".vx-library-folder")]
+    .find((row) => row.textContent?.includes(label))!;
+
+  it("repeats the failed folder action from its Retry", async () => {
+    let fail = true;
+    commandMock.mockImplementation(async (name) => {
+      if (name === "set_active_game_folder" && fail) throw { code: "internal.unexpected" };
+      return null;
+    });
+    await render();
+    await click(folderRow("Other").querySelector<HTMLButtonElement>('[role="option"]')!);
+    fail = false;
+    await click(button("Retry"));
+    expect(calls("set_active_game_folder")).toEqual([{ path: OTHER }, { path: OTHER }]);
+    expect(buttons().some((item) => item.textContent === "Retry")).toBe(false);
+  });
+
+  it("removes a folder and its instances' settings in one native write, then focuses the folder left", async () => {
+    vi.mocked(launcher.reload).mockImplementation(async () => {
+      launcher.config = { ...launcher.config, gameFolders: launcher.config.gameFolders.filter((folder) => folder.path !== OTHER) };
+      launcher.data = { ...launcher.data, config: launcher.config };
+    });
+    await render();
+    await chooseInMenu(folderRow("Other").querySelector<HTMLElement>(".vx-library-folder__menu")!, "Remove from list");
+    const dialog = document.querySelector<HTMLDialogElement>("dialog[open]")!;
+    await click(dialog.querySelectorAll<HTMLInputElement>('input[type="radio"]')[1]);
+    await click(button("Remove from list", dialog));
+    expect(calls("remove_game_folder_settings")).toEqual([{ path: OTHER, nextActive: MAIN }]);
+    expect(launcher.saveConfig).not.toHaveBeenCalled();
+    await render();
+    expect(folderRow("Other")).toBeUndefined();
+    expect(document.activeElement).toBe(folderRow("Main").querySelector('[role="option"]'));
+  });
+
+  it("says why the hidden instances could not be listed and retries in place", async () => {
+    let fail = true;
+    commandMock.mockImplementation(async (name) => {
+      if (name !== "list_hidden_instances") return null;
+      if (fail) throw { code: "internal.unexpected" };
+      return [instance("hidden", "Hidden world")];
+    });
+    await render();
+    await click(buttons(container).find((item) => item.matches(".vx-library-rail__action") && item.textContent === "Hidden")!);
+    const dialog = document.querySelector<HTMLDialogElement>("dialog[open]")!;
+    expect(dialog.querySelector('[role="alert"], .vx-notice')).not.toBeNull();
+    expect(dialog.textContent).not.toContain("No hidden instances");
+    fail = false;
+    await click(button("Retry", dialog));
+    expect(dialog.textContent).toContain("Hidden world");
+  });
+});

@@ -63,6 +63,7 @@ function fixture(): LauncherContextValue {
     setTourCompleted: vi.fn(async (completed) => ({ ...defaults, tourCompleted: completed })), setConfig: vi.fn(),
     selectInstance: vi.fn(), selectVersion: vi.fn(), launch: vi.fn(async () => {}), launchMultiplayer: vi.fn(async () => {}),
     stop: vi.fn(async () => {}), cancelPreparation: vi.fn(async () => {}), run: vi.fn(async (_key, action) => action()), dismissNotice: vi.fn(),
+    refresh: vi.fn(async () => true), watchSelection: () => () => true,
   } as LauncherContextValue;
 }
 

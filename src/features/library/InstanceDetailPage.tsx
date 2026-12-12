@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Archive,
@@ -45,6 +45,7 @@ import type {
 } from "./types";
 import { errorText, formatPlaytime, loaderText, sizeText } from "./utils";
 import { useInstanceBackups } from "./useInstanceContent";
+import { InstanceDiscardGuardContext } from "./instanceDiscardGuard";
 import { formatElapsed } from "./useLibraryInstances";
 import "./instance-detail.css";
 
@@ -56,6 +57,8 @@ export interface InstanceDetailPageProps {
   headerSwitcher?: ReactNode;
   /** Paint the workspace skeleton for one frame while the sheet starts sliding. */
   deferContent?: boolean;
+  /** Opens this tab; a new `id` asks again for an instance that is already open. */
+  tabRequest?: { tab: InstanceTab; id: number };
   onBack: () => void;
   onChanged: () => Promise<void>;
   onLaunch: () => void;
@@ -109,6 +112,7 @@ export function InstanceDetailPage({
   titleId,
   headerSwitcher,
   deferContent = false,
+  tabRequest,
   onBack,
   onChanged,
   onLaunch,
@@ -119,7 +123,7 @@ export function InstanceDetailPage({
   const { t, i18n } = useTranslation();
   const confirm = useConfirm();
   const { run, stop, running: runningGames = [] } = useLauncher();
-  const [tab, setTab] = useState<InstanceTab>("overview");
+  const [tab, setTab] = useState<InstanceTab>(tabRequest?.tab ?? "overview");
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [dependants, setDependants] = useState<string[]>([]);
   const [deleteBusy, setDeleteBusy] = useState(false);
@@ -133,6 +137,45 @@ export function InstanceDetailPage({
   const [now, setNow] = useState(() => Date.now());
   const contentRef = useRef<HTMLDivElement>(null);
   const backup = useInstanceBackups(instance.id);
+  // The drawer swaps instances without remounting this page, so an answer that
+  // arrives late must check that its instance is still the one on screen.
+  const shownId = useRef(instance.id);
+  useLayoutEffect(() => { shownId.current = instance.id; }, [instance.id]);
+  const stillShown = () => shownId.current === instance.id;
+  // One backup, restore or recovery at a time: the second press of a button
+  // would otherwise queue another archive behind the first.
+  const backupWork = useRef(new Set<string>());
+  const [backupWorkId, setBackupWorkId] = useState<string | null>(null);
+  const backupPending = backupWorkId === instance.id;
+  const runBackupWork = async (labelKey: string, task: () => Promise<void>) => {
+    const id = instance.id;
+    if (backupWork.current.has(id)) return;
+    backupWork.current.add(id);
+    setBackupWorkId(id);
+    try {
+      await run(labelKey, task);
+    } finally {
+      backupWork.current.delete(id);
+      setBackupWorkId((current) => current === id ? null : current);
+    }
+  };
+
+  // Another tab unmounts the settings form, so its unsaved edits are asked about first.
+  const discardGuard = useContext(InstanceDiscardGuardContext);
+  const changeTab = useCallback((next: InstanceTab) => {
+    const allowed = next === tab || (discardGuard?.confirm() ?? true);
+    if (allowed === true) {
+      setTab(next);
+      return;
+    }
+    void allowed.then((ok) => { if (ok && shownId.current === instance.id) setTab(next); });
+  }, [discardGuard, instance.id, tab]);
+  const handledTabRequest = useRef(tabRequest?.id);
+  useEffect(() => {
+    if (!tabRequest || tabRequest.id === handledTabRequest.current) return;
+    handledTabRequest.current = tabRequest.id;
+    changeTab(tabRequest.tab);
+  }, [changeTab, tabRequest]);
 
   // State that belongs to one instance resets in the same render as the
   // switch; the drawer keeps the open tab, the full page starts at Overview.
@@ -141,6 +184,7 @@ export function InstanceDetailPage({
     setStateInstanceId(instance.id);
     if (mode !== "drawer") setTab("overview");
     setDeleteOpen(false);
+    setDeleteBusy(false);
     setDependants([]);
     setDeleteError("");
     setRecycleUnavailable(false);
@@ -183,7 +227,7 @@ export function InstanceDetailPage({
     void run("instance.remove", async () => {
       await command("remove_instance", { instanceId: instance.id });
       await onChanged();
-      onBack();
+      if (stillShown()) onBack();
     });
   };
 
@@ -191,7 +235,9 @@ export function InstanceDetailPage({
     void run("instance.delete", async () => {
       setDeleteError("");
       setRecycleUnavailable(false);
-      setDependants(await command<string[]>("list_instance_dependants", { instanceId: instance.id }));
+      const names = await command<string[]>("list_instance_dependants", { instanceId: instance.id });
+      if (!stillShown()) return;
+      setDependants(names);
       setDeleteOpen(true);
     });
   };
@@ -202,10 +248,11 @@ export function InstanceDetailPage({
       setDeleteBusy(true);
       try {
         await command("delete_instance", { instanceId: instance.id, confirmed: true, permanent });
-        setDeleteOpen(false);
+        if (stillShown()) setDeleteOpen(false);
         await onChanged();
-        onBack();
+        if (stillShown()) onBack();
       } catch (cause) {
+        if (!stillShown()) throw cause;
         const fault = normalizeError(cause);
         setDeleteError(errorText(fault.code, t, fault.params));
         if (fault.code === "instance.recycleUnavailable") setRecycleUnavailable(true);
@@ -216,8 +263,9 @@ export function InstanceDetailPage({
   };
 
   const createBackup = () =>
-    void run("instance.backup", async () => {
+    void runBackupWork("instance.backup", async () => {
       await command("backup_instance", { instanceId: instance.id });
+      if (!stillShown()) return;
       setBackupFeedback({ text: t("library:notice.backupCreated") });
       await backup.refresh();
     });
@@ -231,6 +279,7 @@ export function InstanceDetailPage({
   };
 
   const reportRestoreFailure = (error: unknown) => {
+    if (!stillShown()) throw error;
     const fault = normalizeError(error);
     const path = (key: string) => typeof fault.params[key] === "string" ? fault.params[key] as string : undefined;
     setBackupFeedback({
@@ -249,21 +298,21 @@ export function InstanceDetailPage({
 
   const chosenBackup = backup.backups.find((item) => item.id === selectedBackup);
   const restore = async () => {
-    if (!chosenBackup || backup.recovery || !await confirm(
+    if (!chosenBackup || backup.recovery || backupPending || !await confirm(
       t("library:backupRestoreConfirm", {
         name: instance.name,
         date: formatDate(chosenBackup.createdAt, i18n.language),
       }),
       { tone: "danger" },
     )) return;
-    void run("instance.restore", async () => {
+    void runBackupWork("instance.restore", async () => {
       setBackupFeedback(null);
       try {
         const result = await command<RestoreInstanceBackupResult>("restore_instance_backup", {
           instanceId: instance.id,
           backupId: chosenBackup.id,
         });
-        setBackupFeedback({
+        if (stillShown()) setBackupFeedback({
           text: t("library:notice.backupRestored"),
           previousBackup: result.previousBackup,
           preservedDirectory: result.previousDirectory,
@@ -279,14 +328,14 @@ export function InstanceDetailPage({
   };
 
   const recover = async () => {
-    if (!backup.recovery) return;
+    if (!backup.recovery || backupPending) return;
     const packUpdate = backup.recovery.kind === "packUpdate";
     if (!await confirm(t(packUpdate ? "library:modpackUpdate.recoverConfirm" : "library:backupRecoverConfirm", { name: instance.name }))) return;
-    void run("instance.restore", async () => {
+    void runBackupWork("instance.restore", async () => {
       setBackupFeedback(null);
       try {
         const result = await command<RecoverInstanceRestoreResult>("recover_instance_restore", { instanceId: instance.id });
-        setBackupFeedback({
+        if (stillShown()) setBackupFeedback({
           text: t(packUpdate ? "library:modpackUpdate.recovered" : "library:backupRecovered"),
           previousBackup: result.previousBackup,
           preservedDirectory: result.preservedDirectory,
@@ -394,7 +443,7 @@ export function InstanceDetailPage({
         {headerActions}
       </header>
 
-      <InstanceTabStrip value={tab} onChange={setTab} />
+      <InstanceTabStrip value={tab} onChange={changeTab} />
 
       <div ref={contentRef} className="vx-detail-content vx-detail-layout">
         {blocksLaunch ? (
@@ -414,6 +463,7 @@ export function InstanceDetailPage({
                   instance={instance}
                   onChanged={onChanged}
                   onRequestBackup={() => setBackupOpen(true)}
+                  onBackupsChanged={backup.refresh}
                   onBrowseContent={onBrowseContent}
                   onOpenSettings={() => setTab("settings")}
                 />
@@ -467,8 +517,8 @@ export function InstanceDetailPage({
         footer={
           <>
             <Button variant="ghost" onClick={() => setBackupOpen(false)}>{t("common:actions.close")}</Button>
-            <Button variant="secondary" onClick={createBackup}>{t("library:createBackup")}</Button>
-            <Button variant="primary" disabled={!chosenBackup || Boolean(backup.recovery)} onClick={() => void restore()}>
+            <Button variant="secondary" disabled={backupPending} aria-busy={backupPending || undefined} onClick={createBackup}>{t("library:createBackup")}</Button>
+            <Button variant="primary" disabled={!chosenBackup || Boolean(backup.recovery) || backupPending} onClick={() => void restore()}>
               {t("library:restoreBackup")}
             </Button>
           </>
@@ -485,7 +535,7 @@ export function InstanceDetailPage({
         ) : null}
         {backup.recovery ? (
           <Notice tone="warning" live="off" actions={
-            <Button variant="secondary" onClick={recover} disabled={backup.busy}>
+            <Button variant="secondary" onClick={recover} disabled={backup.busy || backupPending}>
               {t(backup.recovery.kind === "packUpdate" ? "library:modpackUpdate.recover" : "library:backupRecover")}
             </Button>
           }>
