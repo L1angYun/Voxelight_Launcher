@@ -47,6 +47,7 @@
   "installVersionNotice": "別バージョンをインストールすると既存バージョンが置き換わる場合があります。必須の依存関係は別途解決されます。",
   "noResults": "リソースが見つかりませんでした",
   "noResultsDescription": "別のキーワードやコンテンツの種類をお試しください。",
+  "noResultsUnmatch": "すべてのバージョンとローダーを表示",
   "noResultsFor": "「{{query}}」に一致する結果はありません",
   "noResultsDescriptionQuery": "短いキーワードにするか、フィルターを解除してください。",
   "noDescription": "このプロジェクトの説明はありません。",

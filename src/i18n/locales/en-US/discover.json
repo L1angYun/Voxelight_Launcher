@@ -47,6 +47,7 @@
   "installVersionNotice": "Installing a different version may replace the installed version. Required dependencies are resolved separately.",
   "noResults": "No resources found",
   "noResultsDescription": "Try another keyword or content type.",
+  "noResultsUnmatch": "Show every version and loader",
   "noResultsFor": "No results for “{{query}}”",
   "noResultsDescriptionQuery": "Try a shorter name, or remove a filter.",
   "noDescription": "No description provided for this project.",

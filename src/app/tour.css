@@ -172,7 +172,9 @@
 
 .vx-oobe__grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  /* The trailing column holds the longer switches: it takes what they need to
+     stay on one line, the language list gives way. */
+  grid-template-columns: minmax(0, 1fr) fit-content(60%);
   gap: var(--space-3);
 }
 .vx-oobe__field {

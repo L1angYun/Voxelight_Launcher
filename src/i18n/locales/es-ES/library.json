@@ -229,6 +229,7 @@
     "createFolderSwitches":  "La carpeta de juego activa cambiará a {{name}} después de crear.",
     "createDropHere":  "Suelta un .mrpack o .zip aquí",
     "createChooseFile":  "Elegir archivo",
+    "createNoFile":  "Ningún archivo elegido",
     "createAdvanced":  "Avanzado",
     "createModpackNote":  "Los modpacks siempre crean una instancia nueva.",
     "channel":  "Tipo de versión",

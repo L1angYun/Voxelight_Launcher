@@ -47,6 +47,7 @@
   "installVersionNotice": "安裝其他版本可能會取代現有版本。必要的前置相依項目仍會分開解析。",
   "noResults": "找不到相關資源",
   "noResultsDescription": "請嘗試其他關鍵字或切換資源類型。",
+  "noResultsUnmatch": "顯示所有版本和載入器",
   "noResultsFor": "找不到「{{query}}」",
   "noResultsDescriptionQuery": "請嘗試更短的關鍵字，或移除一個篩選條件。",
   "noDescription": "此專案尚未提供描述。",

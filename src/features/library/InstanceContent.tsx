@@ -433,20 +433,22 @@ export function InstanceContent({
         {view === "files" && visible.length ? (
           <div className="vx-content-table vx-resource-list vx-arrive" role="table" aria-label={t("library:workspace.contentTable")}>
             <div className="vx-content-table__head vx-resource-list__header" role="row">
-              <label className="vx-content-check" role="columnheader" htmlFor={selectAllId}>
-                <input
-                  id={selectAllId}
-                  ref={(node) => {
-                    selectAllRef.current = node;
-                    if (node) node.indeterminate = someVisibleSelected && !allVisibleSelected;
-                  }}
-                  type="checkbox"
-                  checked={allVisibleSelected}
-                  disabled={Boolean(busy)}
-                  onChange={(event) => selectVisible(visible, event.target.checked)}
-                />
-                <span className="sr-only">{t("library:selectAllCount", { count: visible.length })}</span>
-              </label>
+              <div role="columnheader">
+                <label className="vx-content-check" htmlFor={selectAllId}>
+                  <input
+                    id={selectAllId}
+                    ref={(node) => {
+                      selectAllRef.current = node;
+                      if (node) node.indeterminate = someVisibleSelected && !allVisibleSelected;
+                    }}
+                    type="checkbox"
+                    checked={allVisibleSelected}
+                    disabled={Boolean(busy)}
+                    onChange={(event) => selectVisible(visible, event.target.checked)}
+                  />
+                  <span className="sr-only">{t("library:selectAllCount", { count: visible.length })}</span>
+                </label>
+              </div>
               <span role="columnheader">{t("library:workspace.nameColumn")}</span>
               <span role="columnheader" className="vx-content-version">{t("library:workspace.versionColumn")}</span>
               <span role="columnheader" className="vx-content-source">{t("library:workspace.sourceColumn")}</span>
@@ -457,15 +459,17 @@ export function InstanceContent({
               const label = displayName(file);
               return (
                 <div className="vx-content-row vx-resource-row vx-resource-file-row" role="row" key={workspaceFileKey(file)}>
-                  <label className="vx-content-check" role="cell">
-                    <input
-                      type="checkbox"
-                      aria-label={t("library:workspace.selectFile", { name: label })}
-                      checked={isSelected(file)}
-                      disabled={Boolean(busy)}
-                      onChange={(event) => selectFile(file, event.target.checked)}
-                    />
-                  </label>
+                  <div role="cell">
+                    <label className="vx-content-check">
+                      <input
+                        type="checkbox"
+                        aria-label={t("library:workspace.selectFile", { name: label })}
+                        checked={isSelected(file)}
+                        disabled={Boolean(busy)}
+                        onChange={(event) => selectFile(file, event.target.checked)}
+                      />
+                    </label>
+                  </div>
                   <div role="cell"><LocalFileName file={file} versionId={versionId} instanceId={instanceId} /></div>
                   <span role="cell" className="vx-content-version">{file.metadata?.version || "—"}</span>
                   <span role="cell" className="vx-content-source">{t("library:workspace.localSource")}</span>

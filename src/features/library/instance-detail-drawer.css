@@ -243,7 +243,10 @@
     opacity: 1;
     transform: none;
     will-change: auto;
-    transition: none;
+    transition: opacity var(--duration-normal) var(--ease-out);
+  }
+  @starting-style {
+    .vx-detail-drawer-layer[data-motion-tier="fade"][data-state="open"] > .vx-detail-drawer { opacity: 0; transform: none; }
   }
   .vx-detail-drawer-layer[data-motion-tier="fade"][data-state="closing"] > .vx-detail-drawer {
     opacity: 0;

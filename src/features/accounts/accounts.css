@@ -114,6 +114,7 @@
 .vx-account-row__warning > span {
   overflow: visible;
   line-height: var(--lh-caption);
+  white-space: normal;
   overflow-wrap: anywhere;
 }
 
@@ -350,11 +351,9 @@ p.vx-account-list__feedback {
 .vx-appearance-preview__source span {
   flex: 1 1 auto;
   min-width: 0;
-  overflow: hidden;
   color: var(--text-secondary);
   font: var(--type-meta);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  text-wrap: pretty;
 }
 
 .vx-appearance-lighting {

@@ -153,7 +153,7 @@
 .vx-select[data-compact] .vx-select__button { min-height: var(--row-sm); padding-block: 0; }
 .vx-select[data-compact] .vx-select__text { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); }
 .vx-select[data-compact] .vx-select__value { flex: 0 1 auto; min-width: 0; }
-.vx-select[data-compact] .vx-select__metadata { flex: 0 1 auto; min-width: 0; text-align: end; }
+.vx-select[data-compact] .vx-select__metadata { flex: none; max-inline-size: 50%; text-align: end; }
 }
 @layer overrides {
 @media (forced-colors: active) {

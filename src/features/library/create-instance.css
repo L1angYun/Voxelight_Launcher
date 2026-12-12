@@ -30,19 +30,17 @@
   flex: none;
   align-items: center;
   gap: var(--space-4);
-  block-size: var(--space-8);
-  padding: 0 var(--create-pad);
+  min-block-size: var(--space-8);
+  padding: var(--space-3) var(--create-pad) var(--space-2);
 }
 .vx-create-dialog .vx-dialog__header > div { min-width: 0; }
 .vx-create-dialog .vx-dialog__header h2 { font: var(--type-title); }
 .vx-create-dialog .vx-dialog__header p {
   max-inline-size: 100%;
   margin: 0;
-  overflow: hidden;
   color: var(--text-secondary);
   font: var(--type-body);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  text-wrap: pretty;
 }
 .vx-create-dialog .vx-dialog__header [data-dialog-close] { margin-block-start: 0; }
 

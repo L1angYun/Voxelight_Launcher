@@ -322,6 +322,7 @@
   padding-inline-end: calc(var(--space-7) + var(--space-8) + var(--space-7));
 }
 
+.vx-settings-section__actions:empty { display: none; }
 .vx-settings-section__actions {
   display: flex;
   flex-wrap: wrap;

@@ -39,7 +39,7 @@ export function AccountChip({ name, skinUrl, renewalNeeded, selected, onOpen }: 
       aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? id : undefined}
       onClick={() => { setUsed(true); setOpen(current => !current); }}>
       <span className="vx-topbar__avatar" aria-hidden="true">
-        {tier === "none" ? <PlayerAvatar size={ICON.lg} skinUrl={skinUrl} username={name} /> :
+        {tier === "none" ? <span><PlayerAvatar size={ICON.lg} skinUrl={skinUrl} username={name} /></span> :
           <AnimatePresence initial={false}>
             <motion.span key={name} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, transition: { duration: MOTION.duration.exit } }}
               transition={{ duration: MOTION.duration.content, ease: MOTION.ease }}>

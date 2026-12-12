@@ -12,9 +12,9 @@
     width: min(100vw, var(--content-max));
     --vx-library-strip-h: 40px; --vx-library-card-h: 172px; --vx-library-list-h: 64px;
     --vx-library-empty-h: 360px; --vx-library-folder-icon: 20px;
-    --vx-library-list-loader-w: 120px; --vx-library-list-version-w: 120px;
-    --vx-library-list-playtime-w: 100px; --vx-library-list-date-w: 140px;
-    --vx-library-list-status-w: 40px; --vx-library-select-w: var(--field-width-sm);
+    --vx-library-list-loader-w: 112px; --vx-library-list-version-w: 96px;
+    --vx-library-list-playtime-w: 96px; --vx-library-list-date-w: 120px;
+    --vx-library-list-status-w: 112px; --vx-library-select-w: var(--field-width-sm);
   }
 
   /* Rail */
@@ -170,7 +170,7 @@
   .vx-instance-card__name {
     grid-column: 2; grid-row: 1; display: -webkit-box; min-width: 0;
     padding-inline-end: var(--space-6); overflow: hidden; color: var(--text-primary);
-    font: var(--type-section); letter-spacing: 0; overflow-wrap: anywhere;
+    font: var(--type-section); letter-spacing: 0; overflow-wrap: anywhere; text-wrap: balance;
     -webkit-box-orient: vertical; -webkit-line-clamp: 2;
   }
   .vx-instance-card__versionline {
@@ -261,7 +261,7 @@
     font: var(--type-body-strong); text-overflow: ellipsis; white-space: nowrap;
   }
   .vx-instance-card--list .vx-instance-card__loader {
-    grid-column: 3; display: block; min-width: 0;
+    grid-column: 3; display: block; min-width: 0; max-inline-size: none;
     overflow: hidden; color: var(--text-secondary); font: var(--type-meta);
     text-overflow: ellipsis; white-space: nowrap;
   }
@@ -282,9 +282,9 @@
     text-overflow: ellipsis; white-space: nowrap;
   }
   .vx-instance-card--list .vx-instance-card__status-cell {
-    grid-column: 7; grid-row: 1; display: grid; place-items: center; min-width: 0;
+    grid-column: 7; grid-row: 1; display: grid; place-items: center end; min-width: 0;
   }
-  .vx-instance-card--list .vx-instance-card__status-label,
+  .vx-instance-card--list .vx-instance-card__status { max-inline-size: 100%; }
   .vx-instance-card--list .vx-instance-card__elapsed { display: none; }
   .vx-instance-card--list .vx-instance-card__actions--list { grid-column: 8; grid-row: 1; justify-self: end; }
   .vx-instance-card--list .vx-instance-card__more {
@@ -349,6 +349,7 @@
       --vx-library-select-w: 140px;
       --vx-library-list-playtime-w: calc(var(--space-8) + var(--space-4));
       --vx-library-list-date-w: 0px;
+      --vx-library-list-status-w: var(--space-6);
     }
     .vx-library-toolbar .vx-page-toolbar__search { flex-basis: 240px; }
     .vx-instance-card--list {
@@ -361,6 +362,8 @@
     .vx-instance-card--list .vx-instance-card__select { grid-column: 1 / 6; grid-template-columns: subgrid; }
     .vx-instance-card--list .vx-instance-card__date { display: none; }
     .vx-instance-card--list .vx-instance-card__status-cell { grid-column: 6; }
+    /* No room for the words here: the mark keeps its shape and its tooltip. */
+    .vx-instance-card--list .vx-instance-card__status-label { display: none; }
     .vx-instance-card--list .vx-instance-card__actions--list { grid-column: 7; }
     .vx-instance-card--list .vx-instance-card__more { grid-column: 8; }
   }

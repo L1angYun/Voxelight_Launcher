@@ -236,10 +236,10 @@
    controls, so they refract the dock's frost. Outside full glass a control
    nested in the backdrop-filtered dock can only sample the dock's flat fill,
    which turned the picker, the folder and the account row into grey slabs in
-   the light theme; there they keep their light fill, rim and glint and leave
-   the dock as their backdrop. */
-[data-theme="light"] .vx-glass-provider:not([data-glass-mode="full"]) .vx-home__dock :is(.vx-home__picker-glass, .vx-home__folder, .vx-home__account-glass),
-[data-theme="light"] .vx-glass-provider:not([data-glass-mode="full"]) .vx-home__dock :is(.vx-home__picker-glass, .vx-home__folder, .vx-home__account-glass) > .vx-glass-surface__optic {
+   the light theme and costs a blur for nothing in the dark one; there they
+   keep their own fill, rim and glint and leave the dock as their backdrop. */
+.vx-glass-provider:not([data-glass-mode="full"]) .vx-home__dock :is(.vx-home__picker-glass, .vx-home__folder, .vx-home__account-glass, .vx-launch-console__launch),
+.vx-glass-provider:not([data-glass-mode="full"]) .vx-home__dock :is(.vx-home__picker-glass, .vx-home__folder, .vx-home__account-glass, .vx-launch-console__launch) > .vx-glass-surface__optic {
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
@@ -359,11 +359,10 @@
   transition: opacity var(--duration-fast) var(--ease-out);
 }
 .vx-launch-console__fill[data-visible="false"] { opacity: 0; }
-/* Inside the fill the lattice is a field, never a line: fine square dots over
-   the capsule's whole height, lit up to the frontier, with a slow light that
-   sweeps through them while the download runs. Fill, bloom, dot and sweep
-   together stay under about 73% accent, so the stage and percent labels keep
-   4.5:1 wherever the light passes. */
+/* Inside the fill the lattice is a field, never a line: fine square dots along
+   the capsule's upper and lower rim, lit up to the frontier, with a slow light
+   that sweeps through them while the download runs. The band behind the stage
+   and percent labels carries the smooth fill alone. */
 .vx-launch-console__field {
   position: absolute;
   inset: 0;
@@ -375,10 +374,12 @@
     var(--accent-soft);
   -webkit-mask:
     var(--lattice-tile-fine) 0 0 / var(--lattice-pitch-fine-snap) var(--lattice-pitch-fine-snap) repeat,
+    linear-gradient(to bottom, #000, transparent 30%, transparent 70%, #000),
     linear-gradient(90deg, #000 calc(var(--launch-fill) * 100% - min(var(--space-7), var(--launch-fill) * 50%)), transparent calc(var(--launch-fill) * 100%));
   -webkit-mask-composite: source-in;
   mask:
     var(--lattice-tile-fine) 0 0 / var(--lattice-pitch-fine-snap) var(--lattice-pitch-fine-snap) repeat,
+    linear-gradient(to bottom, #000, transparent 30%, transparent 70%, #000),
     linear-gradient(90deg, #000 calc(var(--launch-fill) * 100% - min(var(--space-7), var(--launch-fill) * 50%)), transparent calc(var(--launch-fill) * 100%));
   mask-composite: intersect;
   pointer-events: none;
@@ -621,11 +622,10 @@
   transform: translate(-50%, -84%);
 }
 .vx-home__character-panel[data-character-reveal="on"] { opacity: 0; }
-.vx-home__character-panel[data-character-reveal="on"]:has(.vx-character-canvas[data-character-state="ready"]) {
+.vx-home__character-panel[data-character-reveal="on"]:has(.vx-character-canvas:is([data-character-state="ready"], [data-character-state="error"])) {
   opacity: 1;
   transition: opacity var(--duration-slow) var(--ease-out);
 }
-.vx-home__character-panel[data-character-reveal="on"]:has(.vx-character-canvas[data-character-state="error"]) { opacity: 1; transition: none; }
 .vx-home__character { position: relative; z-index: 1; width: 100%; height: 100%; }
 .vx-home__character .vx-character-canvas__mount { height: 100%; }
 .vx-home__character-orbit { position: absolute; inset: 0; z-index: 0; pointer-events: none; }

@@ -943,7 +943,7 @@ export function LibraryPage({
         name: instance.name,
         icon: <InstanceIcon instance={instance} />,
         values: {
-          version: `${baseGameVersion(instance)} ${loaderText(instance, t)}`,
+          version: baseGameVersion(instance),
           loader: loaderText(instance, t),
           playtime: formatPlaytime(instance.totalPlayTime, t),
           lastPlayed: instance.lastPlayed

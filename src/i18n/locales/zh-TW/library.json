@@ -227,6 +227,7 @@
     "createFolderSwitches":  "建立後會切換到遊戲資料夾 {{name}}。",
     "createDropHere":  "將 .mrpack 或 .zip 拖到此處",
     "createChooseFile":  "選擇檔案",
+    "createNoFile":  "尚未選擇檔案",
     "createAdvanced":  "進階",
     "createModpackNote":  "整合包一律建立為新實例。",
     "channel":  "版本類型",

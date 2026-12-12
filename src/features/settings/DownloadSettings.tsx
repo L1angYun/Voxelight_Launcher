@@ -67,6 +67,7 @@ export function DownloadSettings({ savedConfig, ...props }: SettingsSectionProps
             <ExternalLink url="https://bmclapi2.bangbang93.com/">{t("settings:downloadSource.mirrorLink")}</ExternalLink>
           </p>
         ) : null}
+        <p className="vx-settings-explanation">{t("settings:downloadSource.scopeNotice")}</p>
         <div className="vx-settings-fields">
           <label data-settings-target="downloads-concurrency">
             {t("settings:fields.downloadConcurrency")}
@@ -79,7 +80,6 @@ export function DownloadSettings({ savedConfig, ...props }: SettingsSectionProps
             <SettingsFieldError target="downloads-limit" />
           </label>
         </div>
-        <p className="vx-settings-explanation">{t("settings:downloadSource.scopeNotice")}</p>
       </section>
       <ProxySettings {...props} savedConfig={savedConfig} />
     </div>

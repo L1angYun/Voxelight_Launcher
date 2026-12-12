@@ -239,6 +239,7 @@
     "createFolderSwitches":  "После создания активной станет папка игры {{name}}.",
     "createDropHere":  "Перетащите сюда файл .mrpack или .zip",
     "createChooseFile":  "Выбрать файл",
+    "createNoFile":  "Файл не выбран",
     "createAdvanced":  "Дополнительно",
     "createModpackNote":  "Сборки всегда создаются как новый экземпляр.",
     "channel":  "Тип версии",

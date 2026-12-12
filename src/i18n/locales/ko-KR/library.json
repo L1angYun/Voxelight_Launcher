@@ -227,6 +227,7 @@
     "createFolderSwitches":  "생성 후 게임 폴더 {{name}}(으)로 전환됩니다.",
     "createDropHere":  ".mrpack 또는 .zip 파일을 여기에 놓으세요",
     "createChooseFile":  "파일 선택",
+    "createNoFile":  "선택한 파일 없음",
     "createAdvanced":  "고급",
     "createModpackNote":  "모드팩은 항상 새 인스턴스로 생성됩니다.",
     "channel":  "버전 유형",

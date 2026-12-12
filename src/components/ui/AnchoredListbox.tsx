@@ -288,6 +288,21 @@ export function AnchoredListbox({ value, onChange, onOpenChange, options, disabl
       window.removeEventListener("scroll", predict, { capture: true });
     };
   }, [predictSide]);
+  // A label around a native select only focuses it. The browser clicks this
+  // button instead, so reading a hint inside the label would open the list.
+  useEffect(() => {
+    const trigger = triggerRef.current;
+    const host = trigger?.closest("label");
+    if (!trigger || !host) return;
+    const focusOnly = (event: MouseEvent) => {
+      const target = event.target instanceof Element ? event.target : null;
+      if (!target || trigger.contains(target) || target.closest("a, button, input")) return;
+      event.preventDefault();
+      if (!target.closest('[role="listbox"]') && !trigger.disabled) trigger.focus();
+    };
+    host.addEventListener("click", focusOnly);
+    return () => host.removeEventListener("click", focusOnly);
+  }, []);
   useLayoutEffect(() => {
     if (open) notifyOpen(true);
     else search.current = { value: "", time: -Infinity };

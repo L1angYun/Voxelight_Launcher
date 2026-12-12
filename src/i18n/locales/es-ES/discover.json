@@ -47,6 +47,7 @@
   "installVersionNotice": "Instalar otra versión puede reemplazar la instalada. Las dependencias obligatorias se resuelven por separado.",
   "noResults": "No se encontraron recursos",
   "noResultsDescription": "Prueba con otra palabra clave o tipo de contenido.",
+  "noResultsUnmatch": "Mostrar todas las versiones y cargadores",
   "noResultsFor": "No hay resultados para «{{query}}»",
   "noResultsDescriptionQuery": "Prueba un nombre más corto o quita un filtro.",
   "noDescription": "Este proyecto no tiene descripción.",

@@ -43,6 +43,17 @@ async function render({ choices = options, disabled = false, dialog = false, mat
     : createElement("div", { style: { overflow: "hidden", transform: "translateX(0)" } }, control))));
 }
 
+it("a surrounding label focuses the select without opening it, as a native one does", async () => {
+  await render();
+  await act(async () => root.render(createElement("label", null, createElement("span", { id: "hint" }, "Used for game files"),
+    createElement(MotionConfig, { skipAnimations: true }, createElement(Select, { "aria-label": "Source", value: "official", options, onChange })))));
+  await act(async () => document.getElementById("hint")!.click());
+  expect(document.activeElement).toBe(trigger());
+  expect(trigger().getAttribute("aria-expanded")).toBe("false");
+  await act(async () => trigger().click());
+  expect(trigger().getAttribute("aria-expanded")).toBe("true");
+});
+
 beforeEach(() => {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   anchor.y = 600;

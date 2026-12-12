@@ -565,7 +565,7 @@ export function CreateInstanceDialog({
     </>
   ) : mode === "import" ? (
     <>
-      <span>{packFile || t("library:createChooseFile")}</span>
+      <span>{packFile || t("library:createNoFile")}</span>
       {folderChanges ? <span>{t("library:createFolderSwitches", { name: targetFolderChoice.label })}</span> : null}
     </>
   ) : (

@@ -97,6 +97,14 @@
    header actions and of the Home dock and hotbar, with the window edge inset
    by the same space as the dialog host always used. */
 .vx-toast-host { position: fixed; z-index: var(--z-toast); top: auto; right: var(--space-5); bottom: var(--space-5); max-width: calc(100vw - var(--space-7)); pointer-events: none; }
+/* In a narrower window Home's hotbar moves towards this corner: there the host
+   stands above it, and glides back down when Home leaves. */
+.vx-toast-host { transition: translate var(--duration-normal) var(--ease-out); }
+@media (max-width: 1439px) {
+  :root:has(.vx-page-stage:not([data-exiting="true"]) .vx-home-hotbar[data-visible="true"]) .vx-toast-root > .vx-toast-host {
+    translate: 0 calc(-1 * (var(--space-8) + var(--space-3)));
+  }
+}
 .vx-toast-host .vx-toast { pointer-events: auto; }
 /* Keep a departing toast at the host corner while a replacement enters. */
 .vx-toast-host > .vx-toast[data-present="false"] {
@@ -187,7 +195,9 @@
          of showing through it, by their scroll position, not by a timer. */
       & .vx-command-palette__group { background: transparent; }
       @supports (animation-timeline: view()) {
-        & .vx-command-palette__item {
+        /* Only the grouped list has headers to slide under. A filtered list
+           starts at the very top, where this timeline already reads "gone". */
+        & .vx-command-palette__group-items .vx-command-palette__item {
           animation: vx-palette-row-under linear both;
           animation-timeline: view(block var(--lh-title) 0px);
           animation-range: exit 0% exit 50%;

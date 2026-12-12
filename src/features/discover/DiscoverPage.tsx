@@ -291,11 +291,6 @@ export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, 
       {boundBanner}
       <PageToolbar className="vx-discover-toolbar" search={searchField}
         filters={<Select className="vx-discover-sort" aria-label={t("discover:sortLabel")} value={sort} onChange={(value) => setSort(value as DiscoverSort)} options={sortOptions} />} />
-      {error ? <ErrorBanner className="vx-discover-error" message={errorText(error, t)}
-        actions={<>
-          <Button size="sm" onClick={() => setSearch(search)} disabled={loading}>{t("common:actions.retry")}</Button>
-          {onOpenSettings ? <Button size="sm" variant="ghost" onClick={onOpenSettings}>{t("discover:openProxySettings")}</Button> : null}
-        </>} /> : null}
       <Workspace className="vx-discover-workspace">
         <Rail className="vx-discover-rail" label={t("discover:railLabel")}>
           <section className="vx-discover-rail-block">
@@ -354,6 +349,11 @@ export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, 
         <section ref={resultsRef} className="vx-discover-results" id="discover-results" role="tabpanel" aria-labelledby={"discover-type-" + resourceType}>
           <SectionHeading className="vx-discover-heading" as="h2" title={t("discover:type." + resourceType)}
             count={countText || undefined} actions={headingActions} />
+          {error ? <ErrorBanner className="vx-discover-error" message={errorText(error, t)}
+            actions={<>
+              <Button size="sm" onClick={() => setSearch(search)} disabled={loading}>{t("common:actions.retry")}</Button>
+              {onOpenSettings ? <Button size="sm" variant="ghost" onClick={onOpenSettings}>{t("discover:openProxySettings")}</Button> : null}
+            </>} /> : null}
           {error && resources.length ? <p className="vx-discover-earlier" role="status">{t("discover:results.earlier")}</p> : null}
           <LoadingStatus active={loading} visuallyHidden>{t("common:status.loading")}</LoadingStatus>
           {vanillaEmpty ? <EmptyState graphic="blueprint" title={t("discover:vanillaEmpty.title")}
@@ -365,7 +365,11 @@ export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, 
             title={trimmedQuery ? t("discover:noResultsFor", { query: trimmedQuery }) : t("discover:noResults")}
             description={trimmedQuery ? t("discover:noResultsDescriptionQuery") : t("discover:noResultsDescription")}
             action={<div className="vx-action-row">
-              <Button variant="secondary" size="sm" onClick={() => { setQuery(""); setSearch(""); clearFilters(); }}>{t("discover:clearFilters")}</Button>
+              {trimmedQuery || gameVersion || loader
+                ? <Button variant="secondary" size="sm" onClick={() => { setQuery(""); setSearch(""); clearFilters(); }}>{t("discover:clearFilters")}</Button>
+                : matchInstance && !boundInstance
+                  ? <Button variant="secondary" size="sm" onClick={() => setMatchInstance(false)}>{t("discover:noResultsUnmatch")}</Button>
+                  : null}
               {onOpenSettings ? <Button variant="ghost" size="sm" onClick={onOpenSettings}>{t("discover:openDownloadSettings")}</Button> : null}
             </div>} /> : null}
           {/* The skeleton shares the list's grid cell and top edge; when the rows

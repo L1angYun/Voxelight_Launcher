@@ -47,6 +47,7 @@
   "installVersionNotice": "安装其他版本可能替换已有版本。必需的前置依赖仍会单独解析。",
   "noResults": "没有找到相关资源",
   "noResultsDescription": "尝试其他关键词或切换资源类型。",
+  "noResultsUnmatch": "显示所有版本和加载器",
   "noResultsFor": "没有找到“{{query}}”",
   "noResultsDescriptionQuery": "尝试更短的关键词，或移除一个筛选条件。",
   "noDescription": "此项目暂未提供描述。",

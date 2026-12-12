@@ -154,6 +154,11 @@
 }
 .vx-discover-types > button { min-height: var(--row-md); justify-content: flex-start; padding-inline: var(--space-3); }
 .vx-discover-types .vx-selection__label { flex: 1 1 auto; justify-content: flex-start; }
+/* In a short window the types give up their slack, so the filters' heading and
+   first field show that the rail goes on below. */
+@media (max-height: 800px) {
+  .vx-discover-types > button { min-height: var(--row-sm); }
+}
 /* The count is part of the option's one line: it sits at the end of the label
    instead of stacking under it inside the selection text's inline grid. */
 .vx-discover-types .vx-selection__text {
@@ -210,7 +215,8 @@
   font: var(--type-meta);
 }
 .vx-discover-filter .vx-select { inline-size: 100%; }
-.vx-discover-filter .vx-select__button:disabled { opacity: 1; color: var(--text-disabled); cursor: not-allowed; }
+/* Locked to the instance, the value is still what the results are filtered by. */
+.vx-discover-filter .vx-select__button:disabled { opacity: 1; color: var(--text-secondary); cursor: not-allowed; }
 
 /* Results: a 4 px gutter keeps the row's LatticeFrame inside the workspace;
    the heading and rows take 12 px inside it so their text keeps the old 16 px
