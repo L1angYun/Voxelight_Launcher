@@ -410,6 +410,9 @@ pub struct Persisted {
     pub accounts: Vec<Account>,
     #[serde(skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub pending_credential_removals: std::collections::BTreeSet<String>,
+    /// Folders of saved keys that a committed factory reset still has to delete.
+    #[serde(skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub discarded_secret_folders: std::collections::BTreeSet<String>,
     pub instances: Vec<Instance>,
     /// SHA-256 of version profiles Voxelight wrote itself, keyed by the
     /// canonical path of the profile file. A matching hash means the launch
@@ -433,6 +436,7 @@ impl Default for Persisted {
             config: Config::default(),
             accounts: Vec::new(),
             pending_credential_removals: Default::default(),
+            discarded_secret_folders: Default::default(),
             instances: Vec::new(),
             owned_profiles: Default::default(),
             update_highest_seen: None,

@@ -379,6 +379,7 @@
     "apiKey": "Lumen API 키",
     "apiKeyPlaceholder": "본인의 API 키 입력(로컬 루프백 엔드포인트에서는 선택)",
     "apiKeyHint": "현재 Windows 사용자용 Windows DPAPI로 암호화되며 프리셋 내보내기에 포함되지 않습니다.",
+    "apiKeyElsewhere": "저장된 키는 {{endpoint}} 전용이며 다른 주소로 전송되지 않습니다. 위 서비스의 키를 입력하세요.",
     "permission": "도구 권한",
     "permissions": {
       "readOnly": "읽기 전용",

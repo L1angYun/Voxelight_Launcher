@@ -382,6 +382,7 @@
     "apiKey": "Clave de API de Lumen",
     "apiKeyPlaceholder": "Introduce tu propia clave de API (opcional para servidores locales en loopback)",
     "apiKeyHint": "Cifrada con Windows DPAPI para tu usuario de Windows y nunca incluida al exportar preajustes.",
+    "apiKeyElsewhere": "La clave guardada es de {{endpoint}} y no se envía a ninguna otra dirección. Introduce la clave del servicio indicado arriba.",
     "permission": "Permisos de herramientas",
     "permissions": {
       "readOnly": "Solo lectura",

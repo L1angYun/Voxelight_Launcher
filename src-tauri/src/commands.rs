@@ -391,6 +391,7 @@ fn save_approved_config_with_scope(state: &LauncherState, mut config: Config, ap
     config.assistant_base_url = config.assistant_base_url.trim().to_owned();
     config.assistant_model = config.assistant_model.trim().to_owned();
     crate::assistant::validate_config(&config)?;
+    let mut replaced = None;
     let saved = state.update(|data| {
         if let Some(approved) = approved_against {
             let approval_current = if preserve_appearance {
@@ -428,11 +429,16 @@ fn save_approved_config_with_scope(state: &LauncherState, mut config: Config, ap
         {
             return Err(crate::network::Error::TlsInheritance.code().to_owned());
         }
-        crate::network::forget_abandoned_credentials(&state.data_dir, &data.config, &config)
-            .map_err(|error| error.code().to_owned())?;
-        data.config = config.clone();
+        replaced = Some(std::mem::replace(&mut data.config, config.clone()));
         Ok(config)
     })?;
+    // Only once the new address is saved: a failed save keeps the old one in
+    // use, and it needs its password.
+    if let Some(previous) = replaced {
+        if crate::network::forget_abandoned_credentials(&state.data_dir, &previous, &saved).is_err() {
+            eprintln!("[voxelight/network] the credentials of the previous proxy address could not be deleted");
+        }
+    }
     // Game-setting saves own operation; publish rate only from durable state.
     state.control.set_limit(saved.download_limit_kib);
     state.control.set_concurrency(saved.download_concurrency);
@@ -2832,12 +2838,17 @@ fn copy_world_atomically(source: &Path, target: &Path, name: &std::ffi::OsStr) -
 
 #[tauri::command]
 pub fn add_offline_account(state: Shared<'_>, username: String) -> Result<Vec<Account>, String> {
+    add_offline_account_inner(&state, &username)
+}
+
+fn add_offline_account_inner(state: &LauncherState, username: &str) -> Result<Vec<Account>, String> {
     let username = username.trim().to_owned();
     if !valid_username(&username) {
         return Err("玩家名需为 3–16 位英文字母、数字或下划线".into());
     }
     state.update(|data| {
-        if data.accounts.iter().any(|a| a.username == username) {
+        // An online account may have the same player name; its UUID is another one.
+        if data.accounts.iter().any(|a| a.account_type == "offline" && a.username == username) {
             return Err("此离线账号已存在".into());
         }
         data.accounts.push(Account {
@@ -3022,22 +3033,12 @@ pub(crate) async fn reset_launcher_state_inner(
     if servers.any_running() {
         return Err(crate::errors::RESET_SERVER_RUNNING.into());
     }
-    let snapshot = state.snapshot()?;
-    let shared_for_clear = state.clone();
-    let old_game_dir = snapshot.config.game_directory.clone();
-    let cleared = tokio::task::spawn_blocking(move || {
-        let game_root = crate::processes::configured_game_root(Path::new(&old_game_dir)).ok();
-        let stores = crate::parts::startup_stores(&shared_for_clear.data_dir, game_root.as_deref());
-        shared_for_clear.control.clear_all_history(&stores)
-    })
-    .await
-    .map_err(|error| error.to_string())?;
-    // `clear_all_history` refuses on paused tasks too. The generic download
-    // message is not shown by the reset dialog, so name the actual condition.
-    if matches!(&cleared, Err(error) if error == crate::downloads::BUSY) {
+    // Paused tasks count too. The history itself goes after the commit: a
+    // reset that cannot finish must not take anything with it.
+    if state.control.has_unfinished() {
         return Err(crate::errors::RESET_DOWNLOADS_ACTIVE.into());
     }
-    cleared?;
+    let old_game_dir = state.snapshot()?.config.game_directory;
 
     mcp.stop();
 
@@ -3045,25 +3046,28 @@ pub(crate) async fn reset_launcher_state_inner(
     // the accounts read here are exactly the ones the commit clears.
     //
     // 1. Every secret that is not an account token (the CurseForge and Lumen
-    //    keys, proxy credentials of any endpoint, leftovers) is erased before
-    //    the commit. A file that cannot be deleted aborts the reset with the
-    //    old state intact, so a retry still sees everything it has to erase.
-    // 2. The commit clears the accounts and queues every account id in
-    //    `pending_credential_removals` in the same durable revision.
-    // 3. The tokens are deleted after the commit. One that cannot be deleted,
-    //    or a crash at this point, leaves only queued ids, which startup
-    //    recovery finishes. Nothing else can be left behind.
+    //    keys, proxy credentials of any endpoint, leftovers) is moved aside. A
+    //    file that cannot be moved aborts the reset with everything put back.
+    // 2. The commit clears the accounts and, in the same durable revision,
+    //    queues every account id in `pending_credential_removals` and the
+    //    folder of step 1 in `discarded_secret_folders`. A failed commit puts
+    //    the files back; so does startup recovery when the folder is not queued.
+    // 3. The folder and the tokens are deleted after the commit. What cannot be
+    //    deleted, or a crash at this point, leaves only queued entries, which
+    //    startup recovery finishes. Nothing else can be left behind.
     let fresh = Config::default();
     let data_dir = state.data_dir.clone();
     let mut committed = None;
+    let mut discarded = None;
     let result = auth.reset_all_credentials(|| {
         let live = state.snapshot()?;
         let mut account_ids: std::collections::BTreeSet<String> =
             live.accounts.iter().map(|account| account.id.clone()).collect();
         account_ids.extend(live.pending_credential_removals.iter().cloned());
-        erase_secrets_except_account_tokens(&data_dir, &account_ids)?;
+        let aside = set_service_secrets_aside(&data_dir, &account_ids)?;
         let pending = account_ids.clone();
         let saved = state.update(|data| {
+            data.discarded_secret_folders.extend(aside.iter().map(crate::secrets::SetAside::name));
             data.config = fresh.clone();
             data.accounts.clear();
             data.instances.clear();
@@ -3071,7 +3075,17 @@ pub(crate) async fn reset_launcher_state_inner(
             data.update_highest_seen = None;
             data.update_highest_seen_beta = None;
             Ok(data.config.clone())
-        })?;
+        });
+        let saved = match saved {
+            Ok(saved) => saved,
+            Err(error) => {
+                if let Some(aside) = &aside {
+                    aside.restore();
+                }
+                return Err(error);
+            }
+        };
+        discarded = aside.filter(crate::secrets::SetAside::discard).map(|aside| aside.name());
         committed = Some(saved.clone());
         Ok((saved, account_ids))
     });
@@ -3080,6 +3094,24 @@ pub(crate) async fn reset_launcher_state_inner(
     };
     state.control.set_limit(saved.download_limit_kib);
     state.control.set_concurrency(saved.download_concurrency);
+    if let Some(name) = discarded {
+        // A failure only leaves the name of a folder that no longer exists.
+        let _ = state.update(|data| {
+            data.discarded_secret_folders.remove(&name);
+            Ok(())
+        });
+    }
+    let shared_for_clear = state.clone();
+    let cleared = tokio::task::spawn_blocking(move || {
+        let game_root = crate::processes::configured_game_root(Path::new(&old_game_dir)).ok();
+        let stores = crate::parts::startup_stores(&shared_for_clear.data_dir, game_root.as_deref());
+        shared_for_clear.control.clear_all_history(&stores)
+    })
+    .await;
+    if !matches!(cleared, Ok(Ok(_))) {
+        // The reset stands; the tasks stay listed, where the user can clear them.
+        eprintln!("[voxelight/reset] the download history could not be cleared");
+    }
     // Clears the queued ids once their tokens are gone, and retries a token
     // the transaction could not delete.
     let recovered = auth.recover_credential_removals(state);
@@ -3095,46 +3127,20 @@ pub(crate) async fn reset_launcher_state_inner(
     Ok(saved)
 }
 
-/// Erases every file in the secrets folder except the tokens of
-/// `account_ids`, which the reset deletes after its commit. Every file is
-/// tried; a file that cannot be deleted fails the reset before it commits.
-fn erase_secrets_except_account_tokens(
+/// Moves every file of the secrets folder aside except the tokens of
+/// `account_ids`, which the reset deletes after its commit. One file that
+/// cannot be moved puts the others back and fails the reset.
+fn set_service_secrets_aside(
     data_dir: &Path,
     account_ids: &std::collections::BTreeSet<String>,
-) -> Result<(), String> {
-    let locked = |what: &str| format!("{}：{what}", crate::errors::RESET_SECRETS_LOCKED);
-    let tokens: std::collections::HashSet<std::ffi::OsString> = account_ids
+) -> Result<Option<crate::secrets::SetAside>, String> {
+    let tokens = account_ids
         .iter()
         .map(|id| crate::secrets::file_name(&format!("account:{id}")).into())
         .collect();
-    let entries = match std::fs::read_dir(data_dir.join("secrets")) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(_) => return Err(locked("无法读取加密凭据目录")),
-    };
-    let mut failed = false;
-    for entry in entries {
-        let Ok(entry) = entry else {
-            failed = true;
-            continue;
-        };
-        if tokens.contains(&entry.file_name()) {
-            continue;
-        }
-        let path = entry.path();
-        let removed = match entry.file_type() {
-            Ok(kind) if kind.is_dir() => std::fs::remove_dir_all(&path),
-            Ok(kind) if kind.is_symlink() => {
-                std::fs::remove_file(&path).or_else(|_| std::fs::remove_dir(&path))
-            }
-            _ => std::fs::remove_file(&path),
-        };
-        failed |= removed.is_err_and(|error| error.kind() != std::io::ErrorKind::NotFound);
-    }
-    if failed {
-        return Err(locked("部分加密凭据文件无法删除"));
-    }
-    Ok(())
+    crate::secrets::SetAside::take(data_dir, &tokens).map_err(|_| {
+        format!("{}：部分加密凭据文件无法删除", crate::errors::RESET_SECRETS_LOCKED)
+    })
 }
 
 #[tauri::command]
@@ -3958,17 +3964,112 @@ mod tests {
                 "account tokens are only deleted after the commit"
             );
             assert!(curseforge.is_file(), "the locked key is still there");
-            // Secret files are visited in name order, so check keys on both
-            // sides of the locked one: erasing must not stop at the first failure.
-            for key in service_secret_keys() {
-                if fixture.secret_path(&key) != curseforge {
-                    assert!(!fixture.secret_path(&key).exists(), "every other key was still tried: {key}");
-                }
-            }
             drop(locked);
+            let store = crate::secrets::SecretStore::new(fixture.state.data_dir.clone());
+            for key in service_secret_keys() {
+                assert!(store.get(&key).unwrap().is_some(), "a reset that did not happen deletes nothing: {key}");
+            }
+            assert_eq!(reset_folders(&fixture), 0);
             fixture.reset().await.unwrap();
             assert!(!fixture.state.data_dir.join("secrets").exists(), "a retry finishes");
         });
+    }
+
+    #[test]
+    fn an_offline_account_may_share_its_name_with_an_online_one() {
+        let fixture = ResetFixture::new();
+        fixture.auth.sign_in_fixture(&fixture.state, "microsoft-same-name").unwrap();
+        let accounts = add_offline_account_inner(&fixture.state, "FixturePlayer").unwrap();
+        assert_eq!(accounts.len(), 2);
+        assert!(add_offline_account_inner(&fixture.state, "FixturePlayer").is_err(), "a second offline one may not");
+    }
+
+    fn reset_folders(fixture: &ResetFixture) -> usize {
+        std::fs::read_dir(&fixture.state.data_dir)
+            .unwrap()
+            .flatten()
+            .filter(|entry| entry.file_name().to_string_lossy().starts_with("secrets-reset-"))
+            .count()
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_reset_whose_commit_fails_gives_every_key_back() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(async {
+            let fixture = ResetFixture::new();
+            save_every_secret(&fixture);
+            // Another program replaced the state file, so the commit is refused.
+            let file = fixture.state.data_dir.join("state.json");
+            let original = std::fs::read(&file).unwrap();
+            let mut raw: serde_json::Value = serde_json::from_slice(&original).unwrap();
+            raw["writeGeneration"] = serde_json::json!(raw["writeGeneration"].as_u64().unwrap() + 1);
+            std::fs::write(&file, serde_json::to_vec(&raw).unwrap()).unwrap();
+            assert!(
+                reset_launcher_state_inner(&fixture.state, &fixture.auth, &fixture.servers, &fixture.mcp)
+                    .await
+                    .is_err()
+            );
+            let store = crate::secrets::SecretStore::new(fixture.state.data_dir.clone());
+            for key in service_secret_keys() {
+                assert!(store.get(&key).unwrap().is_some(), "{key} is still saved");
+            }
+            assert!(store.get("account:microsoft-reset-a").unwrap().is_some());
+            assert_eq!(reset_folders(&fixture), 0);
+            std::fs::write(&file, original).unwrap();
+        });
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn startup_recovery_tells_a_committed_reset_from_an_interrupted_one() {
+        let fixture = ResetFixture::new();
+        save_every_secret(&fixture);
+        let data_dir = &fixture.state.data_dir;
+        let store = crate::secrets::SecretStore::new(data_dir.clone());
+        let keys = service_secret_keys();
+
+        // Stopped before the commit: the state does not know the folder.
+        crate::secrets::SetAside::take(data_dir, &Default::default()).unwrap().unwrap();
+        assert!(keys.iter().all(|key| store.get(key).unwrap().is_none()));
+        assert!(crate::secrets::recover(data_dir, &Default::default()).is_empty());
+        assert!(keys.iter().all(|key| store.get(key).unwrap().is_some()), "the keys are back");
+        let unfinished = std::fs::read_dir(data_dir.join("secrets"))
+            .unwrap()
+            .flatten()
+            .filter(|entry| entry.path().extension().is_some_and(|extension| extension == "tmp"))
+            .count();
+        assert_eq!(unfinished, 0, "the staging file of an interrupted save is gone");
+
+        // Stopped after the commit, which queued the folder.
+        let aside = crate::secrets::SetAside::take(data_dir, &Default::default()).unwrap().unwrap();
+        let queued = std::collections::BTreeSet::from([aside.name()]);
+        store.set(&keys[2], "saved after the reset").unwrap();
+        assert_eq!(crate::secrets::recover(data_dir, &queued), vec![aside.name()]);
+        assert_eq!(reset_folders(&fixture), 0);
+        assert!(store.get(&keys[0]).unwrap().is_none(), "the old keys are deleted");
+        assert_eq!(store.get(&keys[2]).unwrap().as_deref(), Some("saved after the reset"));
+    }
+
+    #[test]
+    fn a_failed_settings_save_keeps_the_credentials_of_the_proxy_still_in_use() {
+        let fixture = ResetFixture::new();
+        save_every_secret(&fixture);
+        let state = &fixture.state;
+        let proxy = || crate::secrets::load_service_secret(&state.data_dir, PROXY_KEY).unwrap();
+        let mut next = state.snapshot().unwrap().config;
+        next.proxy_host = "moved.example.invalid".into();
+
+        let file = state.data_dir.join("state.json");
+        let original = std::fs::read(&file).unwrap();
+        let mut raw: serde_json::Value = serde_json::from_slice(&original).unwrap();
+        raw["writeGeneration"] = serde_json::json!(raw["writeGeneration"].as_u64().unwrap() + 1);
+        std::fs::write(&file, serde_json::to_vec(&raw).unwrap()).unwrap();
+        assert!(save_config_inner(state, next.clone()).is_err());
+        assert!(proxy().is_some(), "the old address is still the saved one");
+        std::fs::write(&file, original).unwrap();
+        save_config_inner(state, next).unwrap();
+        assert!(proxy().is_none(), "a saved change drops the abandoned credentials");
     }
 
     #[cfg(windows)]

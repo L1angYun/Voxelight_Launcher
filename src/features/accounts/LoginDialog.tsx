@@ -22,6 +22,7 @@ import { accountErrorText } from "./utils";
 type LoginTab = "microsoft" | "offline" | "authlib";
 interface ActiveLogin {
   controller: AbortController;
+  /** What cancels this attempt natively: its session, or the attempt itself while its first request runs. */
   sessionId?: string;
 }
 
@@ -253,14 +254,19 @@ export function LoginDialog({
     const attempt = newAttempt();
     const enteredPassword = password;
     setPassword("");
+    // A server with one player answers with a finished sign-in and no session,
+    // so closing the dialog has to be able to name the request itself.
+    const attemptId = crypto.randomUUID();
+    attempt.sessionId = attemptId;
     try {
       const result = await command<AuthlibLogin>("login_authlib", {
         server: server.trim(),
         username: username.trim(),
         password: enteredPassword,
         profileId: null,
+        attemptId,
       });
-      if (result.sessionId) attempt.sessionId = result.sessionId;
+      attempt.sessionId = result.sessionId ?? undefined;
       if (!isCurrent(attempt)) {
         if (result.sessionId) void command("cancel_auth_login", { sessionId: result.sessionId }).catch(() => {});
         return;
@@ -274,6 +280,7 @@ export function LoginDialog({
         throw new LauncherError("auth.invalidResponse");
       }
     } catch (cause) {
+      if (attempt.sessionId === attemptId) attempt.sessionId = undefined;
       fail(attempt, cause);
     }
   }

@@ -382,6 +382,7 @@
     "apiKey": "Lumen API key",
     "apiKeyPlaceholder": "Enter your own API key (optional for local loopback endpoints)",
     "apiKeyHint": "Encrypted with Windows DPAPI for your Windows user and never exported in presets.",
+    "apiKeyElsewhere": "The saved key is for {{endpoint}} and is not sent to any other address. Enter the key of the service above.",
     "permission": "Tool permissions",
     "permissions": {
       "readOnly": "Read-only",

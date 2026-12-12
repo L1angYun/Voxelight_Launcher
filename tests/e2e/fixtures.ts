@@ -204,7 +204,7 @@ export async function installLauncherFixture(
       assistantProactive: true,
       assistantMcpPort: 25590,
     };
-    let assistantApiKeyConfigured = false;
+    let assistantApiKeyEndpoint: string | null = null;
     let mcpRunning = false;
     let mcpPort = 25590;
     let mcpToken = "synthetic-mcp-token-000001";
@@ -883,7 +883,7 @@ export async function installLauncherFixture(
             accounts.length = 0;
             instances.length = 0;
             downloadTasks.length = 0;
-            assistantApiKeyConfigured = false;
+            assistantApiKeyEndpoint = null;
             mcpRunning = false;
             return { ...config };
           }
@@ -1409,8 +1409,10 @@ export async function installLauncherFixture(
               config.assistantProvider === "anthropic" ? "https://api.anthropic.com" : "https://api.openai.com/v1"
             );
             const loopbackEndpoint = /^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?(?:\/|$)/i.test(effectiveBaseUrl);
+            const assistantApiKeyConfigured = assistantApiKeyEndpoint === new URL(effectiveBaseUrl).origin;
             return {
               apiKeyConfigured: assistantApiKeyConfigured,
+              apiKeyEndpoint: assistantApiKeyEndpoint,
               provider: config.assistantProvider,
               baseUrl: config.assistantBaseUrl,
               effectiveBaseUrl,
@@ -1432,8 +1434,12 @@ export async function installLauncherFixture(
             };
           }
           if (name === "set_assistant_api_key") {
-            assistantApiKeyConfigured = Boolean(String(args?.secret ?? "").trim());
-            return assistantApiKeyConfigured;
+            assistantApiKeyEndpoint = String(args?.secret ?? "").trim()
+              ? new URL(String(args?.baseUrl ?? "").trim() || (
+                args?.provider === "anthropic" ? "https://api.anthropic.com" : "https://api.openai.com/v1"
+              )).origin
+              : null;
+            return assistantApiKeyEndpoint !== null;
           }
           if (name === "start_mcp_server") {
             mcpPort = Number(args?.port ?? config.assistantMcpPort) || 25590;

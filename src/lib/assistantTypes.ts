@@ -15,7 +15,10 @@ export interface ToolSummary {
 }
 
 export interface AssistantStatus {
+  /** Whether the saved key belongs to the saved API address. */
   apiKeyConfigured: boolean;
+  /** The origin the saved key was entered for, and the only one it is sent to. */
+  apiKeyEndpoint: string | null;
   provider: AssistantProvider;
   baseUrl: string;
   effectiveBaseUrl: string;

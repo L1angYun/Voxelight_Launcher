@@ -457,6 +457,14 @@ fn summarize_output(value: &Value) -> String {
     }
 }
 
+/// `bearer_auth` marks its header sensitive; this does the same for `x-api-key`.
+fn sensitive_key_header(key: &str) -> Result<reqwest::header::HeaderValue, String> {
+    let mut value = reqwest::header::HeaderValue::from_str(key)
+        .map_err(|_| format!("{ASSISTANT_PROVIDER_ERROR}: API Key 格式无效"))?;
+    value.set_sensitive(true);
+    Ok(value)
+}
+
 async fn send_provider_request(
     client: &reqwest::Client,
     provider: &str,
@@ -476,7 +484,7 @@ async fn send_provider_request(
     if provider == "anthropic" {
         request = request.header("anthropic-version", ANTHROPIC_VERSION);
         if let Some(key) = api_key.filter(|k| !k.is_empty()) {
-            request = request.header("x-api-key", key);
+            request = request.header("x-api-key", sensitive_key_header(key)?);
         }
     } else if let Some(key) = api_key.filter(|k| !k.is_empty()) {
         request = request.bearer_auth(key);
@@ -688,9 +696,7 @@ pub async fn run_turn(
     }
     let base = effective_base_url(provider, &config.assistant_base_url);
     let url = resolve_endpoint_url(provider, &base)?;
-    let api_key = crate::secrets::load_service_secret(&ctx.state.data_dir, super::ASSISTANT_SECRET_KEY)?
-        .map(|value| value.trim().to_owned())
-        .filter(|value| !value.is_empty());
+    let api_key = super::key_for(&ctx.state.data_dir, &url)?;
     if let Some(key) = &api_key {
         // Anything that echoes the key back (a provider error, a log) is masked by value.
         crate::processes::register_secret(key);

@@ -85,4 +85,6 @@ pub struct GameCredentials {
     pub xuid: Option<String>,
     pub client_id: Option<String>,
     pub authlib_server: Option<String>,
+    /// The sign-in these credentials belong to; see `AuthService::start_signed_in`.
+    pub(crate) generation: crate::auth::AccountGeneration,
 }

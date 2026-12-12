@@ -379,6 +379,7 @@
     "apiKey": "Lumen API キー",
     "apiKeyPlaceholder": "ご自身の API キーを入力（ローカルループバック接続時は任意）",
     "apiKeyHint": "現在の Windows ユーザー向けに Windows DPAPI で暗号化保存され、プリセットにはエクスポートされません。",
+    "apiKeyElsewhere": "保存済みのキーは {{endpoint}} 用で、ほかのアドレスには送信されません。上のサービスのキーを入力してください。",
     "permission": "ツール権限",
     "permissions": {
       "readOnly": "読み取り専用",

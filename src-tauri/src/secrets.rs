@@ -1,10 +1,19 @@
 //! Per-user Windows DPAPI storage. No access/refresh token or service key belongs in state.json.
 use sha2::{Digest, Sha256};
-use std::{fs, path::PathBuf, sync::Mutex};
+use std::{
+    collections::{BTreeSet, HashSet},
+    fs,
+    path::{Path, PathBuf},
+    sync::Mutex,
+};
 
 pub trait SecretBackend: Send + Sync {
     fn get(&self, key: &str) -> Result<Option<String>, String>;
     fn set(&self, key: &str, value: &str) -> Result<(), String>;
+    /// The record exactly as stored, for putting it back with `restore`. It
+    /// works for a record this Windows user cannot decrypt.
+    fn stored(&self, key: &str) -> Result<Option<Vec<u8>>, String>;
+    fn restore(&self, key: &str, stored: &[u8]) -> Result<(), String>;
     fn remove(&self, key: &str) -> Result<(), String>;
 }
 
@@ -35,26 +44,17 @@ impl SecretStore {
     pub fn remove(&self, key: &str) -> Result<(), String> {
         <Self as SecretBackend>::remove(self, key)
     }
-}
 
-impl SecretBackend for SecretStore {
-    fn get(&self, key: &str) -> Result<Option<String>, String> {
-        let _guard = self.lock.lock().map_err(|_| "凭据存储锁异常")?;
-        let path = self.path(key)?;
-        let ciphertext = match fs::read(path) {
-            Ok(bytes) => bytes,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(_) => return Err("无法读取加密凭据，请检查用户数据目录权限".into()),
-        };
-        let plain = unprotect(&ciphertext)?;
-        String::from_utf8(plain)
-            .map(Some)
-            .map_err(|_| "解密凭据格式无效，请重新登录".into())
+    fn read(&self, key: &str) -> Result<Option<Vec<u8>>, String> {
+        match fs::read(self.path(key)?) {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(_) => Err("无法读取加密凭据，请检查用户数据目录权限".into()),
+        }
     }
-    fn set(&self, key: &str, value: &str) -> Result<(), String> {
-        let _guard = self.lock.lock().map_err(|_| "凭据存储锁异常")?;
+
+    fn write(&self, key: &str, encrypted: &[u8]) -> Result<(), String> {
         let path = self.path(key)?;
-        let encrypted = protect(value.as_bytes())?;
         fs::create_dir_all(&self.directory).map_err(|_| "无法创建凭据目录")?;
         let temporary = self.directory.join(format!("{}.tmp", uuid::Uuid::new_v4()));
         let result: Result<(), String> = (|| {
@@ -64,7 +64,7 @@ impl SecretBackend for SecretStore {
                 .create_new(true)
                 .open(&temporary)
                 .map_err(|_| "无法创建凭据临时文件")?;
-            file.write_all(&encrypted).map_err(|_| "无法写入加密凭据")?;
+            file.write_all(encrypted).map_err(|_| "无法写入加密凭据")?;
             file.sync_all().map_err(|_| "无法同步加密凭据")?;
             drop(file);
             fs::rename(&temporary, path).map_err(|_| "无法保存加密凭据".to_owned())
@@ -73,6 +73,31 @@ impl SecretBackend for SecretStore {
             let _ = fs::remove_file(&temporary);
         }
         result
+    }
+}
+
+impl SecretBackend for SecretStore {
+    fn get(&self, key: &str) -> Result<Option<String>, String> {
+        let _guard = self.lock.lock().map_err(|_| "凭据存储锁异常")?;
+        let Some(ciphertext) = self.read(key)? else {
+            return Ok(None);
+        };
+        let plain = unprotect(&ciphertext)?;
+        String::from_utf8(plain)
+            .map(Some)
+            .map_err(|_| "解密凭据格式无效，请重新登录".into())
+    }
+    fn set(&self, key: &str, value: &str) -> Result<(), String> {
+        let _guard = self.lock.lock().map_err(|_| "凭据存储锁异常")?;
+        self.write(key, &protect(value.as_bytes())?)
+    }
+    fn stored(&self, key: &str) -> Result<Option<Vec<u8>>, String> {
+        let _guard = self.lock.lock().map_err(|_| "凭据存储锁异常")?;
+        self.read(key)
+    }
+    fn restore(&self, key: &str, stored: &[u8]) -> Result<(), String> {
+        let _guard = self.lock.lock().map_err(|_| "凭据存储锁异常")?;
+        self.write(key, stored)
     }
     fn remove(&self, key: &str) -> Result<(), String> {
         let _guard = self.lock.lock().map_err(|_| "凭据存储锁异常")?;
@@ -87,6 +112,108 @@ impl SecretBackend for SecretStore {
 /// The name of the file that holds `key` inside the secrets directory.
 pub(crate) fn file_name(key: &str) -> String {
     format!("{:x}.dpapi", Sha256::digest(key.as_bytes()))
+}
+
+const ASIDE_PREFIX: &str = "secrets-reset-";
+
+/// Secret files that a factory reset moved out of the secrets folder and has
+/// not deleted yet. Moving can be undone, so a reset that cannot finish gives
+/// every key back; only a committed one deletes them.
+pub(crate) struct SetAside {
+    secrets: PathBuf,
+    folder: PathBuf,
+}
+
+impl SetAside {
+    /// Moves every secret file except those named in `keep`. A file that cannot
+    /// be moved puts the ones already moved back and fails the whole step.
+    pub(crate) fn take(
+        data_dir: &Path,
+        keep: &HashSet<std::ffi::OsString>,
+    ) -> std::io::Result<Option<Self>> {
+        let secrets = data_dir.join("secrets");
+        let entries = match fs::read_dir(&secrets) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        let names = entries
+            .map(|entry| entry.map(|entry| entry.file_name()))
+            .filter(|name| !name.as_ref().is_ok_and(|name| keep.contains(name)))
+            .collect::<std::io::Result<Vec<_>>>()?;
+        if names.is_empty() {
+            return Ok(None);
+        }
+        let folder = data_dir.join(format!("{ASIDE_PREFIX}{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&folder)?;
+        let aside = Self { secrets, folder };
+        for name in names {
+            if let Err(error) = fs::rename(aside.secrets.join(&name), aside.folder.join(&name)) {
+                aside.restore();
+                return Err(error);
+            }
+        }
+        Ok(Some(aside))
+    }
+
+    pub(crate) fn name(&self) -> String {
+        self.folder
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    }
+
+    /// Puts the files back. One that was saved again meanwhile is newer and stays.
+    pub(crate) fn restore(&self) {
+        let _ = fs::create_dir_all(&self.secrets);
+        for entry in fs::read_dir(&self.folder).into_iter().flatten().flatten() {
+            let target = self.secrets.join(entry.file_name());
+            if !target.exists() {
+                let _ = fs::rename(entry.path(), target);
+            } else {
+                let _ = fs::remove_file(entry.path());
+            }
+        }
+        let _ = fs::remove_dir(&self.folder);
+    }
+
+    /// True once nothing of the folder is left.
+    pub(crate) fn discard(&self) -> bool {
+        match fs::remove_dir_all(&self.folder) {
+            Ok(()) => true,
+            Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+        }
+    }
+}
+
+/// Finishes what an interrupted run left: a folder in `discarded` belongs to a
+/// committed reset and is deleted; any other belongs to a reset that never
+/// committed, so its keys go back. Returns the discarded folders that are gone.
+/// Also drops the staging file of a credential that was never put in place.
+pub(crate) fn recover(data_dir: &Path, discarded: &BTreeSet<String>) -> Vec<String> {
+    let secrets = data_dir.join("secrets");
+    for entry in fs::read_dir(data_dir).into_iter().flatten().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with(ASIDE_PREFIX) && !discarded.contains(&name) {
+            SetAside { secrets: secrets.clone(), folder: entry.path() }.restore();
+        }
+    }
+    // After the files are back, since a folder can hold such a staging file too.
+    for entry in fs::read_dir(&secrets).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if path.extension().is_some_and(|extension| extension == "tmp") {
+            let _ = fs::remove_file(path);
+        }
+    }
+    discarded
+        .iter()
+        .filter(|name| {
+            name.starts_with(ASIDE_PREFIX)
+                && !name.contains(['/', '\\'])
+                && SetAside { secrets: secrets.clone(), folder: data_dir.join(name) }.discard()
+        })
+        .cloned()
+        .collect()
 }
 
 pub fn load_service_secret(

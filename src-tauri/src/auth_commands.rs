@@ -49,6 +49,27 @@ pub(crate) fn remember(state: &LauncherState, value: &AuthenticatedAccount) -> R
     })
 }
 
+/// Saves a finished sign-in to the profile. Until the account itself is saved,
+/// its id waits in `pending_credential_removals`: a crash in between leaves a
+/// token that startup recovery deletes, and `remember` clears the entry in the
+/// same revision that adds the account.
+pub(crate) struct SaveLogin<'a>(pub(crate) &'a LauncherState);
+
+impl crate::auth::LoginCommit for SaveLogin<'_> {
+    fn reserve(&self, account_id: &str) -> Result<(), String> {
+        self.0.update(|data| {
+            if !data.accounts.iter().any(|account| account.id == account_id) {
+                data.pending_credential_removals.insert(account_id.to_owned());
+            }
+            Ok(())
+        })
+    }
+
+    fn commit(self, account: &AuthenticatedAccount) -> Result<(), String> {
+        remember(self.0, account)
+    }
+}
+
 fn remember_existing(state: &LauncherState, value: &AuthenticatedAccount) -> Result<(), String> {
     state.update(|data| {
         let account = data
@@ -107,8 +128,7 @@ pub(crate) async fn poll_microsoft_login_inner(
     auth: &AuthService,
     session_id: &str,
 ) -> Result<DevicePoll, String> {
-    auth.poll_microsoft_with_commit(session_id, |account| remember(state, account))
-        .await
+    auth.poll_microsoft_with_commit(session_id, SaveLogin(state)).await
 }
 #[tauri::command]
 pub fn cancel_auth_login(auth: State<'_, Arc<AuthService>>, session_id: String) -> AppResult<()> {
@@ -122,13 +142,15 @@ pub async fn login_authlib(
     username: String,
     password: String,
     profile_id: Option<String>,
+    attempt_id: Option<String>,
 ) -> AppResult<AuthlibLogin> {
     auth.login_authlib_with_commit(
         &server,
         &username,
         &password,
         profile_id.as_deref(),
-        |account| remember(&state, account),
+        attempt_id.as_deref(),
+        SaveLogin(&state),
     )
     .await
     .map_err(expected)
@@ -140,11 +162,9 @@ pub async fn select_authlib_profile(
     session_id: String,
     profile_id: String,
 ) -> AppResult<AuthenticatedAccount> {
-    auth.select_authlib_profile_with_commit(&session_id, &profile_id, |account| {
-        remember(&state, account)
-    })
-    .await
-    .map_err(expected)
+    auth.select_authlib_profile_with_commit(&session_id, &profile_id, SaveLogin(&state))
+        .await
+        .map_err(expected)
 }
 #[tauri::command]
 pub async fn refresh_account(
@@ -277,11 +297,13 @@ pub fn set_service_secret(
         "curseforge" => crate::curseforge_key::CURSEFORGE_SECRET_KEY,
         _ => return Err("不支持的服务配置".into()),
     };
-    if secret.len() > 4096 || secret.contains(['\0', '\r', '\n']) {
+    let secret = secret.trim();
+    // The rule every request applies to a saved key.
+    if !crate::curseforge_key::is_usable_key(secret) {
         return Err("密钥内容无效".into());
     }
-    crate::secrets::save_service_secret(&state.data_dir, key, secret.trim())?;
-    Ok(!secret.trim().is_empty())
+    crate::secrets::save_service_secret(&state.data_dir, key, secret)?;
+    Ok(!secret.is_empty())
 }
 #[tauri::command]
 pub fn get_service_status(

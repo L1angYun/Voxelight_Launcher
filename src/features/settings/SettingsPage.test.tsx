@@ -97,6 +97,9 @@ function fixture(): LauncherContextValue {
   };
 }
 
+/** The origin the saved Lumen key was entered for, as the backend reports it. */
+let savedKeyEndpoint: string | null = null;
+
 async function render(props: Parameters<typeof SettingsPage>[0] = {}) {
   const i18n = createLauncherI18n("en-US", "en-US");
   await i18n.initPromise;
@@ -313,6 +316,7 @@ beforeEach(() => {
     if (name === "set_service_secret") return Boolean(args?.secret);
     if (name === "get_assistant_status") return {
       apiKeyConfigured: false,
+      apiKeyEndpoint: savedKeyEndpoint,
       provider: mockLauncher.config.assistantProvider,
       baseUrl: mockLauncher.config.assistantBaseUrl,
       effectiveBaseUrl: "https://api.openai.com/v1",
@@ -375,6 +379,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   container.remove();
+  savedKeyEndpoint = null;
   vi.clearAllMocks();
   vi.restoreAllMocks();
 });
@@ -779,6 +784,27 @@ describe("credentials and section guards", () => {
     fieldFor("Java executable");
     await click("Lumen & MCP");
     fieldFor("Lumen API key");
+  });
+
+  it("offers a saved Lumen key only for the address it was entered for", async () => {
+    savedKeyEndpoint = "https://api.openai.com";
+    await render();
+    await click("Lumen & MCP");
+    const keyInput = () => container.querySelector<HTMLInputElement>('input[aria-label="Lumen API key"]')!;
+    expect(keyInput().placeholder).toContain("Encrypted key saved");
+    expect(container.textContent).not.toContain("is not sent to any other address");
+
+    // The address on screen decides, before the settings are saved.
+    await fill("API base URL (optional)", "https://relay.example.invalid/v1");
+    expect(keyInput().placeholder).not.toContain("Encrypted key saved");
+    expect(container.textContent).toContain("The saved key is for https://api.openai.com and is not sent to any other address.");
+    await fill("Lumen API key", "fixture-relay-key");
+    await act(async () => keyInput().parentElement!.querySelector("button")!.click());
+    expect(commandMock).toHaveBeenCalledWith("set_assistant_api_key", {
+      secret: "fixture-relay-key",
+      provider: mockLauncher.config.assistantProvider,
+      baseUrl: "https://relay.example.invalid/v1",
+    });
   });
 
   it("labels the Client ID as optional when a built-in Microsoft app is available", async () => {

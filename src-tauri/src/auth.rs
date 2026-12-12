@@ -6,7 +6,7 @@ use crate::secrets::{SecretBackend, SecretStore};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
-    collections::{BTreeSet, HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet, VecDeque},
     future::Future,
     path::PathBuf,
     pin::Pin,
@@ -188,6 +188,7 @@ struct DeviceSession {
     in_flight: bool,
     cancelled: Arc<AtomicBool>,
     token: Option<MicrosoftToken>,
+    ticket: LoginTicket,
 }
 #[derive(Clone)]
 struct AuthlibSession {
@@ -198,6 +199,7 @@ struct AuthlibSession {
     deadline: Instant,
     cancelled: Arc<AtomicBool>,
     in_flight: bool,
+    ticket: LoginTicket,
 }
 
 pub struct AuthService {
@@ -214,10 +216,41 @@ pub struct AuthService {
 #[derive(Clone)]
 pub(crate) struct AccountGeneration(Arc<()>);
 
+/// Taken when a sign-in starts and checked when it commits, so a factory reset
+/// or a cancelled attempt in between leaves no account behind.
+#[derive(Clone)]
+struct LoginTicket {
+    epoch: u64,
+    attempt: Option<String>,
+}
+
+/// What a finished sign-in writes to the profile. A plain closure is the commit alone.
+pub(crate) trait LoginCommit: Send {
+    /// Runs before the first token of an account is written, so that a crash
+    /// before the commit leaves a record that startup recovery can clean up.
+    fn reserve(&self, _account_id: &str) -> Result<(), String> {
+        Ok(())
+    }
+    fn commit(self, account: &AuthenticatedAccount) -> Result<(), String>;
+}
+
+impl<F: FnOnce(&AuthenticatedAccount) -> Result<(), String> + Send> LoginCommit for F {
+    fn commit(self, account: &AuthenticatedAccount) -> Result<(), String> {
+        self(account)
+    }
+}
+
+/// The attempts a user cancelled while the server had not answered yet.
+const CANCELLED_ATTEMPTS: usize = 32;
+const LOGIN_CANCELLED: &str = "登录已取消，请重试";
+
 #[derive(Default)]
 struct CredentialState {
     generations: HashMap<String, AccountGeneration>,
     pending_removals: HashSet<String>,
+    /// Advanced by every factory reset.
+    epoch: u64,
+    cancelled_attempts: VecDeque<String>,
 }
 
 impl CredentialState {
@@ -232,6 +265,14 @@ impl CredentialState {
         self.generations
             .get(account_id)
             .is_some_and(|current| Arc::ptr_eq(&current.0, &generation.0))
+    }
+
+    fn allows(&self, ticket: &LoginTicket) -> bool {
+        ticket.epoch == self.epoch
+            && !ticket
+                .attempt
+                .as_ref()
+                .is_some_and(|attempt| self.cancelled_attempts.contains(attempt))
     }
 }
 
@@ -266,11 +307,25 @@ impl AuthService {
         }
     }
 
+    /// `attempt` is the caller's own id for a sign-in that has no session yet;
+    /// `cancel_login` accepts it.
+    fn login_ticket(&self, attempt: Option<&str>) -> Result<LoginTicket, String> {
+        let guard = self
+            .secret_mutation_lock
+            .lock()
+            .map_err(|_| "凭据更新锁异常")?;
+        Ok(LoginTicket {
+            epoch: guard.epoch,
+            attempt: attempt.map(str::to_owned),
+        })
+    }
+
     pub async fn begin_microsoft(&self, client_id: &str) -> Result<DeviceLogin, String> {
         let client_id = client_id.trim();
         if uuid::Uuid::parse_str(client_id).is_err() {
             return Err(CLIENT_MISSING.into());
         }
+        let ticket = self.login_ticket(None)?;
         let response = self
             .transport
             .send(AuthRequest::form(
@@ -313,6 +368,7 @@ impl AuthService {
                 in_flight: false,
                 cancelled: Arc::new(AtomicBool::new(false)),
                 token: None,
+                ticket,
             },
         );
         Ok(DeviceLogin {
@@ -328,7 +384,10 @@ impl AuthService {
         })
     }
 
+    /// Ends the session `session_id`, or the sign-in whose attempt id that is:
+    /// an answer that arrives later saves nothing.
     pub fn cancel_login(&self, session_id: &str) -> Result<(), String> {
+        let mut found = false;
         if let Some(session) = self
             .devices
             .lock()
@@ -336,6 +395,7 @@ impl AuthService {
             .remove(session_id)
         {
             session.cancelled.store(true, Ordering::SeqCst);
+            found = true;
         }
         if let Some(session) = self
             .authlib_sessions
@@ -344,20 +404,45 @@ impl AuthService {
             .remove(session_id)
         {
             session.cancelled.store(true, Ordering::SeqCst);
+            found = true;
+        }
+        if !found && uuid::Uuid::parse_str(session_id).is_ok() {
+            let mut guard = self
+                .secret_mutation_lock
+                .lock()
+                .map_err(|_| "凭据更新锁异常")?;
+            if guard.cancelled_attempts.len() >= CANCELLED_ATTEMPTS {
+                guard.cancelled_attempts.pop_front();
+            }
+            guard.cancelled_attempts.push_back(session_id.to_owned());
         }
         Ok(())
     }
 
+    /// Ends every sign-in that is waiting for the user or a server.
+    fn end_login_sessions(&self) {
+        if let Ok(mut sessions) = self.devices.lock() {
+            for (_, session) in sessions.drain() {
+                session.cancelled.store(true, Ordering::SeqCst);
+            }
+        }
+        if let Ok(mut sessions) = self.authlib_sessions.lock() {
+            for (_, session) in sessions.drain() {
+                session.cancelled.store(true, Ordering::SeqCst);
+            }
+        }
+    }
+
     #[cfg(test)]
     pub async fn poll_microsoft(&self, session_id: &str) -> Result<DevicePoll, String> {
-        self.poll_microsoft_with_commit(session_id, |_| Ok(()))
+        self.poll_microsoft_with_commit(session_id, |_: &AuthenticatedAccount| Ok(()))
             .await
     }
 
     pub(crate) async fn poll_microsoft_with_commit(
         &self,
         session_id: &str,
-        commit: impl FnOnce(&AuthenticatedAccount) -> Result<(), String> + Send,
+        commit: impl LoginCommit,
     ) -> Result<DevicePoll, String> {
         let session = {
             let mut sessions = self.devices.lock().map_err(|_| "认证会话锁异常")?;
@@ -401,7 +486,7 @@ impl AuthService {
         &self,
         session_id: &str,
         session: &DeviceSession,
-        commit: impl FnOnce(&AuthenticatedAccount) -> Result<(), String> + Send,
+        commit: impl LoginCommit,
     ) -> Result<DevicePoll, String> {
         let token = if let Some(token) = &session.token {
             token.clone()
@@ -462,9 +547,9 @@ impl AuthService {
         // Serialize cancellation with the final save, so closing a pending login cannot create credentials afterwards.
         let mut sessions = self.devices.lock().map_err(|_| "认证会话锁异常")?;
         if session.cancelled.load(Ordering::SeqCst) || !sessions.contains_key(session_id) {
-            return Err("登录已取消，请重试".into());
+            return Err(LOGIN_CANCELLED.into());
         }
-        let account = self.commit_login(&record, &profile, commit)?;
+        let account = self.commit_login(&session.ticket, &record, &profile, commit)?;
         sessions.remove(session_id);
         Ok(DevicePoll {
             status: "complete".into(),
@@ -587,7 +672,7 @@ impl AuthService {
         password: &str,
         profile_id: Option<&str>,
     ) -> Result<AuthlibLogin, String> {
-        self.login_authlib_with_commit(server, username, password, profile_id, |_| Ok(()))
+        self.login_authlib_with_commit(server, username, password, profile_id, None, |_: &AuthenticatedAccount| Ok(()))
             .await
     }
 
@@ -597,8 +682,10 @@ impl AuthService {
         username: &str,
         password: &str,
         profile_id: Option<&str>,
-        commit: impl FnOnce(&AuthenticatedAccount) -> Result<(), String> + Send,
+        attempt: Option<&str>,
+        commit: impl LoginCommit,
     ) -> Result<AuthlibLogin, String> {
+        let ticket = self.login_ticket(attempt)?;
         let server = normalize_authlib_server(server)?;
         if username.trim().is_empty() || password.is_empty() {
             return Err("请输入第三方认证服务的用户名和密码".into());
@@ -638,7 +725,7 @@ impl AuthService {
             let (record, profile) = self
                 .authlib_record(&server, access_token, client_token, selected)
                 .await?;
-            let account = self.commit_login(&record, &profile, commit)?;
+            let account = self.commit_login(&ticket, &record, &profile, commit)?;
             return Ok(AuthlibLogin {
                 status: "complete".into(),
                 session_id: None,
@@ -667,13 +754,21 @@ impl AuthService {
             let (record, profile) = self
                 .authlib_selected_record(&server, &access_token, &client_token, &chosen)
                 .await?;
-            let account = self.commit_login(&record, &profile, commit)?;
+            let account = self.commit_login(&ticket, &record, &profile, commit)?;
             return Ok(AuthlibLogin {
                 status: "complete".into(),
                 session_id: None,
                 profiles,
                 account: Some(account),
             });
+        }
+        if !self
+            .secret_mutation_lock
+            .lock()
+            .map_err(|_| "凭据更新锁异常")?
+            .allows(&ticket)
+        {
+            return Err(LOGIN_CANCELLED.into());
         }
         let session_id = uuid::Uuid::new_v4().to_string();
         let mut sessions = self.authlib_sessions.lock().map_err(|_| "认证会话锁异常")?;
@@ -691,6 +786,7 @@ impl AuthService {
                 deadline: Instant::now() + Duration::from_secs(600),
                 cancelled: Arc::new(AtomicBool::new(false)),
                 in_flight: false,
+                ticket,
             },
         );
         Ok(AuthlibLogin {
@@ -707,7 +803,7 @@ impl AuthService {
         session_id: &str,
         profile_id: &str,
     ) -> Result<AuthenticatedAccount, String> {
-        self.select_authlib_profile_with_commit(session_id, profile_id, |_| Ok(()))
+        self.select_authlib_profile_with_commit(session_id, profile_id, |_: &AuthenticatedAccount| Ok(()))
             .await
     }
 
@@ -715,7 +811,7 @@ impl AuthService {
         &self,
         session_id: &str,
         profile_id: &str,
-        commit: impl FnOnce(&AuthenticatedAccount) -> Result<(), String> + Send,
+        commit: impl LoginCommit,
     ) -> Result<AuthenticatedAccount, String> {
         let profile_id = normalize_uuid(profile_id)?;
         let session = {
@@ -755,7 +851,7 @@ impl AuthService {
                 if session.cancelled.load(Ordering::SeqCst) || !sessions.contains_key(session_id) {
                     return Err("角色选择已取消".into());
                 }
-                let account = match self.commit_login(&record, &profile, commit) {
+                let account = match self.commit_login(&session.ticket, &record, &profile, commit) {
                     Ok(account) => account,
                     Err(error) => {
                         if let Some(pending) = sessions.get_mut(session_id) {
@@ -931,8 +1027,21 @@ impl AuthService {
                 xuid: record.xuid,
                 client_id: record.microsoft_client_id,
                 authlib_server: record.authlib_server,
+                generation: generation.clone(),
             })
         })
+    }
+
+    /// Starts the game while the account `credentials` came from is still signed
+    /// in. Preparing a launch takes a while, and a removal in the meantime must
+    /// not end with that account's token on a new process's command line.
+    pub(crate) fn start_signed_in<T>(
+        &self,
+        account_id: &str,
+        credentials: &GameCredentials,
+        start: impl FnOnce() -> Result<T, String>,
+    ) -> Result<T, String> {
+        self.update_current_account(account_id, &credentials.generation, start)
     }
 
     async fn refresh_record(
@@ -1154,11 +1263,16 @@ impl AuthService {
             .map_err(|_| "凭据更新锁异常")?;
         let (value, queued) = commit_reset()?;
         guard.generations.clear();
+        guard.epoch += 1;
         guard.pending_removals.extend(queued.iter().cloned());
         let mut failed = false;
         for id in &queued {
             failed |= self.secrets.remove(&format!("account:{id}")).is_err();
         }
+        // The epoch already refuses their commits. A commit takes the session
+        // lock first, so these locks are taken only without the credential lock.
+        drop(guard);
+        self.end_login_sessions();
         if failed {
             return Err(crate::errors::CREDENTIAL_CLEANUP_PENDING.into());
         }
@@ -1186,9 +1300,12 @@ impl AuthService {
             authlib_server: None,
             client_token: None,
         };
-        self.commit_login(&record, &PlayerProfile::default(), |account| {
-            crate::auth_commands::remember(state, account)
-        })?;
+        self.commit_login(
+            &self.login_ticket(None)?,
+            &record,
+            &PlayerProfile::default(),
+            crate::auth_commands::SaveLogin(state),
+        )?;
         self.account_generation(account_id)
     }
 
@@ -1299,9 +1416,10 @@ impl AuthService {
 
     fn commit_login(
         &self,
+        ticket: &LoginTicket,
         record: &CredentialRecord,
         profile: &PlayerProfile,
-        commit: impl FnOnce(&AuthenticatedAccount) -> Result<(), String>,
+        commit: impl LoginCommit,
     ) -> Result<AuthenticatedAccount, String> {
         let account = account_dto(record, profile);
         let key = format!("account:{}", record.account_id);
@@ -1309,13 +1427,21 @@ impl AuthService {
             .secret_mutation_lock
             .lock()
             .map_err(|_| "凭据更新锁异常")?;
-        let previous = self.secrets.get(&key)?;
+        if !guard.allows(ticket) {
+            return Err(LOGIN_CANCELLED.into());
+        }
+        // The stored form, never decrypted here: a record that this Windows
+        // user cannot read is exactly what signing in again has to replace.
+        let previous = self.secrets.stored(&key)?;
+        if previous.is_none() {
+            commit.reserve(&record.account_id)?;
+        }
         self.save_record_unlocked(record)?;
         // Both changes are serialized under one lock. A failed state write
         // restores prior credentials (re-login) or deletes our new entry.
-        if let Err(error) = commit(&account) {
+        if let Err(error) = commit.commit(&account) {
             let restored = if let Some(previous) = previous {
-                self.secrets.set(&key, &previous)
+                self.secrets.restore(&key, &previous)
             } else {
                 self.secrets.remove(&key)
             };
@@ -1354,6 +1480,16 @@ impl AuthService {
     fn load_record(&self, account_id: &str) -> Result<CredentialRecord, String> {
         self.record_snapshot(account_id, None)
             .map(|(record, _)| record)
+    }
+
+    /// Lets log redaction recognize the tokens of earlier sessions: a game log
+    /// outlives the launcher run that started the game.
+    pub(crate) fn register_saved_tokens(&self, accounts: &[crate::models::Account]) {
+        for account in accounts.iter().filter(|account| account.account_type != "offline") {
+            if let Ok(record) = self.load_record(&account.id) {
+                crate::processes::register_launch_credentials(&record.access_token, &account.uuid);
+            }
+        }
     }
 
     fn read_record_unlocked(&self, account_id: &str) -> Result<CredentialRecord, String> {
@@ -1642,7 +1778,6 @@ fn validate_skin_png(png: &[u8], model: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::VecDeque;
     type Step = Box<dyn FnOnce(AuthRequest) -> Result<AuthResponse, String> + Send>;
     #[derive(Default)]
     struct MemorySecrets {
@@ -1659,6 +1794,12 @@ mod tests {
                 .unwrap()
                 .insert(key.into(), value.into());
             Ok(())
+        }
+        fn stored(&self, key: &str) -> Result<Option<Vec<u8>>, String> {
+            Ok(self.entries.lock().unwrap().get(key).cloned().map(String::into_bytes))
+        }
+        fn restore(&self, key: &str, stored: &[u8]) -> Result<(), String> {
+            self.set(key, std::str::from_utf8(stored).unwrap())
         }
         fn remove(&self, key: &str) -> Result<(), String> {
             if self.fail_remove.load(Ordering::Relaxed) {
@@ -1991,7 +2132,7 @@ mod tests {
                     renewed.account_id.clone(),
                 )
                 .unwrap();
-                auth.commit_login(&renewed, &PlayerProfile::default(), |account| {
+                auth.commit_login(&auth.login_ticket(None).unwrap(), &renewed, &PlayerProfile::default(), |account: &AuthenticatedAccount| {
                     crate::auth_commands::remember(&final_state, account)
                 })
                 .unwrap();
@@ -2898,6 +3039,195 @@ mod tests {
             );
             transport.done();
         });
+    }
+
+    const AUTHLIB: &str = "https://auth.example.invalid/api/";
+
+    /// An answer that signs a single-profile account in, after running `meanwhile`.
+    fn authlib_answer(meanwhile: impl FnOnce() + Send + 'static) -> Step {
+        Box::new(move |request| {
+            assert_eq!(request.url, format!("{AUTHLIB}authserver/authenticate"));
+            let client_token = json_request(&request)["clientToken"].clone();
+            meanwhile();
+            let profile = json!({"id": "22222222222222222222222222222222", "name": "Aurora"});
+            Ok(AuthResponse {
+                status: 200,
+                body: json!({
+                    "accessToken": "synthetic-token", "clientToken": client_token,
+                    "selectedProfile": profile, "availableProfiles": [profile],
+                }),
+            })
+        })
+    }
+
+    /// Signs in while `meanwhile` runs between the request and its answer.
+    fn authlib_login_during(
+        attempt: &str,
+        meanwhile: impl FnOnce(&AuthService) + Send + 'static,
+    ) -> (Result<AuthlibLogin, String>, bool, Arc<MemorySecrets>) {
+        let owner = Arc::new(Mutex::new(None::<std::sync::Weak<AuthService>>));
+        let seen = owner.clone();
+        let transport = MockTransport::new(vec![
+            authlib_answer(move || {
+                meanwhile(&seen.lock().unwrap().as_ref().unwrap().upgrade().unwrap());
+            }),
+            Box::new(|_| Err("the texture server is down".into())),
+        ]);
+        let secrets = Arc::new(MemorySecrets::default());
+        let auth = Arc::new(AuthService::with_backends(transport, secrets.clone()));
+        *owner.lock().unwrap() = Some(Arc::downgrade(&auth));
+        let committed = Arc::new(AtomicBool::new(false));
+        let saw = committed.clone();
+        let result = run(auth.login_authlib_with_commit(
+            AUTHLIB,
+            "user@example.invalid",
+            "synthetic-password",
+            None,
+            Some(attempt),
+            move |_: &AuthenticatedAccount| {
+                saw.store(true, Ordering::SeqCst);
+                Ok(())
+            },
+        ));
+        (result, committed.load(Ordering::SeqCst), secrets)
+    }
+
+    #[test]
+    fn a_single_profile_sign_in_cancelled_before_the_answer_saves_nothing() {
+        let attempt = uuid::Uuid::new_v4().to_string();
+        let cancelled = attempt.clone();
+        let (result, committed, secrets) =
+            authlib_login_during(&attempt, move |auth| auth.cancel_login(&cancelled).unwrap());
+        assert_eq!(result.err().as_deref(), Some(LOGIN_CANCELLED));
+        assert!(!committed && secrets.entries.lock().unwrap().is_empty());
+        // Cancelling another attempt changes nothing for this one.
+        let (result, committed, secrets) = authlib_login_during(&attempt, |auth| {
+            auth.cancel_login(&uuid::Uuid::new_v4().to_string()).unwrap()
+        });
+        assert_eq!(result.unwrap().status, "complete");
+        assert!(committed && secrets.entries.lock().unwrap().len() == 1);
+    }
+
+    #[test]
+    fn a_sign_in_started_before_a_factory_reset_cannot_commit_after_it() {
+        let attempt = uuid::Uuid::new_v4().to_string();
+        let (result, committed, secrets) = authlib_login_during(&attempt, |auth| {
+            auth.reset_all_credentials(|| Ok(((), BTreeSet::new()))).unwrap();
+        });
+        assert_eq!(result.err().as_deref(), Some(LOGIN_CANCELLED));
+        assert!(!committed && secrets.entries.lock().unwrap().is_empty());
+
+        // A device code waiting for the user ends with the reset too.
+        let (auth, transport, _) = service(vec![device_step()]);
+        let device = run(auth.begin_microsoft("33333333-3333-3333-3333-333333333333")).unwrap();
+        auth.reset_all_credentials(|| Ok(((), BTreeSet::new()))).unwrap();
+        assert!(run(auth.poll_microsoft(&device.session_id)).is_err());
+        transport.done();
+        // A reset that could not commit leaves pending sign-ins alone.
+        let (result, committed, _) = authlib_login_during(&attempt, |auth| {
+            assert!(auth.reset_all_credentials::<()>(|| Err("state write failed".into())).is_err());
+        });
+        assert!(result.is_ok() && committed);
+    }
+
+    #[test]
+    fn the_saved_token_of_an_earlier_session_is_masked_in_its_game_log() {
+        let mut record = auth_record();
+        record.access_token = "fx-opaque-71".into();
+        let (auth, _, _) = service(vec![]);
+        auth.save_record(&record).unwrap();
+        let line = "server rejected fx-opaque-71";
+        assert_eq!(crate::processes::redact(line), line);
+        let account = crate::models::Account {
+            id: record.account_id.clone(),
+            uuid: PROFILE_ID.into(),
+            account_type: "authlib".into(),
+            ..Default::default()
+        };
+        auth.register_saved_tokens(&[account]);
+        assert_eq!(crate::processes::redact(line), "server rejected <redacted>");
+    }
+
+    #[test]
+    fn a_removed_accounts_credentials_cannot_start_a_game() {
+        let record = auth_record();
+        let id = record.account_id.clone();
+        let (auth, _, _) = service(vec![Box::new(|_| Ok(AuthResponse { status: 204, body: Value::Null }))]);
+        auth.save_record(&record).unwrap();
+        let credentials = run(auth.game_credentials(&id)).unwrap();
+        assert_eq!(auth.start_signed_in(&id, &credentials, || Ok("started")).unwrap(), "started");
+        auth.remove_account_transaction(&id, || Ok(()), || Ok(())).unwrap();
+        let started = auth.start_signed_in(&id, &credentials, || -> Result<(), String> {
+            panic!("Java must not start with a removed account's token")
+        });
+        assert_eq!(started.unwrap_err(), crate::errors::ACCOUNT_SESSION_CHANGED);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn signing_in_again_replaces_a_credential_this_windows_user_cannot_read() {
+        let state = account_transaction_state();
+        let store = SecretStore::new(state.data_dir.clone());
+        let record = auth_record();
+        let key = format!("account:{}", record.account_id);
+        // Bytes another Windows account encrypted look like noise to this one.
+        store.restore(&key, b"encrypted by another user").unwrap();
+        assert!(store.get(&key).is_err());
+        let auth = AuthService::with_backends(MockTransport::new(vec![]), Arc::new(store));
+        let sign_in = |commit: Result<(), String>| {
+            auth.commit_login(
+                &auth.login_ticket(None).unwrap(),
+                &record,
+                &PlayerProfile::default(),
+                move |_: &AuthenticatedAccount| commit,
+            )
+        };
+        assert!(sign_in(Err("state write failed".into())).is_err());
+        assert_eq!(
+            auth.secrets.stored(&key).unwrap().as_deref(),
+            Some(b"encrypted by another user".as_slice()),
+            "a failed sign-in puts the old record back as it was"
+        );
+        sign_in(Ok(())).unwrap();
+        assert!(auth.load_record(&record.account_id).is_ok());
+        auth.remove_credentials(&record.account_id).unwrap();
+        cleanup_account_transaction_state(state);
+    }
+
+    #[test]
+    fn a_crash_between_the_token_and_the_profile_leaves_a_cleanup_record() {
+        struct Crash<'a>(&'a crate::storage::LauncherState);
+        impl LoginCommit for Crash<'_> {
+            fn reserve(&self, account_id: &str) -> Result<(), String> {
+                crate::auth_commands::SaveLogin(self.0).reserve(account_id)
+            }
+            fn commit(self, _: &AuthenticatedAccount) -> Result<(), String> {
+                panic!("the launcher stops here")
+            }
+        }
+        let state = account_transaction_state();
+        let secrets = Arc::new(MemorySecrets::default());
+        let auth = AuthService::with_backends(MockTransport::new(vec![]), secrets.clone());
+        let record = auth_record();
+        let crashed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let ticket = auth.login_ticket(None).unwrap();
+            auth.commit_login(&ticket, &record, &PlayerProfile::default(), Crash(&state))
+        }));
+        assert!(crashed.is_err() && secrets.entries.lock().unwrap().len() == 1);
+
+        let restarted = AuthService::with_backends(MockTransport::new(vec![]), secrets.clone());
+        restarted.recover_credential_removals(&state).unwrap();
+        assert!(secrets.entries.lock().unwrap().is_empty(), "the orphaned token is deleted");
+        assert!(state.snapshot().unwrap().pending_credential_removals.is_empty());
+
+        // A sign-in that finishes clears its own entry.
+        let ticket = restarted.login_ticket(None).unwrap();
+        restarted
+            .commit_login(&ticket, &record, &PlayerProfile::default(), crate::auth_commands::SaveLogin(&state))
+            .unwrap();
+        let saved = state.snapshot().unwrap();
+        assert!(saved.pending_credential_removals.is_empty() && saved.accounts.len() == 1);
+        cleanup_account_transaction_state(state);
     }
 
     #[test]

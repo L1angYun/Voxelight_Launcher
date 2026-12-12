@@ -842,11 +842,30 @@ describe("login dialog", () => {
       username: "fixture-user",
       password: "fixture-password",
       profileId: null,
+      attemptId: expect.stringMatching(/^[0-9a-f-]{36}$/),
     });
     expect(container.querySelector<HTMLInputElement>('input[aria-label="Password"]')).toBeNull();
     await act(async () => buttonContaining("Second").click());
     expect(commandMock).toHaveBeenCalledWith("select_authlib_profile", { sessionId: "authlib-session", profileId: "profile-two" });
     expect(mockLauncher.reload).toHaveBeenCalledTimes(1);
+  });
+
+  it("cancels an Authlib request that is still running when the sign-in method changes", async () => {
+    await openLogin();
+    await click("Authlib");
+    await fill("Authlib API URL", "https://auth.example.invalid/api/");
+    await fill("Username or email", "fixture-user");
+    await fill("Password", "fixture-password");
+    const previous = commandMock.getMockImplementation()!;
+    let answer: (value: unknown) => void = () => {};
+    commandMock.mockImplementation((name: string, args?: Record<string, unknown>) =>
+      name === "login_authlib" ? new Promise((resolve) => { answer = resolve; }) : previous(name, args));
+    await click("Sign in with Authlib");
+    const attemptId = commandMock.mock.calls.find(([name]) => name === "login_authlib")![1]!.attemptId;
+    await click("Offline");
+    expect(commandMock).toHaveBeenCalledWith("cancel_auth_login", { sessionId: attemptId });
+    await act(async () => answer({ status: "complete", sessionId: null, profiles: [], account: { id: "late" } }));
+    expect(mockLauncher.reload).not.toHaveBeenCalled();
   });
 
   it("keeps the Authlib profile rows as their own choice list and puts the cancel action in the footer", async () => {

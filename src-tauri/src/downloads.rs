@@ -873,6 +873,14 @@ impl DownloadControl {
         }
     }
 
+    /// Whether a task runs, waits or is paused (a lock failure counts as yes).
+    pub(crate) fn has_unfinished(&self) -> bool {
+        self.scheduler
+            .lock()
+            .map(|state| state.jobs.iter().any(|job| matches!(job.status.as_str(), "running" | "queued" | "paused")))
+            .unwrap_or(true)
+    }
+
     /// Removes all finished task history when idle (used by factory reset).
     pub(crate) fn clear_all_history(&self, stores: &[crate::parts::PartStore]) -> Result<ClearUnfinishedResult, String> {
         let mut refusal: Option<&'static str> = None;

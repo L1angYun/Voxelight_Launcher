@@ -18,6 +18,7 @@ async function enableLumenInFixture(page: Page) {
           return {
             ...(data as Record<string, unknown>),
             apiKeyConfigured: true,
+            apiKeyEndpoint: "http://127.0.0.1:11434",
             model: "gpt-4o-mini",
             baseUrl: "http://127.0.0.1:11434/v1",
             effectiveBaseUrl: "http://127.0.0.1:11434/v1",

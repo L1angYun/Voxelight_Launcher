@@ -577,6 +577,10 @@ fn classify(text: &str) -> DiagnosisKind {
 }
 const REGISTERED_SECRET_LIMIT: usize = 64;
 const MIN_REGISTERED_SECRET_LEN: usize = 16;
+/// An Authlib server chooses its own token format, and a game token is certainly
+/// a credential, so shorter ones count too. Below this length the value is too
+/// common in ordinary log text to mask.
+const MIN_ACCESS_TOKEN_LEN: usize = 6;
 const REDACTED_MARKER: &str = "<redacted>";
 
 /// Short values and the offline placeholder are not credentials.
@@ -596,9 +600,12 @@ impl SecretRegistry {
     /// is dropped first, so the credentials of the latest launch always stay.
     fn insert(&mut self, value: &str) {
         let value = value.trim();
-        if !is_registrable_secret(value) {
-            return;
+        if is_registrable_secret(value) {
+            self.push(value);
         }
+    }
+
+    fn push(&mut self, value: &str) {
         if let Some(index) = self.values.iter().position(|secret| secret == value) {
             let existing = self.values.remove(index);
             self.values.push(existing);
@@ -614,11 +621,12 @@ impl SecretRegistry {
     /// `token:<token>:<uuid>` session string that 1.7 and 1.8 clients log. An
     /// offline launch has no credential, so nothing is registered for it.
     fn insert_launch_credentials(&mut self, access_token: &str, player_uuid: &str) {
-        if !is_registrable_secret(access_token.trim()) {
+        let token = access_token.trim();
+        if token.len() < MIN_ACCESS_TOKEN_LEN {
             return;
         }
-        self.insert(access_token);
-        self.insert(&format!("token:{access_token}:{player_uuid}"));
+        self.push(token);
+        self.push(&format!("token:{token}:{player_uuid}"));
     }
 
     /// Longest value first, so a session string is not left as a partially
@@ -899,6 +907,10 @@ fn parse_game_log<'a>(lines: impl IntoIterator<Item = &'a str>) -> Vec<GameLogLi
     }
     for record in &mut records {
         record.message = redact(&record.message);
+        // A thread can be named after anything, and the whole line is copied.
+        for field in [&mut record.time, &mut record.thread].into_iter().flatten() {
+            *field = redact(field);
+        }
     }
     records
 }
@@ -1384,6 +1396,18 @@ mod tests {
     }
 
     #[test]
+    fn game_log_redacts_the_header_fields_that_are_copied_with_a_line() {
+        let fixture = GameLogFixture::new(Some(
+            b"[12:34:56] [worker access_token=fixture-thread-token/INFO]: ready\n",
+        ));
+        let log = fixture.read().unwrap();
+        let thread = log.lines[0].thread.as_deref().unwrap();
+        assert!(thread.starts_with("worker") && !thread.contains("fixture-thread-token"), "{thread}");
+        assert_eq!(log.lines[0].time.as_deref(), Some("12:34:56"));
+        fixture.cleanup();
+    }
+
+    #[test]
     fn game_log_reads_only_the_last_two_mebibytes() {
         let mut content = String::new();
         while content.len() <= 2 * 1024 * 1024 {
@@ -1856,6 +1880,10 @@ mod tests {
         registry.insert("0");
         registry.insert_launch_credentials("0", VANILLA_SESSION_UUID);
         assert!(registry.values.is_empty(), "{:?}", registry.values);
+        // A game token is a credential whatever its length.
+        let mut launched = SecretRegistry::default();
+        launched.insert_launch_credentials("fx-9c21", VANILLA_SESSION_UUID);
+        assert_eq!(launched.mask("the token fx-9c21 was refused"), "the token <redacted> was refused");
         assert_eq!(
             registry.mask("random text short-secret and 0 more"),
             "random text short-secret and 0 more",

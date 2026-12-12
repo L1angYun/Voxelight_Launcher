@@ -13,6 +13,20 @@ import type { AssistantPermission, AssistantProvider, AssistantStatus, McpStatus
 import { SettingsFieldError } from "./FieldFeedback";
 import type { SettingsSectionProps } from "./types";
 
+const DEFAULT_BASE_URL: Record<AssistantProvider, string> = {
+  openai: "https://api.openai.com/v1",
+  anthropic: "https://api.anthropic.com",
+};
+
+/** The origin an API address sends the key to; null for text that is not an address yet. */
+function endpointOrigin(provider: AssistantProvider, baseUrl: string): string | null {
+  try {
+    return new URL(baseUrl.trim() || DEFAULT_BASE_URL[provider] || DEFAULT_BASE_URL.openai).origin;
+  } catch {
+    return null;
+  }
+}
+
 export function AssistantSettings({
   config,
   onChange,
@@ -63,7 +77,11 @@ export function AssistantSettings({
   }, [lumen.managed, lumen.refreshStatus, loadStandaloneStatus]);
 
   const effectiveStatus = lumen.managed ? lumen.status : localStatus;
-  const apiKeyConfigured = Boolean(effectiveStatus?.apiKeyConfigured);
+  // A saved key belongs to one address. The address on screen may not be saved
+  // yet, so it is compared here and not through the saved settings' status.
+  const apiKeyEndpoint = effectiveStatus?.apiKeyEndpoint ?? null;
+  const apiKeyConfigured = apiKeyEndpoint !== null
+    && endpointOrigin(config.assistantProvider, config.assistantBaseUrl) === apiKeyEndpoint;
   const ready = Boolean(effectiveStatus?.ready);
   const tools = effectiveStatus?.tools ?? [];
   const mcp: McpStatus = mcpOverride ?? effectiveStatus?.mcp ?? {
@@ -77,14 +95,15 @@ export function AssistantSettings({
     return keySave.run(async () => {
       setBusyKey(true);
       try {
-        const configured = await command<boolean>("set_assistant_api_key", { secret });
+        await command<boolean>("set_assistant_api_key", {
+          secret,
+          provider: config.assistantProvider,
+          baseUrl: config.assistantBaseUrl,
+        });
         if (lumen.managed) {
           await lumen.refreshStatus();
         } else {
           await loadStandaloneStatus();
-          if (mountedRef.current) {
-            setLocalStatus((prev) => (prev ? { ...prev, apiKeyConfigured: configured } : prev));
-          }
         }
         if (!mountedRef.current) return true;
         if (secret.trim()) {
@@ -169,9 +188,7 @@ export function AssistantSettings({
     }
   }
 
-  const baseUrlPlaceholder = config.assistantProvider === "anthropic"
-    ? "https://api.anthropic.com"
-    : "https://api.openai.com/v1";
+  const baseUrlPlaceholder = DEFAULT_BASE_URL[config.assistantProvider] ?? DEFAULT_BASE_URL.openai;
   const readOnlyCount = tools.filter((item) => item.tier === "readOnly").length;
   const controlledCount = tools.filter((item) => item.tier === "controlled").length;
   const lumenActive = ready && (!lumen.managed || lumen.configured);
@@ -279,9 +296,11 @@ export function AssistantSettings({
           </span>
         </div>
         <p>{t("settings:assistant.apiKeyHint")}</p>
-        {apiKeyConfigured ? (
+        {apiKeyEndpoint !== null ? (
           <p role="status">
-            {t("settings:service.configured")}{" "}
+            {apiKeyConfigured
+              ? t("settings:service.configured")
+              : t("settings:assistant.apiKeyElsewhere", { endpoint: apiKeyEndpoint })}{" "}
             <Button variant="ghost" disabled={busyKey} onClick={() => void saveApiKey("")}>
               {t("settings:service.clearKey")}
             </Button>

@@ -379,6 +379,7 @@
     "apiKey": "Lumen API Key",
     "apiKeyPlaceholder": "填写你自己的 API Key（本机回环接口可留空）",
     "apiKeyHint": "通过 Windows DPAPI 按当前 Windows 用户加密保存，导出配置预设时不会包含。",
+    "apiKeyElsewhere": "已保存的密钥属于 {{endpoint}}，不会发送到其他地址。请填写上方服务的密钥。",
     "permission": "工具权限",
     "permissions": {
       "readOnly": "只读",

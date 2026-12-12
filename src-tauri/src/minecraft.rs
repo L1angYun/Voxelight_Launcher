@@ -4294,7 +4294,14 @@ async fn launch_prepared(
     #[cfg(windows)]
     command.creation_flags(0x08000000);
     let mut child = state.control.start_game(&task_id, || {
-        command.spawn().map_err(|e| format!("启动 Java 失败：{e}"))
+        let mut start = || command.spawn().map_err(|e| format!("启动 Java 失败：{e}"));
+        match &credentials {
+            Some(credentials) => app
+                .try_state::<Arc<crate::auth::AuthService>>()
+                .ok_or("认证服务未初始化")?
+                .start_signed_in(&account.id, credentials, start),
+            None => start(),
+        }
     }).await?;
     launch_scratch.started();
     let Some(pid) = child.id() else {

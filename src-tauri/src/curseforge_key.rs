@@ -60,6 +60,13 @@ fn effective_cf_key_with(
     })
 }
 
+/// Whether a trimmed key can be sent at all; Settings refuses to save any other.
+pub(crate) fn is_usable_key(key: &str) -> bool {
+    key.len() <= 2048
+        && !key.chars().any(char::is_control)
+        && reqwest::header::HeaderValue::from_str(key).is_ok()
+}
+
 pub(crate) fn sensitive_cf_header(key: &str) -> Result<reqwest::header::HeaderValue, String> {
     let mut value = reqwest::header::HeaderValue::from_str(key)
         .map_err(|_| "CurseForge API Key 格式无效".to_owned())?;
@@ -82,7 +89,7 @@ fn select_key(
     let Some((key, source)) = resolve_cf_key(explicit, saved.as_deref(), builtin) else {
         return Ok(None);
     };
-    if key.len() > 2048 || key.chars().any(char::is_control) {
+    if !is_usable_key(key) {
         return Err(match source {
             Source::Saved => "加密保存的 CurseForge API Key 格式无效，请重新设置",
             _ => "CurseForge API Key 格式无效",
@@ -95,6 +102,17 @@ fn select_key(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_key_settings_would_save_is_one_a_request_accepts() {
+        for key in ["", "fixture-key", &"k".repeat(2048)] {
+            assert!(is_usable_key(key), "{} bytes", key.len());
+        }
+        for key in ["k".repeat(2049), "tab\tkey".into(), "line\nkey".into()] {
+            assert!(!is_usable_key(&key), "{key:?}");
+            assert!(select_key(None, None, || Ok(Some(key.clone()))).is_err(), "{key:?}");
+        }
+    }
 
     fn synthetic_cf_key() -> String {
         [PREFIX, &"a".repeat(53)].concat()

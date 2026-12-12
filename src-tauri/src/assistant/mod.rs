@@ -28,7 +28,10 @@ pub(crate) const ASSISTANT_EMPTY_MESSAGE: &str = "请输入消息内容";
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AssistantStatus {
+    /// Whether the saved key belongs to the saved API address.
     pub api_key_configured: bool,
+    /// The origin the saved key belongs to, and is only ever sent to.
+    pub api_key_endpoint: Option<String>,
     pub provider: String,
     pub base_url: String,
     pub effective_base_url: String,
@@ -73,6 +76,64 @@ pub(crate) fn validate_base_url(raw: &str) -> Result<reqwest::Url, String> {
     Ok(parsed)
 }
 
+/// The saved key with the origin it was entered for. One record, so a key never
+/// stays behind for an address the user has moved away from.
+#[derive(serde::Deserialize, Serialize)]
+struct SavedKey {
+    endpoint: String,
+    key: String,
+}
+
+/// Scheme, host and port: what decides who receives the key. The path is the
+/// same server's, and switching between the two API styles of one server keeps it.
+fn endpoint_origin(provider: &str, base_url: &str) -> Result<String, String> {
+    validate_base_url(&llm::effective_base_url(provider, base_url))
+        .map(|url| url.origin().ascii_serialization())
+}
+
+fn load_saved_key(data_dir: &std::path::Path) -> Result<Option<SavedKey>, String> {
+    Ok(crate::secrets::load_service_secret(data_dir, ASSISTANT_SECRET_KEY)?
+        .and_then(|value| serde_json::from_str::<SavedKey>(&value).ok())
+        .filter(|saved| !saved.key.trim().is_empty()))
+}
+
+/// The key to send to `url`: the saved one, and only when it was entered for that origin.
+pub(crate) fn key_for(data_dir: &std::path::Path, url: &reqwest::Url) -> Result<Option<String>, String> {
+    Ok(load_saved_key(data_dir)?
+        .filter(|saved| saved.endpoint == url.origin().ascii_serialization())
+        .map(|saved| saved.key.trim().to_owned()))
+}
+
+pub(crate) fn save_key(
+    data_dir: &std::path::Path,
+    provider: &str,
+    base_url: &str,
+    key: &str,
+) -> Result<(), String> {
+    let record = if key.is_empty() {
+        String::new()
+    } else {
+        let endpoint = endpoint_origin(provider, base_url)?;
+        serde_json::to_string(&SavedKey { endpoint, key: key.to_owned() })
+            .map_err(|_| "API Key 格式无效".to_owned())?
+    };
+    crate::secrets::save_service_secret(data_dir, ASSISTANT_SECRET_KEY, &record)
+}
+
+/// Versions up to 0.7.0-rc.1 saved the bare key. At startup the saved address is
+/// still the one it was used with, so the key is bound to that address; nothing
+/// else ever sends an unbound key.
+pub(crate) fn bind_unbound_key(state: &LauncherState) -> Result<(), String> {
+    let Some(value) = crate::secrets::load_service_secret(&state.data_dir, ASSISTANT_SECRET_KEY)? else {
+        return Ok(());
+    };
+    if serde_json::from_str::<SavedKey>(&value).is_ok() {
+        return Ok(());
+    }
+    let config = state.snapshot()?.config;
+    save_key(&state.data_dir, &config.assistant_provider, &config.assistant_base_url, value.trim())
+}
+
 pub(crate) fn validate_config(config: &Config) -> Result<(), String> {
     if !matches!(config.assistant_provider.as_str(), "openai" | "anthropic") {
         return Err("助手服务提供商无效".into());
@@ -99,9 +160,9 @@ pub(crate) fn validate_config(config: &Config) -> Result<(), String> {
 
 fn build_status(state: &LauncherState, mcp: &McpService) -> Result<AssistantStatus, String> {
     let config = state.snapshot()?.config;
-    let api_key_configured =
-        crate::secrets::load_service_secret(&state.data_dir, ASSISTANT_SECRET_KEY)?
-            .is_some_and(|value| !value.trim().is_empty());
+    let api_key_endpoint = load_saved_key(&state.data_dir)?.map(|saved| saved.endpoint);
+    let api_key_configured = api_key_endpoint.is_some()
+        && endpoint_origin(&config.assistant_provider, &config.assistant_base_url).ok() == api_key_endpoint;
     let provider = if config.assistant_provider == "anthropic" {
         "anthropic".to_owned()
     } else {
@@ -115,6 +176,7 @@ fn build_status(state: &LauncherState, mcp: &McpService) -> Result<AssistantStat
         && (api_key_configured || loopback_endpoint);
     Ok(AssistantStatus {
         api_key_configured,
+        api_key_endpoint,
         provider,
         base_url: config.assistant_base_url,
         effective_base_url: effective,
@@ -142,13 +204,15 @@ pub fn get_assistant_status(
 pub fn set_assistant_api_key(
     state: State<'_, Arc<LauncherState>>,
     secret: String,
+    provider: String,
+    base_url: String,
 ) -> AppResult<bool> {
     let trimmed = secret.trim();
     if trimmed.len() > 4096 || trimmed.chars().any(char::is_control) {
         return Err(expected("API Key 格式无效"));
     }
-    crate::secrets::save_service_secret(&state.data_dir, ASSISTANT_SECRET_KEY, trimmed)
-        .map_err(expected)?;
+    // The address on screen, which may not be saved yet, is the one the key is for.
+    save_key(&state.data_dir, &provider, &base_url, trimmed).map_err(expected)?;
     Ok(!trimmed.is_empty())
 }
 
@@ -721,6 +785,55 @@ mod tests {
     }
 
     #[test]
+    fn a_saved_key_is_only_used_for_the_address_it_was_entered_for() {
+        let (_root, ctx) = fixture_context();
+        let data_dir = &ctx.state.data_dir;
+        let url = |text: &str| reqwest::Url::parse(text).unwrap();
+        let use_address = |provider: &str, base: &str| {
+            ctx.state
+                .update(|data| {
+                    data.config.assistant_provider = provider.into();
+                    data.config.assistant_base_url = base.into();
+                    Ok(())
+                })
+                .unwrap();
+            build_status(&ctx.state, &McpService::default()).unwrap()
+        };
+
+        // The bare key an older version saved: never sent, until startup binds it.
+        use_address("openai", "");
+        crate::secrets::save_service_secret(data_dir, ASSISTANT_SECRET_KEY, "sk-older-key").unwrap();
+        let openai = url("https://api.openai.com/v1/chat/completions");
+        assert_eq!(key_for(data_dir, &openai).unwrap(), None);
+        bind_unbound_key(&ctx.state).unwrap();
+        assert_eq!(key_for(data_dir, &openai).unwrap().as_deref(), Some("sk-older-key"));
+        // A later start, with another address saved, does not bind it again.
+        use_address("openai", "https://other.example.invalid/v1");
+        bind_unbound_key(&ctx.state).unwrap();
+
+        for other in [
+            "https://other.example.invalid/v1/chat/completions",
+            "https://api.openai.com:8443/v1/chat/completions",
+            "http://127.0.0.1:8080/v1/chat/completions",
+            "https://api.anthropic.com/v1/messages",
+        ] {
+            assert_eq!(key_for(data_dir, &url(other)).unwrap(), None, "{other}");
+        }
+        let moved = use_address("openai", "https://other.example.invalid/v1");
+        assert!(!moved.api_key_configured && !moved.ready);
+        assert_eq!(moved.api_key_endpoint.as_deref(), Some("https://api.openai.com"));
+        assert!(!use_address("anthropic", "").api_key_configured, "the other provider's default address");
+        assert!(use_address("openai", "").api_key_configured, "moving back finds the key again");
+
+        // One server offering both API styles, under different paths.
+        save_key(data_dir, "openai", "https://relay.example.invalid/openai/v1", "sk-relay").unwrap();
+        assert!(use_address("anthropic", "https://relay.example.invalid/anthropic").api_key_configured);
+        save_key(data_dir, "openai", "", "").unwrap();
+        assert_eq!(use_address("openai", "").api_key_endpoint, None, "clearing removes the record");
+        assert!(save_key(data_dir, "openai", "http://plain.example.invalid", "sk-x").is_err());
+    }
+
+    #[test]
     fn u7_lumen_expanded_tools_and_factory_reset_preserve_game_files() {
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(async {
@@ -729,8 +842,7 @@ mod tests {
             assert!(tools::catalog().iter().any(|t| t.name == "detect_local_proxies"));
 
             // get_launcher_config exposes safe config without leaking secrets
-            crate::secrets::save_service_secret(&ctx.state.data_dir, ASSISTANT_SECRET_KEY, "sk-lumen-secret")
-                .unwrap();
+            save_key(&ctx.state.data_dir, "openai", "", "sk-lumen-secret").unwrap();
             crate::secrets::save_service_secret(
                 &ctx.state.data_dir,
                 crate::curseforge_key::CURSEFORGE_SECRET_KEY,

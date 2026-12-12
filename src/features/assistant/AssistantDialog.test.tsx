@@ -24,6 +24,7 @@ let appBody: HTMLDivElement | null = null;
 function statusFixture(overrides: Partial<AssistantStatus> = {}): AssistantStatus {
   return {
     apiKeyConfigured: true,
+    apiKeyEndpoint: "https://api.openai.com",
     provider: "openai",
     baseUrl: "",
     effectiveBaseUrl: "https://api.openai.com/v1",

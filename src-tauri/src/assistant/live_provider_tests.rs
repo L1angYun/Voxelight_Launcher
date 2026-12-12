@@ -57,7 +57,7 @@ fn fixture(live: &Live, permission: &str) -> (StagingDirectory, ToolContext) {
     )
     .unwrap();
     if !live.key.is_empty() {
-        crate::secrets::save_service_secret(&data, super::super::ASSISTANT_SECRET_KEY, &live.key).unwrap();
+        super::super::save_key(&data, &live.provider, &live.base_url, &live.key).unwrap();
     }
 
     let mut persisted = Persisted::default();
