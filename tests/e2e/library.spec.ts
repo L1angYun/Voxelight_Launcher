@@ -324,7 +324,7 @@ test("the drawer header names the switched instance and navigation lets the draw
 });
 
 for (const mode of ["lite", "reduced motion", "high contrast", "forced colors"] as const) {
-  test(`${mode} opens the drawer immediately with the real identity`, async ({ page }) => {
+  test(`${mode} opens the drawer in place with the real identity`, async ({ page }) => {
     if (mode === "reduced motion") await page.emulateMedia({ reducedMotion: "reduce" });
     if (mode === "forced colors") await page.emulateMedia({ forcedColors: "active" });
     if (mode === "high contrast") {
@@ -342,7 +342,10 @@ for (const mode of ["lite", "reduced motion", "high contrast", "forced colors"] 
     expect(await drawer.evaluate(element => ({
       ghost: Boolean(document.querySelector(".vx-drawer-identity-flight")),
       header: getComputedStyle(element.querySelector(".vx-detail-header__identity")!).opacity,
-      drawerAnimation: element.getAnimations().length,
-    }))).toEqual({ ghost: false, header: "1", drawerAnimation: 0 });
+      // Lite may fade the sheet in; nothing travels, and the other modes show it at once.
+      drawerMoves: element.getAnimations()
+        .filter(animation => (animation as CSSTransition).transitionProperty !== "opacity").length,
+    }))).toEqual({ ghost: false, header: "1", drawerMoves: 0 });
+    if (mode !== "lite") expect(await drawer.evaluate(element => element.getAnimations().length)).toBe(0);
   });
 }

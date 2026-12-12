@@ -115,24 +115,23 @@ afterEach(() => {
 });
 
 describe("library actions on several instances", () => {
-  it("asks before an instance that hiding would remove for good, and hides the rest", async () => {
+  it("hides every kind of instance reversibly, without asking", async () => {
     launcher = fixture([instance("a", "Alpha"), instance("managed", "Old record", { kind: "managed", gameFolder: "" })]);
-    confirmMock.mockResolvedValue(false);
     await render();
     await selectCards("a", "managed");
     await click(button("Hide"));
-    expect(confirmMock).toHaveBeenCalledTimes(1);
-    expect(confirmMock.mock.calls[0][0]).toContain("Old record");
-    expect(calls("remove_instance")).toEqual([{ instanceId: "a" }]);
+    expect(confirmMock).not.toHaveBeenCalled();
+    expect(calls("remove_instance")).toEqual([
+      { instanceId: "a", hide: true }, { instanceId: "managed", hide: true },
+    ]);
   });
 
-  it("offers Remove, not Hide, on the card of an instance that cannot be shown again", async () => {
+  it("hides an instance from before version folders from its card", async () => {
     launcher = fixture([instance("managed", "Old record", { kind: "managed", gameFolder: "" })]);
-    confirmMock.mockResolvedValue(false);
     await render();
-    await chooseInMenu(button("More", card("managed")), "Remove instance");
-    expect(confirmMock).toHaveBeenCalledTimes(1);
-    expect(calls("remove_instance")).toEqual([]);
+    await chooseInMenu(button("More", card("managed")), "Hide");
+    expect(confirmMock).not.toHaveBeenCalled();
+    expect(calls("remove_instance")).toEqual([{ instanceId: "managed", hide: true }]);
   });
 
   it("reads the list again after a batch that failed midway and keeps the rest selected", async () => {
@@ -179,6 +178,48 @@ describe("library actions on several instances", () => {
     await selectCards("fabric");
     await click(select("forge"), { shiftKey: true });
     expect(checked()).toEqual(["fabric", "forge"]);
+  });
+});
+
+describe("interrupted restores and modpack updates", () => {
+  const parked = { instanceId: "parked", name: "Parked", kind: "packUpdate", missing: true };
+  const notice = () => container.querySelector<HTMLElement>(".vx-library-interrupted__item");
+
+  it("offers the recovery of an instance the library cannot list, and reads the library again", async () => {
+    let interrupted = [parked];
+    commandMock.mockImplementation(async (name) => {
+      if (name === "list_interrupted_instances") return interrupted;
+      if (name === "recover_instance_restore") { interrupted = []; return {}; }
+      return null;
+    });
+    confirmMock.mockResolvedValueOnce(false);
+    await render();
+    expect(notice()?.textContent).toContain('The modpack update of "Parked" was interrupted.');
+    expect(notice()?.textContent).toContain("It is missing from the library until you recover it.");
+    await click(button("Recover"));
+    expect(calls("recover_instance_restore")).toEqual([]);
+    await click(button("Recover"));
+    expect(confirmMock.mock.calls[1][0]).toContain('Undo the interrupted modpack update of "Parked"');
+    expect(calls("recover_instance_restore")).toEqual([{ instanceId: "parked" }]);
+    expect(launcher.reload).toHaveBeenCalledTimes(1);
+    await act(async () => { await vi.waitFor(() => expect(notice()).toBeNull()); });
+  });
+
+  it("keeps the entry and names the folders when the recovery fails", async () => {
+    commandMock.mockImplementation(async (name) => {
+      if (name === "list_interrupted_instances") return [parked];
+      if (name === "recover_instance_restore") throw {
+        code: "backup.restoreRecoveryRequired",
+        params: { kind: "packUpdate", currentDirectory: "C:\\Games\\Main\\versions\\Parked", previousDirectory: "C:\\Games\\Main\\kept" },
+      };
+      return null;
+    });
+    await render();
+    await click(button("Recover"));
+    expect(notice()?.querySelector('[role="alert"]')?.textContent).toContain("The modpack update did not finish.");
+    expect(notice()?.textContent).toContain("C:\\Games\\Main\\kept");
+    expect(button("Recover").disabled).toBe(false);
+    expect(launcher.reload).not.toHaveBeenCalled();
   });
 });
 

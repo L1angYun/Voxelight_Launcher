@@ -363,6 +363,10 @@
                           "unreadable":  "{{file}}: 이 백업을 읽을 수 없습니다."
                       },
     "backupInterrupted":  "이전 백업 복원이 중단되었습니다. 다른 백업을 선택하기 전에 먼저 복구하세요.",
+    "interruptedBackup":  "\"{{name}}\"의 백업 복원이 중단되었습니다.",
+    "interruptedPackUpdate":  "\"{{name}}\"의 모드팩 업데이트가 중단되었습니다.",
+    "interruptedMissing":  "복구하기 전에는 라이브러리에 표시되지 않습니다. 파일을 그대로 두세요.",
+    "interruptedRecover":  "복구",
     "backupTargetPath":  "게임 디렉터리: {{path}}",
     "backupOriginalPath":  "원래 디렉터리: {{path}}",
     "backupStagedPath":  "보존된 복원 사본: {{path}}",

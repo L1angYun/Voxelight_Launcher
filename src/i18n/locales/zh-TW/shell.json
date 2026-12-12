@@ -39,6 +39,9 @@
   },
   "window": {
     "close": "關閉視窗",
+    "closeServerTitle": "停止伺服器並關閉？",
+    "closeServer": "「{{name}}」仍在執行。關閉啟動器會儲存世界並停止伺服器，正在遊玩的玩家會中斷連線。",
+    "closeServerConfirm": "停止並關閉",
     "controlFailed": "視窗操作沒有成功，請重試。"
   },
   "layer": {
@@ -291,6 +294,7 @@
     "version.offlineUnverified": "已保留 {{id}} 的現有版本設定，但首次啟動前需要連線一次以取得並校驗 Mojang 官方中繼資料，之後即可離線啟動。",
     "resource.manifestUnavailable": "無法取得 Minecraft 版本清單，請檢查網路後重試。",
     "download.cancelled": "安裝已取消。",
+    "download.retryOtherFolder": "這個下載屬於另一個遊戲資料夾：{{path}}。請先在遊戲庫中切換到該資料夾，再重試。",
     "instance.running": "此實例正在執行中，請勿重複啟動。",
     "install.gameRunning": "同一遊戲目錄中有遊戲正在執行。請先結束遊戲，再安裝版本或載入器。",
     "instance.notFound": "實例不存在，請重新整理實例清單。",
@@ -378,6 +382,7 @@
     "reset.credentialsPending": "啟動器已還原為初始狀態，但部分帳號登入資料暫時無法刪除。請重新啟動啟動器以完成刪除。",
     "reset.secretsLocked": "部分已儲存的金鑰或代理憑證無法刪除，因此設定和帳號未被重設；下載記錄可能已清除，部分金鑰可能已被刪除。請關閉可能佔用啟動器資料資料夾的程式（例如防毒或備份軟體）後重試。",
     "assistant.apiKeyRequired": "請先在「設定 → Lumen 與 MCP」中儲存你自己的 AI API Key。",
+    "assistant.apiKeyUnconfirmed": "請在「設定 → Lumen 與 MCP」中確認已儲存的 API Key，確認後 Lumen 才會啟用。",
     "assistant.modelRequired": "請先在「設定 → Lumen 與 MCP」中填寫模型名稱。",
     "assistant.invalidBaseUrl": "Lumen API 基礎網址必須使用 HTTPS，或本機迴圈 HTTP（127.0.0.1 / localhost）。",
     "assistant.providerError": "所設定的 AI 服務回傳了錯誤。",

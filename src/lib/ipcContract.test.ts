@@ -91,7 +91,7 @@ describe("Tauri IPC registration contract", () => {
     const owners: [string, string, boolean][] = [
       ...[
         "create_game_instance", "create_instance_from_version", "suggest_instance_name", "copy_instance",
-        "delete_instance", "list_instance_dependants", "list_hidden_instances", "restore_instance", "read_instance_icon",
+        "delete_instance", "list_instance_dependants", "list_hidden_instances", "list_interrupted_instances", "restore_instance", "read_instance_icon",
         "set_instance_isolation", "set_active_game_folder", "convert_managed_instance",
       ].map((command): [string, string, boolean] => [command, "launcher-library", true]),
       ["recover_instance_conversion", "launcher-library", false],
@@ -146,6 +146,7 @@ describe("Tauri IPC registration contract", () => {
     for (const command of [
       "get_assistant_status",
       "set_assistant_api_key",
+      "confirm_assistant_api_key",
       "assistant_chat",
       "start_mcp_server",
       "stop_mcp_server",

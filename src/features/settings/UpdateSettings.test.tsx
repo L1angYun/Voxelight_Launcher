@@ -126,6 +126,18 @@ describe("Settings → About → Updates", () => {
     expect(container.querySelectorAll('button[data-variant="primary"]')).toHaveLength(1);
   });
 
+  it("reports that no stable version exists yet without an error or a release link", async () => {
+    handlers.check_launcher_update = () => ({
+      ...newer, status: "noStableRelease", latestVersion: "", releaseUrl: "", notes: null, installerSize: null,
+    });
+    await render();
+    await click("Check for updates");
+    expect(status()).toBe("No stable version has been released yet. Choose the Beta channel to receive pre-release versions.");
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+    expect(button("Open release notes")).toBeUndefined();
+    expect(button("Download and update")).toBeUndefined();
+  });
+
   it("opens Markdown release notes by default when an update is available", async () => {
     handlers.check_launcher_update = () => ({
       ...newer,

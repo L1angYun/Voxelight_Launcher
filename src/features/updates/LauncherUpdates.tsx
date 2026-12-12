@@ -11,10 +11,11 @@ import { UpdateDialog } from "./UpdateDialog";
 /** The last check, as the backend reports it (updates::UpdateView). */
 export interface UpdateView {
   currentVersion: string;
+  /** Empty, as releaseUrl is, when there is no stable release. */
   latestVersion: string;
   prerelease?: boolean;
   /** "stale": the source is behind a version this launcher has seen before. */
-  status: "newer" | "current" | "stale";
+  status: "newer" | "current" | "stale" | "noStableRelease";
   source: "github" | "gitee";
   releaseUrl: string;
   notes: string | null;
@@ -31,7 +32,7 @@ export interface UpdateState {
 }
 
 export type UpdateStatus =
-  | { key: "notChecked" | "checking" | "downloading" | "preparing" | "cancelled" }
+  | { key: "notChecked" | "checking" | "noStableRelease" | "downloading" | "preparing" | "cancelled" }
   | { key: "available" | "noInstaller" | "current" | "stale"; version: string }
   | { key: "failed" | "downloadFailed" | "installFailed" | "blocked"; error: LauncherError };
 
@@ -73,6 +74,7 @@ export const useLauncherUpdates = () => useContext(Context);
 export function checkedStatus(view: UpdateView): UpdateStatus {
   if (view.status === "newer") return { key: view.installerSize ? "available" : "noInstaller", version: view.latestVersion };
   if (view.status === "stale") return { key: "stale", version: view.latestVersion };
+  if (view.status === "noStableRelease") return { key: "noStableRelease" };
   return { key: "current", version: view.currentVersion };
 }
 

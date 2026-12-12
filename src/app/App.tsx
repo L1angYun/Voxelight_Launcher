@@ -430,6 +430,31 @@ function AppShellContent() {
     })();
   }
 
+  function openAssistantSettings() {
+    setAssistantSettingsFocus((current) => ({
+      tick: (current?.tick ?? 0) + 1,
+      visit: page === "settings" ? visit : visit + 1,
+    }));
+    navigate("settings");
+  }
+
+  // A key from an earlier version keeps Lumen hidden until it is confirmed, so
+  // the launcher says once where to do that.
+  const openAssistantSettingsRef = useRef(openAssistantSettings);
+  openAssistantSettingsRef.current = openAssistantSettings;
+  const keyUnconfirmed = Boolean(lumen.status?.apiKeyUnconfirmed);
+  const keyHintShown = useRef(false);
+  useEffect(() => {
+    if (!shellReady || !keyUnconfirmed || introStage !== "off" || keyHintShown.current) return;
+    keyHintShown.current = true;
+    notify({
+      id: "assistant-key",
+      message: t("shell:errors.assistant.apiKeyUnconfirmed"),
+      kind: "warning",
+      action: { label: t("common:navigation.settings"), onClick: () => openAssistantSettingsRef.current() },
+    });
+  }, [introStage, keyUnconfirmed, notify, shellReady, t]);
+
   function openIntent(intent: NavigationIntent) {
     if (intent.type === "instance") {
       navigate("library", undefined, () => setDetailRequest(current => ({
@@ -661,13 +686,7 @@ function AppShellContent() {
           <FirstRunTour
             reopen={tourRequested}
             onDismissed={() => setTourRequested(false)}
-            onSetUpLumen={() => {
-              setAssistantSettingsFocus(current => ({
-                tick: (current?.tick ?? 0) + 1,
-                visit: page === "settings" ? visit : visit + 1,
-              }));
-              navigate("settings");
-            }}
+            onSetUpLumen={openAssistantSettings}
           />
         </>
       ) : null}
@@ -677,11 +696,7 @@ function AppShellContent() {
           onOpenChange={(next) => { if (!next) lumen.closeLumen(); }}
           onConfigure={() => {
             lumen.closeLumen();
-            setAssistantSettingsFocus((current) => ({
-              tick: (current?.tick ?? 0) + 1,
-              visit: page === "settings" ? visit : visit + 1,
-            }));
-            navigate("settings");
+            openAssistantSettings();
           }}
           onMutated={reload}
           wakeRequest={lumen.wakeRequest}

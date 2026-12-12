@@ -386,6 +386,8 @@
     "apiKeyPlaceholder": "Enter your own API key (optional for local loopback endpoints)",
     "apiKeyHint": "Encrypted with Windows DPAPI for your Windows user and never exported in presets.",
     "apiKeyElsewhere": "The saved key is for {{endpoint}} and is not sent to any other address. Enter the key of the service above.",
+    "apiKeyUnconfirmed": "This key was saved by an earlier version without the address it belongs to, so Lumen stays off. Confirm to send it only to {{endpoint}}, or clear it.",
+    "apiKeyConfirm": "Use it for this address",
     "permission": "Tool permissions",
     "permissions": {
       "readOnly": "Read-only",
@@ -497,6 +499,7 @@
       "noInstaller": "Version {{version}} is available without a compatible installer. See the release notes.",
       "current": "Your version {{version}} is up to date.",
       "stale": "The update source offers {{version}}, which is older than a version seen before, so it was ignored. Try again later or choose another update source.",
+      "noStableRelease": "No stable version has been released yet. Choose the Beta channel to receive pre-release versions.",
       "failed": "Could not check for updates. Try again or choose another update source.",
       "rateLimited": "GitHub's request limit was reached and fallback update information is unavailable. Try again later.",
       "timedOut": "The update check timed out. Try again or choose another update source.",

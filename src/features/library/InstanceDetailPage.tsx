@@ -45,6 +45,7 @@ import type {
 } from "./types";
 import { errorText, formatPlaytime, loaderText, sizeText } from "./utils";
 import { useInstanceBackups } from "./useInstanceContent";
+import { RecoveryPaths, recoveryPathsOf, restoreFailureText } from "./restoreRecovery";
 import { InstanceDiscardGuardContext } from "./instanceDiscardGuard";
 import { formatElapsed } from "./useLibraryInstances";
 import "./instance-detail.css";
@@ -270,29 +271,13 @@ export function InstanceDetailPage({
       await backup.refresh();
     });
 
-  const restoreFailureText = (code: string, params: Record<string, unknown>) => {
-    if (params.kind === "packUpdate") {
-      if (code === "backup.restoreRecoveryRequired") return t("library:modpackUpdate.recoveryRequired");
-      if (code === "backup.restoreRolledBack") return t("library:modpackUpdate.rolledBack");
-    }
-    return errorText(code, t);
-  };
-
   const reportRestoreFailure = (error: unknown) => {
     if (!stillShown()) throw error;
     const fault = normalizeError(error);
-    const path = (key: string) => typeof fault.params[key] === "string" ? fault.params[key] as string : undefined;
     setBackupFeedback({
       failed: true,
-      text: restoreFailureText(fault.code, fault.params),
-      paths: fault.code === "backup.restoreRecoveryRequired" || fault.code === "backup.restoreRolledBack"
-        ? {
-            currentDirectory: path("currentDirectory") ?? instance.gameDirectory,
-            previousDirectory: path("previousDirectory"),
-            restoredDirectory: path("restoredDirectory"),
-            previousBackupId: path("previousBackupId"),
-          }
-        : undefined,
+      text: restoreFailureText(fault.code, fault.params, t),
+      paths: recoveryPathsOf(fault.code, fault.params, instance.gameDirectory),
     });
   };
 
@@ -349,15 +334,6 @@ export function InstanceDetailPage({
       await onChanged();
     });
   };
-
-  const renderRecoveryPaths = (paths: BackupRecoveryPaths) => (
-    <ul className="vx-detail-paths">
-      <li>{t("library:backupTargetPath", { path: paths.currentDirectory })}</li>
-      {paths.previousDirectory ? <li>{t("library:backupOriginalPath", { path: paths.previousDirectory })}</li> : null}
-      {paths.restoredDirectory ? <li>{t("library:backupStagedPath", { path: paths.restoredDirectory })}</li> : null}
-      {paths.previousBackupId ? <li>{t("library:backupPreviousId", { id: paths.previousBackupId })}</li> : null}
-    </ul>
-  );
 
   const headerActions = (
     <div className="vx-detail-header__actions">
@@ -540,13 +516,13 @@ export function InstanceDetailPage({
             </Button>
           }>
             <p>{t(backup.recovery.kind === "packUpdate" ? "library:modpackUpdate.interrupted" : "library:backupInterrupted")}</p>
-            {renderRecoveryPaths(backup.recovery)}
+            <RecoveryPaths paths={backup.recovery} />
           </Notice>
         ) : null}
         {backupFeedback ? (
           <Notice tone={backupFeedback.failed ? "danger" : "success"}>
             <p>{backupFeedback.text}</p>
-            {backupFeedback.paths ? renderRecoveryPaths(backupFeedback.paths) : null}
+            {backupFeedback.paths ? <RecoveryPaths paths={backupFeedback.paths} /> : null}
             {backupFeedback.preservedDirectory ? (
               <p className="vx-path">{t("library:backupPreservedPath", { path: backupFeedback.preservedDirectory })}</p>
             ) : null}

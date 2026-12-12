@@ -366,6 +366,10 @@
                           "unreadable":  "{{file}}: could not read this backup."
                       },
     "backupInterrupted":  "The previous backup restore was interrupted. Recover it before selecting a different backup.",
+    "interruptedBackup":  "A backup restore of \"{{name}}\" was interrupted.",
+    "interruptedPackUpdate":  "The modpack update of \"{{name}}\" was interrupted.",
+    "interruptedMissing":  "It is missing from the library until you recover it. Keep its files in place.",
+    "interruptedRecover":  "Recover",
     "backupTargetPath":  "Game directory: {{path}}",
     "backupOriginalPath":  "Original directory: {{path}}",
     "backupStagedPath":  "Preserved restore copy: {{path}}",

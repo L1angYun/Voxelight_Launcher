@@ -2,8 +2,10 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Box, Copy, Maximize2, Minus, X } from "lucide-react";
 import { IconButton } from "../components/ui/Button";
+import { useConfirm } from "../components/ui/ConfirmDialog";
 import { useToast } from "../components/ui/ToastProvider";
 import { ICON } from "../design/icons";
+import { command } from "../lib/launcher";
 import { getLauncherWindow } from "../lib/window";
 import { useGlassTint } from "../visual/glass/glassContext";
 import "./shell.css";
@@ -14,6 +16,18 @@ function getBarMaterial() {
   return material === "clear" || material === "frosted" ? material : "light";
 }
 
+interface ServerSummary { name: string; status: string; pid: number | null }
+
+/** Names of the servers that closing the launcher stops. A slow answer never holds the window open. */
+async function runningServers(): Promise<string[]> {
+  const servers = await Promise.race([
+    command<ServerSummary[]>("list_managed_servers").catch(() => []),
+    new Promise<ServerSummary[]>((resolve) => { setTimeout(() => resolve([]), 1500); }),
+  ]);
+  // "error" with a process is a server that outlived an earlier session: closing leaves it alone.
+  return (servers ?? []).filter((server) => server.pid && server.status !== "error").map((server) => server.name);
+}
+
 export function WindowChrome({ children, cluster, inert }: { children?: ReactNode; cluster?: ReactNode; inert?: boolean }) {
   const { t } = useTranslation();
   const barRef = useRef<HTMLDivElement>(null);
@@ -21,6 +35,7 @@ export function WindowChrome({ children, cluster, inert }: { children?: ReactNod
   const expandedLabels = import.meta.env.DEV && new URLSearchParams(window.location.search).has("stress-locale");
   useGlassTint(barRef, "bar", material !== "clear");
   const { notify } = useToast();
+  const confirm = useConfirm();
   const [maximized, setMaximized] = useState(false);
   useEffect(() => {
     const window = getLauncherWindow();
@@ -59,6 +74,15 @@ export function WindowChrome({ children, cluster, inert }: { children?: ReactNod
     document.documentElement.dataset.windowState = value ? "maximized" : "normal";
   }
 
+  async function close(window: LauncherWindow) {
+    const names = await runningServers();
+    if (names.length > 0 && !await confirm(
+      t("shell:window.closeServer", { name: names.join(", ") }),
+      { title: t("shell:window.closeServerTitle"), confirmLabel: t("shell:window.closeServerConfirm"), tone: "danger" },
+    )) return;
+    await window.close();
+  }
+
   return (
     <header
       className="vx-window-chrome"
@@ -87,7 +111,7 @@ export function WindowChrome({ children, cluster, inert }: { children?: ReactNod
             icon={maximized ? <Copy /> : <Maximize2 />}
             onClick={() => void control(toggleMaximize)}
           />
-          <IconButton size="sm" label={t("shell:window.close")} icon={<X />} onClick={() => void control((window) => window.close())} />
+          <IconButton size="sm" label={t("shell:window.close")} icon={<X />} onClick={() => void control(close)} />
         </div>
       </div>
     </header>

@@ -101,6 +101,7 @@ function fixture(): LauncherContextValue {
 
 /** The origin the saved Lumen key was entered for, as the backend reports it. */
 let savedKeyEndpoint: string | null = null;
+let savedKeyUnconfirmed = false;
 
 async function render(props: Parameters<typeof SettingsPage>[0] = {}) {
   const i18n = createLauncherI18n("en-US", "en-US");
@@ -319,6 +320,7 @@ beforeEach(() => {
     if (name === "get_assistant_status") return {
       apiKeyConfigured: false,
       apiKeyEndpoint: savedKeyEndpoint,
+      apiKeyUnconfirmed: savedKeyUnconfirmed,
       provider: mockLauncher.config.assistantProvider,
       baseUrl: mockLauncher.config.assistantBaseUrl,
       effectiveBaseUrl: "https://api.openai.com/v1",
@@ -330,7 +332,12 @@ beforeEach(() => {
       mcp: { running: false, port: mockLauncher.config.assistantMcpPort, url: null, tokenMasked: null },
       tools: [],
     };
-    if (name === "set_assistant_api_key") return Boolean(args?.secret);
+    if (name === "set_assistant_api_key") { savedKeyUnconfirmed = false; return Boolean(args?.secret); }
+    if (name === "confirm_assistant_api_key") {
+      savedKeyUnconfirmed = false;
+      savedKeyEndpoint = "https://api.openai.com";
+      return command("get_assistant_status");
+    }
     if (name === "detect_local_proxies") return { systemProxy: null, autoConfigUrl: null, candidates: [] };
     if (name === "reset_launcher_state") return { ...defaults, tourCompleted: false };
     if (name === "start_mcp_server") return { running: true, port: 25590, url: "http://127.0.0.1:25590/mcp", tokenMasked: "••••••••abcdef" };
@@ -382,6 +389,7 @@ afterEach(async () => {
   await act(async () => root.unmount());
   container.remove();
   savedKeyEndpoint = null;
+  savedKeyUnconfirmed = false;
   vi.clearAllMocks();
   vi.restoreAllMocks();
 });
@@ -887,6 +895,32 @@ describe("credentials and section guards", () => {
       provider: mockLauncher.config.assistantProvider,
       baseUrl: "https://relay.example.invalid/v1",
     });
+  });
+
+  it("asks before a key saved without its address is used, and names the saved address", async () => {
+    savedKeyUnconfirmed = true;
+    await render();
+    await click("Lumen & MCP");
+    const field = () => container.querySelector<HTMLInputElement>('input[aria-label="Lumen API key"]')!;
+    const actions = () => [...container.querySelectorAll("button")].map((item) => item.textContent);
+    expect(field().placeholder).not.toContain("Encrypted key saved");
+    // The unsaved address on screen is not the one a confirmation uses.
+    await fill("API base URL (optional)", "https://relay.example.invalid/v1");
+    expect(container.textContent).toContain("Confirm to send it only to https://api.openai.com, or clear it.");
+    await fill("API base URL (optional)", "");
+    await click("Use it for this address");
+    expect(commandMock).toHaveBeenCalledWith("confirm_assistant_api_key");
+    expect(field().placeholder).toContain("Encrypted key saved");
+    expect(actions()).not.toContain("Use it for this address");
+  });
+
+  it("clears a key saved without its address", async () => {
+    savedKeyUnconfirmed = true;
+    await render();
+    await click("Lumen & MCP");
+    await click("Clear saved key");
+    expect(commandMock).toHaveBeenCalledWith("set_assistant_api_key", expect.objectContaining({ secret: "" }));
+    expect(container.textContent).not.toContain("was saved by an earlier version");
   });
 
   it("labels the Client ID as optional when a built-in Microsoft app is available", async () => {

@@ -65,7 +65,7 @@ export function NetworkCheckPanel({ model }: { model: ReturnType<typeof useMulti
   const proxyState: StatusMarkState = proxied ? "slow" : report?.ipv4.available ? "good" : "unknown";
   const stunText = report
     ? report.ipv4.probesSucceeded > 0
-      ? t("multiplayer:network.stunReplies", { count: report.ipv4.probesSucceeded, total: report.stunHostsQueried.length })
+      ? t("multiplayer:network.stunReplies", { count: report.ipv4.probesSucceeded, total: report.ipv4.probesAttempted ?? report.stunHostsQueried.length })
       : t("multiplayer:network.stunNone")
     : "";
   const mirrorText = mixed
@@ -266,7 +266,9 @@ export function NetworkCheckPanel({ model }: { model: ReturnType<typeof useMulti
             </div>
 
             <footer className="vx-network-footer">
-              <span>{t("multiplayer:network.stunHosts", { hosts: report.stunHostsQueried.join(", ") })}</span>
+              {report.stunHostsQueried.length > 0
+                ? <span>{t("multiplayer:network.stunHosts", { hosts: report.stunHostsQueried.join(", ") })}</span>
+                : null}
               <span>{t("multiplayer:network.checkedAt", { time: formatDate(report.checkedAt, i18n.language, { dateStyle: "medium", timeStyle: "short", timeZone: undefined }) })}</span>
             </footer>
           </div>

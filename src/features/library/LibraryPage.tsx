@@ -72,6 +72,7 @@ import { RunningStrip } from "./RunningStrip";
 import { CreateInstanceDialog } from "./CreateInstanceDialog";
 import { LauncherImportDialog } from "./LauncherSources";
 import { InstanceIdentityProvider } from "./InstanceIdentity";
+import { InterruptedInstances } from "./InterruptedInstances";
 import { formatPlaytime, loaderText } from "./utils";
 import {
   LIBRARY_BATCH,
@@ -764,19 +765,9 @@ export function LibraryPage({
     pendingFocusRef.current = "first";
   }
 
-  /**
-   * Hiding keeps a version folder's record, and Show hidden instances brings it
-   * back. A record from before version folders is dropped for good instead, so
-   * it goes through the confirmed Remove.
-   */
-  async function hideInstances(instances: readonly Instance[]) {
-    const ids: string[] = [];
-    for (const instance of instances) {
-      if (instance.kind === "version"
-        || await confirm(t("library:removeConfirm", { name: instance.name }), { tone: "danger" })) ids.push(instance.id);
-    }
-    await applyToInstances("instance.hide", ids, (id) => command("remove_instance", { instanceId: id }));
-  }
+  /** Hiding keeps the record and the files; Show hidden instances brings the instance back. */
+  const hideInstances = (instances: readonly Instance[]) => applyToInstances("instance.hide",
+    instances.map((instance) => instance.id), (id) => command("remove_instance", { instanceId: id, hide: true }));
 
   const recycle = (ids: readonly string[]) => applyToInstances("instance.delete", ids, (id) =>
     command("delete_instance", { instanceId: id, confirmed: true, permanent: false }));
@@ -1274,6 +1265,7 @@ export function LibraryPage({
             {model.folderError}
           </Notice>
         ) : null}
+        <InterruptedInstances instances={data.instances} onRecovered={reload} />
         <Workspace className="vx-library-workspace">
           <LibraryRail
             folders={model.folders}

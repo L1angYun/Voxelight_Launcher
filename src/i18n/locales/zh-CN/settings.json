@@ -383,6 +383,8 @@
     "apiKeyPlaceholder": "填写你自己的 API Key（本机回环接口可留空）",
     "apiKeyHint": "通过 Windows DPAPI 按当前 Windows 用户加密保存，导出配置预设时不会包含。",
     "apiKeyElsewhere": "已保存的密钥属于 {{endpoint}}，不会发送到其他地址。请填写上方服务的密钥。",
+    "apiKeyUnconfirmed": "这个密钥由旧版本保存，没有记录所属的地址，因此 Lumen 暂不启用。确认后只会发送到 {{endpoint}}；也可以将它清除。",
+    "apiKeyConfirm": "用于此地址",
     "permission": "工具权限",
     "permissions": {
       "readOnly": "只读",
@@ -494,6 +496,7 @@
       "noInstaller": "发现新版本 {{version}}，但没有兼容的安装包。可查看发布说明。",
       "current": "当前版本 {{version}} 已是最新。",
       "stale": "更新来源提供的 {{version}} 比之前见过的版本旧，已忽略。请稍后重试或切换更新来源。",
+      "noStableRelease": "目前还没有发布稳定版。如需测试版，请把更新通道切换为“测试版（Beta）”。",
       "failed": "无法检查更新，请重试或切换更新来源。",
       "rateLimited": "GitHub 访问受限，备用更新信息也未能获取。请稍后重试。",
       "timedOut": "检查更新超时，请重试或切换更新来源。",

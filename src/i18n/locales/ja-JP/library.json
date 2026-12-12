@@ -363,6 +363,10 @@
                           "unreadable":  "{{file}}：このバックアップを読み込めませんでした。"
                       },
     "backupInterrupted":  "前回のバックアップ復元が中断されました。別のバックアップを選択する前に復旧してください。",
+    "interruptedBackup":  "「{{name}}」のバックアップ復元が中断されました。",
+    "interruptedPackUpdate":  "「{{name}}」の MODパック更新が中断されました。",
+    "interruptedMissing":  "復旧するまでライブラリには表示されません。ファイルは移動しないでください。",
+    "interruptedRecover":  "復旧",
     "backupTargetPath":  "ゲームディレクトリ：{{path}}",
     "backupOriginalPath":  "元のディレクトリ：{{path}}",
     "backupStagedPath":  "保持された復元コピー：{{path}}",

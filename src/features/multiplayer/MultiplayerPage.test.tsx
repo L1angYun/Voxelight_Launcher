@@ -775,6 +775,20 @@ describe("multiplayer", () => {
     expect(container.querySelector(".vx-managed-eula-accepted")?.textContent).toContain("Minecraft EULA");
   });
 
+  it("names the process of a server that outlived an earlier session, without controls for it", async () => {
+    managed = { ...managedFixture(), status: "error", pid: 4120, eulaAccepted: true, error: "still running: 4120" };
+    await render();
+    await click("Managed servers");
+    const bench = container.querySelector(".vx-managed-workbench")!;
+    expect(bench.textContent).toContain("still running from an earlier launcher session (process 4120)");
+    expect(bench.textContent).not.toContain("The server process failed");
+    const actions = bench.querySelector(".vx-managed-workbench__actions")!;
+    expect([...actions.querySelectorAll("button")].map((item) => item.textContent?.trim())).not.toContain("Save and stop");
+    const start = button(actions, "Start server");
+    expect(start.disabled).toBe(true);
+    expect(document.getElementById(start.getAttribute("aria-describedby")!)?.textContent).toContain("process 4120");
+  });
+
   it("uses a secondary small Add button for the managed rail and drops the duplicate toolbar description", async () => {
     await render();
     await click("Managed servers");

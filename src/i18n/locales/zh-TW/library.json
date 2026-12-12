@@ -363,6 +363,10 @@
                           "unreadable":  "{{file}}：無法讀取此備份。"
                       },
     "backupInterrupted":  "上次備份還原中斷。請先復原此次操作，再選擇新的備份。",
+    "interruptedBackup":  "「{{name}}」的備份還原中斷了。",
+    "interruptedPackUpdate":  "「{{name}}」的整合包更新中斷了。",
+    "interruptedMissing":  "復原之前，它不會顯示在遊戲庫中。請不要移動它的檔案。",
+    "interruptedRecover":  "復原",
     "backupTargetPath":  "遊戲目錄：{{path}}",
     "backupOriginalPath":  "還原前原目錄：{{path}}",
     "backupStagedPath":  "保留的還原副本：{{path}}",

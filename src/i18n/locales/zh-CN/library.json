@@ -363,6 +363,10 @@
                           "unreadable":  "{{file}}：无法读取此备份。"
                       },
     "backupInterrupted":  "上次备份恢复中断。请先恢复此次操作，再选择新的备份。",
+    "interruptedBackup":  "“{{name}}”的备份恢复中断了。",
+    "interruptedPackUpdate":  "“{{name}}”的整合包更新中断了。",
+    "interruptedMissing":  "恢复之前，它不会显示在游戏库中。请不要移动它的文件。",
+    "interruptedRecover":  "恢复",
     "backupTargetPath":  "游戏目录：{{path}}",
     "backupOriginalPath":  "恢复前原目录：{{path}}",
     "backupStagedPath":  "保留的恢复副本：{{path}}",

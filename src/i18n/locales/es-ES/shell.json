@@ -40,6 +40,9 @@
   },
   "window": {
     "close": "Cerrar ventana",
+    "closeServerTitle": "¿Detener el servidor y cerrar?",
+    "closeServer": "«{{name}}» sigue en ejecución. Al cerrar el lanzador se guarda su mundo, se detiene y se desconecta a los jugadores.",
+    "closeServerConfirm": "Detener y cerrar",
     "controlFailed": "No se pudo realizar la acción de la ventana. Inténtalo de nuevo."
   },
   "layer": {
@@ -293,6 +296,7 @@
     "version.profileConflict": "El perfil de versión de {{id}} cambió mientras Voxelight lo actualizaba, así que se conservó el archivo existente. Cierra otros iniciadores que estén usando esta carpeta del juego e inténtalo de nuevo.",
     "version.offlineUnverified": "Voxelight conservó el perfil existente de {{id}}, pero necesita conexión a internet una vez para descargar y verificar los metadatos oficiales de Mojang antes de iniciar sin conexión.",
     "download.cancelled": "Instalación cancelada.",
+    "download.retryOtherFolder": "Esta descarga era para otra carpeta del juego: {{path}}. Cambia a esa carpeta en la biblioteca y vuelve a intentarlo.",
     "instance.running": "Esta instancia ya está en ejecución. No la inicies dos veces.",
     "install.gameRunning": "Hay un juego en ejecución en el mismo directorio del juego. Cierra el juego antes de instalar una versión o un cargador.",
     "instance.notFound": "La instancia ya no existe. Actualiza la biblioteca.",
@@ -380,6 +384,7 @@
     "reset.credentialsPending": "El iniciador se restauró a su estado inicial, pero algunos datos de inicio de sesión de cuentas aún no se pudieron borrar. Reinicia el iniciador para terminar de borrarlos.",
     "reset.secretsLocked": "No se pudieron borrar algunas claves guardadas o credenciales del proxy, así que la configuración y las cuentas no se restablecieron. Es posible que el historial de descargas ya se haya borrado y que algunas claves ya se hayan eliminado. Cierra los programas que puedan estar usando la carpeta de datos del launcher (como antivirus o copias de seguridad) e inténtalo de nuevo.",
     "assistant.apiKeyRequired": "Guarda primero tu propia clave de API de IA en Ajustes → Lumen y MCP.",
+    "assistant.apiKeyUnconfirmed": "Lumen estará desactivado hasta que confirmes su clave de API guardada en Ajustes → Lumen y MCP.",
     "assistant.modelRequired": "Introduce primero un nombre de modelo en Ajustes → Lumen y MCP.",
     "assistant.invalidBaseUrl": "La URL base de la API de Lumen debe usar HTTPS o HTTP en loopback (127.0.0.1 / localhost).",
     "assistant.providerError": "El servicio de IA configurado devolvió un error.",

@@ -40,6 +40,9 @@
   },
   "window": {
     "close": "Close window",
+    "closeServerTitle": "Stop the server and close?",
+    "closeServer": "\"{{name}}\" is still running. Closing the launcher saves its world and stops it, and players on it are disconnected.",
+    "closeServerConfirm": "Stop and close",
     "controlFailed": "Windows did not carry out this window action. Try again."
   },
   "layer": {
@@ -292,6 +295,7 @@
     "version.profileConflict": "The version profile for {{id}} changed while Voxelight was updating it, so the existing file was kept. Close other launchers using this game directory and try again.",
     "version.offlineUnverified": "Voxelight kept the existing profile for {{id}}, but needs an internet connection once to fetch and verify Mojang's official metadata before launching offline.",
     "download.cancelled": "Installation cancelled.",
+    "download.retryOtherFolder": "This download was for another game folder: {{path}}. Switch to that folder in the library, then retry.",
     "instance.running": "This instance is already running. Do not launch it twice.",
     "install.gameRunning": "A game from the same game directory is running. Exit the game before installing a version or loader.",
     "instance.notFound": "The instance no longer exists. Refresh the library.",
@@ -379,6 +383,7 @@
     "reset.credentialsPending": "The launcher was restored to its initial state, but some account sign-in data could not be erased yet. Restart the launcher to finish erasing it.",
     "reset.secretsLocked": "Some saved keys or proxy credentials could not be erased, so settings and accounts were not reset. Download history may already be cleared and some keys may already be gone. Close programs that may be using the launcher data folder (such as antivirus or backup tools), then try again.",
     "assistant.apiKeyRequired": "Save your own AI API key in Settings → Lumen & MCP first.",
+    "assistant.apiKeyUnconfirmed": "Lumen is off until you confirm its saved API key in Settings → Lumen & MCP.",
     "assistant.modelRequired": "Enter a model name in Settings → Lumen & MCP first.",
     "assistant.invalidBaseUrl": "The Lumen API base URL must use HTTPS, or loopback HTTP (127.0.0.1 / localhost).",
     "assistant.providerError": "The configured AI service returned an error.",

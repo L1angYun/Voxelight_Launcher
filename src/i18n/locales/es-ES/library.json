@@ -366,6 +366,10 @@
                           "unreadable":  "{{file}}: no se pudo leer esta copia de seguridad."
                       },
     "backupInterrupted":  "La restauración de copia de seguridad anterior se interrumpió. Recupérala antes de seleccionar otra copia.",
+    "interruptedBackup":  "Se interrumpió la restauración de una copia de seguridad de «{{name}}».",
+    "interruptedPackUpdate":  "Se interrumpió la actualización del modpack de «{{name}}».",
+    "interruptedMissing":  "No aparecerá en la biblioteca hasta que la recuperes. No muevas sus archivos.",
+    "interruptedRecover":  "Recuperar",
     "backupTargetPath":  "Directorio del juego: {{path}}",
     "backupOriginalPath":  "Directorio original: {{path}}",
     "backupStagedPath":  "Copia de restauración conservada: {{path}}",

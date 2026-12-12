@@ -39,6 +39,9 @@
   },
   "window": {
     "close": "ウィンドウを閉じる",
+    "closeServerTitle": "サーバーを停止して閉じますか？",
+    "closeServer": "「{{name}}」はまだ動作しています。ランチャーを閉じるとワールドを保存してサーバーを停止し、接続中のプレイヤーは切断されます。",
+    "closeServerConfirm": "停止して閉じる",
     "controlFailed": "ウィンドウの操作を実行できませんでした。もう一度お試しください。"
   },
   "layer": {
@@ -291,6 +294,7 @@
     "version.profileConflict": "{{id}} のバージョンプロファイルを更新中にファイルが変更されたため、既存のファイルを保持しました。このゲームディレクトリを使用している他のランチャーを閉じてから再試行してください。",
     "version.offlineUnverified": "{{id}} の既存バージョンプロファイルを保持しましたが、オフライン起動の前に一度インターネットに接続して Mojang の公式メタデータを取得・検証する必要があります。",
     "download.cancelled": "インストールをキャンセルしました。",
+    "download.retryOtherFolder": "このダウンロードは別のゲームフォルダー用です：{{path}}。ライブラリでそのフォルダーに切り替えてから再試行してください。",
     "instance.running": "このインスタンスはすでに実行中です。二重起動しないでください。",
     "install.gameRunning": "同じゲームディレクトリのゲームが実行中です。バージョンやローダーをインストールする前にゲームを終了してください。",
     "instance.notFound": "インスタンスが存在しません。ライブラリを更新してください。",
@@ -378,6 +382,7 @@
     "reset.credentialsPending": "ランチャーは初期状態に戻りましたが、一部のアカウントのサインイン情報をまだ削除できていません。ランチャーを再起動すると削除が完了します。",
     "reset.secretsLocked": "保存済みのキーまたはプロキシ認証情報の一部を消去できなかったため、設定とアカウントはリセットされていません。ダウンロード履歴は消去済みで、一部のキーは削除済みの可能性があります。ランチャーのデータフォルダーを使用している可能性のあるプログラム（ウイルス対策やバックアップソフトなど）を終了してから、もう一度お試しください。",
     "assistant.apiKeyRequired": "先に「設定 → Lumen & MCP」でご自身の AI API キーを保存してください。",
+    "assistant.apiKeyUnconfirmed": "「設定 → Lumen & MCP」で保存済みの API キーを確認するまで、Lumen は無効です。",
     "assistant.modelRequired": "先に「設定 → Lumen & MCP」でモデル名を入力してください。",
     "assistant.invalidBaseUrl": "Lumen API ベース URL には HTTPS、またはローカルループバック HTTP（127.0.0.1 / localhost）を使用してください。",
     "assistant.providerError": "設定された AI サービスからエラーが返されました。",

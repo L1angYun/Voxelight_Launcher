@@ -715,6 +715,14 @@ export async function installLauncherFixture(
               throw { code: options.removeFolderSettings.fail, params: {} };
             }
             const path = String(args?.path ?? "");
+            // With a successor, the folder leaves in the same write as its settings.
+            const next = config.gameFolders.find((item) => sameFolder(item.path, String(args?.nextActive ?? "")));
+            if (args?.nextActive) {
+              if (!next) throw { code: "game.folderNotFound", params: {} };
+              config.gameFolders = config.gameFolders.filter((item) => !sameFolder(item.path, path));
+              if (sameFolder(config.gameDirectory, path)) config.gameDirectory = next.path;
+              for (const item of config.gameFolders) item.active = sameFolder(item.path, config.gameDirectory);
+            }
             const before = instances.length;
             for (let index = instances.length - 1; index >= 0; index--) {
               if (instances[index].gameFolder && sameFolder(instances[index].gameFolder!, path)) {
@@ -726,7 +734,7 @@ export async function installLauncherFixture(
           if (name === "remove_instance") {
             const target = instances.find((item) => item.id === args?.instanceId);
             if (!target) throw { code: "instance.notFound", params: {} };
-            if (target.kind === "version") target.hidden = true;
+            if (args?.hide || target.kind === "version") target.hidden = true;
             else instances.splice(instances.indexOf(target), 1);
             return structuredClone(instances);
           }
@@ -789,6 +797,9 @@ export async function installLauncherFixture(
           if (name === "list_hidden_instances") {
             return structuredClone(instances.filter((item) =>
               item.hidden && (!item.gameFolder || sameFolder(item.gameFolder, config.gameDirectory))));
+          }
+          if (name === "list_interrupted_instances") {
+            return [];
           }
           if (name === "restore_instance") {
             const target = instances.find((item) => item.id === args?.instanceId);
@@ -1413,6 +1424,7 @@ export async function installLauncherFixture(
             return {
               apiKeyConfigured: assistantApiKeyConfigured,
               apiKeyEndpoint: assistantApiKeyEndpoint,
+              apiKeyUnconfirmed: false,
               provider: config.assistantProvider,
               baseUrl: config.assistantBaseUrl,
               effectiveBaseUrl,

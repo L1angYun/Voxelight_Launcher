@@ -22,6 +22,10 @@ const desktopWindow = vi.hoisted(() => ({
 const notify = vi.hoisted(() => vi.fn());
 vi.mock("../components/ui/ToastProvider", () => ({ useToast: () => ({ notify, dismiss: vi.fn() }) }));
 vi.mock("../lib/window", () => ({ getLauncherWindow: () => desktopWindow }));
+const servers = vi.hoisted(() => ({ list: vi.fn(async (): Promise<unknown> => []) }));
+vi.mock("../lib/launcher", () => ({ command: (name: string) => name === "list_managed_servers" ? servers.list() : Promise.resolve(null) }));
+const confirm = vi.hoisted(() => vi.fn(async (_message: string, _details?: unknown) => false));
+vi.mock("../components/ui/ConfirmDialog", () => ({ useConfirm: () => confirm }));
 vi.mock("../visual/glass/renderer", () => ({
   createGlassRenderer: () => ({
     mode: "fallback", surfaceCount: 0,
@@ -113,6 +117,33 @@ describe("window chrome navigation track", () => {
     await act(async () => root.unmount());
     expect(desktopWindow.disposeResize).toHaveBeenCalledTimes(1);
     root = createRoot(container);
+  });
+
+  const closeButton = () => [...container.querySelectorAll<HTMLButtonElement>(".vx-window-chrome__controls button")].at(-1)!;
+
+  it("asks before closing stops a server someone may be playing on", async () => {
+    servers.list.mockResolvedValue([
+      { name: "Aurora Realm", status: "running", pid: 4120 },
+      { name: "Idle", status: "stopped", pid: null },
+    ]);
+    await render("en-US");
+    await act(async () => closeButton().click());
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(confirm.mock.calls[0][0]).toContain('"Aurora Realm" is still running.');
+    expect(desktopWindow.close).not.toHaveBeenCalled();
+    confirm.mockResolvedValueOnce(true);
+    await act(async () => closeButton().click());
+    expect(desktopWindow.close).toHaveBeenCalledTimes(1);
+  });
+
+  it("closes without asking for a server of an earlier session, or when the list fails", async () => {
+    servers.list.mockResolvedValueOnce([{ name: "Left over", status: "error", pid: 4120 }]);
+    await render("en-US");
+    await act(async () => closeButton().click());
+    servers.list.mockRejectedValueOnce(new Error("unreadable"));
+    await act(async () => closeButton().click());
+    expect(confirm).not.toHaveBeenCalled();
+    expect(desktopWindow.close).toHaveBeenCalledTimes(2);
   });
 
   it("says when Windows refuses a window control, and the next press works", async () => {

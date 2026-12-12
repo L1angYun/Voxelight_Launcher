@@ -43,6 +43,7 @@ import { LumenProvider, useLumen, type LumenContextValue } from "./LumenContext"
 const readyStatus = {
   apiKeyConfigured: true,
   apiKeyEndpoint: "https://api.openai.com",
+  apiKeyUnconfirmed: false,
   provider: "openai",
   baseUrl: "",
   effectiveBaseUrl: "https://api.openai.com/v1",

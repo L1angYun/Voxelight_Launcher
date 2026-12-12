@@ -25,6 +25,7 @@ function statusFixture(overrides: Partial<AssistantStatus> = {}): AssistantStatu
   return {
     apiKeyConfigured: true,
     apiKeyEndpoint: "https://api.openai.com",
+    apiKeyUnconfirmed: false,
     provider: "openai",
     baseUrl: "",
     effectiveBaseUrl: "https://api.openai.com/v1",

@@ -19,6 +19,8 @@ export interface AssistantStatus {
   apiKeyConfigured: boolean;
   /** The origin the saved key was entered for, and the only one it is sent to. */
   apiKeyEndpoint: string | null;
+  /** A key from an earlier version, saved without its address: it stays unused until it is confirmed. */
+  apiKeyUnconfirmed: boolean;
   provider: AssistantProvider;
   baseUrl: string;
   effectiveBaseUrl: string;

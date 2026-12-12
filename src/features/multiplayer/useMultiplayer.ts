@@ -163,6 +163,9 @@ export interface Ipv4Report {
   localPort: number | null;
   mappedPort: number | null;
   probesSucceeded: number;
+  /** STUN servers that were asked; the rest could not be resolved or reached in time. */
+  probesAttempted?: number;
+  resolutionFailures?: number;
   rttMs: number | null;
 }
 
@@ -172,6 +175,8 @@ export interface Ipv6Report {
   publicIp: string | null;
   mappedPort: number | null;
   probesSucceeded: number;
+  probesAttempted?: number;
+  resolutionFailures?: number;
   rttMs: number | null;
 }
 

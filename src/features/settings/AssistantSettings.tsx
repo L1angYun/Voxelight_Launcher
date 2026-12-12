@@ -5,6 +5,7 @@ import { command } from "../../lib/launcher";
 import { useLeaveGuard, useSharedSave } from "../../app/leaveGuard";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
+import { Notice } from "../../components/ui/Notice";
 import { Select } from "../../components/ui/Select";
 import { Segmented } from "../../components/ui/Segmented";
 import { StatusMark } from "../../components/ui/StatusMark";
@@ -82,6 +83,10 @@ export function AssistantSettings({
   const apiKeyEndpoint = effectiveStatus?.apiKeyEndpoint ?? null;
   const apiKeyConfigured = apiKeyEndpoint !== null
     && endpointOrigin(config.assistantProvider, config.assistantBaseUrl) === apiKeyEndpoint;
+  // Confirming uses the saved address, which may differ from the one on screen.
+  const unconfirmedEndpoint = effectiveStatus?.apiKeyUnconfirmed
+    ? endpointOrigin(effectiveStatus.provider, effectiveStatus.baseUrl) ?? effectiveStatus.baseUrl
+    : null;
   const ready = Boolean(effectiveStatus?.ready);
   const tools = effectiveStatus?.tools ?? [];
   const mcp: McpStatus = mcpOverride ?? effectiveStatus?.mcp ?? {
@@ -121,6 +126,24 @@ export function AssistantSettings({
         if (mountedRef.current) setBusyKey(false);
       }
     });
+  }
+
+  async function confirmApiKey() {
+    setBusyKey(true);
+    try {
+      const next = await command<AssistantStatus>("confirm_assistant_api_key");
+      if (lumen.managed) {
+        await lumen.refreshStatus();
+      } else if (mountedRef.current) {
+        loadGenRef.current += 1;
+        setLocalStatus(next);
+      }
+      if (mountedRef.current) onNotice("assistantKeySaved");
+    } catch (cause) {
+      if (mountedRef.current) onError(cause);
+    } finally {
+      if (mountedRef.current) setBusyKey(false);
+    }
   }
 
   async function toggleMcp() {
@@ -297,6 +320,23 @@ export function AssistantSettings({
           </span>
         </div>
         <p>{t("settings:assistant.apiKeyHint")}</p>
+        {unconfirmedEndpoint !== null ? (
+          <Notice
+            tone="warning"
+            actions={
+              <>
+                <Button variant="secondary" size="sm" disabled={busyKey} onClick={() => void confirmApiKey()}>
+                  {t("settings:assistant.apiKeyConfirm")}
+                </Button>
+                <Button variant="ghost" size="sm" disabled={busyKey} onClick={() => void saveApiKey("")}>
+                  {t("settings:service.clearKey")}
+                </Button>
+              </>
+            }
+          >
+            {t("settings:assistant.apiKeyUnconfirmed", { endpoint: unconfirmedEndpoint })}
+          </Notice>
+        ) : null}
         {apiKeyEndpoint !== null ? (
           <p role="status">
             {apiKeyConfigured

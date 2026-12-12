@@ -86,14 +86,17 @@ export function ManagedServerPanel({
   const settingsBodyId = useId();
   const formId = useId();
   const startReasonId = useId();
-  const alive = Boolean(current?.pid);
+  const survivingId = useId();
+  // A process from an earlier launcher session is not ours to stop or to read.
+  const surviving = Boolean(current?.pid) && current?.status === "error";
+  const alive = Boolean(current?.pid) && !surviving;
   // An imported server whose JAR is gone cannot start; there is nothing to install.
   const jarMissing = current?.source === "imported" && !current.installed;
   const eulaBlocked = Boolean(current && !current.eulaAccepted);
   const eulaBlocksStart = eulaBlocked && !alive;
   const versions = manifest?.versions.map((version) => version.id) ?? [];
   const dirty = current ? !sameSettings(settings, current.settings) : false;
-  const controlsDisabled = Boolean(busy) || alive;
+  const controlsDisabled = Boolean(busy) || alive || surviving;
 
   useEffect(() => {
     if (!versionId && manifest) setVersionId(manifest.latestRelease || manifest.versions[0]?.id || "");
@@ -334,8 +337,8 @@ export function ManagedServerPanel({
                       ref={startTrigger}
                       variant="primary"
                       icon={<Play />}
-                      aria-describedby={eulaBlocksStart ? startReasonId : undefined}
-                      disabled={Boolean(busy) || !current.eulaAccepted || jarMissing}
+                      aria-describedby={eulaBlocksStart ? startReasonId : surviving ? survivingId : undefined}
+                      disabled={Boolean(busy) || !current.eulaAccepted || jarMissing || surviving}
                       onClick={() => void startManaged()}
                     >
                       {current.installed || current.source === "imported" ? t("multiplayer:startServer") : t("multiplayer:installAndStart")}
@@ -373,7 +376,11 @@ export function ManagedServerPanel({
                 </div>
               </header>
 
-              {current.error ? <Notice tone="danger" live="off">{t("multiplayer:errors.processFailed")}</Notice> : null}
+              {surviving ? (
+                <Notice tone="warning" live="off">
+                  <span id={survivingId}>{t("shell:errors.server.stillRunning", { pid: current.pid })}</span>
+                </Notice>
+              ) : current.error ? <Notice tone="danger" live="off">{t("multiplayer:errors.processFailed")}</Notice> : null}
               {jarMissing ? (
                 <Notice tone="danger" live="off">
                   {current.argsFile ? t("multiplayer:errors.server.importedArgsMissing") : t("multiplayer:errors.server.importedJarMissing")}

@@ -386,6 +386,8 @@
     "apiKeyPlaceholder": "Introduce tu propia clave de API (opcional para servidores locales en loopback)",
     "apiKeyHint": "Cifrada con Windows DPAPI para tu usuario de Windows y nunca incluida al exportar preajustes.",
     "apiKeyElsewhere": "La clave guardada es de {{endpoint}} y no se envía a ninguna otra dirección. Introduce la clave del servicio indicado arriba.",
+    "apiKeyUnconfirmed": "Una versión anterior guardó esta clave sin la dirección a la que pertenece, por lo que Lumen está desactivado. Confírmala para enviarla solo a {{endpoint}}, o bórrala.",
+    "apiKeyConfirm": "Usarla para esta dirección",
     "permission": "Permisos de herramientas",
     "permissions": {
       "readOnly": "Solo lectura",
@@ -497,6 +499,7 @@
       "noInstaller": "La versión {{version}} está disponible sin un instalador compatible. Consulta las notas de la versión.",
       "current": "Tu versión {{version}} está actualizada.",
       "stale": "La fuente de actualización ofrece {{version}}, anterior a una versión ya vista, por lo que se ignoró. Inténtalo más tarde o elige otra fuente.",
+      "noStableRelease": "Todavía no se ha publicado ninguna versión estable. Elige el canal Beta para recibir versiones preliminares.",
       "failed": "No se pudieron buscar actualizaciones. Inténtalo de nuevo o elige otra fuente de actualización.",
       "rateLimited": "Se alcanzó el límite de solicitudes de GitHub y la información alternativa no está disponible. Inténtalo más tarde.",
       "timedOut": "Se agotó el tiempo al buscar actualizaciones. Inténtalo de nuevo o elige otra fuente.",

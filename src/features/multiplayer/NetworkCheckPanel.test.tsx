@@ -182,6 +182,24 @@ describe("NetworkCheckPanel", () => {
     expect(container.querySelector(".vx-network-footer")?.textContent).toMatch(/\d{1,2}:\d{2}/);
   });
 
+  it("counts the servers that were asked over IPv4, not every server in the list", async () => {
+    mockReport.ipv4 = { ...mockReport.ipv4, probesSucceeded: 1, probesAttempted: 1, resolutionFailures: 2 };
+    mockReport.ipv6 = { ...mockReport.ipv6, probesAttempted: 2, resolutionFailures: 0 };
+    await renderPage();
+    await act(async () => findButton("Network check").click());
+    await act(async () => findButton("Run network check").click());
+    expect(container.textContent).toContain("1 of 1 STUN hosts answered");
+  });
+
+  it("leaves the server line out when no server could be asked", async () => {
+    mockReport.ipv4 = { ...mockReport.ipv4, probesSucceeded: 0, probesAttempted: 0, resolutionFailures: 4 };
+    mockReport.stunHostsQueried = [];
+    await renderPage();
+    await act(async () => findButton("Network check").click());
+    await act(async () => findButton("Run network check").click());
+    expect(container.querySelector(".vx-network-footer")?.textContent).not.toContain("Queried STUN hosts");
+  });
+
   it("reformats direct-connect addresses when the port changes and copies them", async () => {
     await renderPage();
     await act(async () => findButton("Network check").click());
