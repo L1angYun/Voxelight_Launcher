@@ -469,6 +469,8 @@
     "toolbar":  "实例工具栏",
     "openDetails":  "打开详情",
     "folders":  "游戏文件夹",
+    "driveDisconnected":  "驱动器未连接",
+    "driveHint":  "连接驱动器后，实例就会重新显示。",
     "current":  "当前",
     "folderInstances_one":  "{{count}} 个实例",
     "folderInstances_other":  "{{count}} 个实例",

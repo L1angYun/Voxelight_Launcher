@@ -28,6 +28,7 @@ export type LibraryFilter = "all" | "running" | "attention" | "recent";
 export interface GameFolderCount {
   path: string;
   instances: number;
+  available: boolean;
 }
 
 export interface LibraryFolderRow {
@@ -37,6 +38,7 @@ export interface LibraryFolderRow {
   /** The path as shown under the name, one line. */
   detail: string;
   count?: number;
+  available: boolean;
   current: boolean;
   builtIn: boolean;
   official: boolean;
@@ -88,7 +90,7 @@ export function folderDisplayName(path: string, label: string, t: TFunction): st
  */
 export function buildLibraryFolders(
   config: Pick<Config, "gameDirectory" | "gameFolders">,
-  counts: ReadonlyMap<string, number>,
+  counts: ReadonlyMap<string, GameFolderCount>,
   instances: readonly Instance[],
   t: TFunction,
 ): LibraryFolderRow[] {
@@ -105,7 +107,8 @@ export function buildLibraryFolders(
       label: folder.label,
       name: folderDisplayName(folder.path, folder.label, t),
       detail: folder.path,
-      count: counts.get(key),
+      count: counts.get(key)?.instances,
+      available: counts.get(key)?.available ?? folder.available ?? true,
       current: sameGameFolderPath(folder.path, config.gameDirectory),
       builtIn,
       official,
@@ -122,6 +125,7 @@ export function buildLibraryFolders(
       name: folderDisplayName(path, "", t),
       detail: path,
       count: instances.length,
+      available: counts.get(normalizeFolderKey(path))?.available ?? true,
       current: true,
       builtIn: true,
       official: isOfficialFolderPath(path),
@@ -383,7 +387,7 @@ export function useLibraryInstances({
 }): LibraryInstancesModel {
   const { t } = useTranslation();
   const toast = useToast();
-  const [counts, setCounts] = useState<Map<string, number>>(() => new Map());
+  const [counts, setCounts] = useState<{ instances: Instance[]; rows: Map<string, GameFolderCount> }>();
   const [countsKnown, setCountsKnown] = useState(false);
   const [busyPath, setBusyPath] = useState<string | null>(null);
   const [folderError, setFolderError] = useState<string | null>(null);
@@ -405,36 +409,37 @@ export function useLibraryInstances({
     () => new Set(running.map((game) => game.instanceId).filter((id): id is string => Boolean(id))),
     [running],
   );
-  const folderInstances = useMemo(
+  const listedInstances = useMemo(
     () => instancesInGameFolder(instances, currentPath).filter(
       (instance) => !instance.hidden && instance.folderMissingSince == null,
     ),
     [currentPath, instances],
   );
   const folders = useMemo(
-    () => buildLibraryFolders(config, counts, folderInstances, t),
-    [config, counts, folderInstances, t],
+    () => buildLibraryFolders(config, counts?.instances === instances ? counts.rows : new Map(), listedInstances, t),
+    [config, counts, instances, listedInstances, t],
   );
+  const disconnected = folders.some((folder) => folder.current && !folder.available);
+  const folderInstances = useMemo(() => disconnected ? [] : listedInstances, [disconnected, listedInstances]);
   const folderCountsKey = useMemo(
     () => (config.gameFolders ?? []).map((folder) => folder.path).join("\u0000"),
     [config.gameFolders],
   );
 
-  // Counts for the folders that are not open. The command reads Voxelight's
-  // own state, never the folders, and a failure only leaves the numbers blank.
+  // The count response also checks drives for folders outside the current listing.
   useEffect(() => {
     let active = true;
     void command<GameFolderCount[]>("list_game_folder_counts").then(
       (value) => {
         if (!active) return;
         if (!Array.isArray(value)) return;
-        const map = new Map<string, number>();
+        const map = new Map<string, GameFolderCount>();
         for (const row of value) {
           if (typeof row?.path === "string" && typeof row.instances === "number") {
-            map.set(normalizeFolderKey(row.path), row.instances);
+            map.set(normalizeFolderKey(row.path), row);
           }
         }
-        setCounts(map);
+        setCounts({ instances, rows: map });
         setCountsKnown(true);
       },
       () => {
@@ -737,14 +742,14 @@ export function useLibraryInstances({
     setBusyPath(path);
     setFolderError(null);
     try {
-      await command("scan_versions");
+      if (!disconnected) await command("scan_versions");
       await reload();
     } catch (cause) {
       report(cause, () => latest.current.rescan(path));
     } finally {
       setBusyPath(null);
     }
-  }, [reload, report]);
+  }, [disconnected, reload, report]);
   // A retry runs against the folders as they are by then.
   const actions = { switchFolder, persistFolders, removeFolder, openFolder, rescan };
   const latest = useRef(actions);

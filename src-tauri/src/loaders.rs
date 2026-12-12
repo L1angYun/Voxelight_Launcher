@@ -1043,11 +1043,7 @@ async fn commit_staged_libraries(
             else {
                 continue;
             };
-            let relative = match artifact["path"].as_str() {
-                Some(path) => path.to_owned(),
-                None => minecraft::maven_path(library["name"].as_str().ok_or("依赖库缺少名称")?)?,
-            };
-            let path = safe_join(&source_root, &relative)?;
+            let path = installer_library_path(&source_root, library)?;
             if path.exists() {
                 files.push(Download {
                     path,
@@ -1389,23 +1385,117 @@ async fn heavyweight_loader(
     );
     preseed_installer_libraries(state, stage, &installer).await?;
     run_installer(state, app, Path::new(&java.path), &jar, stage, loader).await?;
+    let metadata = json!({
+        "loader":loader,"loaderVersion":version,"officialVanillaBase":game_version,
+        "installer":jar.file_name().unwrap_or_default().to_string_lossy()
+    });
+    finish_official_installer(state, stage, root, &installer, &expected_profile, metadata, &library_progress(app, state)).await
+}
+
+fn installer_library_path(libraries: &Path, library: &Value) -> Result<PathBuf, String> {
+    let relative = match library["downloads"]["artifact"]["path"].as_str() {
+        Some(path) => path.to_owned(),
+        None => minecraft::maven_path(library["name"].as_str().ok_or("依赖库缺少名称")?)?,
+    };
+    safe_join(libraries, &relative)
+}
+
+fn library_has_download(library: &Value) -> bool {
+    let artifact = &library["downloads"]["artifact"];
+    if artifact["url"].as_str().is_some_and(|url| !url.is_empty()) {
+        return true;
+    }
+    // Hashed artifacts use only their own URL. Legacy Maven entries default to Mojang.
+    !artifact["sha1"].as_str().is_some_and(minecraft::valid_sha1)
+        && library["url"].as_str().is_none_or(|base| !base.is_empty())
+}
+
+fn verify_installer_outputs(stage: &Path, installer: &Value, profile: &Value, expected: &Value) -> Result<(), String> {
+    let libraries = safe_join(stage, "libraries")?;
+    let require = |path: PathBuf| {
+        if fs::metadata(path).is_ok_and(|file| file.is_file() && file.len() > 0) {
+            Ok(())
+        } else {
+            Err(crate::errors::LOADER_INSTALLER_INCOMPLETE.to_owned())
+        }
+    };
+    // Preparation can fetch ordinary and native libraries independently.
+    let embedded = (profile["libraries"] != expected["libraries"]).then_some(expected);
+    for source in std::iter::once(profile).chain(embedded) {
+        for library in source["libraries"].as_array().into_iter().flatten() {
+            if !minecraft::rules_allow(library.get("rules")) {
+                continue;
+            }
+            if !minecraft::native_only(library) {
+                let path = installer_library_path(&libraries, library)?;
+                if !library_has_download(library) {
+                    require(path)?;
+                }
+            }
+            if let Some(native) = minecraft::native_classifier(library)? {
+                if native["url"].as_str().is_none_or(str::is_empty) {
+                    let path = native["path"].as_str().ok_or(crate::errors::LOADER_INSTALLER_INCOMPLETE)?;
+                    require(safe_join(&libraries, path)?)?;
+                }
+                minecraft::download_from(native, &libraries, None)?;
+            }
+        }
+    }
+
+    for processor in installer["processors"].as_array().into_iter().flatten() {
+        if processor["sides"].as_array().is_some_and(|sides| !sides.is_empty() && !sides.iter().any(|side| side == "client")) {
+            continue;
+        }
+        // Processors without an outputs hash map still name destinations in their arguments.
+        let declared = processor["outputs"].as_object().into_iter().flat_map(|map| map.keys().map(String::as_str));
+        let arguments = processor["args"].as_array().into_iter().flat_map(|args| args.windows(2))
+            .filter(|pair| matches!(pair[0].as_str(), Some("--output" | "--slim" | "--extra")))
+            .filter_map(|pair| pair[1].as_str());
+        for output in declared.chain(arguments) {
+            let value = match output.strip_prefix('{').and_then(|s| s.strip_suffix('}')) {
+                Some(key) => installer["data"][key]["client"].as_str().ok_or(crate::errors::LOADER_INSTALLER_INCOMPLETE)?,
+                None => output,
+            };
+            let value = value.replace("{SIDE}", "client").replace('\\', "/");
+            let path = if let Some(name) = value.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+                safe_join(&libraries, &minecraft::maven_path(name)?)?
+            } else if let Some(relative) = value.strip_prefix("{LIBRARY_DIR}/") {
+                safe_join(&libraries, relative)?
+            } else {
+                safe_join(stage, value.strip_prefix("{ROOT}/").unwrap_or(&value))?
+            };
+            require(path)?;
+        }
+    }
+    Ok(())
+}
+
+async fn finish_official_installer(
+    state: &LauncherState,
+    stage: &Path,
+    root: &Path,
+    installer: &Value,
+    expected_profile: &Value,
+    metadata: Value,
+    progress: &LibraryProgress<'_>,
+) -> Result<String, String> {
+    let expected_id = expected_profile["id"].as_str().ok_or("官方安装器缺少版本 ID")?;
+    let game_version = expected_profile["inheritsFrom"].as_str().ok_or("加载器 profile 的原版依赖与所选版本不一致")?;
     let output = safe_join(
         stage,
         &format!("versions/{expected_id}/{expected_id}.json"),
     )?;
-    let mut profile = minecraft::parse_json(
-        &fs::read(output).map_err(|e| format!("安装器未产出预期客户端配置：{e}"))?,
-    )?;
-    validate_profile(&profile, game_version)?;
+    let incomplete = crate::errors::LOADER_INSTALLER_INCOMPLETE;
+    let mut profile = minecraft::parse_json(&fs::read(output).map_err(|_| incomplete)?)
+        .map_err(|_| incomplete)?;
+    validate_profile(&profile, game_version).map_err(|_| incomplete)?;
     if profile["id"].as_str() != Some(expected_id) {
-        return Err("安装器生成了非预期版本 ID".into());
+        return Err(incomplete.into());
     }
-    profile.as_object_mut().ok_or("加载器 profile 缺少 ID")?.insert("launcherMetadata".into(), json!({
-        "loader":loader,"loaderVersion":version,"officialVanillaBase":game_version,
-        "installer":jar.file_name().unwrap_or_default().to_string_lossy()
-    }));
-    let verified = prepare_loader_profiles(state, root, Some(stage), &mut profile, &library_progress(app, state)).await?;
-    commit_staged_libraries(state, stage, root, &profile, verified, &[&installer, &expected_profile]).await
+    verify_installer_outputs(stage, installer, &profile, expected_profile)?;
+    profile["launcherMetadata"] = metadata;
+    let verified = prepare_loader_profiles(state, root, Some(stage), &mut profile, progress).await?;
+    commit_staged_libraries(state, stage, root, &profile, verified, &[installer, expected_profile]).await
 }
 
 fn sha1_file(path: &Path) -> Result<String, String> {
@@ -2830,6 +2920,156 @@ mod tests {
         });
     }
 
+    fn installer_stage() -> crate::instances::StagingDirectory {
+        crate::instances::StagingDirectory::create(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("target/loader-tests").join(uuid::Uuid::new_v4().to_string()),
+        ).unwrap()
+    }
+
+    #[test]
+    fn official_installer_allows_missing_downloadable_artifacts() {
+        let stage = installer_stage();
+        fs::create_dir(stage.path().join("libraries")).unwrap();
+        let mut library = local_library("group:extra:1", "extra.jar", b"extra");
+        library["downloads"]["artifact"]["url"] = json!("https://libraries.minecraft.net/extra.jar");
+        let profile = json!({"libraries":[library]});
+        let embedded = json!({"libraries":[]});
+        let installer = json!({"processors":[{"outputs":{"{LIBRARY_DIR}/extra.jar":"hash"}}]});
+        assert_eq!(
+            verify_installer_outputs(stage.path(), &installer, &profile, &embedded),
+            Err("loader.installerIncomplete".into()),
+        );
+        assert_eq!(verify_installer_outputs(stage.path(), &json!({}), &profile, &embedded), Ok(()));
+    }
+
+    #[test]
+    fn official_installer_allows_missing_embedded_maven_libraries() {
+        let stage = installer_stage();
+        fs::create_dir(stage.path().join("libraries")).unwrap();
+        let embedded = json!({"libraries":[
+            {"name":"group:extra:1","url":"https://maven.neoforged.net/releases/"},
+            {"name":"group:legacy:1"}
+        ]});
+        assert_eq!(verify_installer_outputs(stage.path(), &json!({}), &json!({"libraries":[]}), &embedded), Ok(()));
+    }
+
+    #[test]
+    fn official_installer_allows_preparation_to_create_the_library_directory() {
+        let stage = installer_stage();
+        let profile = json!({"libraries":[{"name":"group:extra:1","url":"https://maven.minecraftforge.net/"}]});
+        assert_eq!(verify_installer_outputs(stage.path(), &json!({}), &profile, &profile), Ok(()));
+    }
+
+    #[test]
+    fn official_installer_uses_the_native_classifiers_own_url() {
+        let stage = installer_stage();
+        fs::create_dir(stage.path().join("libraries")).unwrap();
+        let native = local_library("group:native:1", "native.jar", b"native");
+        let mut profile = json!({"libraries":[{
+            "name":"group:native:1", "url":"https://maven.minecraftforge.net/",
+            "natives":{"windows":"win-${arch}"},
+            "downloads":{"classifiers":{"win-64":native["downloads"]["artifact"]}}
+        }]});
+        let check = |profile: &Value| verify_installer_outputs(stage.path(), &json!({}), profile, profile);
+        assert_eq!(check(&profile), Err("loader.installerIncomplete".into()));
+        profile["libraries"][0]["downloads"]["classifiers"]["win-64"]["url"] = json!("https://libraries.minecraft.net/native.jar");
+        assert_eq!(check(&profile), Ok(()));
+    }
+
+    #[test]
+    fn official_installer_reports_missing_native_without_url_as_incomplete() {
+        let stage = installer_stage();
+        fs::create_dir(stage.path().join("libraries")).unwrap();
+        let profile = json!({"libraries":[{
+            "name":"group:native:1", "natives":{"windows":"win"},
+            "downloads":{"classifiers":{"win":{
+                "path":"native.jar", "sha1":format!("{:x}",Sha1::digest(b"native"))
+            }}}
+        }]});
+        assert_eq!(
+            verify_installer_outputs(stage.path(), &json!({}), &profile, &profile),
+            Err("loader.installerIncomplete".into()),
+        );
+    }
+
+    #[test]
+    fn official_installer_requires_embedded_libraries_without_a_download() {
+        let stage = installer_stage();
+        fs::create_dir(stage.path().join("libraries")).unwrap();
+        let mut local = local_library("group:local:1", "local.jar", b"local");
+        local["url"] = json!("https://maven.minecraftforge.net/");
+        for library in [local, json!({"name":"group:local:1","url":""})] {
+            let embedded = json!({"libraries":[library]});
+            assert_eq!(
+                verify_installer_outputs(stage.path(), &json!({}), &json!({"libraries":[]}), &embedded),
+                Err("loader.installerIncomplete".into()),
+            );
+        }
+    }
+
+    #[test]
+    fn official_installer_zero_exit_requires_complete_client_outputs() {
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let root = test_root("official-installer");
+            let state = loader_state(&root, crate::storage::test_client());
+            let (stage, game) = (root.join("stage"), root.join("game"));
+            let libraries = stage.join("libraries");
+            let patched = minecraft::maven_path("net.minecraftforge:forge:1.20.1-47:client").unwrap();
+            let installer = json!({
+                "data":{"PATCHED":{"client":"[net.minecraftforge:forge:1.20.1-47:client]"}},
+                "processors":[
+                    {"sides":["client"],"outputs":{"{PATCHED}":"{PATCHED_SHA}"}},
+                    {"args":["--output","[group:extra:1]"]},
+                    {"sides":["server"],"outputs":{"[group:server:1]":"ignored"}}
+                ]
+            });
+            let profile = json!({
+                "id":"forge","inheritsFrom":"1.20.1","mainClass":"group.Main",
+                "libraries":[local_library("group:universal:1","universal.jar",b"valid")]
+            });
+            let output = stage.join("versions/forge/forge.json");
+            fs::create_dir_all(output.parent().unwrap()).unwrap();
+            fs::create_dir_all(&libraries).unwrap();
+            fs::write(libraries.join("universal.jar"), b"valid").unwrap();
+            fs::write(stage.join("version.json"), profile.to_string()).unwrap();
+            #[cfg(windows)]
+            let status = std::process::Command::new("cmd.exe")
+                .args(["/D", "/C", "copy", "/Y", "version.json", r"versions\forge\forge.json"])
+                .current_dir(&stage).output().unwrap().status;
+            #[cfg(not(windows))]
+            let status = std::process::Command::new("cp")
+                .args(["version.json", "versions/forge/forge.json"])
+                .current_dir(&stage).status().unwrap();
+            assert!(status.success());
+            let finish = || finish_official_installer(
+                &state, &stage, &game, &installer, &profile, json!({"loader":"forge"}), &|_, _, _| {},
+            );
+            for relative in [patched, minecraft::maven_path("group:extra:1").unwrap()] {
+                assert_eq!(finish().await, Err("loader.installerIncomplete".into()), "{relative}");
+                assert!(!game.join("libraries").exists());
+                assert!(!game.join("versions").exists());
+                let file = libraries.join(relative);
+                fs::create_dir_all(file.parent().unwrap()).unwrap();
+                fs::write(file, b"generated").unwrap();
+            }
+            fs::remove_file(libraries.join("universal.jar")).unwrap();
+            assert_eq!(crate::errors::expected(finish().await.unwrap_err()).code, "loader.installerIncomplete");
+            fs::write(libraries.join("universal.jar"), b"valid").unwrap();
+            fs::remove_file(&output).unwrap();
+            assert_eq!(finish().await.unwrap_err(), "loader.installerIncomplete");
+            fs::write(&output, b"{").unwrap();
+            assert_eq!(finish().await.unwrap_err(), "loader.installerIncomplete");
+            assert!(!game.join("libraries").exists());
+            assert!(!game.join("versions").exists());
+            fs::write(output, profile.to_string()).unwrap();
+            assert_eq!(finish().await.unwrap(), "forge");
+            assert!(game.join("versions/forge/forge.json").is_file());
+            assert!(game.join("libraries/group/extra/1/extra-1.jar").is_file());
+            drop(state);
+            fs::remove_dir_all(root).unwrap();
+        });
+    }
+
     /// Forge's own post-processing makes the remapped and the patched client.
     /// Nothing declares a checksum for them, and the game does not start
     /// without them.
@@ -3242,7 +3482,9 @@ mod tests {
     fn staged_loader_publication_checks_cancel_for_each_copy_and_the_profile() {
         let source = crate::storage::executable_source(include_str!("loaders.rs"));
         let body = |entry: &str| source.split_once(entry).unwrap().1.split_once("\n}").unwrap().0;
-        let loader = body("async fn heavyweight_loader(");
+        let install = body("async fn heavyweight_loader(");
+        assert!(install.find("run_installer(").unwrap() < install.find("finish_official_installer(").unwrap());
+        let loader = body("async fn finish_official_installer(");
         let prepared = loader.find("prepare_loader_profiles(state, root, Some(stage)").unwrap();
         assert!(prepared < loader.find("commit_staged_libraries(").unwrap());
         let commit = body("async fn commit_staged_libraries(");

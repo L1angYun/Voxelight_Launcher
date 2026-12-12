@@ -1769,8 +1769,10 @@ async fn run_tool(
             recheck_write(ctx, name, admitted)?;
             crate::server_manager::stop_managed_server_for_state(
                 ctx.app.clone(),
+                &ctx.state,
                 &ctx.servers,
                 &server_id,
+                false,
             )
             .await
             .map_err(ToolExecError::Failed)?;

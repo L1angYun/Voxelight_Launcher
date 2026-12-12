@@ -87,7 +87,7 @@ export function ManagedServerPanel({
   const formId = useId();
   const startReasonId = useId();
   const survivingId = useId();
-  // A process from an earlier launcher session is not ours to stop or to read.
+  // A previous session's console is gone, so only Force stop is available.
   const surviving = Boolean(current?.pid) && current?.status === "error";
   const alive = Boolean(current?.pid) && !surviving;
   // An imported server whose JAR is gone cannot start; there is nothing to install.
@@ -166,6 +166,15 @@ export function ManagedServerPanel({
   async function send(value: string, clear: () => void) {
     const result = await sendManagedCommand(value);
     if (result !== undefined) clear();
+  }
+
+  async function forceStop() {
+    if (surviving && !await confirm(t("shell:errors.server.forceStopOnly"), {
+      title: current?.name,
+      confirmLabel: t("multiplayer:forceStop"),
+      tone: "danger",
+    })) return;
+    await stopManaged(true);
   }
 
   async function copyPath() {
@@ -521,7 +530,7 @@ export function ManagedServerPanel({
                   <div className="vx-managed-settings__footer">
                     {/* Force stop is the way out of a stop or a command that never
                         returns, so a pending request does not disable it. */}
-                    <Button variant="ghost" tone="danger" disabled={!alive || busy === "force-stop-managed"} onClick={() => void stopManaged(true)}>
+                    <Button variant="ghost" tone="danger" disabled={!current.pid || busy === "force-stop-managed"} onClick={() => void forceStop()}>
                       {t("multiplayer:forceStop")}
                     </Button>
                   </div>
@@ -546,6 +555,8 @@ export function ManagedServerPanel({
                   ))}
                   <div ref={logEnd} />
                 </div>
+              ) : surviving ? (
+                <Notice tone="warning" live="off">{t("shell:errors.server.forceStopOnly")}</Notice>
               ) : (
                 <div className="vx-well vx-managed-console__empty">{t("multiplayer:consoleEmpty")}</div>
               )}

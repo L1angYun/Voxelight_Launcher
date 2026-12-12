@@ -473,6 +473,8 @@
     "toolbar":  "Controles de instancias",
     "openDetails":  "Abrir detalles",
     "folders":  "Carpetas de juego",
+    "driveDisconnected":  "Unidad desconectada",
+    "driveHint":  "Conecta la unidad para volver a ver tus instancias.",
     "current":  "Actual",
     "folderInstances_one":  "{{count}} instancia",
     "folderInstances_other":  "{{count}} instancias",

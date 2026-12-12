@@ -2335,7 +2335,7 @@ async fn library_download_with_source_resolved(
     }))
 }
 
-pub(crate) fn native_download(library: &Value, root: &Path) -> Result<Option<Download>, String> {
+pub(crate) fn native_classifier(library: &Value) -> Result<Option<&Value>, String> {
     let Some(native) = library["natives"]["windows"].as_str() else {
         return Ok(None);
     };
@@ -2344,7 +2344,11 @@ pub(crate) fn native_download(library: &Value, root: &Path) -> Result<Option<Dow
     if entry.is_null() {
         return Err(format!("缺少 Windows x64 原生依赖：{name}"));
     }
-    Ok(Some(download_from(entry, root, None)?))
+    Ok(Some(entry))
+}
+
+pub(crate) fn native_download(library: &Value, root: &Path) -> Result<Option<Download>, String> {
+    native_classifier(library)?.map(|entry| download_from(entry, root, None)).transpose()
 }
 
 fn manifest_version<'a>(manifest: &'a Value, id: &str) -> Result<&'a Value, String> {
@@ -4107,6 +4111,12 @@ where
     let result = async {
         let snapshot = state.snapshot()?;
         let instance = target_instance(&snapshot, id, instance_id)?;
+        if let Some(row) = instance {
+            let folder = if row.game_folder.is_empty() { &snapshot.config.game_directory } else { &row.game_folder };
+            if crate::instances::game_folder_disconnected(folder) {
+                return Err(format!("{}{}", crate::errors::GAME_FOLDER_UNAVAILABLE_PREFIX, crate::errors::GAME_FOLDER_DRIVE_MISSING));
+            }
+        }
         let instance_id = instance.map(|row| row.id.as_str());
         if let Some(reason) = instance
             .and_then(|value| value.issue.as_deref())
@@ -4864,6 +4874,7 @@ mod tests {
     fn version_only_reservation_applies_matching_instance_guards() {
         tokio::runtime::Runtime::new().unwrap().block_on(async {
             let directory = source_test_directory("reservation");
+            fs::create_dir_all(directory.join("game")).unwrap();
             let state = source_test_state(&directory);
             state.update(|data| {
                 data.instances.push(Instance {

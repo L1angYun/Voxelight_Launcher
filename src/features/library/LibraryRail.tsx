@@ -150,11 +150,16 @@ export function LibraryRail({
                 onClick={() => onSwitch(folder.path)}
               >
                 <span className="vx-rail-list__icon" aria-hidden="true">
-                  <Folder size={ICON.md} />
+                  {folder.available ? <Folder size={ICON.md} /> : <TriangleAlert size={ICON.md} />}
                 </span>
                 <span className="vx-rail-list__text">
                   <span className="vx-rail-list__title">{folder.name}</span>
                   <span className="vx-rail-list__meta" title={folder.detail}>{folder.detail}</span>
+                  {!folder.available ? (
+                    <span className="vx-rail-list__meta" title={`${t("library:driveDisconnected")} — ${t("library:driveHint")}`}>
+                      {t("library:driveDisconnected")} <span className="sr-only">{t("library:driveHint")}</span>
+                    </span>
+                  ) : null}
                 </span>
                 {/* The row's selected fill already marks the current folder; a check
                     beside the count read as "4 verified". The count says what it is. */}

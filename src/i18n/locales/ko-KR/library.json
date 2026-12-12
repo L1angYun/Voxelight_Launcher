@@ -469,6 +469,8 @@
     "toolbar":  "인스턴스 컨트롤",
     "openDetails":  "세부 정보 열기",
     "folders":  "게임 폴더",
+    "driveDisconnected":  "드라이브 연결 끊김",
+    "driveHint":  "드라이브를 연결하면 인스턴스가 다시 표시됩니다.",
     "current":  "현재",
     "folderInstances_one":  "인스턴스 {{count}}개",
     "folderInstances_other":  "인스턴스 {{count}}개",

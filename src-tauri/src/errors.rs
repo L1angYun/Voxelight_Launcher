@@ -65,6 +65,10 @@ pub(crate) const RESOURCE_SAME_NAME_PREFIX: &str = "已存在不同内容的同�
 pub(crate) const RESOURCE_SAME_NAME_SUFFIX: &str = "。为保留现有内容，请先备份或重命名该文件。";
 /// Followed by the folder that holds the files a failed batch deletion could not put back.
 pub(crate) const RESOURCE_DELETE_INCOMPLETE_PREFIX: &str = "删除资源失败，未能还原的文件保留在：";
+pub(crate) const SERVER_FORCE_STOP_ONLY: &str = "server.forceStopOnly";
+pub(crate) const SERVER_FORCE_STOP_FAILED: &str = "server.forceStopFailed";
+pub(crate) const SERVER_PROCESS_UNAVAILABLE: &str = "server.processUnavailable";
+pub(crate) const LOADER_INSTALLER_INCOMPLETE: &str = "loader.installerIncomplete";
 /// `<prefix><reason>（<cause>）`, then the kept backup's path after the separator if there is one.
 pub(crate) const LOADER_ROLLBACK_FAILED_PREFIX: &str = "加载器更换失败，无法还原原版本配置：";
 pub(crate) const LOADER_ROLLBACK_BACKUP_SEPARATOR: &str = "；已保留更换前备份：";
@@ -182,6 +186,10 @@ pub fn expected(detail: impl Into<String>) -> AppError {
             | INSTANCE_OFFICIAL_NAME
             | INSTANCE_LOADER_SWITCH_SHARED
             | INSTANCE_LOADER_SWITCH_INSTALLER_FOLDER
+            | LOADER_INSTALLER_INCOMPLETE
+            | SERVER_FORCE_STOP_ONLY
+            | SERVER_FORCE_STOP_FAILED
+            | SERVER_PROCESS_UNAVAILABLE
             | INSTANCE_FOLDER_UNSAFE
             | INSTANCE_FOLDER_NAME_INVALID
             | INSTANCE_FOLDER_NAME_TAKEN

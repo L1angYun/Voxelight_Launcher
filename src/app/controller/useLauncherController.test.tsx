@@ -421,6 +421,26 @@ describe("launcher controller", () => {
     });
   });
 
+  it("explains an offline game folder before reserving Play or joining a server", async () => {
+    const path = bootstrap.instances[0].gameDirectory;
+    bootstrap.accounts[0].username = "Aurora";
+    bootstrap.config = { ...bootstrap.config, gameDirectory: path, gameFolders: [
+      { path, label: "External", active: true, available: false },
+    ] };
+    await render();
+    await act(async () => current.launch("fixture-world"));
+    expect(current.notice).toMatchObject({ code: "gameFolder.unavailable", params: { reason: "driveMissing" } });
+    act(() => current.dismissNotice());
+    await act(async () => current.launchMultiplayer("fixture-world", "play.example.invalid"));
+    expect(current.notice).toMatchObject({ code: "gameFolder.unavailable", params: { reason: "driveMissing" } });
+    expect(commandMock).not.toHaveBeenCalledWith("reserve_launch_task", expect.anything());
+    expect(commandMock).not.toHaveBeenCalledWith("launch_game", expect.anything());
+    bootstrap.config.gameFolders[0].available = true;
+    await act(async () => current.reload());
+    await act(async () => current.launch("fixture-world"));
+    expect(commandMock).toHaveBeenCalledWith("reserve_launch_task", expect.objectContaining({ instanceId: "fixture-world" }));
+  });
+
   it("reconciles selection after the selected instance disappears", async () => {
     await render();
     act(() => current.selectInstance("fixture-world"));

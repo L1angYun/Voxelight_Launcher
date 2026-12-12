@@ -641,6 +641,7 @@ pub(crate) fn set_launcher_update_preferences(
     update_channel: Option<String>,
 ) -> AppResult<crate::models::Config> {
     set_preferences_with(&state, &service, check_for_updates, &update_source, update_channel.as_deref())
+        .map(crate::models::Config::with_folder_availability)
 }
 
 /// Asks a running update download to stop; it removes its own files.

@@ -487,6 +487,8 @@
     "toolbar":  "Управление экземплярами",
     "openDetails":  "Открыть подробности",
     "folders":  "Папки игры",
+    "driveDisconnected":  "Диск не подключён",
+    "driveHint":  "Подключите диск, чтобы снова увидеть свои экземпляры.",
     "current":  "Текущая",
     "folderInstances_one":  "{{count}} экземпляр",
     "folderInstances_few":  "{{count}} экземпляра",

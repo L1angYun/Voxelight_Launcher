@@ -41,13 +41,18 @@ pub(crate) async fn bootstrap_inner(state: &Arc<LauncherState>) -> Result<Value,
     // of it walks or deletes folders, so it runs on the blocking pool, never on
     // an async worker.
     let scan_state = state.clone();
-    let report = tokio::task::spawn_blocking(move || {
+    let (report, data) = tokio::task::spawn_blocking(move || {
         // Bootstrap runs on every reload. Disposable staging is swept once,
         // and only while no import, copy, restore or install owns the
         // operation lock.
         crate::modpacks::cleanup_stale_pack_staging_at_startup(&scan_state);
         crate::instances::recover_pending_conversions(&scan_state);
-        crate::instances::sync_version_instances_reporting(&scan_state)
+        let report = crate::instances::sync_version_instances_reporting(&scan_state);
+        let data = scan_state.snapshot().map(|mut data| {
+            data.config = data.config.with_folder_availability();
+            data
+        });
+        (report, data)
     })
     .await
     .map_err(|error| format!("扫描实例文件夹失败：{error}"))?;
@@ -65,10 +70,14 @@ pub(crate) async fn bootstrap_inner(state: &Arc<LauncherState>) -> Result<Value,
             Vec::new()
         }
     };
-    let data = state.snapshot()?;
+    let data = data?;
     // One list for the active game folder. Records from other folders stay in
     // state.json and reappear when the user switches back.
-    let instances = active_folder_instances(&data);
+    let instances = if data.config.game_folders.iter().any(|folder| folder.active && !folder.available) {
+        Vec::new()
+    } else {
+        active_folder_instances(&data)
+    };
     Ok(json!({
         "config": data.config, "accounts": data.accounts,
         "instances": instances,
@@ -94,7 +103,7 @@ fn bootstrap_capabilities(builtin: Option<&str>) -> Value {    let note = if bui
 
 #[tauri::command]
 pub fn get_config(state: Shared<'_>) -> Result<Config, String> {
-    Ok(state.snapshot()?.config)
+    Ok(state.snapshot()?.config.with_folder_availability())
 }
 
 fn validate_default_skin(skin: &str) -> Result<(), String> {
@@ -117,7 +126,7 @@ pub(crate) fn set_tour_completed_inner(state: &LauncherState, completed: bool) -
 
 #[tauri::command]
 pub fn set_tour_completed(state: Shared<'_>, completed: bool) -> AppResult<Config> {
-    set_tour_completed_inner(&state, completed).map_err(expected)
+    set_tour_completed_inner(&state, completed).map(Config::with_folder_availability).map_err(expected)
 }
 
 #[tauri::command]
@@ -142,7 +151,7 @@ pub async fn save_config(
     )
     .await?;
     reject_inherited_tls(&config, &state.snapshot()?.instances)?;
-    save_approved_config_with_scope(&state, config, Some(&previous), preserve_appearance).map_err(expected)
+    save_approved_config_with_scope(&state, config, Some(&previous), preserve_appearance).map(Config::with_folder_availability).map_err(expected)
 }
 
 /// Names the instances that would inherit an https:// proxy.
@@ -259,7 +268,7 @@ impl AppearancePatch {
 
 #[tauri::command]
 pub fn save_appearance_config(state: Shared<'_>, patch: AppearancePatch) -> AppResult<Config> {
-    save_appearance_config_inner(&state, patch).map_err(expected)
+    save_appearance_config_inner(&state, patch).map(Config::with_folder_availability).map_err(expected)
 }
 
 fn save_appearance_config_inner(
@@ -503,7 +512,7 @@ pub async fn scan_versions(state: Shared<'_>) -> Result<Vec<InstalledVersion>, S
 /// already configured, so this never turns a typed path into a trusted root.
 #[tauri::command]
 pub fn set_active_game_folder(state: Shared<'_>, path: String) -> AppResult<Config> {
-    set_active_game_folder_inner(&state, &path).map_err(expected)
+    set_active_game_folder_inner(&state, &path).map(Config::with_folder_availability).map_err(expected)
 }
 
 pub(crate) fn set_active_game_folder_inner(
@@ -577,6 +586,7 @@ fn game_folder_to_open(config: &Config, path: &str) -> Result<PathBuf, String> {
 #[serde(rename_all = "camelCase")]
 pub struct GameFolderCount {
     pub path: String,
+    pub available: bool,
     pub instances: usize,
 }
 
@@ -590,14 +600,14 @@ pub(crate) fn list_game_folder_counts_inner(
 ) -> AppResult<Vec<GameFolderCount>> {
     let data = state.snapshot()?;
     let visible = crate::instances::visible_instances(&data);
-    Ok(data
-        .config
+    let config = data.config.with_folder_availability();
+    Ok(config
         .game_folders
         .iter()
         .map(|folder| {
             let current = crate::models::same_game_folder_path(
                 &folder.path,
-                &data.config.game_directory,
+                &config.game_directory,
             );
             let instances = visible
                 .iter()
@@ -615,6 +625,7 @@ pub(crate) fn list_game_folder_counts_inner(
                 .count();
             GameFolderCount {
                 path: folder.path.clone(),
+                available: folder.available,
                 instances,
             }
         })
@@ -3184,6 +3195,7 @@ pub async fn reset_launcher_state(
 ) -> AppResult<Config> {
     reset_launcher_state_inner(&state, &auth, &servers, &mcp)
         .await
+        .map(Config::with_folder_availability)
         .map_err(expected)
 }
 
@@ -4207,6 +4219,7 @@ mod scoped_settings_save_tests {
                 path: candidate.to_string_lossy().into_owned(),
                 label: String::new(),
                 active: false,
+                ..Default::default()
             });
             next.game_directory = candidate.to_string_lossy().into_owned();
             let error = crate::errors::expected(save_config_inner(&state, next).unwrap_err());
@@ -4734,6 +4747,175 @@ mod scoped_settings_save_tests {
     }
 
     #[test]
+    fn game_folder_availability_skips_unc_without_probing() {
+        let (called, calls) = std::sync::mpsc::channel();
+        crate::instances::FOLDER_PROBE.set(Some(Box::new(move |_| {
+            let _ = called.send(());
+            Err(std::io::ErrorKind::NotFound.into())
+        })));
+        let config = Config {
+            game_folders: vec![GameFolder { path: r"\\server\share\game".into(), ..Default::default() }],
+            ..Default::default()
+        }.with_folder_availability();
+        assert!(config.game_folders[0].available);
+        assert_eq!(
+            calls.recv_timeout(std::time::Duration::from_millis(250)),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected),
+        );
+    }
+
+    #[test]
+    fn game_folder_availability_only_missing_errors_disconnect() {
+        use std::io::{Error, ErrorKind};
+        let (_holder, _, state) = version_fixture();
+        let mut config = state.snapshot().unwrap().config;
+        config.game_folders.retain(|folder| folder.active);
+        for (error, available) in [
+            (Error::from(ErrorKind::NotFound), false),
+            #[cfg(windows)]
+            (Error::from_raw_os_error(3), false),
+            #[cfg(windows)]
+            (Error::from_raw_os_error(15), false),
+            #[cfg(windows)]
+            (Error::from_raw_os_error(21), false),
+            (Error::from(ErrorKind::PermissionDenied), true),
+            (Error::from(ErrorKind::TimedOut), true),
+        ] {
+            let reason = error.to_string();
+            crate::instances::FOLDER_PROBE.set(Some(Box::new(move |_| Err(error))));
+            assert_eq!(config.clone().with_folder_availability().game_folders[0].available, available, "{reason}");
+        }
+    }
+
+    fn stall_folder_probe() -> std::sync::mpsc::Sender<()> {
+        let (release, wait) = std::sync::mpsc::channel();
+        crate::instances::FOLDER_PROBE.set(Some(Box::new(move |_| {
+            let _ = wait.recv_timeout(std::time::Duration::from_millis(500));
+            Err(std::io::ErrorKind::NotFound.into())
+        })));
+        release
+    }
+
+    #[test]
+    fn game_folder_availability_timeout_keeps_counts_available() {
+        let (_holder, _, state) = version_fixture();
+        state.update(|data| {
+            data.config.game_folders.retain(|folder| folder.active);
+            Ok(())
+        }).unwrap();
+        let _release = stall_folder_probe();
+        let counts = list_game_folder_counts_inner(&state).unwrap();
+        assert!(counts[0].available);
+    }
+
+    #[test]
+    fn game_folder_availability_timeout_does_not_skip_scan() {
+        let (_holder, _, state) = version_fixture();
+        let _release = stall_folder_probe();
+        let report = crate::instances::sync_version_instances_reporting(&state).unwrap();
+        assert!(crate::instances::FOLDER_PROBE.take().is_some(), "scanning must not probe availability");
+        assert!(report.active_versions.iter().any(|version| version.id == "1.21.1"));
+        assert_eq!(state.snapshot().unwrap().instances.len(), 1);
+    }
+
+    #[test]
+    fn game_folder_availability_timeout_allows_launch_preparation() {
+        let (_holder, _, state) = version_fixture();
+        crate::instances::sync_version_instances(&state).unwrap();
+        let instance = &state.snapshot().unwrap().instances[0];
+        let task = state.control.reserve_launch(&instance.version_id, Some(instance.id.clone())).unwrap();
+        let _release = stall_folder_probe();
+        tokio::runtime::Runtime::new().unwrap().block_on(crate::minecraft::with_launch_preparation(
+            &state, &task, &instance.version_id, Some(&instance.id), |_| async { Ok(()) },
+        )).unwrap();
+    }
+
+    #[test]
+    fn game_folder_availability_timeout_does_not_skip_cleanup() {
+        let (_holder, root, state) = version_fixture();
+        let version = root.join("versions/1.21.1");
+        let token = uuid::Uuid::new_v4();
+        let world = version.join("saves").join(format!(".voxelight-world-{token}"));
+        let backup = version.join(format!("1.21.1.json.backup-{token}"));
+        let pack = root.join(crate::modpacks::PACK_STAGING_DIRECTORY).join(format!(".copy-{token}"));
+        for path in [&world, &pack] {
+            fs::create_dir_all(path).unwrap();
+            crate::instances::make_directory_old(path);
+        }
+        fs::write(&backup, b"old profile").unwrap();
+        let sweep = |cleanup: fn(&LauncherState), target: &Path| {
+            let _release = stall_folder_probe();
+            cleanup(&state);
+            assert!(crate::instances::FOLDER_PROBE.take().is_some(), "cleanup must not probe availability");
+            assert!(!target.exists(), "{}", target.display());
+        };
+        sweep(cleanup_stale_world_copies, &world);
+        sweep(cleanup_stale_profile_backups, &backup);
+        sweep(crate::modpacks::cleanup_stale_pack_staging, &pack);
+        let kept = state.data_dir.join(PROFILE_BACKUP_FOLDER).join(format!("1.21.1-{token}.json"));
+        assert_eq!(fs::read(kept).unwrap(), b"old profile");
+    }
+
+    #[test]
+    fn game_folder_availability_is_independent_of_scan_success() {
+        let (holder, root, state) = version_fixture();
+        crate::instances::sync_version_instances(&state).unwrap();
+        fs::rename(&root, holder.path().join("parked")).unwrap();
+        fs::write(&root, b"not a directory").unwrap();
+        let listing = tokio::runtime::Runtime::new().unwrap().block_on(bootstrap_inner(&state)).unwrap();
+        let active = listing["config"]["gameFolders"].as_array().unwrap().iter()
+            .find(|entry| entry["active"] == true).unwrap();
+        assert_eq!(active["available"], true);
+        assert_eq!(listing["instances"].as_array().unwrap().len(), 1);
+        assert!(listing["installedVersions"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn game_folder_availability_is_live_and_never_saved() {
+        let (holder, root, state) = version_fixture();
+        let second = holder.path().join("second");
+        state.update(|data| {
+            data.config.game_folders.retain(|folder| folder.active);
+            data.config.game_folders.push(GameFolder {
+                path: second.to_string_lossy().into_owned(),
+                ..Default::default()
+            });
+            Ok(())
+        }).unwrap();
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let check = |available: [bool; 2]| {
+            let listing = runtime.block_on(bootstrap_inner(&state)).unwrap();
+            let counts = serde_json::to_value(list_game_folder_counts_inner(&state).unwrap()).unwrap();
+            for (index, expected) in available.into_iter().enumerate() {
+                assert_eq!(listing["config"]["gameFolders"][index]["available"], expected);
+                assert_eq!(counts[index]["available"], expected);
+            }
+            assert_eq!(listing["instances"].as_array().unwrap().len(), usize::from(available[0]));
+            let snapshot = state.snapshot().unwrap();
+            assert_eq!(snapshot.instances.len(), 1);
+            assert!(snapshot.instances[0].folder_missing_since.is_none());
+            if !available[0] {
+                let instance = &snapshot.instances[0];
+                let task = state.control.reserve_launch(&instance.version_id, Some(instance.id.clone())).unwrap();
+                let error = runtime.block_on(crate::minecraft::with_launch_preparation(
+                    &state, &task, &instance.version_id, Some(&instance.id), |_| async { Ok(()) },
+                )).unwrap_err();
+                assert_eq!(crate::errors::expected(error).params["reason"], "driveMissing");
+            }
+            let saved = serde_json::to_value(&snapshot).unwrap();
+            assert!(saved["config"]["gameFolders"][0].get("available").is_none());
+        };
+        check([true, false]);
+        let parked = holder.path().join("parked");
+        std::fs::rename(&root, &parked).unwrap();
+        std::fs::create_dir(&second).unwrap();
+        check([false, true]);
+        std::fs::remove_dir(&second).unwrap();
+        std::fs::rename(&parked, &root).unwrap();
+        check([true, false]);
+    }
+
+    #[test]
     fn game_folder_counts_cover_each_folder_and_legacy_records_only_join_the_open_one() {
         let (holder, root, state) = version_fixture();
         let second = holder.path().join("second-game");
@@ -4747,10 +4929,12 @@ mod scoped_settings_save_tests {
                     path: root.to_string_lossy().into_owned(),
                     label: String::new(),
                     active: true,
+                    ..Default::default()
                 }, GameFolder {
                     path: second.to_string_lossy().into_owned(),
                     label: "Second".into(),
                     active: false,
+                    ..Default::default()
                 }];
                 Ok(())
             })
@@ -4800,10 +4984,12 @@ mod scoped_settings_save_tests {
                     path: root.to_string_lossy().into_owned(),
                     label: String::new(),
                     active: true,
+                    ..Default::default()
                 }, GameFolder {
                     path: second.to_string_lossy().into_owned(),
                     label: "Second".into(),
                     active: false,
+                    ..Default::default()
                 }];
                 Ok(())
             })
@@ -5014,6 +5200,7 @@ mod scoped_settings_save_tests {
             data.config.normalize_game_folders();
             data.config.game_folders.push(GameFolder {
                 path: next.clone(), label: "Second".into(), active: false,
+                ..Default::default()
             });
             Ok(())
         }).unwrap();
@@ -5044,6 +5231,7 @@ mod scoped_settings_save_tests {
             data.config.normalize_game_folders();
             data.config.game_folders.push(GameFolder {
                 path: other.clone(), label: String::new(), active: false,
+                ..Default::default()
             });
             data.config.game_directory = active.clone();
             data.config.normalize_game_folders();
@@ -5925,8 +6113,8 @@ mod scoped_settings_save_tests {
         let mut config = Config {
             game_directory: first.to_string_lossy().into_owned(),
             game_folders: vec![
-                crate::models::GameFolder { path: first.to_string_lossy().into_owned(), label: String::new(), active: true },
-                crate::models::GameFolder { path: second.to_string_lossy().into_owned(), label: String::new(), active: false },
+                crate::models::GameFolder { path: first.to_string_lossy().into_owned(), label: String::new(), active: true, ..Default::default() },
+                crate::models::GameFolder { path: second.to_string_lossy().into_owned(), label: String::new(), active: false, ..Default::default() },
             ],
             ..Config::default()
         };
@@ -6160,8 +6348,8 @@ mod scoped_settings_save_tests {
         let mut config = Config {
             game_directory: first_root.to_string_lossy().into_owned(),
             game_folders: vec![
-                crate::models::GameFolder { path: first_root.to_string_lossy().into_owned(), label: "A".into(), active: true },
-                crate::models::GameFolder { path: second_root.to_string_lossy().into_owned(), label: "B".into(), active: false },
+                crate::models::GameFolder { path: first_root.to_string_lossy().into_owned(), label: "A".into(), active: true, ..Default::default() },
+                crate::models::GameFolder { path: second_root.to_string_lossy().into_owned(), label: "B".into(), active: false, ..Default::default() },
             ],
             ..Config::default()
         };
@@ -6197,6 +6385,7 @@ mod scoped_settings_save_tests {
                 path: other.to_string_lossy().into_owned(),
                 label: "Other".into(),
                 active: false,
+                ..Default::default()
             });
             Ok(())
         }).unwrap();
@@ -6648,6 +6837,7 @@ mod scoped_settings_save_tests {
             path: r"relative\.minecraft".into(),
             label: String::new(),
             active: false,
+            ..Default::default()
         });
         let error = expected(game_folder_to_open(&config, r"relative\.minecraft").unwrap_err());
         assert_eq!(error.code, "gameFolder.unavailable");

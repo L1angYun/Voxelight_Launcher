@@ -75,7 +75,7 @@ pub fn set_launcher_background(
 ) -> AppResult<Config> {
     let path = path.map(|value| grants.consume(PathUse::Background, &value, &window)).transpose()?
         .map(|value| value.to_string_lossy().into_owned());
-    set_launcher_background_inner(state, path).map_err(expected)
+    set_launcher_background_inner(state, path).map(Config::with_folder_availability).map_err(expected)
 }
 
 pub(crate) fn export_launcher_config_inner(
@@ -91,7 +91,7 @@ pub(crate) fn export_launcher_config_inner(
         return Err("请选择绝对路径的 JSON 配置文件".into());
     }
     let bytes = serde_json::to_vec_pretty(
-        &serde_json::json!({"formatVersion":1,"config":state.snapshot()?.config}),
+        &serde_json::json!({"formatVersion":1,"config":state.snapshot()?.config.saved_config()}),
     )
     .map_err(|e| e.to_string())?;
     let mut file = fs::OpenOptions::new()
@@ -223,7 +223,7 @@ pub async fn import_launcher_config(
     )
     .await?;
     let config = crate::commands::save_approved_config(&state, config, Some(&previous)).map_err(expected)?;
-    Ok(ImportedPreset { config, heap_arguments_removed: false })
+    Ok(ImportedPreset { config: config.with_folder_availability(), heap_arguments_removed: false })
 }
 
 #[cfg(test)]

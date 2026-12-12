@@ -65,8 +65,8 @@ describe("library folders", () => {
     const rows = buildLibraryFolders(
       config(),
       new Map([
-        ["c:/games/.minecraft", 4],
-        ["d:/pcl/.minecraft", 2],
+        ["c:/games/.minecraft", { path: "c:/games/.minecraft", instances: 4, available: true }],
+        ["d:/pcl/.minecraft", { path: "d:/pcl/.minecraft", instances: 2, available: false }],
       ]),
       [instance()],
       t,

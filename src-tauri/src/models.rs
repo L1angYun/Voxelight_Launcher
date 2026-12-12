@@ -23,6 +23,8 @@ pub struct GameFolder {
     pub path: String,
     pub label: String,
     pub active: bool,
+    #[serde(skip_deserializing)]
+    pub available: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -125,6 +127,7 @@ impl Default for Config {
                 path: game_directory.clone(),
                 label: String::new(),
                 active: true,
+                ..Default::default()
             }],
             game_directory,
             java_path: String::new(),
@@ -196,6 +199,24 @@ impl Config {
         }
     }
 
+    pub(crate) fn with_folder_availability(mut self) -> Self {
+        for folder in &mut self.game_folders {
+            folder.available = !crate::instances::game_folder_disconnected(&folder.path);
+        }
+        self
+    }
+
+    /// State and exported presets must not retain results from a particular drive scan.
+    pub(crate) fn saved_config(&self) -> serde_json::Value {
+        let mut saved = serde_json::json!(self);
+        for folder in saved["gameFolders"].as_array_mut().into_iter().flatten() {
+            if let Some(entry) = folder.as_object_mut() {
+                entry.remove("available");
+            }
+        }
+        saved
+    }
+
     /// Bring a loaded, hand-edited or renderer-supplied configuration to the
     /// one-entry-per-folder model. The legacy single `gameDirectory` becomes
     /// the first entry, and the active entry always mirrors `gameDirectory`.
@@ -217,6 +238,7 @@ impl Config {
                 path,
                 label,
                 active: folder.active,
+                ..Default::default()
             });
         }
         let current = self.game_directory.trim().to_owned();
@@ -235,6 +257,7 @@ impl Config {
                 path: current.clone(),
                 label: String::new(),
                 active: false,
+                ..Default::default()
             });
             active = Some(folders.len() - 1);
         }
@@ -312,6 +335,10 @@ impl PartialEq for Config {
         // newly added preference cannot silently escape change detection.
         serde_json::to_value(self).ok() == serde_json::to_value(other).ok()
     }
+}
+
+fn serialize_config<S: serde::Serializer>(config: &Config, serializer: S) -> Result<S::Ok, S::Error> {
+    config.saved_config().serialize(serializer)
 }
 
 fn deserialize_config<'de, D>(deserializer: D) -> Result<Config, D::Error>
@@ -405,7 +432,7 @@ impl Instance {
 #[serde(rename_all = "camelCase", default)]
 pub struct Persisted {
     pub schema_version: u32,
-    #[serde(deserialize_with = "deserialize_config")]
+    #[serde(serialize_with = "serialize_config", deserialize_with = "deserialize_config")]
     pub config: Config,
     pub accounts: Vec<Account>,
     #[serde(skip_serializing_if = "std::collections::BTreeSet::is_empty")]
@@ -782,9 +809,9 @@ mod tests {
         let mut config = Config {
             game_directory: "C:/A".into(),
             game_folders: vec![
-                GameFolder { path: "C:/A".into(), label: "Vanilla".into(), active: false },
-                GameFolder { path: "D:/B".into(), label: "PCL".into(), active: true },
-                GameFolder { path: "D:/B".into(), label: "duplicate".into(), active: false },
+                GameFolder { path: "C:/A".into(), label: "Vanilla".into(), active: false, ..Default::default() },
+                GameFolder { path: "D:/B".into(), label: "PCL".into(), active: true, ..Default::default() },
+                GameFolder { path: "D:/B".into(), label: "duplicate".into(), active: false, ..Default::default() },
             ],
             ..Default::default()
         };

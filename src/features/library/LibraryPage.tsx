@@ -358,7 +358,9 @@ export function LibraryPage({
     clearSelection: modelClearSelection,
     exitSelection: modelExitSelection,
   } = model;
-  const selectedInstance = data.instances.find((instance) => instance.id === selectedId);
+  const currentFolder = model.folders.find((folder) => folder.current);
+  const disconnected = currentFolder?.available === false;
+  const selectedInstance = disconnected ? undefined : data.instances.find((instance) => instance.id === selectedId);
   const detailKey = selectedInstance ? `instance:${selectedInstance.id}` : null;
   const isFullPageActive = Boolean(selectedInstance && (forcePage || detailPresentation === "page"));
   const isDrawerActive = Boolean(selectedInstance && !isFullPageActive);
@@ -947,8 +949,7 @@ export function LibraryPage({
   }, [compareOpen, i18n.language, model.folderInstances, t]);
 
   const summary = t("library:summary", {
-    folder: model.folders.find((folder) => folder.current)?.name
-      ?? (config.gameDirectory || t("library:folders")),
+    folder: currentFolder?.name ?? (config.gameDirectory || t("library:folders")),
     count: model.totalCount,
     running: model.runningCount,
   });
@@ -1012,7 +1013,20 @@ export function LibraryPage({
 
   const listing = (
     <div className="vx-library-content" data-view={model.view}>
-      {!model.totalCount ? (
+      {disconnected ? (
+        <div className="vx-panel vx-library-empty-panel">
+          <EmptyState
+            icon={<FolderOpen size={ICON.lg} />}
+            title={t("library:driveDisconnected")}
+            description={t("library:driveHint")}
+            action={
+              <Button variant="secondary" icon={<RotateCcw size={ICON.md} />} onClick={() => void model.rescan(config.gameDirectory)}>
+                {t("library:refresh")}
+              </Button>
+            }
+          />
+        </div>
+      ) : !model.totalCount ? (
         <div className="vx-panel vx-library-empty-panel">
           <EmptyState
             graphic="blueprint"
@@ -1142,7 +1156,7 @@ export function LibraryPage({
       >
         <PageHeader
           title={t("library:title")}
-          description={summary}
+          description={disconnected ? currentFolder.name : summary}
           actions={
             <div className="vx-library-commandbar__actions">
               <MenuButton

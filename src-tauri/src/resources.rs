@@ -3803,8 +3803,8 @@ mod tests {
         let mut config = crate::models::Config {
             game_directory: active.to_string_lossy().into_owned(),
             game_folders: vec![
-                crate::models::GameFolder { path: active.to_string_lossy().into_owned(), label: "A".into(), active: true },
-                crate::models::GameFolder { path: other.to_string_lossy().into_owned(), label: "B".into(), active: false },
+                crate::models::GameFolder { path: active.to_string_lossy().into_owned(), label: "A".into(), active: true, ..Default::default() },
+                crate::models::GameFolder { path: other.to_string_lossy().into_owned(), label: "B".into(), active: false, ..Default::default() },
             ],
             ..crate::models::Config::default()
         };

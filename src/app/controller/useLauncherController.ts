@@ -17,6 +17,7 @@ import {
   type VersionManifest,
 } from "../../lib/launcher";
 import { normalizeError } from "../../lib/errors";
+import { sameGameFolderPath } from "../../lib/gameFolders";
 import { useAccountSkin } from "../../lib/accountSkin";
 import { recheckInstanceGameVersions } from "../../lib/useInstanceGameVersion";
 import type { LauncherContextValue, LauncherNotice } from "./types";
@@ -340,9 +341,17 @@ export function useLauncherController(): LauncherContextValue {
     }
   }, [refresh, resolveGameName, run, showNotice]);
 
+  const driveMissing = useCallback((target?: Instance) => {
+    const path = target?.gameFolder || config.gameDirectory;
+    if (!config.gameFolders.some(folder => folder.available === false && sameGameFolderPath(folder.path, path))) return false;
+    showNotice("gameFolder.unavailable", "error", { reason: "driveMissing" });
+    return true;
+  }, [config.gameDirectory, config.gameFolders, showNotice]);
+
   const launch = useCallback(async (instanceId?: string) => {
     const targetId = instanceId ?? selectedInstanceId;
     const target = data.instances.find((instance) => instance.id === targetId);
+    if (driveMissing(target)) return;
     if (!target) {
       showNotice("instance.required", "error");
       return;
@@ -356,7 +365,7 @@ export function useLauncherController(): LauncherContextValue {
       return;
     }
     await startLaunch({ versionId: target.versionId, instanceId: target.id, accountId: activeAccount.id });
-  }, [activeAccount, data.instances, selectedInstanceId, showNotice, startLaunch]);
+  }, [activeAccount, data.instances, driveMissing, selectedInstanceId, showNotice, startLaunch]);
 
   const stop = useCallback(async (instanceId?: string) => {
     // A named instance stops its own game, which need not be the selected one.
@@ -388,13 +397,14 @@ export function useLauncherController(): LauncherContextValue {
   }, [lastLaunched?.gameId, run, running, selectedRunningGame?.gameId, showNotice]);
 
   const launchMultiplayer = useCallback(async (instanceId: string, serverAddress: string) => {
+    // Multiplayer names the exact instance whose servers.dat it showed, so the
+    // game that starts is the one that holds the saved server.
+    const target = instanceId ? data.instances.find((instance) => instance.id === instanceId) : undefined;
+    if (driveMissing(target)) return;
     if (!activeAccount) {
       showNotice("auth.required", "error");
       return;
     }
-    // Multiplayer names the exact instance whose servers.dat it showed, so the
-    // game that starts is the one that holds the saved server.
-    const target = instanceId ? data.instances.find((instance) => instance.id === instanceId) : undefined;
     if (!target?.versionId) {
       showNotice("instance.required", "error");
       return;
@@ -405,7 +415,7 @@ export function useLauncherController(): LauncherContextValue {
       serverAddress,
       accountId: activeAccount.id,
     });
-  }, [activeAccount, data.instances, showNotice, startLaunch]);
+  }, [activeAccount, data.instances, driveMissing, showNotice, startLaunch]);
 
   const cancelPreparation = useCallback(async () => {
     const request = launchRequest.current;

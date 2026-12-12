@@ -123,6 +123,7 @@ fn adopt_migrated_managed_folders(data: &mut Persisted, ids: &[String]) -> bool 
                     path: folder,
                     label: String::new(),
                     active: false,
+                    ..Default::default()
                 });
                 changed = true;
             }

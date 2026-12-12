@@ -418,7 +418,7 @@ fn child_directories(parent: &Path, deadline: Instant) -> Vec<PathBuf> {
 /// network drives are refused: probing an offline share at startup can block
 /// the whole scan and would authenticate against whatever host the config
 /// names. A network folder can still be chosen through the native picker.
-fn is_scannable_local_path(path: &Path) -> bool {
+pub(crate) fn is_scannable_local_path(path: &Path) -> bool {
     if !path.is_absolute() {
         return false;
     }

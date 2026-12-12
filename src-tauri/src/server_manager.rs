@@ -1438,12 +1438,78 @@ pub(crate) async fn start_managed_server_for_state(
     start_managed_server_inner(app, state, registry, server_id).await
 }
 
+#[cfg(windows)]
+async fn stop_previous_tree(identity: Identity, held: process::Held) -> Result<(), String> {
+    use std::os::windows::ffi::OsStringExt;
+    use windows::Win32::System::SystemInformation::GetSystemDirectoryW;
+
+    let failed = crate::errors::SERVER_FORCE_STOP_FAILED;
+    let mut buffer = [0u16; 260];
+    let len = unsafe { GetSystemDirectoryW(Some(&mut buffer)) } as usize;
+    if len == 0 || len >= buffer.len() || identity.pid == std::process::id() {
+        return Err(failed.into());
+    }
+    let system = PathBuf::from(std::ffi::OsString::from_wide(&buffer[..len]));
+    // Keep the verified process object alive until the PID-based tree command finishes.
+    if process::wait_held(&held, Duration::ZERO) {
+        return Err(crate::errors::SERVER_PROCESS_UNAVAILABLE.into());
+    }
+    let status = Command::new(system.join("taskkill.exe"))
+        .args(["/T", "/F", "/PID", &identity.pid.to_string()])
+        .creation_flags(0x08000000)
+        .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null())
+        .kill_on_drop(true).status().await.map_err(|_| failed)?;
+    if !status.success() || !process::wait_held(&held, Duration::from_secs(5)) {
+        return Err(failed.into());
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+async fn stop_previous_tree(_: Identity, _: process::Held) -> Result<(), String> {
+    Err(PROCESS_UNVERIFIED.into())
+}
+
 pub(crate) async fn stop_managed_server_for_state(
     app: Option<AppHandle>,
+    state: &LauncherState,
     registry: &ServerRegistry,
     server_id: &str,
+    force: bool,
 ) -> Result<(), String> {
-    registry.stop(server_id, false, &app).await
+    // A blocked console must never prevent an owned server's force stop.
+    if registry.running(server_id) {
+        return registry.stop(server_id, force, &app).await;
+    }
+    let _guard = registry.operation.try_lock().map_err(|_| "已有服务端操作正在进行")?;
+    if registry.running(server_id) {
+        return Err("已有服务端操作正在进行".into());
+    }
+    let dir = server_directory(state, server_id)?;
+    let records = server_records(state)?;
+    let unavailable = crate::errors::SERVER_PROCESS_UNAVAILABLE;
+    let record = live_record(&records, server_id, true)?.ok_or(unavailable)?;
+    if !force {
+        return Err(crate::errors::SERVER_FORCE_STOP_ONLY.into());
+    }
+    load_definition(&dir)?;
+    let identity = Identity { pid: record.pid, created: record.created };
+    let Some(held) = process::open_alive(identity) else {
+        return match live_record(&records, server_id, true)? {
+            None => Err(unavailable.into()),
+            Some(_) => Err(PROCESS_UNVERIFIED.into()),
+        };
+    };
+    let result = stop_previous_tree(identity, held).await;
+    if live_record(&records, server_id, true)?.is_some() {
+        return Err(crate::errors::SERVER_FORCE_STOP_FAILED.into());
+    }
+    if let Some(app) = app {
+        let _ = app.emit("launcher://server-state", ServerStateEvent {
+            server_id: server_id.into(), status: "stopped".into(), pid: None, exit_code: None,
+        });
+    }
+    result
 }
 
 pub(crate) fn read_managed_server_logs_for_state(
@@ -1514,11 +1580,12 @@ pub async fn start_managed_server(
 #[tauri::command]
 pub async fn stop_managed_server(
     app: AppHandle,
+    state: State<'_, Arc<LauncherState>>,
     registry: State<'_, Arc<ServerRegistry>>,
     server_id: String,
     force: bool,
-) -> Result<(), String> {
-    registry.stop(&server_id, force, &Some(app)).await
+) -> AppResult<()> {
+    stop_managed_server_for_state(Some(app), &state, &registry, &server_id, force).await.map_err(expected)
 }
 #[tauri::command]
 pub async fn send_managed_server_command(
@@ -1944,6 +2011,102 @@ mod tests {
                 .await
                 .is_err());
         });
+    }
+
+    #[cfg(windows)]
+    async fn previous_server_fixture(force: bool, matches: bool) {
+        use tokio::io::AsyncBufReadExt;
+
+        let root = fixture_directory();
+        let state = LauncherState::test_fixture(root.clone(), Default::default(), crate::storage::test_client());
+        let registry = ServerRegistry::default();
+        let definition = definition();
+        let id = &definition.id;
+        let dir = server_directory(&state, id).unwrap();
+        fs::create_dir_all(&dir).unwrap();
+        save_definition(&dir, &definition).unwrap();
+        let records = server_records(&state).unwrap();
+        fs::create_dir_all(&records).unwrap();
+        let path = records.join(format!("{id}.json"));
+        let script = r#"
+            $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+            $listener.Start()
+            $worker = Start-Process powershell.exe -ArgumentList '-NoProfile -NonInteractive -Command Start-Sleep -Seconds 30' -WindowStyle Hidden -PassThru
+            [Console]::WriteLine("$($listener.LocalEndpoint.Port) $($worker.Id) $($worker.StartTime.ToFileTimeUtc())")
+            [void][Console]::ReadLine()
+            $worker.Kill()
+            $worker.WaitForExit()
+        "#;
+        let mut child = Command::new("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-Command", script])
+            .creation_flags(0x08000000)
+            .stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped())
+            .kill_on_drop(true).spawn().unwrap();
+        let mut stdout = tokio::io::BufReader::new(child.stdout.take().unwrap());
+        let mut ready = String::new();
+        tokio::time::timeout(Duration::from_secs(10), stdout.read_line(&mut ready)).await.unwrap().unwrap();
+        let mut values = ready.split_whitespace();
+        let port = values.next().unwrap().parse().unwrap();
+        let worker = Identity {
+            pid: values.next().unwrap().parse().unwrap(),
+            created: values.next().unwrap().parse().unwrap(),
+        };
+        let worker = process::open_alive(worker).unwrap();
+        let record = ServerRecord {
+            server_id: id.clone(), pid: child.id().unwrap(),
+            created: child_created(&child).unwrap() + u64::from(!matches),
+            bind_address: Ipv4Addr::LOCALHOST.into(), port,
+        };
+        fs::write(&path, serde_json::to_vec(&record).unwrap()).unwrap();
+        let binding = SocketAddr::new(record.bind_address, port);
+        assert_eq!(registry.binding_in_use(&records, binding).unwrap(), matches);
+        let result = stop_managed_server_for_state(None, &state, &registry, id, force).await;
+        let stopped = child.try_wait().unwrap().is_some();
+        let worker_stopped = process::wait_held(&worker, Duration::from_millis(250));
+        if !stopped {
+            drop(child.stdin.take());
+            tokio::time::timeout(Duration::from_secs(5), child.wait()).await.unwrap().unwrap();
+        }
+        assert!(registry.try_hold().is_some());
+        assert_eq!(stopped, force && matches);
+        assert_eq!(worker_stopped, force && matches);
+        if !matches {
+            assert!(!path.exists());
+            assert_eq!(expected(result.unwrap_err()).code, "server.processUnavailable");
+        } else if !force {
+            assert!(path.exists());
+            assert_eq!(expected(result.unwrap_err()).code, "server.forceStopOnly");
+        } else {
+            result.unwrap();
+            assert!(!path.exists());
+            assert!(!registry.binding_in_use(&records, binding).unwrap());
+            assert!(std::net::TcpListener::bind(binding).is_ok());
+            assert!(check_previous_server(&records, id).is_ok());
+            assert!(registry.require_stopped(id).is_ok());
+            let info = server_info(&state, &registry, definition).unwrap();
+            assert!(info.pid.is_none());
+            assert_eq!(info.status, "stopped");
+        }
+        drop(state);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn previous_server_force_stop_ends_tree_and_releases_port_lock_and_record() {
+        run(previous_server_fixture(true, true));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn previous_server_mismatched_creation_time_clears_record_without_stopping_anything() {
+        run(previous_server_fixture(true, false));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn previous_server_graceful_stop_requires_force_and_preserves_record() {
+        run(previous_server_fixture(false, true));
     }
 
     #[cfg(windows)]

@@ -807,6 +807,7 @@ fn list_game_folder(config: &mut crate::models::Config, folder: &str) {
         path: folder.to_owned(),
         label: String::new(),
         active: false,
+        ..Default::default()
     });
     config.normalize_game_folders();
 }
@@ -1355,6 +1356,36 @@ pub(crate) fn restore_instance_inner(
         }
         Ok(data.instances[index].clone())
     })
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static FOLDER_PROBE: std::cell::Cell<Option<Box<dyn FnOnce(&Path) -> std::io::Result<()> + Send>>> =
+        const { std::cell::Cell::new(None) };
+}
+
+fn probe_game_root(path: &Path) -> std::io::Result<()> {
+    let root = path.canonicalize()?;
+    if crate::adopt::is_scannable_local_path(&root) {
+        fs::read_dir(root)?;
+    }
+    Ok(())
+}
+
+/// Only a confirmed missing local root should hide instances or block Play.
+pub(crate) fn game_folder_disconnected(folder: &str) -> bool {
+    let path = PathBuf::from(folder);
+    #[cfg(test)]
+    let probe_game_root = FOLDER_PROBE.take().unwrap_or_else(|| Box::new(probe_game_root));
+    let (send, receive) = std::sync::mpsc::sync_channel(1);
+    let _ = std::thread::Builder::new().spawn(move || {
+        if crate::adopt::is_scannable_local_path(&path) && validate_absolute_syntax(&path).is_ok() {
+            let _ = send.send(probe_game_root(&path));
+        }
+    });
+    matches!(receive.recv_timeout(std::time::Duration::from_millis(250)), Ok(Err(error))
+        if error.kind() == std::io::ErrorKind::NotFound
+            || (cfg!(windows) && matches!(error.raw_os_error(), Some(3 | 15 | 21))))
 }
 
 /// The version scan of one game folder, returned so bootstrap can list the
@@ -7724,6 +7755,7 @@ mod backup_recovery_tests {
                     path: other.to_string_lossy().into_owned(),
                     label: "Other".into(),
                     active: true,
+                    ..Default::default()
                 });
                 data.config.game_directory = other.to_string_lossy().into_owned();
                 data.config.normalize_game_folders();
@@ -7921,6 +7953,7 @@ mod backup_recovery_tests {
                     path: spelling.clone(),
                     label: String::new(),
                     active: true,
+                    ..Default::default()
                 }];
                 data.config.normalize_game_folders();
                 Ok(())

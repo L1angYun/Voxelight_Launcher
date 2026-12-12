@@ -7,7 +7,7 @@ import { GlassProvider } from "../../visual/glass/GlassSystem";
 import { command, defaults, events, type Account, type Bootstrap, type Instance } from "../../lib/launcher";
 import type { LauncherContextValue } from "../../app/controller/types";
 import { createLauncherI18n } from "../../i18n";
-import { ConfirmContext, type ConfirmFn } from "../../components/ui/ConfirmDialog";
+import { ConfirmContext, ConfirmProvider, type ConfirmFn } from "../../components/ui/ConfirmDialog";
 import { MultiplayerPage } from "./MultiplayerPage";
 import type { ManagedServer, ServerEntry, ServerImportInspection } from "./useMultiplayer";
 
@@ -141,12 +141,12 @@ function fixture(): LauncherContextValue {
   };
 }
 
-async function render() {
+async function render(withConfirmDialog = false) {
   const i18n = createLauncherI18n("en-US", "en-US");
   await i18n.initPromise;
+  const page = createElement(GlassProvider, { effects: "lite", reducedMotion: true }, createElement(MultiplayerPage));
   await act(async () => root.render(createElement(I18nextProvider, { i18n },
-    createElement(ConfirmContext.Provider, { value: confirmMock },
-      createElement(GlassProvider, { effects: "lite", reducedMotion: true }, createElement(MultiplayerPage))))));
+    withConfirmDialog ? createElement(ConfirmProvider, null, page) : createElement(ConfirmContext.Provider, { value: confirmMock }, page))));
 }
 
 function button(scope: ParentNode, label: string): HTMLButtonElement {
@@ -775,7 +775,7 @@ describe("multiplayer", () => {
     expect(container.querySelector(".vx-managed-eula-accepted")?.textContent).toContain("Minecraft EULA");
   });
 
-  it("names the process of a server that outlived an earlier session, without controls for it", async () => {
+  it("names the process of a server that outlived an earlier session and blocks starting or saving it", async () => {
     managed = { ...managedFixture(), status: "error", pid: 4120, eulaAccepted: true, error: "still running: 4120" };
     await render();
     await click("Managed servers");
@@ -787,6 +787,26 @@ describe("multiplayer", () => {
     const start = button(actions, "Start server");
     expect(start.disabled).toBe(true);
     expect(document.getElementById(start.getAttribute("aria-describedby")!)?.textContent).toContain("process 4120");
+  });
+
+  it("confirms Force stop for a server from an earlier session before sending the command", async () => {
+    managed = { ...managedFixture(), status: "error", pid: 4120, eulaAccepted: true };
+    await render(true);
+    await click("Managed servers");
+    expect(container.querySelector(".vx-managed-console")?.textContent).toContain("Only Force stop");
+    await click("Server settings");
+    const settings = container.querySelector(".vx-managed-settings__footer")!;
+    await click("Force stop", settings);
+    const confirmation = container.querySelector<HTMLDialogElement>("dialog.vx-confirm-dialog")!;
+    expect(confirmation.open).toBe(true);
+    expect(confirmation.textContent).toContain("last autosave");
+    expect(commandMock).not.toHaveBeenCalledWith("stop_managed_server", expect.anything());
+    await click("Cancel", confirmation);
+    expect(commandMock).not.toHaveBeenCalledWith("stop_managed_server", expect.anything());
+    await click("Force stop", settings);
+    await click("Force stop", confirmation);
+    expect(commandMock).toHaveBeenCalledWith("stop_managed_server", { serverId: "fixture-server", force: true });
+    expect(button(container, "Start server").disabled).toBe(false);
   });
 
   it("uses a secondary small Add button for the managed rail and drops the duplicate toolbar description", async () => {

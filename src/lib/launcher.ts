@@ -43,6 +43,7 @@ export interface GameFolder {
   path: string;
   label: string;
   active: boolean;
+  available?: boolean;
 }
 
 export interface Config {

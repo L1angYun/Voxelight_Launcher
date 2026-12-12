@@ -283,6 +283,55 @@ describe("library folders", () => {
   const folderRow = (label: string) => [...container.querySelectorAll<HTMLElement>(".vx-library-folder")]
     .find((row) => row.textContent?.includes(label))!;
 
+  it("marks a disconnected game folder and restores its cards on refresh", async () => {
+    let connected = false;
+    commandMock.mockImplementation(async (name) => {
+      if (name === "list_game_folder_counts") return [
+        { path: MAIN, instances: 3, available: connected },
+        { path: OTHER, instances: 2, available: true },
+      ];
+      return null;
+    });
+    await render();
+    expect(folderRow("Main").textContent).toContain("Drive not connected");
+    expect(folderRow("Other").textContent).not.toContain("Drive not connected");
+    expect(container.querySelector(".vx-library-empty-panel")?.textContent).toContain("Connect the drive to see your instances again.");
+    expect(card("a")).toBeNull();
+
+    connected = true;
+    await click(button("Refresh"));
+    expect(launcher.reload).toHaveBeenCalled();
+    launcher.data = { ...launcher.data, instances: [...launcher.data.instances] };
+    await render();
+    expect(folderRow("Main").textContent).not.toContain("Drive not connected");
+    expect(button("Play", card("a")).disabled).toBe(false);
+  });
+
+  it("shows a disconnected folder from the initial listing before counts arrive", async () => {
+    launcher = fixture([instance("a", "Alpha")], { gameFolders: [
+      { path: MAIN, label: "Main", active: true, available: true },
+      { path: OTHER, label: "Other", active: false, available: false },
+    ] });
+    await render();
+    expect(folderRow("Main").textContent).not.toContain("Drive not connected");
+    expect(folderRow("Other").textContent).toContain("Drive not connected");
+    expect(button("Play", card("a")).disabled).toBe(false);
+  });
+
+  it("does not let counts from a previous refresh hide a disconnected drive", async () => {
+    commandMock.mockImplementation(async (name) => name === "list_game_folder_counts"
+      ? [{ path: MAIN, instances: 3, available: true }] : null);
+    await render();
+    expect(card("a")).not.toBeNull();
+    commandMock.mockResolvedValue(null);
+    launcher = fixture([instance("a", "Alpha")], { gameFolders: [
+      { path: MAIN, label: "Main", active: true, available: false },
+    ] });
+    await render();
+    expect(folderRow("Main").textContent).toContain("Drive not connected");
+    expect(card("a")).toBeNull();
+  });
+
   it("repeats the failed folder action from its Retry", async () => {
     let fail = true;
     commandMock.mockImplementation(async (name) => {

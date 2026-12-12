@@ -469,6 +469,8 @@
     "toolbar":  "インスタンス操作",
     "openDetails":  "詳細を開く",
     "folders":  "ゲームフォルダー",
+    "driveDisconnected":  "ドライブ未接続",
+    "driveHint":  "ドライブを接続すると、インスタンスが再び表示されます。",
     "current":  "現在",
     "folderInstances_one":  "{{count}} 個のインスタンス",
     "folderInstances_other":  "{{count}} 個のインスタンス",

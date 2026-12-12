@@ -473,6 +473,8 @@
     "toolbar":  "Instance controls",
     "openDetails":  "Open details",
     "folders":  "Game folders",
+    "driveDisconnected":  "Drive not connected",
+    "driveHint":  "Connect the drive to see your instances again.",
     "current":  "Current",
     "folderInstances_one":  "{{count}} instance",
     "folderInstances_other":  "{{count}} instances",

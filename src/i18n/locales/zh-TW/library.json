@@ -469,6 +469,8 @@
     "toolbar":  "實例工具列",
     "openDetails":  "開啟詳細資料",
     "folders":  "遊戲資料夾",
+    "driveDisconnected":  "磁碟機未連接",
+    "driveHint":  "連接磁碟機後，實例就會重新顯示。",
     "current":  "目前",
     "folderInstances_one":  "{{count}} 個實例",
     "folderInstances_other":  "{{count}} 個實例",

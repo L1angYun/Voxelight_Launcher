@@ -270,10 +270,9 @@ export function HomePage({
     };
   }, []);
 
-  const currentInstance = useMemo(
-    () => selectedInstance ?? data.instances[0],
-    [data.instances, selectedInstance],
-  );
+  const activeFolder = config.gameFolders.find(folder => sameGameFolderPath(folder.path, config.gameDirectory));
+  const disconnected = activeFolder?.available === false;
+  const currentInstance = disconnected ? undefined : selectedInstance ?? data.instances[0];
   const currentGameVersion = useInstanceGameVersion(currentInstance);
   const currentVersion = useMemo(
     () => data.installedVersions.find((version) => version.id === currentInstance?.versionId),
@@ -449,13 +448,12 @@ export function HomePage({
         ? "ready"
         : "empty";
   const folderEmpty = !currentInstance && config.gameFolders.length > 1;
-  const emptyTitle = folderEmpty ? t("home:emptyFolder") : t("home:emptyTitle");
-  const emptyBody = folderEmpty ? undefined : t("home:emptyBody");
+  const emptyTitle = disconnected ? t("library:driveDisconnected") : folderEmpty ? t("home:emptyFolder") : t("home:emptyTitle");
+  const emptyBody = disconnected ? t("library:driveHint") : folderEmpty ? undefined : t("home:emptyBody");
   // The status sentence belongs in the empty state's description, above its
   // actions, not as a separate line below three buttons.
   const emptyDescription = [emptyBody, t("home:nothingWillLaunch")].filter(Boolean).join(" ");
 
-  const activeFolder = config.gameFolders.find(folder => sameGameFolderPath(folder.path, config.gameDirectory));
   // Named as the Library names it ("Official launcher folder"), never as a raw path.
   const folderName = activeFolder ? folderDisplayName(activeFolder.path, activeFolder.label, t) : config.gameDirectory;
   const instanceLine = currentInstance ? instanceVersionLine(currentInstance, t, currentGameVersion) : "";
@@ -721,7 +719,7 @@ export function HomePage({
                         <Button variant="secondary" size="sm" icon={<Upload size={16} />} onClick={() => setImportOpen(true)}>
                           {t("home:importPack")}
                         </Button>
-                        {folderEmpty ? (
+                        {folderEmpty || disconnected ? (
                           <Button variant="ghost" size="sm" onClick={() => onOpenLibrary?.()}>
                             {t("home:openLibrary")}
                           </Button>
@@ -742,7 +740,7 @@ export function HomePage({
         {/* §4.2: the hotbar slots come before the animation pill in focus order.
             The bar is absolutely positioned, so its DOM slot is free. */}
         <HomeHotbar
-          instances={data.instances}
+          instances={disconnected ? [] : data.instances}
           selectedId={currentInstance?.id}
           onSelect={chooseInstanceFromPicker}
           onCreate={() => setCreateOpen(true)}
