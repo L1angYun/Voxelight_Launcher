@@ -1,6 +1,6 @@
 [package]
 name = "voxelight-setup"
-version = "0.7.0-rc.1"
+version = "0.7.0-rc.2"
 description = "Voxelight Setup front end for the Voxelight Launcher Windows installer"
 authors = ["Voxelight Launcher contributors"]
 license = "GPL-3.0-only"
