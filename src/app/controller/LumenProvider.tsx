@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from "react";
 import { useTranslation } from "react-i18next";
+import { assistantTarget } from "../../lib/assistantTarget";
 import { command, desktop, events } from "../../lib/launcher";
 import { useLauncher } from "./LauncherProvider";
 import type { AssistantStatus } from "../../lib/assistantTypes";
@@ -154,10 +155,9 @@ export function LumenProvider({ children }: { children: ReactNode }) {
           ? instancesRef.current.find((item) => item.id === tracked.instanceId)
           : undefined;
         const target = instance?.name ?? tracked?.versionId ?? "Minecraft";
-        const instanceHint = instance ? ` (instanceId: ${instance.id})` : "";
         openLumen({
           reason: t("shell:assistant.wake.crashReason", { target, code: event.code }),
-          prompt: t("shell:assistant.wake.crashPrompt", { target: `${target}${instanceHint}`, code: event.code }),
+          prompt: t("shell:assistant.wake.crashPrompt", { target: assistantTarget(instance?.id), code: event.code }),
           autoSend: true,
         });
       },

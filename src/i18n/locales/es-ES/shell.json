@@ -494,6 +494,7 @@
       "stop_managed_server": "Detiene correctamente un servidor local administrado en ejecución."
     },
     "emptyReady": "Pregunta a Lumen sobre la configuración de tu iniciador o elige una sugerencia abajo.",
+    "newSession": "Lumen usa ahora otro servicio, así que esta es una conversación nueva. La anterior no se le ha enviado.",
     "emptyUnconfigured": "Configura un proveedor, un modelo y una clave de API (o un punto de conexión local en loopback) en Ajustes → Lumen y MCP para activar Lumen.",
     "prompts": {
       "instances": "Resume mis instancias y versiones instaladas.",

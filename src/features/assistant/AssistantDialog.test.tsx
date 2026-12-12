@@ -49,6 +49,7 @@ async function renderDialog(props: {
   wakeRequest?: { id: number; reason?: string; prompt?: string; autoSend?: boolean } | null;
   onConsumeWake?: () => void;
   locale?: string;
+  open?: boolean;
 } = {}) {
   const locale = props.locale ?? "en-US";
   const i18n = createLauncherI18n(locale, locale);
@@ -59,7 +60,7 @@ async function renderDialog(props: {
         I18nextProvider,
         { i18n },
         createElement(AssistantDialog, {
-          open: true,
+          open: props.open ?? true,
           onOpenChange: props.onOpenChange ?? vi.fn(),
           onConfigure: props.onConfigure ?? vi.fn(),
           onMutated: props.onMutated ?? vi.fn(async () => {}),
@@ -466,6 +467,61 @@ describe("AssistantDialog", () => {
     const lastRequest = (commandMock.mock.lastCall?.[1] as { request: Record<string, unknown> }).request;
     expect(lastRequest).not.toHaveProperty("wake");
     expect(document.body.textContent).toContain("Nothing changed.");
+  });
+
+  describe("when Lumen moves to another service", () => {
+    const answer = (reply: string, traces: AssistantTurnResponse["traces"] = []): AssistantTurnResponse => ({
+      reply, traces, pendingApprovals: [], continuation: null, model: "m", provider: "openai",
+    });
+    const requests = () => commandMock.mock.calls.filter(([name]) => name === "assistant_chat").map(([, args]) => args?.request);
+
+    it("starts a new conversation and never sends the earlier one there", async () => {
+      commandMock.mockResolvedValueOnce(statusFixture()).mockResolvedValueOnce(answer("First service answer"));
+      await renderDialog();
+      await askStarter();
+      expect(document.querySelectorAll(".vx-assistant-message")).toHaveLength(2);
+
+      await renderDialog({ open: false });
+      commandMock.mockResolvedValueOnce(statusFixture({ baseUrl: "https://other.example", effectiveBaseUrl: "https://other.example/v1" }));
+      await renderDialog();
+      expect(document.querySelectorAll(".vx-assistant-message")).toHaveLength(0);
+      expect(document.querySelector(".vx-assistant-empty")?.textContent).toContain("this is a new conversation");
+
+      commandMock.mockResolvedValueOnce(answer("Second service answer"));
+      await askStarter(1);
+      expect(requests()).toHaveLength(2);
+      expect((requests()[1] as { messages: unknown[] }).messages).toHaveLength(1);
+      expect(document.querySelector(".vx-assistant-transcript")?.textContent).not.toContain("First service answer");
+    });
+
+    it("drops a late answer from the old service but still reloads what its tools changed", async () => {
+      let finish!: (value: AssistantTurnResponse) => void;
+      const onMutated = vi.fn(async () => {});
+      commandMock.mockResolvedValueOnce(statusFixture())
+        .mockImplementationOnce(() => new Promise((resolve) => { finish = resolve as typeof finish; }));
+      await renderDialog({ onMutated });
+      await askStarter();
+      await renderDialog({ onMutated, open: false });
+      commandMock.mockResolvedValueOnce(statusFixture({ provider: "anthropic", effectiveBaseUrl: "https://api.anthropic.com" }));
+      await renderDialog({ onMutated });
+      expect(sendButton().getAttribute("aria-busy")).not.toBe("true");
+
+      await act(async () => finish(answer("Late answer", [
+        { id: "t1", name: "update_instance_notes", arguments: {}, tier: "controlled", status: "executed", summary: "ok" },
+      ])));
+      expect(document.querySelectorAll(".vx-assistant-message")).toHaveLength(0);
+      expect(onMutated).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps the conversation when only the model changes", async () => {
+      commandMock.mockResolvedValueOnce(statusFixture()).mockResolvedValueOnce(answer("First answer"));
+      await renderDialog();
+      await askStarter();
+      await renderDialog({ open: false });
+      commandMock.mockResolvedValueOnce(statusFixture({ model: "another-model" }));
+      await renderDialog();
+      expect(document.querySelectorAll(".vx-assistant-message")).toHaveLength(2);
+    });
   });
 
   it("labels every instance setting and retried task on a card and shows a cleared value", async () => {

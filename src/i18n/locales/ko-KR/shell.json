@@ -491,6 +491,7 @@
       "stop_managed_server": "실행 중인 로컬 관리 서버를 정상적으로 중지합니다."
     },
     "emptyReady": "런처 설정에 대해 Lumen에게 질문하거나 아래의 기본 질문을 선택하세요.",
+    "newSession": "Lumen이 다른 서비스를 사용하므로 새 대화를 시작했습니다. 이전 대화는 새 서비스로 전송되지 않았습니다.",
     "emptyUnconfigured": "Lumen을 사용하려면 설정 → Lumen 및 MCP에서 제공자, 모델 및 API 키(또는 로컬 루프백 엔드포인트)를 설정하세요.",
     "prompts": {
       "instances": "내 인스턴스와 설치된 버전을 요약해 줘.",

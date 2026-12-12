@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronDown, FolderInput, FolderOpen, Plus, Upload, UserRound } from "lucide-react";
+import { assistantTarget } from "../../lib/assistantTarget";
 import { command } from "../../lib/launcher";
 import { gameFolderHolding, sameGameFolderPath } from "../../lib/gameFolders";
 import { useDefaultSkin } from "../../lib/defaultSkin";
@@ -634,7 +635,7 @@ export function HomePage({
           <Button size="sm" variant="ghost" onClick={() => void copyLog()}>{t("home:copyLog")}</Button>
           {lumen.configured ? (
             <Button size="sm" variant="ghost" onClick={() => lumen.openLumen({
-              prompt: t("home:crashPrompt", { name: crashParam("name") ?? stageTitle, code: noticeCode }),
+              prompt: t("home:crashPrompt", { name: assistantTarget(crashInstanceId), code: noticeCode }),
             })}>{t("home:askLumen")}</Button>
           ) : null}
         </>

@@ -491,6 +491,7 @@
       "stop_managed_server": "正常停止執行中的託管本機伺服器。"
     },
     "emptyReady": "向 Lumen 詢問關於目前啟動器的問題，或點選下方的常用提問。",
+    "newSession": "Lumen 已改用其他服務，因此這是一段新對話。先前的內容沒有傳送給新服務。",
     "emptyUnconfigured": "請先在「設定 → Lumen 與 MCP」中設定供應商、模型與 API Key（或本機迴圈端點），再啟用 Lumen。",
     "prompts": {
       "instances": "彙整我目前的實例與已安裝版本。",

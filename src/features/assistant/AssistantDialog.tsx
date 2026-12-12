@@ -146,23 +146,51 @@ export function AssistantDialog({
   const lockedHintId = useId();
   const prevBusyRef = useRef(false);
   const prevPendingCountRef = useRef(0);
-  const prevProviderRef = useRef<string | undefined>(status?.provider);
+  // The service the conversation belongs to. Another provider or address never
+  // receives what was said to this one, nor a late answer from it.
+  const service = status ? `${status.provider} ${status.effectiveBaseUrl}` : undefined;
+  const serviceRef = useRef(service);
+  const sessionRef = useRef(0);
+  const [newSession, setNewSession] = useState(false);
 
   useEffect(() => {
     mountedRef.current = true;
     return () => { mountedRef.current = false; };
   }, []);
 
+  const startSession = useCallback(() => {
+    if (approvalTimer.current !== undefined) {
+      window.clearTimeout(approvalTimer.current);
+      approvalTimer.current = undefined;
+    }
+    sessionRef.current += 1;
+    inFlightRef.current = false;
+    entriesRef.current = [];
+    prevPendingRef.current = [];
+    lastRequestRef.current = null;
+    setBusy(false);
+    setEntries([]);
+    setPendingApprovals([]);
+    setAllowedIds(new Set());
+    setContinuation(null);
+    setError(null);
+    setWakeReason(null);
+    setApprovalSnapshot(null);
+    setApprovalClosing(false);
+    setNewSession(false);
+  }, []);
+
+  // Declared before the effect that sends automatic prompts, so a prompt that
+  // arrives together with a new service starts in the new session.
   useEffect(() => {
-    if (status?.provider && prevProviderRef.current && status.provider !== prevProviderRef.current) {
-      setPendingApprovals([]);
-      setAllowedIds(new Set());
-      setContinuation(null);
-    }
-    if (status?.provider) {
-      prevProviderRef.current = status.provider;
-    }
-  }, [status?.provider]);
+    if (!service) return;
+    const previous = serviceRef.current;
+    serviceRef.current = service;
+    if (!previous || previous === service) return;
+    const hadConversation = entriesRef.current.length > 0;
+    startSession();
+    setNewSession(hadConversation);
+  }, [service, startSession]);
 
   useEffect(() => {
     if (open) {
@@ -267,8 +295,14 @@ export function AssistantDialog({
     setAtLatest(next);
   }
 
-  const applyResponse = useCallback(async (response: AssistantTurnResponse) => {
+  const applyResponse = useCallback(async (response: AssistantTurnResponse, session: number) => {
     if (!mountedRef.current) return;
+    const changed = response.traces.some((item) => item.tier === "controlled" && (item.status === "approved" || item.status === "executed"));
+    if (session !== sessionRef.current) {
+      // The answer belongs to a closed conversation; what its tools changed is real.
+      if (changed) await onMutated().catch(() => {});
+      return;
+    }
     const assistantText = response.reply.trim();
     if (assistantText || response.traces.length > 0) {
       setEntries((current) => [
@@ -284,32 +318,36 @@ export function AssistantDialog({
     setPendingApprovals(response.pendingApprovals);
     setAllowedIds(new Set());
     setContinuation(response.continuation);
-    if (response.traces.some((item) => item.tier === "controlled" && (item.status === "approved" || item.status === "executed"))) {
+    if (changed) {
       try {
         await onMutated();
       } catch (cause) {
-        if (mountedRef.current) setError(normalizeError(cause));
+        if (mountedRef.current && session === sessionRef.current) setError(normalizeError(cause));
       }
     }
   }, [onMutated]);
 
   const runTurn = useCallback(async (request: AssistantTurnRequest) => {
     if (inFlightRef.current) return;
+    const session = sessionRef.current;
     inFlightRef.current = true;
     setError(null);
+    setNewSession(false);
     setBusy(true);
     try {
       const response = await command<AssistantTurnResponse>("assistant_chat", { request });
-      await applyResponse(response);
-      lastRequestRef.current = null;
+      await applyResponse(response, session);
+      if (session === sessionRef.current) lastRequestRef.current = null;
     } catch (cause) {
-      if (mountedRef.current) {
+      if (mountedRef.current && session === sessionRef.current) {
         lastRequestRef.current = request;
         setError(normalizeError(cause));
       }
     } finally {
-      inFlightRef.current = false;
-      if (mountedRef.current) setBusy(false);
+      if (session === sessionRef.current) {
+        inFlightRef.current = false;
+        if (mountedRef.current) setBusy(false);
+      }
     }
   }, [applyResponse]);
 
@@ -417,23 +455,6 @@ export function AssistantDialog({
     return null;
   }
 
-  function clearConversation() {
-    if (approvalTimer.current !== undefined) {
-      window.clearTimeout(approvalTimer.current);
-      approvalTimer.current = undefined;
-    }
-    entriesRef.current = [];
-    setEntries([]);
-    setPendingApprovals([]);
-    setAllowedIds(new Set());
-    setContinuation(null);
-    setError(null);
-    setWakeReason(null);
-    setApprovalSnapshot(null);
-    setApprovalClosing(false);
-    lastRequestRef.current = null;
-  }
-
   function configureLumen() {
     onOpenChange(false);
     onConfigure();
@@ -531,6 +552,7 @@ export function AssistantDialog({
           >
             {entries.length === 0 ? (
               <div className="vx-assistant-empty">
+                {newSession ? <p role="status">{t("shell:assistant.newSession")}</p> : null}
                 {status ? (
                   <p>
                     {status.ready
@@ -798,7 +820,7 @@ export function AssistantDialog({
               variant="ghost"
               icon={<Trash2 size={ICON.sm} />}
               disabled={busy || locked || (entries.length === 0 && pendingApprovals.length === 0)}
-              onClick={clearConversation}
+              onClick={startSession}
             >
               {t("shell:assistant.clear")}
             </Button>

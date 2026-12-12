@@ -493,6 +493,7 @@
       "stop_managed_server": "Stop a running managed local server gracefully."
     },
     "emptyReady": "Ask Lumen about your launcher setup, or pick a starter prompt below.",
+    "newSession": "Lumen now uses another service, so this is a new conversation. The earlier one was not sent to it.",
     "emptyUnconfigured": "Configure a provider, model, and API key (or a local loopback endpoint) in Settings → Lumen & MCP to enable Lumen.",
     "prompts": {
       "instances": "Summarize my instances and installed versions.",

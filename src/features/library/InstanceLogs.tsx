@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { assistantTarget } from "../../lib/assistantTarget";
 import { pickLauncherPath } from "../../lib/nativePaths";
 import { command } from "../../lib/launcher";
 import { useLauncher } from "../../app/controller/LauncherProvider";
@@ -216,7 +217,7 @@ export function InstanceLogs({ versionId, instanceId }: { versionId: string; ins
             when={Boolean(diagnosis && diagnosis.kind !== "empty") || hasError}
             label={t("shell:assistant.wake.askLogs")}
             reason={t("shell:assistant.wake.logReason", { target: instanceId ?? versionId })}
-            prompt={t("shell:assistant.wake.logPrompt", { target: instanceId ?? versionId })}
+            prompt={t("shell:assistant.wake.logPrompt", { target: assistantTarget(instanceId) })}
           />
           <IconButton label={t("library:refresh")} icon={<RefreshCw />} disabled={logLoading} onClick={() => void loadGameLog()} />
         </>}
