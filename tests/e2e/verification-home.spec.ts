@@ -115,7 +115,9 @@ const waitForIslandTop = (page: import("@playwright/test").Page) => page.waitFor
 
 // centerX was measured (880.5 / 678.5 px) on the build where the feet follow the island's
 // projected top: the camera is the base camera, so this is the old framing's horizontal place.
-for(const [width,height,panelWidth,panelHeight,centerX] of [[1440,930,480,428,881],[1050,720,480,310,679]] as const){
+// The 7 px scrollbar (rc.2) narrowed the main view's stable gutter from the wider system bar,
+// so the same framing now centres at 884.3 / 682.4 px.
+for(const [width,height,panelWidth,panelHeight,centerX] of [[1440,930,480,428,884],[1050,720,480,310,682]] as const){
  nativeTest(`verification 4 ${width}: character feet rest on the published island top at the old framing`,async({page},info)=>{
   await page.setViewportSize({width,height});
   await installLauncherFixture(page,{theme:"dark"});await page.goto("/");
@@ -159,7 +161,7 @@ nativeTest("verification 4: the character stays on the island when the window re
  expect(Math.abs(after.feetBottom-after.publishedY)).toBeLessThanOrEqual(3);
  expect(Math.abs(after.panelWidth-480)).toBeLessThanOrEqual(2);
  expect(Math.abs(after.panelHeight-310)).toBeLessThanOrEqual(2);
- expect(Math.abs(after.panelCenterX-679)).toBeLessThanOrEqual(2);
+ expect(Math.abs(after.panelCenterX-682)).toBeLessThanOrEqual(2);
  expect(after.panelDockOverlap).toBe(false);
  expect(after.panelHotbarOverlap).toBe(false);
 });

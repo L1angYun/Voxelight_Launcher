@@ -35,8 +35,11 @@ const GLASS_OWNERS = new Set([
   // GLASS_LEVELS.menu through the one launcher popover surface.
   "src/components/InstanceSwitcher.tsx:vx-launcher-popover__surface",
   "src/components/ui/ToastProvider.tsx:{className}",
+  // The Home pose choice is a control-glass segmented pill over the stage.
+  "src/features/home/HomeAnimationSelector.tsx:vx-home-animation-selector__surface",
 ]);
-const GLASS_TRIGGERS = new Set(["src/features/home/HomeAnimationSelector.tsx"]);
+// No select trigger opts into glass any more: the pose choice is a segmented pill.
+const GLASS_TRIGGERS = new Set();
 
 test("GlassSurface is only used by chrome-tier owners", () => {
   const found = source.flatMap(({ path, rel }) => glassSurfaceOwners(rel, read(path)));
@@ -72,6 +75,10 @@ test("backdrop filters belong to the glass system and approved overlays", () => 
         // the command palette (.vx-overlay-surface), the tour card, toasts, the drawer.
         if (frosted && /(?:\.vx-overlay-surface|\.vx-tour__card|\.vx-toast|\.vx-detail-drawer)$/.test(selector)) return;
       }
+      // Frosted content panels, and only while the glass system runs full glass.
+      if (rel === "src/design/panel-material.css"
+        && selector.includes('[data-panel-material="frosted"][data-effects="full"]')
+        && selector.includes('.vx-glass-provider[data-glass-mode="full"]')) return;
       offenders.push(`${rel}: ${selector} { backdrop-filter: ${decl.value} }`);
     });
   }
