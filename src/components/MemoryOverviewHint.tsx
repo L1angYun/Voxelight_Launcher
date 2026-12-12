@@ -30,7 +30,7 @@ export function MemoryOverviewHint({ instanceId }: { instanceId?: string }) {
         total: gb.format(value.totalMb! / 1024), available: gb.format(value.availableMb! / 1024),
         recommended: value.recommendedMb,
       }) : "",
-      failed ? t(known ? "memory.stale" : "memory.unavailable") : known ? "" : t("memory.unavailable"),
+      !known ? t("memory.unavailable") : failed ? t("memory.stale") : "",
     ].filter(Boolean).join(" ")}</small>
     <Button type="button" size="sm" variant="secondary" onClick={() => refresh((value) => value + 1)}>{t("memory.refresh")}</Button>
   </div>;
