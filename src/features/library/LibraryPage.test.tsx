@@ -2284,8 +2284,8 @@ describe("library and instance details", () => {
       expect(rows().every((row) => row.querySelector<HTMLInputElement>('input[type="checkbox"]')!.checked)).toBe(true);
     });
 
-    it("stops a batch at the first error and keeps the selection", async () => {
-      const resources = [
+    it("stops a batch at the first error, shows what was renamed and keeps the selection", async () => {
+      let resources = [
         localFile("Alpha Mod", { fileName: "alpha-mod.jar" }),
         localFile("Beta Pack", { fileName: "beta-pack.jar" }),
         localFile("Gamma Tools", { fileName: "gamma-tools.jar" }),
@@ -2297,7 +2297,10 @@ describe("library and instance details", () => {
           const fileName = String(args?.fileName);
           attempted.push(fileName);
           if (attempted.length === 2) throw { code: "resource.unavailable", params: {} };
-          return resources.find((file) => file.fileName === fileName) ?? null;
+          resources = resources.map((file) => file.fileName === fileName
+            ? { ...file, fileName: `${fileName}.disabled`, enabled: false }
+            : file);
+          return null;
         }
         return [];
       });
@@ -2306,10 +2309,18 @@ describe("library and instance details", () => {
       await act(async () => batchButton("禁用").click());
 
       expect(attempted).toEqual(["alpha-mod.jar", "beta-pack.jar"]);
-      expect(commandMock.mock.calls.filter(([name, args]) => name === "list_local_resources" && (args as { resourceType?: string })?.resourceType === "resourcepack")).toHaveLength(1);
+      // The folder is read again: Alpha already carries its new name there.
+      expect(commandMock.mock.calls.filter(([name, args]) => name === "list_local_resources" && (args as { resourceType?: string })?.resourceType === "resourcepack")).toHaveLength(2);
+      expect(rows().map((row) => row.querySelector('[role="switch"]')?.getAttribute("aria-checked"))).toEqual(["false", "true", "true"]);
       expect(container.querySelector('[role="alert"]')?.textContent).toContain("无法读取资源目录");
+      expect(container.querySelector('[role="alert"]')?.textContent).toContain("已完成 1/3 个，以下文件未更改：Beta Pack, Gamma Tools。");
       expect(selectionStatus()?.textContent).toBe("已选择 3 个文件");
       expect(batchButton("禁用").disabled).toBe(false);
+
+      // Trying again addresses the files as they are named now.
+      attempted.push("again", "again");
+      await act(async () => batchButton("启用").click());
+      expect(attempted.at(-1)).toBe("alpha-mod.jar.disabled");
     });
 
     it("clears the search and selection when the resource kind changes", async () => {

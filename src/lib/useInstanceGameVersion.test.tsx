@@ -7,7 +7,7 @@ import { looksLikeGameVersion } from "./instanceVersion";
 const commandMock = vi.hoisted(() => vi.fn());
 vi.mock("./launcher", async importOriginal => ({ ...await importOriginal<typeof import("./launcher")>(), command: commandMock }));
 
-import { GameVersion, resetInstanceGameVersions } from "./useInstanceGameVersion";
+import { GameVersion, recheckInstanceGameVersions, resetInstanceGameVersions } from "./useInstanceGameVersion";
 
 let root: Root;
 let container: HTMLDivElement;
@@ -53,5 +53,49 @@ describe("GameVersion", () => {
     expect(container.textContent).toBe("1.21.4");
     expect(container.querySelector("span")?.title).toBe("Fabulously Optimized");
     expect(commandMock).toHaveBeenCalledWith("get_resource_context", { versionId: "Fabulously Optimized", instanceId: "b" });
+  });
+
+  const pack = { id: "c", versionId: "Some Pack", loader: "fabric" };
+  const deferred = () => {
+    let resolve!: (value: { gameVersion: string }) => void;
+    let reject!: (cause: unknown) => void;
+    const promise = new Promise<{ gameVersion: string }>((done, fail) => { resolve = done; reject = fail; });
+    return { promise, resolve, reject };
+  };
+
+  it("reads the version again after a pack update and keeps the old one on screen meanwhile", async () => {
+    commandMock.mockResolvedValueOnce({ gameVersion: "1.20.1" });
+    await act(async () => root.render(<GameVersion instance={pack} />));
+    expect(container.textContent).toBe("1.20.1");
+
+    const next = deferred();
+    commandMock.mockReturnValueOnce(next.promise);
+    await act(async () => recheckInstanceGameVersions());
+    expect(container.textContent).toBe("1.20.1");
+    await act(async () => next.resolve({ gameVersion: "1.21.1" }));
+    expect(container.textContent).toBe("1.21.1");
+  });
+
+  it("never lets a read begun before an update overwrite the newer one", async () => {
+    const before = deferred();
+    const after = deferred();
+    commandMock.mockReturnValueOnce(before.promise).mockReturnValueOnce(after.promise);
+    await act(async () => root.render(<GameVersion instance={pack} />));
+    await act(async () => recheckInstanceGameVersions());
+    await act(async () => after.resolve({ gameVersion: "1.21.1" }));
+    await act(async () => before.resolve({ gameVersion: "1.20.1" }));
+    expect(container.textContent).toBe("1.21.1");
+  });
+
+  it("tries a failed read again and never blanks a version that was known", async () => {
+    commandMock.mockRejectedValueOnce(new Error("busy"));
+    await act(async () => root.render(<GameVersion instance={pack} />));
+    expect(container.textContent).toBe("");
+    commandMock.mockResolvedValueOnce({ gameVersion: "1.21.1" });
+    await act(async () => recheckInstanceGameVersions());
+    expect(container.textContent).toBe("1.21.1");
+    commandMock.mockRejectedValueOnce(new Error("busy"));
+    await act(async () => recheckInstanceGameVersions());
+    expect(container.textContent).toBe("1.21.1");
   });
 });

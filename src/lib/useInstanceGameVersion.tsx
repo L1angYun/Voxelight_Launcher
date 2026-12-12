@@ -1,14 +1,29 @@
 // SPDX-License-Identifier: GPL-3.0-only
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { command, type Instance } from "./launcher";
 import { baseGameVersion, looksLikeGameVersion } from "./instanceVersion";
 
 type InstanceRef = Pick<Instance, "id" | "versionId">;
 
-// The game version of a version folder rarely changes, so one answer per folder
-// serves Home and the picker for the whole session.
-const resolved = new Map<string, string | null>();
+// One answer per folder serves Home and the picker until the launcher reads its
+// instances again: a pack update replaces the profile and keeps the folder. The
+// last answer stays on screen while a new one is read; a failed read is not kept.
+const resolved = new Map<string, { version: string; revision: number }>();
 const inFlight = new Map<string, Promise<string | null>>();
+const watchers = new Set<() => void>();
+let revision = 0;
+
+/** The instances were read again, so their profiles may have changed. */
+export function recheckInstanceGameVersions(): void {
+  revision += 1;
+  inFlight.clear();
+  for (const watcher of watchers) watcher();
+}
+
+function watchRevision(watcher: () => void) {
+  watchers.add(watcher);
+  return () => { watchers.delete(watcher); };
+}
 
 const keyOf = (instance: InstanceRef) => `${instance.id}\u0000${instance.versionId}`;
 
@@ -19,14 +34,17 @@ const keyOf = (instance: InstanceRef) => `${instance.id}\u0000${instance.version
  */
 export function resolveInstanceGameVersion(instance: InstanceRef): Promise<string | null> {
   const key = keyOf(instance);
-  if (resolved.has(key)) return Promise.resolve(resolved.get(key) ?? null);
+  const known = resolved.get(key);
+  if (known?.revision === revision) return Promise.resolve(known.version);
   let request = inFlight.get(key);
   if (!request) {
+    const started = revision;
     request = command<{ gameVersion?: string | null }>("get_resource_context", { versionId: instance.versionId, instanceId: instance.id })
       .then((context) => context?.gameVersion?.trim() || null)
       .catch(() => null)
       .then((version) => {
-        resolved.set(key, version);
+        if (started !== revision) return version;
+        if (version) resolved.set(key, { version, revision: started });
         inFlight.delete(key);
         return version;
       });
@@ -37,18 +55,20 @@ export function resolveInstanceGameVersion(instance: InstanceRef): Promise<strin
 
 export function useInstanceGameVersion(instance?: InstanceRef, enabled = true): string | null {
   const key = instance && enabled ? keyOf(instance) : "";
-  const [state, setState] = useState<{ key: string; version: string | null }>(() => ({ key, version: resolved.get(key) ?? null }));
+  const current = useSyncExternalStore(watchRevision, () => revision);
+  const [state, setState] = useState<{ key: string; version: string | null }>(() => ({ key, version: resolved.get(key)?.version ?? null }));
   useEffect(() => {
     if (!instance || !enabled) return;
     let live = true;
     void resolveInstanceGameVersion(instance).then((version) => {
-      if (live) setState({ key, version });
+      // A read that failed leaves the version already shown.
+      if (live) setState((previous) => version || previous.key !== key ? { key, version: version ?? resolved.get(key)?.version ?? null } : previous);
     });
     return () => { live = false; };
     // The key covers every field the request reads.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key]);
-  return state.key === key ? state.version : (resolved.get(key) ?? null);
+  }, [key, current]);
+  return state.key === key ? state.version : (resolved.get(key)?.version ?? null);
 }
 
 /**

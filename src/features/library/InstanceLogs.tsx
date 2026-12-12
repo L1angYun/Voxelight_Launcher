@@ -37,7 +37,7 @@ const GameLogRows = memo(function GameLogRows({ lines }: { lines: readonly GameL
 
 export function InstanceLogs({ versionId, instanceId }: { versionId: string; instanceId?: string }) {
   const { t } = useTranslation();
-  const { running = [] } = useLauncher();
+  const { running = [], run } = useLauncher();
   const [gameLog, setGameLog] = useState<GameLog | null>(null);
   const [logLoading, setLogLoading] = useState(true);
   const [logError, setLogError] = useState("");
@@ -49,6 +49,7 @@ export function InstanceLogs({ versionId, instanceId }: { versionId: string; ins
   const [diagnosisOpen, setDiagnosisOpen] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
   const [analysisError, setAnalysisError] = useState("");
+  const [exported, setExported] = useState<{ tone: "success" | "danger"; text: string } | null>(null);
   const linesRef = useRef<HTMLDivElement>(null);
   const scrollFrame = useRef<number | null>(null);
   const pendingJump = useRef<number | null>(null);
@@ -163,28 +164,34 @@ export function InstanceLogs({ versionId, instanceId }: { versionId: string; ins
     }
   };
 
+  // The game's own logs, not the launcher's: they sit in this instance's folder.
+  const openLogs = () => void run("folder.open", () => command("open_folder", { kind: "gameLogs", versionId, instanceId }));
+
   const analyze = async () => {
     setAnalyzing(true);
     setAnalysisError("");
+    setExported(null);
+    // An earlier answer must not stand in for this one when it fails.
+    setDiagnosis(null);
     try {
       setDiagnosis(await command<Diagnosis | null>("diagnose_instance", { versionId, instanceId }));
       setDiagnosisOpen(true);
     } catch (cause) {
       setAnalysisError(normalizeError(cause).code);
-      setDiagnosisOpen(true);
     } finally {
       setAnalyzing(false);
     }
   };
 
   const exportReport = async () => {
+    setExported(null);
     try {
       const outputPath = await pickLauncherPath("diagnostics", `minecraft-${versionId}-diagnostics.txt`);
       if (!outputPath) return;
       await command("export_diagnostics", { versionId, instanceId, outputPath });
-      setNotice(t("library:notice.diagnosticsExported"));
+      setExported({ tone: "success", text: t("library:notice.diagnosticsExported") });
     } catch (cause) {
-      setAnalysisError(normalizeError(cause).code);
+      setExported({ tone: "danger", text: errorText(normalizeError(cause).code, t) });
     }
   };
 
@@ -211,7 +218,7 @@ export function InstanceLogs({ versionId, instanceId }: { versionId: string; ins
         filters={<Segmented semantic="toggle" label={t("library:gameLogLevelFilter")} value={level} options={filters} onChange={setLevel} className="vx-logs__levels" />}
         secondary={<>
           <Button variant="secondary" size="sm" icon={<Copy size={ICON.sm} />} disabled={!gameLog?.lines.length} onClick={() => void copyLog()}>{t("library:workspace.copyLog")}</Button>
-          <Button variant="ghost" size="sm" onClick={() => void command("open_folder", { kind: "logs" })}>{t("library:openLogs")}</Button>
+          <Button variant="ghost" size="sm" onClick={openLogs}>{t("library:openLogs")}</Button>
           <Button variant="ghost" size="sm" disabled={!hasError || analyzing} loading={analyzing} onClick={() => void analyze()}>{t("library:workspace.analyzeLastError")}</Button>
           <LumenHelpButton
             when={Boolean(diagnosis && diagnosis.kind !== "empty") || hasError}
@@ -228,7 +235,11 @@ export function InstanceLogs({ versionId, instanceId }: { versionId: string; ins
         </Notice>
       ) : null}
       {notice ? <Notice tone="success" live="status">{notice}</Notice> : null}
-      {analysisError ? <Notice tone="danger">{errorText(analysisError, t)}</Notice> : null}
+      {analysisError ? (
+        <Notice tone="danger" actions={<Button variant="secondary" size="sm" loading={analyzing} onClick={() => void analyze()}>{t("common:actions.retry")}</Button>}>
+          {errorText(analysisError, t)}
+        </Notice>
+      ) : null}
 
       {gameLog?.path && gameLog.lines.length ? (
         <div className="vx-game-log__viewport">
@@ -247,14 +258,14 @@ export function InstanceLogs({ versionId, instanceId }: { versionId: string; ins
       ) : gameLog?.path ? (
         <div className="vx-panel">
           <EmptyState title={t("library:workspace.noLog")} description={t("library:gameLogEmptyDescription")}
-            action={<Button variant="ghost" onClick={() => void command("open_folder", { kind: "logs" })}>{t("library:openLogs")}</Button>} />
+            action={<Button variant="ghost" onClick={openLogs}>{t("library:openLogs")}</Button>} />
         </div>
       ) : logLoading ? (
         <p className="sr-only" role="status">{t("common:status.loading")}</p>
       ) : !logError ? (
         <div className="vx-panel">
           <EmptyState title={t("library:workspace.noLog")} description={t("library:gameLogEmptyDescription")}
-            action={<Button variant="ghost" onClick={() => void command("open_folder", { kind: "logs" })}>{t("library:openLogs")}</Button>} />
+            action={<Button variant="ghost" onClick={openLogs}>{t("library:openLogs")}</Button>} />
         </div>
       ) : null}
 
@@ -284,6 +295,7 @@ export function InstanceLogs({ versionId, instanceId }: { versionId: string; ins
                 <pre>{diagnosis.excerpt}</pre>
               </details>
             ) : null}
+            {exported ? <Notice tone={exported.tone} live={exported.tone === "danger" ? "alert" : "status"}>{exported.text}</Notice> : null}
           </>
         ) : null}
       </Dialog>

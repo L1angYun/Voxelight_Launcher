@@ -844,10 +844,11 @@ export function LibraryPage({
     return saved;
   }
 
-  async function imported(result: LauncherImportResult) {
+  async function imported(result: LauncherImportResult, dismissed: boolean) {
     await refresh();
-    selectInstance(result.instance.id);
+    if (!dismissed) selectInstance(result.instance.id);
     play({ id: `instance-imported-${result.instance.id}`, kind: "instance-installed", targetId: result.instance.id });
+    if (dismissed) return;
     if (result.warnings.length === 0) {
       setLauncherOpen(false);
       openDetail(result.instance.id);

@@ -405,7 +405,9 @@ export function LauncherImportDialog({
   activeFolder?: string;
   /** Resolves false when saving the folder failed or was cancelled. */
   onAddGameFolder: (source: LauncherSource) => boolean | void | Promise<boolean | void>;
-  onImported: (result: LauncherImportResult) => void | Promise<void>;
+  /** `dismissed` means the dialog was closed while the copy ran: the instance is
+      there, but the page the user went on with must stay as it is. */
+  onImported: (result: LauncherImportResult, dismissed: boolean) => void | Promise<void>;
 }) {
   const { t, i18n } = useTranslation();
   const confirm = useConfirm();
@@ -422,6 +424,8 @@ export function LauncherImportDialog({
   );
   const [loaderVersion, setLoaderVersion] = useState(initialSource?.loaderVersion ?? "");
   const picked = useRef(false);
+  // Closing ends the session; a request begun in it no longer touches the dialog.
+  const session = useRef(0);
   const hadSelection = useRef(false);
   const detailsRef = useRef<HTMLDivElement>(null);
   const resultRef = useRef<HTMLHeadingElement>(null);
@@ -448,29 +452,33 @@ export function LauncherImportDialog({
   }
 
   async function inspect(path: string) {
+    const started = session.current;
     setInspecting(true);
     setError(null);
     try {
-      chooseSource(await inspectLauncherSource(path));
+      const source = await inspectLauncherSource(path);
+      if (session.current === started) chooseSource(source);
     } catch (cause) {
-      setError(normalizeError(cause));
+      if (session.current === started) setError(normalizeError(cause));
     } finally {
-      setInspecting(false);
+      if (session.current === started) setInspecting(false);
     }
   }
 
   async function browse() {
+    const started = session.current;
     try {
       const path = await pickLauncherPath("gameDirectory");
-      if (typeof path !== "string") return;
+      if (typeof path !== "string" || session.current !== started) return;
       await inspect(path);
     } catch (cause) {
-      setError(normalizeError(cause));
+      if (session.current === started) setError(normalizeError(cause));
     }
   }
 
   useEffect(() => {
     if (!open) {
+      session.current += 1;
       picked.current = false;
       hadSelection.current = false;
       setSelected(null);
@@ -527,11 +535,12 @@ export function LauncherImportDialog({
     if (importing) return;
     const listed = configuredFolders.some((path) => sameGameFolderPath(path, source.path));
     if (listed) return;
+    const started = session.current;
     const saved = await onAddGameFolder(source);
     // Only an explicit false means the folder was not saved; a draft-only
     // caller (Settings) adds synchronously and returns void. A cancelled
     // native confirmation keeps this source and its focus in place.
-    if (saved !== false) onOpenChange(false);
+    if (saved !== false && session.current === started) onOpenChange(false);
   }
 
   async function runImport() {
@@ -563,6 +572,7 @@ export function LauncherImportDialog({
       { title: t("library:launcherSources.confirmImportTitle"), confirmLabel: t("library:launcherSources.importCopy") },
     );
     if (!confirmed) return;
+    const started = session.current;
     setImporting(true);
     setError(null);
     try {
@@ -573,13 +583,14 @@ export function LauncherImportDialog({
         loader: asksForVersion && isLauncherLoader(loader) ? loader : undefined,
         loaderVersion: asksForVersion && loader !== "vanilla" ? loaderVersion.trim() : undefined,
       });
-      setResult(value);
-      await onImported(value);
+      const dismissed = session.current !== started;
+      if (!dismissed) setResult(value);
+      await onImported(value, dismissed);
       await refresh();
     } catch (cause) {
-      setError(normalizeError(cause));
+      if (session.current === started) setError(normalizeError(cause));
     } finally {
-      setImporting(false);
+      if (session.current === started) setImporting(false);
     }
   }
 

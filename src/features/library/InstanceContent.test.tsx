@@ -21,6 +21,14 @@ vi.mock("../../lib/launcher", async (importOriginal) => ({
   command: vi.fn(),
   desktop: true,
 }));
+const drop = vi.hoisted(() => ({ handle: undefined as ((files: Record<string, unknown>) => boolean | void) | undefined }));
+vi.mock("../../app/FileDropContext", () => ({
+  useFileDrop: (handle: (files: Record<string, unknown>) => boolean | void) => { drop.handle = handle; },
+}));
+const launcher = vi.hoisted(() => ({
+  run: vi.fn(async (_key: string, action: () => Promise<unknown>) => action().catch(() => undefined)),
+}));
+vi.mock("../../app/controller/LauncherProvider", () => ({ useLauncher: () => ({ running: [], run: launcher.run }) }));
 vi.mock("../../app/AppearanceProvider", () => ({
   useAppearance: () => ({ effects: "lite", reducedMotion: true, reducedTransparency: false, highContrast: false }),
 }));
@@ -154,6 +162,123 @@ describe("instance content workspace", () => {
     const updateAll = buttons().find((button) => button.textContent?.startsWith("Update all"))!;
     expect(updateAll.disabled).toBe(false);
     expect(updateAll.textContent).toBe("Update all (1)");
+  });
+
+  describe("Update all", () => {
+    const row = (name: string) => ({
+      fileName: `${name.toLowerCase()}.jar`, name, currentVersion: "1.0.0", newVersion: "1.1.0",
+      projectId: name, newVersionId: `${name}-new`, enabled: true, source: "modrinth" as const,
+    });
+
+    async function updateAll(names: string[], update: (fileName: string) => void) {
+      files = { mod: names.map((name) => file(name, "mod")), resourcepack: [], shader: [] };
+      commandMock.mockImplementation(async (name, args) => {
+        const resourceType = (args as { resourceType: string })?.resourceType;
+        if (name === "list_local_resources") return files[resourceType] ?? [];
+        if (name === "check_resource_updates") return { updates: resourceType === "mod" ? names.map(row) : [], curseforgeSkipped: false };
+        if (name === "update_resource") update(String(args?.fileName));
+        return null;
+      });
+      await render();
+      const add = buttons().find((button) => button.textContent === "Add content")!;
+      Object.defineProperty(add, "getBoundingClientRect", { configurable: true, value: () => new DOMRect(120, 120, 120, 38) });
+      await act(async () => add.click());
+      const check = [...document.querySelectorAll<HTMLButtonElement>(".vx-content-menu [role=menuitem]")]
+        .find((item) => item.textContent?.includes("Check updates"))!;
+      await act(async () => { check.click(); await Promise.resolve(); await Promise.resolve(); });
+      await act(async () => {
+        buttons().find((button) => button.textContent?.startsWith("Update all"))!.click();
+        for (let i = 0; i < 20; i += 1) await Promise.resolve();
+      });
+    }
+    const attempts = () => calls("update_resource").map(([, args]) => args?.fileName);
+    const offered = () => [...container.querySelectorAll(".vx-content-updates .vx-content-row strong")].map((node) => node.textContent);
+
+    it("keeps an earlier failure on screen after a later file succeeds", async () => {
+      await updateAll(["Alpha", "Beta"], (fileName) => {
+        if (fileName === "alpha.jar") throw { code: "resource.unavailable", params: {} };
+        files = { ...files, mod: [files.mod[0], file("Beta-new", "mod")] };
+      });
+      expect(attempts()).toEqual(["alpha.jar", "beta.jar"]);
+      const alert = container.querySelector('[role="alert"]');
+      expect(alert?.textContent).toContain("1 of 2 done. Left as they were: Alpha.");
+      expect(offered()).toEqual(["Alpha"]);
+    });
+
+    it("does not report a file that another update already replaced", async () => {
+      await updateAll(["Library", "Addon"], (fileName) => {
+        if (fileName === "library.jar") files = { ...files, mod: [file("Library-new", "mod"), file("Addon-new", "mod")] };
+        else throw { code: "resource.unavailable", params: {} };
+      });
+      expect(container.querySelector('[role="alert"]')).toBeNull();
+      expect(offered()).toEqual([]);
+    });
+
+    it("stops when nothing works and every file fails alike", async () => {
+      await updateAll(["A", "B", "C", "D", "E", "F"], () => { throw { code: "resource.unavailable", params: {} }; });
+      expect(attempts()).toEqual(["a.jar", "b.jar"]);
+      expect(container.querySelector('[role="alert"]')?.textContent).toContain("0 of 6 done. Left as they were: A, B, C, D +2.");
+    });
+  });
+
+  describe("importing local files", () => {
+    const imports = () => calls("import_local_resources").map(([, args]) => ({ resourceType: args?.resourceType, paths: args?.paths }));
+    const dropped = (files: Partial<Record<"mods" | "zips" | "modpacks" | "skins", string[]>> & { unsupported?: number }) =>
+      act(async () => {
+        expect(drop.handle?.({ mods: [], zips: [], modpacks: [], skins: [], unsupported: 0, ...files })).toBe(true);
+        for (let i = 0; i < 12; i += 1) await Promise.resolve();
+      });
+
+    it("sends a mixed drop through in one go and counts what it left out", async () => {
+      await render();
+      await dropped({ mods: ["C:\\in\\a.jar"], zips: ["C:\\in\\b.zip"], modpacks: ["C:\\in\\c.mrpack"], unsupported: 1 });
+      expect(imports()).toEqual([{ resourceType: "auto", paths: ["C:\\in\\a.jar", "C:\\in\\b.zip"] }]);
+      expect(container.querySelector(".vx-notice--success")?.textContent).toBe("Resources imported. Files of other types left out: 2.");
+    });
+
+    it("puts files that fit the shown type there and has the rest sorted", async () => {
+      await render();
+      await act(async () => buttons().find((button) => button.textContent === "Shaders (0)")!.click());
+      await dropped({ mods: ["C:\\in\\a.jar"], zips: ["C:\\in\\b.zip"] });
+      expect(imports()).toEqual([
+        { resourceType: "shader", paths: ["C:\\in\\b.zip"] },
+        { resourceType: "auto", paths: ["C:\\in\\a.jar"] },
+      ]);
+    });
+
+    it("names the files a half-failed import left out", async () => {
+      const normal = commandMock.getMockImplementation()!;
+      commandMock.mockImplementation(async (name, args) => {
+        if (name === "import_local_resources" && args?.resourceType === "auto") throw { code: "resource.unavailable", params: {} };
+        return normal(name, args);
+      });
+      await render();
+      await act(async () => buttons().find((button) => button.textContent === "Mods (1)")!.click());
+      await dropped({ mods: ["C:\\in\\a.jar"], zips: ["C:\\in\\b.zip"] });
+      expect(container.querySelector('[role="alert"]')?.textContent).toContain("1 of 2 done. Left as they were: b.zip.");
+    });
+
+    it("leaves a drop without resources to the rest of the app", async () => {
+      await render();
+      expect(drop.handle?.({ mods: [], zips: [], modpacks: ["C:\\in\\c.mrpack"], skins: [], unsupported: 0 })).toBe(false);
+      expect(imports()).toEqual([]);
+    });
+  });
+
+  it("opens the folder through the launcher, which reports a failure", async () => {
+    commandMock.mockImplementation(async (name, args) => {
+      if (name === "open_folder") throw { code: "storage.folderUnavailable", params: {} };
+      return name === "list_local_resources" ? files[(args as { resourceType: string }).resourceType] ?? [] : null;
+    });
+    launcher.run.mockClear();
+    await render();
+    const more = container.querySelector<HTMLButtonElement>(".vx-content-more")!;
+    Object.defineProperty(more, "getBoundingClientRect", { configurable: true, value: () => new DOMRect(120, 120, 38, 38) });
+    await act(async () => more.click());
+    const open = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.textContent === "Open folder")!;
+    await act(async () => open.click());
+    expect(launcher.run).toHaveBeenCalledWith("folder.open", expect.any(Function));
+    expect(commandMock).toHaveBeenCalledWith("open_folder", { kind: "instance", instanceId: "fixture" });
   });
 
   it("shows a panel empty state when the folders are empty", async () => {

@@ -11,7 +11,8 @@ import {
   Trash2,
 } from "lucide-react";
 import { command } from "../../lib/launcher";
-import type { LocalResource, ResourceUpdate } from "./types";
+import { useLauncher } from "../../app/controller/LauncherProvider";
+import type { LocalResource } from "./types";
 import { Button } from "../../components/ui/Button";
 import { ICON } from "../../design/icons";
 import { EmptyState } from "../../components/ui/Feedback";
@@ -89,6 +90,12 @@ function LocalFileName({ file, versionId, instanceId }: { file: LocalResource; v
       <small title={file.fileName}>{file.fileName} <span>{sizeText(file.size, i18n.language)}</span></small>
     </div>
   </div>;
+}
+
+/** A few names say which files are meant; the rest is a number. */
+function shortList(names: readonly string[]) {
+  const shown = names.slice(0, 4).join(", ");
+  return names.length > 4 ? `${shown} +${names.length - 4}` : shown;
 }
 
 interface AddContentItem {
@@ -206,11 +213,12 @@ export function InstanceContent({
   onOpenSettings?: () => void;
 }) {
   const { t, i18n } = useTranslation();
+  const { run } = useLauncher();
   const manager = useWorkspaceContent(versionId, instanceId);
   const {
     kind, setKind, view, setView, files, updates, history, checkingUpdates, busy, error, notice, noticeParams,
-    selectedFiles, selectFile, selectVisible, clearSelection, toggleMany, deleteMany,
-    refresh, toggle, checkUpdates, showHistory, rollback, recover, applyUpdate, importFiles, importPaths,
+    selectedFiles, selectedKeys, selectFile, selectVisible, clearSelection, toggleMany, deleteMany,
+    refresh, toggle, checkUpdates, showHistory, rollback, recover, applyUpdate, applyUpdates, importFiles, importPaths, unfinished,
   } = manager;
   const id = useId();
   const selectAllId = `${id}-select-all`;
@@ -221,15 +229,10 @@ export function InstanceContent({
   const [focusAfterDelete, setFocusAfterDelete] = useState(false);
   const vanilla = loader !== undefined && loaderFamily(loader) === "vanilla" && loaderFamilyForVersionDirectory(versionId) === "vanilla";
   useFileDrop((dropped) => {
-    if (dropped.mods.length > 0) {
-      void importPaths(dropped.mods, "mod");
-      return true;
-    }
-    if (dropped.zips.length > 0) {
-      void importPaths(dropped.zips, kind === "shader" ? "shader" : "resourcepack");
-      return true;
-    }
-    return false;
+    const paths = [...dropped.mods, ...dropped.zips];
+    if (!paths.length) return false;
+    void importPaths(paths, dropped.modpacks.length + dropped.skins.length + dropped.unsupported);
+    return true;
   }, { priority: 20, hintKey: "shell:drop.hintInstanceContent" });
 
   const counts = {
@@ -243,8 +246,9 @@ export function InstanceContent({
   const selectableUpdates = (updates ?? []).filter((update) => !update.manualOnly);
   const selectedUpdates = selectableUpdates.filter((update) =>
     selectedFiles.some((file) => file.fileName === update.fileName && file.kind === update.kind));
-  const allVisibleSelected = visible.length > 0 && visible.every((file) => selectedFiles.some((selected) => workspaceFileKey(selected) === workspaceFileKey(file)));
-  const someVisibleSelected = visible.some((file) => selectedFiles.some((selected) => workspaceFileKey(selected) === workspaceFileKey(file)));
+  const isSelected = (file: LocalResource) => selectedKeys.has(workspaceFileKey(file));
+  const allVisibleSelected = visible.length > 0 && visible.every(isSelected);
+  const someVisibleSelected = visible.some(isSelected);
   const selectedTotalBytes = sumSelectedBytes(selectedFiles);
 
   useEffect(() => {
@@ -268,9 +272,6 @@ export function InstanceContent({
   const clearSelectionAndFocus = () => {
     clearSelection();
     (visible.length ? selectAllRef.current : searchRef.current)?.focus();
-  };
-  const runUpdates = async (targets: ResourceUpdate[]) => {
-    for (const update of targets) await applyUpdate(update);
   };
   const kindOptions = [
     { value: "all" as const, label: t("library:workspace.all", { count: counts.all }) },
@@ -346,7 +347,7 @@ export function InstanceContent({
           variant="secondary"
           disabled={Boolean(busy) || selectableUpdates.length === 0}
           loading={checkingUpdates}
-          onClick={() => void runUpdates(selectableUpdates)}
+          onClick={() => void applyUpdates(selectableUpdates)}
         >
           {selectableUpdates.length
             ? t("library:workspace.updateAllCount", { count: selectableUpdates.length })
@@ -367,6 +368,11 @@ export function InstanceContent({
           else void refresh();
         }}>{t("common:actions.retry")}</Button>}>
           {errorText(error, t)}
+          {unfinished ? ` ${t("library:batchUnfinished", {
+            done: unfinished.done,
+            total: unfinished.total,
+            names: shortList(unfinished.names),
+          })}` : null}
         </Notice>
       ) : null}
       {notice ? <Notice tone="success" live="status">{noticeText(notice, t, noticeParams)}</Notice> : null}
@@ -439,7 +445,7 @@ export function InstanceContent({
                     <input
                       type="checkbox"
                       aria-label={t("library:workspace.selectFile", { name: label })}
-                      checked={selectedFiles.some((selected) => workspaceFileKey(selected) === workspaceFileKey(file))}
+                      checked={isSelected(file)}
                       disabled={Boolean(busy)}
                       onChange={(event) => selectFile(file, event.target.checked)}
                     />
@@ -461,7 +467,7 @@ export function InstanceContent({
                     minimumWidth={180}
                     className="vx-content-more"
                   >
-                    <MenuItem onSelect={() => void command("open_folder", { kind: "instance", instanceId })}>
+                    <MenuItem onSelect={() => void run("folder.open", () => command("open_folder", { kind: "instance", instanceId }))}>
                       <span className="vx-detail-menu__item"><FolderOpen size={ICON.md} aria-hidden="true" />{t("library:openFolder")}</span>
                     </MenuItem>
                     <MenuItem tone="danger" onSelect={() => void deleteMany([file], t("library:batchDeleteConfirm", { count: 1 }))}>
@@ -491,7 +497,7 @@ export function InstanceContent({
           <Button
             variant="secondary"
             disabled={Boolean(busy) || selectedUpdates.length === 0}
-            onClick={() => void runUpdates(selectedUpdates)}
+            onClick={() => void applyUpdates(selectedUpdates)}
           >
             {t("library:update")}
           </Button>

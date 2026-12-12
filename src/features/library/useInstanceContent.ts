@@ -4,6 +4,7 @@ import { useConfirm } from "../../components/ui/ConfirmDialog";
 import { pickLauncherPaths, pickLauncherPath } from "../../lib/nativePaths";
 import { command, desktop } from "../../lib/launcher";
 import { normalizeError } from "../../lib/errors";
+import { displayName } from "./localContentFilter";
 import type {
   InstanceBackupList,
   LocalResource,
@@ -466,6 +467,36 @@ export function workspaceFileKey(file: LocalResource): string {
   return `${file.kind ?? "resourcepack"}:${file.fileName}`;
 }
 
+/** What a batch left as it was, beside the error that says why. */
+export interface UnfinishedBatch {
+  done: number;
+  total: number;
+  names: string[];
+}
+
+/** Applies one change per item and reports what worked, what did not and the
+ * first reason. A batch that goes on after a failure still ends when its first
+ * two items fail alike: a running game or a lost connection stops them all. */
+async function runBatch<T>(items: readonly T[], stopAtFailure: boolean, change: (item: T) => Promise<unknown>) {
+  const done: T[] = [];
+  const left: T[] = [];
+  const codes: string[] = [];
+  for (const [index, item] of items.entries()) {
+    try {
+      await change(item);
+      done.push(item);
+    } catch (cause) {
+      left.push(item);
+      codes.push(normalizeError(cause).code);
+      if (stopAtFailure || (!done.length && codes.length === 2 && codes[0] === codes[1])) {
+        left.push(...items.slice(index + 1));
+        break;
+      }
+    }
+  }
+  return { done, left, failure: codes[0] ?? "" };
+}
+
 /**
  * The Content tab's data: it loads the three resource folders together so the
  * type filter can show real counts and "All" is a real list, not a promise.
@@ -486,7 +517,11 @@ export function useWorkspaceContent(versionId: string, instanceId?: string) {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [noticeParams, setNoticeParams] = useState<Record<string, unknown> | undefined>(undefined);
+  const [unfinished, setUnfinished] = useState<UnfinishedBatch | null>(null);
   const generation = useRef(0);
+
+  // It explains the error shown with it; every action clears that one first.
+  useEffect(() => { if (!error) setUnfinished(null); }, [error]);
 
   const readAllFiles = useCallback(async (): Promise<LocalResource[]> => {
     const lists = await Promise.all(WORKSPACE_KINDS.map(async (resourceType) => {
@@ -600,50 +635,50 @@ export function useWorkspaceContent(versionId: string, instanceId?: string) {
     setBusy("toggle:batch");
     setError("");
     setNotice("");
-    try {
-      for (const range of pending) {
-        await command("toggle_resource", {
-          versionId,
-          instanceId,
-          resourceType: range.kind ?? "resourcepack",
-          fileName: range.fileName,
-        });
-      }
-      const renames = new Map(pending.map((file) => {
-        const renamed = enabled
-          ? file.fileName.replace(/\.disabled$/, "")
-          : file.fileName.endsWith(".disabled") ? file.fileName : `${file.fileName}.disabled`;
-        return [workspaceFileKey(file), `${file.kind ?? "resourcepack"}:${renamed}`];
-      }));
-      setNotice("resourceToggled");
-      const nextFiles = await loadAll();
-      if (!nextFiles) return;
-      // The backend owns the `.disabled` rename, so move the selection to a
-      // renamed file only when the refreshed folder actually contains it.
-      // Guessing the name would strand the selection and hide the batch tray
-      // when a command leaves the file name unchanged.
-      const present = new Set(nextFiles.map(workspaceFileKey));
-      setSelectedKeys((previous) => {
-        let changed = false;
-        const next = new Set<string>();
-        for (const key of previous) {
-          if (present.has(key)) {
-            next.add(key);
-            continue;
-          }
-          const renamed = renames.get(key);
-          if (renamed && present.has(renamed)) {
-            next.add(renamed);
-          }
-          changed = true;
-        }
-        return changed ? next : previous;
-      });
-    } catch (cause) {
-      if (request === generation.current) setError(normalizeError(cause).code);
-    } finally {
-      if (request === generation.current) setBusy("");
+    const { done, left, failure } = await runBatch(pending, true, (file) => command("toggle_resource", {
+      versionId,
+      instanceId,
+      resourceType: file.kind ?? "resourcepack",
+      fileName: file.fileName,
+    }));
+    if (request !== generation.current) return;
+    const renames = new Map(done.map((file) => {
+      const renamed = enabled
+        ? file.fileName.replace(/\.disabled$/, "")
+        : file.fileName.endsWith(".disabled") ? file.fileName : `${file.fileName}.disabled`;
+      return [workspaceFileKey(file), `${file.kind ?? "resourcepack"}:${renamed}`];
+    }));
+    setNoticeParams(undefined);
+    if (!failure) setNotice("resourceToggled");
+    // Read the folder after a failure as well: what was renamed before it has
+    // its new name on disk, and the next action must address that one.
+    const nextFiles = await loadAll();
+    if (!nextFiles) return;
+    if (failure) {
+      setError(failure);
+      setUnfinished({ done: done.length, total: pending.length, names: left.map(displayName) });
     }
+    // The backend owns the `.disabled` rename, so move the selection to a
+    // renamed file only when the refreshed folder actually contains it.
+    // Guessing the name would strand the selection and hide the batch tray
+    // when a command leaves the file name unchanged.
+    const present = new Set(nextFiles.map(workspaceFileKey));
+    setSelectedKeys((previous) => {
+      let changed = false;
+      const next = new Set<string>();
+      for (const key of previous) {
+        if (present.has(key)) {
+          next.add(key);
+          continue;
+        }
+        const renamed = renames.get(key);
+        if (renamed && present.has(renamed)) {
+          next.add(renamed);
+        }
+        changed = true;
+      }
+      return changed ? next : previous;
+    });
   }, [busy, instanceId, loadAll, versionId]);
 
   const deleteMany = useCallback(async (targets: LocalResource[], confirmation: string) => {
@@ -795,24 +830,31 @@ export function useWorkspaceContent(versionId: string, instanceId?: string) {
     }
   }, [busy, confirm, instanceId, loadAll, versionId]);
 
-  const applyUpdate = useCallback(async (update: ResourceUpdate) => {
-    if (!desktop || update.manualOnly) return;
-    const resourceType = update.kind ?? (kind === "all" ? "mod" : kind);
-    setBusy(`update:${update.fileName}`);
+  const applyUpdates = useCallback(async (targets: readonly ResourceUpdate[]) => {
+    const pending = targets.filter((update) => !update.manualOnly);
+    if (!desktop || !pending.length) return;
+    const typeOf = (item: ResourceUpdate) => item.kind ?? (kind === "all" ? "mod" : kind);
+    const key = (item: ResourceUpdate) => `${typeOf(item)}:${item.fileName}`;
     setError("");
     setNotice("");
-    const key = (item: ResourceUpdate) => `${item.kind ?? resourceType}:${item.fileName}`;
-    try {
+    setNoticeParams(undefined);
+    // One failed download does not cost the others theirs, and the last one's
+    // success does not hide it.
+    const { done, left, failure } = await runBatch(pending, false, async (update) => {
+      setBusy(`update:${update.fileName}`);
       await command("update_resource", {
         versionId,
         instanceId,
-        resourceType,
+        resourceType: typeOf(update),
         fileName: update.fileName,
         newVersionId: update.newVersionId,
         source: update.source,
         newFileId: update.newFileId ?? null,
       });
       setUpdates((previous) => previous?.filter((item) => key(item) !== key(update)) ?? previous);
+    });
+    let remaining = left;
+    if (done.length) {
       setNotice("resourceUpdated");
       const nextFiles = await loadAll();
       if (!nextFiles) {
@@ -822,33 +864,55 @@ export function useWorkspaceContent(versionId: string, instanceId?: string) {
         setFiles([]);
         setCurseforgeSkipped(false);
         setCurseforgeFailed(false);
+        setBusy("");
         return;
       }
-      setUpdates((previous) => previous?.filter((item) => nextFiles.some((file) =>
-        file.fileName === item.fileName && (file.kind ?? resourceType) === (item.kind ?? resourceType))) ?? previous);
-    } catch (cause) {
-      setError(normalizeError(cause).code);
-    } finally {
-      setBusy("");
+      const listed = (item: ResourceUpdate) => nextFiles.some((file) =>
+        file.fileName === item.fileName && (file.kind ?? typeOf(item)) === typeOf(item));
+      setUpdates((previous) => previous?.filter(listed) ?? previous);
+      // An update brings its required dependencies along; a file replaced that
+      // way has nothing left to update.
+      remaining = left.filter(listed);
     }
+    if (remaining.length) {
+      setError(failure);
+      if (pending.length > 1) {
+        setUnfinished({ done: pending.length - remaining.length, total: pending.length, names: remaining.map((item) => item.name) });
+      }
+    }
+    setBusy("");
   }, [instanceId, kind, loadAll, versionId]);
+  const applyUpdate = useCallback((update: ResourceUpdate) => applyUpdates([update]), [applyUpdates]);
 
-  const importPaths = useCallback(async (paths: string[], targetKind?: ResourceKind) => {
+  /** `skipped` counts dropped files of other types, so none disappears without a word. */
+  const importPaths = useCallback(async (paths: string[], skipped = 0) => {
     if (!desktop || !paths.length) return;
-    const effectiveKind = targetKind ?? (kind === "all" ? "mod" : kind);
+    // Files that fit the type on screen go there. For the rest the backend
+    // reads what each archive holds: a ZIP can be a resource or a shader pack.
+    const fits = (path: string) => kind !== "all" && path.toLowerCase().endsWith(kind === "mod" ? ".jar" : ".zip");
+    const groups = [
+      { resourceType: kind, paths: paths.filter(fits) },
+      { resourceType: "auto", paths: paths.filter((path) => !fits(path)) },
+    ].filter((group) => group.paths.length);
     setBusy("import");
     setError("");
     setNotice("");
     setNoticeParams(undefined);
-    try {
-      await command("import_local_resources", { versionId, instanceId, resourceType: effectiveKind, paths });
-      setNotice("resourceImported");
-      await loadAll();
-    } catch (cause) {
-      setError(normalizeError(cause).code);
-    } finally {
-      setBusy("");
+    const { done, left, failure } = await runBatch(groups, false, (group) =>
+      command("import_local_resources", { versionId, instanceId, ...group }));
+    if (done.length) await loadAll();
+    if (done.length && !failure) {
+      setNoticeParams(skipped ? { count: skipped } : undefined);
+      setNotice(skipped ? "resourceImportedOthersSkipped" : "resourceImported");
     }
+    if (failure) {
+      setError(failure);
+      if (done.length) {
+        const names = left.flatMap((group) => group.paths.map((path) => path.split(/[\\/]/).at(-1) ?? path));
+        setUnfinished({ done: paths.length - names.length, total: paths.length, names });
+      }
+    }
+    setBusy("");
   }, [instanceId, kind, loadAll, versionId]);
 
   const importFiles = useCallback(async () => {
@@ -864,7 +928,7 @@ export function useWorkspaceContent(versionId: string, instanceId?: string) {
     kind, setKind, view, setView, files, updates, history, curseforgeSkipped, curseforgeFailed, checkingUpdates,
     busy, error, notice, noticeParams, selectedFiles, selectedKeys, selectFile, selectVisible,
     clearSelection, refresh: loadAll, toggle, toggleMany, deleteMany, checkUpdates, showHistory,
-    rollback, recover, applyUpdate, importFiles, importPaths,
+    rollback, recover, applyUpdate, applyUpdates, importFiles, importPaths, unfinished,
   };
 }
 
@@ -884,24 +948,17 @@ export function useWorlds(versionId: string, instanceId?: string) {
     const request = ++generation.current;
     setBusy("worlds");
     setError("");
-    try {
-      const [nextWorlds, nextScreenshots] = await Promise.all([
-        command<World[]>("list_worlds", { versionId, instanceId }),
-        command<Screenshot[]>("list_screenshots", { versionId, instanceId }),
-      ]);
-      if (request === generation.current) {
-        setWorlds(nextWorlds);
-        setScreenshots(nextScreenshots);
-      }
-    } catch (cause) {
-      if (request === generation.current) {
-        setWorlds([]);
-        setScreenshots([]);
-        setError(normalizeError(cause).code);
-      }
-    } finally {
-      if (request === generation.current) setBusy("");
-    }
+    // Two separate folders: one that cannot be read does not empty the other.
+    const [nextWorlds, nextScreenshots] = await Promise.allSettled([
+      command<World[]>("list_worlds", { versionId, instanceId }),
+      command<Screenshot[]>("list_screenshots", { versionId, instanceId }),
+    ]);
+    if (request !== generation.current) return;
+    setWorlds(nextWorlds.status === "fulfilled" ? nextWorlds.value : []);
+    setScreenshots(nextScreenshots.status === "fulfilled" ? nextScreenshots.value : []);
+    const failed = [nextWorlds, nextScreenshots].find((result) => result.status === "rejected");
+    if (failed) setError(normalizeError(failed.reason).code);
+    setBusy("");
   }, [instanceId, versionId]);
 
   useEffect(() => {

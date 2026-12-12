@@ -15,6 +15,10 @@ vi.mock("../../lib/launcher", async (importOriginal) => ({
   command: vi.fn(),
 }));
 vi.mock("../../lib/nativePaths", () => ({ pickLauncherPath: vi.fn(), pickLauncherPaths: vi.fn() }));
+const launcher = vi.hoisted(() => ({
+  run: vi.fn(async (_key: string, action: () => Promise<unknown>) => action().catch(() => undefined)),
+}));
+vi.mock("../../app/controller/LauncherProvider", () => ({ useLauncher: () => ({ running: [], run: launcher.run }) }));
 vi.mock("../../app/AppearanceProvider", () => ({
   useAppearance: () => ({ effects: "lite", reducedMotion: true, reducedTransparency: false, highContrast: false }),
 }));
@@ -36,6 +40,18 @@ async function render() {
     createElement(ConfirmContext.Provider, { value: confirmMock },
       createElement(InstanceWorlds, { versionId: "1.21.1", instanceId: "fixture" })))));
 }
+
+it("keeps the worlds when only the screenshots cannot be read", async () => {
+  const normal = commandMock.getMockImplementation()!;
+  commandMock.mockImplementation(async (name, args) => {
+    if (name === "list_screenshots") throw { code: "resource.unavailable", params: {} };
+    return normal(name, args);
+  });
+  await render();
+  await flush();
+  expect(container.querySelectorAll(".vx-world-row")).toHaveLength(2);
+  expect(container.querySelector("[role=alert]")).not.toBeNull();
+});
 
 const flush = async () => act(async () => { await Promise.resolve(); await Promise.resolve(); });
 const buttons = () => [...container.querySelectorAll<HTMLButtonElement>("button")];

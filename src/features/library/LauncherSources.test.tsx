@@ -317,12 +317,44 @@ describe("LauncherImportDialog", () => {
       name: "Adopted Prism",
     }));
     await settle();
-    expect(onImported).toHaveBeenCalledWith(expect.objectContaining({ instance: expect.objectContaining({ id: "imported-instance" }) }));
+    expect(onImported).toHaveBeenCalledWith(expect.objectContaining({ instance: expect.objectContaining({ id: "imported-instance" }) }), false);
     expect(container.textContent).toContain("“Adopted Prism” was imported");
     expect(container.textContent).toContain("Links inside the source instance were skipped");
     // The result heading receives focus so keyboard users do not fall to body.
     expect(document.activeElement?.textContent).toContain("was imported");
     expect(onOpenChange).not.toHaveBeenCalledWith(false);
+  });
+
+  it("leaves a newer session alone when an import from a closed one finishes", async () => {
+    listResponse([prism, official]);
+    const imports = commandMock.getMockImplementation()!;
+    let finish!: () => void;
+    commandMock.mockImplementation(async (name, args) => {
+      if (name === "import_launcher_instance") await new Promise<void>((resolve) => { finish = resolve; });
+      return imports(name, args);
+    });
+    const onImported = vi.fn();
+    const onOpenChange = vi.fn();
+    const dialog = (open: boolean) => createElement(LauncherImportDialog, {
+      open, onOpenChange, autoPick: false, onAddGameFolder: vi.fn(), onImported,
+    });
+    await render(dialog(true));
+    await settle();
+    await click("Import…");
+    await click("Import as a copy");
+    await rerender(dialog(false));
+    await rerender(dialog(true));
+    await settle();
+    expect(hasButton("Import…")).toBe(true);
+
+    await act(async () => finish());
+    await settle();
+    // The copy exists and the page reloads it, but this dialog and the page's
+    // selection stay where the user is now.
+    expect(onImported).toHaveBeenCalledWith(expect.objectContaining({ copiedFiles: 7 }), true);
+    expect(container.textContent).not.toContain("was imported");
+    expect(hasButton("Import…")).toBe(true);
+    expect(onOpenChange).not.toHaveBeenCalled();
   });
 
   it("picks a folder, says what it is, and only then adds it", async () => {

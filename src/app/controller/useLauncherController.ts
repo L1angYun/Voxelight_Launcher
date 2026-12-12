@@ -18,6 +18,7 @@ import {
 } from "../../lib/launcher";
 import { normalizeError } from "../../lib/errors";
 import { useAccountSkin } from "../../lib/accountSkin";
+import { recheckInstanceGameVersions } from "../../lib/useInstanceGameVersion";
 import type { LauncherContextValue, LauncherNotice } from "./types";
 
 const previewFields = [...appearanceFields, "customBackground"] as const;
@@ -191,6 +192,7 @@ export function useLauncherController(): LauncherContextValue {
     const normalizedConfig = withConfigDefaults(result.config);
     instancesRef.current = result.instances;
     setData({ ...result, config: normalizedConfig });
+    recheckInstanceGameVersions();
     publishConfig(normalizedConfig);
     setBootstrapped(true);
     setBootstrapFailed(false);

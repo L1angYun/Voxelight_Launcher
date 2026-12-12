@@ -19,9 +19,11 @@ vi.mock("../../lib/launcher", async (importOriginal) => ({
   desktop: true,
   command: vi.fn(),
 }));
-vi.mock("../../app/controller/LauncherProvider", () => ({
-  useLauncher: () => ({ running: [] }),
+const launcher = vi.hoisted(() => ({
+  run: vi.fn(async (_key: string, action: () => Promise<unknown>) => action().catch(() => undefined)),
 }));
+vi.mock("../../app/controller/LauncherProvider", () => ({ useLauncher: () => ({ running: [], run: launcher.run }) }));
+vi.mock("../../lib/nativePaths", () => ({ pickLauncherPath: vi.fn(async () => "C:\\out\\report.txt") }));
 vi.mock("../../app/AppearanceProvider", () => ({
   useAppearance: () => ({ effects: "lite", reducedMotion: true, reducedTransparency: false, highContrast: false }),
 }));
@@ -121,6 +123,59 @@ describe("instance logs workspace", () => {
     const dialog = document.querySelector<HTMLDialogElement>("dialog[open]")!;
     expect(dialog.textContent).toContain("Mod dependencies or versions do not match");
     expect(dialog.textContent).toContain("Check the Minecraft and loader versions");
+  });
+
+  const analyze = () => act(async () => {
+    buttons().find((button) => button.textContent === "Analyze last error")!.click();
+    for (let i = 0; i < 6; i += 1) await Promise.resolve();
+  });
+  const openDialog = () => document.querySelector<HTMLDialogElement>("dialog[open]");
+
+  it("never shows an earlier diagnosis as the answer to one that failed", async () => {
+    await render();
+    await analyze();
+    await act(async () => [...openDialog()!.querySelectorAll("button")].find((button) => button.textContent === "Close")!.click());
+    expect(openDialog()).toBeNull();
+
+    const normal = commandMock.getMockImplementation()!;
+    commandMock.mockImplementation(async (name, args) => {
+      if (name === "diagnose_instance") throw { code: "resource.unavailable", params: {} };
+      return normal(name, args);
+    });
+    await analyze();
+    expect(openDialog()).toBeNull();
+    const alert = container.querySelector(".vx-logs > [role=alert]")!;
+    expect(alert).not.toBeNull();
+
+    commandMock.mockImplementation(normal);
+    await act(async () => { alert.querySelector("button")!.click(); for (let i = 0; i < 6; i += 1) await Promise.resolve(); });
+    expect(openDialog()?.textContent).toContain("Mod dependencies or versions do not match");
+    expect(container.querySelector(".vx-logs > [role=alert]")).toBeNull();
+  });
+
+  it("reports an export inside the dialog it was asked for in", async () => {
+    const normal = commandMock.getMockImplementation()!;
+    let fails = true;
+    commandMock.mockImplementation(async (name, args) => {
+      if (name === "export_diagnostics" && fails) throw { code: "resource.unavailable", params: {} };
+      return normal(name, args);
+    });
+    await render();
+    await analyze();
+    const exportButton = () => [...openDialog()!.querySelectorAll("button")].find((button) => button.textContent === "Export diagnostics")!;
+    const press = () => act(async () => { exportButton().click(); for (let i = 0; i < 6; i += 1) await Promise.resolve(); });
+    await press();
+    expect(openDialog()!.querySelector("[role=alert]")).not.toBeNull();
+    fails = false;
+    await press();
+    expect(openDialog()!.querySelector("[role=alert]")).toBeNull();
+    expect(openDialog()!.querySelector("[role=status]")?.textContent).toBe("Diagnostics saved.");
+  });
+
+  it("opens this game's log folder, not the launcher's", async () => {
+    await render();
+    await act(async () => buttons().find((button) => button.textContent === "Open logs folder")!.click());
+    expect(commandMock).toHaveBeenCalledWith("open_folder", { kind: "gameLogs", versionId: "1.21.1", instanceId: "fixture" });
   });
 
   it("shows one empty panel and no search over nothing", async () => {

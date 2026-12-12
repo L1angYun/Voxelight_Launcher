@@ -2,6 +2,7 @@ import { useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Archive, Globe2, Image, Package, RefreshCw, Trash2, Upload } from "lucide-react";
 import { command } from "../../lib/launcher";
+import { useLauncher } from "../../app/controller/LauncherProvider";
 import { Button, IconButton } from "../../components/ui/Button";
 import { Badge } from "../../components/ui/Badge";
 import { Dialog } from "../../components/ui/Dialog";
@@ -22,6 +23,7 @@ import { formatDate } from "../../i18n/format";
 
 export function InstanceWorlds({ versionId, instanceId }: { versionId: string; instanceId?: string }) {
   const { t, i18n } = useTranslation();
+  const { run } = useLauncher();
   const manager = useWorlds(versionId, instanceId);
   const { worlds, screenshots, preview, worldName, setWorldName, busy, error, notice } = manager;
   const [query, setQuery] = useState("");
@@ -50,7 +52,7 @@ export function InstanceWorlds({ versionId, instanceId }: { versionId: string; i
     ? worlds.filter((world) => world.name.toLocaleLowerCase().includes(term) || world.folderName.toLocaleLowerCase().includes(term))
     : worlds;
   const shots = showAllShots ? screenshots : screenshots.slice(0, 12);
-  const openInstanceFolder = () => void command("open_folder", { kind: "instance", instanceId });
+  const openInstanceFolder = () => void run("folder.open", () => command("open_folder", { kind: "instance", instanceId }));
 
   return (
     <div className="vx-worlds">

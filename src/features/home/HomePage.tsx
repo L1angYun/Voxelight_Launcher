@@ -101,6 +101,7 @@ export function HomePage({
     cancelPreparation,
     run,
     reload,
+    refresh,
     notice,
     logs,
   } = useLauncher();
@@ -838,11 +839,13 @@ export function HomePage({
           }
           activeFolder={config.gameDirectory}
           onAddGameFolder={(source) => addGameFolder(source, true)}
-          onImported={async (result) => {
+          onImported={async (result, dismissed) => {
+            await refresh();
+            if (!dismissed) selectInstance(result.instance.id);
             await installed(result.instance.versionId, result.instance.id);
             // With warnings the result view stays open: it is the only place the
             // skipped links or unsupported loader parts are explained.
-            if (result.warnings.length === 0) setLauncherOpen(false);
+            if (!dismissed && result.warnings.length === 0) setLauncherOpen(false);
           }}
         />
       ) : null}
