@@ -364,7 +364,9 @@ describe("palette selection after a saved game-folder switch", () => {
     );
     expect(container.textContent).not.toContain("Settings fixture");
     expect(fixture.config.gameDirectory).toBe("D:\\NewGame");
-  });
+    // Six sequential waits through a full app render: the 5 s default runs out
+    // when the gate builds Rust and TypeScript beside it.
+  }, 15_000);
 });
 
 describe("scenic mode focus", () => {
