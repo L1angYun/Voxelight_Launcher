@@ -285,9 +285,20 @@ fn order_loader_versions(loader: &str, result: &mut Vec<LoaderVersion>) {
 
 pub(crate) const LOADER_BUILD_UNSUPPORTED: &str = "启动器无法安装此 Forge 版本，请选择其他版本";
 
-/// Forge published no installer for Minecraft before 1.5.2.
-fn forge_build_supported(game_version: &str, _id: &str) -> bool {
-    version_numbers(game_version) >= vec![1, 5, 2]
+/// Whether the launcher installs Forge for a game version. 1.7.10 is the
+/// oldest one whose installer was tried. There are installers for 1.5.2 to
+/// 1.7.2 as well, but not for older versions.
+fn forge_supported(game_version: &str) -> bool {
+    version_numbers(game_version) >= vec![1, 7, 10]
+}
+
+/// Refuses a loader that cannot be installed for a game version. An install
+/// that fetches the game first asks here, before its first download.
+pub(crate) fn refuse_unsupported_build(loader: &str, game_version: &str) -> Result<(), String> {
+    if loader == "forge" && !forge_supported(game_version) {
+        return Err(LOADER_BUILD_UNSUPPORTED.into());
+    }
+    Ok(())
 }
 
 /// Whether `id` is build `number`. Forge put its branch after the number of
@@ -422,9 +433,11 @@ pub async fn loader_versions(
                     version.recommended = is_forge_build(&version.id, recommended);
                 }
             }
-            for version in &mut result {
-                version.supported = forge_build_supported(game_version, &version.id);
-                version.recommended &= version.supported;
+            if !forge_supported(game_version) {
+                for version in &mut result {
+                    version.supported = false;
+                    version.recommended = false;
+                }
             }
         }
         "neoforge" => {
@@ -2174,11 +2187,14 @@ mod tests {
 
     #[test]
     fn forge_builds_without_an_installer_are_marked_and_never_recommended() {
-        for game in ["1.1", "1.2.5", "1.3.2", "1.4.7", "1.5", "1.5.1"] {
-            assert!(!forge_build_supported(game, "7.7.2.682"), "{game}");
+        for game in ["1.1", "1.2.5", "1.4.7", "1.5.2", "1.6.4", "1.7.2"] {
+            assert!(!forge_supported(game), "{game}");
+            assert_eq!(refuse_unsupported_build("forge", game).unwrap_err(), LOADER_BUILD_UNSUPPORTED);
+            assert!(refuse_unsupported_build("vanilla", game).is_ok(), "only Forge is refused");
         }
         for game in ["1.7.10", "1.8.9", "1.12.2", "1.20.1", "1.21.1", "26.1"] {
-            assert!(forge_build_supported(game, "10.13.4.1614-1.7.10"), "{game}");
+            assert!(forge_supported(game), "{game}");
+            assert!(refuse_unsupported_build("forge", game).is_ok(), "{game}");
         }
         let version = |id: &str, supported: bool| LoaderVersion {
             id: id.into(), stable: true, recommended: false, supported,

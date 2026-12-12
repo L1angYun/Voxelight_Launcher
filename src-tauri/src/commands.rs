@@ -1392,6 +1392,7 @@ where
     if !matches!(loader.as_str(), "vanilla" | "fabric" | "quilt" | "forge" | "neoforge") {
         return Err(crate::errors::INSTANCE_CREATE_UNSUPPORTED_LOADER.into());
     }
+    crate::loaders::refuse_unsupported_build(&loader, &game_version)?;
     let _guard = state
         .operation
         .try_lock()
@@ -4599,6 +4600,24 @@ mod scoped_settings_save_tests {
         assert_eq!(state.control.list().len(), 1, "nothing was queued");
         assert!(!root.join("versions/Survival").exists());
         assert!(state.snapshot().unwrap().instances.is_empty());
+    }
+
+    #[test]
+    fn a_forge_build_without_an_installer_is_refused_before_the_vanilla_download() {
+        let (_holder, root, state) = version_fixture();
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let error = runtime
+            .block_on(create_game_instance_with(
+                &state,
+                Some("Survival".into()),
+                "1.4.7".into(),
+                "forge".into(),
+                async { panic!("nothing may be installed") },
+            ))
+            .unwrap_err();
+        assert_eq!(expected(error).code, "loader.buildUnsupported");
+        assert!(state.control.list().is_empty(), "no failed task is left in the history");
+        assert!(!root.join("versions/Survival").exists());
     }
 
     #[test]
