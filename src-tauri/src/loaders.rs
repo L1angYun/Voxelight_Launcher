@@ -932,7 +932,7 @@ async fn commit_staged_libraries(
     let destination_root = safe_join(root, "libraries")?;
     let mut queue = VecDeque::from([String::new()]);
     let mut total = 0u64;
-    let mut count = 0usize;
+    let mut staged = Vec::new();
     while let Some(relative) = queue.pop_front() {
         let directory = if relative.is_empty() {
             source_root.clone()
@@ -961,15 +961,15 @@ async fn commit_staged_libraries(
             total = total
                 .checked_add(metadata.len())
                 .ok_or("安装器产物大小溢出")?;
-            count += 1;
-            if total > 4 * 1024 * 1024 * 1024 || count > 50_000 {
+            staged.push((source, metadata.len()));
+            if total > 4 * 1024 * 1024 * 1024 || staged.len() > 50_000 {
                 return Err("安装器产物超出大小或数量限制".into());
             }
         }
     }
 
     // The installer can also stage processor dependencies outside the launch
-    // profile. Only publish files with a digest, checking every declaration.
+    // profile. Every declared digest is checked before anything is published.
     for publisher in publisher_profiles {
         for library in publisher["libraries"].as_array().into_iter().flatten() {
             state.control.checkpoint().await?;
@@ -993,6 +993,20 @@ async fn commit_staged_libraries(
                 });
             }
         }
+    }
+
+    // What the installer's own post-processing made, such as Forge's remapped
+    // and patched client, has no declared digest, and the game does not start
+    // without it. It is published as it was staged, with that digest.
+    let declared: HashSet<PathBuf> = files.iter().map(|file| file.path.clone()).collect();
+    for (path, size) in staged {
+        if declared.contains(&path) {
+            continue;
+        }
+        state.control.checkpoint().await?;
+        let hashed = path.clone();
+        let sha1 = tokio::task::spawn_blocking(move || sha1_file(&hashed)).await.map_err(|e| e.to_string())??;
+        files.push(Download { path, sha1, size: Some(size), url: String::new() });
     }
 
     let mut checked = HashSet::new();
@@ -2552,6 +2566,48 @@ mod tests {
             assert!(commit_staged_libraries(&state, &stage, &game, &profile, files, &[&installer]).await.is_err());
             assert_eq!(fs::read(live.join("client.jar")).unwrap(), b"valid");
             assert!(!game.join("versions").exists());
+            drop(state);
+            fs::remove_dir_all(root).unwrap();
+        });
+    }
+
+    /// Forge's own post-processing makes the remapped and the patched client.
+    /// Nothing declares a checksum for them, and the game does not start
+    /// without them.
+    #[test]
+    fn staged_loader_publishes_the_files_the_installer_made_without_a_checksum() {
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let root = test_root("staged-generated");
+            let state = loader_state(&root, crate::storage::test_client());
+            let (stage, game) = (root.join("stage"), root.join("game"));
+            let output = stage.join("libraries");
+            let made = [
+                "net/minecraft/client/1.20.1-1/client-1.20.1-1-srg.jar",
+                "net/minecraft/client/1.20.1-1/client-1.20.1-1-extra.jar",
+                "net/minecraftforge/forge/1.20.1-47/forge-1.20.1-47-client.jar",
+            ];
+            for relative in made {
+                fs::create_dir_all(output.join(relative).parent().unwrap()).unwrap();
+                fs::write(output.join(relative), relative).unwrap();
+            }
+            fs::write(output.join("universal.jar"), b"valid").unwrap();
+            // A damaged copy from an earlier install is replaced.
+            let damaged = game.join("libraries").join(made[0]);
+            fs::create_dir_all(damaged.parent().unwrap()).unwrap();
+            fs::write(&damaged, b"damaged").unwrap();
+            let mut profile = json!({
+                "id":"forge","inheritsFrom":"1.20.1","mainClass":"group.Main",
+                "libraries":[local_library("group:universal:1","universal.jar",b"valid")]
+            });
+            let files = prepare_loader_profiles(&state, &game, Some(&stage), &mut profile, &|_, _, _| {}).await.unwrap();
+            commit_staged_libraries(&state, &stage, &game, &profile, files, &[]).await.unwrap();
+            for relative in made {
+                assert_eq!(fs::read_to_string(game.join("libraries").join(relative)).unwrap(), relative);
+                let folder = game.join("libraries").join(relative);
+                assert!(fs::read_dir(folder.parent().unwrap()).unwrap().all(|entry| {
+                    entry.unwrap().path().extension().is_some_and(|extension| extension == "jar")
+                }), "no temporary file or backup is left");
+            }
             drop(state);
             fs::remove_dir_all(root).unwrap();
         });

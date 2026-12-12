@@ -91,6 +91,7 @@ pub(crate) const GAME_FOLDER_UNAVAILABLE_PREFIX: &str = "gameFolder.unavailable:
 /// Reason codes of `gameFolder.unavailable`; the interface translates them.
 pub(crate) const GAME_FOLDER_INVALID_PATH: &str = "invalidPath";
 pub(crate) const GAME_FOLDER_OPEN_FAILED: &str = "openFailed";
+pub(crate) const GAME_FOLDER_DRIVE_MISSING: &str = "driveMissing";
 pub(crate) const GAME_FOLDER_NESTED: &str = "gameFolder.nested";
 pub(crate) const GAME_FOLDER_DATA_DIRECTORY: &str = "gameFolder.dataDirectory";
 /// Bringing instances over from another launcher. Each code names a reason the
@@ -293,6 +294,9 @@ pub fn expected(detail: impl Into<String>) -> AppError {
             error = error.with_param("code", code);
         }
         return error.with_detail(detail);
+    }
+    if detail == crate::instances::BACKUP_CHANGED {
+        return AppError::new("backup.filesChanged").with_detail(detail);
     }
     if let Some(reason) = detail.strip_prefix(GAME_FOLDER_UNAVAILABLE_PREFIX) {
         return AppError::new("gameFolder.unavailable")
@@ -728,6 +732,11 @@ fn loader_backup_failure(reason: &str) -> AppError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_backup_of_changing_files_says_so_instead_of_an_unexpected_error() {
+        assert_eq!(expected(crate::instances::BACKUP_CHANGED).code, "backup.filesChanged");
+    }
 
     #[test]
     fn fb_adopt_2_new_instance_and_folder_errors_have_stable_codes_and_params() {

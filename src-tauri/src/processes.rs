@@ -113,8 +113,14 @@ fn canonical_existing_ancestor(path: &Path) -> Result<PathBuf, String> {
                 if std::fs::symlink_metadata(current).is_ok() {
                     return Err(format!("无法解析游戏目录：{error}"));
                 }
-                missing.push(current.file_name().ok_or("游戏目录无效")?);
-                current = current.parent().ok_or("游戏目录无效")?;
+                // Nothing above is left: the drive or the share itself is away.
+                let (Some(name), Some(parent)) = (current.file_name(), current.parent()) else {
+                    return Err(format!(
+                        "{}{}", crate::errors::GAME_FOLDER_UNAVAILABLE_PREFIX, crate::errors::GAME_FOLDER_DRIVE_MISSING
+                    ));
+                };
+                missing.push(name);
+                current = parent;
             }
             Err(error) => return Err(format!("无法访问游戏目录：{error}")),
         }
@@ -1303,6 +1309,18 @@ fn write_diagnostics_file(destination: &Path, report: &[u8]) -> Result<(), Strin
 
 #[cfg(test)]
 mod tests {
+    #[cfg(windows)]
+    #[test]
+    fn a_game_folder_on_a_missing_drive_is_reported_as_such() {
+        let letter = (b'D'..=b'Z').rev().map(char::from)
+            .find(|letter| !std::path::Path::new(&format!("{letter}:\\")).exists())
+            .expect("a free drive letter");
+        let folder = format!("{letter}:\\games\\versions\\1.20.1");
+        let error = crate::errors::expected(super::canonical_game_directory(std::path::Path::new(&folder)).unwrap_err());
+        assert_eq!(error.code, "gameFolder.unavailable");
+        assert_eq!(error.params["reason"], "driveMissing");
+    }
+
     #[test]
     fn java_environment_removes_launcher_and_private_values_only() {
         for name in ["Voxelight_test", "MyToken", "SECRET", "db_password", "App_Api_Key", "access_key"] {

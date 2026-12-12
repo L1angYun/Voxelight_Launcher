@@ -128,6 +128,10 @@ pub struct DownloadJob {
     /// value is never trusted.
     #[serde(default)]
     pub retryable: bool,
+    /// The error by code and parameters, for every language. Computed for a
+    /// snapshot where the code is known, and never read back.
+    #[serde(default, skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub cause: Option<crate::errors::AppError>,
 }
 
 impl DownloadJob {
@@ -540,6 +544,7 @@ fn snapshot_of(state: &Scheduler) -> DownloadSnapshot {
             payload.remove("gameFolder");
         }
         task.superseded = None; // The journal flag is private to the scheduler.
+        task.cause = task.error.as_deref().map(crate::errors::expected).filter(|cause| cause.code != "internal.unexpected");
     }
     DownloadSnapshot { revision: state.revision, tasks }
 }
@@ -584,6 +589,7 @@ fn insert_job(state: &mut Scheduler, id: &str, job: NewJob<'_>, folder: Option<&
         retried_from: job.retried_from,
         superseded: None,
         retryable: false,
+        cause: None,
     });
     state.live.insert(
         id.to_owned(),

@@ -901,13 +901,30 @@ pub fn validate_id(id: &str) -> Result<(), String> {
 /// transient; a real lock (the game holding instance files) stays for every
 /// attempt. Retries are short and bounded, so a genuine lock still reports the
 /// original error.
-pub(crate) fn retry_transient_io<T>(mut action: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
+pub(crate) fn retry_transient_io<T>(action: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
+    retry_io(transient_io_error, action)
+}
+
+/// Removes a folder whose files were just deleted. Windows still lists a
+/// deleted file while a scanner has it open, so the empty folder can refuse
+/// for a moment; a folder that really holds something keeps refusing.
+pub(crate) fn remove_emptied_dir(path: &Path) -> std::io::Result<()> {
+    retry_io(
+        |error| transient_io_error(error) || error.kind() == std::io::ErrorKind::DirectoryNotEmpty,
+        || std::fs::remove_dir(path),
+    )
+}
+
+fn retry_io<T>(
+    transient: impl Fn(&std::io::Error) -> bool,
+    mut action: impl FnMut() -> std::io::Result<T>,
+) -> std::io::Result<T> {
     const ATTEMPTS: usize = 6;
     let mut wait = std::time::Duration::from_millis(2);
     for attempt in 1..=ATTEMPTS {
         match action() {
             Ok(value) => return Ok(value),
-            Err(error) if attempt < ATTEMPTS && transient_io_error(&error) => {
+            Err(error) if attempt < ATTEMPTS && transient(&error) => {
                 std::thread::sleep(wait);
                 wait = (wait * 2).min(std::time::Duration::from_millis(40));
             }
@@ -1145,6 +1162,28 @@ mod tests {
             Some("D:/LegacyGame")
         );
         assert_eq!(select_game_directory(None, None), None);
+    }
+
+    #[test]
+    fn an_emptied_folder_goes_once_its_last_file_does_and_a_full_one_stays() {
+        let root = crate::instances::StagingDirectory::create(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("target/storage-tests").join(uuid::Uuid::new_v4().to_string()),
+        ).unwrap();
+        let (emptied, full) = (root.path().join("emptied"), root.path().join("full"));
+        for folder in [&emptied, &full] {
+            std::fs::create_dir(folder).unwrap();
+            std::fs::write(folder.join("file"), b"x").unwrap();
+        }
+        let last = emptied.join("file");
+        let leaving = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            std::fs::remove_file(last).unwrap();
+        });
+        remove_emptied_dir(&emptied).unwrap();
+        leaving.join().unwrap();
+        assert!(!emptied.exists());
+        assert!(remove_emptied_dir(&full).is_err());
+        assert!(full.join("file").is_file());
     }
 
     #[test]
@@ -1571,6 +1610,11 @@ mod tests {
         let row = state.control.list().into_iter().find(|job| job.id == retry).unwrap();
         assert_eq!(row.status, "failed");
         assert_eq!(crate::errors::expected(row.error.unwrap()).code, "download.retryOtherFolder");
+        // The row names its reason by code and parameters, for every language.
+        let shown = serde_json::to_value(state.control.snapshot()).unwrap();
+        let shown = shown["tasks"].as_array().unwrap().iter().find(|job| job["id"] == retry.as_str()).unwrap();
+        assert_eq!(shown["cause"]["code"], "download.retryOtherFolder");
+        assert!(shown["cause"]["params"]["path"].is_string());
         assert!(state.control.is_idle());
     }
 

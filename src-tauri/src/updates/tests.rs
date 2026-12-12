@@ -757,6 +757,24 @@ fn a_verified_download_is_committed_and_held_against_writers() {
     fake.done();
 }
 
+#[cfg(windows)]
+#[test]
+fn a_discarded_installer_that_a_scanner_holds_for_a_moment_is_still_removed() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let root = Root::new();
+    let package = package_of(BYTES, Source::GitHub);
+    let fake = Fake::with(vec![(&file_on(Source::GitHub), body(BYTES))]);
+    let staged = fetch(&fake, &package, Preference::Auto, &root).unwrap();
+    // Reading without sharing delete, as a virus checker opens a new program.
+    let held = std::fs::OpenOptions::new().read(true).share_mode(0x1).open(&staged.installer).unwrap();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(15));
+        drop(held);
+    });
+    drop(staged);
+    assert!(root.leftovers().is_empty());
+}
+
 #[test]
 fn integrity_failures_leave_nothing_and_never_try_the_other_source() {
     let package = package_of(BYTES, Source::GitHub);

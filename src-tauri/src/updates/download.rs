@@ -89,9 +89,9 @@ impl Drop for StagedUpdate {
         if !self.handed_off && checked_ancestors(&self.directory) {
             // The part file is removed by the DownloadPart that created it.
             if self.committed {
-                let _ = std::fs::remove_file(&self.installer);
+                let _ = crate::storage::retry_transient_io(|| std::fs::remove_file(&self.installer));
             }
-            let _ = std::fs::remove_dir(&self.directory);
+            let _ = crate::storage::remove_emptied_dir(&self.directory);
         }
     }
 }

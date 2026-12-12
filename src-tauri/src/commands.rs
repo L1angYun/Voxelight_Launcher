@@ -4076,6 +4076,7 @@ mod tests {
             .unwrap()
             .flatten()
             .filter(|entry| entry.path().extension().is_some_and(|extension| extension == "tmp"))
+            .filter(|entry| !crate::parts::scanner_copy(&entry.file_name().to_string_lossy()))
             .count();
         assert_eq!(unfinished, 0, "the staging file of an interrupted save is gone");
 

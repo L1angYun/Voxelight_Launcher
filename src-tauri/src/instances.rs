@@ -1737,8 +1737,15 @@ fn collect_files_in_scope(
                 return Err(TREE_TOO_MANY_ENTRIES.into());
             }
             let path = entry.map_err(|e| e.to_string())?.path();
+            crate::modpacks::pack_update::at(&path, "entry");
             checked_absolute(&path)?;
-            let metadata = fs::symlink_metadata(&path).map_err(|e| e.to_string())?;
+            let metadata = match fs::symlink_metadata(&path) {
+                Ok(metadata) => metadata,
+                // Gone since the folder was listed, as an antivirus copy of a
+                // changed file can be: the folder does not hold it.
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(error.to_string()),
+            };
             if metadata.is_dir() {
                 if depth == 1 && scope == InventoryScope::Instance
                     && is_runtime_scratch(dir) && runtime_directory_name(&path)
@@ -4327,7 +4334,16 @@ fn commit_pack_update_using(
     if directory_present(&paths.previous).unwrap_or(false)
         && collect_instance_files_controlled(&paths.previous, None).is_ok_and(|old| old == files)
     {
-        let _ = fs::remove_dir_all(&paths.previous);
+        // Removing a large folder takes a while. Under the stage's name, which
+        // its lock still claims, the startup sweep finishes what an ended
+        // process left; a folder kept on purpose never gets that name.
+        let removed = if rename_owned_directory(&paths.previous, &paths.stage).is_ok() {
+            &paths.stage
+        } else {
+            &paths.previous
+        };
+        crate::modpacks::pack_update::at(&paths.live, "cleanup");
+        let _ = fs::remove_dir_all(removed);
     }
     let previous_directory = directory_present(&paths.previous)
         .unwrap_or(true)
@@ -6075,6 +6091,55 @@ mod backup_recovery_tests {
         assert!(done.previous_directory.is_none(), "an unchanged old directory is removed");
         assert!(!stale.exists() && !partial.exists(), "the leftovers of an earlier update are gone");
         assert!(other.exists(), "a file that is not one of them stays");
+    }
+
+    #[test]
+    fn a_file_that_goes_while_its_folder_is_listed_is_not_part_of_it() {
+        let (_fixture, live, _, _) = c10_setup("listed-away");
+        let before = collect_files(&live).unwrap();
+        // An antivirus program drops a copy beside a changed file and takes it away again.
+        let copy = live.join("mods/A.JAR.tmp");
+        fs::write(&copy, b"copy").unwrap();
+        let gone = copy.clone();
+        crate::modpacks::pack_update::hook(&copy, "entry", move || fs::remove_file(gone).unwrap());
+        let listed = collect_files(&live).unwrap();
+        assert!(!copy.exists(), "the copy went during the listing");
+        assert_eq!(listed, before);
+    }
+
+    #[test]
+    fn c10_an_old_folder_the_process_could_not_finish_removing_goes_at_the_next_start() {
+        let (_fixture, live, registered, state) = c10_setup("c10-cleanup");
+        let state = std::sync::Arc::new(state);
+        let others = {
+            let parent = live.parent().unwrap().to_owned();
+            move || {
+                fs::read_dir(&parent)
+                    .unwrap()
+                    .flatten()
+                    .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                    .filter(|name| name != "test")
+                    .collect::<Vec<_>>()
+            }
+        };
+        // The update is complete and its record is gone; only the old folder is left to remove.
+        crate::modpacks::pack_update::hook(&live, "cleanup", || panic!("the process ends here"));
+        let runtime = tokio::runtime::Builder::new_multi_thread().build().unwrap();
+        let updating = state.clone();
+        let ended = runtime.block_on(async move {
+            tokio::task::spawn_blocking(move || {
+                let stage = stage_pack_update(&updating, &registered).unwrap();
+                let expected = c10_change_stage(stage.path());
+                commit_pack_update(&updating, stage, &registered, &registered, &expected).map(|_| ())
+            })
+            .await
+        });
+        assert!(ended.is_err(), "the update was cut off while it cleaned up");
+        require_no_pending_restore(&state, "test").unwrap();
+        assert!(!others().is_empty(), "the old folder is still there");
+        crate::modpacks::cleanup_stale_pack_staging(&state);
+        assert_eq!(others(), Vec::<String>::new());
+        assert_eq!(fs::read(live.join("mods/a.jar")).unwrap(), b"changed jar");
     }
 
     /// A change written to the registration after the crash and before the

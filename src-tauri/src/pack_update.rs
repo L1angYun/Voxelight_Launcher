@@ -32,7 +32,8 @@ static HOOKS: std::sync::Mutex<Vec<(PathBuf, &'static str, Hook)>> = std::sync::
 
 /// A test's hook for this instance directory at a named point of an update:
 /// `stage` before the copy, `backup` after the automatic backup, `commit`
-/// before the swap. Nothing outside tests.
+/// before the swap, `entry` for each entry a folder listing names. Nothing
+/// outside tests.
 pub(crate) fn at(directory: &Path, point: &'static str) {
     #[cfg(test)]
     {

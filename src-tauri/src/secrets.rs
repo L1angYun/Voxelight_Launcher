@@ -101,7 +101,8 @@ impl SecretBackend for SecretStore {
     }
     fn remove(&self, key: &str) -> Result<(), String> {
         let _guard = self.lock.lock().map_err(|_| "凭据存储锁异常")?;
-        match fs::remove_file(self.path(key)?) {
+        let path = self.path(key)?;
+        match crate::storage::retry_transient_io(|| fs::remove_file(&path)) {
             Ok(()) => Ok(()),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
             Err(_) => Err("无法删除加密凭据".into()),
@@ -202,7 +203,7 @@ pub(crate) fn recover(data_dir: &Path, discarded: &BTreeSet<String>) -> Vec<Stri
     for entry in fs::read_dir(&secrets).into_iter().flatten().flatten() {
         let path = entry.path();
         if path.extension().is_some_and(|extension| extension == "tmp") {
-            let _ = fs::remove_file(path);
+            let _ = crate::storage::retry_transient_io(|| fs::remove_file(&path));
         }
     }
     discarded
