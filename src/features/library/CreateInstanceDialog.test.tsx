@@ -353,6 +353,36 @@ describe("create instance beta.5 layout", () => {
     expect(container.querySelector(".vx-create-folder-pick button + button, .vx-create-folder-pick > button")).not.toBeNull();
   });
 
+  it("sends no suggested name to a folder it was not checked against", async () => {
+    const config = { ...launcher.data.config, gameDirectory: "C:\\Main", gameFolders: [
+      { path: "C:\\Main", label: "Main", active: true }, { path: "C:\\Second", label: "Second", active: false },
+    ] };
+    launcher = { ...launcher, data: { ...launcher.data, config } };
+    await open();
+    const name = container.querySelector<HTMLInputElement>('[id$="-create-instance-name"]')!;
+    expect(name.value).toBe("1.21.4");
+    const created = () => commandMock.mock.calls.filter(([called]) => called === "create_game_instance").map(([, args]) => args);
+
+    vi.spyOn(container.querySelector<HTMLElement>('[id$="-create-folder"]')!, "getBoundingClientRect").mockReturnValue(new DOMRect(400, 160, 240, 38));
+    await act(async () => container.querySelector<HTMLButtonElement>('[id$="-create-folder"]')!.click());
+    const second = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((option) => option.textContent?.includes("Second"))!;
+    await act(async () => second.click());
+    await act(async () => { primary().click(); for (let tick = 0; tick < 6; tick++) await Promise.resolve(); });
+    expect(created()).toHaveLength(1);
+    expect(commandMock).toHaveBeenCalledWith("set_active_game_folder", { path: "C:\\Second" });
+    expect((created()[0] as { name?: string }).name).toBeUndefined();
+  });
+
+  it("settles on the new instance by itself when nobody else listens for it", async () => {
+    i18n = createLauncherI18n("en-US", "en-US");
+    await i18n.initPromise;
+    await act(async () => root.render(createElement(I18nextProvider, { i18n: i18n! },
+      createElement(CreateInstanceDialog, { open: true, onOpenChange }))));
+    await act(async () => { primary().click(); for (let tick = 0; tick < 6; tick++) await Promise.resolve(); });
+    expect(launcher.refresh).toHaveBeenCalled();
+    expect(launcher.selectInstance).toHaveBeenCalledWith("created-instance");
+  });
+
   it("reveals the opened loader field when it takes focus, and keeps the row static in the calm tiers", async () => {
     await open();
     const fabric = [...container.querySelectorAll<HTMLButtonElement>('[role="radio"]')]

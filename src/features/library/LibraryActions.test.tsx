@@ -314,6 +314,23 @@ describe("library folders", () => {
     expect(document.activeElement).toBe(folderRow("Main").querySelector('[role="option"]'));
   });
 
+  it("compares only the selected instances the filter still shows", async () => {
+    launcher = fixture([instance("a", "Alpha"), instance("b", "Alpine"), instance("c", "Gamma")]);
+    await render();
+    await selectCards("a", "b", "c");
+    const search = container.querySelector<HTMLInputElement>('input[type="search"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(search, "Alp");
+      search.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await click(button("Compare"));
+    const sheet = document.querySelector<HTMLElement>("dialog[open]")!;
+    const compared = [...sheet.querySelectorAll("thead th")].map((cell) => cell.textContent).join(" | ");
+    expect(compared).toContain("Alpha");
+    expect(compared).toContain("Alpine");
+    expect(compared).not.toContain("Gamma");
+  });
+
   it("says why the hidden instances could not be listed and retries in place", async () => {
     let fail = true;
     commandMock.mockImplementation(async (name) => {

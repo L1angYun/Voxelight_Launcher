@@ -103,8 +103,8 @@ function fixture(): LauncherContextValue {
 let savedKeyEndpoint: string | null = null;
 let savedKeyUnconfirmed = false;
 
-async function render(props: Parameters<typeof SettingsPage>[0] = {}) {
-  const i18n = createLauncherI18n("en-US", "en-US");
+async function render(props: Parameters<typeof SettingsPage>[0] = {}, language: "en-US" | "zh-CN" = "en-US") {
+  const i18n = createLauncherI18n(language, language);
   await i18n.initPromise;
   await act(async () => root.render(createElement(I18nextProvider, { i18n }, createElement(
     ToastProvider,
@@ -921,6 +921,13 @@ describe("credentials and section guards", () => {
     await click("Clear saved key");
     expect(commandMock).toHaveBeenCalledWith("set_assistant_api_key", expect.objectContaining({ secret: "" }));
     expect(container.textContent).not.toContain("was saved by an earlier version");
+  });
+
+  it("names the Client ID field in the interface language", async () => {
+    mockLauncher.config.microsoftClientId = "";
+    await render({}, "zh-CN");
+    const field = container.querySelector<HTMLElement>('[data-settings-target="general-client-id"]')!;
+    expect(field.querySelector("input")!.getAttribute("aria-label")).toBe("Microsoft 应用 Client ID");
   });
 
   it("labels the Client ID as optional when a built-in Microsoft app is available", async () => {

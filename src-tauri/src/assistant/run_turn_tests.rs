@@ -1314,6 +1314,15 @@ fn the_api_key_in_use_is_masked_where_a_tool_result_echoes_it() {
 }
 
 #[test]
+fn the_anthropic_key_header_never_shows_in_debug_output() {
+    let header = sensitive_key_header("fixture-anthropic-key").unwrap();
+    assert_eq!(header.to_str().unwrap(), "fixture-anthropic-key");
+    let request = reqwest::Client::new().post("https://api.anthropic.com/v1/messages").header("x-api-key", header).build().unwrap();
+    assert!(!format!("{request:?}").contains("fixture-anthropic-key"));
+    assert!(sensitive_key_header("line\nbreak").is_err());
+}
+
+#[test]
 fn anthropic_requests_carry_the_rule_and_an_approved_call_runs() {
     let read = cid("toolu-read");
     let write = cid("toolu-write");

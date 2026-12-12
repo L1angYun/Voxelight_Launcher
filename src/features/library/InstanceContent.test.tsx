@@ -54,8 +54,8 @@ const file = (name: string, kind: "mod" | "resourcepack" | "shader", enabled = t
   } : undefined,
 });
 
-async function render() {
-  const i18n = createLauncherI18n("en-US", "en-US");
+async function render(language: "en-US" | "zh-CN" = "en-US") {
+  const i18n = createLauncherI18n(language, language);
   await i18n.initPromise;
   await act(async () => {
     root.render(createElement(I18nextProvider, { i18n },
@@ -122,6 +122,13 @@ describe("instance content workspace", () => {
     expect(buttons().some((button) => button.textContent === "Update all")).toBe(true);
     expect(buttons().some((button) => button.textContent === "Add content")).toBe(true);
     expect(css).toMatch(/\.vx-content-toolbar \{ flex-wrap: nowrap;/);
+  });
+
+  it("writes the counts of the type control the way the language does", async () => {
+    await render("zh-CN");
+    const labels = [...container.querySelectorAll(".vx-content-toolbar [role=group] button")].map((item) => item.textContent);
+    expect(labels[0]).toBe("全部（3）");
+    expect(labels.every((label) => /^[^ ()]+（\d+）$/.test(label ?? ""))).toBe(true);
   });
 
   it("shows the batch tray only after a row is selected", async () => {
