@@ -28,9 +28,9 @@ use zip::{write::SimpleFileOptions, CompressionMethod, ZipArchive, ZipWriter};
 pub(crate) mod pack_update;
 
 const MAX_PACK_BYTES: u64 = 8 * 1024 * 1024 * 1024;
-const MAX_ZIP_BYTES: u64 = 32 * 1024 * 1024 * 1024;
+pub(crate) const MAX_ZIP_BYTES: u64 = 32 * 1024 * 1024 * 1024;
 const MAX_ARCHIVE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
-const MAX_METADATA: usize = 16 * 1024 * 1024;
+pub(crate) const MAX_METADATA: usize = 16 * 1024 * 1024;
 const API: &str = "https://api.modrinth.com/v2";
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -734,7 +734,7 @@ fn inspect_zip_limits(
     inspect_zip_limits_controlled(archive, archive_limit, total_limit, file_limit, None)
 }
 
-fn inspect_zip_limits_controlled(
+pub(crate) fn inspect_zip_limits_controlled(
     archive: &Path,
     archive_limit: u64,
     total_limit: u64,
@@ -788,7 +788,7 @@ pub(crate) fn inspect_zip_reader<R: std::io::Read + std::io::Seek>(
     Ok(())
 }
 
-const MAX_ZIP_ENTRIES: usize = 100_000;
+pub(crate) const MAX_ZIP_ENTRIES: usize = 100_000;
 
 /// Entries above 1 MiB that expand more than 1000:1 (integer ratio) are refused.
 fn suspicious_ratio(size: u64, compressed: u64) -> bool {
@@ -1038,7 +1038,8 @@ async fn mrpack_into(
     stage: &Path,
     optional: bool,
 ) -> Result<StagedPack, String> {
-    let index: PackIndex = zip_json(archive, "modrinth.index.json")?;
+    let mut index: PackIndex = zip_json(archive, "modrinth.index.json")?;
+    index.name = pack_display_name(&index.name);
     let (selected, skipped) = pack_selection(&index, optional)?;
     let mut downloaded = 0;
     let mut files = Vec::new();
@@ -1093,8 +1094,20 @@ struct CurseManifest {
     name: String,
     minecraft: CurseMinecraft,
     files: Vec<CurseEntry>,
+    #[serde(default)]
     overrides: String,
 }
+
+impl CurseManifest {
+    fn override_prefix(&self) -> Result<&str, String> {
+        let prefix = self.overrides.trim_end_matches('/');
+        if !self.overrides.is_empty() {
+            archive_relative(prefix)?;
+        }
+        Ok(prefix)
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct CurseMinecraft {
@@ -1312,6 +1325,11 @@ async fn curse_into(
     if manifest.manifest_type != "minecraftModpack" || manifest.manifest_version != 1 {
         return Err("不支持此 CurseForge 清单格式".into());
     }
+    let prefix = manifest.override_prefix()?;
+    if !prefix.is_empty() {
+        safe_join(stage, prefix)?;
+    }
+    let name = pack_display_name(&manifest.name);
     let session = crate::curseforge::CfSession::new(state, key.as_deref())?;
     let deps = curse_dependencies(&manifest.minecraft)?;
     let skipped = manifest
@@ -1346,9 +1364,11 @@ async fn curse_into(
         entry.file_id = Some(resolved.file_id);
         files.push(entry);
     }
-    let prefix = manifest.overrides.trim_end_matches('/');
-    safe_join(stage, prefix)?;
-    let override_paths = extract_pack_overrides(state, archive, stage, vec![format!("{prefix}/")]).await?;
+    let override_paths = if prefix.is_empty() {
+        HashSet::new()
+    } else {
+        extract_pack_overrides(state, archive, stage, vec![format!("{prefix}/")]).await?
+    };
     let warnings = if skipped > 0 {
         vec![format!("按选择跳过 {skipped} 个可选文件")]
     } else {
@@ -1359,7 +1379,7 @@ async fn curse_into(
             format_version: 1,
             game: "minecraft".into(),
             version_id: "curseforge-import".into(),
-            name: manifest.name,
+            name,
             summary: None,
             files: Vec::new(),
             dependencies: deps,
@@ -1480,7 +1500,7 @@ fn write_import_lock(
     origin: Option<&PackOrigin>,
     inventory: &[FileRecord],
     include_optional: bool,
-) -> Result<(), String> {
+) -> Result<FileRecord, String> {
     const LOCK: &str = ".launcher-pack.json";
     let mut paths = HashSet::new();
     for record in inventory {
@@ -1524,10 +1544,7 @@ fn write_import_lock(
     if let Some(origin) = origin {
         payload["source"] = serde_json::to_value(origin).map_err(|e| e.to_string())?;
     }
-    fs::OpenOptions::new().write(true).create_new(true)
-        .open(safe_join(stage, LOCK)?).map_err(|e| e.to_string())?
-        .write_all(&serde_json::to_vec_pretty(&payload).map_err(|e| e.to_string())?)
-        .map_err(|e| e.to_string())
+    pack_update::write_pack_lock(stage, &payload)
 }
 
 #[derive(Deserialize)]
@@ -1656,6 +1673,15 @@ fn multimc_instance_cfg_name(archive: &Path, prefix: &str) -> Option<String> {
     })
 }
 
+fn pack_display_name(name: &str) -> String {
+    let name = crate::adopt::clean_display_name(name);
+    if name.trim().is_empty() {
+        "Imported Modpack".into()
+    } else {
+        name
+    }
+}
+
 fn fallback_pack_name(archive: &Path, prefix: &str) -> String {
     let from_prefix = prefix.trim_end_matches('/');
     if !from_prefix.is_empty() {
@@ -1669,9 +1695,11 @@ fn fallback_pack_name(archive: &Path, prefix: &str) -> String {
         .to_owned()
 }
 
+pub(crate) const UNSUPPORTED_MMC_FORMAT: &str = "modpack.unsupportedMmcFormat";
+
 pub(crate) fn multimc_dependencies(pack: &MultiMcPack) -> Result<(BTreeMap<String, String>, Vec<String>), String> {
     if pack.format_version != 1 {
-        return Err("不支持此 MultiMC / Prism 整合包格式版本".into());
+        return Err(UNSUPPORTED_MMC_FORMAT.into());
     }
     let mut deps = BTreeMap::new();
     let mut warnings = Vec::new();
@@ -1720,6 +1748,7 @@ async fn multimc_into(
     let (deps, warnings) = multimc_dependencies(&pack)?;
     let name = multimc_instance_cfg_name(archive, prefix)
         .unwrap_or_else(|| fallback_pack_name(archive, prefix));
+    let name = pack_display_name(&name);
     let override_paths = extract_pack_overrides(
         state,
         archive,
@@ -1797,6 +1826,11 @@ async fn mcbbs_into(
 ) -> Result<StagedPack, String> {
     let manifest: McbbsManifest = zip_json(archive, entry_name)?;
     let (deps, mut warnings) = mcbbs_dependencies(&manifest)?;
+    let name = if manifest.name.trim().is_empty() {
+        pack_display_name(&fallback_pack_name(archive, ""))
+    } else {
+        pack_display_name(&manifest.name)
+    };
     let cf_files: Vec<CurseEntry> = manifest
         .files
         .iter()
@@ -1849,11 +1883,6 @@ async fn mcbbs_into(
         }
     }
     let override_paths = extract_pack_overrides(state, archive, stage, vec!["overrides/".into()]).await?;
-    let name = if manifest.name.trim().is_empty() {
-        fallback_pack_name(archive, "")
-    } else {
-        manifest.name.trim().to_owned()
-    };
     let version_id = if manifest.version.trim().is_empty() {
         "mcbbs-import".into()
     } else {
@@ -1923,11 +1952,11 @@ fn inspect_import_archive(
 pub(crate) const PACK_STAGING_DIRECTORY: &str = ".voxelight-staging";
 
 /// A disposable but exclusively owned staging directory for pack extraction.
-fn pack_staging_directory(root: &Path) -> Result<instances::StagingDirectory, String> {
+pub(crate) fn pack_staging_directory(root: &Path) -> Result<instances::StagingDirectory, String> {
     let parent = safe_join(root, PACK_STAGING_DIRECTORY)?;
     std::fs::create_dir_all(&parent)
         .map_err(|error| format!("无法创建整合包暂存目录：{error}"))?;
-    instances::StagingDirectory::create(safe_join(
+    instances::StagingDirectory::create_locked(safe_join(
         &parent,
         &format!(".pack-staging-{}", uuid::Uuid::new_v4()),
     )?)
@@ -1984,34 +2013,46 @@ fn import_folder_name(
     Ok(name)
 }
 
-/// Remove disposable import/copy staging left by a crash. `restore-*`,
-/// `before-restore-*` and world-copy folders are durable recovery material and
-/// are deliberately not touched here.
 fn cleanup_stale_pack_staging_unlocked(state: &LauncherState) {
-    let Ok(config) = state.snapshot().map(|data| data.config) else {
-        return;
+    crate::server_manager::import::sweep_import_stages(state);
+    let Ok(data) = state.snapshot() else { return };
+    let mut swept = std::collections::HashSet::new();
+    // An unreadable intent can refer to any restore stage.
+    let pending = std::cell::OnceCell::new();
+    let unreferenced = |name: &str| {
+        instances::stage_token(name, ".restore-").is_some_and(|token| {
+            pending.get_or_init(|| instances::pending_restore_tokens(state))
+                .as_ref().is_some_and(|tokens| !tokens.contains(&token))
+        })
     };
-    for folder in config.game_folder_roots() {
+    for folder in data.config.game_folder_roots() {
         let Ok(root) = crate::processes::configured_game_root(Path::new(&folder)) else {
             continue;
         };
-        let Ok(parent) = safe_join(&root, PACK_STAGING_DIRECTORY) else {
+        if let Ok(parent) = safe_join(&root, PACK_STAGING_DIRECTORY) {
+            instances::sweep_stages(state, &parent, true, |name| {
+                [".pack-staging-", ".copy-", ".copy-adopt-"].iter()
+                    .any(|prefix| instances::stage_token(name, prefix).is_some())
+                    || unreferenced(name)
+            });
+            swept.insert(parent);
+        }
+        if let Ok(parent) = safe_join(&root, "instances") {
+            instances::sweep_stages(state, &parent, true, |name| {
+                instances::stage_token(name, ".clone-").is_some() || unreferenced(name)
+            });
+            swept.insert(parent);
+        }
+    }
+    // A managed instance can live outside the configured roots. Only a lock
+    // establishes ownership of a stage in an arbitrary parent directory.
+    for item in data.instances.iter().filter(|item| !item.is_version_folder()) {
+        let Ok(live) = crate::minecraft::game_directory(&data.config, &item.version_id, Some(item)) else {
             continue;
         };
-        let Ok(entries) = std::fs::read_dir(&parent) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if !(name.starts_with(".pack-staging-") || name.starts_with(".copy-")) {
-                continue;
-            }
-            let path = entry.path();
-            if std::fs::symlink_metadata(&path).is_ok_and(|metadata| metadata.is_dir())
-                && !path.join(KEPT_STAGE_MARKER).exists()
-            {
-                let _ = std::fs::remove_dir_all(path);
-            }
+        let Ok(parent) = instances::restore_stage_parent(&live) else { continue };
+        if swept.insert(parent.clone()) {
+            instances::sweep_stages(state, &parent, false, unreferenced);
         }
     }
 }
@@ -2091,6 +2132,7 @@ async fn import_inner(
             _ => "Modrinth 整合包缺少 modrinth.index.json，已停止导入".into(),
         });
     }
+    let name = name.as_deref().map(pack_display_name);
     let mut owned_stage = pack_staging_directory(&root)?;
     let stage = owned_stage.path();
     let staged = if modrinth {
@@ -2118,7 +2160,7 @@ async fn import_inner(
     };
     let inventory_state = state.clone();
     let inventory_stage = stage.to_owned();
-    let inventory = tokio::task::spawn_blocking(move || {
+    let mut inventory = tokio::task::spawn_blocking(move || {
         instances::collect_files_controlled(&inventory_stage, Some(&inventory_state))
     }).await.map_err(|error| error.to_string())??;
     let expanded = inventory.iter().map(|f| f.size).sum::<u64>();
@@ -2126,6 +2168,8 @@ async fn import_inner(
     if expanded > MAX_PACK_BYTES {
         return Err("整合包下载与覆盖文件合计超过 8 GiB".into());
     }
+    let lock = write_import_lock(stage, &staged, origin.as_ref(), &inventory, optional)?;
+    inventory.push(lock);
     let parents = crate::commands::LoaderParents::before_install(state, &root, &config.game_directory);
     let (version_id, loader, loader_version) =
         install_dependencies(state, app, &index.dependencies).await?;
@@ -2141,7 +2185,6 @@ async fn import_inner(
     if final_dir.exists() {
         return Err("整合包目标已存在".into());
     }
-    write_import_lock(stage, &staged, origin.as_ref().filter(|origin| origin.matches_archive(modrinth, curse)), &inventory, optional)?;
     crate::commands::write_instance_profile_at(
         state,
         &root,
@@ -2294,15 +2337,15 @@ async fn import_personal_backup(
 }
 
 /// Leave a version-folder backup's own `<id>.json`, `<id>.jar` and
-/// `<id>.json.backup-*` (top level, compared without case) out of the stage
+/// `<id>.json.backup-<uuid>` (top level) out of the stage
 /// and out of `files`. The import writes a new profile for its own folder.
 fn drop_old_profile_files(stage: &Path, old_id: &str, files: &mut Vec<FileRecord>) -> Result<(), String> {
     let profile = format!("{old_id}.json").to_ascii_lowercase();
     let jar = format!("{old_id}.jar").to_ascii_lowercase();
-    let backup = format!("{profile}.backup-");
     let old_file = |relative: &str| {
         let lower = relative.to_ascii_lowercase();
-        !relative.contains('/') && (lower == profile || lower == jar || lower.starts_with(&backup))
+        !relative.contains('/') && (lower == profile || lower == jar
+            || crate::commands::profile_backup_token(relative, old_id).is_some())
     };
     for record in files.iter().filter(|record| old_file(&record.relative)) {
         let path = safe_join(stage, &record.relative)?;
@@ -2639,6 +2682,7 @@ async fn install_modrinth_modpack_body(
         if !file.filename.to_ascii_lowercase().ends_with(".mrpack") {
             return Err(NOT_MRPACK.into());
         }
+        let name = pack_display_name(name.as_deref().unwrap_or(&project.title));
         let directory = checked_absolute(&state.data_dir.join("pack-downloads"))?;
         fs::create_dir_all(&directory).map_err(|e| e.to_string())?;
         sweep_pack_downloads(&directory, std::time::Duration::from_secs(24 * 60 * 60));
@@ -2657,7 +2701,7 @@ async fn install_modrinth_modpack_body(
             Some(app),
             state,
             &archive,
-            name.or(Some(project.title)),
+            Some(name),
             None,
             include_optional,
             Some(PackOrigin::Modrinth {
@@ -2694,6 +2738,7 @@ async fn install_curseforge_modpack_body(
     // Never a key from the journal: a retry uses the saved or built-in key.
     let session = crate::curseforge::CfSession::new(state, None)?;
     let (project, file, url) = curseforge_pack_file(state, &session, project_id, file_id).await?;
+    let name = pack_display_name(name.as_deref().unwrap_or(&project.name));
     let sha1 = file.sha1.clone().ok_or("CurseForge 文件没有 SHA-1，无法校验")?;
     let directory = checked_absolute(&state.data_dir.join("pack-downloads"))?;
     fs::create_dir_all(&directory).map_err(|e| e.to_string())?;
@@ -2713,7 +2758,7 @@ async fn install_curseforge_modpack_body(
         Some(app),
         state,
         &archive,
-        name.or(Some(project.name)),
+        Some(name),
         None,
         include_optional,
         Some(PackOrigin::Curseforge {
@@ -3314,6 +3359,103 @@ mod tests {
     }
 
     #[test]
+    fn pack_import_accepts_no_override_layer_and_ignores_unselected_files() {
+        let root = test_root();
+        let state = import_fixture(&root);
+        c12_save_key(&state);
+        let archive = root.join("pack.zip");
+        let stage = root.join("stage");
+        fs::create_dir(&stage).unwrap();
+        let mut manifest = json!({
+            "manifestType": "minecraftModpack", "manifestVersion": 1, "name": "Fixture",
+            "minecraft": {"version": "1.21.1", "modLoaders": []}, "files": []
+        });
+        for _ in 0..2 {
+            write_zip_entries(&archive, &[
+                ("manifest.json", manifest.to_string().as_bytes()),
+                ("overrides/ignored.txt", b"no layer"),
+            ]);
+            let pack = block_on(curse_into(&state, &archive, &stage, None, false)).unwrap();
+            assert!(pack.override_paths.is_empty());
+            assert!(top_level_files(&stage).is_empty());
+            manifest["overrides"] = json!("");
+        }
+        manifest["overrides"] = json!("../invalid");
+        manifest["files"] = json!([{"projectID": 1, "fileID": 1, "required": true}]);
+        write_zip_entries(&archive, &[("manifest.json", manifest.to_string().as_bytes())]);
+        let api = RangeServer::new(vec![c12_json(json!({"data": []}))]);
+        let _endpoints = c12_endpoints(&state, &api);
+        let error = block_on(curse_into(&state, &archive, &stage, None, false)).err().unwrap();
+        assert_eq!(error, archive_relative("../invalid").unwrap_err());
+        assert_eq!(api.count(), 0, "an unsafe prefix stops before manifest resolution");
+        drop(state);
+        cleanup(&root);
+    }
+
+    #[test]
+    fn pack_import_clips_titles_and_removes_controls() {
+        let root = test_root();
+        let state = import_fixture(&root);
+        let archive = root.join("pack.mrpack");
+        let index = json!({
+            "formatVersion": 1, "game": "minecraft", "versionId": "1", "name": format!("A\t{}", "b".repeat(90)),
+            "files": [], "dependencies": {"minecraft": "1.21.1", "fabric-loader": "0.16.9"}
+        });
+        write_zip_entries(&archive, &[("modrinth.index.json", index.to_string().as_bytes())]);
+        for (name, expected) in [(None, format!("A{}", "b".repeat(79))), (Some("My\nPack".into()), "MyPack".into())] {
+            set_import_install(import_fabric_install(root.join("game")));
+            let imported = block_on(import_inner(None, &state, &archive, name, None, false, None)).unwrap();
+            assert_eq!(imported.instance.name, expected);
+        }
+        drop(state);
+        cleanup(&root);
+    }
+
+    #[test]
+    fn pack_import_rejects_an_unreadable_lock_before_installing_dependencies() {
+        let root = test_root();
+        let state = import_fixture(&root);
+        let archive = root.join("pack.mrpack");
+        let index = json!({
+            "formatVersion": 1, "game": "minecraft", "versionId": "1", "name": "Pack",
+            "files": [], "dependencies": {"minecraft": "1.21.1"}
+        });
+        write_zip_entries(&archive, &[("modrinth.index.json", index.to_string().as_bytes())]);
+        let origin = PackOrigin::Modrinth {
+            project_id: "pack".into(), version_id: "ver".into(), version_number: "a".repeat(257),
+        };
+        let error = block_on(import_inner(None, &state, &archive, None, None, false, Some(origin))).err().unwrap();
+        assert_eq!(error, pack_update::LOCK_INVALID);
+        drop(state);
+        cleanup(&root);
+    }
+
+    #[test]
+    fn pack_import_rejects_an_oversized_lock_without_writing_it() {
+        let root = test_root();
+        let state = import_fixture(&root);
+        let archive = root.join("pack.mrpack");
+        let index = json!({
+            "formatVersion": 1, "game": "minecraft", "versionId": "1", "name": "Pack",
+            "files": [], "dependencies": {"minecraft": "1.21.1"}
+        });
+        write_zip_entries(&archive, &[("modrinth.index.json", index.to_string().as_bytes())]);
+        let staged = block_on(mrpack_into(&state, &archive, &root, false)).unwrap();
+        let prefix = format!("{}/", "a".repeat(127)).repeat(64);
+        let records: Vec<_> = (0..2048).map(|i| FileRecord {
+            relative: format!("{prefix}{i}"), size: 1, sha256: "a".repeat(64),
+        }).collect();
+        let origin = PackOrigin::Modrinth {
+            project_id: "pack".into(), version_id: "ver".into(), version_number: "1".into(),
+        };
+        let result = write_import_lock(&root, &staged, Some(&origin), &records, false);
+        assert_eq!(result.err().as_deref(), Some(pack_update::LOCK_INVALID));
+        assert!(!root.join(".launcher-pack.json").exists());
+        drop(state);
+        cleanup(&root);
+    }
+
+    #[test]
     fn local_pack_imports_use_only_a_valid_icon_at_the_overrides_root() {
         let root = test_root();
         let state = import_fixture(&root);
@@ -3453,7 +3595,8 @@ mod tests {
         fs::create_dir_all(pack.join("saves/World")).unwrap();
         fs::write(pack.join("saves/World/level.dat"), b"world bytes").unwrap();
         fs::write(pack.join("Pack.jar"), b"old client copy").unwrap();
-        fs::write(pack.join("Pack.json.backup-0d9f2c"), b"{}").unwrap();
+        fs::write(pack.join(format!("Pack.json.backup-{}", uuid::Uuid::new_v4())), b"{}").unwrap();
+        fs::write(pack.join("Pack.json.backup-manual"), b"manual").unwrap();
         let icon_relative = Path::new(PACK_ICON_SUBDIRECTORY).join("icon.png");
         let old_icon = pack.join(&icon_relative);
         fs::create_dir_all(old_icon.parent().unwrap()).unwrap();
@@ -3477,7 +3620,7 @@ mod tests {
         let first = block_on(import_inner(None, &target, &archive, None, None, false, None)).unwrap();
         assert_eq!(first.instance.version_id, "Pack");
         let folder = target_game.join("versions/Pack");
-        assert_eq!(top_level_files(&folder), ["Pack.json"], "only the new profile");
+        assert_eq!(top_level_files(&folder), ["Pack.json", "Pack.json.backup-manual"]);
         let restored_icon = folder.join(&icon_relative);
         assert_eq!(first.instance.icon_path.as_deref().map(Path::new), Some(restored_icon.as_path()));
         assert_eq!(fs::read(restored_icon).unwrap(), PACK_ICON_PNG);
@@ -3496,7 +3639,7 @@ mod tests {
         let second = block_on(import_inner(None, &target, &archive, None, None, false, None)).unwrap();
         assert_eq!(second.instance.version_id, "Pack-2");
         let folder = target_game.join("versions/Pack-2");
-        assert_eq!(top_level_files(&folder), ["Pack-2.json"]);
+        assert_eq!(top_level_files(&folder), ["Pack-2.json", "Pack.json.backup-manual"]);
         assert_eq!(fs::read(folder.join("mods/sodium.jar")).unwrap(), b"mod bytes");
         assert_eq!(second.instance.derived_from, None, "the loader folder was already there");
         assert_eq!(visible_versions(&target), ["1.21.1", "Pack", "Pack-2"]);
@@ -5596,6 +5739,7 @@ mod tests {
         let mut leftover = pack_staging_directory(&root).unwrap();
         let leftover_path = leftover.path().to_path_buf();
         leftover.preserve();
+        drop(leftover);
         let fresh = LauncherState::test_fixture(
             holder.path().join("data2"),
             crate::models::Persisted {
@@ -5606,6 +5750,8 @@ mod tests {
         );
         cleanup_stale_pack_staging_at_startup(&fresh);
         assert!(!leftover_path.exists(), "the startup sweep removes abandoned stages");
+        assert_eq!(std::fs::read(running_path.join("mods/a.jar")).unwrap(), b"still importing");
+        assert!(later_path.is_dir(), "another profile cannot sweep a live stage");
 
         // L5: the sweep deletes folders, so it runs on the blocking pool and
         // never on the async thread that drives bootstrap.
@@ -5624,6 +5770,32 @@ mod tests {
     }
 
     #[test]
+    fn copy_sweep_requires_the_lock_or_an_old_unlocked_legacy_name() {
+        let holder = instances::StagingDirectory::create(test_root()).unwrap();
+        let state = import_fixture(holder.path());
+        let parent = holder.path().join("game").join(PACK_STAGING_DIRECTORY);
+        let path = || parent.join(format!(".copy-{}", uuid::Uuid::new_v4()));
+        let mut running = instances::StagingDirectory::create_locked(path()).unwrap();
+        let live = running.path().to_owned();
+        let old = path();
+        let fresh = path();
+        let other = parent.join(".copy-user");
+        for dir in [&old, &fresh, &other] {
+            fs::create_dir(dir).unwrap();
+        }
+        for dir in [&live, &old, &other] {
+            instances::make_directory_old(dir);
+        }
+        cleanup_stale_pack_staging(&state);
+        assert!(live.is_dir() && fresh.is_dir() && other.is_dir());
+        assert!(!old.exists());
+        running.preserve();
+        drop(running);
+        cleanup_stale_pack_staging(&state);
+        assert!(!live.exists() && !live.with_extension("lock").exists());
+    }
+
+    #[test]
     fn pack_staging_lives_outside_versions_and_is_cleaned_at_startup() {
         let holder = instances::StagingDirectory::create(test_root()).unwrap();
         let root = holder.path().join("game");
@@ -5637,6 +5809,7 @@ mod tests {
         );
         assert!(!staged.starts_with(root.join("versions")), "never inside versions/");
         stage.preserve();
+        drop(stage);
         let keep = root.join(PACK_STAGING_DIRECTORY).join("notes.txt");
         std::fs::write(&keep, b"not ours").unwrap();
         let restore = root.join(PACK_STAGING_DIRECTORY).join(".restore-active");
@@ -5683,10 +5856,13 @@ mod tests {
         let mut marked = pack_staging_directory(&root).unwrap();
         marked.preserve();
         std::fs::write(marked.path().join(KEPT_STAGE_MARKER), b"").unwrap();
+        let marked_path = marked.path().to_owned();
+        drop(marked);
         let abandoned = pack_staging_directory(&root).unwrap();
         let abandoned_path = abandoned.path().to_path_buf();
         let mut abandoned = abandoned;
         abandoned.preserve();
+        drop(abandoned);
         let mut config = crate::models::Config {
             game_directory: root.to_string_lossy().into_owned(),
             ..crate::models::Config::default()
@@ -5699,7 +5875,7 @@ mod tests {
         );
         cleanup_stale_pack_staging_at_startup(&state);
         assert!(kept.join("mods/a.jar").is_file(), "the folder the message names is still there");
-        assert!(marked.path().is_dir(), "a marked stage is kept too");
+        assert!(marked_path.is_dir(), "a marked stage is kept too");
         assert!(!abandoned_path.exists(), "an abandoned stage is still swept");
         assert!(root.join("versions/Pack/mods").is_dir(), "the taken target is untouched");
     }

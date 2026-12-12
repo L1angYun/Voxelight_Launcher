@@ -1191,7 +1191,7 @@ fn import_with(
     }
     let id = uuid::Uuid::new_v4().to_string();
     let target = server_directory(state, &id)?;
-    let staging = StagingDirectory::create(safe_join(&servers_root(state)?, &format!(".import-{id}"))?)?;
+    let staging = StagingDirectory::create_locked(safe_join(&servers_root(state)?, &format!(".import-{id}"))?)?;
     let content = staging.path().join("server");
     match request.kind {
         ImportKind::Folder => {
@@ -1251,6 +1251,14 @@ fn import_with(
     }
     rename_owned_directory(&content, &target).map_err(|error| format!("无法保存导入的服务端：{error}"))?;
     Ok(definition)
+}
+
+pub(crate) fn sweep_import_stages(state: &LauncherState) {
+    if let Ok(root) = servers_root(state) {
+        crate::instances::sweep_stages(state, &root, true, |name| {
+            crate::instances::stage_token(name, ".import-").is_some()
+        });
+    }
 }
 
 #[tauri::command]

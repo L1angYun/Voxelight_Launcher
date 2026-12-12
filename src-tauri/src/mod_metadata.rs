@@ -171,45 +171,75 @@ fn toml_unescape(input: &str, multiline: bool) -> Option<String> {
 }
 
 // Read only the metadata fields we recognize. Leave unknown TOML values unused.
-fn toml_string(input: &str) -> Option<(String, &str)> {
-    let quote = *input.as_bytes().first()?;
-    if !matches!(quote, b'\'' | b'"') { return None; }
-    let mut escaped = false;
-    for (i, byte) in input.bytes().enumerate().skip(1) {
-        if !escaped && byte == quote {
-            let value = if quote == b'"' { toml_unescape(&input[1..i], false)? }
-                else { input[1..i].to_owned() };
-            return Some((value, input[i + 1..].trim_start()));
+fn toml_string<'a>(input: &'a str, lines: &mut std::str::Lines<'a>, read: bool) -> Option<(String, &'a str)> {
+    let marker = ["\"\"\"", "'''", "\"", "'"].into_iter().find(|m| input.starts_with(m))?;
+    let quote = marker.as_bytes()[0];
+    let multiline = marker.len() == 3;
+    let mut current = &input[marker.len()..];
+    let mut result = String::new();
+    let mut first = true;
+    loop {
+        let mut escaped = false;
+        for (i, byte) in current.bytes().enumerate() {
+            if !escaped && byte == quote && current[i..].starts_with(marker) {
+                if read {
+                    result.push_str(&current[..i]);
+                    if quote == b'"' { result = toml_unescape(&result, multiline)?; }
+                }
+                return Some((result, current[i + marker.len()..].trim_start()));
+            }
+            escaped = quote == b'"' && byte == b'\\' && !escaped;
         }
-        escaped = quote == b'"' && byte == b'\\' && !escaped;
+        if !multiline { return None; }
+        // Only the newline immediately after the opening delimiter is trimmed.
+        if read && !(first && current.is_empty()) { result.push_str(current); result.push('\n'); }
+        first = false;
+        current = lines.next()?;
     }
-    None
 }
 
-fn toml_scalar(input: &str) -> Option<Option<Value>> {
+fn toml_scalar<'a>(input: &'a str, lines: &mut std::str::Lines<'a>, read: bool) -> Option<Option<Value>> {
     let v = input.trim_start();
     let is_end = |tail: &str| tail.is_empty() || tail.starts_with('#');
     if v.starts_with(['"', '\'']) {
-        let (value, tail) = toml_string(v)?;
-        return is_end(tail).then(|| Some(value.into()));
+        let (value, tail) = toml_string(v, lines, read)?;
+        return is_end(tail).then(|| read.then(|| value.into()));
     }
     if let Some(mut remaining) = v.strip_prefix('[') {
         let mut values = vec![];
+        let mut strings = read;
+        let mut depth = 1usize;
+        let mut need_comma = false;
         loop {
             let source = remaining.trim_start();
-            if let Some(tail) = source.strip_prefix(']') {
-                return is_end(tail.trim_start()).then_some(Some(Value::Array(values)));
+            if source.is_empty() || source.starts_with('#') {
+                remaining = lines.next()?;
+            } else if let Some(tail) = source.strip_prefix(']') {
+                depth -= 1;
+                if depth == 0 {
+                    return is_end(tail.trim_start()).then(|| strings.then_some(Value::Array(values)));
+                }
+                remaining = tail;
+            } else if let Some(tail) = source.strip_prefix(',') {
+                if strings && !need_comma { return None; }
+                need_comma = false;
+                remaining = tail;
+            } else if strings && need_comma {
+                return None;
+            } else if source.starts_with(['"', '\'']) {
+                let (value, tail) = toml_string(source, lines, strings)?;
+                if strings { values.push(value.into()); }
+                need_comma = true;
+                remaining = tail;
+            } else {
+                // Skip other array types without treating nested values as section headers.
+                strings = false;
+                if source.starts_with('[') { depth += 1; }
+                remaining = &source[source.chars().next()?.len_utf8()..];
             }
-            // An array left open on its line is malformed, not merely unsupported.
-            if source.is_empty() || source.starts_with('#') { return None; }
-            if !source.starts_with(['"', '\'']) { return Some(None); }
-            let (value, tail) = toml_string(source)?;
-            values.push(value.into());
-            if let Some(after) = tail.strip_prefix(',') { remaining = after; }
-            else if tail.starts_with(']') { remaining = tail; }
-            else { return None; }
         }
     }
+    if !read { return Some(None); }
     let token = v.split('#').next()?.trim();
     if token == "true" || token == "false" { Some(Some((token == "true").into())) }
     else if let Ok(n) = token.parse::<i64>() { Some(Some(n.into())) }
@@ -236,31 +266,19 @@ fn parse_toml(loader: &'static str, input: &str, jar_version: Option<&str>) -> O
             continue;
         }
         let Some((key, raw)) = line.split_once('=') else { continue; };
-        let raw = raw.trim_start();
-        let value = if let Some(marker) = ["\"\"\"", "'''"].into_iter().find(|m| raw.starts_with(m)) {
-            let mut current = &raw[3..];
-            let mut result = String::new();
-            // Only the newline right after the opening delimiter is trimmed.
-            let mut first = true;
-            loop {
-                if let Some((value, tail)) = current.split_once(marker) {
-                    let tail = tail.trim();
-                    if !tail.is_empty() && !tail.starts_with('#') { return None; }
-                    result.push_str(value);
-                    break;
-                }
-                if !(first && current.is_empty()) { result.push_str(current); result.push('\n'); }
-                first = false;
-                current = lines.next()?;
-            }
-            Some(if marker == "\"\"\"" { toml_unescape(&result, true)? } else { result }.into())
-        } else { toml_scalar(raw)? };
-        if let Some(value) = value {
+        let key = key.trim();
+        let read = match section {
+            Section::Global => key == "logoFile",
+            Section::Mod(_) => matches!(key, "modId" | "displayName" | "version" | "description" | "authors" | "logoFile"),
+            Section::Dependency(_) => matches!(key, "modId" | "type" | "mandatory" | "versionRange"),
+            Section::Ignore => false,
+        };
+        if let Some(value) = toml_scalar(raw, &mut lines, read)? {
             let map = match section {
                 Section::Global => &mut global, Section::Mod(i) => &mut mods[i],
                 Section::Dependency(i) => &mut deps[i].1, Section::Ignore => continue,
             };
-            if map.insert(key.trim().to_owned(), value).is_some() { return None; }
+            if map.insert(key.to_owned(), value).is_some() { return None; }
         }
     }
     let first = mods.first()?;
@@ -320,6 +338,51 @@ mod tests {
         assert_eq!(meta.description, "\nLine one\nLine two joined");
         let literal = "[[mods]]\nmodId = 'fixture'\ndescription = '''\nkeep \\n literal'''\n";
         assert_eq!(parse_toml("forge", literal, None).unwrap().description, "keep \\n literal");
+    }
+
+    #[test]
+    fn multiline_toml_arrays_keep_authors_and_declared_mod_id() {
+        use std::io::Write;
+        let toml = r#"
+features = [
+    { group = ["text # ]", "other"] },
+    [1, 2],
+]
+[[mods]]
+modId = "fixture"
+authors = [ # a comment containing ]
+    "Aurora #1", # another comment
+    'Team [two]'
+    ,
+]
+displayName = "Tools"
+[extensions]
+ignored = [
+    """
+[[mods]]
+modId = "ignored"
+""",
+]
+[[dependencies.fixture]]
+modId = "support"
+mandatory = true
+"#;
+        let holder = crate::instances::StagingDirectory::create(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("target/core-tests").join(uuid::Uuid::new_v4().to_string()),
+        ).unwrap();
+        for (loader, file) in [("forge", "META-INF/mods.toml"), ("neoforge", "META-INF/neoforge.mods.toml")] {
+            let path = holder.path().join(format!("{loader}.jar"));
+            let mut zip = zip::ZipWriter::new(File::create(&path).unwrap());
+            zip.start_file(file, zip::write::SimpleFileOptions::default()).unwrap();
+            zip.write_all(toml.as_bytes()).unwrap();
+            zip.finish().unwrap();
+            assert_eq!(declared_mod_id(&path).as_deref(), Some("fixture"));
+            let meta = read_metadata(&mut open_jar(&path).unwrap()).unwrap();
+            assert_eq!(meta.name, "Tools");
+            assert_eq!(meta.authors, ["Aurora #1", "Team [two]"]);
+            assert_eq!(meta.additional_mods, 0);
+            assert_eq!(meta.dependencies[0].id, "support");
+        }
     }
 
     #[test]

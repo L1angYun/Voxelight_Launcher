@@ -54,6 +54,20 @@ pub(crate) const RESOURCE_DEPENDENCY_UNAVAILABLE_PREFIX: &str = "必需前置不
 /// Followed by the conflict description (two required versions or colliding filenames).
 pub(crate) const RESOURCE_DEPENDENCY_CONFLICT_PREFIX: &str = "必需前置冲突：";
 pub(crate) const RESTORE_PENDING: &str = "此实例有未完成的备份恢复或整合包更新，请先在实例备份中恢复，再启动或修改实例。";
+pub(crate) const CONVERSION_PENDING: &str = "此实例有未完成的转换，请先恢复转换再启动或修改实例。";
+/// Followed by `<file name>` and one of the endings that say what was kept.
+const RESOURCE_SAME_NAME: [(&str, &str); 3] = [
+    (RESOURCE_SAME_NAME_PREFIX, RESOURCE_SAME_NAME_SUFFIX),
+    ("已存在内容不同的同名文件 ", "，已保留原文件，请先备份或重命名"),
+    ("已存在同名文件 ", "，停用的副本未更新，原目录未改变"),
+];
+pub(crate) const RESOURCE_SAME_NAME_PREFIX: &str = "已存在不同内容的同名文件 ";
+pub(crate) const RESOURCE_SAME_NAME_SUFFIX: &str = "。为保留现有内容，请先备份或重命名该文件。";
+/// Followed by the folder that holds the files a failed batch deletion could not put back.
+pub(crate) const RESOURCE_DELETE_INCOMPLETE_PREFIX: &str = "删除资源失败，未能还原的文件保留在：";
+/// `<prefix><reason>（<cause>）`, then the kept backup's path after the separator if there is one.
+pub(crate) const LOADER_ROLLBACK_FAILED_PREFIX: &str = "加载器更换失败，无法还原原版本配置：";
+pub(crate) const LOADER_ROLLBACK_BACKUP_SEPARATOR: &str = "；已保留更换前备份：";
 pub(crate) const INSTALL_GAME_RUNNING: &str = "同一游戏目录中有游戏正在运行。请先退出游戏，再安装版本或加载器。";
 /// Factory-reset refusals. These deliberately do not reuse the launcher-update
 /// texts: the user is restoring the launcher, not installing an update.
@@ -153,7 +167,8 @@ pub fn expected(detail: impl Into<String>) -> AppError {
     }
     if matches!(
         detail.as_str(),
-        GAME_FOLDER_NOT_FOUND
+        crate::modpacks::UNSUPPORTED_MMC_FORMAT
+            | GAME_FOLDER_NOT_FOUND
             | GAME_FOLDER_UNSUPPORTED
             | GAME_FOLDER_NESTED
             | GAME_FOLDER_DATA_DIRECTORY
@@ -350,6 +365,26 @@ pub fn expected(detail: impl Into<String>) -> AppError {
     if let Some(reason) = detail.strip_prefix(crate::instances::LOADER_BACKUP_FAILED_PREFIX) {
         return loader_backup_failure(reason).with_detail(detail);
     }
+    if detail.starts_with(LOADER_ROLLBACK_FAILED_PREFIX) {
+        return match detail.rsplit_once(LOADER_ROLLBACK_BACKUP_SEPARATOR) {
+            Some((_, path)) => AppError::new("loader.switchRollbackFailedBackup").with_param("path", path),
+            None => AppError::new("loader.switchRollbackFailed"),
+        }
+        .with_detail(detail);
+    }
+    if let Some(path) = detail.strip_prefix(RESOURCE_DELETE_INCOMPLETE_PREFIX) {
+        return AppError::new("resource.deleteIncomplete")
+            .with_param("path", path)
+            .with_detail(detail);
+    }
+    if let Some(file) = RESOURCE_SAME_NAME
+        .iter()
+        .find_map(|(prefix, suffix)| detail.strip_prefix(prefix)?.strip_suffix(suffix))
+    {
+        return AppError::new("resource.sameName")
+            .with_param("file", file)
+            .with_detail(detail);
+    }
     for invalid in [
         crate::loaders::OPTIFINE_READ_FAILED,
         crate::loaders::OPTIFINE_SIZE_INVALID,
@@ -422,6 +457,7 @@ pub fn expected(detail: impl Into<String>) -> AppError {
             crate::modpacks::PLATFORM_UNREACHABLE | crate::modpacks::PLATFORM_INTERRUPTED => "modpack.platformUnavailable",
             RESOURCE_RECOVERY_REQUIRED => "resource.recoveryRequired",
             RESTORE_PENDING => "instance.restorePending",
+            CONVERSION_PENDING => "instance.conversionPending",
             INSTALL_GAME_RUNNING => "install.gameRunning",
             crate::server_manager::import::IMPORT_INSTALLER => "server.importInstaller",
             "所选参数文件不在导入的内容中" => "server.importArgsFileMismatch",
@@ -689,6 +725,25 @@ mod tests {
             expected(GAME_FOLDER_DATA_DIRECTORY).code,
             "gameFolder.dataDirectory"
         );
+    }
+
+    #[test]
+    fn refusals_that_keep_files_have_stable_codes_and_paths() {
+        assert_eq!(expected(CONVERSION_PENDING).code, "instance.conversionPending");
+        assert_eq!(expected(crate::modpacks::UNSUPPORTED_MMC_FORMAT).code, "modpack.unsupportedMmcFormat");
+        let rollback = format!("{LOADER_ROLLBACK_FAILED_PREFIX}reason（cause）");
+        assert_eq!(expected(rollback.as_str()).code, "loader.switchRollbackFailed");
+        let kept = expected(format!("{rollback}{LOADER_ROLLBACK_BACKUP_SEPARATOR}D:/backups/a.zip"));
+        assert_eq!(kept.code, "loader.switchRollbackFailedBackup");
+        assert_eq!(kept.params["path"], "D:/backups/a.zip");
+        let deleted = expected(format!("{RESOURCE_DELETE_INCOMPLETE_PREFIX}D:/mods/.launcher-delete-1"));
+        assert_eq!(deleted.code, "resource.deleteIncomplete");
+        assert_eq!(deleted.params["path"], "D:/mods/.launcher-delete-1");
+        for (prefix, suffix) in RESOURCE_SAME_NAME {
+            let same = expected(format!("{prefix}a b.jar{suffix}"));
+            assert_eq!(same.code, "resource.sameName");
+            assert_eq!(same.params["file"], "a b.jar");
+        }
     }
 
     #[test]

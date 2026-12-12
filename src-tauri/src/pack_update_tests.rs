@@ -1453,6 +1453,35 @@ fn run_version_update(
 }
 
 #[test]
+fn pack_update_preserves_unrelated_profile_backups() {
+    let fixture = VersionUpdateFixture::new(None);
+    let token = uuid::Uuid::new_v4();
+    let old = format!("Pack.json.backup-{token}");
+    let keep = ["Pack.json.backup-manual".to_string(), "settings.json.backup-2024".into(), format!("other.json.backup-{token}")];
+    fs::write(fixture.live.join(&old), b"old").unwrap();
+    for file in &keep {
+        fs::write(fixture.live.join(file), MINE).unwrap();
+    }
+    let archive = mrpack("2.0", &[("mods/a.jar", A2)], &[]);
+    fixture.cache(&archive);
+    fixture.cache(A2);
+    let mut replies = Vec::new();
+    for _ in 0..2 {
+        replies.push(version_reply("newver", "2.0", "2026-02-01T00:00:00Z", &archive));
+        replies.push(version_reply("oldver", "1.0", "2026-01-01T00:00:00Z", &archive));
+    }
+    let api = RangeServer::new(replies);
+    let _api = Api::at(&api);
+    let runtime = runtime();
+    let plan = runtime.block_on(prepare(&fixture.state, &fixture.id, "newver", None)).unwrap().summary();
+    runtime.block_on(apply_inner(None, &fixture.state, &fixture.id, "newver", plan.include_optional, &plan.fingerprint, &[])).unwrap();
+    assert!(!fixture.live.join(old).exists());
+    for file in &keep {
+        assert_eq!(fs::read(fixture.live.join(file)).unwrap(), MINE);
+    }
+}
+
+#[test]
 fn n1_a_loader_change_publishes_the_rewritten_profile_with_the_mods() {
     let fixture = VersionUpdateFixture::new(Some(("fabric", "0.15")));
     let archive = mrpack_from(

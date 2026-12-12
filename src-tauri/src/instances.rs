@@ -3,6 +3,7 @@ use crate::path_grants::{PathGrants, PathUse};
 use crate::{
     errors::{AppError, AppResult, PROFILE_CONFLICT_PREFIX},
     models::{Instance, Persisted},
+    modpacks::{MAX_METADATA, MAX_ZIP_BYTES, MAX_ZIP_ENTRIES},
     storage::{retry_transient_io, safe_join, validate_id, LauncherState},
 };
 use serde::{Deserialize, Serialize};
@@ -270,17 +271,89 @@ pub(crate) fn require_staged_file(stage: &Path, relative: &str) -> Result<(), St
     }
 }
 
+pub(crate) fn stage_token(name: &str, prefix: &str) -> Option<Uuid> {
+    let suffix = name.strip_prefix(prefix)?;
+    let token = Uuid::parse_str(suffix).ok()?;
+    (suffix == token.to_string()).then_some(token)
+}
+
+pub(crate) fn old_stage(path: &Path) -> bool {
+    fs::symlink_metadata(path)
+        .and_then(|metadata| metadata.modified())
+        .ok()
+        .and_then(|modified| modified.elapsed().ok())
+        .is_some_and(|age| age > std::time::Duration::from_secs(24 * 60 * 60))
+}
+
+#[cfg(test)]
+pub(crate) fn make_directory_old(path: &Path) {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.access_mode(0x100).custom_flags(0x02000000); // FILE_WRITE_ATTRIBUTES on a directory
+    }
+    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(25 * 3600);
+    options.open(path).unwrap().set_modified(old).unwrap();
+}
+
 // Own only a directory we created exclusively. Recursive removal on Drop skips
 // a replaced root link and never guesses ownership of old leftover directories.
-pub(crate) struct StagingDirectory(PathBuf, bool);
+pub(crate) struct StagingDirectory(PathBuf, bool, Option<fs::File>);
+
+fn stage_lock_options() -> fs::OpenOptions {
+    let mut options = fs::OpenOptions::new();
+    options.read(true).write(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.share_mode(0x1 | 0x2); // No unlink while a handle is open.
+    }
+    options
+}
 
 impl StagingDirectory {
     pub(crate) fn create(path: PathBuf) -> Result<Self, String> {
+        Self::create_inner(path, false)
+    }
+
+    /// A sibling lock stays out of the inventory and can remain open through
+    /// the final directory rename on Windows.
+    pub(crate) fn create_locked(path: PathBuf) -> Result<Self, String> {
+        Self::create_inner(path, true)
+    }
+
+    fn create_inner(path: PathBuf, locked: bool) -> Result<Self, String> {
         checked_absolute(&path)?;
         let parent = path.parent().ok_or("暂存目录无效")?;
         fs::create_dir_all(parent).map_err(|e| format!("无法创建暂存父目录：{e}"))?;
-        fs::create_dir(&path).map_err(|e| format!("无法创建独立暂存目录：{e}"))?;
-        Ok(Self(path, true))
+        let lock = if locked {
+            let file = stage_lock_options().create_new(true).open(path.with_extension("lock"))
+                .map_err(|e| format!("无法创建独立暂存目录：{e}"))?;
+            file.try_lock().map_err(|e| format!("无法创建独立暂存目录：{e}"))?;
+            Some(file)
+        } else {
+            None
+        };
+        if let Err(e) = fs::create_dir(&path) {
+            if lock.is_some() {
+                drop(lock);
+                let _ = fs::remove_file(path.with_extension("lock"));
+            }
+            return Err(format!("无法创建独立暂存目录：{e}"));
+        }
+        Ok(Self(path, true, lock))
+    }
+
+    fn save_intent(&mut self, state: &LauncherState, folder: &Path, intent: &RestoreIntent) -> Result<(), String> {
+        // A different profile sharing this game root cannot see our intent.
+        let lock = self.2.as_mut().ok_or("暂存目录无效")?;
+        lock.write_all(&stage_profile(state)).and_then(|_| lock.sync_all())
+            .map_err(|e| format!("无法保存恢复记录：{e}"))?;
+        write_intent(folder, intent)?;
+        self.preserve();
+        Ok(())
     }
 
     pub(crate) fn path(&self) -> &Path {
@@ -301,10 +374,88 @@ impl StagingDirectory {
 
 impl Drop for StagingDirectory {
     fn drop(&mut self) {
-        if self.1 && checked_absolute(&self.0).is_ok() {
+        if checked_absolute(&self.0).is_err() {
+            return;
+        }
+        if self.1 {
             let _ = fs::remove_dir_all(&self.0);
         }
+        if self.2.is_some() && matches!(self.0.try_exists(), Ok(false)) {
+            drop(self.2.take());
+            let _ = fs::remove_file(self.0.with_extension("lock"));
+        }
     }
+}
+
+fn stage_profile(state: &LauncherState) -> [u8; 32] {
+    Sha256::digest(state.data_dir.as_os_str().as_encoded_bytes()).into()
+}
+
+pub(crate) fn sweep_stages(state: &LauncherState, parent: &Path, legacy: bool, matches: impl Fn(&str) -> bool) {
+    if checked_absolute(parent).is_err() {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(parent) else { return };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        if !matches(name)
+            || checked_absolute(&path).is_err()
+            || !path.is_dir()
+        {
+            continue;
+        }
+        let lock_path = path.with_extension("lock");
+        if checked_absolute(&lock_path).is_err() {
+            continue;
+        }
+        let lock = match fs::symlink_metadata(&lock_path) {
+            Ok(metadata) if metadata.is_file() => {
+                let Ok(mut lock) = stage_lock_options().open(&lock_path) else { continue };
+                if lock.try_lock().is_err() {
+                    continue;
+                }
+                let mut owner = Vec::new();
+                if (&mut lock).take(33).read_to_end(&mut owner).is_err()
+                    || (!owner.is_empty() && owner != stage_profile(state))
+                {
+                    continue;
+                }
+                Some(lock)
+            }
+            // Old clones include recovery copies promised to the user on a failed publish.
+            Err(e) if legacy && !name.starts_with(".clone-")
+                && e.kind() == std::io::ErrorKind::NotFound && old_stage(&path) => None,
+            _ => continue,
+        };
+        if !fs::symlink_metadata(path.join(crate::modpacks::KEPT_STAGE_MARKER))
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        {
+            continue;
+        }
+        if fs::remove_dir_all(&path).is_ok() && lock.is_some() {
+            drop(lock);
+            let _ = fs::remove_file(lock_path);
+        }
+    }
+}
+
+pub(crate) fn pending_restore_tokens(state: &LauncherState) -> Option<std::collections::HashSet<Uuid>> {
+    let mut tokens = std::collections::HashSet::new();
+    let root = checked_absolute(&state.data_dir.join("instance-backups")).ok()?;
+    if directory_present(&root).ok()? {
+        for entry in fs::read_dir(&root).ok()? {
+            let entry = entry.ok()?;
+            let path = checked_absolute(&entry.path()).ok()?;
+            if entry.file_type().ok()?.is_dir() {
+                if let Some(intent) = read_intent(&path).ok()? {
+                    tokens.insert(intent.token);
+                }
+            }
+        }
+    }
+    Some(tokens)
 }
 
 pub(crate) fn instance(data: &Persisted, id: &str) -> Result<Instance, String> {
@@ -381,6 +532,8 @@ struct ConversionJournal {
     /// start without moving anything.
     #[serde(default)]
     validated: bool,
+    #[serde(default)]
+    profile_sha256: Option<String>,
 }
 
 fn conversion_folder(state: &LauncherState) -> Result<PathBuf, String> {
@@ -422,9 +575,14 @@ fn read_conversion_journal(
 ) -> Result<Option<ConversionJournal>, String> {
     let path = conversion_journal_path(state, instance_id)?;
     match fs::read(&path) {
-        Ok(bytes) => serde_json::from_slice::<ConversionJournal>(&bytes)
-            .map(Some)
-            .map_err(|error| format!("实例转换记录无效：{error}")),
+        Ok(bytes) => {
+            let journal = serde_json::from_slice::<ConversionJournal>(&bytes)
+                .map_err(|error| format!("实例转换记录无效：{error}"))?;
+            if journal.instance_id != instance_id {
+                return Err(crate::errors::STORAGE_STATE_CHANGED.into());
+            }
+            Ok(Some(journal))
+        }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(format!("无法读取实例转换记录：{error}")),
     }
@@ -445,15 +603,23 @@ fn move_conversion_data(source: &Path, target: &Path) -> Result<(), String> {
     for entry in fs::read_dir(source).map_err(|error| format!("无法读取实例目录：{error}"))? {
         let entry = entry.map_err(|error| error.to_string())?;
         let name = entry.file_name();
-        if name
-            .to_string_lossy()
-            .eq_ignore_ascii_case(".launcher-temp")
-            || name.to_string_lossy() == ".launcher-temp"
-        {
-            continue;
-        }
         let relative = name.to_string_lossy();
         let destination = safe_join(target, &relative)?;
+        if is_runtime_scratch(&entry.path()) && checked_absolute(&entry.path())?.is_dir() {
+            for child in fs::read_dir(entry.path()).map_err(|error| error.to_string())? {
+                let child = child.map_err(|error| error.to_string())?;
+                let path = checked_absolute(&child.path())?;
+                if path.is_dir() && runtime_directory_name(&path) {
+                    let _ = fs::remove_dir_all(&path);
+                    continue;
+                }
+                fs::create_dir_all(&destination).map_err(|error| error.to_string())?;
+                let to = safe_join(&destination, &child.file_name().to_string_lossy())?;
+                move_conversion_entry(&path, &to)?;
+            }
+            let _ = fs::remove_dir(entry.path());
+            continue;
+        }
         move_conversion_entry(&entry.path(), &destination).map_err(|error| {
             format!(
                 "无法移动实例文件 {}：{error}",
@@ -666,7 +832,10 @@ fn rollback_prepared_conversion(
             return Err("实例转换目标已存在且不是文件夹，已保留原内容".into());
         }
         let profile = conversion_profile_path(journal, &target)?;
-        let owned = profile_is_owned(&state.snapshot()?, &profile);
+        let owned = match &journal.profile_sha256 {
+            Some(expected) => sha256(&profile).is_ok_and(|hash| hash == *expected),
+            None => profile_is_owned(&state.snapshot()?, &profile),
+        };
         let entries = fs::read_dir(&target)
             .map_err(|error| error.to_string())?
             .count();
@@ -678,7 +847,12 @@ fn rollback_prepared_conversion(
         }
         // A crash between creating the folder and writing its profile leaves an
         // empty folder we just made. Anything else must be provably ours.
-        if owned {
+        if owned && journal.profile_sha256.is_some() {
+            if entries != 1 {
+                return Err("实例转换目标含有非启动器创建的文件，已保留原文件夹".into());
+            }
+            fs::remove_file(&profile).map_err(|error| format!("无法回滚实例转换：{error}"))?;
+        } else if owned {
             let allowed = [
                 format!("{}.json", journal.name),
                 format!("{}.jar", journal.name),
@@ -691,7 +865,11 @@ fn rollback_prepared_conversion(
                 }
             }
         }
-        fs::remove_dir_all(&target).map_err(|error| format!("无法回滚实例转换：{error}"))?;
+        if owned && journal.profile_sha256.is_none() {
+            fs::remove_dir_all(&target)
+        } else {
+            fs::remove_dir(&target)
+        }.map_err(|error| format!("无法回滚实例转换：{error}"))?;
         // The folder is gone: a record a scan made for it goes too.
         let root = conversion_target_root(journal)?;
         state.update(|data| {
@@ -707,6 +885,20 @@ fn apply_conversion_journal(
     state: &LauncherState,
     journal: &ConversionJournal,
 ) -> Result<Instance, String> {
+    let current = instance(&state.snapshot()?, &journal.instance_id)?;
+    if current.is_version_folder() {
+        if current.version_id == journal.name
+            && conversion_folder_matches(&current.game_folder, &conversion_target_root(journal)?)
+        {
+            // The state write may have succeeded just before the journal was cleared.
+            clear_conversion_journal(state, &journal.instance_id)?;
+            return Ok(current);
+        }
+        return Err(crate::errors::STORAGE_STATE_CHANGED.into());
+    }
+    if !conversion_folder_matches(&current.game_directory, Path::new(&journal.source)) {
+        return Err(crate::errors::STORAGE_STATE_CHANGED.into());
+    }
     // "prepared" means the profile may not be complete: roll it back instead of
     // treating a folder without `<name>.json` as a finished conversion.
     if journal.phase == "prepared" {
@@ -742,7 +934,7 @@ fn apply_conversion_journal(
     let source = checked_absolute(Path::new(&journal.source))?;
     if source.exists() {
         move_conversion_data(&source, &target)?;
-        let _ = fs::remove_dir_all(&source);
+        let _ = fs::remove_dir(&source);
     }
     let updated = state.update(|data| {
         list_game_folder(&mut data.config, &game_folder);
@@ -775,12 +967,12 @@ pub(crate) fn recover_conversion_inner(
     state: &LauncherState,
     instance_id: &str,
 ) -> Result<Instance, String> {
-    let journal = read_conversion_journal(state, instance_id)?
-        .ok_or_else(|| "没有待恢复的实例转换".to_owned())?;
     let _guard = state
         .operation
         .try_lock()
         .map_err(|_| "已有安装或启动准备任务运行，请等待完成".to_owned())?;
+    let journal = read_conversion_journal(state, instance_id)?
+        .ok_or_else(|| "没有待恢复的实例转换".to_owned())?;
     state
         .games
         .require_instance_stopped(instance_id)?;
@@ -827,6 +1019,13 @@ pub(crate) fn convert_managed_instance_inner(
         .operation
         .try_lock()
         .map_err(|_| "已有安装或启动准备任务运行，请等待完成".to_owned())?;
+    if let Some(journal) = read_conversion_journal(state, instance_id)? {
+        state.games.require_instance_stopped(instance_id)?;
+        let recovered = apply_conversion_journal(state, &journal)?;
+        if recovered.is_version_folder() {
+            return Ok(recovered);
+        }
+    }
     let data = state.snapshot()?;
     let current = instance(&data, instance_id)?;
     if current.is_version_folder() {
@@ -877,6 +1076,7 @@ pub(crate) fn convert_managed_instance_inner(
             backup_id: String::new(),
             game_folder: game_folder.clone(),
             validated: true,
+            profile_sha256: None,
         };
         let target_root = conversion_target_root(&probe)?;
         conversion_target(&probe)?;
@@ -886,6 +1086,11 @@ pub(crate) fn convert_managed_instance_inner(
     }
     // 1. Back up first. A failed backup stops the conversion before any move.
     let backup = write_backup(state, &current, false, &|_| None)?;
+    let loader = if current.loader.is_empty() { "vanilla" } else { &current.loader };
+    let profile = crate::commands::instance_profile_value(
+        &root, &name, &game_version, &current.version_id, loader,
+    )?;
+    let bytes = serde_json::to_vec_pretty(&profile).map_err(|error| error.to_string())?;
     let journal = ConversionJournal {
         instance_id: current.id.clone(),
         source: source.to_string_lossy().into_owned(),
@@ -893,30 +1098,24 @@ pub(crate) fn convert_managed_instance_inner(
         name: name.clone(),
         game_version: game_version.clone(),
         installed_id: current.version_id.clone(),
-        loader: if current.loader.is_empty() {
-            "vanilla".into()
-        } else {
-            current.loader.clone()
-        },
+        loader: loader.to_owned(),
         loader_version: current.loader_version.clone(),
         phase: "prepared".into(),
         backup_id: backup.id.clone(),
         game_folder,
         validated: true,
+        profile_sha256: Some(sha256_bytes(&bytes)),
     };
     write_conversion_journal(state, &journal)?;
     // 2. Create versions/<name>/ with its own profile. A failure here rolls the
     //    prepared folder back, so no journal claims a folder without a profile.
     let mut moving = journal.clone();
     moving.phase = "moving".into();
-    let prepared = crate::commands::write_instance_profile(
-        state,
-        &root,
-        &name,
-        &game_version,
-        &current.version_id,
-        &journal.loader,
-    )
+    if let Err(error) = fs::create_dir(&target) {
+        clear_conversion_journal(state, instance_id)?;
+        return Err(format!("无法创建实例文件夹（同名文件夹已存在？）：{error}"));
+    }
+    let prepared = crate::commands::write_instance_profile_bytes(state, &root, &target, &name, &bytes)
     .and_then(|()| {
         // Only after the profile and its ownership hash exist may recovery
         // resume by moving game data into this folder.
@@ -1044,9 +1243,13 @@ fn loader_of(root: &Path, version: &str) -> (String, String) {
 /// The instances the library shows: never a hidden record, and never one whose
 /// version folder is currently missing.
 pub(crate) fn visible_instances(data: &Persisted) -> Vec<Instance> {
+    let folders = data.config.game_folder_roots();
     data.instances
         .iter()
         .filter(|instance| !instance.hidden && instance.folder_missing_since.is_none())
+        .filter(|instance| !instance.is_version_folder() || folders.iter().any(|folder| {
+            crate::models::same_game_folder_path(folder, &instance.game_folder)
+        }))
         .cloned()
         .collect()
 }
@@ -1126,6 +1329,8 @@ pub(crate) fn restore_instance_inner(
     state: &LauncherState,
     instance_id: &str,
 ) -> Result<Instance, String> {
+    let _guard = state.operation.try_lock().map_err(|_| "已有安装或启动准备任务运行，请等待完成")?;
+    // Allowed while a restore is unfinished: a hidden instance has no page to recover it from.
     state.update(|data| {
         let index = data
             .instances
@@ -1171,16 +1376,44 @@ pub(crate) fn sync_version_instances(state: &LauncherState) -> Result<(), String
     sync_version_instances_reporting(state).map(|_| ())
 }
 
+// The profile scanner returns partial results on I/O errors. Confirm omissions
+// with a bounded directory listing only for roots with an unseen record.
+fn complete_version_listing<T>(entries: impl Iterator<Item = std::io::Result<T>>) -> bool {
+    entries.enumerate().all(|(index, entry)| index < 20_000 && entry.is_ok())
+}
+
 pub(crate) fn sync_version_instances_reporting(
     state: &LauncherState,
 ) -> Result<InstanceScanReport, String> {
+    sync_version_instances_using(state, || ())
+}
+
+pub(crate) fn sync_version_instances_using(
+    state: &LauncherState,
+    mut scanned: impl FnMut(),
+) -> Result<InstanceScanReport, String> {
+    for _ in 0..4 {
+        if let Some(report) = scan_folders_once(state, &mut scanned)? {
+            return Ok(report);
+        }
+    }
+    Err(crate::errors::STORAGE_STATE_CHANGED.into())
+}
+
+/// `None`: the folder list changed while the folders were read, so nothing
+/// was saved and they must be read again.
+fn scan_folders_once(
+    state: &LauncherState,
+    scanned: &mut impl FnMut(),
+) -> Result<Option<InstanceScanReport>, String> {
     let snapshot = state.snapshot()?;
-    let mut config = snapshot.config;
+    let mut config = snapshot.config.clone();
     let config_changed = config.normalize_game_folders();
     let folders = config.game_folder_roots();
     struct FolderScan {
         configured: String,
         root: Option<PathBuf>,
+        complete: bool,
         versions: Vec<crate::models::InstalledVersion>,
     }
     let mut scans = Vec::new();
@@ -1192,15 +1425,25 @@ pub(crate) fn sync_version_instances_reporting(
                     &config.download_source,
                     Some(&state.data_dir),
                 );
+                let listed: std::collections::HashSet<_> = versions.iter().map(|v| v.id.as_str()).collect();
+                let unseen = snapshot.instances.iter().any(|item| {
+                    item.is_version_folder()
+                        && crate::models::same_game_folder_path(&item.game_folder, &folder)
+                        && !listed.contains(item.version_id.as_str())
+                });
+                let complete = unseen && safe_join(&root, "versions")
+                    .is_ok_and(|path| fs::read_dir(path).is_ok_and(complete_version_listing));
                 scans.push(FolderScan {
                     configured: folder,
                     root: Some(root),
+                    complete,
                     versions,
                 });
             }
             Err(_) => scans.push(FolderScan {
                 configured: folder,
                 root: None,
+                complete: false,
                 versions: Vec::new(),
             }),
         }
@@ -1214,9 +1457,15 @@ pub(crate) fn sync_version_instances_reporting(
         })
         .map(|scan| scan.versions.clone())
         .unwrap_or_default();
-    state.update(|data| {
+    scanned();
+    let mut folders_changed = false;
+    let reconciled = state.update(|data| {
+        if data.config.game_folder_roots() != snapshot.config.game_folder_roots() {
+            folders_changed = true;
+            return Err(crate::errors::STORAGE_STATE_CHANGED.into());
+        }
         if config_changed {
-            data.config = config.clone();
+            data.config.normalize_game_folders();
         }
         let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
         let mut changed = config_changed;
@@ -1305,16 +1554,35 @@ pub(crate) fn sync_version_instances_reporting(
                 }
             }
         }
-        // 1. Version records that were not found at this scan disappear from
-        //    the list immediately, keeping their settings for 30 days.
         let mut expired = Vec::new();
+        let mut released = Vec::new();
         for (index, instance) in data.instances.iter_mut().enumerate() {
             if !instance.is_version_folder() || seen.contains(&instance.id) {
                 continue;
             }
-            if instance.folder_missing_since.is_none() {
+            let Some(root) = scans.iter().find(|scan| {
+                scan.complete && crate::models::same_game_folder_path(&scan.configured, &instance.game_folder)
+            }).and_then(|scan| scan.root.as_deref()) else { continue };
+            let Ok(folder) = safe_join(root, &format!("versions/{}", instance.version_id)) else { continue };
+            match folder.try_exists() {
+                Err(_) => continue,
+                Ok(true) => {
+                    let Ok(profile) = safe_join(&folder, &format!("{}.json", instance.version_id)) else { continue };
+                    if matches!(profile.try_exists(), Ok(false)) {
+                        // A missing profile hides the instance, but only a missing directory starts the timer.
+                        instance.folder_missing_since = Some(String::new());
+                        instance.issue = None;
+                    }
+                    continue;
+                }
+                Ok(false) => (),
+            }
+            if instance.folder_missing_since.as_deref().is_none_or(str::is_empty) {
                 instance.folder_missing_since = Some(now.to_rfc3339());
                 instance.issue = None;
+                if let Some(parent) = &instance.derived_from {
+                    released.push((parent.clone(), instance.game_folder.clone()));
+                }
                 changed = true;
             }
             let expired_at = instance
@@ -1325,6 +1593,9 @@ pub(crate) fn sync_version_instances_reporting(
             if expired_at {
                 expired.push(index);
             }
+        }
+        for (parent, folder) in released {
+            release_loader_parent(data, &parent, &folder);
         }
         for index in expired.into_iter().rev() {
             data.instances.remove(index);
@@ -1366,8 +1637,12 @@ pub(crate) fn sync_version_instances_reporting(
             changed = true;
         }
         Ok(changed)
-    })?;
-    Ok(InstanceScanReport { active_versions })
+    });
+    if folders_changed {
+        return Ok(None);
+    }
+    reconciled?;
+    Ok(Some(InstanceScanReport { active_versions }))
 }
 
 pub(crate) fn sha256(path: &Path) -> Result<String, String> {
@@ -1400,6 +1675,12 @@ fn is_runtime_scratch(path: &Path) -> bool {
     return name.eq_ignore_ascii_case(std::ffi::OsStr::new(".launcher-temp"));
     #[cfg(not(windows))]
     return name == ".launcher-temp";
+}
+
+// Match scratch_owner's canonical run and quarantine names only.
+fn runtime_directory_name(path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(|name| name.to_str()) else { return false };
+    stage_token(name, "run-").is_some() || stage_token(name, ".stale-").is_some()
 }
 
 /// Snapshot a fixed list before creating staging directories; never follow directory links.
@@ -1455,7 +1736,9 @@ fn collect_files_in_scope(
             checked_absolute(&path)?;
             let metadata = fs::symlink_metadata(&path).map_err(|e| e.to_string())?;
             if metadata.is_dir() {
-                if depth == 0 && scope == InventoryScope::Instance && is_runtime_scratch(&path) {
+                if depth == 1 && scope == InventoryScope::Instance
+                    && is_runtime_scratch(dir) && runtime_directory_name(&path)
+                {
                     continue;
                 }
                 visit(root, &path, depth + 1, files, total, walked, scope, control)?;
@@ -1770,6 +2053,29 @@ pub(crate) async fn update_instance_notes_inner(
     })
 }
 
+fn window_size_changes(
+    changes: &mut Vec<(String, Value)>,
+    screen_width: Option<u32>,
+    screen_height: Option<u32>,
+    clear_window_size: bool,
+) -> Result<(), String> {
+    for (field, value, minimum) in [
+        ("screenWidth", screen_width, 320),
+        ("screenHeight", screen_height, 240),
+    ] {
+        if let Some(value) = value {
+            if !(minimum..=16384).contains(&value) {
+                return Err("实例窗口尺寸超出范围".into());
+            }
+            changes.push((field.into(), json!(value)));
+        } else if clear_window_size {
+            // An emptied box follows the launcher again; the other may keep its number.
+            changes.push((field.into(), Value::Null));
+        }
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn update_instance(
     window: tauri::WebviewWindow,
@@ -1788,6 +2094,7 @@ pub async fn update_instance(
     jvm_arguments: Option<String>,
     screen_width: Option<u32>,
     screen_height: Option<u32>,
+    clear_window_size: Option<bool>,
     reset_runtime: Option<bool>,
     game_proxy_mode: Option<String>,
 ) -> crate::errors::AppResult<Instance> {
@@ -1860,17 +2167,7 @@ pub async fn update_instance(
             },
         ));
     }
-    for (field, value, minimum) in [
-        ("screenWidth", screen_width, 320),
-        ("screenHeight", screen_height, 240),
-    ] {
-        if let Some(value) = value {
-            if !(minimum..=16384).contains(&value) {
-                return Err("实例窗口尺寸超出范围".into());
-            }
-            changes.push((field.into(), json!(value)));
-        }
-    }
+    window_size_changes(&mut changes, screen_width, screen_height, clear_window_size.unwrap_or(false))?;
     if let Some(name) = name {
         validate_name(&name)?;
         changes.push(("name".into(), json!(name.trim())));
@@ -1979,19 +2276,11 @@ fn apply_instance_loader_update(
         parents.derived_from(new_version_id, &current.version_id)
     };
     let effective_version_id = if current.is_version_folder() {
-        // Keep <game folder>/versions/<name>/ launchable: its profile now
-        // inherits the vanilla base and the new loader instead of pointing at
-        // the generated loader folder. The folder itself never changes name.
-        crate::commands::rewrite_version_folder_profile(
-            state,
-            &current,
-            new_version_id,
-            &normalized_loader,
-        )?
+        current.version_id.as_str()
     } else {
-        new_version_id.to_owned()
+        new_version_id
     };
-    validate_id(&effective_version_id)?;
+    validate_id(effective_version_id)?;
     let changes = vec![
         ("versionId".into(), json!(effective_version_id)),
         ("loader".into(), json!(normalized_loader)),
@@ -2000,7 +2289,10 @@ fn apply_instance_loader_update(
             json!(if normalized_loader == "vanilla" { "" } else { new_loader_version }),
         ),
     ];
-    state.update(|data| {
+    let commit = |profile: Option<(&Path, &[u8])>| state.update(|data| {
+        if let Some((path, bytes)) = profile {
+            data.owned_profiles.insert(owned_profile_key(path), sha256_bytes(bytes));
+        }
         let index = data
             .instances
             .iter()
@@ -2016,14 +2308,23 @@ fn apply_instance_loader_update(
             }
         }
         Ok(data.instances[index].clone())
-    })
+    });
+    if current.is_version_folder() {
+        crate::commands::rewrite_version_folder_profile_with(
+            state, &current, new_version_id, &normalized_loader,
+            |path, bytes| commit(Some((path, bytes))),
+        )
+    } else {
+        commit(None)
+    }
 }
 
 /// The loader folder a named instance hid becomes a normal version again once
 /// no visible instance in its game folder derives from it any more.
-fn release_loader_parent(data: &mut Persisted, parent: &str, game_folder: &str) {
+pub(crate) fn release_loader_parent(data: &mut Persisted, parent: &str, game_folder: &str) {
     let still_derived = data.instances.iter().any(|other| {
         !other.hidden
+            && other.folder_missing_since.is_none()
             && other
                 .derived_from
                 .as_deref()
@@ -2107,10 +2408,8 @@ fn installed_loader(value: &Instance) -> (&str, String, &str) {
 /// The only writer for a loader change. `installed` is the outcome of the
 /// install (version id, loader, loader version). Only a switch that changed
 /// the loader install keeps its backup, and only then are older pre-switch
-/// backups pruned, never the one it took. One that failed, or that resolved
-/// to the install the instance already had (an empty or "latest" version),
-/// left the instance as the backup recorded it, so that backup is removed and
-/// no backup id is returned.
+/// backups pruned, never the one it took. A failed rollback keeps the backup
+/// because the profile may no longer match the registration.
 async fn record_loader_change(
     state: &Arc<LauncherState>,
     current: &Instance,
@@ -2131,6 +2430,11 @@ async fn record_loader_change(
     let changed = matches!(&result, Ok(updated) if installed_loader(updated) != installed_loader(current));
     let mut backup_id = None;
     if let Some(backup) = backup {
+        if let Err(error) = &result {
+            if error.starts_with(crate::errors::LOADER_ROLLBACK_FAILED_PREFIX) {
+                return Err(format!("{error}{}{}", crate::errors::LOADER_ROLLBACK_BACKUP_SEPARATOR, backup.path));
+            }
+        }
         if changed {
             backup_id = Some(backup.id.clone());
         }
@@ -2447,6 +2751,7 @@ fn stopped_instance_directory(state: &LauncherState, value: &Instance) -> Result
 }
 
 fn clone_inner(state: &LauncherState, instance_id: &str, name: &str) -> Result<Instance, String> {
+    require_no_pending_restore(state, instance_id)?;
     let old = instance(&state.snapshot()?, instance_id)?;
     let source = stopped_instance_directory(state, &old)?;
     let root = instance_root(&state)?;
@@ -2459,7 +2764,7 @@ fn clone_inner(state: &LauncherState, instance_id: &str, name: &str) -> Result<I
         );
     }
     let files = collect_instance_files_controlled(&source, Some(state))?;
-    let mut staging = StagingDirectory::create(staging)?;
+    let mut staging = StagingDirectory::create_locked(staging)?;
     copy_into_snapshot(
         &source,
         staging.path(),
@@ -2469,9 +2774,10 @@ fn clone_inner(state: &LauncherState, instance_id: &str, name: &str) -> Result<I
     )?;
     sync_checkpoint(state)?;
     if let Err(error) = staging.publish(&destination) {
+        let kept = crate::modpacks::keep_unpublished_stage(staging.path());
         return Err(format!(
             "提交克隆失败，完整暂存副本保留在 {}：{error}",
-            staging.path().display()
+            kept.display()
         ));
     }
     let mut value = old;
@@ -2520,6 +2826,17 @@ fn write_archive_controlled(
     manifest: &[u8],
     control: Option<&LauncherState>,
 ) -> Result<(), String> {
+    if manifest.len() > MAX_METADATA {
+        return Err("备份清单过大".into());
+    }
+    // The reader counts the manifest as one ZIP member and includes its expanded bytes.
+    if files.len() >= MAX_ZIP_ENTRIES {
+        return Err("ZIP 文件数量超过限制".into());
+    }
+    let expanded = files.iter().fold(manifest.len() as u64, |total, file| total.saturating_add(file.size));
+    if expanded > MAX_ZIP_BYTES {
+        return Err("ZIP 解压大小超过限制".into());
+    }
     let output = checked_absolute(output)?;
     if output.exists() {
         return Err("导出文件已经存在，请另选文件名，现有文件未覆盖".into());
@@ -2558,6 +2875,7 @@ fn write_archive_controlled(
             .map_err(|e| e.to_string())?
             .sync_all()
             .map_err(|e| e.to_string())?;
+        crate::modpacks::inspect_zip_limits_controlled(&temp, MAX_ZIP_BYTES, MAX_ZIP_BYTES, MAX_ZIP_BYTES, control)?;
         if collect_instance_files_controlled(source, control)? != files {
             return Err(BACKUP_CHANGED.into());
         }
@@ -2579,15 +2897,15 @@ fn read_backup(path: &Path) -> Result<BackupManifest, String> {
     let mut entry = zip
         .by_name("launcher-backup.json")
         .map_err(|_| "不是本启动器创建的实例备份")?;
-    if entry.size() > 16 * 1024 * 1024 {
+    if entry.size() > MAX_METADATA as u64 {
         return Err("备份清单过大".into());
     }
     let mut bytes = Vec::new();
     (&mut entry)
-        .take(16 * 1024 * 1024 + 1)
+        .take(MAX_METADATA as u64 + 1)
         .read_to_end(&mut bytes)
         .map_err(|e| e.to_string())?;
-    if bytes.len() > 16 * 1024 * 1024 {
+    if bytes.len() > MAX_METADATA {
         return Err("备份清单解压后过大".into());
     }
     let manifest: BackupManifest = serde_json::from_slice(&bytes).map_err(|_| "备份清单无效")?;
@@ -2644,7 +2962,7 @@ fn write_backup(
         dependencies: crate::modpacks::instance_dependencies(state, value).unwrap_or_default(),
         loader_switch,
     };
-    let manifest = serde_json::to_vec_pretty(&metadata).map_err(|e| e.to_string())?;
+    let manifest = serde_json::to_vec(&metadata).map_err(|e| e.to_string())?;
     require_backup_space(backup_space_needed(&files, manifest.len()), free_space(&folder))?;
     write_archive_controlled(
         &source,
@@ -2944,22 +3262,21 @@ struct RestorePaths {
     previous: PathBuf,
 }
 
+pub(crate) fn restore_stage_parent(live: &Path) -> Result<PathBuf, String> {
+    checked_absolute(live)?;
+    let parent = live.parent().ok_or("实例目录无效")?;
+    // Other launchers list every folder in versions/ as an instance.
+    if parent.file_name().is_some_and(|name| name.eq_ignore_ascii_case("versions")) {
+        let root = parent.parent().ok_or("实例目录无效")?;
+        safe_join(root, crate::modpacks::PACK_STAGING_DIRECTORY)
+    } else {
+        Ok(parent.to_owned())
+    }
+}
+
 impl RestorePaths {
     fn new(live: &Path, token: Uuid) -> Result<Self, String> {
-        checked_absolute(live)?;
-        let parent = live.parent().ok_or("实例目录无效")?;
-        // A version instance lives inside versions/, where PCL and HMCL list
-        // every folder. Keep its recovery copies in the launcher's own staging
-        // area beside versions/ instead. Managed instances keep the old layout.
-        let staging_parent = if parent
-            .file_name()
-            .is_some_and(|name| name.eq_ignore_ascii_case("versions"))
-        {
-            let root = parent.parent().ok_or("实例目录无效")?;
-            safe_join(root, crate::modpacks::PACK_STAGING_DIRECTORY)?
-        } else {
-            parent.to_owned()
-        };
+        let staging_parent = restore_stage_parent(live)?;
         Ok(Self {
             live: live.to_owned(),
             stage: safe_join(&staging_parent, &format!(".restore-{token}"))?,
@@ -3261,10 +3578,19 @@ fn replace_registered_instance(
     rebase_registered_instance(state, expected, replacement).map(|_| ())
 }
 
+fn require_no_pending_conversion(state: &LauncherState, instance_id: &str) -> Result<(), String> {
+    // Some callers preflight before taking the operation lock. Only recovery reads the journal.
+    if !matches!(conversion_journal_path(state, instance_id)?.try_exists(), Ok(false)) {
+        return Err(crate::errors::CONVERSION_PENDING.into());
+    }
+    Ok(())
+}
+
 /// Launching or changing an instance while a restore or pack update of it is
 /// unfinished would change what that recovery checks. An unreadable record
 /// counts as unfinished.
 pub(crate) fn require_no_pending_restore(state: &LauncherState, instance_id: &str) -> Result<(), String> {
+    require_no_pending_conversion(state, instance_id)?;
     match read_intent(&backup_folder(state, instance_id)?) {
         Ok(None) => Ok(()),
         Ok(Some(_)) | Err(_) => Err(crate::errors::RESTORE_PENDING.into()),
@@ -3272,6 +3598,7 @@ pub(crate) fn require_no_pending_restore(state: &LauncherState, instance_id: &st
 }
 
 fn restore_target(state: &LauncherState, current: &Instance) -> AppResult<PathBuf> {
+    require_no_pending_conversion(state, &current.id)?;
     // Not `require_resource_stopped`: recovery runs while its record is pending.
     crate::commands::require_isolated_instance(current)
         .map_err(crate::errors::expected)?;
@@ -3499,9 +3826,9 @@ fn matches_original_inventory(path: &Path, original: &[FileRecord]) -> Result<bo
     // Respect those manifests instead of silently ignoring recorded files.
     let contains_legacy_scratch = original.iter().any(|file| {
         let mut components = Path::new(&file.relative).components();
-        let first = components.next();
-        components.next().is_some()
-            && first.is_some_and(|first| is_runtime_scratch(Path::new(first.as_os_str())))
+        components.next().is_some_and(|part| is_runtime_scratch(Path::new(part.as_os_str())))
+            && components.next().is_some_and(|part| runtime_directory_name(Path::new(part.as_os_str())))
+            && components.next().is_some()
     });
     let actual = if contains_legacy_scratch {
         collect_files(path)?
@@ -3626,7 +3953,7 @@ fn restore_inner_using(
     restored.game_directory = current.game_directory.clone();
     let token = Uuid::new_v4();
     let paths = RestorePaths::new(&directory, token)?;
-    let mut staging = StagingDirectory::create(paths.stage.clone())?;
+    let mut staging = StagingDirectory::create_locked(paths.stage.clone())?;
     if directory_present(&paths.previous)? {
         return Err("恢复副本目录已存在".into());
     }
@@ -3659,8 +3986,7 @@ fn restore_inner_using(
         original,
         selected: identify_archive(selected_id, &metadata)?,
     };
-    write_intent(&folder, &intent)?;
-    staging.preserve(); // durable material now belongs to the recovery intent
+    staging.save_intent(state, &folder, &intent)?;
 
     swap_instance_directory_using(
         state,
@@ -3799,7 +4125,7 @@ pub(crate) fn stage_pack_update(state: &LauncherState, current: &Instance) -> Ap
     if files != backed_up.files {
         return Err(crate::modpacks::pack_update::PLAN_CHANGED.into());
     }
-    let staging = StagingDirectory::create(paths.stage.clone())?;
+    let staging = StagingDirectory::create_locked(paths.stage.clone())?;
     copy_into_snapshot(&directory, staging.path(), &files, InventoryScope::Instance, Some(state))?;
     Ok(PackStage { token, paths, staging, folder, original, previous_backup, files })
 }
@@ -3848,12 +4174,11 @@ fn commit_pack_update_using(
         original: Some(original),
         selected: RestoreIdentity { id: token, manifest_sha256 },
     };
-    let durable = sync_checkpoint(state).and_then(|()| write_intent(&folder, &intent));
+    let durable = sync_checkpoint(state).and_then(|()| staging.save_intent(state, &folder, &intent));
     if let Err(error) = durable {
         let _ = fs::remove_file(pack_manifest_path(&folder, token)?);
         return Err(error.into());
     }
-    staging.preserve(); // durable material now belongs to the intent
     swap_instance_directory_using(state, &folder, &intent, &paths, current, after, move_dir, replace)?;
     let _ = fs::remove_file(pack_manifest_path(&folder, token)?);
     // The old directory goes only while it still is what the copy was made
@@ -3959,7 +4284,7 @@ pub(crate) fn export_zip_inner(
         &output,
         &files,
         "launcher-backup.json",
-        &serde_json::to_vec_pretty(&manifest).map_err(|e| e.to_string())?,
+        &serde_json::to_vec(&manifest).map_err(|e| e.to_string())?,
         Some(state),
     )?;
     Ok(output.to_string_lossy().into_owned())
@@ -3968,6 +4293,13 @@ pub(crate) fn export_zip_inner(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn version_listing_must_finish_without_an_error_or_a_cutoff() {
+        assert!(complete_version_listing((0..20_000).map(Ok)));
+        assert!(!complete_version_listing((0..20_001).map(Ok)));
+        assert!(!complete_version_listing([Ok(()), Err(std::io::ErrorKind::PermissionDenied.into())].into_iter()));
+    }
 
     #[test]
     fn c5_instance_memory_changes_validate_modes_inherit_and_reset() {
@@ -4113,6 +4445,35 @@ mod backup_recovery_tests {
         zip.write_all(&serde_json::to_vec(manifest).unwrap())
             .unwrap();
         zip.finish().unwrap();
+    }
+
+    #[test]
+    fn clear_window_size_preserves_other_instance_settings() {
+        let holder = fixture_folder("window-size");
+        let state = fixture_state(holder.path(), &Instance {
+            id: "test".into(), screen_width: Some(1280), screen_height: Some(720),
+            max_memory_mb: Some(4096), ..Default::default()
+        });
+        let update = |width, clear| {
+            let mut changes = Vec::new();
+            window_size_changes(&mut changes, width, None, clear)?;
+            state.update(|data| {
+                let instance = &mut data.instances[0];
+                replace_metadata(instance, &changes)?;
+                Ok(instance.clone())
+            })
+        };
+        assert!(update(Some(100), false).is_err());
+        assert_eq!(update(Some(1600), false).unwrap().screen_height, Some(720));
+        assert_eq!(update(None, false).unwrap().screen_width, Some(1600));
+        let one = update(Some(1280), true).unwrap();
+        assert_eq!((one.screen_width, one.screen_height), (Some(1280), None), "only the emptied side is cleared");
+        let cleared = update(None, true).unwrap();
+        assert_eq!((cleared.screen_width, cleared.screen_height), (None, None));
+        let saved: Persisted = serde_json::from_slice(&fs::read(state.data_dir.join("state.json")).unwrap()).unwrap();
+        let instance = &saved.instances[0];
+        assert_eq!((instance.screen_width, instance.screen_height), (None, None));
+        assert_eq!(instance.max_memory_mb, Some(4096));
     }
 
     fn fixture_state(root: &Path, instance: &Instance) -> LauncherState {
@@ -4878,6 +5239,21 @@ mod backup_recovery_tests {
         (fixture, live, registered, state)
     }
 
+    #[test]
+    fn a_hidden_instance_with_an_unfinished_restore_can_be_shown_again() {
+        let (_fixture, _live, registered, state) = c10_setup("hidden-restore");
+        state.update(|data| {
+            data.instances[0].kind = "version".into();
+            data.instances[0].hidden = true;
+            Ok(())
+        }).unwrap();
+        let folder = backup_folder(&state, &registered.id).unwrap();
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join(RESTORE_INTENT), b"unfinished").unwrap();
+        assert!(require_no_pending_restore(&state, &registered.id).is_err());
+        assert!(!restore_instance_inner(&state, &registered.id).unwrap().hidden);
+    }
+
     fn c10_change_stage(stage: &Path) -> Vec<FileRecord> {
         fs::write(stage.join("mods/a.jar"), b"changed jar").unwrap();
         fs::write(stage.join("mods/new.jar"), b"added mod").unwrap();
@@ -4919,8 +5295,7 @@ mod backup_recovery_tests {
                 manifest_sha256,
             },
         };
-        write_intent(&folder, &intent).unwrap();
-        stage.staging.preserve();
+        stage.staging.save_intent(state, &folder, &intent).unwrap();
         (stage, intent)
     }
 
@@ -4930,6 +5305,96 @@ mod backup_recovery_tests {
             .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
             .filter(|name| name.starts_with("pack-update-"))
             .collect()
+    }
+
+    #[test]
+    fn startup_distinguishes_locked_clones_and_external_restores_from_user_directories() {
+        let fixture = fixture_folder("managed-stages");
+        let live = fixture.path().join("custom/registered");
+        fs::create_dir_all(&live).unwrap();
+        let registered = backup_manifest("registered", &live, vec![]).instance;
+        let state = fixture_state(fixture.path(), &registered);
+        let instances = instance_root(&state).unwrap();
+        let clone_path = || instances.join(format!(".clone-{}", Uuid::new_v4()));
+        let external = || RestorePaths::new(&live, Uuid::new_v4()).unwrap().stage;
+        let mut clone = StagingDirectory::create_locked(clone_path()).unwrap();
+        let mut restore = StagingDirectory::create_locked(external()).unwrap();
+        let abandoned = [clone.path().to_owned(), restore.path().to_owned()];
+        let preserved = [clone_path(), external()];
+        for dir in &preserved {
+            fs::create_dir(dir).unwrap();
+            make_directory_old(dir);
+        }
+        let mut complete = StagingDirectory::create_locked(clone_path()).unwrap();
+        fs::write(complete.path().join(crate::modpacks::KEPT_STAGE_MARKER), b"").unwrap();
+        let kept = complete.path().to_owned();
+        complete.preserve();
+        drop(complete);
+        crate::modpacks::cleanup_stale_pack_staging(&state);
+        assert!(abandoned.iter().all(|dir| dir.is_dir()));
+        clone.preserve();
+        restore.preserve();
+        drop((clone, restore));
+        crate::modpacks::cleanup_stale_pack_staging(&state);
+        assert!(abandoned.iter().all(|dir| !dir.exists()));
+        assert!(preserved.iter().all(|dir| dir.is_dir()));
+        assert!(kept.is_dir());
+    }
+
+    #[test]
+    fn startup_recovers_uncommitted_restore_stages_but_never_intent_copies() {
+        let (fixture, live, registered, state) = c10_setup("restore-stages");
+        let other = LauncherState::test_fixture(
+            fixture.path().join("observer"),
+            state.snapshot().unwrap(),
+            crate::storage::test_client(),
+        );
+        let game = fixture.path().join("game");
+        let version = game.join("versions/Pack");
+        let paths = RestorePaths::new(&version, Uuid::new_v4()).unwrap();
+        let mut unpacking = StagingDirectory::create_locked(paths.stage.clone()).unwrap();
+        fs::create_dir(&paths.previous).unwrap();
+        let runtime = runtime();
+        let (state, managed) = blocking(&runtime, move || {
+            let mut stage = stage_pack_update(&state, &registered).unwrap();
+            let managed = stage.path().to_owned();
+            make_directory_old(&managed);
+            crate::modpacks::cleanup_stale_pack_staging(&state);
+            assert!(managed.is_dir());
+            stage.staging.preserve();
+            drop(stage);
+            (state, managed)
+        });
+        assert!(paths.stage.is_dir());
+        unpacking.preserve();
+        drop(unpacking);
+        crate::modpacks::cleanup_stale_pack_staging(&state);
+        assert!(!paths.stage.exists() && !managed.exists());
+        assert!(paths.previous.is_dir() && live.is_dir());
+
+        let (state, pending, intent) = blocking(&runtime, move || {
+            let current = state.snapshot().unwrap().instances[0].clone();
+            let (stage, intent) = c10_prepare_intent(&state, &current);
+            let pending = stage.path().to_owned();
+            drop(stage);
+            (state, pending, intent)
+        });
+        make_directory_old(&pending);
+        crate::modpacks::cleanup_stale_pack_staging(&other);
+        crate::modpacks::cleanup_stale_pack_staging(&state);
+        assert!(pending.join("mods/new.jar").is_file());
+
+        // A legacy owner wrote an intent before per-stage locks existed.
+        fs::remove_file(pending.with_extension("lock")).unwrap();
+        crate::modpacks::cleanup_stale_pack_staging(&state);
+        assert!(pending.join("mods/new.jar").is_file());
+        let folder = backup_folder(&state, &intent.before.id).unwrap();
+        fs::write(folder.join(RESTORE_INTENT), b"broken").unwrap();
+        crate::modpacks::cleanup_stale_pack_staging(&state);
+        assert!(pending.is_dir(), "an unreadable intent fails closed");
+        clear_intent(&folder).unwrap();
+        crate::modpacks::cleanup_stale_pack_staging(&state);
+        assert!(!pending.exists());
     }
 
     #[test]
@@ -4979,6 +5444,45 @@ mod backup_recovery_tests {
             }),
             "recovery staging directories are removed: {siblings:?}"
         );
+    }
+
+    #[test]
+    fn pack_copy_and_backup_keep_user_files_in_launcher_temp() {
+        let (_fixture, live, registered, state) = c10_setup("user-temp");
+        let scratch = live.join(".launcher-temp");
+        let kept = [".launcher-temp/config", ".launcher-temp/run-custom/item", ".launcher-temp/.stale-custom/item"];
+        for path in kept {
+            fs::create_dir_all(live.join(path).parent().unwrap()).unwrap();
+            fs::write(live.join(path), b"user data").unwrap();
+        }
+        for prefix in ["run-", ".stale-"] {
+            let owned = scratch.join(format!("{prefix}{}", Uuid::new_v4()));
+            fs::create_dir(&owned).unwrap();
+            fs::write(owned.join("launcher.args"), b"runtime").unwrap();
+        }
+        blocking(&runtime(), move || {
+            let stage = stage_pack_update(&state, &registered).unwrap();
+            let archive = read_backup(Path::new(&stage.previous_backup.path)).unwrap();
+            for path in kept {
+                assert!(archive.files.iter().any(|file| file.relative == path), "{path}");
+                assert_eq!(fs::read(stage.path().join(path)).unwrap(), b"user data");
+            }
+            assert!(!stage.files.iter().any(|file| file.relative.ends_with("launcher.args")));
+            assert!(matches_original_inventory(&live, &archive.files).unwrap());
+            fs::write(scratch.join("extra"), b"new").unwrap();
+            assert!(!matches_original_inventory(&live, &archive.files).unwrap());
+            fs::remove_file(scratch.join("extra")).unwrap();
+            let expected = c10_change_stage(stage.path());
+            let done = commit_pack_update(&state, stage, &registered, &registered, &expected).unwrap();
+            for path in kept {
+                assert_eq!(fs::read(live.join(path)).unwrap(), b"user data");
+                fs::remove_file(live.join(path)).unwrap();
+            }
+            restore_inner(&state, &registered.id, &done.previous_backup.id).unwrap();
+            for path in kept {
+                assert_eq!(fs::read(live.join(path)).unwrap(), b"user data");
+            }
+        });
     }
 
     #[test]
@@ -6074,6 +6578,79 @@ mod backup_recovery_tests {
     }
 
     #[test]
+    fn failed_loader_commit_restores_the_profile_and_ownership() {
+        let (_holder, root, _, state) = conversion_fixture("switch", "1.21.1");
+        let state = Arc::new(state);
+        let worker = state.clone();
+        let runtime = runtime();
+        let registered = blocking(&runtime, move || {
+            convert_managed_instance_inner(&worker, "switch", Some("Survival")).unwrap()
+        });
+        let path = root.join("versions/Survival/Survival.json");
+        let original = br#"{ "id":"Survival","inheritsFrom":"1.21.1","custom":true }"#;
+        fs::write(&path, original).unwrap();
+        remember_owned_profile(&state, &path, original).unwrap();
+        let before = state.snapshot().unwrap().owned_profiles;
+        let backup = runtime.block_on(backup_before_loader_change(&state, &registered)).unwrap();
+        fs::write(state.data_dir.join("state.json"), b"changed").unwrap();
+        let result = runtime.block_on(record_loader_change(&state, &registered, Some(backup),
+            &crate::commands::LoaderParents::default(), Ok(("1.21.1".into(), "vanilla".into(), String::new()))));
+        assert!(result.is_err());
+        assert_eq!(fs::read(path).unwrap(), original);
+        assert_eq!(state.snapshot().unwrap().owned_profiles, before);
+    }
+
+    #[test]
+    fn backup_counts_the_manifest_in_entry_and_expansion_limits() {
+        let fixture = fixture_folder("archive-limits");
+        let output = fixture.path().join("backup.zip");
+        let mut record = FileRecord { relative: "data".into(), size: 0, sha256: String::new() };
+        let write = |files: &[FileRecord]| {
+            write_archive_controlled(fixture.path(), &output, files, "launcher-backup.json", b"{}", None)
+        };
+        assert_eq!(write(&vec![record.clone(); 100_000]).unwrap_err(), "ZIP 文件数量超过限制");
+        record.size = 32 * 1024 * 1024 * 1024;
+        assert_eq!(write(&[record]).unwrap_err(), "ZIP 解压大小超过限制");
+        assert!(!output.exists());
+    }
+
+    #[test]
+    fn failed_loader_rollback_keeps_the_backup_and_the_external_edit() {
+        let (_holder, root, _, state) = conversion_fixture("switch", "1.21.1");
+        let state = Arc::new(state);
+        let worker = state.clone();
+        let runtime = runtime();
+        let registered = blocking(&runtime, move || {
+            convert_managed_instance_inner(&worker, "switch", Some("Survival")).unwrap()
+        });
+        let backup = runtime.block_on(backup_before_loader_change(&state, &registered)).unwrap();
+        let saved = backup.path.clone();
+        let failed = crate::commands::rewrite_version_folder_profile_with(
+            &state, &registered, "1.21.1", "vanilla", |path, _| {
+                fs::write(path, b"external edit").unwrap();
+                Err("state write failed".to_owned())
+            },
+        );
+        let error = runtime.block_on(record_loader_change(&state, &registered, Some(backup),
+            &crate::commands::LoaderParents::default(), failed)).unwrap_err();
+        assert!(error.contains(&saved));
+        assert!(Path::new(&saved).is_file());
+        assert_eq!(fs::read(root.join("versions/Survival/Survival.json")).unwrap(), b"external edit");
+    }
+
+    #[test]
+    fn unreadable_backup_manifest_is_not_published() {
+        let (_fixture, _live, mut registered, state) = c10_setup("manifest-limit");
+        registered.name = "x".repeat(16 * 1024 * 1024);
+        blocking(&runtime(), move || {
+            let result = backup_inner(&state, &registered);
+            assert_eq!(result.unwrap_err(), "备份清单过大");
+            let folder = backup_folder(&state, &registered.id).unwrap();
+            assert_eq!(fs::read_dir(folder).unwrap().count(), 0);
+        });
+    }
+
+    #[test]
     fn u7_loader_switch_backup_records_the_old_loader_before_the_metadata_changes() {
         let (_root, state, registered) = loader_switch_fixture("loader-switch-backup");
         let runtime = runtime();
@@ -6564,7 +7141,7 @@ mod backup_recovery_tests {
         assert_eq!(LoaderSwitchBackup::from_window(Some(true)), LoaderSwitchBackup::SkippedByUser);
 
         let source = crate::storage::executable_source(include_str!("instances.rs"));
-        let (production, _) = source.split_once("#[cfg(test)]").unwrap();
+        let (production, _) = source.split_once("#[cfg(test)]\nmod tests {").unwrap();
         let body = |name: &str| {
             let (_, rest) = production.split_once(name).expect(name);
             rest.split_once("\n}").expect(name).0.to_owned()
@@ -6681,7 +7258,90 @@ mod backup_recovery_tests {
             backup_id: String::new(),
             game_folder: String::new(),
             validated: false,
+            profile_sha256: None,
         }
+    }
+
+    #[test]
+    fn conversion_recovery_takes_the_operation_lock_before_reading() {
+        let (_holder, _, _, state) = conversion_fixture("busy", "1.21.1");
+        fs::write(conversion_journal_path(&state, "busy").unwrap(), b"invalid").unwrap();
+        let _guard = state.operation.try_lock().unwrap();
+        assert_eq!(recover_conversion_inner(&state, "busy").unwrap_err(),
+            "已有安装或启动准备任务运行，请等待完成");
+    }
+
+    #[test]
+    fn stale_prepared_conversion_cannot_remove_a_registered_version() {
+        let (_holder, root, source, state) = conversion_fixture("registered", "1.21.1");
+        let target = root.join("versions/Converted");
+        crate::commands::write_instance_profile(&state, &root, "Converted", "1.21.1", "1.21.1", "vanilla").unwrap();
+        let journal = conversion_journal("registered", &source, &target, "Converted", "prepared");
+        write_conversion_journal(&state, &journal).unwrap();
+        state.update(|data| {
+            let registered = &mut data.instances[0];
+            registered.kind = "version".into();
+            registered.version_id = journal.name.clone();
+            registered.game_directory = journal.target.clone();
+            registered.game_folder = root.to_string_lossy().into_owned();
+            Ok(())
+        }).unwrap();
+        let _ = recover_conversion_inner(&state, "registered");
+        assert!(target.join("Converted.json").is_file());
+    }
+
+    #[test]
+    fn conversion_retry_finishes_the_original_move_before_choosing_a_name() {
+        let (_holder, root, source, state) = conversion_fixture("retry", "1.21.1");
+        let target = root.join("versions/First");
+        fs::create_dir_all(source.join(".launcher-temp")).unwrap();
+        fs::write(source.join(".launcher-temp/user"), b"keep").unwrap();
+        crate::commands::write_instance_profile(&state, &root, "First", "1.21.1", "1.21.1", "vanilla").unwrap();
+        fs::rename(source.join("saves"), target.join("saves")).unwrap();
+        let mut journal = conversion_journal("retry", &source, &target, "First", "moving");
+        journal.validated = true;
+        write_conversion_journal(&state, &journal).unwrap();
+        let state = Arc::new(state);
+        let worker = state.clone();
+        let recovered = blocking(&runtime(), move || convert_managed_instance_inner(&worker, "retry", None)).unwrap();
+        assert_eq!(recovered.version_id, "First");
+        assert!(target.join("saves/World/level.dat").is_file());
+        assert!(target.join("mods/sodium.jar").is_file());
+        assert_eq!(fs::read(target.join(".launcher-temp/user")).unwrap(), b"keep");
+        assert!(read_conversion_journal(&state, "retry").unwrap().is_none());
+    }
+
+    #[test]
+    fn pending_conversion_blocks_launch_edits_and_deletion() {
+        let (_holder, root, source, state) = conversion_fixture("pending", "1.21.1");
+        let journal = conversion_journal("pending", &source, &root.join("versions/First"), "First", "moving");
+        write_conversion_journal(&state, &journal).unwrap();
+        assert!(require_no_pending_restore(&state, "pending").is_err());
+        assert!(crate::commands::delete_instance_inner(&state, "pending", true, true).is_err());
+        assert!(source.join("saves/World/level.dat").exists());
+    }
+
+    #[test]
+    fn prepared_conversion_recognizes_the_hash_before_ownership_is_saved() {
+        let (_holder, root, source, state) = conversion_fixture("published", "1.21.1");
+        let target = root.join("versions/First");
+        let journal = conversion_journal("published", &source, &target, "First", "prepared");
+        let bytes = serde_json::to_vec_pretty(&crate::commands::instance_profile_value(
+            &root, "First", "1.21.1", "1.21.1", "vanilla").unwrap()).unwrap();
+        let mut saved = serde_json::to_value(journal).unwrap();
+        saved["profileSha256"] = json!(sha256_bytes(&bytes));
+        fs::write(conversion_journal_path(&state, "published").unwrap(), saved.to_string()).unwrap();
+        fs::create_dir(&target).unwrap();
+        fs::write(target.join("First.json"), b"changed").unwrap();
+        assert!(recover_conversion_inner(&state, "published").is_err());
+        fs::write(target.join("First.json"), bytes).unwrap();
+        fs::write(target.join("First.jar"), b"unrelated").unwrap();
+        assert!(recover_conversion_inner(&state, "published").is_err());
+        assert_eq!(fs::read(target.join("First.jar")).unwrap(), b"unrelated");
+        fs::remove_file(target.join("First.jar")).unwrap();
+        recover_conversion_inner(&state, "published").unwrap();
+        assert!(!target.exists());
+        assert!(source.join("saves/World/level.dat").is_file());
     }
 
     #[test]
@@ -7109,6 +7769,7 @@ mod backup_recovery_tests {
             backup_id: String::new(),
             game_folder: root.to_string_lossy().into_owned(),
             validated: true,
+            profile_sha256: None,
         };
         write_conversion_journal(&state, &journal).unwrap();
         let recovered = recover_conversion_inner(&state, "crashed").unwrap();

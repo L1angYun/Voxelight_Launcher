@@ -115,7 +115,7 @@ pub enum LauncherSourceKind {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LauncherSource {
-    /// The game folder, or the instance folder in the other launcher.
+    /// The selected game, instance or instance data folder, used again on import.
     pub path: String,
     pub kind: LauncherSourceKind,
     pub label: String,
@@ -361,6 +361,11 @@ fn version_folder_has_profile(folder: &Path) -> bool {
 
 fn count_version_folders(root: &Path, deadline: Instant) -> usize {
     let versions = root.join("versions");
+    if Instant::now() > deadline
+        || !fs::symlink_metadata(&versions).is_ok_and(|meta| meta.is_dir() && !is_link_like(&meta))
+    {
+        return 0;
+    }
     let Ok(entries) = fs::read_dir(&versions) else {
         return 0;
     };
@@ -704,15 +709,22 @@ fn instance_cfg_name(root: &Path) -> Option<String> {
     })
 }
 
-fn multimc_source(root: &Path, kind: LauncherSourceKind) -> Result<LauncherSource, String> {
+fn multimc_instance(picked: &Path) -> Option<&Path> {
+    picked.ancestors().take(2).find(|dir| {
+        dir.join("instance.cfg").is_file() && dir.join("mmc-pack.json").is_file()
+    })
+}
+
+fn multimc_source(root: &Path, picked: &Path) -> Result<LauncherSource, String> {
     let pack = read_json(&root.join("mmc-pack.json"), MAX_PROFILE_BYTES)?;
     let pack: crate::modpacks::MultiMcPack = serde_json::from_value(pack)
         .map_err(|error| invalid_profile(error))?;
-    let (deps, ignored) = crate::modpacks::multimc_dependencies(&pack)
-        .map_err(|error| invalid_profile(error))?;
+    let (deps, ignored) = crate::modpacks::multimc_dependencies(&pack).map_err(|error| {
+        if error == crate::modpacks::UNSUPPORTED_MMC_FORMAT { error } else { invalid_profile(error) }
+    })?;
     let (game_version, loader) =
         crate::modpacks::dependencies(&deps).map_err(|error| invalid_profile(error))?;
-    let data = prism_data_root(root)?;
+    let data = if picked == root { prism_data_root(root)? } else { picked.to_owned() };
     let label = instance_cfg_name(root).unwrap_or_else(|| folder_label(root));
     let warnings = if ignored.is_empty() {
         Vec::new()
@@ -724,8 +736,8 @@ fn multimc_source(root: &Path, kind: LauncherSourceKind) -> Result<LauncherSourc
         None => ("vanilla".into(), None),
     };
     Ok(LauncherSource {
-        path: crate::storage::display_profile_path(root),
-        kind,
+        path: crate::storage::display_profile_path(picked),
+        kind: multimc_kind(root),
         label,
         game_data_path: crate::storage::display_profile_path(&data),
         game_version: Some(game_version),
@@ -1138,19 +1150,8 @@ fn classify_resolved(root: &Path, deadline: Instant) -> Result<LauncherSource, S
     if !root.is_dir() {
         return Err(SOURCE_NOT_FOUND.into());
     }
-    if root.join("instance.cfg").is_file() && root.join("mmc-pack.json").is_file() {
-        return multimc_source(&root, multimc_kind(&root));
-    }
-    // The user picked `<instance>/.minecraft` from Prism or MultiMC. Treat the
-    // instance folder above it as the source: it is a copy import, and the
-    // picked data folder is what gets copied.
-    if let Some(instance) = root.parent() {
-        if instance.join("instance.cfg").is_file() && instance.join("mmc-pack.json").is_file() {
-            let mut source = multimc_source(instance, multimc_kind(instance))?;
-            source.path = crate::storage::display_profile_path(instance);
-            source.game_data_path = crate::storage::display_profile_path(&root);
-            return Ok(source);
-        }
+    if let Some(instance) = multimc_instance(&root) {
+        return multimc_source(instance, &root);
     }
     if root.join("minecraftinstance.json").is_file() {
         return curseforge_source_or_manual(&root);
@@ -1584,7 +1585,7 @@ fn import_staging_directory(root: &Path) -> Result<StagingDirectory, String> {
     let parent = safe_join(root, crate::modpacks::PACK_STAGING_DIRECTORY)?;
     fs::create_dir_all(&parent).map_err(|error| unavailable(error))?;
     // The startup sweep removes `.copy-*` staging folders left by a crash.
-    StagingDirectory::create(safe_join(
+    StagingDirectory::create_locked(safe_join(
         &parent,
         &format!(".copy-adopt-{}", uuid::Uuid::new_v4()),
     )?)
@@ -1644,8 +1645,12 @@ fn display_instance_name(source: &LauncherSource) -> String {
 
 /// A user-supplied display name: visible characters only, at most 80. The
 /// folder name is sanitized separately by `unique_version_folder_name`.
+pub(crate) fn clean_display_name(desired: &str) -> String {
+    desired.trim().chars().filter(|character| !character.is_control()).take(80).collect()
+}
+
 fn clipped_display_name(desired: &str, fallback: &LauncherSource) -> String {
-    let name: String = desired.trim().chars().filter(|character| !character.is_control()).take(80).collect();
+    let name = clean_display_name(desired);
     if name.trim().is_empty() {
         display_instance_name(fallback)
     } else {
@@ -1674,7 +1679,13 @@ pub(crate) async fn import_launcher_source_inner(
         crate::modpacks::dependencies(&deps).map_err(|error| invalid_profile(error))?;
     let config = state.snapshot()?.config;
     let root = crate::minecraft::require_install_root_stopped(state, &config)?;
-    let source_root = resolve_root(Path::new(&source.path))?;
+    let picked = resolve_root(Path::new(&source.path))?;
+    // A sibling of the selected data folder is still inside the source instance.
+    let source_root = match source.kind {
+        LauncherSourceKind::Prism | LauncherSourceKind::MultiMc =>
+            multimc_instance(&picked).ok_or(SOURCE_CHANGED)?.to_owned(),
+        _ => picked,
+    };
     // Refuse before `create_dir_all` or any install writes anything. The final
     // destination check below is only a backstop: by then the Minecraft client
     // and loader are already in the source tree.
@@ -2199,6 +2210,17 @@ mod tests {
     }
 
     #[test]
+    fn unsupported_mmc_format_has_a_translatable_error_code() {
+        let root = test_root();
+        let instance = prism_instance(&root, false);
+        write_json(&instance.join("mmc-pack.json"), &json!({ "formatVersion": 2 }));
+        let error = classify_source(&instance, None).map_err(crate::errors::expected).unwrap_err();
+        assert_eq!(error.code, "modpack.unsupportedMmcFormat");
+        assert!(error.params.is_empty());
+        cleanup(&root);
+    }
+
+    #[test]
     fn classify_recognizes_every_supported_layout_and_the_game_folder() {
         let root = test_root();
         let prism = prism_instance(&root, true);
@@ -2273,11 +2295,11 @@ mod tests {
         assert_eq!(source.loader_version.as_deref(), Some("0.14.21"));
         assert!(!source.requires_version);
 
-        // A direct game-data folder inside a Prism instance is redirected to
-        // the instance, not offered as an in-place game folder.
+        // The caller sends only path back for a copy import.
         let source = classify_source(&prism.join(".minecraft"), None).unwrap();
         assert_eq!(source.kind, LauncherSourceKind::Prism);
-        assert_eq!(source.path, shown(&prism));
+        assert_eq!(source.path, shown(&prism.join(".minecraft")));
+        assert_eq!(source.label, "Adopted Prism");
         assert_eq!(source.game_data_path, shown(&prism.join(".minecraft")));
 
         let curse = root.join("curseforge/minecraft/Instances/Forge World");
@@ -2682,6 +2704,27 @@ mod tests {
     }
 
     #[test]
+    fn import_copies_the_picked_multimc_data_folder_when_both_exist() {
+        let root = test_root();
+        let state = game_state(&root);
+        let game = PathBuf::from(&state.snapshot().unwrap().config.game_directory);
+        let instance = prism_instance(&root, true);
+        let picked = instance.join("minecraft");
+        write(&picked.join("saves/World/level.dat"), b"picked");
+        let inspected = classify_source(&picked, Some(&state.data_dir)).unwrap();
+        assert_eq!(inspected.game_data_path, shown(&picked));
+        install_fabric(&game);
+        let result = block_on(import_launcher_source_inner(
+            None, &state, Path::new(&inspected.path), None, None, None, None,
+        )).unwrap();
+        let folder = game.join("versions").join(result.instance.version_id);
+        assert_eq!(fs::read(folder.join("saves/World/level.dat")).unwrap(), b"picked");
+        assert_eq!(result.copied_files, 1);
+        assert_eq!(inspected.path, shown(&picked));
+        cleanup(&root);
+    }
+
+    #[test]
     fn import_copies_only_game_data_and_never_changes_the_source() {
         let root = test_root();
         let state = game_state(&root);
@@ -2993,6 +3036,20 @@ mod tests {
     }
 
     #[test]
+    fn automatic_scan_skips_a_linked_versions_directory() {
+        let root = test_root();
+        let game = root.join(".minecraft");
+        let other = root.join("other");
+        fs::create_dir_all(&game).unwrap();
+        version_folder(&other, "1.21.1");
+        if make_directory_link(&game.join("versions"), &other.join("versions")) {
+            assert_eq!(count_version_folders(&other, Instant::now() + SCAN_TIME_LIMIT), 1);
+            assert_eq!(count_version_folders(&game, Instant::now() + SCAN_TIME_LIMIT), 0);
+        }
+        cleanup(&root);
+    }
+
+    #[test]
     fn automatic_scan_drops_network_paths_and_caps_hmcl_directories() {
         let root = test_root();
         #[cfg(windows)]
@@ -3231,6 +3288,25 @@ mod tests {
         let result = block_on(import_launcher_source_inner(None, &state, &source, None, None, None, None)).unwrap();
         assert_eq!(result.instance.version_id, "Long");
         assert!(game.join("versions/Long/mods/long.jar").is_file());
+        cleanup(&root);
+    }
+
+    #[test]
+    fn a_second_profile_preserves_the_active_adoption_stage() {
+        let root = test_root();
+        let game = root.join("game");
+        let observer = game_state_with_game(&root.join("other-profile"), &game);
+        let mut copy = import_staging_directory(&game).unwrap();
+        let path = copy.path().to_owned();
+        fs::write(path.join("options.txt"), b"staged").unwrap();
+        crate::instances::make_directory_old(&path);
+        crate::modpacks::cleanup_stale_pack_staging(&observer);
+        assert_eq!(fs::read(path.join("options.txt")).unwrap(), b"staged");
+        copy.preserve();
+        drop(copy);
+        crate::modpacks::cleanup_stale_pack_staging(&observer);
+        assert!(!path.exists());
+        drop(observer);
         cleanup(&root);
     }
 

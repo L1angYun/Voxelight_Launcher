@@ -126,11 +126,17 @@ fn read_lock(directory: &Path) -> Management {
     let mut bytes = Vec::new();
     if file.metadata().map_or(true, |stat| !stat.is_file())
         || (&mut file).take(MAX_LOCK_BYTES + 1).read_to_end(&mut bytes).is_err()
-        || bytes.len() as u64 > MAX_LOCK_BYTES
     {
         return Management::Unmanaged("invalidLock");
     }
-    let Ok(lock) = serde_json::from_slice::<PackLock>(crate::storage::json_body(&bytes)) else {
+    parse_lock(&bytes)
+}
+
+fn parse_lock(bytes: &[u8]) -> Management {
+    if bytes.len() as u64 > MAX_LOCK_BYTES {
+        return Management::Unmanaged("invalidLock");
+    }
+    let Ok(lock) = serde_json::from_slice::<PackLock>(crate::storage::json_body(bytes)) else {
         return Management::Unmanaged("invalidLock");
     };
     match lock.format_version {
@@ -147,7 +153,7 @@ fn read_lock(directory: &Path) -> Management {
     let Ok(origin) = serde_json::from_value::<PackOrigin>(source) else {
         return Management::Unmanaged("invalidLock");
     };
-    match managed(lock, origin, &bytes) {
+    match managed(lock, origin, bytes) {
         Ok(pack) => Management::Managed(Box::new(pack)),
         Err(_) => Management::Unmanaged("invalidLock"),
     }
@@ -815,6 +821,7 @@ async fn curseforge_upstream(
     })
     .await
     .map_err(|error| error.to_string())??;
+    let prefix = manifest.override_prefix()?.to_owned();
     let dependencies = curse_dependencies(&manifest.minecraft)?;
     // On this task: the API calls and their test endpoints belong to it.
     let (resolved, optional_paths) = resolve_manifest(state, &session, &manifest, include_optional).await?;
@@ -835,12 +842,10 @@ async fn curseforge_upstream(
             },
         );
     }
-    let prefix = manifest.overrides.trim_end_matches('/').to_owned();
     let layer = (archive.clone(), prefix, files, sources);
     let (files, sources) = tokio::task::spawn_blocking(move || {
         let (archive, prefix, mut files, mut sources) = layer;
         if !prefix.is_empty() {
-            archive_relative(&prefix)?;
             override_layers(&archive, &[format!("{prefix}/")], &mut files, &mut sources)?;
         }
         Ok::<_, String>((files, sources))
@@ -1021,24 +1026,24 @@ fn write_update_lock(
             Provided::Override { sha256, size } => overrides.push(FileRecord { relative: path.clone(), size: *size, sha256: sha256.clone() }),
         }
     }
-    let origin = prepared.origin.clone();
     let payload = json!({
         "formatVersion": 2,
         "name": prepared.name,
         "dependencies": prepared.dependencies,
         "files": files,
         "overrides": overrides,
-        "source": origin,
+        "source": prepared.origin,
         "includeOptional": prepared.include_optional,
     });
-    let bytes = serde_json::to_vec_pretty(&payload).map_err(|e| e.to_string())?;
-    // Read back by the reader's rules: a lock it refuses would leave the
-    // instance unmanaged after a successful update.
-    let reread = serde_json::from_slice::<PackLock>(&bytes).map_err(|_| LOCK_INVALID)?;
-    if bytes.len() as u64 > MAX_LOCK_BYTES
-        || managed(reread, origin, &bytes).is_err()
-    {
-        return Err(LOCK_INVALID.into());
+    write_pack_lock(stage, &payload)
+}
+
+pub(super) fn write_pack_lock(stage: &Path, payload: &Value) -> Result<FileRecord, String> {
+    let bytes = serde_json::to_vec(payload).map_err(|e| e.to_string())?;
+    match parse_lock(&bytes) {
+        Management::Managed(_) => {}
+        Management::Unmanaged("noSource") if payload.get("source").is_none() => {}
+        _ => return Err(LOCK_INVALID.into()),
     }
     let path = safe_join(stage, LOCK)?;
     fs::OpenOptions::new()
@@ -1155,19 +1160,17 @@ async fn install_update_dependencies(
 
 /// A stray profile backup from an older version must not be published with an
 /// update. Only this launcher's own `<name>.json.backup-*` shape is removed.
-fn remove_profile_backups(stage: &Path, expected: &mut BTreeMap<String, FileRecord>) {
+fn remove_profile_backups(stage: &Path, profile: &str, expected: &mut BTreeMap<String, FileRecord>) {
     let Ok(entries) = fs::read_dir(stage) else {
         return;
     };
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        let lower = name.to_ascii_lowercase();
-        if lower.contains(".json.backup-")
+        if crate::commands::profile_backup_token(&name, profile).is_some()
             && entry.file_type().is_ok_and(|kind| kind.is_file())
+            && fs::remove_file(entry.path()).is_ok()
         {
-            if fs::remove_file(entry.path()).is_ok() {
-                expected.remove(&lower);
-            }
+            expected.remove(&name.to_lowercase());
         }
     }
 }
@@ -1204,7 +1207,9 @@ async fn apply_inner(
     require_copy_matches(&prepared.disk, &stage.files)?;
     let mut expected: BTreeMap<String, FileRecord> =
         stage.files.iter().map(|record| (record.relative.to_lowercase(), record.clone())).collect();
-    remove_profile_backups(stage.path(), &mut expected);
+    if current.is_version_folder() {
+        remove_profile_backups(stage.path(), &current.version_id, &mut expected);
+    }
     for step in &steps {
         state.control.checkpoint().await?;
         let name = step_name(step);

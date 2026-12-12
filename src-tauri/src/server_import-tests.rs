@@ -62,6 +62,46 @@ fn servers(state: &LauncherState) -> Vec<String> {
     names
 }
 
+#[test]
+fn startup_reclaims_abandoned_server_imports_and_keeps_active_copies() {
+    let root = scratch();
+    let state = state(&root);
+    state.update(|data| {
+        data.config.game_directory = root.join("game").to_string_lossy().into_owned();
+        data.config.game_folders.clear();
+        data.config.normalize_game_folders();
+        Ok(())
+    }).unwrap();
+    let parent = servers_root(&state).unwrap();
+    let path = || parent.join(format!(".import-{}", uuid::Uuid::new_v4()));
+    let mut running = StagingDirectory::create_locked(path()).unwrap();
+    let live = running.path().to_owned();
+    let mut crashed = StagingDirectory::create_locked(path()).unwrap();
+    let abandoned = crashed.path().to_owned();
+    fs::create_dir(abandoned.join("server")).unwrap();
+    crashed.preserve();
+    drop(crashed);
+    let old = path();
+    let fresh = path();
+    let other = parent.join(".import-notes");
+    let server = parent.join(uuid::Uuid::new_v4().to_string());
+    for dir in [&old, &fresh, &other, &server] {
+        fs::create_dir(dir).unwrap();
+    }
+    for dir in [&live, &old, &other, &server] {
+        crate::instances::make_directory_old(dir);
+    }
+    crate::modpacks::cleanup_stale_pack_staging_at_startup(&state);
+    assert!(!abandoned.exists() && !old.exists());
+    assert!(live.is_dir() && fresh.is_dir() && other.is_dir() && server.is_dir());
+    running.preserve();
+    drop(running);
+    crate::modpacks::cleanup_stale_pack_staging(&state);
+    assert!(!live.exists() && !live.with_extension("lock").exists());
+    drop(state);
+    fs::remove_dir_all(root).unwrap();
+}
+
 const PAPERCLIP: &str = "io.papermc.paperclip.Main";
 
 #[test]

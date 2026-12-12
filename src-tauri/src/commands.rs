@@ -627,15 +627,15 @@ pub(crate) fn list_game_folder_counts_inner(
 const GAME_FOLDER_SETTINGS_FILES: &[&str] = &["icon.png", "icon.jpg", "icon.webp"];
 const GAME_FOLDER_SETTINGS_DIRECTORY: &str = ".voxelight-icon";
 
-/// "Remove Voxelight's settings in this folder" for the Library rail.
+/// Older callers omit nextActive and save the folder list separately.
 ///
 /// Deletes only:
 /// - `versions/<instance>/.voxelight-icon/{icon.png,icon.jpg,icon.webp}` that
 ///   Voxelight copied from a modpack;
 /// - the matching custom icon files under the launcher's `instance-icons`
 ///   directory;
-/// - the instance records (per-instance settings such as memory, Java, notes,
-///   category and playtime) for that folder in `state.json`.
+/// - the folder's instance records and, when nextActive is supplied, its
+///   entry in the configured folder list.
 ///
 /// The folder itself, `versions/`, profiles, worlds, mods, staging and cache
 /// directories are left untouched.
@@ -643,9 +643,10 @@ const GAME_FOLDER_SETTINGS_DIRECTORY: &str = ".voxelight-icon";
 pub async fn remove_game_folder_settings(
     state: Shared<'_>,
     path: String,
+    next_active: Option<String>,
 ) -> AppResult<Value> {
     let state = state.inner().clone();
-    tokio::task::spawn_blocking(move || remove_game_folder_settings_inner(&state, &path))
+    tokio::task::spawn_blocking(move || remove_game_folder_settings_inner(&state, &path, next_active.as_deref()))
         .await
         .map_err(|error| expected(format!("清理游戏文件夹设置失败：{error}")))?
         .map_err(expected)
@@ -654,23 +655,39 @@ pub async fn remove_game_folder_settings(
 fn remove_game_folder_settings_inner(
     state: &Arc<LauncherState>,
     path: &str,
+    next_active: Option<&str>,
 ) -> Result<Value, String> {
-    let snapshot = state.snapshot()?;
-    let folder = snapshot
-        .config
-        .game_folders
-        .iter()
-        .find(|folder| crate::models::same_game_folder_path(&folder.path, path))
-        .ok_or(crate::errors::GAME_FOLDER_NOT_FOUND)?;
-    let path = folder.path.clone();
-    let root = PathBuf::from(&path);
-    if !root.is_absolute() {
-        return Err(crate::errors::GAME_FOLDER_NOT_FOUND.into());
-    }
     let _guard = state
         .operation
         .try_lock()
         .map_err(|_| "已有安装或启动准备任务运行，请等待完成后清理游戏文件夹设置".to_owned())?;
+    let (root, instances) = state.update(|data| {
+        let config = &mut data.config;
+        let path = config.game_folders.iter()
+            .find(|folder| same_game_folder_path(&folder.path, path))
+            .ok_or(crate::errors::GAME_FOLDER_NOT_FOUND)?.path.clone();
+        let root = PathBuf::from(&path);
+        if !root.is_absolute() {
+            return Err(crate::errors::GAME_FOLDER_NOT_FOUND.into());
+        }
+        if let Some(next) = next_active {
+            config.game_folders.retain(|folder| !same_game_folder_path(&folder.path, &path));
+            let successor = config.game_folders.iter()
+                .find(|folder| same_game_folder_path(&folder.path, next))
+                .ok_or(crate::errors::GAME_FOLDER_NOT_FOUND)?;
+            if same_game_folder_path(&config.game_directory, &path) {
+                config.game_directory.clone_from(&successor.path);
+            }
+            config.normalize_game_folders();
+        }
+        let instances = data.instances.extract_if(.., |instance| {
+            !instance.game_folder.is_empty() && same_game_folder_path(&instance.game_folder, &path)
+        }).collect::<Vec<_>>();
+        for instance in &instances {
+            crate::instances::require_no_pending_restore(state, &instance.id)?;
+        }
+        Ok((root, instances))
+    })?;
 
     let mut deleted = Vec::new();
     let versions = root.join("versions");
@@ -691,9 +708,10 @@ fn remove_game_folder_settings_inner(
                 if !file.is_file() || file.file_type().is_symlink() {
                     continue;
                 }
-                std::fs::remove_file(&icon)
-                    .map_err(|error| format!("无法删除 {}：{error}", icon.display()))?;
-                deleted.push(icon.to_string_lossy().into_owned());
+                match std::fs::remove_file(&icon) {
+                    Ok(()) => deleted.push(icon.to_string_lossy().into_owned()),
+                    Err(error) => eprintln!("[voxelight/game-folders] could not remove {}: {error}", icon.display()),
+                }
             }
             // The directory is Voxelight's; remove it only once its known
             // files are gone and nothing the user put there remains.
@@ -701,15 +719,6 @@ fn remove_game_folder_settings_inner(
         }
     }
 
-    let instances = snapshot
-        .instances
-        .iter()
-        .filter(|instance| {
-            !instance.game_folder.is_empty()
-                && crate::models::same_game_folder_path(&instance.game_folder, &path)
-        })
-        .cloned()
-        .collect::<Vec<_>>();
     let icon_root = state.data_dir.join("instance-icons");
     for instance in &instances {
         let Some(icon) = instance.icon_path.as_deref() else {
@@ -725,18 +734,12 @@ fn remove_game_folder_settings_inner(
         if !metadata.is_file() || metadata.file_type().is_symlink() {
             continue;
         }
-        std::fs::remove_file(icon)
-            .map_err(|error| format!("无法删除 {}：{error}", icon.display()))?;
-        deleted.push(icon.to_string_lossy().into_owned());
+        match std::fs::remove_file(icon) {
+            Ok(()) => deleted.push(icon.to_string_lossy().into_owned()),
+            Err(error) => eprintln!("[voxelight/game-folders] could not remove {}: {error}", icon.display()),
+        }
     }
     let removed = instances.len();
-    state.update(|data| {
-        data.instances.retain(|instance| {
-            instance.game_folder.is_empty()
-                || !crate::models::same_game_folder_path(&instance.game_folder, &path)
-        });
-        Ok(())
-    })?;
     Ok(json!({ "deleted": deleted, "instances": removed }))
 }
 
@@ -933,20 +936,30 @@ pub(crate) fn write_instance_profile_at(
     loader: &str,
 ) -> Result<(), String> {
     let profile = instance_profile_value(root, name, game_version, installed_id, loader)?;
-    let path = safe_join(directory, &format!("{name}.json"))?;
     let bytes = serde_json::to_vec_pretty(&profile).map_err(|error| error.to_string())?;
+    write_instance_profile_bytes(state, root, directory, name, &bytes)
+}
+
+pub(crate) fn write_instance_profile_bytes(
+    state: &LauncherState,
+    root: &Path,
+    directory: &Path,
+    name: &str,
+    bytes: &[u8],
+) -> Result<(), String> {
+    let path = safe_join(directory, &format!("{name}.json"))?;
     let mut file = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(&path)
         .map_err(|error| format!("无法写入实例版本配置：{error}"))?;
     use std::io::Write;
-    file.write_all(&bytes)
+    file.write_all(bytes)
         .and_then(|()| file.sync_all())
         .map_err(|error| format!("无法写入实例版本配置：{error}"))?;
     drop(file);
     let ownership_path = safe_join(&safe_join(root, &format!("versions/{name}"))?, &format!("{name}.json"))?;
-    crate::instances::remember_owned_profile(state, &ownership_path, &bytes)?;
+    crate::instances::remember_owned_profile(state, &ownership_path, bytes)?;
     Ok(())
 }
 
@@ -975,17 +988,27 @@ pub(crate) fn write_instance_profile(    state: &LauncherState,
     )
 }
 
-/// Keep a version-folder instance's own profile in sync after a loader switch.
-/// The new loader files stay shared under `versions/<installed>/`; the named
-/// profile copy inherits the vanilla base and the new loader metadata, so the
-/// instance folder remains launchable as a standard instance. Returns the
-/// instance's effective version id (its folder name).
+#[cfg(test)]
 pub(crate) fn rewrite_version_folder_profile(
     state: &LauncherState,
     instance: &Instance,
     installed_id: &str,
     loader: &str,
 ) -> Result<String, String> {
+    rewrite_version_folder_profile_with(state, instance, installed_id, loader, |path, bytes| {
+        crate::instances::remember_owned_profile(state, path, bytes)?;
+        Ok(instance.version_id.clone())
+    })
+}
+
+/// The owner hash and registration must commit together after the live rename.
+pub(crate) fn rewrite_version_folder_profile_with<T>(
+    state: &LauncherState,
+    instance: &Instance,
+    installed_id: &str,
+    loader: &str,
+    commit: impl FnOnce(&Path, &[u8]) -> Result<T, String>,
+) -> Result<T, String> {
     let folder = instance.version_id.clone();
     validate_version_folder_name(&folder)?;
     let config = state.snapshot()?.config;
@@ -1000,8 +1023,20 @@ pub(crate) fn rewrite_version_folder_profile(
     if current["id"].as_str() != Some(folder.as_str()) {
         return Err("实例版本配置的 ID 与其文件夹不一致，已保留原文件".into());
     }
-    write_version_folder_profile_at(state, &root, &directory, &folder, &profile)?;
-    Ok(folder)
+    let bytes = serde_json::to_vec_pretty(&profile).map_err(|error| error.to_string())?;
+    replace_profile_bytes(&directory, &folder, &bytes)?;
+    commit(&path, &bytes).map_err(|error| {
+        let rollback = match std::fs::read(&path) {
+            Ok(live) if live == existing => Ok(()),
+            Ok(live) if live == bytes => replace_profile_bytes(&directory, &folder, &existing),
+            Ok(_) => Err(crate::errors::STORAGE_STATE_CHANGED.to_owned()),
+            Err(read) => Err(read.to_string()),
+        };
+        match rollback {
+            Ok(()) => error,
+            Err(reason) => format!("{}{reason}（{error}）", crate::errors::LOADER_ROLLBACK_FAILED_PREFIX),
+        }
+    })
 }
 
 /// Rewrite a version folder's profile inside a staging copy. No backup is
@@ -1160,15 +1195,19 @@ fn write_version_folder_profile_at(
     profile: &Value,
 ) -> Result<(), String> {
     let bytes = serde_json::to_vec_pretty(profile).map_err(|error| error.to_string())?;
+    replace_profile_bytes(directory, folder, &bytes)?;
+    let published = safe_join(&safe_join(root, &format!("versions/{folder}"))?, &format!("{folder}.json"))?;
+    crate::instances::remember_owned_profile(state, &published, &bytes)
+}
+
+fn replace_profile_bytes(directory: &Path, folder: &str, bytes: &[u8]) -> Result<(), String> {
     let path = safe_join(directory, &format!("{folder}.json"))?;
     let temporary = safe_join(directory, &format!(".{folder}.json-{}.tmp", uuid::Uuid::new_v4()))?;
-    std::fs::write(&temporary, &bytes).map_err(|error| format!("无法写入实例版本配置：{error}"))?;
+    std::fs::write(&temporary, bytes).map_err(|error| format!("无法写入实例版本配置：{error}"))?;
     if let Err(error) = std::fs::rename(&temporary, &path) {
         let _ = std::fs::remove_file(&temporary);
         return Err(format!("无法更新实例版本配置：{error}"));
     }
-    let published = safe_join(&safe_join(root, &format!("versions/{folder}"))?, &format!("{folder}.json"))?;
-    crate::instances::remember_owned_profile(state, &published, &bytes)?;
     Ok(())
 }
 
@@ -1567,6 +1606,7 @@ pub(crate) async fn copy_instance_inner(
     name: Option<&str>,
 ) -> Result<Instance, String> {
     let _guard = state.operation.lock().await;
+    crate::instances::require_no_pending_restore(state, instance_id)?;
     let data = state.snapshot()?;
     let source = data
         .instances
@@ -1716,7 +1756,7 @@ fn copy_version_folder(
     let files = crate::instances::collect_instance_files_controlled(&source_dir, None)?;
     let staging_parent = safe_join(root, ".voxelight-staging")?;
     let staging = safe_join(&staging_parent, &format!(".copy-{}", uuid::Uuid::new_v4()))?;
-    let mut staging = crate::instances::StagingDirectory::create(staging)?;
+    let mut staging = crate::instances::StagingDirectory::create_locked(staging)?;
     crate::instances::copy_into_owned_directory(&source_dir, staging.path(), &files)?;
     let profile_path = staging.path().join(format!("{}.json", source.version_id));
     let bytes = std::fs::read(&profile_path)
@@ -1750,12 +1790,10 @@ fn copy_version_folder(
             .map_err(|error| format!("无法整理复制实例的客户端文件：{error}"))?;
     }
     // A stale profile backup must not become part of a new copy.
-    if let Ok(entries) = std::fs::read_dir(staging.path()) {
-        for entry in entries.flatten() {
-            let file = entry.file_name().to_string_lossy().to_ascii_lowercase();
-            if file.contains(".json.backup-") {
-                let _ = std::fs::remove_file(entry.path());
-            }
+    for file in &files {
+        if profile_backup_token(&file.relative, &source.version_id).is_some() {
+            std::fs::remove_file(safe_join(staging.path(), &file.relative)?)
+                .map_err(|error| format!("无法整理复制实例的版本配置：{error}"))?;
         }
     }
     let mut expected: Vec<crate::instances::FileRecord> = files
@@ -1763,7 +1801,7 @@ fn copy_version_folder(
         .filter(|record| {
             !record.relative.eq_ignore_ascii_case(&format!("{}.json", source.version_id))
                 && !record.relative.eq_ignore_ascii_case(&format!("{}.jar", source.version_id))
-                && !record.relative.to_ascii_lowercase().contains(".json.backup-")
+                && profile_backup_token(&record.relative, &source.version_id).is_none()
         })
         .cloned()
         .collect();
@@ -2015,6 +2053,7 @@ fn remove_instance_inner(
         .operation
         .try_lock()
         .map_err(|_| "已有安装或启动准备任务运行，请等待完成后移除实例")?;
+    crate::instances::require_no_pending_restore(state, instance_id)?;
     state.games.require_instance_stopped(instance_id)?;
     state.update(|data| {
         let target = data
@@ -2179,6 +2218,7 @@ pub(crate) fn delete_instance_with_owner(
     let root = crate::processes::configured_game_root(Path::new(&config.game_directory))?;
     let root_identity = crate::processes::canonical_game_directory(&root)?;
     let profile_identity = crate::processes::canonical_game_directory(&state.data_dir)?;
+    crate::instances::require_no_pending_restore(state, instance_id)?;
     state.games.require_instance_stopped(instance_id)?;
     let directory = if instance.is_version_folder() {
         // Only the version folder itself is deleted: never the root's saves,
@@ -2272,35 +2312,14 @@ pub(crate) fn delete_instance_with_owner(
             }
         })?;
     }
-    state.update(|data| {
-        let deleted_parent = instance.derived_from.clone();
+    let save = || state.update(|data| {
         data.instances.retain(|item| item.id != instance_id);
-        // The parent this named instance hid becomes a normal version again
-        // once its last visible child is gone. Follow the deleted record's own
-        // `derivedFrom`; the reverse direction would never find it.
-        let Some(parent) = deleted_parent else {
-            return Ok(data.instances.clone());
-        };
-        let still_derived = data.instances.iter().any(|other| {
-            !other.hidden
-                && other.derived_from.as_deref() == Some(parent.as_str())
-                && crate::models::same_game_folder_path(&other.game_folder, &instance.game_folder)
-        });
-        if !still_derived {
-            if let Some(record) = data.instances.iter_mut().find(|other| {
-                other.is_version_folder()
-                    && other.version_id.eq_ignore_ascii_case(&parent)
-                    && crate::models::same_game_folder_path(
-                        &other.game_folder,
-                        &instance.game_folder,
-                    )
-            }) {
-                record.hidden = false;
-                record.derived_from = None;
-            }
+        if let Some(parent) = &instance.derived_from {
+            crate::instances::release_loader_parent(data, parent, &instance.game_folder);
         }
         Ok(data.instances.clone())
-    })
+    });
+    save().or_else(|_| save())
 }
 
 /// A stored display path is absolute; validate it the same way before using it
@@ -2693,15 +2712,14 @@ fn copy_shared_worlds(root: &Path, version_dir: &Path) -> Result<(), String> {
         if destination.exists() {
             continue;
         }
-        copy_world_atomically(&path, &target, &name)?;
+        copy_world_atomically(root, &path, &target, &name)?;
         copied += 1;
     }
     Ok(())
 }
 
-/// A crashed isolation world copy can leave a half-written directory. At the
-/// next start remove only `.voxelight-world-*` folders inside that version
-/// instance's own `saves`, never the shared root's saves or another folder.
+/// Old launchers staged copies in saves. A playable world can have the same
+/// name as a legacy stage, so keep any directory with world metadata.
 pub(crate) fn cleanup_stale_world_copies(state: &LauncherState) {
     let Ok(config) = state.snapshot().map(|data| data.config) else {
         return;
@@ -2720,7 +2738,7 @@ pub(crate) fn cleanup_stale_world_copies(state: &LauncherState) {
             let Ok(metadata) = std::fs::symlink_metadata(version.path()) else {
                 continue;
             };
-            if !metadata.is_dir() {
+            if !metadata.is_dir() || crate::instances::checked_absolute(&version.path()).is_err() {
                 continue;
             }
             let name = version.file_name();
@@ -2737,14 +2755,19 @@ pub(crate) fn cleanup_stale_world_copies(state: &LauncherState) {
                 continue;
             };
             for entry in copies.flatten() {
-                let file_name = entry.file_name().to_string_lossy().into_owned();
-                if !file_name.starts_with(".voxelight-world-") {
+                let name = entry.file_name();
+                let path = entry.path();
+                if crate::instances::stage_token(&name.to_string_lossy(), ".voxelight-world-").is_none()
+                    || crate::instances::checked_absolute(&path).is_err()
+                    || !path.is_dir()
+                    || !crate::instances::old_stage(&path)
+                {
                     continue;
                 }
-                if std::fs::symlink_metadata(entry.path())
-                    .is_ok_and(|metadata| metadata.is_dir())
-                {
-                    let _ = std::fs::remove_dir_all(entry.path());
+                if ["level.dat", "level.dat_old", "region", "playerdata"].iter().all(|name| {
+                    std::fs::symlink_metadata(path.join(name)).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+                }) {
+                    let _ = std::fs::remove_dir_all(path);
                 }
             }
         }
@@ -2771,6 +2794,11 @@ pub(crate) fn keep_profile_backup(
     let target = safe_join(&folder, &format!("{id}-{token}.json"))?;
     std::fs::copy(source, &target).map_err(|error| format!("无法备份版本配置：{error}"))?;
     Ok(target)
+}
+
+pub(crate) fn profile_backup_token<'a>(file: &'a str, profile: &str) -> Option<&'a str> {
+    let (base, token) = file.rsplit_once(".json.backup-")?;
+    (base == profile && token.len() == 36 && uuid::Uuid::parse_str(token).is_ok()).then_some(token)
 }
 
 /// Older versions wrote `<name>.json.backup-<uuid>` beside the live profile
@@ -2802,15 +2830,14 @@ pub(crate) fn cleanup_stale_profile_backups(state: &LauncherState) {
             let Ok(files) = std::fs::read_dir(version.path()) else {
                 continue;
             };
+            let profile = version.file_name().to_string_lossy().into_owned();
             for file in files.flatten() {
                 let name = file.file_name().to_string_lossy().into_owned();
-                let Some((profile, token)) = name.split_once(".json.backup-") else {
+                let Some(token) = profile_backup_token(&name, &profile) else {
                     continue;
                 };
-                if uuid::Uuid::parse_str(token).is_ok()
-                    && std::fs::symlink_metadata(file.path())
-                        .is_ok_and(|metadata| metadata.is_file())
-                    && keep_profile_backup(&state.data_dir, profile, token, &file.path()).is_ok()
+                if std::fs::symlink_metadata(file.path()).is_ok_and(|metadata| metadata.is_file())
+                    && keep_profile_backup(&state.data_dir, &profile, token, &file.path()).is_ok()
                 {
                     let _ = std::fs::remove_file(file.path());
                 }
@@ -2822,18 +2849,14 @@ pub(crate) fn cleanup_stale_profile_backups(state: &LauncherState) {
 /// Copy one world into `target` under `name`. The copy is built under a
 /// temporary name and renamed only when complete, so a failure never leaves a
 /// half world that a later retry would treat as already copied.
-fn copy_world_atomically(source: &Path, target: &Path, name: &std::ffi::OsStr) -> Result<(), String> {
-    let temporary = target.join(format!(".voxelight-world-{}", uuid::Uuid::new_v4()));
-    let result = (|| -> Result<(), String> {
-        let files = crate::instances::collect_files(source)?;
-        crate::instances::copy_snapshot(source, &temporary, &files)?;
-        std::fs::rename(&temporary, target.join(name))
-            .map_err(|error| format!("无法提交存档 {}：{error}", name.to_string_lossy()))
-    })();
-    if result.is_err() {
-        let _ = std::fs::remove_dir_all(&temporary);
-    }
-    result
+fn copy_world_atomically(root: &Path, source: &Path, target: &Path, name: &std::ffi::OsStr) -> Result<(), String> {
+    let files = crate::instances::collect_files(source)?;
+    let stage = crate::modpacks::pack_staging_directory(root)?;
+    let temporary = stage.path().join("world");
+    crate::instances::copy_snapshot(source, &temporary, &files)?;
+    std::fs::create_dir_all(target).map_err(|error| format!("无法创建实例存档目录：{error}"))?;
+    crate::instances::rename_owned_directory(&temporary, &target.join(name))
+        .map_err(|error| format!("无法提交存档 {}：{error}", name.to_string_lossy()))
 }
 
 #[tauri::command]
@@ -3203,6 +3226,13 @@ fn registered_folder(
         return crate::instances::checked_absolute(&safe_join(&state.data_dir, "logs")?);
     }
     let data = state.snapshot()?;
+    if kind == "gameLogs" {
+        let version = version_id.ok_or("未指定版本")?;
+        let instance = minecraft::target_instance(&data, version, instance_id)?;
+        let directory = minecraft::game_directory(&data.config, version, instance)?;
+        let logs = safe_join(&directory, "logs")?;
+        return Ok(if logs.is_dir() { logs } else { directory });
+    }
     if kind == "instance" {
         let id = instance_id.ok_or("未指定实例")?;
         validate_id(id)?;
@@ -3234,7 +3264,7 @@ pub fn open_folder(
     let folder_error = |detail: String| crate::errors::AppError::new("storage.folderUnavailable").with_detail(detail);
     let directory = registered_folder(&state, &kind, version_id.as_deref(), instance_id.as_deref()).map_err(folder_error)?;
     // Looking up a stale registered instance should not create its directory.
-    if kind != "instance" {
+    if !matches!(kind.as_str(), "instance" | "gameLogs") {
         std::fs::create_dir_all(&directory).map_err(|error| folder_error(error.to_string()))?;
     }
     if !directory.is_dir() { return Err(folder_error("实例目录不存在".into())); }
@@ -4795,7 +4825,7 @@ mod scoped_settings_save_tests {
             })
             .unwrap();
 
-        let result = remove_game_folder_settings_inner(&state, &root.to_string_lossy()).unwrap();
+        let result = remove_game_folder_settings_inner(&state, &root.to_string_lossy(), None).unwrap();
         assert!(result["instances"].as_u64().unwrap_or(0) >= 1);
         let deleted = result["deleted"].as_array().unwrap();
         assert!(deleted.iter().any(|path| path.as_str().unwrap().ends_with("icon.png")));
@@ -4806,10 +4836,12 @@ mod scoped_settings_save_tests {
         assert!(!custom.exists());
         assert!(other_custom.is_file(), "another folder's icon is untouched");
         let snapshot = state.snapshot().unwrap();
+        assert_eq!(snapshot.config.game_folders.len(), 2);
+        assert_eq!(snapshot.config.game_directory, root_path);
         assert!(snapshot.instances.iter().all(|instance| instance.id != open_instance.id));
         assert!(snapshot.instances.iter().any(|instance| instance.id == second_instance.id));
         let error = crate::errors::expected(
-            remove_game_folder_settings_inner(&state, r"Z:\not-configured").unwrap_err(),
+            remove_game_folder_settings_inner(&state, r"Z:\not-configured", None).unwrap_err(),
         );
         assert_eq!(error.code, "gameFolder.notFound");
     }
@@ -4927,6 +4959,188 @@ mod scoped_settings_save_tests {
     }
 
     #[test]
+    fn game_logs_open_the_selected_game_directory_when_logs_are_missing() {
+        let (_holder, _, state) = version_fixture();
+        crate::instances::sync_version_instances(&state).unwrap();
+        let data = state.snapshot().unwrap();
+        let record = &data.instances[0];
+        let directory = minecraft::game_directory(&data.config, &record.version_id, Some(record)).unwrap();
+        let resolve = || registered_folder(&state, "gameLogs", Some(&record.version_id), Some(&record.id)).unwrap();
+        assert_eq!(resolve(), directory);
+        assert!(!directory.join("logs").exists());
+        std::fs::create_dir(directory.join("logs")).unwrap();
+        assert_eq!(resolve(), directory.join("logs"));
+        assert_eq!(registered_folder(&state, "gameLogs", Some(&record.version_id), None).unwrap(), resolve());
+        assert_ne!(resolve(), registered_folder(&state, "logs", None, None).unwrap());
+        assert!(registered_folder(&state, "gameLogs", Some("other"), Some(&record.id)).is_err());
+        assert!(registered_folder(&state, "gameLogs", Some(&record.version_id), Some("unknown")).is_err());
+    }
+
+    #[test]
+    fn removing_the_active_folder_commits_its_successor_with_the_records() {
+        let (holder, root, state) = version_fixture();
+        let path = root.to_string_lossy();
+        let next = holder.path().join("second-game").to_string_lossy().into_owned();
+        state.update(|data| {
+            data.config.game_folders.clear();
+            data.config.normalize_game_folders();
+            data.config.game_folders.push(GameFolder {
+                path: next.clone(), label: "Second".into(), active: false,
+            });
+            Ok(())
+        }).unwrap();
+        crate::instances::sync_version_instances(&state).unwrap();
+        for invalid in [path.as_ref(), "unknown"] {
+            assert_eq!(
+                remove_game_folder_settings_inner(&state, &path, Some(invalid)).unwrap_err(),
+                crate::errors::GAME_FOLDER_NOT_FOUND,
+            );
+            assert_eq!(state.snapshot().unwrap().instances.len(), 1);
+        }
+        let result = remove_game_folder_settings_inner(&state, &path, Some(&next)).unwrap();
+        assert_eq!(result, json!({ "deleted": [], "instances": 1 }));
+        let saved: Persisted = serde_json::from_slice(&std::fs::read(state.data_dir.join("state.json")).unwrap()).unwrap();
+        assert_eq!(saved.config.game_directory, next);
+        assert_eq!(saved.config.game_folders.len(), 1);
+        assert!(saved.config.game_folders[0].active);
+        assert!(saved.instances.is_empty());
+    }
+
+    #[test]
+    fn inactive_folder_removal_respects_pending_recovery_and_keeps_the_active_folder() {
+        let (holder, root, state) = version_fixture();
+        let active = holder.path().join("active-game").to_string_lossy().into_owned();
+        let other = holder.path().join("other-game").to_string_lossy().into_owned();
+        state.update(|data| {
+            data.config.game_folders.clear();
+            data.config.normalize_game_folders();
+            data.config.game_folders.push(GameFolder {
+                path: other.clone(), label: String::new(), active: false,
+            });
+            data.config.game_directory = active.clone();
+            data.config.normalize_game_folders();
+            Ok(())
+        }).unwrap();
+        crate::instances::sync_version_instances(&state).unwrap();
+        let entry = &state.snapshot().unwrap().instances[0];
+        let journals = state.data_dir.join("instance-conversions");
+        std::fs::create_dir_all(&journals).unwrap();
+        let journal = journals.join(format!("{}.json", entry.id));
+        std::fs::write(&journal, b"incomplete").unwrap();
+        let remove = || remove_game_folder_settings_inner(&state, &root.to_string_lossy(), Some(&other));
+        assert!(remove().is_err());
+        assert_eq!(state.snapshot().unwrap().config.game_folders.len(), 3);
+        std::fs::remove_file(&journal).unwrap();
+        assert_eq!(remove().unwrap()["instances"], 1);
+        let config = state.snapshot().unwrap().config;
+        assert_eq!(config.game_directory, active);
+        assert_eq!(config.game_folders.len(), 2);
+    }
+
+    #[test]
+    fn failed_folder_removal_preserves_icons_and_registration() {
+        let (_holder, root, state) = version_fixture();
+        crate::instances::sync_version_instances(&state).unwrap();
+        let icons = root.join("versions/1.21.1").join(GAME_FOLDER_SETTINGS_DIRECTORY);
+        std::fs::create_dir(&icons).unwrap();
+        std::fs::write(icons.join("icon.png"), b"icon").unwrap();
+        std::fs::write(state.data_dir.join("state.json"), b"changed").unwrap();
+        assert!(remove_game_folder_settings_inner(&state, &root.to_string_lossy(), None).is_err());
+        assert!(icons.join("icon.png").exists());
+        assert_eq!(state.snapshot().unwrap().instances.len(), 1);
+    }
+
+    #[test]
+    fn incomplete_root_scan_cannot_expire_version_settings() {
+        let (_holder, root, state) = version_fixture();
+        crate::instances::sync_version_instances(&state).unwrap();
+        let old = (chrono::Utc::now() - chrono::Duration::days(31)).to_rfc3339();
+        state.update(|data| {
+            data.instances[0].folder_missing_since = Some(old.clone());
+            Ok(())
+        }).unwrap();
+        std::fs::rename(root.join("versions"), root.join("offline")).unwrap();
+        std::fs::write(root.join("versions"), b"unreadable as directory").unwrap();
+        crate::instances::sync_version_instances(&state).unwrap();
+        assert_eq!(state.snapshot().unwrap().instances[0].folder_missing_since, Some(old));
+        std::fs::remove_file(root.join("versions")).unwrap();
+        std::fs::rename(root.join("offline"), root.join("versions")).unwrap();
+        crate::instances::sync_version_instances(&state).unwrap();
+        assert_eq!(state.snapshot().unwrap().instances[0].folder_missing_since, None);
+    }
+
+    #[test]
+    fn unlisted_game_folder_keeps_settings_without_aging_or_listing() {
+        let (holder, root, state) = version_fixture();
+        crate::instances::sync_version_instances(&state).unwrap();
+        let other = holder.path().join("other");
+        std::fs::create_dir_all(other.join("versions")).unwrap();
+        state.update(|data| {
+            assert!(crate::models::same_game_folder_path(&data.instances[0].game_folder, &root.to_string_lossy()));
+            data.config.game_folders.clear();
+            data.config.game_directory = other.to_string_lossy().into_owned();
+            data.config.normalize_game_folders();
+            Ok(())
+        }).unwrap();
+        crate::instances::sync_version_instances(&state).unwrap();
+        let snapshot = state.snapshot().unwrap();
+        assert_eq!(snapshot.instances[0].folder_missing_since, None);
+        assert!(crate::instances::visible_instances(&snapshot).is_empty());
+        state.update(|data| {
+            data.instances[0].folder_missing_since = Some((chrono::Utc::now() - chrono::Duration::days(31)).to_rfc3339());
+            Ok(())
+        }).unwrap();
+        crate::instances::sync_version_instances(&state).unwrap();
+        assert_eq!(state.snapshot().unwrap().instances.len(), 1);
+    }
+
+    #[test]
+    fn a_folder_added_during_a_scan_is_scanned_before_the_list_is_saved() {
+        let (holder, root, state) = version_fixture();
+        let other = holder.path().join("other");
+        write_test_version(&other, "Added", false, json!({"id":"Added", "inheritsFrom":"1.21.1"}));
+        let mut scans = 0;
+        let report = crate::instances::sync_version_instances_using(&state, || {
+            scans += 1;
+            if scans == 1 {
+                state.update(|data| {
+                    let mut folder = data.config.game_folders[0].clone();
+                    folder.path = other.to_string_lossy().into_owned();
+                    data.config.game_folders.push(folder);
+                    Ok(())
+                }).unwrap();
+            }
+        }).unwrap();
+        assert_eq!(scans, 2);
+        assert!(!report.active_versions.is_empty(), "the active folder {} is still listed", root.display());
+        let names: Vec<_> = state.snapshot().unwrap().instances.into_iter().map(|item| item.version_id).collect();
+        assert!(names.contains(&"1.21.1".to_owned()) && names.contains(&"Added".to_owned()), "{names:?}");
+    }
+
+    #[test]
+    fn scan_releases_the_parent_after_deletion_failed_to_save() {
+        let (_holder, root, state) = version_fixture();
+        write_test_version(&root, "Child", false, json!({"id":"Child", "inheritsFrom":"1.21.1"}));
+        crate::instances::sync_version_instances(&state).unwrap();
+        let child = state.update(|data| {
+            let child = data.instances.iter_mut().find(|item| item.version_id == "Child").unwrap();
+            child.derived_from = Some("1.21.1".into());
+            Ok(child.id.clone())
+        }).unwrap();
+        crate::instances::sync_version_instances(&state).unwrap();
+        let file = state.data_dir.join("state.json");
+        let original = std::fs::read(&file).unwrap();
+        std::fs::write(&file, b"changed").unwrap();
+        assert!(delete_instance_inner(&state, &child, true, true).is_err());
+        assert!(!root.join("versions/Child").exists());
+        std::fs::write(file, original).unwrap();
+        crate::instances::sync_version_instances(&state).unwrap();
+        let snapshot = state.snapshot().unwrap();
+        assert!(snapshot.instances.iter().any(|record| record.version_id == "1.21.1" && !record.hidden));
+        assert!(snapshot.instances.iter().any(|record| record.id == child && record.folder_missing_since.is_some()));
+    }
+
+    #[test]
     fn hidden_instances_and_missing_folders_leave_the_list_but_keep_settings() {
         let (_holder, root, state) = version_fixture();
         write_test_version(&root, "1.20.1", true, json!({
@@ -5022,6 +5236,31 @@ mod scoped_settings_save_tests {
             &state.snapshot().unwrap(),
             &root.join("versions/Fabric Pack/Fabric Pack.json")
         ));
+    }
+
+    #[test]
+    fn version_copy_preserves_unrelated_profile_backups() {
+        let (_holder, root, state) = version_fixture();
+        crate::instances::sync_version_instances(&state).unwrap();
+        let source = state.snapshot().unwrap().instances.into_iter().find(|record| record.version_id == "1.21.1").unwrap();
+        let original = root.join("versions/1.21.1");
+        let token = uuid::Uuid::new_v4();
+        let old = format!("1.21.1.json.backup-{token}");
+        let keep = ["1.21.1.json.backup-manual".to_string(), format!("other.json.backup-{token}")];
+        std::fs::write(original.join(&old), b"old").unwrap();
+        for file in &keep {
+            std::fs::write(original.join(file), b"user data").unwrap();
+        }
+        copy_version_folder(&state, &source, &root, "Copy").unwrap();
+        let copy = root.join("versions/Copy");
+        assert!(!copy.join(old).exists());
+        for file in &keep {
+            assert_eq!(std::fs::read(copy.join(file)).unwrap(), b"user data");
+        }
+        cleanup_stale_profile_backups(&state);
+        for file in &keep {
+            assert_eq!(std::fs::read(original.join(file)).unwrap(), b"user data");
+        }
     }
 
     #[test]
@@ -5170,9 +5409,11 @@ mod scoped_settings_save_tests {
         std::fs::create_dir_all(target.join("Occupied")).unwrap();
         std::fs::write(target.join("Occupied/keep.txt"), b"existing world").unwrap();
         let error =
-            copy_world_atomically(&root.join("saves/World"), &target, std::ffi::OsStr::new("Occupied"))
+            copy_world_atomically(&root, &root.join("saves/World"), &target, std::ffi::OsStr::new("Occupied"))
                 .unwrap_err();
         assert!(error.contains("无法提交存档"), "{error}");
+        let stages = std::fs::read_dir(root.join(crate::modpacks::PACK_STAGING_DIRECTORY)).unwrap();
+        assert_eq!(stages.count(), 0);
         let leftovers: Vec<_> = std::fs::read_dir(&target)
             .unwrap()
             .flatten()
@@ -5705,6 +5946,20 @@ mod scoped_settings_save_tests {
             .unwrap();
         assert!(missing.folder_missing_since.is_some());
         assert!(root.join("versions/orphan").is_dir(), "the folder itself is kept");
+        state.update(|data| {
+            let record = data.instances.iter_mut().find(|record| record.id == missing.id).unwrap();
+            record.folder_missing_since = Some((chrono::Utc::now() - chrono::Duration::days(31)).to_rfc3339());
+            Ok(())
+        }).unwrap();
+        crate::instances::sync_version_instances(&state).unwrap();
+        let saved = state.snapshot().unwrap();
+        let record = saved.instances.iter().find(|record| record.id == missing.id).unwrap();
+        assert_eq!(record.folder_missing_since.as_deref(), Some(""), "the folder still exists");
+        std::fs::remove_dir_all(root.join("versions/orphan")).unwrap();
+        crate::instances::sync_version_instances(&state).unwrap();
+        let saved = state.snapshot().unwrap();
+        let record = saved.instances.iter().find(|record| record.id == missing.id).unwrap();
+        assert!(chrono::DateTime::parse_from_rfc3339(record.folder_missing_since.as_deref().unwrap()).is_ok());
     }
 
     #[test]
@@ -6438,14 +6693,41 @@ mod scoped_settings_save_tests {
     }
 
     #[test]
+    fn world_copy_sweep_keeps_real_worlds_and_recent_or_malformed_legacy_names() {
+        let (_holder, root, state) = version_fixture();
+        let version = root.join("versions/1.21.1");
+        let saves = version.join("saves");
+        let world = ".voxelight-world-survival";
+        std::fs::create_dir_all(root.join("saves").join(world)).unwrap();
+        std::fs::write(root.join("saves").join(world).join("level.dat"), b"world").unwrap();
+        copy_shared_worlds(&root, &version).unwrap();
+        let legacy = || saves.join(format!(".voxelight-world-{}", uuid::Uuid::new_v4()));
+        let playable = legacy();
+        let recent = legacy();
+        let malformed = saves.join(format!(".voxelight-world-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&playable).unwrap();
+        std::fs::write(playable.join("level.dat"), b"playable").unwrap();
+        std::fs::create_dir_all(&recent).unwrap();
+        std::fs::create_dir_all(&malformed).unwrap();
+        for path in [&saves.join(world), &playable, &malformed] {
+            crate::instances::make_directory_old(path);
+        }
+        cleanup_stale_world_copies(&state);
+        assert_eq!(std::fs::read(saves.join(world).join("level.dat")).unwrap(), b"world");
+        assert_eq!(std::fs::read(playable.join("level.dat")).unwrap(), b"playable");
+        assert!(recent.is_dir() && malformed.is_dir());
+    }
+
+    #[test]
     fn low_world_copy_leftovers_are_cleaned_only_inside_their_version_folder() {
         let (_holder, root, state) = version_fixture();
-        let own = root.join("versions/1.21.1/saves/.voxelight-world-crashed");
+        let own = root.join("versions/1.21.1/saves").join(format!(".voxelight-world-{}", uuid::Uuid::new_v4()));
         let shared = root.join("saves/.voxelight-world-shared");
         let unrelated = root.join("versions/1.21.1/.voxelight-world-kept");
         for path in [&own, &shared, &unrelated] {
             std::fs::create_dir_all(path).unwrap();
         }
+        crate::instances::make_directory_old(&own);
         let profile_backup = root.join("versions/1.21.1/1.21.1.json.backup-00000000-0000-4000-8000-000000000000");
         let not_ours = root.join("versions/1.21.1/notes.json.backup-user");
         std::fs::write(&profile_backup, b"old profile copy").unwrap();
