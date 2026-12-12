@@ -130,6 +130,12 @@ pub(crate) fn origin(url: &reqwest::Url) -> String {
     url.origin().ascii_serialization()
 }
 
+/// Keeps the wait a refused answer asks for. Its message carries only the
+/// status, and the wait holds for every request to that server.
+fn keep_wait(requested: &reqwest::Url, response: &reqwest::Response) {
+    crate::request_pacing::HttpFailure::from_response(response).record(&origin(requested), Duration::ZERO);
+}
+
 /// The record of a part received from the start: `done` bytes in place.
 #[derive(Serialize, Deserialize, Debug, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -1264,7 +1270,10 @@ pub(crate) async fn transfer<H: Hooks>(
             }
             return Err(message);
         }
-        Reply::Fail(message) => return Err(message),
+        Reply::Fail(message) => {
+            keep_wait(requested, &response);
+            return Err(message);
+        }
     };
     let part = slot.as_mut().ok_or("下载分片不可用")?;
     if offset > 0 || part.done() > 0 {
@@ -1568,7 +1577,10 @@ async fn continue_rest<H: Hooks>(
             part.restart(Validator::default()).map_err(io)?;
             return Err(message);
         }
-        Reply::Fail(message) => return Err(message),
+        Reply::Fail(message) => {
+            keep_wait(requested, &response);
+            return Err(message);
+        }
     };
     let mut chunks = response.bytes_stream();
     while let Some(chunk) = within_stall(hooks, futures_util::StreamExt::next(&mut chunks)).await? {
@@ -1694,7 +1706,10 @@ impl Fetcher<'_, '_, '_> {
         match classify_range(response.status().as_u16(), content_range.as_deref(), from, to - 1, self.size) {
             Reply::Continue => {}
             // A failed request (a 5xx, a 429) says nothing about ranges.
-            Reply::Fail(message) => return Err(message),
+            Reply::Fail(message) => {
+                keep_wait(self.requested, &response);
+                return Err(message);
+            }
             Reply::Restart | Reply::Discard(_) => return refuse(RANGE_MISMATCH),
         }
         if response.content_length().is_some_and(|length| length != to - from) {

@@ -132,10 +132,18 @@ fn read_cached_manifests_sync(data_dir: &Path, source: &str) -> Vec<Value> {
         // Legacy caches have unknown origin and cannot establish an official hash chain.
         files.push("official-version-manifest.json");
     }
-    files
-        .into_iter()
-        .filter_map(|file| read_manifest_cache_sync(data_dir, file))
-        .collect()
+    let mut publisher = None;
+    let mut manifests = Vec::new();
+    for file in files {
+        if let Some(value) = read_manifest_cache_sync(data_dir, file) {
+            if file == manifest_cache_file(false) {
+                publisher = Some(manifests.len());
+            }
+            manifests.push(value);
+        }
+    }
+    prefer_cached_publisher(&mut manifests, publisher);
+    manifests
 }
 
 /// Official Minecraft ids already known from the local manifest cache. Used to
@@ -152,6 +160,20 @@ pub(crate) fn cached_official_version_ids(
         .filter_map(|version| version["id"].as_str())
         .map(str::to_owned)
         .collect()
+}
+
+fn check_publisher_digest(pinned: &mut Option<String>, mirror: bool, digest: &str) -> Result<(), String> {
+    if pinned.as_ref().is_some_and(|hash| !hash.eq_ignore_ascii_case(digest)) {
+        return Err("SHA-1 或文件大小校验失败".into());
+    }
+    if !mirror {
+        *pinned = Some(digest.to_owned());
+    }
+    Ok(())
+}
+
+fn manifest_digest<'a>(manifest: &'a Value, id: &str) -> Option<&'a str> {
+    manifest_version(manifest, id).ok()?["sha1"].as_str().filter(|hash| valid_sha1(hash))
 }
 
 fn verify_bytes_against_manifests(bytes: &[u8], id: &str, manifests: &[Value]) -> Option<Value> {
@@ -457,12 +479,19 @@ async fn fetch_bytes_once_with_origin(
     trusted_url(url)?;
     let request_url = reqwest::Url::parse(&resolve_request_url(url, resolver)?)
         .map_err(|_| "下载地址格式错误")?;
+    let origin = crate::parts::origin(&request_url);
+    if let Some(http) = crate::request_pacing::cooldown(&origin) {
+        return Err(TransferError::Http(http).to_string());
+    }
     let response = client
         .get(request_url.clone())
         .send()
         .await
-        .map_err(|e| format!("元数据请求失败：{e}"))?
-        .error_for_status()
+        .map_err(|e| format!("元数据请求失败：{e}"))?;
+    if matches!(response.status().as_u16(), 429 | 503) {
+        crate::request_pacing::HttpFailure::from_response(&response).record(&origin, Duration::from_millis(500));
+    }
+    let response = response.error_for_status()
         .map_err(|e| format!("下载服务返回错误：{e}"))?;
     if same_origin && (!response.status().is_success() || response.url().origin() != request_url.origin()) {
         return Err("官方安装器校验请求离开发布方源站".into());
@@ -553,15 +582,32 @@ fn record_loader_mirror_fallback(data_dir: &Path, stage: LoaderMirrorStage) {
     }
 }
 
-/// BMCLAPI is a transport mirror, not an independent Mojang endorsement. In particular,
-/// hashes supplied by a mirrored manifest inherit that manifest's trust chain.
+// The outer error stops iteration. Only a candidate failure may try another origin.
+async fn fetch_metadata_candidate(
+    client: &reqwest::Client,
+    url: &str,
+    limit: usize,
+    resolver: &(dyn Fn(&str) -> String + Sync),
+    control: Option<&crate::downloads::DownloadControl>,
+) -> Result<Result<Vec<u8>, String>, String> {
+    if let Some(control) = control {
+        control.checkpoint().await?;
+    }
+    let result = crate::download_io::cancellable(control, fetch_bytes_once(client, url, limit, resolver)).await?;
+    if let Some(control) = control {
+        control.checkpoint().await?;
+    }
+    Ok(result)
+}
+
 async fn fetch_bytes_candidates_prefer_resolved<T>(
     client: &reqwest::Client,
     url: &str,
     limit: usize,
     source: &str,
     resolver: &(dyn Fn(&str) -> String + Sync),
-    validate: impl Fn(&[u8]) -> Result<T, String>,
+    control: Option<&crate::downloads::DownloadControl>,
+    mut validate: impl FnMut(&[u8], &UrlCandidate) -> Result<T, String>,
     should_return: impl Fn(&T, &UrlCandidate) -> bool,
     fallback_log: Option<(&Path, LoaderMirrorStage)>,
 ) -> Result<(Vec<u8>, T, UrlCandidate), String> {
@@ -572,8 +618,8 @@ async fn fetch_bytes_candidates_prefer_resolved<T>(
     let mut provisional = None;
     let mut errors = Vec::new();
     for candidate in candidates {
-        match fetch_bytes_once(client, &candidate.url, limit, resolver).await {
-            Ok(bytes) => match validate(&bytes) {
+        match fetch_metadata_candidate(client, &candidate.url, limit, resolver, control).await? {
+            Ok(bytes) => match validate(&bytes, &candidate) {
                 Ok(value) if should_return(&value, &candidate) => return Ok((bytes, value, candidate)),
                 Ok(value) => { provisional = Some((bytes, value, candidate)); continue; }
                 Err(error) => errors.push(format!("{}：{error}", candidate.url)),
@@ -595,9 +641,10 @@ async fn fetch_bytes_candidates_resolved<T>(
     limit: usize,
     source: &str,
     resolver: &(dyn Fn(&str) -> String + Sync),
+    control: Option<&crate::downloads::DownloadControl>,
     validate: impl Fn(&[u8]) -> Result<T, String>,
 ) -> Result<(Vec<u8>, T, UrlCandidate), String> {
-    fetch_bytes_candidates_prefer_resolved(client, url, limit, source, resolver, validate, |_, _| true, None).await
+    fetch_bytes_candidates_prefer_resolved(client, url, limit, source, resolver, control, |bytes, _| validate(bytes), |_, _| true, None).await
 }
 
 async fn fetch_loader_versions_resolved<T>(
@@ -609,7 +656,7 @@ async fn fetch_loader_versions_resolved<T>(
     fallback_data_dir: Option<&Path>,
     validate: impl Fn(&[u8]) -> Result<Vec<T>, String>,
 ) -> Result<(Vec<u8>, Vec<T>, UrlCandidate), String> {
-    fetch_bytes_candidates_prefer_resolved(client, url, limit, source, resolver, validate, |versions, candidate| {
+    fetch_bytes_candidates_prefer_resolved(client, url, limit, source, resolver, None, |bytes, _| validate(bytes), |versions, candidate| {
         !candidate.mirror || !versions.is_empty()
     }, fallback_data_dir.map(|dir| (dir, LoaderMirrorStage::Metadata))).await
 }
@@ -633,21 +680,9 @@ pub(crate) async fn fetch_loader_artifact_bytes<T>(
     validate: impl Fn(&[u8]) -> Result<T, String>,
 ) -> Result<(Vec<u8>, T), String> {
     fetch_bytes_candidates_prefer_resolved(
-        state.client()?, url, limit, source, &identity_url, validate, |_, _| true,
+        state.client()?, url, limit, source, &identity_url, Some(&state.control), |bytes, _| validate(bytes), |_, _| true,
         Some((&state.data_dir, LoaderMirrorStage::Artifact)),
     ).await.map(|(bytes, value, _)| (bytes, value))
-}
-
-pub(crate) async fn fetch_bytes_candidates<T>(
-    client: &reqwest::Client,
-    url: &str,
-    limit: usize,
-    source: &str,
-    validate: impl Fn(&[u8]) -> Result<T, String>,
-) -> Result<(Vec<u8>, T), String> {
-    fetch_bytes_candidates_resolved(client, url, limit, source, &identity_url, validate)
-        .await
-        .map(|(bytes, value, _)| (bytes, value))
 }
 
 pub(crate) fn parse_json(bytes: &[u8]) -> Result<Value, String> {
@@ -722,7 +757,28 @@ async fn cache_manifest(state: &LauncherState, bytes: &[u8], mirror: bool) {
     }
 }
 
+// Older caches can contain two different hashes for the same version.
+fn prefer_cached_publisher(manifests: &mut [Value], publisher: Option<usize>) {
+    let Some(index) = publisher else { return };
+    let (before, rest) = manifests.split_at_mut(index);
+    let (official, after) = rest.split_first_mut().unwrap();
+    let hashes: HashMap<_, _> = official["versions"].as_array().into_iter().flatten()
+        .filter_map(|entry| Some((entry["id"].as_str()?, entry["sha1"].as_str()?))).collect();
+    for manifest in before.iter_mut().chain(after) {
+        if let Some(entries) = manifest.get_mut("versions").and_then(Value::as_array_mut) {
+            entries.retain(|entry| {
+                let Some(hash) = entry["id"].as_str().and_then(|id| hashes.get(id)) else { return true };
+                entry["sha1"].as_str().is_some_and(|sha| hash.eq_ignore_ascii_case(sha))
+            });
+        }
+    }
+}
+
 async fn read_cached_manifests(state: &LauncherState, source: &str) -> Result<Vec<Value>, String> {
+    read_cached_manifests_with_origin(state, source).await.map(|(manifests, _)| manifests)
+}
+
+async fn read_cached_manifests_with_origin(state: &LauncherState, source: &str) -> Result<(Vec<Value>, Option<usize>), String> {
     let mut files = download_url_candidates(MANIFEST_URL, source)?
         .into_iter()
         .map(|candidate| manifest_cache_file(candidate.mirror))
@@ -732,12 +788,17 @@ async fn read_cached_manifests(state: &LauncherState, source: &str) -> Result<Ve
         files.push("official-version-manifest.json");
     }
     let mut manifests = Vec::new();
+    let mut publisher = None;
     for file in files {
         if let Some(value) = read_manifest_cache(state, file).await {
+            if file == manifest_cache_file(false) {
+                publisher = Some(manifests.len());
+            }
             manifests.push(value);
         }
     }
-    Ok(manifests)
+    prefer_cached_publisher(&mut manifests, publisher);
+    Ok((manifests, publisher))
 }
 
 async fn manifest_with_resolver(
@@ -751,6 +812,7 @@ async fn manifest_with_resolver(
         16 * 1024 * 1024,
         source,
         resolver,
+        None,
         |bytes| {
             let value = parse_json(bytes)?;
             validate_manifest(&value)?;
@@ -1225,6 +1287,7 @@ async fn is_official_id_in_allowed_manifests(
     id: &str,
     source: &str,
     resolver: &(dyn Fn(&str) -> String + Sync),
+    control: Option<&crate::downloads::DownloadControl>,
     prefetched: &mut Option<Vec<(bool, Vec<u8>, Value)>>,
 ) -> Result<bool, String> {
     let cached = read_cached_manifests(state, source).await?;
@@ -1241,17 +1304,17 @@ async fn is_official_id_in_allowed_manifests(
         let mut fetched = Vec::new();
         for candidate in download_url_candidates(MANIFEST_URL, source)? {
             let Ok(bytes) =
-                fetch_bytes_once(state.client()?, &candidate.url, 16 * 1024 * 1024, resolver).await
+                fetch_metadata_candidate(state.client()?, &candidate.url, 16 * 1024 * 1024, resolver, control).await?
             else {
                 continue;
             };
-            let Ok(manifest) = parse_json(&bytes).and_then(|value| {
-                validate_manifest(&value)?;
-                Ok(value)
-            }) else {
+            let Ok(manifest) = parse_json(&bytes) else { continue };
+            let valid = validate_manifest(&manifest).is_ok();
+            if !valid && candidate.mirror {
                 continue;
-            };
-            let listed = manifest_version(&manifest, id).is_ok();
+            }
+            // Keep publisher hashes for the terminal parent even if another entry is malformed.
+            let listed = valid && manifest_version(&manifest, id).is_ok();
             fetched.push((candidate.mirror, bytes, manifest));
             if listed {
                 break;
@@ -1261,7 +1324,7 @@ async fn is_official_id_in_allowed_manifests(
     }
     Ok(prefetched.as_deref().is_some_and(|list| {
         list.iter()
-            .any(|(_, _, manifest)| manifest_version(manifest, id).is_ok())
+            .any(|(_, _, manifest)| manifest_digest(manifest, id).is_some())
     }))
 }
 
@@ -1318,6 +1381,7 @@ async fn resolve_metadata_at_roots(
                     &current,
                     source,
                     resolver,
+                    preview_cache.is_none().then_some(&state.control),
                     &mut prefetched_manifests,
                 )
                 .await? =>
@@ -1546,7 +1610,7 @@ pub(crate) fn download_from(
     })
 }
 
-async fn file_valid(file: &Download) -> Result<bool, String> {
+pub(crate) async fn file_valid(file: &Download) -> Result<bool, String> {
     let metadata = match tokio::fs::symlink_metadata(&file.path).await {
         Ok(m) => m,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
@@ -1671,28 +1735,64 @@ impl crate::parts::Hooks for DownloadPolicy<'_> {
     }
 }
 
+#[derive(Debug)]
+enum TransferError {
+    Http(crate::request_pacing::HttpFailure),
+    Other(String),
+}
+
+impl From<String> for TransferError {
+    fn from(message: String) -> Self {
+        Self::Other(message)
+    }
+}
+
+impl From<&str> for TransferError {
+    fn from(message: &str) -> Self {
+        Self::Other(message.into())
+    }
+}
+
+impl std::fmt::Display for TransferError {
+    fn fmt(&self, output: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Http(http) => write!(output, "下载失败（HTTP {}）", http.status),
+            Self::Other(message) => output.write_str(message),
+        }
+    }
+}
+
 async fn download_once(
     client: &reqwest::Client,
     file: &Download,
     url: &str,
     policy: DownloadPolicy<'_>,
     resolver: &(dyn Fn(&str) -> String + Sync),
-) -> Result<(), String> {
+) -> Result<(), TransferError> {
     trusted_url(url)?;
-    let request_url = resolve_request_url(url, resolver)?;
+    let request_url = reqwest::Url::parse(&resolve_request_url(url, resolver)?).map_err(|_| "下载地址格式错误")?;
     let parent = file.path.parent().ok_or("下载路径缺少父目录")?;
     tokio::fs::create_dir_all(parent)
         .await
         .map_err(|e| e.to_string())?;
     // A file transfer fails when it stalls, not when it takes long.
-    let request = client.get(request_url).timeout(crate::parts::TRANSFER_TIMEOUT);
     let _connection = crate::parts::connection(&policy).await?;
+    // A concurrent request may have started a cooldown while this one waited for a permit.
+    let origin = crate::parts::origin(&request_url);
+    if let Some(http) = crate::request_pacing::cooldown(&origin) {
+        return Err(TransferError::Http(http));
+    }
+    let request = client.get(request_url).timeout(crate::parts::TRANSFER_TIMEOUT);
     let response = crate::parts::within_stall(&policy, request.send())
         .await?
         // reqwest errors print the request URL; keep it (and any signed query) out of logs.
-        .map_err(|error| error.without_url().to_string())?
-        .error_for_status()
         .map_err(|error| error.without_url().to_string())?;
+    if response.status().is_client_error() || response.status().is_server_error() {
+        let http = crate::request_pacing::HttpFailure::from_response(&response);
+        // Make the deadline visible before releasing the connection permit.
+        http.record(&origin, Duration::from_millis(500));
+        return Err(TransferError::Http(http));
+    }
     if file
         .size
         .zip(response.content_length())
@@ -1737,7 +1837,7 @@ async fn download_once(
     }
     policy.checkpoint().await?;
     part.publish(&file.path)
-        .map_err(|error| format!("保存已校验文件失败：{error}"))
+        .map_err(|error| TransferError::Other(format!("保存已校验文件失败：{error}")))
 }
 
 /// One attempt that continues this file's part (U0266) instead of starting at
@@ -1935,15 +2035,27 @@ async fn ensure_download_with_policy(
         let mut attempt = 0;
         let mut refetched = false;
         while attempt < attempts && tries + reserve < MAX_DOWNLOAD_TRIES {
-            tries += 1;
             policy.checkpoint().await?;
             if slot.is_none() && key.is_some() {
                 slot = open_part();
             }
             let protect = written_here && slot.as_ref().is_some_and(|part| part.holds_bytes_from_another(&origin));
+            if protect || !slot.as_ref().is_some_and(crate::parts::ResumablePart::complete) {
+                // Try a different source immediately instead of waiting for this one.
+                let budget = if reserve > 0 { Duration::ZERO } else { crate::request_pacing::RETRY_BUDGET };
+                if let Err(http) = policy.cancellable(crate::request_pacing::wait_for_origin(&origin, budget)).await? {
+                    errors.push(format!("{}：{}", candidate_label(&candidate.url, candidate.mirror), TransferError::Http(http)));
+                    break;
+                }
+            }
+            tries += 1;
             let before = slot.as_ref().map(crate::parts::ResumablePart::mark);
             let result = if slot.is_some() && !protect {
                 download_resumable(candidate_client, file, &candidate.url, policy, resolver, &mut slot).await
+                    .map_err(|error| match crate::request_pacing::HttpFailure::from_part(&error) {
+                        Some(http) => TransferError::Http(http),
+                        None => TransferError::Other(error),
+                    })
             } else {
                 download_once(candidate_client, file, &candidate.url, policy, resolver).await
             };
@@ -1966,15 +2078,24 @@ async fn ensure_download_with_policy(
                 attempt += 1;
             }
             refetched |= discarded;
-            match result {
-                Ok(()) => return Ok(true),
-                // No full URL: a signed query string must not reach the log.
-                Err(error) => errors.push(format!("{}：{error}", candidate_label(&candidate.url, candidate.mirror))),
-            }
+            let Err(error) = result else { return Ok(true) };
+            // No full URL: a signed query string must not reach the log.
+            errors.push(format!("{}：{error}", candidate_label(&candidate.url, candidate.mirror)));
+            let delay = Duration::from_millis(500 * attempt.max(1) as u64);
             policy.checkpoint().await?;
+            if let TransferError::Http(http) = error {
+                if http.permanent() || http.over_budget() {
+                    break;
+                }
+                if http.limited() {
+                    if http.retry_after.is_none() {
+                        http.record(&origin, delay);
+                    }
+                    continue;
+                }
+            }
             if attempt < attempts && tries + reserve < MAX_DOWNLOAD_TRIES {
-                policy.cancellable(tokio::time::sleep(Duration::from_millis(500 * attempt.max(1) as u64)))
-                    .await?;
+                policy.cancellable(tokio::time::sleep(delay)).await?;
             }
         }
         // One record per rejected mirror, however many tries it took (the
@@ -2074,7 +2195,7 @@ async fn ensure_json_download_with_source_and_control_resolved(
     // JSON metadata never uses the dynamic-host mirror file redirect client.
     let (bytes, value, _) = crate::download_io::cancellable(
         control,
-        fetch_bytes_candidates_resolved(client, &file.url, limit as usize, source, resolver, parse),
+        fetch_bytes_candidates_resolved(client, &file.url, limit as usize, source, resolver, control, parse),
     ).await??;
     if let Some(control) = control {
         control.throttle(bytes.len()).await?;
@@ -2117,6 +2238,12 @@ pub(crate) fn maven_path(name: &str) -> Result<String, String> {
     ))
 }
 
+fn native_only(library: &Value) -> bool {
+    library.get("natives").and_then(Value::as_object).is_some_and(|entries| !entries.is_empty())
+        && library["downloads"].get("artifact").is_none()
+        && library.get("sha1").is_none()
+}
+
 pub(crate) async fn library_download(
     state: &LauncherState,
     library: &Value,
@@ -2156,16 +2283,15 @@ async fn library_download_with_source_resolved(
         }
     }
     // Older versions use Maven coordinates and a publisher sidecar checksum.
-    if library.get("natives").is_some() {
+    if native_only(library) {
         return Ok(None);
     }
-    let name = library["name"].as_str().ok_or("依赖库缺少名称")?;
     // Only derive the Maven path when the publisher did not provide one. A
     // library name that is not a Maven coordinate must not fail a library
     // whose explicit artifact path is already usable.
     let path = match library["downloads"]["artifact"]["path"].as_str() {
         Some(path) => path.to_owned(),
-        None => maven_path(name)?,
+        None => maven_path(library["name"].as_str().ok_or("依赖库缺少名称")?)?,
     };
     let base = library["url"]
         .as_str()
@@ -2184,6 +2310,7 @@ async fn library_download_with_source_resolved(
             1024,
             source,
             resolver,
+            Some(&state.control),
             |bytes| {
                 let checksum = std::str::from_utf8(bytes)
                     .map_err(|_| "依赖校验值无效")?
@@ -2204,11 +2331,11 @@ async fn library_download_with_source_resolved(
         path: safe_join(root, &path)?,
         url,
         sha1: hash,
-        size: library["size"].as_u64().filter(|n| *n > 0),
+        size: library["downloads"]["artifact"]["size"].as_u64().or_else(|| library["size"].as_u64()).filter(|n| *n > 0),
     }))
 }
 
-fn native_download(library: &Value, root: &Path) -> Result<Option<Download>, String> {
+pub(crate) fn native_download(library: &Value, root: &Path) -> Result<Option<Download>, String> {
     let Some(native) = library["natives"]["windows"].as_str() else {
         return Ok(None);
     };
@@ -2306,6 +2433,7 @@ async fn official_metadata_at_paths_with_prefetched(
     record_active_data_dir(&state.data_dir);
     let relative = format!("versions/{id}/{id}.json");
     let local_path = safe_join(root, &relative)?;
+    let control = read_only_installed.is_none().then_some(&state.control);
     let installed_path = read_only_installed
         .map(|root| safe_join(root, &relative))
         .transpose()?;
@@ -2326,7 +2454,14 @@ async fn official_metadata_at_paths_with_prefetched(
             .as_deref()
             .is_some_and(is_valid_profile_json);
     // Offline checksums must come from a manifest origin allowed by the current source.
-    let cached_manifests = read_cached_manifests(state, source).await?;
+    let (mut cached_manifests, publisher) = read_cached_manifests_with_origin(state, source).await?;
+    let mut publisher_digest = prefetched.into_iter().flatten()
+        .find_map(|(mirror, _, manifest)| if *mirror { None } else { manifest_digest(manifest, id) })
+        .or_else(|| publisher.and_then(|index| manifest_digest(&cached_manifests[index], id)))
+        .map(str::to_owned);
+    if let Some(hash) = publisher_digest.as_deref() {
+        cached_manifests.retain(|manifest| manifest_digest(manifest, id).is_some_and(|sha| hash.eq_ignore_ascii_case(sha)));
+    }
     for bytes in local_bytes.iter().chain(installed_bytes.iter()) {
         if let Some(metadata) = verify_bytes_against_manifests(bytes, id, &cached_manifests) {
             return Ok(metadata);
@@ -2351,18 +2486,22 @@ async fn official_metadata_at_paths_with_prefetched(
     let mut any_manifest_had_id = false;
     let mut saw_metadata_validation_error = false;
     for candidate in candidates {
+        if let Some(control) = control {
+            control.checkpoint().await?;
+        }
         let (manifest_bytes, manifest) = if let Some((_, bytes, value)) = prefetched
             .and_then(|list| list.iter().find(|(mirror, _, _)| *mirror == candidate.mirror))
         {
             (bytes.clone(), value.clone())
         } else {
-            let bytes = match fetch_bytes_once(
+            let bytes = match fetch_metadata_candidate(
                 state.client()?,
                 &candidate.url,
                 16 * 1024 * 1024,
                 resolver,
+                control,
             )
-            .await
+            .await?
             {
                 Ok(bytes) => bytes,
                 Err(error) => {
@@ -2370,10 +2509,7 @@ async fn official_metadata_at_paths_with_prefetched(
                     continue;
                 }
             };
-            let value = match parse_json(&bytes).and_then(|value| {
-                validate_manifest(&value)?;
-                Ok(value)
-            }) {
+            let value = match parse_json(&bytes) {
                 Ok(value) => value,
                 Err(error) => {
                     errors.push(format!("{}：{error}", candidate.url));
@@ -2382,6 +2518,18 @@ async fn official_metadata_at_paths_with_prefetched(
             };
             (bytes, value)
         };
+        // An unusable URL or unrelated malformed entry cannot revoke a publisher digest.
+        if let Some(digest) = manifest_digest(&manifest, id) {
+            if let Err(error) = check_publisher_digest(&mut publisher_digest, candidate.mirror, digest) {
+                saw_metadata_validation_error = true;
+                errors.push(format!("{}：{error}", candidate.url));
+                continue;
+            }
+        }
+        if let Err(error) = validate_manifest(&manifest) {
+            errors.push(format!("{}：{error}", candidate.url));
+            continue;
+        }
         any_manifest_fetched = true;
         cache_manifest(state, &manifest_bytes, candidate.mirror).await;
         let version = match manifest_version(&manifest, id) {
@@ -2434,6 +2582,7 @@ async fn official_metadata_at_paths_with_prefetched(
             8 * 1024 * 1024,
             source,
             resolver,
+            control,
             |bytes| parse_official_metadata(bytes, id, &expected),
         )
         .await
@@ -2457,6 +2606,9 @@ async fn official_metadata_at_paths_with_prefetched(
                 return Ok(metadata);
             }
             Err(error) => {
+                if error == crate::downloads::CANCELLED {
+                    return Err(error);
+                }
                 if error.contains("SHA-1")
                     || error.contains("版本元数据无效")
                     || error.contains("官方 Java 原版版本")
@@ -2479,8 +2631,8 @@ async fn official_metadata_at_paths_with_prefetched(
             || cached_manifests
                 .iter()
                 .any(|manifest| manifest_version(manifest, id).is_ok())))
-        || (any_manifest_had_id && !saw_metadata_validation_error);
-    if has_unverified_valid_local && offline_needs_network {
+        || any_manifest_had_id;
+    if has_unverified_valid_local && offline_needs_network && !saw_metadata_validation_error {
         return Err(format!(
             "{}{id}",
             crate::errors::PROFILE_OFFLINE_UNVERIFIED_PREFIX
@@ -2671,7 +2823,7 @@ pub async fn install(
 ) -> Result<(InstallResult, Value), String> {
     let config = state.snapshot()?.config;
     require_install_root_stopped(state, &config)?;
-    install_with_config(state, app, id, &config).await
+    Box::pin(install_with_config(state, app, id, &config)).await
 }
 
 /// H06 for installs: the configured root, refused while a game launched from
@@ -3343,6 +3495,104 @@ async fn select_java(
 
 const JAVA_RUNTIME_INDEX:&str="https://piston-meta.mojang.com/v1/products/java-runtime/2ec0cc96c44e5a76b9c8b7c39df7210883d12871/all.json";
 
+async fn java_runtime_index(
+    state: &LauncherState,
+    component: &str,
+    source: &str,
+    resolver: &(dyn Fn(&str) -> String + Sync),
+) -> Result<Value, String> {
+    let mut publisher_digest = None;
+    let (_, runtime, _) = fetch_bytes_candidates_prefer_resolved(
+        state.client()?, JAVA_RUNTIME_INDEX, 4 * 1024 * 1024, source, resolver, Some(&state.control),
+        |bytes, candidate| {
+            let index = parse_json(bytes)?;
+            let runtime = index["windows-x64"][component]
+                .as_array()
+                .and_then(|entries| entries.first())
+                .ok_or("Mojang 未提供该组件的 Windows x64 运行时")?;
+            let manifest = &runtime["manifest"];
+            let digest = manifest["sha1"].as_str().filter(|hash| valid_sha1(hash))
+                .ok_or("Java运行时清单缺少有效 SHA-1")?;
+            check_publisher_digest(&mut publisher_digest, candidate.mirror, digest)?;
+            validate_id(runtime["version"]["name"].as_str().ok_or("Java运行时版本信息缺失")?)?;
+            trusted_url(manifest["url"].as_str().ok_or("Java运行时清单缺少 URL")?)?;
+            Ok(runtime.clone())
+        },
+        |_, _| true,
+        None,
+    ).await?;
+    Ok(runtime)
+}
+
+fn create_runtime_stage(data_dir: &Path) -> Result<crate::instances::StagingDirectory, String> {
+    // Discovery scans only runtimes. The sibling lock protects long-running installs.
+    let staging = safe_join(data_dir, "runtime-staging")?;
+    clean_runtime_stages(&staging, std::time::SystemTime::now());
+    crate::instances::StagingDirectory::create_locked(staging.join(uuid::Uuid::new_v4().to_string()))
+}
+
+fn clean_runtime_stages(staging: &Path, now: std::time::SystemTime) {
+    if let Ok(entries) = fs::read_dir(staging) {
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else { continue };
+            if uuid::Uuid::parse_str(name).is_err() {
+                continue;
+            }
+            let Ok(path) = safe_join(staging, name) else { continue };
+            let Ok(metadata) = fs::symlink_metadata(&path) else { continue };
+            if !metadata.is_dir() || !metadata.modified().ok().and_then(|time| now.duration_since(time).ok())
+                .is_some_and(|age| age > Duration::from_secs(24 * 60 * 60))
+            {
+                continue;
+            }
+            let Ok(lock_path) = safe_join(staging, &format!("{name}.lock")) else { continue };
+            let Ok(lock) = fs::OpenOptions::new().read(true).write(true).open(&lock_path) else { continue };
+            if lock.try_lock().is_ok() && fs::remove_dir_all(&path).is_ok() {
+                drop(lock);
+                let _ = fs::remove_file(lock_path);
+            }
+        }
+    }
+}
+
+async fn verify_runtime_files(
+    control: &crate::downloads::DownloadControl,
+    manifest: &Download,
+    files: &[Download],
+) -> Result<(), String> {
+    for file in std::iter::once(manifest).chain(files) {
+        control.checkpoint().await?;
+        if !control.during_cancellable_io(file_valid(file)).await?? {
+            return Err("SHA-1 或文件大小校验失败".into());
+        }
+    }
+    Ok(())
+}
+
+fn publish_runtime(
+    stage: &mut crate::instances::StagingDirectory,
+    target: &Path,
+) -> Result<(), String> {
+    use crate::instances::rename_owned_directory;
+    fs::create_dir_all(target.parent().ok_or("下载路径缺少父目录")?).map_err(|e| e.to_string())?;
+    let previous = stage.path().with_file_name(format!("previous-{}", uuid::Uuid::new_v4()));
+    let replacing = target.is_dir();
+    if replacing {
+        rename_owned_directory(target, &previous).map_err(|e| e.to_string())?;
+    }
+    if let Err(error) = stage.publish(target) {
+        if replacing {
+            crate::storage::retry_transient_io(|| rename_owned_directory(&previous, target)).map_err(|e| e.to_string())?;
+        }
+        return Err(error.to_string());
+    }
+    if replacing {
+        let _ = fs::remove_dir_all(previous);
+    }
+    Ok(())
+}
+
 async fn install_official_java(
     state: &LauncherState,
     app: &AppHandle,
@@ -3367,44 +3617,19 @@ async fn install_official_java(
         .ok_or("Mojang 未提供此 Java 主版本的运行时组件")?;
     validate_id(component)?;
     state.control.checkpoint().await?;
-    let (_, index) = fetch_bytes_candidates(
-        state.client()?,
-        JAVA_RUNTIME_INDEX,
-        4 * 1024 * 1024,
-        &config.download_source,
-        |bytes| {
-            let index = parse_json(bytes)?;
-            let runtime = index["windows-x64"][component]
-                .as_array()
-                .and_then(|entries| entries.first())
-                .ok_or("Mojang 未提供该组件的 Windows x64 运行时")?;
-            let vendor_version = runtime["version"]["name"]
-                .as_str()
-                .ok_or("Java运行时版本信息缺失")?;
-            validate_id(vendor_version)?;
-            let manifest = &runtime["manifest"];
-            if !manifest["sha1"].as_str().is_some_and(valid_sha1) {
-                return Err("Java运行时清单缺少有效 SHA-1".into());
-            }
-            trusted_url(manifest["url"].as_str().ok_or("Java运行时清单缺少 URL")?)?;
-            Ok(index)
-        },
-    )
-    .await?;
-    let runtime = index["windows-x64"][component]
-        .as_array()
-        .and_then(|entries| entries.first())
-        .ok_or("Mojang 未提供该组件的 Windows x64 运行时")?;
+    let mut stage = create_runtime_stage(&state.data_dir)?;
+    let runtime = java_runtime_index(state, component, &config.download_source, &identity_url).await?;
     let vendor_version = runtime["version"]["name"]
         .as_str()
         .ok_or("Java运行时版本信息缺失")?;
     validate_id(vendor_version)?;
-    let root = safe_join(
+    let target = safe_join(
         &state.data_dir,
         &format!("runtimes/{component}/{vendor_version}"),
     )?;
+    let root = stage.path();
     let manifest_download =
-        download_from(&runtime["manifest"], &root, Some("runtime-manifest.json"))?;
+        download_from(&runtime["manifest"], root, Some("runtime-manifest.json"))?;
     let (runtime_manifest, _) = ensure_json_download_with_source_and_control(
         state.client()?,
         &manifest_download,
@@ -3415,10 +3640,10 @@ async fn install_official_java(
             for (path, entry) in files {
                 match entry["type"].as_str() {
                     Some("directory") => {
-                        safe_join(&root, path)?;
+                        safe_join(root, path)?;
                     }
                     Some("file") => {
-                        download_from(&entry["downloads"]["raw"], &root, Some(path))?;
+                        download_from(&entry["downloads"]["raw"], root, Some(path))?;
                     }
                     Some("link") => {
                         return Err(
@@ -3440,13 +3665,13 @@ async fn install_official_java(
         state.control.checkpoint().await?;
         match entry["type"].as_str() {
             Some("directory") => {
-                tokio::fs::create_dir_all(safe_join(&root, path)?)
+                tokio::fs::create_dir_all(safe_join(root, path)?)
                     .await
                     .map_err(|e| e.to_string())?;
             }
             Some("file") => files.push(download_from(
                 &entry["downloads"]["raw"],
-                &root,
+                root,
                 Some(path),
             )?),
             Some("link") => {
@@ -3479,7 +3704,7 @@ async fn install_official_java(
         format!("下载官方Java {required}"),
     );
     let download_source = config.download_source.as_str();
-    stream::iter(files.into_iter().map(|file| {
+    let files = stream::iter(files.into_iter().map(|file| {
         let done = &done;
         let bytes = &bytes;
         async move {
@@ -3506,15 +3731,16 @@ async fn install_official_java(
                     format!("官方Java已校验{completed}/{total}个文件"),
                 );
             }
-            Ok::<_, String>(())
+            Ok::<_, String>(file)
         }
     }))
     .buffer_unordered(config.download_concurrency.clamp(1, 16))
     .try_collect::<Vec<_>>()
     .await?;
-    let java_path = safe_join(&root, "bin/java.exe")?;
-    let java = inspect_java(java_path)
-        .await
+    verify_runtime_files(&state.control, &manifest_download, &files).await?;
+    let java_path = safe_join(root, "bin/java.exe")?;
+    let mut java = state.control.during_cancellable_io(inspect_java(java_path))
+        .await?
         .ok_or("官方Java文件校验通过，但java -version无法运行；请检查系统兼容性和文件权限")?;
     if java.major != required || !constraint.allows(java.major) {
         return Err(format!(
@@ -3522,6 +3748,9 @@ async fn install_official_java(
             java.major
         ));
     }
+    java.path = process_path_text(&safe_join(&target, "bin/java.exe")?)?;
+    state.control.checkpoint().await?;
+    publish_runtime(&mut stage, &target)?;
     log(
         app,
         state,
@@ -3730,7 +3959,7 @@ fn build_classpath(metadata: &Value, root: &Path, id: &str) -> Result<String, St
         }
         let path = if let Some(path) = library["downloads"]["artifact"]["path"].as_str() {
             Some(safe_join(&libraries, path)?)
-        } else if library.get("natives").is_none() {
+        } else if !native_only(library) {
             Some(safe_join(
                 &libraries,
                 &maven_path(library["name"].as_str().ok_or("库名称缺失")?)?,
@@ -4725,7 +4954,7 @@ mod tests {
                 };
                 let result = tokio::time::timeout(Duration::from_millis(250), &mut download).await;
                 let timed_out = result.is_err();
-                let promptly_cancelled = result.is_ok_and(|result| result.is_err_and(|error| error.contains("任务已取消")));
+                let promptly_cancelled = result.is_ok_and(|result| result.is_err_and(|error| error.to_string().contains("任务已取消")));
                 let part_left = m04_part_exists(&directory);
                 eprintln!("M04_STALL {label} promptly_cancelled={promptly_cancelled} part_left={part_left}");
                 release.send(()).unwrap();
@@ -4738,6 +4967,44 @@ mod tests {
                 observations.push((label, promptly_cancelled, part_left));
             }
             assert_eq!(observations, [("headers", true, false), ("body", true, false)]);
+        });
+    }
+
+    #[test]
+    fn foreground_manifest_and_sidecar_cancel_before_fallback() {
+        block_on(async {
+            for request in ["manifest", "sidecar", "java"] {
+                let directory = source_test_directory("cancel-metadata");
+                let state = source_test_state(&directory);
+                let (address, requested, release, server) = stalled_m04_response(request != "manifest");
+                let requests = AtomicUsize::new(0);
+                let resolve = |url: &str| {
+                    requests.fetch_add(1, Ordering::Relaxed);
+                    TestServer::resolve(&address, url)
+                };
+                let id = state.control.begin("install", "fixture", "Fixture").unwrap();
+                let fetch = async {
+                    if request == "java" {
+                        java_runtime_index(&state, "java-runtime-gamma", "auto", &resolve).await.map(|_| ())
+                    } else if request == "sidecar" {
+                        let library = json!({"name": "org.example:demo:1"});
+                        library_download_with_source_resolved(&state, &library, &directory, "auto", &resolve).await.map(|_| ())
+                    } else {
+                        resolve_metadata_resolved(&state, "fixture", &directory, "auto", &resolve).await.map(|_| ())
+                    }
+                };
+                let cancel = async {
+                    requested.await.unwrap();
+                    state.control.cancel(&id);
+                };
+                let result = tokio::time::timeout(Duration::from_secs(1), futures_util::future::join(fetch, cancel)).await;
+                release.send(()).unwrap();
+                server.join().unwrap();
+                assert_eq!(result.unwrap().0.unwrap_err(), crate::downloads::CANCELLED);
+                assert_eq!(requests.load(Ordering::Relaxed), 1);
+                drop(state);
+                fs::remove_dir_all(directory).unwrap();
+            }
         });
     }
 
@@ -4805,10 +5072,10 @@ mod tests {
                         tokio::time::sleep(Duration::from_millis(5)).await;
                     }
                 }).await.unwrap();
-                Err::<(), String>("synthetic sibling verification failure".into())
+                Err::<(), TransferError>("synthetic sibling verification failure".into())
             };
             let result = futures_util::future::try_join(in_flight, sibling).await;
-            assert_eq!(result.unwrap_err(), "synthetic sibling verification failure");
+            assert_eq!(result.unwrap_err().to_string(), "synthetic sibling verification failure");
             let part_left = m04_part_exists(&directory);
             let installed = fixture.path.exists();
             eprintln!("M04_SIBLING part_left={part_left} installed={installed}");
@@ -5183,7 +5450,7 @@ mod tests {
         // installs call) goes through install_loader_resolving.
         let (_, inner) = loaders.split_once("pub async fn install_loader_inner(").unwrap();
         let (inner, _) = inner.split_once("\n}").unwrap();
-        assert!(inner.contains("install_loader_resolving(state, app, loader, game_version, loader_version, &|_| {}).await"));
+        assert!(inner.contains("Box::pin(install_loader_resolving(state, app, loader, game_version, loader_version, &|_| {})).await"));
         let (_, loader) = loaders.split_once("async fn install_loader_resolving(").unwrap();
         let (loader, _) = loader.split_once("\n}").unwrap();
         let checked = loader.find("minecraft::require_install_root_stopped(state, &state.snapshot()?.config)?;").unwrap();
@@ -6118,6 +6385,63 @@ mod tests {
         assert_eq!(download_from(&entry, &libraries, None).unwrap().path, libraries.join("com/example/lib.jar"));
         entry["path"] = json!("../options.txt");
         assert!(download_from(&entry, &libraries, None).is_err());
+    }
+
+    #[test]
+    fn ordinary_jars_with_native_classifiers_are_verified_and_on_the_classpath() {
+        block_on(async {
+            let root = source_test_directory("ordinary-natives");
+            let state = source_test_state(&root);
+            let libraries = root.join("libraries");
+            for path in [Some("demo.jar"), None] {
+                let mut library = json!({
+                    "name": "org.example:demo:1", "sha1": format!("{:x}", Sha1::digest(b"valid")),
+                    "natives": {"windows": "natives-windows"},
+                    "downloads": {"classifiers": {"natives-windows": {
+                        "path": "native.jar", "url": "", "sha1": "a".repeat(40)
+                    }}}
+                });
+                if let Some(path) = path {
+                    library["downloads"]["artifact"] = json!({"path":path,"sha1":"invalid"});
+                    library.as_object_mut().unwrap().remove("name");
+                }
+                let jar = library_download(&state, &library, &libraries).await.unwrap().unwrap();
+                assert_eq!(jar.path, libraries.join(path.unwrap_or("org/example/demo/1/demo-1.jar")));
+                assert_eq!(native_download(&library, &libraries).unwrap().unwrap().path, libraries.join("native.jar"));
+                fs::create_dir_all(jar.path.parent().unwrap()).unwrap();
+                fs::write(&jar.path, b"wrong").unwrap();
+                assert!(!file_valid(&jar).await.unwrap());
+                fs::write(&jar.path, b"valid").unwrap();
+                assert!(file_valid(&jar).await.unwrap());
+                let classpath = build_classpath(&json!({"libraries": [library]}), &root, "fixture").unwrap();
+                assert!(classpath.contains(jar.path.file_name().unwrap().to_str().unwrap()));
+            }
+            drop(state);
+            fs::remove_dir_all(root).unwrap();
+        });
+    }
+
+    #[test]
+    fn legacy_lwjgl_native_only_entries_need_no_ordinary_jar() {
+        block_on(async {
+            let root = source_test_directory("legacy-natives");
+            let state = source_test_state(&root);
+            for version in ["2.9.1", "2.9.4-nightly-20150209"] {
+                let name = format!("org.lwjgl.lwjgl:lwjgl-platform:{version}");
+                let path = format!("org/lwjgl/lwjgl/lwjgl-platform/{version}/lwjgl-platform-{version}-natives-windows.jar");
+                let library = json!({
+                    "name":name, "natives":{"linux":"natives-linux","osx":"natives-osx","windows":"natives-windows"},
+                    "downloads":{"classifiers":{"natives-windows":{"path":path,"url":format!("https://libraries.minecraft.net/{path}"),"sha1":"a".repeat(40)}}},
+                    "extract":{"exclude":["META-INF/"]}
+                });
+                let libraries = root.join("libraries");
+                assert!(library_download(&state, &library, &libraries).await.unwrap().is_none());
+                assert_eq!(native_download(&library, &libraries).unwrap().unwrap().path, libraries.join(path));
+                assert!(!build_classpath(&json!({"libraries":[library]}), &root, "fixture").unwrap().contains("lwjgl"));
+            }
+            drop(state);
+            fs::remove_dir_all(root).unwrap();
+        });
     }
 
     #[test]
@@ -7083,7 +7407,7 @@ mod tests {
             let client = reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(2)).build().unwrap();
             let resolver = server.resolver();
             let (bytes, result, candidate) = fetch_bytes_candidates_resolved(
-                &client, official, 4096, "bmclapi", &resolver,
+                &client, official, 4096, "bmclapi", &resolver, None,
                 |bytes| {
                     let json = parse_json(bytes)?;
                     json[0]["loader"]["version"].as_str().map(str::to_owned).ok_or("fixture version missing".into())
@@ -7438,6 +7762,126 @@ mod tests {
     }
 
     #[test]
+    fn java_index_cannot_replace_a_publisher_digest_and_mirror_first_stays_local() {
+        block_on(async {
+            let directory = source_test_directory("runtime-index");
+            let state = source_test_state(&directory);
+            let make_index = |hash: &str, url: Option<&str>| {
+                serde_json::to_vec(&json!({"windows-x64":{"java-runtime-gamma":[{
+                    "version":{"name":"17.0.1"}, "manifest":{"sha1":hash.repeat(40),"url":url}
+                }]}})).unwrap()
+            };
+            let official = make_index("a", None);
+            let mirror = make_index("b", Some("https://piston-meta.mojang.com/fixture.json"));
+            let path = reqwest::Url::parse(JAVA_RUNTIME_INDEX).unwrap().path().to_owned();
+            let official_path = format!("/piston-meta.mojang.com{path}");
+            let mirror_path = format!("/bmclapi2.bangbang93.com{path}");
+            for source in ["auto", "bmclapi"] {
+                let server = TestServer::new(&[(&official_path, 200, &official), (&mirror_path, 200, &mirror)]);
+                let result = java_runtime_index(&state, "java-runtime-gamma", source, &server.resolver()).await;
+                if source == "auto" {
+                    assert!(result.unwrap_err().contains("SHA-1"));
+                    assert_eq!(server.requests(), [official_path.as_str(), mirror_path.as_str()]);
+                } else {
+                    assert_eq!(result.unwrap()["manifest"]["sha1"], "b".repeat(40));
+                    assert_eq!(server.requests(), [mirror_path.as_str()]);
+                }
+            }
+            drop(state);
+            fs::remove_dir_all(directory).unwrap();
+        });
+    }
+
+    #[test]
+    fn library_sidecar_uses_one_digest_for_every_artifact_candidate() {
+        block_on(async {
+            let directory = source_test_directory("sidecar-publisher");
+            let state = source_test_state(&directory);
+            let library = json!({"name":"org.example:demo:1"});
+            let publisher = "/libraries.minecraft.net/org/example/demo/1/demo-1.jar.sha1";
+            let mirror = "/bmclapi2.bangbang93.com/libraries/org/example/demo/1/demo-1.jar.sha1";
+            let official_hash = format!("{:x}", Sha1::digest(b"official"));
+            let mirror_hash = format!("{:x}", Sha1::digest(b"mirror"));
+            let official_jar = publisher.trim_end_matches(".sha1");
+            let mirror_jar = mirror.trim_end_matches(".sha1");
+            for source in ["auto", "bmclapi"] {
+                let server = TestServer::new(&[
+                    (publisher, 200, official_hash.as_bytes()), (mirror, 200, mirror_hash.as_bytes()),
+                    (official_jar, 404, b""), (mirror_jar, 200, b"mirror"),
+                ]);
+                let jar = library_download_with_source_resolved(&state, &library, &directory, source, &server.resolver())
+                    .await.unwrap().unwrap();
+                let result = ensure_download_with_source_and_control_resolved(
+                    state.client().unwrap(), state.mirror_client().map(Some), &jar, source, None, &server.resolver(),
+                ).await;
+                if source == "auto" {
+                    assert_eq!(jar.sha1, official_hash);
+                    assert!(result.unwrap_err().contains("SHA-1"));
+                    assert!(!jar.path.exists());
+                    assert_eq!(server.requests(), [publisher, official_jar, mirror_jar]);
+                } else {
+                    assert_eq!(jar.sha1, mirror_hash);
+                    assert!(result.unwrap());
+                    assert_eq!(server.requests(), [mirror, mirror_jar]);
+                }
+            }
+            drop(state);
+            fs::remove_dir_all(directory).unwrap();
+        });
+    }
+
+    #[test]
+    fn prefetched_parent_digest_survives_an_unusable_publisher_url() {
+        block_on(async {
+            let directory = source_test_directory("prefetched-publisher");
+            let state = source_test_state(&directory);
+            fs::create_dir_all(directory.join("versions/child")).unwrap();
+            fs::write(directory.join("versions/child/child.json"), br#"{"id":"child","inheritsFrom":"fixture"}"#).unwrap();
+            let bytes = br#"{"id":"fixture","mainClass":"net.minecraft.client.main.Main","libraries":[]}"#;
+            let publisher = manifest_fixture(vec![json!({"id":"fixture", "sha1":"a".repeat(40)})]);
+            let mirror = manifest_fixture(vec![json!({
+                "id":"fixture","url":"https://piston-meta.mojang.com/v1/packages/fixture.json",
+                "sha1":format!("{:x}", Sha1::digest(bytes))
+            })]);
+            let server = TestServer::new(&[
+                ("/piston-meta.mojang.com/mc/game/version_manifest_v2.json", 200, &publisher),
+                ("/bmclapi2.bangbang93.com/mc/game/version_manifest_v2.json", 200, &mirror),
+                ("/piston-meta.mojang.com/v1/packages/fixture.json", 200, bytes),
+            ]);
+            let error = resolve_metadata_resolved(&state, "child", &directory, "auto", &server.resolver()).await.unwrap_err();
+            assert!(error.contains("SHA-1"), "{error}");
+            assert_eq!(server.requests().len(), 2);
+            assert!(!directory.join(manifest_cache_file(true)).exists());
+            drop(state);
+            fs::remove_dir_all(directory).unwrap();
+        });
+    }
+
+    #[test]
+    fn cached_publisher_digest_wins_even_with_mirror_first() {
+        block_on(async {
+            let directory = source_test_directory("cached-publisher");
+            let state = source_test_state(&directory);
+            let bytes = br#"{"id":"fixture","mainClass":"net.minecraft.client.main.Main","libraries":[]}"#;
+            let make_manifest = |digest: String| manifest_fixture(vec![json!({
+                "id":"fixture","url":"https://piston-meta.mojang.com/v1/packages/fixture.json","sha1":digest
+            })]);
+            let mirror = make_manifest(format!("{:x}", Sha1::digest(bytes)));
+            fs::write(directory.join(manifest_cache_file(false)), make_manifest("a".repeat(40))).unwrap();
+            fs::write(directory.join(manifest_cache_file(true)), &mirror).unwrap();
+            fs::create_dir_all(directory.join("versions/fixture")).unwrap();
+            fs::write(directory.join("versions/fixture/fixture.json"), bytes).unwrap();
+            let manifests = read_cached_manifests_sync(&directory, "bmclapi");
+            assert!(verify_bytes_against_manifests(bytes, "fixture", &manifests).is_none());
+            let server = TestServer::new(&[("/bmclapi2.bangbang93.com/mc/game/version_manifest_v2.json", 200, &mirror)]);
+            let error = official_metadata_with_resolver(&state, "fixture", &directory, "bmclapi", &server.resolver()).await.unwrap_err();
+            assert!(error.contains("SHA-1"));
+            drop(state);
+            fs::remove_dir_all(directory).unwrap();
+        });
+    }
+
+    #[test]
     fn metadata_candidates_never_borrow_a_hash_from_another_manifest_chain() {
         tokio::runtime::Runtime::new().unwrap().block_on(async {
             let directory = source_test_directory("metadata-chain");
@@ -7478,9 +7922,12 @@ mod tests {
                 ),
             ]);
             let resolver = server.resolver();
-            official_metadata_with_resolver(&state, "source-test", &root, "auto", &resolver)
+            let error = official_metadata_with_resolver(&state, "source-test", &root, "auto", &resolver)
                 .await
-                .unwrap();
+                .unwrap_err();
+            assert!(error.contains("SHA-1"));
+            assert!(!root.join("versions/source-test/source-test.json").exists());
+            assert!(!state.data_dir.join(manifest_cache_file(true)).exists());
             assert_eq!(
                 server.requests(),
                 vec![
@@ -7488,7 +7935,6 @@ mod tests {
                     "/piston-meta.mojang.com/v1/packages/source-test.json",
                     "/bmclapi2.bangbang93.com/v1/packages/source-test.json",
                     "/bmclapi2.bangbang93.com/mc/game/version_manifest_v2.json",
-                    "/piston-meta.mojang.com/v1/packages/source-test.json",
                 ]
             );
             drop(resolver);
@@ -7782,7 +8228,7 @@ mod tests {
             let server = TestServer::new(&[]);
             let resolver = server.resolver();
             let index_error = fetch_bytes_candidates_resolved(
-                &client, JAVA_RUNTIME_INDEX, 4096, "auto", &resolver, parse_json,
+                &client, JAVA_RUNTIME_INDEX, 4096, "auto", &resolver, None, parse_json,
             ).await.unwrap_err();
             let dir = crate::instances::StagingDirectory::create(source_test_directory("java-fallback")).unwrap();
             let file = Download {
@@ -8592,6 +9038,86 @@ mod tests {
         ensure_download_with_policy(&client, Ok(Some(&client)), &fixture.file, source, DownloadPolicy::Uncapped, resolve, None, false, Some(&fixture.store)).await
     }
 
+    #[test]
+    fn artifact_cooldown_survives_a_failed_download_and_allows_another_source() {
+        for status in [429, 503] {
+            let bytes = b"installer";
+            let mut fixture = U0266::new("cooldown", bytes);
+            fixture.file.size = None;
+            let official = RangeServer::new(vec![
+                Scripted::status(status).with_headers(vec![("Retry-After", "60".into())]),
+                Scripted::ok(bytes, "\"official\""),
+            ]);
+            let mirror = RangeServer::new(vec![Scripted::ok(bytes, "\"mirror\"")]);
+            let resolve = two_servers(&official, &mirror);
+            block_on(async {
+                let error = tokio::time::timeout(Duration::from_secs(3), run_routed(&fixture, &resolve, "official"))
+                    .await.unwrap().unwrap_err();
+                assert!(error.contains(&status.to_string()), "{error}");
+                let sidecar = format!("{}.sha1", fixture.file.url);
+                let error = fetch_bytes_once(&crate::storage::test_client(), &sidecar, 1024, &resolve).await.unwrap_err();
+                assert!(error.contains(&status.to_string()));
+                assert!(tokio::time::timeout(Duration::from_secs(3), run_routed(&fixture, &resolve, "auto"))
+                    .await.unwrap().unwrap());
+            });
+            assert_eq!((official.count(), mirror.count()), (1, 1));
+            assert_eq!(fs::read(&fixture.file.path).unwrap(), bytes);
+        }
+    }
+
+    #[test]
+    fn artifact_cancellation_interrupts_a_shared_cooldown() {
+        let fixture = U0266::new("cancel-cooldown", b"installer");
+        let server = RangeServer::new(vec![
+            Scripted::status(503).with_headers(vec![("Retry-After", "5".into())]),
+            Scripted::ok(b"installer", "\"unexpected\""),
+        ]);
+        let origin = format!("http://{}", server.address);
+        let control = crate::downloads::DownloadControl::default();
+        let task = control.begin("install", "fixture", "Fixture").unwrap();
+        block_on(async {
+            let job = fixture.run(&server, DownloadPolicy::Foreground(&control));
+            let cancel = async {
+                while crate::request_pacing::cooldown(&origin).is_none() {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                control.cancel(&task);
+            };
+            let (result, ()) = tokio::time::timeout(Duration::from_secs(3), futures_util::future::join(job, cancel))
+                .await.unwrap();
+            assert!(result.unwrap_err().contains("任务已取消"));
+        });
+        assert_eq!(server.count(), 1);
+    }
+
+    #[test]
+    fn artifact_retries_wait_for_the_server_and_stop_on_permanent_failures() {
+        // The larger file is received in parts.
+        for size in [16, MIB] {
+            let bytes = u0266_bytes(size);
+            let fixture = U0266::new("short-cooldown", &bytes);
+            let server = RangeServer::new(vec![
+                Scripted::status(429).with_headers(vec![("Retry-After", "1".into())]),
+                Scripted::ok(&bytes, "\"done\""),
+            ]);
+            let start = std::time::Instant::now();
+            assert!(block_on(fixture.run(&server, DownloadPolicy::Uncapped)).unwrap());
+            assert!(start.elapsed() >= Duration::from_secs(1), "{size} bytes: {:?}", start.elapsed());
+            assert_eq!(server.count(), 2);
+        }
+
+        for size in [16, MIB] {
+            let bytes = u0266_bytes(size);
+            let fixture = U0266::new("refused", &bytes);
+            let server = RangeServer::new(vec![
+                Scripted::status(404),
+                Scripted::ok(&bytes, "\"unexpected\""),
+            ]);
+            assert!(block_on(fixture.run(&server, DownloadPolicy::Uncapped)).unwrap_err().contains("404"));
+            assert_eq!(server.count(), 1);
+        }
+    }
+
     fn sidecar(fixture: &U0266) -> serde_json::Value {
         let name = format!("sha1-{}-{}.json", fixture.file.sha1, fixture.file.size.unwrap());
         serde_json::from_slice(&fs::read(fixture.store.root().join(name)).unwrap()).unwrap()
@@ -8718,6 +9244,72 @@ mod tests {
 #[cfg(test)]
 mod managed_runtime_path_tests {
     use super::*;
+
+    #[test]
+    fn runtime_stage_cannot_shadow_an_existing_runtime_or_publish_missing_files() {
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let fixture = crate::instances::StagingDirectory::create(
+                Path::new(env!("CARGO_MANIFEST_DIR")).join("target/core-tests").join(uuid::Uuid::new_v4().to_string()),
+            ).unwrap();
+            let data = fixture.path();
+            let live = data.join("runtimes/java-runtime-gamma/17");
+            let current = live.join("bin").join(JAVA_EXECUTABLE);
+            fs::create_dir_all(current.parent().unwrap()).unwrap();
+            fs::write(&current, b"previous").unwrap();
+            let mut stage = create_runtime_stage(data).unwrap();
+            let file = |path: PathBuf| Download {
+                path, url: String::new(), size: Some(3), sha1: format!("{:x}", Sha1::digest(b"new")),
+            };
+            let manifest = file(stage.path().join("runtime-manifest.json"));
+            let java = file(stage.path().join("bin").join(JAVA_EXECUTABLE));
+            let library = file(stage.path().join("dependency.dll"));
+            fs::create_dir_all(java.path.parent().unwrap()).unwrap();
+            fs::write(&manifest.path, b"new").unwrap();
+            fs::write(&java.path, b"new").unwrap();
+            let found = java_candidates(&Config::default(), data);
+            assert!(found.contains(&current));
+            assert!(!found.contains(&java.path));
+            let control = crate::downloads::DownloadControl::default();
+            let files = [java, library];
+            assert!(verify_runtime_files(&control, &manifest, &files).await.is_err());
+            fs::write(&files[1].path, b"bad").unwrap();
+            assert!(verify_runtime_files(&control, &manifest, &files).await.is_err());
+            assert_eq!(fs::read(&current).unwrap(), b"previous");
+            fs::write(&files[1].path, b"new").unwrap();
+            verify_runtime_files(&control, &manifest, &files).await.unwrap();
+            publish_runtime(&mut stage, &live).unwrap();
+            assert_eq!(fs::read(&current).unwrap(), b"new");
+            assert_eq!(fs::read(live.join("dependency.dll")).unwrap(), b"new");
+            assert!(!stage.path().exists());
+            let source = crate::storage::executable_source(include_str!("minecraft.rs"));
+            let install = source.split_once("async fn install_official_java(").unwrap().1.split_once("\n}").unwrap().0;
+            assert!(install.contains("let root = stage.path()"));
+            assert!(install.find("verify_runtime_files(").unwrap() < install.find("inspect_java(").unwrap());
+            assert!(install.find("inspect_java(").unwrap() < install.find("publish_runtime(").unwrap());
+        });
+    }
+
+    #[test]
+    fn runtime_cleanup_skips_active_recent_and_unrelated_folders() {
+        let fixture = crate::instances::StagingDirectory::create(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("target/core-tests").join(uuid::Uuid::new_v4().to_string()),
+        ).unwrap();
+        let active = create_runtime_stage(fixture.path()).unwrap();
+        let mut abandoned = create_runtime_stage(fixture.path()).unwrap();
+        let old = abandoned.path().to_owned();
+        abandoned.preserve();
+        drop(abandoned);
+        let parent = old.parent().unwrap();
+        let other = parent.join("unrelated");
+        fs::create_dir(&other).unwrap();
+        let modified = fs::metadata(&old).unwrap().modified().unwrap();
+        clean_runtime_stages(parent, modified + Duration::from_secs(24 * 3600));
+        assert!(old.exists());
+        clean_runtime_stages(parent, modified + Duration::from_secs(25 * 3600));
+        assert!(!old.exists());
+        assert!(!old.with_extension("lock").exists());
+        assert!(active.path().is_dir() && other.is_dir());
+    }
 
     #[test]
     fn java_discovery_sees_the_active_profile_runtime_without_executing_candidate() {

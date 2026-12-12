@@ -1322,7 +1322,7 @@ pub(crate) fn version_dependants(root: &Path, target: &str) -> Result<Vec<String
     Ok(broken)
 }
 
-/// Restore one hidden version instance to the library. Showing a loader parent
+/// Restore one hidden instance to the library. Showing a loader parent
 /// also detaches the named instances that caused it to be hidden, otherwise the
 /// next scan would hide it again.
 pub(crate) fn restore_instance_inner(
@@ -1339,11 +1339,11 @@ pub(crate) fn restore_instance_inner(
             .ok_or_else(|| "实例不存在，请刷新实例列表".to_owned())?;
         let (version_id, game_folder) = {
             let record = &mut data.instances[index];
+            record.hidden = false;
+            record.folder_missing_since = None;
             if !record.is_version_folder() {
                 return Ok(record.clone());
             }
-            record.hidden = false;
-            record.folder_missing_since = None;
             (record.version_id.clone(), record.game_folder.clone())
         };
         for other in &mut data.instances {
@@ -1590,7 +1590,11 @@ fn scan_folders_once(
                 .as_deref()
                 .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
                 .is_some_and(|value| now.signed_duration_since(value) > missing_grace);
-            if expired_at {
+            // A swap can leave the live directory parked until explicit recovery.
+            if expired_at && matches!(
+                backup_folder(state, &instance.id).and_then(|folder| read_intent(&folder)),
+                Ok(None)
+            ) {
                 expired.push(index);
             }
         }
@@ -3443,7 +3447,82 @@ pub fn list_instance_backups(
     Ok(history)
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InterruptedInstance {
+    instance_id: String,
+    name: String,
+    kind: RestoreKind,
+    missing: bool,
+}
+
+#[tauri::command]
+pub fn list_interrupted_instances(
+    state: State<'_, Arc<LauncherState>>,
+) -> AppResult<Vec<InterruptedInstance>> {
+    interrupted_instances(&state).map_err(crate::errors::expected)
+}
+
+fn interrupted_instances(state: &LauncherState) -> Result<Vec<InterruptedInstance>, String> {
+    let root = checked_absolute(&state.data_dir.join("instance-backups"))?;
+    let mut pending = Vec::new();
+    if !directory_present(&root)? {
+        return Ok(pending);
+    }
+    // Older scans could expire a record while its directory was parked.
+    let data = state.snapshot()?;
+    let records: BTreeMap<_, _> = data.instances.iter().map(|item| (item.id.as_str(), item)).collect();
+    for entry in fs::read_dir(&root).map_err(|error| error.to_string())? {
+        let Ok(entry) = entry else {
+            eprintln!("[voxelight/instances] cannot read a backup directory entry");
+            continue;
+        };
+        let name = entry.file_name();
+        let Some(id) = name.to_str() else {
+            eprintln!("[voxelight/instances] invalid backup directory name");
+            continue;
+        };
+        let read = || -> Result<Option<RestoreIntent>, String> {
+            if !entry.file_type().map_err(|error| error.to_string())?.is_dir() {
+                return Ok(None);
+            }
+            validate_id(id)?;
+            read_intent(&safe_join(&root, id)?)
+        };
+        let current = records.get(id).copied();
+        let intent = match read() {
+            Ok(None) => continue,
+            Ok(Some(intent)) if restore_at_work(&intent) => continue,
+            Ok(Some(intent)) if intent.before.id == id && validate_intent(&intent, current.unwrap_or(&intent.before)).is_ok() => intent,
+            _ => {
+                eprintln!("[voxelight/instances] cannot read the restore intent for {id:?}");
+                continue;
+            }
+        };
+        pending.push(InterruptedInstance {
+            instance_id: intent.before.id.clone(),
+            name: current.unwrap_or(&intent.before).name.clone(),
+            kind: intent.kind,
+            missing: current.is_none_or(|item| item.hidden || item.folder_missing_since.is_some()),
+        });
+    }
+    Ok(pending)
+}
+
+/// A restore or a pack update holds the lock beside its stage until it ends.
+fn restore_at_work(intent: &RestoreIntent) -> bool {
+    RestorePaths::new(Path::new(&intent.before.game_directory), intent.token)
+        .ok()
+        .and_then(|paths| stage_lock_options().open(paths.stage.with_extension("lock")).ok())
+        .is_some_and(|lock| matches!(lock.try_lock(), Err(fs::TryLockError::WouldBlock)))
+}
+
 fn intent_paths(intent: &RestoreIntent, current: &Instance, live: &Path) -> Result<RestorePaths, String> {
+    validate_intent(intent, current)?;
+    RestorePaths::resolve(live, intent.token)
+}
+
+fn validate_intent(intent: &RestoreIntent, current: &Instance) -> Result<(), String> {
     if intent.before.game_directory != current.game_directory
         || intent.after.game_directory != current.game_directory
         || intent.before.id != current.id
@@ -3455,7 +3534,7 @@ fn intent_paths(intent: &RestoreIntent, current: &Instance, live: &Path) -> Resu
     {
         return Err("恢复记录与当前实例不一致".into());
     }
-    RestorePaths::resolve(live, intent.token)
+    Ok(())
 }
 
 fn read_intent(folder: &Path) -> Result<Option<RestoreIntent>, String> {
@@ -3612,14 +3691,20 @@ pub(crate) fn require_no_pending_restore(state: &LauncherState, instance_id: &st
 }
 
 fn restore_target(state: &LauncherState, current: &Instance) -> AppResult<PathBuf> {
+    let data = state.snapshot()?;
+    let registered = instance(&data, &current.id)?;
+    if file_identity(&registered) != file_identity(current) {
+        return Err("当前实例信息已改变".into());
+    }
+    restore_directory(state, &data.config, &registered)
+}
+
+fn restore_directory(state: &LauncherState, config: &crate::models::Config, current: &Instance) -> AppResult<PathBuf> {
     require_no_pending_conversion(state, &current.id)?;
-    // Not `require_resource_stopped`: recovery runs while its record is pending.
     crate::commands::require_isolated_instance(current)
         .map_err(crate::errors::expected)?;
-    crate::resources::require_target_stopped(state, &current.version_id, Some(&current.id))?;
-    let config = state.snapshot()?.config;
-    let directory = crate::minecraft::game_directory(&config, &current.version_id, Some(current))?;
-    let target = crate::processes::canonical_game_directory(&directory)?;
+    let directory = crate::minecraft::game_directory(config, &current.version_id, Some(current))?;
+    let target = state.games.require_directory_stopped(&directory, Some(&current.id), false)?;
     let configured = crate::processes::configured_game_root(Path::new(&config.game_directory))?;
     let configured = crate::processes::canonical_game_directory(&configured)?;
     let profile = crate::processes::canonical_game_directory(&state.data_dir)?;
@@ -3628,7 +3713,7 @@ fn restore_target(state: &LauncherState, current: &Instance) -> AppResult<PathBu
     let source = crate::processes::canonical_game_directory(Path::new(env!("CARGO_MANIFEST_DIR"))).ok();
     let contains = |parent: &Path, child: &Path| crate::processes::directory_tail(child, parent).is_some();
     let overlaps = |a: &Path, b: &Path| contains(a, b) || contains(b, a);
-    // Only an independent registered instance can be replaced in place.
+    // Only an independent instance directory can be replaced in place.
     if contains(&target, &configured) || overlaps(&target, &profile) || source.as_deref().is_some_and(|source| contains(&target, source)) {
         return Err(SHARED_ROOT_RESTORE.into());
     }
@@ -3682,35 +3767,44 @@ pub async fn recover_instance_restore(
     instance_id: String,
 ) -> AppResult<RecoverRestoreResult> {
     let _operation = state.operation.lock().await;
-    let label = instance(&state.snapshot()?, &instance_id)?.name;
+    validate_id(&instance_id)?;
+    let label = state.snapshot()?.instances.into_iter()
+        .find(|item| item.id == instance_id)
+        .map_or_else(|| instance_id.clone(), |item| item.name);
     let task = state
         .control
         .begin_with_display("restore", &instance_id, "恢复中断的实例备份", &label)?;
     let arc = state.inner().clone();
-    let result = tokio::task::spawn_blocking(move || {
-        let current = instance(&arc.snapshot()?, &instance_id)?;
-        let directory = restore_target(&arc, &current)?;
-        let folder = backup_folder(&arc, &instance_id)?;
-        let intent = read_intent(&folder)
-            .map_err(|err| {
-                RecoveryPaths::current(&directory).error("backup.restoreRecoveryRequired", err)
-            })?
-            .ok_or_else(|| AppError::new("backup.restoreRecoveryMissing"))?;
-        let paths = intent_paths(&intent, &current, &directory).map_err(|err| {
-            RecoveryPaths::current(&directory).error("backup.restoreRecoveryRequired", err)
-        })?;
-        recover_with_state(&arc, &folder, &intent, &paths, &current).map_err(|err| {
-            paths
-                .locations(&intent)
-                .error("backup.restoreRecoveryRequired", err)
-        })
-    })
-    .await
-    .unwrap_or_else(|e| Err(AppError::internal(format!("恢复任务异常：{e}"))));
+    let result = tokio::task::spawn_blocking(move || recover_restore_inner(&arc, &instance_id))
+        .await
+        .unwrap_or_else(|e| Err(AppError::internal(format!("恢复任务异常：{e}"))));
     state
         .control
         .finish(&task, result.as_ref().err().map(backup_task_error));
     result
+}
+
+fn recover_restore_inner(state: &LauncherState, instance_id: &str) -> AppResult<RecoverRestoreResult> {
+    let data = state.snapshot()?;
+    let registered = data.instances.iter().find(|item| item.id == instance_id);
+    let folder = backup_folder(state, instance_id)?;
+    let intent = read_intent(&folder)
+        .map_err(|err| match registered {
+            Some(item) => RecoveryPaths::current(Path::new(&item.game_directory)).error("backup.restoreRecoveryRequired", err),
+            None => AppError::new("backup.restoreRecoveryRequired").with_detail(err),
+        })?
+        .ok_or_else(|| AppError::new("backup.restoreRecoveryMissing"))?;
+    let current = registered.unwrap_or(&intent.before);
+    if current.id != instance_id {
+        return Err(AppError::new("backup.restoreRecoveryRequired"));
+    }
+    let directory = restore_directory(state, &data.config, current)?;
+    let paths = intent_paths(&intent, current, &directory).map_err(|err| {
+        RecoveryPaths::current(&directory).error("backup.restoreRecoveryRequired", err)
+    })?;
+    recover_with_state(state, &folder, &intent, &paths, registered).map_err(|err| {
+        paths.locations(&intent).error("backup.restoreRecoveryRequired", err)
+    })
 }
 
 fn recover_with_state(
@@ -3718,8 +3812,9 @@ fn recover_with_state(
     folder: &Path,
     intent: &RestoreIntent,
     paths: &RestorePaths,
-    current: &Instance,
+    registered: Option<&Instance>,
 ) -> Result<RecoverRestoreResult, String> {
+    let current = registered.unwrap_or(&intent.before);
     // Only what the files depend on says which side the registration is on;
     // a rename, launch time or play time written since stays the user's.
     let identity = file_identity(current);
@@ -3734,6 +3829,28 @@ fn recover_with_state(
         .as_ref()
         .map(|backup| verify_archive(folder, backup, &current.id))
         .transpose()?;
+    if registered.is_none() {
+        // An expired registration may only be rebuilt from the matching pre-swap
+        // backup at an instance path owned by a configured game folder.
+        let data = state.snapshot()?;
+        let owned = data.config.game_folder_roots().iter().any(|folder| {
+            let Ok(root) = crate::processes::configured_game_root(Path::new(folder)) else { return false };
+            let relative = if current.is_version_folder() {
+                format!("versions/{}", current.version_id)
+            } else {
+                format!("instances/{}", current.id)
+            };
+            safe_join(&root, &relative).is_ok_and(|path| {
+                crate::processes::directory_tail(&paths.live, &path).is_some_and(|tail| tail.as_os_str().is_empty())
+            })
+        });
+        let (_, backup) = original.as_ref().ok_or("恢复记录与当前实例不一致")?;
+        if !owned || !same_instance(&backup.instance, current)?
+            || data.instances.iter().any(|item| crate::models::same_game_folder_path(&item.game_directory, &current.game_directory))
+        {
+            return Err("恢复记录与当前实例不一致".into());
+        }
+    }
     let selected = selected_files(folder, intent, &current.id)?;
     recover_layout(
         paths,
@@ -3742,7 +3859,17 @@ fn recover_with_state(
     )?;
     // Fields still as the swap wrote them go back; nothing to write when the
     // registration never left `before`.
-    let instance = if same_instance(&rebase_registration(current, &intent.after, &intent.before)?, current)? {
+    let instance = if registered.is_none() {
+        state.update(|data| {
+            if data.instances.iter().any(|item| item.id == current.id
+                || crate::models::same_game_folder_path(&item.game_directory, &current.game_directory))
+            {
+                return Err("当前实例信息已改变".into());
+            }
+            data.instances.push(current.clone());
+            Ok(current.clone())
+        })?
+    } else if same_instance(&rebase_registration(current, &intent.after, &intent.before)?, current)? {
         current.clone()
     } else {
         rebase_registered_instance(state, &intent.after, &intent.before)?
@@ -4047,7 +4174,7 @@ fn swap_instance_directory_using(
             .snapshot()
             .and_then(|data| instance(&data, &current.id));
         return Err(
-            match on_disk.and_then(|on_disk| recover_with_state(state, folder, intent, paths, &on_disk)) {
+            match on_disk.and_then(|on_disk| recover_with_state(state, folder, intent, paths, Some(&on_disk))) {
                 Ok(_) => paths.locations(intent).error("backup.restoreRolledBack", error),
                 Err(recovery) => paths.locations(intent).error(
                     "backup.restoreRecoveryRequired",
@@ -5185,7 +5312,7 @@ mod backup_recovery_tests {
         let intent = read_intent(&folder).unwrap().expect("the intent is kept for recovery");
         fs::remove_dir(&live).unwrap();
         let paths = intent_paths(&intent, &instance, &live).unwrap();
-        recover_with_state(&state, &folder, &intent, &paths, &instance).unwrap();
+        recover_with_state(&state, &folder, &intent, &paths, Some(&instance)).unwrap();
         assert_eq!(fs::read(live.join("fixture")).unwrap(), b"current bytes");
         assert!(live.join(".launcher-temp").is_dir());
         assert!(read_intent(&folder).unwrap().is_none());
@@ -5226,7 +5353,7 @@ mod backup_recovery_tests {
         assert_eq!(read_only_history.backups.len(), 2);
         assert_eq!(collect_files(&paths.live).unwrap(), after.files);
         let intent = read_intent(&folder).unwrap().unwrap();
-        let result = recover_with_state(&state, &folder, &intent, &paths, &after.instance).unwrap();
+        let result = recover_with_state(&state, &folder, &intent, &paths, Some(&after.instance)).unwrap();
         assert!(same_instance(&result.instance, &before.instance).unwrap());
         assert!(same_instance(&state.snapshot().unwrap().instances[0], &before.instance).unwrap());
         assert_eq!(result.previous_backup.unwrap().id, original.to_string());
@@ -5651,7 +5778,7 @@ mod backup_recovery_tests {
                     let manifest_bytes = fs::read(&manifest).unwrap();
                     let current = instance(&state.snapshot().unwrap(), "test").unwrap();
                     let recovered =
-                        recover_with_state(&state, &folder, &intent, &stage.paths, &current)
+                        recover_with_state(&state, &folder, &intent, &stage.paths, Some(&current))
                             .unwrap_or_else(|error| panic!("{layout}: {error}"));
                     assert!(same_instance(&recovered.instance, &registered).unwrap());
                     assert!(
@@ -5677,7 +5804,7 @@ mod backup_recovery_tests {
                     write_intent(&folder, &intent).unwrap();
                     fs::write(&manifest, &manifest_bytes).unwrap();
                     let current = instance(&state.snapshot().unwrap(), "test").unwrap();
-                    recover_with_state(&state, &folder, &intent, &stage.paths, &current)
+                    recover_with_state(&state, &folder, &intent, &stage.paths, Some(&current))
                         .unwrap_or_else(|error| panic!("{layout}, second pass: {error}"));
                     assert_eq!(collect_files(&live).unwrap(), original, "{layout}: a second pass keeps the original");
                     assert!(
@@ -5710,7 +5837,7 @@ mod backup_recovery_tests {
                 let live_before = collect_files(&live).unwrap();
                 let stage_before = collect_files(stage.path()).unwrap();
                 let current = instance(&state.snapshot().unwrap(), "test").unwrap();
-                let error = match recover_with_state(&state, &folder, &intent, &stage.paths, &current)
+                let error = match recover_with_state(&state, &folder, &intent, &stage.paths, Some(&current))
                 {
                     Ok(_) => panic!("a changed file list must stop recovery"),
                     Err(error) => error,
@@ -6013,6 +6140,101 @@ mod backup_recovery_tests {
     }
 
     #[test]
+    fn interrupted_instances_list_survives_bad_intents_and_a_busy_operation() {
+        let (_root, state, _paths, mut intent, _, _) = backup_intent_after_crash("list-swaps", false);
+        let _busy = state.operation.try_lock().unwrap();
+        let folder = |id| {
+            let path = backup_folder(&state, id).unwrap();
+            fs::create_dir_all(&path).unwrap();
+            path
+        };
+        fs::write(folder("broken").join(RESTORE_INTENT), b"unfinished").unwrap();
+        write_intent(&folder("wrong-owner"), &intent).unwrap();
+        intent.kind = RestoreKind::PackUpdate;
+        intent.before.id = "gone".into();
+        intent.after.id = "gone".into();
+        intent.before.name = "Old title".into();
+        write_intent(&folder("gone"), &intent).unwrap();
+        for (hidden, marked) in [(false, false), (true, false), (false, true)] {
+            state.update(|data| {
+                data.instances[0].name = "Renamed".into();
+                data.instances[0].hidden = hidden;
+                data.instances[0].folder_missing_since = marked.then(String::new);
+                Ok(())
+            }).unwrap();
+            let mut rows = interrupted_instances(&state).unwrap();
+            rows.sort_by(|a, b| a.instance_id.cmp(&b.instance_id));
+            assert_eq!(serde_json::to_value(rows).unwrap(), json!([
+                {"instanceId":"gone", "name":"Old title", "kind":"packUpdate", "missing":true},
+                {"instanceId":"test", "name":"Renamed", "kind":"backup", "missing":(hidden || marked)}
+            ]));
+        }
+        assert_eq!(fs::read(folder("broken").join(RESTORE_INTENT)).unwrap(), b"unfinished");
+    }
+
+    #[test]
+    fn pending_pack_update_survives_expiry_and_recovers_a_parked_folder() {
+        let (_root, old, mut record, state) = c10_setup("parked-version");
+        let game = _root.path().join("game");
+        let live = game.join("versions").join(&record.version_id);
+        fs::create_dir_all(live.parent().unwrap()).unwrap();
+        fs::rename(old, &live).unwrap();
+        fs::write(live.join("1.20.1.json"), br#"{"id":"1.20.1"}"#).unwrap();
+        record.kind = "version".into();
+        record.isolated = true;
+        record.loader = "vanilla".into();
+        record.game_folder = game.display().to_string();
+        record.game_directory = live.display().to_string();
+        state.update(|data| {
+            data.instances[0] = record.clone();
+            Ok(())
+        }).unwrap();
+        blocking(&runtime(), move || {
+            let (stage, _) = c10_prepare_intent(&state, &record);
+            fs::rename(&live, &stage.paths.previous).unwrap();
+            assert!(interrupted_instances(&state).unwrap().is_empty(), "the update is still at work");
+            drop(stage);
+            state.update(|data| {
+                let old = chrono::Utc::now() - chrono::Duration::days(31);
+                data.instances[0].folder_missing_since = Some(old.to_rfc3339());
+                Ok(())
+            }).unwrap();
+            sync_version_instances(&state).unwrap();
+            assert!(instance(&state.snapshot().unwrap(), &record.id).is_ok(), "pending record expired");
+            assert!(interrupted_instances(&state).unwrap()[0].missing);
+            recover_restore_inner(&state, &record.id).unwrap();
+            assert_eq!(fs::read(live.join("mods/a.jar")).unwrap(), b"old jar");
+            assert!(interrupted_instances(&state).unwrap().is_empty());
+            sync_version_instances(&state).unwrap();
+            assert_eq!(visible_instances(&state.snapshot().unwrap())[0].id, record.id);
+        });
+    }
+
+    #[test]
+    fn expired_registration_recovers_only_from_the_matching_backup() {
+        let (_root, state, paths, mut intent, before, _) = backup_intent_after_crash("expired-restore", false);
+        fs::rename(&paths.live, &paths.stage).unwrap();
+        state.update(|data| {
+            data.instances.clear();
+            Ok(())
+        }).unwrap();
+        let folder = backup_folder(&state, "test").unwrap();
+        clear_intent(&folder).unwrap();
+        intent.before.notes = "changed since backup".into();
+        write_intent(&folder, &intent).unwrap();
+        assert!(recover_restore_inner(&state, "test").is_err());
+        assert!(state.snapshot().unwrap().instances.is_empty());
+        assert!(!paths.live.exists());
+        clear_intent(&folder).unwrap();
+        intent.before = before.instance.clone();
+        write_intent(&folder, &intent).unwrap();
+        recover_restore_inner(&state, "test").unwrap();
+        assert_eq!(collect_files(&paths.live).unwrap(), before.files);
+        assert!(same_instance(&state.snapshot().unwrap().instances[0], &before.instance).unwrap());
+        assert!(interrupted_instances(&state).unwrap().is_empty());
+    }
+
+    #[test]
     fn a_rename_and_launch_time_after_a_crash_survive_backup_recovery() {
         for switched in [false, true] {
             let label = if switched { "registry switched" } else { "registry not switched" };
@@ -6022,7 +6244,7 @@ mod backup_recovery_tests {
             let folder = backup_folder(&state, "test").unwrap();
             let current = instance(&state.snapshot().unwrap(), "test").unwrap();
             let paths = intent_paths(&intent, &current, &paths.live).unwrap();
-            let recovered = recover_with_state(&state, &folder, &intent, &paths, &current)
+            let recovered = recover_with_state(&state, &folder, &intent, &paths, Some(&current))
                 .unwrap_or_else(|error| panic!("{label}: {error}"));
             let registered = state.snapshot().unwrap().instances[0].clone();
             assert!(same_instance(&recovered.instance, &registered).unwrap(), "{label}");
@@ -6067,7 +6289,7 @@ mod backup_recovery_tests {
                     edit_after_crash(&state, 90);
                     let current = instance(&state.snapshot().unwrap(), "test").unwrap();
                     let recovered =
-                        recover_with_state(&state, &folder, &intent, &stage.paths, &current)
+                        recover_with_state(&state, &folder, &intent, &stage.paths, Some(&current))
                             .unwrap_or_else(|error| panic!("{layout}: {error}"));
                     let now = state.snapshot().unwrap().instances[0].clone();
                     assert!(same_instance(&recovered.instance, &now).unwrap(), "{layout}");
@@ -6099,7 +6321,7 @@ mod backup_recovery_tests {
         let folder = backup_folder(&state, "test").unwrap();
         let current = instance(&state.snapshot().unwrap(), "test").unwrap();
         let live_files = collect_files(&paths.live).unwrap();
-        let error = recover_with_state(&state, &folder, &intent, &paths, &current)
+        let error = recover_with_state(&state, &folder, &intent, &paths, Some(&current))
             .err()
             .expect("a version that neither side of the swap has is refused");
         assert!(error.contains("实例已改变"), "{error}");

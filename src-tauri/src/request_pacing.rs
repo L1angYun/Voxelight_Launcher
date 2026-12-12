@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 /// Spaces requests at least `min_interval` apart across threads.
@@ -42,33 +42,125 @@ impl Pacer {
     }
 }
 
-/// How long to wait before retry number `attempt` (1-based, at most
-/// `max_retries`) after a 429 or a transient failure.
-///
-/// A `Retry-After` value is honored, capped at `cap`: delay-seconds, or an
-/// HTTP-date counted from `now` (a date already past means no wait). Anything
-/// else (garbage or a missing header) falls back to exponential backoff:
-/// `base * 2^(attempt - 1)`, also capped at `cap`.
-/// Returns `None` when `attempt > max_retries`.
+pub(crate) const RETRY_BUDGET: Duration = Duration::from_secs(10);
+
+fn server_delay(header: Option<&str>, now: chrono::DateTime<chrono::Utc>) -> Option<Duration> {
+    let value = header?.trim();
+    if !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Some(Duration::from_secs(value.parse().unwrap_or(u64::MAX)));
+    }
+    let date = chrono::DateTime::parse_from_rfc2822(value).ok()?;
+    Some((date.with_timezone(&chrono::Utc) - now).to_std().unwrap_or(Duration::ZERO))
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct HttpFailure {
+    pub(crate) status: u16,
+    pub(crate) retry_after: Option<Duration>,
+}
+
+impl HttpFailure {
+    pub(crate) fn from_response(response: &reqwest::Response) -> Self {
+        let header = response.headers().get(reqwest::header::RETRY_AFTER).and_then(|value| value.to_str().ok());
+        Self {
+            status: response.status().as_u16(),
+            retry_after: server_delay(header, chrono::Utc::now()),
+        }
+    }
+
+    pub(crate) fn from_part(error: &str) -> Option<Self> {
+        let status = error.strip_prefix("下载失败（HTTP ")?.strip_suffix('）')?.parse().ok()?;
+        Some(Self { status, retry_after: None })
+    }
+
+    pub(crate) fn permanent(self) -> bool {
+        (400..500).contains(&self.status) && !matches!(self.status, 408 | 429)
+    }
+
+    pub(crate) fn limited(self) -> bool {
+        matches!(self.status, 429 | 503) || ((500..600).contains(&self.status) && self.retry_after.is_some())
+    }
+
+    pub(crate) fn over_budget(self) -> bool {
+        self.limited() && self.retry_after.is_some_and(|delay| delay > RETRY_BUDGET)
+    }
+
+    pub(crate) fn record(self, origin: &str, fallback: Duration) {
+        if !self.limited() {
+            return;
+        }
+        let delay = self.retry_after.unwrap_or(fallback);
+        let mut entries = cooldowns().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let now = Instant::now();
+        entries.retain(|_, entry| !entry.remaining(now).is_zero());
+        if !delay.is_zero() && !entries.get(origin).is_some_and(|entry| entry.remaining(now) >= delay) {
+            entries.insert(origin.to_owned(), Cooldown { start: now, delay, status: self.status });
+        }
+    }
+}
+
+// A server's delay can exceed the range of Instant + Duration.
+struct Cooldown {
+    start: Instant,
+    delay: Duration,
+    status: u16,
+}
+
+impl Cooldown {
+    fn remaining(&self, now: Instant) -> Duration {
+        self.delay.saturating_sub(now.saturating_duration_since(self.start))
+    }
+}
+
+fn cooldowns() -> &'static Mutex<HashMap<String, Cooldown>> {
+    static COOLDOWNS: OnceLock<Mutex<HashMap<String, Cooldown>>> = OnceLock::new();
+    COOLDOWNS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+pub(crate) fn cooldown(origin: &str) -> Option<HttpFailure> {
+    let entries = cooldowns().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let entry = entries.get(origin)?;
+    let remaining = entry.remaining(Instant::now());
+    (!remaining.is_zero()).then_some(HttpFailure { status: entry.status, retry_after: Some(remaining) })
+}
+
+pub(crate) async fn wait_for_origin(origin: &str, budget: Duration) -> Result<(), HttpFailure> {
+    let started = Instant::now();
+    // Another response can extend the deadline during a wait.
+    loop {
+        let remaining = budget.saturating_sub(started.elapsed());
+        let Some(failure) = cooldown(origin) else { return Ok(()) };
+        let wait = failure.retry_after.unwrap_or_default();
+        if wait > remaining {
+            return Err(failure);
+        }
+        tokio::time::sleep(wait).await;
+    }
+}
+
+pub(crate) async fn wait_for_download(
+    control: &crate::downloads::DownloadControl,
+    origin: &str,
+    limited: &str,
+) -> Result<(), String> {
+    control.during_cancellable_io(wait_for_origin(origin, RETRY_BUDGET))
+        .await?.map_err(|_| limited.to_owned())
+}
+
+/// The cap limits local backoff only. A server delay beyond the caller's
+/// waiting budget ends this request and stays in force for later callers.
 pub(crate) fn retry_delay(
-    retry_after: Option<&str>,
+    retry_after: Option<Duration>,
     attempt: u32,
     max_retries: u32,
     base: Duration,
     cap: Duration,
-    now: chrono::DateTime<chrono::Utc>,
 ) -> Option<Duration> {
     if attempt == 0 || attempt > max_retries {
         return None;
     }
-
-    let retry_after = retry_after.map(str::trim);
-    if let Some(seconds) = retry_after.and_then(|value| value.parse::<u64>().ok()) {
-        return Some(Duration::from_secs(seconds).min(cap));
-    }
-    if let Some(date) = retry_after.and_then(|value| chrono::DateTime::parse_from_rfc2822(value).ok()) {
-        let wait = (date.with_timezone(&chrono::Utc) - now).to_std().unwrap_or(Duration::ZERO);
-        return Some(wait.min(cap));
+    if retry_after.is_some() {
+        return retry_after;
     }
 
     let factor = 1u32
@@ -262,21 +354,21 @@ mod tests {
     }
 
     #[test]
-    fn retry_delay_honors_numeric_retry_after_and_cap() {
+    fn retry_delay_does_not_shorten_numeric_retry_after() {
         let base = Duration::from_millis(250);
         let cap = Duration::from_secs(10);
 
         assert_eq!(
-            retry_delay(Some("3"), 1, 3, base, cap, now()),
+            retry_delay(server_delay(Some("3"), now()), 1, 3, base, cap),
             Some(Duration::from_secs(3))
         );
         assert_eq!(
-            retry_delay(Some(" 3 "), 1, 3, base, cap, now()),
+            retry_delay(server_delay(Some(" 3 "), now()), 1, 3, base, cap),
             Some(Duration::from_secs(3))
         );
         assert_eq!(
-            retry_delay(Some("120"), 1, 3, base, cap, now()),
-            Some(cap)
+            retry_delay(server_delay(Some("120"), now()), 1, 3, base, cap),
+            Some(Duration::from_secs(120))
         );
     }
 
@@ -287,18 +379,18 @@ mod tests {
 
         // Five seconds after the fixed clock.
         assert_eq!(
-            retry_delay(Some("Wed, 21 Oct 2026 07:28:00 GMT"), 1, 3, base, cap, now()),
+            retry_delay(server_delay(Some("Wed, 21 Oct 2026 07:28:00 GMT"), now()), 1, 3, base, cap),
             Some(Duration::from_secs(5))
         );
         // A date already past: retry without waiting.
         assert_eq!(
-            retry_delay(Some("Wed, 21 Oct 2015 07:28:00 GMT"), 2, 3, base, cap, now()),
+            retry_delay(server_delay(Some("Wed, 21 Oct 2015 07:28:00 GMT"), now()), 2, 3, base, cap),
             Some(Duration::ZERO)
         );
-        // An hour ahead: capped.
+        // The complete delay survives even when it exceeds the waiting budget.
         assert_eq!(
-            retry_delay(Some("Wed, 21 Oct 2026 08:28:00 GMT"), 3, 3, base, cap, now()),
-            Some(cap)
+            retry_delay(server_delay(Some("Wed, 21 Oct 2026 08:28:00 GMT"), now()), 3, 3, base, cap),
+            Some(Duration::from_secs(3605))
         );
     }
 
@@ -316,7 +408,7 @@ mod tests {
         for header in headers {
             for (index, expected_delay) in expected.iter().enumerate() {
                 assert_eq!(
-                    retry_delay(header, index as u32 + 1, 3, base, cap, now()),
+                    retry_delay(server_delay(header, now()), index as u32 + 1, 3, base, cap),
                     Some(*expected_delay)
                 );
             }
@@ -324,23 +416,35 @@ mod tests {
     }
 
     #[test]
-    fn retry_delay_stops_after_max_retries_and_never_exceeds_cap() {
+    fn retry_delay_limits_attempts_and_caps_only_local_backoff() {
         let base = Duration::from_millis(250);
         let cap = Duration::from_secs(10);
 
-        assert_eq!(retry_delay(None, 4, 3, base, cap, now()), None);
-        assert_eq!(retry_delay(Some("3"), 4, 3, base, cap, now()), None);
-        assert_eq!(retry_delay(None, 1, 0, base, cap, now()), None);
+        assert_eq!(retry_delay(None, 4, 3, base, cap), None);
+        assert_eq!(retry_delay(server_delay(Some("3"), now()), 4, 3, base, cap), None);
+        assert_eq!(retry_delay(None, 1, 0, base, cap), None);
 
         for attempt in 1..=20 {
-            let fallback = retry_delay(Some("not-a-number"), attempt, 20, base, cap, now())
+            let fallback = retry_delay(server_delay(Some("not-a-number"), now()), attempt, 20, base, cap)
                 .expect("attempt is within max_retries");
             assert!(fallback <= cap);
 
-            let header = retry_delay(Some("120"), attempt, 20, base, cap, now())
+            let header = retry_delay(server_delay(Some("120"), now()), attempt, 20, base, cap)
                 .expect("attempt is within max_retries");
-            assert!(header <= cap);
+            assert_eq!(header, Duration::from_secs(120));
         }
+    }
+
+    #[test]
+    fn cooldown_uses_the_longest_deadline_only_for_its_origin() {
+        let origin = "https://example.test";
+        let long = HttpFailure { status: 429, retry_after: Some(Duration::from_secs(120)) };
+        long.record(origin, Duration::ZERO);
+        HttpFailure { status: 503, retry_after: Some(Duration::from_secs(1)) }.record(origin, Duration::ZERO);
+        let pending = cooldown(origin).unwrap();
+        assert_eq!(pending.status, 429);
+        assert!(pending.retry_after.unwrap() > RETRY_BUDGET);
+        assert!(cooldown("https://example.test:8443").is_none());
     }
 
     #[test]

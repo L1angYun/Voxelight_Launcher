@@ -630,7 +630,7 @@ pub(crate) const CF_HTTP_FAILED: &str = "CurseForge 请求失败（HTTP ";
 /// Retry-After value), or a final failure.
 enum Attempt {
     Done(Vec<u8>),
-    Retry(Option<String>, String),
+    Retry(Option<crate::request_pacing::HttpFailure>, String),
     Fail(String),
 }
 
@@ -655,11 +655,20 @@ async fn send_json<T: DeserializeOwned>(
         return serde_json::from_slice(&bytes).map_err(|_| "CurseForge 数据格式无法解析".into());
     }
     let header = crate::curseforge_key::sensitive_cf_header(key)?;
+    let origin = crate::parts::origin(&reqwest::Url::parse(&base).map_err(|_| CF_UNREACHABLE)?);
     let mut attempt = 0;
     let bytes = loop {
-        let wait = PACER.reserve(Instant::now());
-        if !wait.is_zero() {
-            tokio::time::sleep(wait).await;
+        // A concurrent request can start a cooldown while we wait for our slot.
+        loop {
+            crate::request_pacing::wait_for_origin(&origin, crate::request_pacing::RETRY_BUDGET)
+                .await.map_err(|_| CF_RATE_LIMITED)?;
+            let wait = PACER.reserve(Instant::now());
+            if !wait.is_zero() {
+                tokio::time::sleep(wait).await;
+            }
+            if crate::request_pacing::cooldown(&origin).is_none() {
+                break;
+            }
         }
         let mut request = client
             .request(method.clone(), format!("{base}/{path}"))
@@ -680,18 +689,26 @@ async fn send_json<T: DeserializeOwned>(
         match outcome {
             Attempt::Done(bytes) => break bytes,
             Attempt::Fail(error) => return Err(error),
-            Attempt::Retry(retry_after, error) => {
+            Attempt::Retry(failure, error) => {
                 attempt += 1;
-                match crate::request_pacing::retry_delay(
-                    retry_after.as_deref(),
+                let base = Duration::from_millis(500);
+                let delay = crate::request_pacing::retry_delay(
+                    failure.and_then(|http| http.retry_after),
                     attempt,
                     MAX_RETRIES,
-                    Duration::from_millis(500),
-                    Duration::from_secs(10),
-                    chrono::Utc::now(),
-                ) {
-                    Some(delay) => tokio::time::sleep(delay).await,
-                    None => return Err(error),
+                    base,
+                    crate::request_pacing::RETRY_BUDGET,
+                );
+                if let Some(http) = failure {
+                    // Even the last attempt can limit the next caller.
+                    http.record(&origin, delay.unwrap_or(base));
+                    if http.over_budget() {
+                        return Err(CF_RATE_LIMITED.into());
+                    }
+                }
+                let Some(delay) = delay else { return Err(error) };
+                if !failure.is_some_and(|http| http.limited()) {
+                    tokio::time::sleep(delay).await;
                 }
             }
         }
@@ -714,17 +731,13 @@ async fn read_answer(response: reqwest::Response) -> Attempt {
         }
         404 => return Attempt::Fail(NOT_FOUND.into()),
         429 | 500..=599 => {
-            let retry_after = response
-                .headers()
-                .get(reqwest::header::RETRY_AFTER)
-                .and_then(|value| value.to_str().ok())
-                .map(str::to_owned);
+            let failure = crate::request_pacing::HttpFailure::from_response(&response);
             let error = if status == 429 {
                 CF_RATE_LIMITED.to_string()
             } else {
                 format!("{CF_HTTP_FAILED}{status}）")
             };
-            return Attempt::Retry(retry_after, error);
+            return Attempt::Retry(Some(failure), error);
         }
         _ if !response.status().is_success() => {
             return Attempt::Fail(format!("{CF_HTTP_FAILED}{status}）"))
@@ -1757,7 +1770,14 @@ async fn download(
     )?;
     let result = async {
         if !download_part(state, &client, &url, file, &expected, reuse, &temporary, progress).await? {
-            let _connection = state.control.connection().await?;
+            let origin = crate::parts::origin(&url);
+            let _connection = loop {
+                crate::request_pacing::wait_for_download(&state.control, &origin, CF_RATE_LIMITED).await?;
+                let permit = state.control.connection().await?;
+                if crate::request_pacing::cooldown(&origin).is_none() {
+                    break permit;
+                }
+            };
             // Downloads run inside a task: a cancel drops a stalled connection at once.
             let response = state
                 .control
@@ -1769,10 +1789,12 @@ async fn download(
                 return Err(crate::network::Error::Authentication.code().into());
             }
             if !response.status().is_success() {
-                return Err(format!(
-                    "CurseForge 资源下载失败（HTTP {}）",
-                    response.status().as_u16()
-                ));
+                let http = crate::request_pacing::HttpFailure::from_response(&response);
+                http.record(&origin, Duration::from_millis(500));
+                if http.over_budget() || http.status == 429 {
+                    return Err(CF_RATE_LIMITED.into());
+                }
+                return Err(format!("CurseForge 资源下载失败（HTTP {}）", http.status));
             }
             download_url(response.url().as_str())?;
             if response
@@ -1901,6 +1923,10 @@ async fn download_part(
     let Some(part) = reuse.store().open(&key, file.file_length).ok().flatten() else {
         return Ok(false);
     };
+    let origin = crate::parts::origin(url);
+    if !part.complete() {
+        crate::request_pacing::wait_for_download(&state.control, &origin, CF_RATE_LIMITED).await?;
+    }
     let mut slot = Some(part);
     let mut sha1 = Sha1::new();
     let mut md5 = md5::Context::new();
@@ -1936,6 +1962,9 @@ async fn download_part(
     )
     .await;
     if let Err(error) = transferred {
+        if let Some(http) = crate::request_pacing::HttpFailure::from_part(&error) {
+            http.record(&origin, Duration::from_millis(500));
+        }
         if error == crate::parts::OVERRUN {
             // Bytes from an answer longer than the file are not continued.
             if let Some(part) = slot.take() {

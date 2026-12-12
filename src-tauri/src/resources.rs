@@ -400,8 +400,13 @@ async fn api_json<T: DeserializeOwned>(
     endpoint: &str,
     query: &[(String, String)],
 ) -> Result<T, String> {
+    let base = modrinth_api();
+    let origin = crate::parts::origin(&reqwest::Url::parse(&base).map_err(|_| MODRINTH_UNREACHABLE)?);
+    if crate::request_pacing::cooldown(&origin).is_some() {
+        return Err(MODRINTH_RATE_LIMITED.into());
+    }
     let response = client
-        .get(format!("{}/{endpoint}", modrinth_api()))
+        .get(format!("{base}/{endpoint}"))
         .query(query)
         .send()
         .await
@@ -410,8 +415,12 @@ async fn api_json<T: DeserializeOwned>(
     if response.status() == reqwest::StatusCode::PROXY_AUTHENTICATION_REQUIRED {
         return Err(crate::network::Error::Authentication.code().into());
     }
-    if response.status() == reqwest::StatusCode::TOO_MANY_REQUESTS {
-        return Err(MODRINTH_RATE_LIMITED.into());
+    if matches!(response.status().as_u16(), 429 | 503) {
+        let failure = crate::request_pacing::HttpFailure::from_response(&response);
+        failure.record(&origin, Duration::from_millis(500));
+        if failure.status == 429 || failure.retry_after.is_some_and(|delay| !delay.is_zero()) {
+            return Err(MODRINTH_RATE_LIMITED.into());
+        }
     }
     if response.status() == reqwest::StatusCode::NOT_FOUND {
         return Err(MODRINTH_NOT_FOUND.into());
@@ -934,11 +943,7 @@ pub(crate) fn transfer_message(error: String, source: &str) -> String {
 /// Whether a part transfer failed with an answer no retry changes: a 4xx
 /// status (`crate::parts::classify` words it), except timeouts and rate limits.
 fn refused(error: &str) -> bool {
-    error
-        .strip_prefix("下载失败（HTTP ")
-        .and_then(|rest| rest.strip_suffix('）'))
-        .and_then(|code| code.parse::<u16>().ok())
-        .is_some_and(|code| (400..500).contains(&code) && code != 408 && code != 429)
+    crate::request_pacing::HttpFailure::from_part(error).is_some_and(|http| http.permanent())
 }
 
 /// Tries without progress allowed for one resource file; a try that continued
@@ -967,6 +972,7 @@ async fn download_resumable(
     let open = || parts.store().open(key, file.size).ok().flatten();
     let Some(part) = open() else { return Ok(None) };
     let mut slot = Some(part);
+    let origin = crate::parts::origin(url);
     let control = &state.control;
     let untrusted = std::sync::atomic::AtomicBool::new(false);
     let (mut tries, mut failures) = (0, 0);
@@ -979,6 +985,9 @@ async fn download_resumable(
             // if it cannot be had now, the tries so far are the answer.
             let Some(part) = open() else { return Err(transfer_message(last, "Modrinth")) };
             slot = Some(part);
+        }
+        if !slot.as_ref().is_some_and(crate::parts::ResumablePart::complete) {
+            crate::request_pacing::wait_for_download(control, &origin, MODRINTH_RATE_LIMITED).await?;
         }
         let before = slot.as_ref().map(crate::parts::ResumablePart::mark);
         let mut hash = Sha512::new();
@@ -1026,6 +1035,9 @@ async fn download_resumable(
             }
             Err(error) => error,
         };
+        if let Some(http) = crate::request_pacing::HttpFailure::from_part(&error) {
+            http.record(&origin, Duration::from_millis(500 * u64::from(failures + 1)));
+        }
         // A cancel ends here; anything else may be tried again.
         state.control.checkpoint().await?;
         if error == crate::parts::OVERRUN {
@@ -1127,6 +1139,7 @@ async fn download_verified_progress(
         }
     }
     let mut last_error = "下载 Modrinth 资源失败，请重试".to_owned();
+    let origin = crate::parts::origin(&url);
     for attempt in 0..3 {
         state.control.checkpoint().await?;
         let temp = safe_join(
@@ -1136,13 +1149,24 @@ async fn download_verified_progress(
         let result: Result<PathBuf, DownloadAttemptError> = async {
             let mut part = crate::download_io::DownloadPart::create(temp)
                 .map_err(|_| "无法创建资源临时文件")?;
-            let _connection = state.control.connection().await?;
+            let _connection = loop {
+                crate::request_pacing::wait_for_download(&state.control, &origin, MODRINTH_RATE_LIMITED).await?;
+                let permit = state.control.connection().await?;
+                if crate::request_pacing::cooldown(&origin).is_none() {
+                    break permit;
+                }
+            };
             let response = state.control.during_cancellable_io(client.get(url.clone()).send())
                 .await?
                 .map_err(|_| DownloadAttemptError::Retry("下载 Modrinth 资源失败，请重试".into()))?;
             if !response.status().is_success() {
-                let error = format!("资源下载失败（HTTP {}）", response.status().as_u16());
-                return Err(if response.status().is_server_error() {
+                let http = crate::request_pacing::HttpFailure::from_response(&response);
+                http.record(&origin, Duration::from_millis(500 * (attempt + 1)));
+                if http.over_budget() {
+                    return Err(DownloadAttemptError::Fatal(MODRINTH_RATE_LIMITED.into()));
+                }
+                let error = format!("资源下载失败（HTTP {}）", http.status);
+                return Err(if response.status().is_server_error() || matches!(http.status, 408 | 429) {
                     DownloadAttemptError::Retry(error)
                 } else {
                     DownloadAttemptError::Fatal(error)
@@ -8482,6 +8506,24 @@ mod tests {
     }
 
     #[test]
+    fn modrinth_cooldown_applies_to_one_shot_and_resumable_requests() {
+        let (root, state) = resource_fixture();
+        let bytes = c9_bytes();
+        let cdn = RangeServer::new(vec![
+            Scripted::status(503).with_headers(vec![("Retry-After", "60".into())]),
+            Scripted::ranged(&bytes, "\"unexpected\""),
+        ]);
+        let (first, _) = c9_download(&root, "small", &bytes[..20], &cdn, None);
+        assert_eq!(first.unwrap_err(), MODRINTH_RATE_LIMITED);
+        let parts = crate::parts::Reuse::new(crate::parts::PartStore::new(root.join("parts")));
+        let (second, _) = c9_download(&root, "large", &bytes, &cdn, Some(&parts));
+        assert_eq!(second.unwrap_err(), MODRINTH_RATE_LIMITED);
+        assert_eq!(cdn.count(), 1);
+        drop(state);
+        cleanup_fixture(root);
+    }
+
+    #[test]
     fn c9_a_large_modrinth_file_retries_only_what_a_retry_can_change() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/resource-tests").join(uuid::Uuid::new_v4().to_string());
         let bytes = c9_bytes();
@@ -9791,6 +9833,35 @@ mod c8_wiring {
         assert!(!csp.contains("https://api.modrinth.com"), "connect-src no longer allows the API host");
         assert!(csp.contains("img-src 'self' data: blob: https:"), "cdn.modrinth.com images stay allowed");
         assert!(csp.contains("https://textures.minecraft.net"), "skin textures stay allowed");
+    }
+
+    #[test]
+    fn discover_shares_the_full_server_cooldown_across_callers() {
+        let (_folder, state) = discover_fixture();
+        save_curseforge_key(&state);
+        let api = RangeServer::new(vec![
+            Scripted::status(429).with_headers(vec![("Retry-After", "60".into())]),
+            Scripted::status(403),
+        ]);
+        let cdn = RangeServer::new(Vec::new());
+        let _endpoints = Endpoints::set(&state, &api, &cdn);
+        let runtime = c8_runtime();
+        for query in ["first", "second"] {
+            let error = runtime
+                .block_on(crate::curseforge::search_curseforge_for_discover(
+                    &state, query.into(), "mod".into(), None, None, None, None, None,
+                ))
+                .err()
+                .expect("a rate-limited search");
+            assert_eq!(error.code, "discover.curseforgeRateLimited");
+        }
+        // The fixture routes both APIs to one origin.
+        let error = runtime
+            .block_on(search_modrinth_for_discover(&state, "", "mod", None, None, None, None, None))
+            .err()
+            .expect("a rate-limited search");
+        assert_eq!(error.code, "discover.modrinthRateLimited");
+        assert_eq!(api.count(), 1);
     }
 
     #[test]

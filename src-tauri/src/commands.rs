@@ -2017,8 +2017,11 @@ pub(crate) fn list_instance_dependants_inner(
 
 #[tauri::command]
 pub fn list_hidden_instances(state: Shared<'_>) -> AppResult<Vec<Instance>> {
-    let data = state.snapshot()?;
-    Ok(data
+    Ok(hidden_instances(&state.snapshot()?))
+}
+
+fn hidden_instances(data: &Persisted) -> Vec<Instance> {
+    data
         .instances
         .iter()
         .filter(|instance| instance.hidden && instance.folder_missing_since.is_none())
@@ -2030,7 +2033,7 @@ pub fn list_hidden_instances(state: Shared<'_>) -> AppResult<Vec<Instance>> {
                 )
         })
         .cloned()
-        .collect())
+        .collect()
 }
 
 #[tauri::command]
@@ -2039,13 +2042,14 @@ pub fn restore_instance(state: Shared<'_>, instance_id: String) -> AppResult<Ins
 }
 
 #[tauri::command]
-pub fn remove_instance(state: Shared<'_>, instance_id: String) -> AppResult<Vec<Instance>> {
-    remove_instance_inner(&state, &instance_id).map_err(expected)
+pub fn remove_instance(state: Shared<'_>, instance_id: String, hide: Option<bool>) -> AppResult<Vec<Instance>> {
+    remove_instance_inner(&state, &instance_id, hide.unwrap_or(false)).map_err(expected)
 }
 
 fn remove_instance_inner(
     state: &LauncherState,
     instance_id: &str,
+    hide: bool,
 ) -> Result<Vec<Instance>, String> {
     let _guard = state
         .operation
@@ -2059,9 +2063,7 @@ fn remove_instance_inner(
             .iter_mut()
             .find(|i| i.id == instance_id)
             .ok_or("实例不存在")?;
-        if target.is_version_folder() {
-            // Hiding a version-folder instance never touches its files. A new
-            // scan keeps the record, so its settings survive.
+        if hide || target.is_version_folder() {
             target.hidden = true;
             return Ok(data.instances.clone());
         }
@@ -3380,7 +3382,7 @@ mod tests {
         assert!(save_config_inner(&state, config.clone())
             .unwrap_err()
             .contains("等待"));
-        assert!(remove_instance_inner(&state, "instance").is_err());
+        assert!(remove_instance_inner(&state, "instance", false).is_err());
         assert_ne!(
             state.snapshot().unwrap().config.game_directory,
             config.game_directory
@@ -3392,7 +3394,7 @@ mod tests {
             state.snapshot().unwrap().config.game_directory,
             config.game_directory
         );
-        assert!(remove_instance_inner(&state, "instance")
+        assert!(remove_instance_inner(&state, "instance", false)
             .unwrap()
             .is_empty());
         drop(state);
@@ -5147,6 +5149,44 @@ mod scoped_settings_save_tests {
     }
 
     #[test]
+    fn managed_hide_survives_scan_and_show_keeps_the_registration() {
+        let (_holder, root, state) = version_fixture();
+        let directory = root.join("instances/legacy");
+        std::fs::create_dir_all(&directory).unwrap();
+        state.update(|data| {
+            data.instances.push(Instance {
+                id: "legacy".into(),
+                name: "Survival".into(),
+                version_id: "1.21.1".into(),
+                game_folder: data.config.game_directory.clone(),
+                game_directory: directory.display().to_string(),
+                notes: "Keep these notes".into(),
+                max_memory_mb: Some(6144),
+                ..Default::default()
+            });
+            Ok(())
+        }).unwrap();
+        let hidden = remove_instance_inner(&state, "legacy", true).unwrap();
+        assert!(hidden.iter().any(|item| item.id == "legacy" && item.hidden));
+        crate::instances::sync_version_instances(&state).unwrap();
+        let snapshot = state.snapshot().unwrap();
+        assert!(!active_folder_instances(&snapshot).iter().any(|item| item.id == "legacy"));
+        let listed = hidden_instances(&snapshot);
+        assert!(listed.iter().any(|item| item.id == "legacy" && item.kind == "managed"));
+        let shown = crate::instances::restore_instance_inner(&state, "legacy").unwrap();
+        assert!(!shown.hidden);
+        assert_eq!(shown.notes, "Keep these notes");
+        assert_eq!(shown.max_memory_mb, Some(6144));
+        crate::instances::sync_version_instances(&state).unwrap();
+        let snapshot = state.snapshot().unwrap();
+        assert!(active_folder_instances(&snapshot).iter().any(|item| item.id == "legacy"));
+        assert!(!hidden_instances(&snapshot).iter().any(|item| item.id == "legacy"));
+        let removed = remove_instance_inner(&state, "legacy", false).unwrap();
+        assert!(!removed.iter().any(|item| item.id == "legacy"));
+        assert!(directory.is_dir());
+    }
+
+    #[test]
     fn hidden_instances_and_missing_folders_leave_the_list_but_keep_settings() {
         let (_holder, root, state) = version_fixture();
         write_test_version(&root, "1.20.1", true, json!({
@@ -5162,7 +5202,7 @@ mod scoped_settings_save_tests {
             .unwrap()
             .id
             .clone();
-        remove_instance_inner(&state, &target).unwrap();
+        remove_instance_inner(&state, &target, false).unwrap();
         assert!(
             !crate::instances::visible_instances(&state.snapshot().unwrap())
                 .iter()

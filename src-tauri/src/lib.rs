@@ -134,22 +134,6 @@ pub fn run() {
             };
             let webview_data = state.data_dir.join("webview");
             let config = state.snapshot().unwrap_or_else(|error| fail_startup(error)).config;
-            // Before anything reads a saved key: a reset that was interrupted
-            // either gives its keys back or finishes deleting them.
-            let discarded = state.snapshot().map(|data| data.discarded_secret_folders).unwrap_or_default();
-            let gone = secrets::recover(&state.data_dir, &discarded);
-            if !gone.is_empty() {
-                let cleared = state.update(|data| {
-                    data.discarded_secret_folders.retain(|name| !gone.contains(name));
-                    Ok(())
-                });
-                if let Err(error) = cleared {
-                    eprintln!("[voxelight/reset] deferred key cleanup: {error}");
-                }
-            }
-            if let Err(error) = assistant::bind_unbound_key(&state) {
-                eprintln!("[voxelight/assistant] the saved key could not be bound to its endpoint: {error}");
-            }
             let auth = std::sync::Arc::new(auth::AuthService::new(state.data_dir.clone(), &config));
             if let Err(error) = auth.recover_credential_removals(&state) {
                 eprintln!("[voxelight/auth] deferred credential cleanup: {error}");
@@ -318,6 +302,7 @@ pub fn run() {
             commands::delete_instance,
             commands::list_instance_dependants,
             commands::list_hidden_instances,
+            instances::list_interrupted_instances,
             commands::restore_instance,
             commands::set_instance_isolation,
             commands::set_active_game_folder,
@@ -450,6 +435,7 @@ pub fn run() {
             appearance::export_launcher_config,
             appearance::import_launcher_config,
             assistant::get_assistant_status,
+            assistant::confirm_assistant_api_key,
             assistant::set_assistant_api_key,
             assistant::assistant_chat,
             assistant::start_mcp_server,

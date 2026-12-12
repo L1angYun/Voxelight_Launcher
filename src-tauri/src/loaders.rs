@@ -15,7 +15,7 @@ use std::{
     path::{Path, PathBuf},
     process::Stdio,
     sync::Arc,
-    time::{Duration, Instant},
+    time::Duration,
 };
 use tauri::{AppHandle, State};
 use tokio::io::BufReader;
@@ -171,27 +171,25 @@ pub(crate) fn build_optifine_profile(
             "url": "https://libraries.minecraft.net/"
         }));
     }
-    let mut profile = json!({
+    let (arguments_key, arguments) = if base.get("arguments").is_some() {
+        ("arguments", json!({"game": ["--tweakClass", "optifine.OptiFineTweaker"]}))
+    } else {
+        let base_args = base["minecraftArguments"].as_str().unwrap_or("");
+        ("minecraftArguments", json!(format!("{base_args} --tweakClass optifine.OptiFineTweaker").trim()))
+    };
+    json!({
         "id": id,
         "inheritsFrom": mc_version,
         "type": version_type,
         "mainClass": "net.minecraft.launchwrapper.Launch",
         "libraries": libraries,
+        (arguments_key): arguments,
         "launcherMetadata": {
             "loader": "optifine",
             "loaderVersion": edition,
             "officialVanillaBase": mc_version
         }
-    });
-    if base.get("arguments").is_some() {
-        profile["arguments"] = json!({
-            "game": ["--tweakClass", "optifine.OptiFineTweaker"]
-        });
-    } else {
-        let base_args = base["minecraftArguments"].as_str().unwrap_or("");
-        profile["minecraftArguments"] = json!(format!("{base_args} --tweakClass optifine.OptiFineTweaker").trim().to_owned());
-    }
-    profile
+    })
 }
 
 fn optifine_bmclapi_versions(bytes: &[u8]) -> Result<Vec<(String, String, LoaderVersion)>, String> {
@@ -279,7 +277,6 @@ fn order_loader_versions(loader: &str, result: &mut Vec<LoaderVersion>) {
             version.recommended = true;
         }
     }
-    result.truncate(200);
 }
 
 fn neo_prefix(game_version: &str) -> String {
@@ -457,26 +454,33 @@ pub async fn list_loader_versions(
     loader: String,
     game_version: String,
 ) -> Result<Vec<LoaderVersion>, String> {
-    loader_versions(&state, &loader, &game_version).await
+    let mut versions = loader_versions(&state, &loader, &game_version).await?;
+    versions.truncate(200);
+    Ok(versions)
 }
 
-/// Resolves publisher checksums and saves them into the installed child profile, so
-/// subsequent offline launches can verify libraries without fetching sidecars again.
-/// `libraries` is the library root the artifacts are verified in; a staged OptiFine
-/// install prepares them in its stage and commits them only after this succeeds.
-/// `progress` hears (profile id, verified, total) after each library.
+fn set_library_artifact(library: &mut Value, artifact: Value) -> Result<(), String> {
+    let downloads = library.as_object_mut().ok_or("依赖列表无效")?
+        .entry("downloads").or_insert_with(|| json!({}));
+    downloads.as_object_mut().ok_or("依赖列表无效")?.insert("artifact".into(), artifact);
+    Ok(())
+}
+
+/// Keep sidecar checksums in new profiles so offline launches can verify the libraries.
 async fn prepare_profile(
     state: &LauncherState,
     profile: &mut Value,
     libraries: &Path,
+    existing_libraries: Option<&Path>,
     progress: &LibraryProgress<'_>,
-) -> Result<(), String> {
+) -> Result<Vec<Download>, String> {
+    let mut verified = Vec::new();
     let id = profile["id"]
         .as_str()
         .ok_or("加载器配置缺少 ID")?
         .to_owned();
-    let values = profile["libraries"]
-        .as_array_mut()
+    let values = profile.get_mut("libraries")
+        .and_then(Value::as_array_mut)
         .ok_or("加载器配置缺少依赖库数组")?;
     let total = values.len();
     let source = crate::source_select::effective_download_source(state, &state.snapshot()?.config.download_source).await?;
@@ -485,24 +489,33 @@ async fn prepare_profile(
         if !minecraft::rules_allow(library.get("rules")) {
             continue;
         }
-        if let Some(download) = minecraft::library_download(state, library, &libraries).await? {
-            minecraft::ensure_loader_download(state, &download, &source, Some(&state.control))
-                .await?;
-            let relative = download
-                .path
-                .strip_prefix(&libraries)
+        let artifact = minecraft::library_download(state, library, libraries).await?;
+        let native = minecraft::native_download(library, libraries)?;
+        for (ordinary, download) in [(true, artifact), (false, native)] {
+            let Some(download) = download else { continue };
+            let relative = download.path.strip_prefix(libraries)
                 .map_err(|_| "加载器依赖路径越界")?
                 .to_string_lossy()
                 .replace('\\', "/");
-            let size = fs::metadata(&download.path)
-                .map_err(|e| e.to_string())?
-                .len();
-            library["downloads"]["artifact"] =
-                json!({"path":relative,"url":download.url,"sha1":download.sha1,"size":size});
+            // Only a retained profile can rely on extra libraries outside the stage.
+            if let Some(cache) = existing_libraries.filter(|_| !download.path.exists()) {
+                let cached = Download { path: safe_join(cache, &relative)?, ..download.clone() };
+                if minecraft::file_valid(&cached).await? {
+                    continue;
+                }
+            }
+            minecraft::ensure_loader_download(state, &download, &source, Some(&state.control)).await?;
+            if ordinary {
+                let size = fs::metadata(&download.path).map_err(|e| e.to_string())?.len();
+                set_library_artifact(library, json!({
+                    "path":relative,"url":download.url,"sha1":download.sha1,"size":size
+                }))?;
+            }
+            verified.push(download);
         }
         progress(&id, index + 1, total);
     }
-    Ok(())
+    Ok(verified)
 }
 
 type LibraryProgress<'a> = dyn Fn(&str, usize, usize) + Send + Sync + 'a;
@@ -553,6 +566,43 @@ fn compatible_loader_profile(existing: &Value, profile: &Value) -> bool {
     }))
 }
 
+fn existing_loader_profile(root: &Path, profile: &Value) -> Result<Option<Value>, String> {
+    let id = profile["id"].as_str().ok_or("加载器版本 ID 缺失")?;
+    validate_id(id)?;
+    let path = safe_join(root, &format!("versions/{id}/{id}.json"))?;
+    if !path.is_file() {
+        return Ok(None);
+    }
+    // Oversized or broken profiles must remain repairable by reinstalling.
+    const LIMIT: u64 = 8 * 1024 * 1024;
+    let mut bytes = Vec::new();
+    fs::File::open(path)
+        .and_then(|file| file.take(LIMIT + 1).read_to_end(&mut bytes))
+        .map_err(|e| e.to_string())?;
+    if bytes.len() as u64 > LIMIT {
+        return Ok(None);
+    }
+    Ok(minecraft::parse_json(&bytes).ok().filter(|existing| compatible_loader_profile(existing, profile)))
+}
+
+async fn prepare_loader_profiles(
+    state: &LauncherState,
+    root: &Path,
+    stage: Option<&Path>,
+    profile: &mut Value,
+    progress: &LibraryProgress<'_>,
+) -> Result<Vec<Download>, String> {
+    let libraries = safe_join(stage.unwrap_or(root), "libraries")?;
+    let mut verified = prepare_profile(state, profile, &libraries, None, progress).await?;
+    if let Some(mut existing) = existing_loader_profile(root, profile)? {
+        let live = safe_join(root, "libraries")?;
+        verified.extend(prepare_profile(
+            state, &mut existing, &libraries, stage.map(|_| live.as_path()), progress,
+        ).await?);
+    }
+    Ok(verified)
+}
+
 /// Publish a loader profile at `versions/<id>/<id>.json`. A profile it
 /// replaces (possibly another launcher's) is kept in the launcher's data
 /// folder, never as a `.json.backup-*` beside the live profile.
@@ -562,15 +612,7 @@ fn write_profile(state: &LauncherState, root: &Path, profile: &Value) -> Result<
     let destination = safe_join(root, &format!("versions/{id}/{id}.json"))?;
     fs::create_dir_all(destination.parent().ok_or("版本路径无效")?).map_err(|e| e.to_string())?;
     if destination.is_file() {
-        // Reinstall must repair profiles larger than the launcher's 8 MiB limit.
-        const LIMIT: u64 = 8 * 1024 * 1024;
-        let mut bytes = Vec::new();
-        fs::File::open(&destination)
-            .and_then(|file| file.take(LIMIT + 1).read_to_end(&mut bytes))
-            .map_err(|e| e.to_string())?;
-        if bytes.len() as u64 <= LIMIT
-            && minecraft::parse_json(&bytes).is_ok_and(|existing| compatible_loader_profile(&existing, profile))
-        {
+        if existing_loader_profile(root, profile)?.is_some() {
             return Ok(id.into());
         }
         crate::commands::keep_profile_backup(
@@ -582,12 +624,11 @@ fn write_profile(state: &LauncherState, root: &Path, profile: &Value) -> Result<
         .map_err(|e| format!("备份现有加载器配置失败：{e}"))?;
     }
     let temporary = destination.with_extension(format!("json-{}.tmp", uuid::Uuid::new_v4()));
-    fs::write(
-        &temporary,
-        serde_json::to_vec_pretty(profile).map_err(|e| e.to_string())?,
-    )
-    .map_err(|e| e.to_string())?;
-    fs::rename(temporary, destination).map_err(|e| e.to_string())?;
+    let bytes = serde_json::to_vec_pretty(profile).map_err(|e| e.to_string())?;
+    if let Err(error) = fs::write(&temporary, bytes).and_then(|_| fs::rename(&temporary, destination)) {
+        let _ = fs::remove_file(temporary);
+        return Err(error.to_string());
+    }
     Ok(id.into())
 }
 
@@ -606,8 +647,26 @@ fn validate_profile(profile: &Value, game_version: &str) -> Result<(), String> {
     {
         return Err("加载器主类格式无效".into());
     }
-    if !profile["libraries"].is_array() {
-        return Err("加载器未提供依赖列表".into());
+    let libraries = profile["libraries"].as_array().ok_or("加载器未提供依赖列表")?;
+    for library in libraries {
+        if !library.is_object()
+            || library.get("name").is_some_and(|name| !name.is_string())
+            || (library["name"].as_str().unwrap_or("").is_empty()
+                && library["downloads"]["artifact"]["path"].as_str().unwrap_or("").is_empty())
+            || library.get("natives").is_some_and(|value| !value.is_object())
+        {
+            return Err("依赖列表无效".into());
+        }
+        if let Some(downloads) = library.get("downloads") {
+            let downloads = downloads.as_object().ok_or("依赖列表无效")?;
+            if downloads.get("artifact").is_some_and(|artifact| !artifact.is_object())
+                || downloads.get("classifiers").is_some_and(|entries| {
+                    !entries.as_object().is_some_and(|entries| entries.values().all(Value::is_object))
+                })
+            {
+                return Err("依赖列表无效".into());
+            }
+        }
     }
     Ok(())
 }
@@ -638,8 +697,11 @@ async fn lightweight_loader(
     if !class.starts_with(expected) {
         return Err("加载器官方 API 返回了非预期启动入口".into());
     }
-    prepare_profile(state, &mut profile, &safe_join(root, "libraries")?, &library_progress(app, state)).await?;
-    profile["launcherMetadata"] = json!({"source":url,"loader":loader,"loaderVersion":version,"officialVanillaBase":game_version});
+    profile.as_object_mut().ok_or("加载器 profile 缺少 ID")?.insert("launcherMetadata".into(), json!({
+        "source":url,"loader":loader,"loaderVersion":version,"officialVanillaBase":game_version
+    }));
+    prepare_loader_profiles(state, root, None, &mut profile, &library_progress(app, state)).await?;
+    state.control.checkpoint().await?;
     write_profile(state, root, &profile)
 }
 
@@ -730,10 +792,41 @@ async fn read_process_output<R: tokio::io::AsyncRead + Unpin>(
     Ok(())
 }
 
+async fn wait_for_installer(
+    control: &crate::downloads::DownloadControl,
+    wait: impl std::future::Future<Output = Result<(), String>>,
+    stdout: impl std::future::Future<Output = Result<(), String>>,
+    stderr: impl std::future::Future<Output = Result<(), String>>,
+    limit: Duration,
+    timeout: &str,
+) -> Result<(), String> {
+    use futures_util::future::{select, try_join, Either};
+    let joined = async {
+        let pipes = try_join(stdout, stderr);
+        futures_util::pin_mut!(wait, pipes);
+        match select(wait, pipes).await {
+            Either::Left((status, pipes)) => {
+                // Descendants can retain an inherited pipe after the installer exits.
+                if let Ok(output) = tokio::time::timeout(Duration::from_secs(5), pipes).await {
+                    output?;
+                }
+                status
+            }
+            Either::Right((output, wait)) => {
+                output?;
+                wait.await
+            }
+        }
+    };
+    control.during_cancellable_io(tokio::time::timeout(limit, joined)).await?
+        .map_err(|_| timeout.to_owned())?
+}
+
 fn installer_command(java: &Path, jar: &Path, stage: &Path, temp: &Path, proxy: &crate::network::Settings) -> Result<tokio::process::Command, String> {
     use crate::storage::{process_path_text, to_process_path};
     let proxy_args = proxy.installer_args().map_err(|error| error.code().to_owned())?;
     let mut command = tokio::process::Command::new(to_process_path(java)?);
+    crate::processes::restrict_java_environment(&mut command);
     command
         .arg(format!("-Djava.io.tmpdir={}", process_path_text(temp)?))
         .arg("-Dfile.encoding=UTF-8")
@@ -772,42 +865,66 @@ async fn run_installer(
         .map_err(|e| format!("启动 {loader} 官方安装器失败：{e}"))?;
     let stdout = child.stdout.take().ok_or("无法读取安装器输出")?;
     let stderr = child.stderr.take().ok_or("无法读取安装器错误输出")?;
-    let wait = async {
-        let deadline = Instant::now() + Duration::from_secs(15 * 60);
-        loop {
-            if let Err(error) = state.control.checkpoint().await {
-                let _ = child.kill().await;
-                return Err(error);
+    wait_for_installer(
+        &state.control,
+        async {
+            let status = child.wait().await.map_err(|e| e.to_string())?;
+            if status.success() {
+                Ok(())
+            } else {
+                Err(format!("{loader} 安装器失败，退出码 {:?}；详见启动器日志", status.code()))
             }
-            if Instant::now() > deadline {
-                let _ = child.kill().await;
-                return Err("加载器安装器运行超过 15 分钟，已终止；详见启动器日志".into());
-            }
-            if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
-                return if status.success() {
-                    Ok(())
-                } else {
-                    Err(format!(
-                        "{loader} 安装器失败，退出码 {:?}；详见启动器日志",
-                        status.code()
-                    ))
-                };
-            }
-            tokio::time::sleep(Duration::from_millis(250)).await;
-        }
-    };
-    futures_util::future::try_join3(
-        wait,
+        },
         read_process_output(stdout, state, app, loader, "info"),
         read_process_output(stderr, state, app, loader, "warn"),
-    )
-    .await?;
-    Ok(())
+        Duration::from_secs(15 * 60),
+        "加载器安装器运行超过 15 分钟，已终止；详见启动器日志",
+    ).await
+}
+
+#[derive(Default)]
+struct PublishedLibraries(Vec<(PathBuf, Option<PathBuf>)>);
+
+impl PublishedLibraries {
+    fn rollback(&mut self) -> Result<(), String> {
+        let mut failed = None;
+        for (path, backup) in self.0.drain(..).rev() {
+            let restored = crate::storage::retry_transient_io(|| match &backup {
+                Some(backup) => fs::rename(backup, &path),
+                None => fs::remove_file(&path),
+            });
+            if let Err(error) = restored {
+                if backup.is_none() && error.kind() == std::io::ErrorKind::NotFound {
+                    continue;
+                }
+                let mut message = format!("{}{error}", crate::errors::LOADER_ROLLBACK_FAILED_PREFIX);
+                if let Some(backup) = backup {
+                    message.push_str(crate::errors::LOADER_ROLLBACK_BACKUP_SEPARATOR);
+                    message.push_str(&backup.to_string_lossy());
+                }
+                failed.get_or_insert(message);
+            }
+        }
+        failed.map_or(Ok(()), Err)
+    }
+}
+
+impl Drop for PublishedLibraries {
+    fn drop(&mut self) {
+        let _ = self.rollback();
+    }
 }
 
 /// Only libraries under the new, launcher-owned stage can be committed. Saves,
 /// options, profiles and unrelated files from the real game directory are untouched.
-fn commit_staged_libraries(stage: &Path, root: &Path) -> Result<(), String> {
+async fn commit_staged_libraries(
+    state: &LauncherState,
+    stage: &Path,
+    root: &Path,
+    profile: &Value,
+    mut files: Vec<Download>,
+    publisher_profiles: &[&Value],
+) -> Result<String, String> {
     let source_root = safe_join(stage, "libraries")?;
     if !source_root.is_dir() {
         return Err("官方安装器未产出依赖库目录".into());
@@ -823,6 +940,7 @@ fn commit_staged_libraries(stage: &Path, root: &Path) -> Result<(), String> {
             safe_join(&source_root, &relative)?
         };
         for entry in fs::read_dir(directory).map_err(|e| e.to_string())? {
+            state.control.checkpoint().await?;
             let entry = entry.map_err(|e| e.to_string())?;
             let name = entry.file_name().to_string_lossy().into_owned();
             validate_id(&name)?;
@@ -847,36 +965,96 @@ fn commit_staged_libraries(stage: &Path, root: &Path) -> Result<(), String> {
             if total > 4 * 1024 * 1024 * 1024 || count > 50_000 {
                 return Err("安装器产物超出大小或数量限制".into());
             }
-            let destination = safe_join(&destination_root, &relative)?;
-            if destination.is_file()
-                && fs::metadata(&destination).map_err(|e| e.to_string())?.len() == metadata.len()
-            {
-                fn digest(path: &Path) -> Result<Vec<u8>, String> {
-                    let mut input = fs::File::open(path).map_err(|e| e.to_string())?;
-                    let mut hasher = Sha256::new();
-                    let mut buffer = [0; 128 * 1024];
-                    loop {
-                        let n = input.read(&mut buffer).map_err(|e| e.to_string())?;
-                        if n == 0 {
-                            break;
-                        }
-                        hasher.update(&buffer[..n]);
-                    }
-                    Ok(hasher.finalize().to_vec())
-                }
-                if digest(&source)? == digest(&destination)? {
-                    continue;
-                }
-            }
-            fs::create_dir_all(destination.parent().ok_or("依赖路径无效")?)
-                .map_err(|e| e.to_string())?;
-            let temporary =
-                destination.with_extension(format!("launcher-{}.tmp", uuid::Uuid::new_v4()));
-            fs::copy(source, &temporary).map_err(|e| e.to_string())?;
-            fs::rename(temporary, destination).map_err(|e| e.to_string())?;
         }
     }
-    Ok(())
+
+    // The installer can also stage processor dependencies outside the launch
+    // profile. Only publish files with a digest, checking every declaration.
+    for publisher in publisher_profiles {
+        for library in publisher["libraries"].as_array().into_iter().flatten() {
+            state.control.checkpoint().await?;
+            let artifact = &library["downloads"]["artifact"];
+            let Some(sha1) = artifact["sha1"].as_str().filter(|hash| minecraft::valid_sha1(hash))
+                .or_else(|| library["sha1"].as_str().filter(|hash| minecraft::valid_sha1(hash)))
+            else {
+                continue;
+            };
+            let relative = match artifact["path"].as_str() {
+                Some(path) => path.to_owned(),
+                None => minecraft::maven_path(library["name"].as_str().ok_or("依赖库缺少名称")?)?,
+            };
+            let path = safe_join(&source_root, &relative)?;
+            if path.exists() {
+                files.push(Download {
+                    path,
+                    sha1: sha1.to_ascii_lowercase(),
+                    size: artifact["size"].as_u64().or_else(|| library["size"].as_u64()),
+                    url: String::new(),
+                });
+            }
+        }
+    }
+
+    let mut checked = HashSet::new();
+    let mut pending = Vec::new();
+    for file in files {
+        state.control.checkpoint().await?;
+        let relative = file.path.strip_prefix(&source_root).map_err(|_| "加载器依赖路径越界")?
+            .to_string_lossy().replace('\\', "/");
+        let source = safe_join(&source_root, &relative)?;
+        if !minecraft::file_valid(&file).await? {
+            return Err("SHA-1 或文件大小校验失败".into());
+        }
+        if !checked.insert(source.clone()) {
+            continue;
+        }
+        let live = Download { path: safe_join(&destination_root, &relative)?, ..file };
+        if !minecraft::file_valid(&live).await? {
+            pending.push((source, live));
+        }
+    }
+
+    let mut published = PublishedLibraries::default();
+    let result = async {
+        for (source, live) in pending {
+            state.control.checkpoint().await?;
+            let destination = live.path;
+            fs::create_dir_all(destination.parent().ok_or("依赖路径无效")?).map_err(|e| e.to_string())?;
+            let temporary = destination.with_extension(format!("launcher-{}.tmp", uuid::Uuid::new_v4()));
+            let path = temporary.clone();
+            let part = tokio::task::spawn_blocking(move || {
+                let part = crate::download_io::DownloadPart::create(path.clone())?;
+                fs::copy(source, path)?;
+                Ok::<_, std::io::Error>(part)
+            }).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
+            state.control.checkpoint().await?;
+            if !minecraft::file_valid(&Download { path: temporary, ..live }).await? {
+                return Err("SHA-1 或文件大小校验失败".into());
+            }
+            state.control.checkpoint().await?;
+            let backup = if destination.is_file() {
+                let backup = destination.with_extension(format!("launcher-{}.bak", uuid::Uuid::new_v4()));
+                fs::rename(&destination, &backup).map_err(|e| e.to_string())?;
+                Some(backup)
+            } else {
+                None
+            };
+            published.0.push((destination.clone(), backup));
+            part.publish(&destination).map_err(|e| e.to_string())?;
+        }
+        state.control.checkpoint().await?;
+        write_profile(state, root, profile)
+    }.await;
+    if result.is_err() {
+        published.rollback()?;
+    } else {
+        for (_, backup) in published.0.drain(..) {
+            if let Some(backup) = backup {
+                let _ = crate::storage::retry_transient_io(|| fs::remove_file(&backup));
+            }
+        }
+    }
+    result
 }
 
 /// The checked artifacts to prefetch, plus how many declared a remote URL that
@@ -1014,12 +1192,12 @@ async fn heavyweight_loader(
     if profile["id"].as_str() != Some(expected_id) {
         return Err("安装器生成了非预期版本 ID".into());
     }
-    commit_staged_libraries(stage, root)?;
-    // This also verifies the generated patched/client jars with the checksums
-    // carried by the publisher's version.json. A zero exit code alone is insufficient.
-    prepare_profile(state, &mut profile, &safe_join(root, "libraries")?, &library_progress(app, state)).await?;
-    profile["launcherMetadata"] = json!({"loader":loader,"loaderVersion":version,"officialVanillaBase":game_version,"installer":jar.file_name().unwrap_or_default().to_string_lossy()});
-    write_profile(state, root, &profile)
+    profile.as_object_mut().ok_or("加载器 profile 缺少 ID")?.insert("launcherMetadata".into(), json!({
+        "loader":loader,"loaderVersion":version,"officialVanillaBase":game_version,
+        "installer":jar.file_name().unwrap_or_default().to_string_lossy()
+    }));
+    let verified = prepare_loader_profiles(state, root, Some(stage), &mut profile, &library_progress(app, state)).await?;
+    commit_staged_libraries(state, stage, root, &profile, verified, &[&installer, &expected_profile]).await
 }
 
 fn sha1_file(path: &Path) -> Result<String, String> {
@@ -1070,19 +1248,19 @@ fn attach_optifine_artifacts(
     let launchwrapper = launchwrapper_jar
         .map(|path| generated_artifact(path, libraries))
         .transpose()?;
-    let entries = profile["libraries"]
-        .as_array_mut()
+    let entries = profile.get_mut("libraries")
+        .and_then(Value::as_array_mut)
         .ok_or("OptiFine 配置缺少依赖库数组")?;
     let mut patched = false;
     let mut wrapper = false;
     for library in entries {
         let name = library["name"].as_str().unwrap_or_default();
         if name.starts_with("optifine:OptiFine:") {
-            library["downloads"] = json!({"artifact": optifine.clone()});
+            set_library_artifact(library, optifine.clone())?;
             patched = true;
         } else if name.starts_with("optifine:launchwrapper-of:") {
             if let Some(artifact) = &launchwrapper {
-                library["downloads"] = json!({"artifact": artifact.clone()});
+                set_library_artifact(library, artifact.clone())?;
                 wrapper = true;
             }
         }
@@ -1174,7 +1352,9 @@ async fn install_optifine_from_jar(
         minecraft::select_or_install_java(state, app, &state.snapshot()?.config, base).await?;
     let temp = crate::storage::runtime_temp_directory(stage_path)?;
     let mut command = tokio::process::Command::new(crate::storage::to_process_path(Path::new(&java.path))?);
+    crate::processes::restrict_java_environment(&mut command);
     command
+        .kill_on_drop(true)
         .current_dir(crate::storage::to_process_path(stage_path)?)
         .arg(format!("-Djava.io.tmpdir={}", crate::storage::process_path_text(&temp)?))
         .arg("-cp")
@@ -1205,33 +1385,21 @@ async fn install_optifine_from_jar(
         .map_err(|e| format!("无法启动 OptiFine Patcher：{e}"))?;
     let stdout = child.stdout.take().ok_or("无法读取 OptiFine Patcher 输出")?;
     let stderr = child.stderr.take().ok_or("无法读取 OptiFine Patcher 错误输出")?;
-    let wait = async {
-        let deadline = Instant::now() + Duration::from_secs(5 * 60);
-        loop {
-            if let Err(error) = state.control.checkpoint().await {
-                let _ = child.kill().await;
-                return Err(error);
+    wait_for_installer(
+        &state.control,
+        async {
+            let status = child.wait().await.map_err(|e| e.to_string())?;
+            if status.success() {
+                Ok(())
+            } else {
+                Err(format!("OptiFine Patcher 失败，退出码 {:?}", status.code()))
             }
-            if Instant::now() > deadline {
-                let _ = child.kill().await;
-                return Err("OptiFine Patcher 运行超时，已终止".into());
-            }
-            if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
-                return if status.success() {
-                    Ok(())
-                } else {
-                    Err(format!("OptiFine Patcher 失败，退出码 {:?}", status.code()))
-                };
-            }
-            tokio::time::sleep(Duration::from_millis(150)).await;
-        }
-    };
-    futures_util::future::try_join3(
-        wait,
+        },
         read_process_output(stdout, state, app, "optifine", "info"),
         read_process_output(stderr, state, app, "optifine", "warn"),
-    )
-    .await?;
+        Duration::from_secs(5 * 60),
+        "OptiFine Patcher 运行超时，已终止",
+    ).await?;
 
     finish_optifine_install(state, stage_path, root, base, info, &library_progress(app, state)).await
 }
@@ -1270,9 +1438,8 @@ async fn finish_optifine_install(
         launchwrapper_jar.as_deref(),
     )?;
     validate_profile(&profile, &info.mc_version)?;
-    prepare_profile(state, &mut profile, &stage_libraries, progress).await?;
-    commit_staged_libraries(stage, root)?;
-    write_profile(state, root, &profile)
+    let verified = prepare_profile(state, &mut profile, &stage_libraries, None, progress).await?;
+    commit_staged_libraries(state, stage, root, &profile, verified, &[]).await
 }
 
 /// Copies an OptiFine installer into `directory` as `file_name` and inspects
@@ -1443,7 +1610,8 @@ pub async fn install_loader_inner(
     game_version: &str,
     loader_version: &str,
 ) -> Result<LoaderInstallResult, String> {
-    install_loader_resolving(state, app, loader, game_version, loader_version, &|_| {}).await
+    // Resource and pack installs also carry their own transfer futures on the task stack.
+    Box::pin(install_loader_resolving(state, app, loader, game_version, loader_version, &|_| {})).await
 }
 
 /// `resolved` hears the exact loader version before anything is installed,
@@ -1847,12 +2015,103 @@ mod tests {
         ]);
     }
     #[test]
+    fn older_loader_pins_survive_the_version_picker_limit() {
+        let mut versions: Vec<_> = (1..=205).map(|n| LoaderVersion {
+            id: format!("1.0.{n}"), stable: true, recommended: false,
+        }).collect();
+        order_loader_versions("forge", &mut versions);
+        assert_eq!(versions.last().unwrap().id, "1.0.1");
+        assert_eq!(versions.len(), 205);
+        let source = crate::storage::executable_source(include_str!("loaders.rs"));
+        let picker = source.split_once("pub async fn list_loader_versions(").unwrap().1.split_once("\n}").unwrap().0;
+        assert!(picker.contains("truncate(200)"));
+    }
+
+    #[test]
     fn neoforge_versions_are_scoped_to_minecraft_minor() {
         assert_eq!(neo_prefix("1.21.1"), "21.1.");
         assert_eq!(neo_prefix("1.21"), "21.0.");
         assert_eq!(neo_prefix("26.1"), "26.1.");
         assert!(!"21.11.1".starts_with(&neo_prefix("1.21.1")));
     }
+    #[test]
+    fn loader_profiles_reject_malformed_libraries_before_preparation() {
+        for library in [
+            json!(null),
+            json!({}),
+            json!({"name":"group:lib:1","sha1":"0123456789abcdef0123456789abcdef01234567","downloads":[]}),
+            json!({"name":"group:lib:1","downloads":{"artifact":"file"}}),
+            json!({"name":"group:lib:1","downloads":{"classifiers":{"natives-windows":[]}}}),
+        ] {
+            let profile = json!({"id":"loader","inheritsFrom":"1.21.1","mainClass":"group.Main","libraries":[library]});
+            assert!(validate_profile(&profile, "1.21.1").is_err(), "{library}");
+        }
+        let mut malformed = json!({"name":"group:lib:1","downloads":[]});
+        assert!(set_library_artifact(&mut malformed, json!({})).is_err());
+    }
+
+    #[test]
+    fn installer_drain_keeps_output_and_closes_inherited_pipes() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let control = crate::downloads::DownloadControl::default();
+            let (mut reader, mut writer) = tokio::io::duplex(128);
+            writer.write_all(b"complete record\n").await.unwrap();
+            let mut received = Vec::new();
+            let output = &mut received;
+            let result = wait_for_installer(
+                &control,
+                async { Ok(()) },
+                async move {
+                    reader.read_to_end(output).await.map_err(|e| e.to_string())?;
+                    Ok(())
+                },
+                async { Ok(()) },
+                Duration::from_secs(8),
+                "deadline",
+            ).await;
+            assert_eq!(result, Ok(()));
+            assert_eq!(received, b"complete record\n");
+            assert!(writer.write_all(b"late").await.is_err());
+        });
+    }
+
+    #[test]
+    fn installer_deadline_and_cancel_cover_pipe_drain() {
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let control = crate::downloads::DownloadControl::default();
+            let job = control.begin("install", "fixture", "Fixture").unwrap();
+            let timeout = wait_for_installer(
+                &control, async { Ok(()) }, async { Ok(()) }, std::future::pending(),
+                Duration::from_millis(20), "deadline",
+            ).await;
+            assert_eq!(timeout, Err("deadline".into()));
+            let (exited, ready) = tokio::sync::oneshot::channel();
+            let (result, ()) = futures_util::future::join(
+                tokio::time::timeout(Duration::from_secs(2), wait_for_installer(
+                    &control, async { exited.send(()).unwrap(); Ok(()) },
+                    std::future::pending(), async { Ok(()) },
+                    Duration::from_secs(60), "deadline",
+                )),
+                async { ready.await.unwrap(); control.cancel(&job); },
+            ).await;
+            assert_eq!(result.unwrap(), control.checkpoint().await);
+            assert!(control.checkpoint().await.is_err());
+        });
+    }
+
+    #[test]
+    fn loader_java_commands_restrict_the_environment_and_kill_on_drop() {
+        let source = crate::storage::executable_source(include_str!("loaders.rs"));
+        for entry in ["fn installer_command(", "async fn install_optifine_from_jar("] {
+            let function = source.split_once(entry).unwrap().1.split_once("\n}").unwrap().0;
+            let command = function.split_once("let mut command = tokio::process::Command::new(").unwrap().1;
+            let after = command.split_once(";\n").unwrap().1.trim_start();
+            assert!(after.starts_with("crate::processes::restrict_java_environment(&mut command);"), "{entry}");
+            assert!(after.split_once(".spawn()").map_or(after, |(before, _)| before).contains(".kill_on_drop(true)"), "{entry}");
+        }
+    }
+
     #[test]
     fn loader_profiles_must_inherit_the_requested_official_base() {
         let profile = json!({"id":"fabric-test","inheritsFrom":"1.21.1","mainClass":"net.fabricmc.loader.impl.launch.knot.KnotClient","libraries":[]});
@@ -2164,6 +2423,198 @@ mod tests {
             fs::create_dir_all(wrapper.parent().unwrap()).unwrap();
             fs::write(&wrapper, b"wrapper").unwrap();
         }
+    }
+
+    fn local_library(name: &str, path: &str, bytes: &[u8]) -> Value {
+        json!({"name":name,"downloads":{"artifact":{
+            "path":path,"url":"","size":bytes.len(),"sha1":format!("{:x}",Sha1::digest(bytes))
+        }}})
+    }
+
+    #[test]
+    fn retained_loader_profiles_verify_custom_only_libraries_without_rewriting() {
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            for (loader, name, version) in [
+                ("fabric", "net.fabricmc:fabric-loader:0.16.9", "0.16.9"),
+                ("forge", "net.minecraftforge:forge:1.20.1-47.2.0:client", "47.2.0"),
+            ] {
+                let root = test_root("custom-loader");
+                let state = loader_state(&root, crate::storage::test_client());
+                let game = root.join("game");
+                let stage = root.join("stage");
+                let stage = (loader == "forge").then_some(stage.as_path());
+                let libraries = game.join("libraries");
+                let target = stage.unwrap_or(&game).join("libraries");
+                fs::create_dir_all(&target).unwrap();
+                fs::write(target.join("loader.jar"), b"loader").unwrap();
+                let common = local_library(name, "loader.jar", b"loader");
+                let mut fresh = json!({
+                    "id":"custom","inheritsFrom":"1.20.1","mainClass":"group.Main","libraries":[common],
+                    "launcherMetadata":{"loader":loader,"loaderVersion":version}
+                });
+                let custom = json!({
+                    "id":"custom","inheritsFrom":"1.20.1","mainClass":"group.Main",
+                    "libraries":[common,local_library("group:extra:1", "extra.jar", b"custom")],
+                    "arguments":{"jvm":["-Dcustom=true"]}
+                });
+                let path = game.join("versions/custom/custom.json");
+                let bytes = serde_json::to_vec(&custom).unwrap();
+                fs::create_dir_all(path.parent().unwrap()).unwrap();
+                fs::write(&path, &bytes).unwrap();
+                let result = prepare_loader_profiles(&state, &game, stage, &mut fresh, &|_, _, _| {}).await;
+                assert!(result.unwrap_err().starts_with(crate::errors::LOADER_ARTIFACT_MISSING_PREFIX));
+                assert_eq!(fs::read(&path).unwrap(), bytes);
+                fs::create_dir_all(&libraries).unwrap();
+                fs::write(libraries.join("extra.jar"), b"custom").unwrap();
+                let files = prepare_loader_profiles(&state, &game, stage, &mut fresh, &|_, _, _| {}).await.unwrap();
+                if let Some(stage) = stage {
+                    commit_staged_libraries(&state, stage, &game, &fresh, files, &[]).await.unwrap();
+                } else {
+                    write_profile(&state, &game, &fresh).unwrap();
+                }
+                assert_eq!(fs::read(path).unwrap(), bytes);
+                assert_eq!(fs::read(libraries.join("extra.jar")).unwrap(), b"custom");
+                drop(state);
+                fs::remove_dir_all(root).unwrap();
+            }
+        });
+    }
+
+    #[test]
+    fn staged_loader_checks_native_and_normal_artifacts_separately() {
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let root = test_root("loader-natives");
+            let state = loader_state(&root, crate::storage::test_client());
+            let game = root.join("game");
+            let stage = root.join("stage");
+            let output = stage.join("libraries");
+            fs::create_dir_all(&output).unwrap();
+            fs::write(output.join("client.jar"), b"client").unwrap();
+            fs::write(output.join("native.jar"), b"broken").unwrap();
+            let native = local_library("group:native:1", "native.jar", b"native");
+            let mut profile = json!({
+                "id":"loader","inheritsFrom":"1.12.2","mainClass":"group.Main",
+                "libraries":[{
+                    "name":"group:client:1",
+                    "sha1":format!("{:x}",Sha1::digest(b"client")),
+                    "natives":{"windows":"natives-windows"},
+                    "downloads":{
+                        "artifact":{"path":"client.jar"},
+                        "classifiers":{"natives-windows":native["downloads"]["artifact"]}
+                    }
+                }]
+            });
+            let result = prepare_loader_profiles(&state, &game, Some(&stage), &mut profile, &|_, _, _| {}).await;
+            assert!(result.unwrap_err().starts_with(crate::errors::LOADER_ARTIFACT_MISSING_PREFIX));
+            fs::write(output.join("native.jar"), b"native").unwrap();
+            let files = prepare_loader_profiles(&state, &game, Some(&stage), &mut profile, &|_, _, _| {}).await.unwrap();
+            commit_staged_libraries(&state, &stage, &game, &profile, files, &[]).await.unwrap();
+            assert_eq!(fs::read(game.join("libraries/client.jar")).unwrap(), b"client");
+            assert_eq!(fs::read(game.join("libraries/native.jar")).unwrap(), b"native");
+            drop(state);
+            fs::remove_dir_all(root).unwrap();
+        });
+    }
+
+    #[test]
+    fn staged_loader_rejects_corrupt_generated_and_processor_libraries_before_publication() {
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let root = test_root("staged-loader");
+            let state = loader_state(&root, crate::storage::test_client());
+            let game = root.join("game");
+            let stage = root.join("stage");
+            let live = game.join("libraries");
+            let output = stage.join("libraries");
+            fs::create_dir_all(&live).unwrap();
+            fs::create_dir_all(&output).unwrap();
+            fs::write(live.join("client.jar"), b"valid").unwrap();
+            fs::write(live.join("processor.jar"), b"valid").unwrap();
+            fs::write(output.join("client.jar"), b"wrong").unwrap();
+            fs::write(output.join("processor.jar"), b"wrong").unwrap();
+            let mut profile = json!({
+                "id":"loader","inheritsFrom":"1.20.1","mainClass":"group.Main",
+                "libraries":[local_library("group:client:1","client.jar",b"valid")]
+            });
+            let installer = json!({"libraries":[local_library("group:processor:1","processor.jar",b"valid")]});
+            let result = prepare_loader_profiles(&state, &game, Some(&stage), &mut profile, &|_, _, _| {}).await;
+            assert!(result.unwrap_err().starts_with(crate::errors::LOADER_ARTIFACT_MISSING_PREFIX));
+            assert_eq!(fs::read(live.join("client.jar")).unwrap(), b"valid");
+
+            fs::write(output.join("client.jar"), b"valid").unwrap();
+            let files = prepare_loader_profiles(&state, &game, Some(&stage), &mut profile, &|_, _, _| {}).await.unwrap();
+            let result = commit_staged_libraries(&state, &stage, &game, &profile, files.clone(), &[&installer]).await;
+            assert!(result.is_err());
+            assert_eq!(fs::read(live.join("processor.jar")).unwrap(), b"valid");
+            assert!(!game.join("versions").exists());
+
+            fs::write(output.join("processor.jar"), b"valid").unwrap();
+            fs::write(output.join("client.jar"), b"wrong").unwrap();
+            assert!(commit_staged_libraries(&state, &stage, &game, &profile, files, &[&installer]).await.is_err());
+            assert_eq!(fs::read(live.join("client.jar")).unwrap(), b"valid");
+            assert!(!game.join("versions").exists());
+            drop(state);
+            fs::remove_dir_all(root).unwrap();
+        });
+    }
+
+    #[test]
+    fn staged_loader_restores_replacements_and_removes_new_files_on_profile_failure() {
+        let root = test_root("loader-rollback");
+        let (stage, game) = (root.join("stage"), root.join("game"));
+        let info = patched_info(Some("2.3"));
+        fake_patcher_output(&stage, &info);
+        let patched = optifine_library_path(&game, &info).unwrap();
+        fs::create_dir_all(patched.parent().unwrap()).unwrap();
+        fs::write(&patched, b"old").unwrap();
+        fs::write(game.join("versions"), b"blocked").unwrap();
+        let state = loader_state(&root, crate::storage::test_client());
+        let result = tokio::runtime::Runtime::new().unwrap().block_on(finish_optifine_install(
+            &state, &stage, &game, &json!({"id":"1.20.4"}), &info, &|_, _, _| {},
+        ));
+        assert!(result.is_err());
+        assert_eq!(fs::read(&patched).unwrap(), b"old");
+        assert_eq!(fs::read_dir(patched.parent().unwrap()).unwrap().count(), 1);
+        let wrapper = launchwrapper_library_path(&game, "2.3").unwrap();
+        assert_eq!(fs::read_dir(wrapper.parent().unwrap()).unwrap().count(), 0);
+        drop(state);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn staged_loader_publication_checks_cancel_for_each_copy_and_the_profile() {
+        let source = crate::storage::executable_source(include_str!("loaders.rs"));
+        let body = |entry: &str| source.split_once(entry).unwrap().1.split_once("\n}").unwrap().0;
+        let loader = body("async fn heavyweight_loader(");
+        let prepared = loader.find("prepare_loader_profiles(state, root, Some(stage)").unwrap();
+        assert!(prepared < loader.find("commit_staged_libraries(").unwrap());
+        let commit = body("async fn commit_staged_libraries(");
+        let copies = commit.split_once("for (source, live) in pending {").unwrap().1;
+        let (before, after) = copies.split_once("tokio::task::spawn_blocking(").unwrap();
+        assert!(before.contains("state.control.checkpoint().await?;"));
+        assert!(after.find("state.control.checkpoint().await?;").unwrap() < after.find("part.publish(").unwrap());
+        assert!(after.contains("state.control.checkpoint().await?;\n        write_profile("));
+    }
+
+    #[test]
+    fn staged_loader_observes_cancel_after_verification_before_publication() {
+        let root = test_root("loader-cancel");
+        let (stage, game) = (root.join("stage"), root.join("game"));
+        let info = patched_info(Some("2.3"));
+        fake_patcher_output(&stage, &info);
+        let state = loader_state(&root, crate::storage::test_client());
+        let task = state.control.begin("install", "fixture", "Fixture").unwrap();
+        let result = tokio::runtime::Runtime::new().unwrap().block_on(finish_optifine_install(
+            &state, &stage, &game, &json!({"id":"1.20.4"}), &info, &|_, done, total| {
+                if done == total {
+                    state.control.cancel(&task);
+                }
+            },
+        ));
+        assert!(result.is_err());
+        assert!(!game.join("libraries").exists());
+        assert!(!game.join("versions").exists());
+        drop(state);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

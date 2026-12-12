@@ -2,9 +2,9 @@ use crate::{errors::AppResult, storage::LauncherState};
 use chrono::Utc;
 use serde::Serialize;
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs, UdpSocket},
-    sync::Arc,
+    sync::{mpsc, Arc, Mutex, OnceLock},
     time::{Duration, Instant},
 };
 use tauri::State;
@@ -15,6 +15,7 @@ const STUN_BINDING_RESPONSE: u16 = 0x0101;
 const ATTR_MAPPED_ADDRESS: u16 = 0x0001;
 const ATTR_XOR_MAPPED_ADDRESS: u16 = 0x0020;
 const STUN_TIMEOUT: Duration = Duration::from_millis(1200);
+const STUN_CHECK_TIMEOUT: Duration = Duration::from_secs(10);
 const STUN_ATTEMPTS_PER_ENDPOINT: usize = 2;
 const TARGET_DISTINCT_ENDPOINTS: usize = 2;
 
@@ -70,6 +71,10 @@ pub struct Ipv4Report {
     pub local_port: Option<u16>,
     pub mapped_port: Option<u16>,
     pub probes_succeeded: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub probes_attempted: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resolution_failures: Option<usize>,
     pub rtt_ms: Option<u64>,
 }
 
@@ -81,6 +86,10 @@ pub struct Ipv6Report {
     pub public_ip: Option<String>,
     pub mapped_port: Option<u16>,
     pub probes_succeeded: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub probes_attempted: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resolution_failures: Option<usize>,
     pub rtt_ms: Option<u64>,
 }
 
@@ -237,6 +246,8 @@ pub fn is_public_v4(ip: Ipv4Addr) -> bool {
         || a == 0
         // IETF protocol assignments 192.0.0.0/24
         || (a == 192 && b == 0 && c == 0)
+        // Deprecated 6to4 relay anycast 192.88.99.0/24
+        || (a == 192 && b == 88 && c == 99)
         // Benchmarking 198.18.0.0/15 (also the TUN route range above)
         || is_tunnel_v4(ip)
         // Reserved 240.0.0.0/4 (includes limited broadcast)
@@ -244,27 +255,12 @@ pub fn is_public_v4(ip: Ipv4Addr) -> bool {
 }
 
 pub fn is_global_unicast_v6(ip: Ipv6Addr) -> bool {
-    if ip.is_loopback() || ip.is_unspecified() || ip.is_multicast() {
-        return false;
-    }
-    let segs = ip.segments();
-    // Link-local fe80::/10
-    if (segs[0] & 0xffc0) == 0xfe80 {
-        return false;
-    }
-    // Unique local fc00::/7
-    if (segs[0] & 0xfe00) == 0xfc00 {
-        return false;
-    }
-    // Documentation 2001:db8::/32
-    if segs[0] == 0x2001 && segs[1] == 0x0db8 {
-        return false;
-    }
-    // IPv4-mapped ::ffff:0:0/96
-    if ip.to_ipv4_mapped().is_some() {
-        return false;
-    }
-    true
+    let [a, b, ..] = ip.segments();
+    // Exclude special-purpose assignments and documentation within 2000::/3.
+    (a & 0xe000) == 0x2000
+        && !(a == 0x2001 && (b < 0x0200 || b == 0x0db8))
+        && a != 0x2002
+        && !(a == 0x3fff && (b & 0xf000) == 0)
 }
 
 fn detect_local_ipv4() -> Option<Ipv4Addr> {
@@ -306,30 +302,49 @@ fn new_transaction_id() -> [u8; 12] {
     tx
 }
 
-fn probe_endpoint(socket: &UdpSocket, remote: SocketAddr) -> Option<(SocketAddr, u64)> {
+#[derive(Default)]
+struct ProbeResult {
+    sent: bool,
+    response: Option<(SocketAddr, u64)>,
+}
+
+fn probe_endpoint(socket: &UdpSocket, remote: SocketAddr, deadline: Instant) -> ProbeResult {
+    let mut result = ProbeResult::default();
     let mut buf = [0u8; 512];
     for _ in 0..STUN_ATTEMPTS_PER_ENDPOINT {
         let tx = new_transaction_id();
         let req = build_binding_request(&tx);
         let started = Instant::now();
-        if socket.send_to(&req, remote).is_err() {
-            return None;
+        let attempt_end = deadline.min(started + STUN_TIMEOUT);
+        let remaining = attempt_end.saturating_duration_since(started);
+        if remaining.is_zero() || socket.set_write_timeout(Some(remaining)).is_err()
+            || socket.send_to(&req, remote).ok() != Some(req.len())
+        {
+            break;
         }
-        // Drain stale packets until matching response or timeout.
-        let deadline = started + STUN_TIMEOUT;
-        while Instant::now() < deadline {
+        result.sent = true;
+        // Stale packets must not restart the receive timeout.
+        loop {
+            let remaining = attempt_end.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                break;
+            }
+            if socket.set_read_timeout(Some(remaining)).is_err() {
+                return result;
+            }
             match socket.recv_from(&mut buf) {
                 Ok((len, _from)) => {
                     if let Some(mapped) = parse_binding_response(&buf[..len], &tx) {
                         let rtt = started.elapsed().as_millis().min(u64::MAX as u128) as u64;
-                        return Some((mapped, rtt));
+                        result.response = Some((mapped, rtt));
+                        return result;
                     }
                 }
                 Err(_) => break,
             }
         }
     }
-    None
+    result
 }
 
 fn resolved_contains_tunnel_v4(addrs: impl IntoIterator<Item = SocketAddr>) -> bool {
@@ -345,42 +360,75 @@ struct FamilyProbes {
     local_port: Option<u16>,
     observations: Vec<ProbeObservation>,
     queried_hosts: Vec<String>,
+    resolution_failures: usize,
     /// A STUN host resolved into the fake-IP range (IPv4 probes only).
     tunnel_resolved: bool,
 }
 
-fn run_family_probes(want_v6: bool) -> FamilyProbes {
-    run_family_probes_with(
-        want_v6,
-        STUN_ENDPOINTS,
-        |host, port| (host, port).to_socket_addrs().ok().map(Iterator::collect),
-        probe_endpoint,
-    )
+fn resolve_stun_before(
+    host: &'static str,
+    deadline: Instant,
+    lookup: impl FnOnce() -> Option<Vec<SocketAddr>> + Send + 'static,
+) -> Option<Vec<SocketAddr>> {
+    // A system DNS lookup cannot be interrupted when the check times out.
+    static ACTIVE: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
+    struct Lookup(&'static str);
+    impl Drop for Lookup {
+        fn drop(&mut self) {
+            if let Ok(mut active) = ACTIVE.lock() {
+                active.retain(|&host| host != self.0);
+            }
+        }
+    }
+
+    {
+        let mut active = ACTIVE.lock().ok()?;
+        if Instant::now() >= deadline || active.contains(&host) {
+            return None;
+        }
+        active.push(host);
+    }
+    let guard = Lookup(host);
+    let (send, receive) = mpsc::channel();
+    std::thread::Builder::new().spawn(move || {
+        let addresses = lookup();
+        drop(guard);
+        let _ = send.send(addresses);
+    }).ok()?;
+    receive.recv_timeout(deadline.saturating_duration_since(Instant::now())).ok()?
 }
 
 fn run_family_probes_with(
     want_v6: bool,
-    endpoints: &[(&str, u16)],
-    resolve: impl Fn(&str, u16) -> Option<Vec<SocketAddr>>,
-    probe: impl Fn(&UdpSocket, SocketAddr) -> Option<(SocketAddr, u64)>,
+    endpoints: &[(&'static str, u16)],
+    deadline: Instant,
+    resolve: impl Fn(&'static str, u16) -> Option<Vec<SocketAddr>>,
+    probe: impl Fn(&UdpSocket, SocketAddr, Instant) -> ProbeResult,
 ) -> FamilyProbes {
     let bind_addr = if want_v6 { "[::]:0" } else { "0.0.0.0:0" };
     let Ok(socket) = UdpSocket::bind(bind_addr) else {
         return FamilyProbes::default();
     };
-    let _ = socket.set_read_timeout(Some(STUN_TIMEOUT));
-    let _ = socket.set_write_timeout(Some(STUN_TIMEOUT));
     let local_port = socket.local_addr().ok().map(|addr| addr.port());
 
     let mut observations = Vec::new();
     let mut queried_hosts = Vec::new();
     let mut seen_remote_ips = HashSet::new();
     let mut tunnel_resolved = false;
+    let mut resolution_failures = 0;
 
     'outer: for &(host, port) in endpoints {
+        if Instant::now() >= deadline {
+            break;
+        }
         let Some(resolved) = resolve(host, port) else {
+            resolution_failures += 1;
             continue;
         };
+        if !resolved.iter().any(|addr| addr.is_ipv6() == want_v6) {
+            resolution_failures += 1;
+            continue;
+        }
         // Fake-IP DNS in TUN mode resolves STUN hostnames to 198.18.0.0/15.
         if !want_v6 && resolved_contains_tunnel_v4(resolved.iter().copied()) {
             tunnel_resolved = true;
@@ -395,11 +443,15 @@ fn run_family_probes_with(
             continue;
         }
         let endpoint_label = format!("{host}:{port}");
-        if !queried_hosts.contains(&endpoint_label) {
-            queried_hosts.push(endpoint_label.clone());
-        }
         for remote in candidates {
-            if let Some((mapped, rtt_ms)) = probe(&socket, remote) {
+            if Instant::now() >= deadline {
+                break 'outer;
+            }
+            let result = probe(&socket, remote, deadline);
+            if result.sent && !queried_hosts.contains(&endpoint_label) {
+                queried_hosts.push(endpoint_label.clone());
+            }
+            if let Some((mapped, rtt_ms)) = result.response {
                 if mapped.is_ipv6() == want_v6 {
                     observations.push(ProbeObservation {
                         host: endpoint_label.clone(),
@@ -420,6 +472,7 @@ fn run_family_probes_with(
         local_port,
         observations,
         queried_hosts,
+        resolution_failures,
         tunnel_resolved,
     }
 }
@@ -429,7 +482,8 @@ fn classify_ipv4_nat(
     local_port: Option<u16>,
     observations: &[ProbeObservation],
 ) -> (NatType, bool) {
-    let cgnat_suspected = local_ip.is_some_and(is_cgnat_v4);
+    let cgnat_suspected = local_ip.is_some_and(is_cgnat_v4)
+        || observations.iter().any(|o| matches!(o.mapped.ip(), IpAddr::V4(ip) if is_cgnat_v4(ip)));
     let Some(first) = observations.first() else {
         return (NatType::Unreachable, cgnat_suspected);
     };
@@ -618,15 +672,8 @@ fn assemble_report(
         _ => None,
     };
 
-    if stun_hosts_queried.is_empty() {
-        stun_hosts_queried = STUN_ENDPOINTS
-            .iter()
-            .map(|(h, p)| format!("{h}:{p}"))
-            .collect();
-    } else {
-        let mut seen = HashSet::new();
-        stun_hosts_queried.retain(|host| seen.insert(host.clone()));
-    }
+    let mut seen = HashSet::new();
+    stun_hosts_queried.retain(|host| seen.insert(host.clone()));
 
     let advice = build_advice(
         &nat_type,
@@ -645,6 +692,8 @@ fn assemble_report(
             local_port: local_port_v4,
             mapped_port: v4_mapped_port,
             probes_succeeded: v4_obs.len(),
+            probes_attempted: None,
+            resolution_failures: None,
             rtt_ms: v4_rtt,
         },
         ipv6: Ipv6Report {
@@ -653,6 +702,8 @@ fn assemble_report(
             public_ip: v6_public_ip,
             mapped_port: v6_mapped_port,
             probes_succeeded: v6_obs.len(),
+            probes_attempted: None,
+            resolution_failures: None,
             rtt_ms: v6_rtt,
         },
         nat_type,
@@ -665,10 +716,24 @@ fn assemble_report(
 }
 
 pub(crate) fn run_network_check_blocking(custom_proxy_enabled: bool) -> NetworkCheckReport {
+    let deadline = Instant::now() + STUN_CHECK_TIMEOUT;
+    let addresses: HashMap<_, _> = STUN_ENDPOINTS.iter()
+        .map(|&endpoint| (endpoint, OnceLock::new()))
+        .collect();
     run_network_check_with(
         detect_local_ipv4(),
         detect_local_ipv6(),
-        run_family_probes,
+        |want_v6| run_family_probes_with(
+            want_v6,
+            STUN_ENDPOINTS,
+            deadline,
+            |host, port| addresses[&(host, port)].get_or_init(|| {
+                resolve_stun_before(host, deadline.min(Instant::now() + STUN_TIMEOUT), move || {
+                    (host, port).to_socket_addrs().ok().map(Iterator::collect)
+                })
+            }).clone(),
+            probe_endpoint,
+        ),
         custom_proxy_enabled,
     )
 }
@@ -684,9 +749,11 @@ fn run_network_check_with(
         let h6 = scope.spawn(|| probes(true));
         (h4.join().unwrap_or_default(), h6.join().unwrap_or_default())
     });
+    let attempted_v4 = v4.queried_hosts.len();
+    let attempted_v6 = v6.queried_hosts.len();
     let mut hosts = v4.queried_hosts;
     hosts.extend(v6.queried_hosts);
-    assemble_report(
+    let mut report = assemble_report(
         local_v4,
         v4.local_port,
         v4.observations,
@@ -695,7 +762,12 @@ fn run_network_check_with(
         hosts,
         v4.tunnel_resolved,
         custom_proxy_enabled,
-    )
+    );
+    report.ipv4.probes_attempted = Some(attempted_v4);
+    report.ipv6.probes_attempted = Some(attempted_v6);
+    report.ipv4.resolution_failures = Some(v4.resolution_failures);
+    report.ipv6.resolution_failures = Some(v6.resolution_failures);
+    report
 }
 
 #[tauri::command]
@@ -1018,6 +1090,31 @@ mod tests {
     }
 
     #[test]
+    fn nonpublic_reflections_are_never_offered_and_mapped_cgnat_is_reported() {
+        for ip in [
+            [10, 0, 0, 1], [100, 64, 0, 1], [100, 127, 255, 254], [169, 254, 10, 9],
+            [192, 88, 99, 1], [198, 51, 100, 9], [198, 18, 1, 2], [240, 0, 0, 1],
+        ] {
+            let report = assemble_report(
+                Some(Ipv4Addr::new(192, 168, 1, 10)), Some(50000),
+                vec![v4_observation("a", ip, 50000, 10), v4_observation("b", ip, 50000, 20)],
+                None, vec![], vec![], false, false,
+            );
+            assert_eq!(report.direct_connect_ipv4, None, "{ip:?}");
+            assert_eq!(report.cgnat_suspected, ip[0] == 100);
+            assert_eq!(advice_codes(&report).contains(&"ipv4CgnatDetected"), ip[0] == 100);
+        }
+        for ip in ["fe80::1", "fc00::1", "2001:db8::1", "3fff:123::1", "2001:2::1", "fec0::1"] {
+            let ip = ip.parse().unwrap();
+            let observation = ProbeObservation {
+                host: "a".into(), mapped: SocketAddr::new(IpAddr::V6(ip), 50000), rtt_ms: 10,
+            };
+            let report = assemble_report(None, None, vec![], Some(ip), vec![observation], vec![], false, false);
+            assert_eq!(report.direct_connect_ipv6, None, "{ip}");
+        }
+    }
+
+    #[test]
     fn conflicting_public_ipv6_addresses_suppress_direct_advice() {
         let local = "2409:8a00:1234::42".parse().unwrap();
         let observations = [local, "2409:8a00:1234::43".parse().unwrap()].map(|ip| ProbeObservation {
@@ -1128,13 +1225,15 @@ mod tests {
         run_family_probes_with(
             false,
             &[("stun.one.invalid", 3478), ("stun.two.invalid", 3478)],
+            Instant::now() + STUN_CHECK_TIMEOUT,
             |host, port| {
                 let last = if host == "stun.one.invalid" { 1 } else { 2 };
                 let [a, b, c, _] = resolved;
                 Some(vec![SocketAddr::new(IpAddr::V4(Ipv4Addr::new(a, b, c, last)), port)])
             },
-            |_, _| {
-                Some((SocketAddr::new(IpAddr::V4(Ipv4Addr::new(203, 0, 113, 9)), 40000), 20))
+            |_, _, _| ProbeResult {
+                sent: true,
+                response: Some((SocketAddr::new(IpAddr::V4(Ipv4Addr::new(203, 0, 113, 9)), 40000), 20)),
             },
         )
     }
@@ -1196,6 +1295,94 @@ mod tests {
     }
 
     #[test]
+    fn failed_resolution_never_reports_a_stun_request() {
+        let report = run_network_check_with(None, None, |v6| {
+            if v6 {
+                return FamilyProbes::default();
+            }
+            run_family_probes_with(
+                false, STUN_ENDPOINTS, Instant::now() + STUN_CHECK_TIMEOUT,
+                |_, _| None, |_, _, _| panic!("no remote address"),
+            )
+        }, false);
+        assert!(report.stun_hosts_queried.is_empty());
+        assert_eq!(report.ipv4.probes_attempted, Some(0));
+        assert_eq!(report.ipv4.resolution_failures, Some(STUN_ENDPOINTS.len()));
+        assert_eq!(report.ipv4.probes_succeeded, 0);
+    }
+
+    #[test]
+    fn stun_attempts_count_only_sent_hosts_per_family() {
+        let report = run_network_check_with(None, None, |v6| {
+            if v6 {
+                return FamilyProbes {
+                    queried_hosts: vec!["timeout:2".into(), "v6:3".into(), "v6:4".into()],
+                    ..FamilyProbes::default()
+                };
+            }
+            run_family_probes_with(
+                false, &[("unsent", 1), ("timeout", 2), ("reply", 3), ("v6", 4)],
+                Instant::now() + STUN_CHECK_TIMEOUT,
+                |_, port| Some(match port {
+                    4 => vec!["[::1]:4".parse().unwrap()],
+                    2 => vec!["127.0.0.2:2".parse().unwrap(), "127.0.0.5:2".parse().unwrap()],
+                    _ => vec![SocketAddr::from(([127, 0, 0, port as u8], port))],
+                }),
+                |_, remote, _| ProbeResult {
+                    sent: remote.port() != 1,
+                    response: (remote.port() == 3).then_some((remote, 5)),
+                },
+            )
+        }, false);
+        assert_eq!(report.stun_hosts_queried, ["timeout:2", "reply:3", "v6:3", "v6:4"]);
+        let json = serde_json::to_value(report).unwrap();
+        assert_eq!(json["ipv4"]["probesAttempted"], 2);
+        assert_eq!(json["ipv4"]["probesSucceeded"], 1);
+        assert_eq!(json["ipv4"]["resolutionFailures"], 1);
+        assert_eq!(json["ipv6"]["probesAttempted"], 3);
+        assert_eq!(json["ipv6"]["probesSucceeded"], 0);
+        assert_eq!(json["ipv6"]["resolutionFailures"], 0);
+    }
+
+    #[test]
+    fn dns_deadline_does_not_spawn_another_resolver_for_a_stalled_host() {
+        let (release, wait) = mpsc::channel();
+        let (done, finished) = mpsc::channel();
+        let start = Instant::now();
+        let host = "blocked.invalid";
+        let first = resolve_stun_before(host, start + Duration::from_millis(60), move || {
+            let _ = wait.recv_timeout(Duration::from_secs(3));
+            let _ = done.send(());
+            Some(Vec::new())
+        });
+        assert_eq!(first, None);
+        let second = resolve_stun_before(host, Instant::now() + STUN_TIMEOUT, || Some(Vec::new()));
+        assert_eq!(second, None);
+        assert!(start.elapsed() < STUN_TIMEOUT);
+        release.send(()).unwrap();
+        finished.recv_timeout(Duration::from_secs(3)).unwrap();
+    }
+
+    #[test]
+    fn stun_deadline_bounds_udp_receive_and_prevents_late_sends() {
+        let server = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let client = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let remote = server.local_addr().unwrap();
+        let start = Instant::now();
+        let result = probe_endpoint(&client, remote, start + Duration::from_millis(60));
+        assert!(result.sent);
+        assert_eq!(result.response, None);
+        assert!(start.elapsed() < STUN_TIMEOUT);
+        assert!(!probe_endpoint(&client, remote, start).sent);
+        let skipped = run_family_probes_with(
+            false, STUN_ENDPOINTS, start,
+            |_, _| panic!("resolved after deadline"),
+            |_, _, _| panic!("sent after deadline"),
+        );
+        assert!(skipped.queried_hosts.is_empty());
+    }
+
+    #[test]
     fn loopback_stun_server_roundtrips_over_udp_socket() {
         let server = UdpSocket::bind("127.0.0.1:0").unwrap();
         let server_addr = server.local_addr().unwrap();
@@ -1221,7 +1408,9 @@ mod tests {
         let client = UdpSocket::bind("127.0.0.1:0").unwrap();
         client.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
         let client_addr = client.local_addr().unwrap();
-        let (mapped, _rtt) = probe_endpoint(&client, server_addr).expect("loopback STUN response");
+        let result = probe_endpoint(&client, server_addr, Instant::now() + STUN_CHECK_TIMEOUT);
+        assert!(result.sent);
+        let (mapped, _rtt) = result.response.expect("loopback STUN response");
         assert_eq!(mapped, client_addr);
         handle.join().unwrap();
     }

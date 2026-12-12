@@ -304,7 +304,10 @@ pub(crate) fn run(inputs: &Inputs, root: &Path, deps: &dyn Deps) -> Outcome {
         Err(os_error) => return fail("start-installer", None, os_error, locked, true),
     };
     if code != 0 && code != 3010 {
-        return fail("installer-exit", Some(code), None, locked, true);
+        // The installer also refuses a launcher that was opened meanwhile: that
+        // one is already on screen, so no second window joins it.
+        let opened = matches!(deps.others_running(&inputs.relaunch), Ok(true));
+        return fail("installer-exit", Some(code), None, locked, !opened);
     }
     drop(locked);
     clean(&directory, &inputs.installer, false);

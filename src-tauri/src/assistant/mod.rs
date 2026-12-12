@@ -20,6 +20,7 @@ pub use mcp::{McpService, McpStatus};
 
 pub(crate) const ASSISTANT_SECRET_KEY: &str = "assistant_api_key";
 pub(crate) const ASSISTANT_API_KEY_REQUIRED: &str = "请先在「设置 → Lumen 与 MCP」中保存你的 AI API Key";
+pub(crate) const ASSISTANT_API_KEY_UNCONFIRMED: &str = "请先确认是否将已保存的 API Key 用于当前助手地址";
 pub(crate) const ASSISTANT_MODEL_REQUIRED: &str = "请先在「设置 → Lumen 与 MCP」中填写模型名称";
 pub(crate) const ASSISTANT_INVALID_BASE_URL: &str = "助手 API 地址必须为 HTTPS 网址，或本机回环 HTTP（127.0.0.1 / localhost）";
 pub(crate) const ASSISTANT_PROVIDER_ERROR: &str = "AI 服务请求失败";
@@ -30,6 +31,7 @@ pub(crate) const ASSISTANT_EMPTY_MESSAGE: &str = "请输入消息内容";
 pub struct AssistantStatus {
     /// Whether the saved key belongs to the saved API address.
     pub api_key_configured: bool,
+    pub api_key_unconfirmed: bool,
     /// The origin the saved key belongs to, and is only ever sent to.
     pub api_key_endpoint: Option<String>,
     pub provider: String,
@@ -91,17 +93,35 @@ fn endpoint_origin(provider: &str, base_url: &str) -> Result<String, String> {
         .map(|url| url.origin().ascii_serialization())
 }
 
-fn load_saved_key(data_dir: &std::path::Path) -> Result<Option<SavedKey>, String> {
-    Ok(crate::secrets::load_service_secret(data_dir, ASSISTANT_SECRET_KEY)?
-        .and_then(|value| serde_json::from_str::<SavedKey>(&value).ok())
-        .filter(|saved| !saved.key.trim().is_empty()))
+// Confirmation reads and replaces the same record as a save or clear.
+static KEY_WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+enum KeyState {
+    Missing,
+    Unconfirmed(String),
+    Bound(SavedKey),
 }
 
-/// The key to send to `url`: the saved one, and only when it was entered for that origin.
+fn load_saved_key(data_dir: &std::path::Path) -> Result<KeyState, String> {
+    let Some(value) = crate::secrets::load_service_secret(data_dir, ASSISTANT_SECRET_KEY)? else {
+        return Ok(KeyState::Missing);
+    };
+    Ok(match serde_json::from_str::<SavedKey>(&value) {
+        Ok(saved) if !saved.key.trim().is_empty() => KeyState::Bound(saved),
+        // Older versions kept the bare key even when the address changed.
+        Err(_) if !value.trim().is_empty() => KeyState::Unconfirmed(value),
+        _ => KeyState::Missing,
+    })
+}
+
 pub(crate) fn key_for(data_dir: &std::path::Path, url: &reqwest::Url) -> Result<Option<String>, String> {
-    Ok(load_saved_key(data_dir)?
-        .filter(|saved| saved.endpoint == url.origin().ascii_serialization())
-        .map(|saved| saved.key.trim().to_owned()))
+    match load_saved_key(data_dir)? {
+        KeyState::Unconfirmed(_) => Err(ASSISTANT_API_KEY_UNCONFIRMED.into()),
+        KeyState::Bound(saved) if saved.endpoint == url.origin().ascii_serialization() => {
+            Ok(Some(saved.key.trim().to_owned()))
+        }
+        _ => Ok(None),
+    }
 }
 
 pub(crate) fn save_key(
@@ -118,20 +138,6 @@ pub(crate) fn save_key(
             .map_err(|_| "API Key 格式无效".to_owned())?
     };
     crate::secrets::save_service_secret(data_dir, ASSISTANT_SECRET_KEY, &record)
-}
-
-/// Versions up to 0.7.0-rc.1 saved the bare key. At startup the saved address is
-/// still the one it was used with, so the key is bound to that address; nothing
-/// else ever sends an unbound key.
-pub(crate) fn bind_unbound_key(state: &LauncherState) -> Result<(), String> {
-    let Some(value) = crate::secrets::load_service_secret(&state.data_dir, ASSISTANT_SECRET_KEY)? else {
-        return Ok(());
-    };
-    if serde_json::from_str::<SavedKey>(&value).is_ok() {
-        return Ok(());
-    }
-    let config = state.snapshot()?.config;
-    save_key(&state.data_dir, &config.assistant_provider, &config.assistant_base_url, value.trim())
 }
 
 pub(crate) fn validate_config(config: &Config) -> Result<(), String> {
@@ -160,7 +166,11 @@ pub(crate) fn validate_config(config: &Config) -> Result<(), String> {
 
 fn build_status(state: &LauncherState, mcp: &McpService) -> Result<AssistantStatus, String> {
     let config = state.snapshot()?.config;
-    let api_key_endpoint = load_saved_key(&state.data_dir)?.map(|saved| saved.endpoint);
+    let (api_key_endpoint, api_key_unconfirmed) = match load_saved_key(&state.data_dir)? {
+        KeyState::Bound(saved) => (Some(saved.endpoint), false),
+        KeyState::Unconfirmed(_) => (None, true),
+        KeyState::Missing => (None, false),
+    };
     let api_key_configured = api_key_endpoint.is_some()
         && endpoint_origin(&config.assistant_provider, &config.assistant_base_url).ok() == api_key_endpoint;
     let provider = if config.assistant_provider == "anthropic" {
@@ -172,10 +182,11 @@ fn build_status(state: &LauncherState, mcp: &McpService) -> Result<AssistantStat
     let loopback_endpoint = validate_base_url(&effective)
         .map(|url| is_loopback_url(&url))
         .unwrap_or(false);
-    let ready = !config.assistant_model.trim().is_empty()
+    let ready = !api_key_unconfirmed && !config.assistant_model.trim().is_empty()
         && (api_key_configured || loopback_endpoint);
     Ok(AssistantStatus {
         api_key_configured,
+        api_key_unconfirmed,
         api_key_endpoint,
         provider,
         base_url: config.assistant_base_url,
@@ -201,6 +212,31 @@ pub fn get_assistant_status(
 }
 
 #[tauri::command]
+pub fn confirm_assistant_api_key(
+    state: State<'_, Arc<LauncherState>>,
+    mcp: State<'_, Arc<McpService>>,
+) -> AppResult<AssistantStatus> {
+    confirm_saved_key(&state, &mcp).map_err(expected)
+}
+
+fn confirm_saved_key(state: &LauncherState, mcp: &McpService) -> Result<AssistantStatus, String> {
+    // A reset or settings save must not change the destination during confirmation.
+    let _guard = state
+        .operation
+        .try_lock()
+        .map_err(|_| "已有安装或启动准备任务运行，请等待完成后修改配置")?;
+    let _write = KEY_WRITE.lock().map_err(|_| "凭据存储锁异常")?;
+    let KeyState::Unconfirmed(key) = load_saved_key(&state.data_dir)? else {
+        return Err(ASSISTANT_API_KEY_REQUIRED.into());
+    };
+    let config = state.snapshot()?.config;
+    save_key(&state.data_dir, &config.assistant_provider, &config.assistant_base_url, key.trim())?;
+    drop(_write);
+    drop(_guard);
+    build_status(state, mcp)
+}
+
+#[tauri::command]
 pub fn set_assistant_api_key(
     state: State<'_, Arc<LauncherState>>,
     secret: String,
@@ -211,6 +247,7 @@ pub fn set_assistant_api_key(
     if trimmed.len() > 4096 || trimmed.chars().any(char::is_control) {
         return Err(expected("API Key 格式无效"));
     }
+    let _write = KEY_WRITE.lock().map_err(|_| expected("凭据存储锁异常"))?;
     // The address on screen, which may not be saved yet, is the one the key is for.
     save_key(&state.data_dir, &provider, &base_url, trimmed).map_err(expected)?;
     Ok(!trimmed.is_empty())
@@ -234,7 +271,22 @@ pub async fn assistant_chat(
         mcp_port: mcp_status.running.then_some(mcp_status.port),
         mcp_session: None,
     };
-    llm::run_turn(&ctx, request).await.map_err(expected)
+    run_chat(&ctx, request).await
+}
+
+async fn run_chat(
+    ctx: &tools::ToolContext,
+    request: llm::AssistantTurnRequest,
+) -> AppResult<llm::AssistantTurnResponse> {
+    llm::run_turn(ctx, request).await.map_err(|error| {
+        // These two validation errors precede the turn's key lookup.
+        if matches!(error.as_str(), ASSISTANT_MODEL_REQUIRED | ASSISTANT_INVALID_BASE_URL)
+            && matches!(load_saved_key(&ctx.state.data_dir), Ok(KeyState::Unconfirmed(_)))
+        {
+            return expected(ASSISTANT_API_KEY_UNCONFIRMED);
+        }
+        expected(error)
+    })
 }
 
 #[tauri::command]
@@ -318,7 +370,7 @@ mod tests {
         persisted.config.assistant_permission = "readOnly".into();
         persisted.accounts.push(Account {
             id: "acc-1".into(),
-            username: "SyntheticPlayer".into(),
+            username: "Aurora".into(),
             uuid: "11111111111111111111111111111111".into(),
             account_type: "microsoft".into(),
             is_selected: true,
@@ -558,7 +610,7 @@ mod tests {
         )
         .await
         .unwrap();
-        assert_eq!(accounts["accounts"][0]["username"], "SyntheticPlayer");
+        assert_eq!(accounts["accounts"][0]["username"], "Aurora");
         assert!(accounts["accounts"][0].get("accessToken").is_none());
 
         // Logs must redact Authorization Bearer tokens.
@@ -785,6 +837,85 @@ mod tests {
     }
 
     #[test]
+    fn unconfirmed_key_blocks_even_loopback_requests_until_confirmed() {
+        let (_root, ctx) = fixture_context();
+        let mcp = McpService::default();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let key = uuid::Uuid::new_v4().to_string();
+        let data_dir = &ctx.state.data_dir;
+        crate::secrets::save_service_secret(data_dir, ASSISTANT_SECRET_KEY, &key).unwrap();
+        ctx.state.update(|data| {
+            data.config.assistant_provider = "anthropic".into();
+            data.config.assistant_base_url = format!("{origin}/v1");
+            data.config.assistant_model = "fixture".into();
+            Ok(())
+        }).unwrap();
+        let request = serde_json::from_value(json!({
+            "messages": [{ "role": "user", "content": "Hello" }]
+        })).unwrap();
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let error = runtime.block_on(async {
+            tokio::time::timeout(std::time::Duration::from_secs(2), run_chat(&ctx, request))
+                .await.unwrap().unwrap_err()
+        });
+        assert!(matches!(listener.accept(), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock));
+        assert_eq!(error.code, "assistant.apiKeyUnconfirmed");
+        let status = build_status(&ctx.state, &mcp).unwrap();
+        assert!(status.loopback_endpoint && !status.ready && !status.api_key_configured);
+        let wire = serde_json::to_value(&status).unwrap();
+        assert_eq!(wire["apiKeyUnconfirmed"], true);
+        assert!(!wire.to_string().contains(&key));
+        assert!(crate::secrets::load_service_secret(data_dir, ASSISTANT_SECRET_KEY).unwrap().as_ref() == Some(&key));
+        let confirmed = confirm_saved_key(&ctx.state, &mcp).unwrap();
+        assert!(confirmed.api_key_configured && confirmed.ready && !confirmed.api_key_unconfirmed);
+        assert_eq!(confirmed.api_key_endpoint.as_ref(), Some(&origin));
+        assert_eq!(confirmed.provider, "anthropic");
+        let url = reqwest::Url::parse(&origin).unwrap();
+        assert!(key_for(data_dir, &url).unwrap().as_ref() == Some(&key));
+    }
+
+    #[test]
+    fn unconfirmed_key_takes_priority_over_incomplete_settings() {
+        let (_root, ctx) = fixture_context();
+        let data_dir = &ctx.state.data_dir;
+        let key = uuid::Uuid::new_v4().to_string();
+        crate::secrets::save_service_secret(data_dir, ASSISTANT_SECRET_KEY, &key).unwrap();
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        for model in ["", "fixture"] {
+            ctx.state.update(|data| {
+                data.config.assistant_model = model.into();
+                data.config.assistant_base_url = "http://invalid.example".into();
+                Ok(())
+            }).unwrap();
+            let request = serde_json::from_value(json!({ "messages": [] })).unwrap();
+            assert_eq!(runtime.block_on(run_chat(&ctx, request)).unwrap_err().code, "assistant.apiKeyUnconfirmed");
+        }
+        let refused = confirm_saved_key(&ctx.state, &McpService::default()).unwrap_err();
+        assert_eq!(expected(refused).code, "assistant.invalidBaseUrl");
+        assert!(matches!(load_saved_key(data_dir).unwrap(), KeyState::Unconfirmed(_)));
+    }
+
+    #[test]
+    fn replacing_or_clearing_an_unconfirmed_key_ends_confirmation() {
+        let (_root, ctx) = fixture_context();
+        let mcp = McpService::default();
+        let data_dir = &ctx.state.data_dir;
+        let new_key = uuid::Uuid::new_v4().to_string();
+        for replacement in [new_key.as_str(), ""] {
+            let old_key = uuid::Uuid::new_v4().to_string();
+            crate::secrets::save_service_secret(data_dir, ASSISTANT_SECRET_KEY, &old_key).unwrap();
+            assert!(build_status(&ctx.state, &mcp).unwrap().api_key_unconfirmed);
+            save_key(data_dir, "openai", "", replacement).unwrap();
+            let status = build_status(&ctx.state, &mcp).unwrap();
+            assert!(!status.api_key_unconfirmed);
+            assert_eq!(status.api_key_configured, !replacement.is_empty());
+            assert_eq!(expected(confirm_saved_key(&ctx.state, &mcp).unwrap_err()).code, "assistant.apiKeyRequired");
+        }
+    }
+
+    #[test]
     fn a_saved_key_is_only_used_for_the_address_it_was_entered_for() {
         let (_root, ctx) = fixture_context();
         let data_dir = &ctx.state.data_dir;
@@ -800,16 +931,20 @@ mod tests {
             build_status(&ctx.state, &McpService::default()).unwrap()
         };
 
-        // The bare key an older version saved: never sent, until startup binds it.
-        use_address("openai", "");
-        crate::secrets::save_service_secret(data_dir, ASSISTANT_SECRET_KEY, "sk-older-key").unwrap();
+        let mcp = McpService::default();
+        let key = uuid::Uuid::new_v4().to_string();
+        crate::secrets::save_service_secret(data_dir, ASSISTANT_SECRET_KEY, &key).unwrap();
         let openai = url("https://api.openai.com/v1/chat/completions");
-        assert_eq!(key_for(data_dir, &openai).unwrap(), None);
-        bind_unbound_key(&ctx.state).unwrap();
-        assert_eq!(key_for(data_dir, &openai).unwrap().as_deref(), Some("sk-older-key"));
-        // A later start, with another address saved, does not bind it again.
+        let status = use_address("openai", "");
+        assert!(status.api_key_unconfirmed && !status.api_key_configured && !status.ready);
+        assert!(status.api_key_endpoint.is_none());
+        assert!(matches!(key_for(data_dir, &openai), Err(e) if e == ASSISTANT_API_KEY_UNCONFIRMED));
+        let confirmed = confirm_saved_key(&ctx.state, &mcp).unwrap();
+        assert!(confirmed.api_key_configured && !confirmed.api_key_unconfirmed);
+        assert!(key_for(data_dir, &openai).unwrap().as_ref() == Some(&key));
+
         use_address("openai", "https://other.example.invalid/v1");
-        bind_unbound_key(&ctx.state).unwrap();
+        assert_eq!(expected(confirm_saved_key(&ctx.state, &mcp).unwrap_err()).code, "assistant.apiKeyRequired");
 
         for other in [
             "https://other.example.invalid/v1/chat/completions",

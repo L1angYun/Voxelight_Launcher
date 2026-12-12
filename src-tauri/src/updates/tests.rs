@@ -1,4 +1,4 @@
-use super::checker::{check, check_channel, classify, classify_semver, select, Offer, RateLimit};
+use super::checker::{check, check_channel, classify, classify_semver, select, Answer, Offer, RateLimit};
 use super::manifest::{
     display_version, parse_release, parse_release_for_channel, parse_running_version, parse_semver, parse_version,
     pick_gitee_release, pick_gitee_release_for_channel, pick_github_release, strict_json, Package, PreReleaseStage,
@@ -222,7 +222,7 @@ fn gitee_list_picks_the_highest_complete_stable_release() {
         {"tag_name": "nightly", "prerelease": false, "assets": [{"name": "update.json"}]},
         {"tag_name": "v0.7.5", "prerelease": false, "assets": [{"name": "update.json"}], "body": "seven five"}
     ]);
-    assert_eq!(pick_gitee_release(&list).unwrap(), ("v0.7.5".into(), Some("seven five".into())));
+    assert_eq!(pick_gitee_release(&list).unwrap(), Some(("v0.7.5".into(), Some("seven five".into()))));
     let duplicate = json!([
         {"tag_name": "v0.7.0", "prerelease": false, "assets": [{"name": "update.json"}]},
         {"tag_name": "0.7.0", "prerelease": false, "assets": []}
@@ -230,7 +230,7 @@ fn gitee_list_picks_the_highest_complete_stable_release() {
     assert!(pick_gitee_release(&duplicate).is_err(), "the same version twice is ambiguous");
     let two = json!([{"tag_name": "v0.7.0", "prerelease": false, "assets": [{"name": "update.json"}, {"name": "update.json"}]}]);
     assert!(pick_gitee_release(&two).is_err());
-    assert!(pick_gitee_release(&json!([])).is_err());
+    assert_eq!(pick_gitee_release(&json!([])).unwrap(), None);
     assert!(pick_gitee_release(&json!((0..101).map(|_| json!({})).collect::<Vec<_>>())).is_err());
 }
 
@@ -324,7 +324,9 @@ fn github_fallback_binds_the_tag_across_the_redirect_chain() {
     ]);
     let limit = RateLimit::default();
     let now = chrono::Utc::now();
-    let release = run(check(&fake, Preference::GitHub, &limit, now)).unwrap();
+    let Answer::Release(release) = run(check(&fake, Preference::GitHub, &limit, now)).unwrap() else {
+        panic!("expected a release");
+    };
     assert_eq!((release.version, release.source), (SemVer::stable((0, 7, 0)), Source::GitHub));
     fake.done();
 
@@ -455,6 +457,66 @@ fn the_mirror_manifest_must_carry_the_tag_picked_from_its_list() {
 }
 
 #[test]
+fn no_stable_release_is_cached_without_an_offer_or_a_watermark() {
+    let (_dir, state) = preference_fixture("github");
+    let service = UpdateService::default();
+    let servers = crate::server_manager::ServerRegistry::default();
+    for (source, url, reply) in [
+        ("github", API_LATEST, status(404)),
+        ("gitee", GITEE_RELEASES, ok(gitee_list("v0.7.0-rc.1"))),
+        ("gitee", GITEE_RELEASES, ok(json!([]))),
+    ] {
+        set_source(&state, source);
+        let fake = Fake::with(vec![(url, reply)]);
+        let view = run(check_with(&state, &service, &fake, chrono::Utc::now())).unwrap();
+        assert_eq!(serde_json::to_value(&view).unwrap(), json!({
+            "currentVersion": current_version_string(), "latestVersion": "", "prerelease": false,
+            "status": "noStableRelease", "source": source, "releaseUrl": "", "notes": null, "installerSize": null,
+        }));
+        assert_eq!(state_with(&state, &service, &servers).unwrap().check, Some(view));
+        assert!(service.check.lock().unwrap().offered.is_none());
+        let snap = state.snapshot().unwrap();
+        assert_eq!((snap.update_highest_seen, snap.update_highest_seen_beta), (None, None));
+        fake.done();
+    }
+
+    let beta = Fake::with(vec![(API_RELEASES, status(404))]);
+    let error = run(check_channel(&beta, Preference::GitHub, Channel::Beta, &RateLimit::default(), chrono::Utc::now())).unwrap_err();
+    assert!(error.contains("HTTP 404"));
+    for reply in [status(404), ok(json!({})), ok(json!([{"tag_name": "v1.0.0", "prerelease": false, "assets": []}]))] {
+        let fake = Fake::with(vec![(GITEE_RELEASES, reply)]);
+        assert!(run(check_with(&state, &service, &fake, chrono::Utc::now())).is_err());
+    }
+}
+
+#[test]
+fn auto_prefers_a_release_over_no_stable_release_and_both_over_errors() {
+    let (_dir, state) = preference_fixture("auto");
+    let service = UpdateService::default();
+    let check = |fake: Fake| {
+        let view = run(check_with(&state, &service, &fake, chrono::Utc::now())).unwrap();
+        fake.done();
+        (view.status, view.source)
+    };
+    // An empty answer cannot start the one-second window for comparing releases.
+    let mirror = Fake::with(vec![
+        (API_LATEST, status(404)),
+        (GITEE_RELEASES, delayed(ok(gitee_list("v99.0.0")), 1100)),
+        (&gitee_manifest_url("v99.0.0"), ok(newer_release())),
+    ]);
+    assert_eq!(check(mirror), ("newer", Source::Gitee));
+    let empty = || ok(gitee_list("v99.0.0-beta.1"));
+    let both = |github, gitee| Fake::with(vec![(API_LATEST, github), (GITEE_RELEASES, gitee)]);
+    assert_eq!(check(both(ok(newer_release()), empty())), ("newer", Source::GitHub));
+    assert_eq!(check(both(delayed(ok(newer_release()), 10), empty())), ("newer", Source::GitHub));
+    assert_eq!(check(both(status(404), status(500))), ("noStableRelease", Source::GitHub));
+    assert!(service.check.lock().unwrap().offered.is_none(), "the previous offer is cleared");
+    assert_eq!(check(both(status(500), empty())), ("noStableRelease", Source::Gitee));
+    assert_eq!(check(both(status(404), empty())).0, "noStableRelease");
+    assert_eq!(state.snapshot().unwrap().update_highest_seen.as_deref(), Some("99.0.0"));
+}
+
+#[test]
 fn a_second_answer_inside_the_window_is_still_compared() {
     // Gitee answers 600 ms after GitHub, inside the one-second window, with
     // different bytes for the same version: the check must see it and refuse.
@@ -474,7 +536,9 @@ fn auto_starts_both_sources_before_either_answers_and_waits_at_most_a_second() {
         (GITEE_RELEASES, delayed(ok(gitee_list("v0.7.0")), 3000)),
     ]);
     let started = Instant::now();
-    let release = run(check(&fake, Preference::Auto, &RateLimit::default(), chrono::Utc::now())).unwrap();
+    let Answer::Release(release) = run(check(&fake, Preference::Auto, &RateLimit::default(), chrono::Utc::now())).unwrap() else {
+        panic!("expected a release");
+    };
     let elapsed = started.elapsed();
     assert_eq!(release.source, Source::GitHub);
     // GitHub answers at 50 ms; the window then lasts one second (sleeps never fire early).
@@ -493,7 +557,9 @@ fn a_single_source_preference_never_contacts_the_other_host() {
     run(check(&github, Preference::GitHub, &RateLimit::default(), chrono::Utc::now())).unwrap();
     assert_eq!(github.urls(), [API_LATEST]);
     let gitee = Fake::with(vec![(GITEE_RELEASES, ok(gitee_list("v0.7.0"))), (&gitee_manifest_url("v0.7.0"), ok(release_json("v0.7.0", SHA, 5)))]);
-    let release = run(check(&gitee, Preference::Gitee, &RateLimit::default(), chrono::Utc::now())).unwrap();
+    let Answer::Release(release) = run(check(&gitee, Preference::Gitee, &RateLimit::default(), chrono::Utc::now())).unwrap() else {
+        panic!("expected a release");
+    };
     assert_eq!(release.source, Source::Gitee);
     assert_eq!(release.notes.as_deref(), Some("notes v0.7.0"), "the manifest's own body wins when present");
     assert!(gitee.urls().iter().all(|url| url.starts_with("https://gitee.com/")));
@@ -514,15 +580,16 @@ fn release(version: (u64, u64, u64), sha: &str, size: u64, source: Source) -> Re
 
 #[test]
 fn selection_prefers_higher_versions_and_refuses_disagreeing_installers() {
-    let a = release((0, 7, 0), SHA, 5, Source::GitHub);
-    let b = release((0, 7, 1), SHA, 5, Source::Gitee);
-    assert_eq!(select(Ok(a.clone()), Some(Ok(b.clone()))).unwrap().version, SemVer::stable((0, 7, 1)));
-    assert_eq!(select(Ok(b.clone()), Some(Ok(a.clone()))).unwrap().version, SemVer::stable((0, 7, 1)));
-    assert!(select(Ok(a.clone()), Some(Ok(release((0, 7, 0), OTHER_SHA, 5, Source::Gitee)))).is_err());
-    assert!(select(Ok(a.clone()), Some(Ok(release((0, 7, 0), SHA, 6, Source::Gitee)))).is_err());
-    assert_eq!(select(Ok(a.clone()), Some(Ok(release((0, 7, 0), SHA, 5, Source::Gitee)))).unwrap().source, Source::GitHub);
-    assert_eq!(select(Err("down".into()), Some(Ok(b.clone()))).unwrap().source, Source::Gitee);
-    assert_eq!(select(Ok(a.clone()), Some(Err("down".into()))).unwrap().source, Source::GitHub);
+    let a = Answer::Release(release((0, 7, 0), SHA, 5, Source::GitHub));
+    let b = Answer::Release(release((0, 7, 1), SHA, 5, Source::Gitee));
+    let mirror = |sha, size| Some(Ok(Answer::Release(release((0, 7, 0), sha, size, Source::Gitee))));
+    assert_eq!(select(Ok(a.clone()), Some(Ok(b.clone()))).unwrap(), b);
+    assert_eq!(select(Ok(b.clone()), Some(Ok(a.clone()))).unwrap(), b);
+    assert!(select(Ok(a.clone()), mirror(OTHER_SHA, 5)).is_err());
+    assert!(select(Ok(a.clone()), mirror(SHA, 6)).is_err());
+    assert_eq!(select(Ok(a.clone()), mirror(SHA, 5)).unwrap(), a);
+    assert_eq!(select(Err("down".into()), Some(Ok(b.clone()))).unwrap(), b);
+    assert_eq!(select(Ok(a.clone()), Some(Err("down".into()))).unwrap(), a);
     assert_eq!(select(Err("first".into()), Some(Err("second".into()))).err().unwrap(), "first");
 }
 
@@ -1231,8 +1298,8 @@ fn beta_channel_supports_semver_prerelease_checks_downloads_and_separate_waterma
         {"tag_name": "v98.0.0", "prerelease": false, "assets": [{"name": "update.json"}], "body": "stable"},
         {"tag_name": "v99.0.0-beta.2", "prerelease": true, "assets": [{"name": "update.json"}], "body": "beta2"}
     ]);
-    assert_eq!(pick_gitee_release_for_channel(&gitee_mixed, Channel::Stable).unwrap().0, "v98.0.0");
-    assert_eq!(pick_gitee_release_for_channel(&gitee_mixed, Channel::Beta).unwrap().0, "v99.0.0-beta.2");
+    assert_eq!(pick_gitee_release_for_channel(&gitee_mixed, Channel::Stable).unwrap().unwrap().0, "v98.0.0");
+    assert_eq!(pick_gitee_release_for_channel(&gitee_mixed, Channel::Beta).unwrap().unwrap().0, "v99.0.0-beta.2");
 
     // End-to-end check + download on Beta channel via GitHub API_RELEASES.
     let (_dir, state) = preference_fixture("github");
@@ -1267,7 +1334,9 @@ fn beta_channel_supports_semver_prerelease_checks_downloads_and_separate_waterma
         (GITEE_RELEASES, ok(gitee_mixed)),
         (&gitee_manifest_url("v99.0.0-beta.2"), ok(beta_json)),
     ]);
-    let gitee_rel = run(check_channel(&fake_gitee_beta, Preference::Gitee, Channel::Beta, &RateLimit::default(), chrono::Utc::now())).unwrap();
+    let Answer::Release(gitee_rel) = run(check_channel(&fake_gitee_beta, Preference::Gitee, Channel::Beta, &RateLimit::default(), chrono::Utc::now())).unwrap() else {
+        panic!("expected a release");
+    };
     assert_eq!(gitee_rel.tag, "v99.0.0-beta.2");
     fake_gitee_beta.done();
 
@@ -1363,13 +1432,13 @@ fn a_failed_replacement_download_keeps_the_verified_installer() {
 
 #[test]
 fn a_release_without_an_installer_never_hides_one_that_has_it() {
-    let bare = |version| Release { package: None, ..release(version, SHA, 5, Source::GitHub) };
-    let complete = release((98, 0, 0), SHA, 5, Source::Gitee);
-    assert_eq!(select(Ok(bare((99, 0, 0))), Some(Ok(complete.clone()))).unwrap().tag, "v98.0.0");
-    assert_eq!(select(Ok(complete), Some(Ok(bare((99, 0, 0))))).unwrap().tag, "v98.0.0");
+    let bare = |version| Answer::Release(Release { package: None, ..release(version, SHA, 5, Source::GitHub) });
+    let complete = Answer::Release(release((98, 0, 0), SHA, 5, Source::Gitee));
+    assert_eq!(select(Ok(bare((99, 0, 0))), Some(Ok(complete.clone()))).unwrap(), complete);
+    assert_eq!(select(Ok(complete.clone()), Some(Ok(bare((99, 0, 0))))).unwrap(), complete);
     // Nothing to install either way: the newer version is still worth naming.
-    let old = release((0, 0, 1), SHA, 5, Source::Gitee);
-    assert_eq!(select(Ok(bare((99, 0, 0))), Some(Ok(old))).unwrap().tag, "v99.0.0");
+    let old = Answer::Release(release((0, 0, 1), SHA, 5, Source::Gitee));
+    assert_eq!(select(Ok(bare((99, 0, 0))), Some(Ok(old))).unwrap(), bare((99, 0, 0)));
 
     let (_dir, state) = preference_fixture("github");
     let service = UpdateService::default();
@@ -1397,7 +1466,7 @@ fn only_the_chosen_github_release_is_read_in_full_and_gitee_drafts_are_skipped()
         {"tag_name": "v99.1.0", "prerelease": false, "draft": true, "assets": assets},
         {"tag_name": "v99.0.0", "prerelease": false, "assets": assets}
     ]);
-    assert_eq!(pick_gitee_release(&mirror).unwrap().0, "v99.0.0");
+    assert_eq!(pick_gitee_release(&mirror).unwrap().unwrap().0, "v99.0.0");
 }
 
 #[test]

@@ -366,7 +366,7 @@ pub(crate) fn pick_github_release(value: &Value, channel: Channel) -> Result<Rel
 /// The mirror's release list: the highest stable release that carries exactly
 /// one update.json. Ambiguous versions or manifests are errors.
 #[cfg(test)]
-pub(crate) fn pick_gitee_release(value: &Value) -> Result<(String, Option<String>), String> {
+pub(crate) fn pick_gitee_release(value: &Value) -> Result<Option<(String, Option<String>)>, String> {
     pick_gitee_release_for_channel(value, Channel::Stable)
 }
 
@@ -374,8 +374,14 @@ pub(crate) fn pick_gitee_release(value: &Value) -> Result<(String, Option<String
 pub(crate) fn pick_gitee_release_for_channel(
     value: &Value,
     channel: Channel,
-) -> Result<(String, Option<String>), String> {
+) -> Result<Option<(String, Option<String>)>, String> {
     let list = value.as_array().filter(|list| list.len() <= 100).ok_or_else(|| invalid("镜像发布列表无效"))?;
+    // A published stable release with a missing manifest is still a broken mirror.
+    if channel == Channel::Stable && list.iter().all(|item| {
+        item.get("draft") == Some(&Value::Bool(true)) || item.get("prerelease") == Some(&Value::Bool(true))
+    }) {
+        return Ok(None);
+    }
     let mut seen = std::collections::HashSet::new();
     let mut best: Option<(SemVer, String, Option<String>)> = None;
     for release in list {
@@ -415,7 +421,7 @@ pub(crate) fn pick_gitee_release_for_channel(
             best = Some((version, tag.to_owned(), notes));
         }
     }
-    best.map(|(_, tag, notes)| (tag, notes)).ok_or_else(|| {
+    best.map(|(_, tag, notes)| Some((tag, notes))).ok_or_else(|| {
         invalid(if channel.includes_prerelease() {
             "镜像没有完整的发布版本"
         } else {

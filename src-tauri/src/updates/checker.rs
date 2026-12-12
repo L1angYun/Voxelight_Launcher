@@ -69,12 +69,18 @@ pub(crate) const QUOTA_EXHAUSTED: &str = "GitHub API 调用次数已用完";
 /// The end of a source's deadline message (update.timedOut).
 pub(crate) const TIMED_OUT: &str = "更新检查超时";
 
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Answer {
+    Release(Release),
+    NoStableRelease(Source),
+}
+
 async fn read_github(
     transport: &dyn Transport,
     channel: Channel,
     limit: &RateLimit,
     now: DateTime<Utc>,
-) -> Result<Release, String> {
+) -> Result<Answer, String> {
     let until = match limit.until(now) {
         Some(until) => until,
         None => {
@@ -86,14 +92,17 @@ async fn read_github(
                     until
                 }
                 None => {
+                    if channel == Channel::Stable && response.status == 404 {
+                        return Ok(Answer::NoStableRelease(Source::GitHub));
+                    }
                     if !(200..300).contains(&response.status) {
                         return Err(format!("GitHub 更新检查失败（HTTP {}）", response.status));
                     }
                     let json = json_of(response).await?;
                     return if channel.includes_prerelease() {
-                        pick_github_release(&json, channel)
+                        pick_github_release(&json, channel).map(Answer::Release)
                     } else {
-                        parse_release_for_channel(&json, Source::GitHub, None, Channel::Stable)
+                        parse_release_for_channel(&json, Source::GitHub, None, Channel::Stable).map(Answer::Release)
                     };
                 }
             }
@@ -107,7 +116,7 @@ async fn read_github(
         return Err(format!("{QUOTA_EXHAUSTED}（{local} 后恢复），Beta 通道无法从仅含正式版的更新信息确认最新测试版"));
     }
     // As in HSR, a failed fallback still reports the quota diagnosis and when it ends.
-    read_github_fallback(transport).await.map_err(|error| {
+    read_github_fallback(transport).await.map(Answer::Release).map_err(|error| {
         let local = until.with_timezone(&chrono::Local).format("%H:%M");
         format!("{QUOTA_EXHAUSTED}（{local} 后恢复），改读更新信息也失败：{error}")
     })
@@ -142,17 +151,19 @@ async fn read_github_fallback(transport: &dyn Transport) -> Result<Release, Stri
     Err("更新跳转次数过多".into())
 }
 
-async fn read_gitee(transport: &dyn Transport, channel: Channel) -> Result<Release, String> {
+async fn read_gitee(transport: &dyn Transport, channel: Channel) -> Result<Answer, String> {
     let response = transport.send(Request { url: GITEE_RELEASES.into(), api: false }).await?;
     if !(200..300).contains(&response.status) {
         return Err(format!("Gitee 更新检查失败（HTTP {}）", response.status));
     }
-    let (tag, notes) = pick_gitee_release_for_channel(&json_of(response).await?, channel)?;
+    let Some((tag, notes)) = pick_gitee_release_for_channel(&json_of(response).await?, channel)? else {
+        return Ok(Answer::NoStableRelease(Source::Gitee));
+    };
     let manifest = get_file(transport, &file_url(Source::Gitee, &tag, "update.json"), "update.json", Source::Gitee, Some(&tag)).await?;
     let mut release = parse_release_for_channel(&json_of(manifest).await?, Source::Gitee, Some(&tag), channel)?;
     // The mirror's update.json has no body; its release list carries the notes.
     release.notes = release.notes.or(notes);
-    Ok(release)
+    Ok(Answer::Release(release))
 }
 
 async fn read_source(
@@ -161,7 +172,7 @@ async fn read_source(
     channel: Channel,
     limit: &RateLimit,
     now: DateTime<Utc>,
-) -> Result<Release, String> {
+) -> Result<Answer, String> {
     let (deadline, read) = match source {
         Source::GitHub => (GITHUB_DEADLINE, futures_util::future::Either::Left(read_github(transport, channel, limit, now))),
         Source::Gitee => (GITEE_DEADLINE, futures_util::future::Either::Right(read_gitee(transport, channel))),
@@ -175,24 +186,25 @@ async fn read_source(
 /// same version must have the same installer bytes, or the check fails. A
 /// higher version without an installer yields to a lower one that is an
 /// update with an installer: that one can be installed.
-pub(crate) fn select(first: Result<Release, String>, second: Option<Result<Release, String>>) -> Result<Release, String> {
+pub(crate) fn select(first: Result<Answer, String>, second: Option<Result<Answer, String>>) -> Result<Answer, String> {
+    use Answer::Release as Found;
     let (a, b) = match (first, second.and_then(Result::ok)) {
-        (Ok(a), Some(b)) => (a, b),
-        (Ok(a), None) => return Ok(a),
-        (Err(_), Some(b)) => return Ok(b),
-        (Err(error), None) => return Err(error),
+        (Ok(Found(a)), Some(Found(b))) => (a, b),
+        (Ok(a @ Found(_)), _) => return Ok(a),
+        (_, Some(b)) => return Ok(b),
+        (first, None) => return first,
     };
     if a.version != b.version {
         let (higher, lower) = if a.version > b.version { (a, b) } else { (b, a) };
         let installable = higher.package.is_none() && lower.package.is_some() && lower.version > super::current_semver();
-        return Ok(if installable { lower } else { higher });
+        return Ok(Found(if installable { lower } else { higher }));
     }
     match (&a.package, &b.package) {
         (Some(x), Some(y)) if x.size != y.size || x.sha256 != y.sha256 => {
             Err("GitHub 和 Gitee 上同一版本的安装包不一致，已停止更新".into())
         }
-        (None, Some(_)) => Ok(b),
-        _ => Ok(a),
+        (None, Some(_)) => Ok(Found(b)),
+        _ => Ok(Found(a)),
     }
 }
 
@@ -203,19 +215,19 @@ pub(crate) async fn check(
     preference: Preference,
     limit: &RateLimit,
     now: DateTime<Utc>,
-) -> Result<Release, String> {
+) -> Result<Answer, String> {
     check_channel(transport, preference, Channel::Stable, limit, now).await
 }
 
 /// Runs the check for `channel`. In Auto mode both sources start at once; once
-/// one answers successfully, the other gets at most one more second.
+/// one finds a release, the other gets at most one more second.
 pub(crate) async fn check_channel(
     transport: &dyn Transport,
     preference: Preference,
     channel: Channel,
     limit: &RateLimit,
     now: DateTime<Utc>,
-) -> Result<Release, String> {
+) -> Result<Answer, String> {
     use futures_util::future::{select as race, Either};
     match preference {
         Preference::GitHub => read_source(transport, Source::GitHub, channel, limit, now).await,
@@ -227,7 +239,7 @@ pub(crate) async fn check_channel(
                 Either::Left((first, other)) => (first, Either::Left(other)),
                 Either::Right((first, other)) => (first, Either::Right(other)),
             };
-            let second = if first.is_ok() {
+            let second = if matches!(first, Ok(Answer::Release(_))) {
                 tokio::time::timeout(SECOND_ANSWER_WINDOW, other).await.ok()
             } else {
                 Some(other.await)

@@ -63,6 +63,8 @@ struct FakeDeps {
     exits: bool,
     exit_code: Result<i32, Option<i32>>,
     others: Result<bool, String>,
+    /// A launcher that is opened while the installer runs.
+    opened_during_install: bool,
     calls: RefCell<Vec<String>>,
     installer_args: RefCell<Vec<String>>,
     installer_env: RefCell<Option<Env>>,
@@ -81,6 +83,7 @@ impl FakeDeps {
             exits: true,
             exit_code: Ok(0),
             others: Ok(false),
+            opened_during_install: false,
             calls: RefCell::default(),
             installer_args: RefCell::default(),
             installer_env: RefCell::default(),
@@ -110,6 +113,9 @@ impl Deps for FakeDeps {
         self.exits
     }
     fn others_running(&self, _: &Path) -> Result<bool, String> {
+        if self.opened_during_install && self.called("installer") {
+            return Ok(true);
+        }
         self.others.clone()
     }
     fn user_environment(&self) -> Option<Env> {
@@ -245,6 +251,11 @@ fn an_installer_failure_keeps_the_log_reports_it_and_starts_the_old_launcher() {
     assert!(log.contains("stage=installer-exit") && log.contains("installer_exit_code=2"), "{log}");
     let message = deps.message.borrow().clone();
     assert!(message.starts_with("update failed\n\nlogs:\n") && message.contains("helper.log"), "{message}");
+    // The installer refused because a launcher was opened again: that one stays alone.
+    let stage = Stage::new();
+    let deps = FakeDeps { exit_code: Ok(2), opened_during_install: true, ..FakeDeps::working() };
+    assert_eq!(run(&stage.inputs(), stage.root.path(), &deps), Outcome::Failed);
+    assert_eq!(*deps.calls.borrow(), ["ready", "wait", "installer", "error"]);
 }
 
 #[test]

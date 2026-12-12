@@ -130,6 +130,7 @@ pub(crate) const INSTANCE_LAUNCH_BLOCKED_PREFIX: &str = "instance.launchBlocked:
 pub(crate) const GAME_RECORD_FAILED_PREFIX: &str = "无法保存游戏进程记录：";
 pub(crate) const JAVA_HEAP_32BIT_PREFIX: &str = "32 位 Java 的最大内存上限为 ";
 pub(crate) const CLASSPATH_SEPARATOR_PREFIX: &str = "Java 类路径不能包含分号：";
+pub(crate) const RETRY_OTHER_FOLDER_PREFIX: &str = "download.retryOtherFolder:";
 pub(crate) const INSTANCE_FOLDER_UNSAFE: &str = "instance.folderUnsafe";
 pub(crate) const INSTANCE_FOLDER_NAME_INVALID: &str = "instance.folderNameInvalid";
 pub(crate) const INSTANCE_FOLDER_NAME_TAKEN: &str = "instance.folderNameTaken";
@@ -261,6 +262,9 @@ pub fn expected(detail: impl Into<String>) -> AppError {
         return AppError::new("java.heap32Bit")
             .with_param("limitMb", crate::memory::MAX_32BIT_CHOSEN_HEAP_MB)
             .with_detail(detail);
+    }
+    if let Some(path) = detail.strip_prefix(RETRY_OTHER_FOLDER_PREFIX) {
+        return AppError::new("download.retryOtherFolder").with_param("path", path);
     }
     if let Some(path) = detail.strip_prefix(CLASSPATH_SEPARATOR_PREFIX) {
         return AppError::new("launch.classpathSeparator")
@@ -465,6 +469,7 @@ pub fn expected(detail: impl Into<String>) -> AppError {
     } else {
         match detail.as_str() {
             crate::assistant::ASSISTANT_API_KEY_REQUIRED => "assistant.apiKeyRequired",
+            crate::assistant::ASSISTANT_API_KEY_UNCONFIRMED => "assistant.apiKeyUnconfirmed",
             crate::assistant::ASSISTANT_MODEL_REQUIRED => "assistant.modelRequired",
             crate::assistant::ASSISTANT_INVALID_BASE_URL => "assistant.invalidBaseUrl",
             crate::assistant::ASSISTANT_EMPTY_MESSAGE => "assistant.emptyMessage",

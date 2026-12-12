@@ -657,6 +657,8 @@ impl LauncherState {
         // A hand-edited or copied profile can carry user:password@ in the proxy
         // host. Drop that before any config snapshot reaches the webview.
         needs_write |= crate::network::strip_host_userinfo(&mut data.config);
+        // Both clients read saved proxy credentials during construction.
+        let gone = crate::secrets::recover(&data_dir, &data.discarded_secret_folders);
         let builder = reqwest::Client::builder()
             .user_agent(concat!("VoxelightLauncher/", env!("CARGO_PKG_VERSION")))
             .connect_timeout(std::time::Duration::from_secs(20))
@@ -692,6 +694,15 @@ impl LauncherState {
                 }
             })?;
         }
+        if !gone.is_empty() {
+            let cleared = state.update(|data| {
+                data.discarded_secret_folders.retain(|name| !gone.contains(name));
+                Ok(())
+            });
+            if let Err(error) = cleared {
+                eprintln!("[voxelight/reset] deferred key cleanup: {error}");
+            }
+        }
         Ok(state)
     }
 
@@ -704,6 +715,7 @@ impl LauncherState {
         control: crate::downloads::DownloadControl,
         profile_lock: fs::File,
     ) -> Self {
+        control.set_retry_folder(&data.config.game_directory);
         Self {
             active: Mutex::new(ActiveState {
                 data,
@@ -793,6 +805,9 @@ impl LauncherState {
         if changed {
             state.revision =
                 Some(self.write(&next, state.revision.as_ref(), &state.retained_fields)?);
+        }
+        if next.config.game_directory != state.data.config.game_directory {
+            self.control.set_retry_folder(&next.config.game_directory);
         }
         state.data = next;
         Ok(result)
@@ -1469,6 +1484,123 @@ mod tests {
         let saved: Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(saved["config"]["theme"], "dark");
         assert_eq!(saved["writeGeneration"], 8);
+    }
+
+    #[test]
+    fn recorded_retries_require_the_original_game_folder_after_restart() {
+        use crate::downloads::{ResourceRequest, ResourceSource, ResourceTarget, RetryRequest};
+        let (root, _, _) = bom_state_fixture();
+        let primary = root.path().join("primary");
+        let first = root.path().join("first");
+        let other = root.path().join("other");
+        fs::create_dir(&first).unwrap();
+        let set_folder = |state: &LauncherState, folder: &Path| {
+            state.update(|data| {
+                data.config.game_directory = folder.display().to_string();
+                Ok(())
+            }).unwrap();
+        };
+        let state = LauncherState::load_from(primary.clone()).unwrap();
+        set_folder(&state, &first);
+        let resource = |target| RetryRequest::Resource { request: ResourceRequest {
+            source: ResourceSource::Modrinth, project_id: "AANobbMI".into(), resource_type: "mod".into(), target,
+        }};
+        let existing = |instance_id| resource(ResourceTarget::Existing {
+            version_id: "1.20.1".into(), instance_id, file_id: None, resource_version_id: Some("abc".into()),
+        });
+        let requests = [
+            RetryRequest::ModrinthModpack { project_id: "1KVo5zza".into(), modpack_version_id: "abc".into(), name: None, include_optional: false },
+            RetryRequest::CurseforgeModpack { project_id: "90210".into(), file_id: 42, name: None, include_optional: true },
+            RetryRequest::Install { version_id: "1.20.1".into() },
+            RetryRequest::Loader { loader: "fabric".into(), game_version: "1.20.1".into(), loader_version: "latest".into() },
+            existing(None),
+            resource(ResourceTarget::Create {
+                game_version: "1.20.1".into(), loader: "fabric".into(), loader_version: None,
+                name: "Pack".into(), file_id: None, resource_version_id: None,
+            }),
+        ];
+        let mut ids = Vec::new();
+        for request in requests {
+            let id = state.control.begin_recorded("fixture", "target", "Retry", None, request.clone()).unwrap();
+            if let RetryRequest::Loader { loader, game_version, .. } = request {
+                state.control.set_retry(&id, Some(RetryRequest::Loader { loader, game_version, loader_version: "0.15.11".into() }));
+            }
+            state.control.finish(&id, Some("failed"));
+            ids.push(id);
+        }
+        let instance = state.control.begin_recorded("resource", "target", "Retry", None, existing(None)).unwrap();
+        state.control.set_retry(&instance, Some(existing(Some("registered".into()))));
+        state.control.finish(&instance, Some("failed"));
+        drop(state);
+        let state = LauncherState::load_from(primary).unwrap();
+        set_folder(&state, &other);
+        for id in &ids {
+            let error = crate::errors::expected(state.control.queue_retry(id).unwrap_err());
+            assert_eq!(error.code, "download.retryOtherFolder");
+            assert_eq!(Path::new(error.params["path"].as_str().unwrap()), first);
+        }
+        let retried = state.control.queue_failed_retries().unwrap();
+        assert_eq!((retried.skipped, retried.queued.len()), (ids.len(), 1));
+        assert_eq!(retried.queued[0].1, existing(Some("registered".into())));
+        assert!(!other.exists());
+        set_folder(&state, &first.join("."));
+        for id in ids {
+            state.control.queue_retry(&id).unwrap();
+        }
+    }
+
+    #[test]
+    fn recorded_retry_checks_the_folder_again_before_work() {
+        let (root, _, _) = bom_state_fixture();
+        let state = LauncherState::load_from(root.path().join("primary")).unwrap();
+        let switch = |name: &str| state.update(|data| {
+            data.config.game_directory = root.path().join(name).display().to_string();
+            Ok(())
+        }).unwrap();
+        switch("original");
+        let request = crate::downloads::RetryRequest::Install { version_id: "1.20.1".into() };
+        let id = state.control.enqueue_recorded("install", "1.20.1", "Install", request).unwrap();
+        state.control.finish(&id, Some("failed"));
+        let (retry, _) = state.control.queue_retry(&id).unwrap();
+        switch("other");
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            state.control.run_queued::<(), _, _>(&state.operation, &retry, || async {
+                panic!("installation started in another folder");
+            }).await;
+        });
+        let row = state.control.list().into_iter().find(|job| job.id == retry).unwrap();
+        assert_eq!(row.status, "failed");
+        assert_eq!(crate::errors::expected(row.error.unwrap()).code, "download.retryOtherFolder");
+        assert!(state.control.is_idle());
+    }
+
+    #[test]
+    fn interrupted_reset_recovers_before_both_proxy_clients_are_built() {
+        let (root, _, _) = bom_state_fixture();
+        let primary = root.path().join("primary");
+        let mut data = Persisted::default();
+        data.config.proxy_mode = "custom".into();
+        data.config.proxy_scheme = "http".into();
+        data.config.proxy_host = "127.0.0.1".into();
+        data.config.proxy_port = 8080;
+        let proxy = crate::network::Settings::from_config(&data.config).unwrap();
+        let key = proxy.endpoint().unwrap().credential_key();
+        let secrets = primary.join("secrets");
+        fs::create_dir(&secrets).unwrap();
+        fs::write(secrets.join("old"), b"discard").unwrap();
+        let discarded = crate::secrets::SetAside::take(&primary, &Default::default()).unwrap().unwrap();
+        data.discarded_secret_folders.insert(discarded.name());
+        fs::write(primary.join(STATE_FILE), serde_json::to_vec(&data).unwrap()).unwrap();
+        // An invalid record distinguishes a client that saw the recovered file from an anonymous one.
+        crate::secrets::save_service_secret(&primary, &key, "invalid").unwrap();
+        let _pending = crate::secrets::SetAside::take(&primary, &Default::default()).unwrap().unwrap();
+        let state = LauncherState::load_from(primary.clone()).unwrap();
+        assert_eq!(state.client().err().as_deref(), Some("proxy.invalidCredentials"));
+        assert_eq!(state.mirror_client().err().as_deref(), Some("proxy.invalidCredentials"));
+        assert!(!primary.join(discarded.name()).exists());
+        assert!(!secrets.join("old").exists());
+        drop(state);
+        assert!(LauncherState::load_from(primary).unwrap().snapshot().unwrap().discarded_secret_folders.is_empty());
     }
 
     #[test]

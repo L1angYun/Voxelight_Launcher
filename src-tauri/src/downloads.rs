@@ -42,8 +42,8 @@ fn is_empty_preview_task(job: &DownloadJob) -> bool {
 }
 
 /// What a task needs to run again from the Downloads page (U0256). Only the
-/// ids and names the user chose: never URLs, paths or secrets, so every retry
-/// resolves metadata and passes the host checks again. A request for the
+/// ids and names the user chose. The envelope's folder is only a comparison
+/// guard, never an install destination. A request for the
 /// latest version records the version the first attempt resolved.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase", deny_unknown_fields)]
@@ -68,6 +68,8 @@ const RESOURCE_RETRY_VERSION: u32 = 2;
 struct RetryEnvelope {
     v: u32,
     request: RetryRequest,
+    #[serde(default, rename = "gameFolder", skip_serializing_if = "Option::is_none")]
+    game_folder: Option<String>,
 }
 
 impl RetryRequest {
@@ -80,7 +82,17 @@ impl RetryRequest {
     }
 
     fn stored(&self) -> serde_json::Value {
-        serde_json::to_value(RetryEnvelope { v: self.version(), request: self.clone() }).unwrap_or(serde_json::Value::Null)
+        self.stored_in(None)
+    }
+
+    fn stored_in(&self, folder: Option<&str>) -> serde_json::Value {
+        let game_folder = match self {
+            // An explicit instance resolves its own registered directory, even after a switch.
+            Self::Resource { request } if matches!(request.target, ResourceTarget::Existing { instance_id: Some(_), .. }) => None,
+            _ => folder.map(str::to_owned),
+        };
+        serde_json::to_value(RetryEnvelope { v: self.version(), request: self.clone(), game_folder })
+            .unwrap_or(serde_json::Value::Null)
     }
 }
 
@@ -110,6 +122,8 @@ pub struct DownloadJob {
     /// The task this one retried.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retried_from: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    superseded: Option<bool>,
     /// Computed for every snapshot from the payload and the history; a stored
     /// value is never trusted.
     #[serde(default)]
@@ -117,6 +131,21 @@ pub struct DownloadJob {
 }
 
 impl DownloadJob {
+    fn retry_folder(&self) -> Option<&str> {
+        self.retry.as_ref()?.get("gameFolder")?.as_str()
+    }
+
+    fn check_retry_folder(saved: &str, folder: Option<&str>) -> Result<(), String> {
+        #[cfg(windows)]
+        let matches = folder.is_some_and(|active| active.to_lowercase() == saved.to_lowercase());
+        #[cfg(not(windows))]
+        let matches = folder == Some(saved);
+        if !matches {
+            return Err(format!("{}{saved}", crate::errors::RETRY_OTHER_FOLDER_PREFIX));
+        }
+        Ok(())
+    }
+
     /// The payload, if it is one this build understands.
     pub(crate) fn retry_request(&self) -> Option<RetryRequest> {
         let envelope: RetryEnvelope = serde_json::from_value(self.retry.clone()?).ok()?;
@@ -133,7 +162,7 @@ fn retry_plan(job: &DownloadJob, jobs: &[DownloadJob]) -> Result<RetryRequest, &
     if !matches!(job.status.as_str(), "failed" | "interrupted" | "cancelled") {
         return Err(RETRY_UNSUPPORTED);
     }
-    if jobs.iter().any(|other| other.retried_from.as_deref() == Some(job.id.as_str())) {
+    if job.superseded == Some(true) || jobs.iter().any(|other| other.retried_from.as_deref() == Some(job.id.as_str())) {
         return Err(ALREADY_RETRIED);
     }
     // Rows from before payloads were recorded: an install is retried by its target.
@@ -465,9 +494,10 @@ impl Drop for ConnectionPermit<'_> {
 pub struct DownloadControl {
     scheduler: Mutex<Scheduler>,
     emitter: Mutex<Option<Arc<SnapshotEmitter>>>,
-    limit_kib: AtomicU64,
-    next_slot: Mutex<Instant>,
+    limit_kib: watch::Sender<u64>,
+    next_slot: tokio::sync::Mutex<Instant>,
     journal: Option<PathBuf>,
+    retry_folder: Mutex<Option<String>>,
     /// Milliseconds without data before a transfer fails; 0 is the default.
     stall_ms: AtomicU64,
     connections: Connections,
@@ -478,9 +508,10 @@ impl Default for DownloadControl {
         Self {
             scheduler: Mutex::new(Scheduler::default()),
             emitter: Mutex::new(None),
-            limit_kib: AtomicU64::new(0),
-            next_slot: Mutex::new(Instant::now()),
+            limit_kib: watch::channel(0).0,
+            next_slot: tokio::sync::Mutex::new(Instant::now()),
             journal: None,
+            retry_folder: Mutex::new(None),
             stall_ms: AtomicU64::new(0),
             connections: Connections::new(8),
         }
@@ -505,6 +536,10 @@ fn snapshot_of(state: &Scheduler) -> DownloadSnapshot {
         .collect();
     for task in &mut tasks {
         task.retryable = retry_plan(task, &state.jobs).is_ok();
+        if let Some(serde_json::Value::Object(payload)) = &mut task.retry {
+            payload.remove("gameFolder");
+        }
+        task.superseded = None; // The journal flag is private to the scheduler.
     }
     DownloadSnapshot { revision: state.revision, tasks }
 }
@@ -521,7 +556,7 @@ struct NewJob<'a> {
     retried_from: Option<String>,
 }
 
-fn insert_job(state: &mut Scheduler, id: &str, job: NewJob<'_>) -> Option<()> {
+fn insert_job(state: &mut Scheduler, id: &str, job: NewJob<'_>, folder: Option<&str>) -> Option<()> {
     if job.start_now && state.active.is_some() {
         return None;
     }
@@ -545,8 +580,9 @@ fn insert_job(state: &mut Scheduler, id: &str, job: NewJob<'_>) -> Option<()> {
         error: None,
         created_at: time.clone(),
         updated_at: time,
-        retry: job.retry.as_ref().map(RetryRequest::stored),
+        retry: job.retry.as_ref().map(|request| request.stored_in(folder)),
         retried_from: job.retried_from,
+        superseded: None,
         retryable: false,
     });
     state.live.insert(
@@ -623,7 +659,12 @@ impl DownloadControl {
                     // older build left in the journal. Only rows with no files
                     // are removed; every other history entry is left untouched.
                     jobs.retain(|job| !is_empty_preview_task(job));
+                    // Older journals recorded only the child link, which history cleanup may remove.
+                    let retried: std::collections::HashSet<_> = jobs.iter().filter_map(|job| job.retried_from.clone()).collect();
                     for job in &mut jobs {
+                        if retried.contains(&job.id) {
+                            job.superseded = Some(true);
+                        }
                         if matches!(job.status.as_str(), "running" | "paused" | "queued") {
                             update_state(
                                 job,
@@ -723,11 +764,23 @@ impl DownloadControl {
         self.create(NewJob { kind, target, label, display_target, reservation, start_now, retry: None, retried_from: None })
     }
 
+    pub(crate) fn set_retry_folder(&self, folder: &str) {
+        *self.retry_folder.lock().unwrap_or_else(|error| error.into_inner()) = Some(folder.to_owned());
+    }
+
+    fn current_retry_folder(&self) -> Option<String> {
+        let path = self.retry_folder.lock().unwrap_or_else(|error| error.into_inner()).clone()?;
+        // Resolve the configured path afresh in case a junction was retargeted.
+        Some(crate::processes::configured_game_root(Path::new(&path))
+            .map(|root| root.to_string_lossy().into_owned()).unwrap_or(path))
+    }
+
     fn create(&self, job: NewJob<'_>) -> Result<String, String> {
+        let folder = job.retry.as_ref().and_then(|_| self.current_retry_folder());
         let id = uuid::Uuid::new_v4().to_string();
         let reserved = job.reservation.is_some();
         self.mutate(true, |state| {
-            insert_job(state, &id, job)?;
+            insert_job(state, &id, job, folder.as_deref())?;
             if reserved {
                 state.live.get_mut(&id)?.admission = RESERVATION_OWNER.try_with(|(check, _)| check.clone()).ok();
             }
@@ -771,13 +824,13 @@ impl DownloadControl {
     pub(crate) fn set_retry(&self, id: &str, request: Option<RetryRequest>) {
         self.mutate(true, |state| {
             let job = state.jobs.iter_mut().find(|job| job.id == id)?;
-            job.retry = request.as_ref().map(RetryRequest::stored);
+            job.retry = request.as_ref().map(|request| request.stored_in(job.retry_folder()));
             Some(())
         });
     }
 
     /// Checks that `id` can run again and queues the new task, in one step, so
-    /// two clicks cannot both retry it. The old row stays as it was.
+    /// two clicks cannot both retry it.
     pub(crate) fn queue_retry(&self, id: &str) -> Result<(String, RetryRequest), String> {
         self.queue_retry_checked(id, None)
     }
@@ -788,7 +841,8 @@ impl DownloadControl {
         approved: Option<([u8; 32], &AdmissionCheck)>,
     ) -> Result<(String, RetryRequest), String> {
         let new_id = uuid::Uuid::new_v4().to_string();
-        let mut refusal: Option<&'static str> = None;
+        let folder = self.current_retry_folder();
+        let mut refusal = None;
         let request = self.mutate(true, |state| {
             let job = state.jobs.iter().find(|job| job.id == id);
             let plan = match job {
@@ -798,13 +852,19 @@ impl DownloadControl {
             let request = match plan {
                 Ok(request) => request,
                 Err(reason) => {
-                    refusal = Some(reason);
+                    refusal = Some(reason.to_owned());
                     return None;
                 }
             };
             if let Some((digest, _)) = approved {
                 if !job.is_some_and(|job| job.status == "failed") || request.digest() != digest {
-                    refusal = Some(RETRY_UNSUPPORTED);
+                    refusal = Some(RETRY_UNSUPPORTED.to_owned());
+                    return None;
+                }
+            }
+            if let Some(saved) = job?.retry_folder() {
+                if let Err(error) = DownloadJob::check_retry_folder(saved, folder.as_deref()) {
+                    refusal = Some(error);
                     return None;
                 }
             }
@@ -823,7 +883,10 @@ impl DownloadControl {
                 start_now: false,
                 retry: Some(request.clone()),
                 retried_from: Some(id.to_owned()),
-            })?;
+            }, folder.as_deref())?;
+            if let Some(parent) = state.jobs.iter_mut().find(|job| job.id == id) {
+                parent.superseded = Some(true);
+            }
             if let Some((_, check)) = approved {
                 state.live.get_mut(&new_id)?.admission = Some(check.clone());
             }
@@ -831,7 +894,7 @@ impl DownloadControl {
         });
         match (request, refusal) {
             (Some(request), _) => Ok((new_id, request)),
-            (None, Some(reason)) => Err(reason.into()),
+            (None, Some(reason)) => Err(reason),
             (None, None) => Err("下载任务状态异常".into()),
         }
     }
@@ -839,7 +902,7 @@ impl DownloadControl {
     pub(crate) fn failed_retry_snapshot(&self) -> (Vec<DownloadJob>, RetrySnapshot) {
         let jobs = self.list();
         jobs.iter()
-            .filter(|job| job.status == "failed")
+            .filter(|job| job.status == "failed" && job.retryable)
             .filter_map(|job| {
                 let request = retry_plan(job, &jobs).ok()?;
                 Some((job.clone(), (job.id.clone(), request.digest())))
@@ -917,8 +980,6 @@ impl DownloadControl {
             }
             let before = state.jobs.len();
             state.jobs.retain(|job| !(matches!(job.status.as_str(), "failed" | "cancelled") || include_completed && job.status == "completed"));
-            // Judged on the history that remains: a row whose retry was just
-            // cleared away can be retried (and resume its parts) again.
             resumable = state
                 .jobs
                 .iter()
@@ -1199,15 +1260,23 @@ impl DownloadControl {
         operation: &'a tokio::sync::Mutex<()>,
         id: &str,
     ) -> Result<tokio::sync::MutexGuard<'a, ()>, String> {
-        let (signal, admission) = {
+        let (signal, admission, retry_folder) = {
             let state = self.scheduler.lock().map_err(|_| "下载任务状态异常")?;
             let pending = state.live.get(id).ok_or(CANCELLED)?;
-            (pending.signal.subscribe(), pending.admission.clone())
+            let folder = state.jobs.iter().find(|job| job.id == id).and_then(DownloadJob::retry_folder);
+            (pending.signal.subscribe(), pending.admission.clone(), folder.map(str::to_owned))
         };
         let guard = race_cancellation(signal, operation.lock()).await?;
         if admission.is_some_and(|check| !check()) {
             self.cancel(id);
             return Err(CANCELLED.into());
+        }
+        // A folder switch can win the operation lock while a recorded task waits.
+        if let Some(saved) = retry_folder {
+            if let Err(error) = DownloadJob::check_retry_folder(&saved, self.current_retry_folder().as_deref()) {
+                self.finish(id, Some(&error));
+                return Err(error);
+            }
         }
         Ok(guard)
     }
@@ -1271,7 +1340,11 @@ impl DownloadControl {
     }
 
     pub fn set_limit(&self, kib: u64) {
-        self.limit_kib.store(kib, Ordering::Relaxed);
+        self.limit_kib.send_if_modified(|limit| {
+            let changed = *limit != kib;
+            *limit = kib;
+            changed
+        });
     }
 
     pub(crate) fn connections(&self) -> &Connections {
@@ -1292,7 +1365,7 @@ impl DownloadControl {
 
     #[cfg(test)]
     pub(crate) fn limit_for_test(&self) -> u64 {
-        self.limit_kib.load(Ordering::Relaxed)
+        *self.limit_kib.borrow()
     }
 
     pub async fn throttle(&self, bytes: usize) -> Result<(), String> {
@@ -1308,26 +1381,47 @@ impl DownloadControl {
         bytes: usize,
         signal: Option<watch::Receiver<RunSignal>>,
     ) -> Result<(), String> {
-        if let Some(signal) = &signal {
-            checkpoint(signal.clone()).await?;
-        }
-        let limit = self.limit_kib.load(Ordering::Relaxed);
-        if limit == 0 {
-            return Ok(());
-        }
-        let until = {
-            let mut slot = self.next_slot.lock().map_err(|_| "限速状态异常")?;
-            *slot = (*slot).max(Instant::now())
-                + Duration::from_secs_f64(bytes as f64 / (limit as f64 * 1024.0));
-            *slot
-        };
-        let delay = tokio::time::sleep(until.saturating_duration_since(Instant::now()));
-        if let Some(signal) = signal {
-            race_cancellation(signal.clone(), delay).await?;
-            checkpoint(signal).await
-        } else {
-            delay.await;
-            Ok(())
+        let mut remaining = bytes;
+        let mut limits = self.limit_kib.subscribe();
+        loop {
+            if let Some(signal) = &signal {
+                checkpoint(signal.clone()).await?;
+            }
+            if remaining == 0 || *limits.borrow() == 0 {
+                return Ok(());
+            }
+            // The FIFO lock covers just one slice. Dropping its future also releases the turn.
+            let step = async {
+                let mut slot = self.next_slot.lock().await;
+                let limit = *limits.borrow_and_update();
+                if limit == 0 {
+                    return remaining;
+                }
+                let rate = limit.saturating_mul(1024);
+                let count = (remaining as u64).min(rate / 4) as usize;
+                let now = Instant::now();
+                // A Windows timer can fire more than 15 ms late. Make up for it across
+                // short chunks, without banking idle time.
+                let start = if now.duration_since(*slot) <= Duration::from_millis(50) { *slot } else { now };
+                let end = start + Duration::from_secs_f64(count as f64 / rate as f64);
+                let delay = tokio::time::sleep_until(end.into());
+                let changed = limits.changed();
+                pin_mut!(delay, changed);
+                match futures_util::future::select(delay, changed).await {
+                    Either::Left(_) => {
+                        *slot = end;
+                        count
+                    }
+                    Either::Right(_) => {
+                        *slot = Instant::now();
+                        count.min((slot.duration_since(start).as_secs_f64() * rate as f64) as usize)
+                    }
+                }
+            };
+            remaining -= match &signal {
+                Some(signal) => race_cancellation(signal.clone(), step).await?,
+                None => step.await,
+            };
         }
     }
 }
@@ -1755,22 +1849,78 @@ mod tests {
     }
 
     #[test]
+    fn concurrent_bandwidth_slices_share_the_limit_and_observe_a_raise() {
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let control = DownloadControl::default();
+            control.set_limit(1);
+            let start = Instant::now();
+            let foreground = async { control.throttle(512).await.unwrap(); start.elapsed() };
+            let preview = async { control.throttle_preview(512).await.unwrap(); start.elapsed() };
+            let (a, b) = futures_util::future::join(foreground, preview).await;
+            assert!(a.min(b) >= Duration::from_millis(700), "both tasks get a slice before either finishes");
+            assert!((0.91..=1.11).contains(&a.max(b).as_secs_f64()));
+            let raised = control.throttle(1024);
+            pin_mut!(raised);
+            assert!(futures_util::poll!(&mut raised).is_pending());
+            control.set_limit(1024);
+            tokio::time::timeout(Duration::from_millis(150), raised).await.unwrap().unwrap();
+        });
+    }
+
+    #[test]
+    fn a_high_limit_is_reached_with_small_chunks() {
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            // Each chunk is worth 1.6 ms, far less than a Windows timer tick.
+            let control = DownloadControl::default();
+            control.set_limit(10 * 1024);
+            let start = Instant::now();
+            let connection = || async { for _ in 0..64 { control.throttle(16 * 1024).await.unwrap(); } };
+            futures_util::future::join4(connection(), connection(), connection(), connection()).await;
+            let seconds = start.elapsed().as_secs_f64();
+            assert!((0.3..0.8).contains(&seconds), "4 MiB at 10 MiB/s took {seconds} s");
+        });
+    }
+
+    #[test]
+    fn cancelling_a_large_reservation_does_not_delay_preview_or_the_next_download() {
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let control = DownloadControl::default();
+            control.set_limit(1);
+            let id = control.begin("install", "fixture", "Fixture").unwrap();
+            let large = control.throttle(1024 * 1024);
+            pin_mut!(large);
+            assert!(futures_util::poll!(&mut large).is_pending());
+            let preview = control.throttle_preview(1024);
+            pin_mut!(preview);
+            assert!(futures_util::poll!(&mut preview).is_pending());
+            control.cancel(&id);
+            assert_eq!(large.await.unwrap_err(), CANCELLED);
+            control.finish(&id, Some(CANCELLED));
+            control.set_limit(1024);
+            tokio::time::timeout(Duration::from_millis(500), async {
+                preview.await.unwrap();
+                control.throttle(1024).await.unwrap();
+            }).await.unwrap();
+        });
+    }
+
+    #[test]
     fn passive_preview_preserves_foreground_cancellation_and_reserves_the_same_quota() {
         tokio::runtime::Runtime::new().unwrap().block_on(async {
             let control = DownloadControl::default();
             control.set_limit(1000);
             let pending = control.begin("install", "fixture", "Fixture only").unwrap();
             control.cancel(&pending);
-            let before = *control.next_slot.lock().unwrap();
+            let before = *control.next_slot.lock().await;
             control.throttle_preview(1024).await.unwrap();
-            let preview_slot = *control.next_slot.lock().unwrap();
+            let preview_slot = *control.next_slot.lock().await;
             assert!(preview_slot >= before + Duration::from_millis(1));
             assert!(control.checkpoint().await.is_err());
             assert_eq!(control.list().len(), 1);
             control.finish(&pending, Some(CANCELLED));
             let next = control.begin("install", "another", "Fixture only").unwrap();
             control.throttle(1024).await.unwrap();
-            assert!(*control.next_slot.lock().unwrap() >= preview_slot + Duration::from_millis(1));
+            assert!(*control.next_slot.lock().await >= preview_slot + Duration::from_millis(1));
             control.finish(&next, None);
         });
     }
@@ -2081,6 +2231,24 @@ mod tests {
     }
 
     #[test]
+    fn recorded_retry_keeps_legacy_payloads_and_the_folder_stays_in_the_journal() {
+        let journal = Journal::new(serde_json::json!([
+            retry_row("old", "install", "1.20.1", "failed", payload("install"))
+        ]));
+        let control = journal.load();
+        let game = journal.0.join("Game");
+        control.set_retry_folder(&game.to_string_lossy());
+        let (id, _) = control.queue_retry("old").unwrap();
+        control.finish(&id, Some("failed"));
+        assert_eq!(job(&control, &id).retry, Some(payload("install")));
+        let disk: Vec<DownloadJob> = serde_json::from_slice(&fs::read(journal.0.join("download-jobs.json")).unwrap()).unwrap();
+        let saved = disk.iter().find(|item| item.id == id).unwrap().retry_folder().unwrap();
+        assert_eq!(Path::new(saved), game);
+        control.set_retry_folder(&journal.0.join("game").to_string_lossy());
+        assert_eq!(control.queue_retry(&id).is_ok(), cfg!(windows));
+    }
+
+    #[test]
     fn retry_all_queues_only_failed_retryable_not_yet_retried_tasks_in_history_order() {
         let mut retried = row("retry-queued", "install", "1.20.1", "queued");
         retried["retriedFrom"] = serde_json::json!("failed-already");
@@ -2150,6 +2318,35 @@ mod tests {
 
     fn gone(store: &PartStore, key: &PartKey) -> bool {
         ["part", "json", "owners"].iter().all(|extension| !key.file(store.root(), extension).exists())
+    }
+
+    #[test]
+    fn clearing_a_retry_never_revives_an_interrupted_modpack_even_after_restart() {
+        let request = RetryRequest::ModrinthModpack {
+            project_id: "pack".into(), modpack_version_id: "release".into(), name: None, include_optional: false,
+        };
+        for legacy in [false, true] {
+            let parent = retry_row("original", "modpack", "pack", "interrupted", request.stored());
+            let mut rows = vec![parent];
+            if legacy {
+                let mut child = row("retried", "modpack", "pack", "completed");
+                child["retriedFrom"] = serde_json::json!("original");
+                rows.push(child);
+            }
+            let journal = Journal::new(serde_json::json!(rows));
+            let control = journal.load();
+            if !legacy {
+                let (child, _) = control.queue_retry("original").unwrap();
+                control.finish(&child, None);
+            }
+            assert!(!job(&control, "original").retryable);
+            assert_eq!(control.clear_history(&[], true).unwrap().tasks, 1);
+            for control in [control, journal.load()] {
+                assert!(!job(&control, "original").retryable);
+                assert_eq!(control.queue_retry("original").unwrap_err(), ALREADY_RETRIED);
+                assert!(serde_json::to_value(control.snapshot()).unwrap()["tasks"][0].get("superseded").is_none());
+            }
+        }
     }
 
     #[test]

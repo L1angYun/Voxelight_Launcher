@@ -258,7 +258,7 @@ pub(crate) struct UpdateView {
     latest_version: String,
     /// True when `latest_version` is a pre-release (alpha / beta / rc).
     prerelease: bool,
-    /// "newer", "current" or "stale" (a source is behind a version seen before).
+    /// "newer", "current", "stale" (behind a version seen before) or "noStableRelease".
     status: &'static str,
     source: Source,
     release_url: String,
@@ -296,7 +296,7 @@ pub(crate) async fn check_with(
     let channel = Channel::parse(&config.update_channel).ok_or("更新通道无效")?;
     // HSR clears the result when a check starts: a failed check offers nothing.
     let run = service.forget_check()?;
-    let release = checker::check_channel(transport, preference, channel, &service.rate_limit, now).await?;
+    let answer = checker::check_channel(transport, preference, channel, &service.rate_limit, now).await?;
     let snap = state.snapshot()?;
     // Saved another way meanwhile (a factory reset writes the defaults).
     if Preference::parse(&snap.config.update_source) != Some(preference)
@@ -304,6 +304,22 @@ pub(crate) async fn check_with(
     {
         return Err(SOURCE_CHANGED.into());
     }
+    let release = match answer {
+        checker::Answer::Release(release) => release,
+        checker::Answer::NoStableRelease(source) => {
+            let view = UpdateView {
+                current_version: current_version_string(),
+                latest_version: String::new(),
+                prerelease: false,
+                status: "noStableRelease",
+                source,
+                release_url: String::new(),
+                notes: None,
+                installer_size: None,
+            };
+            return service.record_check(run, preference, channel, view, None);
+        }
+    };
     let seen_stable = snap.update_highest_seen.as_deref().and_then(parse_semver);
     let seen_beta = snap.update_highest_seen_beta.as_deref().and_then(parse_semver);
     let seen = match channel {
@@ -337,21 +353,29 @@ pub(crate) async fn check_with(
         }
     }
     let view = view(&release, offer);
-    let mut check = service.check.lock().map_err(|_| "更新状态异常")?;
-    // A reloaded window starts its own check while this one still waits for
-    // the network: only the newest may replace what can be downloaded.
-    if check.run != run {
-        return Err(SUPERSEDED.into());
-    }
-    check.offered = match (offer, release.package) {
-        (checker::Offer::Newer, Some(package)) => Some((package, preference, channel)),
-        _ => None,
-    };
-    check.last = Some((view.clone(), preference, channel));
-    Ok(view)
+    let package = if offer == checker::Offer::Newer { release.package } else { None };
+    service.record_check(run, preference, channel, view, package)
 }
 
 impl UpdateService {
+    fn record_check(
+        &self,
+        run: u64,
+        preference: Preference,
+        channel: Channel,
+        view: UpdateView,
+        package: Option<manifest::Package>,
+    ) -> Result<UpdateView, String> {
+        let mut check = self.check.lock().map_err(|_| "更新状态异常")?;
+        // Only the newest check may replace what a reloaded window can download.
+        if check.run != run {
+            return Err(SUPERSEDED.into());
+        }
+        check.offered = package.map(|package| (package, preference, channel));
+        check.last = Some((view.clone(), preference, channel));
+        Ok(view)
+    }
+
     /// Clears the result; the returned number identifies a check that starts now.
     fn forget_check(&self) -> Result<u64, String> {
         let mut check = self.check.lock().map_err(|_| "更新状态异常")?;
