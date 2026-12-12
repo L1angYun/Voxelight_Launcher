@@ -44,7 +44,7 @@
   },
   "emptyServers": {
     "title": "保存されたサーバーはありません",
-    "description": "ツールバーの「サーバーを追加」からアドレスを保存してください。"
+    "description": "サーバーのアドレスを保存すると、接続人数を確認してワンクリックで参加できます。"
   },
   "lanTitle": "LAN ワールド",
   "discoverLan": "LAN を検索",

@@ -44,7 +44,7 @@
   },
   "emptyServers": {
     "title": "還沒有儲存的伺服器",
-    "description": "使用上方工具列的「新增伺服器」儲存位址。"
+    "description": "儲存伺服器位址後，可以查看線上人數，一鍵加入。"
   },
   "lanTitle": "區域網路世界",
   "discoverLan": "搜尋區域網路",

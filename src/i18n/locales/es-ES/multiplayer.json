@@ -44,7 +44,7 @@
   },
   "emptyServers": {
     "title": "No hay servidores guardados",
-    "description": "Usa «Añadir servidor» en la barra de herramientas para guardar una dirección."
+    "description": "Guarda la dirección de un servidor para ver quién está conectado y entrar con un clic."
   },
   "lanTitle": "Mundos LAN",
   "discoverLan": "Buscar LAN",

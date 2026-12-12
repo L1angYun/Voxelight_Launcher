@@ -44,7 +44,7 @@
   },
   "emptyServers": {
     "title": "No servers saved",
-    "description": "Use “Add server” in the toolbar to save an address."
+    "description": "Save a server address to see who is online and join in one click."
   },
   "lanTitle": "LAN worlds",
   "discoverLan": "Discover LAN",

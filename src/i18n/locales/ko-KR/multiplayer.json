@@ -44,7 +44,7 @@
   },
   "emptyServers": {
     "title": "저장된 서버가 없습니다",
-    "description": "상단 도구 모음의 “서버 추가”를 눌러 주소를 저장하세요."
+    "description": "서버 주소를 저장하면 접속 인원을 확인하고 클릭 한 번으로 참가할 수 있습니다."
   },
   "lanTitle": "LAN 월드",
   "discoverLan": "LAN 검색",
