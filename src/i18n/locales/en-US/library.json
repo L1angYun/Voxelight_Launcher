@@ -257,6 +257,7 @@
     "loaderVersion":  "Loader version",
     "recommended":  "Recommended",
     "noLoaderVersions":  "No loader versions available",
+    "loaderVersionUnsupported":  "Not supported",
     "optifineImportJar":  "Import OptiFine installer JAR…",
     "optifineHint":  "Voxelight does not download OptiFine: its downloads come without a checksum the launcher could verify, and the installer is a program that runs on your computer. Download the installer for this Minecraft version from the official site, then import the JAR.",
     "optifineSite":  "OptiFine downloads (optifine.net)",

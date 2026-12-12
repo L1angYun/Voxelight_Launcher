@@ -20,6 +20,7 @@ import { Segmented } from "../../components/ui/Segmented";
 import { Select } from "../../components/ui/Select";
 import { LatticePlaceholder } from "../../visual/lattice/LatticePlaceholder";
 import { OptifineManualHint } from "./OptifineManualHint";
+import { defaultLoaderVersion } from "../../lib/loaderTypes";
 import type { Loader, LoaderResult, LoaderVersion, ModpackVersion, PackResult } from "./types";
 import { formatDate } from "../../i18n/format";
 import { catalogVersions, categoryCounts, VERSION_CATEGORIES, VERSION_SORTS, visibleVersions, type VersionCategory, type VersionSort } from "./versionCatalog";
@@ -298,7 +299,7 @@ export function CreateInstanceDialog({
     void command<LoaderVersion[]>("list_loader_versions", { loader, gameVersion: chosenVersion }).then(versions => {
       if (!current()) return;
       setLoaderVersions(versions);
-      setLoaderVersion((versions.find((version) => version.recommended) ?? versions.find((version) => version.stable) ?? versions[0])?.id ?? "");
+      setLoaderVersion(defaultLoaderVersion(versions));
     }).catch(() => { if (current()) setLoaderFailure(loaderKey); })
       .finally(() => {
         if (current()) {
@@ -665,7 +666,8 @@ export function CreateInstanceDialog({
                   { value: "", label: displayLoaderChoice ? t("library:noLoaderVersions") : "\u00a0" },
                   ...(displayLoaderChoice ? loaderVersions.map((version) => ({
                     value: version.id,
-                    label: `${version.id}${version.recommended ? ` / ${t("library:recommended")}` : ""}`,
+                    label: `${version.id}${version.supported === false ? ` / ${t("library:loaderVersionUnsupported")}` : version.recommended ? ` / ${t("library:recommended")}` : ""}`,
+                    disabled: version.supported === false,
                   })) : []),
                 ]} />
             </Field>

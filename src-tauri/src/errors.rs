@@ -565,6 +565,7 @@ pub fn expected(detail: impl Into<String>) -> AppError {
             "任务已取消，已校验文件保留供下次复用" => "download.cancelled",
             "此游戏版本没有可安装的加载器版本" => "resource.loaderUnavailable",
             crate::loaders::OPTIFINE_ONLINE_UNAVAILABLE => "loader.optifineOnlineUnavailable",
+            crate::loaders::LOADER_BUILD_UNSUPPORTED => "loader.buildUnsupported",
             crate::instances::BASE_VERSION_UNKNOWN => "instance.baseVersionUnknown",
             "请回到对应资源、整合包或备份页面重新执行；已校验文件会复用" => {
                 "download.retryUnsupported"
@@ -1149,6 +1150,7 @@ mod tests {
         assert_eq!(legacy.params["expected"], "1.20.4");
         let online = expected(OPTIFINE_ONLINE_UNAVAILABLE);
         assert_eq!(online.code, "loader.optifineOnlineUnavailable");
+        assert_eq!(expected(crate::loaders::LOADER_BUILD_UNSUPPORTED).code, "loader.buildUnsupported");
         assert_eq!(online.detail.as_deref(), Some(OPTIFINE_ONLINE_UNAVAILABLE));
         assert_eq!(
             expected(crate::instances::BASE_VERSION_UNKNOWN).code,

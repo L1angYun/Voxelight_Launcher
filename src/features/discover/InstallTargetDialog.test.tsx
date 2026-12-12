@@ -116,6 +116,20 @@ it("retries the loader versions of a new instance after a failure", async () => 
   expect(button("Retry")).toBeUndefined();
 });
 
+it("marks loader versions the launcher cannot install and says when none can be", async () => {
+  const plan = { ...flow.plan!, targets: [] };
+  const only = [{ id: "7.7.2.682", stable: true, recommended: false, supported: false }];
+  vi.mocked(command).mockResolvedValueOnce([...only, { id: "7.8.1.738", stable: true, recommended: false, supported: true }]);
+  let dialog = await render({ flow: { ...flow, plan } });
+  const version = () => dialog.querySelector<HTMLButtonElement>('[role="combobox"][aria-label="Loader version"]')!;
+  expect(version().textContent).toContain("7.8.1.738");
+  expect(dialog.textContent).not.toContain("No loader versions are available");
+  vi.mocked(command).mockResolvedValueOnce(only);
+  dialog = await render({ flow: { ...flow, id: 8, plan } });
+  expect(dialog.textContent).toContain("No loader versions are available for this game version.");
+  expect([...dialog.querySelectorAll<HTMLButtonElement>("button")].find(item => item.textContent === "Install 4 projects")!.disabled).toBe(true);
+});
+
 it("shows the active game folder when New instance is selected and keeps the counted primary", async () => {
   const dialog = await render();
   const create = [...dialog.querySelectorAll<HTMLButtonElement>('[role="radio"]')][1];

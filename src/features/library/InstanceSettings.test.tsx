@@ -216,4 +216,22 @@ describe("instance settings inheritance and save bar", () => {
     expect(input("instance-java").getAttribute("placeholder")).toBe("C:\\Java\\bin\\java.exe");
     expect(input("instance-width").getAttribute("placeholder")).toBe("1280, launcher default");
   });
+
+  it("does not offer a loader version the launcher cannot install", async () => {
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      return this.getAttribute("role") === "combobox" ? new DOMRect(24, 300, 260, 48) : new DOMRect();
+    });
+    const versions = [{ id: "7.7.2.682", stable: true, recommended: false, supported: false }];
+    commandMock.mockImplementation(async (name) => name === "get_resource_context" ? { gameVersion: "1.5.1" } : name === "list_loader_versions" ? versions : null);
+    await render(false, { ...instance, loader: "vanilla", loaderVersion: "" });
+    await act(async () => buttons().find((button) => button.textContent === "Change loader")!.click());
+    await act(async () => buttons().find((button) => button.textContent === "Forge")!.click());
+    const select = container.querySelector<HTMLButtonElement>("#instance-loader-version")!;
+    expect(select.textContent).toBe("No loader versions available");
+    expect(buttons().find((button) => button.textContent === "Apply change")!.disabled).toBe(true);
+    await act(async () => select.click());
+    const old = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((option) => option.dataset.value === "7.7.2.682")!;
+    expect(old.getAttribute("aria-disabled")).toBe("true");
+    expect(old.textContent).toBe("7.7.2.682Not supported");
+  });
 });

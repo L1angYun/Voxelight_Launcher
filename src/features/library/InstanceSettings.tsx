@@ -17,6 +17,7 @@ import { useToast } from "../../components/ui/ToastProvider";
 import { MemoryOverviewHint } from "../../components/MemoryOverviewHint";
 import { InstanceIcon } from "../../components/InstanceIcon";
 import { OptifineManualHint } from "./OptifineManualHint";
+import { defaultLoaderVersion } from "../../lib/loaderTypes";
 import type { Loader, LoaderResult, LoaderVersion } from "./types";
 import { errorText, loaderDisplayName } from "./utils";
 import { useInstanceDiscardCheck } from "./instanceDiscardGuard";
@@ -219,7 +220,7 @@ export function InstanceSettings({
       setLoaderVersions(list);
       const preferred = (targetLoader === currentLoader && instance.loaderVersion && list.some((v) => v.id === instance.loaderVersion))
         ? instance.loaderVersion
-        : (list.find((v) => v.recommended) ?? list.find((v) => v.stable) ?? list[0])?.id ?? "";
+        : defaultLoaderVersion(list);
       setTargetLoaderVersion(preferred);
     }).catch(() => {
       if (loaderGen.current === request) setLoaderFailed(true);
@@ -513,9 +514,13 @@ export function InstanceSettings({
                 <Field label={t("library:loaderVersion")} htmlFor="instance-loader-version">
                   <Select id="instance-loader-version" aria-label={t("library:loaderVersion")} value={targetLoaderVersion}
                     onChange={setTargetLoaderVersion} disabled={loaderLoading || loaderVersions.length === 0}
-                    options={loaderVersions.length > 0
-                      ? loaderVersions.map((item) => ({ value: item.id, label: item.id, metadata: item.recommended ? t("library:recommended") : undefined }))
-                      : [{ value: "", label: loaderLoading ? t("common:status.loading") : t("library:noLoaderVersions") }]} />
+                    options={[
+                      ...(defaultLoaderVersion(loaderVersions) ? [] : [{ value: "", label: loaderLoading ? t("common:status.loading") : t("library:noLoaderVersions") }]),
+                      ...loaderVersions.map((item) => ({
+                        value: item.id, label: item.id, disabled: item.supported === false,
+                        metadata: item.supported === false ? t("library:loaderVersionUnsupported") : item.recommended ? t("library:recommended") : undefined,
+                      })),
+                    ]} />
                 </Field>
               )
             ) : null}

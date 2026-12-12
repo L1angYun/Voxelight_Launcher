@@ -255,6 +255,7 @@
     "loaderVersion":  "載入器版本",
     "recommended":  "推薦",
     "noLoaderVersions":  "尚無可用載入器版本",
+    "loaderVersionUnsupported":  "不支援",
     "optifineImportJar":  "匯入本機 OptiFine 安裝程式 JAR…",
     "optifineHint":  "Voxelight 不會下載 OptiFine：它的下載沒有啟動器可以驗證的校驗值，而安裝程式是會在你電腦上執行的程式。請從官網下載對應此 Minecraft 版本的安裝程式，再匯入 JAR。",
     "optifineSite":  "OptiFine 官方下載頁（optifine.net）",

@@ -267,6 +267,7 @@
     "loaderVersion":  "Версия загрузчика",
     "recommended":  "Рекомендуемая",
     "noLoaderVersions":  "Нет доступных версий загрузчика",
+    "loaderVersionUnsupported":  "Не поддерживается",
     "optifineImportJar":  "Импортировать JAR установщика OptiFine…",
     "optifineHint":  "Voxelight не скачивает OptiFine: у его загрузок нет контрольной суммы, которую лаунчер мог бы проверить, а установщик — это программа, которая запускается на вашем компьютере. Скачайте установщик для этой версии Minecraft с официального сайта и импортируйте JAR.",
     "optifineSite":  "Страница загрузок OptiFine (optifine.net)",

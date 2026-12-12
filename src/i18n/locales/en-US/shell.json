@@ -263,6 +263,7 @@
     "resource.dependencyManualDownload": "The required dependency «{{name}}» ({{file}}) cannot be downloaded automatically: its author does not allow launcher downloads, or CurseForge provides no download URL. Download {{file}} from {{url}}, put it in the instance's {{folder}} folder, and retry. Nothing was changed.",
     "loader.optifineInvalid": "The selected file is not a valid OptiFine installer JAR.",
     "loader.optifineVersionMismatch": "The selected OptiFine installer is for Minecraft {{installer}}, but the target version is {{expected}}.",
+    "loader.buildUnsupported": "Voxelight cannot install this Forge version. Choose another one.",
     "loader.optifineOnlineUnavailable": "OptiFine cannot be installed online: its downloads have no checksum Voxelight could verify. Download the installer from optifine.net and import the JAR.",
     "loader.switchBackupFailed": "The instance could not be backed up, so its loader was not changed. Nothing was modified.",
     "loader.switchBackupLinks": "The instance could not be backed up: it contains a symbolic link, directory junction or other special file, such as a linked saves or mods folder. Its loader was not changed.",

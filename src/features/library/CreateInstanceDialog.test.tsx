@@ -438,4 +438,30 @@ describe("create instance beta.5 layout", () => {
     expect(onOpenChange).toHaveBeenCalledWith(false);
     expect(onInstalled).toHaveBeenCalled();
   });
+
+  it("marks the loader versions the launcher cannot install and never picks one", async () => {
+    let versions = [
+      { id: "3", stable: true, recommended: false, supported: false },
+      { id: "2", stable: true, recommended: false, supported: true },
+    ];
+    commandMock.mockImplementation(async (name) => name === "list_versions" ? manifest : name === "list_loader_versions" ? versions : null);
+    const options = () => [...document.querySelectorAll<HTMLElement>('[role="listbox"]:not([id$="-create-game-version"]) [role="option"]')]
+      .map(option => [option.textContent, option.getAttribute("aria-disabled")]);
+    const select = () => container.querySelector<HTMLButtonElement>('[role="combobox"][id$="-create-loader-version"]')!;
+    const layout = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      return this.getAttribute("role") === "combobox" ? new DOMRect(24, 300, 260, 48) : new DOMRect();
+    });
+    await open();
+    await act(async () => button("Forge").click());
+    expect(select().textContent).toBe("2");
+    expect(primary().disabled).toBe(false);
+    await act(async () => select().click());
+    expect(options()).toEqual([["No loader versions available", null], ["3 / Not supported", "true"], ["2", null]]);
+    layout.mockRestore();
+
+    versions = versions.slice(0, 1);
+    await act(async () => button("NeoForge").click());
+    expect(select().textContent).toBe("No loader versions available");
+    expect(primary().disabled).toBe(true);
+  });
 });

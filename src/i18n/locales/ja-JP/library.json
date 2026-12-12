@@ -255,6 +255,7 @@
     "loaderVersion":  "ローダーバージョン",
     "recommended":  "推奨",
     "noLoaderVersions":  "利用可能なローダーバージョンがありません",
+    "loaderVersionUnsupported":  "非対応",
     "optifineImportJar":  "OptiFine インストーラー JAR をインポート…",
     "optifineHint":  "Voxelight は OptiFine をダウンロードしません。ダウンロードにはランチャーが検証できるチェックサムがなく、インストーラーはお使いの PC で実行されるプログラムだからです。公式サイトからこの Minecraft バージョン用のインストーラーをダウンロードし、JAR をインポートしてください。",
     "optifineSite":  "OptiFine 公式ダウンロードページ（optifine.net）",

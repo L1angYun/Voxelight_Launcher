@@ -264,6 +264,7 @@
     "resource.dependencyManualDownload": "La dependencia obligatoria «{{name}}» ({{file}}) no se puede descargar automáticamente: el autor no permite que el launcher la descargue o CurseForge no proporciona una URL. Descarga {{file}} manualmente desde {{url}}, colócalo en la carpeta {{folder}} de la instancia y vuelve a intentarlo. No se modificó ningún archivo.",
     "loader.optifineInvalid": "El archivo seleccionado no es un JAR instalador de OptiFine válido.",
     "loader.optifineVersionMismatch": "El instalador de OptiFine seleccionado es para Minecraft {{installer}}, pero la versión de destino es {{expected}}.",
+    "loader.buildUnsupported": "Voxelight no puede instalar esta versión de Forge. Elige otra.",
     "loader.optifineOnlineUnavailable": "OptiFine no se puede instalar en línea: sus descargas no tienen una suma de comprobación que Voxelight pueda verificar. Descarga el instalador desde optifine.net e importa el JAR.",
     "loader.switchBackupFailed": "No se pudo crear una copia de seguridad de la instancia, así que el cargador no se cambió. La instancia no se modificó.",
     "loader.switchBackupLinks": "No se pudo hacer una copia de seguridad de la instancia: contiene un enlace simbólico, una unión de directorios u otro archivo especial (por ejemplo, una carpeta saves o mods enlazada). El cargador no se ha cambiado.",

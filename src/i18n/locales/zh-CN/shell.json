@@ -262,6 +262,7 @@
     "resource.dependencyManualDownload": "必需前置「{{name}}」（{{file}}）无法自动下载：作者不允许启动器下载，或 CurseForge 未提供下载地址。请从 {{url}} 手动下载 {{file}}，放入实例的 {{folder}} 目录后重试；本次未改动任何文件。",
     "loader.optifineInvalid": "所选文件不是有效的 OptiFine 安装器 JAR。",
     "loader.optifineVersionMismatch": "所选 OptiFine 安装器适用于 Minecraft {{installer}}，与目标版本 {{expected}} 不匹配。",
+    "loader.buildUnsupported": "Voxelight 无法安装此 Forge 版本，请选择其他版本。",
     "loader.optifineOnlineUnavailable": "无法在线安装 OptiFine：它的下载没有 Voxelight 可以校验的校验值。请从 optifine.net 下载安装器，再导入 JAR。",
     "loader.switchBackupFailed": "无法备份此实例，因此未更换加载器，实例未作修改。",
     "loader.switchBackupLinks": "无法备份此实例：其中包含符号链接、目录联接或其他特殊文件（例如链接过来的存档或模组文件夹）。加载器未更换。",

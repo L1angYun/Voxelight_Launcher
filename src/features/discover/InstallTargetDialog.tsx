@@ -17,7 +17,7 @@ import { Segmented } from "../../components/ui/Segmented";
 import { Select } from "../../components/ui/Select";
 import { ICON } from "../../design/icons";
 import { LatticeFrame } from "../../visual/lattice/LatticeFrame";
-import type { Loader, LoaderVersion } from "../../lib/loaderTypes";
+import { defaultLoaderVersion, type Loader, type LoaderVersion } from "../../lib/loaderTypes";
 import { errorText, loaderDisplayName } from "../../lib/formatters";
 import type { ResourceCreateRequest, ResourceTargetFlow, TargetRow } from "./types";
 
@@ -105,7 +105,7 @@ export function InstallTargetDialog({ flow, boundInstanceId, onClose, onInstall,
     setLoaderState({ key: versionsKey, loading: true, versions: [], selected: "" });
     void command<LoaderVersion[]>("list_loader_versions", { loader, gameVersion }).then(versions => {
       if (request !== generation.current) return;
-      setLoaderState({ key: versionsKey, loading: false, versions, selected: (versions.find(version => version.recommended) ?? versions.find(version => version.stable) ?? versions[0])?.id ?? "" });
+      setLoaderState({ key: versionsKey, loading: false, versions, selected: defaultLoaderVersion(versions) });
     }).catch(cause => {
       const err = normalizeError(cause);
       if (request === generation.current) setLoaderState({ key: versionsKey, loading: false, versions: [], selected: "", error: errorText(err.code, t, err.params) });
@@ -209,13 +209,14 @@ export function InstallTargetDialog({ flow, boundInstanceId, onClose, onInstall,
             {loader !== "vanilla" ? <Field label={t("discover:installTarget.loaderVersion")} error={loaderState.error}>
               <Select aria-label={t("discover:installTarget.loaderVersion")} value={loaderState.key === versionsKey ? loaderState.selected : ""} disabled={loaderState.loading || working}
                 onChange={selected => setLoaderState(current => ({ ...current, selected }))}
-                options={loaderState.versions.map(version => ({ value: version.id, label: version.id, metadata: version.recommended ? t("discover:installTarget.recommended") : undefined }))} />
+                options={loaderState.versions.map(version => ({ value: version.id, label: version.id, disabled: version.supported === false,
+                  metadata: version.supported === false ? t("library:loaderVersionUnsupported") : version.recommended ? t("discover:installTarget.recommended") : undefined }))} />
             </Field> : null}
             <LoadingStatus active={loader !== "vanilla" && loaderState.loading}>{t("common:status.loading")}</LoadingStatus>
             {loader !== "vanilla" && loaderState.key === versionsKey && (loaderState.error || loaderState.loading && loaderRetry.key === versionsKey)
               ? <div className="vx-action-row"><Button variant="secondary" size="sm" loading={loaderState.loading}
                 onClick={() => setLoaderRetry(current => ({ key: versionsKey, attempt: current.attempt + 1 }))}>{t("common:actions.retry")}</Button></div> : null}
-            {loader !== "vanilla" && loaderState.key === versionsKey && !loaderState.loading && !loaderState.error && !loaderState.versions.length ? <p role="status">{t("discover:installTarget.noLoaderVersions")}</p> : null}
+            {loader !== "vanilla" && loaderState.key === versionsKey && !loaderState.loading && !loaderState.error && !loaderState.selected ? <p role="status">{t("discover:installTarget.noLoaderVersions")}</p> : null}
             <Field label={t("discover:installTarget.name")} htmlFor={id + "-name"}>
               <input id={id + "-name"} name="resource-instance-name" value={name} maxLength={80} onChange={event => setName(event.target.value)} />
             </Field>

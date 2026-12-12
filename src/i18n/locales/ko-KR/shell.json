@@ -262,6 +262,7 @@
     "resource.dependencyManualDownload": "필수 종속성 「{{name}}」({{file}})을(를) 자동으로 다운로드할 수 없습니다. 작성자가 런처 다운로드를 허용하지 않았거나 CurseForge가 다운로드 URL을 제공하지 않습니다. {{url}}에서 {{file}} 파일을 직접 다운로드해 인스턴스의 {{folder}} 폴더에 넣은 후 다시 시도하세요. 파일은 변경되지 않았습니다.",
     "loader.optifineInvalid": "선택한 파일은 유효한 OptiFine 설치 프로그램 JAR이 아닙니다.",
     "loader.optifineVersionMismatch": "선택한 OptiFine 설치 프로그램은 Minecraft {{installer}}용이지만 대상 버전은 {{expected}}입니다.",
+    "loader.buildUnsupported": "Voxelight에서는 이 Forge 버전을 설치할 수 없습니다. 다른 버전을 선택하세요.",
     "loader.optifineOnlineUnavailable": "OptiFine은 온라인으로 설치할 수 없습니다. 다운로드에 Voxelight가 검증할 수 있는 체크섬이 없습니다. optifine.net에서 설치 프로그램을 다운로드한 다음 JAR을 가져오세요.",
     "loader.switchBackupFailed": "인스턴스를 백업할 수 없어 로더를 변경하지 않았습니다. 인스턴스는 변경되지 않았습니다.",
     "loader.switchBackupLinks": "인스턴스를 백업할 수 없습니다. 심볼릭 링크, 디렉터리 정션 또는 기타 특수 파일(연결된 saves 또는 mods 폴더 등)이 포함되어 있습니다. 로더는 변경되지 않았습니다.",
