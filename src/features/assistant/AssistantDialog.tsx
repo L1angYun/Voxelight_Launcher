@@ -140,6 +140,10 @@ export function AssistantDialog({
   const inFlightRef = useRef(false);
   const handledWakeId = useRef<number>(0);
   const lastRequestRef = useRef<AssistantTurnRequest | null>(null);
+  // A change Lumen made that the rest of the launcher has not read yet. Its retry
+  // reads again; it never repeats the request that made the change.
+  const refreshNeededRef = useRef(false);
+  const statusFailedRef = useRef(false);
   const transcriptRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const approvalHeadingRef = useRef<HTMLHeadingElement>(null);
@@ -193,22 +197,26 @@ export function AssistantDialog({
     setNewSession(hadConversation);
   }, [service, startSession]);
 
-  useEffect(() => {
-    if (open) {
-      let active = true;
-      if (managed) {
-        void refreshStatus();
-      } else {
-        // Standalone usage (e.g. unit tests outside LumenProvider) fetches status directly.
-        void command<AssistantStatus>("get_assistant_status")
-          .then((fallback) => { if (active && fallback) setLocalStatus(fallback); })
-          .catch((cause) => { if (active) setError(normalizeError(cause)); });
-      }
-      return () => { active = false; };
-    } else {
-      setWakeReason(null);
+  // Standalone usage (e.g. unit tests outside LumenProvider) fetches status directly.
+  const loadLocalStatus = useCallback(async () => {
+    try {
+      const next = await command<AssistantStatus>("get_assistant_status");
+      if (!mountedRef.current) return;
+      if (next) setLocalStatus(next);
+      if (statusFailedRef.current) setError(null);
+      statusFailedRef.current = false;
+    } catch (cause) {
+      if (!mountedRef.current) return;
+      statusFailedRef.current = true;
+      setError(normalizeError(cause));
     }
-  }, [open, managed, refreshStatus]);
+  }, []);
+
+  useEffect(() => {
+    if (!open) setWakeReason(null);
+    else if (managed) void refreshStatus();
+    else void loadLocalStatus();
+  }, [open, managed, refreshStatus, loadLocalStatus]);
 
   useEffect(() => {
     if (!open) return;
@@ -296,12 +304,26 @@ export function AssistantDialog({
     setAtLatest(next);
   }
 
+  /** Reads again what Lumen changed. What is still unread stays marked for the next try. */
+  const refreshChanges = useCallback(async (): Promise<LauncherError | null> => {
+    if (!refreshNeededRef.current) return null;
+    try {
+      await onMutated();
+      refreshNeededRef.current = false;
+      return null;
+    } catch (cause) {
+      return normalizeError(cause);
+    }
+  }, [onMutated]);
+
   const applyResponse = useCallback(async (response: AssistantTurnResponse, session: number) => {
     if (!mountedRef.current) return;
-    const changed = response.traces.some((item) => item.tier === "controlled" && (item.status === "approved" || item.status === "executed"));
+    if (response.traces.some((item) => item.tier === "controlled" && (item.status === "approved" || item.status === "executed"))) {
+      refreshNeededRef.current = true;
+    }
     if (session !== sessionRef.current) {
       // The answer belongs to a closed conversation; what its tools changed is real.
-      if (changed) await onMutated().catch(() => {});
+      await refreshChanges();
       return;
     }
     const assistantText = response.reply.trim();
@@ -318,15 +340,16 @@ export function AssistantDialog({
     }
     setPendingApprovals(response.pendingApprovals);
     setAllowedIds(new Set());
-    setContinuation(response.continuation);
-    if (changed) {
-      try {
-        await onMutated();
-      } catch (cause) {
-        if (mountedRef.current && session === sessionRef.current) setError(normalizeError(cause));
-      }
-    }
-  }, [onMutated]);
+    setContinuation(response.error ? null : response.continuation);
+    // After a failed reply the tools are done: only the answer is asked for again.
+    lastRequestRef.current = response.error && response.continuation
+      ? { messages: [], approvedCallIds: [], deniedCallIds: [], pendingContinuation: response.continuation }
+      : null;
+    const unread = await refreshChanges();
+    if (!mountedRef.current || session !== sessionRef.current) return;
+    if (response.error) setError(normalizeError(response.error));
+    else if (unread) setError(unread);
+  }, [refreshChanges]);
 
   const runTurn = useCallback(async (request: AssistantTurnRequest) => {
     if (inFlightRef.current) return;
@@ -338,7 +361,6 @@ export function AssistantDialog({
     try {
       const response = await command<AssistantTurnResponse>("assistant_chat", { request });
       await applyResponse(response, session);
-      if (session === sessionRef.current) lastRequestRef.current = null;
     } catch (cause) {
       if (mountedRef.current && session === sessionRef.current) {
         lastRequestRef.current = request;
@@ -406,10 +428,29 @@ export function AssistantDialog({
     await runTurn(request);
   }
 
-  function retryLastRequest() {
+  async function retryLastRequest() {
+    if (inFlightRef.current) return;
     const request = lastRequestRef.current;
-    if (!request || inFlightRef.current) return;
-    void runTurn(request);
+    if (request) {
+      await runTurn(request);
+      return;
+    }
+    const session = sessionRef.current;
+    inFlightRef.current = true;
+    setBusy(true);
+    try {
+      if (refreshNeededRef.current) {
+        const unread = await refreshChanges();
+        if (mountedRef.current && session === sessionRef.current) setError(unread);
+      } else if (!managed) {
+        await loadLocalStatus();
+      }
+    } finally {
+      if (session === sessionRef.current) {
+        inFlightRef.current = false;
+        if (mountedRef.current) setBusy(false);
+      }
+    }
   }
 
   function handleSubmit(event: FormEvent) {
@@ -639,7 +680,7 @@ export function AssistantDialog({
                 tone="danger"
                 className="vx-assistant-error"
                 actions={(
-                  <Button size="sm" variant="secondary" disabled={busy} onClick={retryLastRequest}>
+                  <Button size="sm" variant="secondary" disabled={busy} onClick={() => void retryLastRequest()}>
                     {t("common:actions.retry")}
                   </Button>
                 )}

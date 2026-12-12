@@ -627,6 +627,72 @@ describe("AssistantDialog", () => {
       .toEqual(["Summarize my instances and installed versions.", "Retried successfully."]);
   });
 
+  describe("when something fails after Lumen changed an instance", () => {
+    const call: PendingToolCall = {
+      id: "c1", name: "update_instance_notes", arguments: {}, description: "", details: [], unresolved: false, reason: "controlled",
+    };
+    const waiting = { provider: "openai", providerMessages: [], completedResults: [], pendingCalls: [call], round: 1 };
+    const answered = { ...waiting, pendingCalls: [], providerMessages: [{ role: "tool" }], round: 2 };
+    const turn = (patch: Partial<AssistantTurnResponse>): AssistantTurnResponse => ({
+      reply: "", traces: [], pendingApprovals: [], continuation: null, model: "m", provider: "openai", ...patch,
+    });
+    const done: AssistantTurnResponse["traces"] = [
+      { id: "c1", name: "update_instance_notes", arguments: {}, tier: "controlled", status: "approved", summary: "ok" },
+    ];
+    const requests = () => commandMock.mock.calls.filter(([name]) => name === "assistant_chat").map(([, args]) => args?.request);
+    const button = (label: string) => Array.from(document.querySelectorAll<HTMLButtonElement>("button")).find((item) => item.textContent === label)!;
+    const approve = () => act(async () => button("Approve and run").click());
+    const retry = () => act(async () => button("Retry").click());
+
+    it("keeps the result and asks only for the missing reply", async () => {
+      const onMutated = vi.fn(async () => {});
+      commandMock.mockResolvedValueOnce(statusFixture())
+        .mockResolvedValueOnce(turn({ pendingApprovals: [call], continuation: waiting }))
+        .mockResolvedValueOnce(turn({ traces: done, continuation: answered, error: { code: "assistant.providerError", params: {} } }));
+      await renderDialog({ onMutated });
+      await askStarter();
+      await approve();
+      expect(document.querySelectorAll(".vx-assistant-trace__summary, .vx-assistant-trace__name").length).toBeGreaterThan(0);
+      expect(onMutated).toHaveBeenCalledTimes(1);
+      expect(document.querySelector(".vx-assistant-error")?.textContent).toContain("returned an error");
+
+      // It fails once more, then answers: the approval is never sent a second time.
+      commandMock.mockResolvedValueOnce(turn({ continuation: answered, error: { code: "assistant.providerError", params: {} } }));
+      await retry();
+      commandMock.mockResolvedValueOnce(turn({ reply: "The notes are saved." }));
+      await retry();
+      const resume = { messages: [], approvedCallIds: [], deniedCallIds: [], pendingContinuation: answered };
+      expect(requests().slice(2)).toEqual([resume, resume]);
+      expect(document.querySelector(".vx-assistant-error")).toBeNull();
+      expect(document.querySelector(".vx-assistant-transcript")?.textContent).toContain("The notes are saved.");
+      expect(onMutated).toHaveBeenCalledTimes(1);
+    });
+
+    it("reads the launcher again when only that failed, without another request", async () => {
+      const onMutated = vi.fn(async () => {}).mockRejectedValueOnce({ code: "storage.stateChanged", params: {} });
+      commandMock.mockResolvedValueOnce(statusFixture())
+        .mockResolvedValueOnce(turn({ pendingApprovals: [call], continuation: waiting }))
+        .mockResolvedValueOnce(turn({ reply: "Done.", traces: done }));
+      await renderDialog({ onMutated });
+      await askStarter();
+      await approve();
+      expect(document.querySelector(".vx-assistant-error")).not.toBeNull();
+      await retry();
+      expect(onMutated).toHaveBeenCalledTimes(2);
+      expect(requests()).toHaveLength(2);
+      expect(document.querySelector(".vx-assistant-error")).toBeNull();
+    });
+  });
+
+  it("loads the status again after it could not be read", async () => {
+    commandMock.mockRejectedValueOnce({ code: "storage.stateChanged", params: {} }).mockResolvedValueOnce(statusFixture());
+    await renderDialog();
+    const retry = Array.from(document.querySelectorAll<HTMLButtonElement>(".vx-assistant-error button"))[0];
+    await act(async () => retry.click());
+    expect(document.querySelector(".vx-assistant-error")).toBeNull();
+    expect(document.querySelector(".vx-assistant-status")?.getAttribute("data-ready")).toBe("true");
+  });
+
   it("keeps the approval card between the transcript and the composer and shows the lock line", async () => {
     const pendingCall: PendingToolCall = {
       id: "call-notes",

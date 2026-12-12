@@ -119,4 +119,6 @@ export interface AssistantTurnResponse {
   continuation: PendingContinuation | null;
   model: string;
   provider: string;
+  /** Tools ran, then the service failed: the results are real, only the reply is missing. */
+  error?: { code: string; params: Record<string, unknown> };
 }
