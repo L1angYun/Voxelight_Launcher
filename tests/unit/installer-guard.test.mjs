@@ -301,6 +301,14 @@ test("installer guard rejects Setup without loader hardening, window fallback, o
     assert.equal(result.status, 1);
     assert.match(result.output, /written by this build/i);
   });
+
+  withFixture((fixture) => {
+    mutate(fixture, "scripts/build.ps1", (source) =>
+      source.replaceAll("$started.ToString('o') $logPath", "$started.ToString('o')"));
+    const result = check(fixture);
+    assert.equal(result.status, 1);
+    assert.match(result.output, /written by this build/i);
+  });
 });
 
 test("installer guard rejects a release Setup built without its embedded UI", () => {
@@ -544,6 +552,26 @@ test("installer guard rejects high-contrast branch and reset regressions", () =>
         "${If} 1 = 1",
       ));
   }, /must not extract the baked scene bitmap/);
+});
+
+test("installer guard keeps unattended runs away from a running launcher and copies it last", () => {
+  for (const occurrence of [1, 2]) {
+    expectGuardFailure((fixture) => {
+      mutate(fixture, installer, (source) =>
+        replaceOccurrence(source, "  !insertmacro RefuseRunningAppUnattended ", "  ; ", occurrence));
+    }, /must refuse a running launcher in \/S and \/P/);
+  }
+
+  expectGuardFailure((fixture) => {
+    mutate(fixture, installer, (source) => {
+      const copy = '  File "${MAINBINARYSRCPATH}"\n';
+      return replaceOnce(replaceOnce(source, copy, ""), "  ; Copy resources\n", `${copy}  ; Copy resources\n`);
+    });
+  }, /main executable after every other file/);
+
+  expectGuardFailure((fixture) => {
+    mutate(fixture, installer, (source) => replaceOnce(source, "AllowSkipFiles off\n", ""));
+  }, /AllowSkipFiles off/);
 });
 
 test("installer guard rejects inline colour and MUI colour-default regressions", () => {

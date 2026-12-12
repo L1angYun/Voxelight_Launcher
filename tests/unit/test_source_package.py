@@ -2,6 +2,7 @@
 import importlib.util
 import json
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -69,6 +70,14 @@ class SourcePackageTest(unittest.TestCase):
     def test_source_zip_contains_windows_manifest_and_build_config_test(self):
         self.assertEqual(NATIVE_INPUTS - self.members, set())
         self.assertEqual(NATIVE_INPUTS - self.manifest_paths, set())
+
+    def test_source_zip_contains_every_image_the_readmes_show(self):
+        shown = set()
+        for readme in ("README.md", "README.zh-CN.md"):
+            text = (ROOT / readme).read_text(encoding="utf-8")
+            shown.update(re.findall(r"docs/images/[\w./-]+", text))
+        self.assertTrue(shown)
+        self.assertEqual(shown - self.members, set())
 
     def test_source_zip_contains_voxelight_setup_sources(self):
         self.assertEqual(SETUP_INPUTS - self.members, set())

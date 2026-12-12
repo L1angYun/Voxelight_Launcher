@@ -347,10 +347,11 @@ if (-not $NoBundle) {
                 continue
             }
 
-            # Only embed an NSIS installer written by this run. An older build,
-            # possibly under another target triple, can leave a stale file in
-            # bundle\nsis; wrapping that would ship the wrong payload.
-            $freshArtifactJson = & $nodeCmd (Join-Path $root 'scripts\build-runtime.mjs') --fresh-nsis $bundleDir $tauriNsisName $rawNsisName $started.ToString('o')
+            # Only embed an NSIS installer written by this run: a fresh file that
+            # this run's Tauri output names. An older build can leave a stale one
+            # in bundle\nsis, and a build running at the same time under another
+            # target triple a fresh one; wrapping either ships the wrong payload.
+            $freshArtifactJson = & $nodeCmd (Join-Path $root 'scripts\build-runtime.mjs') --fresh-nsis $bundleDir $tauriNsisName $rawNsisName $started.ToString('o') $logPath
             if ($LASTEXITCODE -ne 0) {
                 Write-Fail 'Could not determine whether the NSIS installer was written by this build.'
                 exit 1

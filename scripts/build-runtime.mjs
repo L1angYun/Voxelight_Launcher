@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-import { existsSync, lstatSync, readdirSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, readdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join, resolve, win32 } from "node:path";
 import { spawn, spawnSync } from "node:child_process";
@@ -175,15 +175,48 @@ export function rawNsisArtifactName(productName, version) {
 }
 
 /**
+ * The bundles Tauri says it wrote, from the log build.ps1 keeps of one run.
+ *
+ * Windows PowerShell's Tee-Object writes UTF-16 with a byte-order mark, newer
+ * versions write UTF-8; Tauri may colour the line.
+ */
+export function bundlesNamedInLog(contents) {
+  const utf16 = contents[0] === 0xff && contents[1] === 0xfe;
+  const lines = contents.toString(utf16 ? "utf16le" : "utf8").replace(/\u001b\[[0-9;]*m/g, "").split(/\r?\n/);
+  const named = [];
+  lines.forEach((line, index) => {
+    if (!/^\s*Finished \d+ bundles? at:\s*$/.test(line)) return;
+    for (const entry of lines.slice(index + 1)) {
+      const path = /^\s+(\S.*?)(?: \([\d.]+ [KMG]?i?B\))?\s*$/.exec(entry)?.[1];
+      if (!path) break;
+      named.push(path);
+    }
+  });
+  return named;
+}
+
+// A console code page can mangle the folders above the project in the log, so
+// the same depth and the same last five names (triple or target, profile,
+// bundle, nsis, file) decide.
+function sameBundle(left, right) {
+  const parts = path => win32.normalize(path).toLowerCase().split("\\").filter(Boolean);
+  const [a, b] = [parts(left), parts(right)];
+  return a.length === b.length && a.slice(-5).join("\\") === b.slice(-5).join("\\");
+}
+
+/**
  * Selects only the NSIS installer this build wrote.
  *
  * Tauri names its output `<product>_<version>_x64-setup.exe`; build.ps1 renames
  * it to `<product>_<version>_x64-nsis.exe` before embedding. A previous build
  * (possibly of another target triple) can leave either name behind, so a file
  * counts only when it is an ordinary file whose modification time is at or
- * after the build's start time. Returns null when neither file is fresh.
+ * after the build's start time, and when this run's own output names it: a
+ * build running at the same time for another triple writes fresh files too.
+ * Returns null when neither file qualifies.
  */
-export function freshNsisArtifact(directory, tauriName, rawName, startedAt) {
+export function freshNsisArtifact(directory, tauriName, rawName, startedAt, namedBundles) {
+  if (!namedBundles.some(path => sameBundle(path, join(directory, tauriName)))) return null;
   const started = startedAt instanceof Date ? startedAt.getTime() : Number(startedAt);
   if (!Number.isFinite(started)) {
     throw new Error("A build start time is required to reject stale NSIS installers.");
@@ -258,19 +291,19 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   const command = process.argv[2];
   if (command === "--fresh-nsis") {
     try {
-      const [directory, tauriName, rawName, startedIso] = process.argv.slice(3);
+      const [directory, tauriName, rawName, startedIso, logPath] = process.argv.slice(3);
       const started = new Date(startedIso);
-      if (!directory || !tauriName || !rawName || Number.isNaN(started.getTime())) {
-        throw new Error("--fresh-nsis requires <directory> <tauriName> <rawName> <start-time>");
+      if (!directory || !tauriName || !rawName || Number.isNaN(started.getTime()) || !logPath) {
+        throw new Error("--fresh-nsis requires <directory> <tauriName> <rawName> <start-time> <build-log>");
       }
-      const result = freshNsisArtifact(directory, tauriName, rawName, started);
+      const result = freshNsisArtifact(directory, tauriName, rawName, started, bundlesNamedInLog(readFileSync(logPath)));
       if (result) console.log(JSON.stringify({ path: result.path, renameTo: result.renameTo }));
     } catch (error) {
       console.error(error.message);
       process.exitCode = 1;
     }
   } else if (!["--print-target-dir", "--print-artifact-dirs"].includes(command)) {
-    console.error("Usage: node scripts/build-runtime.mjs --print-target-dir | --print-artifact-dirs [--debug] [--target <triple>] | --fresh-nsis <directory> <tauriName> <rawName> <start-time>");
+    console.error("Usage: node scripts/build-runtime.mjs --print-target-dir | --print-artifact-dirs [--debug] [--target <triple>] | --fresh-nsis <directory> <tauriName> <rawName> <start-time> <build-log>");
     process.exitCode = 1;
   } else {
     try {

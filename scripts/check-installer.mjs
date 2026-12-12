@@ -949,6 +949,23 @@ assert(
   "Voxelight Setup must use a documented exit code distinct from NSIS user-cancelled 1",
 );
 
+// 7b. An unattended run never closes a running launcher, and the launcher's
+// executable is the last file copied, so a failed update keeps the old one.
+for (const section of ["Section Install", "Section Uninstall"]) {
+  const start = template.search(new RegExp(`^${section}\\s*$`, "m"));
+  const body = start < 0 ? "" : template.slice(start, template.indexOf("\nSectionEnd", start));
+  const refuse = body.indexOf("!insertmacro RefuseRunningAppUnattended ");
+  assert(refuse >= 0 && refuse < body.indexOf("!insertmacro CheckIfAppIsRunning "), `${section} must refuse a running launcher in /S and /P before CheckIfAppIsRunning can close it`);
+  if (section === "Section Install") {
+    const launcher = body.indexOf('File "${MAINBINARYSRCPATH}"');
+    assert(
+      launcher > body.indexOf("{{#each resources}}") && launcher > body.indexOf("{{#each binaries}}"),
+      "Section Install must copy the main executable after every other file",
+    );
+  }
+}
+assert(/^AllowSkipFiles off\s*$/m.test(template), "The installer must stop when a file cannot be written (AllowSkipFiles off)");
+
 // 8. A running launcher is detected before the silent payload can kill it
 assert(
   setupInstallRunner.includes("launcherRunning") && setupInstallRunner.includes("ensure_launcher_closed"),
@@ -1004,7 +1021,7 @@ assert(buildScript.includes("VOXELIGHT_SETUP_PAYLOAD"), "scripts/build.ps1 must 
 assert(buildScript.includes("VoxelightLauncher-$version-x64-setup.exe"), "scripts/build.ps1 must output Voxelight Setup under the release asset name");
 assert(buildScript.includes("_x64-nsis.exe"), "scripts/build.ps1 must preserve the raw NSIS installer artifact for smoke tests");
 assert(
-  buildScript.includes("--fresh-nsis") && buildScript.includes("$started.ToString('o')"),
+  /--fresh-nsis [^\r\n]*\$started\.ToString\('o'\) \$logPath/.test(buildScript),
   "scripts/build.ps1 must only embed an NSIS installer written by this build",
 );
 

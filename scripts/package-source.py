@@ -207,8 +207,8 @@ def source_files():
         if allowed(path):
             selected.add(path.relative_to(ROOT))
     # The images the READMEs show (the public guard allows media there).
-    for path in (ROOT / "docs" / "images").rglob("*.png"):
-        if allowed(path):
+    for path in (ROOT / "docs" / "images").rglob("*"):
+        if path.suffix.lower() in {".png", ".webp"} and allowed(path):
             selected.add(path.relative_to(ROOT))
     known = git_files()
     if known is not None:

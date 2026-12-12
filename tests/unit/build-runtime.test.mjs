@@ -299,13 +299,13 @@ test("NSIS payload selection ignores installers left by an earlier build or anot
     writeFileSync(tauri, "MZ stale from a previous build");
     utimesSync(tauri, earlier, earlier);
     assert.equal(
-      buildRuntime.freshNsisArtifact(directory, win32.basename(tauri), win32.basename(raw), started),
+      buildRuntime.freshNsisArtifact(directory, win32.basename(tauri), win32.basename(raw), started, [tauri]),
       null,
       "a stale Tauri NSIS output must not be embedded",
     );
 
     utimesSync(tauri, later, later);
-    const rename = buildRuntime.freshNsisArtifact(directory, win32.basename(tauri), win32.basename(raw), started);
+    const rename = buildRuntime.freshNsisArtifact(directory, win32.basename(tauri), win32.basename(raw), started, [tauri]);
     assert.equal(rename.path, tauri);
     assert.equal(rename.renameTo, raw);
 
@@ -313,17 +313,44 @@ test("NSIS payload selection ignores installers left by an earlier build or anot
     utimesSync(raw, earlier, earlier);
     utimesSync(tauri, earlier, earlier);
     assert.equal(
-      buildRuntime.freshNsisArtifact(directory, win32.basename(tauri), win32.basename(raw), started),
+      buildRuntime.freshNsisArtifact(directory, win32.basename(tauri), win32.basename(raw), started, [tauri]),
       null,
       "a stale raw payload from another target must not be wrapped",
     );
 
     utimesSync(raw, later, later);
-    const existing = buildRuntime.freshNsisArtifact(directory, win32.basename(tauri), win32.basename(raw), started);
+    const existing = buildRuntime.freshNsisArtifact(directory, win32.basename(tauri), win32.basename(raw), started, [tauri]);
     assert.equal(existing.path, raw);
     assert.equal(existing.renameTo, null);
   } finally {
     rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("NSIS payload selection ignores a fresh installer another running build wrote", () => {
+  const target = mkdtempSync(join(tmpdir(), "voxelight-fresh-nsis-"));
+  try {
+    const name = "Voxelight Launcher_0.7.0_x64-setup.exe", raw = "Voxelight Launcher_0.7.0_x64-nsis.exe";
+    const [own, other] = ["", "x86_64-private"].map(triple => join(target, triple, "release", "bundle", "nsis"));
+    for (const directory of [own, other]) {
+      mkdirSync(directory, { recursive: true });
+      writeFileSync(join(directory, name), "MZ");
+    }
+    const started = new Date(Date.now() - 60_000);
+    const log = `    Built application at: x\r\n\u001b[32m    Finished\u001b[0m 1 bundle at:\r\n        ${join(own, name)} (24.35 MiB)\r\n\r\nMedium integrity repair candidates (including existing/cached outputs):\r\n`;
+    for (const contents of [Buffer.from(`\ufeff${log}`, "utf16le"), Buffer.from(log)]) {
+      const named = buildRuntime.bundlesNamedInLog(contents);
+      assert.deepEqual(named, [join(own, name)]);
+      assert.equal(buildRuntime.freshNsisArtifact(own, name, raw, started, named).path, join(own, name));
+      assert.equal(buildRuntime.freshNsisArtifact(other, name, raw, started, named), null);
+    }
+    // A code page that cannot spell the user's folder still names the same file.
+    const mangled = join(own, name).replace(/^(.:\\[^\\]+\\)[^\\]+/, "$1??");
+    assert.equal(buildRuntime.freshNsisArtifact(own, name, raw, started, [mangled]).path, join(own, name));
+    assert.deepEqual(buildRuntime.bundlesNamedInLog(Buffer.from("error: failed to bundle project")), []);
+    assert.equal(buildRuntime.freshNsisArtifact(own, name, raw, started, []), null);
+  } finally {
+    rmSync(target, { recursive: true, force: true });
   }
 });
 
