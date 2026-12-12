@@ -16,6 +16,7 @@
   "editTitle": "Editar un servidor",
   "editServer": "Editar servidor",
   "savedServers": "Servidores guardados",
+  "listUnavailable": "No se pudieron leer los servidores guardados",
   "more": "Más acciones del servidor",
   "checkHint": "Comprueba el servidor para ver la latencia y los jugadores",
   "offlineHint": "El servidor no respondió. Comprueba la dirección e inténtalo de nuevo.",

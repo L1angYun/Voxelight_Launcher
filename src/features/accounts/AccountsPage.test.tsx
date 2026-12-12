@@ -997,6 +997,20 @@ describe("account list actions", () => {
     expect(mockLauncher.reload).toHaveBeenCalledTimes(3);
   });
 
+  it("moves the keyboard to the next account when the removed row leaves", async () => {
+    mockLauncher.reload = vi.fn(async () => {
+      mockLauncher.data = { ...mockLauncher.data!, accounts: mockLauncher.data!.accounts.filter((item) => item.id !== authlib.id) };
+      await render();
+    });
+    await render();
+    const remove = container.querySelector<HTMLButtonElement>('button[aria-label="Remove AmberFixture"]')!;
+    await act(async () => { remove.focus(); remove.click(); });
+    await act(async () => vi.waitFor(() => {
+      expect(document.activeElement?.classList.contains("vx-account-choice")).toBe(true);
+    }));
+    expect(container.querySelector('button[aria-label="Remove AmberFixture"]')).toBeNull();
+  });
+
   it("keeps the account when removing it is not confirmed", async () => {
     confirmMock.mockResolvedValueOnce(false);
     await render();

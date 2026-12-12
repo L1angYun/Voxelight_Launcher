@@ -138,6 +138,24 @@ it("keeps a notification's remaining lifetime when it is rehosted above a dialog
   expect(node.querySelector<HTMLDialogElement>("dialog")?.open).toBe(true);
   expect(launcherDismissed).toHaveBeenCalledTimes(1);
 });
+it("stays while someone points at it or has focus in it, then leaves", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  await click("#launcher");
+  await act(async () => vi.advanceTimersByTimeAsync(4000));
+  const toast = () => document.querySelector<HTMLElement>(".vx-toast");
+  await act(async () => toast()!.querySelector("button")!.focus());
+  await act(async () => vi.advanceTimersByTimeAsync(60_000));
+  expect(toast()?.contains(document.activeElement)).toBe(true);
+  await act(async () => toast()!.dispatchEvent(new PointerEvent("pointerover", { bubbles: true })));
+  await act(async () => node.querySelector<HTMLButtonElement>("#notify")!.focus());
+  await act(async () => vi.advanceTimersByTimeAsync(60_000));
+  expect(toast()).not.toBeNull();
+  await act(async () => toast()!.dispatchEvent(new PointerEvent("pointerout", { bubbles: true })));
+  await act(async () => vi.advanceTimersByTimeAsync(1499));
+  expect(toast()).not.toBeNull();
+  await act(async () => vi.advanceTimersByTimeAsync(1));
+  expect(toast()).toBeNull();
+});
 it("gives a replacement error its full lifetime even when it reuses the launcher's id", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   await click("#launcher");

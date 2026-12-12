@@ -21,6 +21,11 @@ vi.mock("../../lib/launcher", async (importOriginal) => ({
   command: vi.fn(),
   desktop: true,
 }));
+const notify = vi.hoisted(() => vi.fn());
+vi.mock("../../components/ui/ToastProvider", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../components/ui/ToastProvider")>()),
+  useToast: () => ({ notify, dismiss: vi.fn() }),
+}));
 const drop = vi.hoisted(() => ({ handle: undefined as ((files: Record<string, unknown>) => boolean | void) | undefined }));
 vi.mock("../../app/FileDropContext", () => ({
   useFileDrop: (handle: (files: Record<string, unknown>) => boolean | void) => { drop.handle = handle; },
@@ -244,6 +249,19 @@ describe("instance content workspace", () => {
         { resourceType: "shader", paths: ["C:\\in\\b.zip"] },
         { resourceType: "auto", paths: ["C:\\in\\a.jar"] },
       ]);
+    });
+
+    it("does not start beside another change and says so", async () => {
+      const normal = commandMock.getMockImplementation()!;
+      let finish = () => {};
+      commandMock.mockImplementation((name, args) => name === "import_local_resources"
+        ? new Promise((resolve) => { finish = () => resolve([]); }) as never : normal(name, args));
+      await render();
+      await dropped({ mods: ["C:\\in\\a.jar"] });
+      await dropped({ mods: ["C:\\in\\b.jar"] });
+      expect(imports()).toHaveLength(1);
+      expect(notify).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining("still running") }));
+      await act(async () => finish());
     });
 
     it("names the files a half-failed import left out", async () => {

@@ -16,6 +16,7 @@
   "editTitle": "Edit a server",
   "editServer": "Edit server",
   "savedServers": "Saved servers",
+  "listUnavailable": "The saved servers could not be read",
   "more": "More server actions",
   "checkHint": "Check the server to see latency and players",
   "offlineHint": "The server did not answer. Check the address or try again.",

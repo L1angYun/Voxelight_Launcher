@@ -339,6 +339,21 @@ describe("multiplayer", () => {
     return [{ ...servers[0], name: `Bookmark ${id}`, address: `${id}.example.invalid`, snapshot: "snapshot-" + id }];
   }
 
+  it("offers another try when the saved servers could not be read", async () => {
+    const normal = commandMock.getMockImplementation()!;
+    let fail = true;
+    commandMock.mockImplementation((name, args) => name !== "list_servers" ? normal(name, args)
+      : fail ? Promise.reject({ code: "storage.stateChanged", params: {} }) : Promise.resolve(environmentRows("A")));
+    await render();
+    const detail = () => container.querySelector<HTMLElement>(".vx-server-detail")!;
+    expect(detail().textContent).toContain("The saved servers could not be read");
+    expect(detail().querySelector('[class*="lattice-placeholder"]')).toBeNull();
+    fail = false;
+    const retry = Array.from(detail().querySelectorAll("button")).find((item) => item.textContent === "Retry")!;
+    await act(async () => retry.click());
+    expect(container.querySelector(".vx-server-row__copy h2")?.textContent).toBe("Bookmark A");
+  });
+
   it("never makes A's row actionable while a new B environment is still loading", async () => {
     const pendingB = deferred<ServerEntry[]>();
     const normal = commandMock.getMockImplementation()!;

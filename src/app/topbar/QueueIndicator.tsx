@@ -6,6 +6,7 @@ import { StatusMark } from "../../components/ui/StatusMark";
 import { useMotionTier } from "../../design/useMotionTier";
 import { CompletionFlight } from "../../visual/lattice/CompletionFlight";
 import { LatticeProgress } from "../../visual/lattice/LatticeProgress";
+import { taskTitle } from "../../features/downloads/taskText";
 import type { DownloadTask, DownloadTasksModel } from "../../features/downloads/useDownloadTasks";
 
 const loadQueuePopover = () => import("./QueuePopover");
@@ -65,6 +66,17 @@ export function QueueIndicator({
   const status = attentionCount ? "attention" : activeCount ? "active" : recentlyCompleted ? "done" : "idle";
   const [lastWork, setLastWork] = useState({ count: activeCount, progress });
   if (activeCount > 0 && (lastWork.count !== activeCount || lastWork.progress !== progress)) setLastWork({ count: activeCount, progress });
+  const [announcement, setAnnouncement] = useState("");
+  const statuses = useRef<ReadonlyMap<string, string>>(new Map());
+  useEffect(() => {
+    const ended = tasks.filter(task => ["running", "queued", "paused"].includes(statuses.current.get(task.id) ?? "")
+      && ["completed", "failed", "interrupted"].includes(task.status)).at(-1);
+    statuses.current = new Map(tasks.map(task => [task.id, task.status]));
+    if (ended) setAnnouncement(t("shell:queuePopover.taskStatus", {
+      name: taskTitle(ended, t),
+      status: t(`downloads:status.${ended.status}`),
+    }));
+  }, [t, tasks]);
   const displayProgress = activeCount > 0 ? progress : lastWork.progress;
   const displayBytes = activeCount > 0 ? bytes : Boolean(displayProgress && displayProgress.bytesTotal > 0);
   const displayedCount = activeCount || lastWork.count;
@@ -93,6 +105,8 @@ export function QueueIndicator({
           unit={displayBytes ? "bytes" : "items"} label={label} status={displayProgress?.status === "paused" ? "paused" : "active"} /> : null}
         </span>
     </Button>
+    {/* Always mounted: a screen reader hears the end of a download on every page. */}
+    <span className="sr-only" role="status">{announcement}</span>
     {used ? <Suspense fallback={null}>
       <QueuePopover anchorRef={anchorRef} id={id} open={open} onOpenChange={setOpen} tasks={tasks} model={model}
         onOpenDownloads={onOpen} onBrowse={onBrowse} onOpenInstance={onOpenInstance} />

@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Plus, RefreshCw, Trash2, UserRound } from "lucide-react";
 import { command, type Account } from "../../lib/launcher";
@@ -90,11 +90,26 @@ export function AccountList({
         confirmLabel: t("accounts:confirmRemoveAction"),
       },
     );
-    if (confirmed) await perform(account, "remove");
+    if (!confirmed) return;
+    removedIndex.current = accounts.findIndex((item) => item.id === account.id);
+    await perform(account, "remove");
+    setRemovals((count) => count + 1);
   }
 
+  // The button that asked for the removal leaves with its row.
+  const removedIndex = useRef(-1);
+  const [removals, setRemovals] = useState(0);
+  useEffect(() => {
+    const index = removedIndex.current;
+    removedIndex.current = -1;
+    if (index < 0 || (document.activeElement && document.activeElement !== document.body)) return;
+    const rail = document.getElementById(`${listId}-rail`);
+    const rows = rail?.querySelectorAll<HTMLElement>(".vx-account-choice");
+    (rows?.[Math.min(index, rows.length - 1)] ?? rail?.querySelector<HTMLElement>("button"))?.focus();
+  }, [listId, removals]);
+
   return (
-    <Rail className="vx-account-list vx-accounts-rail" label={t("accounts:listTitle")}>
+    <Rail id={`${listId}-rail`} className="vx-account-list vx-accounts-rail" label={t("accounts:listTitle")}>
       <div className="vx-accounts-head">
         <SectionHeading
           title={t("accounts:listTitle")}

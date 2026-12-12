@@ -60,7 +60,7 @@ export const MOTION = {
   // new one lands from just in front, on top of the sideways slide.
   page: { enterOffset: 10, exitOffset: 6, enterScale: 1.012, exitScale: .985 },
   overlay: { offset: 8, scale: .98 },
-  toast: { offset: 8, dwellMs: 5000, errorDwellMs: 11000 },
+  toast: { offset: 8, dwellMs: 5000, errorDwellMs: 11000, resumeMs: 1500 },
   lens: {
     x: { stiffness: 340, damping: 30, pressedDamping: 34 },
     y: { stiffness: 340, damping: 30 },

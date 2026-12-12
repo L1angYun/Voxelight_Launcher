@@ -16,6 +16,7 @@
   "editTitle": "编辑服务器",
   "editServer": "编辑服务器",
   "savedServers": "已保存的服务器",
+  "listUnavailable": "无法读取已保存的服务器",
   "more": "更多服务器操作",
   "checkHint": "检查服务器后显示延迟和玩家",
   "offlineHint": "服务器没有响应。请检查地址后重试。",

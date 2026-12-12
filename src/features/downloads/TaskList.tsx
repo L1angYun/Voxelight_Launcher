@@ -38,6 +38,7 @@ import {
   type DownloadTask,
   type DownloadTaskAction,
 } from "./useDownloadTasks";
+import { taskFailure } from "./taskText";
 
 export function registeredLabel(registry: Registry, id: string): string {
   return registry.get(registry.ids().includes(id) ? id : "unknown").labelKey;
@@ -277,12 +278,17 @@ function TaskRow({
       ? bytesCompleted
       : "—";
 
+  const failure = task.status === "failed" || task.status === "interrupted" ? taskFailure(task, t) : null;
+
   if (compact) return <article className="vx-task-row vx-task-row--history"
     data-task-id={task.id} data-status={task.status} data-stage={task.stage}
     data-bytes-completed={task.bytesCompleted} data-bytes-total={task.bytesTotal} data-progress-basis={progressBasis}
     data-visual-owner="lattice" aria-busy={busyTaskId === task.id || undefined}
     aria-labelledby={`${titleId} ${kindId}`} tabIndex={-1}>
-    <div className="vx-task-row__name"><h3 id={titleId} title={title}>{name}</h3></div>
+    <div className="vx-task-row__name">
+      <h3 id={titleId} title={title}>{name}</h3>
+      {failure ? <p className="vx-task-row__failure" title={failure}>{failure}</p> : null}
+    </div>
     <span className="vx-task-row__kind" id={kindId} title={kind}>{kind}</span>
     <span className="vx-task-row__size">{historySize}</span>
     <time className="vx-task-row__finished" dateTime={task.updatedAt}>{formatDate(task.updatedAt, i18n.language)}</time>

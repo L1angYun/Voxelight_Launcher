@@ -644,6 +644,13 @@ describe("download task center", () => {
     expect(container.querySelectorAll('[data-task-id="failed"]')).toHaveLength(1);
   });
 
+  it("says why a task failed, where it needs attention and in the history", async () => {
+    currentTasks = [task({ id: "failed", status: "failed", stage: "failed", error: "SHA-1 mismatch for sodium.jar" })];
+    await render();
+    expect(container.querySelector(".vx-downloads-attention__cause")?.textContent).toBe("SHA-1 mismatch for sodium.jar");
+    expect(article("failed").querySelector(".vx-task-row__failure")?.textContent).toBe("SHA-1 mismatch for sodium.jar");
+  });
+
   it("reveals the matching history row from Details even through a filter", async () => {
     currentTasks = [
       task({ id: "failed", status: "failed", stage: "failed" }),

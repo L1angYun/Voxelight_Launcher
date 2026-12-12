@@ -329,6 +329,15 @@
   white-space: nowrap;
 }
 
+.vx-task-row__failure {
+  margin: 0;
+  overflow: hidden;
+  color: var(--text-secondary);
+  font: var(--type-meta);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .vx-task-row--history > .vx-task-row__kind {
   color: var(--text-secondary);
   font: var(--type-meta);

@@ -32,6 +32,7 @@ import {
   type DownloadTask,
   type DownloadTasksModel,
 } from "./useDownloadTasks";
+import { taskFailure } from "./taskText";
 import "./downloads.css";
 
 type HistoryFilter = "all" | "failed" | "completed";
@@ -274,9 +275,7 @@ export function DownloadsPage({ model, onNavigate, onFlightArrive }: {
                       const kind = t(registeredLabel(downloadKindRegistry, task.kind), { ns: "downloads" });
                       const title = downloadTaskTitle(task, kind, t);
                       const canRetry = taskActions(task.status, task.retryable).includes("retry");
-                      const cause = task.status === "interrupted"
-                        ? t(task.retryable ? "downloads:interruptedDescription" : "downloads:interruptedNoRetry")
-                        : t("downloads:errors.taskFailed");
+                      const cause = taskFailure(task, t);
                       return (
                         <Notice
                           key={task.id}

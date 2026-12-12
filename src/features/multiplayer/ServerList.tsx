@@ -448,9 +448,20 @@ export function ServerList({ model, onImport }: {
                     </div>
                   )}
                 </article>
+              ) : !serverReady && environmentId && !serverLoading ? (
+                <article className="vx-panel vx-server-row vx-server-row--empty">
+                  <EmptyState
+                    variant="panel"
+                    icon={<WifiOff size={ICON.xl} />}
+                    title={t("multiplayer:listUnavailable")}
+                    action={
+                      <Button variant="primary" onClick={() => void refreshServers()}>{t("common:actions.retry")}</Button>
+                    }
+                  />
+                </article>
               ) : !serverReady ? (
                 <article className="vx-panel vx-server-row vx-server-row--empty">
-                  <LatticePlaceholder active={!serverReady} rows={2} />
+                  <LatticePlaceholder active rows={2} />
                 </article>
               ) : (
                 <article className="vx-panel vx-server-row vx-server-row--empty">

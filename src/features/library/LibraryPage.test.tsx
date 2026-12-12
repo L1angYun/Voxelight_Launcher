@@ -2021,7 +2021,7 @@ describe("library and instance details", () => {
 
       expect(rowNames()).toEqual(["Alpha Mod", "Beta Pack", "Gamma Tools"]);
       expect(search().getAttribute("aria-label")).toBe("搜索文件");
-      expect(container.querySelector(".vx-content-kinds")?.textContent).toContain("模组 (0)");
+      expect(container.querySelector(".vx-content-kinds")?.textContent).toContain("模组（0）");
 
       await typeSearch("alice");
       expect(rowNames()).toEqual(["Alpha Mod"]);

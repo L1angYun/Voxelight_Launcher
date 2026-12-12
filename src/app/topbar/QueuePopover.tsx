@@ -15,8 +15,8 @@ import { ICON } from "../../design/icons";
 import { MOTION } from "../../design/motion";
 import { useMotionTier } from "../../design/useMotionTier";
 import { groupDownloadTasks, taskActions, useDownloadTasks, type DownloadTask, type DownloadTaskAction, type DownloadTasksModel } from "../../features/downloads/useDownloadTasks";
+import { taskFailure, taskTitle } from "../../features/downloads/taskText";
 import { formatNumber } from "../../i18n/format";
-import { normalizeError } from "../../lib/errors";
 import type { Instance } from "../../lib/launcher";
 import { LatticeProgress } from "../../visual/lattice/LatticeProgress";
 
@@ -43,12 +43,6 @@ function QueueRowMotion({ children }: { children: ReactNode }) {
     transition={{ duration: MOTION.duration.content, ease: MOTION.ease }}>
     {children}
   </motion.div>;
-}
-
-function taskTitle(task: DownloadTask, kind: string) {
-  const target = (task.displayTarget || task.target).trim().split(/[\\/]/).filter(Boolean).at(-1) ?? "";
-  const targetIsId = /^(?:[0-9a-f]{32}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i.test(target);
-  return target && !targetIsId && target !== "." && target !== ".." ? target : kind;
 }
 
 interface QueuePopoverProps {
@@ -114,8 +108,7 @@ function QueueBody({ layer, id, tasks, model, onOpenDownloads, onBrowse, onOpenI
   const hasRows = currentActive.length + currentAttention.length + currentDone.length > 0;
   const blocked = model.loading || model.busyTaskId != null || model.bulkBusy || pausing;
   const previous = useRef<Map<string, string>>(new Map(tasks.map(task => [task.id, task.status])));
-  const [announcement, setAnnouncement] = useState("");
-  const titleFor = (task: DownloadTask) => taskTitle(task, t(`downloads:tasks.kind.${task.kind}`, { defaultValue: t("downloads:tasks.kind.unknown") }));
+  const titleFor = (task: DownloadTask) => taskTitle(task, t);
 
   useLayoutEffect(() => {
     if (!model.tasks?.length && model.loading) return;
@@ -125,14 +118,8 @@ function QueueBody({ layer, id, tasks, model, onOpenDownloads, onBrowse, onOpenI
       return status && ["running", "queued", "paused"].includes(status) && ["completed", "failed", "interrupted"].includes(task.status);
     });
     previous.current = new Map(next.map(task => [task.id, task.status]));
-    const last = changed.at(-1);
-    if (!last) return;
-    setAnnouncement(t("shell:queuePopover.taskStatus", {
-      name: taskTitle(last, t(`downloads:tasks.kind.${last.kind}`, { defaultValue: t("downloads:tasks.kind.unknown") })),
-      status: t(`downloads:status.${last.status}`),
-    }));
-    if (layer.open && document.activeElement === document.body) openRef.current?.focus({ preventScroll: true });
-  }, [layer.open, model.loading, model.tasks, t, tasks]);
+    if (changed.length && layer.open && document.activeElement === document.body) openRef.current?.focus({ preventScroll: true });
+  }, [layer.open, model.loading, model.tasks, tasks]);
 
   function go(action: () => void) {
     layer.dismiss();
@@ -210,11 +197,7 @@ function QueueBody({ layer, id, tasks, model, onOpenDownloads, onBrowse, onOpenI
           <AnimatePresence initial={false}>
             {currentAttention.map(task => {
               const title = titleFor(task);
-              const cause = normalizeError(task.error);
-              const fallback = task.status === "interrupted"
-                ? t(task.retryable ? "downloads:interruptedDescription" : "downloads:interruptedNoRetry")
-                : t("downloads:errors.taskFailed");
-              const reason = t(`downloads:errors.${cause.code}`, { ...cause.params, defaultValue: task.error ? cause.detail || fallback : fallback });
+              const reason = taskFailure(task, t);
               return <QueueRowMotion key={task.id}>
                 <ListRow className="vx-queue-popup__attention-row" divider={false} leading={<StatusMark state="error" />}
                   title={<span title={title}>{title}</span>} description={<span title={reason}>{reason}</span>}
@@ -240,7 +223,6 @@ function QueueBody({ layer, id, tasks, model, onOpenDownloads, onBrowse, onOpenI
         </QueueRowMotion> : null}
       </AnimatePresence>
     </div>
-    <span className="sr-only" role="status">{announcement}</span>
     {currentActive.length ? <footer className="vx-launcher-popover__footer vx-queue-popup__footer">
       <Button size="sm" variant="ghost" disabled={blocked || !currentActive.some(task => task.status === "running")}
         onClick={() => { openRef.current?.focus({ preventScroll: true }); void pauseAll(); }}>{t("shell:queuePopover.pauseAll")}</Button>

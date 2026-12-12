@@ -1,0 +1,23 @@
+import type { TFunction } from "i18next";
+import { normalizeError } from "../../lib/errors";
+import type { DownloadTask } from "./useDownloadTasks";
+
+/** The short name a task goes by outside the Downloads page: its target, or its kind. */
+export function taskTitle(task: DownloadTask, t: TFunction): string {
+  const target = (task.displayTarget || task.target).trim().split(/[\\/]/).filter(Boolean).at(-1) ?? "";
+  const targetIsId = /^(?:[0-9a-f]{32}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i.test(target);
+  return target && !targetIsId && target !== "." && target !== ".." ? target
+    : t(`downloads:tasks.kind.${task.kind}`, { defaultValue: t("downloads:tasks.kind.unknown") });
+}
+
+/** Why a task stopped, in the user's language. */
+export function taskFailure(task: DownloadTask, t: TFunction): string {
+  const cause = normalizeError(task.error);
+  const fallback = task.status === "interrupted"
+    ? t(task.retryable ? "downloads:interruptedDescription" : "downloads:interruptedNoRetry")
+    : t("downloads:errors.taskFailed");
+  return t(`downloads:errors.${cause.code}`, {
+    ...cause.params,
+    defaultValue: task.error ? cause.detail || fallback : fallback,
+  });
+}

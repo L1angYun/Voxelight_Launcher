@@ -22,9 +22,17 @@ export function notifyDialogLayer(dialog: HTMLDialogElement, open: boolean) {
   document.dispatchEvent(new CustomEvent(layerEvent, { detail: { dialog, open } }));
 }
 
-function Notification({ toast, present, dismissLabel, dismiss }: {
+function Notification({ toast, present, dismissLabel, dismiss, onHold }: {
   toast: ToastEntry; present: boolean; dismissLabel: string; dismiss: (id?: string, revision?: number) => void;
+  onHold: (held: boolean) => void;
 }) {
+  const hold = useRef({ pointer: false, focus: false });
+  const held = (change: Partial<typeof hold.current>) => {
+    Object.assign(hold.current, change);
+    if (present) onHold(hold.current.pointer || hold.current.focus);
+  };
+  // A toast that leaves or moves to another layer takes its pointer and focus with it.
+  useEffect(() => present ? () => onHold(false) : undefined, [onHold, present]);
   const glass = useGlassProviderAvailable();
   const kind = toast.kind ?? "info";
   const KindIcon = TOAST_ICONS[kind];
@@ -35,6 +43,10 @@ function Notification({ toast, present, dismissLabel, dismiss }: {
     "aria-hidden": !present || undefined,
     inert: !present || undefined,
     "data-present": present,
+    onPointerEnter: () => held({ pointer: true }),
+    onPointerLeave: () => held({ pointer: false }),
+    onFocus: () => held({ focus: true }),
+    onBlur: () => held({ focus: false }),
   };
   const content = <>
     <span className="vx-toast__stripe" aria-hidden="true" />
@@ -81,11 +93,23 @@ export function ToastProvider({ children }: { children?: ReactNode }) {
     setToasts({ toast: null, leaving: active });
     active.onDismiss?.();
   }, []);
+  // Someone reading it or about to press its button keeps a notification; the
+  // time it has left runs on afterwards.
+  const [held, setHeld] = useState(false);
+  const left = useRef({ revision: -1, ms: 0 });
   useEffect(() => {
     if (!toast) return;
-    const timer = setTimeout(() => dismiss(toast.id, toast.revision), toast.kind === "error" ? MOTION.toast.errorDwellMs : MOTION.toast.dwellMs);
-    return () => clearTimeout(timer);
-  }, [dismiss, toast]);
+    if (left.current.revision !== toast.revision) {
+      left.current = { revision: toast.revision, ms: toast.kind === "error" ? MOTION.toast.errorDwellMs : MOTION.toast.dwellMs };
+    }
+    if (held) return;
+    const started = Date.now();
+    const timer = setTimeout(() => dismiss(toast.id, toast.revision), left.current.ms);
+    return () => {
+      clearTimeout(timer);
+      left.current.ms = Math.max(MOTION.toast.resumeMs, left.current.ms - (Date.now() - started));
+    };
+  }, [dismiss, held, toast]);
   useLayoutEffect(() => {
     if (!leaving || !host) return;
     const departing = host.element.querySelector<HTMLElement>(".vx-toast[data-present='false']") ?? host.element;
@@ -115,7 +139,7 @@ export function ToastProvider({ children }: { children?: ReactNode }) {
   return <ToastContext.Provider value={{ notify, dismiss }}>{children}<div ref={root} className="vx-toast-root" />
     {host ? createPortal(<div className="vx-toast-host" data-no-world-hover>
       {[leaving, toast].map(entry => entry ? <Notification key={`${host.id}:${entry.id}`} toast={entry}
-        present={entry === toast} dismiss={dismiss} dismissLabel={t("common:a11y.dismissNotification")} /> : null)}
+        present={entry === toast} dismiss={dismiss} onHold={setHeld} dismissLabel={t("common:a11y.dismissNotification")} /> : null)}
     </div>, host.element) : null}
   </ToastContext.Provider>;
 }

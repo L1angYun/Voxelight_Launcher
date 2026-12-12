@@ -16,6 +16,7 @@
   "editTitle": "編輯伺服器",
   "editServer": "編輯伺服器",
   "savedServers": "已儲存的伺服器",
+  "listUnavailable": "無法讀取已儲存的伺服器",
   "more": "更多伺服器操作",
   "checkHint": "檢查伺服器後顯示延遲與玩家",
   "offlineHint": "伺服器沒有回應。請檢查位址後重試。",

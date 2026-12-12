@@ -18,6 +18,7 @@ import { ICON } from "../../design/icons";
 import { EmptyState } from "../../components/ui/Feedback";
 import { ExternalLink } from "../../components/ui/ExternalLink";
 import { Notice } from "../../components/ui/Notice";
+import { useToast } from "../../components/ui/ToastProvider";
 import { PageToolbar } from "../../components/ui/PageToolbar";
 import { SearchField } from "../../components/ui/SearchField";
 import { focusBesideTrigger } from "../../components/ui/focusOrder";
@@ -32,7 +33,7 @@ import { useWorkspaceContent, workspaceFileKey } from "./useInstanceContent";
 import { useFileDrop } from "../../app/FileDropContext";
 import { displayName, visibleResources } from "./localContentFilter";
 import { errorText, noticeText, sizeText } from "./utils";
-import { formatDate } from "../../i18n/format";
+import { formatDate, formatNumber } from "../../i18n/format";
 import { loaderFamily, loaderFamilyForVersionDirectory } from "../../lib/instanceLoader";
 
 function LocalModIcon({ fileName, versionId, instanceId, hasIcon }: { fileName: string; versionId: string; instanceId?: string; hasIcon: boolean }) {
@@ -222,6 +223,7 @@ export function InstanceContent({
 }) {
   const { t, i18n } = useTranslation();
   const { run } = useLauncher();
+  const toast = useToast();
   const manager = useWorkspaceContent(versionId, instanceId);
   const {
     kind, setKind, view, setView, files, updates, history, checkingUpdates, busy, error, notice, noticeParams,
@@ -239,6 +241,10 @@ export function InstanceContent({
   useFileDrop((dropped) => {
     const paths = [...dropped.mods, ...dropped.zips];
     if (!paths.length) return false;
+    if (busy) {
+      toast.notify({ message: t("library:workspace.dropBusy"), kind: "warning", id: "library-content-drop" });
+      return true;
+    }
     void importPaths(paths, dropped.modpacks.length + dropped.skins.length + dropped.unsupported);
     return true;
   }, { priority: 20, hintKey: "shell:drop.hintInstanceContent" });
@@ -281,11 +287,13 @@ export function InstanceContent({
     clearSelection();
     (visible.length ? selectAllRef.current : searchRef.current)?.focus();
   };
+  const kindCount = (name: string, count: number) =>
+    t("library:workspace.kindCount", { kind: name, total: formatNumber(count, i18n.language) });
   const kindOptions = [
-    { value: "all" as const, label: t("library:workspace.all", { count: counts.all }) },
-    { value: "mod" as const, label: `${t("library:mods")} (${counts.mod})` },
-    { value: "resourcepack" as const, label: `${t("library:resourcepacks")} (${counts.resourcepack})` },
-    { value: "shader" as const, label: `${t("library:shaders")} (${counts.shader})` },
+    { value: "all" as const, label: kindCount(t("library:workspace.all"), counts.all) },
+    { value: "mod" as const, label: kindCount(t("library:mods"), counts.mod) },
+    { value: "resourcepack" as const, label: kindCount(t("library:resourcepacks"), counts.resourcepack) },
+    { value: "shader" as const, label: kindCount(t("library:shaders"), counts.shader) },
   ];
   const addItems: AddContentItem[] = [];
   if (onBrowseContent) {

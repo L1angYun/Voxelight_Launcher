@@ -16,6 +16,7 @@
   "editTitle": "서버 편집",
   "editServer": "서버 편집",
   "savedServers": "저장된 서버",
+  "listUnavailable": "저장된 서버를 읽지 못했습니다",
   "more": "서버 추가 작업",
   "checkHint": "서버를 확인하면 지연 시간과 플레이어가 표시됩니다",
   "offlineHint": "서버가 응답하지 않았습니다. 주소를 확인한 뒤 다시 시도하세요.",
