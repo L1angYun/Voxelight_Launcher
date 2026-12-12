@@ -35,6 +35,7 @@ export function ProjectDetailsDrawer({
   versionsLoading = false,
   versionsError = "",
   added = false,
+  waiting = false,
 }: {
   project?: ResourceProject;
   details?: ResourceProjectDetails;
@@ -53,6 +54,8 @@ export function ProjectDetailsDrawer({
   versionsError?: string;
   /** The bound instance already has this project. */
   added?: boolean;
+  /** A project is being installed, and only one runs at a time. */
+  waiting?: boolean;
 }) {
   const { t, i18n } = useTranslation();
   const [fittingProject, setFittingProject] = useState<string>();
@@ -82,6 +85,9 @@ export function ProjectDetailsDrawer({
   const hasPinnedInstall = shown.project_type !== "modpack";
   const onlyFitting = hasPinnedInstall && fittingProject === projectKey;
   const installLabel = t("discover:installLatest");
+  // A modpack only opens its own dialog, so it never waits.
+  const held = waiting && hasPinnedInstall;
+  const heldTitle = held ? t("discover:installWaiting") : undefined;
   const listSeparator = /^(?:zh|ja)/i.test(i18n.language) ? "、" : ", ";
   const versions = view.details?.versions ?? [];
   const fitted = (version: ResourceVersion) => instancesFitting(version, instances, shown.project_type);
@@ -103,7 +109,7 @@ export function ProjectDetailsDrawer({
       title={shown.title}
       closeLabel={t("common:actions.close")}
       className="vx-project-details"
-      footer={<><ExternalLink url={external} variant="ghost">{t("discover:external")}</ExternalLink>{added ? installedAction : <Button variant="primary" icon={<Download size={ICON.md} />} disabled={view.loading} aria-label={t("discover:installLatestInto", { name: view.targetName })} onClick={onInstall}>{installLabel}</Button>}</>}
+      footer={<><ExternalLink url={external} variant="ghost">{t("discover:external")}</ExternalLink>{added ? installedAction : <Button variant="primary" icon={<Download size={ICON.md} />} disabled={view.loading || held} title={heldTitle} aria-label={t("discover:installLatestInto", { name: view.targetName })} onClick={onInstall}>{installLabel}</Button>}</>}
     >
       <div className="vx-project-details__hero">
         <ProjectArt iconUrl={shown.icon_url} className="vx-project-details__art" />
@@ -145,7 +151,7 @@ export function ProjectDetailsDrawer({
                 {hasPinnedInstall ? added
                   ? <Button variant="ghost" size="sm" icon={<Check size={ICON.sm} />} disabled aria-label={t("discover:added")}>{t("discover:added")}</Button>
                   : <Button variant="secondary" size="sm"
-                    disabled={view.hasTarget && !version.compatible}
+                    disabled={view.hasTarget && !version.compatible || held} title={heldTitle}
                     aria-label={t("discover:installVersion", { version: rowTitle })}
                     onClick={() => onInstallVersion(version.id)}>{t("discover:install")}</Button>
                   : null}

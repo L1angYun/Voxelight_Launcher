@@ -3,6 +3,7 @@ import { command, type Instance, type ResourceProject } from "../../lib/launcher
 import { useLauncher } from "../../app/controller/LauncherProvider";
 import { normalizeError, type LauncherError } from "../../lib/errors";
 import type { DiscoverType, ResourceContext, ResourceCreateRequest, ResourceInstallResult, ResourceInstanceResult, ResourceProjectDetails, ResourceSource, ResourceTargetFlow, ResourceTargetPlan, ResourceTaskTarget, ResourceVersionPage, TargetRow } from "./types";
+import { projectTargetFit, type FittableInstance } from "./versionFits";
 
 const targetErrors = new Set(["resource.loaderRequired", "resource.noCompatibleVersion", "resource.versionMissing"]);
 
@@ -105,13 +106,29 @@ interface DiscoverOptions {
   onFeedback?: (feedback: DiscoverFeedback) => void;
   /** Browsing one instance's Content tab: the target is fixed and matching is locked. */
   boundInstance?: Instance;
+  /** The instances a CurseForge project can go to while its file is not chosen yet. */
+  instances?: readonly FittableInstance[];
+}
+
+/** Every instance as a place a project can go, by what the project says it supports. */
+function chooseableTargets(project: ResourceProject, instances: readonly FittableInstance[]): TargetRow[] {
+  return instances.map((instance): TargetRow => {
+    const versionId = instance.versionId ?? "";
+    const fit = projectTargetFit(project, instance.gameVersion, instance.loader);
+    return {
+      kind: "instance", instanceId: instance.id, versionId, name: instance.name,
+      gameVersion: instance.gameVersion ?? versionId, loader: instance.loader ?? null,
+      compatible: fit.state === "fits" || fit.state === "unknown",
+      reason: fit.state === "needsVersion" ? "gameVersionMismatch" : fit.state === "needsLoader" ? "loaderMismatch" : null,
+    };
+  });
 }
 
 const loaderFilterValues = ["vanilla", "fabric", "forge", "neoforge", "quilt"] as const;
 export type DiscoverLoaderFilter = typeof loaderFilterValues[number] | "";
 
 export function useDiscover(callbacks: DiscoverOptions = {}) {
-  const { selectedVersionId, selectedInstance, run, reload, selectInstance, selectVersion } = useLauncher();
+  const { selectedVersionId, selectedInstance, run, refresh, selectInstance, selectVersion, watchSelection } = useLauncher();
   const boundInstance = callbacks.boundInstance;
   const bound = Boolean(boundInstance);
   const targetInstance = boundInstance ?? selectedInstance;
@@ -436,7 +453,7 @@ export function useDiscover(callbacks: DiscoverOptions = {}) {
       ? plan.targets.find(row => row.compatible && (row.instanceId ?? undefined) === targetInstanceId)
       : plan.targets.find(row => row.compatible && row.versionId === selectedVersionId && (row.instanceId ?? undefined) === selectedInstance?.id);
     if (trySelected && selected && !plan.manualOnly) { await executeInstall(next, selected); return; }
-    if (bound && !plan.manualOnly) {
+    if (bound && !(plan.manualOnly && selected)) {
       // A bound Content tab has no target picker: say why the item cannot go there.
       reportFeedback({ error: normalizeError({ code: "resource.noCompatibleVersion" }), kind: "error" });
       setTargetFlow(undefined);
@@ -493,6 +510,7 @@ export function useDiscover(callbacks: DiscoverOptions = {}) {
     const request = reserveInstall(flow, { mode: "existing", versionId: row.versionId, instanceId: row.instanceId ?? undefined, ...pin });
     const flowContext = latestContext.current;
     const installScope = targetInstanceId ?? "";
+    const selectionKept = watchSelection();
     setInstallingKey(`${flow.source}:${flow.project.project_id}`);
     setTargetFlow(current => current?.id === flow.id ? { ...flow, taskId: undefined, open: current.open && current.status !== "resolving", status: "installing" } : current);
     await run("resource.install", async () => {
@@ -501,7 +519,10 @@ export function useDiscover(callbacks: DiscoverOptions = {}) {
         const installedResource = await command<ResourceInstallResult | null>(flow.source === "modrinth" ? "install_resource" : "install_curseforge_resource", {
           projectId: flow.project.project_id, versionId: row.versionId, instanceId: row.instanceId ?? undefined, resourceType: flow.resourceType, taskId, ...pin,
         });
-        if (row.instanceId) selectInstance(row.instanceId); else selectVersion(row.versionId);
+        // Another instance picked while this downloaded stays picked.
+        if (selectionKept()) {
+          if (row.instanceId) selectInstance(row.instanceId); else selectVersion(row.versionId);
+        }
         setInstalled(current => {
           const next = new Set(current);
           next.add(installedKey(flow.project, flow.source, installScope));
@@ -544,22 +565,30 @@ export function useDiscover(callbacks: DiscoverOptions = {}) {
   }
 
   async function installProject(project: ResourceProject, pinnedVersionId?: string) {
-    if (!canUseProject(project) || activeInstall.current) return;
+    if (!canUseProject(project)) return;
     if (resourceType === "modpack") { setModpack({ project, source }); return; }
+    if (activeInstall.current) return;
     if (source === "curseforge" && pinnedVersionId !== undefined &&
       (!/^[1-9]\d*$/.test(pinnedVersionId) || Number(pinnedVersionId) > 0xffff_ffff)) return;
     const flow: ResourceTargetFlow = { id: ++targetGeneration.current, open: true, status: "resolving", source, resourceType, project, pinnedVersionId };
     if (source === "curseforge" && pinnedVersionId === undefined) {
-      if (!targetVersionId) { setTargetFlow({ ...flow, status: "curseforge", error: normalizeError({ code: "resource.versionMissing" }) }); return; }
+      if (!targetInstance) {
+        // "Choose when installing" asks every time, whatever version was last
+        // selected. The file that fits is found once an instance is picked.
+        const targets = chooseableTargets(project, callbacks.instances ?? []);
+        setTargetFlow(targets.some(target => target.compatible)
+          ? { ...flow, status: "choose", plan: { projectId: project.project_id, title: project.title, projectType: project.project_type, targets, manifestUnavailable: false } }
+          : { ...flow, status: "curseforge" });
+        return;
+      }
       await executeInstall(flow, {
-        kind: targetInstance ? "instance" : "version", instanceId: targetInstance?.id,
-        versionId: targetVersionId, name: targetInstance?.name ?? targetVersionId,
+        kind: "instance", instanceId: targetInstance.id, versionId: targetInstance.versionId, name: targetInstance.name,
         gameVersion: context?.gameVersion ?? "", loader: context?.loader ?? null, compatible: true,
       });
       return;
     }
     setTargetFlow(flow);
-    try { await resolveTargets(flow, true); }
+    try { await resolveTargets(flow, Boolean(targetInstance)); }
     catch (cause) { if (targetGeneration.current === flow.id && latestContext.current === contextKey) setTargetFlow({ ...flow, status: "error", error: normalizeError(cause) }); }
   }
 
@@ -569,6 +598,7 @@ export function useDiscover(callbacks: DiscoverOptions = {}) {
     const flow = targetFlow;
     if (!flow || activeInstall.current) return;
     const installScope = targetInstanceId ?? "";
+    const selectionKept = watchSelection();
     const target = { ...creation, ...filePin(flow) };
     const request = reserveInstall(flow, { mode: "create", ...target });
     setTargetFlow({ ...flow, taskId: undefined, status: "creating", error: undefined });
@@ -577,7 +607,10 @@ export function useDiscover(callbacks: DiscoverOptions = {}) {
       try {
         const taskId = await reservedId(request);
         const value = await command<ResourceInstanceResult>("create_instance_for_resource", { source: flow.source, projectId: flow.project.project_id, resourceType: flow.resourceType, ...target, taskId });
-        await reload(); selectVersion(value.instance.versionId); selectInstance(value.instance.id);
+        // The instance exists from here on: a failed read of the launcher's data
+        // must not offer to create it again.
+        await refresh();
+        if (selectionKept()) { selectVersion(value.instance.versionId); selectInstance(value.instance.id); }
         setInstalled(current => {
           const next = new Set(current);
           next.add(installedKey(flow.project, flow.source, installScope));
@@ -597,9 +630,11 @@ export function useDiscover(callbacks: DiscoverOptions = {}) {
         const error = normalizeError(cause);
         releaseUnclaimed(request, error);
         if (error.code === "resource.installAfterCreate" && typeof error.params.instanceId === "string") {
-          await reload();
-          if (typeof error.params.versionId === "string") selectVersion(error.params.versionId);
-          selectInstance(error.params.instanceId);
+          await refresh();
+          if (selectionKept()) {
+            if (typeof error.params.versionId === "string") selectVersion(error.params.versionId);
+            selectInstance(error.params.instanceId);
+          }
           const row: TargetRow = { kind: "instance", instanceId: error.params.instanceId, versionId: typeof error.params.versionId === "string" ? error.params.versionId : "", name: String(error.params.instanceName ?? creation.name), gameVersion: creation.gameVersion, loader: creation.loader, compatible: true };
           reportFeedback({ error, kind: "error", retry: () => {
             void (async () => {
@@ -629,11 +664,9 @@ export function useDiscover(callbacks: DiscoverOptions = {}) {
   const installedNow = useCallback((project: ResourceProject) =>
     installed.has(installedKey(project, source, targetInstanceId)), [installed, installedKey, source, targetInstanceId]);
 
-  const completed = useCallback(async (versionId: string, instanceId?: string) => {
-    await reload();
-    if (instanceId) selectInstance(instanceId); else selectVersion(versionId);
-    closeModpack(); reportNotice("instanceInstalled");
-  }, [closeModpack, reload, selectInstance, selectVersion]);
+  /** The creation dialog closed when the install went to the background, and it
+   *  has read the launcher's data and settled the selection by now. */
+  function completed() { reportNotice("instanceInstalled"); }
 
   return { source, setSource, resourceType, setResourceType, query, setQuery, search, setSearch,
     sort, setSort, matchInstance, setMatchInstance, gameVersion, setGameVersion: setGameVersionFilter,

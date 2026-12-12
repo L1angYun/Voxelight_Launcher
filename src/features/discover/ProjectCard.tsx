@@ -24,7 +24,7 @@ export function ProjectArt({ iconUrl, className }: { iconUrl: string | null; cla
   );
 }
 
-export function ProjectCard({ project, targetName, gameVersion, targetLoader, instances = [], selected = false, bound = false, added = false, installing = false, onOpen, onInstall }: {
+export function ProjectCard({ project, targetName, gameVersion, targetLoader, instances = [], selected = false, bound = false, added = false, installing = false, waiting = false, onOpen, onInstall }: {
   project: ResourceProject;
   targetName: string;
   /** The resolved game version of the install target; drives the compatibility mark. */
@@ -40,6 +40,8 @@ export function ProjectCard({ project, targetName, gameVersion, targetLoader, in
   added?: boolean;
   /** This project's install request is in flight. */
   installing?: boolean;
+  /** Another project's is, and only one runs at a time. */
+  waiting?: boolean;
   onOpen: () => void;
   onInstall: () => void;
 }) {
@@ -48,6 +50,8 @@ export function ProjectCard({ project, targetName, gameVersion, targetLoader, in
   const [focused, setFocused] = useState(false);
   const titleId = useId();
   const isModpack = project.project_type === "modpack";
+  // A modpack only opens its own dialog, so it never waits.
+  const held = waiting && !isModpack && !added;
   const declaredLoaders = projectDeclaredLoaders(project);
   const listSeparator = /^(?:zh|ja)/i.test(i18n.language) ? "、" : ", ";
   const loaderNames = declaredLoaders.map(loader => loaderDisplayName(loader, t)).join(listSeparator);
@@ -99,7 +103,8 @@ export function ProjectCard({ project, targetName, gameVersion, targetLoader, in
       </div>
       <div className="vx-project-card__action-stack">
         <div className="vx-project-card__actions">
-          <Button variant={action.variant} size="sm" className="vx-project-card__install" icon={action.icon} aria-label={action.aria} loading={installing} disabled={action.disabled} onClick={onInstall}>{action.label}</Button>
+          <Button variant={action.variant} size="sm" className="vx-project-card__install" icon={action.icon} aria-label={action.aria} loading={installing}
+            disabled={action.disabled || held} title={held ? t("discover:installWaiting") : undefined} onClick={onInstall}>{action.label}</Button>
           <Button variant="ghost" size="sm" className="vx-project-card__details" icon={<Info size={ICON.sm} />} aria-current={selected || undefined} onClick={onOpen}>{t("discover:details")}</Button>
         </div>
         {installing ? <LatticeProgress className="vx-project-card__progress" completed={0} total={0} status="unknown" label={t("discover:installing")} /> : null}

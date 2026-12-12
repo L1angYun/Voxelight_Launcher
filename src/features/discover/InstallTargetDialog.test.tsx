@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { I18nextProvider } from "react-i18next";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createLauncherI18n } from "../../i18n";
+import { command } from "../../lib/launcher";
 import { InstallTargetDialog } from "./InstallTargetDialog";
 import type { ResourceTargetFlow } from "./types";
 
@@ -72,12 +73,12 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function render() {
+async function render(props: Partial<Parameters<typeof InstallTargetDialog>[0]> = {}) {
   const i18n = createLauncherI18n("en-US", "en-US");
   await i18n.initPromise;
   await act(async () => root.render(<I18nextProvider i18n={i18n}>
     <InstallTargetDialog flow={flow} onClose={vi.fn()} onInstall={vi.fn(async () => {})}
-      onCreate={vi.fn(async () => {})} onCancel={vi.fn(async () => {})} onCreateInstance={vi.fn()} />
+      onCreate={vi.fn(async () => {})} onCancel={vi.fn(async () => {})} onCreateInstance={vi.fn()} {...props} />
   </I18nextProvider>));
   return container.querySelector<HTMLDialogElement>(".vx-install-target")!;
 }
@@ -94,6 +95,25 @@ it("shows the compatible count, the dependency summary and the counted primary a
   const radios = [...dialog.querySelectorAll<HTMLButtonElement>('[role="radio"]')];
   expect(radios).toHaveLength(2);
   expect(radios[1].textContent).toContain("New instance");
+});
+
+it("names the browsed instance's folder for a manual download, not the selected one's", async () => {
+  const plan = { ...flow.plan!, manualOnly: true, targets: [flow.plan!.targets[0],
+    { ...flow.plan!.targets[0], instanceId: "browsed", name: "Browsed world" }] };
+  const dialog = await render({ flow: { ...flow, plan }, boundInstanceId: "browsed" });
+  expect(dialog.textContent).toContain("Browsed world");
+  expect(dialog.textContent).not.toContain("Fixture world");
+});
+
+it("retries the loader versions of a new instance after a failure", async () => {
+  vi.mocked(command).mockRejectedValueOnce({ code: "internal.unexpected" });
+  const plan = { ...flow.plan!, targets: [] };
+  const dialog = await render({ flow: { ...flow, plan } });
+  const button = (text: string) => [...dialog.querySelectorAll<HTMLButtonElement>("button")].find(item => item.textContent === text)!;
+  expect(button("Install 4 projects").disabled).toBe(true);
+  await act(async () => button("Retry").click());
+  expect(button("Install 4 projects").disabled).toBe(false);
+  expect(button("Retry")).toBeUndefined();
 });
 
 it("shows the active game folder when New instance is selected and keeps the counted primary", async () => {

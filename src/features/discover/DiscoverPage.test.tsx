@@ -152,6 +152,8 @@ function fixture(): LauncherContextValue {
     cancelPreparation: vi.fn(async () => {}),
     run: vi.fn(async (_key, action) => action()),
     dismissNotice: vi.fn(),
+    refresh: vi.fn(() => mockLauncher.reload().then(() => true, () => false)),
+    watchSelection: () => () => true,
   };
 }
 
@@ -1752,5 +1754,83 @@ describe("Discover page states", () => {
     });
     expect(container.querySelector<HTMLButtonElement>(".vx-project-card__install")?.textContent).toBe("已添加");
     expect(container.querySelector<HTMLButtonElement>(".vx-project-card__install")?.disabled).toBe(true);
+  });
+
+  it("keeps the instance picked while an install was running", async () => {
+    let finish!: () => void;
+    const dispatch = commandMock.getMockImplementation()!;
+    commandMock.mockImplementation(async (name, args) => {
+      if (name === "install_resource") await new Promise<void>(resolve => { finish = resolve; });
+      return dispatch(name, args);
+    });
+    let picks = 0;
+    mockLauncher.watchSelection = () => { const before = picks; return () => picks === before; };
+    await render(); await installCard();
+    picks += 1;
+    await act(async () => finish());
+    expect(mockLauncher.selectInstance).not.toHaveBeenCalled();
+    expect(container.querySelector('.vx-toast[role="status"]')?.textContent).toContain("资源已安装");
+  });
+
+  it("reports a created instance as created when the read after it fails", async () => {
+    resourcePlan = plan(false);
+    vi.mocked(mockLauncher.reload).mockRejectedValue({ code: "internal.unexpected" });
+    await render(); await installCard();
+    await act(async () => dialogButton("创建并安装")?.click());
+    expect(container.textContent).toContain("资源已安装到新实例");
+    expect(mockLauncher.selectInstance).toHaveBeenCalledWith("new");
+    expect(commandMock).not.toHaveBeenCalledWith("cancel_download_task", expect.anything());
+    expect(container.querySelector<HTMLDialogElement>(".vx-install-target")?.open).toBe(false);
+  });
+
+  it("asks for the destination of a CurseForge project when none is chosen", async () => {
+    mockLauncher.data.instances = [
+      { ...mockLauncher.data.instances[0], id: "fabric", versionId: fabricVersion, name: "Fabric 世界", loader: "fabric" },
+      mockLauncher.data.instances[0],
+    ];
+    instanceContexts.fabric = { versionId: fabricVersion, context: { gameVersion: "1.21.1", loader: "fabric" } };
+    instanceContexts["fixture-world"] = { versionId: "1.21.1", context: { gameVersion: "1.21.1", loader: "vanilla" } };
+    mockLauncher.selectedInstance = undefined;
+    await render(); await chooseCurseForge(); await installCard();
+    expect(commandMock).not.toHaveBeenCalledWith("reserve_resource_task", expect.anything());
+    const dialog = container.querySelector<HTMLDialogElement>(".vx-install-target")!;
+    expect(dialog.open).toBe(true);
+    expect(dialog.querySelector('[role="radio"][aria-checked="true"]')?.textContent).toContain("Fabric 世界");
+    expect(dialog.querySelector("details")?.textContent).toContain("合成测试世界");
+    await act(async () => dialogButton("安装到 Fabric 世界").click());
+    expect(commandMock).toHaveBeenCalledWith("install_curseforge_resource", {
+      projectId: "sodium", versionId: fabricVersion, instanceId: "fabric", resourceType: "mod", taskId: "resource-task",
+    });
+  });
+
+  it("holds the other install buttons and says why while one install runs", async () => {
+    const other = { ...project, project_id: "lithium", slug: "lithium", title: "Lithium" };
+    searchMock.mockResolvedValue(searchPage([project, other], 2));
+    let finish!: () => void;
+    const dispatch = commandMock.getMockImplementation()!;
+    commandMock.mockImplementation(async (name, args) => {
+      if (name === "install_resource") await new Promise<void>(resolve => { finish = resolve; });
+      return dispatch(name, args);
+    });
+    await render(); await installCard();
+    const held = container.querySelector<HTMLButtonElement>('[data-project-id="lithium"] .vx-project-card__install')!;
+    expect(held.disabled).toBe(true);
+    expect(held.title).toContain("正在安装另一个项目");
+    await act(async () => finish());
+    expect(held.disabled).toBe(false);
+    expect(held.title).toBe("");
+  });
+
+  it("says a manual download does not fit the instance being browsed for", async () => {
+    mockLauncher.data.instances = [
+      { ...mockLauncher.data.instances[0], id: "global", name: "全局实例" }, mockLauncher.data.instances[0],
+    ];
+    mockLauncher.selectedInstance = mockLauncher.data.instances[0];
+    resourcePlan = { ...plan(false), manualOnly: true, manualDownload };
+    resourcePlan.targets.push({ ...resourcePlan.targets[0], instanceId: "global", name: "全局实例", compatible: true, reason: undefined });
+    await render(true, "zh-CN", { boundInstanceId: "fixture-world" });
+    await act(async () => container.querySelector<HTMLButtonElement>(".vx-project-card__install")!.click());
+    expect(container.querySelector<HTMLDialogElement>(".vx-install-target")?.open).not.toBe(true);
+    expect(container.querySelector(".vx-toast")?.textContent).toContain("没有适用于该游戏版本");
   });
 });

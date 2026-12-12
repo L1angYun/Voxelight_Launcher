@@ -41,6 +41,7 @@
   "added": "已加入",
   "addNamed": "將 {{name}} 加入{{target}}",
   "installing": "正在安裝…",
+  "installWaiting": "正在安裝另一個項目，完成後即可安裝此項目。",
   "noVersionFor": "無 {{version}} 版本",
   "installVersion": "安裝版本 {{version}}",
   "installVersionNotice": "安裝其他版本可能會取代現有版本。必要的前置相依項目仍會分開解析。",

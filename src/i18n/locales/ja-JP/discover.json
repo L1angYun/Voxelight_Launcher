@@ -41,6 +41,7 @@
   "added": "追加済み",
   "addNamed": "{{name}} を{{target}}に追加",
   "installing": "インストール中…",
+  "installWaiting": "別のプロジェクトをインストール中です。完了後にインストールできます。",
   "noVersionFor": "{{version}} 版はありません",
   "installVersion": "バージョン {{version}} をインストール",
   "installVersionNotice": "別バージョンをインストールすると既存バージョンが置き換わる場合があります。必須の依存関係は別途解決されます。",

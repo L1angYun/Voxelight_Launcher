@@ -23,8 +23,10 @@ import type { ResourceCreateRequest, ResourceTargetFlow, TargetRow } from "./typ
 
 const rowKey = (row: TargetRow) => row.instanceId ? "instance:" + row.instanceId : "version:" + row.versionId;
 
-export function InstallTargetDialog({ flow, onClose, onInstall, onCreate, onCancel, onCreateInstance, onDownloads }: {
+export function InstallTargetDialog({ flow, boundInstanceId, onClose, onInstall, onCreate, onCancel, onCreateInstance, onDownloads }: {
   flow?: ResourceTargetFlow;
+  /** Browsing one instance's Content tab: everything goes there. */
+  boundInstanceId?: string;
   onClose: () => void;
   onInstall: (row: TargetRow) => Promise<void>;
   onCreate: (request: ResourceCreateRequest) => Promise<void>;
@@ -41,6 +43,7 @@ export function InstallTargetDialog({ flow, onClose, onInstall, onCreate, onCanc
   const [gameVersion, setGameVersion] = useState("");
   const [name, setName] = useState("");
   const [loaderState, setLoaderState] = useState<{ key: string; loading: boolean; versions: LoaderVersion[]; selected: string; error?: string }>({ key: "", loading: false, versions: [], selected: "" });
+  const [loaderRetry, setLoaderRetry] = useState({ key: "", attempt: 0 });
   const [actionError, setActionError] = useState("");
   const [cancelling, setCancelling] = useState(false);
   const generation = useRef(0);
@@ -73,10 +76,12 @@ export function InstallTargetDialog({ flow, onClose, onInstall, onCreate, onCanc
   const manualUrl = manualDownload?.url || external;
   const manualFolder = flow?.resourceType === "resourcepack" ? "resourcepacks"
     : flow?.resourceType === "shader" ? "shaderpacks" : "mods";
-  // The folder note names a target only when there is one: the selected
-  // target, or else the only compatible one.
-  const manualTarget = compatible.find(target => target.versionId === selectedVersionId && (target.instanceId ?? undefined) === selectedInstance?.id)
-    ?? (compatible.length === 1 ? compatible[0] : undefined);
+  // The folder note names a target only when there is one: the instance being
+  // browsed for, the selected target, or else the only compatible one.
+  const manualTarget = boundInstanceId
+    ? compatible.find(target => target.instanceId === boundInstanceId)
+    : compatible.find(target => target.versionId === selectedVersionId && (target.instanceId ?? undefined) === selectedInstance?.id)
+      ?? (compatible.length === 1 ? compatible[0] : undefined);
   const requiredDependencies = flow?.requiredDependencies ?? 0;
   const totalProjects = requiredDependencies + 1;
   const folders = data.config.gameFolders ?? [];
@@ -106,7 +111,7 @@ export function InstallTargetDialog({ flow, onClose, onInstall, onCreate, onCanc
       if (request === generation.current) setLoaderState({ key: versionsKey, loading: false, versions: [], selected: "", error: errorText(err.code, t, err.params) });
     });
     return () => { ++generation.current; };
-  }, [choice, flow?.open, gameVersion, loader, manual, suggestion, t, versionsKey, working]);
+  }, [choice, flow?.open, gameVersion, loader, loaderRetry.attempt, manual, suggestion, t, versionsKey, working]);
 
   function changeLoader(next: Loader) {
     setLoader(next);
@@ -207,7 +212,10 @@ export function InstallTargetDialog({ flow, onClose, onInstall, onCreate, onCanc
                 options={loaderState.versions.map(version => ({ value: version.id, label: version.id, metadata: version.recommended ? t("discover:installTarget.recommended") : undefined }))} />
             </Field> : null}
             <LoadingStatus active={loader !== "vanilla" && loaderState.loading}>{t("common:status.loading")}</LoadingStatus>
-            {loader !== "vanilla" && loaderState.key === versionsKey && !loaderState.loading && !loaderState.versions.length ? <p role="status">{t("discover:installTarget.noLoaderVersions")}</p> : null}
+            {loader !== "vanilla" && loaderState.key === versionsKey && (loaderState.error || loaderState.loading && loaderRetry.key === versionsKey)
+              ? <div className="vx-action-row"><Button variant="secondary" size="sm" loading={loaderState.loading}
+                onClick={() => setLoaderRetry(current => ({ key: versionsKey, attempt: current.attempt + 1 }))}>{t("common:actions.retry")}</Button></div> : null}
+            {loader !== "vanilla" && loaderState.key === versionsKey && !loaderState.loading && !loaderState.error && !loaderState.versions.length ? <p role="status">{t("discover:installTarget.noLoaderVersions")}</p> : null}
             <Field label={t("discover:installTarget.name")} htmlFor={id + "-name"}>
               <input id={id + "-name"} name="resource-instance-name" value={name} maxLength={80} onChange={event => setName(event.target.value)} />
             </Field>

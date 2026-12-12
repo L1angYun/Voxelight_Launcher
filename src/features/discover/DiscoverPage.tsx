@@ -106,6 +106,7 @@ export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, 
   const [curseforgeConfigured, setCurseforgeConfigured] = useState<boolean | undefined>(undefined);
   const discover = useDiscover({
     boundInstance,
+    instances: fittableInstances,
     onNotice: (code, params) => {
       notify({ message: t("discover:notice." + code, params), kind: "success" });
       if (code === "resourceInstalledNew" || code === "resourceInstalledNewWithDependencies") {
@@ -223,9 +224,8 @@ export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, 
     };
   });
 
-  async function installedWithOverture(versionId: string, instanceId?: string) {
-    await installed(versionId, instanceId);
-    setCreating(false);
+  function installedWithOverture(versionId: string, instanceId?: string) {
+    installed();
     play({ id: "discover-instance-installed-" + (instanceId ?? versionId) + "-" + Date.now(), kind: "instance-installed", targetId: instanceId });
   }
 
@@ -378,6 +378,7 @@ export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, 
                 const added = Boolean(boundInstance) && isInstalled(project);
                 return <ProjectCard key={source + "-" + project.project_id} project={project} targetName={targetName} gameVersion={context?.gameVersion} targetLoader={context ? context.loader : undefined} instances={fittableInstances}
                   selected={selectedProject?.project_id === project.project_id} bound={Boolean(boundInstance)} added={added} installing={installingKey === key}
+                  waiting={installingKey !== undefined && installingKey !== key}
                   onOpen={() => void loadProject(project)} onInstall={() => void installProject(project)} />;
               })}
             </SectionPanel>
@@ -401,10 +402,10 @@ export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, 
       <ProjectDetailsDrawer source={source} project={selectedProject} details={details} loading={detailsLoading}
         error={detailsError ? errorText(detailsError, t) : ""} targetName={targetName} hasTarget={Boolean(targetVersionId)}
         instances={fittableInstances} versionsHasMore={versionsHasMore} versionsLoading={versionsLoading} versionsError={versionsError}
-        added={selectedProject ? Boolean(boundInstance) && isInstalled(selectedProject) : false}
+        added={selectedProject ? Boolean(boundInstance) && isInstalled(selectedProject) : false} waiting={installingKey !== undefined}
         onLoadMoreVersions={() => void loadMoreVersions()} onInstall={() => selectedProject && installProject(selectedProject)}
         onInstallVersion={versionId => { if (selectedProject) void installProject(selectedProject, versionId); }} onClose={closeProject} />
-      <InstallTargetDialog flow={targetFlow} onClose={closeTarget} onInstall={installInto} onCreate={createAndInstall} onCancel={cancelInstall}
+      <InstallTargetDialog flow={targetFlow} boundInstanceId={boundInstance?.id} onClose={closeTarget} onInstall={installInto} onCreate={createAndInstall} onCancel={cancelInstall}
         onCreateInstance={() => setCreating(true)} onDownloads={onDownloads} />
       <CreateInstanceDialog
         project={displayedModpack?.project}

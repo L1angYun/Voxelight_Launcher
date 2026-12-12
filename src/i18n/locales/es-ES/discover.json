@@ -41,6 +41,7 @@
   "added": "Añadido",
   "addNamed": "Añadir {{name}} a {{target}}",
   "installing": "Instalando…",
+  "installWaiting": "Se está instalando otro proyecto. Instala este cuando termine.",
   "noVersionFor": "Sin versión para {{version}}",
   "installVersion": "Instalar versión {{version}}",
   "installVersionNotice": "Instalar otra versión puede reemplazar la instalada. Las dependencias obligatorias se resuelven por separado.",

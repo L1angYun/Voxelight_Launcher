@@ -41,6 +41,7 @@
   "added": "Added",
   "addNamed": "Add {{name}} to {{target}}",
   "installing": "Installing…",
+  "installWaiting": "Another project is being installed. Install this one when it finishes.",
   "noVersionFor": "No {{version}} version",
   "installVersion": "Install version {{version}}",
   "installVersionNotice": "Installing a different version may replace the installed version. Required dependencies are resolved separately.",

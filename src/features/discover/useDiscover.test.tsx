@@ -9,7 +9,7 @@ import type { ResourceProjectDetails, ResourceVersion, ResourceVersionPage } fro
 vi.mock("../../lib/launcher", () => ({ command: vi.fn() }));
 vi.mock("../../app/controller/LauncherProvider", () => ({ useLauncher: () => ({
   selectedVersionId: "1.21.1", selectedInstance: { id: "fixture", loader: "fabric" },
-  run: async (_name: string, action: () => Promise<void>) => action(), reload: async () => {}, selectInstance: () => {}, selectVersion: () => {},
+  run: async (_name: string, action: () => Promise<void>) => action(), reload: async () => {}, refresh: async () => true, watchSelection: () => () => true, selectInstance: () => {}, selectVersion: () => {},
 }) }));
 const project: ResourceProject = { project_id: "old-mod", slug: "old-mod", title: "Old mod", description: "", author: "", downloads: 0, icon_url: null, project_type: "mod", versions: [] };
 const second: ResourceProject = { ...project, project_id: "second-mod", title: "Second mod" };

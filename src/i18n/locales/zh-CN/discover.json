@@ -41,6 +41,7 @@
   "added": "已添加",
   "addNamed": "将 {{name}} 添加到{{target}}",
   "installing": "正在安装…",
+  "installWaiting": "正在安装另一个项目，完成后即可安装此项目。",
   "noVersionFor": "无 {{version}} 版本",
   "installVersion": "安装版本 {{version}}",
   "installVersionNotice": "安装其他版本可能替换已有版本。必需的前置依赖仍会单独解析。",
