@@ -79,6 +79,8 @@ function makeLauncher(): LauncherContextValue {
     cancelPreparation: vi.fn(async () => {}),
     run: vi.fn(async (_key, action) => action()),
     dismissNotice: vi.fn(),
+    refresh: vi.fn(async () => true),
+    watchSelection: () => () => true,
   };
 }
 

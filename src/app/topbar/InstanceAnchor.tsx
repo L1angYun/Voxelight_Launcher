@@ -92,6 +92,6 @@ function ConnectedSwitcher({ switcher, instance, available, onViewDetails, onMan
       selectedId={instance?.id} folderName={folderName} folderPath={config.gameDirectory} runningIds={runningIds} disabled={disabled}
       onSelect={selectInstance} onViewDetails={onViewDetails} onManageFolders={() => onManageFolders(() => setManageRequested(true))}
       onCreate={() => { setCreateUsed(true); setCreateOpen(true); }} />
-    {createUsed ? <CreateInstanceDialog open={createOpen} onOpenChange={setCreateOpen} onInstalled={() => {}} onDownloads={onDownloads} /> : null}
+    {createUsed ? <CreateInstanceDialog open={createOpen} onOpenChange={setCreateOpen} onDownloads={onDownloads} /> : null}
   </>;
 }

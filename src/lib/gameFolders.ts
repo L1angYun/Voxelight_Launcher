@@ -41,6 +41,17 @@ export function gameFolderChoices(config: Config): GameFolderChoice[] {
   return choices;
 }
 
+/** The configured folder that holds `directory`, the closest one when folders nest. */
+export function gameFolderHolding(config: Config, directory: string | undefined): string | undefined {
+  const normalize = (value: string) =>
+    `${value.trim().replace(/[\\/]+/g, "/").replace(/\/+$/, "").toLowerCase()}/`;
+  if (!directory?.trim()) return undefined;
+  const inside = normalize(directory);
+  return gameFolderChoices(config).map((folder) => folder.path)
+    .filter((path) => inside.startsWith(normalize(path)))
+    .sort((left, right) => normalize(right).length - normalize(left).length)[0];
+}
+
 export function isLegacyManagedInstance(instance: Instance): boolean {
   return instance.kind !== "version";
 }

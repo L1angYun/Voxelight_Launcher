@@ -36,6 +36,8 @@ export interface LauncherContextValue {
   selectedRunningGame?: RunningGame;
   running: RunningGame[];
   preparing: boolean;
+  /** The instance whose launch is being prepared, whatever is selected meanwhile. */
+  preparingInstanceId?: string;
   progress: Progress | null;
   resourceProgress: Progress | null;
   logs: LogEntry[];
@@ -47,6 +49,12 @@ export interface LauncherContextValue {
       switching to another instance while one runs offers Launch for that one. */
   selectedGamePid?: number;
   reload(): Promise<void>;
+  /**
+   * Reads everything again after a change that already succeeded. A failure
+   * becomes a notice with Retry and resolves false, so it never reads as a
+   * failure of the change itself.
+   */
+  refresh(): Promise<boolean>;
   saveConfig(next: Config, options?: { appearancePatch: AppearancePatch } | { preserveAppearance: true }): Promise<Config>;
   /** Records the one first-run flag without touching the rest of the config. */
   setTourCompleted(completed: boolean): Promise<Config>;
@@ -54,6 +62,8 @@ export interface LauncherContextValue {
   selectInstance(id?: string): void;
   /** Selects a game version for non-launch surfaces such as resource targets. */
   selectVersion(id: string): void;
+  /** Call before long work; the returned check is true while nobody picked something else. */
+  watchSelection(): () => boolean;
   launch(instanceId?: string): Promise<void>;
   /** Joins a server with exactly this instance (the one whose server list was shown). */
   launchMultiplayer(instanceId: string, serverAddress: string): Promise<void>;

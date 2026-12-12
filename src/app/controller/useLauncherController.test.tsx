@@ -668,6 +668,60 @@ describe("launcher controller", () => {
     expect(current.notice).toMatchObject({ kind: "info", code: "game.exitedNamed", params: { name: "合成测试世界", code: 1, requestedStop: true } });
   });
 
+  it("names the crashed game's own instance and reads the playtime its exit saved", async () => {
+    await render();
+    const game = { gameId: "elsewhere-game", pid: 88, versionId: "Pack", instanceId: "elsewhere", gameDirectory: "D:\\Games\\Packs\\versions\\Pack" };
+    act(() => listeners.get("launcher://games")?.([game]));
+    bootstrap = { ...bootstrap, instances: [{ ...bootstrap.instances[0], totalPlayTime: 3600 }] };
+    await act(async () => listeners.get("launcher://game-exit")?.({ gameId: game.gameId, pid: game.pid, code: 1 }));
+    await flush();
+    expect(current.notice).toMatchObject({ code: "game.crashed", params: { instanceId: "elsewhere", gameDirectory: game.gameDirectory } });
+    expect(current.data.instances[0].totalPlayTime).toBe(3600);
+  });
+
+  it("keeps a started game a success when the read after it fails", async () => {
+    const normal = commandMock.getMockImplementation()!;
+    let started = false;
+    commandMock.mockImplementation(async (name, args) => {
+      if (name === "launch_game") { started = true; return { gameId: "started", pid: 5, startedAt: "2026-10-26T00:00:00Z" }; }
+      if (name === "bootstrap" && started) throw new LauncherError("internal.unexpected", {}, "unreadable");
+      return normal(name, args);
+    });
+    await render();
+    await act(async () => expect(current.launch()).resolves.toBeUndefined());
+    expect(current.notice).toMatchObject({ kind: "warning", code: "refresh.failed" });
+    commandMock.mockImplementation(normal);
+    await act(async () => expect(await current.refresh()).toBe(true));
+  });
+
+  it("names the game being prepared when a second launch is asked for, and keeps its instance", async () => {
+    bootstrap.instances.push(instanceFixture("second", "1.21.1"));
+    const normal = commandMock.getMockImplementation()!;
+    let finish!: (value: unknown) => void;
+    commandMock.mockImplementation(async (name, args) => {
+      if (name === "launch_game") return new Promise(resolve => { finish = resolve; });
+      return normal(name, args);
+    });
+    await render();
+    let first!: Promise<void>;
+    await act(async () => { first = current.launch("fixture-world"); });
+    expect(current.preparingInstanceId).toBe("fixture-world");
+    await act(async () => current.launch("second"));
+    expect(current.preparingInstanceId).toBe("fixture-world");
+    expect(current.notice).toMatchObject({ kind: "info", code: "preparation.inProgress", params: { name: "合成测试世界" } });
+    await act(async () => { finish({ gameId: "g", pid: 6, startedAt: "2026-10-26T00:00:00Z" }); await first; });
+    expect(current.preparingInstanceId).toBeUndefined();
+    expect(commandMock.mock.calls.filter(([name]) => name === "launch_game")).toHaveLength(1);
+  });
+
+  it("notices a selection made during long work, whatever was selected", async () => {
+    await render();
+    const kept = current.watchSelection();
+    expect(kept()).toBe(true);
+    act(() => current.selectInstance("fixture-world"));
+    expect(kept()).toBe(false);
+  });
+
   it("honours native requested-stop exits even when the controller hasn't received a stop result", async () => {
     await render();
     const game = { gameId: "native-stop", pid: 100, versionId: "1.21.1", instanceId: "fixture-world", gameDirectory: "C:\\SyntheticFixture\\world" };

@@ -168,6 +168,8 @@ function createLauncher(overrides: Partial<LauncherContextValue> = {}): Launcher
     cancelPreparation: vi.fn(async () => {}),
     run: vi.fn(async (_label: string, action: () => Promise<unknown>) => action()),
     dismissNotice: vi.fn(),
+    refresh: vi.fn(async () => true),
+    watchSelection: () => () => true,
     ...overrides,
   } as unknown as LauncherContextValue;
 }

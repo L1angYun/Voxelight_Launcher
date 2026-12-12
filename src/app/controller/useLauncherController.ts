@@ -24,6 +24,7 @@ const previewFields = [...appearanceFields, "customBackground"] as const;
 
 interface LaunchRequest {
   reservation: Promise<string>;
+  name: string;
   id?: string;
   cancelRequested: boolean;
   cancellation?: Promise<boolean>;
@@ -82,7 +83,7 @@ export function useLauncherController(): LauncherContextValue {
   // (from a callback created before it) still resolves the new instance.
   const instancesRef = useRef<Instance[]>([]);
   const [running, setRunningGames] = useState<RunningGame[]>([]);
-  const [preparing, setPreparing] = useState(false);
+  const [preparing, setPreparing] = useState<{ instanceId?: string } | null>(null);
   const [progress, setProgress] = useState<Progress | null>(null);
   const [resourceProgress, setResourceProgress] = useState<Progress | null>(null);
   const launchRequest = useRef<LaunchRequest>(undefined);
@@ -93,7 +94,10 @@ export function useLauncherController(): LauncherContextValue {
   const recentlyExitedGames = useRef<string[]>([]);
   const stoppingGames = useRef(new Set<string>());
   const requestedStopGames = useRef(new Set<string>());
-  const runningGameNames = useRef(new Map<string, string>());
+  // What a game was started as, kept until its exit: by then the selection, the
+  // open folder and the instance list can all name something else.
+  const runningGameTargets = useRef(new Map<string, { name: string; instanceId?: string; gameDirectory?: string }>());
+  const selectionRevision = useRef(0);
   const gamePid = lastLaunched?.pid;
   const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const operationCount = useRef(0);
@@ -102,7 +106,7 @@ export function useLauncherController(): LauncherContextValue {
     const inst = instanceId ? instancesRef.current.find((candidate) => candidate.id === instanceId) : undefined;
     if (inst?.name) return inst.name;
     if (gameId) {
-      const remembered = runningGameNames.current.get(gameId);
+      const remembered = runningGameTargets.current.get(gameId)?.name;
       if (remembered) return remembered;
     }
     return versionId || "";
@@ -125,6 +129,17 @@ export function useLauncherController(): LauncherContextValue {
         || (!game.instanceId && game.versionId === selectedInstance.versionId)
       : game.versionId === selectedVersionId && !game.instanceId,
   );  const accountAppearance = useAccountSkin(activeAccount);
+
+  const publishGames = useCallback((games: RunningGame[]) => {
+    for (const game of games) {
+      runningGameTargets.current.set(game.gameId, {
+        name: resolveGameName(game.gameId, game.instanceId ?? undefined, game.versionId),
+        instanceId: game.instanceId ?? undefined,
+        gameDirectory: game.gameDirectory,
+      });
+    }
+    setRunningGames(games);
+  }, [resolveGameName]);
 
   const showNotice = useCallback(
     (
@@ -181,6 +196,17 @@ export function useLauncherController(): LauncherContextValue {
     setBootstrapFailed(false);
     setSelection((previous) => reconcileSelection(previous, result));
   }, [publishConfig]);
+
+  const refresh = useCallback(async () => {
+    try {
+      await reload();
+      return true;
+    } catch (error) {
+      const normalized = normalizeError(error);
+      showNotice("refresh.failed", "warning", {}, normalized);
+      return false;
+    }
+  }, [reload, showNotice]);
 
   const trackOperation = useCallback(
     async <T,>(labelKey: string, action: () => Promise<T>): Promise<T> => {
@@ -240,7 +266,13 @@ export function useLauncherController(): LauncherContextValue {
     return value;
   }, []);
 
+  const watchSelection = useCallback(() => {
+    const before = selectionRevision.current;
+    return () => selectionRevision.current === before;
+  }, []);
+
   const selectInstance = useCallback((id?: string) => {
+    selectionRevision.current += 1;
     setSelection((previous) => {
       // No instance is an explicit version-only choice for the current version.
       if (id === undefined) return { versionId: previous.versionId, versionOnly: true };
@@ -250,20 +282,25 @@ export function useLauncherController(): LauncherContextValue {
   }, []);
 
   const selectVersion = useCallback((id: string) => {
+    selectionRevision.current += 1;
     setSelection({ versionId: id, versionOnly: true });
   }, []);
 
   const startLaunch = useCallback(async (target: LaunchTarget) => {
-    if (launchRequest.current) return;
+    if (launchRequest.current) {
+      showNotice("preparation.inProgress", "info", { name: launchRequest.current.name });
+      return;
+    }
     const { versionId, instanceId } = target;
     const request: LaunchRequest = {
       reservation: Promise.resolve().then(() =>
         command<string>("reserve_launch_task", { versionId, ...(instanceId ? { instanceId } : {}) })),
+      name: resolveGameName(undefined, instanceId, versionId),
       cancelRequested: false,
     };
     launchRequest.current = request;
     setProgress(null);
-    setPreparing(true);
+    setPreparing({ instanceId });
     const result = await run("game.prepare", async () => {
       try {
         request.id = await request.reservation;
@@ -288,17 +325,18 @@ export function useLauncherController(): LauncherContextValue {
       if (launchRequest.current === request) {
         launchRequest.current = undefined;
         setProgress(null);
-        setPreparing(false);
+        setPreparing(null);
       }
     });
     if (result) {
       if (!recentlyExitedGames.current.includes(result.gameId)) setLastLaunched({ ...result, instanceId });
       const name = resolveGameName(result.gameId, instanceId, versionId);
-      if (name) runningGameNames.current.set(result.gameId, name);
+      runningGameTargets.current.set(result.gameId, { ...runningGameTargets.current.get(result.gameId), name, instanceId });
       showNotice(name ? "game.launchedNamed" : "game.launched", "success", name ? { name } : undefined);
-      await reload();
+      // The game is running whatever the next read of the launcher's data says.
+      await refresh();
     }
-  }, [reload, resolveGameName, run, showNotice]);
+  }, [refresh, resolveGameName, run, showNotice]);
 
   const launch = useCallback(async (instanceId?: string) => {
     const targetId = instanceId ?? selectedInstanceId;
@@ -399,16 +437,10 @@ export function useLauncherController(): LauncherContextValue {
         if (normalized.code !== "desktop.required") showNotice("versions.unavailable", "error", {}, normalized);
       });
     void command<RunningGame[]>("list_running_games")
-      .then(setRunningGames)
+      .then(publishGames)
       .catch(() => {});
     const disposers = [
-      events<RunningGame[]>("launcher://games", (games) => {
-        for (const game of games) {
-          const name = resolveGameName(game.gameId, game.instanceId ?? undefined, game.versionId);
-          if (name) runningGameNames.current.set(game.gameId, name);
-        }
-        setRunningGames(games);
-      }),
+      events<RunningGame[]>("launcher://games", publishGames),
       events<Progress>("launcher://progress", (event) => {
         if (!active) return;
         if (event.operation === "resource") setResourceProgress(event);
@@ -426,13 +458,16 @@ export function useLauncherController(): LauncherContextValue {
         const locallyRequested = requestedStopGames.current.delete(result.gameId);
         const requestedStop = result.requestedStop === true || locallyRequested;
         const name = resolveGameName(result.gameId);
-        runningGameNames.current.delete(result.gameId);
+        const target = runningGameTargets.current.get(result.gameId);
+        runningGameTargets.current.delete(result.gameId);
+        // The native side has just added this session's playtime to the instance.
+        void reload().catch(() => {});
         const crashed = result.code !== null && result.code !== 0 && !requestedStop;
         if (crashed) {
           showNotice(
             name ? "game.crashed" : "game.exited",
             "error",
-            { ...(name ? { name } : {}), code: result.code, requestedStop: false },
+            { ...(name ? { name } : {}), instanceId: target?.instanceId, gameDirectory: target?.gameDirectory, code: result.code, requestedStop: false },
           );
           return;
         }
@@ -449,7 +484,7 @@ export function useLauncherController(): LauncherContextValue {
       for (const promise of disposers) void promise.then((dispose) => dispose());
       if (noticeTimer.current) clearTimeout(noticeTimer.current);
     };
-  }, [reload, resolveGameName, showNotice]);
+  }, [publishGames, reload, resolveGameName, showNotice]);
 
   return {
     bootstrapped,
@@ -464,7 +499,8 @@ export function useLauncherController(): LauncherContextValue {
     selectedVersionId,
     selectedRunningGame,
     running,
-    preparing,
+    preparing: preparing !== null,
+    preparingInstanceId: preparing?.instanceId,
     progress,
     resourceProgress,
     logs,
@@ -473,11 +509,13 @@ export function useLauncherController(): LauncherContextValue {
     gamePid,
     selectedGamePid,
     reload,
+    refresh,
     saveConfig,
     setTourCompleted,
     setConfig,
     selectInstance,
     selectVersion,
+    watchSelection,
     launch,
     launchMultiplayer,
     stop,

@@ -262,9 +262,13 @@ export async function command<T>(
     throw normalizeError(error);
   }
 }
-export function events<T>(name: string, callback: (value: T) => void) {
+/** Subscribe to a native event. A failed registration is logged and resolves to a no-op disposer. */
+export function events<T>(name: string, callback: (value: T) => void): Promise<() => void> {
   return desktop
-    ? listen<T>(name, (event) => callback(event.payload))
+    ? listen<T>(name, (event) => callback(event.payload)).catch((error) => {
+        console.error(`[voxelight] could not listen to ${name}`, error);
+        return () => {};
+      })
     : Promise.resolve(() => {});
 }
 export const defaults: Config = {

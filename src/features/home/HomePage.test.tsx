@@ -173,6 +173,8 @@ function fixture(): LauncherContextValue {
     cancelPreparation: vi.fn(async () => {}),
     run: vi.fn(async (_key, action) => action()),
     dismissNotice: vi.fn(),
+    refresh: vi.fn(async () => true),
+    watchSelection: () => () => true,
   };
 }
 
@@ -608,11 +610,35 @@ describe("HomePage stage", () => {
     expect(container.textContent).toContain("另一个实例正在运行");
     const show = Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find(button => button.textContent === "查看")!;
     await act(async () => show.click());
-    expect(onOpenInstance).toHaveBeenCalledWith("fixture-other");
+    expect(onOpenInstance).toHaveBeenCalledWith("fixture-other", undefined);
+  });
+
+  it("opens the folder of a running instance that is not in the shown one before its details", async () => {
+    mockLauncher.config = { ...mockLauncher.config, gameDirectory: "C:\\Games\\Main", gameFolders: [
+      { path: "C:\\Games\\Main", label: "Main", active: true }, { path: "D:\\Games\\Packs", label: "Packs", active: false },
+    ] };
+    mockLauncher.running = [{ gameId: "other", pid: 9, versionId: "Pack", instanceId: "elsewhere", gameDirectory: "D:\\Games\\Packs\\versions\\Pack" }];
+    const onOpenInstance = vi.fn();
+    await render({ onOpenInstance });
+    const show = Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find(button => button.textContent === "查看")!;
+    await act(async () => show.click());
+    expect(command).toHaveBeenCalledWith("set_active_game_folder", { path: "D:\\Games\\Packs" });
+    expect(mockLauncher.reload).toHaveBeenCalledBefore(onOpenInstance);
+    expect(onOpenInstance).toHaveBeenCalledWith("elsewhere", undefined);
+  });
+
+  it("opens the crash report of the game that crashed, not of the selected instance", async () => {
+    mockLauncher.data.instances.push(instance("fixture-other", "其他世界"));
+    mockLauncher.notice = { kind: "error", code: "game.crashed", params: { code: 1, instanceId: "fixture-other", name: "其他世界" } };
+    const onOpenInstance = vi.fn();
+    await render({ onOpenInstance });
+    const button = (text: string) => Array.from(container.querySelectorAll<HTMLButtonElement>(".vx-home__dock-notice button")).find(item => item.textContent === text);
+    await act(async () => button("打开崩溃报告")!.click());
+    expect(onOpenInstance).toHaveBeenCalledWith("fixture-other", "logs");
   });
 
   it("shows the crash Notice inside the dock and opens the log tab", async () => {
-    mockLauncher.notice = { kind: "error", code: "game.crashed", params: { code: 1 } };
+    mockLauncher.notice = { kind: "error", code: "game.crashed", params: { code: 1, instanceId: "fixture-world" } };
     mockLauncher.logs = [{ level: "error", message: "java.lang.Exception: fixture", timestamp: "2026-12-05T12:00:00Z" }];
     const onOpenInstance = vi.fn();
     await render({ onOpenInstance });

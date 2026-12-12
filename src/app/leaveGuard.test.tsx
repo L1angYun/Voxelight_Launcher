@@ -328,6 +328,8 @@ function installShellLauncher() {
     cancelPreparation: vi.fn(async () => {}),
     run: vi.fn(async (_label: string, action: () => Promise<unknown>) => action()),
     dismissNotice: vi.fn(),
+    refresh: vi.fn(async () => true),
+    watchSelection: () => () => true,
   };
   shellState.launcher = launcher as unknown as LauncherContextValue;
 }

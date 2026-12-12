@@ -61,7 +61,7 @@ import "./shell.css";
 const implementedPages = new Set<NavigationPage>(["home", "library", "discover", "multiplayer", "downloads", "accounts", "settings"]);
 
 function LauncherNoticeBridge({ introActive, page }: { introActive: boolean; page: NavigationPage }) {
-  const { notice, dismissNotice } = useLauncher();
+  const { notice, dismissNotice, refresh } = useLauncher();
   const { t, i18n } = useTranslation();
   const { notify, dismiss } = useToast();
   useEffect(() => {
@@ -72,8 +72,14 @@ function LauncherNoticeBridge({ introActive, page }: { introActive: boolean; pag
     }
     if (notice.kind !== "error" && introActive) return;
     const key = [`shell:notifications.${notice.code}`, `shell:errors.${notice.code}`, `settings:errors.${notice.code}`].find(key => i18n.exists(key));
-    notify({ id: "launcher", message: key ? t(key, localizedErrorParams(notice.code, notice.params, t)) : t("common:errors.internalUnexpected"), kind: notice.kind, onDismiss: dismissNotice });
-  }, [notice, introActive, page, dismissNotice, t, i18n, notify, dismiss]);
+    notify({
+      id: "launcher",
+      message: key ? t(key, localizedErrorParams(notice.code, notice.params, t)) : t("common:errors.internalUnexpected"),
+      kind: notice.kind,
+      onDismiss: dismissNotice,
+      action: notice.code === "refresh.failed" ? { label: t("common:actions.retry"), onClick: () => void refresh() } : undefined,
+    });
+  }, [notice, introActive, page, dismissNotice, refresh, t, i18n, notify, dismiss]);
   return null;
 }
 
@@ -691,13 +697,6 @@ function AppShellContent() {
           initialMode={droppedPackPath ? "import" : "version"}
           initialPackPath={droppedPackPath}
           onDownloads={() => navigate("downloads", 1)}
-          onInstalled={async (versionId, instanceId) => {
-            await reload();
-            if (instanceId) selectInstance(instanceId);
-            else selectVersion(versionId);
-            setDroppedPackPath(null);
-            setCreateRequested(false);
-          }}
         />
       ) : null}
     </FileDropProvider>

@@ -3,7 +3,7 @@ import type { PointerEvent as ReactPointerEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronDown, FolderInput, FolderOpen, Plus, Upload, UserRound } from "lucide-react";
 import { command } from "../../lib/launcher";
-import { sameGameFolderPath } from "../../lib/gameFolders";
+import { gameFolderHolding, sameGameFolderPath } from "../../lib/gameFolders";
 import { useDefaultSkin } from "../../lib/defaultSkin";
 import { useLauncher } from "../../app/controller/LauncherProvider";
 import { useAppearance } from "../../app/AppearanceProvider";
@@ -388,9 +388,7 @@ export function HomePage({
     requestWorldGlyph(resolveGlyphFamily(next));
   }
 
-  async function installed(_versionId: string, instanceId?: string) {
-    await reload();
-    if (instanceId) selectInstance(instanceId);
+  function installed(_versionId: string, instanceId?: string) {
     play({
       id: `instance-installed-${instanceId ?? Date.now()}`,
       kind: "instance-installed",
@@ -480,7 +478,7 @@ export function HomePage({
     if (running || preparing) return undefined;
     const game = runningGames.find(item => item.instanceId && item.instanceId !== currentInstance?.id);
     if (!game?.instanceId) return undefined;
-    return { id: game.instanceId, name: data.instances.find(item => item.id === game.instanceId)?.name };
+    return { id: game.instanceId, gameDirectory: game.gameDirectory };
   }, [currentInstance?.id, data.instances, preparing, running, runningGames]);
 
   const crashNotice = notice?.code === "game.crashed" ? notice : null;
@@ -492,9 +490,32 @@ export function HomePage({
   const logText = logs.map(entry => `[${entry.level}] ${entry.message}`).join("\n");
   const firstError = [...logs].reverse().find(entry => /error|fatal/i.test(entry.level))?.message;
   const noticeCode = String(notice?.params?.code ?? "");
+  // The game that crashed, which need not be the instance selected by now.
+  const crashParam = (key: string) => {
+    const value = crashNotice?.params?.[key];
+    return typeof value === "string" && value ? value : undefined;
+  };
+  const crashInstanceId = crashParam("instanceId");
 
   function openLogs() {
     if (currentInstance && onOpenInstance) onOpenInstance(currentInstance.id, "logs");
+  }
+
+  /** Opens an instance's details; one from another game folder opens that folder first. */
+  async function showInstance(id: string, gameDirectory?: string, tab?: "logs") {
+    if (!data.instances.some((item) => item.id === id)) {
+      const path = gameFolderHolding(config, gameDirectory);
+      const opened = path !== undefined && await run("folder.open", async () => {
+        await command("set_active_game_folder", { path });
+        await reload();
+        return true;
+      });
+      if (!opened) {
+        if (path === undefined) onOpenLibrary?.();
+        return;
+      }
+    }
+    onOpenInstance?.(id, tab);
   }
 
   async function copyLog() {
@@ -607,11 +628,13 @@ export function HomePage({
       title={t("home:crashed", { code: noticeCode })}
       actions={(
         <>
-          {onOpenInstance ? <Button size="sm" variant="secondary" onClick={openLogs}>{t("home:openCrashReport")}</Button> : null}
+          {onOpenInstance && crashInstanceId ? (
+            <Button size="sm" variant="secondary" onClick={() => void showInstance(crashInstanceId, crashParam("gameDirectory"), "logs")}>{t("home:openCrashReport")}</Button>
+          ) : null}
           <Button size="sm" variant="ghost" onClick={() => void copyLog()}>{t("home:copyLog")}</Button>
           {lumen.configured ? (
             <Button size="sm" variant="ghost" onClick={() => lumen.openLumen({
-              prompt: t("home:crashPrompt", { name: stageTitle, code: noticeCode }),
+              prompt: t("home:crashPrompt", { name: crashParam("name") ?? stageTitle, code: noticeCode }),
             })}>{t("home:askLumen")}</Button>
           ) : null}
         </>
@@ -674,10 +697,7 @@ export function HomePage({
                       <div className="vx-launch-console__other-line" role="status">
                         <StatusMark state="running" size="sm" />
                         <span>{t("home:anotherRunning")}</span>
-                        <Button size="sm" variant="ghost" onClick={() => {
-                          if (otherRunning?.id && onOpenInstance) onOpenInstance(otherRunning.id);
-                          else onOpenLibrary?.();
-                        }}>{t("home:show")}</Button>
+                        <Button size="sm" variant="ghost" onClick={() => void showInstance(otherRunning.id, otherRunning.gameDirectory)}>{t("home:show")}</Button>
                       </div>
                     ) : undefined}
                   />
