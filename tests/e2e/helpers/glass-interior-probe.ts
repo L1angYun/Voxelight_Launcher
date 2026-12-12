@@ -174,11 +174,16 @@ export async function captureGlassInterior(page: Page, directory: string) {
   assert.equal(before.world.worldFrames, after.world.worldFrames, "Reference world frame must be unchanged");
   assert.deepEqual(before.bounds, after.bounds);
   assert.deepEqual(before.content, after.content, "Text and icons must remain in their actual positions");
-  let outsideChanged = 0;
+  // The two captures composite in a different number of passes, so the GPU may round a
+  // frosted panel's pixel one or two levels differently. A moved world or text differs by far more.
+  const roundingLevels = 2;
+  let outsideChanged = 0, outsideRounded = 0;
   for (let y = 0; y < actual.height; y++) for (let x = 0; x < actual.width; x++) {
     if (x >= chromeBounds.x - 1 && x <= chromeBounds.x + chromeBounds.width + 1 && y >= chromeBounds.y - 1 && y <= chromeBounds.y + chromeBounds.height + 1) continue;
     const at = (y * actual.width + x) * 4;
-    if ([0, 1, 2].some(channel => actual.pixels[at + channel] !== background.pixels[at + channel])) outsideChanged++;
+    const delta = Math.max(...[0, 1, 2].map(channel => Math.abs(actual.pixels[at + channel] - background.pixels[at + channel])));
+    if (delta > roundingLevels) outsideChanged++;
+    else if (delta > 0) outsideRounded++;
   }
   const measurements = Object.fromEntries(Object.entries(before.masks).map(([name, indices]) => {
     let changed = 0, maxDelta = 0;
@@ -192,11 +197,12 @@ export async function captureGlassInterior(page: Page, directory: string) {
   const enlargedPath = join(directory, "actual-6x.png");
   await writeFile(enlargedPath, encodePng(enlarge(actual, before.crop, 6)));
   const { masks: omittedMasks, edgeBandIndices: omittedEdgeBand, ...geometry } = before; void omittedMasks; void omittedEdgeBand;
-  const report = { geometry, after: { world: after.world, theme: after.theme }, outsideChanged,
+  const report = { geometry, after: { world: after.world, theme: after.theme }, outsideChanged, outsideRounded,
     actualPath, backgroundPath, enlargedPath, enlargement: 6, measurements, columns, referenceColumns, edgeColors, savedFilters,
     method: "S4 revision6: same frozen frame; remove backdrop-filter from both navigation and capsule for the record-only reference comparison; preserve reflection/content. True4px contour erosion excludes actual text/icon boxes. The unchanged actual-image column gate uses full capsule height, center±6 vs offsets±8..16. Left/right inner-edge signed R-B means are record-only.",
     manual: { status: "not-assessed-by-automated-test", checks: ["no center stripe", "no one-sided colored wedge", "background dots remain visibly curved at the lens edge"] } };
   await writeFile(join(directory, "interior.json"), JSON.stringify(report, null, 2));
   assert.equal(outsideChanged, 0, "Background reference changed outside navigation");
+  assert(outsideRounded < actual.width * actual.height / 100, `Too many rounded pixels outside navigation: ${outsideRounded}`);
   return report;
 }
