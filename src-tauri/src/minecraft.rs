@@ -3796,6 +3796,7 @@ where
         if let Some(id) = instance_id {
             crate::instances::require_no_pending_restore(state, id)?;
         }
+        crate::resources::resource_transactions::require_launch_ready(&directory)?;
 
         state.control.checkpoint().await?;
         prepare(snapshot).await

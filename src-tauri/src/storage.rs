@@ -331,6 +331,15 @@ impl std::fmt::Display for ProfileLoadError {
 
 impl std::error::Error for ProfileLoadError {}
 
+fn windows_device_name(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or_default().trim_end_matches(' ').to_ascii_uppercase();
+    matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$")
+        || matches!(
+            stem.strip_prefix("COM").or_else(|| stem.strip_prefix("LPT")),
+            Some("1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³")
+        )
+}
+
 /// Java and other child processes use ordinary DOS or UNC paths. Keep the
 /// canonical form for identity checks, but do not put a verbatim path on a
 /// command line or pass it as the child working directory.
@@ -358,14 +367,7 @@ pub(crate) fn to_process_path(path: &Path) -> Result<PathBuf, String> {
                 Component::Normal(name) => {
                     name.encode_wide().last().is_some_and(|c| c == b'.' as u16 || c == b' ' as u16)
                         || name.encode_wide().any(|c| c == b'/' as u16)
-                        || Path::new(name).file_stem().and_then(|stem| stem.to_str()).is_some_and(|stem| {
-                            let stem = stem.split('.').next().unwrap_or(stem).trim_end();
-                            let upper = stem.to_ascii_uppercase();
-                            matches!(upper.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$")
-                                || ["COM", "LPT"].iter().any(|prefix| upper.strip_prefix(prefix).is_some_and(
-                                    |n| matches!(n, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³")
-                                ))
-                        })
+                        || windows_device_name(&name.to_string_lossy())
                 }
                 Component::CurDir | Component::ParentDir => true,
                 _ => false,
@@ -864,10 +866,6 @@ pub fn offline_uuid(username: &str) -> String {
 }
 
 pub fn validate_id(id: &str) -> Result<(), String> {
-    let reserved = [
-        "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
-        "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
-    ];
     if id.is_empty()
         || id.len() > 160
         || id == "."
@@ -876,13 +874,7 @@ pub fn validate_id(id: &str) -> Result<(), String> {
         || id
             .chars()
             .any(|c| c.is_control() || "<>:\"/\\|?*".contains(c))
-        || reserved.contains(
-            &id.split('.')
-                .next()
-                .unwrap_or("")
-                .to_ascii_uppercase()
-                .as_str(),
-        )
+        || windows_device_name(id)
     {
         return Err("无效的版本或目录标识".into());
     }
@@ -1162,6 +1154,28 @@ mod tests {
         assert!(trusted_url("https://libraries.minecraft.net/a.jar").is_ok());
         assert!(trusted_url("https://minecraft.net.evil.example/a.jar").is_err());
         assert!(trusted_url("http://libraries.minecraft.net/a.jar").is_err());
+    }
+
+    #[test]
+    fn relative_paths_and_process_paths_agree_on_windows_device_stems() {
+        let root = Path::new("sandbox");
+        #[cfg(windows)]
+        let extended = Path::new(env!("CARGO_MANIFEST_DIR")).canonicalize().unwrap();
+        for name in [
+            "NuL .txt", "conIn$.jar", "CONOUT$.x.y", "COM¹.jar", "com²", "COM³ .jar",
+            "Lpt¹", "lpt².cfg", "LPT³.jar", "prn  .zip",
+        ] {
+            assert!(validate_id(name).is_err(), "{name}");
+            assert!(safe_join(root, &format!("mods/{name}")).is_err(), "{name}");
+            assert!(safe_join(root, &format!("mods/{name}/file.jar")).is_err(), "{name}");
+            #[cfg(windows)]
+            assert!(to_process_path(&extended.join(name)).is_err(), "{name}");
+        }
+        for name in ["COM10.jar", "LPT0.cfg", "COM¹extra", "NULs.txt", ".CON", "mod .jar"] {
+            assert!(safe_join(root, &format!("mods/{name}")).is_ok(), "{name}");
+            #[cfg(windows)]
+            assert!(to_process_path(&extended.join(name)).is_ok(), "{name}");
+        }
     }
 
     #[test]

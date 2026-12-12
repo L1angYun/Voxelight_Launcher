@@ -3,7 +3,6 @@ use super::*;
 use crate::instances::{checked_absolute, collect_files, rename_owned_directory, FileRecord};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::io::Write;
 
 #[derive(Clone)]
 struct LocalEntry {
@@ -492,7 +491,9 @@ pub(crate) async fn resolve_dependency_plan(
             || source
                 .installed(&project)
                 .into_iter()
-                .any(|version| !nodes.contains_key(&version.project_id) && conflicts(&version))
+                .any(|version| {
+                    !nodes.get(&version.project_id).is_some_and(|node| node.enabled) && conflicts(&version)
+                })
         {
             let label = source.project_label(&project).await;
             return Err(format!(
@@ -506,7 +507,7 @@ pub(crate) async fn resolve_dependency_plan(
     Ok(ordered)
 }
 
-/// Which install path builds the user-facing notices for one transaction.
+/// CurseForge identifies duplicates in the stage. Modrinth lists them in the plan.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum InstallSource {
     Modrinth,
@@ -567,16 +568,30 @@ where
             already_installed: true,
         });
     }
-    let (id, (changed, replaced)) = stage_commit(
+    let entries = entries.as_slice();
+    let (id, (changed, replaced)) = stage_commit_checked(
         state,
         directory,
         name,
         projects,
         progress,
         reuse,
+        |before, after| {
+            let files: HashMap<_, _> = after.iter().map(|file| (file.relative.as_str(), file)).collect();
+            if source == InstallSource::Curseforge {
+                return entries.iter().filter_map(|entry| entry.keep.as_deref()).all(|name| files.contains_key(name));
+            }
+            if !entries.iter().all(|entry| files.contains_key(entry.destination.as_str())) {
+                return false;
+            }
+            let removed: HashSet<_> = entries.iter().flat_map(|entry| &entry.remove).collect();
+            before.iter().all(|old| {
+                removed.contains(&old.relative) || files.get(old.relative.as_str()) == Some(&old)
+            })
+        },
         |next, removed| async move {
             let mut changed = 0;
-            for entry in &entries {
+            for entry in entries {
                 state.control.checkpoint().await?;
                 for file in &entry.remove {
                     let from = safe_join(&next, file)?;
@@ -588,21 +603,13 @@ where
                 if entry.keep.is_some() {
                     continue;
                 }
+                let target = safe_join(&next, &entry.destination)?;
+                if source == InstallSource::Modrinth && target.try_exists().map_err(|e| e.to_string())? {
+                    return Err(same_name_error(&entry.destination));
+                }
                 let installed = download(entry.source.clone(), next.clone(), removed.clone()).await?;
-                let same_name = installed
-                    .path
-                    .file_name()
-                    .and_then(|name| name.to_str())
-                    .is_some_and(|name| name == entry.destination);
+                let same_name = installed.path == target;
                 if !same_name {
-                    let target = safe_join(&next, &entry.destination)?;
-                    if target.exists() {
-                        let alternate = safe_join(
-                            &removed,
-                            &format!("{}-disabled", uuid::Uuid::new_v4()),
-                        )?;
-                        fs::rename(&target, alternate).map_err(|e| e.to_string())?;
-                    }
                     rename_staged(&installed.path, &target, reuse)?;
                 }
                 if installed.written || !same_name {
@@ -610,17 +617,12 @@ where
                 }
             }
             // The staged-replaced folder holds files this install moved aside.
-            let replaced = if source == InstallSource::Curseforge {
-                let mut names: Vec<String> = fs::read_dir(&removed)
-                    .map_err(|e| e.to_string())?
-                    .flatten()
-                    .map(|entry| entry.file_name().to_string_lossy().into_owned())
-                    .collect();
-                names.sort();
-                names
-            } else {
-                Vec::new()
-            };
+            let mut replaced = fs::read_dir(&removed)
+                .map_err(|e| e.to_string())?
+                .map(|entry| entry.map(|e| e.file_name().to_string_lossy().into_owned()))
+                .collect::<std::io::Result<Vec<_>>>()
+                .map_err(|e| e.to_string())?;
+            replaced.sort();
             Ok((changed, replaced))
         },
     )
@@ -631,7 +633,7 @@ where
             "已校验 {dependency_count} 个必需前置，本次新增或更新 {changed} 个资源"
         ));
     }
-    if source == InstallSource::Curseforge && !replaced.is_empty() {
+    if !replaced.is_empty() {
         notices.push(format!(
             "已替换 {}，可在更新历史中回滚",
             replaced.join("、")
@@ -676,29 +678,25 @@ fn actions(nodes: Vec<Node>, locals: &[LocalEntry]) -> Result<Vec<Action>, Strin
             )
         });
         validate_id(&destination)?;
-        if !targets.insert(destination.to_lowercase()) {
+        if !targets.insert(destination.to_lowercase())
+            || (!node.enabled && keep.is_none() && !targets.insert(file.filename.to_lowercase()))
+        {
             return Err("两个依赖项目需要同名文件，无法安全安装".into());
         }
-        if locals.iter().any(|entry| {
-            entry.file_name.eq_ignore_ascii_case(&destination)
-                && entry
-                    .version
-                    .as_ref()
-                    .is_some_and(|v| v.project_id != node.version.project_id)
-        }) {
-            return Err(format!("目标文件 {destination} 属于其它项目，未替换该文件"));
+        let mut remove = Vec::new();
+        for entry in locals {
+            if entry.enabled == node.enabled
+                && entry.version.as_ref().is_some_and(|v| v.project_id == node.version.project_id)
+            {
+                if keep.as_deref() != Some(entry.file_name.as_str()) {
+                    remove.push(entry.file_name.clone());
+                }
+            } else if keep.is_none() && (entry.file_name.eq_ignore_ascii_case(&destination)
+                || entry.file_name.eq_ignore_ascii_case(&file.filename))
+            {
+                return Err(same_name_error(&entry.file_name));
+            }
         }
-        let remove = locals
-            .iter()
-            .filter(|entry| {
-                entry
-                    .version
-                    .as_ref()
-                    .is_some_and(|v| v.project_id == node.version.project_id)
-                    && keep.as_deref() != Some(entry.file_name.as_str())
-            })
-            .map(|entry| entry.file_name.clone())
-            .collect();
         output.push(Action {
             node,
             destination,
@@ -759,39 +757,48 @@ fn journal_path(root: &Path, id: &str) -> Result<PathBuf, String> {
     uuid::Uuid::parse_str(id).map_err(|_| "资源事务标识无效")?;
     safe_join(root, &format!("{id}/journal.json"))
 }
+// Two inventories of 100,000 paths, each up to 64 directories and a leaf.
+// validate_id limits each component to 160 bytes and excludes JSON escapes.
+const MAX_JOURNAL_BYTES: u64 = 2 * 100_000 * (65 * 161 + 192) + MAX_METADATA_BYTES as u64;
+
 fn save_journal(path: &Path, journal: &Journal) -> Result<(), String> {
     checked_absolute(path)?;
     let parent = path.parent().ok_or("事务日志目录无效")?;
     fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     let temp = safe_join(parent, &format!(".journal-{}.tmp", uuid::Uuid::new_v4()))?;
-    let bytes = serde_json::to_vec_pretty(journal).map_err(|e| e.to_string())?;
-    let mut file = fs::OpenOptions::new()
+    let file = fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(&temp)
         .map_err(|e| e.to_string())?;
-    let written = file.write_all(&bytes).and_then(|_| file.sync_all());
-    drop(file);
-    let result = written.and_then(|_| fs::rename(&temp, path));
+    let result = (|| {
+        let mut writer = std::io::BufWriter::new(file);
+        serde_json::to_writer_pretty(&mut writer, journal).map_err(|e| e.to_string())?;
+        let file = writer.into_inner().map_err(|e| e.to_string())?;
+        let size = file.metadata().map_err(|e| e.to_string())?.len();
+        // Leave room for the longest status before moving the live directory.
+        if size + "recoveryRequired".len().saturating_sub(journal.status.len()) as u64 > MAX_JOURNAL_BYTES {
+            return Err("资源事务日志过大".into());
+        }
+        file.sync_all().map_err(|e| e.to_string())?;
+        drop(file);
+        fs::rename(&temp, path).map_err(|e| e.to_string())
+    })();
     if result.is_err() {
         let _ = fs::remove_file(&temp);
     }
-    result.map_err(|e| e.to_string())
+    result
 }
 fn read_journal(path: &Path, directory: &Path) -> Result<Journal, String> {
     checked_absolute(path)?;
-    if fs::metadata(path).map_err(|e| e.to_string())?.len() > MAX_METADATA_BYTES as u64 {
+    let file = fs::File::open(path).map_err(|e| e.to_string())?;
+    if file.metadata().map_err(|e| e.to_string())?.len() > MAX_JOURNAL_BYTES {
         return Err("资源事务日志过大".into());
     }
-    let journal: Journal = serde_json::from_slice(&fs::read(path).map_err(|e| e.to_string())?)
+    let journal: Journal = serde_json::from_reader(std::io::BufReader::new(file.take(MAX_JOURNAL_BYTES)))
         .map_err(|_| "资源事务日志无效")?;
-    if Path::new(&journal.directory) != directory
-        || path
-            .parent()
-            .and_then(Path::file_name)
-            .and_then(|name| name.to_str())
-            != Some(journal.id.as_str())
-    {
+    // The instance can move. Its history folder binds the transaction, never the recorded path.
+    if path != journal_path(&history_root(directory)?, &journal.id)? {
         return Err("资源事务目标目录校验失败".into());
     }
     Ok(journal)
@@ -1147,6 +1154,60 @@ fn recover_one_using(
     Ok(result(journal))
 }
 
+fn has_copy(transaction: &Path, name: &str) -> bool {
+    fs::symlink_metadata(transaction.join(name)).is_ok_and(|meta| meta.is_dir() && !linked(&meta))
+}
+
+fn parked_transaction(directory: &Path, transaction: &Path) -> bool {
+    use std::io::BufRead;
+    let forward = has_copy(transaction, "rolled-forward");
+    let before = has_copy(transaction, "before");
+    if !forward && !before {
+        return false;
+    }
+    let path = transaction.join("journal.json");
+    if !fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_file() && !linked(&meta)) {
+        return false;
+    }
+
+    // Our writer puts status before both inventories. Skip finished rows with
+    // one buffered read; unfamiliar layouts still go through the full reader.
+    let Ok(file) = fs::File::open(&path) else { return false };
+    let mut reader = std::io::BufReader::new(file);
+    if let Ok(prefix) = reader.fill_buf() {
+        for line in prefix.split(|&b| b == b'\n') {
+            match line {
+                b"  \"status\": \"committed\"," if !forward => return false,
+                b"  \"status\": \"failed\"," | b"  \"status\": \"rolledBack\"," | b"  \"status\": \"recovered\"," => return false,
+                _ => {}
+            }
+        }
+    }
+    let Ok(journal) = read_journal(&path, directory) else { return false };
+    match journal.status.as_str() {
+        "committing" | "recoveryRequired" => journal.before_exists && before,
+        "rollingBack" | "committed" => forward,
+        _ => false,
+    }
+}
+
+pub(crate) fn require_launch_ready(game: &Path) -> Result<(), String> {
+    for kind in [ResourceKind::Mod, ResourceKind::ResourcePack, ResourceKind::Shader] {
+        let directory = game.join(kind.folder());
+        let Ok(root) = history_root(&directory) else { continue };
+        let Ok(entries) = fs::read_dir(root) else { continue };
+        for entry in entries.flatten() {
+            if uuid::Uuid::parse_str(&entry.file_name().to_string_lossy()).is_ok()
+                && entry.metadata().is_ok_and(|meta| meta.is_dir() && !linked(&meta))
+                && parked_transaction(&directory, &entry.path())
+            {
+                return Err(crate::errors::RESOURCE_RECOVERY_REQUIRED.into());
+            }
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn require_no_pending(directory: &Path) -> Result<(), String> {
     if history(directory)?.iter().any(|entry| entry.can_recover) {
         return Err(crate::errors::RESOURCE_RECOVERY_REQUIRED.into());
@@ -1248,20 +1309,13 @@ pub(super) async fn install(
     let parts = super::resource_parts(state, directory).map(crate::parts::Reuse::new);
     let reuse = parts.as_ref();
     let install_state = state.clone();
-    let download = move |version: Version, next: PathBuf, removed: PathBuf| {
+    let download = move |version: Version, next: PathBuf, _: PathBuf| {
         let state = install_state.clone();
         async move {
             let file = primary_file(&version)?;
             let raw = safe_join(&next, &file.filename)?;
-            if raw.exists() {
-                if !raw.is_file() {
-                    return Err("下载目标与原目录中的文件夹冲突，原目录未改变".into());
-                }
-                let alternate = safe_join(
-                    &removed,
-                    &format!("{}-{}", uuid::Uuid::new_v4(), file.filename),
-                )?;
-                fs::rename(&raw, alternate).map_err(|e| e.to_string())?;
+            if raw.try_exists().map_err(|e| e.to_string())? {
+                return Err(same_name_error(&file.filename));
             }
             let path = download_verified_progress(
                 &state,
@@ -1303,7 +1357,7 @@ pub(super) async fn install(
 /// Renames a verified download inside the stage; the stage's list of
 /// verified downloads follows it.
 fn rename_staged(from: &Path, to: &Path, reuse: Option<&crate::parts::Reuse>) -> Result<(), String> {
-    fs::rename(from, to).map_err(|e| e.to_string())?;
+    crate::instances::publish_archive_file(from, to).map_err(|e| e.to_string())?;
     if let Some(reuse) = reuse {
         reuse.moved(from, to);
     }
@@ -1317,6 +1371,24 @@ pub(crate) async fn stage_commit<T, F, Fut>(
     projects: Vec<String>,
     progress: Option<&ResourceProgress>,
     reuse: Option<&crate::parts::Reuse>,
+    apply: F,
+) -> Result<(String, T), String>
+where
+    F: FnOnce(PathBuf, PathBuf) -> Fut,
+    Fut: std::future::Future<Output = Result<T, String>>,
+{
+    stage_commit_checked(state, directory, name, projects, progress, reuse, |_, _| true, apply).await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn stage_commit_checked<T, F, Fut>(
+    state: &Arc<LauncherState>,
+    directory: &Path,
+    name: &str,
+    projects: Vec<String>,
+    progress: Option<&ResourceProgress>,
+    reuse: Option<&crate::parts::Reuse>,
+    matches_plan: impl FnOnce(&[FileRecord], &[FileRecord]) -> bool,
     apply: F,
 ) -> Result<(String, T), String>
 where
@@ -1363,7 +1435,9 @@ where
         // Apply only moves copied files into staged-replaced/, never deletes them.
         // A stage missing any of them was changed from outside (for example swept
         // by another launcher during a long pause) and must not be committed.
-        if !stage_kept_every_file(&before, &after, &inventory(&removed)?) {
+        if !matches_plan(&before, &after)
+            || !stage_kept_every_file(&before, &after, &inventory(&removed)?)
+        {
             return Err("资源暂存副本在安装期间被外部改动，原目录未改变".to_string());
         }
         Ok((output, after))
@@ -1519,7 +1593,21 @@ pub(super) fn history(directory: &Path) -> Result<Vec<ResourceHistory>, String> 
             continue;
         }
         let journal = read_journal(&path, directory)?;
-        let can_recover = recovery_kind(&journal, &folder)?.is_some();
+        let can_recover = match recovery_kind(&journal, &folder)? {
+            None => false,
+            Some(Recovery::Commit) if journal.status == "staged" => has_copy(&folder, "next"),
+            Some(Recovery::Rollback) if has_copy(&folder, "rolled-forward") => true,
+            Some(_) if has_copy(&folder, "before") => true,
+            // A first install can publish next without ever creating a backup.
+            Some(_) if !journal.before_exists && directory.is_dir() => {
+                snapshot(directory)?.as_ref() == Some(&journal.after)
+            }
+            Some(Recovery::Commit) => {
+                ["next", "interrupted", "uncommitted"].iter().any(|name| has_copy(&folder, name))
+                    && snapshot(directory)?.as_ref() == journal.before_exists.then_some(&journal.before)
+            }
+            Some(Recovery::Rollback) => false,
+        };
         output.push(ResourceHistory {
             can_recover,
             update_id: journal.id,
@@ -1759,14 +1847,18 @@ mod tests {
         let (_, entries) = source.split_once("pub(crate) async fn install_entries<").unwrap();
         let (entries, _) = entries.split_once("\n}").unwrap();
         assert!(
-            strip(entries).contains("stage_commit(state,directory,name,projects,progress,reuse,"),
+            strip(entries).contains("stage_commit_checked(state,directory,name,projects,progress,reuse,"),
             "the shared install forwards progress and reuse to stage_commit"
         );
-        let (_, body) = source.split_once("pub(crate) async fn stage_commit<").unwrap();
+        let (_, wrapper) = source.split_once("pub(crate) async fn stage_commit<").unwrap();
+        let (wrapper, body) = wrapper.split_once("async fn stage_commit_checked<").unwrap();
+        assert!(strip(wrapper).contains("stage_commit_checked(state,directory,name,projects,progress,reuse,"));
         let (body, _) = body.split_once("\n}").unwrap();
         let swept = body.find("sweep_unjournaled(&root,").unwrap();
         let created = body.find("StagingDirectory::create(transaction.clone())").unwrap();
-        let checked = body.find("if !stage_kept_every_file(&before, &after, &inventory(&removed)?)").unwrap();
+        let planned = body.find("!matches_plan(&before, &after)").unwrap();
+        let checked = body.find("!stage_kept_every_file(&before, &after, &inventory(&removed)?)").unwrap();
+        assert!(created < planned && planned < checked);
         let saved = body.find("save_journal(&path, &journal).inspect_err(|_| restore())?;").unwrap();
         // Verified downloads go back to their parts if the stage is thrown away.
         assert!(body.find("staged.inspect_err(|_| restore())?").unwrap() < saved);
@@ -1791,6 +1883,221 @@ mod tests {
         assert!(!stage_kept_every_file(&before, &next, &[]), "b.jar vanished");
         assert!(!stage_kept_every_file(&before, &[], &[]), "the whole copy vanished");
         assert!(stage_kept_every_file(&[], &[], &[]), "an empty directory has nothing to keep");
+    }
+
+    #[test]
+    fn modrinth_replacement_only_removes_the_selected_enabled_state() {
+        let locals = [true, false].map(|enabled| LocalEntry {
+            file_name: if enabled { "old.jar" } else { "old.jar.disabled" }.into(),
+            hash: "old".into(),
+            enabled,
+            version: Some(chain_version("project", None)),
+        });
+        for old in &locals {
+            let node = Node { version: chain_version("project", None), enabled: old.enabled };
+            let plan = actions(vec![node], &locals).unwrap();
+            assert_eq!(plan[0].remove, [old.file_name.as_str()]);
+        }
+    }
+
+    #[test]
+    fn modrinth_disabled_download_cannot_borrow_a_dependency_name() {
+        let dependency = Node { version: chain_version("dependency", None), enabled: true };
+        let mut disabled = Node { version: chain_version("root", None), enabled: false };
+        disabled.version.files[0].filename = "Dependency.jar".into();
+        for plan in [
+            vec![dependency.clone(), disabled.clone()],
+            vec![disabled, dependency],
+        ] {
+            assert!(actions(plan, &[]).is_err());
+        }
+    }
+
+    #[test]
+    fn modrinth_disabled_update_checks_conflicts_with_the_preserved_enabled_copy() {
+        let root = root();
+        let state = LauncherState::test_fixture(
+            root.join("data"), Persisted::default(), crate::storage::test_client(),
+        );
+        let mut dependency = chain_version("dep", Some("root"));
+        dependency.dependencies[0].dependency_type = "incompatible".into();
+        let locals = [chain_version("root", None), dependency].map(|version| LocalEntry {
+            file_name: version.files[0].filename.clone(),
+            hash: version.files[0].hashes.sha512.clone(),
+            enabled: true,
+            version: Some(version),
+        });
+        let api = crate::storage::test_client();
+        let source = ModrinthSource { api: &api, minecraft: "1.21.1", loader: Some("fabric"), locals: &locals };
+        let plan = tauri::async_runtime::block_on(resolve_dependency_plan(
+            &state, &source, chain_version("root", Some("dep")), false,
+            "1.21.1", Some("fabric"), ResourceKind::Mod,
+        ));
+        drop(state);
+        cleanup(&root);
+        assert!(plan.err().unwrap().starts_with(crate::errors::RESOURCE_DEPENDENCY_INCOMPATIBLE_PREFIX));
+    }
+
+    #[test]
+    fn modrinth_stage_requires_every_destination_and_retained_file_in_place() {
+        for displaced in ["manual.jar", "dependency.jar", "kept.jar"] {
+            let root = root();
+            let directory = root.join("mods");
+            fs::create_dir_all(&directory).unwrap();
+            fs::write(directory.join("manual.jar"), b"manual").unwrap();
+            fs::write(directory.join("kept.jar"), b"kept").unwrap();
+            let state = Arc::new(LauncherState::test_fixture(
+                root.join("data"), Persisted::default(), crate::storage::test_client(),
+            ));
+            let entries = ["dependency.jar", "kept.jar", "root.jar"].into_iter()
+                .map(|file| InstallEntry {
+                    source: file, destination: file.into(),
+                    keep: (file == "kept.jar").then(|| file.into()), remove: vec![],
+                }).collect();
+            let result = tauri::async_runtime::block_on(install_entries(
+                &state, &directory, "Fixture", InstallSource::Modrinth, "root.jar".into(),
+                vec![], entries, ResourceKind::Mod, None, None,
+                |file, next, removed| async move {
+                    if file == "root.jar" {
+                        fs::rename(next.join(displaced), removed.join(displaced)).unwrap();
+                    }
+                    let path = next.join(file);
+                    fs::write(&path, file).unwrap();
+                    Ok(StagedFile { path, written: true })
+                },
+            ));
+            let unchanged = directory.join("manual.jar").exists() && directory.join("kept.jar").exists()
+                && !directory.join("root.jar").exists();
+            drop(state);
+            cleanup(&root);
+            assert!(result.is_err() && unchanged, "{displaced}");
+        }
+    }
+
+    #[test]
+    fn launch_checks_for_parked_resources_before_preparation() {
+        for folder in ["mods", "resourcepacks", "shaderpacks"] {
+            let (root, live, transaction, _, mut journal) = setup();
+            let mut data = Persisted::default();
+            data.config.game_directory = root.to_string_lossy().into_owned();
+            data.config.version_isolation = false;
+            let state = LauncherState::test_fixture(root.join("data"), data, crate::storage::test_client());
+            let prepare = || {
+                let task = state.control.reserve_launch("fixture", None).unwrap();
+                tauri::async_runtime::block_on(crate::minecraft::with_launch_preparation(
+                    &state, &task, "fixture", None, |_| async { Ok(()) },
+                ))
+            };
+            let directory = root.join(folder);
+            let history = history_root(&directory).unwrap();
+            if directory != live {
+                fs::rename(&live, &directory).unwrap();
+                fs::rename(transaction.parent().unwrap(), &history).unwrap();
+            }
+            let transaction = history.join(&journal.id);
+            let path = transaction.join("journal.json");
+            journal.directory = directory.to_string_lossy().into_owned();
+            journal.status = "committing".into();
+            save_journal(&path, &journal).unwrap();
+            prepare().unwrap();
+            fs::rename(&directory, transaction.join("before")).unwrap();
+            let blocked = prepare();
+            let original = inventory(&transaction.join("before")).unwrap();
+            fs::write(&path, b"{").unwrap();
+            prepare().unwrap();
+            let mut foreign = journal.clone();
+            foreign.id = uuid::Uuid::new_v4().to_string();
+            save_journal(&path, &foreign).unwrap();
+            prepare().unwrap();
+            journal.status = "committed".into();
+            save_journal(&path, &journal).unwrap();
+            prepare().unwrap();
+            fs::rename(transaction.join("next"), transaction.join("rolled-forward")).unwrap();
+            let rollback = prepare();
+            drop(state);
+            cleanup(&root);
+            assert_eq!(blocked.unwrap_err(), crate::errors::RESOURCE_RECOVERY_REQUIRED, "{folder}");
+            assert_eq!(original, journal.before);
+            assert_eq!(rollback.unwrap_err(), crate::errors::RESOURCE_RECOVERY_REQUIRED, "{folder}");
+        }
+    }
+
+    #[test]
+    fn moved_history_recovers_locally_and_ignores_orphan_journals() {
+        let (old, live, transaction, path, mut journal) = setup();
+        journal.status = "committing".into();
+        save_journal(&path, &journal).unwrap();
+        fs::rename(&live, transaction.join("before")).unwrap();
+        let moved = root();
+        fs::rename(&old, &moved).unwrap();
+        let directory = moved.join("mods");
+        let pending = require_no_pending(&directory);
+        let recovered = recover_one(&directory, &journal.id);
+        let restored = inventory(&directory).unwrap();
+        let orphan = moved.join(path.strip_prefix(&old).unwrap());
+        fs::remove_dir_all(orphan.parent().unwrap().join("next")).unwrap();
+        save_journal(&orphan, &journal).unwrap();
+        let available = require_no_pending(&directory);
+        let rows = history(&directory);
+        cleanup(&moved);
+        assert_eq!(pending.unwrap_err(), crate::errors::RESOURCE_RECOVERY_REQUIRED);
+        assert_eq!(recovered.unwrap().status, "recovered");
+        assert_eq!(restored, journal.before);
+        available.unwrap();
+        assert!(!rows.unwrap()[0].can_recover);
+    }
+
+    #[test]
+    fn orphaned_initial_rollback_does_not_claim_unrelated_live_files() {
+        let (root, live, transaction, path, mut journal) = setup();
+        journal.before_exists = false;
+        journal.before.clear();
+        journal.status = "rollingBack".into();
+        fs::remove_dir_all(transaction.join("next")).unwrap();
+        save_journal(&path, &journal).unwrap();
+        let pending = require_no_pending(&live);
+        let explicit = recover_one(&live, &journal.id);
+        let unchanged = live.join("old.jar").is_file();
+        cleanup(&root);
+        pending.unwrap();
+        assert!(explicit.is_err() && unchanged);
+    }
+
+    #[test]
+    fn copied_completed_history_does_not_block_new_changes() {
+        let (old, live, transaction, path, mut journal) = setup();
+        commit_using(&live, &transaction, &path, &mut journal, fs_rename).unwrap();
+        let copy = root();
+        let directory = copy.join("mods");
+        let copied_path = copy.join(path.strip_prefix(&old).unwrap());
+        fs::create_dir_all(copied_path.parent().unwrap()).unwrap();
+        fs::copy(&path, &copied_path).unwrap();
+        let available = require_no_pending(&directory);
+        let rows = history(&directory);
+        cleanup(&copy);
+        cleanup(&old);
+        available.unwrap();
+        let row = &rows.unwrap()[0];
+        assert_eq!(row.status, "committed");
+        assert!(!row.can_recover);
+    }
+
+    #[test]
+    fn journal_reopens_two_full_size_inventories() {
+        let (root, live, _, path, mut journal) = setup();
+        journal.before = (0..100_000).map(|i| FileRecord {
+            relative: format!("resource-{i:05}.jar"),
+            size: 1,
+            sha256: "0".repeat(64),
+        }).collect();
+        journal.after = journal.before.clone();
+        save_journal(&path, &journal).unwrap();
+        assert!(fs::metadata(&path).unwrap().len() > MAX_METADATA_BYTES as u64);
+        let reopened = read_journal(&path, &live);
+        cleanup(&root);
+        let reopened = reopened.unwrap();
+        assert_eq!(reopened.before, journal.before);
+        assert_eq!(reopened.after, journal.after);
     }
 
     #[test]
@@ -2004,7 +2311,9 @@ mod tests {
         journal.status = "rollingBack".into();
         save_journal(&path, &journal).unwrap();
 
-        assert!(recover(&live).is_err());
+        assert!(recover_one(&live, &journal.id).is_err());
+        assert!(!history(&live).unwrap()[0].can_recover);
+        require_no_pending(&live).unwrap();
         assert_eq!(inventory(&live).unwrap(), journal.after);
         assert!(!transaction.join("rolled-forward").exists());
         cleanup(&root);

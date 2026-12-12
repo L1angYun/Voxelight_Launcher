@@ -1054,6 +1054,10 @@ async fn download_resumable(
     }
 }
 
+fn same_name_error(filename: &str) -> String {
+    format!("{}{filename}{}", crate::errors::RESOURCE_SAME_NAME_PREFIX, crate::errors::RESOURCE_SAME_NAME_SUFFIX)
+}
+
 async fn download_verified_progress(
     state: &LauncherState,
     file: &ResourceFile,
@@ -1111,10 +1115,7 @@ async fn download_verified_progress(
             }
             return Ok(target);
         }
-        return Err(format!(
-            "已存在不同内容的同名文件 {}。为保留现有内容，请先备份或重命名该文件。",
-            file.filename
-        ));
+        return Err(same_name_error(&file.filename));
     }
     // 1 MiB or more: through a part outside the staged copy, so a failed or
     // cancelled install leaves it for the next one (U0266).
@@ -1362,25 +1363,25 @@ pub(crate) fn require_resource_stopped(
     version_id: &str,
     instance_id: Option<&str>,
 ) -> AppResult<()> {
-    require_target_stopped(state, version_id, instance_id)?;
-    if let Some(id) = instance_id {
-        crate::instances::require_no_pending_restore(state, id)?;
+    if let Some(id) = require_target_stopped(state, version_id, instance_id)? {
+        crate::instances::require_no_pending_restore(state, &id)?;
     }
     Ok(())
 }
 
-/// Only the running-game part of `require_resource_stopped`.
+/// Only the running-game part of `require_resource_stopped`. Return the
+/// resolved instance so both checks use the same snapshot.
 pub(crate) fn require_target_stopped(
     state: &LauncherState,
     version_id: &str,
     instance_id: Option<&str>,
-) -> AppResult<()> {
+) -> AppResult<Option<String>> {
     let data = state.snapshot()?;
     let instance = crate::minecraft::target_instance(&data, version_id, instance_id)
         .map_err(|error| crate::errors::expected(error))?;
     let directory = crate::minecraft::game_directory(&data.config, version_id, instance)?;
     state.games.require_directory_stopped(&directory, instance_id, false)?;
-    Ok(())
+    Ok(instance.map(|instance| instance.id.clone()))
 }
 
 pub(crate) fn target_candidates(
@@ -2608,8 +2609,8 @@ fn recover_resource_update_inner(
         return Err(AppError::new(crate::errors::RESOURCE_RECOVERY_RUNNING)
             .with_detail("此目标的游戏仍在运行，请先退出游戏再恢复资源。"));
     }
-    if let Some(id) = instance_id {
-        crate::instances::require_no_pending_restore(state, id)?;
+    if let Some(instance) = crate::minecraft::target_instance(&data, version_id, instance_id)? {
+        crate::instances::require_no_pending_restore(state, &instance.id)?;
     }
     resource_transactions::recover_one(&directory, update_id)
 }
@@ -2915,17 +2916,46 @@ async fn delete_local_resources_inner(
         for file_name in &file_names {
             let path = safe_join(&directory, file_name)?;
             reject_links(&path)?;
-            if local_resource_without_metadata(path.clone(), kind)?.is_none() {
+            let Some((_, metadata)) = local_resource_without_metadata(path.clone(), kind)? else {
                 return Err(format!("请选择有效的资源文件：{file_name}"));
+            };
+            if cfg!(windows) && metadata.permissions().readonly() {
+                return Err(format!("无法删除资源文件：{file_name}"));
             }
             paths.push(path);
         }
-        let mut deleted = Vec::with_capacity(paths.len());
-        for (file_name, path) in file_names.into_iter().zip(paths) {
-            fs::remove_file(&path).map_err(|_| format!("无法删除资源文件：{file_name}"))?;
-            deleted.push(file_name);
+        if paths.len() == 1 {
+            fs::remove_file(&paths[0]).map_err(|_| format!("无法删除资源文件：{}", file_names[0]))?;
+            return Ok(DeleteResourcesResult { deleted: file_names });
         }
-        Ok(DeleteResourcesResult { deleted })
+        let stage = directory.join(format!(".launcher-delete-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&stage).map_err(|e| format!("无法创建独立暂存目录：{e}"))?;
+        let move_file = |from: &Path, to: &Path| {
+            crate::storage::retry_transient_io(|| crate::instances::publish_archive_file(from, to))
+        };
+        // Rollback must never overwrite a file that appeared at the original path.
+        for (index, name) in file_names.iter().enumerate() {
+            if move_file(&paths[index], &stage.join(name)).is_err() {
+                let mut restored = true;
+                for i in (0..index).rev() {
+                    if move_file(&stage.join(&file_names[i]), &paths[i]).is_err() {
+                        restored = false;
+                    }
+                }
+                if !restored {
+                    return Err(format!("{}{}", crate::errors::RESOURCE_DELETE_INCOMPLETE_PREFIX, stage.display()));
+                }
+                let _ = fs::remove_dir(&stage);
+                return Err(format!("无法删除资源文件：{name}"));
+            }
+        }
+        // The whole batch is now out of the live set. Cleanup can no
+        // longer turn a committed deletion into a partial failure.
+        for name in &file_names {
+            let _ = crate::storage::retry_transient_io(|| fs::remove_file(stage.join(name)));
+        }
+        let _ = fs::remove_dir(&stage);
+        Ok(DeleteResourcesResult { deleted: file_names })
     })
     .await
     .map_err(|_| expected("资源删除任务意外中止"))?
@@ -3058,6 +3088,8 @@ mod tests {
             (modrinth, "pub async fn update_resource(", LOCK, "crate::curseforge::update_one("),
             (modrinth, "pub async fn rollback_resource_update(", LOCK, "resource_transactions::rollback("),
             (modrinth, "pub async fn toggle_resource(", LOCK, "fs::rename(&source, &target)"),
+            (modrinth, "async fn delete_local_resources_inner(", LOCK, "fs::create_dir(&stage)"),
+            (modrinth, "async fn delete_local_resources_inner(", LOCK, "move_file(&paths["),
             (modrinth, "async fn delete_local_resources_inner(", LOCK, "fs::remove_file("),
             (curseforge, "pub(crate) async fn install_curseforge(", "with_reserved_resource_task(", "let key = service_key("),
         ] {
@@ -3151,7 +3183,7 @@ mod tests {
         fs::remove_file(link).unwrap();
     }
 
-    fn u2_pending_resource_transaction(directory: &Path) {
+    fn u2_pending_resource_transaction(directory: &Path) -> String {
         let id = uuid::Uuid::new_v4().to_string();
         let folder = directory
             .parent()
@@ -3159,7 +3191,7 @@ mod tests {
             .join(".launcher-resource-history")
             .join(directory.file_name().unwrap())
             .join(&id);
-        fs::create_dir_all(&folder).unwrap();
+        fs::create_dir_all(folder.join("next")).unwrap();
         let journal = serde_json::json!({
             "id": id,
             "name": "Fixture transaction",
@@ -3172,6 +3204,7 @@ mod tests {
             "after": [],
         });
         fs::write(folder.join("journal.json"), journal.to_string()).unwrap();
+        id
     }
 
     #[test]
@@ -3193,6 +3226,25 @@ mod tests {
             }
             assert!(directory.join(names[2]).exists(), "an unselected file is kept");
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn delete_batch_restores_earlier_files_when_a_later_file_is_locked() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let (fixture, directory) = u2_delete_fixture(ResourceKind::Mod);
+        fs::write(directory.join("alpha.jar"), b"first").unwrap();
+        fs::write(directory.join("beta.jar"), b"locked").unwrap();
+        let locked = fs::OpenOptions::new().read(true).share_mode(1)
+            .open(directory.join("beta.jar")).unwrap();
+        let names = ["alpha.jar", "beta.jar"];
+        assert!(u2_delete(&fixture, ResourceKind::Mod, &names).is_err());
+        drop(locked);
+        assert_eq!(fs::read(directory.join("alpha.jar")).unwrap(), b"first");
+        assert_eq!(fs::read(directory.join("beta.jar")).unwrap(), b"locked");
+        assert_eq!(fs::read_dir(&directory).unwrap().count(), 2);
+        u2_delete(&fixture, ResourceKind::Mod, &names).unwrap();
+        assert_eq!(fs::read_dir(&directory).unwrap().count(), 0);
     }
 
     #[test]
@@ -3647,8 +3699,7 @@ mod tests {
         cleanup_fixture(root);
     }
 
-    #[test]
-    fn m5_a_version_only_resource_target_uses_the_stored_isolation() {
+    fn version_only_fixture() -> (PathBuf, Arc<LauncherState>) {
         let (root, state) = resource_fixture();
         state
             .update(|data| {
@@ -3665,6 +3716,29 @@ mod tests {
                 Ok(())
             })
             .unwrap();
+        (root, state)
+    }
+
+    #[test]
+    fn version_only_resource_writes_and_recovery_refuse_a_pending_restore() {
+        let (root, state) = version_only_fixture();
+        let folder = root.join("instance-backups/shared-fabric");
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("restore-in-progress.json"), b"interrupted").unwrap();
+        let id = u2_pending_resource_transaction(&root.join("mods"));
+        let write = require_resource_stopped(&state, "fabric-test", None);
+        let recover = recover_resource_update_inner(
+            &state, "fabric-test", None, ResourceKind::Mod, &id, &[],
+        );
+        drop(state);
+        cleanup_fixture(root);
+        assert_eq!(write.unwrap_err().code, "instance.restorePending");
+        assert_eq!(recover.err().unwrap().code, "instance.restorePending");
+    }
+
+    #[test]
+    fn m5_a_version_only_resource_target_uses_the_stored_isolation() {
+        let (root, state) = version_only_fixture();
         let data = state.snapshot().unwrap();
         let directory =
             resource_directory(&data, "fabric-test", None, ResourceKind::Mod).unwrap();
@@ -4558,6 +4632,65 @@ mod tests {
                 "primary": true, "size": bytes.len(), "hashes": {"sha512": format!("{:x}", sha2::Sha512::digest(bytes))}}],
             "dependencies": []
         })
+    }
+
+    #[test]
+    fn modrinth_refuses_unrelated_files_at_download_and_disabled_names() {
+        for (enabled, occupied) in [(true, "new.jar"), (false, "new.jar"), (false, "new.jar.disabled")] {
+            let (root, state) = resource_fixture();
+            let directory = mods(&state);
+            fs::create_dir_all(&directory).unwrap();
+            fs::write(directory.join(occupied), b"manual").unwrap();
+            let cdn = RangeServer::new(vec![Scripted::ok(b"new", "\"n\"")]);
+            let api = RangeServer::new(vec![json(serde_json::json!({}))]);
+            let endpoints = Endpoints::set(&state, &api, &cdn);
+            let selected = serde_json::from_value(modrinth_version("new", 2, &cdn, b"new")).unwrap();
+            let result = c8_runtime().block_on(resource_transactions::install(
+                &state, &directory, "1.21.1", Some("fabric"), "Fixture", selected,
+                ResourceKind::Mod, enabled, None,
+            ));
+            let original = fs::read(directory.join(occupied));
+            let committed = journals(&state);
+            drop(endpoints);
+            drop(state);
+            cleanup_fixture(root);
+            let error = result.err().expect("unrelated file was displaced");
+            assert!(error.contains("已存在不同内容的同名文件"), "{error}");
+            assert_eq!(original.unwrap(), b"manual");
+            assert!(committed.is_empty());
+        }
+    }
+
+    #[test]
+    fn modrinth_disabled_update_reports_only_the_displaced_copy() {
+        let (root, state) = resource_fixture();
+        let directory = mods(&state);
+        fs::create_dir_all(&directory).unwrap();
+        fs::write(directory.join("enabled.jar"), b"active").unwrap();
+        fs::write(directory.join("old.jar.disabled"), b"old").unwrap();
+        let cdn = RangeServer::new(vec![Scripted::ok(b"new", "\"n\"")]);
+        let mut local = serde_json::Map::new();
+        for (name, bytes) in [("enabled", &b"active"[..]), ("old", &b"old"[..])] {
+            local.insert(format!("{:x}", Sha512::digest(bytes)), modrinth_version(name, 1, &cdn, bytes));
+        }
+        let api = RangeServer::new(vec![json(Value::Object(local))]);
+        let endpoints = Endpoints::set(&state, &api, &cdn);
+        let selected = serde_json::from_value(modrinth_version("new", 2, &cdn, b"new")).unwrap();
+        let installed = c8_runtime().block_on(resource_transactions::install(
+            &state, &directory, "1.21.1", Some("fabric"), "Fixture", selected,
+            ResourceKind::Mod, false, None,
+        )).unwrap();
+        let enabled = fs::read(directory.join("enabled.jar"));
+        let disabled = fs::read(directory.join("new.jar.disabled"));
+        let replaced = !directory.join("old.jar.disabled").exists();
+        drop(endpoints);
+        drop(state);
+        cleanup_fixture(root);
+        assert_eq!(enabled.unwrap(), b"active");
+        assert_eq!(disabled.unwrap(), b"new");
+        assert!(replaced);
+        let warning = installed.warning.unwrap();
+        assert!(warning.contains("old.jar.disabled") && !warning.contains("enabled.jar"));
     }
 
     fn modrinth_request(pin: Option<&str>) -> ResourceRequest {

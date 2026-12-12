@@ -527,6 +527,32 @@ fn library_progress<'a>(
     }
 }
 
+fn compatible_loader_profile(existing: &Value, profile: &Value) -> bool {
+    let Some(game) = profile["inheritsFrom"].as_str() else { return false };
+    if existing["id"] != profile["id"] || existing["mainClass"] != profile["mainClass"]
+        || validate_profile(existing, game).is_err()
+    {
+        return false;
+    }
+
+    let metadata = &profile["launcherMetadata"];
+    let Some(version) = metadata["loaderVersion"].as_str() else { return false };
+    let coordinate = match metadata["loader"].as_str() {
+        Some("fabric") => format!("net.fabricmc:fabric-loader:{version}"),
+        Some("quilt") => format!("org.quiltmc:quilt-loader:{version}"),
+        Some("forge") => format!("net.minecraftforge:forge:{game}-{version}"),
+        Some("neoforge") if game == "1.20.1" => format!("net.neoforged:forge:{game}-{version}"),
+        Some("neoforge") => format!("net.neoforged:neoforge:{version}"),
+        Some("optifine") => format!("optifine:OptiFine:{game}_{version}"),
+        _ => return false,
+    };
+    existing["libraries"].as_array().is_some_and(|libraries| libraries.iter().any(|library| {
+        let Some(name) = library["name"].as_str() else { return false };
+        let name = name.strip_suffix("@jar").unwrap_or(name);
+        matches!(name.strip_prefix(coordinate.as_str()), Some("" | ":client" | ":universal"))
+    }))
+}
+
 /// Publish a loader profile at `versions/<id>/<id>.json`. A profile it
 /// replaces (possibly another launcher's) is kept in the launcher's data
 /// folder, never as a `.json.backup-*` beside the live profile.
@@ -536,6 +562,17 @@ fn write_profile(state: &LauncherState, root: &Path, profile: &Value) -> Result<
     let destination = safe_join(root, &format!("versions/{id}/{id}.json"))?;
     fs::create_dir_all(destination.parent().ok_or("版本路径无效")?).map_err(|e| e.to_string())?;
     if destination.is_file() {
+        // Reinstall must repair profiles larger than the launcher's 8 MiB limit.
+        const LIMIT: u64 = 8 * 1024 * 1024;
+        let mut bytes = Vec::new();
+        fs::File::open(&destination)
+            .and_then(|file| file.take(LIMIT + 1).read_to_end(&mut bytes))
+            .map_err(|e| e.to_string())?;
+        if bytes.len() as u64 <= LIMIT
+            && minecraft::parse_json(&bytes).is_ok_and(|existing| compatible_loader_profile(&existing, profile))
+        {
+            return Ok(id.into());
+        }
         crate::commands::keep_profile_backup(
             &state.data_dir,
             id,
@@ -2540,7 +2577,6 @@ mod tests {
             assert!(copy.version_id.starts_with(&format!("{folder} Copy")), "{}", copy.version_id);
             assert!(crate::instances::plan_loader_switch(&state, &copy.id, target, None).is_ok(), "{}", copy.version_id);
         }
-        // Installing that Fabric again rewrites only the installer's folder.
         write_profile(&state, &game, &fabric).unwrap();
         let switched: Value = serde_json::from_slice(&fs::read(copied.join(format!("{copy_name}.json"))).unwrap()).unwrap();
         assert_eq!(switched["id"], copy_name.as_str());
@@ -2587,6 +2623,69 @@ mod tests {
             previews.iter().find(|item| item.recommended).map(|item| item.id.as_str()),
             Some("HD_U_G5")
         );
+    }
+
+    #[test]
+    fn write_profile_preserves_compatible_customizations_and_repairs_mismatches() {
+        let holder = crate::instances::StagingDirectory::create(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("target/instance-tests")
+                .join(uuid::Uuid::new_v4().to_string()),
+        )
+        .unwrap();
+        let state = loader_state(holder.path(), crate::storage::test_client());
+        let root = holder.path().join("game");
+        let id = "fabric-loader-0.16.9-1.21.1";
+        let folder = root.join("versions").join(id);
+        let path = folder.join(format!("{id}.json"));
+        fs::create_dir_all(&folder).unwrap();
+        let profile = json!({
+            "id": id, "inheritsFrom": "1.21.1",
+            "mainClass": "net.fabricmc.loader.impl.launch.knot.KnotClient",
+            "libraries": [{"name": "net.fabricmc:fabric-loader:0.16.9"}],
+            "launcherMetadata": {"loader": "fabric", "loaderVersion": "0.16.9"}
+        });
+        let mut custom = profile.clone();
+        custom.as_object_mut().unwrap().remove("launcherMetadata");
+        custom["arguments"] = json!({"jvm": ["-Dcustom=true"]});
+        let original = serde_json::to_vec(&custom).unwrap();
+        fs::write(&path, &original).unwrap();
+        assert_eq!(write_profile(&state, &root, &profile).unwrap(), id);
+        assert_eq!(fs::read(&path).unwrap(), original);
+        assert!(!state.data_dir.join(crate::commands::PROFILE_BACKUP_FOLDER).exists());
+
+        for (key, value) in [
+            ("id", json!("other")),
+            ("inheritsFrom", json!("1.21")),
+            ("mainClass", json!("net.fabricmc.invalid.Missing")),
+            ("libraries", json!([{"name": "net.fabricmc:fabric-loader:0.16.90"}])),
+            ("libraries", json!([{"name": "org.quiltmc:quilt-loader:0.16.9"}])),
+            ("libraries", json!([])),
+        ] {
+            let mut broken = custom.clone();
+            broken[key] = value;
+            fs::write(&path, serde_json::to_vec(&broken).unwrap()).unwrap();
+            assert_eq!(write_profile(&state, &root, &profile).unwrap(), id);
+            assert_eq!(minecraft::parse_json(&fs::read(&path).unwrap()).unwrap(), profile);
+        }
+    }
+
+    #[test]
+    fn compatible_profiles_use_each_loader_version_coordinate() {
+        for (loader, game, version, main, name) in [
+            ("quilt", "1.21.1", "0.27.1", "org.quiltmc.loader.impl.launch.knot.KnotClient", "org.quiltmc:quilt-loader:0.27.1"),
+            ("forge", "1.20.1", "47.2.0", "cpw.mods.bootstraplauncher.BootstrapLauncher", "net.minecraftforge:forge:1.20.1-47.2.0:universal"),
+            ("neoforge", "1.20.1", "47.1.106", "cpw.mods.bootstraplauncher.BootstrapLauncher", "net.neoforged:forge:1.20.1-47.1.106:client"),
+            ("neoforge", "1.21.1", "21.1.77", "cpw.mods.bootstraplauncher.BootstrapLauncher", "net.neoforged:neoforge:21.1.77"),
+            ("optifine", "1.20.4", "HD_U_I7", "net.minecraft.launchwrapper.Launch", "optifine:OptiFine:1.20.4_HD_U_I7"),
+        ] {
+            let existing = json!({"id": loader, "inheritsFrom": game, "mainClass": main, "libraries": [{"name": name}]});
+            let mut profile = existing.clone();
+            profile["launcherMetadata"] = json!({"loader": loader, "loaderVersion": version});
+            assert!(compatible_loader_profile(&existing, &profile), "{name}");
+            profile["launcherMetadata"]["loaderVersion"] = json!("other");
+            assert!(!compatible_loader_profile(&existing, &profile), "{name}");
+        }
     }
 
     #[test]

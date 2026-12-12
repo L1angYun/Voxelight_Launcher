@@ -312,26 +312,22 @@ impl PartStore {
         crate::instances::checked_absolute(&self.root).map_err(io::Error::other)?;
         fs::create_dir_all(&self.root)?;
         crate::instances::checked_absolute(&self.root).map_err(io::Error::other)?;
-        let lock = lock_options().create(true).truncate(false).open(key.file(&self.root, "lock"))?;
+        let lock = open_leaf(&key.file(&self.root, "lock"), true)?;
         match lock.try_lock() {
             Ok(()) => {}
             Err(fs::TryLockError::WouldBlock) => return Ok(None),
             Err(fs::TryLockError::Error(error)) => return Err(error),
         }
-        let part = fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(key.file(&self.root, "part"))?;
+        let part = open_leaf(&key.file(&self.root, "part"), true)?;
         let length = part.metadata()?.len();
+        drop(open_record(&key.file(&self.root, "owners"))?);
         let sidecar = key.file(&self.root, "json");
-        let (received, validator) = match read_sidecar(&sidecar) {
+        let (received, validator) = match read_record::<Sidecar>(&sidecar)? {
             Some(record) if record.version == 1 && record.size == size && record.done <= size && record.done <= length => {
                 (if record.done > 0 { vec![(0, record.done)] } else { Vec::new() }, record.validator)
             }
             Some(_) => (Vec::new(), Validator::default()),
-            None => match read_ranges(&sidecar) {
+            None => match read_record::<SidecarRanges>(&sidecar)? {
                 Some(record) if record.version == 2 && record.size == size => {
                     match checked_ranges(&record.received, size, length) {
                         Some(ranges) => (ranges, record.validator),
@@ -414,7 +410,7 @@ impl PartStore {
     fn remove_unlocked_unless(&self, key: &PartKey, keep: impl FnOnce(Option<Vec<String>>) -> bool) -> bool {
         let lock_path = key.file(&self.root, "lock");
         // Created if missing: a download that starts now finds this lock held.
-        let Ok(lock) = lock_options().create(true).truncate(false).open(&lock_path) else { return false };
+        let Ok(lock) = open_leaf(&lock_path, true) else { return false };
         if lock.try_lock().is_err() {
             return false;
         }
@@ -536,19 +532,31 @@ impl Reuse {
     }
 }
 
-/// Lock files are opened without FILE_SHARE_DELETE, so the name cannot be
-/// removed while anyone (even an opener that has not locked it yet) holds a
-/// handle: the path always names the one file whose lock excludes others.
-fn lock_options() -> fs::OpenOptions {
+fn open_leaf(path: &Path, writable: bool) -> io::Result<fs::File> {
     let mut options = fs::OpenOptions::new();
-    options.read(true).write(true);
+    options.read(true).write(writable).create(writable).truncate(false);
     #[cfg(windows)]
     {
         use std::os::windows::fs::OpenOptionsExt;
-        // FILE_SHARE_READ | FILE_SHARE_WRITE, as the profile lock (storage.rs).
-        options.share_mode(0x1 | 0x2);
+        // FILE_FLAG_OPEN_REPARSE_POINT keeps a link on the handle we inspect.
+        options.custom_flags(0x0020_0000);
+        if writable {
+            // No FILE_SHARE_DELETE: a second opener must still find the same lock.
+            options.share_mode(0x1 | 0x2);
+        }
     }
-    options
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        // O_NOFOLLOW differs between Linux and BSD.
+        options.custom_flags(if cfg!(any(target_os = "linux", target_os = "android")) { 0x20000 } else { 0x100 });
+    }
+    let file = options.open(path)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() || !ordinary(&metadata) {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    Ok(file)
 }
 
 /// Releases a lock, then removes its name if nobody else has it open. A
@@ -690,28 +698,44 @@ fn ordinary_tree(path: &Path) -> bool {
         && path.ancestors().all(|part| fs::symlink_metadata(part).is_ok_and(|metadata| ordinary(&metadata)))
 }
 
-fn read_sidecar(path: &Path) -> Option<Sidecar> {
-    serde_json::from_str(&read_record(path)?).ok()
+fn open_record(path: &Path) -> io::Result<Option<fs::File>> {
+    match open_leaf(path, false) {
+        Ok(file) => Ok(Some(file)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
-fn read_ranges(path: &Path) -> Option<SidecarRanges> {
-    serde_json::from_str(&read_record(path)?).ok()
+fn read_record<T: serde::de::DeserializeOwned>(path: &Path) -> io::Result<Option<T>> {
+    let Some(file) = open_record(path)? else { return Ok(None) };
+    let mut bytes = Vec::new();
+    file.take(SIDECAR_MAX + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > SIDECAR_MAX {
+        return Ok(None);
+    }
+    Ok(serde_json::from_slice(&bytes).ok())
 }
 
 /// The tasks recorded for a part, or None without a readable record.
 fn read_owners(path: &Path) -> Option<Vec<String>> {
-    let record: Owners = serde_json::from_str(&read_record(path)?).ok()?;
+    let record: Owners = read_record(path).ok()??;
     (record.version == 1).then_some(record.tasks)
 }
 
-fn read_record(path: &Path) -> Option<String> {
-    let mut file = fs::File::open(path).ok()?;
-    if file.metadata().ok()?.len() > SIDECAR_MAX {
-        return None;
+fn write_record(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let temporary = path.with_file_name(format!(".launcher-{}.tmp", uuid::Uuid::new_v4()));
+    let mut file = crate::storage::retry_transient_io(|| fs::File::create_new(&temporary))?;
+    let written = file.write_all(bytes);
+    drop(file);
+    // A scanner may briefly hold the record. Losing it can discard a long download.
+    let result = written.and_then(|()| crate::storage::retry_transient_io(|| {
+        drop(open_record(path)?);
+        fs::rename(&temporary, path)
+    }));
+    if result.is_err() {
+        let _ = fs::remove_file(&temporary);
     }
-    let mut text = String::new();
-    file.read_to_string(&mut text).ok()?;
-    Some(text)
+    result
 }
 
 /// A part this download holds until it is published, discarded or dropped.
@@ -916,12 +940,7 @@ impl ResumablePart {
             }
         }
         .map_err(io::Error::other)?;
-        let temporary = self.key.file(&self.root, "json.tmp");
-        // A scanner may briefly hold the sidecar it just inspected. Losing
-        // this record would restart a nearly complete download from zero, so
-        // the transient sharing violation is retried.
-        crate::storage::retry_transient_io(|| fs::write(&temporary, &bytes))?;
-        crate::storage::retry_transient_io(|| fs::rename(&temporary, self.key.file(&self.root, "json")))
+        write_record(&self.key.file(&self.root, "json"), &bytes)
     }
 
     /// Moves the verified part to `target`, replacing what is there (the
@@ -941,9 +960,11 @@ impl ResumablePart {
                 // A mount point between the parts and the target.
                 let parent = target.parent().ok_or_else(|| io::Error::other("下载路径缺少父目录"))?;
                 let temporary = parent.join(format!(".launcher-{}.part", uuid::Uuid::new_v4()));
-                let copied = fs::copy(&part, &temporary)
-                    .and_then(|_| fs::OpenOptions::new().write(true).open(&temporary)?.sync_all())
-                    .and_then(|()| fs::rename(&temporary, target));
+                let mut source = open_leaf(&part, false)?;
+                let mut destination = fs::File::create_new(&temporary)?;
+                let copied = io::copy(&mut source, &mut destination).and_then(|_| destination.sync_all());
+                drop(destination);
+                let copied = copied.and_then(|()| fs::rename(&temporary, target));
                 if copied.is_err() {
                     let _ = fs::remove_file(&temporary);
                 }
@@ -978,7 +999,7 @@ impl ResumablePart {
                 let temporary = parent.join(format!(".launcher-{}.part", uuid::Uuid::new_v4()));
                 let destination = fs::OpenOptions::new().create_new(true).write(true).open(&temporary)?;
                 let copied = (|| {
-                    let mut source = fs::File::open(&part)?;
+                    let mut source = open_leaf(&part, false)?;
                     let mut destination = destination;
                     io::copy(&mut source, &mut destination)?;
                     destination.sync_all()?;
@@ -1025,10 +1046,7 @@ impl ResumablePart {
         let skip = tasks.len().saturating_sub(OWNERS_MAX);
         let tasks = tasks.into_iter().skip(skip).collect();
         let Ok(bytes) = serde_json::to_vec(&Owners { version: 1, tasks }) else { return };
-        let temporary = self.key.file(&self.root, "owners.tmp");
-        if fs::write(&temporary, bytes).and_then(|()| fs::rename(&temporary, &path)).is_err() {
-            let _ = fs::remove_file(&temporary);
-        }
+        let _ = write_record(&path, &bytes);
     }
 
     /// Removes the records while the lock is still held, then releases it.
@@ -1805,7 +1823,7 @@ mod removal_tests {
         fs::write(freed.file(store.root(), "json"), b"{}").unwrap();
         fs::write(held.file(store.root(), "part"), vec![0u8; 50]).unwrap();
         fs::write(held.file(store.root(), "json"), b"{}").unwrap();
-        let held_lock = lock_options().create(true).truncate(false).open(held.file(store.root(), "lock")).unwrap();
+        let held_lock = open_leaf(&held.file(store.root(), "lock"), true).unwrap();
         held_lock.try_lock().unwrap();
         // Foreign names and directories with part-like names are never touched.
         fs::write(store.root().join("notes.part"), b"keep").unwrap();

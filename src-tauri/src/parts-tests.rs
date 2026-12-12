@@ -196,6 +196,87 @@ fn a_discarded_part_is_gone_and_the_next_holder_starts_from_zero() {
     assert_eq!(store.open(&key(), SIZE).unwrap().unwrap().done(), 0);
 }
 
+#[cfg(windows)]
+#[test]
+fn part_store_checks_the_opened_windows_handle_without_following_reparse_points() {
+    // Creating a file symlink can require privileges unavailable to the test process.
+    let code = crate::storage::executable_source(include_str!("parts.rs"));
+    let leaf = code.split("fn open_leaf(").nth(1).unwrap().split("\n}").next().unwrap();
+    assert!(leaf.contains(".custom_flags(0x0020_0000)"));
+    assert!(leaf.contains("file.metadata()?"));
+    assert!(leaf.contains("!metadata.is_file()") && leaf.contains("!ordinary(&metadata)"));
+}
+
+#[test]
+fn part_store_refuses_linked_leaves_before_truncation() {
+    for extension in ["part", "lock", "json", "owners"] {
+        let root = Root::new();
+        let store = root.store();
+        fs::create_dir(store.root()).unwrap();
+        let outside = root.path().join("keep.bin");
+        fs::write(&outside, b"keep").unwrap();
+        let leaf = key().file(store.root(), extension);
+        let part = key().file(store.root(), "part");
+        if extension != "part" {
+            fs::write(&part, b"0123").unwrap();
+        }
+        #[cfg(windows)]
+        match std::os::windows::fs::symlink_file(&outside, &leaf) {
+            // Without symlink privileges, still exercise non-file leaves.
+            Err(error) if error.raw_os_error() == Some(1314) => fs::create_dir(&leaf).unwrap(),
+            result => result.unwrap(),
+        }
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&outside, &leaf).unwrap();
+        let opened = store.open(&key(), SIZE);
+        assert_eq!(fs::read(&outside).unwrap(), b"keep", "{extension}");
+        assert!(!matches!(opened, Ok(Some(_))), "{extension}");
+        if extension != "part" {
+            assert_eq!(fs::read(&part).unwrap(), b"0123", "{extension}");
+        }
+    }
+}
+
+#[test]
+fn part_store_refuses_an_invalid_sidecar_added_after_open() {
+    let root = Root::new();
+    let store = root.store();
+    let mut part = store.open(&key(), SIZE).unwrap().unwrap();
+    let outside = root.path().join("missing");
+    let leaf = key().file(store.root(), "json");
+    #[cfg(windows)]
+    match std::os::windows::fs::symlink_file(&outside, &leaf) {
+        Err(error) if error.raw_os_error() == Some(1314) => fs::create_dir(&leaf).unwrap(),
+        result => result.unwrap(),
+    }
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&outside, &leaf).unwrap();
+    assert!(part.sync().is_err());
+    drop(part);
+    assert!(!fs::symlink_metadata(&leaf).unwrap().is_file());
+    assert!(!key().file(store.root(), "json.tmp").exists());
+    assert!(!matches!(store.open(&key(), SIZE), Ok(Some(_))));
+    assert!(!outside.exists());
+}
+
+#[test]
+fn part_store_never_reuses_sidecar_temporary_names() {
+    let root = Root::new();
+    let store = root.store();
+    let mut part = store.open(&key(), SIZE).unwrap().unwrap();
+    let outside = root.path().join("keep.bin");
+    fs::write(&outside, b"keep").unwrap();
+    for extension in ["json.tmp", "owners.tmp"] {
+        fs::hard_link(&outside, key().file(store.root(), extension)).unwrap();
+    }
+    part.append(b"0123").unwrap();
+    part.sync().unwrap();
+    part.note_owner("task");
+    assert_eq!(fs::read(&outside).unwrap(), b"keep");
+    assert_eq!(read_record::<Sidecar>(&key().file(store.root(), "json")).unwrap().unwrap().done, 4);
+    assert_eq!(read_owners(&key().file(store.root(), "owners")).unwrap(), ["task"]);
+}
+
 #[test]
 fn the_part_store_refuses_a_linked_root() {
     let root = Root::new();
@@ -323,7 +404,8 @@ fn a_lock_file_keeps_its_name_while_another_opener_holds_it() {
     let lock_path = key().file(&root.path().join("parts"), "lock");
     let first = store.open(&key(), SIZE).unwrap().unwrap();
     // A second download has opened the lock file but not locked it yet.
-    let pending = lock_options().open(&lock_path).unwrap();
+    assert!(lock_path.is_file());
+    let pending = open_leaf(&lock_path, true).unwrap();
     first.discard();
     assert!(lock_path.is_file(), "the name stays while another handle is open");
     pending.try_lock().unwrap();
@@ -554,7 +636,7 @@ fn a_long_transfer_records_its_bytes_while_it_runs() {
         let watch = Box::pin(async {
             for _ in 0..100 {
                 tokio::time::sleep(Duration::from_millis(50)).await;
-                if let Some(record) = read_sidecar(&sidecar).filter(|record| record.done >= RECORD_EVERY) {
+                if let Some(record) = read_record::<Sidecar>(&sidecar).ok().flatten().filter(|record| record.done >= RECORD_EVERY) {
                     return record.done;
                 }
             }
@@ -1252,7 +1334,7 @@ fn a_long_segmented_download_records_its_ranges_while_it_runs() {
         let (sidecar, watching) = (sidecar.clone(), watching.clone());
         std::thread::spawn(move || {
             while watching.load(Ordering::SeqCst) {
-                if let Some(record) = read_ranges(&sidecar).filter(|record| record.version == 2 && record.received.len() > 1) {
+                if let Some(record) = read_record::<SidecarRanges>(&sidecar).ok().flatten().filter(|record| record.version == 2 && record.received.len() > 1) {
                     return Some(record.received);
                 }
                 std::thread::sleep(Duration::from_millis(20));
