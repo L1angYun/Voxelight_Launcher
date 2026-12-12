@@ -16,6 +16,7 @@ A full review of the code and the interface went into this build. It only fixes 
 ### Changed
 - **Deeper glass in the light theme.** Light glass has real shading, a darker edge and a contact shadow, so it stands out on a light world.
 - **Content panels are frosted glass.** Library, Discover, Multiplayer and Settings panels blur the world behind them into smooth light. Lite, reduced transparency and high contrast keep solid panels.
+- **The first-run setup looks like the rest of the launcher.** It uses the same frosted glass, controls and buttons as Settings, and its card keeps one size from step to step.
 - **Held controls sway smoothly** instead of twitching, and bend less the smaller they are.
 - The Home pose is chosen from a small switch that no longer covers the character.
 - Arrows on lists and menus point where their panel opens. Scrollbars no longer show the system's arrow buttons.
@@ -26,7 +27,9 @@ A full review of the code and the interface went into this build. It only fixes 
 
 **Your data**
 - A backup restore or modpack update that was cut off no longer makes an instance disappear. The Library names it and recovers it.
-- A game folder on a drive that is offline keeps its instances and their settings.
+- A game folder on a drive that is offline keeps its instances and their settings, and a launch or download says that the drive is missing.
+- A copy that an antivirus program makes and removes while the launcher lists a folder no longer stops a mod update or a backup.
+- A backup that cannot finish because the game is still writing its files says so.
 - A failed loader change keeps its backup and puts the old version back. Copying, converting and updating no longer remove files of yours that look like the launcher's own.
 - Removing a game folder, hiding or recycling several instances, and turning several mods on or off report exactly what was done when one of them fails.
 - Unsaved instance, server and settings edits survive a refresh, and the launcher asks before it drops them.
@@ -41,8 +44,8 @@ A full review of the code and the interface went into this build. It only fixes 
 **Downloads and launching**
 - Cancelling works at once while the launcher looks up files, waits for a speed limit or installs a loader. A failed installation puts the previous files back.
 - The launcher waits as long as a busy server asks, and tries another source meanwhile.
-- A retried modpack goes into the folder it was meant for, and shows up in the Library when it is done.
-- Downloads says why a task failed, and the end of a download is announced on every page.
+- A retried download only goes into the game folder it was meant for, and the launcher names that folder when another one is open. A retried modpack shows up in the Library when it is done.
+- Downloads and its panel in the top bar say why a task failed, and the end of a download is announced on every page.
 - Crash reports, logs and playtime belong to the game that ran, not to the instance that is selected. A game that is still running after a restart is recognised.
 - Java is checked in full before it replaces an installed one, and a version that builds on another uses the newest Java either of them needs.
 
@@ -62,6 +65,9 @@ A full review of the code and the interface went into this build. It only fixes 
 - The command palette shows its matches again while you type.
 - Your face stays in the top bar with reduced motion and in high contrast.
 - The library list shows loader names in full and says what is wrong with an instance. Cut-off texts in the create dialog, Accounts and Settings are complete.
+- The number on Library counts only what was added to it, not every finished task.
+- The downloads panel, two-line selects, side columns and launch checks line up and leave room for their text.
+- The launch check no longer asks for a Java path when an installed Java is used.
 - A notification no longer covers the instances on Home, and stays while you point at it or use it.
 - When a search fails, Discover keeps its filters on screen.
 - No dots behind text on computers without WebGL2 or in the launch button.
