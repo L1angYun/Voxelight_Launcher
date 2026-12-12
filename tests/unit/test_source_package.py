@@ -2,6 +2,7 @@
 import importlib.util
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -113,6 +114,53 @@ class SourcePackageTest(unittest.TestCase):
                 finally:
                     if original is not None:
                         path.write_bytes(original)
+
+    def test_packager_leaves_local_configuration_and_account_data_out(self):
+        private = (
+            "setup/src-tauri/.cargo/config.toml",
+            "tests/profile/state.json",
+            "tests/profile/secrets/account.bin",
+            "tests/profile/refresh-token.dpapi",
+            "src/.mcp.json",
+            "src/.claude/settings.local.json",
+            "src/AGENTS.md",
+            "scripts/.env.local",
+        )
+        # Git ignores this one, so only the list of known files keeps it out.
+        ignored = "tests/ignored-profile/notes.txt"
+        created = []
+
+        def git(*arguments):
+            subprocess.run(["git", *arguments], cwd=self.extracted, check=True, capture_output=True)
+
+        try:
+            for relative in (*private, ignored):
+                path = self.extracted / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b"synthetic local data")
+                created.append(path)
+            selected = {path.as_posix() for path in self.package.source_files()}
+            self.assertIn(ignored, selected, "an extracted archive has no Git to ask")
+            for relative in private:
+                with self.subTest(path=relative):
+                    self.assertNotIn(relative, selected)
+
+            git("init", "--quiet")
+            (self.extracted / ".git/info").mkdir(exist_ok=True)
+            (self.extracted / ".git/info/exclude").write_text("tests/ignored-profile/\n", encoding="utf-8")
+            selected = {path.as_posix() for path in self.package.source_files()}
+            self.assertNotIn(ignored, selected)
+            self.assertIn("setup/src-tauri/src/lib.rs", selected)
+        finally:
+            for path in created:
+                path.unlink(missing_ok=True)
+
+            def writable(function, path, _error):
+                Path(path).chmod(0o700)
+                function(path)
+
+            if (self.extracted / ".git").exists():
+                shutil.rmtree(self.extracted / ".git", onerror=writable)
 
     def test_packager_keeps_proprietary_skin_asset_exclusion(self):
         relative = Path("public/assets/skins/source-package-test-fixture.png")

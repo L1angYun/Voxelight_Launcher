@@ -1,10 +1,10 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { createReadStream, lstatSync, readFileSync, readdirSync, readlinkSync } from "node:fs";
-import { basename, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
+import { lstatSync, readFileSync, readdirSync, readlinkSync } from "node:fs";
+import { dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const MAX_TEXT_BYTES = 2 * 1024 * 1024;
+const MAX_MANIFEST_BYTES = 2 * 1024 * 1024;
 const CONFIG_PATHS = new Set([".cargo/config.toml", "src-tauri/.cargo/config.toml"]);
 const ARCHIVE_MANIFEST = "SOURCE_MANIFEST.json";
 const ARCHIVE_REQUIRED = ["package.json", "package-lock.json", "src-tauri/Cargo.toml", "src-tauri/Cargo.lock", "scripts/check-public-secrets.mjs"];
@@ -56,10 +56,14 @@ function git(root, args, { input, maxBuffer = 32 * 1024 * 1024, missing = false 
   return result.stdout;
 }
 
-function textCandidate(path, size) {
-  return size <= MAX_TEXT_BYTES
-    && !["package-lock.json", "Cargo.lock"].includes(basename(path))
-    && !BINARY_EXTENSIONS.has(extname(path).toLowerCase());
+/**
+ * Every file is searched, not only text: a key can sit in image metadata. The
+ * secrets are ASCII, so dropping NUL bytes also reads them out of UTF-16, and
+ * bytes that are not UTF-8 cannot hide the ones around them. A value that the
+ * source splits or encodes on purpose is beyond this check.
+ */
+function readable(buffer) {
+  return (buffer.includes(0) ? Buffer.from(buffer.toString("latin1").replaceAll("\0", ""), "latin1") : buffer).toString("utf8");
 }
 
 function workingDocument(root, path, privateMode) {
@@ -76,7 +80,6 @@ function workingDocument(root, path, privateMode) {
       }
     }
     const stat = lstatSync(target);
-    if (!privateMode && !textCandidate(path, stat.size)) return null;
     if (stat.isSymbolicLink()) {
       if (privateMode && CONFIG_PATHS.has(path)) {
         diagnostic(path, 1, "VOXELIGHT_MS_CLIENT_ID");
@@ -100,18 +103,27 @@ function indexDocuments(root, entries, privateMode) {
       diagnostic(entry.path, 1, "VOXELIGHT_MS_CLIENT_ID");
       continue;
     }
-    if (entry.mode === "160000" || (!privateMode && !textCandidate(entry.path, 0))) continue;
+    if (entry.mode === "160000") continue;
     if (!objects.has(entry.oid)) objects.set(entry.oid, []);
     objects.get(entry.oid).push(entry.path);
   }
-  if (objects.size === 0) return [];
-  const metadata = git(root, ["cat-file", "--batch-check"], { input: `${[...objects.keys()].join("\n")}\n` }).toString("utf8");
+  const documents = [];
+  for (const { oid, buffer } of blobs(root, [...objects.keys()], ".git/index")) {
+    for (const path of objects.get(oid)) documents.push({ path, buffer });
+  }
+  return documents;
+}
+
+/** Yields the content of every blob in `oids`; other object types only when `mixed`. */
+function* blobs(root, oids, where, { mixed = false } = {}) {
+  if (oids.length === 0) return;
+  const metadata = git(root, ["cat-file", "--batch-check"], { input: `${oids.join("\n")}\n` }).toString("utf8");
   const selected = metadata.trim().split("\n").map(line => {
     const [oid, type, bytes] = line.trim().split(" ");
-    if (type !== "blob" || !/^\d+$/.test(bytes)) fail(".git/index", "git-object");
+    if (mixed && (type === "tree" || type === "commit" || type === "tag")) return null;
+    if (type !== "blob" || !/^\d+$/.test(bytes)) fail(where, "git-object");
     return { oid, size: Number(bytes) };
-  }).filter(object => privateMode || object.size <= MAX_TEXT_BYTES);
-  const documents = [];
+  }).filter(Boolean);
   // Bound each batch rather than spawning one Git process for every file.
   for (let offset = 0; offset < selected.length;) {
     const batch = [];
@@ -128,16 +140,15 @@ function indexDocuments(root, entries, privateMode) {
     let cursor = 0;
     for (const object of batch) {
       const end = content.indexOf(10, cursor);
-      if (end < cursor) fail(".git/index", "git-object");
+      if (end < cursor) fail(where, "git-object");
       const header = content.subarray(cursor, end).toString("ascii");
-      if (header !== `${object.oid} blob ${object.size}`) fail(".git/index", "git-object");
+      if (header !== `${object.oid} blob ${object.size}`) fail(where, "git-object");
       const buffer = content.subarray(end + 1, end + 1 + object.size);
-      if (buffer.length !== object.size) fail(".git/index", "git-object");
-      for (const path of objects.get(object.oid)) documents.push({ path, buffer });
+      if (buffer.length !== object.size) fail(where, "git-object");
+      yield { oid: object.oid, buffer };
       cursor = end + object.size + 2;
     }
   }
-  return documents;
 }
 
 function clientValues(text) {
@@ -300,13 +311,12 @@ function lineAt(text, index) {
   return text.slice(0, index).split("\n").length;
 }
 
+/** Cargo reads a config from every folder above the crate, so `.cargo` counts at any depth. */
 function cargoPath(path) {
-  return /^(?:src-tauri\/)?\.cargo(?:\/|$)/i.test(path);
+  return /(?:^|\/)\.cargo(?:\/|$)/i.test(path);
 }
 
-function inspectPublicText(path, buffer) {
-  if (!textCandidate(path, buffer.length) || buffer.includes(0)) return;
-  const text = buffer.toString("utf8");
+function inspectSecrets(path, text) {
   for (const match of clientValues(text)) {
     if (!/^([0-9a-f])\1{31}$/i.test(match.value.replaceAll("-", ""))) {
       diagnostic(path, lineAt(text, match.index), match.key);
@@ -318,13 +328,31 @@ function inspectPublicText(path, buffer) {
       diagnostic(path, lineAt(text, match.index), "VOXELIGHT_CF_API_KEY");
     }
   }
-  inspectLocalPaths(path, text);
+}
+
+/** The configured values themselves, wherever and however they are written. */
+function inspectExact(path, text, privateValues) {
+  for (const [target, exact] of privateValues) {
+    const haystack = target.ignoreCase ? text.toLowerCase() : text;
+    for (const value of exact) {
+      const index = haystack.indexOf(value);
+      if (index >= 0) diagnostic(path, lineAt(text, index), target.key);
+    }
+  }
+}
+
+function inspectPublicText(path, buffer) {
+  const text = readable(buffer);
+  inspectSecrets(path, text);
+  if (!BINARY_EXTENSIONS.has(extname(path).toLowerCase())) inspectLocalPaths(path, text);
 }
 
 // Local agent workspaces and instruction files, and development-process
 // records, never belong in the repository, now or in history.
 const AGENT_PATH = /^(?:\.claude|\.codex|\.superpowers|\.cursor|\.playwright-mcp)(?:\/|$)|^\.mcp\.json$|(?:^|\/)(?:CLAUDE|AGENTS)\.md$/i;
 const PROCESS_PATH = /^docs\/(?:superpowers|reports)(?:\/|$)/i;
+// A launcher data folder: its state, and the credentials it keeps encrypted.
+const ACCOUNT_PATH = /(?:^|\/)(?:secrets\/|state\.json$)|\.dpapi$/i;
 const HISTORY_PATHSPECS = [
   ":(top,icase).claude", ":(top,icase).codex", ":(top,icase).superpowers", ":(top,icase).cursor",
   ":(top,icase).playwright-mcp", ":(top,icase).mcp.json", ":(top,icase,glob)**/CLAUDE.md",
@@ -341,13 +369,14 @@ const TOOL_NAMES = /\b(?:Claude|Codex|DeepSeek|Gemini|Copilot|ChatGPT)\b|\bgpt-\
 function inspectPaths(path) {
   if (AGENT_PATH.test(path)) diagnostic(path, 1, "agent-path");
   if (PROCESS_PATH.test(path)) diagnostic(path, 1, "process-path");
+  if (ACCOUNT_PATH.test(path)) diagnostic(path, 1, "account-path");
   const parts = path.split("/");
   const hidden = parts.some((part, index) => part.startsWith(".") && !(index === 0 && part === ".github") && !(index === parts.length - 1 && DOTFILES.has(part)));
   if (hidden && !cargoPath(path) && !AGENT_PATH.test(path)) diagnostic(path, 1, "dot-path");
   if (MEDIA_EXTENSIONS.has(extname(path).toLowerCase()) && !MEDIA_FOLDERS.some(folder => path.startsWith(folder))) diagnostic(path, 1, "media-path");
 }
 
-function inspectHistory(root) {
+function inspectHistory(root, privateMode, privateValues) {
   const names = git(root, ["log", "--all", "--full-history", "--root", "--no-renames", "-m", "--format=", "--name-only", "-z", "--", ...HISTORY_PATHSPECS]);
   for (const path of names.toString("utf8").split("\0")) {
     const name = path.replace(/^\n+/, "");
@@ -369,13 +398,30 @@ function inspectHistory(root) {
       }
     }
   }
-  const messages = git(root, ["log", "--all", "--format=%x00%H%n%B"]).toString("utf8");
+  // The same holds for a secret. Reading each object once covers every version
+  // of every file, merge resolutions and removed files included.
+  const objects = new Map();
+  for (const line of git(root, ["rev-list", "--all", "--objects"]).toString("utf8").split("\n")) {
+    const space = line.indexOf(" ");
+    if (space > 0 && line.length > space + 1) objects.set(line.slice(0, space), line.slice(space + 1));
+  }
+  for (const { oid, buffer } of blobs(root, [...objects.keys()], ".git/objects", { mixed: true })) {
+    const path = objects.get(oid);
+    if (privateMode && CONFIG_PATHS.has(path)) continue;
+    const text = readable(buffer), where = `${path}@${oid.slice(0, 12)}`;
+    inspectSecrets(where, text);
+    inspectExact(where, text, privateValues);
+  }
+  const messages = git(root, ["log", "--all", "--format=%x00commit %H%n%B"]).toString("utf8")
+    + git(root, ["for-each-ref", "--format=%00tag %(refname:short)%0a%(contents)", "refs/tags"]).toString("utf8");
   for (const entry of messages.split("\0").filter(Boolean)) {
-    const commit = entry.slice(0, entry.indexOf("\n")).trim().slice(0, 12);
+    const name = entry.slice(0, entry.indexOf("\n")).trim().replace(/^(commit [0-9a-f]{12}).*/, "$1");
     const body = entry.slice(entry.indexOf("\n") + 1);
     for (const index of [...localPathsIn(body), ...[...body.matchAll(TOOL_NAMES)].map(match => match.index)]) {
-      diagnostic(`commit ${commit}`, lineAt(body, index), "commit-message");
+      diagnostic(name, lineAt(body, index), "commit-message");
     }
+    inspectSecrets(name, body);
+    inspectExact(name, body, privateValues);
   }
 }
 // A real user profile or this workspace in text. Test fixtures use the
@@ -417,7 +463,7 @@ function archiveObject(root, path, key) {
 
 // Validate only the extracted tree. SHA-256 establishes consistency with its
 // manifest; it does not authenticate the origin of the archive.
-async function inspectArchive(root) {
+function inspectArchive(root) {
   const rootStat = lstatSync(root, { throwIfNoEntry: false });
   if (!rootStat?.isDirectory() || rootStat.isSymbolicLink()) fail(".", "archive-root");
   for (let dir = root;; dir = dirname(dir)) {
@@ -425,7 +471,7 @@ async function inspectArchive(root) {
     if (dirname(dir) === dir) break;
   }
   const { target: manifestFile, stat: manifestStat } = archiveObject(root, ARCHIVE_MANIFEST, "archive-manifest");
-  if (!manifestStat.isFile() || manifestStat.size > MAX_TEXT_BYTES) fail(ARCHIVE_MANIFEST, "archive-manifest");
+  if (!manifestStat.isFile() || manifestStat.size > MAX_MANIFEST_BYTES) fail(ARCHIVE_MANIFEST, "archive-manifest");
   let manifest;
   try { manifest = JSON.parse(readFileSync(manifestFile, "utf8")); }
   catch { fail(ARCHIVE_MANIFEST, "archive-manifest"); }
@@ -465,24 +511,18 @@ async function inspectArchive(root) {
 
       const { bytes, sha256 } = entries.get(path);
       seen.add(path);
+      inspectPaths(path);
       if (stat.size !== bytes) { diagnostic(path, 1, "archive-hash"); continue; }
-      const hash = createHash("sha256");
-      let buffer;
-      if (textCandidate(path, bytes)) {
-        buffer = readFileSync(target);
-        hash.update(buffer);
-      } else {
-        for await (const chunk of createReadStream(target)) hash.update(chunk);
-      }
-      if (hash.digest("hex") !== sha256) { diagnostic(path, 1, "archive-hash"); continue; }
+      const buffer = readFileSync(target);
+      if (createHash("sha256").update(buffer).digest("hex") !== sha256) { diagnostic(path, 1, "archive-hash"); continue; }
       if (path === "package.json") {
         let metadata;
-        try { metadata = JSON.parse(buffer?.toString("utf8")); }
+        try { metadata = JSON.parse(buffer.toString("utf8")); }
         catch { fail(path, "archive-package"); }
         if (metadata?.name !== "voxelight-launcher" || metadata.version !== manifest.version || metadata.license !== manifest.license)
           fail(path, "archive-package");
       }
-      if (buffer) inspectPublicText(path, buffer);
+      inspectPublicText(path, buffer);
     }
   }
   for (const path of entries.keys()) {
@@ -515,7 +555,7 @@ function inspect(root) {
     }
     // Full history and merge diffs catch removed configs, side refs, and configs
     // first introduced (or discarded) by a merge resolution.
-    const history = git(root, ["log", "--all", "--full-history", "--root", "--no-renames", "-m", "--format=", "--name-only", "-z", "--", ":(top,icase).cargo", ":(top,icase)src-tauri/.cargo"]);
+    const history = git(root, ["log", "--all", "--full-history", "--root", "--no-renames", "-m", "--format=", "--name-only", "-z", "--", ":(top,icase,glob)**/.cargo", ":(top,icase,glob)**/.cargo/**"]);
     for (const path of history.toString("utf8").split("\0")) {
       const name = path.replace(/^\n+/, "");
       if (cargoPath(name)) diagnostic(name, 1, "cargo-history");
@@ -523,7 +563,6 @@ function inspect(root) {
   }
 
   for (const path of new Set([...paths, ...entries.map(entry => entry.path)])) inspectPaths(path);
-  inspectHistory(root);
 
   const documents = [...paths].map(path => workingDocument(root, path, privateMode)).filter(Boolean);
   const workingConfigs = documents.filter(document => CONFIG_PATHS.has(document.path));
@@ -540,6 +579,14 @@ function inspect(root) {
         for (const { value } of parsed.values) exact.add(target.ignoreCase ? value.toLowerCase() : value);
         if (workingConfigs.includes(document) && parsed.values.length > 0) workingValueFound = true;
       }
+      // The build also takes the value from its environment (docs/development.md).
+      const supplied = process.env[target.key]?.trim();
+      if (supplied) {
+        if (new RegExp(`^(?:${target.pattern})$`, target.ignoreCase ? "i" : "").test(supplied)) {
+          exact.add(target.ignoreCase ? supplied.toLowerCase() : supplied);
+          workingValueFound = true;
+        } else if (target.required) diagnostic("environment", 1, target.key);
+      }
       if (target.required && (!workingValueFound || exact.size === 0)) {
         diagnostic(workingConfigs[0]?.path ?? "src-tauri/.cargo/config.toml", 1, target.key);
       }
@@ -548,18 +595,10 @@ function inspect(root) {
   }
   for (const { path, buffer } of documents) {
     if (privateMode && CONFIG_PATHS.has(path)) continue;
-    if (privateValues.size > 0) {
-      const text = buffer.toString("utf8");
-      for (const [target, exact] of privateValues) {
-        const haystack = target.ignoreCase ? text.toLowerCase() : text;
-        for (const value of exact) {
-          const index = haystack.indexOf(value);
-          if (index >= 0) diagnostic(path, lineAt(text, index), target.key);
-        }
-      }
-    }
+    if (privateValues.size > 0) inspectExact(path, readable(buffer), privateValues);
     inspectPublicText(path, buffer);
   }
+  inspectHistory(root, privateMode, privateValues);
   return privateMode;
 }
 
@@ -572,7 +611,7 @@ try {
   const root = args.length ? resolve(args[1]) : fileURLToPath(new URL("..", import.meta.url));
   if (archiveMode) {
     mode = "archive";
-    await inspectArchive(root);
+    inspectArchive(root);
   } else if (inspect(root)) {
     mode = "private";
   }

@@ -10,7 +10,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { deflateRawSync } from "node:zlib";
 import test from "node:test";
-import { SETUP_BINARY_MARKER, installerName, projectVersion, rawNsisName, tauriOutputName, writeMetadata, writeNew } from "../../scripts/release-metadata.mjs";
+import { SETUP_BINARY_MARKER, installerName, projectVersion, rawNsisName, stageOutput, tauriOutputName, writeMetadata, writeNew } from "../../scripts/release-metadata.mjs";
 import { checkManifest, prepare, sourceName, strictJson } from "../../scripts/prepare-release-assets.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -76,7 +76,18 @@ function zip(entries) {
   return Buffer.concat([...locals, directory, end]);
 }
 
-const SOURCE = zip([["src/", ""], ["README.md", "synthetic source"], ["src/main.rs", "fn main() {}\n".repeat(20), 8]]);
+const PREFIX = `VoxelightLauncher-${VERSION}/`;
+const SOURCE_FILES = [["README.md", "synthetic source"], ["src/main.rs", "fn main() {}\n".repeat(20), 8]];
+const sourceManifest = (files = SOURCE_FILES, version = VERSION) => JSON.stringify({
+  project: "Voxelight Launcher",
+  version,
+  license: "GPL-3.0-only",
+  files: files.map(([path, text]) => ({ path, bytes: Buffer.byteLength(text), sha256: sha256(Buffer.from(text)) })),
+});
+const FOLDER = [`${PREFIX}src/`, ""];
+const prefixed = SOURCE_FILES.map(([name, ...rest]) => [PREFIX + name, ...rest]);
+/** The folder entry comes first, so README.md is the second directory entry. */
+const SOURCE = zip([FOLDER, ...prefixed, [`${PREFIX}SOURCE_MANIFEST.json`, sourceManifest(), 8]]);
 const manifestFor = (bytes = INSTALLER, version = VERSION) => ({
   tag_name: `v${version}`,
   draft: false,
@@ -248,13 +259,15 @@ test("rejects source archives that are not readable ZIP files with data", () => 
     ["only folders and empty files", zip([["src/", ""], ["empty.txt", ""]]), /nonempty file data/],
   ];
   const unsupported = Buffer.from(SOURCE);
-  unsupported.writeUInt16LE(99, 8);
   const directoryStart = SOURCE.readUInt32LE(SOURCE.length - 22 + 16);
-  unsupported.writeUInt16LE(99, directoryStart + 46 + 4 + 10); // second entry (README.md) in the directory
+  const readme = directoryStart + 46 + Buffer.byteLength(FOLDER[0]); // the second directory entry
+  unsupported.writeUInt16LE(99, readme + 10);
   const short = Buffer.from(SOURCE);
-  short.writeUInt32LE(0, directoryStart + 46 + 4 + 20);
+  short.writeUInt32LE(0, readme + 20);
   const truncated = Buffer.from(SOURCE);
-  truncated.writeUInt32LE(0xffff, directoryStart + 46 + 4 + 20);
+  truncated.writeUInt32LE(0xffff, readme + 20);
+  const flipped = Buffer.from(SOURCE);
+  flipped[flipped.indexOf("synthetic source")] ^= 1;
   const corrupt = Buffer.from(SOURCE);
   const deflated = corrupt.indexOf(Buffer.from("src/main.rs")) + "src/main.rs".length;
   corrupt.fill(0xff, deflated, deflated + 6);
@@ -262,12 +275,34 @@ test("rejects source archives that are not readable ZIP files with data", () => 
     ["an unsupported compression method", unsupported, /unsupported compression method/],
     ["a declared length beyond the readable data", short, /declared length/],
     ["an entry past the end of the archive", truncated, /truncated/],
-    ["damaged deflated data", corrupt, /damaged or cannot be read|declared length/],
+    ["damaged deflated data", corrupt, /damaged or cannot be read|declared length|checksum/],
+    ["a member whose bytes no longer match its CRC", flipped, /does not match its checksum/],
     ["a damaged central directory", Buffer.concat([SOURCE.subarray(0, directoryStart), Buffer.alloc(8), SOURCE.subarray(directoryStart + 8)]), /directory is damaged/],
   );
   for (const [what, bytes, pattern] of cases) {
     const f = fixture();
     writeFileSync(f.source, bytes);
+    assert.throws(() => run(f), pattern, what);
+    assert.equal(existsSync(f.out), false, what);
+  }
+});
+
+test("rejects a source archive that cannot prove its version or its contents", () => {
+  const at = (path, text) => [PREFIX + path, text, 8];
+  const manifest = at("SOURCE_MANIFEST.json", sourceManifest());
+  const cases = [
+    ["no manifest", [FOLDER, ...prefixed], /has no VoxelightLauncher-0\.7\.0\/SOURCE_MANIFEST\.json/],
+    ["a manifest outside the archive root", [...prefixed, ["SOURCE_MANIFEST.json", sourceManifest()]], /has no VoxelightLauncher-0\.7\.0\/SOURCE_MANIFEST\.json/],
+    ["a manifest that is not JSON", [...prefixed, at("SOURCE_MANIFEST.json", "{")], /not valid JSON/],
+    ["another version's manifest", [...prefixed, at("SOURCE_MANIFEST.json", sourceManifest(SOURCE_FILES, "0.6.9"))], /\(0\.6\.9\) does not match 0\.7\.0/],
+    ["two manifests", [...prefixed, manifest, manifest], /more than once/],
+    ["a listed file that is missing", [prefixed[0], manifest], /does not hold src\/main\.rs/],
+    ["a listed file with other bytes", [at("README.md", "synthetic Source"), prefixed[1], manifest], /does not hold README\.md/],
+    ["a file the manifest does not list", [...prefixed, at("notes.txt", "extra"), manifest], /does not list VoxelightLauncher-0\.7\.0\/notes\.txt/],
+  ];
+  for (const [what, entries, pattern] of cases) {
+    const f = fixture();
+    writeFileSync(f.source, zip(entries));
     assert.throws(() => run(f), pattern, what);
     assert.equal(existsSync(f.out), false, what);
   }
@@ -535,6 +570,32 @@ test("staged files are created, never written over", () => {
   writeNew(file, Buffer.from("first"));
   assert.throws(() => writeNew(file, Buffer.from("second")), /EEXIST/);
   assert.equal(readFileSync(file, "utf8"), "first");
+});
+
+test("a failed release write removes what it wrote, so the same output directory works again", () => {
+  // writeSync refuses this, as it would on a full disk, after the file exists.
+  const unwritable = { length: 5 };
+  const partial = join(workspace, `partial-${++caseNumber}.bin`);
+  assert.throws(() => writeNew(partial, unwritable));
+  assert.equal(existsSync(partial), false, "the partial file is gone");
+
+  const fails = (out) => assert.throws(() => stageOutput(out, (write) => {
+    write(join(out, "first.bin"), Buffer.from("first"));
+    write(join(out, "second.bin"), unwritable);
+  }));
+  const fresh = join(workspace, `fresh-${++caseNumber}`);
+  fails(fresh);
+  assert.equal(existsSync(fresh), false, "a directory this attempt made is gone");
+  const existing = join(workspace, `existing-${++caseNumber}`);
+  mkdirSync(existing);
+  fails(existing);
+  assert.deepEqual(readdirSync(existing), [], "the owner's directory stays, empty");
+  assert.equal(stageOutput(existing, (write) => {
+    write(join(existing, "first.bin"), Buffer.from("first"));
+    return "done";
+  }), "done");
+  assert.throws(() => stageOutput(existing, () => assert.fail("a used directory is refused first")), /new or empty directory/);
+  assert.deepEqual(readdirSync(existing), ["first.bin"]);
 });
 
 test("the checkout's three version fields agree, so release-metadata can name the build", () => {

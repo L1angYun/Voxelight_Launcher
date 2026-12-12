@@ -43,6 +43,8 @@ function repository(t, { privateMode = false } = {}) {
   // A fixture must never inherit a caller's Git repository or injected config.
   for (const key of Object.keys(env)) {
     if (/^GIT_(?:DIR|WORK_TREE|INDEX_FILE|COMMON_DIR|CONFIG_COUNT|CONFIG_KEY_\d+|CONFIG_VALUE_\d+)$/.test(key)) delete env[key];
+    // Nor the credentials of a build shell.
+    if (/^VOXELIGHT_(?:MS_CLIENT_ID|CF_API_KEY)$/i.test(key)) delete env[key];
   }
   const git = (...args) => {
     const result = spawnSync("git", args, { cwd: root, env, encoding: "utf8" });
@@ -58,8 +60,8 @@ function repository(t, { privateMode = false } = {}) {
     git("add", "-A");
     git("commit", "-qm", "guard fixture");
   };
-  const check = () => {
-    const result = spawnSync(process.execPath, [script, "--root", root], { cwd: root, env, encoding: "utf8" });
+  const check = (extra = {}) => {
+    const result = spawnSync(process.execPath, [script, "--root", root], { cwd: root, env: { ...env, ...extra }, encoding: "utf8" });
     const output = `${result.stdout ?? ""}${result.stderr ?? ""}`;
     assert.equal(uuid.test(output), false, "guard diagnostics must never include a UUID");
     assertNoFixtureValue(output);
@@ -337,13 +339,106 @@ test("only one repeated hex character is exempt and unrelated UUIDs remain allow
   rejected(repo.check());
 });
 
-test("public guard skips lockfiles, binary content, and files above the text size limit", t => {
+test("public guard reads lockfiles, binary content, UTF-16 text and large files too", t => {
+  const utf16 = (text, swap = false) => {
+    const bytes = Buffer.from(`﻿${text}`, "utf16le");
+    return swap ? bytes.swap16() : bytes;
+  };
+  for (const [path, content, location] of [
+    ["package-lock.json", `{"clientId":"${mixed}"}`, "package-lock.json:1:clientId"],
+    ["src-tauri/Cargo.lock", `client_id = "${mixed}"`, "src-tauri/Cargo.lock:1:client_id"],
+    ["public/image.png", Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0xff, 0x00]), Buffer.from(`clientId: "${mixed}"`)]), "public/image.png:1:clientId"],
+    ["large.txt", `${" ".repeat(2 * 1024 * 1024 + 1)}\nclientId: "${mixed}"`, "large.txt:2:clientId"],
+    ["little.ps1", utf16(`# script\r\n$key = '${cfMixed}'\r\n`), `little.ps1:2:${cfKey}`],
+    ["big.ps1", utf16(`# script\r\n$clientId = '${mixed}'\r\n`, true), "big.ps1:2:clientId"],
+    ["paths.txt", utf16(`see ${workspacePath}\n`), "paths.txt:1:local-path"],
+  ]) {
+    const repo = repository(t);
+    repo.write(path, content);
+    rejected(repo.check(), location);
+  }
+});
+
+test("a secret that was committed and then removed still fails the public guard", t => {
+  for (const [path, content, key] of [
+    ["src/config.ts", `// build\nconst clientId = "${mixed}";\n`, "clientId"],
+    ["src/key.ts", `// build\nexport const opaque = "${cfMixed}";\n`, cfKey],
+    ["package-lock.json", `{\n"clientId":"${mixed}"}\n`, "clientId"],
+  ]) {
+    const repo = repository(t);
+    repo.write(path, content);
+    repo.commit();
+    const blob = repo.git("rev-parse", `HEAD:${path}`).slice(0, 12);
+    repo.git("rm", "-q", path);
+    repo.write("clean.txt", "clean\n");
+    repo.commit();
+    rejected(repo.check(), `${path}@${blob}:2:${key}`);
+  }
+  // Taken out of the index and the folder, but still the content of HEAD.
+  const head = repository(t);
+  head.write("src/config.ts", `const clientId = "${mixed}";\n`);
+  head.write("clean.txt", "clean\n");
+  head.commit();
+  head.git("rm", "-q", "src/config.ts");
+  rejected(head.check(), ":1:clientId");
+});
+
+test("commit and tag messages may not carry a secret", t => {
   const repo = repository(t);
-  repo.write("package-lock.json", `{"clientId":"${mixed}"}`);
-  repo.write("src-tauri/Cargo.lock", `client_id = "${mixed}"`);
-  repo.write("image.bin", Buffer.from(`\0clientId: "${mixed}"`));
-  repo.write("large.txt", `${" ".repeat(2 * 1024 * 1024 + 1)}\nclientId: "${mixed}"`);
-  assert.equal(repo.check().status, 0);
+  repo.write("a.txt", "a\n");
+  repo.git("add", "-A");
+  repo.git("commit", "-qm", "build: set the key", "-m", `clientId: ${mixed}`);
+  const commit = repo.git("rev-parse", "HEAD").slice(0, 12);
+  rejected(repo.check(), `commit ${commit}:3:clientId`);
+  const tagged = repository(t);
+  tagged.write("a.txt", "a\n");
+  tagged.commit();
+  tagged.git("tag", "-a", "v1", "-m", `release ${cfMixed}`);
+  rejected(tagged.check(), `tag v1:1:${cfKey}`);
+});
+
+test("launcher data and Cargo configuration are rejected at any depth, in the checkout and in an archive", t => {
+  for (const [path, key] of [
+    ["setup/src-tauri/.cargo/config.toml", "cargo-path"],
+    ["tests/profile/state.json", "account-path"],
+    ["tests/profile/secrets/token.bin", "account-path"],
+    ["tests/profile/account.DPAPI", "account-path"],
+  ]) {
+    const repo = repository(t);
+    repo.write(path, "synthetic\n");
+    repo.git("add", "-f", "-A");
+    rejected(repo.check(), `${path}:1:${key}`);
+    rejected(extractedSource(t, { [path]: "synthetic\n" }).check(), `${path}:1:${key}`);
+  }
+});
+
+test("the archive guard rejects agent, hidden, media and process paths whose hashes match", t => {
+  for (const [path, key] of [
+    ["src/.mcp.json", "dot-path"],
+    ["src/AGENTS.md", "agent-path"],
+    [".claude/settings.json", "agent-path"],
+    ["docs/reports/round.md", "process-path"],
+    ["src/capture.png", "media-path"],
+  ]) rejected(extractedSource(t, { [path]: "synthetic\n" }).check(), `${path}:1:${key}`);
+});
+
+test("private mode accepts the build environment as the source of the client ID", t => {
+  const repo = repository(t, { privateMode: true });
+  repo.write("src/app.ts", "// clean\n");
+  assert.equal(repo.check({ VOXELIGHT_MS_CLIENT_ID: mixed }).status, 0);
+  rejected(repo.check({ VOXELIGHT_MS_CLIENT_ID: "not-an-id" }), "environment:1:VOXELIGHT_MS_CLIENT_ID");
+  repo.write("src/app.ts", `// synthetic\nconst app = "${mixed}";\n`);
+  rejected(repo.check({ VOXELIGHT_MS_CLIENT_ID: mixed }), "src/app.ts:2:VOXELIGHT_MS_CLIENT_ID");
+});
+
+test("private mode finds a configured value that only history still holds", t => {
+  const repo = repository(t, { privateMode: true });
+  repo.write("src-tauri/.cargo/config.toml", `[env]\nVOXELIGHT_MS_CLIENT_ID = "${mixed}"\n`);
+  repo.write("src/app.ts", `const app = "${mixed}";\n`);
+  repo.commit();
+  repo.write("src/app.ts", "// clean\n");
+  repo.commit();
+  rejected(repo.check(), ":1:VOXELIGHT_MS_CLIENT_ID");
 });
 
 test("tracked files remain guarded after matching an ignore rule", t => {

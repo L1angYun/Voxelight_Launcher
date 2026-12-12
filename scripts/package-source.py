@@ -4,6 +4,7 @@ import hashlib
 import json
 import re
 from pathlib import Path, PurePosixPath
+import subprocess
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -39,7 +40,11 @@ SOURCE_DIRECTORIES = (
     "setup",
 )
 TAURI_FILES = ("Cargo.toml", "Cargo.lock", "app.manifest", "build.rs", "tauri.conf.json")
-BLOCKED_PARTS = {".git", ".vs", "node_modules", "target", "dist", "releases", "_backup", "__pycache__"}
+BLOCKED_PARTS = {".git", ".vs", "node_modules", "target", "dist", "releases", "_backup", "__pycache__", "secrets"}
+# The only hidden file that ships. Any other dot name, at any depth, is local
+# configuration: .cargo (may hold the build's keys), .env, .mcp.json, editor and
+# tool folders.
+ALLOWED_DOT_PARTS = {".gitignore"}
 # tauri-build writes capability schemas here on every build; they are outputs.
 GENERATED_DIRECTORIES = (("src-tauri", "gen"), ("setup", "src-tauri", "gen"))
 BLOCKED_FILES = {
@@ -50,6 +55,9 @@ BLOCKED_FILES = {
     "settings.json",
     "accounts.json",
     "instances.json",
+    "state.json",
+    "agents.md",
+    "claude.md",
 }
 # Files whose absence can break the release build, link, or its verification.
 # Directory entries above still select the rest of the application and tests.
@@ -141,14 +149,41 @@ def allowed(path: Path) -> bool:
     lower = parts[-1]
     if any(part in BLOCKED_PARTS for part in parts):
         return False
+    if any(part.startswith(".") and part not in ALLOWED_DOT_PARTS for part in parts):
+        return False
     if any(parts[:len(prefix)] == prefix for prefix in GENERATED_DIRECTORIES):
         return False
     is_locale = parts[:3] == ("src", "i18n", "locales")
-    if (lower in BLOCKED_FILES and not is_locale) or lower.startswith(".env") or path.suffix.lower() in {".log", ".tmp", ".part", ".key", ".pem", ".p12", ".pfx", ".obj"}:
+    if (lower in BLOCKED_FILES and not is_locale) or path.suffix.lower() in {".log", ".tmp", ".part", ".key", ".pem", ".p12", ".pfx", ".obj", ".dpapi"}:
         return False
     if parts[:3] == ("public", "assets", "skins"):
         return False
     return path.is_file() and not path.is_symlink()
+
+
+def git_files():
+    """The files Git tracks or would add, or None outside a checkout of this project.
+
+    An ignored file (a local profile under tests/, a Cargo config) is nobody's
+    source, and the public secrets guard never looks at it, so it must not ship.
+    """
+    def git(*arguments):
+        try:
+            result = subprocess.run(["git", *arguments], cwd=ROOT, capture_output=True)
+        except OSError:
+            return None
+        return result.stdout.decode("utf-8") if result.returncode == 0 else None
+
+    top = git("rev-parse", "--show-toplevel")
+    if top is None or Path(top.strip()).resolve() != ROOT:
+        # An extracted source archive, possibly inside some other checkout.
+        if (ROOT / ".git").exists():
+            raise RuntimeError("This is a Git checkout, but Git cannot list its files")
+        return None
+    listed = git("ls-files", "-co", "--exclude-standard", "-z")
+    if listed is None:
+        raise RuntimeError("Git cannot list the files of this checkout")
+    return {Path(name) for name in listed.split("\0") if name}
 
 
 def source_files():
@@ -175,13 +210,17 @@ def source_files():
     for path in (ROOT / "docs" / "images").rglob("*.png"):
         if allowed(path):
             selected.add(path.relative_to(ROOT))
+    known = git_files()
+    if known is not None:
+        selected &= known
     missing = REQUIRED.difference(path.as_posix() for path in selected)
     if missing:
         raise RuntimeError(f"Required source files are missing: {sorted(missing)}")
     version = json.loads((ROOT / "src-tauri/tauri.conf.json").read_text(encoding="utf-8"))["version"]
     for path in (ROOT / "docs" / "screenshots" / version).rglob("*.png"):
-        if allowed(path):
-            selected.add(path.relative_to(ROOT))
+        relative = path.relative_to(ROOT)
+        if allowed(path) and (known is None or relative in known):
+            selected.add(relative)
     return sorted(selected, key=lambda path: path.as_posix())
 
 

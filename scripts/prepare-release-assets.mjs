@@ -4,11 +4,12 @@
 //
 // Inputs: the installer written by scripts/release-metadata.mjs (with the
 // update.json beside it) and the source ZIP from `npm run source:package`.
-// It checks that update.json describes exactly that installer, that every
-// source ZIP entry can be read back at its declared length, and that the output
-// is a new or empty directory apart from the inputs. Then it copies the three
-// reviewed files without replacing anything, writes SHA256SUMS.txt (LF) and
-// confirms that exactly those four files were staged.
+// It checks that update.json describes exactly that installer, that the source
+// ZIP holds this version's SOURCE_MANIFEST.json and exactly the files it lists
+// (length, CRC and SHA-256), and that the output is a new or empty directory
+// apart from the inputs. Then it copies the three reviewed files without
+// replacing anything, writes SHA256SUMS.txt (LF) and confirms that exactly those
+// four files were staged. A failed attempt removes whatever it wrote.
 //
 // Upload identical files to the GitHub and Gitee release of the same tag: the
 // installer, the source ZIP and SHA256SUMS.txt first, update.json last.
@@ -16,12 +17,12 @@
 // Usage: node scripts/prepare-release-assets.mjs --version <x.y.z>
 //          --installer <dir>/VoxelightLauncher-<x.y.z>-x64-setup.exe
 //          --source <source zip> --out <new or empty directory>
-import { lstatSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { inflateRawSync } from "node:zlib";
+import { crc32, inflateRawSync } from "node:zlib";
 import { createHash } from "node:crypto";
-import { assertEmptyOutput, assertNoLinks, installerName, MAX_INSTALLER_BYTES, PRERELEASE, STABLE, writeNew } from "./release-metadata.mjs";
+import { assertEmptyOutput, assertNoLinks, installerName, MAX_INSTALLER_BYTES, PRERELEASE, STABLE, stageOutput } from "./release-metadata.mjs";
 
 export const MAX_MANIFEST_BYTES = 64 * 1024;
 export const MAX_SOURCE_BYTES = 512 * 1024 * 1024;
@@ -131,7 +132,35 @@ export function checkManifest(manifest, version, installer, { prerelease = false
   }
 }
 
-/** Every file entry of the ZIP must read back (stored or deflated) at its declared length. */
+/** The archive's manifest must name `version` and list exactly the files it holds. */
+function checkSourceManifest(files, version) {
+  const prefix = `VoxelightLauncher-${version}/`;
+  const name = `${prefix}SOURCE_MANIFEST.json`;
+  const content = files.get(name);
+  if (!content) throw new Error(`The source archive has no ${name}; build it with npm run source:package.`);
+  let manifest;
+  try {
+    manifest = JSON.parse(content.toString("utf8"));
+  } catch {
+    throw new Error("The source archive manifest is not valid JSON.");
+  }
+  if (manifest?.version !== version) {
+    throw new Error(`The source archive manifest version (${manifest?.version ?? "missing"}) does not match ${version}.`);
+  }
+  const listed = new Set([name]);
+  for (const entry of Array.isArray(manifest.files) ? manifest.files : []) {
+    const file = files.get(`${prefix}${entry?.path}`);
+    if (!file || file.length !== entry.bytes || sha256(file) !== entry.sha256) {
+      throw new Error(`The source archive does not hold ${entry?.path} as its manifest lists it.`);
+    }
+    listed.add(`${prefix}${entry.path}`);
+  }
+  for (const file of files.keys()) {
+    if (!listed.has(file)) throw new Error(`The source archive manifest does not list ${file}.`);
+  }
+}
+
+/** Every file entry must read back (stored or deflated) at its declared length and CRC, as the manifest lists it. */
 export function checkZip(data, expectedVersion) {
   try {
     let end = -1;
@@ -145,10 +174,11 @@ export function checkZip(data, expectedVersion) {
     const count = data.readUInt16LE(end + 10);
     let offset = data.readUInt32LE(end + 16);
     if (count === 0xffff || offset === 0xffffffff) throw new Error("ZIP64 source archives are not supported.");
-    let withData = false;
+    const files = new Map();
     for (let n = 0; n < count; n++) {
       if (data.readUInt32LE(offset) !== 0x02014b50) throw new Error("The source archive directory is damaged.");
       const method = data.readUInt16LE(offset + 10);
+      const checksum = data.readUInt32LE(offset + 16);
       const compressed = data.readUInt32LE(offset + 20);
       const size = data.readUInt32LE(offset + 24);
       const nameLength = data.readUInt16LE(offset + 28);
@@ -168,15 +198,14 @@ export function checkZip(data, expectedVersion) {
       else if (method === 8) content = inflateRawSync(raw, { maxOutputLength: size + 1 });
       else throw new Error(`The source archive entry ${name} uses an unsupported compression method.`);
       if (content.length !== size) throw new Error(`The source archive entry ${name} does not match its declared length.`);
-      if (expectedVersion && (name === "SOURCE_MANIFEST.json" || name.endsWith("/SOURCE_MANIFEST.json"))) {
-        const parsed = JSON.parse(content.toString("utf8"));
-        if (parsed?.version !== expectedVersion) {
-          throw new Error(`The source archive manifest version (${parsed?.version ?? "missing"}) does not match ${expectedVersion}.`);
-        }
-      }
-      if (size > 0) withData = true;
+      if (crc32(content) !== checksum) throw new Error(`The source archive entry ${name} does not match its checksum.`);
+      if (files.has(name)) throw new Error(`The source archive holds ${name} more than once.`);
+      files.set(name, content);
     }
-    if (!withData) throw new Error("The source archive must hold nonempty file data.");
+    if (![...files.values()].some((content) => content.length > 0)) {
+      throw new Error("The source archive must hold nonempty file data.");
+    }
+    checkSourceManifest(files, expectedVersion);
   } catch (error) {
     if (error instanceof RangeError || error?.code?.startsWith?.("Z_") || error?.code === "ERR_BUFFER_TOO_LARGE") {
       throw new Error("The source archive is damaged or cannot be read.");
@@ -237,31 +266,32 @@ export function prepare({ version, installer, source, out, prerelease = false })
   checkManifest(strictJson(manifestFile.bytes), version, installerFile, { prerelease });
   checkZip(sourceFile.bytes, version);
 
-  assertEmptyOutput(output);
-  mkdirSync(output, { recursive: true });
-  const files = [];
-  for (const input of inputs) {
-    const destination = path.join(output, input.name);
-    writeNew(destination, input.bytes);
-    files.push({ name: input.name, path: destination, size: input.size, sha256: input.sha256 });
-  }
-  const sums = Buffer.from(files.map((file) => `${file.sha256}  ${file.name}\n`).join(""), "utf8");
-  const sumsPath = path.join(output, "SHA256SUMS.txt");
-  writeNew(sumsPath, sums);
-  files.push({ name: "SHA256SUMS.txt", path: sumsPath, size: sums.length, sha256: sha256(sums) });
-
-  assertNoLinks(output);
-  const staged = readdirSync(output).sort();
-  if (staged.join("\n") !== files.map((file) => file.name).sort().join("\n")) {
-    throw new Error("Release output contains unexpected files.");
-  }
-  for (const file of files) {
-    const entry = lstatSync(file.path);
-    const bytes = entry.isFile() && !entry.isSymbolicLink() ? readFileSync(file.path) : null;
-    if (!bytes || bytes.length !== file.size || sha256(bytes) !== file.sha256) {
-      throw new Error(`Staged file does not match its reviewed input: ${file.name}`);
+  const files = stageOutput(output, (write) => {
+    const written = [];
+    for (const input of inputs) {
+      const destination = path.join(output, input.name);
+      write(destination, input.bytes);
+      written.push({ name: input.name, path: destination, size: input.size, sha256: input.sha256 });
     }
-  }
+    const sums = Buffer.from(written.map((file) => `${file.sha256}  ${file.name}\n`).join(""), "utf8");
+    const sumsPath = path.join(output, "SHA256SUMS.txt");
+    write(sumsPath, sums);
+    written.push({ name: "SHA256SUMS.txt", path: sumsPath, size: sums.length, sha256: sha256(sums) });
+
+    assertNoLinks(output);
+    const staged = readdirSync(output).sort();
+    if (staged.join("\n") !== written.map((file) => file.name).sort().join("\n")) {
+      throw new Error("Release output contains unexpected files.");
+    }
+    for (const file of written) {
+      const entry = lstatSync(file.path);
+      const bytes = entry.isFile() && !entry.isSymbolicLink() ? readFileSync(file.path) : null;
+      if (!bytes || bytes.length !== file.size || sha256(bytes) !== file.sha256) {
+        throw new Error(`Staged file does not match its reviewed input: ${file.name}`);
+      }
+    }
+    return written;
+  });
   return {
     version,
     output,

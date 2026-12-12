@@ -9,7 +9,7 @@
 //
 // Usage: node scripts/release-metadata.mjs --installer "<final VoxelightLauncher-<x.y.z>-x64-setup.exe>" --out <new or empty directory>
 import { createHash } from "node:crypto";
-import { closeSync, constants, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, statSync, writeSync } from "node:fs";
+import { closeSync, constants, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, rmdirSync, rmSync, statSync, writeSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -99,14 +99,48 @@ export function assertEmptyOutput(out) {
 
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
-/** Creates `file` and writes all of `bytes`; never replaces an existing file. */
+/**
+ * Creates `file` and writes all of `bytes`; never replaces an existing file.
+ * A write that fails partway (a full disk) removes the partial file.
+ */
 export function writeNew(file, bytes) {
   assertNoLinks(file);
   const handle = openSync(file, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL);
+  let complete = false;
   try {
     for (let written = 0; written < bytes.length;) written += writeSync(handle, bytes, written);
+    complete = true;
   } finally {
     closeSync(handle);
+    if (!complete) rmSync(file, { force: true });
+  }
+}
+
+/**
+ * Runs `build(write)` on a new or empty output directory. When it throws, every
+ * file it wrote is removed again, and so is the directory if this call made it:
+ * a failed attempt must not leave a partial release that blocks the retry.
+ */
+export function stageOutput(out, build) {
+  assertEmptyOutput(out);
+  const made = !existsSync(out);
+  mkdirSync(out, { recursive: true });
+  const created = [];
+  try {
+    return build((file, bytes) => {
+      writeNew(file, bytes);
+      created.push(file);
+    });
+  } catch (error) {
+    for (const file of created) rmSync(file, { force: true });
+    if (made) {
+      try {
+        rmdirSync(out);
+      } catch {
+        // Something else put a file there; leave it.
+      }
+    }
+    throw error;
   }
 }
 
@@ -142,23 +176,23 @@ export function writeMetadata({ root, installer, out, prerelease = false }) {
   }
   const digest = sha256(bytes);
 
-  assertEmptyOutput(output);
-  mkdirSync(output, { recursive: true });
-  const target = path.join(output, installerName(version));
-  writeNew(target, bytes);
   const manifest = {
     tag_name: `v${version}`,
     draft: false,
     prerelease: isPrerelease,
     assets: [{ name: installerName(version), size: bytes.length, digest: `sha256:${digest}` }],
   };
-  const manifestPath = path.join(output, "update.json");
-  writeNew(manifestPath, Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`, "utf8"));
-  const copied = readFileSync(target);
-  if (copied.length !== bytes.length || sha256(copied) !== digest) {
-    throw new Error("The copied installer does not match the selected file.");
-  }
-  return { version, installer: target, manifest: manifestPath, size: bytes.length, sha256: digest };
+  return stageOutput(output, (write) => {
+    const target = path.join(output, installerName(version));
+    const manifestPath = path.join(output, "update.json");
+    write(target, bytes);
+    write(manifestPath, Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`, "utf8"));
+    const copied = readFileSync(target);
+    if (copied.length !== bytes.length || sha256(copied) !== digest) {
+      throw new Error("The copied installer does not match the selected file.");
+    }
+    return { version, installer: target, manifest: manifestPath, size: bytes.length, sha256: digest };
+  });
 }
 
 function argument(name) {

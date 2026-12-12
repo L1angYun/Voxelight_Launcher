@@ -5,6 +5,7 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { crc32 } from "node:zlib";
 import { checkVersions, isPrereleaseVersion, setVersions, validateSemver } from "../../scripts/version.mjs";
 import { writeMetadata } from "../../scripts/release-metadata.mjs";
 import { prepare } from "../../scripts/prepare-release-assets.mjs";
@@ -123,17 +124,19 @@ test("release-metadata and prepare-release-assets support explicit --prerelease 
     assert.equal(manifest.prerelease, true);
     assert.equal(manifest.draft, false);
 
-    // Minimal valid single-file stored ZIP for source staging check.
-    const name = Buffer.from("README.md");
-    const body = Buffer.from("voxelight");
+    // Minimal valid single-file stored ZIP for source staging check: a manifest that lists nothing else.
+    const name = Buffer.from("VoxelightLauncher-0.7.0-beta.1/SOURCE_MANIFEST.json");
+    const body = Buffer.from(JSON.stringify({ project: "Voxelight Launcher", version: "0.7.0-beta.1", files: [] }));
     const localHeader = Buffer.alloc(30 + name.length);
     localHeader.writeUInt32LE(0x04034b50, 0);
+    localHeader.writeUInt32LE(crc32(body), 14);
     localHeader.writeUInt32LE(body.length, 18);
     localHeader.writeUInt32LE(body.length, 22);
     localHeader.writeUInt16LE(name.length, 26);
     name.copy(localHeader, 30);
     const central = Buffer.alloc(46 + name.length);
     central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt32LE(crc32(body), 16);
     central.writeUInt32LE(body.length, 20);
     central.writeUInt32LE(body.length, 24);
     central.writeUInt16LE(name.length, 28);
