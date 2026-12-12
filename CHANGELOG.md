@@ -9,6 +9,65 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.7.0-rc.2] - 2026-12-12
+
+A full review of the code and the interface went into this build. It only fixes and polishes.
+
+### Changed
+- **Deeper glass in the light theme.** Light glass has real shading, a darker edge and a contact shadow, so it stands out on a light world.
+- **Content panels are frosted glass.** Library, Discover, Multiplayer and Settings panels blur the world behind them into smooth light. Lite, reduced transparency and high contrast keep solid panels.
+- **Held controls sway smoothly** instead of twitching, and bend less the smaller they are.
+- The Home pose is chosen from a small switch that no longer covers the character.
+- Arrows on lists and menus point where their panel opens. Scrollbars no longer show the system's arrow buttons.
+- **Hide works for every instance.** Anything you hide can be shown again from **Hidden**; removing an instance stays a separate, confirmed action on its page.
+- **Closing the launcher while one of its servers runs** asks first, then saves the world and stops the server.
+
+### Fixed
+
+**Your data**
+- A backup restore or modpack update that was cut off no longer makes an instance disappear. The Library names it and recovers it.
+- A game folder on a drive that is offline keeps its instances and their settings.
+- A failed loader change keeps its backup and puts the old version back. Copying, converting and updating no longer remove files of yours that look like the launcher's own.
+- Removing a game folder, hiding or recycling several instances, and turning several mods on or off report exactly what was done when one of them fails.
+- Unsaved instance, server and settings edits survive a refresh, and the launcher asks before it drops them.
+- Importing mods, worlds or datapacks leaves no half-written file behind, and mixed drops sort each file into its place.
+
+**Accounts and privacy**
+- **Your Lumen key only goes to the address you entered it for.** A key saved by an earlier version waits for your confirmation. Changing the service starts a new conversation.
+- Cancelling a sign-in, removing an account or resetting the launcher also stops a sign-in that is still on its way.
+- A failed reset gives back the saved keys, and a failed settings save keeps the proxy password in use.
+- Game logs hide more kinds of tokens when you copy them.
+
+**Downloads and launching**
+- Cancelling works at once while the launcher looks up files, waits for a speed limit or installs a loader. A failed installation puts the previous files back.
+- The launcher waits as long as a busy server asks, and tries another source meanwhile.
+- A retried modpack goes into the folder it was meant for, and shows up in the Library when it is done.
+- Downloads says why a task failed, and the end of a download is announced on every page.
+- Crash reports, logs and playtime belong to the game that ran, not to the instance that is selected. A game that is still running after a restart is recognised.
+- Java is checked in full before it replaces an installed one, and a version that builds on another uses the newest Java either of them needs.
+
+**Updates and installation**
+- The Stable channel says when no stable version exists yet instead of reporting an error.
+- Switching the channel or the source discards an update that was downloaded for the old one. Cancel also works while the launcher prepares the download.
+- The installer never closes a running launcher without asking, and a failed update leaves the old launcher in place.
+- A quoted line in the release notes can no longer freeze the launcher.
+
+**Servers and multiplayer**
+- A server start that you cancel stays cancelled, and **Force stop** works while a normal stop is waiting.
+- A server left over from an earlier session is shown with its process number instead of as stopped.
+- Editing a saved server can no longer overwrite another one, and IPv6 addresses such as `[::1]` can be joined.
+- The network check finishes on time and counts the servers it really asked.
+
+**Interface and accessibility**
+- The command palette shows its matches again while you type.
+- Your face stays in the top bar with reduced motion and in high contrast.
+- The library list shows loader names in full and says what is wrong with an instance. Cut-off texts in the create dialog, Accounts and Settings are complete.
+- A notification no longer covers the instances on Home, and stays while you point at it or use it.
+- When a search fails, Discover keeps its filters on screen.
+- No dots behind text on computers without WebGL2 or in the launch button.
+- The keyboard reaches every control, stays inside open dialogs and the first-run setup, and follows what is on screen. Typing with an input method no longer sends unfinished text.
+- A field that is not valid yet no longer blocks or joins the saving of other settings.
+
 ## [0.7.0-rc.1] - 2026-12-11
 
 The first release candidate. Features are frozen from here; the next builds fix and polish.
