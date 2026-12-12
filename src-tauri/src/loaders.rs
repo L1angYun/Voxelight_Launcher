@@ -286,8 +286,9 @@ fn order_loader_versions(loader: &str, result: &mut Vec<LoaderVersion>) {
 pub(crate) const LOADER_BUILD_UNSUPPORTED: &str = "启动器无法安装此 Forge 版本，请选择其他版本";
 
 /// Whether the launcher installs Forge for a game version. 1.7.10 is the
-/// oldest one whose installer was tried. There are installers for 1.5.2 to
-/// 1.7.2 as well, but not for older versions.
+/// oldest one that was installed and started. Installers for 1.5.2 and 1.6.4
+/// name the loader's jar differently, and 1.5.2 needs a changed game jar.
+/// Versions before 1.5.2 have no installer.
 fn forge_supported(game_version: &str) -> bool {
     version_numbers(game_version) >= vec![1, 7, 10]
 }
@@ -1223,7 +1224,12 @@ fn old_installer_profile(installer: &Value, game_version: &str, version: &str) -
         return Err("安装器生成了非预期版本 ID".into());
     }
     let libraries = profile["libraries"].as_array_mut().ok_or(OLD_INSTALLER_INVALID)?;
-    libraries.retain(|library| library["clientreq"].as_bool() != Some(false));
+    libraries.retain(|library| {
+        // Early builds list the game's own native libraries again, without a
+        // checksum. The inherited profile brings them with one.
+        let bare_native = library.get("natives").is_some() && library["downloads"].get("classifiers").is_none();
+        library["clientreq"].as_bool() != Some(false) && !bare_native
+    });
     for library in libraries.iter_mut() {
         // The installer itself is checked against the publisher, so a checksum
         // it declares needs no .sha1 file, and some libraries have none. The
@@ -2902,6 +2908,30 @@ mod tests {
         installer["versionInfo"].as_object_mut().unwrap().remove("inheritsFrom");
         let old = old_installer_profile(&installer, "1.8.9", OLD_FORGE).unwrap();
         assert_eq!(old.profile["inheritsFrom"], "1.8.9");
+    }
+
+    /// Early builds, such as 1.7.10-10.13.0.1150, copy the whole game profile.
+    /// Their native libraries carry no checksum and have no plain jar, but the
+    /// inherited game profile lists the same ones with theirs.
+    #[test]
+    fn old_installer_leaves_native_files_to_the_game_it_inherits() {
+        let mut installer = old_installer();
+        let version = installer["versionInfo"].as_object_mut().unwrap();
+        version.remove("inheritsFrom");
+        version.remove("jar");
+        let libraries = version["libraries"].as_array_mut().unwrap();
+        libraries.push(json!({"name": "org.lwjgl.lwjgl:lwjgl:2.9.1"}));
+        libraries.push(json!({"name": "org.lwjgl.lwjgl:lwjgl-platform:2.9.1", "extract": {"exclude": ["META-INF/"]},
+            "natives": {"linux": "natives-linux", "windows": "natives-windows", "osx": "natives-osx"}}));
+        libraries.push(json!({"name": "tv.twitch:twitch-external-platform:4.5", "natives": {"windows": "natives-windows-${arch}"},
+            "rules": [{"action": "allow", "os": {"name": "windows"}}]}));
+        let old = old_installer_profile(&installer, "1.8.9", OLD_FORGE).unwrap();
+        assert_eq!(old.profile["inheritsFrom"], "1.8.9");
+        for library in old.profile["libraries"].as_array().unwrap() {
+            assert!(minecraft::native_download(library, Path::new("libraries")).unwrap().is_none(), "{library}");
+        }
+        let last = old.profile["libraries"].as_array().unwrap().last().unwrap();
+        assert_eq!(last["name"], "org.lwjgl.lwjgl:lwjgl:2.9.1", "ordinary libraries stay");
     }
 
     #[test]
