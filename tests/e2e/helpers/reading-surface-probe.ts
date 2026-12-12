@@ -91,6 +91,15 @@ export async function readLargeReadingFills(page: Page) {
     const probe = document.createElement("span"); probe.style.display = "none"; document.body.append(probe);
     const allowed = tokens.map(token => { probe.style.color = `var(${token})`; return { token, rgba: rgba(getComputedStyle(probe).color) }; });
     probe.remove();
+    // Frosted content panels (the default material) fill with the panel colour
+    // at the frost amount; the probe resolves it where the panels live.
+    if (document.documentElement.dataset.panelMaterial === "frosted") {
+      const frost = document.createElement("span"); frost.style.display = "none";
+      (document.querySelector(".vx-app-body") ?? document.body).append(frost);
+      frost.style.color = "color-mix(in oklab, var(--surface-panel) var(--vx-panel-frost), transparent)";
+      allowed.push({ token: "frosted-panel", rgba: rgba(getComputedStyle(frost).color) });
+      frost.remove();
+    }
     const selectors = [".vx-panel", ".vx-card", ".vx-instance-card", ".vx-appearance-preview", ".vx-detail-workspace", ".vx-detail-section",
       ".vx-well", ".vx-library-commandbar", ".vx-server-inventory", ".vx-server-row", ".vx-managed-overview", ".vx-managed-console", ".vx-task-row"];
     const rows = [...document.querySelectorAll<HTMLElement>(selectors.join(","))].filter(element => {

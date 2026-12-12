@@ -79,14 +79,21 @@ async function navigate(page: Page, id: typeof pageIds[number]) {
 // the instance drawer and onboarding cards material owners in the Full tier;
 // Lite, reduced transparency and high contrast keep them opaque ink.
 const frostedOverlayOwners = [".vx-overlay-surface", ".vx-toast", ".vx-detail-drawer", ".vx-tour__card"];
+// The frosted content panels (chosen 2026-12-12) make the content pages'
+// top-level panels and cards material owners in the Full tier, under the same
+// conditions; a surface inside one stays solid.
+const frostedPanelOwners = [".vx-rail", ".vx-panel", ".vx-card", ".vx-instance-card", ".vx-running-strip",
+  ".vx-discover-bound", ".vx-server-inventory", ".vx-network-empty", ".vx-empty--panel"];
 
 async function materialMatrix(page: Page) {
-  return page.evaluate(({ baseOwners, frostedOwners }) => {
+  return page.evaluate(({ baseOwners, frostedOwners, panelOwners }) => {
     const root = document.documentElement.dataset;
-    const frosted = root.overlayMaterial === "frosted" && root.effects === "full" && root.reducedTransparency !== "true"
+    const fullGlass = root.effects === "full" && root.reducedTransparency !== "true"
       && root.highContrast !== "true" && !matchMedia("(prefers-reduced-transparency: reduce)").matches
       && !matchMedia("(forced-colors: active)").matches;
-    const glassOwners = frosted ? [...baseOwners, ...frostedOwners] : baseOwners;
+    const frosted = root.overlayMaterial === "frosted" && fullGlass;
+    const panelsFrosted = root.panelMaterial === "frosted" && fullGlass;
+    const glassOwners = [...baseOwners, ...(frosted ? frostedOwners : []), ...(panelsFrosted ? panelOwners : [])];
     const canvas = document.createElement("canvas"); canvas.width = canvas.height = 1;
     const context = canvas.getContext("2d", { willReadFrequently: true })!;
     const colors = new Map<string, number[]>();
@@ -159,7 +166,7 @@ async function materialMatrix(page: Page) {
     const tokens = ["--surface-panel", "--surface-card", "--surface-overlay", "--surface-sunken"].map(resolveToken);
     return { theme: document.documentElement.dataset.theme, effects: document.documentElement.dataset.effects,
       rows, glassSurfaces, tokens, translucentControlTokens, violations };
-  }, { baseOwners: glassOwners, frostedOwners: frostedOverlayOwners });
+  }, { baseOwners: glassOwners, frostedOwners: frostedOverlayOwners, panelOwners: frostedPanelOwners });
 }
 
 async function sample(page: Page, info: TestInfo, name: string) {

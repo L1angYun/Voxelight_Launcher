@@ -251,7 +251,16 @@ for (const theme of ["dark", "light"] as const) {
     await expect(page.locator(".vx-appearance-preview canvas, .vx-appearance-preview .vx-appearance-placeholder").first()).toBeVisible();
     const preview = await capture("character-preview", ".vx-appearance-preview");
     expect.soft(preview.pixels.surface.medianBrightness - preview.pixels.page.medianBrightness, "preview is brighter than its page").toBeGreaterThan(0);
-    if (theme === "light") {
+    const frosted = await page.evaluate(() => document.documentElement.dataset.panelMaterial === "frosted");
+    if (frosted) {
+      // Frosted panels take their light from the blurred world, so their
+      // brightness order follows the world behind them. What must hold is that
+      // the world's dot pattern never reaches the text: every patch is smooth.
+      for (const surface of [card, panel])
+        expect.soft(surface.pixels.surface.maximum - surface.pixels.surface.minimum, `${surface.name}: smooth frost`).toBeLessThanOrEqual(6);
+      if (theme === "light")
+        expect.soft(panel.pixels.surface.medianBrightness - panel.pixels.page.medianBrightness, "light panel minus page").toBeGreaterThanOrEqual(4);
+    } else if (theme === "light") {
       expect.soft(panel.pixels.surface.medianBrightness - panel.pixels.page.medianBrightness, "light panel minus page").toBeGreaterThanOrEqual(4);
       expect.soft(card.pixels.surface.medianBrightness - panel.pixels.surface.medianBrightness, "light card minus panel").toBeGreaterThanOrEqual(4);
       expect.soft(preview.pixels.surface.medianBrightness - panel.pixels.surface.medianBrightness, "light preview minus panel").toBeGreaterThanOrEqual(4);

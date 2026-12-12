@@ -400,7 +400,8 @@
   --glass-edge: inset 0 1px 0 rgb(255 255 255 / .90);
   --lattice-dot-macro: rgb(36 37 34 / 12%);
 }
-/* Light glass "deep" (data-light-glass, A/B): white glass on the paper world
+/* Light glass "deep" (data-light-glass, the default; "soft" keeps the earlier
+   light glass): white glass on the paper world
    is read by its dark edge, its shading and its contact shadow, not by more
    white. The edge shade and the lower rim deepen, saturation lifts the colour
    behind, and a two-layer shadow lifts each pane off the world. */

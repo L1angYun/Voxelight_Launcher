@@ -1,9 +1,9 @@
 @layer overrides {
-/* Frosted content panels (data-panel-material="frosted", A/B against today's
-   solid panels). The page's top-level surfaces become the same frosted glass
-   as Home: the world blurs behind them into smooth light, so no dot pattern
-   reaches the text, and each keeps a lit rim over a darkened edge. Nested
-   surfaces stay as they are. Only while the glass system runs full glass;
+/* Frosted content panels (data-panel-material="frosted", the default; "solid"
+   keeps the earlier opaque panels). The page's top-level surfaces are the same
+   frosted glass as Home: the world blurs behind them into smooth light, so no dot pattern
+   reaches the text, and each keeps a lit rim over a darkened edge. A surface
+   inside a frosted one stays solid, a card on the glass. Only while the glass system runs full glass;
    lite, reduced transparency and high contrast keep the solid panels. */
 @media (prefers-reduced-transparency: no-preference) and (forced-colors: none) {
   :root[data-panel-material="frosted"][data-effects="full"]:where(:not([data-reduced-transparency="true"], [data-high-contrast="true"])) .vx-glass-provider[data-glass-mode="full"] :is(
@@ -16,15 +16,28 @@
     .vx-server-inventory,
     .vx-network-empty,
     .vx-empty--panel
-  ) {
+  ):not(:is(
+    .vx-rail,
+    .vx-panel,
+    .vx-card,
+    .vx-instance-card,
+    .vx-running-strip,
+    .vx-discover-bound,
+    .vx-server-inventory,
+    .vx-network-empty,
+    .vx-empty--panel
+  ) *) {
     border-color: var(--glass-rim-outer);
     background: var(--glass-sheen), color-mix(in oklab, var(--surface-panel) var(--vx-panel-frost), transparent);
     box-shadow: var(--edge-glass-rim), var(--edge-glass-shade), var(--shadow-1);
     -webkit-backdrop-filter: blur(var(--glass-blur-bar)) saturate(var(--glass-saturate));
     backdrop-filter: blur(var(--glass-blur-bar)) saturate(var(--glass-saturate));
   }
-  /* How much panel colour the frost keeps over the blurred world. */
+  /* How much panel colour the frost keeps over the blurred world. Over a
+     photo the panels keep more: a photo can be far brighter or darker than
+     the world, and 90% holds tertiary text above 4.5:1 on any photo. */
   .vx-glass-provider { --vx-panel-frost: 76%; }
   :root[data-theme="light"] .vx-glass-provider { --vx-panel-frost: 70%; }
+  .vx-app-body:has(> .vx-app-background[data-visible="true"]) { --vx-panel-frost: 90%; }
 }
 }

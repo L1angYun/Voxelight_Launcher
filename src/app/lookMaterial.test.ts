@@ -5,9 +5,9 @@ import { describe, expect, it } from "vitest";
 import { LIGHT_GLASS, PANEL_MATERIAL } from "./lookMaterial";
 
 describe("look switches", () => {
-  it("keep today's look until one is chosen", () => {
-    expect(LIGHT_GLASS).toBe("soft");
-    expect(PANEL_MATERIAL).toBe("solid");
+  it("default to the deep light glass and frosted content panels", () => {
+    expect(LIGHT_GLASS).toBe("deep");
+    expect(PANEL_MATERIAL).toBe("frosted");
   });
 
   it("deepen only the light glass", () => {
@@ -34,5 +34,10 @@ describe("look switches", () => {
     expect(frosted[0]).toContain('[data-panel-material="frosted"][data-effects="full"]');
     expect(frosted[0]).toContain('[data-reduced-transparency="true"], [data-high-contrast="true"]');
     expect(frosted[0]).toContain('.vx-glass-provider[data-glass-mode="full"]');
+  });
+
+  it("keep more panel colour over a photo", () => {
+    const css = readFileSync("src/design/panel-material.css", "utf8");
+    expect(css).toMatch(/\.vx-app-body:has\(> \.vx-app-background\[data-visible="true"\]\) \{ --vx-panel-frost: 90%; \}/);
   });
 });
