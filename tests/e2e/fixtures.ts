@@ -1353,15 +1353,19 @@ export async function installLauncherFixture(
             return { deleted };
           }
           if (name === "import_local_resources") {
-            const key = localResourceKey(args);
-            const existing = localResourceSets.get(key) ?? [];
             const paths = Array.isArray(args?.paths) ? args.paths.map(String) : [];
             const added: LocalResource[] = paths.map((rawPath) => {
               const fileName = rawPath.split(/[\\/]/).filter(Boolean).pop() ?? rawPath;
               const nameOnly = fileName.replace(/\.(jar|zip)$/i, "");
               return { name: nameOnly, fileName, path: rawPath, enabled: true, size: 4096, modifiedMs: Date.now() };
             });
-            localResourceSets.set(key, [...existing, ...added]);
+            for (const item of added) {
+              // "auto" sorts each file by what it is, as the launcher does.
+              const resourceType = args?.resourceType === "auto"
+                ? /\.jar$/i.test(item.fileName) ? "mod" : "resourcepack" : args?.resourceType;
+              const key = localResourceKey({ ...args, resourceType });
+              localResourceSets.set(key, [...(localResourceSets.get(key) ?? []), item]);
+            }
             return added.map((item) => ({ fileName: item.fileName, path: item.path, sizeBytes: item.size }));
           }
           if (name === "import_modpack") {
