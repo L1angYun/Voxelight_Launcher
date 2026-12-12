@@ -329,6 +329,15 @@ fn choose_loader_version(loader: &str, choices: &[LoaderVersion], requested: &st
     Ok(choice.id.clone())
 }
 
+fn mark_forge_versions(game_version: &str, promotions: Option<&Value>, versions: &mut [LoaderVersion]) {
+    let supported = forge_supported(game_version);
+    let recommended = promotions.and_then(|p| p["promos"][format!("{game_version}-recommended")].as_str());
+    for version in versions {
+        version.supported = supported;
+        version.recommended = supported && recommended.is_some_and(|number| is_forge_build(&version.id, number));
+    }
+}
+
 fn neo_prefix(game_version: &str) -> String {
     let value = game_version.strip_prefix("1.").unwrap_or(game_version);
     if value.contains('.') {
@@ -426,20 +435,7 @@ pub async fn loader_versions(
             .await
             .ok()
             .and_then(|b| minecraft::parse_json(&b).ok());
-            if let Some(recommended) = promotions
-                .as_ref()
-                .and_then(|p| p["promos"][format!("{game_version}-recommended")].as_str())
-            {
-                for version in &mut result {
-                    version.recommended = is_forge_build(&version.id, recommended);
-                }
-            }
-            if !forge_supported(game_version) {
-                for version in &mut result {
-                    version.supported = false;
-                    version.recommended = false;
-                }
-            }
+            mark_forge_versions(game_version, promotions.as_ref(), &mut result);
         }
         "neoforge" => {
             if game_version == "1.20.1" {
@@ -615,11 +611,23 @@ fn compatible_loader_profile(existing: &Value, profile: &Value) -> bool {
         Some("optifine") => format!("optifine:OptiFine:{game}_{version}"),
         _ => return false,
     };
-    existing["libraries"].as_array().is_some_and(|libraries| libraries.iter().any(|library| {
+    let Some(libraries) = existing["libraries"].as_array() else { return false };
+    if metadata["loader"] == "forge" {
+        // Old Forge publishes neither the unclassified jar nor its .sha1 file.
+        let embedded = profile["libraries"].as_array().and_then(|entries| entries.iter().find(|entry| {
+            entry["name"] == coordinate && entry["downloads"]["artifact"]["url"] == ""
+        }));
+        if let Some(entry) = embedded {
+            let Some(hash) = entry["downloads"]["artifact"]["sha1"].as_str() else { return false };
+            return libraries.iter().any(|library| library["name"] == coordinate
+                && library["downloads"]["artifact"]["sha1"].as_str().is_some_and(|sha1| sha1.eq_ignore_ascii_case(hash)));
+        }
+    }
+    libraries.iter().any(|library| {
         let Some(name) = library["name"].as_str() else { return false };
         let name = name.strip_suffix("@jar").unwrap_or(name);
         matches!(name.strip_prefix(coordinate.as_str()), Some("" | ":client" | ":universal"))
-    }))
+    })
 }
 
 fn existing_loader_profile(root: &Path, profile: &Value) -> Result<Option<Value>, String> {
@@ -1212,6 +1220,9 @@ fn old_installer_profile(installer: &Value, game_version: &str, version: &str) -
     let jar_path = minecraft::maven_path(&jar_name)?;
     let jar_entry = install["filePath"].as_str().ok_or(OLD_INSTALLER_INVALID)?.to_owned();
     validate_id(&jar_entry)?;
+    if !jar_entry.ends_with(".jar") {
+        return Err(OLD_INSTALLER_INVALID.into());
+    }
 
     let mut profile = installer["versionInfo"].clone();
     let fields = profile.as_object_mut().ok_or(OLD_INSTALLER_INVALID)?;
@@ -1220,16 +1231,17 @@ fn old_installer_profile(installer: &Value, game_version: &str, version: &str) -
         "loader":"forge","loaderVersion":version,"officialVanillaBase":game_version
     }));
     validate_profile(&profile, game_version)?;
-    if install["target"] != profile["id"] {
+    let id = profile["id"].as_str().ok_or(OLD_INSTALLER_INVALID)?;
+    if install["target"] != profile["id"] || !id.strip_prefix(&format!("{game_version}-"))
+        .is_some_and(|suffix| suffix.to_ascii_lowercase().starts_with("forge") && suffix.ends_with(version))
+    {
         return Err("安装器生成了非预期版本 ID".into());
     }
     let libraries = profile["libraries"].as_array_mut().ok_or(OLD_INSTALLER_INVALID)?;
-    libraries.retain(|library| {
-        // Early builds list the game's own native libraries again, without a
-        // checksum. The inherited profile brings them with one.
-        let bare_native = library.get("natives").is_some() && library["downloads"].get("classifiers").is_none();
-        library["clientreq"].as_bool() != Some(false) && !bare_native
-    });
+    if libraries.iter().any(|library| library.get("downloads").is_some()) {
+        return Err(OLD_INSTALLER_INVALID.into());
+    }
+    libraries.retain(|library| library["clientreq"].as_bool() != Some(false));
     for library in libraries.iter_mut() {
         // The installer itself is checked against the publisher, so a checksum
         // it declares needs no .sha1 file, and some libraries have none. The
@@ -1239,8 +1251,16 @@ fn old_installer_profile(installer: &Value, game_version: &str, version: &str) -
         let Some(checksum) = checksums.first() else { continue };
         let checksum = checksum.as_str().filter(|hash| minecraft::valid_sha1(hash))
             .ok_or(OLD_INSTALLER_INVALID)?.to_ascii_lowercase();
+        if library["name"] == jar_name && library.get("sha1").is_some() {
+            let declared = library["sha1"].as_str().ok_or(OLD_INSTALLER_INVALID)?;
+            if !declared.eq_ignore_ascii_case(&checksum) {
+                return Err(OLD_INSTALLER_INVALID.into());
+            }
+        }
         library["sha1"] = checksum.into();
     }
+    // The inherited game profile supplies checksums for the native libraries.
+    libraries.retain(|library| !minecraft::native_only(library));
     if libraries.iter().filter(|library| library["name"].as_str() == Some(&jar_name)).count() != 1 {
         return Err(OLD_INSTALLER_INVALID.into());
     }
@@ -1266,6 +1286,12 @@ fn stage_old_installer(jar: &Path, stage: &Path, old: OldInstaller) -> Result<Va
     let artifact = generated_artifact(&path, &libraries)?;
     for library in profile["libraries"].as_array_mut().ok_or(OLD_INSTALLER_INVALID)? {
         if library["name"].as_str() == Some(&jar_name) {
+            if let Some(declared) = library.get("sha1") {
+                let hash = artifact["sha1"].as_str().ok_or(OLD_INSTALLER_INVALID)?;
+                if !declared.as_str().is_some_and(|sha1| sha1.eq_ignore_ascii_case(hash)) {
+                    return Err(OLD_INSTALLER_INVALID.into());
+                }
+            }
             set_library_artifact(library, artifact.clone())?;
         }
     }
@@ -1291,6 +1317,10 @@ fn loader_stage(state: &LauncherState, loader: &str) -> Result<crate::instances:
     )?)
 }
 
+fn is_old_forge_installer(loader: &str, installer: &Value) -> bool {
+    loader == "forge" && installer.get("install").is_some()
+}
+
 async fn heavyweight_loader(
     state: &LauncherState,
     app: &AppHandle,
@@ -1302,7 +1332,7 @@ async fn heavyweight_loader(
 ) -> Result<String, String> {
     let jar = installer_jar(state, loader, game_version, version).await?;
     let installer = read_zip_json(&jar, "install_profile.json")?;
-    if installer.get("install").is_some() {
+    if is_old_forge_installer(loader, &installer) {
         let old = old_installer_profile(&installer, game_version, version)?;
         let stage = loader_stage(state, loader)?;
         let profile = stage_old_installer(&jar, stage.path(), old)?;
@@ -1848,6 +1878,7 @@ async fn resolve_loader_install(
     loader_name(loader)?;
     validate_id(game_version)?;
     refuse_online_optifine(loader)?;
+    refuse_unsupported_build(loader, game_version)?;
     if matches!(loader, "forge" | "neoforge") {
         crate::network::Settings::from_config(&state.snapshot()?.config)
             .and_then(|proxy| proxy.installer_args())
@@ -1867,6 +1898,7 @@ pub async fn install_loader(
     loader_version: String,
 ) -> crate::errors::AppResult<LoaderInstallResult> {
     refuse_online_optifine(&loader).map_err(crate::errors::expected)?;
+    refuse_unsupported_build(&loader, &game_version).map_err(crate::errors::expected)?;
     let _guard = state
         .operation
         .try_lock()
@@ -2212,6 +2244,35 @@ mod tests {
         let mut none = vec![version("2", false), version("1", false)];
         order_loader_versions("forge", &mut none);
         assert!(none.iter().all(|version| !version.recommended));
+    }
+
+    #[test]
+    fn forge_promotions_recommend_the_matching_branch_and_fall_back_without_promotions() {
+        let promotions = json!({"promos": {"1.7.10-recommended": "10.13.4.1614"}});
+        for (promos, expected) in [(Some(&promotions), "10.13.4.1614-1.7.10"), (None, "10.13.4.1615")] {
+            let mut versions = ["10.13.4.1615", "10.13.4.1614-1.7.10"].map(|id| LoaderVersion {
+                id: id.into(), stable: true, recommended: false, supported: true,
+            }).to_vec();
+            mark_forge_versions("1.7.10", promos, &mut versions);
+            order_loader_versions("forge", &mut versions);
+            assert!(versions.iter().all(|v| v.supported));
+            let recommended: Vec<_> = versions.iter().filter(|v| v.recommended).map(|v| v.id.as_str()).collect();
+            assert_eq!(recommended, [expected]);
+        }
+    }
+
+    #[test]
+    fn unsupported_forge_versions_stay_listed_with_or_without_promotions() {
+        let promotions = json!({"promos": {"1.6.4-recommended": "9.11.1.965"}});
+        for promos in [Some(&promotions), None] {
+            let mut versions = vec![LoaderVersion {
+                id: "9.11.1.965".into(), stable: true, recommended: false, supported: true,
+            }];
+            mark_forge_versions("1.6.4", promos, &mut versions);
+            order_loader_versions("forge", &mut versions);
+            assert!(!versions[0].supported);
+            assert!(!versions[0].recommended);
+        }
     }
 
     #[test]
@@ -2881,6 +2942,13 @@ mod tests {
     }
 
     #[test]
+    fn only_forge_uses_the_old_installer_layout() {
+        assert!(is_old_forge_installer("forge", &old_installer()));
+        assert!(!is_old_forge_installer("forge", &json!({"minecraft": "1.20.1"})));
+        assert!(!is_old_forge_installer("neoforge", &old_installer()));
+    }
+
+    #[test]
     fn old_installer_becomes_a_profile_with_client_libraries_and_declared_checksums() {
         let old = old_installer_profile(&old_installer(), "1.8.9", OLD_FORGE).unwrap();
         assert_eq!(old.jar_entry, "forge-universal.jar");
@@ -2920,7 +2988,7 @@ mod tests {
         version.remove("inheritsFrom");
         version.remove("jar");
         let libraries = version["libraries"].as_array_mut().unwrap();
-        libraries.push(json!({"name": "org.lwjgl.lwjgl:lwjgl:2.9.1"}));
+        libraries.push(json!({"name": "org.lwjgl.lwjgl:lwjgl:2.9.1", "natives": {}}));
         libraries.push(json!({"name": "org.lwjgl.lwjgl:lwjgl-platform:2.9.1", "extract": {"exclude": ["META-INF/"]},
             "natives": {"linux": "natives-linux", "windows": "natives-windows", "osx": "natives-osx"}}));
         libraries.push(json!({"name": "tv.twitch:twitch-external-platform:4.5", "natives": {"windows": "natives-windows-${arch}"},
@@ -2932,6 +3000,29 @@ mod tests {
         }
         let last = old.profile["libraries"].as_array().unwrap().last().unwrap();
         assert_eq!(last["name"], "org.lwjgl.lwjgl:lwjgl:2.9.1", "ordinary libraries stay");
+    }
+
+    #[test]
+    fn old_installer_id_names_the_game_and_forge_build_even_when_the_target_matches() {
+        let mut installer = old_installer();
+        for id in [
+            "1.8.9",
+            "Survival",
+            "1.8.8-forge1.8.9-11.15.1.2318-1.8.9",
+            "1.8.9-other-11.15.1.2318-1.8.9",
+            "1.8.9-forge1.8.9-11.15.1.2318",
+        ] {
+            installer["install"]["target"] = json!(id);
+            installer["versionInfo"]["id"] = json!(id);
+            assert!(old_installer_profile(&installer, "1.8.9", OLD_FORGE).is_err(), "{id}");
+        }
+        let id = "1.7.10-Forge10.13.0.1150";
+        let name = "net.minecraftforge:forge:1.7.10-10.13.0.1150";
+        let early = json!({
+            "install": {"minecraft": "1.7.10", "target": id, "path": name, "filePath": "forge-universal.jar"},
+            "versionInfo": {"id": id, "mainClass": "net.minecraft.launchwrapper.Launch", "libraries": [{"name": name}]}
+        });
+        assert!(old_installer_profile(&early, "1.7.10", "10.13.0.1150").is_ok());
     }
 
     #[test]
@@ -2950,6 +3041,7 @@ mod tests {
             ("/install/path", json!(null)),
             ("/install/filePath", json!("../forge-universal.jar")),
             ("/install/filePath", json!("nested/forge-universal.jar")),
+            ("/install/filePath", json!("forge-universal.zip")),
             ("/install/filePath", json!("")),
             ("/install/target", json!("another-version")),
             ("/versionInfo/id", json!("../1.8.9")),
@@ -2958,6 +3050,9 @@ mod tests {
             ("/versionInfo/libraries", json!({})),
             ("/versionInfo/libraries", json!([])),
             ("/versionInfo/libraries/1", json!("net.minecraft:launchwrapper:1.12")),
+            ("/versionInfo/libraries/1", json!({"name": "net.minecraft:launchwrapper:1.12",
+                "downloads": {"artifact": {"path": "other.jar"}}})),
+            ("/versionInfo/libraries/2", json!({"name": "jline:jline:2.13", "clientreq": false, "downloads": {}})),
             ("/versionInfo/libraries/0/name", json!("net.minecraftforge:forge:1.8.9-other")),
             ("/versionInfo/libraries/3/checksums", json!(["not a checksum"])),
             ("/versionInfo/libraries/3/checksums", json!("7a80ec00aec122fba7cd4e0d4cdd87ff7e4cb6d0")),
@@ -2980,6 +3075,30 @@ mod tests {
         assert_eq!(profile["libraries"][0]["downloads"]["artifact"], json!({
             "path": OLD_FORGE_JAR, "url": "", "size": 9, "sha1": format!("{:x}", Sha1::digest(b"universal")),
         }));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn old_installer_checks_the_declared_loader_jar_checksum() {
+        let root = test_root("old-installer-declared-checksum");
+        let jar = root.join("installer.jar");
+        let hash = format!("{:X}", Sha1::digest(b"universal"));
+        let wrong = "0".repeat(40);
+        for (index, (declaration, valid)) in [
+            (json!({"checksums": [hash]}), true),
+            (json!({"sha1": hash}), true),
+            (json!({"checksums": [wrong, hash]}), false),
+            (json!({"sha1": wrong}), false),
+            (json!({"sha1": wrong, "checksums": [hash]}), false),
+        ].into_iter().enumerate() {
+            let mut installer = old_installer();
+            installer["versionInfo"]["libraries"][0].as_object_mut().unwrap()
+                .extend(declaration.as_object().unwrap().clone());
+            old_installer_jar(&jar, &installer, &[("forge-universal.jar", b"universal")]);
+            let result = old_installer_profile(&installer, "1.8.9", OLD_FORGE)
+                .and_then(|old| stage_old_installer(&jar, &root.join(index.to_string()), old));
+            assert_eq!(result.is_ok(), valid, "{declaration}");
+        }
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -3034,6 +3153,53 @@ mod tests {
         }
         // Installing again finds the same build and keeps the profile.
         assert!(existing_loader_profile(&game, &written).unwrap().is_some());
+        drop(state);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// The official installer writes `versionInfo` as it is: the loader's own
+    /// jar has no checksum there, and the publisher has no such file.
+    #[test]
+    fn old_installer_replaces_the_profile_the_official_installer_wrote() {
+        let root = test_root("old-installer-official-profile");
+        let game = root.join("game");
+        let (stage, profile) = staged_old_installer(&root);
+        let id = "1.8.9-forge1.8.9-11.15.1.2318-1.8.9";
+        let live = game.join(format!("versions/{id}/{id}.json"));
+        fs::create_dir_all(live.parent().unwrap()).unwrap();
+        let original = serde_json::to_vec(&old_installer()["versionInfo"]).unwrap();
+        fs::write(&live, &original).unwrap();
+        let (client, connections) = counting_client();
+        let state = loader_state(&root, client);
+        tokio::runtime::Runtime::new().unwrap()
+            .block_on(finish_old_installer(&state, &stage, &game, profile, &|_, _, _| {})).unwrap();
+        let written = minecraft::parse_json(&fs::read(&live).unwrap()).unwrap();
+        assert_eq!(written["launcherMetadata"]["loaderVersion"], OLD_FORGE);
+        assert_eq!(connections.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert!(fs::read_dir(state.data_dir.join(crate::commands::PROFILE_BACKUP_FOLDER)).unwrap()
+            .flatten().any(|entry| fs::read(entry.path()).unwrap() == original));
+        drop(state);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn old_installer_repairs_a_damaged_loader_checksum() {
+        let root = test_root("old-installer-checksum");
+        let game = root.join("game");
+        let (stage, profile) = staged_old_installer(&root);
+        let id = profile["id"].as_str().unwrap();
+        let live = game.join(format!("versions/{id}/{id}.json"));
+        let mut damaged = profile.clone();
+        damaged["libraries"][0]["downloads"]["artifact"]["sha1"] = json!("0".repeat(40));
+        fs::create_dir_all(live.parent().unwrap()).unwrap();
+        fs::write(&live, serde_json::to_vec(&damaged).unwrap()).unwrap();
+        let (client, connections) = counting_client();
+        let state = loader_state(&root, client);
+        tokio::runtime::Runtime::new().unwrap()
+            .block_on(finish_old_installer(&state, &stage, &game, profile, &|_, _, _| {})).unwrap();
+        let written = minecraft::parse_json(&fs::read(&live).unwrap()).unwrap();
+        assert_eq!(written["libraries"][0]["downloads"]["artifact"]["sha1"], format!("{:x}", Sha1::digest(b"universal")));
+        assert_eq!(connections.load(std::sync::atomic::Ordering::SeqCst), 0);
         drop(state);
         fs::remove_dir_all(root).unwrap();
     }
@@ -3222,6 +3388,21 @@ mod tests {
         assert_eq!(fs::read_dir(&staged_dir).unwrap().count(), 1);
 
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn unsupported_forge_is_refused_before_fetching_versions() {
+        let root = test_root("unsupported-forge");
+        let (client, connections) = counting_client();
+        let state = loader_state(&root, client);
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        for version in ["latest", "9.11.1.965"] {
+            let error = runtime.block_on(resolve_loader_install(&state, "forge", "1.6.4", version)).unwrap_err();
+            assert_eq!(error, LOADER_BUILD_UNSUPPORTED);
+        }
+        assert_eq!(connections.load(std::sync::atomic::Ordering::SeqCst), 0);
+        drop(state);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -3626,6 +3807,9 @@ mod tests {
             let existing = json!({"id": loader, "inheritsFrom": game, "mainClass": main, "libraries": [{"name": name}]});
             let mut profile = existing.clone();
             profile["launcherMetadata"] = json!({"loader": loader, "loaderVersion": version});
+            if loader == "optifine" || name.ends_with(":universal") {
+                profile["libraries"][0]["downloads"]["artifact"] = json!({"url": "", "sha1": "a".repeat(40)});
+            }
             assert!(compatible_loader_profile(&existing, &profile), "{name}");
             profile["launcherMetadata"]["loaderVersion"] = json!("other");
             assert!(!compatible_loader_profile(&existing, &profile), "{name}");

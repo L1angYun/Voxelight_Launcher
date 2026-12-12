@@ -2238,7 +2238,7 @@ pub(crate) fn maven_path(name: &str) -> Result<String, String> {
     ))
 }
 
-fn native_only(library: &Value) -> bool {
+pub(crate) fn native_only(library: &Value) -> bool {
     library.get("natives").and_then(Value::as_object).is_some_and(|entries| !entries.is_empty())
         && library["downloads"].get("artifact").is_none()
         && library.get("sha1").is_none()

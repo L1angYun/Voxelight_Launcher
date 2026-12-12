@@ -29,6 +29,9 @@ vi.mock("../../lib/launcher", async (importOriginal) => ({
 vi.mock("../../app/AppearanceProvider", () => ({
   useAppearance: () => ({ effects: "lite", reducedMotion: true, reducedTransparency: false, highContrast: false }),
 }));
+vi.mock("../../visual/glass/GlassSystem", () => ({
+  GlassSurface: ({ children, className }: { children: React.ReactNode; className?: string }) => <div className={className}>{children}</div>,
+}));
 vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn(async () => {}) }));
 
 const flow: ResourceTargetFlow = {
@@ -124,6 +127,12 @@ it("marks loader versions the launcher cannot install and says when none can be"
   const version = () => dialog.querySelector<HTMLButtonElement>('[role="combobox"][aria-label="Loader version"]')!;
   expect(version().textContent).toContain("7.8.1.738");
   expect(dialog.textContent).not.toContain("No loader versions are available");
+  vi.spyOn(version(), "getBoundingClientRect").mockReturnValue(new DOMRect(24, 300, 260, 48));
+  await act(async () => version().click());
+  const options = [...document.querySelectorAll('[role="listbox"][aria-label="Loader version"] [role="option"]')];
+  const unsupported = options.find(option => option.textContent?.includes("7.7.2.682"));
+  expect(unsupported?.textContent).toContain("Not supported");
+  expect(unsupported?.getAttribute("aria-disabled")).toBe("true");
   vi.mocked(command).mockResolvedValueOnce(only);
   dialog = await render({ flow: { ...flow, id: 8, plan } });
   expect(dialog.textContent).toContain("No loader versions are available for this game version.");
