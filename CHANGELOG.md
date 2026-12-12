@@ -11,7 +11,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 - **Old Forge builds install**, such as those for Minecraft 1.7.10, 1.8.9 and 1.12.2. Their installers use an older layout, which the launcher refused with a version mismatch. It reads that layout itself now, so no installer has to run.
-- Forge versions older than 1.7.10 are marked **Not supported** in the version lists, and an install that asks for one stops before it downloads anything.
+- Forge versions older than 1.7.10 are marked **Not supported** in the version lists, and an install that asks for one stops before the game is downloaded.
 
 ## [0.7.0-rc.2] - 2026-12-12
 
