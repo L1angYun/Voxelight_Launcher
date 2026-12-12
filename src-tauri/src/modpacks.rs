@@ -956,19 +956,30 @@ pub(crate) async fn install_dependencies(
 ) -> Result<(String, String, String), String> {
     let (minecraft, loader) = dependencies(values)?;
     state.control.checkpoint().await?;
-    let Some(app) = app else {
-        #[cfg(test)]
-        if let Some(install) = IMPORT_INSTALL.with(|slot| slot.borrow_mut().take()) {
-            return install(values);
-        }
-        return Err("安装整合包依赖需要启动器窗口".into());
+    const NO_WINDOW: &str = "安装整合包依赖需要启动器窗口";
+    #[cfg(test)]
+    let test_install = || {
+        let install = IMPORT_INSTALL.with(|slot| slot.borrow_mut().take()).ok_or(NO_WINDOW)?;
+        install(values)
     };
     if let Some((kind, version)) = loader {
-        let result =
-            crate::loaders::install_loader_inner(state, app, &kind, &minecraft, &version).await?;
-        Ok((result.version_id, kind, version))
+        let result = match app {
+            Some(app) => crate::loaders::install_loader_inner(state, app, &kind, &minecraft, &version).await?,
+            #[cfg(test)]
+            None => {
+                let (version_id, loader, loader_version) = test_install()?;
+                crate::loaders::LoaderInstallResult { version_id, loader, loader_version, backup_id: None }
+            }
+            #[cfg(not(test))]
+            None => return Err(NO_WINDOW.into()),
+        };
+        Ok((result.version_id, kind, result.loader_version))
     } else {
-        crate::minecraft::install(state, app, &minecraft).await?;
+        #[cfg(test)]
+        if app.is_none() {
+            return test_install();
+        }
+        crate::minecraft::install(state, app.ok_or(NO_WINDOW)?, &minecraft).await?;
         Ok((minecraft, "vanilla".into(), String::new()))
     }
 }
@@ -3282,7 +3293,7 @@ mod tests {
     const IMPORT_FABRIC: &str = "fabric-loader-0.16.9-1.21.1";
 
     /// An empty game folder under `root` and its launcher state.
-    fn import_fixture(root: &Path) -> Arc<LauncherState> {
+    pub(super) fn import_fixture(root: &Path) -> Arc<LauncherState> {
         let game = root.join("game");
         fs::create_dir_all(&game).unwrap();
         let mut config = crate::models::Config {
@@ -3677,6 +3688,21 @@ mod tests {
         assert_eq!(visible_versions(&state), ["1.21.1", "Fixture Pack", "Fixture Pack-2", IMPORT_FABRIC]);
         drop(state);
         cleanup(&root);
+    }
+
+    #[test]
+    fn pack_dependencies_record_the_installed_loader_version() {
+        let root = instances::StagingDirectory::create(test_root()).unwrap();
+        let state = import_fixture(root.path());
+        let deps = BTreeMap::from([("minecraft".into(), "1.7.10".into()), ("forge".into(), "10.13.4.1614".into())]);
+        set_import_install(|requested| {
+            assert_eq!(requested["forge"], "10.13.4.1614");
+            Ok(("1.7.10-Forge10.13.4.1614-1.7.10".into(), "forge".into(), "10.13.4.1614-1.7.10".into()))
+        });
+        let (_, loader, version) = tokio::runtime::Runtime::new().unwrap()
+            .block_on(install_dependencies(&state, None, &deps)).unwrap();
+        assert_eq!(loader, "forge");
+        assert_eq!(version, "10.13.4.1614-1.7.10");
     }
 
     #[test]

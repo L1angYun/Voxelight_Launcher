@@ -305,7 +305,7 @@ pub(crate) fn refuse_unsupported_build(loader: &str, game_version: &str) -> Resu
 /// Whether `id` is build `number`. Forge put its branch after the number of
 /// many old builds (`10.13.4.1614-1.7.10`), while its promotions and modpacks
 /// give the number alone.
-fn is_forge_build(id: &str, number: &str) -> bool {
+pub(crate) fn is_forge_build(id: &str, number: &str) -> bool {
     id.strip_prefix(number).is_some_and(|rest| rest.is_empty() || rest.starts_with('-'))
 }
 

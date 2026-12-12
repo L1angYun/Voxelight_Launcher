@@ -523,7 +523,8 @@ fn require_dependencies_match(state: &LauncherState, instance: &Instance, record
     let (installed, _) = crate::resources::version_context(&root, &instance.version_id).map_err(|_| DEPENDENCY_DRIFT.to_string())?;
     let loader_matches = match &loader {
         None => instance.loader.is_empty() || instance.loader == "vanilla",
-        Some((kind, version)) => instance.loader == *kind && instance.loader_version == *version,
+        Some((kind, version)) => instance.loader == *kind && (instance.loader_version == *version
+            || (kind == "forge" && crate::loaders::is_forge_build(&instance.loader_version, version))),
     };
     if installed != minecraft || !loader_matches {
         return Err(DEPENDENCY_DRIFT.into());

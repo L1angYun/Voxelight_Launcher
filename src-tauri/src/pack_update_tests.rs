@@ -1654,3 +1654,29 @@ fn h2_a_version_folder_update_rewrites_its_own_profile_and_keeps_its_id() {
     assert_eq!(live["libraries"][0]["name"], "net.fabricmc:fabric-loader:0.16");
     assert_eq!(live["id"], "Pack", "the live folder is untouched until the atomic commit");
 }
+
+#[test]
+fn pack_dependencies_accept_the_forge_branch_only_for_the_same_build() {
+    let root = instances::StagingDirectory::create(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("target/pack-update-tests").join(uuid::Uuid::new_v4().to_string()),
+    ).unwrap();
+    let state = super::super::tests::import_fixture(root.path());
+    let base = root.path().join("game/versions/1.7.10");
+    fs::create_dir_all(&base).unwrap();
+    fs::write(base.join("1.7.10.json"), br#"{"id":"1.7.10"}"#).unwrap();
+    for (kind, installed, key, requested, matches) in [
+        ("forge", "10.13.4.1614", "forge", "10.13.4.1614", true),
+        ("forge", "10.13.4.1614-1.7.10", "forge", "10.13.4.161", false),
+        ("forge", "10.13.4.1614-1.7.10", "forge", "10.13.4.1614-other", false),
+        ("forge", "10.13.4.1614-1.7.10", "neoforge", "10.13.4.1614", false),
+        ("quilt", "0.17.0-beta.4", "quilt-loader", "0.17.0", false),
+        ("forge", "10.13.4.1614-1.7.10", "forge", "10.13.4.1614", true),
+    ] {
+        let instance = Instance {
+            version_id: "1.7.10".into(), loader: kind.into(), loader_version: installed.into(), ..Default::default()
+        };
+        let recorded = BTreeMap::from([("minecraft".into(), "1.7.10".into()), (key.into(), requested.into())]);
+        let result = require_dependencies_match(&state, &instance, &recorded);
+        assert_eq!(result, if matches { Ok(()) } else { Err(DEPENDENCY_DRIFT.into()) }, "{kind} {installed} vs {key} {requested}");
+    }
+}
