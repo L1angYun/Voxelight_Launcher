@@ -518,6 +518,7 @@ pub(crate) enum InstallSource {
 /// source-specific downloader needs to fetch the file.
 pub(crate) struct InstallEntry<T> {
     pub(crate) source: T,
+    pub(crate) verify: fn(&T, &Path) -> Result<bool, String>,
     pub(crate) destination: String,
     pub(crate) keep: Option<String>,
     pub(crate) remove: Vec<String>,
@@ -576,13 +577,23 @@ where
         projects,
         progress,
         reuse,
-        |before, after| {
+        |before, after, next| {
             let files: HashMap<_, _> = after.iter().map(|file| (file.relative.as_str(), file)).collect();
-            if source == InstallSource::Curseforge {
-                return entries.iter().filter_map(|entry| entry.keep.as_deref()).all(|name| files.contains_key(name));
+            for entry in entries {
+                // A reused CurseForge file can have different casing or Unicode
+                // normalization on disk. Let the filesystem resolve its name.
+                if (source == InstallSource::Modrinth || entry.keep.is_some())
+                    && !files.contains_key(entry.destination.as_str())
+                {
+                    return false;
+                }
+                let Ok(path) = safe_join(next, &entry.destination) else { return false };
+                if !path.is_file() || !(entry.verify)(&entry.source, &path).unwrap_or(false) {
+                    return false;
+                }
             }
-            if !entries.iter().all(|entry| files.contains_key(entry.destination.as_str())) {
-                return false;
+            if source == InstallSource::Curseforge {
+                return true;
             }
             let removed: HashSet<_> = entries.iter().flat_map(|entry| &entry.remove).collect();
             before.iter().all(|old| {
@@ -1285,6 +1296,11 @@ pub(super) async fn install(
         .into_iter()
         .map(|action| InstallEntry {
             source: action.node.version,
+            verify: |version, path| {
+                let file = primary_file(version)?;
+                Ok(fs::metadata(path).map_err(|e| e.to_string())?.len() == file.size
+                    && file_sha512(path)?.eq_ignore_ascii_case(&file.hashes.sha512))
+            },
             destination: action.destination,
             keep: action.keep,
             remove: action.remove,
@@ -1377,7 +1393,7 @@ where
     F: FnOnce(PathBuf, PathBuf) -> Fut,
     Fut: std::future::Future<Output = Result<T, String>>,
 {
-    stage_commit_checked(state, directory, name, projects, progress, reuse, |_, _| true, apply).await
+    stage_commit_checked(state, directory, name, projects, progress, reuse, |_, _, _| true, apply).await
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1388,7 +1404,7 @@ async fn stage_commit_checked<T, F, Fut>(
     projects: Vec<String>,
     progress: Option<&ResourceProgress>,
     reuse: Option<&crate::parts::Reuse>,
-    matches_plan: impl FnOnce(&[FileRecord], &[FileRecord]) -> bool,
+    matches_plan: impl FnOnce(&[FileRecord], &[FileRecord], &Path) -> bool,
     apply: F,
 ) -> Result<(String, T), String>
 where
@@ -1435,11 +1451,12 @@ where
         // Apply only moves copied files into staged-replaced/, never deletes them.
         // A stage missing any of them was changed from outside (for example swept
         // by another launcher during a long pause) and must not be committed.
-        if !matches_plan(&before, &after)
+        if !matches_plan(&before, &after, &next)
             || !stage_kept_every_file(&before, &after, &inventory(&removed)?)
         {
             return Err("资源暂存副本在安装期间被外部改动，原目录未改变".to_string());
         }
+        state.control.checkpoint().await?;
         Ok((output, after))
     }
     .await;
@@ -1856,7 +1873,7 @@ mod tests {
         let (body, _) = body.split_once("\n}").unwrap();
         let swept = body.find("sweep_unjournaled(&root,").unwrap();
         let created = body.find("StagingDirectory::create(transaction.clone())").unwrap();
-        let planned = body.find("!matches_plan(&before, &after)").unwrap();
+        let planned = body.find("!matches_plan(&before, &after, &next)").unwrap();
         let checked = body.find("!stage_kept_every_file(&before, &after, &inventory(&removed)?)").unwrap();
         assert!(created < planned && planned < checked);
         let saved = body.find("save_journal(&path, &journal).inspect_err(|_| restore())?;").unwrap();
@@ -1951,7 +1968,7 @@ mod tests {
             ));
             let entries = ["dependency.jar", "kept.jar", "root.jar"].into_iter()
                 .map(|file| InstallEntry {
-                    source: file, destination: file.into(),
+                    source: file, destination: file.into(), verify: |_, path| Ok(path.is_file()),
                     keep: (file == "kept.jar").then(|| file.into()), remove: vec![],
                 }).collect();
             let result = tauri::async_runtime::block_on(install_entries(
@@ -2463,7 +2480,7 @@ mod tests {
                 local,
                 "let _guard = state.operation.lock().await;",
                 "let directory = safe_join(&root, folder)?",
-                "fs::create_dir_all(&directory)",
+                "plan_local_imports(&root, &paths, &resource_type)?",
             ),
             (
                 "CurseForge",

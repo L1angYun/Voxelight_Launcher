@@ -161,6 +161,8 @@ pub fn run() {
             let state = std::sync::Arc::new(state);
             state.control.bind_events(app.handle().clone());
             app.manage(state.games.clone());
+            #[cfg(windows)]
+            processes::recover_games(app.handle(), &state);
             app.manage(std::sync::Arc::new(
                 server_manager::ServerRegistry::default(),
             ));
@@ -458,6 +460,22 @@ pub fn run() {
         ])
         .build(tauri::generate_context!())
         .map(|app| app.run(|handle, event| {
+            if let tauri::RunEvent::ExitRequested { code, api, .. } = &event {
+                if let Some(servers) = handle.try_state::<std::sync::Arc<server_manager::ServerRegistry>>() {
+                    if servers.request_exit(|| api.prevent_exit()) {
+                        for window in handle.webview_windows().values() {
+                            let _ = window.hide();
+                        }
+                        let servers = servers.inner().clone();
+                        let handle = handle.clone();
+                        let code = code.unwrap_or(0);
+                        tauri::async_runtime::spawn(async move {
+                            servers.shutdown(std::time::Duration::from_secs(30)).await;
+                            handle.exit(code);
+                        });
+                    }
+                }
+            }
             if matches!(event, tauri::RunEvent::Exit) {
                 if let Some(mcp) = handle.try_state::<std::sync::Arc<assistant::McpService>>() {
                     mcp.stop();

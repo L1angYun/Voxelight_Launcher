@@ -438,6 +438,10 @@ fn classify_ipv4_nat(
         SocketAddr::V6(_) => return (NatType::Unreachable, cgnat_suspected),
     };
 
+    if observations.iter().any(|probe| probe.mapped != first.mapped) {
+        return (NatType::AddressPortDependent, cgnat_suspected);
+    }
+
     if let (Some(local), Some(port)) = (local_ip, local_port) {
         if *first_v4.ip() == local && first_v4.port() == port && is_public_v4(local) {
             return (NatType::OpenInternet, false);
@@ -445,12 +449,7 @@ fn classify_ipv4_nat(
     }
 
     if observations.len() >= 2 {
-        let second = &observations[1];
-        if first.mapped == second.mapped {
-            (NatType::EndpointIndependent, cgnat_suspected)
-        } else {
-            (NatType::AddressPortDependent, cgnat_suspected)
-        }
+        (NatType::EndpointIndependent, cgnat_suspected)
     } else {
         (NatType::BehindNat, cgnat_suspected)
     }
@@ -460,7 +459,9 @@ fn classify_ipv6(local_ip: Option<Ipv6Addr>, observations: &[ProbeObservation]) 
     if let Some(first) = observations.first() {
         if let SocketAddr::V6(mapped) = first.mapped {
             if let Some(local) = local_ip {
-                if is_global_unicast_v6(local) && *mapped.ip() == local {
+                if is_global_unicast_v6(local) && *mapped.ip() == local
+                    && observations.iter().all(|probe| probe.mapped.ip() == first.mapped.ip())
+                {
                     return Ipv6Status::GlobalPublic;
                 }
             }
@@ -605,8 +606,9 @@ fn assemble_report(
     let v6_mapped_port = v6_first.map(|o| o.mapped.port());
     let v6_rtt = v6_obs.iter().map(|o| o.rtt_ms).min();
 
-    let direct_connect_ipv4 = match (&nat_type, &v4_public_ip) {
-        (NatType::OpenInternet | NatType::EndpointIndependent, Some(ip)) if !cgnat_suspected => {
+    let direct_connect_ipv4 = match (&nat_type, v4_first.map(|o| o.mapped.ip())) {
+        (NatType::OpenInternet | NatType::EndpointIndependent, Some(IpAddr::V4(ip)))
+            if !cgnat_suspected && !mixed_egress && is_public_v4(ip) => {
             Some(format!("{ip}:25565"))
         }
         _ => None,
@@ -999,6 +1001,34 @@ mod tests {
     }
 
     #[test]
+    fn direct_ipv4_requires_consistent_public_mappings_even_when_local_matches() {
+        let local = [1, 1, 1, 1];
+        let probe = |ip, port| v4_observation("fixture", ip, port, 10);
+        let report = |obs| assemble_report(
+            Some(Ipv4Addr::from(local)), Some(50000), obs, None, vec![], vec![], false, false,
+        );
+        for last in [probe([8, 8, 8, 8], 50000), probe(local, 50001)] {
+            let result = report(vec![probe(local, 50000), probe(local, 50000), last]);
+            assert_eq!(result.nat_type, NatType::AddressPortDependent);
+            assert_eq!(result.direct_connect_ipv4, None);
+            assert!(!advice_codes(&result).contains(&"ipv4OpenDirect"));
+        }
+        let private = probe([10, 0, 0, 1], 50000);
+        assert_eq!(report(vec![private.clone(), private]).direct_connect_ipv4, None);
+    }
+
+    #[test]
+    fn conflicting_public_ipv6_addresses_suppress_direct_advice() {
+        let local = "2409:8a00:1234::42".parse().unwrap();
+        let observations = [local, "2409:8a00:1234::43".parse().unwrap()].map(|ip| ProbeObservation {
+            host: "fixture".into(), mapped: SocketAddr::new(IpAddr::V6(ip), 50000), rtt_ms: 10,
+        });
+        let result = assemble_report(None, None, vec![], Some(local), observations.into(), vec![], false, false);
+        assert_eq!(result.direct_connect_ipv6, None);
+        assert!(!advice_codes(&result).contains(&"ipv6DirectReady"));
+    }
+
+    #[test]
     fn mixed_public_ips_without_a_tunnel_signal_stay_address_port_dependent() {
         // A dual-WAN router or a carrier NAT that pools addresses per
         // destination, with no proxy involved.
@@ -1060,8 +1090,8 @@ mod tests {
         // ordinary LAN address and both servers see the proxy's one exit.
         let observations = || {
             vec![
-                v4_observation("stun.cloudflare.com:3478", [203, 0, 113, 9], 40000, 25),
-                v4_observation("stun.miwifi.com:3478", [203, 0, 113, 9], 40000, 30),
+                v4_observation("stun.cloudflare.com:3478", [8, 8, 8, 8], 40000, 25),
+                v4_observation("stun.miwifi.com:3478", [8, 8, 8, 8], 40000, 30),
             ]
         };
         let report = |tunnel_resolved| {
@@ -1079,7 +1109,7 @@ mod tests {
 
         let direct = report(false);
         assert_eq!(direct.nat_type, NatType::EndpointIndependent);
-        assert_eq!(direct.direct_connect_ipv4.as_deref(), Some("203.0.113.9:25565"));
+        assert_eq!(direct.direct_connect_ipv4.as_deref(), Some("8.8.8.8:25565"));
 
         let proxied = report(true);
         assert_eq!(proxied.nat_type, NatType::Proxied);

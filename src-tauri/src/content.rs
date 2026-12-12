@@ -20,7 +20,10 @@ use zip::{write::SimpleFileOptions, CompressionMethod, ZipArchive, ZipWriter};
 
 const MAX_WORLD_BYTES: u64 = 32 * 1024 * 1024 * 1024;
 const MAX_WORLD_FILES: usize = 100_000;
+const WORLD_MANIFEST: &str = "launcher-world-backup.json";
+const MAX_WORLD_MANIFEST_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_NBT_BYTES: usize = 16 * 1024 * 1024;
+const MAX_NBT_TAGS: usize = 1_000_000;
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -130,6 +133,90 @@ struct LevelVersion {
     name: Option<String>,
 }
 
+// fastnbt also descends into ignored fields and assumes TAG_End is never a list element.
+fn check_level_nbt(mut input: &[u8]) -> Option<()> {
+    // The shared check rejects nonempty TAG_End lists, so each tag costs at least one byte.
+    // Larger inputs need an explicit count, including unnamed list elements.
+    if input.len() <= MAX_NBT_TAGS {
+        return crate::servers::check_nbt_depth(input);
+    }
+    enum Frame {
+        Compound,
+        List { tag: u8, remaining: usize },
+    }
+    fn read<const N: usize>(input: &mut &[u8]) -> Option<[u8; N]> {
+        let mut bytes = [0; N];
+        input.read_exact(&mut bytes).ok()?;
+        Some(bytes)
+    }
+    fn string(input: &mut &[u8]) -> Option<()> {
+        let len = u16::from_be_bytes(read(input)?) as usize;
+        *input = input.get(len..)?;
+        Some(())
+    }
+    fn length(input: &mut &[u8]) -> Option<usize> {
+        usize::try_from(i32::from_be_bytes(read(input)?)).ok()
+    }
+
+    if read::<1>(&mut input)? != [10] {
+        return None;
+    }
+    string(&mut input)?;
+    let mut stack = vec![Frame::Compound];
+    let mut budget = MAX_NBT_TAGS - 1;
+    while let Some(frame) = stack.last_mut() {
+        let tag = match frame {
+            Frame::Compound => {
+                let [tag] = read(&mut input)?;
+                if tag == 0 {
+                    stack.pop();
+                    continue;
+                }
+                string(&mut input)?;
+                tag
+            }
+            Frame::List { tag, remaining } => {
+                if *remaining == 0 {
+                    stack.pop();
+                    continue;
+                }
+                *remaining -= 1;
+                *tag
+            }
+        };
+        budget = budget.checked_sub(1)?;
+        let bytes = match tag {
+            1 => 1,
+            2 => 2,
+            3 | 5 => 4,
+            4 | 6 => 8,
+            7 => length(&mut input)?,
+            8 => u16::from_be_bytes(read(&mut input)?) as usize,
+            9 => {
+                let [tag] = read(&mut input)?;
+                let remaining = length(&mut input)?;
+                if tag > 12 || (tag == 0 && remaining > 0) || remaining > budget {
+                    return None;
+                }
+                stack.push(Frame::List { tag, remaining });
+                0
+            }
+            10 => {
+                stack.push(Frame::Compound);
+                0
+            }
+            11 => length(&mut input)?.checked_mul(4)?,
+            12 => length(&mut input)?.checked_mul(8)?,
+            _ => return None,
+        };
+        if stack.len() > 64 {
+            return None;
+        }
+        input = input.get(bytes..)?;
+    }
+    Some(())
+}
+
 fn read_level(path: &Path) -> Result<LevelData, String> {
     instances::checked_absolute(path)?;
     let compressed = fs::metadata(path).map_err(|e| e.to_string())?.len();
@@ -150,6 +237,7 @@ fn read_level(path: &Path) -> Result<LevelData, String> {
     } else {
         bytes
     };
+    check_level_nbt(&data).ok_or("level.dat NBT 无效：标签结构或数量超出限制")?;
     let level: LevelRoot =
         fastnbt::from_bytes(&data).map_err(|e| format!("level.dat NBT 无效：{e}"))?;
     Ok(level.data)
@@ -413,9 +501,8 @@ fn tree_size(root: &Path) -> Result<u64, String> {
     Ok(total)
 }
 
-fn world_info(saves: &Path, folder: &str) -> Result<World, String> {
+fn world_info(root: &Path, folder: &str) -> Result<World, String> {
     validate_id(folder)?;
-    let root = safe_join(saves, folder)?;
     if !root.is_dir() {
         return Err("存档目录不存在".into());
     }
@@ -432,7 +519,7 @@ fn world_info(saves: &Path, folder: &str) -> Result<World, String> {
         error: None,
         warning: None,
     };
-    match read_level(&safe_join(&root, "level.dat")?) {
+    match read_level(&safe_join(root, "level.dat")?) {
         Ok(data) => {
             if !data.name.is_empty() {
                 world.name = data.name;
@@ -454,14 +541,22 @@ fn world_info(saves: &Path, folder: &str) -> Result<World, String> {
         }
         Err(error) => world.error = Some(error),
     }
-    match tree_size(&root) {
+    match tree_size(root) {
         Ok(size) => world.size_bytes = size,
         Err(error) => {
             world.warning = Some(error);
         }
     }
-    world.icon_data_url = png_data(&safe_join(&root, "icon.png")?, 512 * 1024).ok();
+    world.icon_data_url = png_data(&safe_join(root, "icon.png")?, 512 * 1024).ok();
     Ok(world)
+}
+
+fn content_entry_name(entry: &fs::DirEntry) -> Option<String> {
+    let name = entry.file_name().into_string().ok().filter(|name| validate_id(name).is_ok());
+    if name.is_none() {
+        eprintln!("[voxelight/content] skipping entry with unsupported name {:?}", entry.file_name());
+    }
+    name
 }
 
 pub(crate) async fn list_worlds_for_state(
@@ -478,7 +573,7 @@ pub(crate) async fn list_worlds_for_state(
         let mut result = Vec::new();
         for entry in fs::read_dir(&saves).map_err(|e| e.to_string())?.take(2000) {
             let entry = entry.map_err(|e| e.to_string())?;
-            let name = entry.file_name().to_string_lossy().into_owned();
+            let Some(name) = content_entry_name(&entry) else { continue };
             if name.starts_with(".world-import-")
                 || !entry.file_type().map_err(|e| e.to_string())?.is_dir()
             {
@@ -488,7 +583,7 @@ pub(crate) async fn list_worlds_for_state(
             if !safe_join(&path, "level.dat")?.is_file() {
                 continue;
             }
-            result.push(world_info(&saves, &name)?);
+            result.push(world_info(&path, &name)?);
         }
         result.sort_by(|a, b| b.last_played.cmp(&a.last_played).then(a.name.cmp(&b.name)));
         Ok(result)
@@ -548,11 +643,26 @@ async fn list_worlds_inner(
     list_worlds_for_state(&state, version_id, instance_id).await
 }
 
-fn hash(path: &Path) -> Result<String, String> {
+fn copy_content(state: &LauncherState, mut input: impl Read, mut output: impl Write) -> Result<u64, String> {
+    let mut buffer = [0; 128 * 1024];
+    let mut copied = 0;
+    loop {
+        instances::sync_checkpoint(state)?;
+        let n = input.read(&mut buffer).map_err(|e| e.to_string())?;
+        if n == 0 {
+            return Ok(copied);
+        }
+        output.write_all(&buffer[..n]).map_err(|e| e.to_string())?;
+        copied += n as u64;
+    }
+}
+
+fn hash(state: &LauncherState, path: &Path) -> Result<String, String> {
     let mut file = fs::File::open(path).map_err(|e| e.to_string())?;
     let mut hasher = Sha256::new();
     let mut buffer = [0; 128 * 1024];
     loop {
+        instances::sync_checkpoint(state)?;
         let n = file.read(&mut buffer).map_err(|e| e.to_string())?;
         if n == 0 {
             break;
@@ -589,7 +699,7 @@ fn backup_world_inner(
     {
         return Err("世界备份需要保存为 .zip".into());
     }
-    let files = instances::collect_files(&world)?;
+    let files = instances::collect_files_controlled(&world, Some(state))?;
     let total = files.iter().map(|file| file.size).sum();
     fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     let temporary = safe_join(
@@ -613,28 +723,30 @@ fn backup_world_inner(
             archive
                 .start_file(format!("{folder}/{}", file.relative), options)
                 .map_err(|e| e.to_string())?;
-            std::io::copy(
-                &mut fs::File::open(safe_join(&world, &file.relative)?)
-                    .map_err(|e| e.to_string())?,
-                &mut archive,
-            )
-            .map_err(|e| e.to_string())?;
+            let source = fs::File::open(safe_join(&world, &file.relative)?).map_err(|e| e.to_string())?;
+            copy_content(state, source, &mut archive)?;
         }
+        instances::sync_checkpoint(state)?;
         archive
-            .start_file("launcher-world-backup.json", options)
+            .start_file(WORLD_MANIFEST, options)
             .map_err(|e| e.to_string())?;
-        archive.write_all(&serde_json::to_vec_pretty(&json!({"formatVersion":1,"worldFolder":folder,"createdAt":chrono::Utc::now().to_rfc3339(),"files":files})).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
+        let manifest = serde_json::to_vec_pretty(&json!({
+            "formatVersion": 1, "worldFolder": folder, "createdAt": chrono::Utc::now().to_rfc3339(), "files": files
+        })).map_err(|e| e.to_string())?;
+        copy_content(state, manifest.as_slice(), &mut archive)?;
         archive
             .finish()
             .map_err(|e| e.to_string())?
             .sync_all()
             .map_err(|e| e.to_string())?;
-        if instances::collect_files(&world)? != files {
+        inspect_world_archive(&temporary)?;
+        if instances::collect_files_controlled(&world, Some(state))? != files {
             return Err("备份期间世界发生变化，请退出游戏后重试；原世界未改变".into());
         }
         if output.exists() {
             return Err("备份期间出现同名目标文件，未覆盖".into());
         }
+        instances::sync_checkpoint(state)?;
         instances::publish_archive_file(&temporary, &output)
             .map_err(|error| format!("无法提交备份：{error}；已保留暂存文件 {}", temporary.display()))?;
         Ok(WorldBackup {
@@ -687,17 +799,23 @@ pub async fn backup_world(
 }
 
 fn inspect_world_archive(path: &Path) -> Result<String, String> {
+    inspect_world_archive_limits(path, MAX_WORLD_FILES, MAX_WORLD_BYTES)
+}
+
+fn inspect_world_archive_limits(path: &Path, max_files: usize, max_bytes: u64) -> Result<String, String> {
     instances::checked_absolute(path)?;
-    if fs::metadata(path).map_err(|e| e.to_string())?.len() > MAX_WORLD_BYTES {
+    let zip_size = fs::metadata(path).map_err(|e| e.to_string())?.len();
+    if zip_size > MAX_WORLD_BYTES + MAX_WORLD_MANIFEST_BYTES {
         return Err("世界 ZIP 超过 32 GiB".into());
     }
     let mut archive = ZipArchive::new(fs::File::open(path).map_err(|e| e.to_string())?)
         .map_err(|e| e.to_string())?;
-    if archive.len() > MAX_WORLD_FILES {
+    if archive.len() > max_files + 1 {
         return Err("ZIP 条目超过 100000 个".into());
     }
     let mut names = HashSet::new();
     let mut total = 0u64;
+    let mut manifest = None;
     let mut candidates = Vec::new();
     for index in 0..archive.len() {
         let entry = archive.by_index(index).map_err(|e| e.to_string())?;
@@ -717,8 +835,10 @@ fn inspect_world_archive(path: &Path) -> Result<String, String> {
             return Err("世界 ZIP 不允许符号链接".into());
         }
         total = total.checked_add(entry.size()).ok_or("世界 ZIP 大小溢出")?;
-        if total > MAX_WORLD_BYTES {
-            return Err("世界 ZIP 解压超过 32 GiB".into());
+        if entry_name == WORLD_MANIFEST && !entry.is_dir()
+            && entry.size() <= MAX_WORLD_MANIFEST_BYTES && entry.compressed_size() <= MAX_WORLD_MANIFEST_BYTES
+        {
+            manifest = Some((entry.size(), entry.compressed_size()));
         }
         if !entry.is_dir() && (name == "level.dat" || name.ends_with("/level.dat")) {
             candidates.push(name.trim_end_matches("level.dat").to_owned());
@@ -736,7 +856,77 @@ fn inspect_world_archive(path: &Path) -> Result<String, String> {
     {
         return Err("ZIP 包含多个世界，请分别导入单个世界".into());
     }
+    // Only the root manifest outside the imported directory is launcher overhead.
+    let manifest = manifest.filter(|_| !prefix.is_empty());
+    if archive.len() > max_files + usize::from(manifest.is_some()) {
+        return Err("ZIP 条目超过 100000 个".into());
+    }
+    let (size, compressed) = manifest.unwrap_or_default();
+    if total - size > max_bytes {
+        return Err("世界 ZIP 解压超过 32 GiB".into());
+    }
+    if zip_size > MAX_WORLD_BYTES + compressed {
+        return Err("世界 ZIP 超过 32 GiB".into());
+    }
     Ok(prefix)
+}
+
+fn copy_world_files(
+    state: &LauncherState,
+    source: &Path,
+    target: &Path,
+    files: &[instances::FileRecord],
+) -> Result<(), String> {
+    // Minecraft treats level.dat as the publication marker, even during a fallback copy.
+    let pending = safe_join(target, &format!(".world-import-{}.part", uuid::Uuid::new_v4()))?;
+    for file in files {
+        instances::sync_checkpoint(state)?;
+        let from = safe_join(source, &file.relative)?;
+        let to = if file.relative == "level.dat" {
+            pending.clone()
+        } else {
+            safe_join(target, &file.relative)?
+        };
+        fs::create_dir_all(to.parent().ok_or("ZIP 路径无效")?).map_err(|e| e.to_string())?;
+        let input = fs::File::open(from).map_err(|e| e.to_string())?;
+        let mut output = fs::File::create_new(&to).map_err(|e| e.to_string())?;
+        let copied = copy_content(state, input.take(file.size + 1), &mut output)?;
+        output.sync_all().map_err(|e| e.to_string())?;
+        drop(output);
+        if copied != file.size || hash(state, &to)? != file.sha256 {
+            return Err(instances::COPY_MISMATCH.into());
+        }
+    }
+    if instances::collect_files_controlled(source, Some(state))? != files {
+        return Err(instances::COPY_CHANGED.into());
+    }
+    let level = safe_join(target, "level.dat")?;
+    instances::sync_checkpoint(state)?;
+    instances::publish_archive_file(&pending, &level).map_err(|e| e.to_string())
+}
+
+fn copy_world_fallback(
+    state: &LauncherState,
+    root: &Path,
+    source: &Path,
+    destination: &Path,
+    files: &[instances::FileRecord],
+) -> Result<(), String> {
+    let outside = safe_join(root, &format!(".world-import-{}", uuid::Uuid::new_v4()))?;
+    if let Ok(mut staged) = instances::StagingDirectory::create(outside) {
+        copy_world_files(state, source, staged.path(), files)?;
+        instances::sync_checkpoint(state)?;
+        if instances::rename_owned_directory(staged.path(), destination).is_ok() {
+            staged.preserve();
+            return Ok(());
+        }
+    }
+
+    // Some Windows volumes refuse directory renames even for a fresh staging directory.
+    let mut owned = instances::StagingDirectory::create(destination.to_owned())?;
+    copy_world_files(state, source, owned.path(), files)?;
+    owned.preserve();
+    Ok(())
 }
 
 fn import_world_inner(
@@ -799,21 +989,27 @@ fn import_world_inner(
             .write(true)
             .open(target)
             .map_err(|e| e.to_string())?;
-        let copied = std::io::copy(&mut entry.by_ref().take(expected + 1), &mut output)
-            .map_err(|e| e.to_string())?;
+        let copied = copy_content(state, entry.by_ref().take(expected + 1), &mut output)?;
         if copied != expected {
             return Err("世界 ZIP 解压长度与清单不符，暂存副本保留，原世界未改变".into());
         }
         output.sync_all().map_err(|e| e.to_string())?;
     }
-    read_level(&safe_join(&stage, "level.dat")?)?;
+    instances::sync_checkpoint(state)?;
+    let mut world = world_info(&stage, &folder)?;
+    if let Some(error) = world.error.take() {
+        return Err(error);
+    }
     if destination.exists() {
         return Err("导入期间出现同名世界，未覆盖；暂存副本保留".into());
     }
-    let mut warning = None;
+    instances::sync_checkpoint(state)?;
     if let Err(error) = instances::rename_owned_directory(&stage, &destination) {
-        let files = instances::collect_files(&stage)?;
-        instances::copy_snapshot(&stage, &destination, &files).map_err(|copy_error| {
+        let files = instances::collect_files_controlled(&stage, Some(state))?;
+        copy_world_fallback(state, root, &stage, &destination, &files).map_err(|copy_error| {
+            if copy_error == crate::downloads::CANCELLED {
+                return copy_error;
+            }
             format!(
                 "世界目录提交失败（{error}），校验复制也失败（{copy_error}）；暂存副本保留于 {}",
                 stage.display()
@@ -821,13 +1017,11 @@ fn import_world_inner(
         })?;
         // The verified fallback succeeds even when Windows disallows renaming a
         // newly created directory. Preserve its source instead of changing ACLs.
-        warning = Some(format!(
+        world.warning = Some(format!(
             "Windows 拒绝目录改名，已用校验复制导入；恢复用暂存副本保留于 {}",
             stage.display()
         ));
     }
-    let mut world = world_info(&saves, &folder)?;
-    world.warning = warning.or(world.warning);
     Ok(world)
 }
 
@@ -877,17 +1071,21 @@ pub async fn list_screenshots(
         &game_root(&state, &version_id, instance_id.as_deref())?,
         "screenshots",
     )?;
+    list_screenshots_in_root(&root)
+}
+
+fn list_screenshots_in_root(root: &Path) -> Result<Vec<Screenshot>, String> {
     if !root.exists() {
         return Ok(Vec::new());
     }
     let mut result = Vec::new();
-    for entry in fs::read_dir(&root).map_err(|e| e.to_string())?.take(5000) {
+    for entry in fs::read_dir(root).map_err(|e| e.to_string())?.take(5000) {
         let entry = entry.map_err(|e| e.to_string())?;
-        let file_name = entry.file_name().to_string_lossy().into_owned();
+        let Some(file_name) = content_entry_name(&entry) else { continue };
         if !file_name.to_ascii_lowercase().ends_with(".png") {
             continue;
         }
-        let path = safe_join(&root, &file_name)?;
+        let path = safe_join(root, &file_name)?;
         let metadata = fs::metadata(path).map_err(|e| e.to_string())?;
         if metadata.is_file() {
             result.push(Screenshot {
@@ -930,6 +1128,113 @@ pub async fn read_screenshot(
     .map_err(|e| e.to_string())?
 }
 
+fn import_verified_file<T>(
+    state: &LauncherState,
+    source: &Path,
+    destination: &Path,
+    kind: &str,
+    exists: &str,
+    inspect: impl FnOnce(&Path) -> Result<T, String>,
+) -> Result<T, String> {
+    let expected = hash(state, source)?;
+    let temporary = destination.with_file_name(format!(".{kind}-import-{}.part", uuid::Uuid::new_v4()));
+    let mut output = fs::File::create_new(&temporary).map_err(|e| e.to_string())?;
+    let result = (|| {
+        let input = fs::File::open(source).map_err(|e| e.to_string())?;
+        copy_content(state, input, &mut output)?;
+        output.sync_all().map_err(|e| e.to_string())?;
+        drop(output);
+        if hash(state, &temporary)? != expected || hash(state, source)? != expected {
+            return Err("复制期间源资源发生变化，现有资源未覆盖".into());
+        }
+        let entry = inspect(&temporary)?;
+        instances::sync_checkpoint(state)?;
+        instances::publish_archive_file(&temporary, destination).map_err(|e| {
+            if destination.exists() { exists.to_string() } else { e.to_string() }
+        })?;
+        Ok(entry)
+    })();
+    if result.is_err() {
+        if let Err(error) = retry_transient_io(|| fs::remove_file(&temporary)) {
+            eprintln!("[voxelight/content] could not remove temporary {kind} import: {error}");
+        }
+    }
+    result
+}
+
+pub(crate) const RESOURCE_NOT_ZIP_SUFFIX: &str = " 不是有效的 JAR/ZIP";
+pub(crate) const RESOURCE_TYPE_UNKNOWN_SUFFIX: &str = " 不是可识别的模组、资源包或光影包，请选择对应分类后再导入";
+
+/// The folder a file of this type belongs in and the extension it must have.
+fn local_resource_target(resource_type: &str) -> Option<(&'static str, &'static str)> {
+    match resource_type {
+        "mod" => Some(("mods", "jar")),
+        "resourcepack" => Some(("resourcepacks", "zip")),
+        "shader" => Some(("shaderpacks", "zip")),
+        _ => None,
+    }
+}
+
+/// Files dropped on a list that shows every type: what each one is, read from the file.
+fn detected_resource_type(archive: &ZipArchive<fs::File>, path: &Path) -> Option<&'static str> {
+    if path.extension()?.eq_ignore_ascii_case("jar") {
+        return Some("mod");
+    }
+    // A resource pack can hold core shaders, but only below assets/; a root shaders/ is a shader pack.
+    if archive.file_names().flatten().any(|name| name.starts_with("shaders/")) {
+        return Some("shader");
+    }
+    archive.file_names().flatten().any(|name| name == "pack.mcmeta").then_some("resourcepack")
+}
+
+struct LocalImport {
+    source: PathBuf,
+    destination: PathBuf,
+    name: String,
+    size: u64,
+}
+
+/// Checks every file before the first one is copied. "auto" sorts each into its own folder.
+fn plan_local_imports(root: &Path, paths: &[String], resource_type: &str) -> Result<Vec<LocalImport>, String> {
+    let mut plan = Vec::new();
+    let mut destinations = HashSet::new();
+    for path in paths {
+        let source = instances::checked_absolute(Path::new(path))?;
+        let metadata = fs::metadata(&source).map_err(|e| e.to_string())?;
+        if !metadata.is_file() || metadata.len() > 2 * 1024 * 1024 * 1024 {
+            return Err("本地资源必须为不超过 2 GiB 的普通文件".into());
+        }
+        let name = source.file_name().ok_or("文件名无效")?.to_string_lossy().into_owned();
+        validate_id(&name)?;
+        let archive = || {
+            ZipArchive::new(fs::File::open(&source).map_err(|e| e.to_string())?)
+                .map_err(|_| format!("{name}{RESOURCE_NOT_ZIP_SUFFIX}"))
+        };
+        let (folder, extension) = if resource_type == "auto" {
+            detected_resource_type(&archive()?, &source)
+                .and_then(local_resource_target)
+                .ok_or_else(|| format!("{name}{RESOURCE_TYPE_UNKNOWN_SUFFIX}"))?
+        } else {
+            local_resource_target(resource_type).ok_or("不支持的本地资源类型")?
+        };
+        if !source.extension().is_some_and(|value| value.eq_ignore_ascii_case(extension)) {
+            return Err(format!("该分类只接受 .{extension} 文件"));
+        }
+        if !destinations.insert((folder, name.to_lowercase())) {
+            return Err("所选文件包含重复名称".into());
+        }
+        let destination = safe_join(&safe_join(root, folder)?, &name)?;
+        if destination.exists() {
+            return Err(format!("{name} 已存在，未覆盖现有资源"));
+        }
+        if resource_type != "auto" {
+            archive()?;
+        }
+        plan.push(LocalImport { source, destination, name, size: metadata.len() });
+    }
+    Ok(plan)
+}
+
 #[tauri::command]
 pub async fn import_local_resources(
     window: tauri::WebviewWindow,
@@ -941,11 +1246,9 @@ pub async fn import_local_resources(
     resource_type: String,
 ) -> AppResult<Vec<ImportedResource>> {
     let paths = grants.consume_resources(&paths, &window)?.into_iter().map(|path| path.to_string_lossy().into_owned()).collect::<Vec<_>>();
-    let (folder, extension) = match resource_type.as_str() {
-        "mod" => ("mods", "jar"),
-        "resourcepack" => ("resourcepacks", "zip"),
-        "shader" => ("shaderpacks", "zip"),
-        _ => return Err("不支持的本地资源类型".into()),
+    let folders = match resource_type.as_str() {
+        "auto" => vec!["mods", "resourcepacks", "shaderpacks"],
+        kind => vec![local_resource_target(kind).ok_or("不支持的本地资源类型")?.0],
     };
     if paths.is_empty() || paths.len() > 100 {
         return Err("一次请选择 1–100 个资源文件".into());
@@ -956,75 +1259,27 @@ pub async fn import_local_resources(
     if let Some(id) = instance_id.as_deref() {
         instances::require_no_pending_restore(&state, id)?;
     }
-    let directory = safe_join(&root, folder)?;
-    crate::resources::resource_transactions::require_no_pending(&directory)?;
+    for folder in folders {
+        let directory = safe_join(&root, folder)?;
+        crate::resources::resource_transactions::require_no_pending(&directory)?;
+    }
     let task = state
         .control
         .begin("local-resource-import", &version_id, "导入本地资源")?;
     let shared = state.inner().clone();
     let result = tokio::task::spawn_blocking(move || {
-        fs::create_dir_all(&directory).map_err(|e| e.to_string())?;
-        let mut plan = Vec::new();
-        let mut names = HashSet::new();
-        for path in paths {
-            let source = instances::checked_absolute(Path::new(&path))?;
-            let metadata = fs::metadata(&source).map_err(|e| e.to_string())?;
-            if !metadata.is_file() || metadata.len() > 2 * 1024 * 1024 * 1024 {
-                return Err("本地资源必须为不超过 2 GiB 的普通文件".into());
-            }
-            if !source
-                .extension()
-                .is_some_and(|value| value.eq_ignore_ascii_case(extension))
-            {
-                return Err(format!("该分类只接受 .{extension} 文件"));
-            }
-            let name = source
-                .file_name()
-                .ok_or("文件名无效")?
-                .to_string_lossy()
-                .into_owned();
-            validate_id(&name)?;
-            if !names.insert(name.to_ascii_lowercase()) {
-                return Err("所选文件包含重复名称".into());
-            }
-            let destination = safe_join(&directory, &name)?;
-            if destination.exists() {
-                return Err(format!("{name} 已存在，未覆盖现有资源"));
-            }
-            ZipArchive::new(fs::File::open(&source).map_err(|e| e.to_string())?)
-                .map_err(|_| format!("{name} 不是有效的 JAR/ZIP"))?;
-            plan.push((source, destination, name, metadata.len()));
-        }
+        let plan = plan_local_imports(&root, &paths, &resource_type)?;
         let mut result = Vec::new();
-        for (source, destination, file_name, size_bytes) in plan {
-            instances::sync_checkpoint(&shared)?;
-            let expected = hash(&source)?;
-            let temporary =
-                directory.join(format!(".resource-import-{}.part", uuid::Uuid::new_v4()));
-            fs::copy(&source, &temporary).map_err(|e| e.to_string())?;
-            if hash(&temporary)? != expected || hash(&source)? != expected {
-                return Err("复制期间源资源发生变化，现有资源未覆盖".into());
-            }
-            if destination.exists() {
-                return Err("复制期间出现同名资源，现有文件未覆盖".into());
-            }
-            // create_new ensures a concurrent app cannot turn this copy into an overwrite.
-            let mut output = fs::OpenOptions::new()
-                .create_new(true)
-                .write(true)
-                .open(&destination)
-                .map_err(|e| e.to_string())?;
-            std::io::copy(
-                &mut fs::File::open(&temporary).map_err(|e| e.to_string())?,
-                &mut output,
-            )
-            .map_err(|e| e.to_string())?;
-            output.sync_all().map_err(|e| e.to_string())?;
-            drop(output);
-            if hash(&destination)? != expected {
-                return Err("本地资源副本校验失败，源文件未改变".into());
-            }
-            let _ = fs::remove_file(temporary);
+        for LocalImport { source, destination, name: file_name, size: size_bytes } in plan {
+            fs::create_dir_all(destination.parent().ok_or("文件名无效")?).map_err(|e| e.to_string())?;
+            import_verified_file(
+                &shared, &source, &destination, "resource", "复制期间出现同名资源，现有文件未覆盖",
+                |temporary| {
+                    let file = fs::File::open(temporary).map_err(|e| e.to_string())?;
+                    ZipArchive::new(file).map_err(|_| format!("{file_name}{RESOURCE_NOT_ZIP_SUFFIX}"))?;
+                    Ok(())
+                },
+            )?;
             result.push(ImportedResource {
                 file_name,
                 path: destination.to_string_lossy().into_owned(),
@@ -1110,14 +1365,10 @@ fn strip_section_codes(raw: &str) -> String {
     cleaned.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-fn parse_pack_mcmeta(bytes: &[u8]) -> (Option<String>, Option<i64>) {
+fn parse_pack_mcmeta(bytes: &[u8]) -> Option<(Option<String>, Option<i64>)> {
     let trimmed = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
-    let Ok(json) = serde_json::from_slice::<serde_json::Value>(trimmed) else {
-        return (None, None);
-    };
-    let Some(pack) = json.get("pack").and_then(serde_json::Value::as_object) else {
-        return (None, None);
-    };
+    let json = serde_json::from_slice::<serde_json::Value>(trimmed).ok()?;
+    let pack = json.get("pack")?.as_object()?;
     let description = pack.get("description").and_then(|value| {
         let mut raw = String::new();
         extract_mc_text(value, &mut raw, 0);
@@ -1137,7 +1388,7 @@ fn parse_pack_mcmeta(bytes: &[u8]) -> (Option<String>, Option<i64>) {
                     .or_else(|| v.as_array().and_then(|a| a.first()).and_then(serde_json::Value::as_i64))
             })
         });
-    (description, pack_format)
+    Some((description, pack_format))
 }
 
 fn read_zip_pack_mcmeta(path: &Path) -> Result<Option<(Option<String>, Option<i64>)>, String> {
@@ -1149,18 +1400,19 @@ fn read_zip_pack_mcmeta(path: &Path) -> Result<Option<(Option<String>, Option<i6
     let Ok(entry) = archive.by_name("pack.mcmeta") else {
         return Ok(None);
     };
-    if entry.is_dir() || entry.size() > MAX_PACK_MCMETA_BYTES {
-        return Ok(Some((None, None)));
+    let size = entry.size();
+    if entry.is_dir() || size > MAX_PACK_MCMETA_BYTES {
+        return Ok(None);
     }
     let mut bytes = Vec::new();
     entry
         .take(MAX_PACK_MCMETA_BYTES + 1)
         .read_to_end(&mut bytes)
-        .map_err(|e| e.to_string())?;
-    if bytes.len() as u64 > MAX_PACK_MCMETA_BYTES {
-        return Ok(Some((None, None)));
+        .map_err(|_| DATAPACK_INVALID.to_string())?;
+    if bytes.len() as u64 != size {
+        return Ok(None);
     }
-    Ok(Some(parse_pack_mcmeta(&bytes)))
+    Ok(parse_pack_mcmeta(&bytes))
 }
 
 fn dir_size_bounded(root: &Path) -> Result<u64, String> {
@@ -1284,7 +1536,7 @@ fn read_datapack_entry(path: &Path, file_name: &str) -> Result<Option<WorldDatap
         if base.is_empty() {
             return Ok(None);
         }
-        let (description, pack_format) = read_zip_pack_mcmeta(path)?.unwrap_or((None, None));
+        let (description, pack_format) = read_zip_pack_mcmeta(path).ok().flatten().unwrap_or_default();
         return Ok(Some(WorldDatapack {
             file_name: file_name.to_owned(),
             name: base.to_owned(),
@@ -1317,8 +1569,9 @@ fn read_datapack_entry(path: &Path, file_name: &str) -> Result<Option<WorldDatap
         }
         let (description, pack_format) = if metadata.len() <= MAX_PACK_MCMETA_BYTES {
             fs::read(read_path)
-                .map(|bytes| parse_pack_mcmeta(&bytes))
-                .unwrap_or((None, None))
+                .ok()
+                .and_then(|bytes| parse_pack_mcmeta(&bytes))
+                .unwrap_or_default()
         } else {
             (None, None)
         };
@@ -1483,39 +1736,15 @@ fn import_world_datapacks_in_root(
     reject_path_links(&datapacks)?;
     let mut imported = Vec::with_capacity(plan.len());
     for (source, destination, file_name) in plan {
-        instances::sync_checkpoint(state)?;
-        let expected_hash = hash(&source)?;
-        let temporary =
-            datapacks.join(format!(".datapack-import-{}.part", uuid::Uuid::new_v4()));
-        let copy_result = (|| -> Result<WorldDatapack, String> {
-            fs::copy(&source, &temporary).map_err(|e| e.to_string())?;
-            if hash(&temporary)? != expected_hash || hash(&source)? != expected_hash {
-                return Err("复制期间源资源发生变化，现有资源未覆盖".into());
-            }
-            if destination.exists() {
-                return Err(DATAPACK_EXISTS.into());
-            }
-            let mut output = fs::OpenOptions::new()
-                .create_new(true)
-                .write(true)
-                .open(&destination)
-                .map_err(|e| e.to_string())?;
-            std::io::copy(
-                &mut fs::File::open(&temporary).map_err(|e| e.to_string())?,
-                &mut output,
-            )
-            .map_err(|e| e.to_string())?;
-            output.sync_all().map_err(|e| e.to_string())?;
-            drop(output);
-            if hash(&destination)? != expected_hash {
-                let _ = fs::remove_file(&destination);
-                return Err("本地资源副本校验失败，源文件未改变".into());
-            }
-            read_datapack_entry(&destination, &file_name)?
-                .ok_or_else(|| DATAPACK_INVALID.to_string())
-        })();
-        let _ = fs::remove_file(&temporary);
-        imported.push(copy_result?);
+        imported.push(import_verified_file(
+            state, &source, &destination, "datapack", DATAPACK_EXISTS,
+            |temporary| {
+                if read_zip_pack_mcmeta(temporary)?.is_none() {
+                    return Err(DATAPACK_INVALID.into());
+                }
+                read_datapack_entry(temporary, &file_name)?.ok_or_else(|| DATAPACK_INVALID.to_string())
+            },
+        )?);
     }
     Ok(imported)
 }
@@ -1816,6 +2045,46 @@ mod tests {
     }
 
     #[test]
+    fn level_metadata_bounds_ignored_nbt_before_deserialization() {
+        let fixture = root();
+        let path = fixture.join("level.dat");
+        let header = b"\x0a\0\0\x0a\0\x04Data";
+        for depth in [64, 65] {
+            let mut nbt = header.to_vec();
+            for _ in 2..depth {
+                nbt.extend_from_slice(b"\x0a\0\x01X");
+            }
+            nbt.resize(nbt.len() + depth, 0);
+            fs::write(&path, &nbt).unwrap();
+            assert_eq!(read_level(&path).is_ok(), depth == 64, "depth {depth}");
+
+            let mut large = header.to_vec();
+            large.extend_from_slice(b"\x07\0\x01Y");
+            large.extend_from_slice(&(MAX_NBT_TAGS as u32).to_be_bytes());
+            large.resize(large.len() + MAX_NBT_TAGS, 0);
+            large.extend_from_slice(&nbt[header.len()..]);
+            fs::write(&path, large).unwrap();
+            assert_eq!(read_level(&path).is_ok(), depth == 64, "large, depth {depth}");
+        }
+
+        for count in [0u32, 1] {
+            let mut nbt = header.to_vec();
+            nbt.extend_from_slice(b"\x09\0\x01X\0");
+            nbt.extend_from_slice(&count.to_be_bytes());
+            nbt.extend_from_slice(&[0, 0]);
+            fs::write(&path, nbt).unwrap();
+            assert_eq!(read_level(&path).is_ok(), count == 0, "TAG_End list of {count}");
+        }
+        let mut nbt = header.to_vec();
+        nbt.extend_from_slice(b"\x09\0\x01X\x01");
+        nbt.extend_from_slice(&(MAX_NBT_TAGS as u32).to_be_bytes());
+        nbt.resize(nbt.len() + MAX_NBT_TAGS + 2, 0);
+        fs::write(&path, nbt).unwrap();
+        assert!(read_level(&path).is_err());
+        fs::remove_dir_all(fixture).unwrap();
+    }
+
+    #[test]
     fn gzip_world_metadata_is_read_without_changing_original() {
         let root = root();
         let path = root.join("level.dat");
@@ -1841,6 +2110,49 @@ mod tests {
         assert_eq!(level.hardcore, Some(1));
         assert_eq!(fs::read(path).unwrap(), bytes);
     }
+    #[test]
+    fn unsupported_names_do_not_hide_worlds_or_screenshots() {
+        let fixture = crate::storage::SameRootFixture::new();
+        let saves = fixture.game.join("saves");
+        let screenshots = fixture.game.join("screenshots");
+        let unsupported = "界".repeat(54);
+        fs::create_dir_all(saves.join(&unsupported)).unwrap();
+        fs::create_dir_all(saves.join("Existing")).unwrap();
+        fs::write(saves.join("Existing/level.dat"), b"corrupt").unwrap();
+        fs::create_dir_all(&screenshots).unwrap();
+        fs::write(screenshots.join(format!("{unsupported}.png")), b"png").unwrap();
+        fs::write(screenshots.join("normal.png"), b"png").unwrap();
+
+        let worlds = tokio::runtime::Runtime::new().unwrap().block_on(list_worlds_for_state(
+            &Arc::new(fixture.state), fixture.instance.version_id, Some(fixture.instance.id),
+        )).unwrap();
+        assert_eq!(worlds.len(), 1);
+        assert_eq!(worlds[0].folder_name, "Existing");
+        let shots = list_screenshots_in_root(&screenshots).unwrap();
+        assert_eq!(shots.len(), 1);
+        assert_eq!(shots[0].file_name, "normal.png");
+    }
+
+    #[test]
+    fn world_limits_exempt_only_the_root_backup_manifest_outside_the_world() {
+        let fixture = root();
+        let path = fixture.join("backup.zip");
+        let manifest = br#"{"formatVersion":1,"worldFolder":"World","files":[]}"#;
+        write_zip_file(&path, &[("World/level.dat", b"nbt"), (WORLD_MANIFEST, manifest)]);
+        assert_eq!(inspect_world_archive_limits(&path, 1, 3).unwrap(), "World/");
+        assert!(inspect_world_archive_limits(&path, 1, 2).is_err());
+        for (level, extra) in [
+            ("World/level.dat", "other.json"),
+            ("World/level.dat", "World/launcher-world-backup.json"),
+            ("level.dat", WORLD_MANIFEST),
+        ] {
+            write_zip_file(&path, &[(level, b"nbt"), (extra, manifest)]);
+            assert!(inspect_world_archive_limits(&path, 1, MAX_WORLD_BYTES).is_err(), "{extra}");
+            assert!(inspect_world_archive_limits(&path, 2, 3).is_err(), "{extra}");
+        }
+        fs::remove_dir_all(fixture).unwrap();
+    }
+
     #[test]
     fn world_zip_traversal_is_rejected_before_any_extraction() {
         let root = root();
@@ -1900,6 +2212,67 @@ mod tests {
             assert!(!published, "archive was published inside the world");
             assert!(error.is_some_and(|error| error.contains("不能写入正在备份的世界目录")));
         });
+    }
+
+    #[test]
+    fn cancellation_during_a_copy_stops_before_the_next_chunk_or_publication() {
+        struct CancelOnWrite<'a> {
+            state: &'a LauncherState,
+            id: &'a str,
+            written: usize,
+        }
+        impl Write for CancelOnWrite<'_> {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.written += bytes.len();
+                self.state.control.cancel(self.id);
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> { Ok(()) }
+        }
+
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let _entered = runtime.enter();
+        let fixture = crate::storage::SameRootFixture::new();
+        let state = &fixture.state;
+        for size in [1, 256 * 1024] {
+            let id = state.control.begin("world-backup", "World", "Backup").unwrap();
+            let mut writer = CancelOnWrite { state, id: &id, written: 0 };
+            let result = copy_content(state, vec![0; size].as_slice(), &mut writer);
+            assert_eq!(result.unwrap_err(), crate::downloads::CANCELLED);
+            assert_eq!(writer.written, size.min(128 * 1024));
+            state.control.finish(&id, Some(crate::downloads::CANCELLED));
+        }
+    }
+
+    #[test]
+    fn world_copy_fallback_removes_only_its_own_unfinished_save() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let _entered = runtime.enter();
+        let fixture = crate::storage::SameRootFixture::new();
+        let stage = fixture.game.join("saves/.world-import-test");
+        let target = fixture.game.join("saves/Imported");
+        fs::create_dir_all(stage.join("region")).unwrap();
+        fs::write(stage.join("level.dat"), b"nbt").unwrap();
+        let region = stage.join("region/r.0.0.mca");
+        fs::write(&region, b"original").unwrap();
+        let files = instances::collect_files(&stage).unwrap();
+        let blocked = fixture.game.join("blocked");
+        fs::write(&blocked, b"no outside staging").unwrap();
+        let copy = || copy_world_fallback(&fixture.state, &blocked, &stage, &target, &files);
+        fs::write(&region, b"modified").unwrap();
+        let unfinished = instances::StagingDirectory::create(fixture.game.join("unfinished")).unwrap();
+        assert!(copy_world_files(&fixture.state, &stage, unfinished.path(), &files).is_err());
+        assert!(!unfinished.path().join("level.dat").exists());
+        assert!(copy().is_err());
+        assert!(!target.exists());
+        assert!(stage.join("level.dat").is_file());
+
+        fs::write(&region, b"original").unwrap();
+        copy().unwrap();
+        assert_eq!(instances::collect_files(&target).unwrap(), files);
+        fs::write(target.join("level.dat"), b"owned by another import").unwrap();
+        assert!(copy().is_err());
+        assert_eq!(fs::read(target.join("level.dat")).unwrap(), b"owned by another import");
     }
 
     #[test]
@@ -2338,6 +2711,117 @@ mod tests {
             zip.write_all(bytes).unwrap();
         }
         zip.finish().unwrap();
+    }
+
+    #[test]
+    fn dropped_files_go_to_the_folder_of_what_they_are() {
+        let fixture = crate::storage::SameRootFixture::new();
+        let files = fixture.root().join("dropped");
+        fs::create_dir_all(&files).unwrap();
+        let make = |name: &str, entries: &[(&str, &[u8])]| {
+            let path = files.join(name);
+            write_zip_file(&path, entries);
+            path.to_string_lossy().into_owned()
+        };
+        let paths = [
+            make("mod.jar", &[("fabric.mod.json", b"{}")]),
+            make("shader.zip", &[("shaders/final.fsh", b"x"), ("pack.mcmeta", b"{}")]),
+            make("pack.zip", &[("pack.mcmeta", b"{}"), ("assets/minecraft/shaders/core/a.fsh", b"x")]),
+        ];
+        let plan = plan_local_imports(&fixture.game, &paths, "auto").unwrap();
+        let folders: Vec<_> = plan.iter().map(|item| item.destination.strip_prefix(&fixture.game).unwrap().to_owned()).collect();
+        assert_eq!(folders, [Path::new("mods/mod.jar"), Path::new("shaderpacks/shader.zip"), Path::new("resourcepacks/pack.zip")]);
+
+        let unknown = make("world.zip", &[("World/level.dat", b"x")]);
+        let error = expected(plan_local_imports(&fixture.game, &[paths[0].clone(), unknown], "auto").err().unwrap());
+        assert_eq!((error.code.as_str(), &error.params["file"]), ("resource.typeUnknown", &json!("world.zip")));
+        let broken = files.join("broken.jar");
+        fs::write(&broken, b"not a zip").unwrap();
+        let error = expected(plan_local_imports(&fixture.game, &[broken.to_string_lossy().into_owned()], "mod").err().unwrap());
+        assert_eq!((error.code.as_str(), &error.params["file"]), ("resource.fileInvalid", &json!("broken.jar")));
+        assert!(plan_local_imports(&fixture.game, &[paths[2].clone()], "mod").is_err());
+        assert!(!fixture.game.join("mods").exists(), "planning writes nothing");
+    }
+
+    #[test]
+    fn local_import_cleans_temps_on_last_check_and_never_overwrites_a_racing_file() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let _entered = runtime.enter();
+        let fixture = crate::storage::SameRootFixture::new();
+        let state = &fixture.state;
+        let source = fixture.root().join("source.jar");
+        let target = fixture.game.join("target.jar");
+        write_zip_file(&source, &[("example", b"data")]);
+        let id = state.control.begin("local-resource-import", "World", "Import").unwrap();
+        let cancelled = import_verified_file(state, &source, &target, "resource", "exists", |temp| {
+            assert_eq!(fs::read(temp).unwrap(), fs::read(&source).unwrap());
+            assert!(!target.exists());
+            state.control.cancel(&id);
+            Ok(())
+        });
+        assert_eq!(cancelled.unwrap_err(), crate::downloads::CANCELLED);
+        state.control.finish(&id, Some(crate::downloads::CANCELLED));
+        assert_eq!(fs::read_dir(&fixture.game).unwrap().count(), 0);
+
+        let conflict = import_verified_file(state, &source, &target, "resource", "exists", |_| {
+            fs::write(&target, b"existing").unwrap();
+            Ok(())
+        });
+        assert_eq!(conflict.unwrap_err(), "exists");
+        assert_eq!(fs::read(&target).unwrap(), b"existing");
+        assert_eq!(fs::read_dir(&fixture.game).unwrap().count(), 1);
+
+        let id = state.control.begin("local-resource-import", "World", "Import").unwrap();
+        let published = fixture.game.join("published.jar");
+        import_verified_file(state, &source, &published, "resource", "exists", |_| Ok(())).unwrap();
+        state.control.cancel(&id);
+        state.control.finish(&id, None);
+        assert_eq!(state.control.list().into_iter().find(|job| job.id == id).unwrap().status, "completed");
+        assert_eq!(fs::read(published).unwrap(), fs::read(source).unwrap());
+    }
+
+    #[test]
+    fn rejected_datapack_entry_leaves_neither_a_live_zip_nor_a_temp() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let _entered = runtime.enter();
+        let fixture = crate::storage::SameRootFixture::new();
+        let world = fixture.game.join("saves/World");
+        fs::create_dir_all(world.join("datapacks")).unwrap();
+        fs::write(world.join("level.dat"), b"nbt").unwrap();
+        let source = fixture.root().join(".datapack-import-reserved.zip");
+        write_zip_file(&source, &[("pack.mcmeta", br#"{"pack":{}}"#)]);
+        let result = import_world_datapacks_in_root(
+            &fixture.state, &fixture.game, "World", vec![source.to_string_lossy().into_owned()],
+        );
+        assert_eq!(result.unwrap_err(), DATAPACK_INVALID);
+        assert_eq!(fs::read_dir(world.join("datapacks")).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn datapack_import_requires_bounded_pack_objects_but_listing_is_tolerant() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let _entered = runtime.enter();
+        let fixture = crate::storage::SameRootFixture::new();
+        let world = fixture.game.join("saves/World");
+        let packs = world.join("datapacks");
+        fs::create_dir_all(&packs).unwrap();
+        fs::write(world.join("level.dat"), b"nbt").unwrap();
+        let mut oversized = br#"{"pack":{}}"#.to_vec();
+        oversized.resize(MAX_PACK_MCMETA_BYTES as usize + 1, b' ');
+        for (i, meta) in [b"{".as_slice(), br#"{}"#, br#"{"pack":[]}"#, &oversized].into_iter().enumerate() {
+            let name = format!("pack{i}.zip");
+            let source = fixture.root().join(&name);
+            write_zip_file(&source, &[("pack.mcmeta", meta)]);
+            let result = import_world_datapacks_in_root(
+                &fixture.state, &fixture.game, "World", vec![source.to_string_lossy().into_owned()],
+            );
+            assert_eq!(result.unwrap_err(), DATAPACK_INVALID);
+            assert!(!packs.join(&name).exists());
+            fs::copy(&source, packs.join(name)).unwrap();
+        }
+        let listed = list_world_datapacks_in_root(&fixture.game, "World").unwrap();
+        assert_eq!(listed.len(), 4);
+        assert!(listed.iter().all(|pack| pack.description.is_none() && pack.pack_format.is_none()));
     }
 
     #[test]

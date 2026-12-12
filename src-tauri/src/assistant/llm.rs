@@ -15,14 +15,19 @@ use crate::models::Config;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashSet;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub const DEFAULT_OPENAI_BASE_URL: &str = "https://api.openai.com/v1";
 pub const DEFAULT_ANTHROPIC_BASE_URL: &str = "https://api.anthropic.com";
 const ANTHROPIC_VERSION: &str = "2023-06-01";
 const MAX_TOOL_ROUNDS: usize = 5;
+const MAX_RESPONSE_CALLS: usize = 16;
+const MAX_TURN_CALLS: usize = 40;
+const TURN_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 const MAX_HISTORY_MESSAGES: usize = 40;
 const MAX_MESSAGE_CHARS: usize = 16_000;
+const MAX_MESSAGE_BYTES: usize = MAX_MESSAGE_CHARS * 8;
+const MAX_TOOL_RESULT_BYTES: usize = 48 * 1024;
 const MAX_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
 const SYSTEM_PROMPT: &str = "You are Lumen, the built-in assistant inside Voxelight Launcher (a Minecraft: Java Edition launcher). \
 Use the available launcher tools whenever you need real data about instances, installed or remote versions, loaders, Java runtimes, mods, \
@@ -35,12 +40,15 @@ const WAKE_BLOCKED: &str = "This automatic check is read-only. Explain the fix a
 const APPROVAL_EXPIRED: &str = "Approval expired or was never issued for this call. Ask the user again.";
 const READ_ONLY_BLOCKED: &str = "Action blocked because permission is now Read-only.";
 const USER_DENIED: &str = "User denied this action.";
-const DUPLICATE_CALL_ID: &str = "Another pending call already uses this tool call id.";
-const TOO_MANY_PENDING: &str = "Too many actions wait for approval in this reply. Ask for fewer at a time.";
+const DUPLICATE_CALL_ID: &str = "This reply uses the same tool call id twice.";
+const INVALID_TOOL_CALL: &str = "This reply contains a malformed tool call.";
+const RESPONSE_CALL_LIMIT: &str = "One reply can call at most 16 tools.";
+const TURN_CALL_LIMIT: &str = "One request can call at most 40 tools.";
+const TURN_EXPIRED: &str = "This request ran out of time.";
 const TURN_TOO_LARGE: &str = "This turn is too large to pause for approval. Ask the user to send the request again with fewer steps.";
 const CONTINUATION_LIMIT: &str = "助手工具调用上下文已达上限，请重新发送消息";
 /// Calls one turn may leave waiting for the user; a continuation carries at most this many.
-const MAX_PENDING_CALLS: usize = 32;
+const MAX_PENDING_CALLS: usize = MAX_RESPONSE_CALLS;
 /// Finished results a continuation may carry.
 const MAX_CONTINUATION_RESULTS: usize = 32;
 
@@ -130,6 +138,10 @@ pub struct AssistantTurnResponse {
     pub continuation: Option<PendingContinuation>,
     pub model: String,
     pub provider: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<crate::errors::AppError>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub consumed_approval_ids: Vec<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -239,6 +251,33 @@ pub(crate) fn build_openai_payload(
     body
 }
 
+fn normalize_call_id(
+    call: &mut Value,
+    ids: &mut HashSet<String>,
+    prefix: &str,
+    index: usize,
+) -> Result<String, String> {
+    let name = if prefix == "call" { &call["function"]["name"] } else { &call["name"] };
+    if !name.is_string() || name.to_string().len() > 256 {
+        return Err(INVALID_TOOL_CALL.into());
+    }
+    let mut id = call
+        .get("id")
+        .and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(|| format!("{prefix}_{index}"));
+    if !ids.insert(id.clone()) {
+        return Err(DUPLICATE_CALL_ID.into());
+    }
+    // Retry approvals bind a changing set of jobs even when providers reuse an id and arguments.
+    if name == "retry_failed_downloads" || json!(id).to_string().len() > 256 {
+        id = format!("{prefix}_{}", uuid::Uuid::new_v4().simple());
+    }
+    call["id"] = json!(id);
+    Ok(id)
+}
+
 pub(crate) fn parse_openai_response(body: &Value) -> Result<ProviderTurn, String> {
     let message = body
         .get("choices")
@@ -258,18 +297,13 @@ pub(crate) fn parse_openai_response(body: &Value) -> Result<ProviderTurn, String
     };
 
     let mut tool_calls = Vec::new();
-    if let Some(calls) = message.get("tool_calls").and_then(Value::as_array) {
-        for (index, call) in calls.iter().enumerate() {
-            let id = call
-                .get("id")
-                .and_then(Value::as_str)
-                .filter(|value| !value.is_empty())
-                .map(str::to_owned)
-                .unwrap_or_else(|| format!("call_{index}"));
-            let function = call.get("function").unwrap_or(&Value::Null);
-            let Some(name) = function.get("name").and_then(Value::as_str) else {
-                continue;
-            };
+    let mut replay = message.get("tool_calls").and_then(Value::as_array).cloned();
+    if let Some(calls) = &mut replay {
+        let mut ids = HashSet::new();
+        for (index, call) in calls.iter_mut().enumerate() {
+            let id = normalize_call_id(call, &mut ids, "call", index)?;
+            let function = &call["function"];
+            let name = function["name"].as_str().ok_or(INVALID_TOOL_CALL)?;
             let (arguments, args_error) = match function.get("arguments") {
                 Some(Value::String(raw)) if !raw.trim().is_empty() => {
                     match serde_json::from_str::<Value>(raw) {
@@ -304,8 +338,8 @@ pub(crate) fn parse_openai_response(body: &Value) -> Result<ProviderTurn, String
         "role": "assistant",
         "content": if text.is_empty() && !tool_calls.is_empty() { Value::Null } else { Value::String(text.clone()) },
     });
-    if let Some(raw_calls) = message.get("tool_calls").filter(|v| v.is_array()) {
-        assistant_message["tool_calls"] = raw_calls.clone();
+    if let Some(raw_calls) = replay {
+        assistant_message["tool_calls"] = Value::Array(raw_calls);
     }
 
     Ok(ProviderTurn {
@@ -343,14 +377,16 @@ pub(crate) fn build_anthropic_payload(
 }
 
 pub(crate) fn parse_anthropic_response(body: &Value) -> Result<ProviderTurn, String> {
-    let content = body
+    let mut content = body
         .get("content")
         .and_then(Value::as_array)
+        .cloned()
         .ok_or_else(|| "Missing content array in Anthropic response".to_owned())?;
 
     let mut text_parts = Vec::new();
     let mut tool_calls = Vec::new();
-    for (index, block) in content.iter().enumerate() {
+    let mut ids = HashSet::new();
+    for (index, block) in content.iter_mut().enumerate() {
         match block.get("type").and_then(Value::as_str) {
             Some("text") => {
                 if let Some(t) = block.get("text").and_then(Value::as_str) {
@@ -360,12 +396,7 @@ pub(crate) fn parse_anthropic_response(body: &Value) -> Result<ProviderTurn, Str
                 }
             }
             Some("tool_use") => {
-                let id = block
-                    .get("id")
-                    .and_then(Value::as_str)
-                    .filter(|value| !value.is_empty())
-                    .map(str::to_owned)
-                    .unwrap_or_else(|| format!("toolu_{index}"));
+                let id = normalize_call_id(block, &mut ids, "toolu", index)?;
                 if let Some(name) = block.get("name").and_then(Value::as_str) {
                     let (arguments, args_error) = match block.get("input") {
                         None => (json!({}), None),
@@ -415,7 +446,7 @@ fn append_tool_results(
     provider: &str,
     provider_messages: &mut Vec<Value>,
     results: &[CompletedToolResult],
-) {
+) -> HashSet<String> {
     if provider == "anthropic" {
         let blocks: Vec<Value> = results
             .iter()
@@ -444,16 +475,113 @@ fn append_tool_results(
             }));
         }
     }
+    let excess = [RESPONSE_CALL_LIMIT, TURN_CALL_LIMIT]
+        .map(|reason| json!({ "denied": true, "reason": reason }).to_string());
+    results.iter()
+        .filter(|result| result.is_error && excess.contains(&result.output_json))
+        .map(|result| result.id.clone())
+        .collect()
 }
 
-fn summarize_output(value: &Value) -> String {
-    let text = serde_json::to_string(value).unwrap_or_else(|_| "{}".into());
+// Excess calls get their own protocol results once. Keeping them in later rounds could
+// crowd accepted calls out of the history that travels with the next approval.
+fn trim_excess_calls(provider: &str, messages: &mut Vec<Value>, excess: &HashSet<String>) {
+    if excess.is_empty() {
+        return;
+    }
+    let Some(index) = messages.iter().rposition(|msg| msg["role"] == "assistant") else {
+        return;
+    };
+    let keep = |id: &Value| id.as_str().is_none_or(|id| !excess.contains(id));
+    let anthropic = provider == "anthropic";
+    let field = if anthropic { "content" } else { "tool_calls" };
+    let Some(calls) = messages[index][field].as_array_mut() else {
+        return;
+    };
+    calls.retain(|call| keep(&call["id"]));
+    if !calls.iter().any(|call| call["id"].is_string()) {
+        messages.truncate(index);
+    } else if anthropic {
+        if let Some(blocks) = messages[index + 1]["content"].as_array_mut() {
+            blocks.retain(|block| keep(&block["tool_use_id"]));
+        }
+    } else {
+        let results = messages.split_off(index + 1);
+        messages.extend(results.into_iter().filter(|msg| keep(&msg["tool_call_id"])));
+    }
+}
+
+// A whole batch of results shares one Anthropic message, including any calls still pending.
+fn output_budget(call_count: usize) -> usize {
+    let share = MAX_MESSAGE_BYTES / call_count.clamp(1, MAX_RESPONSE_CALLS);
+    share.min(MAX_TOOL_RESULT_BYTES) - 1024 // Reserve the tool envelope and protocol fields.
+}
+
+// The provider embeds JSON as text, escaping quotes and backslashes a second time.
+fn embedded_bytes(json: &str) -> usize {
+    json.len() + json.bytes().filter(|byte| matches!(*byte, b'"' | b'\\')).count()
+}
+
+fn bounded_output(mut value: Value, budget: usize) -> String {
+    let mut buffer = vec![0; budget];
+    let mut writer = std::io::Cursor::new(buffer.as_mut_slice());
+    if serde_json::to_writer(&mut writer, &value).is_ok() {
+        let used = writer.position() as usize;
+        buffer.truncate(used);
+        if let Ok(text) = String::from_utf8(buffer) {
+            if embedded_bytes(&text) <= budget {
+                return text;
+            }
+        }
+    }
+
+    if value.is_array() {
+        value = Value::Object([("items".to_owned(), value)].into_iter().collect());
+    }
+    let mut lists = Vec::new();
+    let mut omitted = 0;
+    if let Some(fields) = value.as_object_mut() {
+        for (key, field) in fields {
+            if let Some(items) = field.as_array_mut() {
+                omitted += items.len();
+                lists.push((key.clone(), std::mem::take(items)));
+            }
+        }
+    }
+    if omitted > 0 {
+        value["truncationNote"] = json!(format!("{omitted} items omitted."));
+        let mut left = budget.saturating_sub(embedded_bytes(&value.to_string()));
+        for (key, items) in lists {
+            let Some(kept) = value[&key].as_array_mut() else {
+                continue;
+            };
+            for item in items {
+                let bytes = embedded_bytes(&item.to_string()) + usize::from(!kept.is_empty());
+                if bytes > left {
+                    break;
+                }
+                kept.push(item);
+                left -= bytes;
+                omitted -= 1;
+            }
+        }
+        value["truncationNote"] = json!(format!("{omitted} items omitted."));
+        let text = value.to_string();
+        if embedded_bytes(&text) <= budget {
+            return text;
+        }
+        return json!({ "truncationNote": format!("{omitted} items omitted.") }).to_string();
+    }
+    json!({ "truncationNote": "Result omitted because it was too large." }).to_string()
+}
+
+fn summarize_output(text: &str) -> String {
     let chars: Vec<char> = text.chars().collect();
     if chars.len() > 160 {
         let head: String = chars[..160].iter().collect();
         format!("{head}…")
     } else {
-        text
+        text.to_owned()
     }
 }
 
@@ -463,6 +591,20 @@ fn sensitive_key_header(key: &str) -> Result<reqwest::header::HeaderValue, Strin
         .map_err(|_| format!("{ASSISTANT_PROVIDER_ERROR}: API Key 格式无效"))?;
     value.set_sensitive(true);
     Ok(value)
+}
+
+async fn before_deadline<T>(
+    deadline: Instant,
+    future: impl std::future::Future<Output = T>,
+) -> Result<T, String> {
+    if Instant::now() >= deadline {
+        return Err(ASSISTANT_PROVIDER_ERROR.into());
+    }
+    let result = tokio::time::timeout_at(deadline.into(), future).await;
+    if Instant::now() >= deadline {
+        return Err(ASSISTANT_PROVIDER_ERROR.into());
+    }
+    result.map_err(|_| ASSISTANT_PROVIDER_ERROR.to_owned())
 }
 
 async fn send_provider_request(
@@ -524,12 +666,16 @@ async fn send_provider_request(
 
     let parsed: Value = serde_json::from_str(&raw_body)
         .map_err(|error| format!("{ASSISTANT_PROVIDER_ERROR}: invalid JSON ({error})"))?;
-    if provider == "anthropic" {
+    let turn = if provider == "anthropic" {
         parse_anthropic_response(&parsed)
     } else {
         parse_openai_response(&parsed)
     }
-    .map_err(|detail| format!("{ASSISTANT_PROVIDER_ERROR}: {detail}"))
+    .map_err(|detail| format!("{ASSISTANT_PROVIDER_ERROR}: {detail}"))?;
+    if !turn.tool_calls.is_empty() && turn.assistant_message.to_string().len() > MAX_RESPONSE_BYTES {
+        return Err(CONTINUATION_LIMIT.into());
+    }
+    Ok(turn)
 }
 
 fn validate_chat_history(messages: &[ChatMessage]) -> Result<Vec<Value>, String> {
@@ -566,22 +712,35 @@ fn validate_chat_history(messages: &[ChatMessage]) -> Result<Vec<Value>, String>
 fn within_continuation_limits(
     round: usize,
     provider_messages: &[Value],
-    completed_results: usize,
+    completed_results: &[CompletedToolResult],
     pending_calls: usize,
+    summary_only: bool,
 ) -> bool {
+    let mut large_replies = 0;
     let messages_valid = provider_messages.iter().all(|msg| {
         let role_ok = msg
             .get("role")
             .and_then(Value::as_str)
             .is_some_and(|r| matches!(r, "user" | "assistant" | "tool"));
-        let size_ok = serde_json::to_string(msg)
-            .map(|s| s.len() <= MAX_MESSAGE_CHARS * 8)
-            .unwrap_or(false);
-        msg.is_object() && role_ok && size_ok
+        if !msg.is_object() || !role_ok {
+            return false;
+        }
+        let size = msg.to_string().len();
+        if size <= MAX_MESSAGE_BYTES {
+            return true;
+        }
+        // A finished action may have come from a larger provider reply. Only a tool-free
+        // retry can replay that reply intact, at most once per completed round.
+        large_replies += 1;
+        summary_only && large_replies <= round && size <= MAX_RESPONSE_BYTES
+            && msg["role"] == "assistant"
+            && (msg["tool_calls"].is_array() || msg["content"].is_array())
     });
-    round < MAX_TOOL_ROUNDS
-        && provider_messages.len() <= MAX_HISTORY_MESSAGES * 3
-        && completed_results <= MAX_CONTINUATION_RESULTS
+    (round < MAX_TOOL_ROUNDS || (summary_only && round == MAX_TOOL_ROUNDS))
+        && provider_messages.len() + pending_calls + completed_results.len() <= MAX_HISTORY_MESSAGES * 3
+        && completed_results.len() <= MAX_CONTINUATION_RESULTS
+        && completed_results.iter().all(|result| result.output_json.len() <= MAX_TOOL_RESULT_BYTES)
+        && completed_results.iter().map(|result| embedded_bytes(&result.output_json)).sum::<usize>() <= MAX_MESSAGE_BYTES
         && pending_calls <= MAX_PENDING_CALLS
         && messages_valid
 }
@@ -637,17 +796,19 @@ async fn execute_call(
     tier: ToolTier,
     permission: PermissionTier,
     approved: bool,
-) {
-    match tools::execute_tool(ctx, &name, &arguments, permission, approved).await {
+    retries: Option<crate::downloads::RetrySnapshot>,
+    budget: usize,
+) -> bool {
+    match tools::execute_tool_with_retries(ctx, &name, &arguments, permission, approved, retries).await {
         Ok(value) => {
-            let output_json = serde_json::to_string(&value).unwrap_or_else(|_| "{}".into());
+            let output_json = bounded_output(value, budget);
             traces.push(ToolTraceItem {
                 id: id.clone(),
                 name: name.clone(),
                 arguments,
                 tier: tier.as_str().into(),
                 status: if approved { "approved" } else { "executed" }.into(),
-                summary: summarize_output(&value),
+                summary: summarize_output(&output_json),
             });
             results.push(CompletedToolResult {
                 id,
@@ -655,6 +816,7 @@ async fn execute_call(
                 output_json,
                 is_error: false,
             });
+            true
         }
         Err(error) => {
             let status = match error {
@@ -673,9 +835,10 @@ async fn execute_call(
             results.push(CompletedToolResult {
                 id,
                 name,
-                output_json: json!({ "error": msg }).to_string(),
+                output_json: bounded_output(json!({ "error": msg }), budget),
                 is_error: true,
             });
+            matches!(error, tools::ToolExecError::Failed(_))
         }
     }
 }
@@ -684,6 +847,8 @@ pub async fn run_turn(
     ctx: &ToolContext,
     request: AssistantTurnRequest,
 ) -> Result<AssistantTurnResponse, String> {
+    let mut deadline = Instant::now() + TURN_TIMEOUT;
+    let mut calls_used = 0usize;
     let config = ctx.state.snapshot()?.config;
     let provider = if config.assistant_provider == "anthropic" {
         "anthropic"
@@ -713,19 +878,32 @@ pub async fn run_turn(
     let mut round;
     let mut wake = request.wake;
     let mut unapproved_writes = 0usize;
+    let mut ran_tool = false;
+    let mut consumed_approval_ids = Vec::new();
+    let mut summary_only = false;
+    let mut excess = HashSet::new();
 
     if let Some(continuation) = request.pending_continuation {
         if continuation.provider != provider {
             return Err("助手提供商配置已变更，请重新发送消息".into());
         }
+        // A provider retry carries the complete exchange, with no actions left to resolve.
+        summary_only = continuation.pending_calls.is_empty()
+            && continuation.completed_results.is_empty()
+            && continuation.provider_messages.last().is_some_and(|message| {
+                message["role"] == "tool"
+                    || (message["role"] == "user" && message["content"][0]["type"] == "tool_result")
+            });
         if !within_continuation_limits(
             continuation.round,
             &continuation.provider_messages,
-            continuation.completed_results.len(),
+            &continuation.completed_results,
             continuation.pending_calls.len(),
+            summary_only,
         ) {
             return Err(CONTINUATION_LIMIT.into());
         }
+        ran_tool = summary_only;
         provider_messages = continuation.provider_messages;
         round = continuation.round;
         wake |= continuation.wake;
@@ -736,14 +914,20 @@ pub async fn run_turn(
         let mut calls = Vec::with_capacity(continuation.pending_calls.len());
         let mut any_issued = false;
         for call in continuation.pending_calls {
-            let binding = approval::issued().consume(&call.id, &call.name, &call.arguments);
-            if let Some(binding) = binding {
+            let binding = approval::issued().consume_with_retries(&call.id, &call.name, &call.arguments);
+            if let Some((binding, _)) = &binding {
                 any_issued = true;
+                consumed_approval_ids.push(call.id.clone());
+                ran_tool |= binding.ran_tool;
+                calls_used = calls_used.max(binding.calls_used);
+                if let Some(bound) = binding.deadline {
+                    deadline = deadline.min(bound);
+                }
                 wake |= binding.wake;
                 unapproved_writes = unapproved_writes.max(binding.unapproved_writes);
                 round = round.max(binding.round);
             }
-            calls.push((call, binding.is_some()));
+            calls.push((call, binding.is_some(), binding.and_then(|(_, retries)| retries)));
         }
         if !any_issued {
             // Nothing here was issued by this process, so the rest of the turn stays read-only.
@@ -753,13 +937,18 @@ pub async fn run_turn(
         let denied: HashSet<String> = request.denied_call_ids.into_iter().collect();
         let mut results = continuation.completed_results;
 
-        for (call, issued) in calls {
+        let budget = output_budget(calls.len() + results.len());
+        for (call, issued, retries) in calls {
             let tier = tool_tier(&call.name);
             // Re-read permission per call so a downgrade takes effect before the next action.
             let live = live_permission(ctx);
             let is_approved = approved.contains(&call.id) && !denied.contains(&call.id);
             let refusal = if !issued {
                 Some(("expired", APPROVAL_EXPIRED))
+            } else if Instant::now() >= deadline {
+                Some(("error", TURN_EXPIRED))
+            } else if calls_used >= MAX_TURN_CALLS {
+                Some(("error", TURN_CALL_LIMIT))
             } else if live == PermissionTier::ReadOnly {
                 Some(("blocked", READ_ONLY_BLOCKED))
             } else if !is_approved {
@@ -769,6 +958,7 @@ pub async fn run_turn(
             } else {
                 None
             };
+            calls_used += usize::from(issued);
             match refusal {
                 Some((status, reason)) => refuse_call(
                     &mut traces,
@@ -781,7 +971,7 @@ pub async fn run_turn(
                     reason,
                 ),
                 None => {
-                    execute_call(
+                    ran_tool |= execute_call(
                         ctx,
                         &mut traces,
                         &mut results,
@@ -791,13 +981,17 @@ pub async fn run_turn(
                         tier,
                         live,
                         true,
+                        retries,
+                        budget,
                     )
                     .await
                 }
             }
         }
-        append_tool_results(provider, &mut provider_messages, &results);
-        round += 1;
+        if !results.is_empty() {
+            excess = append_tool_results(provider, &mut provider_messages, &results);
+            round += 1;
+        }
     } else {
         provider_messages = validate_chat_history(&request.messages)?;
         round = 0;
@@ -810,18 +1004,50 @@ pub async fn run_turn(
     });
 
     loop {
-        let turn = send_provider_request(
+        let request = send_provider_request(
             &client,
             provider,
             &url,
             api_key.as_deref(),
             &model,
             &provider_messages,
-            &specs,
-        )
-        .await?;
+            if summary_only { &[] } else { &specs },
+        );
+        let response = before_deadline(deadline, request).await.and_then(|result| result);
+        trim_excess_calls(provider, &mut provider_messages, &excess);
+        excess.clear();
+        let turn = match response {
+            Ok(turn) => turn,
+            Err(error) if ran_tool => {
+                let mut error = crate::errors::expected(error);
+                error.detail = None;
+                return Ok(AssistantTurnResponse {
+                    reply: String::new(),
+                    traces,
+                    pending_approvals: Vec::new(),
+                    continuation: Some(PendingContinuation {
+                        provider: provider.to_owned(),
+                        provider_messages,
+                        completed_results: Vec::new(),
+                        pending_calls: Vec::new(),
+                        round,
+                        wake,
+                        unapproved_writes,
+                    }),
+                    model,
+                    provider: provider.to_owned(),
+                    error: Some(error),
+                    consumed_approval_ids,
+                });
+            }
+            Err(error) => return Err(error),
+        };
 
-        if turn.tool_calls.is_empty() {
+        if !summary_only && round >= MAX_TOOL_ROUNDS && !turn.tool_calls.is_empty() && turn.text.trim().is_empty() {
+            summary_only = true;
+            continue;
+        }
+        if summary_only || turn.tool_calls.is_empty() || round >= MAX_TOOL_ROUNDS {
             return Ok(AssistantTurnResponse {
                 reply: turn.text,
                 traces,
@@ -829,32 +1055,8 @@ pub async fn run_turn(
                 continuation: None,
                 model,
                 provider: provider.to_owned(),
-            });
-        }
-        if round >= MAX_TOOL_ROUNDS {
-            let reply = if !turn.text.trim().is_empty() {
-                turn.text
-            } else {
-                send_provider_request(
-                    &client,
-                    provider,
-                    &url,
-                    api_key.as_deref(),
-                    &model,
-                    &provider_messages,
-                    &[],
-                )
-                .await
-                .map(|summary| summary.text)
-                .unwrap_or_default()
-            };
-            return Ok(AssistantTurnResponse {
-                reply,
-                traces,
-                pending_approvals: Vec::new(),
-                continuation: None,
-                model,
-                provider: provider.to_owned(),
+                error: None,
+                consumed_approval_ids: Vec::new(),
             });
         }
 
@@ -862,9 +1064,35 @@ pub async fn run_turn(
         let mut completed_results = Vec::new();
         let mut pending_calls = Vec::new();
 
-        for call in turn.tool_calls {
-            let spec = tools::find_tool(&call.name);
-            let tier = spec.as_ref().map(|item| item.tier).unwrap_or(ToolTier::ReadOnly);
+        let budget = output_budget(turn.tool_calls.len());
+        let catalog = tools::catalog();
+        for (index, call) in turn.tool_calls.into_iter().enumerate() {
+            let spec = catalog.iter().find(|item| item.name == call.name);
+            let tier = spec.map(|item| item.tier).unwrap_or(ToolTier::ReadOnly);
+            let limit = if index >= MAX_RESPONSE_CALLS {
+                Some(RESPONSE_CALL_LIMIT)
+            } else if calls_used >= MAX_TURN_CALLS {
+                Some(TURN_CALL_LIMIT)
+            } else if Instant::now() >= deadline {
+                Some(TURN_EXPIRED)
+            } else {
+                None
+            };
+            if let Some(reason) = limit {
+                refuse_call(
+                    &mut traces,
+                    &mut completed_results,
+                    call.id,
+                    call.name,
+                    call.arguments,
+                    tier,
+                    "error",
+                    reason,
+                );
+                continue;
+            }
+
+            calls_used += 1;
 
             if let Some(parse_err) = call.args_error {
                 traces.push(ToolTraceItem {
@@ -917,33 +1145,6 @@ pub async fn run_turn(
                 if let Some(reason) =
                     approval::approval_reason(live, &call.name, &call.arguments, unapproved_writes)
                 {
-                    // Approvals are keyed by call id, so a repeated id never gets a second card.
-                    if pending_calls.iter().any(|pending: &PendingToolCall| pending.id == call.id) {
-                        refuse_call(
-                            &mut traces,
-                            &mut completed_results,
-                            call.id,
-                            call.name,
-                            call.arguments,
-                            tier,
-                            "error",
-                            DUPLICATE_CALL_ID,
-                        );
-                        continue;
-                    }
-                    if pending_calls.len() >= MAX_PENDING_CALLS {
-                        refuse_call(
-                            &mut traces,
-                            &mut completed_results,
-                            call.id,
-                            call.name,
-                            call.arguments,
-                            tier,
-                            "error",
-                            TOO_MANY_PENDING,
-                        );
-                        continue;
-                    }
                     pending_calls.push(PendingToolCall {
                         id: call.id,
                         name: call.name,
@@ -962,7 +1163,7 @@ pub async fn run_turn(
                 }
             }
 
-            execute_call(
+            ran_tool |= execute_call(
                 ctx,
                 &mut traces,
                 &mut completed_results,
@@ -972,54 +1173,46 @@ pub async fn run_turn(
                 tier,
                 live,
                 false,
+                None,
+                budget,
             )
             .await;
         }
 
-        if !pending_calls.is_empty()
-            && !within_continuation_limits(
+        let can_pause = !pending_calls.is_empty()
+            && within_continuation_limits(
                 round,
                 &provider_messages,
-                completed_results.len(),
+                &completed_results,
                 pending_calls.len(),
-            )
-        {
-            // The renderer could never answer this pause, so tell the model instead.
-            for call in pending_calls.drain(..) {
-                let tier = tool_tier(&call.name);
-                refuse_call(
-                    &mut traces,
-                    &mut completed_results,
-                    call.id,
-                    call.name,
-                    call.arguments,
-                    tier,
-                    "error",
-                    TURN_TOO_LARGE,
-                );
-            }
-        }
-
-        if !pending_calls.is_empty() {
-            let described = approval::describe_all(
+                false,
+            );
+        let described = if can_pause {
+            let lookups = approval::describe_all(
                 ctx,
                 pending_calls
                     .iter()
                     .map(|call| (call.name.clone(), call.arguments.clone()))
                     .collect(),
-            )
-            .await;
-            for (call, (details, unresolved)) in pending_calls.iter_mut().zip(described) {
-                call.details = details;
-                call.unresolved = unresolved;
-            }
+            );
+            before_deadline(deadline, lookups).await.ok()
+        } else {
+            None
+        };
+        if let Some(described) = described {
             let binding = TurnBinding {
                 wake,
                 unapproved_writes,
                 round,
+                ran_tool,
+                // Pending calls are charged when the continuation consumes their approvals.
+                calls_used: calls_used - pending_calls.len(),
+                deadline: Some(deadline),
             };
-            for call in &pending_calls {
-                approval::issued().issue(&call.id, &call.name, &call.arguments, binding);
+            for (call, (details, unresolved, retries)) in pending_calls.iter_mut().zip(described) {
+                call.details = details;
+                call.unresolved = unresolved;
+                approval::issued().issue_with_retries(&call.id, &call.name, &call.arguments, binding, retries);
             }
             return Ok(AssistantTurnResponse {
                 reply: turn.text,
@@ -1036,10 +1229,26 @@ pub async fn run_turn(
                 }),
                 model,
                 provider: provider.to_owned(),
+                error: None,
+                consumed_approval_ids: Vec::new(),
             });
         }
 
-        append_tool_results(provider, &mut provider_messages, &completed_results);
+        // A pause outside the time or size limit can never be answered.
+        for call in pending_calls {
+            let tier = tool_tier(&call.name);
+            refuse_call(
+                &mut traces,
+                &mut completed_results,
+                call.id,
+                call.name,
+                call.arguments,
+                tier,
+                "error",
+                if can_pause { TURN_EXPIRED } else { TURN_TOO_LARGE },
+            );
+        }
+        excess = append_tool_results(provider, &mut provider_messages, &completed_results);
         round += 1;
     }
 }

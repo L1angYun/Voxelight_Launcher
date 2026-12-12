@@ -125,13 +125,16 @@ impl Endpoint {
         })
     }
 
-    pub(crate) fn url(&self) -> String {
-        let host = if self.host.contains(':') {
+    fn editable_host(&self) -> String {
+        if self.host.contains(':') {
             format!("[{}]", self.host)
         } else {
             self.host.clone()
-        };
-        format!("{}://{}:{}", self.scheme, host, self.port)
+        }
+    }
+
+    pub(crate) fn url(&self) -> String {
+        format!("{}://{}:{}", self.scheme, self.editable_host(), self.port)
     }
 
     pub(crate) fn credential_key(&self) -> String {
@@ -615,8 +618,8 @@ pub(crate) fn sanitize_pac_url(raw: &str) -> Option<String> {
 fn detected_from_endpoint(endpoint: Endpoint, source: &str, label: &str) -> DetectedProxy {
     let url = endpoint.url();
     DetectedProxy {
+        host: endpoint.editable_host(),
         scheme: endpoint.scheme,
-        host: endpoint.host,
         port: endpoint.port,
         source: source.into(),
         label: label.into(),
@@ -875,6 +878,15 @@ fn store_endpoint_credentials(
     crate::secrets::save_service_secret(data_dir, &endpoint.credential_key(), &payload)
         .map_err(|_| Error::InvalidCredentials)?;
     Ok(!payload.is_empty())
+}
+
+#[test]
+fn detected_ipv6_proxy_can_be_saved_as_custom() {
+    let proxies = detect_env_proxies(|name| (name == "HTTPS_PROXY").then(|| "http://[::1]:8080".into()));
+    let detected = &proxies[0];
+    assert_eq!(detected.host, "[::1]");
+    let saved = Settings::parse("custom", &detected.scheme, &detected.host, detected.port).unwrap();
+    assert_eq!(saved.endpoint().unwrap().url(), detected.url);
 }
 
 #[cfg(test)]

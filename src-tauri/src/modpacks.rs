@@ -1178,7 +1178,7 @@ fn cf_platform(error: String) -> String {
         CF_UNREACHABLE | CF_READ_FAILED => PLATFORM_UNREACHABLE.to_owned(),
         CF_REFUSED => refused("401/403"),
         CF_RATE_LIMITED => refused("429"),
-        NOT_FOUND => refused("404"),
+        NOT_FOUND => "discover.projectNotFound".to_owned(),
         other => match other.strip_prefix(CF_HTTP_FAILED).and_then(|rest| rest.strip_suffix('）')) {
             Some(status) => refused(status),
             None => error,
@@ -1406,10 +1406,7 @@ async fn curseforge_pack_file(
     }
     let file = crate::curseforge::in_task(state, crate::curseforge::pack_file(session, project_id, file_id))
         .await
-        .map_err(|error| match error.as_str() {
-            crate::curseforge::NOT_FOUND => pack_update::VERSION_MISMATCH.to_owned(),
-            _ => cf_platform(error),
-        })?;
+        .map_err(cf_platform)?;
     if !file.release {
         return Err(NOT_RELEASE.into());
     }
@@ -2342,9 +2339,10 @@ async fn import_personal_backup(
 fn drop_old_profile_files(stage: &Path, old_id: &str, files: &mut Vec<FileRecord>) -> Result<(), String> {
     let profile = format!("{old_id}.json").to_ascii_lowercase();
     let jar = format!("{old_id}.jar").to_ascii_lowercase();
+    let private_jar = format!(".voxelight-client/{jar}");
     let old_file = |relative: &str| {
         let lower = relative.to_ascii_lowercase();
-        !relative.contains('/') && (lower == profile || lower == jar
+        lower == private_jar || !relative.contains('/') && (lower == profile || lower == jar
             || crate::commands::profile_backup_token(relative, old_id).is_some())
     };
     for record in files.iter().filter(|record| old_file(&record.relative)) {
@@ -5229,9 +5227,10 @@ mod tests {
     fn c12_curseforge_failures_in_modpack_flows_reach_the_ui_as_platform_codes() {
         use crate::curseforge::{CF_HTTP_FAILED, CF_RATE_LIMITED, CF_READ_FAILED, CF_REFUSED, CF_UNREACHABLE, NOT_FOUND};
         let http = format!("{CF_HTTP_FAILED}500）");
-        for error in [CF_UNREACHABLE, CF_READ_FAILED, CF_REFUSED, CF_RATE_LIMITED, NOT_FOUND, http.as_str()] {
+        for error in [CF_UNREACHABLE, CF_READ_FAILED, CF_REFUSED, CF_RATE_LIMITED, http.as_str()] {
             assert_eq!(crate::errors::expected(cf_platform(error.to_owned())).code, "modpack.platformUnavailable", "{error}");
         }
+        assert_eq!(crate::errors::expected(cf_platform(NOT_FOUND.to_owned())).code, "discover.projectNotFound");
         for kept in ["所选项目不是整合包", MANUAL_DOWNLOAD, NOT_RELEASE] {
             assert_eq!(cf_platform(kept.to_owned()), kept, "other texts pass through");
         }
@@ -5274,9 +5273,9 @@ mod tests {
             let refused = curseforge_pack_file(&state, &session, 900, 9001).await.err().unwrap();
             assert_eq!(crate::errors::expected(refused).code, "modpack.platformUnavailable");
             let missing = curseforge_pack_file(&state, &session, 900, 9002).await.err().unwrap();
-            assert_eq!(crate::errors::expected(missing).code, "modpack.versionMismatch");
+            assert_eq!(crate::errors::expected(missing).code, "discover.projectNotFound");
             let gone = curseforge_pack_versions(&state, 901, None).await.err().unwrap();
-            assert_eq!(crate::errors::expected(gone).code, "modpack.platformUnavailable");
+            assert_eq!(crate::errors::expected(gone).code, "discover.projectNotFound");
             let refused = resolve_manifest(&state, &session, &manifest_of(2), false).await.err().unwrap();
             assert_eq!(crate::errors::expected(refused).code, "modpack.platformUnavailable");
             let page = curseforge_pack_versions(&state, 902, None).await.err().unwrap();

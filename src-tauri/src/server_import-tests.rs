@@ -515,6 +515,28 @@ fn v2_importing_a_folder_keeps_its_files_and_settings_but_turns_the_eula_off() {
 }
 
 #[test]
+fn imported_properties_decode_escapes_before_validating_managed_fields() {
+    let settings = imported_settings(r"server-ip=\:\:1
+server-port=2557\u0030
+max-players=\u0038
+view-distance=1\u0032
+online-mode=f\u0061lse
+white-list=tru\u0065
+difficulty=\u0033
+gamemode=creati\u0076e
+motd=Ready\ now
+unknown=\uBAD").unwrap();
+    assert_eq!(settings.bind_address, "::1");
+    assert_eq!((settings.port, settings.max_players, settings.view_distance), (25570, 8, 12));
+    assert!(!settings.online_mode);
+    assert!(settings.whitelist);
+    assert_eq!(settings.difficulty, "hard");
+    assert_eq!(settings.gamemode, "creative");
+    assert_eq!(settings.motd, "Ready now");
+    assert_eq!(imported_settings(r"server-ip=\uBAD").unwrap_err(), format!("{IMPORT_PROPERTIES}server-ip"));
+}
+
+#[test]
 fn v2_an_import_the_launcher_cannot_manage_leaves_nothing_behind() {
     let root = scratch();
     let state = state(&root);
@@ -793,7 +815,7 @@ net.neoforged.fml.startup.Server
         ("NeoForge 21.1.209", neoforge_21111),
     ] {
         let tokens = parse_java_argfile(text).unwrap();
-        assert_eq!(validate_args_file_tokens(&tokens).unwrap(), tokens, "{name}");
+        assert_eq!(validate_args_file_tokens(&tokens).unwrap().0, tokens, "{name}");
     }
 
     // The remaining allowlisted server-only properties and option spellings.
@@ -819,7 +841,7 @@ net.neoforged.fml.startup.Server
         "--fml.mcVersion=1.20.1",
     ];
     let tokens: Vec<String> = extra.iter().map(|token| (*token).to_owned()).collect();
-    assert_eq!(validate_args_file_tokens(&tokens).unwrap(), tokens);
+    assert_eq!(validate_args_file_tokens(&tokens).unwrap().0, tokens);
 }
 
 #[test]
@@ -841,7 +863,7 @@ fn u4_args_allowlist_refuses_non_ascii_and_spaces_in_every_token() {
     };
     for template in templates {
         let tokens = fill(template, 'a');
-        assert_eq!(validate_args_file_tokens(&tokens).unwrap(), tokens, "{template:?}");
+        assert_eq!(validate_args_file_tokens(&tokens).unwrap().0, tokens, "{template:?}");
         // Best-fit look-alikes of space, `:`, `\`, `"` and `-`, plus ASCII space, tab and DEL.
         for c in [
             '\u{2000}', '\u{3000}', '\u{FF1A}', '\u{FF3C}', '\u{FF02}', '\u{00A5}', '\u{20A9}', '\u{00AD}', ' ', '\t',
@@ -943,5 +965,5 @@ fn u4_args_allowlist_keeps_application_argument_paths_inside_the_server_folder()
         "--nogui",
         "nogui",
     ]);
-    assert_eq!(validate_args_file_tokens(&tokens).unwrap(), tokens);
+    assert_eq!(validate_args_file_tokens(&tokens).unwrap().0, tokens);
 }

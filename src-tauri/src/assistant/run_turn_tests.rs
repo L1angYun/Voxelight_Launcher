@@ -428,6 +428,94 @@ fn approved_call_runs_once_and_a_replayed_approval_is_refused() {
 }
 
 #[test]
+fn provider_failure_preserves_completed_actions_and_retry_only_sends_the_follow_up() {
+    for (provider, permission) in [("openai", "controlled"), ("anthropic", "fullAccess")] {
+        let id = cid("committed");
+        let call = [(id, "update_instance_notes", json!({ "instanceId": "inst-1", "notes": "Saved" }))];
+        let mock = if provider == "openai" {
+            MockProvider::openai(vec![openai_calls(&call), json!({}), openai_text("Summary.")])
+        } else {
+            let mut repeated = anthropic_calls(&call);
+            repeated["content"].as_array_mut().unwrap().push(json!({ "type": "text", "text": "Summary." }));
+            MockProvider::anthropic(vec![anthropic_calls(&call), json!({}), repeated])
+        };
+        let (_root, ctx) = fixture(provider, mock.port, permission);
+        let first = block_on(run_turn(&ctx, user_turn("Save"))).unwrap();
+        let partial = if permission == "controlled" {
+            block_on(run_turn(&ctx, continue_turn(first.continuation.unwrap(), &[id], &[]))).unwrap()
+        } else {
+            first
+        };
+        let wire = serde_json::to_value(&partial).unwrap();
+        assert_eq!(wire["error"], json!({ "code": "assistant.providerError", "params": {} }));
+        assert_eq!(wire["pendingApprovals"], json!([]));
+        assert_eq!(wire["continuation"]["pendingCalls"], json!([]));
+        assert_eq!(wire["continuation"]["completedResults"], json!([]));
+        if permission == "controlled" {
+            assert_eq!(wire["consumedApprovalIds"], json!([id]));
+            assert_eq!(trace(&partial, id).status, "approved");
+        } else {
+            assert_eq!(trace(&partial, id).status, "executed");
+        }
+        assert_eq!(notes(&ctx), "Saved");
+        ctx.state.update(|data| {
+            data.instances[0].notes = "Later edit".into();
+            Ok(())
+        }).unwrap();
+
+        let retry = serde_json::from_value(json!({
+            "messages": [], "approvedCallIds": [], "deniedCallIds": [],
+            "pendingContinuation": wire["continuation"]
+        })).unwrap();
+        let response = block_on(run_turn(&ctx, retry)).unwrap();
+        assert_eq!(response.reply, "Summary.");
+        assert!(response.traces.is_empty());
+        assert!(response.error.is_none());
+        assert_eq!(notes(&ctx), "Later edit");
+        let requests = mock.requests();
+        assert_eq!(requests.len(), 3);
+        assert_eq!(requests[2]["messages"], requests[1]["messages"]);
+        assert!(requests[2].get("tools").is_none());
+    }
+}
+
+#[test]
+fn repeated_provider_failures_keep_a_large_completed_exchange_replayable() {
+    let id = cid("large");
+    let args = json!({ "instanceId": "inst-1", "notes": "Saved" });
+    let mut reply = openai_calls(&[(id, "update_instance_notes", args.clone())]);
+    let message = &mut reply["choices"][0]["message"];
+    message["content"] = json!("x".repeat(MAX_MESSAGE_BYTES));
+    message["tool_calls"][0]["function"]["arguments"] = json!(format!("{}{args}", " ".repeat(MAX_MESSAGE_BYTES)));
+    let mock = MockProvider::openai(vec![reply, json!({}), json!({}), openai_text("Summary.")]);
+    let (_root, ctx) = fixture("openai", mock.port, "fullAccess");
+
+    let partial = block_on(run_turn(&ctx, user_turn("Save"))).unwrap();
+    assert_eq!(trace(&partial, id).status, "executed");
+    assert_eq!(notes(&ctx), "Saved");
+    let failed = block_on(run_turn(&ctx, continue_turn(partial.continuation.unwrap(), &[], &[]))).unwrap();
+    assert_eq!(failed.error.unwrap().code, "assistant.providerError");
+    assert!(failed.traces.is_empty());
+    let retried = block_on(run_turn(&ctx, continue_turn(failed.continuation.unwrap(), &[], &[]))).unwrap();
+    assert!(retried.traces.is_empty());
+    assert_eq!(retried.reply, "Summary.");
+    let requests = mock.requests();
+    assert_eq!(requests.len(), 4);
+    for request in &requests[2..] {
+        assert_eq!(request["messages"], requests[1]["messages"]);
+        assert!(request.get("tools").is_none());
+    }
+}
+
+#[test]
+fn provider_failure_without_execution_is_still_a_command_error() {
+    let mock = MockProvider::openai(vec![json!({})]);
+    let (_root, ctx) = fixture("openai", mock.port, "controlled");
+    let error = block_on(run_turn(&ctx, user_turn("Look"))).unwrap_err();
+    assert!(error.starts_with(ASSISTANT_PROVIDER_ERROR));
+}
+
+#[test]
 fn denied_and_unlisted_calls_do_not_run() {
     let denied = cid("denied");
     let unlisted = cid("unlisted");
@@ -700,24 +788,67 @@ fn the_lookups_for_all_pending_calls_run_together() {
 }
 
 #[test]
-fn a_repeated_call_id_gets_one_approval_card() {
+fn duplicate_ids_are_refused_before_any_execution_or_approval() {
     let id = cid("repeat");
-    let mock = MockProvider::openai(vec![openai_calls(&[
-        (id, "update_instance_notes", json!({ "instanceId": "inst-1", "notes": "shown" })),
+    let args = json!({ "instanceId": "inst-1", "notes": "shown" });
+    let calls = [
+        (id, "update_instance_notes", args.clone()),
         (id, "update_instance_notes", json!({ "instanceId": "inst-1", "notes": "hidden" })),
-    ])]);
-    let (_root, ctx) = fixture("openai", mock.port, "controlled");
+    ];
+    for (provider, reply) in [("openai", openai_calls(&calls)), ("anthropic", anthropic_calls(&calls))] {
+        for permission in ["controlled", "fullAccess"] {
+            let mock = MockProvider::start(vec![reply.clone()], openai_text("Done."));
+            let (_root, ctx) = fixture(provider, mock.port, permission);
+            let error = block_on(run_turn(&ctx, user_turn("Notes"))).unwrap_err();
+            assert!(error.contains(DUPLICATE_CALL_ID));
+            assert!(approval::issued().consume(id, "update_instance_notes", &args).is_none());
+            assert_eq!(notes(&ctx), "Initial note");
+        }
+    }
+}
 
-    let first = block_on(run_turn(&ctx, user_turn("Notes"))).unwrap();
-    assert_eq!(first.pending_approvals.len(), 1);
-    assert_eq!(detail(&first.pending_approvals[0], "notes").value, "shown");
-    assert_eq!(trace(&first, id).status, "error");
-    let continuation = first.continuation.unwrap();
-    assert_eq!(continuation.pending_calls.len(), 1);
+#[test]
+fn synthesized_ids_match_the_replayed_call_and_result_in_both_protocols() {
+    let calls = [("", "list_instances", json!({}))];
+    let mut openai = openai_calls(&calls);
+    openai["choices"][0]["message"]["tool_calls"][0].as_object_mut().unwrap().remove("id");
+    let mut anthropic = anthropic_calls(&calls);
+    anthropic["content"][0].as_object_mut().unwrap().remove("id");
+    for (provider, mock) in [
+        ("openai", MockProvider::openai(vec![openai])),
+        ("anthropic", MockProvider::anthropic(vec![anthropic])),
+    ] {
+        let (_root, ctx) = fixture(provider, mock.port, "readOnly");
+        let response = block_on(run_turn(&ctx, user_turn("Look"))).unwrap();
+        let id = response.traces[0].id.as_str();
+        assert!(!id.is_empty());
+        let requests = mock.requests();
+        let messages = requests[1]["messages"].as_array().unwrap();
+        let (assistant, result) = (&messages[messages.len() - 2], messages.last().unwrap());
+        if provider == "anthropic" {
+            assert_eq!(assistant["content"][0]["id"], id);
+            assert_eq!(result["content"][0]["tool_use_id"], id);
+        } else {
+            assert_eq!(assistant["tool_calls"][0]["id"], id);
+            assert_eq!(result["tool_call_id"], id);
+        }
+    }
+}
 
-    let approved = block_on(run_turn(&ctx, continue_turn(continuation, &[id], &[]))).unwrap();
-    assert_eq!(trace(&approved, id).status, "approved");
-    assert_eq!(notes(&ctx), "shown");
+#[test]
+fn retry_cards_with_reused_provider_ids_keep_distinct_approvals() {
+    let calls = [(cid("reused"), "retry_failed_downloads", json!({}))];
+    let mock = MockProvider::openai(vec![openai_calls(&calls), openai_calls(&calls)]);
+    let (_root, ctx) = fixture("openai", mock.port, "fullAccess");
+    let first = block_on(run_turn(&ctx, user_turn("Retry"))).unwrap();
+    let second = block_on(run_turn(&ctx, user_turn("Retry later"))).unwrap();
+    assert_ne!(first.pending_approvals[0].id, second.pending_approvals[0].id);
+    for response in [first, second] {
+        let id = response.pending_approvals[0].id.as_str();
+        let continuation = response.continuation.unwrap();
+        assert_eq!(continuation.provider_messages[1]["tool_calls"][0]["id"], id);
+        assert!(approval::issued().consume(id, "retry_failed_downloads", &json!({})).is_some());
+    }
 }
 
 #[test]
@@ -860,7 +991,7 @@ fn a_wake_flag_in_the_continuation_or_its_approval_keeps_the_turn_read_only() {
         wake_id,
         "update_instance_notes",
         &arguments,
-        TurnBinding { wake: true, unapproved_writes: 0, round: 0 },
+        TurnBinding { wake: true, ..Default::default() },
     );
     let forged = PendingContinuation {
         provider: "openai".into(),
@@ -1020,6 +1151,91 @@ fn oversized_or_malformed_continuations_are_refused_before_any_request() {
     let error = block_on(run_turn(&ctx, continue_turn(other_provider, &[], &[]))).unwrap_err();
     assert_eq!(error, "助手提供商配置已变更，请重新发送消息");
     assert!(mock.requests().is_empty());
+}
+
+#[test]
+fn per_response_and_turn_limits_cover_reads_and_continue_across_approval() {
+    let reads = |count| (0..count)
+        .map(|_| (cid("read"), "list_instances", json!({})))
+        .collect::<Vec<_>>();
+    let first = reads(18);
+    let write = cid("approve");
+    let mut second = reads(15);
+    second.push((write, "update_instance_notes", json!({ "instanceId": "inst-1", "notes": "Saved" })));
+    let third = reads(16);
+    let mock = MockProvider::openai(vec![openai_calls(&first), openai_calls(&second), openai_calls(&third)]);
+    let (_root, ctx) = fixture("openai", mock.port, "controlled");
+
+    let pause = block_on(run_turn(&ctx, user_turn("Look"))).unwrap();
+    assert_eq!(pause.traces.iter().filter(|item| item.status == "executed").count(), 31);
+    assert_eq!(trace(&pause, first[16].0).summary, RESPONSE_CALL_LIMIT);
+    let mut continuation = pause.continuation.unwrap();
+    continuation.round = 0;
+    let done = block_on(run_turn(&ctx, continue_turn(continuation, &[write], &[]))).unwrap();
+    assert_eq!(trace(&done, write).status, "approved");
+    assert_eq!(done.traces.iter().filter(|item| item.status == "executed").count(), 8);
+    assert_eq!(trace(&done, third[8].0).summary, TURN_CALL_LIMIT);
+
+    let requests = mock.requests();
+    for (index, id, reason) in [(1, first[17].0, RESPONSE_CALL_LIMIT), (3, third[15].0, TURN_CALL_LIMIT)] {
+        let messages = requests[index]["messages"].as_array().unwrap();
+        let result = messages.iter().find(|message| message["tool_call_id"] == id).unwrap();
+        assert_eq!(envelope(&result["content"])["data"]["reason"], reason);
+    }
+}
+
+#[test]
+fn hundreds_of_excess_calls_are_answered_without_blocking_the_next_approval() {
+    for provider in ["openai", "anthropic"] {
+        let many = (0..500).map(|_| (cid("many"), "list_instances", json!({}))).collect::<Vec<_>>();
+        let id = cid("edit");
+        let write = [(id, "update_instance_notes", json!({ "instanceId": "inst-1", "notes": "Saved" }))];
+        let mock = if provider == "openai" {
+            MockProvider::openai(vec![openai_calls(&many), openai_calls(&write)])
+        } else {
+            MockProvider::anthropic(vec![anthropic_calls(&many), anthropic_calls(&write)])
+        };
+        let (_root, ctx) = fixture(provider, mock.port, "controlled");
+        let first = block_on(run_turn(&ctx, user_turn("Many"))).unwrap();
+        assert_eq!(first.pending_approvals[0].id, id);
+        let requests = mock.requests();
+        let messages = requests[1]["messages"].as_array().unwrap();
+        let last = messages.last().unwrap();
+        let result = if provider == "openai" { last } else { &last["content"][499] };
+        assert_eq!(envelope(&result["content"])["data"]["reason"], RESPONSE_CALL_LIMIT);
+        let continuation = first.continuation.unwrap();
+        let stored = serde_json::to_string(&continuation.provider_messages).unwrap();
+        assert!(stored.contains(many[15].0));
+        assert!(!stored.contains(many[16].0));
+        let done = block_on(run_turn(&ctx, continue_turn(continuation, &[id], &[]))).unwrap();
+        assert_eq!(trace(&done, id).status, "approved");
+    }
+}
+
+#[test]
+fn the_turn_deadline_covers_approvals_and_pending_provider_requests() {
+    let id = cid("late");
+    let args = json!({ "instanceId": "inst-1", "notes": "Too late" });
+    let mock = MockProvider::openai(vec![openai_calls(&[
+        (cid("read"), "list_instances", json!({})),
+        (id, "update_instance_notes", args.clone()),
+    ])]);
+    let (_root, ctx) = fixture("openai", mock.port, "controlled");
+    let first = block_on(run_turn(&ctx, user_turn("Look and edit"))).unwrap();
+    let mut binding = approval::issued().consume(id, "update_instance_notes", &args).unwrap();
+    assert!(binding.deadline.is_some());
+    binding.deadline = Some(Instant::now());
+    approval::issued().issue(id, "update_instance_notes", &args, binding);
+    let late = block_on(run_turn(&ctx, continue_turn(first.continuation.unwrap(), &[id], &[]))).unwrap();
+    assert_eq!(trace(&late, id).summary, TURN_EXPIRED);
+    assert_eq!(late.error.unwrap().code, "assistant.providerError");
+    assert_eq!(mock.requests().len(), 1);
+    assert_eq!(notes(&ctx), "Initial note");
+    block_on(async {
+        let deadline = Instant::now() + Duration::from_millis(5);
+        let error = before_deadline(deadline, std::future::pending::<()>()).await.unwrap_err();
+        assert_eq!(error, ASSISTANT_PROVIDER_ERROR);
+    });
 }
 
 #[test]
@@ -1195,7 +1411,7 @@ fn pending_calls_beyond_what_a_continuation_carries_are_refused_and_the_rest_can
     for id in &ids[MAX_PENDING_CALLS..] {
         let refused = trace(&first, id);
         assert_eq!(refused.status, "error");
-        assert_eq!(refused.summary, TOO_MANY_PENDING);
+        assert_eq!(refused.summary, RESPONSE_CALL_LIMIT);
     }
 
     let response = block_on(run_turn(&ctx, continue_turn(first.continuation.unwrap(), &[ids[0]], &[]))).unwrap();
@@ -1206,12 +1422,59 @@ fn pending_calls_beyond_what_a_continuation_carries_are_refused_and_the_rest_can
 }
 
 #[test]
+fn large_lists_leave_room_for_an_approval_and_report_omitted_rows() {
+    for provider in ["openai", "anthropic"] {
+        let write = cid("after-read");
+        let reads = (0..if provider == "anthropic" { 4 } else { 1 })
+            .map(|_| (cid("large"), "list_instances", json!({})))
+            .collect::<Vec<_>>();
+        let writes = [(write, "update_instance_notes", json!({ "instanceId": "inst-1", "notes": "done" }))];
+        let mock = if provider == "anthropic" {
+            MockProvider::anthropic(vec![anthropic_calls(&reads), anthropic_calls(&writes)])
+        } else {
+            MockProvider::openai(vec![openai_calls(&reads), openai_calls(&writes)])
+        };
+        let (_root, ctx) = fixture(provider, mock.port, "controlled");
+        let note = "a\\\"".repeat(300);
+        ctx.state.update(|data| {
+            for index in 0..100 {
+                let mut instance = data.instances[0].clone();
+                instance.id = format!("item-{index}");
+                instance.notes = note.clone();
+                data.instances.push(instance);
+            }
+            Ok(())
+        }).unwrap();
+
+        let first = block_on(run_turn(&ctx, user_turn("List and edit"))).unwrap();
+        assert_eq!(first.pending_approvals[0].id, write);
+        let continuation = first.continuation.unwrap();
+        let result = &continuation.provider_messages[2];
+        assert!(result.to_string().len() <= MAX_MESSAGE_BYTES);
+        let content = if provider == "anthropic" {
+            &result["content"][0]["content"]
+        } else {
+            &result["content"]
+        };
+        assert!(content.to_string().len() <= MAX_TOOL_RESULT_BYTES);
+        let data = &envelope(content)["data"];
+        let rows = data["instances"].as_array().unwrap();
+        assert!(rows.len() > 1 && rows.len() < 101);
+        assert_eq!(rows.last().unwrap()["notes"], note);
+        assert_eq!(data["truncationNote"], format!("{} items omitted.", 101 - rows.len()));
+        let response = block_on(run_turn(&ctx, continue_turn(continuation, &[write], &[]))).unwrap();
+        assert_eq!(trace(&response, write).status, "approved");
+        assert_eq!(notes(&ctx), "done");
+    }
+}
+
+#[test]
 fn a_pause_the_renderer_could_not_answer_is_refused_and_the_turn_goes_on() {
     let reads: Vec<&str> = (0..MAX_CONTINUATION_RESULTS + 1).map(|index| cid(&format!("r{index}"))).collect();
     let write = cid("write");
     let arguments = json!({ "instanceId": "inst-1", "notes": "late" });
     let mut calls: Vec<(&str, &str, Value)> = reads.iter().map(|id| (*id, "list_instances", json!({}))).collect();
-    calls.push((write, "update_instance_notes", arguments.clone()));
+    calls.insert(0, (write, "update_instance_notes", arguments.clone()));
     let mock = MockProvider::openai(vec![openai_calls(&calls), openai_text("Too many steps at once.")]);
     let (_root, ctx) = fixture("openai", mock.port, "controlled");
 

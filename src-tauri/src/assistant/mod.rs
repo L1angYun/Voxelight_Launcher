@@ -1337,11 +1337,9 @@ mod tests {
             let refused = mcp_call(port, &token, &note("one too many"));
             assert_eq!(refused["result"]["isError"], true, "{refused}");
             assert!(result_text(&refused).contains("was not started"), "{refused}");
-            // Reading the launcher state still works while the limit is reached: a read that
-            // passes the deadline with no slot free keeps its call waiting for the result.
             let listed = mcp_call(port, &token, &tool_call("list_download_tasks", json!({})));
-            assert_eq!(listed["result"]["isError"], false, "{listed}");
-            assert!(result_text(&listed).contains("tasks"), "{listed}");
+            assert_eq!(listed["result"]["isError"], true, "{listed}");
+            assert!(result_text(&listed).contains("was not started"), "{listed}");
             assert_eq!(service.tool_slots_in_use(), mcp::MAX_TOOL_SLOTS);
 
             drop(operation);
@@ -1773,11 +1771,11 @@ mod tests {
             let operation = ctx.state.operation.lock().await;
             let launch_ctx = call_ctx.clone();
             let launch = tokio::spawn(async move {
-                tools::run_queued_write(&launch_ctx, "launch_instance", FULL_ACCESS, "launch", "1.21.1", queued_launch(&launch_ctx.state, "launched")).await
+                tools::run_queued_write(&launch_ctx, "launch_instance", FULL_ACCESS, queued_launch(&launch_ctx.state, "launched")).await
             });
             let resource_ctx = call_ctx.clone();
             let resource = tokio::spawn(async move {
-                tools::run_queued_write(&resource_ctx, "install_modrinth_resource", FULL_ACCESS, "resource", "AANobbMI", queued_resource_install(&resource_ctx.state)).await
+                tools::run_queued_write(&resource_ctx, "install_modrinth_resource", FULL_ACCESS, queued_resource_install(&resource_ctx.state)).await
             });
             wait_until("both tasks to queue", || queued_count(&ctx) == 2);
 
@@ -1821,7 +1819,7 @@ mod tests {
             let operation = ctx.state.operation.lock().await;
             let task_ctx = call_ctx.clone();
             let launch = tokio::spawn(async move {
-                tools::run_queued_write(&task_ctx, "launch_instance", FULL_ACCESS, "launch", "1.21.1", queued_launch(&task_ctx.state, "launched")).await
+                tools::run_queued_write(&task_ctx, "launch_instance", FULL_ACCESS, queued_launch(&task_ctx.state, "launched")).await
             });
             wait_until("the launch to queue", || queued_count(&ctx) == 1);
             drop(operation);
@@ -1833,7 +1831,7 @@ mod tests {
             let operation = ctx.state.operation.lock().await;
             let task_ctx = call_ctx.clone();
             let launch = tokio::spawn(async move {
-                tools::run_queued_write(&task_ctx, "launch_instance", FULL_ACCESS, "launch", "1.21.1", queued_launch(&task_ctx.state, "late launch")).await
+                tools::run_queued_write(&task_ctx, "launch_instance", FULL_ACCESS, queued_launch(&task_ctx.state, "late launch")).await
             });
             wait_until("the second launch to queue", || queued_count(&ctx) == 1);
             generation.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -1853,8 +1851,6 @@ mod tests {
                         permission: tools::PermissionTier::FullAccess,
                         explicitly_approved: true,
                     },
-                    "resource",
-                    "AANobbMI",
                     queued_resource_install(&task_ctx.state),
                 )
                 .await
@@ -1920,8 +1916,10 @@ mod tests {
             let tools_source = include_str!("tools.rs");
             let retry_branch = &tools_source[tools_source.find("\"retry_failed_downloads\" => {").unwrap()..];
             let retry_branch = &retry_branch[..retry_branch.find("\"clear_unfinished_downloads\" => {").unwrap()];
-            assert!(retry_branch.contains("for id in &result.ids"));
-            assert!(retry_branch.contains("session.track_queued(&ctx.state.control, id);"));
+            let queued = retry_branch.find("for (id, request) in queued").unwrap();
+            let track = retry_branch.find("session.track_queued(control, &id);").unwrap();
+            let spawn = retry_branch.find("crate::downloads::spawn_retry(").unwrap();
+            assert!(queued < track && track < spawn);
         });
     }
 
@@ -2121,7 +2119,7 @@ mod tests {
             call_ctx.mcp_session = service.session();
             let launch_ctx = call_ctx.clone();
             let launch = tokio::spawn(async move {
-                tools::run_queued_write(&launch_ctx, "launch_instance", FULL_ACCESS, "launch", "1.21.1", queued_launch(&launch_ctx.state, "launched")).await
+                tools::run_queued_write(&launch_ctx, "launch_instance", FULL_ACCESS, queued_launch(&launch_ctx.state, "launched")).await
             });
             wait_until("the launch to queue", || queued_count(&ctx) == 1);
 
@@ -2150,7 +2148,7 @@ mod tests {
     }
 
     #[test]
-    fn queued_write_that_cannot_tell_its_task_apart_is_refused() {
+    fn revoked_queued_write_cancels_only_its_own_reservation() {
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(async {
             let (_root, ctx) = fixture_context();
@@ -2166,7 +2164,7 @@ mod tests {
             let task_ctx = call_ctx.clone();
             let launch = tokio::spawn(async move {
                 let state = task_ctx.state.clone();
-                tools::run_queued_write(&task_ctx, "launch_instance", FULL_ACCESS, "launch", "1.21.1", async move {
+                tools::run_queued_write(&task_ctx, "launch_instance", FULL_ACCESS, async move {
                     // Another launch task for the same version appears at the same moment.
                     state
                         .control
@@ -2181,17 +2179,64 @@ mod tests {
             generation.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             drop(operation);
             let launched = launch.await.unwrap();
-            assert!(
-                matches!(&launched, Err(tools::ToolExecError::PermissionDenied(message)) if message.contains("could not be told apart")),
-                "{launched:?}"
-            );
+            assert_eq!(queued_count(&ctx), 1);
+            assert_eq!(ctx.state.control.list()[0].status, "queued");
+            assert_eq!(ctx.state.control.list()[1].status, "cancelled");
+            assert!(stale_session_refusal(&launched), "{launched:?}");
             assert_eq!(notes(&ctx), "Initial note");
-            assert_eq!(queued_count(&ctx), 0);
         });
     }
 
     #[test]
-    fn a_lumen_write_that_cannot_tell_its_task_apart_cancels_nothing() {
+    fn mcp_stop_preserves_a_ui_reservation_for_the_same_project() {
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let (_root, mut ctx) = fixture_context();
+            set_permission(&ctx, "fullAccess");
+            let generation = Arc::new(std::sync::atomic::AtomicU64::new(1));
+            let session = tools::McpSession::new(
+                1, generation.clone(), Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            );
+            ctx.mcp_session = Some(session.clone());
+            let operation = ctx.state.operation.lock().await;
+            let state = ctx.state.clone();
+            let (send, receive) = tokio::sync::oneshot::channel();
+            let write = tools::run_queued_write(&ctx, "install_modrinth_resource", FULL_ACCESS, async move {
+                let ui = state.clone();
+                let id = std::thread::spawn(move || {
+                    ui.control.reserve_resource(crate::downloads::ResourceRequest {
+                        source: crate::downloads::ResourceSource::Modrinth,
+                        project_id: "AANobbMI".into(),
+                        resource_type: "mod".into(),
+                        target: crate::downloads::ResourceTarget::Existing {
+                            version_id: "1.21.1".into(),
+                            instance_id: Some("inst-2".into()),
+                            file_id: None,
+                            resource_version_id: None,
+                        },
+                    }).unwrap()
+                }).join().unwrap();
+                send.send(id).unwrap();
+                queued_resource_install(&state).await
+            });
+            tokio::pin!(write);
+            assert!(futures_util::poll!(&mut write).is_pending());
+            let ui = receive.await.unwrap();
+            generation.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            session.cancel_queued(&ctx.state.control);
+            let jobs = ctx.state.control.list();
+            assert_eq!(jobs.len(), 2);
+            assert_eq!(jobs[0].id, ui);
+            assert_eq!(jobs[0].status, "queued");
+            assert_eq!(jobs[1].status, "cancelled");
+            drop(operation);
+            assert!(stale_session_refusal(&write.await));
+            assert!(!queued_jar(&ctx.state).exists());
+            ctx.state.control.cancel(&ui);
+        });
+    }
+
+    #[test]
+    fn a_lumen_write_keeps_a_concurrent_task_with_the_same_target() {
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(async {
             let (_root, ctx) = fixture_context();
@@ -2200,7 +2245,7 @@ mod tests {
             let task_ctx = ctx.clone();
             let launch = tokio::spawn(async move {
                 let state = task_ctx.state.clone();
-                tools::run_queued_write(&task_ctx, "launch_instance", FULL_ACCESS, "launch", "1.21.1", async move {
+                tools::run_queued_write(&task_ctx, "launch_instance", FULL_ACCESS, async move {
                     state
                         .control
                         .enqueue("launch", "1.21.1", "Minecraft 1.21.1")
@@ -2234,7 +2279,7 @@ mod tests {
                 Arc::new(std::sync::atomic::AtomicBool::new(false)),
             ));
             let state = call_ctx.state.clone();
-            let result = tools::run_queued_write(&call_ctx, "launch_instance", FULL_ACCESS, "launch", "1.21.1", async move {
+            let result = tools::run_queued_write(&call_ctx, "launch_instance", FULL_ACCESS, async move {
                 let task = state
                     .control
                     .reserve_launch("1.21.1", Some("inst-1".into()))
@@ -2255,6 +2300,132 @@ mod tests {
                 matches!(&result, Err(tools::ToolExecError::Failed(message)) if message == "real launch failure"),
                 "{result:?}"
             );
+        });
+    }
+
+    #[test]
+    fn try_lock_write_keeps_the_guard_across_the_action() {
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let (_root, ctx) = fixture_context();
+            set_permission(&ctx, "fullAccess");
+            tools::run_try_lock_write(&ctx, "install_minecraft_version", FULL_ACCESS, || async {
+                assert!(ctx.state.operation.try_lock().is_err());
+                tokio::task::yield_now().await;
+                assert!(ctx.state.operation.try_lock().is_err());
+                Ok(())
+            }).await.unwrap();
+            assert!(ctx.state.operation.try_lock().is_ok());
+        });
+    }
+
+    #[test]
+    fn managed_clone_and_loader_keep_the_checked_lock_until_the_write_finishes() {
+        let commands = crate::storage::executable_source(include_str!("../commands.rs"));
+        let copy = commands.split_once("pub(crate) async fn copy_instance_inner(").unwrap().1;
+        let (copy, _) = copy.split_once("\n}").unwrap();
+        let locked = copy.find("state.operation.lock().await").unwrap();
+        let clone = copy.find("clone_instance_for_state_locked(").unwrap();
+        assert!(locked < clone && !copy[locked..clone].contains("drop("));
+
+        let instances = crate::storage::executable_source(include_str!("../instances.rs"));
+        let loader = instances.split_once("pub(crate) async fn change_instance_loader_for_state(").unwrap().1;
+        let (loader, _) = loader.split_once("\n}").unwrap();
+        let locked = loader.find(".try_lock()").unwrap();
+        let check = loader.find("recheck_write(").unwrap();
+        let write = loader.rfind("change_instance_loader_for_state_locked(").unwrap();
+        assert!(locked < check && check < write && !loader[locked..write].contains("drop("));
+    }
+
+    #[test]
+    fn hidden_multiplayer_addresses_stay_out_of_list_and_save_results() {
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let (_root, ctx) = fixture_context();
+            set_permission(&ctx, "fullAccess");
+            let hidden = json!({ "instanceId": "inst-1", "name": "Private", "address": "private.example.org", "hideAddress": true });
+            let public = json!({ "instanceId": "inst-1", "name": "Public", "address": "play.example.org" });
+            let tier = tools::PermissionTier::FullAccess;
+            let first = tools::execute_tool(&ctx, "save_multiplayer_server", &hidden, tier, true).await.unwrap();
+            let saved = tools::execute_tool(&ctx, "save_multiplayer_server", &public, tier, true).await.unwrap();
+            let listed = tools::execute_tool(&ctx, "list_multiplayer_servers", &json!({"instanceId": "inst-1"}), tier, false).await.unwrap();
+            for result in [first, saved, listed] {
+                let servers = result["servers"].as_array().unwrap();
+                let row = servers.iter().find(|row| row["name"] == "Private").unwrap();
+                assert_eq!(row, &json!({ "name": "Private", "addressHidden": true }));
+                assert!(!result.to_string().contains("private.example.org"));
+                if servers.len() == 2 {
+                    let visible = servers.iter().find(|row| row["name"] == "Public").unwrap();
+                    assert_eq!(visible["address"], "play.example.org");
+                }
+            }
+        });
+    }
+
+    #[test]
+    fn retry_approval_excludes_later_failures_and_changed_payloads() {
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let (_root, ctx) = fixture_context();
+            let control = &ctx.state.control;
+            let fail = |version: &str| {
+                let id = control.enqueue("install", version, version).unwrap();
+                control.finish(&id, Some("failed"));
+                id
+            };
+            let original = fail("1.20.1");
+            let changed = fail("1.20.2");
+            let name = "retry_failed_downloads";
+            let args = json!({});
+            let (details, _, retries) = approval::describe_all(&ctx, vec![(name.into(), args.clone())])
+                .await.pop().unwrap();
+            assert_eq!(details[0].value, "2");
+            let registry = approval::ApprovalRegistry::default();
+            registry.issue_with_retries("retry", name, &args, Default::default(), retries);
+
+            let later = fail("1.21.1");
+            control.set_retry(&changed, Some(crate::downloads::RetryRequest::Install {
+                version_id: "1.21.2".into(),
+            }));
+            let (_, snapshot) = registry.consume_with_retries("retry", name, &args).unwrap();
+            let (queued, skipped) = control.queue_approved_retries(snapshot.unwrap(), Arc::new(|| true));
+            assert_eq!(queued.len(), 1);
+            assert_eq!(control.list().last().unwrap().retried_from.as_ref(), Some(&original));
+            assert_eq!(skipped.len(), 2);
+            assert!(skipped.contains(&later) && skipped.contains(&changed));
+            assert!(registry.consume_with_retries("retry", name, &args).is_none());
+        });
+    }
+
+    #[test]
+    fn approved_retries_recheck_permission_and_session_under_the_operation_lock() {
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            for revoke_session in [false, true] {
+                let (_root, mut ctx) = fixture_context();
+                set_permission(&ctx, "fullAccess");
+                let generation = Arc::new(std::sync::atomic::AtomicU64::new(1));
+                if revoke_session {
+                    ctx.mcp_session = Some(tools::McpSession::new(
+                        1, generation.clone(), Arc::new(std::sync::atomic::AtomicBool::new(false)),
+                    ));
+                }
+                let control = &ctx.state.control;
+                let failed = control.enqueue("install", "1.20.1", "Minecraft").unwrap();
+                control.finish(&failed, Some("failed"));
+                let operation = ctx.state.operation.lock().await;
+                let admission = tools::queued_admission(&ctx, "retry_failed_downloads", FULL_ACCESS);
+                let (mut queued, _) = control.queue_approved_retries(control.failed_retry_snapshot().1, admission);
+                let (id, _) = queued.pop().unwrap();
+                let run = control.run_queued(&ctx.state.operation, &id, || async { Ok(()) });
+                tokio::pin!(run);
+                assert!(futures_util::poll!(&mut run).is_pending());
+                if revoke_session {
+                    generation.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                } else {
+                    set_permission(&ctx, "readOnly");
+                }
+                drop(operation);
+                assert!(run.await.is_none());
+                assert_eq!(control.list().last().unwrap().status, "cancelled");
+                assert!(control.is_idle());
+            }
         });
     }
 

@@ -3,6 +3,7 @@
 //! record of issued approvals that a continuation must match before anything runs.
 
 use super::tools::ToolContext;
+use crate::downloads::RetrySnapshot;
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -25,8 +26,6 @@ const MAX_LOOKUP_BYTES: usize = 256 * 1024;
 const MAX_DETAIL_CHARS: usize = 200;
 /// Server addresses are shown whole up to the longest address the launcher accepts.
 const MAX_ADDRESS_CHARS: usize = 300;
-/// Failed tasks a retry card lists one by one; the count above them covers the rest.
-const MAX_RETRY_DETAILS: usize = 12;
 
 /// Tools that ask in Lumen even in Full access. `launch_instance` joins this list when it
 /// carries a server address (see [`always_asks`]). A retry of failed downloads can install
@@ -148,12 +147,16 @@ pub(crate) struct TurnBinding {
     pub wake: bool,
     pub unapproved_writes: usize,
     pub round: usize,
+    pub calls_used: usize,
+    pub ran_tool: bool,
+    pub deadline: Option<Instant>,
 }
 
 struct IssuedApproval {
     digest: String,
     issued_at: Instant,
     binding: TurnBinding,
+    retries: Option<RetrySnapshot>,
 }
 
 #[derive(Default)]
@@ -162,10 +165,23 @@ pub(crate) struct ApprovalRegistry {
 }
 
 impl ApprovalRegistry {
+    #[cfg(test)]
     pub(crate) fn issue(&self, call_id: &str, name: &str, arguments: &Value, binding: TurnBinding) {
         self.issue_at(Instant::now(), call_id, name, arguments, binding);
     }
 
+    pub(crate) fn issue_with_retries(
+        &self,
+        call_id: &str,
+        name: &str,
+        arguments: &Value,
+        binding: TurnBinding,
+        retries: Option<RetrySnapshot>,
+    ) {
+        self.insert(Instant::now(), call_id, name, arguments, binding, retries);
+    }
+
+    #[cfg(test)]
     fn issue_at(
         &self,
         now: Instant,
@@ -173,6 +189,18 @@ impl ApprovalRegistry {
         name: &str,
         arguments: &Value,
         binding: TurnBinding,
+    ) {
+        self.insert(now, call_id, name, arguments, binding, None);
+    }
+
+    fn insert(
+        &self,
+        now: Instant,
+        call_id: &str,
+        name: &str,
+        arguments: &Value,
+        binding: TurnBinding,
+        retries: Option<RetrySnapshot>,
     ) {
         let mut entries = self.entries.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         entries.retain(|_, entry| now.saturating_duration_since(entry.issued_at) < APPROVAL_TTL);
@@ -192,16 +220,28 @@ impl ApprovalRegistry {
                 digest: call_digest(name, arguments),
                 issued_at: now,
                 binding,
+                retries,
             },
         );
     }
 
     /// Removes the approval for `call_id`. Returns its turn state only when it was issued
     /// for exactly this tool and these arguments and has not expired.
+    pub(crate) fn consume_with_retries(
+        &self,
+        call_id: &str,
+        name: &str,
+        arguments: &Value,
+    ) -> Option<(TurnBinding, Option<RetrySnapshot>)> {
+        self.take(Instant::now(), call_id, name, arguments)
+    }
+
+    #[cfg(test)]
     pub(crate) fn consume(&self, call_id: &str, name: &str, arguments: &Value) -> Option<TurnBinding> {
         self.consume_at(Instant::now(), call_id, name, arguments)
     }
 
+    #[cfg(test)]
     fn consume_at(
         &self,
         now: Instant,
@@ -209,6 +249,16 @@ impl ApprovalRegistry {
         name: &str,
         arguments: &Value,
     ) -> Option<TurnBinding> {
+        self.take(now, call_id, name, arguments).map(|(binding, _)| binding)
+    }
+
+    fn take(
+        &self,
+        now: Instant,
+        call_id: &str,
+        name: &str,
+        arguments: &Value,
+    ) -> Option<(TurnBinding, Option<RetrySnapshot>)> {
         let issued = self
             .entries
             .lock()
@@ -216,7 +266,7 @@ impl ApprovalRegistry {
             .remove(call_id)?;
         (now.saturating_duration_since(issued.issued_at) < APPROVAL_TTL
             && issued.digest == call_digest(name, arguments))
-        .then_some(issued.binding)
+        .then_some((issued.binding, issued.retries))
     }
 
     #[cfg(test)]
@@ -522,16 +572,10 @@ fn describe_instance_settings(details: &mut Details, arguments: &Value) {
 
 /// The failed tasks a retry would queue again, read from the download list: how many, then
 /// the kind, label and target of each.
-fn describe_retries(ctx: &ToolContext, details: &mut Details) {
-    let retried: Vec<_> = ctx
-        .state
-        .control
-        .list()
-        .into_iter()
-        .filter(|job| job.status == "failed" && job.retryable)
-        .collect();
+fn describe_retries(ctx: &ToolContext, details: &mut Details) -> RetrySnapshot {
+    let (retried, snapshot) = ctx.state.control.failed_retry_snapshot();
     details.push("retryCount", retried.len().to_string(), false);
-    for job in retried.iter().take(MAX_RETRY_DETAILS) {
+    for job in &retried {
         let target = job
             .display_target
             .as_deref()
@@ -545,9 +589,7 @@ fn describe_retries(ctx: &ToolContext, details: &mut Details) {
         };
         details.push("retryTask", value, false);
     }
-    if retried.len() > MAX_RETRY_DETAILS {
-        details.push("retryTask", format!("+{}", retried.len() - MAX_RETRY_DETAILS), false);
-    }
+    snapshot
 }
 
 /// Resolves the IDs in each pending call into readable details for its approval card, a
@@ -556,7 +598,7 @@ fn describe_retries(ctx: &ToolContext, details: &mut Details) {
 pub(crate) async fn describe_all(
     ctx: &ToolContext,
     calls: Vec<(String, Value)>,
-) -> Vec<(Vec<ApprovalDetail>, bool)> {
+) -> Vec<(Vec<ApprovalDetail>, bool, Option<RetrySnapshot>)> {
     let lookups = Lookups::new(ctx);
     let lookups = &lookups;
     futures_util::stream::iter(calls)
@@ -570,8 +612,9 @@ async fn describe(
     lookups: &Lookups<'_>,
     name: &str,
     arguments: &Value,
-) -> (Vec<ApprovalDetail>, bool) {
+) -> (Vec<ApprovalDetail>, bool, Option<RetrySnapshot>) {
     let ctx = lookups.ctx;
+    let mut retries = None;
     let mut details = Details { items: Vec::new() };
     if let Some(instance_id) = arg_text(arguments, "instanceId") {
         describe_instance(ctx, &mut details, &instance_id);
@@ -619,7 +662,7 @@ async fn describe(
             }
         }
         "update_instance_settings" => describe_instance_settings(&mut details, arguments),
-        "retry_failed_downloads" => describe_retries(ctx, &mut details),
+        "retry_failed_downloads" => retries = Some(describe_retries(ctx, &mut details)),
         _ => {
             for (key, field) in [
                 ("name", "name"),
@@ -641,7 +684,7 @@ async fn describe(
         }
     }
     let unresolved = details.items.iter().any(|item| item.unresolved);
-    (details.items, unresolved)
+    (details.items, unresolved, retries)
 }
 
 #[cfg(test)]
@@ -706,7 +749,7 @@ mod tests {
     fn issued_approvals_are_consumed_once_bound_to_arguments_and_expire() {
         let registry = ApprovalRegistry::default();
         let args = json!({ "instanceId": "a", "notes": "x" });
-        let binding = TurnBinding { wake: false, unapproved_writes: 2, round: 1 };
+        let binding = TurnBinding { wake: false, unapproved_writes: 2, round: 1, ..Default::default() };
         let start = Instant::now();
         registry.issue_at(start, "c1", "update_instance_notes", &args, binding);
         assert_eq!(registry.consume_at(start, "c1", "update_instance_notes", &args), Some(binding));

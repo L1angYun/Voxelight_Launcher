@@ -53,11 +53,10 @@ fn checked_directory(path: &Path) -> bool {
         && path.ancestors().all(ordinary_directory)
 }
 
-fn read_owner(run: &Path) -> Option<Owner> {
-    let marker = run.join(MARKER);
-    let metadata = fs::symlink_metadata(&marker).ok()?;
-    if !metadata.is_file() || !ordinary(&metadata) || metadata.len() > MAX_MARKER_BYTES {
-        return None;
+pub(crate) fn read_marker(marker: &Path, limit: u64) -> io::Result<Option<Vec<u8>>> {
+    let metadata = fs::symlink_metadata(marker)?;
+    if !metadata.is_file() || !ordinary(&metadata) || metadata.len() > limit {
+        return Ok(None);
     }
     let mut options = OpenOptions::new();
     options.read(true);
@@ -68,18 +67,18 @@ fn read_owner(run: &Path) -> Option<Owner> {
         // after the first metadata check.
         options.custom_flags(0x0020_0000);
     }
-    let file = options.open(marker).ok()?;
-    let metadata = file.metadata().ok()?;
-    if !metadata.is_file() || !ordinary(&metadata) || metadata.len() > MAX_MARKER_BYTES {
-        return None;
+    let file = options.open(marker)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() || !ordinary(&metadata) || metadata.len() > limit {
+        return Ok(None);
     }
     let mut bytes = Vec::new();
-    file.take(MAX_MARKER_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .ok()?;
-    if bytes.len() as u64 > MAX_MARKER_BYTES {
-        return None;
-    }
+    file.take(limit + 1).read_to_end(&mut bytes)?;
+    Ok((bytes.len() as u64 <= limit).then_some(bytes))
+}
+
+fn read_owner(run: &Path) -> Option<Owner> {
+    let bytes = read_marker(&run.join(MARKER), MAX_MARKER_BYTES).ok()??;
     let owner: Owner = serde_json::from_slice(&bytes).ok()?;
     owner.valid().then_some(owner)
 }
@@ -105,13 +104,20 @@ pub(super) fn mark_child(run: &Path, child: &tokio::process::Child, pid: u32) ->
     if !win32::local_fixed_drive(run) {
         return Ok(());
     }
-    let handle = child
-        .raw_handle()
-        .ok_or_else(|| io::Error::other("Java process handle is unavailable"))?;
-    // The handle is borrowed from Child; its lifetime covers this synchronous query.
-    let created = win32::creation_time(windows::Win32::Foundation::HANDLE(handle))?;
+    let created = child_creation_time(child)?;
     write_owner(run, Owner { pid, created })
 }
+
+#[cfg(windows)]
+pub(crate) fn child_creation_time(child: &tokio::process::Child) -> io::Result<u64> {
+    let handle = child.raw_handle()
+        .ok_or_else(|| io::Error::other("Java process handle is unavailable"))?;
+    // Child owns the handle for the duration of the query.
+    win32::creation_time(windows::Win32::Foundation::HANDLE(handle))
+}
+
+#[cfg(windows)]
+pub(crate) use win32::open_game;
 
 fn run_name(path: &Path) -> bool {
     named_uuid(path, "run-")
@@ -308,7 +314,7 @@ mod win32 {
             Foundation::{ERROR_INVALID_PARAMETER, FILETIME, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT},
             System::Threading::{
                 GetProcessTimes, OpenProcess, WaitForSingleObject,
-                PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
+                PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE,
             },
         },
     };
@@ -346,37 +352,54 @@ mod win32 {
         Ok((u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime))
     }
 
+    fn open_live(owner: Owner, allow_stop: bool) -> io::Result<Option<OwnedHandle>> {
+        if !owner.valid() {
+            return Ok(None);
+        }
+        let query = PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE;
+        let open = |access| unsafe { OpenProcess(access, false, owner.pid) };
+        let result = if allow_stop {
+            // A read-only handle can still guard the game if termination is denied.
+            open(query | PROCESS_TERMINATE).or_else(|_| open(query))
+        } else {
+            open(query)
+        };
+        let process = match result {
+            Ok(handle) => handle,
+            Err(error) if error.code() == HRESULT::from_win32(ERROR_INVALID_PARAMETER.0) => {
+                return Ok(None);
+            }
+            Err(error) => return Err(io::Error::other(error)),
+        };
+        // Keep this exact handle from validation until the game exits.
+        let process = unsafe { OwnedHandle::from_raw_handle(process.0) };
+        let handle = HANDLE(process.as_raw_handle());
+        let created = creation_time(handle)?;
+        if created == 0 {
+            return Err(io::Error::other("process creation time is unavailable"));
+        }
+        if created != owner.created {
+            return Ok(None);
+        }
+        match unsafe { WaitForSingleObject(handle, 0) } {
+            WAIT_OBJECT_0 => Ok(None),
+            WAIT_TIMEOUT => Ok(Some(process)),
+            _ => Err(io::Error::last_os_error()),
+        }
+    }
+
+    pub(crate) fn open_game(pid: u32, created: u64) -> io::Result<Option<OwnedHandle>> {
+        open_live(Owner { pid, created }, true)
+    }
+
     pub(super) fn liveness(owner: Owner) -> Liveness {
         if !owner.valid() {
             return Liveness::Unknown;
         }
-        // A nonzero PID missing from the local process table yields
-        // ERROR_INVALID_PARAMETER. AccessDenied and all other errors are unknown.
-        let process = match unsafe {
-            OpenProcess(
-                PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
-                false,
-                owner.pid,
-            )
-        } {
-            Ok(handle) => handle,
-            Err(error) if error.code() == HRESULT::from_win32(ERROR_INVALID_PARAMETER.0) => {
-                return Liveness::Stale;
-            }
-            Err(_) => return Liveness::Unknown,
-        };
-        // OpenProcess returned a newly owned process handle, closed by OwnedHandle.
-        let process = unsafe { OwnedHandle::from_raw_handle(process.0) };
-        let handle = HANDLE(process.as_raw_handle());
-        match creation_time(handle) {
-            Ok(created) if created != 0 && created != owner.created => return Liveness::Stale,
-            Ok(created) if created == owner.created => {}
-            _ => return Liveness::Unknown,
-        }
-        match unsafe { WaitForSingleObject(handle, 0) } {
-            WAIT_OBJECT_0 => Liveness::Stale,
-            WAIT_TIMEOUT => Liveness::Alive,
-            _ => Liveness::Unknown,
+        match open_live(owner, false) {
+            Ok(Some(_)) => Liveness::Alive,
+            Ok(None) => Liveness::Stale,
+            Err(_) => Liveness::Unknown,
         }
     }
 }

@@ -2156,7 +2156,6 @@ pub async fn update_instance(
         if args.len() > 8192 || args.contains(['\0', '\r', '\n']) {
             return Err("JVM 参数过长或包含非法字符".into());
         }
-        shell_words::split(&args).map_err(|_| "JVM 参数引号不匹配")?;
         crate::memory::validate_changed_heap_arguments(current.jvm_arguments.as_deref().unwrap_or(""), &args)?;
         changes.push((
             "jvmArguments".into(),
@@ -2650,28 +2649,43 @@ pub(crate) async fn update_instance_safe_settings(
 
 /// The assistant and MCP entry point. It has no way to skip the backup.
 pub(crate) async fn change_instance_loader_for_state(
-    app: &tauri::AppHandle,
-    state: &Arc<LauncherState>,
+    ctx: &crate::assistant::tools::ToolContext,
+    admitted: crate::assistant::tools::Admission,
     instance_id: &str,
     loader: &str,
     loader_version: Option<String>,
-) -> Result<InstanceLoaderChange, String> {
+) -> Result<InstanceLoaderChange, crate::assistant::tools::ToolExecError> {
+    use crate::assistant::tools::{self, ToolExecError};
+    let state = &ctx.state;
     let _operation = state
         .operation
         .try_lock()
-        .map_err(|_| "已有安装或启动准备任务运行".to_owned())?;
-    let plan = plan_loader_switch(state, instance_id, loader, loader_version)
-        .map_err(|error| error.detail.unwrap_or(error.code))?;
-    switch_instance_loader(app, state, plan, LoaderSwitchBackup::Required).await
+        .map_err(|_| ToolExecError::Failed(tools::OPERATION_BUSY.into()))?;
+    tools::recheck_write(ctx, "change_instance_loader", admitted)?;
+
+    async fn change_instance_loader_for_state_locked(
+        app: &tauri::AppHandle,
+        state: &Arc<LauncherState>,
+        instance_id: &str,
+        loader: &str,
+        loader_version: Option<String>,
+    ) -> Result<InstanceLoaderChange, String> {
+        let plan = plan_loader_switch(state, instance_id, loader, loader_version)
+            .map_err(|error| error.detail.unwrap_or(error.code))?;
+        switch_instance_loader(app, state, plan, LoaderSwitchBackup::Required).await
+    }
+
+    change_instance_loader_for_state_locked(tools::require_app(ctx)?, state, instance_id, loader, loader_version)
+        .await
+        .map_err(ToolExecError::Failed)
 }
 
-pub(crate) async fn clone_instance_for_state(
+pub(crate) async fn clone_instance_for_state_locked(
     state: &Arc<LauncherState>,
     instance_id: String,
     name: String,
 ) -> Result<Instance, String> {
     validate_name(&name)?;
-    let _operation = state.operation.lock().await;
     let task = state.control.begin_with_display("clone", &instance_id, &name, &name)?;
     let arc = state.clone();
     let result = tokio::task::spawn_blocking(move || clone_inner(&arc, &instance_id, &name))

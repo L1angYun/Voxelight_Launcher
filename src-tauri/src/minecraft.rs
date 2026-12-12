@@ -978,6 +978,9 @@ pub(crate) fn merge_metadata(parent: &Value, child: &Value) -> Result<Value, Str
         .clone();
     let child_object = child.as_object().ok_or("子版本元数据不是 JSON 对象")?;
     for (key, value) in child_object {
+        if key == "javaVersion" && required_java_major(child) <= required_java_major(parent) {
+            continue;
+        }
         if !matches!(
             key.as_str(),
             "inheritsFrom"
@@ -1519,11 +1522,10 @@ pub(crate) fn valid_sha1(hash: &str) -> bool {
 pub(crate) fn download_from(
     value: &Value,
     root: &Path,
-    default_path: Option<&str>,
+    destination: Option<&str>,
 ) -> Result<Download, String> {
-    let path = value["path"]
-        .as_str()
-        .or(default_path)
+    let path = destination
+        .or_else(|| value["path"].as_str().filter(|_| root.ends_with("libraries")))
         .ok_or("下载资源缺少路径")?;
     let url = value["url"].as_str().ok_or("下载资源缺少 URL")?.to_owned();
     if !url.is_empty() {
@@ -2700,6 +2702,81 @@ async fn install_with_config(
     .await
 }
 
+fn client_jar_path(root: &Path, id: &str, private: bool) -> Result<PathBuf, String> {
+    // Forge's ignore list relies on the version basename even for a private alias.
+    let folder = if private { ".voxelight-client/" } else { "" };
+    safe_join(root, &format!("versions/{id}/{folder}{id}.jar"))
+}
+
+async fn prepare_client_alias(
+    state: &LauncherState,
+    root: &Path,
+    id: &str,
+    client: &Download,
+) -> Result<bool, String> {
+    use crate::instances::{owned_profile_key, publish_archive_file, sha256};
+    let mut alias = Download { path: client_jar_path(root, id, false)?, ..client.clone() };
+    if file_valid(&alias).await? {
+        return Ok(false);
+    }
+    let exists = alias.path.try_exists().map_err(|error| error.to_string())?;
+    let recorded = state.snapshot()?.owned_profiles.get(&owned_profile_key(&alias.path)).cloned();
+    let private = if exists {
+        let path = alias.path.clone();
+        match recorded.as_ref() {
+            Some(expected) => tokio::task::spawn_blocking(move || sha256(&path))
+                .await.map_err(|error| error.to_string())?? != *expected,
+            None => true,
+        }
+    } else {
+        false
+    };
+    if private {
+        alias.path = client_jar_path(root, id, true)?;
+        if file_valid(&alias).await? {
+            return Ok(true);
+        }
+    }
+    let folder = alias.path.parent().ok_or("版本目录无效")?;
+    tokio::fs::create_dir_all(folder).await.map_err(|error| error.to_string())?;
+    let staged = folder.join(format!(".launcher-{}.part", uuid::Uuid::new_v4()));
+    let mut part = crate::download_io::DownloadPart::create(staged.clone()).map_err(|e| e.to_string())?;
+    let mut source = tokio::fs::File::open(&client.path).await.map_err(|e| e.to_string())?;
+    tokio::io::copy(&mut source, part.file()).await.map_err(|e| e.to_string())?;
+    part.file().flush().await.map_err(|e| e.to_string())?;
+    if !file_valid(&Download { path: staged.clone(), ..client.clone() }).await? {
+        return Err("SHA-1 或文件大小校验失败".into());
+    }
+    let key = owned_profile_key(&alias.path);
+    let hash = tokio::task::spawn_blocking(move || {
+        let hash = sha256(&staged)?;
+        if private {
+            part.publish(&alias.path).map_err(|e| e.to_string())?;
+        } else if !exists {
+            part.publish_new(&alias.path).map_err(|e| e.to_string())?;
+        } else {
+            // Recheck the displaced file so a concurrent edit cannot be lost during publication.
+            let previous = staged.with_extension("previous");
+            publish_archive_file(&alias.path, &previous).map_err(|e| e.to_string())?;
+            let result = if sha256(&previous).is_ok_and(|hash| recorded.as_ref() == Some(&hash)) {
+                part.publish_new(&alias.path).map_err(|e| e.to_string())
+            } else {
+                Err(crate::instances::COPY_CHANGED.to_owned())
+            };
+            if let Err(error) = result {
+                publish_archive_file(&previous, &alias.path).map_err(|e| format!("{}: {e}", previous.display()))?;
+                return Err(error);
+            }
+            let _ = fs::remove_file(previous);
+        }
+        Ok::<_, String>(hash)
+    }).await.map_err(|e| e.to_string())??;
+    state.update(|data| {
+        data.owned_profiles.insert(key, hash);
+        Ok(private)
+    })
+}
+
 async fn install_with_effective_source_resolved(
     state: &LauncherState,
     app: Option<&AppHandle>,
@@ -2743,7 +2820,7 @@ async fn install_with_effective_source_resolved(
         root,
         Some(&format!("versions/{client_id}/{client_id}.jar")),
     )?;
-    files.insert(client.path.clone(), client);
+    files.insert(client.path.clone(), client.clone());
     let libraries = safe_join(root, "libraries")?;
     for library in metadata["libraries"]
         .as_array()
@@ -2871,34 +2948,8 @@ async fn install_with_effective_source_resolved(
     .buffer_unordered(config.download_concurrency.clamp(1, 16))
     .try_collect::<Vec<_>>()
     .await?;
-    if client_id != id {
-        // Keep the verified official base JAR under the selected inherited version's
-        // name as well: Forge's ignoreList/version_name contract uses this basename.
-        let source_jar = safe_join(root, &format!("versions/{client_id}/{client_id}.jar"))?;
-        let destination = safe_join(root, &format!("versions/{id}/{id}.jar"))?;
-        let alias = Download {
-            path: destination.clone(),
-            url: String::new(),
-            sha1: metadata["downloads"]["client"]["sha1"]
-                .as_str()
-                .ok_or("原版 SHA-1 缺失")?
-                .into(),
-            size: metadata["downloads"]["client"]["size"].as_u64(),
-        };
-        if !file_valid(&alias).await? {
-            let temporary = destination.with_extension(format!("jar-{}.tmp", uuid::Uuid::new_v4()));
-            tokio::fs::create_dir_all(destination.parent().ok_or("版本目录无效")?)
-                .await
-                .map_err(|e| e.to_string())?;
-            tokio::fs::copy(source_jar, &temporary)
-                .await
-                .map_err(|e| e.to_string())?;
-            tokio::fs::rename(temporary, destination)
-                .await
-                .map_err(|e| e.to_string())?;
-        }
-        metadata["_launcherClientId"] = id.into();
-    }
+    metadata["_launcherPrivateClient"] = (client_id != id && prepare_client_alias(state, root, id, &client).await?).into();
+    metadata["_launcherClientId"] = id.into();
     let count = downloaded.load(Ordering::Relaxed);
     if let Some(app) = app {
         progress(
@@ -2950,15 +3001,35 @@ fn parse_java_version_output(text: &str) -> Option<(String, u32, bool)> {
     Some((version, major, is_64bit))
 }
 
-async fn inspect_java(path: PathBuf) -> Option<JavaRuntime> {
-    let path = to_process_path(&path).ok()?;
-    let mut command = tokio::process::Command::new(&path);
+#[cfg(windows)]
+const JAVA_EXECUTABLE: &str = "java.exe";
+#[cfg(not(windows))]
+const JAVA_EXECUTABLE: &str = "java";
+
+fn java_probe_command(path: &Path) -> Option<tokio::process::Command> {
+    let name = path.file_name()?.to_str()?;
+    #[cfg(windows)]
+    if !name.eq_ignore_ascii_case(JAVA_EXECUTABLE) && !name.eq_ignore_ascii_case("javaw.exe") {
+        return None;
+    }
+    #[cfg(not(windows))]
+    if name != JAVA_EXECUTABLE {
+        return None;
+    }
+    let mut command = tokio::process::Command::new(path);
+    crate::processes::restrict_java_environment(&mut command);
     command
         .arg("-version")
         .kill_on_drop(true)
         .stdin(Stdio::null());
     #[cfg(windows)]
     command.creation_flags(0x08000000);
+    Some(command)
+}
+
+async fn inspect_java(path: PathBuf) -> Option<JavaRuntime> {
+    let path = to_process_path(&path).ok()?;
+    let mut command = java_probe_command(&path)?;
     let output = tokio::time::timeout(Duration::from_secs(7), command.output())
         .await
         .ok()?
@@ -2987,7 +3058,7 @@ fn find_java(directory: &Path, depth: usize, output: &mut Vec<PathBuf>) {
     if let Ok(entries) = fs::read_dir(directory) {
         for entry in entries.flatten().take(100) {
             let path = entry.path();
-            if entry.file_name() == "java.exe" {
+            if entry.file_name() == JAVA_EXECUTABLE {
                 output.push(path);
             } else if entry
                 .file_type()
@@ -3005,11 +3076,11 @@ fn java_candidates(config: &Config, data_dir: &Path) -> Vec<PathBuf> {
         candidates.push(PathBuf::from(&config.java_path));
     }
     if let Some(home) = std::env::var_os("JAVA_HOME") {
-        candidates.push(PathBuf::from(home).join("bin/java.exe"));
+        candidates.push(PathBuf::from(home).join("bin").join(JAVA_EXECUTABLE));
     }
     if let Some(paths) = std::env::var_os("PATH") {
         for directory in std::env::split_paths(&paths) {
-            candidates.push(directory.join("java.exe"));
+            candidates.push(directory.join(JAVA_EXECUTABLE));
         }
     }
     for key in ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"] {
@@ -3104,12 +3175,16 @@ fn numeric_release(id: &str) -> Option<(u32, u32, u32)> {
     Some((major, minor, patch))
 }
 
-fn java_constraint(metadata: &Value, loader: Option<&str>) -> JavaConstraint {
-    let required = metadata["javaVersion"]["majorVersion"]
+fn required_java_major(metadata: &Value) -> u32 {
+    metadata["javaVersion"]["majorVersion"]
         .as_u64()
         .and_then(|major| u32::try_from(major).ok())
         .filter(|major| *major != 0)
-        .unwrap_or(8);
+        .unwrap_or(8)
+}
+
+fn java_constraint(metadata: &Value, loader: Option<&str>) -> JavaConstraint {
+    let required = required_java_major(metadata);
     let legacy_wrapper = metadata["mainClass"].as_str() == Some("net.minecraft.launchwrapper.Launch")
         && metadata["libraries"].as_array().is_some_and(|libraries| {
             libraries.iter().any(|library| {
@@ -3219,6 +3294,14 @@ fn pick_configured_java(
         )));
     }
     Ok(runtime.clone())
+}
+
+pub(crate) fn validate_java_heap(java: &JavaRuntime, max_mb: u32) -> Result<(), String> {
+    let limit = crate::memory::MAX_32BIT_CHOSEN_HEAP_MB;
+    if !java.is_64bit && max_mb > limit {
+        return Err(format!("{}{limit} MiB，请改用 64 位 Java 或降低最大内存", crate::errors::JAVA_HEAP_32BIT_PREFIX));
+    }
+    Ok(())
 }
 
 fn java_preference_warning(java: &JavaRuntime, constraint: &JavaConstraint) -> Option<String> {
@@ -3458,6 +3541,44 @@ pub(crate) async fn select_or_install_java(
     select_or_install_java_constrained(state, app, config, metadata, None).await
 }
 
+fn java_download_unavailable(error: &str) -> bool {
+    if error.contains("SHA-1") || error.contains(crate::downloads::CANCELLED) {
+        return false;
+    }
+    if error == "Mojang 未提供此 Java 主版本的运行时组件" {
+        return true;
+    }
+    // The download helpers aggregate all attempts. A later timeout must never
+    // hide a failed validation or a local write error from an earlier source.
+    let attempts = error.strip_prefix("元数据候选均失败：").or_else(|| {
+        error.strip_prefix("资源下载失败（")?.split_once("）：").map(|(_, details)| details)
+    });
+    attempts.is_some_and(|attempts| attempts.split('；').all(|attempt| {
+        let Some((_, reason)) = attempt.split_once('：') else { return false; };
+        matches!(reason, crate::parts::STALLED | "下载在预期大小之前结束" | "Mojang 未提供该组件的 Windows x64 运行时")
+            || [
+                "元数据请求失败：", "下载服务返回错误：", "下载失败（HTTP ",
+                "error sending request", "HTTP status client error", "HTTP status server error",
+                "request or response body error", "error decoding response body", "operation timed out",
+            ].iter().any(|prefix| reason.starts_with(prefix))
+    }))
+}
+
+fn java_install_result(
+    installed: Result<JavaRuntime, String>,
+    selected: Result<JavaRuntime, JavaMismatch>,
+    constraint: &JavaConstraint,
+    warn: impl FnOnce(String),
+) -> Result<JavaRuntime, String> {
+    match (installed, selected) {
+        (Err(error), Ok(java)) if constraint.allows(java.major) && java_download_unavailable(&error) => {
+            warn(format!("无法下载首选的 Java {}，改用已安装的 Java {}", constraint.required, java.major));
+            Ok(java)
+        }
+        (result, _) => result,
+    }
+}
+
 async fn select_or_install_java_constrained(
     state: &LauncherState,
     app: &AppHandle,
@@ -3468,7 +3589,9 @@ async fn select_or_install_java_constrained(
     let constraint = java_constraint(metadata, loader);
     let selected = select_java(config, &state.data_dir, &constraint).await;
     let java = if needs_official_install(config, &selected, &constraint) {
-        install_official_java(state, app, metadata, config, &constraint).await?
+        let installed = install_official_java(state, app, metadata, config, &constraint).await;
+        state.control.checkpoint().await?;
+        java_install_result(installed, selected, &constraint, |message| log(app, state, "warn", message))?
     } else {
         selected.map_err(|error| error.to_string())?
     };
@@ -3562,13 +3685,16 @@ fn extract_natives(metadata: &Value, root: &Path, natives: &Path) -> Result<(), 
 }
 
 fn expand(text: &str, variables: &HashMap<String, String>) -> Result<String, String> {
-    let mut result = text.to_owned();
-    for (key, value) in variables {
-        result = result.replace(&format!("${{{key}}}"), value);
+    let unsupported = || format!("此版本的启动参数包含尚未支持的变量：{text}");
+    let mut result = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some((prefix, placeholder)) = rest.split_once("${") {
+        let (key, tail) = placeholder.split_once('}').ok_or_else(unsupported)?;
+        result.push_str(prefix);
+        result.push_str(variables.get(key).ok_or_else(unsupported)?);
+        rest = tail;
     }
-    if result.contains("${") {
-        return Err(format!("此版本的启动参数包含尚未支持的变量：{text}"));
-    }
+    result.push_str(rest);
     Ok(result)
 }
 
@@ -3620,11 +3746,12 @@ fn build_classpath(metadata: &Value, root: &Path, id: &str) -> Result<String, St
         }
     }
     let client_id = metadata["_launcherClientId"].as_str().unwrap_or(id);
-    paths.push(safe_join(
-        root,
-        &format!("versions/{client_id}/{client_id}.jar"),
-    )?);
-    Ok(paths.iter().map(|p| process_path_text(p)).collect::<Result<Vec<_>, _>>()?.join(";"))
+    paths.push(client_jar_path(root, client_id, metadata["_launcherPrivateClient"] == true)?);
+    let entries = paths.iter().map(|p| process_path_text(p)).collect::<Result<Vec<_>, _>>()?;
+    if let Some(path) = entries.iter().find(|path| path.contains(';')) {
+        return Err(format!("{}{path}", crate::errors::CLASSPATH_SEPARATOR_PREFIX));
+    }
+    Ok(entries.join(";"))
 }
 
 fn materialize_legacy_assets(
@@ -3683,38 +3810,11 @@ fn materialize_legacy_assets(
 }
 
 fn server_parts(address: &str) -> Result<(String, u16), String> {
-    if address.is_empty()
-        || address.len() > 255
-        || address
-            .chars()
-            .any(|c| c.is_whitespace() || c.is_control() || "/\\?#@\"'".contains(c))
-    {
+    let (host, port) = crate::servers::split_address(address)?;
+    if host.starts_with('-') || host.contains(['"', '\'']) {
         return Err("服务器地址格式无效".into());
     }
-    if let Ok(socket) = address.parse::<std::net::SocketAddr>() {
-        if socket.port() == 0 {
-            return Err("服务器端口无效".into());
-        }
-        return Ok((socket.ip().to_string(), socket.port()));
-    }
-    if let Ok(ip) = address.parse::<std::net::IpAddr>() {
-        return Ok((ip.to_string(), 25565));
-    }
-    let (host, port) = if let Some((host, port)) = address.rsplit_once(':') {
-        (host, port.parse::<u16>().map_err(|_| "服务器端口无效")?)
-    } else {
-        (address, 25565)
-    };
-    if host.is_empty()
-        || host.starts_with('-')
-        || !host
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
-        || port == 0
-    {
-        return Err("服务器地址或端口无效".into());
-    }
-    Ok((host.into(), port))
+    Ok((host, port))
 }
 
 fn append_direct_connect(
@@ -3777,9 +3877,8 @@ where
 
     let result = async {
         let snapshot = state.snapshot()?;
-        let instance = instance_id
-            .map(|id| snapshot.instances.iter().find(|value| value.id == id).ok_or("实例不存在"))
-            .transpose()?;
+        let instance = target_instance(&snapshot, id, instance_id)?;
+        let instance_id = instance.map(|row| row.id.as_str());
         if let Some(reason) = instance
             .and_then(|value| value.issue.as_deref())
             .filter(|reason| !launch_issue_is_repairable(reason))
@@ -3888,13 +3987,6 @@ pub async fn launch(
     account_id: Option<String>,
     server_address: Option<String>,
 ) -> Result<LaunchResult, String> {
-    // Shortcuts and Lumen may still name a version only. Every launchable
-    // version is an instance now, so use its stored settings and game
-    // directory instead of the legacy global isolation layout.
-    let instance_id = match instance_id {
-        Some(instance_id) => Some(instance_id),
-        None => version_instance_for_launch(&state.snapshot()?, &id),
-    };
     let shared = state.clone();
     let target = id.clone();
     let requested_instance = instance_id.clone();
@@ -3931,6 +4023,45 @@ fn launch_proxy_args(config: &Config, instance: Option<&Instance>, custom: &[Str
         .map_err(|error| error.code().to_owned())
 }
 
+pub(crate) fn custom_jvm_arguments(text: &str) -> Result<Vec<String>, String> {
+    let mut chars = text.chars().peekable();
+    let mut args = Vec::new();
+    let mut quote = None;
+    let mut current = String::new();
+    let mut started = false;
+    while let Some(ch) = chars.next() {
+        if ch.is_whitespace() && quote.is_none() {
+            if started {
+                args.push(std::mem::take(&mut current));
+                started = false;
+            }
+            continue;
+        }
+        started = true;
+        match ch {
+            '\\' if chars.next_if_eq(&'"').is_some() => current.push('"'),
+            '"' | '\'' if quote == Some(ch) => quote = None,
+            '"' | '\'' if quote.is_none() => quote = Some(ch),
+            _ => current.push(ch),
+        }
+    }
+    if quote.is_some() {
+        return Err("JVM 参数引号不匹配".into());
+    }
+    if started {
+        args.push(current);
+    }
+    for argument in &args {
+        let name = argument.split_once('=').map_or(argument.as_str(), |(name, _)| name);
+        if !name.starts_with('-')
+            || matches!(name, "-jar" | "-cp" | "-classpath" | "--class-path" | "--module-path" | "-p" | "--module" | "-m")
+        {
+            return Err("自定义 JVM 参数不能覆盖主类、classpath 或响应文件".into());
+        }
+    }
+    Ok(args)
+}
+
 /// The launcher-controlled JVM options that come before the version's own
 /// arguments: heap, encoding, managed proxy flags, the user's custom options
 /// (never heap, main class, classpath or response files) and the temp folder.
@@ -3947,22 +4078,6 @@ fn launcher_jvm_options(
         if crate::memory::is_memory_argument(argument) {
             continue;
         }
-        if !argument.starts_with('-')
-            || matches!(
-                argument.as_str(),
-                "-jar"
-                    | "-cp"
-                    | "-classpath"
-                    | "--class-path"
-                    | "--module-path"
-                    | "-p"
-                    | "--module"
-                    | "-m"
-            )
-            || argument.starts_with('@')
-        {
-            return Err("自定义 JVM 参数不能覆盖主类、classpath 或响应文件".into());
-        }
         arguments.push(argument.clone());
     }
     if !custom
@@ -3974,6 +4089,10 @@ fn launcher_jvm_options(
     Ok(arguments)
 }
 
+fn legacy_session(access_token: &str, player_uuid: &str) -> String {
+    format!("token:{access_token}:{}", player_uuid.replace('-', ""))
+}
+
 fn metadata_jvm_arguments(
     metadata: &Value,
     variables: &HashMap<String, String>,
@@ -3981,7 +4100,19 @@ fn metadata_jvm_arguments(
     classpath: &str,
 ) -> Result<Vec<String>, String> {
     if let Some(values) = metadata["arguments"].get("jvm") {
-        read_arguments(values, variables)
+        // Only these substitutions may be persisted in the Java response file.
+        let mut jvm = HashMap::new();
+        for key in [
+            "auth_player_name", "auth_uuid", "user_type", "version_name", "version_type",
+            "assets_index_name", "launcher_name", "launcher_version", "classpath_separator",
+            "classpath", "game_directory", "assets_root", "game_assets", "natives_directory",
+            "library_directory",
+        ] {
+            if let Some(value) = variables.get(key) {
+                jvm.insert(key.to_owned(), value.clone());
+            }
+        }
+        read_arguments(values, &jvm)
     } else {
         Ok(vec![
             format!("-Djava.library.path={}", process_path_text(natives)?),
@@ -4030,7 +4161,8 @@ async fn append_version_launch_arguments(
         let template = metadata["logging"]["client"]["argument"]
             .as_str()
             .ok_or("日志配置参数缺失")?;
-        arguments.push(template.replace("${path}", &process_path_text(&download.path)?));
+        let paths = HashMap::from([("path".into(), process_path_text(&download.path)?)]);
+        arguments.push(expand(template, &paths)?);
     }
     if let Some((injector, server)) = authlib {
         arguments.push(javaagent_argument(injector, server)?);
@@ -4097,16 +4229,8 @@ async fn launch_prepared(
     if let Some(address) = server_address.as_deref() {
         server_parts(address)?;
     }
-    let instance = if let Some(instance_id) = instance_id.as_ref() {
-        let instance = snapshot
-            .instances
-            .iter()
-            .find(|i| &i.id == instance_id)
-            .ok_or("实例不存在")?;
-        Some(instance)
-    } else {
-        None
-    };
+    let instance = target_instance(&snapshot, &id, instance_id.as_deref())?;
+    let instance_id = instance.map(|row| row.id.clone());
     let mut config = snapshot.config.clone();
     if let Some(instance) = instance {
         // The heap comes from memory::launch_heap, not config.max_memory_mb.
@@ -4133,8 +4257,7 @@ async fn launch_prepared(
         config.normalize_game_folders();
     }
     let root = crate::processes::configured_game_root(Path::new(&config.game_directory))?;
-    let custom = shell_words::split(&config.jvm_arguments)
-        .map_err(|e| format!("自定义 JVM 参数引号不匹配：{e}"))?;
+    let custom = custom_jvm_arguments(&config.jvm_arguments)?;
     let managed_proxy_args = launch_proxy_args(&config, instance, &custom)?;
     let game_dir = game_directory(&config, &id, instance)?;
     let (_, metadata) = install_with_config(&state, &app, &id, &config).await?;
@@ -4184,11 +4307,12 @@ async fn launch_prepared(
         .and_then(|c| c.xuid.as_deref())
         .unwrap_or("");
     crate::processes::register_launch_credentials(access_token, player_uuid);
+    let session = legacy_session(access_token, player_uuid);
     let variables: HashMap<String, String> = [
         ("auth_player_name", username),
         ("auth_uuid", player_uuid),
         ("auth_access_token", access_token),
-        ("auth_session", access_token),
+        ("auth_session", session.as_str()),
         (
             "user_type",
             if credentials.is_some() {
@@ -4231,6 +4355,7 @@ async fn launch_prepared(
         log(&app, &state, level, message);
     }
     let max_memory_mb = heap.max_mb;
+    validate_java_heap(&java, max_memory_mb)?;
     let (memory, clamped_minimum) = crate::memory::memory_arguments(
         max_memory_mb, crate::memory::effective_min(&snapshot.config, instance),
     );
@@ -4278,10 +4403,14 @@ async fn launch_prepared(
     )
     .await?;
     let mut command = tokio::process::Command::new(to_process_path(Path::new(&java.path))?);
-    if java.major >= 9 {
-        // Java's response file avoids Windows' 32 KiB process command-line limit.
-        let argument_file =
-            launch_scratch.write_args(&jvm_response_file(&arguments[..jvm_argument_count]))?;
+    crate::processes::restrict_java_environment(&mut command);
+    // Use the direct command line when Java cannot read a path in the ANSI code page.
+    let argument_file = if java.major >= 9 {
+        launch_scratch.write_args(&jvm_response_file(&arguments[..jvm_argument_count]))?
+    } else {
+        None
+    };
+    if let Some(argument_file) = argument_file {
         command.arg(format!("@{}", process_path_text(&argument_file)?));
         command.args(&arguments[jvm_argument_count..]);
     } else {
@@ -4311,6 +4440,10 @@ async fn launch_prepared(
         }
         return Err("Java 进程未提供 PID".into());
     };
+    let game_id = uuid::Uuid::new_v4().to_string();
+    let (game, mut child) = crate::processes::record_game(
+        &state, &game_id, child, pid, &id, instance, &game_dir, &root,
+    ).await.inspect_err(|_| launch_scratch.finished())?;
     #[cfg(windows)]
     if let Err(error) = launch_scratch.record_owner(&child, pid) {
         // The spawned Java remains usable. A run without a valid marker
@@ -4330,7 +4463,7 @@ async fn launch_prepared(
     if let Some(instance_id) = instance_id.as_ref() {
         if let Err(error) = state.update(|data| {
             if let Some(instance) = data.instances.iter_mut().find(|i| &i.id == instance_id) {
-                instance.last_played = Some(chrono::Utc::now().to_rfc3339());
+                instance.last_played = Some(game.started_at.clone());
             }
             Ok(())
         }) {
@@ -4374,39 +4507,16 @@ async fn launch_prepared(
             }
         });
     }
-    let game_id = uuid::Uuid::new_v4().to_string();
     let (process, owner) = crate::game_process::GameProcess::new(child);
-    crate::processes::register(&app, &game_id, pid, &id, instance_id.clone(), &game_dir, &root, owner);
+    crate::processes::register(&app, &state, game, owner);
     let app_for_exit = app.clone();
     let state_for_exit = state.clone();
     let id_for_exit = game_id.clone();
     tauri::async_runtime::spawn(async move {
-        let status = process.wait().await;
-        if status.is_ok() {
-            launch_scratch.finished();
-        }
-        // A failed/dropped wait retains the scratch files: Java may still be live.
+        let exit = process.wait().await;
+        launch_scratch.finished();
         drop(launch_scratch);
-        // The actor owns the child until exit, including when force was approved.
-        // Remove only this identity; the PID may now be used for another game.
-        match status {
-            Ok(exit) => {
-                crate::processes::unregister(&app_for_exit, &state_for_exit, &id_for_exit, exit.code());
-                log(
-                    &app_for_exit,
-                    &state_for_exit,
-                    if exit.success() { "info" } else { "error" },
-                    format!("Minecraft PID {pid} 已退出，退出码 {:?}", exit.code()),
-                );
-                let _ = app_for_exit.emit("launcher://game-exit", exit.event_payload(&id_for_exit, pid));
-            }
-            Err(error) => log(
-                &app_for_exit,
-                &state_for_exit,
-                "error",
-                format!("无法读取游戏退出状态：{error}"),
-            ),
-        }
+        crate::processes::finish_game(&app_for_exit, &state_for_exit, &id_for_exit, pid, exit);
     });
     Ok(LaunchResult {
         game_id,
@@ -4419,6 +4529,131 @@ async fn launch_prepared(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn custom_jvm_paths_keep_backslashes_and_group_quotes() {
+        let args = custom_jvm_arguments(
+            r#"-Dfoo=C:\a\b -Dconfig="a b" '-Dother=c d' -Dquote=\"hi\""#,
+        ).unwrap();
+        assert_eq!(args, [r"-Dfoo=C:\a\b", "-Dconfig=a b", "-Dother=c d", r#"-Dquote="hi""#]);
+        // Older entries used doubled separators, quoted or unquoted, or quoted single separators.
+        for old in [r"-Dfoo=C:\\a\\b", r#""-Dfoo=C:\\a\\b""#, r#""-Dfoo=C:\a\b""#, r"'-Dfoo=C:\a\b'"] {
+            let args = custom_jvm_arguments(old).unwrap();
+            assert_eq!(args[0].replace(r"\\", r"\"), r"-Dfoo=C:\a\b");
+        }
+        assert!(custom_jvm_arguments("-Dkey='unfinished").is_err());
+        assert!(custom_jvm_arguments("-Dkey=\"unfinished").is_err());
+    }
+
+    #[test]
+    fn custom_jvm_selectors_are_rejected_on_save_and_launch() {
+        for option in ["-jar", "-cp", "-classpath", "--class-path", "--module-path", "-p", "--module", "-m"] {
+            for text in [format!("{option}=target"), option.to_owned()] {
+                assert!(crate::memory::validate_changed_heap_arguments("", &text).is_err(), "{text}");
+                assert!(custom_jvm_arguments(&text).is_err(), "{text}");
+            }
+        }
+        assert!(custom_jvm_arguments("-Dkey=--module=target --add-opens=a/b=c").is_ok());
+    }
+
+    #[test]
+    fn jvm_templates_reject_game_credentials() {
+        for key in ["auth_access_token", "auth_session", "clientid", "auth_xuid", "user_properties"] {
+            let variables = HashMap::from([(key.to_owned(), "game-only".to_owned())]);
+            let template = format!("-Dproperty=${{{key}}}");
+            let metadata = json!({"arguments":{"jvm":[{"value":[template]}]}});
+            let result = metadata_jvm_arguments(&metadata, &variables, Path::new("natives"), "");
+            assert!(result.unwrap_err().contains("尚未支持的变量"), "{key}");
+        }
+    }
+
+    #[test]
+    fn legacy_game_session_includes_token_and_undashed_uuid() {
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let directory = source_test_directory("legacy-session");
+            let state = source_test_state(&directory);
+            let config = state.snapshot().unwrap().config;
+            let metadata = json!({
+                "id": "1.6.4", "mainClass": "net.minecraft.client.main.Main",
+                "minecraftArguments": "--username ${auth_player_name} --session ${auth_session}"
+            });
+            for token in ["online", "0"] {
+                let variables = HashMap::from([
+                    ("auth_player_name".into(), "Aurora".into()),
+                    ("auth_session".into(), legacy_session(token, "00112233-4455-6677-8899-aabbccddeeff")),
+                ]);
+                let mut args = Vec::new();
+                let count = append_version_launch_arguments(
+                    &state, &directory, &config, None, &metadata, &variables, &directory, "client.jar",
+                    None, None, &mut args, &identity_url,
+                ).await.unwrap();
+                assert_eq!(&args[count + 1..count + 4], ["--username", "Aurora", "--session"]);
+                assert_eq!(args[count + 4], format!("token:{token}:00112233445566778899aabbccddeeff"));
+            }
+            drop(state);
+            fs::remove_dir_all(directory).unwrap();
+        });
+    }
+
+    #[test]
+    fn template_values_are_inserted_once() {
+        let variables = HashMap::from([
+            ("game_directory".into(), "Pack ${old} ${other}".into()),
+            ("other".into(), "value".into()),
+        ]);
+        assert_eq!(expand("${game_directory}${other}", &variables).unwrap(), "Pack ${old} ${other}value");
+        for template in ["${old}", "${game_directory}${old}", "${other"] {
+            assert!(expand(template, &variables).is_err());
+        }
+    }
+
+    #[test]
+    fn semicolons_cannot_split_classpath_entries() {
+        let directory = source_test_directory("classpath");
+        let result = build_classpath(&json!({"libraries":[]}), &directory, "Pack;Old");
+        let error = crate::errors::expected(result.unwrap_err());
+        assert_eq!(error.code, "launch.classpathSeparator");
+        assert!(error.params["path"].as_str().unwrap().ends_with("Pack;Old.jar"));
+        assert_eq!(crate::commands::validate_version_folder_name("Pack;Old").unwrap_err(),
+            crate::errors::INSTANCE_FOLDER_NAME_INVALID);
+    }
+
+    #[test]
+    fn quick_play_and_legacy_accept_bracketed_ipv6_with_default_port() {
+        let metadata = json!({"arguments":{"game":[{"rules":[{"features":{"is_quick_play_multiplayer":true}}]}]}});
+        for endpoint in ["[::1]", "[::1]:25565"] {
+            let mut args = Vec::new();
+            append_direct_connect(&mut args, &metadata, endpoint).unwrap();
+            assert_eq!(args, ["--quickPlayMultiplayer", "[::1]:25565"]);
+            args.clear();
+            append_direct_connect(&mut args, &json!({}), endpoint).unwrap();
+            assert_eq!(args, ["--server", "::1", "--port", "25565"]);
+        }
+    }
+
+    #[test]
+    fn version_only_reservation_applies_matching_instance_guards() {
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let directory = source_test_directory("reservation");
+            let state = source_test_state(&directory);
+            state.update(|data| {
+                data.instances.push(Instance {
+                    id: "version-instance".into(), kind: "version".into(), version_id: "Pack".into(),
+                    game_directory: data.config.game_directory.clone(),
+                    issue: Some("metadataInvalid".into()), ..Default::default()
+                });
+                Ok(())
+            }).unwrap();
+            let task = state.control.reserve_launch("Pack", None).unwrap();
+            let blocked = with_launch_preparation(&state, &task, "Pack", None, |_| async { Ok(()) }).await;
+            assert_eq!(blocked.unwrap_err(), format!("{}metadataInvalid", crate::errors::INSTANCE_LAUNCH_BLOCKED_PREFIX));
+            state.update(|data| { data.instances[0].issue = None; Ok(()) }).unwrap();
+            let task = state.control.reserve_launch("Pack", None).unwrap();
+            with_launch_preparation(&state, &task, "Pack", None, |_| async { Ok(()) }).await.unwrap();
+            drop(state);
+            fs::remove_dir_all(directory).unwrap();
+        });
+    }
 
     fn stalled_m04_response(
         write_headers_and_prefix: bool,
@@ -4938,7 +5173,11 @@ mod tests {
         assert!(checked < install.find("install_with_config(").unwrap());
         let launch = body("async fn launch_prepared(");
         assert!(!launch.contains("require_install_root_stopped"), "a second instance may still launch");
-        assert!(launch.contains("&game_dir, &root, owner);"), "launch records its library root");
+        let (_, record) = launch.split_once("let (game, mut child) = crate::processes::record_game(").unwrap();
+        let (inputs, after) = record.split_once(").await").unwrap();
+        assert!(inputs.contains("&game_dir, &root,"), "launch records its library root");
+        assert!(after.contains("crate::processes::register(&app, &state, game, owner);"),
+            "the registry uses the same game record");
         let loaders = crate::storage::executable_source(include_str!("loaders.rs"));
         // Every loader install (interactive, retried, and the inner one other
         // installs call) goes through install_loader_resolving.
@@ -5804,11 +6043,89 @@ mod tests {
     }
 
     #[test]
+    fn inherited_client_alias_preserves_unowned_and_modified_jars() {
+        async fn prepare(state: &LauncherState, client: &[u8]) -> String {
+            let config = state.snapshot().unwrap().config;
+            let root = Path::new(&config.game_directory);
+            let base = root.join("versions/source-test");
+            fs::create_dir_all(&base).unwrap();
+            let metadata = serde_json::to_vec(&json!({
+                "id": "source-test", "mainClass": "net.minecraft.client.main.Main", "libraries": [],
+                "downloads": {"client": {
+                    "url": "https://piston-data.mojang.com/v1/objects/fixture/client.jar",
+                    "sha1": format!("{:x}", Sha1::digest(client)), "size": client.len(),
+                }}
+            })).unwrap();
+            fs::write(base.join("source-test.json"), &metadata).unwrap();
+            fs::write(base.join("source-test.jar"), client).unwrap();
+            cache_manifest(state, &manifest_fixture(vec![json!({
+                "id": "source-test", "url": "https://piston-meta.mojang.com/v1/packages/source-test.json",
+                "sha1": format!("{:x}", Sha1::digest(&metadata)),
+            })]), false).await;
+            let (_, metadata) = install_with_effective_source_resolved(
+                state, None, "Pack", &config, "official", &|_| panic!("all files are cached"),
+            ).await.unwrap();
+            build_classpath(&metadata, root, "Pack").unwrap()
+        }
+
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let directory = source_test_directory("inherited-client");
+            let state = source_test_state(&directory);
+            let child = directory.join("game").join("versions").join("Pack");
+            fs::create_dir_all(&child).unwrap();
+            fs::write(child.join("Pack.json"), br#"{"id":"Pack","inheritsFrom":"source-test"}"#).unwrap();
+            let public = child.join("Pack.jar");
+            let private = child.join(".voxelight-client").join("Pack.jar");
+            fs::write(&public, b"custom").unwrap();
+            assert_eq!(prepare(&state, b"base-1").await, process_path_text(&private).unwrap());
+            assert_eq!(fs::read(&private).unwrap(), b"base-1");
+            assert_eq!(fs::read(&public).unwrap(), b"custom");
+
+            // Reusing an identical but unrecorded jar does not confer ownership.
+            fs::write(&public, b"base-1").unwrap();
+            assert_eq!(prepare(&state, b"base-1").await, process_path_text(&public).unwrap());
+            assert_eq!(prepare(&state, b"base-2").await, process_path_text(&private).unwrap());
+            assert_eq!(fs::read(&public).unwrap(), b"base-1");
+            assert_eq!(fs::read(&private).unwrap(), b"base-2");
+
+            fs::remove_file(&public).unwrap();
+            assert_eq!(prepare(&state, b"base-2").await, process_path_text(&public).unwrap());
+            assert_eq!(prepare(&state, b"base-3").await, process_path_text(&public).unwrap());
+            assert_eq!(fs::read(&public).unwrap(), b"base-3");
+            fs::write(&public, b"edited").unwrap();
+            assert_eq!(prepare(&state, b"base-4").await, process_path_text(&private).unwrap());
+            assert_eq!(fs::read(&public).unwrap(), b"edited");
+            assert_eq!(fs::read(&private).unwrap(), b"base-4");
+            drop(state);
+            fs::remove_dir_all(directory).unwrap();
+        });
+    }
+
+    #[test]
+    fn fixed_download_destinations_ignore_metadata_paths_outside_libraries() {
+        let root = source_test_directory("fixed-downloads");
+        let mut entry = json!({
+            "url": "https://piston-data.mojang.com/v1/objects/fixture/client.jar",
+            "sha1": format!("{:x}", Sha1::digest(b"fixture")),
+            "path": "options.txt"
+        });
+        for path in ["versions/base/base.jar", "assets/indexes/17.json", "assets/log_configs/client.xml"] {
+            assert_eq!(download_from(&entry, &root, Some(path)).unwrap().path, root.join(path));
+        }
+        assert!(download_from(&entry, &root, None).is_err());
+        let libraries = root.join("libraries");
+        entry["path"] = json!("com/example/lib.jar");
+        assert_eq!(download_from(&entry, &libraries, None).unwrap().path, libraries.join("com/example/lib.jar"));
+        entry["path"] = json!("../options.txt");
+        assert!(download_from(&entry, &libraries, None).is_err());
+    }
+
+    #[test]
     fn fb_review_explicit_artifact_path_does_not_require_a_maven_library_name() {
         tokio::runtime::Runtime::new().unwrap().block_on(async {
             let directory = source_test_directory("fb-review-library-path");
             let state = source_test_state(&directory.join("data"));
-            let root = directory.join("game");
+            let root = directory.join("game/libraries");
             fs::create_dir_all(&root).unwrap();
             let digest = "0123456789abcdef0123456789abcdef01234567";
             let relative = "com/example/custom-library/1.0/custom-library-1.0.jar";
@@ -7459,6 +7776,68 @@ mod tests {
     }
 
     #[test]
+    fn unavailable_preferred_java_uses_compatible_install_only_for_transport_failures() {
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let client = reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(2)).build().unwrap();
+            let server = TestServer::new(&[]);
+            let resolver = server.resolver();
+            let index_error = fetch_bytes_candidates_resolved(
+                &client, JAVA_RUNTIME_INDEX, 4096, "auto", &resolver, parse_json,
+            ).await.unwrap_err();
+            let dir = crate::instances::StagingDirectory::create(source_test_directory("java-fallback")).unwrap();
+            let file = Download {
+                path: dir.path().join("java.exe"),
+                sha1: format!("{:x}", Sha1::digest(b"fixture")),
+                size: None,
+                url: "https://piston-data.mojang.com/fixture".into(),
+            };
+            let file_error = ensure_download_with_source_and_control_resolved(
+                &client, Ok(Some(&client)), &file, "auto", None, &resolver,
+            ).await.unwrap_err();
+            let constraint = java_constraint(&json!({"javaVersion":{"majorVersion":17}}), None);
+            let local = || pick_java(&[java_fixture(21, true)], &constraint);
+            assert!(needs_official_install(&Config::default(), &local(), &constraint));
+            for error in [index_error, file_error] {
+                let mut warning = String::new();
+                let java = java_install_result(Err(error.clone()), local(), &constraint, |message| warning = message).unwrap();
+                assert_eq!(java.major, 21);
+                assert!(warning.contains("Java 17") && warning.contains("Java 21"));
+                let missing = pick_java(&[java_fixture(8, true)], &constraint);
+                assert_eq!(java_install_result(Err(error.clone()), missing, &constraint, |_| panic!()).unwrap_err(), error);
+            }
+            for error in [
+                crate::downloads::CANCELLED,
+                "元数据候选均失败：a：SHA-1 或文件大小校验失败；b：元数据请求失败：offline",
+                "资源下载失败（java.exe）：a：下载服务返回错误：404；b：SHA-1 或文件大小校验失败",
+                "资源下载失败（java.exe）：a：下载大小与版本元数据不一致",
+                "资源下载失败（java.exe）：a：保存已校验文件失败：denied",
+                "元数据候选均失败：a：版本元数据无效",
+            ] {
+                assert_eq!(java_install_result(Err(error.into()), local(), &constraint, |_| panic!()).unwrap_err(), error);
+            }
+        });
+    }
+
+    #[test]
+    fn manual_heap_prefers_same_major_64_bit_java_and_rejects_small_address_spaces() {
+        let c = java_constraint(&legacy_wrapper_java("1.12"), Some("forge"));
+        let runtimes = [java_fixture(8, false), java_fixture(8, true)];
+        let auto = pick_configured_java(&runtimes, "", &c).unwrap();
+        assert!(auto.is_64bit && validate_java_heap(&auto, 8192).is_ok());
+        let pinned = pick_configured_java(&runtimes, &runtimes[0].path, &c).unwrap();
+        let only = pick_configured_java(&runtimes[..1], "", &c).unwrap();
+        for java in [pinned, only] {
+            assert!(validate_java_heap(&java, 1536).is_ok());
+            assert!(validate_java_heap(&java, 1537).is_err());
+            let error = validate_java_heap(&java, 8192).unwrap_err();
+            assert!(error.contains("32 位 Java") && error.contains("64 位 Java"), "{error}");
+            let error = crate::errors::expected(error);
+            assert_eq!(error.code, "java.heap32Bit");
+            assert_eq!(error.params["limitMb"], 1536);
+        }
+    }
+
+    #[test]
     fn u0826_java_selection_prefers_required_then_lower_major_and_64bit_at_equal_major() {
         let vanilla = json!({"javaVersion":{"majorVersion":17}});
         let c = java_constraint(&vanilla, None);
@@ -7493,6 +7872,21 @@ mod tests {
         let error = selection.as_ref().unwrap_err().to_string();
         assert!(error.contains("LaunchWrapper") && error.contains("17") && error.contains('8'), "{error}");
         assert!(!needs_official_install(&config, &selection, &c));
+    }
+
+    #[test]
+    fn java_probe_refuses_unrelated_filenames_before_building_the_command() {
+        for path in ["bin/installer.exe", "bin/myjava.exe", "java.exe/setup.exe", "bin/java.exe.cmd"] {
+            assert!(java_probe_command(Path::new(path)).is_none(), "{path}");
+        }
+        assert!(java_probe_command(&Path::new("bin").join(JAVA_EXECUTABLE)).is_some());
+        #[cfg(windows)]
+        {
+            assert!(java_probe_command(Path::new("bin/JAVAW.EXE")).is_some());
+            assert!(java_probe_command(Path::new("bin/java")).is_none());
+        }
+        #[cfg(not(windows))]
+        assert!(java_probe_command(Path::new("bin/java.exe")).is_none());
     }
 
     #[test]
@@ -7541,6 +7935,28 @@ mod tests {
         let args = read_arguments(&json!(["--gameDir", "${game_directory}"]), &vars).unwrap();
         assert_eq!(args, vec!["--gameDir", "C:\\Games\\Minecraft Worlds"]);
         assert!(read_arguments(&json!(["${unknown}"]), &vars).is_err());
+    }
+
+    #[test]
+    fn inherited_java_requirement_only_increases_along_the_chain() {
+        let base = json!({"id":"base", "javaVersion":{"majorVersion":21, "component":"java-runtime-delta"}});
+        let runtimes = [java_fixture(8, true), java_fixture(21, true), java_fixture(25, true)];
+        for version in [
+            json!({"component":"jre-legacy"}),
+            json!({"majorVersion":8, "component":"jre-legacy"}),
+            json!({"majorVersion":21}),
+            json!({"majorVersion":u64::MAX}),
+        ] {
+            let child = json!({"id":"pack", "javaVersion":version});
+            let merged = merge_chain(vec![child, base.clone()]).unwrap();
+            assert_eq!(merged["javaVersion"], base["javaVersion"]);
+            assert_eq!(pick_java(&runtimes, &java_constraint(&merged, None)).unwrap().major, 21);
+        }
+        let raised = json!({"id":"loader", "javaVersion":{"majorVersion":25}});
+        let child = json!({"id":"pack", "javaVersion":{"majorVersion":17}});
+        let merged = merge_chain(vec![child, raised, base]).unwrap();
+        assert!(merged["javaVersion"].get("component").is_none());
+        assert_eq!(pick_java(&runtimes, &java_constraint(&merged, None)).unwrap().major, 25);
     }
 
     #[test]
@@ -8315,9 +8731,9 @@ mod managed_runtime_path_tests {
         let active = fixture.path().join("active-fallback");
         let game = fixture.path().join("isolated-game");
         let sentinels = [
-            active.join("runtimes/java-runtime-gamma/fixture/bin/java.exe"),
-            game.join("runtime/fixture/bin/java.exe"),
-            fixture.path().join("nominal-primary/runtimes/fixture/bin/java.exe"),
+            active.join("runtimes/java-runtime-gamma/fixture/bin").join(JAVA_EXECUTABLE),
+            game.join("runtime/fixture/bin").join(JAVA_EXECUTABLE),
+            fixture.path().join("nominal-primary/runtimes/fixture/bin").join(JAVA_EXECUTABLE),
         ];
         for file in &sentinels {
             fs::create_dir_all(file.parent().unwrap()).unwrap();

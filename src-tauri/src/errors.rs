@@ -127,6 +127,9 @@ pub(crate) const INSTANCE_RECYCLE_FAILED_PREFIX: &str = "instance.recycleFailed:
 pub(crate) const INSTANCE_RECYCLE_UNAVAILABLE_PREFIX: &str = "instance.recycleUnavailable:";
 /// Followed by the stable reason code of an unlaunchable version folder.
 pub(crate) const INSTANCE_LAUNCH_BLOCKED_PREFIX: &str = "instance.launchBlocked:";
+pub(crate) const GAME_RECORD_FAILED_PREFIX: &str = "无法保存游戏进程记录：";
+pub(crate) const JAVA_HEAP_32BIT_PREFIX: &str = "32 位 Java 的最大内存上限为 ";
+pub(crate) const CLASSPATH_SEPARATOR_PREFIX: &str = "Java 类路径不能包含分号：";
 pub(crate) const INSTANCE_FOLDER_UNSAFE: &str = "instance.folderUnsafe";
 pub(crate) const INSTANCE_FOLDER_NAME_INVALID: &str = "instance.folderNameInvalid";
 pub(crate) const INSTANCE_FOLDER_NAME_TAKEN: &str = "instance.folderNameTaken";
@@ -251,6 +254,19 @@ pub fn expected(detail: impl Into<String>) -> AppError {
             .with_param("instances", names.join("、"))
             .with_detail(detail);
     }
+    if detail.starts_with(GAME_RECORD_FAILED_PREFIX) {
+        return AppError::new("launch.gameRecordFailed").with_detail(detail);
+    }
+    if detail.starts_with(JAVA_HEAP_32BIT_PREFIX) {
+        return AppError::new("java.heap32Bit")
+            .with_param("limitMb", crate::memory::MAX_32BIT_CHOSEN_HEAP_MB)
+            .with_detail(detail);
+    }
+    if let Some(path) = detail.strip_prefix(CLASSPATH_SEPARATOR_PREFIX) {
+        return AppError::new("launch.classpathSeparator")
+            .with_param("path", path)
+            .with_detail(detail);
+    }
     if let Some(reason) = detail.strip_prefix(INSTANCE_LAUNCH_BLOCKED_PREFIX) {
         return AppError::new("instance.launchBlocked")
             .with_param("reason", reason.trim())
@@ -296,6 +312,13 @@ pub fn expected(detail: impl Into<String>) -> AppError {
     }
     if detail.starts_with(LOADER_ARTIFACT_MISSING_PREFIX) {
         return AppError::new("version.loaderArtifactMissing").with_detail(detail);
+    }
+    if let Some(pid) = detail.strip_prefix(crate::server_manager::SERVER_STILL_RUNNING)
+        .and_then(|pid| pid.parse::<u32>().ok())
+    {
+        return AppError::new("server.stillRunning")
+            .with_param("pid", pid)
+            .with_detail(detail);
     }
     if let Some(key) = detail.strip_prefix(crate::server_manager::import::IMPORT_PROPERTIES) {
         return AppError::new("server.importProperties")
@@ -376,6 +399,14 @@ pub fn expected(detail: impl Into<String>) -> AppError {
         return AppError::new("resource.deleteIncomplete")
             .with_param("path", path)
             .with_detail(detail);
+    }
+    for (suffix, code) in [
+        (crate::content::RESOURCE_NOT_ZIP_SUFFIX, "resource.fileInvalid"),
+        (crate::content::RESOURCE_TYPE_UNKNOWN_SUFFIX, "resource.typeUnknown"),
+    ] {
+        if let Some(file) = detail.strip_suffix(suffix) {
+            return AppError::new(code).with_param("file", file).with_detail(detail);
+        }
     }
     if let Some(file) = RESOURCE_SAME_NAME
         .iter()
@@ -469,6 +500,11 @@ pub fn expected(detail: impl Into<String>) -> AppError {
             crate::server_manager::import::IMPORT_LINKS => "server.importLinks",
             crate::server_manager::import::IMPORT_TOO_LARGE => "server.importTooLarge",
             crate::server_manager::import::IMPORT_CHANGED => "server.importChanged",
+            crate::server_manager::CONSOLE_TIMEOUT => "server.consoleTimeout",
+            crate::server_manager::PROCESS_UNVERIFIED => "server.processUnverified",
+            crate::server_manager::SETTINGS_NOT_RESTORED => "server.settingsNotRestored",
+            // Codes another step already chose.
+            "discover.projectNotFound" => "discover.projectNotFound",
             crate::server_manager::IMPORTED_JAR_MISSING => "server.importedJarMissing",
             crate::server_manager::IMPORTED_ARGS_MISSING => "server.importedArgsMissing",
             crate::server_manager::IMPORTED_RECORD_INVALID => "server.importedRecordInvalid",

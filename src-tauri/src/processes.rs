@@ -14,10 +14,10 @@ use std::{
     sync::{Arc, Mutex, OnceLock, RwLock},
     time::Instant,
 };
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Emitter, State};
 
-#[derive(Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RunningGame {
     pub game_id: String,
     pub pid: u32,
@@ -37,8 +37,33 @@ struct TrackedGame {
 }
 #[derive(Default)]
 pub struct GameRegistry {
+    publish: Mutex<()>,
     games: Mutex<HashMap<String, TrackedGame>>,
 }
+
+pub(crate) fn restrict_java_environment(command: &mut tokio::process::Command) {
+    for (name, value) in std::env::vars_os() {
+        if private_java_variable(&name.to_string_lossy(), &value.to_string_lossy()) {
+            command.env_remove(name);
+        }
+    }
+}
+
+fn private_java_variable(name: &str, value: &str) -> bool {
+    let name = name.to_ascii_uppercase();
+    if name.starts_with("VOXELIGHT_")
+        || ["TOKEN", "SECRET", "PASSWORD", "API_KEY", "ACCESS_KEY"].iter().any(|suffix| name.ends_with(suffix))
+    {
+        return true;
+    }
+    if name != "PROXY" && !name.ends_with("_PROXY") {
+        return false;
+    }
+    // Proxy environment values may omit the URL scheme.
+    let authority = value.split_once("://").map_or(value, |(_, rest)| rest).trim_start_matches("//");
+    authority.split(['/', '?', '#']).next().is_some_and(|host| host.contains('@'))
+}
+
 /// Normalize a validated game root even if the final version/instance directory
 /// has not been created. Canonicalize the nearest existing ordinary ancestor.
 pub(crate) fn canonical_game_directory(path: &Path) -> Result<PathBuf, String> {
@@ -145,15 +170,14 @@ impl GameRegistry {
     #[cfg(test)]
     pub(crate) fn fixture_running_root(&self, library_root: &Path) {
         // Same recording path as register(), so the test covers what launch stores.
-        self.track(
+        self.track(RunningGame::new(
             "fixture-library-root-game",
             13,
             "fixture-version",
             None,
             &library_root.join("versions/fixture-version"),
             library_root,
-            None,
-        );
+        ), None, |_| {});
     }
 
     /// Installs replace library files and write versions/<id> profiles in the
@@ -222,53 +246,197 @@ impl GameRegistry {
         self.require_instance_stopped_with_error(instance_id, "此实例已在运行，请勿重复启动")
     }
 }
-pub fn register(
-    app: &AppHandle,
-    game_id: &str,
-    pid: u32,
-    version: &str,
-    instance_id: Option<String>,
-    directory: &Path,
-    library_root: &Path,
-    owner: StopHandle,
-) {
-    if let Some(registry) = app.try_state::<Arc<GameRegistry>>() {
-        registry.track(game_id, pid, version, instance_id, directory, library_root, Some(Arc::new(owner)));
-        let _ = app.emit("launcher://games", registry.list());
-    }
-}
-
-impl GameRegistry {
-    /// The one place a launched game is recorded (register and test fixtures).
-    #[allow(clippy::too_many_arguments)]
-    fn track(
-        &self,
+impl RunningGame {
+    fn new(
         game_id: &str,
         pid: u32,
         version: &str,
         instance_id: Option<String>,
         directory: &Path,
         library_root: &Path,
-        owner: Option<Arc<StopHandle>>,
-    ) {
-        if let Ok(mut games) = self.games.lock() {
-            games.insert(
-                game_id.into(),
-                TrackedGame {
-                    info: RunningGame {
-                        game_id: game_id.into(),
-                        pid,
-                        version_id: version.into(),
-                        instance_id,
-                        game_directory: directory.to_string_lossy().into_owned(),
-                        started_at: chrono::Utc::now().to_rfc3339(),
-                        library_root: library_root.to_string_lossy().into_owned(),
-                    },
-                    clock: Instant::now(),
-                    owner,
-                },
-            );
+    ) -> Self {
+        Self {
+            game_id: game_id.into(),
+            pid,
+            version_id: version.into(),
+            instance_id,
+            game_directory: directory.to_string_lossy().into_owned(),
+            started_at: chrono::Utc::now().to_rfc3339(),
+            library_root: library_root.to_string_lossy().into_owned(),
         }
+    }
+}
+
+#[cfg(windows)]
+#[derive(Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GameRecord {
+    game: RunningGame,
+    name: String,
+    library_root: String,
+    created: u64,
+}
+
+#[cfg(windows)]
+fn record_path(data: &Path, game_id: &str) -> Result<PathBuf, String> {
+    safe_join(data, &format!("running-games/{game_id}.json"))
+}
+
+#[cfg(windows)]
+fn save_game(
+    data: &Path,
+    game: &RunningGame,
+    child: &tokio::process::Child,
+    name: &str,
+) -> Result<(), String> {
+    let created = crate::process_output::scratch_owner::child_creation_time(child)
+        .map_err(|e| e.to_string())?;
+    let record = GameRecord {
+        game: game.clone(),
+        name: name.to_owned(),
+        library_root: game.library_root.clone(),
+        created,
+    };
+    let bytes = serde_json::to_vec(&record).map_err(|error| error.to_string())?;
+    let target = record_path(data, &game.game_id)?;
+    std::fs::create_dir_all(data.join("running-games")).map_err(|e| e.to_string())?;
+    let mut file = std::fs::OpenOptions::new().write(true).create_new(true)
+        .open(&target).map_err(|e| e.to_string())?;
+    if let Err(error) = file.write_all(&bytes).and_then(|()| file.sync_all()) {
+        drop(file);
+        let _ = std::fs::remove_file(target);
+        return Err(error.to_string());
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn record_game(
+    state: &LauncherState,
+    game_id: &str,
+    child: tokio::process::Child,
+    pid: u32,
+    version: &str,
+    instance: Option<&crate::models::Instance>,
+    directory: &Path,
+    library_root: &Path,
+) -> Result<(RunningGame, tokio::process::Child), String> {
+    let game = RunningGame::new(game_id, pid, version, instance.map(|i| i.id.clone()), directory, library_root);
+    #[cfg(windows)]
+    if let Err(error) = save_game(&state.data_dir, &game, &child, instance.map_or(version, |i| i.name.as_str())) {
+        // The launch operation still owns the directory until this process is gone.
+        crate::game_process::GameProcess::abort_launch(child).await;
+        return Err(format!("{}{error}", crate::errors::GAME_RECORD_FAILED_PREFIX));
+    }
+    Ok((game, child))
+}
+
+#[cfg(windows)]
+fn decode_game(path: &Path, bytes: &[u8]) -> Option<(RunningGame, u64)> {
+    let record: GameRecord = serde_json::from_slice(bytes).ok()?;
+    let mut game = record.game;
+    let id = uuid::Uuid::parse_str(&game.game_id).ok()?;
+    if game.game_id != id.to_string()
+        || path.file_stem()?.to_str()? != game.game_id
+        || game.pid == 0 || record.created == 0
+        || game.instance_id.as_deref().is_some_and(str::is_empty)
+    {
+        return None;
+    }
+    crate::storage::validate_id(&game.version_id).ok()?;
+    crate::instances::validate_absolute_syntax(Path::new(&game.game_directory)).ok()?;
+    crate::instances::validate_absolute_syntax(Path::new(&record.library_root)).ok()?;
+    chrono::DateTime::parse_from_rfc3339(&game.started_at).ok()?;
+    game.library_root = record.library_root;
+    Some((game, record.created))
+}
+
+#[cfg(windows)]
+fn recover_records(
+    state: &LauncherState,
+    publish: impl Fn(Vec<RunningGame>),
+    mut watch: impl FnMut(String, u32, crate::game_process::GameProcess),
+) {
+    let Ok(root) = safe_join(&state.data_dir, "running-games") else { return };
+    let Ok(entries) = std::fs::read_dir(root) else { return };
+    let mut seen = std::collections::HashSet::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|s| s.to_str()) != Some("json") {
+            continue;
+        }
+        let bytes = crate::storage::retry_transient_io(|| {
+            crate::process_output::scratch_owner::read_marker(&path, 512 * 1024)
+        });
+        let record = match bytes {
+            Ok(bytes) => bytes.and_then(|bytes| decode_game(&path, &bytes)),
+            Err(error) => {
+                eprintln!("[voxelight/game] cannot read game record: {error}");
+                continue;
+            }
+        };
+        if let Some((game, created)) = record {
+            match crate::game_process::GameProcess::recover(game.pid, created) {
+                Ok(Some((process, owner))) if seen.insert((game.pid, created)) => {
+                    let (id, pid) = (game.game_id.clone(), game.pid);
+                    state.games.track(game, Some(Arc::new(owner)), &publish);
+                    watch(id, pid, process);
+                    continue;
+                }
+                Err(error) => {
+                    eprintln!("[voxelight/game] cannot verify game process: {error}");
+                    continue;
+                }
+                _ => {}
+            }
+        }
+        let _ = crate::storage::retry_transient_io(|| std::fs::remove_file(&path));
+    }
+}
+
+#[cfg(windows)]
+pub(crate) fn recover_games(app: &AppHandle, state: &Arc<LauncherState>) {
+    recover_records(state, |games| {
+        let _ = app.emit("launcher://games", games);
+    }, |id, pid, process| {
+        let (app, state) = (app.clone(), state.clone());
+        tauri::async_runtime::spawn(async move {
+            finish_game(&app, &state, &id, pid, process.wait().await);
+        });
+    });
+}
+
+pub(crate) fn register(app: &AppHandle, state: &LauncherState, game: RunningGame, owner: StopHandle) {
+    state.games.track(game, Some(Arc::new(owner)), |games| {
+        let _ = app.emit("launcher://games", games);
+    });
+}
+
+impl GameRegistry {
+    fn change<T>(
+        &self,
+        mutate: impl FnOnce(&mut HashMap<String, TrackedGame>) -> T,
+        publish: impl FnOnce(Vec<RunningGame>),
+    ) -> T {
+        // Keep publishers ordered while allowing event listeners to read the registry.
+        let _publish = self.publish.lock().unwrap_or_else(|e| e.into_inner());
+        let mut games = self.games.lock().unwrap_or_else(|e| e.into_inner());
+        let result = mutate(&mut games);
+        let snapshot = games.values().map(|game| game.info.clone()).collect();
+        drop(games);
+        publish(snapshot);
+        result
+    }
+
+    fn track(&self, info: RunningGame, owner: Option<Arc<StopHandle>>, publish: impl FnOnce(Vec<RunningGame>)) {
+        let now = Instant::now();
+        let clock = chrono::DateTime::parse_from_rfc3339(&info.started_at).ok()
+            .and_then(|start| chrono::Utc::now().signed_duration_since(start).to_std().ok())
+            .and_then(|elapsed| now.checked_sub(elapsed))
+            .unwrap_or(now);
+        self.change(|games| {
+            games.insert(info.game_id.clone(), TrackedGame { info, clock, owner });
+        }, publish);
     }
 }
 
@@ -358,38 +526,52 @@ fn session_local_start(started_at: &str, seconds: u64) -> chrono::DateTime<chron
         })
 }
 
-pub fn unregister(app: &AppHandle, state: &LauncherState, game_id: &str, code: Option<i32>) {
-    let Some(registry) = app.try_state::<Arc<GameRegistry>>() else {
-        return;
+fn unregister(state: &LauncherState, game_id: &str, publish: impl FnOnce(Vec<RunningGame>)) -> bool {
+    let Some(game) = state.games.change(|games| games.remove(game_id), publish) else {
+        return false;
     };
-    let tracked = registry
-        .games
-        .lock()
-        .ok()
-        .and_then(|mut games| games.remove(game_id));
-    if let Some(game) = tracked {
-        if let Some(id) = game.info.instance_id {
-            let seconds = game.clock.elapsed().as_secs();
-            let started = session_local_start(&game.info.started_at, seconds);
-            let _ = state.update(|data| {
-                if let Some(instance) = data.instances.iter_mut().find(|i| i.id == id) {
-                    instance.total_play_time = instance.total_play_time.saturating_add(seconds);
-                    record_play_session(&mut instance.play_days, started, seconds);
-                }
-                Ok(())
-            });
-        }
-        let _ = app.emit(
-            "launcher://log",
-            LogEvent {
-                level: if code == Some(0) { "info" } else { "warn" }.into(),
-                message: format!("游戏进程 {} 已结束，退出码 {code:?}", game.info.pid),
-                timestamp: chrono::Utc::now().to_rfc3339(),
-            },
-        );
+    if let Some(id) = game.info.instance_id {
+        let seconds = game.clock.elapsed().as_secs();
+        let started = session_local_start(&game.info.started_at, seconds);
+        let _ = state.update(|data| {
+            if let Some(instance) = data.instances.iter_mut().find(|i| i.id == id) {
+                instance.total_play_time = instance.total_play_time.saturating_add(seconds);
+                record_play_session(&mut instance.play_days, started, seconds);
+            }
+            Ok(())
+        });
     }
-    let _ = app.emit("launcher://games", registry.list());
+    #[cfg(windows)]
+    if let Ok(path) = record_path(&state.data_dir, game_id) {
+        let _ = crate::storage::retry_transient_io(|| std::fs::remove_file(&path));
+    }
+    true
 }
+
+pub(crate) fn finish_game(app: &AppHandle, state: &LauncherState, game_id: &str, pid: u32, exit: crate::game_process::GameExit) {
+    if !unregister(state, game_id, |games| {
+        let _ = app.emit("launcher://games", games);
+    }) {
+        return;
+    }
+    let code = exit.code();
+    let _ = app.emit(
+        "launcher://log",
+        LogEvent {
+            level: if code == Some(0) { "info" } else { "warn" }.into(),
+            message: format!("游戏进程 {pid} 已结束，退出码 {code:?}"),
+            timestamp: chrono::Utc::now().to_rfc3339(),
+        },
+    );
+    crate::minecraft::log(
+        app,
+        state,
+        if exit.success() { "info" } else { "error" },
+        format!("Minecraft PID {pid} 已退出，退出码 {code:?}"),
+    );
+    let _ = app.emit("launcher://game-exit", exit.event_payload(game_id, pid));
+}
+
 #[tauri::command]
 pub fn list_running_games(registry: State<'_, Arc<GameRegistry>>) -> Vec<RunningGame> {
     registry.list()
@@ -670,18 +852,15 @@ pub fn register_secret(value: &str) {
 
 pub fn redact(text: &str) -> String {
     use std::sync::LazyLock;
-    static PROXY_AUTH: LazyLock<regex::Regex> = LazyLock::new(|| {
-        regex::Regex::new(r#"(?i)(\bproxy-authorization[\s"':=]+)(?:(?:basic|bearer|negotiate)\s+)?[^\s,;"']+"#)
+    static AUTHORIZATION: LazyLock<regex::Regex> = LazyLock::new(|| {
+        // Schemes such as Digest can contain quoted values, commas and spaces.
+        regex::Regex::new(r#"(?i)((?:proxy-)?authorization[ \t"':=]+)[^\r\n]+"#)
             .expect("constant regex")
     });
     static URL_USERINFO: LazyLock<regex::Regex> = LazyLock::new(|| {
         // All of the authority before its last '@' is userinfo; RFC 3986 allows
         // sub-delimiters such as , ; ' there, so they must not end the match.
         regex::Regex::new(r#"(?i)(\bhttps?://)[^/?#\s"]*@"#)
-            .expect("constant regex")
-    });
-    static BEARER: LazyLock<regex::Regex> = LazyLock::new(|| {
-        regex::Regex::new(r#"(?i)(authorization[\s"':=]+)(?:bearer\s+)?([^\s,;"']+)"#)
             .expect("constant regex")
     });
     static BARE_BEARER: LazyLock<regex::Regex> = LazyLock::new(|| {
@@ -714,7 +893,7 @@ pub fn redact(text: &str) -> String {
     static SECRET: LazyLock<regex::Regex> = LazyLock::new(|| {
         // A comma is accepted only for token keys so ordinary prose such as
         // "authorization, ..." is not mistaken for a credential.
-        regex::Regex::new(r#"(?i)((?:(?:access[_-]?token|refresh[_-]?token)[\s"':=,]+|(?:authorization|client[_-]?secret|password|x-api-key)[\s"':=]+))([^\s,;"']+)"#)
+        regex::Regex::new(r#"(?i)((?:(?:access[_-]?token|refresh[_-]?token)[\s"':=,]+|(?:client[_-]?secret|password|x-api-key)[\s"':=]+))([^\s,;"']+)"#)
             .expect("constant regex")
     });
     static CLIENT_ID: LazyLock<regex::Regex> = LazyLock::new(|| {
@@ -726,8 +905,7 @@ pub fn redact(text: &str) -> String {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .mask(text);
     let text = URL_USERINFO.replace_all(&text, "${1}[已隐藏]@");
-    let text = PROXY_AUTH.replace_all(&text, "${1}[已隐藏]");
-    let text = BEARER.replace_all(&text, "${1}[已隐藏]");
+    let text = AUTHORIZATION.replace_all(&text, "${1}[已隐藏]");
     let text = BARE_BEARER.replace_all(&text, "${1}[已隐藏]");
     let text = TOKEN_ARGUMENT.replace_all(&text, "${1}<redacted>");
     let text = SESSION_ID.replace_all(&text, "(Session ID is <redacted>)");
@@ -765,6 +943,16 @@ pub(crate) fn diagnose_instance_inner(
     let instance = crate::minecraft::target_instance(&data, &version_id, instance_id.as_deref())?;
     let root = crate::minecraft::game_directory(&data.config, &version_id, instance)?;
     let crashes = safe_join(&root, "crash-reports")?;
+    let latest = safe_join(&root, "logs/latest.log").ok().filter(|path| path.is_file());
+    let session_start = instance
+        .and_then(|row| row.last_played.as_deref())
+        .and_then(|date| chrono::DateTime::parse_from_rfc3339(date).ok())
+        .map(std::time::SystemTime::from)
+        .or_else(|| {
+            // Allow coarse filesystem timestamps and trailing shutdown log lines.
+            std::fs::metadata(latest.as_ref()?).ok()?.modified().ok()?
+                .checked_sub(std::time::Duration::from_secs(2))
+        });
     let mut candidates = Vec::new();
     if let Ok(entries) = std::fs::read_dir(crashes) {
         for entry in entries.flatten() {
@@ -772,16 +960,15 @@ pub(crate) fn diagnose_instance_inner(
             if path.extension().is_some_and(|e| e == "txt")
                 && entry.file_type().is_ok_and(|t| t.is_file())
             {
-                candidates.push(path);
+                if let Ok(modified) = entry.metadata().and_then(|m| m.modified()) {
+                    if session_start.is_none_or(|start| modified >= start) {
+                        candidates.push((modified, path));
+                    }
+                }
             }
         }
     }
-    candidates.sort_by_key(|path| std::fs::metadata(path).and_then(|m| m.modified()).ok());
-    let path = candidates.pop().or_else(|| {
-        safe_join(&root, "logs/latest.log")
-            .ok()
-            .filter(|path| path.is_file())
-    });
+    let path = candidates.into_iter().max_by_key(|(time, _)| *time).map(|(_, path)| path).or(latest);
     let text = if let Some(path) = &path {
         let mut file = std::fs::File::open(path).map_err(|e| e.to_string())?;
         let size = file.metadata().map_err(|e| e.to_string())?.len();
@@ -1116,6 +1303,26 @@ fn write_diagnostics_file(destination: &Path, report: &[u8]) -> Result<(), Strin
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn java_environment_removes_launcher_and_private_values_only() {
+        for name in ["Voxelight_test", "MyToken", "SECRET", "db_password", "App_Api_Key", "access_key"] {
+            assert!(private_java_variable(name, ""), "{name}");
+        }
+        for name in ["https_proxy", "HTTP_PROXY", "All_Proxy", "proxy"] {
+            assert!(private_java_variable(name, "http://name@example.org:3128"));
+            assert!(private_java_variable(name, "name:pass@example.org:3128"));
+            assert!(!private_java_variable(name, "http://example.org/path@host"));
+        }
+        for name in ["JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "PATH", "OTHER", "TOKENIZER"] {
+            assert!(!private_java_variable(name, "http://name@example.org:3128"));
+        }
+        let source = crate::storage::executable_source(include_str!("minecraft.rs"));
+        for entry in ["fn java_probe_command(", "async fn launch_prepared("] {
+            let function = source.split_once(entry).unwrap().1.split_once("\n}").unwrap().0;
+            assert!(function.contains("restrict_java_environment(&mut command)"));
+        }
+    }
+
     const DIAGNOSIS_REPORTS: [(super::DiagnosisKind, &str); 7] = [
         (super::DiagnosisKind::Memory, "memory"),
         (super::DiagnosisKind::Java, "java"),
@@ -1320,6 +1527,33 @@ mod tests {
     }
 
     #[test]
+    fn diagnosis_uses_only_the_current_session_crash_report() {
+        let fixture = GameLogFixture::new(Some(b"ModResolutionException"));
+        let reports = fixture.game.join("crash-reports");
+        std::fs::create_dir(&reports).unwrap();
+        let crash = reports.join("crash.txt");
+        std::fs::write(&crash, "OutOfMemoryError").unwrap();
+        let launch = std::time::SystemTime::now() - std::time::Duration::from_secs(120);
+        let date = chrono::DateTime::<chrono::Utc>::from(launch).to_rfc3339();
+        let set_time = |time| std::fs::File::options().write(true).open(&crash).unwrap().set_modified(time).unwrap();
+        let diagnose = || diagnose_instance_inner(&fixture.state, "1.21.1".into(), None).unwrap().kind;
+        set_time(launch - std::time::Duration::from_secs(1));
+        assert_eq!(diagnose(), DiagnosisKind::Mods);
+        fixture.state.update(|data| {
+            data.instances.push(crate::models::Instance {
+                id: "pack".into(), version_id: "1.21.1".into(), kind: "version".into(),
+                game_directory: fixture.game.display().to_string(), last_played: Some(date),
+                ..Default::default()
+            });
+            Ok(())
+        }).unwrap();
+        assert_eq!(diagnose(), DiagnosisKind::Mods);
+        set_time(launch + std::time::Duration::from_secs(1));
+        assert_eq!(diagnose(), DiagnosisKind::Memory);
+        fixture.cleanup();
+    }
+
+    #[test]
     fn game_log_parses_vanilla_loader_and_dated_record_shapes() {
         let fixture = GameLogFixture::new(Some(concat!(
             "[12:34:56] [Server thread/INFO]: Starting minecraft server version 1.21.1\n",
@@ -1519,6 +1753,174 @@ mod tests {
     }
 
     #[test]
+    fn registry_serializes_mutation_snapshot_and_publication() {
+        use std::sync::mpsc::channel;
+        let registry = GameRegistry::default();
+        registry.fixture_running_directory(Path::new("one"), None);
+        registry.fixture_running_root(Path::new("two"));
+        let (started, first_snapshot) = channel();
+        let (resume, wait) = channel();
+        let (sent, events) = channel();
+        std::thread::scope(|scope| {
+            let first = &registry;
+            let publisher = sent.clone();
+            scope.spawn(move || {
+                first.change(|games| games.remove("fixture-canonical-game"), |snapshot| {
+                    started.send(()).unwrap();
+                    wait.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+                    publisher.send(snapshot.len()).unwrap();
+                });
+            });
+            first_snapshot.recv().unwrap();
+            assert_eq!(registry.snapshot().unwrap().len(), 1);
+            let locked = registry.publish.try_lock().is_err();
+            scope.spawn(|| {
+                registry.change(|games| games.remove("fixture-library-root-game"), |snapshot| {
+                    sent.send(snapshot.len()).unwrap();
+                });
+            });
+            resume.send(()).unwrap();
+            assert!(locked);
+        });
+        assert_eq!(events.try_iter().collect::<Vec<_>>(), [1, 0]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn recovered_game_guards_directories_and_credits_one_session() {
+        use std::fs;
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let holder = crate::instances::StagingDirectory::create(
+                Path::new(env!("CARGO_MANIFEST_DIR")).join("target/process-tests")
+                    .join(uuid::Uuid::new_v4().to_string()),
+            ).unwrap();
+            let root = holder.path().join("game");
+            let directory = root.join("versions/pack");
+            fs::create_dir_all(&directory).unwrap();
+            let instance = crate::models::Instance {
+                id: "instance".into(),
+                version_id: "pack".into(),
+                name: "Pack".into(),
+                game_directory: directory.to_string_lossy().into_owned(),
+                ..Default::default()
+            };
+            let data = crate::models::Persisted {
+                config: Config { game_directory: root.to_string_lossy().into_owned(), ..Default::default() },
+                instances: vec![instance.clone()],
+                ..Default::default()
+            };
+            let profile = holder.path().join("data");
+            let state = LauncherState::test_fixture(profile.clone(), data.clone(), crate::storage::test_client());
+            let child = spawn_stop_fixture(&directory);
+            let pid = child.id().unwrap();
+            let id = uuid::Uuid::new_v4().to_string();
+            let (game, mut child) = record_game(
+                &state, &id, child, pid, "pack", Some(&instance), &directory, &root,
+            ).await.unwrap();
+            let path = record_path(&profile, &id).unwrap();
+            let mut saved: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+            assert_eq!(saved["name"], "Pack");
+            assert_eq!(saved["game"], serde_json::to_value(&game).unwrap());
+            assert_eq!(saved["game"].as_object().unwrap().len(), 6);
+            assert_eq!(saved.as_object().unwrap().len(), 4);
+            saved["game"]["startedAt"] = (chrono::Utc::now() - chrono::Duration::seconds(30)).to_rfc3339().into();
+            fs::write(&path, serde_json::to_vec(&saved).unwrap()).unwrap();
+            drop(state);
+
+            let state = LauncherState::test_fixture(profile.clone(), data, crate::storage::test_client());
+            let mut wait = None;
+            recover_records(&state, |games| assert_eq!(games.len(), 1), |game_id, live_pid, actor| {
+                assert_eq!((game_id.as_str(), live_pid), (id.as_str(), pid));
+                wait = Some(tokio::spawn(actor.wait()));
+            });
+            assert_eq!(state.games.list().len(), 1);
+            let snapshot = serde_json::to_value(&state.games.list()[0]).unwrap();
+            assert_eq!(snapshot, saved["game"]);
+            assert!(state.games.require_root_stopped(&root).is_err());
+            assert!(state.games.require_instance_stopped("instance").is_err());
+            assert!(crate::resources::require_target_stopped(&state, "pack", Some("instance")).is_err());
+            for launching in [true, false] {
+                assert!(state.games.require_directory_stopped(&directory, None, launching).is_err());
+            }
+            let owner = state.games.stop_handle(&id).unwrap();
+            assert_eq!(owner.request(false).await.unwrap(), StopStatus::ForceRequired);
+            assert_eq!(owner.request(true).await.unwrap(), StopStatus::Stopped);
+            let exit = wait.unwrap().await.unwrap();
+            assert!(exit.requested_stop);
+            assert_eq!(exit.code(), child.wait().await.unwrap().code());
+            assert!(unregister(&state, &id, |snapshot| assert!(snapshot.is_empty())));
+            assert!(!unregister(&state, &id, |_| {}));
+            assert!(!path.exists());
+            let instance = &state.snapshot().unwrap().instances[0];
+            assert!((30..60).contains(&instance.total_play_time));
+            assert_eq!(instance.play_days.values().sum::<u64>(), instance.total_play_time);
+            assert!(state.games.require_root_stopped(&root).is_ok());
+            assert!(state.games.require_directory_stopped(&directory, None, false).is_ok());
+            assert!(crate::resources::require_target_stopped(&state, "pack", Some("instance")).is_ok());
+        });
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn game_record_write_failure_stops_the_new_child_before_returning() {
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let holder = crate::instances::StagingDirectory::create(
+                Path::new(env!("CARGO_MANIFEST_DIR")).join("target/process-tests")
+                    .join(uuid::Uuid::new_v4().to_string()),
+            ).unwrap();
+            let data = holder.path();
+            let state = LauncherState::test_fixture(data.to_owned(), Default::default(), crate::storage::test_client());
+            std::fs::write(data.join("running-games"), b"conflict").unwrap();
+            let child = spawn_stop_fixture(data);
+            let pid = child.id().unwrap();
+            let created = crate::process_output::scratch_owner::child_creation_time(&child).unwrap();
+            let id = uuid::Uuid::new_v4().to_string();
+            let error = record_game(&state, &id, child, pid, "pack", None, data, data).await.err().unwrap();
+            assert_eq!(crate::errors::expected(error).code, "launch.gameRecordFailed");
+            assert!(crate::game_process::GameProcess::recover(pid, created).unwrap().is_none());
+            assert_eq!(std::fs::read(data.join("running-games")).unwrap(), b"conflict");
+        });
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn dead_reused_and_damaged_game_records_are_removed_without_stopping_a_live_process() {
+        use std::fs;
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let holder = crate::instances::StagingDirectory::create(
+                Path::new(env!("CARGO_MANIFEST_DIR")).join("target/process-tests")
+                    .join(uuid::Uuid::new_v4().to_string()),
+            ).unwrap();
+            let data = holder.path();
+            let state = LauncherState::test_fixture(data.to_owned(), Default::default(), crate::storage::test_client());
+            let mut child = spawn_stop_fixture(data);
+            let pid = child.id().unwrap();
+            let id = uuid::Uuid::new_v4().to_string();
+            let game = RunningGame::new(&id, pid, "pack", None, data, data);
+            save_game(data, &game, &child, "Pack").unwrap();
+            let path = record_path(data, &id).unwrap();
+            // A scanner may share delete but temporarily deny reads.
+            use std::os::windows::fs::OpenOptionsExt;
+            let locked = fs::OpenOptions::new().read(true).share_mode(4).open(&path).unwrap();
+            recover_records(&state, |_| {}, |_, _, _| panic!("unverified record restored"));
+            drop(locked);
+            let mut wrong: GameRecord = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+            wrong.created += 1;
+            fs::write(&path, serde_json::to_vec(&wrong).unwrap()).unwrap();
+            let invalid = record_path(data, &uuid::Uuid::new_v4().to_string()).unwrap();
+            fs::write(&invalid, b"{").unwrap();
+            recover_records(&state, |_| {}, |_, _, _| panic!("invalid record restored"));
+            assert!(!path.exists() && !invalid.exists());
+            assert!(child.try_wait().unwrap().is_none());
+            save_game(data, &game, &child, "Pack").unwrap();
+            fs::write(data.join("exit"), b"exit").unwrap();
+            assert!(child.wait().await.unwrap().success());
+            recover_records(&state, |_| {}, |_, _, _| panic!("dead game restored"));
+            assert!(!path.exists());
+        });
+    }
+
+    #[test]
     fn m09_stop_does_not_force_a_headless_owned_child_without_explicit_consent() {
         use std::{fs, time::Duration};
         tokio::runtime::Runtime::new().unwrap().block_on(async {
@@ -1583,7 +1985,7 @@ mod tests {
                 .is_err());
             assert!(!directory.join("saved").exists());
             fs::write(directory.join("exit"), b"exit").unwrap();
-            assert!(wait.await.unwrap().unwrap().success());
+            assert!(wait.await.unwrap().success());
             assert_eq!(fs::read(directory.join("saved")).unwrap(), b"normal exit");
             assert_eq!(
                 confirm_and_force(&owner, || async { true }).await.unwrap(),
@@ -1620,7 +2022,7 @@ mod tests {
                 confirm_and_force(&owner, || async { true }).await.unwrap(),
                 StopStatus::Stopped
             );
-            assert!(!wait.await.unwrap().unwrap().success());
+            assert!(!wait.await.unwrap().success());
             assert!(unrelated.try_wait().unwrap().is_none());
             fs::write(other.join("exit"), b"exit").unwrap();
             assert!(unrelated.wait().await.unwrap().success());
@@ -1725,7 +2127,7 @@ mod tests {
     fn diagnostics_redact_proxy_authorization_and_url_userinfo() {
         let encoded = "fixture-basic-auth-bytes";
         let userinfo = "fixture-proxy-user:fixture-proxy-pass";
-        let clean = redact(&format!("Proxy-Authorization: Basic {encoded} https://{userinfo}@proxy.example.invalid/path"));
+        let clean = redact(&format!("Proxy-Authorization: Basic {encoded}\r\nhttps://{userinfo}@proxy.example.invalid/path"));
         assert!(!clean.contains(encoded));
         assert!(!clean.contains(userinfo));
         assert!(clean.contains("proxy.example.invalid"));
@@ -1931,7 +2333,8 @@ mod tests {
             .find("crate::processes::register_launch_credentials(access_token, player_uuid);")
             .expect("launch registers the token it passes to the game");
         assert!(registered < launch.find("(\"auth_access_token\", access_token)").unwrap());
-        assert!(registered < launch.find("(\"auth_session\", access_token)").unwrap());
+        let session = launch.find("let session = legacy_session(access_token, player_uuid);").unwrap();
+        assert!(registered < session && session < launch.find("(\"auth_session\", session.as_str())").unwrap());
     }
 
     #[test]

@@ -808,7 +808,7 @@ fn validate_app_args(tokens: &[String]) -> Result<(), String> {
 /// main class only application arguments follow; a value that looks like a path, or belongs to
 /// a path option such as `--universe` or `--pidFile`, must stay inside the server folder too.
 /// The same tokens are checked again on every launch.
-pub(crate) fn validate_args_file_tokens(tokens: &[String]) -> Result<Vec<String>, String> {
+pub(crate) fn validate_args_file_tokens(tokens: &[String]) -> Result<(Vec<String>, Option<u16>), String> {
     if tokens.is_empty()
         || tokens.len() > MAX_ARGS_TOKENS
         || !tokens.iter().all(|token| is_plain_token(token))
@@ -868,11 +868,20 @@ pub(crate) fn validate_args_file_tokens(tokens: &[String]) -> Result<Vec<String>
         break;
     }
 
-    validate_app_args(&tokens[entry + 1..])?;
-    Ok(tokens.to_vec())
+    let app = &tokens[entry + 1..];
+    validate_app_args(app)?;
+    let port = app.iter().enumerate().find_map(|(index, token)| {
+        let value = if token == "--port" {
+            app.get(index + 1)?.as_str()
+        } else {
+            token.strip_prefix("--port=")?
+        };
+        value.parse::<u16>().ok().filter(|port| *port != 0)
+    });
+    Ok((tokens.to_vec(), port))
 }
 
-pub(crate) fn load_and_validate_args_file(dir: &Path, rel: &str) -> Result<Vec<String>, String> {
+pub(crate) fn load_and_validate_args_file(dir: &Path, rel: &str) -> Result<(Vec<String>, Option<u16>), String> {
     if !is_canonical_args_file_rel(rel) {
         return Err(IMPORTED_RECORD_INVALID.into());
     }
@@ -1049,7 +1058,7 @@ fn inspect(kind: ImportKind, path: &Path) -> Result<ServerImportInspection, Stri
             let (software, minecraft_version, args_file, unsupported) = if let Some((_, facts)) = chosen {
                 (facts.software, facts.version.clone(), None, None)
             } else if let Some(candidate) = win_args {
-                let tokens = load_and_validate_args_file(&path, &candidate.rel_path)?;
+                let (tokens, _) = load_and_validate_args_file(&path, &candidate.rel_path)?;
                 let mc_ver = mc_version_from_tokens(&tokens).or_else(|| {
                     if candidate.folder_is_neoforge {
                         neoforge_mc_version(&candidate.segment)

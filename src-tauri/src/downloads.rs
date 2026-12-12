@@ -6,6 +6,7 @@ use crate::{
 };
 use futures_util::{future::Either, pin_mut};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
     fs,
@@ -72,6 +73,10 @@ struct RetryEnvelope {
 impl RetryRequest {
     fn version(&self) -> u32 {
         if matches!(self, Self::Resource { .. }) { RESOURCE_RETRY_VERSION } else { RETRY_VERSION }
+    }
+
+    fn digest(&self) -> [u8; 32] {
+        Sha256::digest(self.stored().to_string().as_bytes()).into()
     }
 
     fn stored(&self) -> serde_json::Value {
@@ -264,7 +269,16 @@ enum Reservation {
     Resource(ResourceRequest),
 }
 
+pub(crate) type RetrySnapshot = Vec<(String, [u8; 32])>;
+pub(crate) type AdmissionCheck = Arc<dyn Fn() -> bool + Send + Sync>;
+
+tokio::task_local! {
+    // Only the future reserving this task may attach its admission check.
+    pub(crate) static RESERVATION_OWNER: (AdmissionCheck, Box<dyn Fn(&DownloadControl, &str) + Send + Sync>);
+}
+
 struct PendingTask {
+    admission: Option<AdmissionCheck>,
     signal: watch::Sender<RunSignal>,
     reservation: Option<Reservation>,
     claimed: bool,
@@ -538,6 +552,7 @@ fn insert_job(state: &mut Scheduler, id: &str, job: NewJob<'_>) -> Option<()> {
     state.live.insert(
         id.to_owned(),
         PendingTask {
+            admission: None,
             signal: watch::channel(RunSignal::Ready).0,
             reservation: job.reservation,
             claimed: false,
@@ -710,7 +725,17 @@ impl DownloadControl {
 
     fn create(&self, job: NewJob<'_>) -> Result<String, String> {
         let id = uuid::Uuid::new_v4().to_string();
-        self.mutate(true, |state| insert_job(state, &id, job)).ok_or("已有下载或启动准备任务运行")?;
+        let reserved = job.reservation.is_some();
+        self.mutate(true, |state| {
+            insert_job(state, &id, job)?;
+            if reserved {
+                state.live.get_mut(&id)?.admission = RESERVATION_OWNER.try_with(|(check, _)| check.clone()).ok();
+            }
+            Some(())
+        }).ok_or("已有下载或启动准备任务运行")?;
+        if reserved {
+            let _ = RESERVATION_OWNER.try_with(|(_, notify)| notify(self, &id));
+        }
         Ok(id)
     }
 
@@ -754,6 +779,14 @@ impl DownloadControl {
     /// Checks that `id` can run again and queues the new task, in one step, so
     /// two clicks cannot both retry it. The old row stays as it was.
     pub(crate) fn queue_retry(&self, id: &str) -> Result<(String, RetryRequest), String> {
+        self.queue_retry_checked(id, None)
+    }
+
+    fn queue_retry_checked(
+        &self,
+        id: &str,
+        approved: Option<([u8; 32], &AdmissionCheck)>,
+    ) -> Result<(String, RetryRequest), String> {
         let new_id = uuid::Uuid::new_v4().to_string();
         let mut refusal: Option<&'static str> = None;
         let request = self.mutate(true, |state| {
@@ -769,6 +802,12 @@ impl DownloadControl {
                     return None;
                 }
             };
+            if let Some((digest, _)) = approved {
+                if !job.is_some_and(|job| job.status == "failed") || request.digest() != digest {
+                    refusal = Some(RETRY_UNSUPPORTED);
+                    return None;
+                }
+            }
             let (kind, target, label, display) = retry_job(&request);
             // A resource retry is claimed like a first run, with the identical request.
             let reservation = match &request {
@@ -785,6 +824,9 @@ impl DownloadControl {
                 retry: Some(request.clone()),
                 retried_from: Some(id.to_owned()),
             })?;
+            if let Some((_, check)) = approved {
+                state.live.get_mut(&new_id)?.admission = Some(check.clone());
+            }
             Some(request)
         });
         match (request, refusal) {
@@ -792,6 +834,36 @@ impl DownloadControl {
             (None, Some(reason)) => Err(reason.into()),
             (None, None) => Err("下载任务状态异常".into()),
         }
+    }
+
+    pub(crate) fn failed_retry_snapshot(&self) -> (Vec<DownloadJob>, RetrySnapshot) {
+        let jobs = self.list();
+        jobs.iter()
+            .filter(|job| job.status == "failed")
+            .filter_map(|job| {
+                let request = retry_plan(job, &jobs).ok()?;
+                Some((job.clone(), (job.id.clone(), request.digest())))
+            })
+            .unzip()
+    }
+
+    pub(crate) fn queue_approved_retries(
+        &self,
+        snapshot: RetrySnapshot,
+        check: AdmissionCheck,
+    ) -> (Vec<(String, RetryRequest)>, Vec<String>) {
+        let mut skipped: Vec<_> = self.list().into_iter()
+            .filter(|job| job.status == "failed" && !snapshot.iter().any(|(id, _)| *id == job.id))
+            .map(|job| job.id)
+            .collect();
+        let mut queued = Vec::new();
+        for (id, digest) in snapshot {
+            match self.queue_retry_checked(&id, Some((digest, &check))) {
+                Ok(task) => queued.push(task),
+                Err(_) => skipped.push(id),
+            }
+        }
+        (queued, skipped)
     }
 
     /// Retries every finished failed task that can still run, in history
@@ -1127,16 +1199,17 @@ impl DownloadControl {
         operation: &'a tokio::sync::Mutex<()>,
         id: &str,
     ) -> Result<tokio::sync::MutexGuard<'a, ()>, String> {
-        let signal = self
-            .scheduler
-            .lock()
-            .map_err(|_| "下载任务状态异常")?
-            .live
-            .get(id)
-            .ok_or(CANCELLED)?
-            .signal
-            .subscribe();
-        race_cancellation(signal, operation.lock()).await
+        let (signal, admission) = {
+            let state = self.scheduler.lock().map_err(|_| "下载任务状态异常")?;
+            let pending = state.live.get(id).ok_or(CANCELLED)?;
+            (pending.signal.subscribe(), pending.admission.clone())
+        };
+        let guard = race_cancellation(signal, operation.lock()).await?;
+        if admission.is_some_and(|check| !check()) {
+            self.cancel(id);
+            return Err(CANCELLED.into());
+        }
+        Ok(guard)
     }
 
     pub async fn checkpoint(&self) -> Result<(), String> {
@@ -1350,7 +1423,7 @@ fn spawn_install(app: AppHandle, state: Arc<LauncherState>, id: String, version:
 }
 
 /// Starts the runner for a retried task; the task is already queued.
-fn spawn_retry(app: AppHandle, state: Arc<LauncherState>, id: String, request: RetryRequest) {
+pub(crate) fn spawn_retry(app: AppHandle, state: Arc<LauncherState>, id: String, request: RetryRequest) {
     match request {
         RetryRequest::Install { version_id } => spawn_install(app, state, id, version_id),
         RetryRequest::Loader { loader, game_version, loader_version } => {
@@ -1394,18 +1467,6 @@ pub async fn retry_download_task(
     let (id, request) = state.control.queue_retry(&task_id).map_err(expected)?;
     spawn_retry(app, state.inner().clone(), id.clone(), request);
     Ok(id)
-}
-
-pub(crate) async fn retry_failed_downloads_for_state(
-    app: AppHandle,
-    state: &Arc<LauncherState>,
-) -> Result<RetryFailedResult, String> {
-    let plan = state.control.queue_failed_retries()?;
-    let ids = plan.queued.iter().map(|(id, _)| id.clone()).collect();
-    for (id, request) in plan.queued {
-        spawn_retry(app.clone(), state.clone(), id, request);
-    }
-    Ok(RetryFailedResult { ids, skipped: plan.skipped })
 }
 
 pub(crate) async fn clear_unfinished_downloads_for_state(

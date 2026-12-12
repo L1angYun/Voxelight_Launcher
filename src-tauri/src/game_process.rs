@@ -1,4 +1,4 @@
-use futures_util::{future::Either, pin_mut};
+use futures_util::{future::Either, pin_mut, FutureExt};
 use serde::Serialize;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
@@ -22,7 +22,7 @@ const REQUESTED_STOP_WINDOW: Duration = Duration::from_secs(120);
 
 /// How an owned game process ended.
 pub(crate) struct GameExit {
-    pub status: ExitStatus,
+    status: Option<ExitStatus>,
     /// True when the launcher killed the game, or it exited within the window after a close
     /// request the launcher delivered, so a non-zero code is not reported as a crash.
     pub requested_stop: bool,
@@ -30,11 +30,11 @@ pub(crate) struct GameExit {
 
 impl GameExit {
     pub fn code(&self) -> Option<i32> {
-        self.status.code()
+        self.status.as_ref().and_then(ExitStatus::code)
     }
 
     pub fn success(&self) -> bool {
-        self.status.success()
+        self.status.as_ref().is_some_and(ExitStatus::success)
     }
 
     /// The launcher://game-exit payload.
@@ -99,8 +99,104 @@ impl StopHandle {
     }
 }
 
+enum GameChild {
+    Spawned(Child),
+    #[cfg(windows)]
+    Recovered(std::os::windows::io::OwnedHandle),
+}
+
+impl GameChild {
+    #[cfg(windows)]
+    fn raw_handle(&self) -> Option<std::os::windows::io::RawHandle> {
+        use std::os::windows::io::AsRawHandle;
+        match self {
+            Self::Spawned(child) => child.raw_handle(),
+            Self::Recovered(handle) => Some(handle.as_raw_handle()),
+        }
+    }
+
+    fn start_kill(&mut self) -> io::Result<()> {
+        match self {
+            Self::Spawned(child) => child.start_kill(),
+            #[cfg(windows)]
+            Self::Recovered(handle) => {
+                use std::os::windows::io::AsRawHandle;
+                use windows::Win32::{Foundation::HANDLE, System::Threading::TerminateProcess};
+                // Only the handle checked at startup can be terminated.
+                unsafe { TerminateProcess(HANDLE(handle.as_raw_handle()), 1) }
+                    .map_err(io::Error::other)
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+async fn wait_handle(child: &GameChild) -> Option<ExitStatus> {
+    use std::os::windows::process::ExitStatusExt;
+    use windows::Win32::{
+        Foundation::{HANDLE, WAIT_OBJECT_0},
+        System::Threading::{GetExitCodeProcess, WaitForSingleObject},
+    };
+    // A failed query does not prove the process has exited.
+    loop {
+        if let Some(raw) = child.raw_handle() {
+            let handle = HANDLE(raw);
+            if unsafe { WaitForSingleObject(handle, 0) } == WAIT_OBJECT_0 {
+                let mut code = 0;
+                return unsafe { GetExitCodeProcess(handle, &mut code) }.ok()
+                    .map(|_| ExitStatus::from_raw(code));
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+}
+
+#[derive(Default)]
+struct ExitWait {
+    errors: u8,
+    #[cfg(test)]
+    fail_wait: bool,
+}
+
+impl ExitWait {
+    async fn wait(&mut self, child: &mut GameChild) -> Option<ExitStatus> {
+        loop {
+            #[cfg(windows)]
+            if self.errors >= 2 || matches!(child, GameChild::Recovered(_)) {
+                let status = wait_handle(child).await;
+                return if self.errors == 0 { status } else { None };
+            }
+            let result = match child {
+                GameChild::Spawned(process) => {
+                    #[cfg(test)]
+                    if self.fail_wait {
+                        Err(io::Error::other("simulated wait failure"))
+                    } else {
+                        process.wait().await
+                    }
+                    #[cfg(not(test))]
+                    process.wait().await
+                }
+                #[cfg(windows)]
+                GameChild::Recovered(_) => unreachable!(),
+            };
+            match result {
+                Ok(status) => return (self.errors == 0).then_some(status),
+                Err(error) => {
+                    if self.errors == 0 {
+                        eprintln!("[voxelight/game] retrying child wait: {error}");
+                    }
+                    self.errors = self.errors.saturating_add(1);
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+            }
+        }
+    }
+}
+
 pub(crate) struct GameProcess {
-    child: Child,
+    child: GameChild,
+    wait: ExitWait,
     requests: mpsc::Receiver<(bool, oneshot::Sender<StopReply>)>,
     force_required: Arc<AtomicBool>,
     completion: watch::Sender<Option<bool>>,
@@ -108,12 +204,30 @@ pub(crate) struct GameProcess {
 
 impl GameProcess {
     pub fn new(child: Child) -> (Self, StopHandle) {
+        Self::owned(GameChild::Spawned(child))
+    }
+
+    #[cfg(windows)]
+    pub async fn abort_launch(child: Child) {
+        let (mut process, _) = Self::new(child);
+        let _ = process.child.start_kill();
+        process.wait().await;
+    }
+
+    #[cfg(windows)]
+    pub fn recover(pid: u32, created: u64) -> io::Result<Option<(Self, StopHandle)>> {
+        Ok(crate::process_output::scratch_owner::open_game(pid, created)?
+            .map(|handle| Self::owned(GameChild::Recovered(handle))))
+    }
+
+    fn owned(child: GameChild) -> (Self, StopHandle) {
         let (sender, receiver) = mpsc::channel(1);
         let (completion, observe_completion) = watch::channel(None);
         let force_required = Arc::new(AtomicBool::new(false));
         (
             Self {
                 child,
+                wait: ExitWait::default(),
                 requests: receiver,
                 force_required: force_required.clone(),
                 completion,
@@ -127,53 +241,46 @@ impl GameProcess {
         )
     }
 
-    pub async fn wait(self) -> io::Result<GameExit> {
+    pub async fn wait(self) -> GameExit {
         self.wait_with(request_window_close, CLOSE_GRACE, REQUESTED_STOP_WINDOW)
             .await
     }
 
     async fn wait_with(
         mut self,
-        request_close: impl Fn(&Child) -> bool,
+        request_close: impl Fn(&GameChild) -> bool,
         grace: Duration,
         stop_window: Duration,
-    ) -> io::Result<GameExit> {
+    ) -> GameExit {
         let result = self.run(request_close, grace, stop_window).await;
-        self.completion.send_replace(Some(result.is_ok()));
+        self.completion.send_replace(Some(true));
         result
     }
 
     async fn run(
         &mut self,
-        request_close: impl Fn(&Child) -> bool,
+        request_close: impl Fn(&GameChild) -> bool,
         grace: Duration,
         stop_window: Duration,
-    ) -> io::Result<GameExit> {
-        // When the last close request reached the game's window.
+    ) -> GameExit {
         let mut close_requested: Option<Instant> = None;
-        let exit = |status: ExitStatus, close_requested: Option<Instant>| GameExit {
+        let exit = |status, close_requested: Option<Instant>| GameExit {
             status,
             requested_stop: close_requested.is_some_and(|at| at.elapsed() <= stop_window),
         };
         loop {
             let request = {
-                let exited = self.child.wait();
+                let exited = self.wait.wait(&mut self.child);
                 let request = self.requests.recv();
                 pin_mut!(exited, request);
                 match futures_util::future::select(exited, request).await {
-                    Either::Left((status, _)) => {
-                        return status.map(|status| exit(status, close_requested))
-                    }
+                    Either::Left((status, _)) => return exit(status, close_requested),
                     Either::Right((request, _)) => request,
                 }
             };
             let Some((force, reply)) = request else {
                 // Losing the webview/registry must not terminate someone's running game.
-                return self
-                    .child
-                    .wait()
-                    .await
-                    .map(|status| exit(status, close_requested));
+                return exit(self.wait.wait(&mut self.child).await, close_requested);
             };
             if force {
                 if !self.force_required.load(Ordering::Acquire) {
@@ -181,44 +288,23 @@ impl GameProcess {
                     continue;
                 }
                 if let Err(error) = self.child.start_kill() {
-                    if let Some(status) = self.child.try_wait()? {
+                    if let Some(status) = self.wait.wait(&mut self.child).now_or_never() {
                         let _ = reply.send(Ok(StopStatus::Stopped));
-                        return Ok(exit(status, close_requested));
+                        return exit(status, close_requested);
                     }
                     let _ = reply.send(Err(STOP_ERROR.into()));
                     eprintln!("[voxelight/game] owned stop failed: {error}");
                     continue;
                 }
-                // Keep the handle in this actor until the exact process has been reaped.
-                let status = self.child.wait().await;
-                let _ = reply.send(
-                    status
-                        .as_ref()
-                        .map(|_| StopStatus::Stopped)
-                        .map_err(io::Error::to_string),
-                );
-                return status.map(|status| GameExit {
-                    status,
-                    requested_stop: true,
-                });
-            }
-            if let Some(status) = self.child.try_wait()? {
+                let status = self.wait.wait(&mut self.child).await;
                 let _ = reply.send(Ok(StopStatus::Stopped));
-                return Ok(exit(status, close_requested));
+                return GameExit { status, requested_stop: true };
             }
             if request_close(&self.child) {
                 close_requested = Some(Instant::now());
-                if let Ok(status) = tokio::time::timeout(grace, self.child.wait()).await {
-                    let _ = reply.send(
-                        status
-                            .as_ref()
-                            .map(|_| StopStatus::Stopped)
-                            .map_err(io::Error::to_string),
-                    );
-                    return status.map(|status| GameExit {
-                        status,
-                        requested_stop: true,
-                    });
+                if let Ok(status) = tokio::time::timeout(grace, self.wait.wait(&mut self.child)).await {
+                    let _ = reply.send(Ok(StopStatus::Stopped));
+                    return GameExit { status, requested_stop: true };
                 }
             }
             self.force_required.store(true, Ordering::Release);
@@ -228,7 +314,7 @@ impl GameProcess {
 }
 
 #[cfg(windows)]
-fn request_window_close(child: &Child) -> bool {
+fn request_window_close(child: &GameChild) -> bool {
     use windows::core::BOOL;
     use windows::Win32::{
         Foundation::{
@@ -258,7 +344,7 @@ fn request_window_close(child: &Child) -> bool {
     }
 
     // EnumWindows is synchronous: Visit belongs to request_window_close for
-    // the full callback lifetime. The associated Child owns the source handle.
+    // the full callback lifetime. The associated GameChild owns the source handle.
     unsafe extern "system" fn request(hwnd: HWND, context: LPARAM) -> BOOL {
         let visit = unsafe { &mut *(context.0 as *mut Visit) };
         if !unsafe { IsWindowVisible(hwnd).as_bool() } {
@@ -299,7 +385,7 @@ fn request_window_close(child: &Child) -> bool {
 }
 
 #[cfg(not(windows))]
-fn request_window_close(_: &Child) -> bool {
+fn request_window_close(_: &GameChild) -> bool {
     // A stdio pipe is not a Minecraft client quit protocol. Let the player exit
     // in-game, or explicitly confirm force against the handle owned here.
     false
@@ -351,6 +437,32 @@ mod stop_request_tests {
     const GRACE: Duration = Duration::from_millis(20);
     const WINDOW: Duration = Duration::from_secs(60);
 
+    #[cfg(windows)]
+    #[test]
+    fn failed_wait_keeps_stop_available_until_confirmed_exit() {
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            for force in [false, true] {
+                let (directory, child) = spawn_fixture().await;
+                let (mut actor, owner) = GameProcess::new(child);
+                actor.wait.fail_wait = true;
+                let mut wait = tokio::spawn(actor.wait_with(|_| false, GRACE, WINDOW));
+                assert!(tokio::time::timeout(Duration::from_millis(200), &mut wait).await.is_err());
+                assert!(owner.completion_status().is_none());
+                if force {
+                    assert_eq!(owner.request(false).await.unwrap(), StopStatus::ForceRequired);
+                    assert_eq!(owner.request(true).await.unwrap(), StopStatus::Stopped);
+                } else {
+                    fs::write(directory.join("exit"), b"exit").unwrap();
+                }
+                let exit = tokio::time::timeout(Duration::from_secs(3), wait).await.unwrap().unwrap();
+                assert_eq!(exit.requested_stop, force);
+                assert!(exit.event_payload("game", 42)["code"].is_null());
+                assert_eq!(owner.request(false).await.unwrap(), StopStatus::Stopped);
+                fs::remove_dir_all(directory).unwrap();
+            }
+        });
+    }
+
     #[test]
     fn a_confirmed_force_stop_reports_a_requested_stop() {
         tokio::runtime::Runtime::new().unwrap().block_on(async {
@@ -359,7 +471,7 @@ mod stop_request_tests {
             let wait = tokio::spawn(actor.wait_with(|_| false, GRACE, WINDOW));
             assert_eq!(owner.request(false).await.unwrap(), StopStatus::ForceRequired);
             assert_eq!(owner.request(true).await.unwrap(), StopStatus::Stopped);
-            let exit = wait.await.unwrap().unwrap();
+            let exit = wait.await.unwrap();
             assert!(!exit.success());
             assert!(exit.requested_stop);
             let payload = exit.event_payload("g-1", 42);
@@ -379,7 +491,7 @@ mod stop_request_tests {
             let wait = tokio::spawn(actor.wait_with(|_| true, GRACE, WINDOW));
             assert_eq!(owner.request(false).await.unwrap(), StopStatus::ForceRequired);
             fs::write(directory.join("exit"), b"exit").unwrap();
-            let exit = wait.await.unwrap().unwrap();
+            let exit = wait.await.unwrap();
             assert!(exit.success());
             assert!(exit.requested_stop);
             assert_eq!(exit.event_payload("g-2", 7)["requestedStop"], true);
@@ -397,7 +509,7 @@ mod stop_request_tests {
             assert_eq!(owner.request(false).await.unwrap(), StopStatus::ForceRequired);
             tokio::time::sleep(Duration::from_millis(400)).await;
             fs::write(directory.join("exit"), b"exit").unwrap();
-            let exit = wait.await.unwrap().unwrap();
+            let exit = wait.await.unwrap();
             assert!(!exit.requested_stop);
             assert_eq!(exit.event_payload("g-3", 8)["requestedStop"], false);
             fs::remove_dir_all(directory).unwrap();
@@ -412,7 +524,7 @@ mod stop_request_tests {
             let wait = tokio::spawn(actor.wait_with(|_| false, GRACE, WINDOW));
             assert_eq!(owner.request(false).await.unwrap(), StopStatus::ForceRequired);
             fs::write(directory.join("exit"), b"exit").unwrap();
-            assert!(!wait.await.unwrap().unwrap().requested_stop);
+            assert!(!wait.await.unwrap().requested_stop);
             fs::remove_dir_all(directory).unwrap();
         });
     }
@@ -424,7 +536,7 @@ mod stop_request_tests {
             let (actor, _owner) = GameProcess::new(child);
             let wait = tokio::spawn(actor.wait_with(|_| true, GRACE, WINDOW));
             fs::write(directory.join("exit"), b"exit").unwrap();
-            let exit = wait.await.unwrap().unwrap();
+            let exit = wait.await.unwrap();
             assert!(exit.success());
             assert!(!exit.requested_stop);
             assert_eq!(exit.event_payload("g-4", 9)["requestedStop"], false);
@@ -545,7 +657,7 @@ mod tests {
             .await
             .unwrap();
             assert_eq!(owner.request(false).await.unwrap(), StopStatus::Stopped);
-            let exit = wait.await.unwrap().unwrap();
+            let exit = wait.await.unwrap();
             assert!(exit.success());
             assert!(exit.requested_stop);
             assert_eq!(fs::read(directory.join("close")).unwrap(), b"WM_CLOSE");

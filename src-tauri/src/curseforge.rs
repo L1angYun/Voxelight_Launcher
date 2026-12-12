@@ -121,7 +121,7 @@ fn curseforge_details(
     let mut seen = std::collections::HashSet::new();
     let versions = files
         .into_iter()
-        .filter(|file| file.is_available)
+        .filter(|file| client_file(file))
         .take(crate::resources::PROJECT_VERSION_PAGE)
         .map(|file| {
             for dependency in &file.dependencies {
@@ -260,7 +260,7 @@ pub(crate) async fn curseforge_details_for_state(
     )
     .await
     .map_err(|error| refused(expected(error)))?;
-    let available = files.iter().filter(|file| file.is_available).count();
+    let available = files.iter().filter(|file| client_file(file)).count();
     let has_more_versions = available > crate::resources::PROJECT_VERSION_PAGE
         || (files.len() == 50 && raw_total.is_none_or(|total| total > 50));
     let minecraft = source
@@ -336,7 +336,7 @@ pub(crate) async fn curseforge_versions_page(
         mapped.extend(
             files
                 .into_iter()
-                .filter(|file| file.is_available)
+                .filter(|file| client_file(file))
                 .map(|file| curseforge_version(&file, minecraft)),
         );
         raw_index += fetched as u64;
@@ -672,7 +672,10 @@ async fn send_json<T: DeserializeOwned>(
         }
         let outcome = match request.send().await {
             Ok(response) => read_answer(response).await,
-            Err(_) => Attempt::Retry(None, CF_UNREACHABLE.into()),
+            Err(error) => match crate::network::proxy_auth_code(&error) {
+                Some(code) => Attempt::Fail(code),
+                None => Attempt::Retry(None, CF_UNREACHABLE.into()),
+            },
         };
         match outcome {
             Attempt::Done(bytes) => break bytes,
@@ -842,10 +845,18 @@ fn dependency_unavailable_error(name: &str, reason: &str) -> String {
         crate::errors::RESOURCE_DEPENDENCY_UNAVAILABLE_PREFIX
     )
 }
+fn dependency_request_error(id: u64, error: String) -> String {
+    if error == NOT_FOUND {
+        dependency_unavailable_error(&id.to_string(), NOT_FOUND)
+    } else {
+        error
+    }
+}
+fn client_file(file: &CfFile) -> bool {
+    file.is_available && !file.is_server_pack && (file.game_id == 0 || file.game_id == 432)
+}
 fn compatible(file: &CfFile, minecraft: &str, loader: Option<&str>) -> bool {
-    file.is_available
-        && !file.is_server_pack
-        && (file.game_id == 0 || file.game_id == 432)
+    client_file(file)
         && file.game_versions.iter().any(|v| v == minecraft)
         && loader.is_none_or(|kind| {
             file.game_versions
@@ -932,10 +943,8 @@ async fn files_page(
     minecraft: &str,
     loader: Option<&str>,
     offset: usize,
-) -> Result<Vec<CfFile>, String> {
-    Ok(files_page_with_total(client, key, project, minecraft, loader, offset, 50)
-        .await?
-        .0)
+) -> Result<(Vec<CfFile>, Option<u64>), String> {
+    files_page_with_total(client, key, project, minecraft, loader, offset, 50).await
 }
 
 /// The loader tags a CurseForge file declares.
@@ -1061,7 +1070,8 @@ impl CurseforgeDependencySource<'_> {
             self.state,
             api(self.client, self.key, &format!("mods/{id}"), &[]),
         )
-        .await?;
+        .await
+        .map_err(|error| dependency_request_error(id, error))?;
         if answer.data.id != id || answer.data.game_id != 432 {
             let label = if answer.data.name.trim().is_empty() {
                 id.to_string()
@@ -1141,11 +1151,12 @@ impl CurseforgeDependencySource<'_> {
         let mut other: Option<CfFile> = None;
         for page in 0..10 {
             self.state.control.checkpoint().await?;
-            let files = in_task(
+            let (files, _) = in_task(
                 self.state,
                 files_page(self.client, self.key, project.id, self.minecraft, loader, page * 50),
             )
-            .await?;
+            .await
+            .map_err(|error| dependency_request_error(project.id, error))?;
             let short = files.len() < 50;
             for file in files {
                 if !compatible(&file, self.minecraft, loader) {
@@ -1563,8 +1574,13 @@ async fn check_dependencies(
         if dependency.mod_id == selected.mod_id && dependency.relation_type == 3 {
             return Err("CurseForge 依赖关系回指当前项目，拒绝循环依赖".into());
         }
+        let request_error = |error| if dependency.relation_type == 3 {
+            dependency_request_error(dependency.mod_id, error)
+        } else {
+            error
+        };
         let project: Response<Project> =
-            in_task(state, api(client, key, &format!("mods/{}", dependency.mod_id), &[])).await?;
+            in_task(state, api(client, key, &format!("mods/{}", dependency.mod_id), &[])).await.map_err(request_error)?;
         let class = project.data.class_id.unwrap_or(0);
         let known = installed.get(&class);
         let dependency_loader = (class == 6).then_some(loader).flatten();
@@ -1572,11 +1588,11 @@ async fn check_dependencies(
         if known.is_some_and(|hashes| !hashes.is_empty()) {
             for offset in (0..500).step_by(50) {
                 state.control.checkpoint().await?;
-                let files = in_task(
+                let (files, _) = in_task(
                     state,
                     files_page(client, key, dependency.mod_id, minecraft, dependency_loader, offset),
                 )
-                .await?;
+                .await.map_err(request_error)?;
                 let short = files.len() < 50;
                 for file in files {
                     if !compatible(&file, minecraft, dependency_loader) {
@@ -1670,12 +1686,12 @@ async fn download(
     crate::instances::checked_absolute(directory)?;
     fs::create_dir_all(directory).map_err(|_| "无法创建资源目录")?;
     let target = safe_join(directory, &file.file_name)?;
-    let staged = kind == ResourceKind::Mod && matches!(duplicates, Duplicates::SetAside(_));
+    let staged = kind == ResourceKind::Mod && duplicates.stage().is_some();
     if target.exists() {
         if target.is_file() && matches(&file_hashes(&target)?, file.file_length, &expected) {
-            if let Duplicates::SetAside(aside) = duplicates {
+            if let Some((aside, planned)) = duplicates.stage() {
                 if kind == ResourceKind::Mod {
-                    set_aside_duplicate_mods(&target, directory, &target, aside)?;
+                    set_aside_duplicate_mods(&target, directory, &file.file_name, aside, planned)?;
                     // The selected file itself must still be there (its name may
                     // differ in case only); otherwise nothing is committed.
                     if !target.is_file() {
@@ -1747,7 +1763,11 @@ async fn download(
                 .control
                 .during_cancellable_io(client.get(url).send())
                 .await?
-                .map_err(|_| "CurseForge 下载连接失败")?;
+                .map_err(|error| crate::network::proxy_auth_code(&error)
+                    .unwrap_or_else(|| "CurseForge 下载连接失败".into()))?;
+            if response.status() == reqwest::StatusCode::PROXY_AUTHENTICATION_REQUIRED {
+                return Err(crate::network::Error::Authentication.code().into());
+            }
             if !response.status().is_success() {
                 return Err(format!(
                     "CurseForge 资源下载失败（HTTP {}）",
@@ -1812,11 +1832,10 @@ async fn download(
         crate::instances::checked_absolute(directory)?;
         let target = safe_join(directory, &file.file_name)?;
         if kind == ResourceKind::Mod {
-            match duplicates {
-                // A staged copy: other enabled copies (a same-named one included) move aside, journaled.
-                Duplicates::SetAside(aside) => set_aside_duplicate_mods(&temporary, directory, &temporary, aside)?,
-                Duplicates::Refuse => refuse_duplicate_mod(&temporary, directory, &target)?,
-                Duplicates::Keep => {}
+            if let Some((aside, planned)) = duplicates.stage() {
+                set_aside_duplicate_mods(&temporary, directory, &file.file_name, aside, planned)?;
+            } else if matches!(duplicates, Duplicates::Refuse) {
+                refuse_duplicate_mod(&temporary, directory, &target)?;
             }
         }
         if target.exists() {
@@ -1960,18 +1979,32 @@ enum Duplicates<'a> {
     Refuse,
     /// A staged copy: move them into this folder (journaled, can be rolled back).
     SetAside(&'a Path),
+    Planned(&'a Path, &'a HashSet<String>),
     /// A disabled file is being updated: enabled copies are not touched.
     Keep,
 }
 
-/// In a staged copy, moves every enabled jar other than `keep` declaring the
-/// mod ID of `downloaded` into `aside`, so the replacement is journaled and can
-/// be rolled back. Disabled copies and jars without a readable ID stay.
-fn set_aside_duplicate_mods(downloaded: &Path, directory: &Path, keep: &Path, aside: &Path) -> Result<(), String> {
+impl<'a> Duplicates<'a> {
+    fn stage(self) -> Option<(&'a Path, Option<&'a HashSet<String>>)> {
+        match self {
+            Self::SetAside(aside) => Some((aside, None)),
+            Self::Planned(aside, destinations) => Some((aside, Some(destinations))),
+            _ => None,
+        }
+    }
+}
+
+fn set_aside_duplicate_mods(
+    downloaded: &Path, directory: &Path, target: &str, aside: &Path, planned: Option<&HashSet<String>>,
+) -> Result<(), String> {
     let Some(mod_id) = crate::mod_metadata::declared_mod_id(downloaded) else {
         return Ok(());
     };
-    for name in crate::mod_metadata::enabled_jars_with_mod_id(directory, &mod_id, keep) {
+    for name in crate::mod_metadata::enabled_jars_with_mod_id(directory, &mod_id, downloaded) {
+        let key = name.to_lowercase();
+        if planned.is_some_and(|files| files.contains(&key)) && key != target.to_lowercase() {
+            return Err(format!("{}{name}", crate::errors::RESOURCE_DEPENDENCY_CONFLICT_PREFIX));
+        }
         let destination = safe_join(aside, &name)?;
         if destination.exists() {
             return Err("暂存的替换目录中已有同名文件，原目录未改变".into());
@@ -2008,11 +2041,13 @@ async fn fetch_pinned_file(
     if !(1..=u64::from(u32::MAX)).contains(&file_id) {
         return Err("CurseForge 文件标识无效".into());
     }
-    let project: Response<Project> = api(client, key, &format!("mods/{id}"), &[]).await?;
+    let project: Response<Project> = api(client, key, &format!("mods/{id}"), &[]).await
+        .map_err(|error| discover_failure(DiscoverSource::CurseForge, error))?;
     if project.data.id != id || project.data.game_id != 432 || project.data.class_id != Some(class_id(resource_type)?) {
         return Err("CurseForge 项目身份、游戏或分类不一致".into());
     }
-    let file: Response<CfFile> = api(client, key, &format!("mods/{id}/files/{file_id}"), &[]).await?;
+    let file: Response<CfFile> = api(client, key, &format!("mods/{id}/files/{file_id}"), &[]).await
+        .map_err(|error| discover_failure(DiscoverSource::CurseForge, error))?;
     Ok((project.data, file.data))
 }
 
@@ -2054,7 +2089,7 @@ fn validate_pinned_file_metadata(project: &Project, file: &CfFile, file_id: u64,
     if file.id != file_id || file.mod_id != project.id {
         return Err("CurseForge 文件不属于所选项目".into());
     }
-    if !file.is_available || file.is_server_pack || (file.game_id != 0 && file.game_id != 432) {
+    if !client_file(file) {
         return Err("CurseForge 文件不可用于 Minecraft 客户端".into());
     }
     validate_id(&file.file_name)?;
@@ -2298,6 +2333,7 @@ pub(crate) async fn create_with_pinned_file(
 /// belongs to a dependency that is already installed and only kept.
 struct PreparedInstall {
     entries: Vec<InstallEntry<(Option<Project>, CfFile)>>,
+    destinations: HashSet<String>,
     projects: Vec<String>,
     root_destination: String,
     root_mod_id: u64,
@@ -2386,6 +2422,7 @@ async fn prepare_install(
     let mut entries = Vec::new();
     let mut projects = Vec::new();
     let mut root_destination = None;
+    let mut destinations = HashSet::new();
     for node in &nodes {
         let dependency_file = source
             .file(&node.version.id)
@@ -2395,7 +2432,7 @@ async fn prepare_install(
             return Err("CurseForge 安装计划包含错误的文件类型".into());
         }
         // Never mark the root file as keep: it always goes through download()
-        // with Duplicates::SetAside so other enabled copies of the same mod
+        // with Duplicates::Planned so other enabled copies of the same mod
         // are moved aside inside the journaled stage.
         let keep = if dependency_file.id == root_file_id || dependency_file.mod_id == root_mod_id {
             None
@@ -2420,12 +2457,16 @@ async fn prepare_install(
         let destination = keep
             .clone()
             .unwrap_or_else(|| dependency_file.file_name.clone());
+        if !destinations.insert(destination.to_lowercase()) {
+            return Err(format!("{}{destination}", crate::errors::RESOURCE_DEPENDENCY_CONFLICT_PREFIX));
+        }
         if dependency_file.id == root_file_id {
             root_destination = Some(destination.clone());
         }
         projects.push(format!("cf:{}", dependency_file.mod_id));
         entries.push(InstallEntry {
             source: (dependency_project, dependency_file),
+            verify: |(_, file), path| Ok(matches(&file_hashes(path)?, file.file_length, &expected_hashes(file)?)),
             destination,
             keep,
             remove: Vec::new(),
@@ -2433,6 +2474,7 @@ async fn prepare_install(
     }
     Ok(PreparedInstall {
         entries,
+        destinations,
         projects,
         root_destination: root_destination.ok_or("缺少根资源计划")?,
         root_mod_id,
@@ -2450,6 +2492,7 @@ async fn install_prepared(
 ) -> Result<ResourceInstall, String> {
     let PreparedInstall {
         entries,
+        ref destinations,
         projects,
         root_destination,
         ..
@@ -2469,7 +2512,7 @@ async fn install_prepared(
                 &dependency_file,
                 &next,
                 kind,
-                Duplicates::SetAside(&aside),
+                Duplicates::Planned(&aside, destinations),
                 reuse,
                 Some(progress_ref),
             )
@@ -2539,7 +2582,8 @@ pub(crate) async fn install_curseforge(
         let minecraft = target.minecraft;
         let loader = target.loader;
         let detected_loader = target.detected_loader;
-        let project: Response<Project> = in_task(state, api(&client, &key, &format!("mods/{id}"), &[])).await?;
+        let project: Response<Project> = in_task(state, api(&client, &key, &format!("mods/{id}"), &[])).await
+            .map_err(|error| discover_failure(DiscoverSource::CurseForge, error))?;
         if project.data.id != id
             || project.data.game_id != 432
             || project.data.class_id != Some(class_id(&resource_type)?)
@@ -2551,18 +2595,15 @@ pub(crate) async fn install_curseforge(
                 return Err("CurseForge 文件标识无效".into());
             }
             let response: Response<CfFile> =
-                in_task(state, api(&client, &key, &format!("mods/{id}/files/{file_id}"), &[])).await?;
+                in_task(state, api(&client, &key, &format!("mods/{id}/files/{file_id}"), &[])).await
+                    .map_err(|error| discover_failure(DiscoverSource::CurseForge, error))?;
             if response.data.id != file_id || response.data.mod_id != id {
                 return Err("CurseForge 文件不属于所选项目".into());
             }
             response.data
         } else {
-            let mut files = in_task(state, files_page(&client, &key, id, &minecraft, loader.as_deref(), 0)).await?;
-            files.retain(|file| compatible(file, &minecraft, loader.as_deref()));
-            files.sort_by(|a, b| b.file_date.cmp(&a.file_date));
-            let file = files
-                .into_iter()
-                .next()
+            let file = newest_release(state, &client, &key, id, &minecraft, loader.as_deref(), None).await
+                .map_err(|error| discover_failure(DiscoverSource::CurseForge, error))?
                 .ok_or_else(|| crate::resources::no_compatible_version(&minecraft, loader.as_deref()))?;
             crate::resources::pin_retry(state, task_id, &retry, crate::resources::Pin::Curseforge(file.id));
             file
@@ -2829,6 +2870,15 @@ async fn identify(client: &reqwest::Client, key: &str, files: &[LocalFile]) -> R
     Ok(found)
 }
 
+/// A batch 404 says nothing about which of its IDs are missing.
+fn split_missing_batch<'a>(pending: &mut Vec<&'a [u64]>, chunk: &'a [u64]) {
+    if chunk.len() > 1 {
+        let (left, right) = chunk.split_at(chunk.len() / 2);
+        pending.push(right);
+        pending.push(left);
+    }
+}
+
 /// The projects with these ids, fetched 100 per request. A project
 /// CurseForge does not return (removed, or another game's) is left out.
 async fn projects(state: &LauncherState, client: &reqwest::Client, key: &str, ids: &[u64]) -> Result<HashMap<u64, Project>, String> {
@@ -2836,12 +2886,16 @@ async fn projects(state: &LauncherState, client: &reqwest::Client, key: &str, id
     ids.sort_unstable();
     ids.dedup();
     let mut found = HashMap::new();
-    for chunk in ids.chunks(100) {
+    let mut pending: Vec<_> = ids.chunks(100).rev().collect();
+    while let Some(chunk) = pending.pop() {
         state.control.checkpoint().await?;
         let answer: Response<Vec<Project>> =
             match in_task(state, api_post(client, key, "mods", &serde_json::json!({ "modIds": chunk }))).await {
                 Ok(answer) => answer,
-                Err(error) if error == NOT_FOUND => continue,
+                Err(error) if error == NOT_FOUND => {
+                    split_missing_batch(&mut pending, chunk);
+                    continue;
+                }
                 Err(error) => return Err(error),
             };
         for project in answer.data {
@@ -2970,7 +3024,7 @@ pub(crate) async fn pack_file(session: &CfSession, project: u64, file: u64) -> R
 /// `files_page(.., "", None, offset)`: one page (50) of a project's files,
 /// newest first.
 pub(crate) async fn pack_files_page(session: &CfSession, project: u64, offset: usize) -> Result<Vec<PackFile>, String> {
-    let files = files_page(&session.client, &session.key, project, "", None, offset).await?;
+    let (files, _) = files_page(&session.client, &session.key, project, "", None, offset).await?;
     Ok(files.into_iter().map(PackFile::from_file).collect())
 }
 
@@ -2986,7 +3040,8 @@ pub(crate) async fn manifest_files(
     ids.sort_unstable();
     ids.dedup();
     let mut files = HashMap::new();
-    for chunk in ids.chunks(100) {
+    let mut pending: Vec<_> = ids.chunks(100).rev().collect();
+    while let Some(chunk) = pending.pop() {
         state.control.checkpoint().await?;
         let answer: Response<Vec<CfFile>> = match in_task(
             state,
@@ -2995,7 +3050,10 @@ pub(crate) async fn manifest_files(
         .await
         {
             Ok(answer) => answer,
-            Err(error) if error == NOT_FOUND => continue,
+            Err(error) if error == NOT_FOUND => {
+                split_missing_batch(&mut pending, chunk);
+                continue;
+            }
             Err(error) => return Err(error),
         };
         for file in answer.data {
@@ -3027,9 +3085,8 @@ fn newer(candidate: &CfFile, current: &CfFile) -> bool {
     }
 }
 
-/// The newest compatible release newer than `current`. The file list comes
-/// newest first; pages are read until one holds the current file, runs short
-/// or yields a release, at most 10 pages of 50.
+/// Updates require a newer release. An unpinned install accepts any compatible
+/// file, including projects that publish only beta builds.
 async fn newest_release(
     state: &LauncherState,
     client: &reqwest::Client,
@@ -3037,28 +3094,30 @@ async fn newest_release(
     mod_id: u64,
     minecraft: &str,
     loader: Option<&str>,
-    current: &CfFile,
+    current: Option<&CfFile>,
 ) -> Result<Option<CfFile>, String> {
     let mut best: Option<CfFile> = None;
     for page in 0..10 {
         state.control.checkpoint().await?;
-        let files = in_task(state, files_page(client, key, mod_id, minecraft, loader, page * 50)).await?;
-        let last = files.len() < 50 || files.iter().any(|file| file.id == current.id);
+        let (files, total) = in_task(state, files_page(client, key, mod_id, minecraft, loader, page * 50)).await?;
+        let last = files.len() < 50
+            || total.is_some_and(|total| total <= (page * 50 + files.len()) as u64)
+            || current.is_some_and(|current| files.iter().any(|file| file.id == current.id));
         for file in files {
-            let eligible = file.release_type == 1
-                && file.is_available
-                && !file.is_server_pack
-                && compatible(&file, minecraft, loader)
-                && newer(&file, current);
+            let eligible = compatible(&file, minecraft, loader)
+                && current.is_none_or(|current| file.release_type == 1 && newer(&file, current));
             if eligible && best.as_ref().is_none_or(|best| newer(&file, best)) {
                 best = Some(file);
             }
         }
         if last || best.is_some() {
-            break;
+            return Ok(best);
         }
     }
-    Ok(best)
+    if current.is_none() {
+        return Err(crate::resources::VERSION_PAGE_LIMIT.into());
+    }
+    Ok(None)
 }
 
 fn version_label(file: &CfFile) -> String {
@@ -3104,7 +3163,7 @@ pub(crate) async fn curseforge_updates(
         if project.game_id != 432 || project.class_id != Some(class) {
             continue;
         }
-        let newest = match newest_release(state, &client, &key, *mod_id, minecraft, loader, current).await {
+        let newest = match newest_release(state, &client, &key, *mod_id, minecraft, loader, Some(current)).await {
             Ok(Some(newest)) => newest,
             Ok(None) => continue,
             // Its file list is gone: skip it; any other failure ends the check.
@@ -3183,6 +3242,235 @@ pub(crate) async fn update_one(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::parts::range_server::{RangeServer, Scripted};
+
+    fn api_answer(data: serde_json::Value) -> Scripted {
+        Scripted::ok(serde_json::json!({ "data": data }).to_string().as_bytes(), "\"j\"")
+    }
+
+    fn run_api<T>(api: &RangeServer, request: impl std::future::Future<Output = T>) -> T {
+        crate::resources::TEST_ENDPOINTS.with(|endpoints| {
+            *endpoints.borrow_mut() = Some(crate::resources::TestEndpoints {
+                modrinth_api: String::new(),
+                curseforge_api: format!("http://{}", api.address),
+                cdn: api.address.parse().unwrap(),
+                prepared_version: None,
+            })
+        });
+        let result = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(request);
+        crate::resources::TEST_ENDPOINTS.with(|endpoints| *endpoints.borrow_mut() = None);
+        result
+    }
+
+    #[test]
+    fn curseforge_connect_authentication_is_not_retried() {
+        let proxy = RangeServer::repeating(vec![Scripted::status(407)]);
+        let client = reqwest::Client::builder()
+            .proxy(reqwest::Proxy::all(format!("http://{}", proxy.address)).unwrap())
+            .build().unwrap();
+        let result = tauri::async_runtime::block_on(api::<serde_json::Value>(
+            &client, "fixture-key", "mods/proxy-fixture", &[],
+        ));
+        assert_eq!(result.unwrap_err(), "proxy.authentication");
+        assert_eq!(proxy.count(), 1);
+    }
+
+    #[test]
+    fn discover_lists_only_available_client_files_before_pagination() {
+        let project: Project = serde_json::from_value(u27_project(Some(true), None)).unwrap();
+        let mut server = example();
+        server.is_server_pack = true;
+        let mut other = example();
+        other.game_id = 999;
+        let mut manual = example();
+        manual.id = 4567;
+        manual.download_url = None;
+        let mut files = vec![server; crate::resources::PROJECT_VERSION_PAGE];
+        files.extend([other, manual]);
+        let details = curseforge_details(project, files, "mod", "1.21.1");
+        assert_eq!(details.versions.len(), 1);
+        assert_eq!(details.versions[0].id, "4567");
+    }
+
+    #[test]
+    fn curseforge_rejects_duplicate_destinations_during_planning() {
+        let (_folder, state) = u27_state();
+        let client = api_client(&state).unwrap();
+        let project = serde_json::from_value(u27_project(Some(true), None)).unwrap();
+        let mut dependency = u27_project(Some(true), None);
+        dependency["id"] = 789.into();
+        let mut file = u27_file(Some(U27_CDN));
+        file["id"] = 457.into();
+        file["modId"] = 789.into();
+        file["fileName"] = "Example.jar".into();
+        let api = RangeServer::new(vec![api_answer(dependency), api_answer(serde_json::json!([file]))]);
+        let error = run_api(&api, prepare_install(
+            &state, &client, "fixture-key", &project, &example(), None, "1.21.1",
+            Some("fabric"), Some("fabric"), ResourceKind::Mod, "mod",
+        )).err().unwrap();
+        assert_eq!(expected(error).code, "resource.dependencyConflict");
+        assert_eq!(api.count(), 2);
+    }
+
+    #[test]
+    fn planned_mod_is_never_parked_as_a_duplicate() {
+        let folder = c9_folder();
+        let next = folder.path().join("next");
+        let aside = folder.path().join("aside");
+        fs::create_dir(&next).unwrap();
+        fs::create_dir(&aside).unwrap();
+        let root = next.join("Root.jar");
+        let part = next.join("download.part");
+        fs::write(&root, c9_jar("shared", "1")).unwrap();
+        fs::write(&part, c9_jar("shared", "2")).unwrap();
+        let planned = HashSet::from(["root.jar".into(), "dependency.jar".into()]);
+        let error = set_aside_duplicate_mods(&part, &next, "dependency.jar", &aside, Some(&planned)).unwrap_err();
+        assert_eq!(expected(error).code, "resource.dependencyConflict");
+        assert!(root.is_file());
+        assert!(!aside.join("Root.jar").exists());
+    }
+
+    #[test]
+    fn staged_curseforge_files_must_match_the_plan_before_commit() {
+        let (folder, state) = u27_state();
+        let state = Arc::new(state);
+        let client = api_client(&state).unwrap();
+        let project = serde_json::from_value(u27_project(Some(true), None)).unwrap();
+        let directory = folder.path().join("mods");
+        tauri::async_runtime::block_on(async {
+            for mismatch in ["sha1", "md5", "size", "missing"] {
+                let mut file = example();
+                file.dependencies.clear();
+                match mismatch {
+                    "sha1" => file.hashes[0].value = "0".repeat(40),
+                    "md5" => file.hashes[1].value = "0".repeat(32),
+                    "size" => file.file_length += 1,
+                    _ => {}
+                }
+                let plan = prepare_install(
+                    &state, &client, "fixture-key", &project, &file, None, "1.21.1",
+                    Some("fabric"), Some("fabric"), ResourceKind::Mod, "mod",
+                ).await.unwrap();
+                let result = resource_transactions::install_entries(
+                    &state, &directory, "Fixture", InstallSource::Curseforge,
+                    plan.root_destination, plan.projects, plan.entries, ResourceKind::Mod, None, None,
+                    |(_, file), next, _| async move {
+                        let path = next.join(file.file_name);
+                        if mismatch != "missing" {
+                            fs::write(&path, b"abc").unwrap();
+                        }
+                        Ok(StagedFile { path, written: true })
+                    },
+                ).await;
+                assert!(result.is_err(), "{mismatch}");
+                assert!(!directory.exists());
+            }
+        });
+    }
+
+    #[test]
+    fn selected_project_and_file_404s_are_discover_errors() {
+        let (_folder, state) = u27_state();
+        let client = api_client(&state).unwrap();
+        for script in [
+            vec![Scripted::status(404)],
+            vec![api_answer(u27_project(Some(true), None)), Scripted::status(404)],
+        ] {
+            let api = RangeServer::new(script);
+            let error = run_api(&api, get_pinned_file_for_plan(
+                &client, "fixture-key", "456", "mod", 123, ResourceKind::Mod,
+            )).err().unwrap();
+            assert_eq!(error.code, "discover.projectNotFound");
+        }
+    }
+
+    #[test]
+    fn missing_required_project_or_file_list_names_the_dependency() {
+        let (_folder, state) = u27_state();
+        let client = api_client(&state).unwrap();
+        let project = serde_json::from_value(u27_project(Some(true), None)).unwrap();
+        let mut dependency = u27_project(Some(true), None);
+        dependency["id"] = 789.into();
+        for script in [
+            vec![Scripted::status(404)],
+            vec![api_answer(dependency), Scripted::status(404)],
+        ] {
+            let api = RangeServer::new(script);
+            let error = run_api(&api, prepare_install(
+                &state, &client, "fixture-key", &project, &example(), None, "1.21.1",
+                Some("fabric"), Some("fabric"), ResourceKind::Mod, "mod",
+            )).err().unwrap();
+            let error = expected(error);
+            assert_eq!(error.code, "resource.dependencyUnavailable");
+            assert_eq!(error.params["name"], "789");
+        }
+    }
+
+    #[test]
+    fn unpinned_install_walks_past_server_packs_and_compares_instants_then_ids() {
+        let (_folder, state) = u27_state();
+        let client = api_client(&state).unwrap();
+        let mut server = u27_file(Some(U27_CDN));
+        server["isServerPack"] = true.into();
+        let file = |id: u64, date: &str| {
+            let mut file = u27_file(Some(U27_CDN));
+            file["id"] = id.into();
+            file["fileDate"] = date.into();
+            file
+        };
+        let api = RangeServer::new(vec![
+            api_answer(vec![server; 50].into()),
+            api_answer(serde_json::json!([
+                file(101, "2026-01-01T00:00:00Z"),
+                file(102, "2026-01-01T00:00:00.500Z"),
+                file(103, "2026-01-01T00:00:00.5Z"),
+            ])),
+        ]);
+        let selected = run_api(&api, newest_release(
+            &state, &client, "fixture-key", 456, "1.21.1", Some("fabric"), None,
+        )).unwrap().unwrap();
+        assert_eq!(selected.id, 103);
+        assert!(api.header(1, ":path").unwrap().contains("index=50"));
+    }
+
+    #[test]
+    fn unpinned_install_reports_an_incomplete_scan_at_the_page_limit() {
+        let (_folder, state) = u27_state();
+        let client = api_client(&state).unwrap();
+        let mut unavailable = u27_file(Some(U27_CDN));
+        unavailable["isAvailable"] = false.into();
+        let api = RangeServer::repeating(vec![api_answer(vec![unavailable; 50].into())]);
+        let error = run_api(&api, newest_release(
+            &state, &client, "fixture-key", 456, "1.21.1", Some("fabric"), None,
+        )).err().unwrap();
+        assert_eq!(error, crate::resources::VERSION_PAGE_LIMIT);
+        assert_eq!(api.count(), 10);
+    }
+
+    #[test]
+    fn manifest_and_project_batches_split_404s_down_to_individual_ids() {
+        let (_folder, state) = u27_state();
+        let session = CfSession { client: api_client(&state).unwrap(), key: "fixture-key".into() };
+        let mut last = u27_file(Some(U27_CDN));
+        last["id"] = 125.into();
+        last["modId"] = 789.into();
+        let api = RangeServer::new(vec![
+            Scripted::status(404),
+            api_answer(serde_json::json!([u27_file(Some(U27_CDN))])),
+            Scripted::status(404),
+            Scripted::status(404),
+            api_answer(serde_json::json!([last])),
+            Scripted::status(404),
+            api_answer(serde_json::json!([u27_project(Some(true), None)])),
+            Scripted::status(404),
+        ]);
+        let (files, projects) = run_api(&api, manifest_files(&state, &session, &[125, 123, 124, 125])).unwrap();
+        assert_eq!(files.len(), 2);
+        assert!(files.contains_key(&123) && files.contains_key(&125));
+        assert_eq!(projects.len(), 1);
+        assert!(projects.contains_key(&456));
+        assert_eq!(api.count(), 8);
+    }
 
     fn c9_folder() -> crate::instances::StagingDirectory {
         crate::instances::StagingDirectory::create(

@@ -373,7 +373,6 @@ fn save_approved_config_with_scope(state: &LauncherState, mut config: Config, ap
     if config.jvm_arguments.len() > 8192 || config.jvm_arguments.contains(['\0', '\r', '\n']) {
         return Err("JVM 参数过长或包含非法字符".into());
     }
-    shell_words::split(&config.jvm_arguments).map_err(|e| format!("JVM 参数引号不匹配：{e}"))?;
     if !config.microsoft_client_id.trim().is_empty()
         && uuid::Uuid::parse_str(config.microsoft_client_id.trim()).is_err()
     {
@@ -817,7 +816,7 @@ pub(crate) fn validate_instance_name(name: &str) -> Result<String, String> {
 /// names, separators, trailing dots/spaces and over-long names are refused.
 pub(crate) fn validate_version_folder_name(name: &str) -> Result<String, String> {
     let name = name.trim();
-    if name.is_empty() || name.chars().count() > 64 {
+    if name.is_empty() || name.contains(';') || name.chars().count() > 64 {
         return Err(crate::errors::INSTANCE_FOLDER_NAME_INVALID.into());
     }
     validate_id(name).map_err(|_| crate::errors::INSTANCE_FOLDER_NAME_INVALID.to_owned())?;
@@ -1619,8 +1618,7 @@ pub(crate) async fn copy_instance_inner(
             Some(name) => name.to_owned(),
             None => format!("{} Copy", source.name),
         };
-        drop(_guard);
-        return crate::instances::clone_instance_for_state(state, instance_id.to_owned(), clone_name)
+        return crate::instances::clone_instance_for_state_locked(state, instance_id.to_owned(), clone_name)
             .await;
     }
     let root = crate::processes::configured_game_root(Path::new(&source.game_folder))
@@ -2971,6 +2969,14 @@ pub(crate) async fn install_version_for_state(
         .operation
         .try_lock()
         .map_err(|_| "已有安装或启动准备任务运行，请等待完成".to_owned())?;
+    install_version_for_state_locked(app, state, version_id).await
+}
+
+pub(crate) async fn install_version_for_state_locked(
+    app: &AppHandle,
+    state: &Arc<LauncherState>,
+    version_id: String,
+) -> Result<InstallResult, String> {
     let task = state.control.begin_recorded(
         "install",
         &version_id,

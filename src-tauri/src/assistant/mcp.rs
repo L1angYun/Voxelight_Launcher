@@ -16,7 +16,7 @@ use std::{
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::sync::Semaphore;
 use uuid::Uuid;
 
 const PROTOCOL_VERSION: &str = "2024-11-05";
@@ -26,8 +26,7 @@ const MAX_CONCURRENT_CONNECTIONS: usize = 4;
 const REQUEST_DEADLINE: Duration = Duration::from_secs(5);
 /// How long a tools/call waits for its tool before answering without its result.
 const TOOL_CALL_DEADLINE: Duration = Duration::from_secs(120);
-/// Tool runs that may outlive their call: a write holds a slot from its start to its end, and
-/// a read takes one when it passes the deadline. Writes beyond this are refused as busy.
+/// A tool that outlives the connection still holds its slot until it finishes.
 pub(crate) const MAX_TOOL_SLOTS: usize = 4;
 
 pub(crate) const MCP_NOT_RUNNING: &str = "MCP 服务尚未启动";
@@ -366,7 +365,7 @@ impl McpService {
         running.credentials.lock().ok().map(|value| value.token.clone())
     }
 
-    /// Tool slots taken by writes and by reads that passed their deadline.
+    /// Includes tools still running after the caller received a timeout.
     #[cfg(test)]
     pub(crate) fn tool_slots_in_use(&self) -> usize {
         MAX_TOOL_SLOTS - self.tool_slots.available_permits()
@@ -712,15 +711,10 @@ enum CallOutcome {
     StillRunning,
     /// A read passed the deadline; it ends on its own and its result is dropped.
     TookTooLong,
-    /// Every slot is held by writes that still run, so this write was not started.
+    /// All slots are in use.
     Busy,
 }
 
-/// Runs a tool as a task of its own and waits for it up to the deadline. The task is never
-/// cancelled: a call that passes the deadline is answered without the result, and the task
-/// ends on its own while it holds a tool slot. A write takes its slot before it starts, or is
-/// refused as busy; a read takes one at the deadline, and keeps its call waiting while there
-/// is none.
 fn run_tool_call(
     calls: &CallContext,
     session: &McpSession,
@@ -730,46 +724,28 @@ fn run_tool_call(
 ) -> CallOutcome {
     let writes = permission == PermissionTier::FullAccess
         && tools::find_tool(name).is_some_and(|spec| spec.tier == ToolTier::Controlled);
-    let slot: Arc<Mutex<Option<OwnedSemaphorePermit>>> = Arc::default();
-    if writes {
-        let Ok(permit) = calls.tool_slots.clone().try_acquire_owned() else {
-            return CallOutcome::Busy;
-        };
-        *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(permit);
-    }
-    let task_slot = slot.clone();
+    let deadline = tokio::time::Instant::now() + calls.deadline;
+    let Ok(permit) = calls.tool_slots.clone().try_acquire_owned() else {
+        return CallOutcome::Busy;
+    };
     let mut ctx = calls.ctx.clone();
     ctx.mcp_session = Some(session.clone());
     let tool = name.to_owned();
     #[cfg(test)]
     let read_pause = if writes { Duration::ZERO } else { calls.read_pause };
-    let mut task = calls.runtime.spawn(async move {
-        // Whatever slot this run holds is given back when it ends, after its call has gone.
-        let _slot = task_slot;
+    let task = calls.runtime.spawn(async move {
+        let _slot = permit;
         #[cfg(test)]
         tokio::time::sleep(read_pause).await;
         tools::execute_tool(&ctx, &tool, &arguments, permission, false).await
     });
-    loop {
-        match calls
-            .runtime
-            .block_on(tokio::time::timeout(calls.deadline, &mut task))
-        {
-            Ok(Ok(outcome)) => return CallOutcome::Finished(outcome),
-            Ok(Err(_)) => {
-                return CallOutcome::Finished(Err(ToolExecError::Failed(
-                    "The launcher action stopped unexpectedly.".into(),
-                )))
-            }
-            Err(_) if task.is_finished() => {}
-            Err(_) if writes => return CallOutcome::StillRunning,
-            Err(_) => {
-                if let Ok(permit) = calls.tool_slots.clone().try_acquire_owned() {
-                    *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(permit);
-                    return CallOutcome::TookTooLong;
-                }
-            }
-        }
+    match calls.runtime.block_on(tokio::time::timeout_at(deadline, task)) {
+        Ok(Ok(outcome)) => CallOutcome::Finished(outcome),
+        Ok(Err(_)) => CallOutcome::Finished(Err(ToolExecError::Failed(
+            "The launcher action stopped unexpectedly.".into(),
+        ))),
+        Err(_) if writes => CallOutcome::StillRunning,
+        Err(_) => CallOutcome::TookTooLong,
     }
 }
 

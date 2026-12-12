@@ -4,7 +4,7 @@
 //! and never destructive file/world/account/instance deletions.
 
 use crate::{
-    downloads::DownloadControl,
+    downloads::{AdmissionCheck, DownloadControl, RetrySnapshot},
     processes::GameRegistry,
     server_manager::ServerRegistry,
     storage::LauncherState,
@@ -23,7 +23,7 @@ use std::{
 };
 
 /// Returned when an action that refuses to wait finds the operation lock taken.
-const OPERATION_BUSY: &str = "已有安装或启动准备任务运行，请等待完成";
+pub(crate) const OPERATION_BUSY: &str = "已有安装或启动准备任务运行，请等待完成";
 
 /// Declared from the least access to the most, so tiers compare by how much they allow.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -726,7 +726,7 @@ fn registered_instance(
         .ok_or_else(|| ToolExecError::Failed(format!("Instance '{instance_id}' not found.")))
 }
 
-fn require_app(ctx: &ToolContext) -> Result<&tauri::AppHandle, ToolExecError> {
+pub(crate) fn require_app(ctx: &ToolContext) -> Result<&tauri::AppHandle, ToolExecError> {
     ctx.app
         .as_ref()
         .ok_or_else(|| ToolExecError::Failed("This action requires the running desktop launcher window.".into()))
@@ -752,7 +752,7 @@ fn controlled_refusal(
 /// What a call was admitted under: its caller's permission tier at the time and whether the
 /// call counts as approved.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Admission {
+pub(crate) struct Admission {
     pub(super) permission: PermissionTier,
     pub(super) explicitly_approved: bool,
 }
@@ -762,22 +762,27 @@ pub(super) struct Admission {
 /// tier the call was admitted under (a write let in by Full access is not approved by anyone,
 /// so it does not run under Controlled), and a call that came through MCP also needs its server
 /// to be running with no stop or restart since the call arrived.
-fn recheck_write(
+pub(crate) fn recheck_write(
     ctx: &ToolContext,
     name: &str,
     admitted: Admission,
 ) -> Result<(), ToolExecError> {
-    if ctx
-        .mcp_session
-        .as_ref()
-        .is_some_and(|session| !session.is_current())
+    check_admission(&ctx.state, ctx.mcp_session.as_ref(), name, admitted)
+}
+
+fn check_admission(
+    state: &LauncherState,
+    session: Option<&McpSession>,
+    name: &str,
+    admitted: Admission,
+) -> Result<(), ToolExecError> {
+    if session.is_some_and(|session| !session.is_current())
     {
         return Err(ToolExecError::PermissionDenied(format!(
             "Tool '{name}' was not run because the MCP server it was called through has been stopped or restarted, or its token was rotated."
         )));
     }
-    let live = ctx
-        .state
+    let live = state
         .snapshot()
         .map(|data| PermissionTier::parse(&data.config.assistant_permission))
         .unwrap_or(PermissionTier::ReadOnly);
@@ -790,6 +795,16 @@ fn recheck_write(
         )));
     }
     Ok(())
+}
+
+pub(super) fn queued_admission(ctx: &ToolContext, name: &str, admitted: Admission) -> AdmissionCheck {
+    // The scheduler belongs to the state and may retain a queued task indefinitely.
+    let state = Arc::downgrade(&ctx.state);
+    let session = ctx.mcp_session.clone();
+    let name = name.to_owned();
+    Arc::new(move || state.upgrade().is_some_and(|state| {
+        check_admission(&state, session.as_ref(), &name, admitted).is_ok()
+    }))
 }
 
 /// Remembers that it was woken and passes the wake-up on to the task waiting for it.
@@ -867,10 +882,7 @@ async fn run_waiting_write<T>(
     action.await
 }
 
-/// Runs a write whose launcher action takes the operation lock with `try_lock` and refuses to
-/// wait. The check runs under the lock, and the action takes the lock again in the same poll,
-/// right after it is released; a holder that took it in between makes the action refuse.
-async fn run_try_lock_write<T, F, Fut>(
+pub(super) async fn run_try_lock_write<T, F, Fut>(
     ctx: &ToolContext,
     name: &str,
     admitted: Admission,
@@ -880,134 +892,36 @@ where
     F: FnOnce() -> Fut,
     Fut: Future<Output = Result<T, ToolExecError>>,
 {
-    {
-        let _operation = ctx
-            .state
-            .operation
-            .try_lock()
-            .map_err(|_| ToolExecError::Failed(OPERATION_BUSY.into()))?;
-        recheck_write(ctx, name, admitted)?;
-    }
+    let _operation = ctx
+        .state
+        .operation
+        .try_lock()
+        .map_err(|_| ToolExecError::Failed(OPERATION_BUSY.into()))?;
+    recheck_write(ctx, name, admitted)?;
     action().await
 }
 
-/// The tasks of `kind` and `target` in the download list that are not in `before`.
-fn new_tasks(control: &DownloadControl, before: &HashSet<String>, kind: &str, target: &str) -> Vec<String> {
-    control
-        .list()
-        .into_iter()
-        .filter(|job| !before.contains(&job.id) && job.kind == kind && job.target == target)
-        .map(|job| job.id)
-        .collect()
-}
-
-/// Runs a write whose launcher action reserves a task of `kind` and `target` in the download
-/// list and waits there for its turn (`wait_for_turn`) before it starts. The action is never
-/// dropped, so its task always ends in the list.
-///
-/// While the task waits, a stop or restart of the MCP server the call came through, or a
-/// rotation of its token, cancels it (`McpSession::track_queued`). The write is also checked
-/// again every time the action wakes while its task is queued, and so at the moment its turn
-/// comes: the lock is then already handed to the action, which has not started, so no other
-/// holder can run between the check and the start. A failed check cancels the task, and the
-/// action ends without writing.
-///
-/// When another task of the same kind and target appeared at the same moment, the call cannot
-/// tell which one is its own, so it cannot track or check it. For a call that came through MCP
-/// (which a stop, restart or token rotation must be able to reach), every such task still
-/// waiting is then cancelled, and the call is refused if its own task was among them. A Lumen
-/// call runs on untracked: its permission cannot be lowered while it holds the operation lock.
 pub(super) async fn run_queued_write<T>(
     ctx: &ToolContext,
     name: &str,
     admitted: Admission,
-    kind: &str,
-    target: &str,
     action: impl Future<Output = Result<T, ToolExecError>>,
 ) -> Result<T, ToolExecError> {
     recheck_write(ctx, name, admitted)?;
-    let control = &ctx.state.control;
-    let before: HashSet<String> = control.list().into_iter().map(|job| job.id).collect();
-    let mut action = std::pin::pin!(tokio::task::unconstrained(action));
-    let mut task: Option<String> = None;
-    let mut refused: Option<ToolExecError> = None;
-    let mut unidentified: Option<ToolExecError> = None;
-    // Set once the candidates have been looked at, whether or not one of them was told apart.
-    let mut settled = false;
-    let mut waited = false;
-    let result = std::future::poll_fn(|cx| {
-        if refused.is_none() {
-            if let Some(id) = task.as_deref().filter(|id| is_queued(control, id)) {
-                if let Err(error) = recheck_write(ctx, name, admitted) {
-                    control.cancel(id);
-                    refused = Some(error);
-                }
-            }
+    let task = Arc::new(std::sync::OnceLock::new());
+    let reserved = task.clone();
+    let session = ctx.mcp_session.clone();
+    let notify = move |control: &DownloadControl, id: &str| {
+        let _ = reserved.set(id.to_owned());
+        if let Some(session) = &session {
+            session.track_queued(control, id);
         }
-        let polled = action.as_mut().poll(cx);
-        if polled.is_pending() {
-            if !settled {
-                let candidates = new_tasks(control, &before, kind, target);
-                settled = !candidates.is_empty();
-                match candidates.as_slice() {
-                    [] => {}
-                    [id] => {
-                        task = Some(id.clone());
-                        if is_queued(control, id) {
-                            if let Some(session) = &ctx.mcp_session {
-                                session.track_queued(control, id);
-                            }
-                            // The server may have stopped before the task was tracked.
-                            if let Err(error) = recheck_write(ctx, name, admitted) {
-                                cancel_if_queued(control, id);
-                                refused = Some(error);
-                            }
-                        }
-                    }
-                    several if ctx.mcp_session.is_some() => {
-                        // None of them still waiting means its own task has already started.
-                        let mut cancelled = false;
-                        for id in several {
-                            if is_queued(control, id) {
-                                control.cancel(id);
-                                cancelled = true;
-                            }
-                        }
-                        if cancelled {
-                            unidentified = Some(ToolExecError::PermissionDenied(format!(
-                                "Tool '{name}' was not run because another task of the same kind started at the same moment, so its own task could not be told apart and checked. Try again."
-                            )));
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            waited = task.as_deref().is_some_and(|id| is_queued(control, id));
-        }
-        polled
-    })
-    .await;
-    if let Some(error) = refused {
-        return Err(error);
-    }
-    if let Some(error) = unidentified {
-        // Only a cancellation means its own task was among those cancelled; any other result,
-        // success or a real failure, comes from a task that had already started.
-        return match result {
-            Err(failure) if failure.message().starts_with(crate::downloads::CANCELLED) => Err(error),
-            other => other,
-        };
-    }
-    // Cancelled while it waited, by a stop of the server or from the download list.
-    let cancelled_waiting = waited
-        && result.is_err()
-        && task.as_deref().is_some_and(|id| {
-            control
-                .list()
-                .iter()
-                .any(|job| job.id == id && job.status == "cancelled")
-        });
-    if cancelled_waiting {
+    };
+    let owner = (queued_admission(ctx, name, admitted), Box::new(notify) as _);
+    let result = crate::downloads::RESERVATION_OWNER.scope(owner, action).await;
+    if result.is_err() && task.get().is_some_and(|id| {
+        ctx.state.control.list().iter().any(|job| &job.id == id && job.status == "cancelled")
+    }) {
         recheck_write(ctx, name, admitted)?;
     }
     result
@@ -1051,6 +965,17 @@ fn instance_summary(item: &crate::models::Instance) -> Value {
     })
 }
 
+fn multiplayer_servers(servers: &[crate::servers::ServerEntry]) -> Value {
+    let rows: Vec<_> = servers.iter().map(|server| {
+        if server.hide_address {
+            json!({ "name": server.name, "addressHidden": true })
+        } else {
+            json!(server)
+        }
+    }).collect();
+    json!({ "count": rows.len(), "servers": rows })
+}
+
 /// A loader switch result: the instance as `instance_summary` tells it, and the backup taken.
 pub(super) fn loader_change_summary(change: &crate::instances::InstanceLoaderChange) -> Value {
     let mut value = instance_summary(&change.instance);
@@ -1085,12 +1010,24 @@ pub fn execute_tool<'a>(
 ) -> std::pin::Pin<
     Box<dyn std::future::Future<Output = Result<Value, ToolExecError>> + Send + 'a>,
 > {
+    execute_tool_with_retries(ctx, name, arguments, permission, explicitly_approved, None)
+}
+
+pub(super) fn execute_tool_with_retries<'a>(
+    ctx: &'a ToolContext,
+    name: &'a str,
+    arguments: &'a Value,
+    permission: PermissionTier,
+    explicitly_approved: bool,
+    retries: Option<RetrySnapshot>,
+) -> Pin<Box<dyn Future<Output = Result<Value, ToolExecError>> + Send + 'a>> {
     Box::pin(execute_tool_inner(
         ctx,
         name,
         arguments,
         permission,
         explicitly_approved,
+        retries,
     ))
 }
 
@@ -1100,8 +1037,9 @@ async fn execute_tool_inner(
     arguments: &Value,
     permission: PermissionTier,
     explicitly_approved: bool,
+    retries: Option<RetrySnapshot>,
 ) -> Result<Value, ToolExecError> {
-    match run_tool(ctx, name, arguments, permission, explicitly_approved).await {
+    match run_tool(ctx, name, arguments, permission, explicitly_approved, retries).await {
         Ok(mut value) => {
             redact_strings(&mut value);
             Ok(value)
@@ -1124,6 +1062,7 @@ async fn run_tool(
     arguments: &Value,
     permission: PermissionTier,
     explicitly_approved: bool,
+    retries: Option<RetrySnapshot>,
 ) -> Result<Value, ToolExecError> {
     let spec = find_tool(name)
         .ok_or_else(|| ToolExecError::UnknownTool(format!("Unknown tool '{name}'.")))?;
@@ -1470,7 +1409,7 @@ async fn run_tool(
             .await
             .map_err(|error| ToolExecError::Failed(error.to_string()))?
             .map_err(ToolExecError::Failed)?;
-            Ok(json!({ "count": list.len(), "servers": list }))
+            Ok(multiplayer_servers(&list))
         }
         "list_managed_servers" => {
             let state = ctx.state.clone();
@@ -1540,8 +1479,7 @@ async fn run_tool(
         // ---- Controlled write tools ----
         // Each write calls recheck_write after it is admitted to run and before it changes
         // anything: under the operation lock its launcher action holds (for a queued task, when
-        // its turn comes), or right before the action for those that take the lock with
-        // try_lock, queue retries or use no lock.
+        // its turn comes), or right before the action for those that use no lock.
         "toggle_instance_resource" => {
             let instance_id = require_string(args, "instanceId")?;
             let resource_type = require_string(args, "resourceType")?;
@@ -1691,26 +1629,16 @@ async fn run_tool(
             let instance_id = require_string(args, "instanceId")?;
             let loader = require_string(args, "loader")?;
             let loader_version = optional_string(args, "loaderVersion")?;
-            let updated = run_try_lock_write(ctx, name, admitted, || async {
-                let app = require_app(ctx)?;
-                crate::instances::change_instance_loader_for_state(
-                    app,
-                    &ctx.state,
-                    &instance_id,
-                    &loader,
-                    loader_version,
-                )
-                .await
-                .map_err(ToolExecError::Failed)
-            })
-            .await?;
+            let updated = crate::instances::change_instance_loader_for_state(
+                ctx, admitted, &instance_id, &loader, loader_version,
+            ).await?;
             Ok(loader_change_summary(&updated))
         }
         "install_minecraft_version" => {
             let version_id = require_string(args, "versionId")?;
             let installed = run_try_lock_write(ctx, name, admitted, || async {
                 let app = require_app(ctx)?;
-                crate::commands::install_version_for_state(app, &ctx.state, version_id)
+                crate::commands::install_version_for_state_locked(app, &ctx.state, version_id)
                     .await
                     .map_err(ToolExecError::Failed)
             })
@@ -1727,8 +1655,7 @@ async fn run_tool(
             let resource_type = require_string(args, "resourceType")?;
             let resource_version_id = optional_string(args, "resourceVersionId")?;
             let instance = registered_instance(&ctx.state, &instance_id)?;
-            let target = project_id.clone();
-            let installed = run_queued_write(ctx, name, admitted, "resource", &target, async {
+            let installed = run_queued_write(ctx, name, admitted, async {
                 let app = require_app(ctx)?;
                 crate::resources::install_modrinth_for_state(
                     app,
@@ -1749,19 +1676,7 @@ async fn run_tool(
         "launch_instance" => {
             let instance_id = require_string(args, "instanceId")?;
             let server_address = optional_string(args, "serverAddress")?;
-            // The launch task is reserved for the instance's version.
-            let target = ctx
-                .state
-                .snapshot()
-                .ok()
-                .and_then(|data| {
-                    data.instances
-                        .into_iter()
-                        .find(|item| item.id == instance_id)
-                        .map(|item| item.version_id)
-                })
-                .unwrap_or_default();
-            let launched = run_queued_write(ctx, name, admitted, "launch", &target, async {
+            let launched = run_queued_write(ctx, name, admitted, async {
                 let app = require_app(ctx)?;
                 crate::commands::launch_instance_for_state(
                     app,
@@ -1788,19 +1703,22 @@ async fn run_tool(
         "retry_failed_downloads" => {
             recheck_write(ctx, name, admitted)?;
             let app = require_app(ctx)?.clone();
-            let result = crate::downloads::retry_failed_downloads_for_state(app, &ctx.state)
-                .await
-                .map_err(ToolExecError::Failed)?;
-            // The retries run later, each when its turn comes. The settings cannot change while
-            // they wait, since saving them needs the operation lock; a stop or restart of the
-            // MCP server cancels those still waiting.
-            if let Some(session) = &ctx.mcp_session {
-                for id in &result.ids {
-                    session.track_queued(&ctx.state.control, id);
+            let control = &ctx.state.control;
+            let snapshot = match retries {
+                Some(snapshot) => snapshot,
+                None if ctx.mcp_session.is_some() => control.failed_retry_snapshot().1,
+                None => Vec::new(),
+            };
+            let (queued, skipped) = control.queue_approved_retries(snapshot, queued_admission(ctx, name, admitted));
+            let mut ids = Vec::new();
+            for (id, request) in queued {
+                if let Some(session) = &ctx.mcp_session {
+                    session.track_queued(control, &id);
                 }
+                ids.push(id.clone());
+                crate::downloads::spawn_retry(app.clone(), ctx.state.clone(), id, request);
             }
-            serde_json::to_value(result)
-                .map_err(|error| ToolExecError::Failed(error.to_string()))
+            Ok(json!({ "ids": ids, "skipped": skipped.len(), "skippedIds": skipped }))
         }
         "clear_unfinished_downloads" => {
             recheck_write(ctx, name, admitted)?;
@@ -1829,7 +1747,7 @@ async fn run_tool(
                 .map_err(ToolExecError::Failed)
             })
             .await?;
-            Ok(json!({ "count": servers.len(), "servers": servers }))
+            Ok(multiplayer_servers(&servers))
         }
         "start_managed_server" => {
             let server_id = require_string(args, "serverId")?;

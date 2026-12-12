@@ -116,6 +116,81 @@ fn target<'a>(
     })
 }
 
+/// Check a named NBT compound without letting untrusted nesting consume the call stack.
+pub(crate) fn check_nbt_depth(mut data: &[u8]) -> Option<()> {
+    use fastnbt::Tag;
+    enum Container {
+        Compound,
+        List(Tag, usize),
+    }
+    fn take<const N: usize>(data: &mut &[u8]) -> Option<[u8; N]> {
+        let (head, rest) = data.split_first_chunk::<N>()?;
+        *data = rest;
+        Some(*head)
+    }
+    fn length(data: &mut &[u8]) -> Option<usize> {
+        usize::try_from(i32::from_be_bytes(take(data)?)).ok()
+    }
+    fn skip_string(data: &mut &[u8]) -> Option<()> {
+        let len = usize::from(u16::from_be_bytes(take(data)?));
+        *data = data.get(len..)?;
+        Some(())
+    }
+
+    if Tag::try_from(take::<1>(&mut data)?[0]).ok()? != Tag::Compound {
+        return None;
+    }
+    skip_string(&mut data)?;
+    let mut stack = vec![Container::Compound];
+    while let Some(parent) = stack.last_mut() {
+        let tag = match parent {
+            Container::Compound => {
+                let tag = Tag::try_from(take::<1>(&mut data)?[0]).ok()?;
+                if tag == Tag::End {
+                    stack.pop();
+                    continue;
+                }
+                skip_string(&mut data)?;
+                tag
+            }
+            Container::List(_, 0) => {
+                stack.pop();
+                continue;
+            }
+            Container::List(tag, left) => {
+                *left -= 1;
+                *tag
+            }
+        };
+        let size = match tag {
+            Tag::End => return None,
+            Tag::Byte => 1,
+            Tag::Short => 2,
+            Tag::Int | Tag::Float => 4,
+            Tag::Long | Tag::Double => 8,
+            Tag::ByteArray => length(&mut data)?,
+            Tag::IntArray => length(&mut data)?.checked_mul(4)?,
+            Tag::LongArray => length(&mut data)?.checked_mul(8)?,
+            Tag::String => usize::from(u16::from_be_bytes(take(&mut data)?)),
+            Tag::Compound | Tag::List => {
+                if stack.len() >= 64 {
+                    return None;
+                }
+                let container = if tag == Tag::Compound {
+                    Container::Compound
+                } else {
+                    let item = Tag::try_from(take::<1>(&mut data)?[0]).ok()?;
+                    Container::List(item, length(&mut data)?)
+                };
+                stack.push(container);
+                continue;
+            }
+        };
+        data = data.get(size..)?;
+    }
+    Some(())
+}
+
 fn read_servers(target: &ServerTarget<'_>) -> Result<ServerFile, String> {
     let file = match fs::File::open(&target.path) {
         Ok(file) => file,
@@ -154,6 +229,7 @@ fn read_servers(target: &ServerTarget<'_>) -> Result<ServerFile, String> {
     } else {
         bytes
     };
+    check_nbt_depth(&data).ok_or("servers.dat 格式错误，未覆盖原文件")?;
     Ok(ServerFile {
         root: fastnbt::from_bytes(&data)
             .map_err(|e| format!("servers.dat 格式错误，未覆盖原文件：{e}"))?,
@@ -195,6 +271,9 @@ fn entries(root: &HashMap<String, Nbt>, snapshot: &[u8; 32]) -> Vec<ServerEntry>
 fn write_servers(target: &ServerTarget<'_>, file: &ServerFile) -> Result<[u8; 32], String> {
     let path = &target.path;
     let data = fastnbt::to_bytes(&file.root).map_err(|e| e.to_string())?;
+    if data.len() as u64 > MAX_SERVERS_FILE_BYTES {
+        return Err(if file.gzip { "服务器列表解压过大" } else { "服务器列表文件过大" }.into());
+    }
     let bytes = if file.gzip {
         let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
         encoder.write_all(&data).map_err(|e| e.to_string())?;
@@ -202,6 +281,9 @@ fn write_servers(target: &ServerTarget<'_>, file: &ServerFile) -> Result<[u8; 32
     } else {
         data
     };
+    if bytes.len() as u64 > MAX_SERVERS_FILE_BYTES {
+        return Err("服务器列表文件过大".into());
+    }
     let directory = path.parent().ok_or("目录无效")?;
     fs::create_dir_all(directory).map_err(|e| e.to_string())?;
     if path.exists() {
@@ -610,6 +692,37 @@ mod tests {
         assert_eq!(root, decoded);
     }
 
+    #[test]
+    fn servers_limit_compound_and_list_depth_before_deserializing() {
+        let directory = crate::instances::StagingDirectory::create(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/server-bookmark-tests")
+                .join(uuid::Uuid::new_v4().to_string()),
+        ).unwrap();
+        let target = ServerTarget {
+            path: directory.path().join("servers.dat"), version_id: "A", instance_id: None,
+        };
+        for depth in [64, 65, 4096] {
+            let mut compounds = [10, 0, 0].repeat(depth);
+            compounds.extend(vec![0; depth]);
+            let mut lists = vec![10, 0, 0, 9, 0, 0];
+            lists.extend([9, 0, 0, 0, 1].repeat(depth - 2));
+            lists.extend([0; 6]);
+            for data in [compounds, lists] {
+                let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+                encoder.write_all(&data).unwrap();
+                for bytes in [data, encoder.finish().unwrap()] {
+                    fs::write(&target.path, bytes).unwrap();
+                    let result = read_servers(&target);
+                    if depth == 64 {
+                        result.unwrap();
+                    } else {
+                        assert!(result.err().unwrap().starts_with("servers.dat 格式错误"));
+                    }
+                }
+            }
+        }
+    }
+
     fn fixture_bytes(marker: i8) -> Vec<u8> {
         let row = Nbt::Compound(HashMap::from([
             ("name".into(), Nbt::String("Fixture bookmark".into())),
@@ -637,6 +750,44 @@ mod tests {
         let bytes = fastnbt::to_bytes(&root).unwrap();
         assert_eq!(bytes.len(), size);
         bytes
+    }
+
+    #[test]
+    fn saving_servers_checks_raw_and_gzip_sizes_before_backup() {
+        let directory = crate::instances::StagingDirectory::create(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/server-bookmark-tests")
+                .join(uuid::Uuid::new_v4().to_string()),
+        ).unwrap();
+        let target = ServerTarget {
+            path: directory.path().join("servers.dat"), version_id: "A", instance_id: None,
+        };
+        let full = fixture_with_size(MAX_SERVERS_FILE_BYTES as usize);
+        let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        encoder.write_all(&full).unwrap();
+        for (original, error) in [(full, "服务器列表文件过大"), (encoder.finish().unwrap(), "服务器列表解压过大")] {
+            fs::write(&target.path, &original).unwrap();
+            let entry = ServerInput {
+                name: "New bookmark".into(), address: "new.example.invalid".into(), hide_address: false,
+            };
+            assert_eq!(save_server_inner(&target, entry, None, None).unwrap_err().detail.as_deref(), Some(error));
+            assert!(fs::read(&target.path).unwrap() == original);
+            assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
+        }
+
+        // Incompressible data at the raw limit exceeds the stored limit after gzip framing.
+        let mut file = read_servers(&target).unwrap();
+        let Some(Nbt::ByteArray(padding)) = file.root.get_mut("padding") else { panic!() };
+        let mut seed = 1u32;
+        for byte in padding.iter_mut() {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            *byte = seed as i8;
+        }
+        let before = fs::read(&target.path).unwrap();
+        assert_eq!(write_servers(&target, &file).unwrap_err(), "服务器列表文件过大");
+        assert!(fs::read(&target.path).unwrap() == before);
+        assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
     }
 
     fn assert_servers_file_limit(gzip: bool, expected_error: &str) {

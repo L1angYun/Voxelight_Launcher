@@ -81,6 +81,11 @@ fn request(loader: Option<&str>, enabled_mods: usize) -> u32 {
     }
 }
 
+pub(crate) const MAX_32BIT_HEAP_MB: u32 = 1024;
+/// A 32-bit process on 64-bit Windows can reserve about 1.5 GB in one piece, so a chosen
+/// heap up to that still starts. Only the automatic value stays at the safer limit above.
+pub(crate) const MAX_32BIT_CHOSEN_HEAP_MB: u32 = 1536;
+
 pub(crate) fn auto_heap_mb(
     snapshot: Option<MemorySnapshot>,
     loader: Option<&str>,
@@ -100,8 +105,8 @@ pub(crate) fn auto_heap_mb(
         }
         None => (fallback_mb.clamp(512, 65_536), HeapReason::ManualFallback),
     };
-    if !java_64bit && max_mb > 1024 {
-        max_mb = 1024;
+    if !java_64bit && max_mb > MAX_32BIT_HEAP_MB {
+        max_mb = MAX_32BIT_HEAP_MB;
         if reason != HeapReason::LowAvailable {
             reason = HeapReason::BitnessCap;
         }
@@ -308,7 +313,7 @@ pub(crate) fn validate_changed_heap_arguments(previous: &str, candidate: &str) -
     if previous == candidate {
         return Ok(());
     }
-    let args = shell_words::split(candidate).map_err(|_| "JVM 参数引号不匹配")?;
+    let args = crate::minecraft::custom_jvm_arguments(candidate)?;
     if args.iter().any(|arg| is_memory_argument(arg)) {
         return Err("请使用最小和最大内存设置，不要在自定义 JVM 参数里使用 -Xms 或 -Xmx".into());
     }

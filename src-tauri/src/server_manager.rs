@@ -4,6 +4,7 @@ use crate::{
     errors::{expected, AppResult},
     minecraft,
     storage::{safe_join, validate_id, LauncherState},
+    updates::process::{self, Identity, Liveness},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -11,6 +12,7 @@ use std::{
     collections::{BTreeMap, HashMap, VecDeque},
     fs,
     io::{Read, Seek, Write},
+    net::{IpAddr, Ipv4Addr, SocketAddr},
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -148,8 +150,88 @@ pub struct ServerStateEvent {
     pub pid: Option<u32>,
     pub exit_code: Option<i32>,
 }
+pub(crate) const CONSOLE_TIMEOUT: &str = "服务端控制台写入超时，请尝试强制停止服务端";
+pub(crate) const PROCESS_UNVERIFIED: &str = "无法确认服务端进程状态";
+pub(crate) const SETTINGS_NOT_RESTORED: &str = "无法替换服务端配置，且无法还原 server.properties";
+pub(crate) const SERVER_STILL_RUNNING: &str = "此服务端仍在其他启动器会话中运行，请先停止该进程，PID ";
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ServerRecord {
+    server_id: String,
+    pid: u32,
+    created: u64,
+    bind_address: IpAddr,
+    port: u16,
+}
+
+#[cfg(windows)]
+fn child_created(child: &Child) -> Result<u64, String> {
+    use windows::Win32::{Foundation::{FILETIME, HANDLE}, System::Threading::GetProcessTimes};
+    let handle = child.raw_handle().ok_or("无法获取服务端进程 ID")?;
+    let (mut created, mut exit, mut kernel, mut user) =
+        (FILETIME::default(), FILETIME::default(), FILETIME::default(), FILETIME::default());
+    // Child owns the handle for the duration of this query.
+    unsafe { GetProcessTimes(HANDLE(handle), &mut created, &mut exit, &mut kernel, &mut user) }
+        .map_err(|_| "无法获取服务端进程 ID")?;
+    Ok((u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime))
+}
+
+fn server_records(state: &LauncherState) -> Result<PathBuf, String> {
+    safe_join(&state.data_dir, "server-processes")
+}
+
+fn live_record(records: &Path, id: &str, cleanup: bool) -> Result<Option<ServerRecord>, String> {
+    let path = safe_join(records, &format!("{id}.json"))?;
+    let mut data = Vec::new();
+    match fs::File::open(&path) {
+        Ok(file) => file.take(4097).read_to_end(&mut data).map_err(|_| "无法读取服务端配置")?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err("无法读取服务端配置".into()),
+    };
+    if let Ok(record) = serde_json::from_slice::<ServerRecord>(&data) {
+        if data.len() <= 4096 && record.server_id.eq_ignore_ascii_case(id) && record.pid != 0 && record.created != 0 && record.port != 0 {
+            match process::liveness(Identity { pid: record.pid, created: record.created }) {
+                Liveness::Alive => return Ok(Some(record)),
+                Liveness::Unknown => return Err(PROCESS_UNVERIFIED.into()),
+                Liveness::Stale => {}
+            }
+        }
+    }
+    if cleanup {
+        fs::remove_file(path).map_err(|_| "无法替换服务端配置")?;
+    }
+    Ok(None)
+}
+
+fn check_previous_server(records: &Path, id: &str) -> Result<(), String> {
+    if let Some(record) = live_record(records, id, true)? {
+        return Err(format!("{SERVER_STILL_RUNNING}{}", record.pid));
+    }
+    Ok(())
+}
+
+fn server_binding(settings: &ServerSettings, port: u16) -> SocketAddr {
+    let ip = settings.bind_address.parse().unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
+    SocketAddr::new(ip, port)
+}
+
+fn bindings_overlap(a: SocketAddr, b: SocketAddr) -> bool {
+    a.port() == b.port() && (a.ip().is_unspecified() || b.ip().is_unspecified() || a.ip() == b.ip())
+}
+
+#[derive(Default, PartialEq)]
+enum ExitPhase {
+    #[default]
+    Open,
+    Stopping,
+    Ready,
+}
+
 struct OwnedServer {
     pid: u32,
+    binding: SocketAddr,
+    record: Option<PathBuf>,
     alive: AtomicBool,
     stdin: tokio::sync::Mutex<Option<ChildStdin>>,
     kill: mpsc::Sender<()>,
@@ -161,6 +243,7 @@ pub struct ServerRegistry {
     processes: Mutex<HashMap<String, Arc<OwnedServer>>>,
     logs: Mutex<HashMap<String, VecDeque<ServerLog>>>,
     operation: tokio::sync::Mutex<()>,
+    exit: Mutex<ExitPhase>,
 }
 impl ServerRegistry {
     fn process(&self, id: &str) -> Result<Option<Arc<OwnedServer>>, String> {
@@ -184,6 +267,8 @@ impl ServerRegistry {
         let (kill, _) = mpsc::channel(1);
         let entry = Arc::new(OwnedServer {
             pid: 1,
+            binding: SocketAddr::from(([0, 0, 0, 0], 25565)),
+            record: None,
             alive: AtomicBool::new(true),
             stdin: tokio::sync::Mutex::new(None),
             kill,
@@ -204,6 +289,33 @@ impl ServerRegistry {
             .flatten()
             .is_some_and(|entry| entry.alive.load(Ordering::SeqCst))
     }
+    fn binding_in_use(&self, records: &Path, binding: SocketAddr) -> Result<bool, String> {
+        if self.processes.lock().map_err(|_| "服务端进程锁异常")?.values()
+            .any(|entry| entry.alive.load(Ordering::SeqCst) && bindings_overlap(entry.binding, binding))
+        {
+            return Ok(true);
+        }
+        let files = match fs::read_dir(records) {
+            Ok(files) => files,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(_) => return Err("无法读取服务端列表".into()),
+        };
+        for file in files {
+            let file = file.map_err(|_| "无法读取服务端列表")?;
+            let name = file.file_name();
+            let Some(id) = name.to_str().and_then(|s| s.strip_suffix(".json")) else { continue };
+            if uuid::Uuid::parse_str(id).is_err() || self.running(id) {
+                continue;
+            }
+            if let Ok(Some(record)) = live_record(records, id, false) {
+                if bindings_overlap(SocketAddr::new(record.bind_address, record.port), binding) {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+
     fn require_stopped(&self, id: &str) -> Result<(), String> {
         if self.running(id) {
             Err("请先停止此服务端再修改设置".into())
@@ -263,16 +375,69 @@ impl ServerRegistry {
             let _ = app.emit("launcher://server-log", &event);
         }
     }
+    pub(crate) fn request_exit(&self, prevent: impl FnOnce()) -> bool {
+        let mut phase = self.exit.lock().unwrap_or_else(|error| error.into_inner());
+        match *phase {
+            ExitPhase::Ready => false,
+            ExitPhase::Stopping => {
+                prevent();
+                false
+            }
+            ExitPhase::Open if !self.any_running() => {
+                *phase = ExitPhase::Ready;
+                false
+            }
+            ExitPhase::Open => {
+                *phase = ExitPhase::Stopping;
+                prevent();
+                true
+            }
+        }
+    }
+
+    pub(crate) async fn shutdown(&self, budget: Duration) {
+        let deadline = tokio::time::Instant::now() + budget;
+        let ids = self.processes.lock().unwrap_or_else(|error| error.into_inner())
+            .iter().filter(|(_, entry)| entry.alive.load(Ordering::SeqCst))
+            .map(|(id, _)| id.clone()).collect::<Vec<_>>();
+        let wait = || async {
+            while self.any_running() {
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+        };
+        // Force stop is queued and the child monitor polls every 100 ms.
+        let grace = deadline - Duration::from_millis(500).min(budget);
+        if tokio::time::timeout_at(grace, async {
+            futures_util::future::join_all(ids.iter().map(|id| self.stop(id, false, &None))).await;
+            wait().await;
+        }).await.is_err() {
+            for id in &ids {
+                let _ = self.stop(id, true, &None).await;
+            }
+            let _ = tokio::time::timeout_at(deadline, wait()).await;
+        }
+        *self.exit.lock().unwrap_or_else(|error| error.into_inner()) = ExitPhase::Ready;
+    }
+
     fn spawn_owned(
         self: &Arc<Self>,
         id: String,
         dir: PathBuf,
+        records: &Path,
+        binding: SocketAddr,
         mut command: Command,
         app: Option<AppHandle>,
     ) -> Result<ServerStateEvent, String> {
+        // An exit request must see the child or prevent this spawn, including after a long Java probe.
+        let phase = self.exit.lock().map_err(|_| "服务端进程锁异常")?;
+        if *phase != ExitPhase::Open {
+            return Err("已有服务端操作正在进行".into());
+        }
         if self.running(&id) {
             return Err("此服务端已经运行".into());
         }
+        #[cfg(windows)]
+        fs::create_dir_all(records).map_err(|_| "无法创建服务端配置文件")?;
         command
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
@@ -288,8 +453,26 @@ impl ServerRegistry {
         let stdout = child.stdout.take();
         let stderr = child.stderr.take();
         let (kill, receiver) = mpsc::channel(1);
+        #[cfg(windows)]
+        let record = {
+            let name = format!("{id}.json");
+            let path = safe_join(records, &name)?;
+            let data = ServerRecord {
+                server_id: id.clone(),
+                pid,
+                created: child_created(&child)?,
+                bind_address: binding.ip(),
+                port: binding.port(),
+            };
+            atomic_write(records, &name, &serde_json::to_vec(&data).map_err(|_| "服务端配置编码失败")?)?;
+            Some(path)
+        };
+        #[cfg(not(windows))]
+        let record = None;
         let entry = Arc::new(OwnedServer {
             pid,
+            binding,
+            record,
             alive: AtomicBool::new(true),
             stdin: tokio::sync::Mutex::new(Some(stdin)),
             kill,
@@ -300,6 +483,7 @@ impl ServerRegistry {
             .lock()
             .map_err(|_| "服务端进程锁异常")?
             .insert(id.clone(), entry.clone());
+        drop(phase);
         self.log(
             &id,
             &dir,
@@ -313,8 +497,9 @@ impl ServerRegistry {
             let id = id.clone();
             let dir = dir.clone();
             let app = app.clone();
+            let entry = entry.clone();
             tokio::spawn(async move {
-                registry.pump(stdout, id, dir, "stdout", app).await;
+                registry.pump(stdout, entry, id, dir, "stdout", app).await;
             });
         }
         if let Some(stderr) = stderr {
@@ -322,8 +507,9 @@ impl ServerRegistry {
             let id = id.clone();
             let dir = dir.clone();
             let app = app.clone();
+            let entry = entry.clone();
             tokio::spawn(async move {
-                registry.pump(stderr, id, dir, "stderr", app).await;
+                registry.pump(stderr, entry, id, dir, "stderr", app).await;
             });
         }
         let registry = self.clone();
@@ -343,6 +529,7 @@ impl ServerRegistry {
     async fn pump<R: AsyncRead + Unpin>(
         &self,
         mut read: R,
+        entry: Arc<OwnedServer>,
         id: String,
         dir: PathBuf,
         stream: &str,
@@ -363,7 +550,7 @@ impl ServerRegistry {
                             if truncated {
                                 text.push_str(" …[日志行已截断]");
                             }
-                            self.process_line(&id, &dir, stream, &text, &app);
+                            self.process_line(&entry, &id, &dir, stream, &text, &app);
                             line.clear();
                             truncated = false;
                         } else if line.len() < 16384 {
@@ -380,11 +567,12 @@ impl ServerRegistry {
             }
         }
         if !line.is_empty() {
-            self.process_line(&id, &dir, stream, &String::from_utf8_lossy(&line), &app);
+            self.process_line(&entry, &id, &dir, stream, &String::from_utf8_lossy(&line), &app);
         }
     }
     fn process_line(
         &self,
+        origin: &Arc<OwnedServer>,
         id: &str,
         dir: &Path,
         stream: &str,
@@ -394,7 +582,7 @@ impl ServerRegistry {
         self.log(id, dir, stream, text, app);
         if text.contains("Done (") && text.contains("For help") {
             if let Ok(Some(entry)) = self.process(id) {
-                if entry.alive.load(Ordering::SeqCst) {
+                if Arc::ptr_eq(origin, &entry) && entry.alive.load(Ordering::SeqCst) {
                     if let Ok(mut status) = entry.status.lock() {
                         if *status == "starting" {
                             *status = "running".into();
@@ -433,6 +621,12 @@ impl ServerRegistry {
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         };
+        // Retire the record before a restart can publish another one at this path.
+        if result.is_ok() {
+            if let Some(path) = &entry.record {
+                let _ = fs::remove_file(path);
+            }
+        }
         entry.alive.store(false, Ordering::SeqCst);
         *entry.stdin.lock().await = None;
         let (code, status, message) = match result {
@@ -458,16 +652,20 @@ impl ServerRegistry {
             .process(id)?
             .filter(|entry| entry.alive.load(Ordering::SeqCst))
             .ok_or("此服务端未由当前启动器运行，无法发送命令")?;
-        let mut stdin = entry.stdin.lock().await;
-        let stdin = stdin.as_mut().ok_or("服务端控制台已关闭")?;
-        stdin
-            .write_all(format!("{command}\n").as_bytes())
-            .await
-            .map_err(|_| "无法写入服务端控制台")?;
-        stdin
-            .flush()
-            .await
-            .map_err(|_| "服务端控制台刷新失败".to_owned())
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let mut stdin = entry.stdin.lock().await;
+            let stdin = stdin.as_mut().ok_or("服务端控制台已关闭")?;
+            stdin
+                .write_all(format!("{command}\n").as_bytes())
+                .await
+                .map_err(|_| "无法写入服务端控制台")?;
+            stdin
+                .flush()
+                .await
+                .map_err(|_| "服务端控制台刷新失败".to_owned())
+        })
+        .await
+        .map_err(|_| CONSOLE_TIMEOUT)?
     }
     async fn stop(&self, id: &str, force: bool, app: &Option<AppHandle>) -> Result<(), String> {
         let entry = self
@@ -522,25 +720,63 @@ fn save_definition(dir: &Path, definition: &ServerDefinition) -> Result<(), Stri
         &serde_json::to_vec_pretty(definition).map_err(|_| "服务端配置编码失败")?,
     )
 }
-fn atomic_write(dir: &Path, name: &str, bytes: &[u8]) -> Result<(), String> {
-    let path = safe_join(dir, name)?;
-    let temp = safe_join(dir, &format!(".{}.tmp", uuid::Uuid::new_v4()))?;
-    let result = (|| -> Result<(), String> {
+struct StagedFile {
+    temp: PathBuf,
+    target: PathBuf,
+}
+
+impl StagedFile {
+    fn prepare(dir: &Path, name: &str, bytes: &[u8]) -> Result<Self, String> {
+        let target = safe_join(dir, name)?;
+        let temp = safe_join(dir, &format!(".{}.tmp", uuid::Uuid::new_v4()))?;
         let mut file = fs::OpenOptions::new()
             .write(true)
             .create_new(true)
             .open(&temp)
             .map_err(|_| "无法创建服务端配置文件")?;
+        let staged = Self { temp, target };
         file.write_all(bytes).map_err(|_| "无法写入服务端配置")?;
         file.sync_all().map_err(|_| "无法同步服务端配置")?;
-        drop(file);
-        fs::rename(&temp, path).map_err(|_| "无法替换服务端配置".into())
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(temp);
+        Ok(staged)
     }
-    result
+
+    fn publish(&self) -> Result<(), String> {
+        fs::rename(&self.temp, &self.target).map_err(|_| "无法替换服务端配置".into())
+    }
 }
+
+impl Drop for StagedFile {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.temp);
+    }
+}
+
+fn atomic_write(dir: &Path, name: &str, bytes: &[u8]) -> Result<(), String> {
+    StagedFile::prepare(dir, name, bytes)?.publish()
+}
+
+fn save_settings(dir: &Path, definition: &ServerDefinition) -> Result<(), String> {
+    let previous = existing_properties(dir)?;
+    let updated = update_properties(previous.as_deref().unwrap_or_default(), &definition.settings);
+    let properties = StagedFile::prepare(dir, "server.properties", updated.as_bytes())?;
+    let json = serde_json::to_vec_pretty(definition).map_err(|_| "服务端配置编码失败")?;
+    let config = StagedFile::prepare(dir, "server.json", &json)?;
+    // Rollback must still work if the second rename runs out of disk space.
+    let rollback = previous.map(|text| StagedFile::prepare(dir, "server.properties", text.as_bytes())).transpose()?;
+    properties.publish()?;
+    if let Err(error) = config.publish() {
+        let restored = match rollback {
+            Some(old) => old.publish().is_ok(),
+            None => fs::remove_file(&properties.target).is_ok(),
+        };
+        if !restored {
+            return Err(SETTINGS_NOT_RESTORED.into());
+        }
+        return Err(error);
+    }
+    Ok(())
+}
+
 fn validate_settings(settings: &ServerSettings) -> Result<(), String> {
     if settings.port == 0
         || !(1..=10000).contains(&settings.max_players)
@@ -564,18 +800,37 @@ fn validate_settings(settings: &ServerSettings) -> Result<(), String> {
     }
     Ok(())
 }
-fn properties(dir: &Path) -> Result<String, String> {
-    let path = safe_join(dir, "server.properties")?;
-    match fs::read(&path) {
-        Ok(bytes) => {
-            if bytes.len() > 1024 * 1024 {
-                return Err("server.properties 过大".into());
-            }
-            String::from_utf8(bytes).map_err(|_| "server.properties 不是有效 UTF-8 文本".into())
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
-        Err(_) => Err("无法读取 server.properties".into()),
+const MAX_PROPERTIES_BYTES: u64 = 1024 * 1024;
+
+fn read_property_text(reader: impl Read) -> Result<String, String> {
+    let mut bytes = Vec::new();
+    reader.take(MAX_PROPERTIES_BYTES + 1).read_to_end(&mut bytes)
+        .map_err(|_| "无法读取 server.properties")?;
+    if bytes.len() as u64 > MAX_PROPERTIES_BYTES {
+        return Err("server.properties 过大".into());
     }
+    String::from_utf8(bytes).map_err(|_| "server.properties 不是有效 UTF-8 文本".into())
+}
+
+fn existing_properties(dir: &Path) -> Result<Option<String>, String> {
+    let path = safe_join(dir, "server.properties")?;
+    let file = match fs::File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err("无法读取 server.properties".into()),
+    };
+    let metadata = file.metadata().map_err(|_| "无法读取 server.properties")?;
+    if !metadata.is_file() {
+        return Err("无法读取 server.properties".into());
+    }
+    if metadata.len() > MAX_PROPERTIES_BYTES {
+        return Err("server.properties 过大".into());
+    }
+    read_property_text(file).map(Some)
+}
+
+fn properties(dir: &Path) -> Result<String, String> {
+    Ok(existing_properties(dir)?.unwrap_or_default())
 }
 fn property_pair(line: &str) -> Option<(&str, &str)> {
     let trimmed = line.trim_start();
@@ -635,7 +890,7 @@ fn settings_from_properties(text: &str, base: &ServerSettings) -> Result<ServerS
     macro_rules! number {
         ($key:literal,$field:ident) => {
             if let Some(value) = map.get($key) {
-                result.$field = value
+                result.$field = java_unescape(value)?
                     .parse()
                     .map_err(|_| format!("{} 数字格式无效", $key))?;
             }
@@ -644,7 +899,7 @@ fn settings_from_properties(text: &str, base: &ServerSettings) -> Result<ServerS
     macro_rules! boolean {
         ($key:literal,$field:ident) => {
             if let Some(value) = map.get($key) {
-                result.$field = match *value {
+                result.$field = match java_unescape(value)?.as_str() {
                     "true" => true,
                     "false" => false,
                     _ => return Err(format!("{} 必须是 true 或 false", $key)),
@@ -661,7 +916,7 @@ fn settings_from_properties(text: &str, base: &ServerSettings) -> Result<ServerS
         result.motd = java_unescape(value)?;
     }
     if let Some(value) = map.get("difficulty") {
-        result.difficulty = match value.trim() {
+        result.difficulty = match java_unescape(value)?.trim() {
             "0" => "peaceful",
             "1" => "easy",
             "2" => "normal",
@@ -671,7 +926,7 @@ fn settings_from_properties(text: &str, base: &ServerSettings) -> Result<ServerS
         .into();
     }
     if let Some(value) = map.get("gamemode") {
-        result.gamemode = match value.trim() {
+        result.gamemode = match java_unescape(value)?.trim() {
             "0" => "survival",
             "1" => "creative",
             "2" => "adventure",
@@ -681,7 +936,7 @@ fn settings_from_properties(text: &str, base: &ServerSettings) -> Result<ServerS
         .into();
     }
     if let Some(value) = map.get("server-ip") {
-        result.bind_address = value.trim().into();
+        result.bind_address = java_unescape(value)?.trim().into();
     }
     validate_settings(&result)?;
     Ok(result)
@@ -789,10 +1044,10 @@ fn launch_args_in_dir(
     definition: &ServerDefinition,
     settings: &ServerSettings,
     dir: &Path,
-) -> Result<Vec<String>, String> {
+) -> Result<(Vec<String>, u16), String> {
     if definition.source == ServerSource::Imported {
         if let Some(rel) = definition.args_file.as_deref() {
-            let tokens = import::load_and_validate_args_file(dir, rel)?;
+            let (tokens, port) = import::load_and_validate_args_file(dir, rel)?;
             let mut args = vec![
                 "-Xms512M".into(),
                 format!("-Xmx{}M", settings.max_memory_mb),
@@ -808,10 +1063,10 @@ fn launch_args_in_dir(
             if !tokens.last().is_some_and(|last| last == "nogui") {
                 args.push("nogui".into());
             }
-            return Ok(args);
+            return Ok((args, port.unwrap_or(settings.port)));
         }
     }
-    launch_args(definition, settings)
+    Ok((launch_args(definition, settings)?, settings.port))
 }
 
 fn require_eula(definition: &ServerDefinition, dir: &Path) -> Result<(), String> {
@@ -838,6 +1093,17 @@ fn server_info(
         }
     };
     let process = registry.process(&definition.id)?;
+    let mut previous_pid = None;
+    if process.is_none() {
+        match live_record(&server_records(state)?, &definition.id, false) {
+            Ok(Some(record)) => {
+                previous_pid = Some(record.pid);
+                error = Some(format!("{SERVER_STILL_RUNNING}{}", record.pid));
+            }
+            Ok(None) => {}
+            Err(problem) => error = Some(problem),
+        }
+    }
     let installed = match definition.source {
         ServerSource::Vanilla => definition.jar_sha1.is_some() && safe_join(&dir, "server.jar")?.is_file(),
         ServerSource::Imported => {
@@ -878,7 +1144,7 @@ fn server_info(
         pid: process
             .as_ref()
             .filter(|entry| entry.alive.load(Ordering::SeqCst))
-            .map(|entry| entry.pid),
+            .map(|entry| entry.pid).or(previous_pid),
         exit_code: process
             .as_ref()
             .and_then(|entry| entry.exit_code.lock().ok().and_then(|code| *code)),
@@ -1051,13 +1317,8 @@ pub async fn update_managed_server(
     validate_settings(&settings)?;
     let dir = server_directory(&state, &server_id)?;
     let mut definition = load_definition(&dir)?;
-    atomic_write(
-        &dir,
-        "server.properties",
-        update_properties(&properties(&dir)?, &settings).as_bytes(),
-    )?;
     definition.settings = settings;
-    save_definition(&dir, &definition)?;
+    save_settings(&dir, &definition)?;
     server_info(&state, &registry, definition)
 }
 #[tauri::command]
@@ -1096,29 +1357,20 @@ async fn start_managed_server_inner(
         .map_err(|_| "已有服务端操作正在进行")?;
     registry.require_stopped(&server_id)?;
     let dir = server_directory(state, &server_id)?;
+    let records = server_records(state)?;
+    check_previous_server(&records, &server_id)?;
     let mut definition = load_definition(&dir)?;
     require_eula(&definition, &dir)?;
     let settings = settings_from_properties(&properties(&dir)?, &definition.settings)?;
-    let launch = launch_args_in_dir(&definition, &settings, &dir)?;
+    let (launch, port) = launch_args_in_dir(&definition, &settings, &dir)?;
     if definition.source == ServerSource::Imported
         && definition.args_file.is_none()
         && !safe_join(&dir, server_jar(&definition)?)?.is_file()
     {
         return Err(IMPORTED_JAR_MISSING.into());
     }
-    if registry
-        .processes
-        .lock()
-        .map_err(|_| "服务端进程锁异常")?
-        .iter()
-        .any(|(id, entry)| {
-            id != &server_id
-                && entry.alive.load(Ordering::SeqCst)
-                && server_directory(state, id)
-                    .and_then(|dir| load_definition(&dir))
-                    .is_ok_and(|other| other.settings.port == settings.port)
-        })
-    {
+    let binding = server_binding(&settings, port);
+    if registry.binding_in_use(&records, binding)? {
         return Err("另一个由启动器管理的服务端已使用此端口，请先更换端口".into());
     }
     // The server follows the global game proxy mode, and a TLS
@@ -1148,19 +1400,33 @@ async fn start_managed_server_inner(
         };
         let config = state.snapshot()?.config;
         let runtime = minecraft::select_or_install_java(state, &app, &config, &metadata).await?;
-        Ok::<_, String>(runtime)
+        minecraft::validate_java_heap(&runtime, definition.settings.max_memory_mb)?;
+        let temp = crate::storage::runtime_temp_directory(&dir)?;
+        let mut command = Command::new(crate::storage::to_process_path(Path::new(&runtime.path))?);
+        crate::processes::restrict_java_environment(&mut command);
+        command.arg(format!("-Djava.io.tmpdir={}", crate::storage::process_path_text(&temp)?));
+        command.args(&proxy_args);
+        command.current_dir(crate::storage::to_process_path(&dir)?).args(&launch);
+        Ok(command)
     }
     .await;
-    state
-        .control
-        .finish(&task, prepared.as_ref().err().map(String::as_str));
-    let runtime = prepared?;
-    let temp = crate::storage::runtime_temp_directory(&dir)?;
-    let mut command = Command::new(crate::storage::to_process_path(Path::new(&runtime.path))?);
-    command.arg(format!("-Djava.io.tmpdir={}", crate::storage::process_path_text(&temp)?));
-    command.args(&proxy_args);
-    command.current_dir(crate::storage::to_process_path(&dir)?).args(&launch);
-    registry.spawn_owned(server_id, dir, command, Some(app))
+    finish_server_start(&state.control, &task, prepared, |command| {
+        registry.spawn_owned(server_id, dir, &records, binding, command, Some(app))
+    }).await
+}
+
+async fn finish_server_start(
+    control: &crate::downloads::DownloadControl,
+    task: &str,
+    prepared: Result<Command, String>,
+    spawn: impl FnOnce(Command) -> Result<ServerStateEvent, String>,
+) -> Result<ServerStateEvent, String> {
+    let result = match prepared {
+        Ok(command) => control.start_game(task, || spawn(command)).await,
+        Err(error) => Err(error),
+    };
+    control.finish(task, result.as_ref().err().map(String::as_str));
+    result
 }
 
 pub(crate) async fn start_managed_server_for_state(
@@ -1294,10 +1560,7 @@ fn validate_console_command(command: &str) -> Result<String, String> {
     Ok(command.into())
 }
 fn redact_console(text: &str) -> String {
-    static BEARER: OnceLock<regex::Regex> = OnceLock::new();
-    let pattern=BEARER.get_or_init(||regex::Regex::new(r"(?i)(authorization\s*[:=]\s*(?:bearer\s+)?)[^\s,;]+|(?i)(bearer\s+)[A-Za-z0-9._~+/-]+=*").expect("constant token pattern"));
-    let safe = pattern.replace_all(text, "${1}${2}[已隐藏]");
-    let safe = crate::processes::redact(&safe);
+    let safe = crate::processes::redact(text);
     safe.chars()
         .filter(|c| !c.is_control() || *c == '\t')
         .take(8192)
@@ -1392,11 +1655,15 @@ mod tests {
         value.args_file = Some(rel.into());
         value.software = Some("NeoForge".into());
 
-        let args = launch_args_in_dir(&value, &settings, &root).unwrap();
+        let (args, port) = launch_args_in_dir(&value, &settings, &root).unwrap();
+        assert_eq!(port, settings.port);
         assert_eq!(args[0], "-Xms512M");
         assert_eq!(args[1], "-Xmx2048M");
         assert!(args.contains(&"cpw.mods.bootstraplauncher.BootstrapLauncher".to_string()));
         assert_eq!(args.last().map(String::as_str), Some("nogui"));
+
+        fs::write(&args_path, "cpw.mods.bootstraplauncher.BootstrapLauncher\n--port 25574\n").unwrap();
+        assert_eq!(launch_args_in_dir(&value, &settings, &root).unwrap().1, 25574);
 
         // Long module path (> 16 KiB) spills into launcher-owned @.launcher-args.txt.
         let long_mp = (0..350)
@@ -1405,10 +1672,11 @@ mod tests {
             .join(";");
         fs::write(
             &args_path,
-            format!("-p {long_mp}\ncpw.mods.bootstraplauncher.BootstrapLauncher\n--launchTarget forge_server\n"),
+            format!("-p {long_mp}\ncpw.mods.bootstraplauncher.BootstrapLauncher\n--launchTarget forge_server\n--port=25575\n"),
         )
         .unwrap();
-        let spilled = launch_args_in_dir(&value, &settings, &root).unwrap();
+        let (spilled, port) = launch_args_in_dir(&value, &settings, &root).unwrap();
+        assert_eq!(port, 25575);
         assert_eq!(spilled, ["-Xms512M", "-Xmx2048M", "@.launcher-args.txt", "nogui"]);
         let written = fs::read_to_string(root.join(".launcher-args.txt")).unwrap();
         assert!(written.contains("cpw.mods.bootstraplauncher.BootstrapLauncher"));
@@ -1419,6 +1687,33 @@ mod tests {
         assert_eq!(crate::errors::expected(err).code, "server.importArgsInvalid");
 
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn running_bindings_use_startup_properties_and_respect_wildcards() {
+        let dir = fixture_directory();
+        let registry = ServerRegistry::default();
+        let id = "fixture";
+        let base = ServerSettings::default();
+        let settings = settings_from_properties("server-port=25570\nserver-ip=127.0.0.1", &base).unwrap();
+        registry.fixture_alive(id);
+        {
+            let mut processes = registry.processes.lock().unwrap();
+            let entry = Arc::get_mut(processes.get_mut(id).unwrap()).unwrap();
+            entry.binding = server_binding(&settings, settings.port);
+        }
+        let used = |host: &str, port| {
+            let settings = ServerSettings { bind_address: host.into(), ..Default::default() };
+            registry.binding_in_use(&dir, server_binding(&settings, port)).unwrap()
+        };
+        assert!(!used("", base.port));
+        assert!(!used("192.168.1.10", 25570));
+        for address in ["127.0.0.1", "", "0.0.0.0", "::", "0:0:0:0:0:0:0:0"] {
+            assert!(used(address, 25570), "{address}");
+        }
+        registry.process(id).unwrap().unwrap().alive.store(false, Ordering::SeqCst);
+        assert!(!used("", 25570));
+        cleanup(&dir);
     }
 
     #[test]
@@ -1448,6 +1743,16 @@ mod tests {
             let path = dir.join(name);
             if path.exists() {
                 fs::remove_file(path).unwrap();
+            }
+        }
+        // Windows may keep the last deleted file pending while another handle closes.
+        for _ in 0..20 {
+            match fs::remove_dir(dir) {
+                Ok(()) => return,
+                Err(error) if error.kind() == std::io::ErrorKind::DirectoryNotEmpty => {
+                    std::thread::sleep(Duration::from_millis(25));
+                }
+                Err(error) => panic!("{error}"),
             }
         }
         fs::remove_dir(dir).unwrap();
@@ -1483,6 +1788,50 @@ mod tests {
         cleanup(&dir);
     }
     #[test]
+    fn failed_definition_publish_restores_exact_properties_or_absence() {
+        let dir = fixture_directory();
+        let mut value = definition();
+        value.id = dir.file_name().unwrap().to_str().unwrap().into();
+        value.settings.port = 25570;
+        let json = dir.join("server.json");
+        fs::create_dir(&json).unwrap();
+        let path = dir.join("server.properties");
+        for text in [None, Some(""), Some("# kept\r\nserver-port=25566\r\n")] {
+            if let Some(text) = text {
+                fs::write(&path, text).unwrap();
+            }
+            assert_eq!(save_settings(&dir, &value).unwrap_err(), "无法替换服务端配置");
+            assert_eq!(existing_properties(&dir).unwrap().as_deref(), text);
+            assert_eq!(fs::read_dir(&dir).unwrap().count(), 1 + usize::from(text.is_some()));
+        }
+        fs::remove_dir(json).unwrap();
+        save_settings(&dir, &value).unwrap();
+        assert!(properties(&dir).unwrap().contains("server-port=25570"));
+        assert_eq!(load_definition(&dir).unwrap().settings.port, 25570);
+        cleanup(&dir);
+    }
+
+    #[test]
+    fn properties_bound_growing_reads_and_reject_non_files() {
+        let mut growing = std::io::repeat(b'a').take(2 * MAX_PROPERTIES_BYTES);
+        assert_eq!(read_property_text(&mut growing).unwrap_err(), "server.properties 过大");
+        assert_eq!(growing.limit(), MAX_PROPERTIES_BYTES - 1);
+        let dir = fixture_directory();
+        let path = dir.join("server.properties");
+        assert_eq!(properties(&dir).unwrap(), "");
+        fs::create_dir(&path).unwrap();
+        assert!(properties(&dir).is_err());
+        fs::remove_dir(&path).unwrap();
+        let file = fs::File::create(&path).unwrap();
+        file.set_len(MAX_PROPERTIES_BYTES).unwrap();
+        assert_eq!(properties(&dir).unwrap().len() as u64, MAX_PROPERTIES_BYTES);
+        file.set_len(MAX_PROPERTIES_BYTES + 1).unwrap();
+        assert_eq!(properties(&dir).unwrap_err(), "server.properties 过大");
+        drop(file);
+        cleanup(&dir);
+    }
+
+    #[test]
     fn properties_preserve_unknown_keys_and_roundtrip_unicode_without_duplicate_overrides() {
         let mut settings = ServerSettings::default();
         settings.port = 25570;
@@ -1517,12 +1866,25 @@ mod tests {
             assert!(validate_console_command(command).is_err());
         }
         assert_eq!(
-            validate_console_command(" /whitelist add TestPlayer ").unwrap(),
-            "whitelist add TestPlayer"
+            validate_console_command(" /whitelist add Aurora ").unwrap(),
+            "whitelist add Aurora"
         );
         let safe=redact_console("Authorization: Bearer private-bearer-token accessToken=private-access password=private-password");
         for secret in ["private-bearer-token", "private-access", "private-password"] {
             assert!(!safe.contains(secret));
+        }
+    }
+    #[test]
+    fn console_redacts_entire_authorization_values_for_any_scheme() {
+        for header in ["Authorization", "pRoXy-AuThOriZation"] {
+            for value in [
+                "Basic fixture==", "Bearer fixture", "Negotiate fixture==",
+                "Digest username=\"Aurora\", realm=\"local\", response=\"fixture\"",
+                "Custom fixture extra",
+            ] {
+                let line = format!("INFO {header}: {value}");
+                assert_eq!(redact_console(&line), format!("INFO {header}: [已隐藏]"));
+            }
         }
     }
     #[test]
@@ -1533,6 +1895,42 @@ mod tests {
         assert!(load_definition(&dir).unwrap_err().contains("标识"));
         cleanup(&dir);
     }
+    #[test]
+    fn server_start_honors_pause_cancel_and_reports_real_spawn_errors() {
+        run(async {
+            let control = crate::downloads::DownloadControl::default();
+            let begin = || control.begin("server-start", "1.21.4", "fixture").unwrap();
+            let job = |id: &str| control.list().into_iter().find(|job| job.id == id).unwrap();
+            let task = begin();
+            control.set_paused(&task, true);
+            let pending = finish_server_start(&control, &task, Ok(Command::new("fixture")), |_| {
+                panic!("cancelled task reached spawn")
+            });
+            tokio::pin!(pending);
+            assert!(tokio::time::timeout(Duration::from_millis(50), &mut pending).await.is_err());
+            assert_eq!(job(&task).status, "paused");
+            control.cancel(&task);
+            assert_eq!(pending.await.err().unwrap(), crate::downloads::CANCELLED);
+            assert_eq!(job(&task).status, "cancelled");
+
+            let task = begin();
+            let result = finish_server_start(&control, &task, Ok(Command::new("fixture")), |_| {
+                assert_eq!(job(&task).status, "running");
+                Err("spawn failed".into())
+            }).await;
+            assert_eq!(result.err().as_deref(), Some("spawn failed"));
+            assert_eq!(job(&task).status, "failed");
+            assert_eq!(job(&task).error.as_deref(), Some("spawn failed"));
+
+            let task = begin();
+            let result = finish_server_start(&control, &task, Err("preparation failed".into()), |_| {
+                panic!("failed preparation reached spawn")
+            }).await;
+            assert!(result.is_err());
+            assert_eq!(job(&task).status, "failed");
+        });
+    }
+
     #[test]
     fn stopping_unknown_processes_is_rejected() {
         run(async {
@@ -1550,6 +1948,126 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
+    fn server_records_refuse_only_verified_processes_and_discard_stale_data() {
+        let root = fixture_directory();
+        let state = LauncherState::test_fixture(root.clone(), Default::default(), crate::storage::test_client());
+        let definition = definition();
+        let id = &definition.id;
+        let records = server_records(&state).unwrap();
+        fs::create_dir_all(&records).unwrap();
+        let path = records.join(format!("{id}.json"));
+        let identity = process::current().unwrap();
+        let mut record = ServerRecord {
+            server_id: id.clone(), pid: identity.pid, created: identity.created,
+            bind_address: "127.0.0.1".parse().unwrap(), port: 25570,
+        };
+        fs::write(&path, serde_json::to_vec(&record).unwrap()).unwrap();
+        assert!(check_previous_server(&records, &id.to_ascii_uppercase()).is_err());
+        let error = expected(check_previous_server(&records, id).unwrap_err());
+        assert_eq!(error.code, "server.stillRunning");
+        assert_eq!(error.params["pid"], identity.pid);
+        let registry = ServerRegistry::default();
+        let info = server_info(&state, &registry, definition.clone()).unwrap();
+        assert_eq!(info.pid, Some(identity.pid));
+        assert_eq!(info.status, "error");
+        assert!(info.error.unwrap().contains(&identity.pid.to_string()));
+        assert!(!registry.any_running());
+        assert!(registry.binding_in_use(&records, "0.0.0.0:25570".parse().unwrap()).unwrap());
+        assert!(!registry.binding_in_use(&records, "127.0.0.2:25570".parse().unwrap()).unwrap());
+        record.created += 1;
+        for bytes in [serde_json::to_vec(&record).unwrap(), b"{".to_vec(), vec![0; 4097]] {
+            fs::write(&path, bytes).unwrap();
+            check_previous_server(&records, id).unwrap();
+            assert!(!path.exists());
+        }
+        drop(state);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn exit_stops_servers_once_and_forces_only_the_one_that_does_not_exit() {
+        run(async {
+            let registry = Arc::new(ServerRegistry::default());
+            let dir = fixture_directory();
+            let mut ids = Vec::new();
+            for action in ["exit 0", "Start-Sleep -Seconds 60"] {
+                let id = uuid::Uuid::new_v4().to_string();
+                let mut command = Command::new("powershell.exe");
+                command.args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
+                    &format!("[Console]::WriteLine('READY'); if ([Console]::ReadLine() -eq 'stop') {{ [Console]::WriteLine('SAVED'); {action} }}")]);
+                registry.spawn_owned(id.clone(), dir.clone(), &dir, server_binding(&ServerSettings::default(), 25570), command, None).unwrap();
+                let record = live_record(&dir, &id, false).unwrap().unwrap();
+                assert_eq!(record.pid, registry.process(&id).unwrap().unwrap().pid);
+                assert_eq!(record.port, 25570);
+                ids.push(id);
+            }
+            let logged = |id: &str, text: &str| registry.logs.lock().unwrap()
+                .get(id).is_some_and(|rows| rows.iter().any(|row| row.message.contains(text)));
+            wait_for(|| ids.iter().all(|id| logged(id, "READY"))).await;
+            let mut prevented = 0;
+            assert!(registry.request_exit(|| prevented += 1));
+            assert!(!registry.request_exit(|| prevented += 1));
+            assert_eq!(prevented, 2);
+            let started = std::time::Instant::now();
+            registry.shutdown(Duration::from_secs(2)).await;
+            assert!(started.elapsed() < Duration::from_secs(3));
+            assert!(!registry.any_running());
+            assert!(!registry.request_exit(|| panic!("final exit must proceed")));
+            wait_for(|| ids.iter().all(|id| logged(id, "服务端已退出"))).await;
+            for id in &ids {
+                assert!(logged(id, "SAVED"));
+                assert!(!dir.join(format!("{id}.json")).exists());
+            }
+            let code = |id: &str| *registry.process(id).unwrap().unwrap().exit_code.lock().unwrap();
+            assert_eq!(code(&ids[0]), Some(0));
+            assert_ne!(code(&ids[1]), Some(0));
+            cleanup(&dir);
+        });
+    }
+
+    #[test]
+    fn old_output_is_logged_without_marking_a_replacement_ready() {
+        run(async {
+            let dir = fixture_directory();
+            let registry = ServerRegistry::default();
+            let id = "fixture";
+            registry.fixture_alive(id);
+            let previous = registry.process(id).unwrap().unwrap();
+            previous.alive.store(false, Ordering::SeqCst);
+            registry.fixture_alive(id);
+            let current = registry.process(id).unwrap().unwrap();
+            *current.status.lock().unwrap() = "starting".into();
+            let line = "Done (fixture)! For help";
+            registry.pump(line.as_bytes(), previous, id.into(), dir.clone(), "stderr", None).await;
+            assert_eq!(registry.logs.lock().unwrap()[id].back().unwrap().message, line);
+            assert_eq!(*current.status.lock().unwrap(), "starting");
+            registry.pump(line.as_bytes(), current.clone(), id.into(), dir.clone(), "stdout", None).await;
+            assert_eq!(*current.status.lock().unwrap(), "running");
+            cleanup(&dir);
+        });
+    }
+
+    #[test]
+    fn blocked_console_times_out_and_force_stop_bypasses_stdin() {
+        run(async {
+            let registry = ServerRegistry::default();
+            let id = "fixture";
+            registry.fixture_alive(id);
+            let mut entry = registry.processes.lock().unwrap().remove(id).unwrap();
+            let (kill, mut requests) = mpsc::channel(1);
+            Arc::get_mut(&mut entry).unwrap().kill = kill;
+            registry.processes.lock().unwrap().insert(id.into(), entry.clone());
+            let _locked = entry.stdin.lock().await;
+            let result = tokio::time::timeout(Duration::from_secs(7), registry.stop(id, false, &None)).await;
+            assert!(result.unwrap().unwrap_err().contains("超时"));
+            tokio::time::timeout(Duration::from_secs(1), registry.stop(id, true, &None)).await.unwrap().unwrap();
+            assert_eq!(requests.try_recv(), Ok(()));
+        });
+    }
+
+    #[cfg(windows)]
+    #[test]
     fn owned_fixture_process_supports_console_and_graceful_stop_without_accepting_eula() {
         run(async {
             let dir = fixture_directory();
@@ -1558,7 +2076,7 @@ mod tests {
             let mut command = Command::new("powershell.exe");
             command.args(["-NoLogo","-NoProfile","-NonInteractive","-Command",r#"[Console]::WriteLine('Done (fixture)! For help'); while (($line = [Console]::ReadLine()) -ne $null) { if ($line -eq 'stop') { [Console]::WriteLine('SAVED_AND_STOPPED'); break }; [Console]::WriteLine('RECEIVED:' + $line) }"#]);
             registry
-                .spawn_owned(id.clone(), dir.clone(), command, None)
+                .spawn_owned(id.clone(), dir.clone(), &dir, server_binding(&ServerSettings::default(), 25565), command, None)
                 .unwrap();
             wait_for(|| {
                 registry
@@ -1622,7 +2140,7 @@ mod tests {
                 "[Console]::WriteLine('FIXTURE_READY'); Start-Sleep -Seconds 60",
             ]);
             registry
-                .spawn_owned(id.clone(), dir.clone(), command, None)
+                .spawn_owned(id.clone(), dir.clone(), &dir, server_binding(&ServerSettings::default(), 25565), command, None)
                 .unwrap();
             wait_for(|| {
                 registry.logs.lock().unwrap().get(&id).is_some_and(|logs| {

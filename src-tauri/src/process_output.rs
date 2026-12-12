@@ -8,7 +8,7 @@ use tokio::io::{AsyncBufRead, AsyncBufReadExt};
 
 #[cfg(any(windows, test))]
 #[path = "scratch_owner.rs"]
-mod scratch_owner;
+pub(crate) mod scratch_owner;
 
 #[cfg(windows)]
 pub(crate) fn sweep_stale_scratch(data: &crate::models::Persisted) {
@@ -121,6 +121,27 @@ fn append_limited(directory: &Path, record: &[u8], shard_limit: u64) -> io::Resu
         .write_all(record)
 }
 
+#[cfg(windows)]
+fn encode_args(content: &str, code_page: u32) -> Option<Vec<u8>> {
+    use windows::core::{BOOL, PCSTR};
+    use windows::Win32::Globalization::{WideCharToMultiByte, CP_UTF8, WC_NO_BEST_FIT_CHARS};
+    if code_page == CP_UTF8 || content.is_empty() {
+        return Some(content.as_bytes().to_vec());
+    }
+    let wide: Vec<u16> = content.encode_utf16().collect();
+    let mut replaced = BOOL::default();
+    // Java reads raw ANSI bytes. A best-fit conversion can silently change a path.
+    let mut convert = |output: Option<&mut [u8]>| unsafe {
+        WideCharToMultiByte(code_page, WC_NO_BEST_FIT_CHARS, &wide, output, PCSTR::null(), Some(&mut replaced))
+    };
+    let count = convert(None);
+    if count <= 0 {
+        return None;
+    }
+    let mut bytes = vec![0; count as usize];
+    (convert(Some(&mut bytes)) == count && !replaced.as_bool()).then_some(bytes)
+}
+
 pub(crate) struct LaunchScratch {
     dir: crate::instances::StagingDirectory,
     in_use: bool,
@@ -146,15 +167,21 @@ impl LaunchScratch {
         Ok(path)
     }
 
-    pub(crate) fn write_args(&self, content: &str) -> Result<std::path::PathBuf, String> {
+    pub(crate) fn write_args(&self, content: &str) -> Result<Option<std::path::PathBuf>, String> {
+        #[cfg(windows)]
+        let Some(bytes) = encode_args(content, unsafe { windows::Win32::Globalization::GetACP() }) else {
+            return Ok(None);
+        };
+        #[cfg(not(windows))]
+        let bytes = content.as_bytes();
         let path = crate::storage::safe_join(self.dir.path(), "launcher.args")?;
         OpenOptions::new()
             .create_new(true)
             .write(true)
             .open(&path)
-            .and_then(|mut file: File| file.write_all(content.as_bytes()))
+            .and_then(|mut file: File| file.write_all(&bytes))
             .map_err(|error| format!("写入 Java 参数文件失败：{error}"))?;
-        Ok(path)
+        Ok(Some(path))
     }
 
     #[cfg(windows)]
@@ -193,6 +220,17 @@ mod tests {
         path
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn java_argfile_uses_ansi_or_falls_back_without_replacement() {
+        let path = r"versions\游戏\game.jar";
+        assert_eq!(encode_args(path, 936).unwrap(), b"versions\\\xd3\xce\xcf\xb7\\game.jar");
+        assert_eq!(encode_args(path, 1252), None);
+        assert_eq!(encode_args("über", 1252).unwrap(), b"\xfcber");
+        assert_eq!(encode_args("Ａ", 1252), None);
+        assert_eq!(encode_args(path, 65001).unwrap(), path.as_bytes());
+    }
+
     #[test]
     fn m07_log_rotates_only_owned_shards_and_keeps_the_latest_record() {
         let path = test_directory();
@@ -221,7 +259,7 @@ mod tests {
         fs::write(base.join("other-run"), "untouched").unwrap();
         let (args, temp, natives) = {
             let scratch = LaunchScratch::create(&path).unwrap();
-            let args = scratch.write_args("harmless JVM metadata").unwrap();
+            let args = scratch.write_args("harmless JVM metadata").unwrap().unwrap();
             let temp = scratch.java_temp().unwrap();
             let natives = scratch.natives().unwrap();
             fs::create_dir(&natives).unwrap();
@@ -241,14 +279,14 @@ mod tests {
         let path = test_directory();
         let run_path = {
             let mut scratch = LaunchScratch::create(&path).unwrap();
-            let args = scratch.write_args("launcher-owned JVM arguments").unwrap();
+            let args = scratch.write_args("launcher-owned JVM arguments").unwrap().unwrap();
             scratch.started();
             args
         };
         assert!(run_path.is_file());
         let finished_path = {
             let mut scratch = LaunchScratch::create(&path).unwrap();
-            let args = scratch.write_args("launcher-owned JVM arguments").unwrap();
+            let args = scratch.write_args("launcher-owned JVM arguments").unwrap().unwrap();
             scratch.started();
             scratch.finished();
             args
