@@ -1007,6 +1007,35 @@ describe("Lattice cursor halo", () => {
     expect(context.fillStyle).toBe("#2a7de1");
   });
 
+  it("leaves a control that moved away because the card around it grew", () => {
+    const observed = new Map<Element, () => void>();
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(private readonly callback: () => void) {}
+      observe(element: Element) { observed.set(element, this.callback); }
+      unobserve(element: Element) { observed.delete(element); }
+      disconnect() { observed.clear(); }
+    });
+    const card = document.createElement("div"), button = document.createElement("button");
+    box(button, 200, 200, 120, 40);
+    card.append(button);
+    document.body.append(card);
+    Object.defineProperty(document, "elementFromPoint", { configurable: true, value: vi.fn(() => card) });
+    try {
+      halo = mountCursorHalo(document.body);
+      pointer(button, 240, 220);
+      settle();
+      expect(document.querySelector("canvas")!.getAttribute("data-halo-state")).toBe("target");
+      // The button keeps its size; only its card is taller.
+      box(button, 200, 320, 120, 40);
+      observed.get(card)?.();
+      settle(2000);
+      expect(document.querySelector("canvas")!.getAttribute("data-halo-state")).toBe("pointer");
+    } finally {
+      Reflect.deleteProperty(document, "elementFromPoint");
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("re-resolves the pointer target via elementFromPoint on scroll", () => {
     const button = document.createElement("button");
     box(button, 200, 200, 120, 40);

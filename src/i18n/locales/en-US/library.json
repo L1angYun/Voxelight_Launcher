@@ -464,7 +464,7 @@
                       "accountMissing":  "Select a player",
                       "javaAuto":  "Auto-managed",
                       "javaCustom":  "Custom executable",
-                      "javaUnset":  "Path required",
+                      "javaUnset":  "Installed Java only",
                       "memoryAuto":  "Auto"
                   },
     "summary_one":  "{{folder}}: {{count}} instance, {{running}} running",

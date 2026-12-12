@@ -464,7 +464,7 @@
                       "accountMissing":  "Selecciona jugador",
                       "javaAuto":  "Gestión automática",
                       "javaCustom":  "Ruta personalizada",
-                      "javaUnset":  "Ruta requerida",
+                      "javaUnset":  "Solo Java instalado",
                       "memoryAuto":  "Automático"
                   },
     "summary_one":  "{{folder}}: {{count}} instancia, {{running}} en ejecución",

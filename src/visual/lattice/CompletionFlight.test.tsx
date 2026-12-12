@@ -74,13 +74,13 @@ describe("CompletionFlight", () => {
     ]);
     expect(
       detectNewlyCompleted(prev, [
-        { id: "a", status: "completed" },
-        { id: "b", status: "completed" },
-        { id: "c", status: "completed" },
-        { id: "d", status: "completed" },
-        { id: "e", status: "completed" },
-        { id: "f", status: "failed" },
-        { id: "g", status: "cancelled" },
+        { id: "a", kind: "install", status: "completed" },
+        { id: "b", kind: "install", status: "completed" },
+        { id: "c", kind: "install", status: "completed" },
+        { id: "d", kind: "install", status: "completed" },
+        { id: "e", kind: "install", status: "completed" },
+        { id: "f", kind: "install", status: "failed" },
+        { id: "g", kind: "install", status: "cancelled" },
       ]),
     ).toEqual(["a", "b"]);
   });
@@ -101,10 +101,10 @@ describe("CompletionFlight", () => {
     }
 
     const initialItems = [
-      { id: "t1", status: "running" },
-      { id: "t2", status: "running" },
-      { id: "t3", status: "queued" },
-      { id: "t4", status: "running" },
+      { id: "t1", kind: "install", status: "running" },
+      { id: "t2", kind: "install", status: "running" },
+      { id: "t3", kind: "install", status: "queued" },
+      { id: "t4", kind: "install", status: "running" },
     ];
     await act(async () => {
       root.render(createElement(CompletionFlight, { items: initialItems, enabled: true, onArrive }));
@@ -159,7 +159,7 @@ describe("CompletionFlight", () => {
     fixture.append(row);
 
     await act(async () => {
-      root.render(createElement(CompletionFlight, { items: [{ id: "t1", status: "running" }], enabled: true }));
+      root.render(createElement(CompletionFlight, { items: [{ id: "t1", kind: "install", status: "running" }], enabled: true }));
     });
     expect(targetSpy).toHaveBeenCalledTimes(0);
     rowSpy.mockClear();
@@ -167,7 +167,7 @@ describe("CompletionFlight", () => {
     // Re-render with same active task IDs (simulating frequent byte progress updates).
     for (let i = 0; i < 5; i++) {
       await act(async () => {
-        root.render(createElement(CompletionFlight, { items: [{ id: "t1", status: "running" }], enabled: true }));
+        root.render(createElement(CompletionFlight, { items: [{ id: "t1", kind: "install", status: "running" }], enabled: true }));
       });
     }
     expect(rowSpy).not.toHaveBeenCalled();
@@ -175,7 +175,7 @@ describe("CompletionFlight", () => {
 
     // Completion reads target center exactly once.
     await act(async () => {
-      root.render(createElement(CompletionFlight, { items: [{ id: "t1", status: "completed" }], enabled: true }));
+      root.render(createElement(CompletionFlight, { items: [{ id: "t1", kind: "install", status: "completed" }], enabled: true }));
     });
     expect(targetSpy).toHaveBeenCalledTimes(1);
     expect(rowSpy).toHaveBeenCalledTimes(1);
@@ -192,8 +192,8 @@ describe("CompletionFlight", () => {
     mockRect(target, 320, 19, 92, 44);
     fixture.append(indicator, target);
     const items = [
-      { id: "success", status: "queued" }, { id: "failure", status: "running" },
-      { id: "cancel", status: "running" }, { id: "history", status: "completed" },
+      { id: "success", kind: "install", status: "queued" }, { id: "failure", kind: "install", status: "running" },
+      { id: "cancel", kind: "install", status: "running" }, { id: "history", kind: "install", status: "completed" },
     ];
     const render = (snapshot: typeof items) => act(async () => {
       root.render(<CompletionFlight items={snapshot} fallbackOriginSelector='[data-layer="downloads"]' onArrive={onArrive} />);
@@ -223,7 +223,7 @@ describe("CompletionFlight", () => {
     await act(async () => {
       root.render(
         createElement(CompletionFlight, {
-          items: [{ id: "t1", status: "running" }],
+          items: [{ id: "t1", kind: "install", status: "running" }],
           enabled: false,
         }),
       );
@@ -231,7 +231,7 @@ describe("CompletionFlight", () => {
     await act(async () => {
       root.render(
         createElement(CompletionFlight, {
-          items: [{ id: "t1", status: "completed" }],
+          items: [{ id: "t1", kind: "install", status: "completed" }],
           enabled: false,
         }),
       );

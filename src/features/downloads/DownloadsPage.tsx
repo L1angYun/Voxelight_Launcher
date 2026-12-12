@@ -32,7 +32,7 @@ import {
   type DownloadTask,
   type DownloadTasksModel,
 } from "./useDownloadTasks";
-import { taskFailure } from "./taskText";
+import { downloadErrorText, taskFailure } from "./taskText";
 import "./downloads.css";
 
 type HistoryFilter = "all" | "failed" | "completed";
@@ -74,14 +74,7 @@ export function DownloadsPage({ model, onNavigate, onFlightArrive }: {
     return Number.isFinite(rate) && rate > 0 ? sum + rate : sum;
   }, 0);
   const busy = loading || busyTaskId !== null || bulkBusy;
-  const errorKey = error
-    ? [`downloads:errors.${error.code}`, `shell:errors.${error.code}`].find((key) => i18n.exists(key))
-    : undefined;
-  const errorText = error
-    ? errorKey
-      ? t(errorKey, error.params)
-      : t("downloads:queueError")
-    : "";
+  const errorText = error ? downloadErrorText(error, t, t("downloads:queueError")) : "";
   const summary = t("downloads:summary", { active: active.length, attention: attention.length });
 
   useEffect(() => {

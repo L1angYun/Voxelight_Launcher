@@ -22,7 +22,7 @@ const INSTANCE_ISSUES = [
   "loaderDamaged",
   "metadataInvalid",
 ] as const;
-const GAME_FOLDER_REASONS = ["invalidPath", "openFailed"] as const;
+const GAME_FOLDER_REASONS = ["driveMissing", "invalidPath", "openFailed"] as const;
 
 function oneOf<T extends string>(choices: readonly T[], value: unknown): value is T {
   return typeof value === "string" && (choices as readonly string[]).includes(value);

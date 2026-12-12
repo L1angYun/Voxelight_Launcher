@@ -210,10 +210,9 @@ export function mountCursorHalo(container: HTMLElement): CursorHalo | null {
   let ink = "#ece7da";
   let indicator = DEFAULT_ACCENT;
   let overturePlaying = false;
-  const targetResize = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => {
-    measureTarget();
-    schedule();
-  });
+  // Watches the target and every box around it: a control that keeps its size
+  // still moves when the card it sits in grows.
+  const targetResize = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => relocated());
 
   function setState(state: string) {
     if (canvas.dataset.haloState !== state) canvas.dataset.haloState = state;
@@ -419,7 +418,7 @@ export function mountCursorHalo(container: HTMLElement): CursorHalo | null {
 
   function setTarget(next: HTMLElement | null) {
     if (target === next) { syncOwnedFrameVisibility(); return; }
-    if (target) targetResize?.unobserve(target);
+    targetResize?.disconnect();
     releaseOwnership();
     target = next;
     bounds = null;
@@ -429,7 +428,7 @@ export function mountCursorHalo(container: HTMLElement): CursorHalo | null {
       changeCount(CURSOR_HALO_POINT_COUNT);
       return;
     }
-    targetResize?.observe(next);
+    for (let element: Element | null = next; element; element = element.parentElement) targetResize?.observe(element);
     const outline = frameOf(next);
     signature = outline?.dataset.signature;
     const style = getComputedStyle(next);
@@ -708,7 +707,9 @@ export function mountCursorHalo(container: HTMLElement): CursorHalo | null {
     measureTarget();
     schedule();
   }
-  const scrolled = () => {
+  /** The target may have moved under a resting pointer: measure it again and
+      see what the pointer is on now. */
+  const relocated = () => {
     if (!allowed()) return;
     measureTarget();
     if (inside && !keyboardElement && typeof document.elementFromPoint === "function") {
@@ -734,7 +735,7 @@ export function mountCursorHalo(container: HTMLElement): CursorHalo | null {
     document.addEventListener(event, callback);
   window.addEventListener("blur", clear);
   window.addEventListener("resize", fit);
-  document.addEventListener("scroll", scrolled, true);
+  document.addEventListener("scroll", relocated, true);
   const queries = [fine, reduced, contrast, forced];
   queries.forEach((query) => query.addEventListener?.("change", policyChanged));
   let cancelThemeSync: (() => void) | null = null;
@@ -790,7 +791,7 @@ export function mountCursorHalo(container: HTMLElement): CursorHalo | null {
       );
       window.removeEventListener("blur", clear);
       window.removeEventListener("resize", fit);
-      document.removeEventListener("scroll", scrolled, true);
+      document.removeEventListener("scroll", relocated, true);
       canvas.remove();
     },
   };

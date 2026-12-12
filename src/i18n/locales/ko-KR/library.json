@@ -461,7 +461,7 @@
                       "accountMissing":  "플레이어 선택 필요",
                       "javaAuto":  "자동 관리",
                       "javaCustom":  "사용자 지정 경로",
-                      "javaUnset":  "경로 필요",
+                      "javaUnset":  "설치된 Java만 사용",
                       "memoryAuto":  "자동"
                   },
     "summary":  "{{folder}}: 인스턴스 {{count}}개, 실행 중 {{running}}개",

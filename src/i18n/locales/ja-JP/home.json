@@ -51,6 +51,7 @@
   "defaultPreview": "デフォルトキャラクターのプレビュー",
   "accountPreview": "{{username}} のキャラクタープレビュー",
   "previewLoading": "アカウントの外観を読み込み中…",
+  "defaultPreviewLoading": "デフォルトキャラクターを読み込み中…",
   "previewUnavailable": "アカウントの外観を利用できません",
   "defaultPreviewUnavailable": "デフォルトのプレビューを利用できません",
   "defaultPreviewEmpty": "デフォルトキャラクターのプレビューがありません",

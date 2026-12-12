@@ -181,6 +181,28 @@ test("Ctrl+J and task actions use the task layer and keep the current route", as
   await expect(page.locator(".vx-downloads-page h1")).toBeFocused();
 });
 
+test("the task layer's titles line up with their actions and sit close to their rows", async ({ page }) => {
+  await installLauncherFixture(page, { language: "zh-CN" });
+  await seedTasks(page, [task("First", "running"), task("Broken", "failed", { error: "x", retryable: true }), task("Ready", "completed")]);
+  await boot(page);
+  await page.keyboard.press("Control+j");
+  const popup = page.locator(".vx-queue-popup:popover-open");
+  await expect(popup.locator(".vx-overlay-motion")).toHaveCSS("transform", /^(?:none|matrix\(1, 0, 0, 1, 0, 0\))$/);
+  const layout = await popup.evaluate(element => {
+    const box = (target: Element) => target.getBoundingClientRect();
+    const middle = (target: Element) => box(target).y + box(target).height / 2;
+    const header = element.querySelector(".vx-queue-popup__header")!;
+    return {
+      header: middle(header.querySelector(".vx-section-heading__title")!) - middle(header.querySelector("button")!),
+      gaps: [...element.querySelectorAll(".vx-queue-popup__body .vx-section-heading")].map(heading =>
+        box(heading.nextElementSibling!).y - box(heading.querySelector(".vx-section-heading__title")!).bottom),
+    };
+  });
+  expect(Math.abs(layout.header)).toBeLessThanOrEqual(1);
+  expect(layout.gaps).toHaveLength(3);
+  for (const gap of layout.gaps) expect(gap).toBeLessThanOrEqual(8);
+});
+
 for (const effects of ["full", "lite"] as const) {
   test(`off-page completion in ${effects} shows the right ceremony`, async ({ page }) => {
     await installLauncherFixture(page, { language: "en-US", effects });

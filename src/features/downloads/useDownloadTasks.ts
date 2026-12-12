@@ -16,6 +16,8 @@ export interface DownloadTask {
   bytesTotal: number;
   message: string;
   error?: string | null;
+  /** The error as a code and its parameters, where the backend knows one. */
+  cause?: { code: string; params: Record<string, unknown>; detail?: string };
   createdAt: string;
   updatedAt: string;
   /** Computed by the backend: the task ended and it knows how to run it again. */

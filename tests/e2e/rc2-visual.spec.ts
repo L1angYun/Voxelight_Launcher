@@ -121,6 +121,33 @@ test("the tour's theme switch stays on one line", async ({ page }) => {
   expect(new Set(tops).size).toBe(1);
 });
 
+for (const theme of ["light", "dark"] as const) test(`the setup uses the app's own controls and holds still (${theme})`, async ({ page }) => {
+  await open(page, { theme, tourCompleted: false }, { width: 1440, height: 930 });
+  const card = page.locator(".vx-tour__card");
+  // A drop-down and a segmented switch side by side: one height, one edge.
+  const look = await card.evaluate((element) => {
+    const select = element.querySelector(".vx-select__surface")!, group = element.querySelector(".vx-segmented")!;
+    const back = element.querySelector(".vx-tour__actions button")!;
+    return { heights: [select, group].map((item) => item.getBoundingClientRect().height), select: getComputedStyle(select).borderTopColor,
+      group: getComputedStyle(group).boxShadow, back: getComputedStyle(back).borderTopColor };
+  });
+  expect(look.heights[0]).toBeCloseTo(look.heights[1], 1);
+  expect(look.group).toContain(look.select);
+  expect(look.back).toBe("rgba(0, 0, 0, 0)");
+  const next = card.locator(".vx-tour__actions button").last();
+  // The card's own entrance has to end before its place means anything.
+  await expect(card).toHaveCSS("transform", "none");
+  const first = (await card.boundingBox())!, button = (await next.boundingBox())!;
+  for (let step = 2; step <= 5; step += 1) {
+    await next.click();
+    await expect(card).toHaveAttribute("data-tour-step", String(step));
+    expect(await card.boundingBox()).toEqual(first);
+    const now = (await next.boundingBox())!;
+    expect([now.y, now.x + now.width]).toEqual([button.y, button.x + button.width]);
+    expect(await card.locator(".vx-tour__scroll").evaluate((item) => item.scrollHeight - item.clientHeight)).toBeLessThanOrEqual(0);
+  }
+});
+
 test("leaving the setup frames nothing and gives the keyboard back at once", async ({ page }) => {
   await open(page, { theme: "dark", tourCompleted: false }, { width: 1440, height: 930 });
   await expect(page.locator(".vx-tour__heading")).toBeFocused();
@@ -133,4 +160,31 @@ test("leaving the setup frames nothing and gives the keyboard back at once", asy
   const main = page.locator("main");
   await expect(main).toBeFocused();
   expect(await main.evaluate((item) => getComputedStyle(item).outlineStyle)).toBe("none");
+});
+
+test("two-line selects, side rails and the launch checks leave room for their text", async ({ page }) => {
+  await open(page, { language: "zh-CN", instanceCount: 2 }, { width: 1440, height: 930 });
+  await go(page, "discover");
+  const select = page.locator(".vx-discover-target .vx-select__surface");
+  await expect(select.locator(".vx-select__metadata")).toBeVisible();
+  const room = await select.evaluate((element) => {
+    const outer = element.getBoundingClientRect(), text = element.querySelector(".vx-select__text")!.getBoundingClientRect();
+    return { top: text.top - outer.top, bottom: outer.bottom - text.bottom };
+  });
+  expect(room.top).toBeGreaterThanOrEqual(3);
+  expect(Math.abs(room.top - room.bottom)).toBeLessThanOrEqual(1);
+  // In the default window the filters fit without a scrollbar.
+  const rail = await page.locator(".vx-discover-rail").evaluate((element) => [element.scrollHeight, element.clientHeight]);
+  expect(rail[0]).toBeLessThanOrEqual(rail[1]);
+
+  await go(page, "multiplayer");
+  const inset = await page.locator(".vx-lan-heading .vx-section-heading__title").evaluate((element) =>
+    element.getBoundingClientRect().x - element.closest(".vx-rail, .vx-server-inventory")!.getBoundingClientRect().x);
+  expect(inset).toBeGreaterThanOrEqual(16);
+
+  await go(page, "library");
+  await page.locator(".vx-instance-card__select").first().click();
+  const labels = page.locator(".vx-detail-drawer .vx-preflight__label");
+  await expect(labels).toHaveCount(4);
+  for (const height of await labels.evaluateAll((items) => items.map((item) => item.getBoundingClientRect().height))) expect(height).toBeLessThanOrEqual(22);
 });

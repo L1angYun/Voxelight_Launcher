@@ -14,7 +14,7 @@ async function open(page: Page, before: () => void, theme: "light" | "dark" = "d
   await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off", { timeout: 20_000 });
 }
 
-test("a key from an earlier version is confirmed from the notification", async ({ page }) => {
+for (const way of ["notification", "settings"] as const) test(`a key from an earlier version is confirmed from the ${way}`, async ({ page }) => {
   await open(page, () => {
     const bridge = (window as unknown as { __TAURI_INTERNALS__: Bridge }).__TAURI_INTERNALS__;
     const invoke = bridge.invoke;
@@ -32,9 +32,15 @@ test("a key from an earlier version is confirmed from the notification", async (
   const toast = page.locator(".vx-toast");
   await expect(toast).toContainText("Lumen is off until you confirm its saved API key");
   await expect(page.locator(".vx-topbar__lumen")).toHaveCount(0);
-  await toast.getByRole("button", { name: "Settings" }).click();
+  if (way === "notification") await toast.getByRole("button", { name: "Settings" }).click();
+  else {
+    await page.locator('.vx-floating-nav__item[data-page="settings"]').click();
+    await page.locator(".vx-rail-nav").getByRole("button", { name: "Lumen & MCP" }).click();
+  }
   const notice = page.locator(".vx-notice", { hasText: "was saved by an earlier version" });
   await expect(notice).toContainText("https://api.openai.com");
+  // What the notification pointed at is on screen; it must not cover it.
+  await expect(toast).toHaveCount(0);
   await notice.getByRole("button", { name: "Use it for this address" }).click();
   await expect(notice).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Open Lumen (Ctrl+K)" })).toBeVisible();

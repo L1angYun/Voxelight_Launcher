@@ -127,8 +127,7 @@
         "offlinePlaceholder": "De 3 a 16 letras, números o _",
         "addOffline": "Añadir jugador",
         "added": "Se añadió el jugador sin conexión {{name}}.",
-        "invalidName": "Introduce de 3 a 16 letras, números o guiones bajos.",
-        "onlineHint": "Puedes iniciar sesión con Microsoft o servidores Authlib de terceros en cualquier momento desde la página Jugadores."
+        "invalidName": "Introduce de 3 a 16 letras, números o guiones bajos."
       },
       "environment": {
         "title": "Entorno y descargas",
@@ -340,6 +339,7 @@
     "resource.recoveryNotNeeded": "Esta transacción no necesita recuperación. Actualiza el historial de actualizaciones.",
     "backup.restoreRecoveryRequired": "La restauración de la copia de seguridad no se completó. Conserva los directorios indicados y usa la acción de recuperación para verificar las copias de nuevo.",
     "backup.restoreRolledBack": "No se pudo completar la restauración de la copia de seguridad. Se restauró el directorio original.",
+    "backup.filesChanged": "La copia no se completó porque los archivos de la instancia seguían cambiando. Puede que el juego, o un programa que incluye, aún se esté cerrando. Espera unos segundos e inténtalo de nuevo.",
     "backup.restoreRecoveryMissing": "Ninguna restauración de copia de seguridad necesita recuperación. Actualiza la lista de copias.",
     "storage.stateChanged": "Otro programa modificó este perfil. Cierra y vuelve a abrir el iniciador antes de guardar de nuevo.",
     "storage.pathAuthorizationRequired": "Elige o aprueba esta ruta exacta en el diálogo del sistema antes de continuar.",
@@ -430,6 +430,7 @@
       "unknown": "se produjo un error inesperado"
     },
     "gameFolder": {
+      "driveMissing": "la unidad o la carpeta donde está no se encuentra ahora. Conecta la unidad e inténtalo de nuevo",
       "invalidPath": "su ruta no se puede usar",
       "openFailed": "el sistema no pudo abrirla"
     }

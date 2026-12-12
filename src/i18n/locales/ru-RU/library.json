@@ -476,7 +476,7 @@
                       "accountMissing":  "Выберите игрока",
                       "javaAuto":  "Автонастройка",
                       "javaCustom":  "Свой путь",
-                      "javaUnset":  "Требуется путь",
+                      "javaUnset":  "Только установленная Java",
                       "memoryAuto":  "Авто"
                   },
     "summary_one":  "{{folder}}: {{count}} экземпляр, {{running}} запущен",

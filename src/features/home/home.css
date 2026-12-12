@@ -674,7 +674,10 @@
   text-align: center;
   border: 1px solid var(--border-subtle);
   max-width: 320px;
+  animation: vx-home-notice-in var(--duration-slow) var(--ease-out) both;
 }
+/* A character that is read in a moment needs no card before it. */
+.vx-character-placeholder[data-loading] { animation-delay: var(--duration-sweep); }
 .vx-character-placeholder > svg { color: var(--text-tertiary); }
 .vx-character-placeholder strong { font: var(--type-body-strong); }
 

@@ -51,6 +51,7 @@
   "defaultPreview": "Default character preview",
   "accountPreview": "{{username}}'s character preview",
   "previewLoading": "Loading account appearance…",
+  "defaultPreviewLoading": "Loading the default character…",
   "previewUnavailable": "Account appearance unavailable",
   "defaultPreviewUnavailable": "Default preview unavailable",
   "defaultPreviewEmpty": "No default character preview is available",

@@ -75,8 +75,9 @@
   flex-direction: column;
   gap: 0;
   width: min(560px, calc(100vw - var(--space-6)));
-  min-block-size: min(440px, var(--tour-room));
-  max-height: var(--tour-room);
+  /* One height for every step: the card does not jump, and Next stays under
+     the pointer. A longer step scrolls inside. */
+  block-size: min(632px, var(--tour-room));
   overflow: hidden;
   padding: 0;
   border: 1px solid var(--border-subtle);
@@ -93,7 +94,7 @@
    not an interactive control, so it draws no ring. */
 .vx-tour__heading:focus { outline: none; --focus-halo-active: var(--shadow-none); }
 
-/* 48 px header: brand, "Step n of 5", Skip. */
+/* 48 px header: "Step n of 5", Skip. The bar right above carries the brand. */
 .vx-tour__head {
   display: flex;
   flex: none;
@@ -104,36 +105,19 @@
   padding-inline: var(--space-5);
   border-block-end: var(--rule);
 }
-.vx-oobe__brand { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
-/* A single voxel, not a status dot: the pixel square is the brand mark. */
-.vx-oobe__dot {
-  width: var(--mark-md);
-  height: var(--mark-md);
-  border-radius: 0;
-  background: var(--accent-indicator);
-  flex: 0 0 auto;
-}
-/* The small wordmark uses the UI face. */
-.vx-oobe__wordmark {
-  color: var(--text-primary);
-  font: var(--type-caption-strong);
-  letter-spacing: var(--tracking-caps);
-  text-transform: uppercase;
-}
 .vx-tour__count {
   color: var(--text-secondary);
-  font: var(--type-meta);
+  font: var(--type-caption-strong);
   font-variant-numeric: tabular-nums;
 }
-.vx-tour__count::before {
-  content: "";
-  display: inline-block;
-  width: 1px;
-  height: var(--lh-caption);
-  margin-inline-end: var(--space-2);
-  background: var(--border-subtle);
-  vertical-align: text-bottom;
-}
+
+/* A ghost button at a row's end shows no box until it is pointed at: its label,
+   not its padding, stands on the content edge. */
+.vx-tour__head > .vx-button--ghost,
+:is(.vx-oobe__row, .vx-oobe__panel-head) > .vx-button--ghost { margin-inline-end: calc(-1 * var(--space-3)); }
+.vx-tour__actions > .vx-button--ghost { margin-inline-start: calc(-1 * var(--space-4)); }
+/* The action in a readout's heading is no louder than the heading. */
+.vx-oobe__panel-head > .vx-button--ghost { color: var(--text-secondary); font: var(--type-caption-strong); }
 
 /* Only the body scrolls; the footer stays on the card's bottom edge. */
 .vx-tour__scroll {
@@ -148,25 +132,6 @@
 }
 
 .vx-oobe__header { display: grid; gap: var(--space-1); }
-/* Static summaries are information, not actions: neutral fill, no accent. */
-.vx-oobe__telemetry {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-  justify-self: start;
-  padding: var(--space-1) var(--space-2);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
-  background: var(--fill-hover);
-  color: var(--text-primary);
-  font: var(--type-meta);
-}
-/* Separators are hairlines, never middle dots. */
-.vx-oobe__telemetry > span + span {
-  padding-inline-start: var(--space-2);
-  border-inline-start: 1px solid var(--border-subtle);
-}
 .vx-tour__heading { margin: 0; font: var(--type-title); letter-spacing: var(--tracking-title); }
 .vx-tour__body { margin: 0; color: var(--text-secondary); font: var(--type-body); text-wrap: pretty; }
 
@@ -175,7 +140,7 @@
   /* The trailing column holds the longer switches: it takes what they need to
      stay on one line, the language list gives way. */
   grid-template-columns: minmax(0, 1fr) fit-content(60%);
-  gap: var(--space-3);
+  gap: var(--space-4) var(--space-3);
 }
 .vx-oobe__field {
   display: grid;
@@ -192,6 +157,9 @@
   font: var(--type-caption-strong);
 }
 
+/* A switch and the action that belongs to it. */
+.vx-oobe__row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); }
+
 .vx-oobe__stack { display: grid; gap: var(--space-3); min-width: 0; }
 /* Readouts compose the shared well; the visual recipe lives in roles.css. */
 .vx-oobe__panel {
@@ -205,7 +173,10 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
+  /* Headings side by side share a line whether or not one carries an action. */
+  min-block-size: var(--control-sm);
 }
+/* Static summaries are information, not actions: neutral fill, no accent. */
 .vx-oobe__chips { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .vx-oobe__chip {
   padding: var(--space-1) var(--space-2);
@@ -231,10 +202,6 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
-  padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
-  background: var(--fill-hover);
   color: var(--text-secondary);
   font: var(--type-meta);
 }
@@ -349,13 +316,10 @@
 @layer overrides {
 [data-high-contrast="true"] .vx-tour__card { border-color: var(--text-primary); box-shadow: none; }
 [data-high-contrast="true"] .vx-shortcut-help kbd { border-color: var(--text-primary); }
-[data-high-contrast="true"] .vx-oobe__telemetry > span + span { border-color: var(--text-primary); }
 @media (forced-colors: active) {
   .vx-tour__card { background: Canvas; color: CanvasText; border-color: CanvasText; box-shadow: none; }
   .vx-tour__count, .vx-tour__body, .vx-oobe__muted { color: CanvasText; }
   .vx-shortcut-help kbd { background: Canvas; color: CanvasText; border-color: CanvasText; }
-  .vx-oobe__dot { border: 1px solid CanvasText; }
-  .vx-oobe__telemetry > span + span { border-color: CanvasText; }
   .vx-oobe__chip, .vx-oobe__map-icon { border: 1px solid CanvasText; }
 }
 }

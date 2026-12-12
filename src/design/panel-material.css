@@ -15,7 +15,9 @@
     .vx-discover-bound,
     .vx-server-inventory,
     .vx-network-empty,
-    .vx-empty--panel
+    .vx-empty--panel,
+    .vx-character-placeholder,
+    .vx-home__preview-source
   ):not(:is(
     .vx-rail,
     .vx-panel,
@@ -25,7 +27,9 @@
     .vx-discover-bound,
     .vx-server-inventory,
     .vx-network-empty,
-    .vx-empty--panel
+    .vx-empty--panel,
+    .vx-character-placeholder,
+    .vx-home__preview-source
   ) *) {
     border-color: var(--glass-rim-outer);
     background: var(--glass-sheen), color-mix(in oklab, var(--surface-panel) var(--vx-panel-frost), transparent);

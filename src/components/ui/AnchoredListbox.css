@@ -123,7 +123,10 @@
   border: 1px solid var(--border-control);
   border-radius: var(--radius-pill);
 }
+/* The surface's two edges belong to the control's height. */
 .vx-select--flat .vx-select__surface {
+  display: grid;
+  min-block-size: var(--control-md);
   transform: none;
   border-radius: var(--radius-pill);
   background: var(--surface-control);
@@ -138,7 +141,7 @@
   }
 }
 .vx-select--flat .vx-select__button {
-  min-height: var(--control-md);
+  min-height: var(--row-sm);
   padding: 0 var(--inset-control);
   font-size: var(--text-body);
 }
@@ -146,6 +149,9 @@
   font-size: var(--text-body);
   font-weight: var(--weight-regular);
 }
+/* A value with its details under it: the two lines sit close, clear of the edges. */
+.vx-select--flat:not([data-compact]) .vx-select__surface:has(.vx-select__button .vx-select__metadata) { min-block-size: var(--control-two-line); }
+.vx-select--flat:not([data-compact]) .vx-select__button .vx-select__text { gap: 0; }
 /* Compact: one line in the closed control, with the option's metadata trailing.
    The menu keeps its two-line option layout. */
 .vx-select[data-compact] { block-size: var(--control-md); }

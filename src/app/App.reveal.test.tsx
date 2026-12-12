@@ -313,6 +313,25 @@ describe("download completion ceremony coordination", () => {
     expect(libraryBadge()).toBeNull();
   });
 
+  it("a finished task that adds nothing to the library lights the rim, not the Library badge", async () => {
+    const { update } = await mountFullApp();
+    const libraryButton = () => container.querySelector<HTMLButtonElement>('[data-page="library"]')!;
+    const of = (kind: string, status: DownloadTask["status"]) => ({ ...makeTask(`t-${kind}`, status), kind });
+    for (const kind of ["launch", "server-start", "export"]) {
+      await update([of(kind, "running")]);
+      await update([of(kind, "completed")]);
+      await act(async () => { vi.advanceTimersByTime(380); });
+    }
+    expect(container.querySelector(".vx-window-rim__pulse")).not.toBeNull();
+    expect(libraryButton().querySelector(".vx-floating-nav__count")).toBeNull();
+    expect(libraryButton().dataset.arrivalPulse).toBeUndefined();
+
+    await update([of("modpack", "running")]);
+    await update([of("modpack", "completed")]);
+    await act(async () => { vi.advanceTimersByTime(380); });
+    expect(libraryButton().querySelector(".vx-floating-nav__count")?.textContent).toBe("1");
+  });
+
   it("delays arrival pulse and WindowRim sweep by 380ms when on the Downloads page in Full mode", async () => {
     const { update } = await mountFullApp();
     const pulse = () => container.querySelector(".vx-window-rim__pulse");

@@ -746,6 +746,21 @@ describe("HomePage stage", () => {
     expect(container.textContent).not.toContain("CyanFixture 的角色预览");
   });
 
+  it("says which character it is reading when no account is selected", async () => {
+    mockLauncher.activeAccount = undefined;
+    mockLauncher.accountAppearance = { ...mockLauncher.accountAppearance, skinUrl: undefined, capeUrl: undefined, hasAccountSkin: false };
+    defaultSkinMock.mockReturnValue({
+      skin: { id: "steve", name: "Steve", dataUrl: "", model: "classic", isFallback: true },
+      loading: true,
+      error: "",
+      refresh: vi.fn(),
+    });
+    await render();
+    const placeholder = container.querySelector(".vx-character-placeholder")!;
+    expect(placeholder.textContent).toBe("正在读取默认角色…");
+    expect(placeholder.hasAttribute("data-loading")).toBe(true);
+  });
+
   it("keeps the scene and character static in lite effects mode", async () => {
     mockEffects = "lite";
     await render();

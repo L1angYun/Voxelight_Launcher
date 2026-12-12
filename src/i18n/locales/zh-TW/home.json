@@ -51,6 +51,7 @@
   "defaultPreview": "預設角色預覽",
   "accountPreview": "{{username}} 的角色預覽",
   "previewLoading": "正在讀取帳號外觀…",
+  "defaultPreviewLoading": "正在讀取預設角色…",
   "previewUnavailable": "帳號外觀暫時無法使用",
   "defaultPreviewUnavailable": "預設預覽暫時無法使用",
   "defaultPreviewEmpty": "尚未取得預設角色預覽",

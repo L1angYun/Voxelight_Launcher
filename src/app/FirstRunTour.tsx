@@ -489,13 +489,9 @@ export function FirstRunTour({
         </span>
 
         <div className="vx-tour__head">
-          <div className="vx-oobe__brand">
-            <span className="vx-oobe__dot" aria-hidden="true" />
-            <span className="vx-oobe__wordmark">{t("shell:brand.name")}</span>
-            <span className="vx-tour__count">
-              {t("shell:tour.step", { current: step + 1, total: oobeSteps.length })}
-            </span>
-          </div>
+          <span className="vx-tour__count">
+            {t("shell:tour.step", { current: step + 1, total: oobeSteps.length })}
+          </span>
           {last ? null : <Button variant="ghost" size="sm" onClick={() => skip()}>{t("shell:tour.skip")}</Button>}
         </div>
 
@@ -507,25 +503,6 @@ export function FirstRunTour({
 
         {step === 0 ? (
           <div className="vx-oobe__stack">
-            <div className="vx-oobe__panel-head">
-              <div className="vx-oobe__telemetry" aria-hidden="true">
-                <span>{t(`settings:worldScene.${draft.worldScene}`)}</span>
-                <span>{t(`settings:worldMaterial.${draft.worldMaterial}`)}</span>
-                <span>{t(`settings:theme.${draft.theme}`)}</span>
-              </div>
-              {canReplayIntro ? (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  icon={<RotateCcw size={14} />}
-                  data-world-intro-replay=""
-                  aria-label={t("settings:worldPreview.replayIntro")}
-                  onClick={requestWorldIntroReplay}
-                >
-                  {t("settings:worldPreview.replayIntro")}
-                </Button>
-              ) : null}
-            </div>
             <div className="vx-oobe__grid">
             <div className="vx-oobe__field">
               <span className="vx-oobe__label">{t("settings:fields.language")}</span>
@@ -596,16 +573,30 @@ export function FirstRunTour({
 
             <div className="vx-oobe__field vx-oobe__field--wide">
               <span className="vx-oobe__label">{t("settings:fields.effects")}</span>
-              <Segmented
-                semantic="toggle"
-                label={t("settings:fields.effects")}
-                value={draft.effects}
-                onChange={(value) => previewAppearance("effects", value as Config["effects"])}
-                options={[
-                  { value: "full", label: t("settings:effects.full") },
-                  { value: "lite", label: t("settings:effects.lite") },
-                ]}
-              />
+              <div className="vx-oobe__row">
+                <Segmented
+                  semantic="toggle"
+                  label={t("settings:fields.effects")}
+                  value={draft.effects}
+                  onChange={(value) => previewAppearance("effects", value as Config["effects"])}
+                  options={[
+                    { value: "full", label: t("settings:effects.full") },
+                    { value: "lite", label: t("settings:effects.lite") },
+                  ]}
+                />
+                {canReplayIntro ? (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    icon={<RotateCcw size={14} />}
+                    data-world-intro-replay=""
+                    aria-label={t("settings:worldPreview.replayIntro")}
+                    onClick={requestWorldIntroReplay}
+                  >
+                    {t("settings:worldPreview.replayIntro")}
+                  </Button>
+                ) : null}
+              </div>
             </div>
           </div>
           </div>
@@ -657,8 +648,6 @@ export function FirstRunTour({
               {accountNotice ? <p className="vx-oobe__status" role="status">{accountNotice}</p> : null}
               {accountError ? <p className="vx-oobe__error" role="alert">{accountError}</p> : null}
             </div>
-
-            <p className="vx-oobe__muted">{t("shell:tour.oobe.account.onlineHint")}</p>
           </div>
         ) : null}
 
@@ -704,10 +693,12 @@ export function FirstRunTour({
               </div>
 
               <div className="vx-oobe__panel vx-well">
-                <span className="vx-oobe__label">
-                  <Layers size={14} aria-hidden="true" />
-                  {t("shell:tour.oobe.environment.memoryTitle")}
-                </span>
+                <div className="vx-oobe__panel-head">
+                  <span className="vx-oobe__label">
+                    <Layers size={14} aria-hidden="true" />
+                    {t("shell:tour.oobe.environment.memoryTitle")}
+                  </span>
+                </div>
                 <p className="vx-oobe__muted">
                   {memoryOverview && memoryOverview.totalMb != null
                     ? t("shell:tour.oobe.environment.memorySummary", {
@@ -756,7 +747,7 @@ export function FirstRunTour({
             ) : null}
 
             {draft.gameDirectory ? (
-              <div className="vx-oobe__path-row">
+              <div className="vx-oobe__path-row vx-well">
                 <FolderOpen size={14} aria-hidden="true" />
                 <span>{t("shell:tour.oobe.environment.gameDir")}</span>
                 <code>{draft.gameDirectory}</code>

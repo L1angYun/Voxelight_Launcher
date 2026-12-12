@@ -126,8 +126,7 @@
         "offlinePlaceholder": "영문자, 숫자, 밑줄(_) 3–16자",
         "addOffline": "플레이어 추가",
         "added": "오프라인 플레이어 {{name}} 추가됨.",
-        "invalidName": "영문자, 숫자 또는 밑줄(_)을 3–16자로 입력하세요.",
-        "onlineHint": "언제든지 플레이어 페이지에서 Microsoft 또는 서드파티 Authlib 서버로 로그인할 수 있습니다."
+        "invalidName": "영문자, 숫자 또는 밑줄(_)을 3–16자로 입력하세요."
       },
       "environment": {
         "title": "런타임 및 다운로드",
@@ -338,6 +337,7 @@
     "resource.recoveryNotNeeded": "이 트랜잭션은 복구가 필요하지 않습니다. 업데이트 기록을 새로 고치세요.",
     "backup.restoreRecoveryRequired": "백업 복원이 완료되지 않았습니다. 표시된 디렉터리를 유지하고 복구 작업으로 사본을 다시 검증하세요.",
     "backup.restoreRolledBack": "백업 복원을 완료할 수 없어 원래 디렉터리로 복구했습니다.",
+    "backup.filesChanged": "인스턴스의 파일이 계속 변경되고 있어 백업을 완료하지 못했습니다. 게임이나 함께 제공된 프로그램이 아직 종료되는 중일 수 있습니다. 몇 초 후에 다시 시도하세요.",
     "backup.restoreRecoveryMissing": "복구가 필요한 백업 복원 작업이 없습니다. 백업 목록을 새로 고치세요.",
     "storage.stateChanged": "다른 프로그램이 이 프로필을 변경했습니다. 다시 저장하기 전에 런처를 닫았다가 다시 여세요.",
     "storage.pathAuthorizationRequired": "계속하기 전에 시스템 대화 상자에서 정확한 경로를 선택하거나 승인하세요.",
@@ -428,6 +428,7 @@
       "unknown": "예기치 않은 오류가 발생했습니다"
     },
     "gameFolder": {
+      "driveMissing": "폴더가 있는 드라이브나 폴더를 지금 찾을 수 없습니다. 드라이브를 연결한 후 다시 시도하세요",
       "invalidPath": "이 경로는 사용할 수 없습니다",
       "openFailed": "시스템에서 열 수 없습니다"
     }

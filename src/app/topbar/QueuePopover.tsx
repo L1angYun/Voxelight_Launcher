@@ -15,7 +15,7 @@ import { ICON } from "../../design/icons";
 import { MOTION } from "../../design/motion";
 import { useMotionTier } from "../../design/useMotionTier";
 import { groupDownloadTasks, taskActions, useDownloadTasks, type DownloadTask, type DownloadTaskAction, type DownloadTasksModel } from "../../features/downloads/useDownloadTasks";
-import { taskFailure, taskTitle } from "../../features/downloads/taskText";
+import { downloadErrorText, taskFailure, taskTitle } from "../../features/downloads/taskText";
 import { formatNumber } from "../../i18n/format";
 import type { Instance } from "../../lib/launcher";
 import { LatticeProgress } from "../../visual/lattice/LatticeProgress";
@@ -156,7 +156,7 @@ function QueueBody({ layer, id, tasks, model, onOpenDownloads, onBrowse, onOpenI
     <div className="vx-launcher-popover__body vx-queue-popup__body">
       <LoadingStatus active={model.loading && !hasRows}>{t("common:status.loading")}</LoadingStatus>
       {model.error ? <Notice tone="danger" className="vx-launcher-popover__error">
-        {t(`downloads:errors.${model.error.code}`, { ...model.error.params, defaultValue: t("common:errors.internalUnexpected") })}
+        {downloadErrorText(model.error, t, t("common:errors.internalUnexpected"))}
       </Notice> : null}
       {!model.loading && !hasRows ? <EmptyState variant="inline" title={t("shell:queuePopover.empty")}
         action={<Button variant="ghost" size="sm" onClick={() => go(onBrowse)}>{t("downloads:empty.discover")}</Button>} /> : null}

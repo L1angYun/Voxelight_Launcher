@@ -4,6 +4,7 @@ import "./completion-flight.css";
 
 export interface FlightTaskItem {
   id: string;
+  kind: string;
   status: string;
 }
 
@@ -51,6 +52,15 @@ export function computeFlightVector(
   if (dist < 8) return null;
   const arc = -Math.min(56, Math.max(18, dist * 0.16));
   return { x: from.x, y: from.y, dx, dy, arc };
+}
+
+const LIBRARY_KINDS: ReadonlySet<string> = new Set([
+  "install", "instance-create", "modpack", "clone", "launcher-import", "resource", "local-resource-import", "world-import",
+]);
+
+/** Whether a finished task put something into the library: a launch, a server or an export does not. */
+export function entersLibrary(item: FlightTaskItem): boolean {
+  return LIBRARY_KINDS.has(item.kind);
 }
 
 /** Identifies items that transitioned from running/queued to completed. */
@@ -152,7 +162,7 @@ export function CompletionFlight({
     }
 
     const previous = previousStatusRef.current;
-    const newlyCompleted = detectNewlyCompleted(previous, items);
+    const newlyCompleted = detectNewlyCompleted(previous, items.filter(entersLibrary));
 
     if (newlyCompleted.length > 0) {
       const targetCenter = centerOfElement(document.querySelector(targetSelector));

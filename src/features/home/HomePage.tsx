@@ -411,11 +411,11 @@ export function HomePage({
   }
 
   const characterFallback = previewUnavailable ? (
-    <div className="vx-character-placeholder">
+    <div className="vx-character-placeholder" data-loading={previewLoading || undefined}>
       <UserRound size={40} strokeWidth={1.3} />
       <strong role="status">
         {previewLoading
-          ? t("home:previewLoading")
+          ? t(onlineAccount ? "home:previewLoading" : "home:defaultPreviewLoading")
           : previewError
             ? onlineAccount
               ? t("home:previewUnavailable")

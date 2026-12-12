@@ -203,11 +203,13 @@
           animation-range: exit 0% exit 50%;
         }
       }
-      /* The tour has no modal scrim of its own. */
+      /* The tour stands on the world like a page's panel, with no scrim of its
+         own, so it is the panels' glass, only higher. */
       & .vx-tour__card {
-        background: var(--glass-sheen), color-mix(in oklab, var(--surface-overlay) 86%, transparent);
-        box-shadow: var(--edge-overlay-rim), var(--edge-glass-shade), var(--shadow-4);
-        backdrop-filter: blur(var(--glass-blur-frosted)) saturate(var(--glass-saturate));
+        background: var(--glass-sheen), color-mix(in oklab, var(--surface-panel) var(--vx-panel-frost), transparent);
+        box-shadow: var(--edge-glass-rim), var(--edge-glass-shade), var(--shadow-4);
+        -webkit-backdrop-filter: blur(var(--glass-blur-bar)) saturate(var(--glass-saturate));
+        backdrop-filter: blur(var(--glass-blur-bar)) saturate(var(--glass-saturate));
       }
       & .vx-toast {
         --overlay-toast-blur: var(--space-4);

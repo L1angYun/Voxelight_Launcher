@@ -51,6 +51,7 @@
   "defaultPreview": "기본 캐릭터 미리보기",
   "accountPreview": "{{username}}의 캐릭터 미리보기",
   "previewLoading": "계정 외형 불러오는 중…",
+  "defaultPreviewLoading": "기본 캐릭터 불러오는 중…",
   "previewUnavailable": "계정 외형을 사용할 수 없습니다",
   "defaultPreviewUnavailable": "기본 미리보기를 사용할 수 없습니다",
   "defaultPreviewEmpty": "사용 가능한 기본 캐릭터 미리보기가 없습니다",

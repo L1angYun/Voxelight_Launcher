@@ -46,7 +46,7 @@ import { CommandPalette } from "../components/ui/CommandPalette";
 import { paletteItems } from "./paletteItems";
 import { createLayerHistory, isLayerPage, PageBackContext, type InstanceDetailRequest, type NavigationIntent } from "./navigation";
 import { focusPageArrival } from "./arrivalFocus";
-import { detectNewlyCompleted } from "../visual/lattice/CompletionFlight";
+import { detectNewlyCompleted, entersLibrary } from "../visual/lattice/CompletionFlight";
 import { ScenicOverlay } from "../components/ui/ScenicOverlay";
 import { FirstRunTour } from "./FirstRunTour";
 import { FileDropProvider, useFileDrop, type DroppedFiles } from "./FileDropContext";
@@ -220,19 +220,22 @@ function AppShellContent() {
     if (page === "library") setLibraryUnseenCount(0);
   }, [page]);
 
-  function onLibraryArrival() {
+  /** A finished task lights the window's rim; one that entered the library also lights its tab. */
+  function pulseCompletion(arrived: boolean) {
     if (tierRef.current !== "full" || quietModeRef.current !== "none" || scenicActiveRef.current) return;
     const now = performance.now();
     if (now - lastCompletionPulseAtRef.current < 800) return;
     lastCompletionPulseAtRef.current = now;
-    setLibraryArrivalKey((current) => current + 1);
+    if (arrived) setLibraryArrivalKey((current) => current + 1);
     setDownloadPulseKey((current) => current + 1);
   }
+  const onLibraryArrival = () => pulseCompletion(true);
 
   useEffect(() => {
-    const newlyCompletedCount = detectNewlyCompleted(prevTaskStatusesRef.current, downloadTaskList).length;
+    const completed = new Set(detectNewlyCompleted(prevTaskStatusesRef.current, downloadTaskList));
+    const arrivals = downloadTaskList.filter((task) => completed.has(task.id) && entersLibrary(task)).length;
     prevTaskStatusesRef.current = new Map(downloadTaskList.map((task) => [task.id, task.status]));
-    if (newlyCompletedCount === 0) return;
+    if (completed.size === 0) return;
 
     if (recentCompletionTimer.current !== null) clearTimeout(recentCompletionTimer.current);
     setRecentlyCompleted(true);
@@ -242,10 +245,10 @@ function AppShellContent() {
     }, 10_000);
 
     const deliverCompletion = () => {
-      if (pageRef.current !== "library") {
-        setLibraryUnseenCount((current) => current + newlyCompletedCount);
+      if (arrivals > 0 && pageRef.current !== "library") {
+        setLibraryUnseenCount((current) => current + arrivals);
       }
-      if (animated) onLibraryArrival();
+      if (animated) pulseCompletion(arrivals > 0);
     };
 
     const animated = tierRef.current === "full" && quietModeRef.current === "none" && !scenicActiveRef.current;

@@ -5,6 +5,7 @@ import { I18nextProvider } from "react-i18next";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createLauncherI18n } from "../../i18n";
 import type { DownloadTask, DownloadTasksModel } from "../../features/downloads/useDownloadTasks";
+import { LauncherError } from "../../lib/errors";
 import type { Instance } from "../../lib/launcher";
 import { QueuePopover } from "./QueuePopover";
 
@@ -56,6 +57,9 @@ function model(active: DownloadTask[], history: DownloadTask[], patch: Partial<D
     retryFailed: vi.fn(), clearUnfinished: vi.fn(), refresh: vi.fn(), ...patch,
   };
 }
+
+/** What the backend answers when the retried download belongs to a folder that is not open. */
+const otherFolder = () => new LauncherError("download.retryOtherFolder", { path: "D:\\games" });
 
 function Harness({ tasks, appModel }: { tasks: readonly DownloadTask[]; appModel?: DownloadTasksModel }) {
   const anchorRef = useRef<HTMLButtonElement>(null);
@@ -128,6 +132,19 @@ afterEach(async () => {
 });
 
 describe("QueuePopover", () => {
+  it("says which folder a refused retry belongs to, and why a task could not open its folder", async () => {
+    const away = task("Away", "failed", {
+      error: "gameFolder.unavailable:driveMissing",
+      cause: { code: "gameFolder.unavailable", params: { reason: "driveMissing" }, detail: "gameFolder.unavailable:driveMissing" },
+    });
+    downloadsState.model = model([], [away], { error: otherFolder() });
+    await render([away]);
+    const text = dialog()!.textContent!;
+    expect(text).toContain("This download was for another game folder: D:\\games.");
+    expect(text).toContain("The game folder could not be opened: the drive or folder it is on is not there right now.");
+    expect(text).not.toContain("driveMissing");
+  });
+
   it("shows three active rows, the attention group and the last three completed tasks", async () => {
     const active = [task("A", "running"), task("B", "running"), task("C", "queued"), task("D", "paused")];
     const history = [

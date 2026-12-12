@@ -9,6 +9,7 @@ import { Notice } from "../../components/ui/Notice";
 import { Select } from "../../components/ui/Select";
 import { Segmented } from "../../components/ui/Segmented";
 import { StatusMark } from "../../components/ui/StatusMark";
+import { useToast } from "../../components/ui/ToastProvider";
 import { useLumen } from "../../app/controller/LumenProvider";
 import type { AssistantPermission, AssistantProvider, AssistantStatus, McpStatus } from "../../lib/assistantTypes";
 import { SettingsFieldError } from "./FieldFeedback";
@@ -37,6 +38,7 @@ export function AssistantSettings({
 }: SettingsSectionProps & { onOpenAssistant?: () => void }) {
   const { t } = useTranslation();
   const lumen = useLumen();
+  const { dismiss } = useToast();
   const apiKeyInputId = useId();
   const [apiKey, setApiKey] = useState("");
   const [localStatus, setLocalStatus] = useState<AssistantStatus | null>(null);
@@ -87,6 +89,11 @@ export function AssistantSettings({
   const unconfirmedEndpoint = effectiveStatus?.apiKeyUnconfirmed
     ? endpointOrigin(effectiveStatus.provider, effectiveStatus.baseUrl) ?? effectiveStatus.baseUrl
     : null;
+  // The launcher's hint leads here; once the notice itself is on screen, the
+  // hint would only cover it.
+  useEffect(() => {
+    if (unconfirmedEndpoint !== null) dismiss("assistant-key");
+  }, [dismiss, unconfirmedEndpoint]);
   const ready = Boolean(effectiveStatus?.ready);
   const tools = effectiveStatus?.tools ?? [];
   const mcp: McpStatus = mcpOverride ?? effectiveStatus?.mcp ?? {

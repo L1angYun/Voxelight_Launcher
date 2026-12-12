@@ -70,6 +70,8 @@
   background: var(--surface-panel);
   border-color: var(--border-subtle);
 }
+/* A ghost button has no edge while it works, so it gets none when it cannot. */
+.vx-button--ghost:is(:disabled,[aria-disabled="true"]) { border-color: transparent; }
 .vx-button__icon { display: inline-flex; align-items: center; }
 .vx-button--sm { min-height: var(--control-sm); height: var(--control-sm); padding-inline: var(--space-3); }
 .vx-button--md { min-height: var(--control-md); height: var(--control-md); }

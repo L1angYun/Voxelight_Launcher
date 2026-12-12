@@ -127,8 +127,7 @@
         "offlinePlaceholder": "3–16 letters, numbers, or _",
         "addOffline": "Add player",
         "added": "Added offline player {{name}}.",
-        "invalidName": "Enter 3–16 letters, numbers, or underscores.",
-        "onlineHint": "You can sign in with Microsoft or third-party Authlib servers anytime from the Players page."
+        "invalidName": "Enter 3–16 letters, numbers, or underscores."
       },
       "environment": {
         "title": "Runtime & downloads",
@@ -339,6 +338,7 @@
     "resource.recoveryNotNeeded": "This transaction does not need recovery. Refresh the update history.",
     "backup.restoreRecoveryRequired": "The backup restore did not finish. Keep the listed directories and use the recovery action to verify the copies again.",
     "backup.restoreRolledBack": "The backup restore could not finish. The original directory was restored.",
+    "backup.filesChanged": "The backup did not finish because files in the instance were still changing. The game, or a program that came with it, may still be closing. Wait a few seconds and try again.",
     "backup.restoreRecoveryMissing": "No backup restore needs recovery. Refresh the backup list.",
     "storage.stateChanged": "Another program changed this profile. Close and reopen the launcher before saving again.",
     "storage.pathAuthorizationRequired": "Choose or approve this exact path in the native dialog before continuing.",
@@ -429,6 +429,7 @@
       "unknown": "an unexpected error occurred"
     },
     "gameFolder": {
+      "driveMissing": "the drive or folder it is on is not there right now. Connect the drive and try again",
       "invalidPath": "its path cannot be used",
       "openFailed": "the system could not open it"
     }

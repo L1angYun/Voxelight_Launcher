@@ -126,8 +126,7 @@
         "offlinePlaceholder": "3–16 位字母、数字或下划线",
         "addOffline": "添加角色",
         "added": "已添加离线角色 {{name}}。",
-        "invalidName": "请输入 3–16 位字母、数字或下划线。",
-        "onlineHint": "微软正版与第三方 Authlib 登录随时可在「角色」页完成。"
+        "invalidName": "请输入 3–16 位字母、数字或下划线。"
       },
       "environment": {
         "title": "运行环境与下载",
@@ -338,6 +337,7 @@
     "resource.recoveryNotNeeded": "该记录无需恢复，请刷新更新历史。",
     "backup.restoreRecoveryRequired": "备份恢复未完成。请保留列出的目录，并使用恢复入口重新核对副本。",
     "backup.restoreRolledBack": "无法完成备份恢复；已保留并复原原目录。",
+    "backup.filesChanged": "备份没有完成：实例里的文件还在变化。游戏或它带的程序可能还没完全退出，等几秒再试。",
     "backup.restoreRecoveryMissing": "没有待恢复的备份操作。请刷新备份列表。",
     "storage.stateChanged": "数据档已被其他程序修改。请关闭应用并重新打开后再保存。",
     "storage.pathAuthorizationRequired": "请先在系统对话框中选择或确认此路径。",
@@ -428,6 +428,7 @@
       "unknown": "发生意外错误"
     },
     "gameFolder": {
+      "driveMissing": "它所在的磁盘或文件夹现在不在。接好磁盘后再试",
       "invalidPath": "此路径无法使用",
       "openFailed": "系统无法打开它"
     }

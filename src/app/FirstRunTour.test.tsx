@@ -450,8 +450,8 @@ describe("FirstRunTour", () => {
     expect(card["--tour-gutter"]).toBe("max(var(--space-5), calc((100vw - var(--content-max)) / 2 + var(--space-6)))");
     expect(card["--tour-room"]).toBe("calc(100dvh - var(--tour-top) - var(--space-5))");
     expect(card.width).toBe("min(560px, calc(100vw - var(--space-6)))");
-    expect(card["min-block-size"]).toBe("min(440px, var(--tour-room))");
-    expect(card["max-height"]).toBe("var(--tour-room)");
+    // One height for every step: Next stays under the pointer from step to step.
+    expect(card["block-size"]).toBe("min(632px, var(--tour-room))");
     expect(card["inset-block-start"]).toBe("var(--tour-top)");
     expect(card["inset-inline-start"]).toBe("var(--tour-gutter)");
     expect(tourDeclarations(".vx-tour__head")["block-size"]).toBe("var(--space-7)");
@@ -464,28 +464,32 @@ describe("FirstRunTour", () => {
     expect(raw).toContain(":root:has(.vx-tour) :is(.vx-home__stage, .vx-home-hotbar, .vx-home__recent) { visibility: hidden; }");
   });
 
-  it("separates the step-1 telemetry items with hairlines and composes the shared well", () => {
-    expect(tourDeclarations(".vx-oobe__telemetry > span + span")).toMatchObject({
-      "padding-inline-start": "var(--space-2)",
-      "border-inline-start": "1px solid var(--border-subtle)",
-    });
+  it("says each thing once: no second brand beside the bar's, no summary of the switches under it", async () => {
+    installLauncher();
+    await render(createElement(FirstRunTour));
+    const card = tour()!;
+    expect(card.querySelector(".vx-tour__head")!.textContent).toBe("Step 1 of 5Skip");
+    for (const label of ["Horizon", "Follow system"]) {
+      const named = [...card.querySelectorAll(".vx-tour__scroll *")].filter((item) => !item.children.length && item.textContent === label);
+      expect(named.every((item) => item.closest("button")), label).toBe(true);
+    }
+  });
+
+  it("composes the shared well for every box on the card", () => {
     expect(tourDeclarations(".vx-oobe__panel").background).toBeUndefined();
+    expect(tourDeclarations(".vx-oobe__path-row").background).toBeUndefined();
+    expect(tourDeclarations(".vx-oobe__path-row")["border-radius"]).toBeUndefined();
     const source = readFileSync("src/app/FirstRunTour.tsx", "utf8");
     expect(source).toContain('className="vx-oobe__panel vx-well"');
     expect(source).not.toContain("Later");
   });
 
   it("keeps static summaries neutral and draws pixel squares instead of dots", () => {
-    for (const selector of [".vx-oobe__chip", ".vx-oobe__telemetry"]) {
-      const chip = tourDeclarations(selector);
-      expect(chip.background, selector).toBe("var(--fill-hover)");
-      expect(chip.border, selector).toBe("1px solid var(--border-subtle)");
-    }
-    expect(tourDeclarations(".vx-oobe__chip")["border-radius"]).toBe("var(--radius-pill)");
-    expect(tourDeclarations(".vx-oobe__dot")["border-radius"]).toBe("0");
+    const chip = tourDeclarations(".vx-oobe__chip");
+    expect(chip.background).toBe("var(--fill-hover)");
+    expect(chip.border).toBe("1px solid var(--border-subtle)");
+    expect(chip["border-radius"]).toBe("var(--radius-pill)");
     expect(tourDeclarations(".vx-oobe__lumen-points li::before")["border-radius"]).toBe("0");
-    // Doto is not used below 20px.
-    expect(tourDeclarations(".vx-oobe__wordmark").font).toBe("var(--type-caption-strong)");
   });
 
   it("lists the five destinations and the three bar layers with the bar's icons", async () => {

@@ -461,7 +461,7 @@
                       "accountMissing":  "プレイヤー未選択",
                       "javaAuto":  "自動管理",
                       "javaCustom":  "カスタム指定",
-                      "javaUnset":  "パス未設定",
+                      "javaUnset":  "インストール済みの Java のみ",
                       "memoryAuto":  "自動"
                   },
     "summary":  "{{folder}}：{{count}} 個のインスタンス、{{running}} 個実行中",

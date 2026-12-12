@@ -51,6 +51,7 @@
   "defaultPreview": "Vista previa del personaje predeterminado",
   "accountPreview": "Vista previa del personaje de {{username}}",
   "previewLoading": "Cargando apariencia de la cuenta…",
+  "defaultPreviewLoading": "Cargando el personaje predeterminado…",
   "previewUnavailable": "Apariencia de la cuenta no disponible",
   "defaultPreviewUnavailable": "Vista previa predeterminada no disponible",
   "defaultPreviewEmpty": "No hay vista previa del personaje predeterminado disponible",

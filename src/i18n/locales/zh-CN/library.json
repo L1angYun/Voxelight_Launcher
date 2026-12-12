@@ -461,7 +461,7 @@
                       "accountMissing":  "请先选择玩家",
                       "javaAuto":  "自动管理",
                       "javaCustom":  "已指定路径",
-                      "javaUnset":  "请配置路径",
+                      "javaUnset":  "仅用已安装的 Java",
                       "memoryAuto":  "自动"
                   },
     "summary":  "{{folder}}：{{count}} 个实例，{{running}} 个正在运行",

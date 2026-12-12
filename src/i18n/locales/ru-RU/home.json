@@ -51,6 +51,7 @@
   "defaultPreview": "Персонаж по умолчанию",
   "accountPreview": "Персонаж {{username}}",
   "previewLoading": "Загрузка внешнего вида…",
+  "defaultPreviewLoading": "Загрузка персонажа по умолчанию…",
   "previewUnavailable": "Внешний вид аккаунта недоступен",
   "defaultPreviewUnavailable": "Предпросмотр по умолчанию недоступен",
   "defaultPreviewEmpty": "Предпросмотр персонажа по умолчанию недоступен",

@@ -126,8 +126,7 @@
         "offlinePlaceholder": "3–16 位字母、數字或底線",
         "addOffline": "新增角色",
         "added": "已新增離線角色 {{name}}。",
-        "invalidName": "請輸入 3–16 位字母、數字或底線。",
-        "onlineHint": "Microsoft 正版與第三方 Authlib 登入隨時可在「角色」頁面完成。"
+        "invalidName": "請輸入 3–16 位字母、數字或底線。"
       },
       "environment": {
         "title": "執行環境與下載",
@@ -338,6 +337,7 @@
     "resource.recoveryNotNeeded": "該記錄無需復原，請重新整理更新歷史。",
     "backup.restoreRecoveryRequired": "備份還原未完成。請保留列出的目錄，並使用復原入口重新核對副本。",
     "backup.restoreRolledBack": "無法完成備份還原；已保留並還原原本的目錄。",
+    "backup.filesChanged": "備份沒有完成：實例裡的檔案還在變化。遊戲或它附帶的程式可能還沒完全結束，等幾秒再試。",
     "backup.restoreRecoveryMissing": "沒有待復原的備份操作。請重新整理備份清單。",
     "storage.stateChanged": "資料檔已被其他程式修改。請關閉應用程式並重新開啟後再儲存。",
     "storage.pathAuthorizationRequired": "請先在系統對話方塊中選擇或確認此路徑。",
@@ -428,6 +428,7 @@
       "unknown": "發生未預期的錯誤"
     },
     "gameFolder": {
+      "driveMissing": "它所在的磁碟或資料夾現在不在。接好磁碟後再試",
       "invalidPath": "此路徑無法使用",
       "openFailed": "系統無法開啟它"
     }

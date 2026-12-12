@@ -72,6 +72,8 @@
 }
 
 .vx-lan-section { display: grid; gap: var(--space-2); min-width: 0; padding-bottom: var(--space-3); border-bottom: var(--rule); }
+/* Headings and hints start on the row labels' edge, as in the other side rails. */
+:is(.vx-lan-heading, .vx-lan-section__hint, .vx-saved-heading, .vx-managed-rail__heading, .vx-managed-rail__empty) { padding-inline: var(--space-2); }
 .vx-lan-heading { margin-bottom: 0; }
 /* Same recipe as the managed rail heading: the title owns the first track and
    wraps there, so the scan button keeps the first line instead of dropping to
