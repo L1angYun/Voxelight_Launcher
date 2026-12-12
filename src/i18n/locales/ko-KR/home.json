@@ -68,6 +68,7 @@
   "crashPrompt": "{{name}}이(가) 종료 코드 {{code}}(으)로 비정상 종료되었습니다. 로그를 바탕으로 가능한 원인과 가장 안전한 해결 방법을 설명하세요.",
   "openCrashReport": "크래시 보고서 열기",
   "copyLog": "로그 복사",
+  "logCopied": "로그를 복사했습니다.",
   "askLumen": "Lumen에 분석 요청",
   "exited": "게임이 종료되었습니다(코드 {{code}})",
   "progressMilestone": "{{stage}}, {{percent}}"

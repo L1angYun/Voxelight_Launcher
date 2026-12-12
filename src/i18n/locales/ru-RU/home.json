@@ -68,6 +68,7 @@
   "crashPrompt": "{{name}} завершился с кодом {{code}}. Объясните вероятную причину и безопасное исправление по логу.",
   "openCrashReport": "Открыть отчёт о сбое",
   "copyLog": "Копировать лог",
+  "logCopied": "Журнал скопирован.",
   "askLumen": "Попросить Lumen",
   "exited": "Игра завершилась (код {{code}})",
   "progressMilestone": "{{stage}}, {{percent}}"

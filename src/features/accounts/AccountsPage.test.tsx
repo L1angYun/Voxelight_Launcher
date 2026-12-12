@@ -44,6 +44,11 @@ vi.mock("../../lib/defaultSkin", async (importOriginal) => ({
 vi.mock("../../app/controller/LauncherProvider", () => ({
   useLauncher: () => mockLauncher,
 }));
+let dropSkins = (_paths: string[]) => {};
+vi.mock("../../app/FileDropContext", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../app/FileDropContext")>()),
+  useFileDrop: (handle: (files: { skins: string[] }) => unknown) => { dropSkins = (skins) => { handle({ skins }); }; },
+}));
 vi.mock("../../app/AppearanceProvider", () => ({
   useAppearance: () => ({ effects, reducedMotion, reducedTransparency, highContrast }),
   useOptionalAppearance: () => ({ effects, reducedMotion, reducedTransparency, highContrast }),
@@ -564,6 +569,27 @@ describe("players page", () => {
     expect(mocks.character).toHaveBeenCalledWith(expect.objectContaining({ skinUrl: "blob:fixture-local", model: "auto" }));
     expect(container.querySelector(".vx-appearance-preview__source")?.textContent).toContain("local.png");
     expect(container.querySelector(".vx-appearance-preview__source")?.textContent).toContain("Local preview only");
+    expect(commandMock).not.toHaveBeenCalledWith("upload_account_skin", expect.anything());
+  });
+
+  it("offers to upload only the skin that is shown", async () => {
+    await render();
+    const slow = { resolve: (_value: string) => {} };
+    const normal = commandMock.getMockImplementation()!;
+    commandMock.mockImplementation((name, args) => name === "read_skin_preview" && args?.path === "C:\\skins\\slow.png"
+      ? new Promise((resolve) => { slow.resolve = resolve; }) as never : normal(name, args));
+    await act(async () => { dropSkins(["C:\\skins\\dropped.png"]); });
+    expect(container.querySelector(".vx-skin-dropped")?.textContent).toContain("dropped.png");
+
+    // A drop that is still being read, then another choice: the later one stays.
+    await act(async () => { dropSkins(["C:\\skins\\slow.png"]); });
+    const input = container.querySelector<HTMLInputElement>('input[aria-label="Import local PNG"]')!;
+    const file = new File(["fixture"], "picked.png", { type: "image/png" });
+    Object.defineProperty(input, "files", { configurable: true, value: [file] });
+    await act(async () => input.dispatchEvent(new Event("change", { bubbles: true })));
+    await act(async () => slow.resolve("data:image/png;base64,slow"));
+    expect(container.querySelector(".vx-appearance-preview__source")?.textContent).toContain("picked.png");
+    expect(container.querySelector(".vx-skin-dropped")).toBeNull();
     expect(commandMock).not.toHaveBeenCalledWith("upload_account_skin", expect.anything());
   });
 

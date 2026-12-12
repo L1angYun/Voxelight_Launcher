@@ -19,6 +19,8 @@ const desktopWindow = vi.hoisted(() => ({
   onResized: vi.fn(async (_callback: () => void): Promise<() => void> => desktopWindow.disposeResize),
 }));
 
+const notify = vi.hoisted(() => vi.fn());
+vi.mock("../components/ui/ToastProvider", () => ({ useToast: () => ({ notify, dismiss: vi.fn() }) }));
 vi.mock("../lib/window", () => ({ getLauncherWindow: () => desktopWindow }));
 vi.mock("../visual/glass/renderer", () => ({
   createGlassRenderer: () => ({
@@ -111,6 +113,16 @@ describe("window chrome navigation track", () => {
     await act(async () => root.unmount());
     expect(desktopWindow.disposeResize).toHaveBeenCalledTimes(1);
     root = createRoot(container);
+  });
+
+  it("says when Windows refuses a window control, and the next press works", async () => {
+    await render("en-US");
+    desktopWindow.minimize.mockRejectedValueOnce(new Error("busy"));
+    const minimize = [...container.querySelectorAll<HTMLButtonElement>(".vx-window-chrome__controls button")][0];
+    await act(async () => minimize.click());
+    expect(notify).toHaveBeenCalledWith(expect.objectContaining({ kind: "error", message: expect.stringContaining("did not carry out this window action") }));
+    await act(async () => minimize.click());
+    expect(desktopWindow.minimize).toHaveBeenCalledTimes(2);
   });
 
   it("draws the brand mark at the lg icon size and the window controls at the sm control size", async () => {

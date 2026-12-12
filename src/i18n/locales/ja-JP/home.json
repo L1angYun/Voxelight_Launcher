@@ -68,6 +68,7 @@
   "crashPrompt": "{{name}} が終了コード {{code}} で異常終了しました。ログから考えられる原因と安全な修正方法を説明してください。",
   "openCrashReport": "クラッシュレポートを開く",
   "copyLog": "ログをコピー",
+  "logCopied": "ログをコピーしました。",
   "askLumen": "Lumen に分析を依頼",
   "exited": "ゲームが終了しました（コード {{code}}）",
   "progressMilestone": "{{stage}}、{{percent}}"

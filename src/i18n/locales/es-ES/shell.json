@@ -39,7 +39,8 @@
     "downloadsAttention_one": "Descargas, {{count}} requiere atención"
   },
   "window": {
-    "close": "Cerrar ventana"
+    "close": "Cerrar ventana",
+    "controlFailed": "No se pudo realizar la acción de la ventana. Inténtalo de nuevo."
   },
   "layer": {
     "backTo": "Volver a {{page}}"

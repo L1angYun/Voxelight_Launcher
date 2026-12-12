@@ -68,6 +68,7 @@
   "crashPrompt": "{{name}} crashed with exit code {{code}}. Explain the likely cause and the safest fix from the log.",
   "openCrashReport": "Open crash report",
   "copyLog": "Copy log",
+  "logCopied": "Log copied.",
   "askLumen": "Ask Lumen to analyse",
   "exited": "Game exited (code {{code}})",
   "progressMilestone": "{{stage}}, {{percent}}"

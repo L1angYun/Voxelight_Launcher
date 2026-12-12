@@ -46,6 +46,19 @@ describe("ErrorPanel", () => {
     expect(onRetry).toHaveBeenCalledTimes(1);
   });
 
+  it("shows the technical message selected when the clipboard refuses", async () => {
+    vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText: vi.fn(async () => { throw new Error("denied"); }) } });
+    await act(async () => root.render(
+      <ErrorPanel title="Failed" details="TypeError: boom" retryLabel="Retry" onRetry={() => {}}
+        copyLabel="Copy error details" copiedLabel="Copied" />,
+    ));
+    const copy = Array.from(container.querySelectorAll("button")).find(button => button.textContent === "Copy error details")!;
+    await act(async () => copy.click());
+    expect(copy.textContent).toBe("Copy error details");
+    expect(container.querySelector("details")!.open).toBe(true);
+    expect(window.getSelection()?.toString()).toBe("TypeError: boom");
+  });
+
   it("copies the technical message and confirms it", async () => {
     vi.useFakeTimers();
     const writeText = vi.fn(async () => {});

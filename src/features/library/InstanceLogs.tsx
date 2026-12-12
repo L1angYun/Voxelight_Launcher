@@ -2,6 +2,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { assistantTarget } from "../../lib/assistantTarget";
 import { pickLauncherPath } from "../../lib/nativePaths";
+import { copyText } from "../../lib/clipboard";
 import { command } from "../../lib/launcher";
 import { useLauncher } from "../../app/controller/LauncherProvider";
 import { normalizeError } from "../../lib/errors";
@@ -41,7 +42,7 @@ export function InstanceLogs({ versionId, instanceId }: { versionId: string; ins
   const [gameLog, setGameLog] = useState<GameLog | null>(null);
   const [logLoading, setLogLoading] = useState(true);
   const [logError, setLogError] = useState("");
-  const [notice, setNotice] = useState("");
+  const [notice, setNotice] = useState<{ tone: "success" | "danger"; text: string } | null>(null);
   const [search, setSearch] = useState("");
   const [level, setLevel] = useState<LogLevelFilter>("all");
   const [scrollState, setScrollState] = useState({ top: 0, span: 1 });
@@ -80,7 +81,7 @@ export function InstanceLogs({ versionId, instanceId }: { versionId: string; ins
     setLogError("");
     setSearch("");
     setLevel("all");
-    setNotice("");
+    setNotice(null);
     void loadGameLog();
   }, [loadGameLog]);
 
@@ -156,12 +157,8 @@ export function InstanceLogs({ versionId, instanceId }: { versionId: string; ins
   const copyLog = async () => {
     const text = (gameLog?.lines ?? []).map((line) => [line.time, line.level, line.thread, line.message].filter(Boolean).join(" ")).join("\n");
     if (!text) return;
-    try {
-      await navigator.clipboard.writeText(text);
-      setNotice(t("common:errorPanel.copied"));
-    } catch {
-      setNotice("");
-    }
+    const copied = await copyText(text);
+    setNotice({ tone: copied ? "success" : "danger", text: t(copied ? "common:errorPanel.copied" : "common:errorPanel.copyFailed") });
   };
 
   // The game's own logs, not the launcher's: they sit in this instance's folder.
@@ -234,7 +231,7 @@ export function InstanceLogs({ versionId, instanceId }: { versionId: string; ins
           {errorText(logError, t)}
         </Notice>
       ) : null}
-      {notice ? <Notice tone="success" live="status">{notice}</Notice> : null}
+      {notice ? <Notice tone={notice.tone} live="status">{notice.text}</Notice> : null}
       {analysisError ? (
         <Notice tone="danger" actions={<Button variant="secondary" size="sm" loading={analyzing} onClick={() => void analyze()}>{t("common:actions.retry")}</Button>}>
           {errorText(analysisError, t)}

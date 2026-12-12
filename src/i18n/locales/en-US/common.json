@@ -59,6 +59,7 @@
     "pageDescription": "Something went wrong while showing it. Try again; if it keeps happening, copy the error details and report them.",
     "details": "Technical details",
     "copy": "Copy error details",
-    "copied": "Copied"
+    "copied": "Copied",
+    "copyFailed": "Could not copy: the clipboard is unavailable. Select the text and copy it yourself."
   }
 }

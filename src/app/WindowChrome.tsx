@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Box, Copy, Maximize2, Minus, X } from "lucide-react";
 import { IconButton } from "../components/ui/Button";
+import { useToast } from "../components/ui/ToastProvider";
 import { ICON } from "../design/icons";
 import { getLauncherWindow } from "../lib/window";
 import { useGlassTint } from "../visual/glass/glassContext";
@@ -19,11 +20,13 @@ export function WindowChrome({ children, cluster, inert }: { children?: ReactNod
   const [material] = useState(getBarMaterial);
   const expandedLabels = import.meta.env.DEV && new URLSearchParams(window.location.search).has("stress-locale");
   useGlassTint(barRef, "bar", material !== "clear");
+  const { notify } = useToast();
   const [maximized, setMaximized] = useState(false);
   useEffect(() => {
     const window = getLauncherWindow();
     if (!window) return;
     let active = true;
+    // A resize follows every maximize and restore, so this is the one place that reads the state.
     const update = () => void window.isMaximized().then((value) => {
       if (!active) return;
       setMaximized(value);
@@ -31,15 +34,25 @@ export function WindowChrome({ children, cluster, inert }: { children?: ReactNod
     }).catch(() => {});
     update();
     const unlisten = window.onResized(update);
+    unlisten.catch((cause) => console.error("[voxelight] could not follow the window size", cause));
     return () => {
       active = false;
       void unlisten.then((dispose) => dispose()).catch(() => {});
     };
   }, []);
 
-  async function toggleMaximize() {
+  type LauncherWindow = NonNullable<ReturnType<typeof getLauncherWindow>>;
+  async function control(action: (window: LauncherWindow) => Promise<unknown>) {
     const window = getLauncherWindow();
     if (!window) return;
+    try {
+      await action(window);
+    } catch {
+      notify({ id: "window-control", message: t("shell:window.controlFailed"), kind: "error" });
+    }
+  }
+
+  async function toggleMaximize(window: LauncherWindow) {
     await window.toggleMaximize();
     const value = await window.isMaximized();
     setMaximized(value);
@@ -67,14 +80,14 @@ export function WindowChrome({ children, cluster, inert }: { children?: ReactNod
         {children}
         <div className="vx-topbar" data-no-world-hover>{cluster}</div>
         <div className="vx-window-chrome__controls" role="group" aria-label={t("common:a11y.windowControls")}>
-          <IconButton size="sm" label={t("common:actions.minimize")} icon={<Minus />} onClick={() => void getLauncherWindow()?.minimize()} />
+          <IconButton size="sm" label={t("common:actions.minimize")} icon={<Minus />} onClick={() => void control((window) => window.minimize())} />
           <IconButton
             size="sm"
             label={maximized ? t("common:actions.restore") : t("common:actions.maximize")}
             icon={maximized ? <Copy /> : <Maximize2 />}
-            onClick={() => void toggleMaximize()}
+            onClick={() => void control(toggleMaximize)}
           />
-          <IconButton size="sm" label={t("shell:window.close")} icon={<X />} onClick={() => void getLauncherWindow()?.close()} />
+          <IconButton size="sm" label={t("shell:window.close")} icon={<X />} onClick={() => void control((window) => window.close())} />
         </div>
       </div>
     </header>

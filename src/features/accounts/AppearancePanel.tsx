@@ -62,7 +62,8 @@ export function AppearancePanel({
   const online = account?.type === "microsoft" || account?.type === "authlib";
   const editable = account?.type === "microsoft";
   const [previewMode, setPreviewMode] = useState<"account" | "local">(online ? "account" : "local");
-  const [localSource, setLocalSource] = useState<{ url: string; label: string } | null>(null);
+  // One object for what is shown and what can be uploaded: they can never be two skins.
+  const [localSource, setLocalSource] = useState<{ url: string; label: string; path?: string } | null>(null);
   const [localModel, setLocalModel] = useState<SkinModel>("auto");
   const [uploadModel, setUploadModel] = useState<"classic" | "slim">(appearance.model === "slim" ? "slim" : "classic");
   const [animation, setAnimation] = useState<CharacterAnimation>("idle");
@@ -73,19 +74,19 @@ export function AppearancePanel({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const [droppedSkin, setDroppedSkin] = useState<{ path: string; name: string } | null>(null);
   const [defaultTouched, setDefaultTouched] = useState(false);
   const localUrl = useRef<string | null>(null);
   const localFile = useRef<HTMLInputElement>(null);
   const generation = useRef(0);
+  const selection = useRef(0);
 
   const clearLocal = useCallback(() => {
+    selection.current++;
     if (localUrl.current) {
       URL.revokeObjectURL(localUrl.current);
       localUrl.current = null;
     }
     setLocalSource(null);
-    setDroppedSkin(null);
   }, []);
 
   useEffect(() => () => {
@@ -192,10 +193,11 @@ export function AppearancePanel({
     }
   }
 
-  function chooseLocal(url: string, label: string) {
+  function chooseLocal(url: string, label: string, path?: string) {
+    selection.current++;
     if (localUrl.current && localUrl.current !== url) URL.revokeObjectURL(localUrl.current);
     localUrl.current = url.startsWith("blob:") ? url : null;
-    setLocalSource({ url, label });
+    setLocalSource({ url, label, path });
     setPreviewMode("local");
     setDefaultTouched(true);
     setError("");
@@ -203,24 +205,28 @@ export function AppearancePanel({
   }
 
   const previewDroppedSkin = useCallback(async (path: string) => {
-    const current = generation.current;
+    const current = ++selection.current;
     const name = droppedFileName(path);
     setError("");
     setNotice("");
     try {
       const dataUrl = await command<string>("read_skin_preview", { path });
-      if (generation.current !== current) return;
-      chooseLocal(dataUrl, name);
-      setDroppedSkin(editable ? { path, name } : null);
+      // Another skin chosen meanwhile stays.
+      if (selection.current !== current) return;
+      chooseLocal(dataUrl, name, editable ? path : undefined);
     } catch (cause) {
-      if (generation.current === current) setError(accountErrorText(cause, t));
+      if (selection.current === current) setError(accountErrorText(cause, t));
     }
   }, [editable, t]);
 
+  function keepPreviewOnly() {
+    setLocalSource((source) => source && { url: source.url, label: source.label });
+  }
+
   async function uploadDroppedSkin() {
-    if (!editable || busy || !droppedSkin) return;
-    const path = droppedSkin.path;
-    setDroppedSkin(null);
+    const path = localSource?.path;
+    if (!editable || busy || !path) return;
+    keepPreviewOnly();
     await change("upload_account_skin", { path, model: uploadModel }, "skinUpdated");
   }
 
@@ -238,7 +244,6 @@ export function AppearancePanel({
       setError(t("accounts:errors.preview.fileInvalid"));
       return;
     }
-    setDroppedSkin(null);
     chooseLocal(URL.createObjectURL(file), file.name);
   }
 
@@ -692,14 +697,14 @@ export function AppearancePanel({
             </>
           ) : null}
 
-          {droppedSkin && editable ? (
+          {localSource?.path && editable ? (
             <div className="vx-skin-dropped" role="status">
-              <strong>{t("accounts:appearance.droppedSkinReady", { name: droppedSkin.name })}</strong>
+              <strong>{t("accounts:appearance.droppedSkinReady", { name: localSource.label })}</strong>
               <div className="vx-action-row">
                 <Button variant="secondary" size="sm" loading={busy} onClick={() => void uploadDroppedSkin()}>
                   {t("accounts:appearance.uploadDroppedSkin")}
                 </Button>
-                <Button variant="ghost" size="sm" disabled={busy} onClick={() => setDroppedSkin(null)}>
+                <Button variant="ghost" size="sm" disabled={busy} onClick={keepPreviewOnly}>
                   {t("common:actions.cancel")}
                 </Button>
               </div>

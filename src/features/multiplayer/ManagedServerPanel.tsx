@@ -12,6 +12,8 @@ import { SectionHeading } from "../../components/ui/SectionHeading";
 import { Select } from "../../components/ui/Select";
 import { StatusMark, type StatusMarkState } from "../../components/ui/StatusMark";
 import { ExternalLink } from "../../components/ui/ExternalLink";
+import { useToast } from "../../components/ui/ToastProvider";
+import { copyText } from "../../lib/clipboard";
 import { ICON } from "../../design/icons";
 import { formatDate } from "../../i18n/format";
 import { ImportServerDialog } from "./ImportServerDialog";
@@ -44,6 +46,7 @@ export function ManagedServerPanel({
   onImportOpenChange: (open: boolean) => void;
 }) {
   const { t, i18n } = useTranslation();
+  const { notify } = useToast();
   const confirm = useConfirm();
   const {
     managedServers,
@@ -163,13 +166,10 @@ export function ManagedServerPanel({
   }
 
   async function copyPath() {
-    if (!current || !navigator.clipboard) return;
-    try {
-      await navigator.clipboard.writeText(current.directory);
-      setCopied(true);
-    } catch {
-      setCopied(false);
-    }
+    if (!current) return;
+    const done = await copyText(current.directory);
+    setCopied(done);
+    if (!done) notify({ id: "clipboard", message: t("common:errorPanel.copyFailed"), kind: "error" });
   }
 
   const importedLabel = (server: ManagedServer) => server.software ?? t("multiplayer:importedServer");

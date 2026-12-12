@@ -39,7 +39,8 @@
     "downloadsAttention_one": "Downloads, {{count}} needs attention"
   },
   "window": {
-    "close": "Close window"
+    "close": "Close window",
+    "controlFailed": "Windows did not carry out this window action. Try again."
   },
   "layer": {
     "backTo": "Back to {{page}}"

@@ -68,6 +68,7 @@
   "crashPrompt": "{{name}} 以結束代碼 {{code}} 異常結束，請根據日誌說明可能原因和最安全的修復方式。",
   "openCrashReport": "開啟崩潰報告",
   "copyLog": "複製日誌",
+  "logCopied": "日誌已複製。",
   "askLumen": "讓 Lumen 分析",
   "exited": "遊戲已結束（代碼 {{code}}）",
   "progressMilestone": "{{stage}}，{{percent}}"

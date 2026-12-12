@@ -383,14 +383,15 @@ export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, 
               })}
             </SectionPanel>
           </LoadingSwap>
-          {resources.length ? (
+          {/* A page whose projects were all filtered out still has a next one. */}
+          {resources.length || (hasMore && !loading && !vanillaEmpty) ? (
             <div className="vx-discover-load-more">
               {hasMore ? <Button variant="secondary" onClick={() => void loadMore()} disabled={loadingMore}>
                 {loadingMore ? t("common:status.loading") : t("discover:loadMore", { count: DISCOVER_PAGE_SIZE })}
               </Button> : null}
               {loadMoreError ? <ErrorBanner className="vx-discover-error" message={errorText(loadMoreError, t)}
                 actions={<Button size="sm" onClick={() => void loadMore()} disabled={loadingMore}>{t("common:actions.retry")}</Button>} /> : null}
-              {!error ? <p className="vx-discover-load-more__count">
+              {!error && resources.length ? <p className="vx-discover-load-more__count">
                 {total !== undefined
                   ? t("discover:results.count", { shown: formatNumber(resources.length, i18n.language), total: formatNumber(Math.min(total, DISCOVER_RESULT_LIMIT), i18n.language) })
                   : t("discover:results.showing", { shown: formatNumber(resources.length, i18n.language) })}

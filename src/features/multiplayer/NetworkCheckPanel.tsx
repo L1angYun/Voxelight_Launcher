@@ -5,6 +5,8 @@ import { Button } from "../../components/ui/Button";
 import { EmptyState } from "../../components/ui/Feedback";
 import { Notice } from "../../components/ui/Notice";
 import { StatusMark, type StatusMarkState } from "../../components/ui/StatusMark";
+import { useToast } from "../../components/ui/ToastProvider";
+import { copyText } from "../../lib/clipboard";
 import { ICON } from "../../design/icons";
 import { formatDate } from "../../i18n/format";
 import { LumenHelpButton } from "../../components/LumenHelpButton";
@@ -17,6 +19,7 @@ function formatDirectAddress(ip: string, port: number, ipv6: boolean): string {
 
 export function NetworkCheckPanel({ model }: { model: ReturnType<typeof useMultiplayer> }) {
   const { t, i18n } = useTranslation();
+  const { notify } = useToast();
   const { networkReport: report, networkBusy, runNetworkCheck, currentManaged } = model;
   const managedPort = currentManaged?.settings.port;
   const [portInput, setPortInput] = useState(() => String(managedPort ?? 25565));
@@ -48,13 +51,9 @@ export function NetworkCheckPanel({ model }: { model: ReturnType<typeof useMulti
     : null;
 
   async function copyAddress(key: string, value: string) {
-    if (!navigator.clipboard) return;
-    try {
-      await navigator.clipboard.writeText(value);
-      setCopiedTarget(key);
-    } catch {
-      setCopiedTarget("");
-    }
+    const done = await copyText(value);
+    setCopiedTarget(done ? key : "");
+    if (!done) notify({ id: "clipboard", message: t("common:errorPanel.copyFailed"), kind: "error" });
   }
 
   const verdict = report ? verdictFor(report.natType) : null;

@@ -101,6 +101,10 @@ describe("instance logs workspace", () => {
 
     await act(async () => buttons().find((button) => button.textContent === "Copy log")!.click());
     expect(navigator.clipboard.writeText).toHaveBeenCalledWith(expect.stringContaining("Fixture line 24"));
+    expect(container.querySelector(".vx-notice")?.textContent).toBe("Copied");
+    vi.mocked(navigator.clipboard.writeText).mockRejectedValueOnce(new Error("denied"));
+    await act(async () => buttons().find((button) => button.textContent === "Copy log")!.click());
+    expect(container.querySelector(".vx-notice")?.textContent).toContain("the clipboard is unavailable");
   });
 
   it("draws the log in an own-scroll well with the minimap and the last-line guard", async () => {

@@ -68,6 +68,7 @@
   "crashPrompt": "{{name}} 以退出代码 {{code}} 异常退出，请根据日志说明可能原因和最安全的修复方式。",
   "openCrashReport": "打开崩溃报告",
   "copyLog": "复制日志",
+  "logCopied": "日志已复制。",
   "askLumen": "让 Lumen 分析",
   "exited": "游戏已退出（代码 {{code}}）",
   "progressMilestone": "{{stage}}，{{percent}}"

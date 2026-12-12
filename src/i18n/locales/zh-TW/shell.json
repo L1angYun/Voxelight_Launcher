@@ -38,7 +38,8 @@
     "signInAgain": "重新登入"
   },
   "window": {
-    "close": "關閉視窗"
+    "close": "關閉視窗",
+    "controlFailed": "視窗操作沒有成功，請重試。"
   },
   "layer": {
     "backTo": "返回{{page}}"

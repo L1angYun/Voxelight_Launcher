@@ -74,6 +74,11 @@ vi.mock("../../visual/character/CharacterCanvas", () => ({
     "data-freeze": freeze,
   }),
 }));
+const notify = vi.hoisted(() => vi.fn());
+vi.mock("../../components/ui/ToastProvider", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../components/ui/ToastProvider")>()),
+  useToast: () => ({ notify, dismiss: vi.fn() }),
+}));
 vi.mock("../../visual/glass/GlassSystem", () => ({
   GlassSurface: ({ children, className, style: inline, variant: _variant, ...rest }: HTMLAttributes<HTMLDivElement> & { variant?: string }) =>
     createElement("div", { className: `vx-glass-surface ${className ?? ""}`, style: inline, ...rest }, children),
@@ -635,6 +640,20 @@ describe("HomePage stage", () => {
     const button = (text: string) => Array.from(container.querySelectorAll<HTMLButtonElement>(".vx-home__dock-notice button")).find(item => item.textContent === text);
     await act(async () => button("打开崩溃报告")!.click());
     expect(onOpenInstance).toHaveBeenCalledWith("fixture-other", "logs");
+  });
+
+  it("says whether the crash log reached the clipboard", async () => {
+    mockLauncher.notice = { kind: "error", code: "game.crashed", params: { code: 1, instanceId: "fixture-world" } };
+    mockLauncher.logs = [{ level: "error", message: "java.lang.Exception: fixture", timestamp: "2026-12-05T12:00:00Z" }];
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    await render();
+    const copy = Array.from(container.querySelectorAll<HTMLButtonElement>(".vx-home__dock-notice button")).find(item => item.textContent === "复制日志")!;
+    await act(async () => copy.click());
+    expect(notify).toHaveBeenLastCalledWith(expect.objectContaining({ kind: "success", message: "日志已复制。" }));
+    writeText.mockRejectedValueOnce(new Error("denied"));
+    await act(async () => copy.click());
+    expect(notify).toHaveBeenLastCalledWith(expect.objectContaining({ kind: "error", message: expect.stringContaining("剪贴板不可用") }));
   });
 
   it("shows the crash Notice inside the dock and opens the log tab", async () => {

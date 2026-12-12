@@ -59,6 +59,7 @@
     "pageDescription": "Algo falló al mostrarla. Vuelve a intentarlo; si sigue pasando, copia los detalles del error e infórmanos.",
     "details": "Detalles técnicos",
     "copy": "Copiar detalles del error",
-    "copied": "Copiado"
+    "copied": "Copiado",
+    "copyFailed": "No se pudo copiar: el portapapeles no está disponible. Selecciona el texto y cópialo manualmente."
   }
 }

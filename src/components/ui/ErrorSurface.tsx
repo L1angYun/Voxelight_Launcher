@@ -1,5 +1,6 @@
 import { CircleAlert } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { copyText } from "../../lib/clipboard";
 import { cn } from "../../lib/utils";
 import { ICON } from "../../design/icons";
 import { Button } from "./Button";
@@ -40,17 +41,23 @@ export function ErrorPanel({
   const [copied, setCopied] = useState(false);
   const copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => { if (copiedTimer.current) clearTimeout(copiedTimer.current); }, []);
-  const canCopy = Boolean(details && copyLabel && typeof navigator !== "undefined" && navigator.clipboard);
+  const detailsRef = useRef<HTMLDetailsElement>(null);
+  const canCopy = Boolean(details && copyLabel);
   async function copy() {
     if (!details) return;
-    try {
-      await navigator.clipboard.writeText(details);
-      setCopied(true);
-      if (copiedTimer.current) clearTimeout(copiedTimer.current);
-      copiedTimer.current = setTimeout(() => setCopied(false), 1600);
-    } catch {
+    if (!await copyText(details)) {
       setCopied(false);
+      // Without the clipboard the text itself is the way out: show it selected.
+      const panel = detailsRef.current;
+      const code = panel?.querySelector("code");
+      if (!panel || !code) return;
+      panel.open = true;
+      window.getSelection()?.selectAllChildren(code);
+      return;
     }
+    setCopied(true);
+    if (copiedTimer.current) clearTimeout(copiedTimer.current);
+    copiedTimer.current = setTimeout(() => setCopied(false), 1600);
   }
   return (
     <section {...rest} className={cn("vx-error-panel", className)} role="alert">
@@ -59,7 +66,7 @@ export function ErrorPanel({
         <Heading className="vx-error-panel__title">{title}</Heading>
         {description ? <p className="vx-error-panel__description">{description}</p> : null}
         {details ? (
-          <details className="vx-error-panel__details">
+          <details ref={detailsRef} className="vx-error-panel__details">
             <summary>{detailsLabel ?? "Details"}</summary>
             <code>{details}</code>
           </details>

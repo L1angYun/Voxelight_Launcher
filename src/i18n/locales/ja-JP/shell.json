@@ -38,7 +38,8 @@
     "signInAgain": "再ログイン"
   },
   "window": {
-    "close": "ウィンドウを閉じる"
+    "close": "ウィンドウを閉じる",
+    "controlFailed": "ウィンドウの操作を実行できませんでした。もう一度お試しください。"
   },
   "layer": {
     "backTo": "{{page}}に戻る"

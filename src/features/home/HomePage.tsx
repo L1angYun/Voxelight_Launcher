@@ -7,6 +7,8 @@ import { command } from "../../lib/launcher";
 import { gameFolderHolding, sameGameFolderPath } from "../../lib/gameFolders";
 import { useDefaultSkin } from "../../lib/defaultSkin";
 import { useLauncher } from "../../app/controller/LauncherProvider";
+import { copyText } from "../../lib/clipboard";
+import { useToast } from "../../components/ui/ToastProvider";
 import { useAppearance } from "../../app/AppearanceProvider";
 import { useLumen } from "../../app/controller/LumenProvider";
 import { useOverture } from "../../visual/overture/OvertureProvider";
@@ -108,6 +110,7 @@ export function HomePage({
   const { effects } = useAppearance();
   const { tier, sceneStatic: staticScene } = useMotionTier();
   const lumen = useLumen();
+  const { notify } = useToast();
   const intro = useIntroStage();
   const introHidden = intro.mode === "cold" && (intro.stage === "pending" || intro.stage === "word" || intro.stage === "world");
   useLayoutEffect(() => {
@@ -521,11 +524,8 @@ export function HomePage({
   }
 
   async function copyLog() {
-    try {
-      await navigator.clipboard?.writeText(logText);
-    } catch {
-      // Clipboard permission is the user's; the log stays visible in the drawer.
-    }
+    const copied = await copyText(logText);
+    notify({ id: "log-copied", message: t(copied ? "home:logCopied" : "common:errorPanel.copyFailed"), kind: copied ? "success" : "error" });
   }
 
   // The dock sits at the bottom of Home, so its panels open upward.

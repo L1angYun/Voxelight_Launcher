@@ -68,6 +68,7 @@
   "crashPrompt": "{{name}} se cerró con el código {{code}}. Explica la causa probable y la solución más segura según el registro.",
   "openCrashReport": "Abrir informe de fallo",
   "copyLog": "Copiar registro",
+  "logCopied": "Registro copiado.",
   "askLumen": "Pedir análisis a Lumen",
   "exited": "El juego se cerró (código {{code}})",
   "progressMilestone": "{{stage}}, {{percent}}"

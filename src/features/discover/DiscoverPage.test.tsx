@@ -836,6 +836,21 @@ describe("DiscoverPage", () => {
     expect(container.querySelector(".vx-discover-vanilla")?.textContent).toContain("No mod loader");
   });
 
+  it("offers the next page when every project of the first one was filtered out", async () => {
+    commandMock.mockImplementation(async (name, args) => {
+      if (name !== "search_modrinth") return null as never;
+      return (Number(args?.offset ?? 0) > 0
+        ? { hits: [project], totalHits: 40, nextOffset: 40 }
+        : { hits: [], totalHits: 40, nextOffset: 20 }) as never;
+    });
+    await render(true, "en-US");
+    await submitSearch("sodium");
+    const more = () => Array.from(container.querySelectorAll<HTMLButtonElement>(".vx-discover-load-more button"))[0];
+    expect(more()).toBeDefined();
+    await act(async () => more().click());
+    expect(container.querySelector(".vx-project-grid")?.textContent).toContain("Sodium");
+  });
+
   it("explains an empty mod list on a vanilla instance and offers every mod instead", async () => {
     searchMock.mockResolvedValue(searchPage([]));
     await render(true, "en-US");
