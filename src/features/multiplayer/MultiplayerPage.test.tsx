@@ -554,6 +554,49 @@ describe("multiplayer", () => {
     expect(container.querySelector(".vx-server-form")).toBeNull();
   });
 
+  describe("editing a bookmark while the game rewrites the list", () => {
+    const other = { index: 0, name: "Other server", address: "other.example.invalid", hideAddress: false, snapshot: "rewritten-0" };
+    const edits = () => commandMock.mock.calls.filter(([name]) => name === "save_server").map(([, args]) => args);
+
+    async function editThenRewrite(rewritten: ServerEntry[]) {
+      const normal = commandMock.getMockImplementation()!;
+      commandMock.mockImplementation(async (name, args) => {
+        if (name !== "save_server") return normal(name, args);
+        const expected = args?.expected as { index: number; snapshot: string };
+        if (!servers.some((row) => row.index === expected.index && row.snapshot === expected.snapshot)) {
+          throw { code: "server.snapshotChanged", params: {} };
+        }
+        return normal(name, args);
+      });
+      await render();
+      await chooseServerMenu("Edit server");
+      await fill("Server name", "Renamed server");
+      servers = rewritten;
+      await click("Save server", container.querySelector(".vx-server-form")!);
+    }
+
+    it("never saves the draft over the server that took its place", async () => {
+      await editThenRewrite([other]);
+      await click("Save server", container.querySelector(".vx-server-form")!);
+      expect(edits()).toHaveLength(2);
+      expect(edits().map((args) => args?.expected)).toEqual([
+        { index: 0, snapshot: "fixture-0" },
+        { index: 0, snapshot: "fixture-0" },
+      ]);
+      expect(servers).toEqual([other]);
+      expect(container.querySelector<HTMLInputElement>('input[aria-label="Server name"]')?.value).toBe("Renamed server");
+      expect(container.querySelector("[role=alert]")?.textContent).toContain("No bookmark was modified");
+    });
+
+    it("follows the same bookmark to its new place", async () => {
+      await editThenRewrite([other, { index: 1, name: "Fixture server", address: "play.example.invalid:25565", hideAddress: false, snapshot: "rewritten-1" }]);
+      await click("Save server", container.querySelector(".vx-server-form")!);
+      expect(edits().at(-1)).toMatchObject({ index: 1, expected: { index: 1, snapshot: "rewritten-1" } });
+      expect(servers.map((row) => row.name)).toEqual(["Other server", "Renamed server"]);
+      expect(container.querySelector(".vx-server-form")).toBeNull();
+    });
+  });
+
   it("lists, saves and joins with the selected instance even when another record shares its version", async () => {
     const modded = versionInstance("fabric-loader-0.16.9-1.21.1", { id: "managed-modded", name: "My Modded", kind: "managed", gameFolder: undefined });
     const folder = versionInstance("fabric-loader-0.16.9-1.21.1");
@@ -813,6 +856,61 @@ describe("multiplayer", () => {
     expect(rows()[1].getAttribute("aria-selected")).toBe("true");
     expect(container.querySelector<HTMLInputElement>('input[aria-label="Port"]')?.value).toBe("25566");
     expect(commandMock).not.toHaveBeenCalledWith("update_managed_server", expect.anything());
+  });
+
+  it("keeps an edited settings draft and a half-typed command when the server list refreshes", async () => {
+    managed = { ...managedFixture(), eulaAccepted: true, status: "running", pid: 12345 };
+    await render();
+    await click("Managed servers");
+    await fill("Console command", "say hel");
+    managed = { ...managed, status: "stopped", pid: null, settings: { ...managed.settings } };
+    await act(async () => listeners.get("launcher://server-state")?.({ serverId: managed.id }));
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Console command"]')?.value).toBe("say hel");
+
+    await fill("Port", "0");
+    const normal = commandMock.getMockImplementation()!;
+    commandMock.mockImplementation(async (name, args) => {
+      if (name !== "update_managed_server") return normal(name, args);
+      // The refresh after a refused save returns a fresh object with the old values.
+      managed = { ...managed, settings: { ...managed.settings } };
+      throw { code: "server.invalidSettings", params: {} };
+    });
+    await click("Save settings");
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Port"]')?.value).toBe("0");
+  });
+
+  it("takes refreshed settings into a clean draft and shows what a save stored", async () => {
+    await render();
+    await click("Managed servers");
+    managed = { ...managed, settings: { ...managed.settings, port: 25580 } };
+    await act(async () => listeners.get("launcher://server-state")?.({ serverId: managed.id }));
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Port"]')?.value).toBe("25580");
+
+    const normal = commandMock.getMockImplementation()!;
+    commandMock.mockImplementation(async (name, args) => {
+      if (name !== "update_managed_server") return normal(name, args);
+      managed = { ...managed, settings: { ...(args?.settings as ManagedServer["settings"]), maxMemoryMb: 4096 } };
+      return managed;
+    });
+    await fill("Port", "25590");
+    await click("Save settings");
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Maximum memory (MB)"]')?.value).toBe("4096");
+    expect(button(container, "Save settings").disabled).toBe(true);
+  });
+
+  it("lets a running server be force-stopped while an ordinary stop is still pending", async () => {
+    managed = { ...managedFixture(), eulaAccepted: true, status: "running", pid: 12345 };
+    const normal = commandMock.getMockImplementation()!;
+    commandMock.mockImplementation((name, args) => name === "stop_managed_server" && !args?.force
+      ? new Promise(() => {})
+      : normal(name, args));
+    await render();
+    await click("Managed servers");
+    await click("Server settings");
+    await click("Save and stop");
+    expect(button(container, "Force stop").disabled).toBe(false);
+    await click("Force stop");
+    expect(commandMock).toHaveBeenCalledWith("stop_managed_server", { serverId: "fixture-server", force: true });
   });
 
   it("switches servers without a prompt when the settings draft is clean", async () => {

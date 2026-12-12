@@ -65,6 +65,9 @@ export function ManagedServerPanel({
   const [name, setName] = useState(t("multiplayer:defaultServerName"));
   const [versionId, setVersionId] = useState(manifest?.latestRelease ?? "");
   const [settings, setSettings] = useState<ServerSettings>({ ...defaultServerSettings });
+  // The saved settings the draft started from: a refresh replaces a clean draft
+  // and leaves an edited one alone.
+  const draftBase = useRef<{ serverId: string; settings: ServerSettings } | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [consoleInput, setConsoleInput] = useState("");
   const [player, setPlayer] = useState("");
@@ -93,10 +96,17 @@ export function ManagedServerPanel({
     if (!versionId && manifest) setVersionId(manifest.latestRelease || manifest.versions[0]?.id || "");
   }, [manifest, versionId]);
   useEffect(() => {
-    if (current) setSettings(current.settings);
-    setConsoleInput("");
-    setCopied(false);
+    if (!current) return;
+    const base = draftBase.current;
+    const saved = current.settings;
+    draftBase.current = { serverId: current.id, settings: saved };
+    setSettings((draft) => base?.serverId === current.id && !sameSettings(draft, base.settings) ? draft : saved);
   }, [current?.id, current?.settings]);
+  useEffect(() => {
+    setConsoleInput("");
+    setPlayer("");
+    setCopied(false);
+  }, [current?.id]);
   useEffect(() => {
     if (autoScroll) logEnd.current?.scrollIntoView?.({ block: "nearest" });
   }, [logs, autoScroll]);
@@ -139,6 +149,12 @@ export function ManagedServerPanel({
   async function create() {
     const result = await createManaged(name, versionId);
     if (result !== undefined) closeCreate();
+  }
+
+  async function saveSettings() {
+    const saved = await updateManaged(settings);
+    // The backend may store a trimmed value; the draft is what it saved.
+    if (saved) setSettings(saved.settings);
   }
 
   async function send(value: string, clear: () => void) {
@@ -402,7 +418,7 @@ export function ManagedServerPanel({
                   />
                 </Field>
                 <div className="vx-managed-runtime__actions">
-                  <Button variant="secondary" disabled={!dirty || controlsDisabled} onClick={() => void updateManaged(settings)}>
+                  <Button variant="secondary" disabled={!dirty || controlsDisabled} onClick={() => void saveSettings()}>
                     {t("multiplayer:saveSettings")}
                   </Button>
                   {alive ? <p>{t("multiplayer:settingsWhileRunning")}</p> : null}
@@ -496,7 +512,9 @@ export function ManagedServerPanel({
                     </label>
                   </div>
                   <div className="vx-managed-settings__footer">
-                    <Button variant="ghost" tone="danger" disabled={!alive || Boolean(busy)} onClick={() => void stopManaged(true)}>
+                    {/* Force stop is the way out of a stop or a command that never
+                        returns, so a pending request does not disable it. */}
+                    <Button variant="ghost" tone="danger" disabled={!alive || busy === "force-stop-managed"} onClick={() => void stopManaged(true)}>
                       {t("multiplayer:forceStop")}
                     </Button>
                   </div>

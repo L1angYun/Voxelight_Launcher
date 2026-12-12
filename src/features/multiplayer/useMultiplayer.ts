@@ -426,8 +426,9 @@ export function useMultiplayer() {
   ) : Promise.resolve(undefined);
 
   // The backend replaces one row in place when it receives the index and the
-  // snapshot it was read from; an edited bookmark never moves or duplicates.
-  const editServer = (bookmark: ServerEntry, name: string, address: string) => hasBookmark(bookmark) ? runServerAction(
+  // snapshot it was read from; an edited bookmark never moves or duplicates. A
+  // stale snapshot is the backend's to refuse, so the reason reaches the page.
+  const editServer = (bookmark: ServerEntry, name: string, address: string) => currentRows() !== null ? runServerAction(
     `edit-${bookmark.index}`,
     () => command<ServerEntry[]>("save_server", {
       ...target,
@@ -494,7 +495,7 @@ export function useMultiplayer() {
 
   const updateManaged = useCallback((settings: ServerSettings) => managedRun(
     "update-managed",
-    () => command("update_managed_server", { serverId: selectedManagedId, settings }),
+    () => command<ManagedServer>("update_managed_server", { serverId: selectedManagedId, settings }),
     "settingsSaved",
   ), [managedRun, selectedManagedId]);
 
@@ -509,7 +510,7 @@ export function useMultiplayer() {
   ), [managedRun, selectedManagedId]);
 
   const stopManaged = useCallback((force: boolean) => managedRun(
-    "stop-managed",
+    force ? "force-stop-managed" : "stop-managed",
     () => command("stop_managed_server", { serverId: selectedManagedId, force }),
     force ? "forceStopRequested" : "stopRequested",
   ), [managedRun, selectedManagedId]);

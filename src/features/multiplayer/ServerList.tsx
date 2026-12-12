@@ -41,9 +41,21 @@ function addressLabel(server: ServerEntry, hidden: string) {
 }
 
 interface ServerFormState {
-  index: number | null;
+  /** The bookmark as it was when editing began; null adds a new one. */
+  bookmark: ServerEntry | null;
   name: string;
   address: string;
+}
+
+/** The edited bookmark in a list that may have been read again since. Rows move
+ * when the game rewrites its list, so an index alone can name another server:
+ * only the same snapshot, or the one row still carrying the same details, is
+ * the bookmark the form was opened on. */
+function editedRow(rows: ServerEntry[], bookmark: ServerEntry) {
+  const unchanged = rows.find((row) => row.index === bookmark.index && row.snapshot === bookmark.snapshot);
+  if (unchanged) return unchanged;
+  const same = rows.filter((row) => row.name === bookmark.name && row.address === bookmark.address);
+  return same.length === 1 ? same[0] : undefined;
 }
 
 export function ServerList({ model, onImport }: {
@@ -133,13 +145,13 @@ export function ServerList({ model, onImport }: {
       closeForm();
       return;
     }
-    openForm({ index: null, name: "", address: "" }, opener);
+    openForm({ bookmark: null, name: "", address: "" }, opener);
   }
 
   function startEdit(bookmark: ServerEntry) {
     const active = document.activeElement;
     openForm(
-      { index: bookmark.index, name: bookmark.name, address: bookmark.address },
+      { bookmark, name: bookmark.name, address: bookmark.address },
       active instanceof HTMLElement && active !== document.body ? active : addTrigger.current,
     );
   }
@@ -147,10 +159,10 @@ export function ServerList({ model, onImport }: {
   async function save(event: FormEvent) {
     event.preventDefault();
     if (!form || !serverReady || busy || !form.name.trim() || !form.address.trim()) return;
-    const bookmark = form.index === null ? undefined : servers.find((server) => server.index === form.index);
-    if (form.index !== null && !bookmark) return;
-    const result = bookmark
-      ? await editServer(bookmark, form.name.trim(), form.address.trim())
+    // A bookmark that is gone keeps its own snapshot: the save is refused with
+    // the reason, and the draft stays.
+    const result = form.bookmark
+      ? await editServer(editedRow(servers, form.bookmark) ?? form.bookmark, form.name.trim(), form.address.trim())
       : await saveServer(form.name.trim(), form.address.trim());
     if (result !== undefined) closeForm();
   }
@@ -182,8 +194,8 @@ export function ServerList({ model, onImport }: {
     setSelection({ environment: serverEnvironment, index: bookmark.index });
   }
 
-  const formBusy = Boolean(form && (busy === "save-server" || busy === `edit-${form.index}`));
-  const formTitle = form?.index == null ? t("multiplayer:addTitle") : t("multiplayer:editTitle");
+  const formBusy = Boolean(form && (busy === "save-server" || busy.startsWith("edit-")));
+  const formTitle = !form?.bookmark ? t("multiplayer:addTitle") : t("multiplayer:editTitle");
 
   return (
     <div className="vx-server-list-page">
