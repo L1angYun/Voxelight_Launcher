@@ -102,7 +102,7 @@ nativeTest("R3-1 builtin login starts without saving an ID and exposes optional 
   await page.getByRole("button", { name: "取消此次授权", exact: true }).click();
   await page.getByRole("dialog").locator("[data-dialog-close]").click();
   await page.locator('button[data-page="settings"]').click();
-  const setting = page.getByRole("textbox", { name: "Microsoft Client ID", exact: true });
+  const setting = page.getByRole("textbox", { name: "Microsoft Client ID（可选）", exact: true });
   await expect(setting).toBeVisible();
   await expect(setting.locator("..")).toContainText("Microsoft Client ID（可选）");
   await expect(setting).toHaveAttribute("placeholder", "留空以使用内置应用");

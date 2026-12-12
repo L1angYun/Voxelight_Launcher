@@ -6,6 +6,8 @@
     "auto": "自动分配",
     "manual": "手动分配",
     "overview": "系统内存：{{total}} GiB；可用：{{available}} GiB；建议分配：{{recommended}} MB（按 64 位 Java 估算）。",
+    "stale": "这是上次读取的结果，刚才没能重新读取。",
+    "unavailable": "无法读取系统内存信息。",
     "refresh": "刷新内存"
   },
   "title": "设置",
@@ -15,6 +17,7 @@
   "notSaved": "未保存",
   "autoSaveIdle": "更改会自动保存",
   "saveFailed": "无法保存此更改，你的修改仍在这里。",
+  "refreshFailed": "更改已保存，但启动器没能刷新。",
   "noInstanceScope": "创建实例后即可按游戏覆盖这些设置。",
   "openInstance": "打开 {{name}} 的设置",
   "instanceSettings": "实例设置",

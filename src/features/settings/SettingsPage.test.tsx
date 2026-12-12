@@ -442,6 +442,16 @@ describe("settings shell", () => {
     expect(target.classList.contains("vx-settings-target-revealed")).toBe(false);
   });
 
+  it("returns focus to the search field when Escape leaves the results", async () => {
+    await render();
+    await search("theme");
+    const result = searchResults()[0];
+    result.focus();
+    await act(async () => result.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
+    expect(searchInput().value).toBe("");
+    expect(document.activeElement).toBe(searchInput());
+  });
+
   it("links the header to the selected instance and shows the return bar", async () => {
     mockLauncher.selectedInstance = selectedInstance();
     const onOpenInstance = vi.fn();
@@ -601,9 +611,9 @@ describe("auto-save", () => {
   it("defers text fields until blur and then writes the new value", async () => {
     await render();
     const clientId = "22222222-2222-2222-2222-222222222222";
-    await fill("Microsoft Client ID", clientId);
+    await fill("Microsoft application Client ID", clientId);
     expect(saveConfigMock).not.toHaveBeenCalled();
-    await blurField("Microsoft Client ID");
+    await blurField("Microsoft application Client ID");
     await settle();
     expect(saveConfigMock).toHaveBeenCalledWith(
       expect.objectContaining({ microsoftClientId: clientId }),
@@ -655,6 +665,61 @@ describe("auto-save", () => {
       expect.objectContaining({ screenWidth: 1600 }),
       { preserveAppearance: true },
     );
+  });
+
+  it("saves another change without the field that is still being typed in", async () => {
+    await render();
+    await click("Java");
+    await toggle("Prepare Java automatically");
+    await fill("Java executable", "C:\\Synth");
+    await settleSave();
+    expect(saveConfigMock).toHaveBeenCalledTimes(1);
+    expect(saveConfigMock.mock.calls[0][0]).toMatchObject({ javaAutoDownload: !defaults.javaAutoDownload, javaPath: mockLauncher.data.config.javaPath });
+    expect(inputValue("Java executable")).toBe("C:\\Synth");
+    await blurField("Java executable");
+    await settle();
+    expect(saveConfigMock).toHaveBeenCalledTimes(2);
+    expect(saveConfigMock.mock.calls[1][0]).toMatchObject({ javaPath: "C:\\Synth" });
+  });
+
+  it("keeps an invalid field out of other saves and asks before its section is left", async () => {
+    await renderWithLeave();
+    await click("Game");
+    await fill("Game window width", "99999");
+    await blurField("Game window width");
+    await toggle("Version isolation");
+    await settleSave();
+    expect(saveConfigMock).toHaveBeenCalledTimes(1);
+    expect(saveConfigMock.mock.calls[0][0]).toMatchObject({ screenWidth: defaults.screenWidth, versionIsolation: !defaults.versionIsolation });
+    expect(container.querySelector(".vx-field__error")).not.toBeNull();
+
+    await click("Java");
+    expect(leaveDialog()?.textContent).toContain("switching to another section");
+    await act(async () => dialogButton("Save").click());
+    expect(leaveDialog()?.textContent).toContain("between 320 and 16384");
+    await act(async () => dialogButton("Discard").click());
+    expect(container.querySelector(".vx-settings-section h2")?.textContent).toBe("Java");
+    expect(saveConfigMock).toHaveBeenCalledTimes(1);
+    await click("Game");
+    expect(inputValue("Game window width")).toBe(String(defaults.screenWidth));
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Version isolation"]')!.checked).toBe(!defaults.versionIsolation);
+  });
+
+  it("takes any whole number of megabytes in range, as the launcher does", async () => {
+    mockLauncher.config.memoryMode = "manual";
+    mockLauncher.data.config.memoryMode = "manual";
+    await render();
+    await click("Java");
+    await fill("Maximum memory (MB)", "6000");
+    await blurField("Maximum memory (MB)");
+    await settle();
+    expect(saveConfigMock).toHaveBeenCalledWith(expect.objectContaining({ maxMemoryMb: 6000 }), { preserveAppearance: true });
+    saveConfigMock.mockClear();
+    await fill("Maximum memory (MB)", "6000.5");
+    await blurField("Maximum memory (MB)");
+    await settle();
+    expect(saveConfigMock).not.toHaveBeenCalled();
+    expect(container.querySelector(".vx-field__error")).not.toBeNull();
   });
 
   it("previews a range while dragging and saves it on release", async () => {
@@ -751,6 +816,21 @@ describe("credentials and section guards", () => {
     expect(inputValue("CurseForge API Key")).toBe("");
   });
 
+  it("keeps a newer key that was typed while the earlier one was being saved", async () => {
+    const saving = deferred<boolean>();
+    const normal = commandMock.getMockImplementation()!;
+    commandMock.mockImplementation((name, args) => name === "set_service_secret" ? saving.promise : normal(name, args));
+    await renderWithLeave();
+    await fill("CurseForge API Key", "first-key");
+    await click("Save key");
+    await fill("CurseForge API Key", "second-key");
+    await act(async () => saving.resolve(true));
+    await settle();
+    expect(inputValue("CurseForge API Key")).toBe("second-key");
+    await click("Java");
+    expect(leaveDialog()).not.toBeNull();
+  });
+
   it("guards a typed key when switching sections and saves it only from the prompt", async () => {
     await renderWithLeave();
     await fill("CurseForge API Key", "fixture-secret");
@@ -813,7 +893,7 @@ describe("credentials and section guards", () => {
     mockLauncher.config.microsoftClientId = "";
     commandMock.mockImplementationOnce(async () => ({ curseforgeConfigured: false, microsoftBuiltin: true }));
     await render();
-    const input = container.querySelector<HTMLInputElement>('input[aria-label="Microsoft Client ID"]')!;
+    const input = container.querySelector<HTMLInputElement>('input[aria-label="Microsoft Client ID (optional)"]')!;
     expect(input.closest("label")?.textContent).toContain("Microsoft Client ID (optional)");
     expect(input.placeholder).toBe("Leave empty to use the built-in app");
     expect(container.textContent).toContain("A built-in Microsoft app is available. Leave this field empty to use it.");
@@ -851,6 +931,22 @@ describe("section actions", () => {
     expect(commandMock).toHaveBeenCalledWith("import_launcher_config", { path: "C:\\SyntheticFixture\\preset.json" });
     expect(mockLauncher.config.effects).toBe("lite");
     expect(container.textContent).toContain("Preset imported.");
+  });
+
+  it("says that a preset is in although the launcher could not refresh, and retries only that", async () => {
+    mocks.open.mockResolvedValue("C:\\SyntheticFixture\\preset.json");
+    vi.mocked(mockLauncher.reload).mockRejectedValueOnce(new LauncherError("config.busy"));
+    await render();
+    await click("Import preset");
+    await settle();
+    const messages = container.querySelector<HTMLElement>(".vx-settings-rail-messages")!;
+    expect(messages.textContent).toContain("Preset imported.");
+    expect(messages.querySelector("[role=alert]")?.textContent).toContain("could not refresh");
+    await act(async () => messages.querySelector("button")!.click());
+    await settle();
+    expect(mockLauncher.reload).toHaveBeenCalledTimes(2);
+    expect(commandMock.mock.calls.filter(([name]) => name === "import_launcher_config")).toHaveLength(1);
+    expect(container.querySelector(".vx-settings-rail-messages [role=alert]")).toBeNull();
   });
 
   it("persists a custom background through its own command and patches the draft", async () => {

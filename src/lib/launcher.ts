@@ -281,7 +281,7 @@ export const defaults: Config = {
   jvmArguments: "-XX:+UseG1GC",
   versionIsolation: true,
   theme: "system",
-  downloadConcurrency: 6,
+  downloadConcurrency: 8,
   microsoftClientId: "",
   downloadLimitKib: 0,
   downloadSource: "official",

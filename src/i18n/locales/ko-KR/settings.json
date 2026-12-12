@@ -6,6 +6,8 @@
     "auto": "자동 메모리",
     "manual": "수동 메모리",
     "overview": "시스템 RAM: {{total}} GiB, 사용 가능: {{available}} GiB, 권장량: {{recommended}} MB(64비트 Java 기준).",
+    "stale": "마지막으로 읽은 값입니다. 다시 읽지 못했습니다.",
+    "unavailable": "시스템 메모리 정보를 읽을 수 없습니다.",
     "refresh": "메모리 새로 고침"
   },
   "title": "설정",
@@ -15,6 +17,7 @@
   "notSaved": "저장되지 않음",
   "autoSaveIdle": "변경 사항은 자동으로 저장됩니다",
   "saveFailed": "이 변경 사항을 저장하지 못했습니다. 편집 내용은 그대로 남아 있습니다.",
+  "refreshFailed": "변경 내용은 저장했지만 런처를 새로 고치지 못했습니다.",
   "noInstanceScope": "인스턴스를 만들면 게임별로 이 설정을 재정의할 수 있습니다.",
   "openInstance": "{{name}} 설정 열기",
   "instanceSettings": "인스턴스 설정",

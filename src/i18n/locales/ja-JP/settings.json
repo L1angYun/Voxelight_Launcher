@@ -6,6 +6,8 @@
     "auto": "自動メモリ",
     "manual": "手動メモリ",
     "overview": "システム RAM：{{total}} GiB、空き：{{available}} GiB、推奨：{{recommended}} MB（64 ビット版 Java を想定）。",
+    "stale": "前回の値です。もう一度読み取ることができませんでした。",
+    "unavailable": "システムメモリの情報を読み取れませんでした。",
     "refresh": "メモリ情報を更新"
   },
   "title": "設定",
@@ -15,6 +17,7 @@
   "notSaved": "保存されていません",
   "autoSaveIdle": "変更は自動的に保存されます",
   "saveFailed": "この変更を保存できませんでした。編集内容は残っています。",
+  "refreshFailed": "変更は保存されましたが、ランチャーを更新できませんでした。",
   "noInstanceScope": "インスタンスを作成すると、ゲームごとに上書きできます。",
   "openInstance": "{{name}} の設定を開く",
   "instanceSettings": "インスタンス設定",

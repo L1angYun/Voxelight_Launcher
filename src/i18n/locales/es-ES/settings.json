@@ -6,6 +6,8 @@
     "auto": "Memoria automática",
     "manual": "Memoria manual",
     "overview": "RAM del sistema: {{total}} GiB; disponible: {{available}} GiB; recomendada: {{recommended}} MB (suponiendo Java de 64 bits).",
+    "stale": "Es la última lectura; no se pudo volver a leer la memoria.",
+    "unavailable": "No se pudo leer la memoria del sistema.",
     "refresh": "Actualizar memoria"
   },
   "title": "Ajustes",
@@ -15,6 +17,7 @@
   "notSaved": "No guardado",
   "autoSaveIdle": "Los cambios se guardan automáticamente",
   "saveFailed": "No se pudo guardar este cambio. Tu edición sigue aquí.",
+  "refreshFailed": "El cambio se guardó, pero el lanzador no pudo actualizarse.",
   "noInstanceScope": "Crea una instancia para anular estos ajustes por juego.",
   "openInstance": "Abrir los ajustes de {{name}}",
   "instanceSettings": "Ajustes de la instancia",

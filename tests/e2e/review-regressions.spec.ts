@@ -62,7 +62,7 @@ test("a palette instance selection follows the Settings leave decision", async (
 
   async function dirtySettings() {
     await page.locator('[data-page="settings"]').click();
-    await page.getByRole("textbox", { name: "Microsoft Client ID" }).fill("fixture-draft");
+    await page.getByRole("textbox", { name: "Microsoft application Client ID" }).fill("fixture-draft");
     // The whole-config write is locked, so blurring the field leaves a failed
     // auto-save in the rail that the leave guard intercepts.
     await page.keyboard.press("Tab");
@@ -73,7 +73,7 @@ test("a palette instance selection follows the Settings leave decision", async (
       .toContainText("Couldn't save this change");
     await expect(failure.getByRole("button", { name: "Retry", exact: true })).toBeVisible();
     // The failed save keeps the user's draft in the field.
-    await expect(page.getByRole("textbox", { name: "Microsoft Client ID" })).toHaveValue("fixture-draft");
+    await expect(page.getByRole("textbox", { name: "Microsoft application Client ID" })).toHaveValue("fixture-draft");
   }
 
   async function chooseReplacement() {

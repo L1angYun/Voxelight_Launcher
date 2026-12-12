@@ -56,7 +56,8 @@ export function GeneralSettings({ config, onChange, onPersisted, onError, onNoti
         const value = await command<boolean>("set_service_secret", { service: "curseforge", secret });
         setConfigured(value);
         if (secret) {
-          setKey("");
+          // A newer key may have been typed while this one was being saved.
+          setKey((typed) => typed === secret ? "" : typed);
           onNotice("secretSaved");
         } else onNotice("secretCleared");
         return true;
@@ -110,7 +111,7 @@ export function GeneralSettings({ config, onChange, onPersisted, onError, onNoti
         <label data-settings-target="general-client-id">
           {t(builtin ? "settings:service.clientIdOptional" : "settings:service.clientId")}
           <input
-            aria-label="Microsoft Client ID"
+            aria-label={t(builtin ? "settings:service.clientIdOptional" : "settings:service.clientId")}
             value={config.microsoftClientId}
             placeholder={t(builtin ? "settings:service.clientIdBuiltinPlaceholder" : "settings:service.clientIdPlaceholder")}
             onChange={(event) => onChange({ ...config, microsoftClientId: event.target.value.trim() })}
@@ -122,7 +123,7 @@ export function GeneralSettings({ config, onChange, onPersisted, onError, onNoti
           <span className="vx-settings-input-action">
             <input
               id={keyInputId}
-              aria-label="CurseForge API Key"
+              aria-label={t("settings:service.curseforgeKey")}
               type="password"
               autoComplete="off"
               aria-describedby={keyHintId}

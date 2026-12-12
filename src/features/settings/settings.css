@@ -109,6 +109,8 @@
   overflow-wrap: anywhere;
 }
 
+.vx-settings-rail-message p { margin: 0 0 var(--space-2); }
+
 .vx-settings-rail-message[data-tone="danger"] {
   color: var(--danger);
 }

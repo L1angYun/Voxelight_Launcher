@@ -83,6 +83,16 @@ function isDeferredInput(input: HTMLInputElement): boolean {
     || input.type === "tel";
 }
 
+/** The section's own hold on a field it cannot save: switching sections asks about it. */
+function InvalidFieldGuard({ invalid, save, revert }: {
+  invalid: boolean;
+  save: () => Promise<LeaveGuardSaveResult>;
+  revert: () => void;
+}) {
+  useLeaveGuard(invalid, { save, discard: revert });
+  return null;
+}
+
 /**
  * The 40 px "From {name}" bar under the header when Settings was opened from an
  * instance. Its target is passed in, so the shell owns the navigation stack:
@@ -107,6 +117,8 @@ export function SettingsReturnBar({ name, onBack }: { name: string; onBack?: () 
  *   short 400 ms coalesce;
  * - text and number fields save on blur or Enter, and an invalid value stays
  *   in its field with an error instead of being written;
+ * - a field that is still being typed in, or that is invalid, holds back only
+ *   itself: other changes save without it, and leaving its section asks first;
  * - ranges preview while dragging and save when the drag ends;
  * - credentials stay explicit in their sections and keep their own leave guards.
  *
@@ -147,6 +159,8 @@ export function SettingsPage({
   const [fieldError, setFieldError] = useState<FieldError | null>(null);
   const [actionError, setActionError] = useState<LauncherError | null>(null);
   const [actionNotice, setActionNotice] = useState<{ code: string; params?: Record<string, unknown> } | null>(null);
+  // What was saved is durable; only reading the launcher's data again failed.
+  const [refreshError, setRefreshError] = useState<LauncherError | null>(null);
   const [resetOpen, setResetOpen] = useState(false);
   const [resetBusy, setResetBusy] = useState(false);
 
@@ -160,6 +174,8 @@ export function SettingsPage({
   const changeSource = useRef<HTMLElement | null>(null);
   const lastTextField = useRef<HTMLInputElement | null>(null);
   const invalidField = useRef<HTMLInputElement | null>(null);
+  /** Fields whose value in the draft is not confirmed yet, with the input that owns it. */
+  const uncommitted = useRef(new Map<keyof Config, HTMLInputElement>());
 
   const sectionGuard = useLeaveGuardScope();
   const switchPending = useRef(false);
@@ -206,6 +222,7 @@ export function SettingsPage({
   const [query, setQuery] = useState("");
   const [pendingTarget, setPendingTarget] = useState<SettingsEntry | null>(null);
   const layout = useRef<HTMLDivElement>(null);
+  const searchInput = useRef<HTMLInputElement>(null);
   const firstResult = useRef<HTMLButtonElement>(null);
   const resultButtons = useRef<HTMLButtonElement[]>([]);
   const revealed = useRef<HTMLElement | null>(null);
@@ -277,14 +294,34 @@ export function SettingsPage({
     return key ? t(key, localizedErrorParams(error.code, error.params, t)) : t("common:errors.internalUnexpected");
   }, [i18n, t]);
 
+  const refreshLauncher = useCallback(async () => {
+    try {
+      await reload();
+      if (mounted.current) setRefreshError(null);
+    } catch (cause) {
+      if (mounted.current) setRefreshError(normalizeError(cause));
+    }
+  }, [reload]);
+
   const markSaved = useCallback(() => {
     if (!mounted.current) return;
     setPhase("saved");
     window.clearTimeout(savedTimer.current);
     savedTimer.current = window.setTimeout(() => {
       if (!mounted.current) return;
-      setPhase((current) => (current === "saved" ? "idle" : current));
+      // An invalid field elsewhere in the section is still not saved.
+      setPhase((current) => (current === "saved" ? (invalidField.current ? "error" : "idle") : current));
     }, 2000);
+  }, []);
+
+  /** The draft's changes; without `everything`, only the confirmed ones. */
+  const pendingChanges = useCallback((everything: boolean): Partial<Config> => {
+    const changes = configChanges(savedRef.current, draftRef.current);
+    if (!everything) for (const key of uncommitted.current.keys()) delete changes[key];
+    return changes;
+  }, []);
+  const commitField = useCallback((input: HTMLInputElement) => {
+    for (const [key, owner] of uncommitted.current) if (owner === input) uncommitted.current.delete(key);
   }, []);
 
   const validateField = useCallback((input: HTMLInputElement): Omit<FieldError, "target"> | null => {
@@ -292,8 +329,11 @@ export function SettingsPage({
     const value = input.valueAsNumber;
     const below = numeric && input.min !== "" && Number.isFinite(value) && value < Number(input.min);
     const above = numeric && input.max !== "" && Number.isFinite(value) && value > Number(input.max);
-    const ranged = input.validity.rangeUnderflow || input.validity.rangeOverflow || input.validity.stepMismatch || below || above;
-    if (!ranged && input.validity.valid) return null;
+    const ranged = input.validity.rangeUnderflow || input.validity.rangeOverflow || below || above;
+    // The step is only how far the arrows move: the launcher takes any whole number in range.
+    const { badInput, customError, patternMismatch, stepMismatch, tooLong, tooShort, typeMismatch, valueMissing } = input.validity;
+    if (!ranged && !badInput && !customError && !patternMismatch && !tooLong && !tooShort && !typeMismatch && !valueMissing
+      && (!stepMismatch || Number.isInteger(value))) return null;
     const field = input.getAttribute("aria-label") || t("settings:fieldFallback");
     const message = ranged
       ? t("settings:validation.range", { min: input.min, max: input.max })
@@ -387,9 +427,7 @@ export function SettingsPage({
         adoptSaved(saved, otherPatch);
         // The write is durable at this point; the data refresh must not delay
         // the "Saved" confirmation measured by the 700 ms status rule.
-        void reload().catch((cause) => {
-          if (mounted.current) setActionError(normalizeError(cause));
-        });
+        void refreshLauncher();
       } catch (cause) {
         failures.push(normalizeError(cause));
       }
@@ -403,38 +441,41 @@ export function SettingsPage({
     }
     markSaved();
     return { ok: true };
-  }, [errorText, markSaved, reload, saveConfig, setConfig]);
+  }, [errorText, markSaved, refreshLauncher, saveConfig, setConfig]);
 
-  const persistLoop = useCallback(async (): Promise<LeaveGuardSaveResult> => {
+  const persistLoop = useCallback(async (everything: boolean): Promise<LeaveGuardSaveResult> => {
     for (let round = 0; round < 16; round += 1) {
-      const changes = configChanges(savedRef.current, draftRef.current);
+      const changes = pendingChanges(everything);
       if (!Object.keys(changes).length) {
         // Nothing left to write (the draft may have been reverted after a
         // failure): the stale failure must not keep blocking navigation.
         if (mounted.current) {
           setFailure(null);
-          setPhase((current) => (current === "error" ? "idle" : current));
+          if (!invalidField.current) setPhase((current) => (current === "error" ? "idle" : current));
         }
         return { ok: true };
       }
       const result = await persistChanges(changes);
       if (!result.ok) return result;
     }
-    const remaining = Object.keys(configChanges(savedRef.current, draftRef.current));
-    if (!remaining.length) return { ok: true };
+    if (!Object.keys(pendingChanges(everything)).length) return { ok: true };
     const exhausted = normalizeError(new Error("Settings did not reach a saved state"));
     if (mounted.current) {
       setFailure(exhausted);
       setPhase("error");
     }
     return { ok: false, message: errorText(exhausted) };
-  }, [errorText, persistChanges]);
+  }, [errorText, pendingChanges, persistChanges]);
 
-  const save = useCallback((): Promise<LeaveGuardSaveResult> => {
+  /** Auto-save writes what is confirmed. Leaving writes everything, so there an invalid field refuses. */
+  const save = useCallback((everything = true): Promise<LeaveGuardSaveResult> => {
     window.clearTimeout(saveTimer.current);
     saveTimerPending.current = false;
-    const blocked = pendingBlocker();
-    if (blocked) return Promise.resolve(blocked);
+    if (everything) {
+      const blocked = pendingBlocker();
+      if (blocked) return Promise.resolve(blocked);
+      uncommitted.current.clear();
+    }
     const running = runningRef.current;
     if (running) {
       // A save is already in flight. It may have read the draft before this
@@ -442,23 +483,23 @@ export function SettingsPage({
       // chain one more pass only when changes remain after it settles.
       return running.then((result) => {
         if (!result.ok) return result;
-        if (!Object.keys(configChanges(savedRef.current, draftRef.current)).length) return result;
-        return save();
+        if (!Object.keys(pendingChanges(everything)).length) return result;
+        return save(everything);
       });
     }
-    const promise = persistLoop().finally(() => {
+    const promise = persistLoop(everything).finally(() => {
       if (runningRef.current === promise) runningRef.current = null;
     });
     runningRef.current = promise;
     return promise;
-  }, [pendingBlocker, persistLoop]);
+  }, [pendingBlocker, pendingChanges, persistLoop]);
 
   const scheduleSave = useCallback((delay = 400) => {
     window.clearTimeout(saveTimer.current);
     saveTimerPending.current = true;
     saveTimer.current = window.setTimeout(() => {
       saveTimerPending.current = false;
-      void save();
+      void save(false);
     }, delay);
   }, [save]);
 
@@ -473,10 +514,24 @@ export function SettingsPage({
     setActionError(null);
     setActionNotice(null);
     clearInvalid();
+    uncommitted.current.clear();
     lastTextField.current = null;
   }, [clearInvalid, clearSaveTimers, setConfig]);
 
+  /** Takes back only the fields that cannot be saved, for leaving their section. */
+  const revertUncommitted = useCallback(() => {
+    const back = Object.fromEntries([...uncommitted.current.keys()].map((key) => [key, savedRef.current[key]]));
+    const next = { ...draftRef.current, ...back } as Config;
+    uncommitted.current.clear();
+    lastTextField.current = null;
+    updateDraft(next);
+    setConfig(next);
+    clearInvalid();
+    if (!failureRef.current) setPhase("idle");
+  }, [clearInvalid, setConfig, updateDraft]);
+
   const onChange = useCallback((next: Config) => {
+    const edited = Object.keys(configChanges(draftRef.current, next)) as (keyof Config)[];
     updateDraft(next);
     setConfig(next);
     setPhase((current) => (current === "saved" ? "idle" : current));
@@ -489,16 +544,16 @@ export function SettingsPage({
       }
       if (isDeferredInput(source)) {
         lastTextField.current = source;
+        for (const key of edited) uncommitted.current.set(key, source);
         if (invalidField.current && invalidField.current !== source && !invalidField.current.isConnected) clearInvalid();
-        if (invalidField.current === source) {
-          if (source.validity.valid) clearInvalid();
-          return;
-        }
+        if (invalidField.current === source && !validateField(source)) clearInvalid();
         return;
       }
     }
+    // Any other control says at once what it wants.
+    for (const key of edited) uncommitted.current.delete(key);
     scheduleSave();
-  }, [clearInvalid, scheduleSave, setConfig, updateDraft]);
+  }, [clearInvalid, scheduleSave, setConfig, updateDraft, validateField]);
 
   const adoptPersisted = useCallback(async (next: Config) => {
     clearSaveTimers();
@@ -508,24 +563,17 @@ export function SettingsPage({
     setPhase("idle");
     setFailure(null);
     clearInvalid();
-    try {
-      await reload();
-    } catch (cause) {
-      if (mounted.current) setActionError(normalizeError(cause));
-    }
-  }, [clearInvalid, clearSaveTimers, reload, setConfig, updateDraft]);
+    uncommitted.current.clear();
+    await refreshLauncher();
+  }, [clearInvalid, clearSaveTimers, refreshLauncher, setConfig, updateDraft]);
 
   const patchPersisted = useCallback(async (patch: Partial<Config>) => {
     const next = { ...draftRef.current, ...patch };
     savedRef.current = { ...savedRef.current, ...patch };
     updateDraft(next);
     setConfig(next);
-    try {
-      await reload();
-    } catch (cause) {
-      if (mounted.current) setActionError(normalizeError(cause));
-    }
-  }, [reload, setConfig, updateDraft]);
+    await refreshLauncher();
+  }, [refreshLauncher, setConfig, updateDraft]);
 
   const onError = useCallback((cause: unknown) => {
     setActionError(normalizeError(cause));
@@ -548,6 +596,8 @@ export function SettingsPage({
 
   const fieldErrorRef = useRef(fieldError);
   fieldErrorRef.current = fieldError;
+  const failureRef = useRef(failure);
+  failureRef.current = failure;
 
   // A coalesced auto-save that has not run yet can be flushed silently by the
   // leave guard, so navigation never asks about a change the page is about to
@@ -588,7 +638,8 @@ export function SettingsPage({
       return;
     }
     if (invalidField.current === target) clearInvalid();
-    if (dirtyRef.current) void save();
+    commitField(target);
+    if (dirtyRef.current) void save(false);
   }
 
   function onKeyDownCapture(event: ReactKeyboardEvent<HTMLDivElement>) {
@@ -602,7 +653,8 @@ export function SettingsPage({
       return;
     }
     if (invalidField.current === target) clearInvalid();
-    void save();
+    commitField(target);
+    void save(false);
   }
 
   function onRangeRelease(event: { target: EventTarget }) {
@@ -651,7 +703,7 @@ export function SettingsPage({
         heading.tabIndex = -1;
         heading.focus();
       } else {
-        layout.current?.querySelector<HTMLInputElement>('input[type="search"]')?.focus();
+        searchInput.current?.focus();
       }
       clearPending();
     }
@@ -771,8 +823,9 @@ export function SettingsPage({
     }
     if (event.key === "Escape") {
       event.preventDefault();
+      // The results go away with the query, so the focus returns to the field first.
+      searchInput.current?.focus();
       setQuery("");
-      layout.current?.querySelector<HTMLInputElement>('input[type="search"]')?.focus();
     }
   }
 
@@ -794,12 +847,13 @@ export function SettingsPage({
         updateDraft({ ...saved, ...remaining });
         setConfig({ ...saved, ...remaining });
         markSaved();
-        await reload();
+        await refreshLauncher();
       } else {
         const next = { ...draftRef.current } as Record<string, unknown>;
         for (const key of sectionResetKeys[section]) next[key] = defaults[key];
         lastTextField.current = null;
         clearInvalid();
+        uncommitted.current.clear();
         updateDraft(next as unknown as Config);
         setConfig(next as unknown as Config);
         await save();
@@ -870,6 +924,7 @@ export function SettingsPage({
           header={
             <div className="vx-settings-rail__search">
               <SearchField
+                ref={searchInput}
                 label={t("settings:search.label")}
                 placeholder={t("settings:search.placeholder")}
                 value={query}
@@ -946,8 +1001,14 @@ export function SettingsPage({
             detail={saveDetail}
             onRetry={failure ? () => void save() : undefined}
           />
-          {actionError || actionNotice ? (
+          {refreshError || actionError || actionNotice ? (
             <div className="vx-settings-rail-messages">
+              {refreshError ? (
+                <div className="vx-settings-rail-message" data-tone="danger" role="alert">
+                  <p>{t("settings:refreshFailed")} {errorText(refreshError)}</p>
+                  <Button variant="secondary" size="sm" onClick={() => void refreshLauncher()}>{t("common:actions.retry")}</Button>
+                </div>
+              ) : null}
               {actionError ? (
                 <p className="vx-settings-rail-message" data-tone="danger" role="alert">
                   {errorText(actionError)}
@@ -992,6 +1053,7 @@ export function SettingsPage({
             >
               <SectionPanel selectionKey={section} className="vx-settings-content__inner">
                 <LeaveGuardScope scope={sectionGuard}>
+                  <InvalidFieldGuard invalid={fieldError !== null} save={() => save()} revert={revertUncommitted} />
                   {section === "general" ? <GeneralSettings {...sectionProps} /> : null}
                   {section === "appearance" ? <AppearanceSettings {...sectionProps} /> : null}
                   {section === "game" ? <GameSettings {...sectionProps} /> : null}

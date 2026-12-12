@@ -107,7 +107,8 @@ export function AssistantSettings({
         }
         if (!mountedRef.current) return true;
         if (secret.trim()) {
-          setApiKey("");
+          // A newer key may have been typed while this one was being saved.
+          setApiKey((typed) => typed === secret ? "" : typed);
           onNotice("assistantKeySaved");
         } else {
           onNotice("assistantKeyCleared");

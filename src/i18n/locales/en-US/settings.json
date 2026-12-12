@@ -6,6 +6,8 @@
     "auto": "Automatic memory",
     "manual": "Manual memory",
     "overview": "System RAM: {{total}} GiB; available: {{available}} GiB; recommended: {{recommended}} MB (assumes 64-bit Java).",
+    "stale": "This is the last reading; the memory could not be read again.",
+    "unavailable": "The system memory could not be read.",
     "refresh": "Refresh memory"
   },
   "title": "Settings",
@@ -15,6 +17,7 @@
   "notSaved": "Not saved",
   "autoSaveIdle": "Changes save automatically",
   "saveFailed": "Couldn't save this change. Your edit is still here.",
+  "refreshFailed": "Your change is saved, but the launcher could not refresh.",
   "noInstanceScope": "Create an instance to override these per game.",
   "openInstance": "Open {{name}} settings",
   "instanceSettings": "Instance settings",

@@ -6,6 +6,8 @@
     "auto": "自動配置",
     "manual": "手動配置",
     "overview": "系統記憶體：{{total}} GiB；可用：{{available}} GiB；建議配置：{{recommended}} MB（按 64 位元 Java 估算）。",
+    "stale": "這是上次讀取的結果，剛才無法重新讀取。",
+    "unavailable": "無法讀取系統記憶體資訊。",
     "refresh": "重新整理記憶體"
   },
   "title": "設定",
@@ -15,6 +17,7 @@
   "notSaved": "未儲存",
   "autoSaveIdle": "變更會自動儲存",
   "saveFailed": "無法儲存此變更，你的修改仍保留在這裡。",
+  "refreshFailed": "變更已儲存，但啟動器無法重新整理。",
   "noInstanceScope": "建立實例後即可依遊戲覆寫這些設定。",
   "openInstance": "開啟 {{name}} 的設定",
   "instanceSettings": "實例設定",
