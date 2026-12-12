@@ -20,6 +20,7 @@ import { ExternalLink } from "../../components/ui/ExternalLink";
 import { Notice } from "../../components/ui/Notice";
 import { PageToolbar } from "../../components/ui/PageToolbar";
 import { SearchField } from "../../components/ui/SearchField";
+import { focusBesideTrigger } from "../../components/ui/focusOrder";
 import { Segmented } from "../../components/ui/Segmented";
 import { Select } from "../../components/ui/Select";
 import { MenuButton, MenuItem } from "../../components/ui/Menu";
@@ -142,6 +143,13 @@ function AddContentMenu({ label, items }: { label: string; items: readonly AddCo
       event.preventDefault();
       event.stopPropagation();
       closeAndFocus();
+      return;
+    }
+    if (event.key === "Tab") {
+      // An open popup holds back the drawer's own keys, so leaving it closes it.
+      closeAndFocus();
+      if (focusBesideTrigger(triggerRef.current, event.shiftKey)) event.preventDefault();
+      event.stopPropagation();
       return;
     }
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp" && event.key !== "Home" && event.key !== "End") return;

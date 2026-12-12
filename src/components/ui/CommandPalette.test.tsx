@@ -245,6 +245,21 @@ describe("CommandPalette", () => {
     expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 
+  it("leaves Enter and the arrows to an input method that is still composing", async () => {
+    const onAskLumen = vi.fn();
+    await renderPalette({ onAskLumen });
+    const input = document.querySelector<HTMLInputElement>(".vx-command-palette__input")!;
+    await type(input, "weishenme");
+    const press = (init: KeyboardEventInit) => act(async () => {
+      input.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init }));
+    });
+    await press({ key: "Enter", isComposing: true });
+    await press({ key: "Enter", keyCode: 229 });
+    expect(onAskLumen).not.toHaveBeenCalled();
+    await press({ key: "Enter" });
+    expect(onAskLumen).toHaveBeenCalledWith("weishenme");
+  });
+
   it("does not offer Ask Lumen when Lumen is not configured", async () => {
     await renderPalette();
     const input = document.querySelector<HTMLInputElement>(".vx-command-palette__input")!;

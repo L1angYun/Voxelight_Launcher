@@ -105,6 +105,8 @@
     "next": "下一步",
     "finish": "開始使用 Voxelight",
     "skip": "略過",
+    "unsaved": "你的選擇尚未儲存。",
+    "leaveUnsaved": "不儲存，繼續",
     "showAgain": "重新開啟首次引導",
     "oobe": {
       "welcome": {
@@ -417,6 +419,7 @@
   },
   "assistant": {
     "title": "Lumen",
+    "transcript": "對話內容",
     "ready": "已就緒",
     "notConfigured": "尚未設定模型",
     "configure": "設定 Lumen",

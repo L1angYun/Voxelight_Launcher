@@ -105,6 +105,8 @@
     "next": "다음",
     "finish": "Voxelight 시작하기",
     "skip": "건너뛰기",
+    "unsaved": "선택한 내용이 아직 저장되지 않았습니다.",
+    "leaveUnsaved": "저장하지 않고 계속",
     "showAgain": "초기 설정 다시 열기",
     "oobe": {
       "welcome": {
@@ -417,6 +419,7 @@
   },
   "assistant": {
     "title": "Lumen",
+    "transcript": "대화 내용",
     "ready": "준비됨",
     "notConfigured": "모델이 설정되지 않음",
     "configure": "Lumen 설정",

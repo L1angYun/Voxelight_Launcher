@@ -450,6 +450,43 @@ describe("InstanceDetailDrawer (FX-14)", () => {
     expect(document.activeElement).not.toBe(back);
   });
 
+  it("brings the control that Tab reaches into the drawer's view", async () => {
+    await render();
+    await openCard("alpha");
+    const drawer = container.querySelector<HTMLElement>(".vx-detail-drawer")!;
+    const revealed: Element[] = [];
+    const original = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = function () { revealed.push(this); };
+    try {
+      const heading = drawer.querySelector<HTMLElement>(".vx-detail-header h1")!;
+      heading.focus();
+      for (let i = 0; i < 12 && !revealed.length; i += 1) {
+        await act(async () => document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true })));
+      }
+      expect(revealed.at(-1)).toBe(document.activeElement);
+      expect(drawer.contains(document.activeElement)).toBe(true);
+    } finally {
+      HTMLElement.prototype.scrollIntoView = original;
+    }
+  });
+
+  it("leaves Escape to the setup that is open above it", async () => {
+    await render();
+    await openCard("alpha");
+    const tour = document.createElement("div");
+    tour.className = "vx-tour";
+    tour.dataset.present = "true";
+    document.body.append(tour);
+    const escape = () => act(async () => {
+      document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    await escape();
+    expect(container.querySelector<HTMLElement>(".vx-detail-drawer-layer")?.dataset.state).toBe("open");
+    tour.remove();
+    await escape();
+    expect(container.querySelector<HTMLElement>(".vx-detail-drawer-layer")?.dataset.state).not.toBe("open");
+  });
+
   it("lets Escape close an inner confirm dialog or manage menu before closing the drawer", async () => {
     await render();
     await openCard("alpha");

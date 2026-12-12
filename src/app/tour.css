@@ -315,6 +315,13 @@
 .vx-oobe__map-title { color: var(--text-primary); font: var(--type-body-strong); }
 .vx-oobe__map-body { color: var(--text-secondary); font: var(--type-meta); text-wrap: pretty; }
 
+/* The choices that could not be saved, above the footer that answers for them. */
+.vx-tour__unsaved {
+  flex: none;
+  margin: 0 var(--space-5) var(--space-3);
+  animation: vx-tour-step-in var(--duration-normal) var(--ease-out);
+}
+
 /* 64 px footer: Back ghost at the start, primary at the end. */
 .vx-tour__actions {
   display: flex;

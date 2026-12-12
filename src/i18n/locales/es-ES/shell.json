@@ -106,6 +106,8 @@
     "next": "Siguiente",
     "finish": "Empezar a usar Voxelight",
     "skip": "Omitir",
+    "unsaved": "Tus elecciones aún no se han guardado.",
+    "leaveUnsaved": "Continuar sin guardar",
     "showAgain": "Abrir configuración inicial",
     "oobe": {
       "welcome": {
@@ -419,6 +421,7 @@
   },
   "assistant": {
     "title": "Lumen",
+    "transcript": "Conversación",
     "ready": "Listo",
     "notConfigured": "Modelo sin configurar",
     "configure": "Configurar Lumen",

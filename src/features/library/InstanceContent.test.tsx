@@ -265,6 +265,20 @@ describe("instance content workspace", () => {
     });
   });
 
+  it("closes the Add content menu when Tab leaves it", async () => {
+    await render();
+    const trigger = [...container.querySelectorAll<HTMLButtonElement>("button[aria-haspopup=menu]")]
+      .find((button) => button.textContent === "Add content")!;
+    Object.defineProperty(trigger, "getBoundingClientRect", { configurable: true, value: () => new DOMRect(120, 120, 120, 38) });
+    await act(async () => { trigger.focus(); trigger.click(); });
+    const item = document.querySelector<HTMLElement>('.vx-content-menu [role="menuitem"]')!;
+    expect(document.activeElement).toBe(item);
+    await act(async () => item.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true })));
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).not.toBe(trigger);
+    expect(trigger.compareDocumentPosition(document.activeElement!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it("opens the folder through the launcher, which reports a failure", async () => {
     commandMock.mockImplementation(async (name, args) => {
       if (name === "open_folder") throw { code: "storage.folderUnavailable", params: {} };

@@ -4,6 +4,8 @@ import { afterOverlayExit } from "./modalPresence";
 import { useTranslation } from "react-i18next";
 import { Cpu, Download, FolderOpen, Globe, Layers, Library, Play, Radar, RefreshCw, RotateCcw, Search, Settings, Sparkles, UserPlus, UserRound, Users } from "lucide-react";
 import { Button } from "../components/ui/Button";
+import { Notice } from "../components/ui/Notice";
+import { focusOrder } from "../components/ui/focusOrder";
 import { Segmented } from "../components/ui/Segmented";
 import { Select } from "../components/ui/Select";
 import { useWorldAvailability, useWorldPaused } from "../components/world/worldAvailability";
@@ -48,12 +50,6 @@ const barLayerItems = [
   { id: "accounts", icon: UserRound },
 ] as const;
 
-function focusable(card: HTMLElement): HTMLElement[] {
-  return [...card.querySelectorAll<HTMLElement>(
-    "button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], [tabindex='0']",
-  )].filter((element) => element.tabIndex >= 0 && !element.closest("[inert], [hidden], [aria-hidden='true']"));
-}
-
 export function FirstRunTour({
   reopen = false,
   onDismissed,
@@ -83,6 +79,8 @@ export function FirstRunTour({
   const [memoryOverview, setMemoryOverview] = useState<MemoryOverview | null>(null);
   const [proxyReport, setProxyReport] = useState<LocalProxyReport | null>(null);
   const [finishing, setFinishing] = useState(false);
+  /** Why the choices could not be saved, and where Finish was going to lead. */
+  const [unsaved, setUnsaved] = useState<{ reason: string; after?: () => void } | null>(null);
 
   const cardRef = useRef<HTMLDivElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -99,6 +97,14 @@ export function FirstRunTour({
   const visible = tourOpen && introStage === "off";
   const presenting = visible || (present && introStage === "off");
   useOverlayGlass(cardRef, "sheet", presenting);
+  // The setup is modal: what it covers cannot be reached or read behind it.
+  // First of the effects, so the page is live again before focus returns there.
+  useLayoutEffect(() => {
+    if (!visible) return;
+    const covered = [...document.querySelectorAll<HTMLElement>(".vx-app-body, .vx-skip-link")].filter((element) => !element.inert);
+    for (const element of covered) element.inert = true;
+    return () => { for (const element of covered) element.inert = false; };
+  }, [visible]);
   useLayoutEffect(() => {
     if (visible) {
       setPresent(true);
@@ -125,12 +131,14 @@ export function FirstRunTour({
     otherPatchRef.current = {};
   }, [setConfig]);
 
-  const skip = useCallback(() => {
+  const skip = useCallback((after?: () => void) => {
     if (closing.current) return;
     closing.current = true;
     revertPreview();
+    setUnsaved(null);
     setDismissed(true);
     onDismissed?.();
+    after?.();
     try {
       // A narrow command: it cannot be refused by a running install and it
       // leaves an unsaved appearance preview alone.
@@ -146,21 +154,25 @@ export function FirstRunTour({
     if (closing.current) return;
     closing.current = true;
     setFinishing(true);
-    const appearancePatch = { ...appearancePatchRef.current };
-    const otherPatch = { ...otherPatchRef.current };
-    appearancePatchRef.current = {};
-    otherPatchRef.current = {};
-    let base = initialConfigRef.current;
+    setUnsaved(null);
     try {
-      if (Object.keys(appearancePatch).length > 0) {
-        base = await saveConfig({ ...base, ...appearancePatch }, { appearancePatch });
+      // What is saved becomes the new starting point, so a retry sends only the rest.
+      if (Object.keys(appearancePatchRef.current).length > 0) {
+        const appearancePatch = { ...appearancePatchRef.current };
+        initialConfigRef.current = await saveConfig({ ...initialConfigRef.current, ...appearancePatch }, { appearancePatch });
+        appearancePatchRef.current = {};
       }
-      if (Object.keys(otherPatch).length > 0) {
-        base = await saveConfig({ ...base, ...otherPatch }, { preserveAppearance: true });
+      if (Object.keys(otherPatchRef.current).length > 0) {
+        initialConfigRef.current = await saveConfig({ ...initialConfigRef.current, ...otherPatchRef.current }, { preserveAppearance: true });
+        otherPatchRef.current = {};
       }
-    } catch {
-      // If saving preferences fails (e.g. an operation is running), preserve any appearance patch already persisted.
-      setConfig?.(base);
+    } catch (cause) {
+      // The choices stay on the card: the user retries, or leaves without them.
+      closing.current = false;
+      const { code, params } = normalizeError(cause);
+      const key = [`shell:errors.${code}`, `settings:errors.${code}`].find((candidate) => i18n.exists(candidate));
+      setUnsaved({ reason: key ? t(key, params) : "", after });
+      return;
     } finally {
       setFinishing(false);
     }
@@ -172,7 +184,7 @@ export function FirstRunTour({
     } catch {
       // Leave closed for this session.
     }
-  }, [onDismissed, saveConfig, setConfig, setTourCompleted]);
+  }, [i18n, onDismissed, saveConfig, setTourCompleted, t]);
 
   const skipRef = useRef(skip);
   skipRef.current = skip;
@@ -296,6 +308,7 @@ export function FirstRunTour({
   useLayoutEffect(() => {
     if (!tourOpen) return;
     setStep(0);
+    setUnsaved(null);
     initialConfigRef.current = config;
     draftRef.current = config;
     appearancePatchRef.current = {};
@@ -357,7 +370,8 @@ export function FirstRunTour({
   useEffect(() => {
     if (!visible) return;
     function onKeyDown(event: KeyboardEvent) {
-      if (event.defaultPrevented) return;
+      // A dialog on top of the setup owns the keyboard until it closes.
+      if (event.defaultPrevented || document.querySelector("dialog[open]")) return;
       if (event.key === "Escape") {
         event.preventDefault();
         // The last step owns an appearance choice that Skip can no longer
@@ -368,7 +382,7 @@ export function FirstRunTour({
       if (event.key !== "Tab") return;
       const card = cardRef.current;
       if (!card) return;
-      const items = focusable(card);
+      const items = focusOrder(card);
       if (!items.length) {
         event.preventDefault();
         card.focus({ preventScroll: true });
@@ -457,6 +471,7 @@ export function FirstRunTour({
         className="vx-tour__card vx-overlay-surface vx-overlay-motion"
         data-present={visible}
         role="dialog"
+        aria-modal="true"
         aria-label={t("shell:tour.title")}
         aria-describedby={bodyId}
         tabIndex={-1}
@@ -481,7 +496,7 @@ export function FirstRunTour({
               {t("shell:tour.step", { current: step + 1, total: oobeSteps.length })}
             </span>
           </div>
-          {last ? null : <Button variant="ghost" size="sm" onClick={skip}>{t("shell:tour.skip")}</Button>}
+          {last ? null : <Button variant="ghost" size="sm" onClick={() => skip()}>{t("shell:tour.skip")}</Button>}
         </div>
 
         <div className="vx-tour__scroll" key={current.id}>
@@ -831,6 +846,14 @@ export function FirstRunTour({
         ) : null}
         </div>
 
+        {unsaved ? (
+          <Notice className="vx-tour__unsaved" tone="danger" actions={<>
+            <Button variant="ghost" size="sm" onClick={() => skip(unsaved.after)}>{t("shell:tour.leaveUnsaved")}</Button>
+            <Button variant="secondary" size="sm" onClick={() => void finish(unsaved.after)}>{t("common:actions.retry")}</Button>
+          </>}>
+            {t("shell:tour.unsaved")}{unsaved.reason ? ` ${unsaved.reason}` : ""}
+          </Notice>
+        ) : null}
         <div className="vx-tour__actions">
           <Button variant="ghost" disabled={step === 0 || finishing} onClick={goBack}>
             {t("shell:tour.back")}

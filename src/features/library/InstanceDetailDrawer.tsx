@@ -21,6 +21,7 @@ import type { Instance } from "../../lib/launcher";
 import { MOTION } from "../../design/motion";
 import { useMotionTier } from "../../design/useMotionTier";
 import { IconButton } from "../../components/ui/Button";
+import { focusOrder } from "../../components/ui/focusOrder";
 import { InstanceDetailPage, type InstanceDetailPageProps } from "./InstanceDetailPage";
 import { InstanceDiscardGuardContext, type InstanceDiscardGuard } from "./instanceDiscardGuard";
 import "./instance-detail-drawer.css";
@@ -51,6 +52,7 @@ const BLOCKING_OVERLAY_SELECTOR = [
   "dialog[open]",
   "[popover]:popover-open",
   '.vx-anchored-popup[data-present="true"]',
+  '.vx-tour[data-present="true"]',
 ].join(", ");
 
 /** jsdom tests assert the full drawer in the commit; the one-frame shell is a capture concern. */
@@ -64,7 +66,7 @@ function hasBlockingOverlay(): boolean {
   } catch {
     // Fallback for test environments that do not implement `:popover-open`.
     return Boolean(document.querySelector(
-      'dialog[open], .vx-anchored-popup[data-present="true"]',
+      'dialog[open], .vx-anchored-popup[data-present="true"], .vx-tour[data-present="true"]',
     ));
   }
 }
@@ -72,17 +74,6 @@ function hasBlockingOverlay(): boolean {
 function isArrowNavigationBlocked(target: EventTarget | null): boolean {
   const candidates = [target, document.activeElement];
   return candidates.some((candidate) => candidate instanceof Element && Boolean(candidate.closest(ARROW_BLOCKED_SELECTOR)));
-}
-
-function drawerFocusable(container: HTMLElement): HTMLElement[] {
-  return [
-    ...container.querySelectorAll<HTMLElement>(
-      'summary, button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])',
-    ),
-  ].filter((element) =>
-    element.tabIndex >= 0
-    && !element.closest("[inert], [hidden], [aria-hidden='true']")
-    && (element.checkVisibility?.({ visibilityProperty: true }) ?? true));
 }
 
 function prefersReducedMotion(): boolean {
@@ -397,7 +388,13 @@ export function InstanceDetailDrawer({
     if (event.key === "Tab") {
       const drawer = drawerRef.current;
       if (!drawer) return;
-      const items = drawerFocusable(drawer);
+      const items = focusOrder(drawer);
+      // The drawer scrolls on its own: the control that takes the focus is
+      // brought into view there, and nothing around the drawer moves.
+      const focusItem = (item: HTMLElement) => {
+        item.focus({ preventScroll: true });
+        if (scrollRef.current?.contains(item)) item.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+      };
       if (!items.length) {
         event.preventDefault();
         drawer.focus({ preventScroll: true });
@@ -412,14 +409,14 @@ export function InstanceDetailDrawer({
           ? candidates.find((item) => active.compareDocumentPosition(item) & direction)
           : undefined;
         event.preventDefault();
-        (next ?? (event.shiftKey ? items[items.length - 1] : items[0])).focus({ preventScroll: true });
+        focusItem(next ?? (event.shiftKey ? items[items.length - 1] : items[0]));
         return;
       }
       event.preventDefault();
       const targetIndex = event.shiftKey
         ? (currentPos <= 0 ? items.length - 1 : currentPos - 1)
         : (currentPos >= items.length - 1 ? 0 : currentPos + 1);
-      items[targetIndex].focus({ preventScroll: true });
+      focusItem(items[targetIndex]);
     }
   }, [handleCloseAction, open, stepInstance]);
 

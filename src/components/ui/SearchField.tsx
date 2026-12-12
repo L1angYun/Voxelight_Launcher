@@ -10,6 +10,7 @@ import {
 import { useTranslation } from "react-i18next";
 import { Search, X } from "lucide-react";
 import { ICON } from "../../design/icons";
+import { composing } from "../../lib/composition";
 import { cn } from "../../lib/utils";
 import { IconButton } from "./Button";
 import "./search-field.css";
@@ -127,7 +128,7 @@ export const SearchField = forwardRef<HTMLInputElement, SearchFieldProps>(functi
 
   function handleKeyDown(event: KeyboardEvent<HTMLInputElement>) {
     onKeyDown?.(event);
-    if (!event.defaultPrevented && event.key === "Enter" && onSubmit) {
+    if (!event.defaultPrevented && event.key === "Enter" && onSubmit && !composing(event.nativeEvent)) {
       event.preventDefault();
       onSubmit(value);
     }

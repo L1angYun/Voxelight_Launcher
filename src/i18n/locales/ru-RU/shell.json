@@ -113,6 +113,8 @@
     "next": "Далее",
     "finish": "Начать работу с Voxelight",
     "skip": "Пропустить",
+    "unsaved": "Выбранные параметры ещё не сохранены.",
+    "leaveUnsaved": "Продолжить без сохранения",
     "showAgain": "Открыть начальную настройку",
     "oobe": {
       "welcome": {
@@ -429,6 +431,7 @@
   },
   "assistant": {
     "title": "Lumen",
+    "transcript": "Диалог",
     "ready": "Готово",
     "notConfigured": "Модель не настроена",
     "configure": "Настроить Lumen",

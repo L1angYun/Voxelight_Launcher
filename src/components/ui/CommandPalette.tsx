@@ -4,6 +4,7 @@ import { Search, SearchX, Sparkles, X } from "lucide-react";
 import { useLumen } from "../../app/controller/LumenProvider";
 import { ICON } from "../../design/icons";
 import { IconButton } from "./Button";
+import { composing } from "../../lib/composition";
 import { Dialog } from "./Dialog";
 import { Kbd } from "./Kbd";
 import "./search-field.css";
@@ -174,7 +175,7 @@ export function CommandPalette({
   }
 
   function handleKeyDown(event: KeyboardEvent<HTMLInputElement>) {
-    if (optionIds.length === 0) return;
+    if (optionIds.length === 0 || composing(event.nativeEvent)) return;
     if (event.key === "ArrowDown") {
       event.preventDefault();
       setActiveIndex((current) => (current + 1) % optionIds.length);

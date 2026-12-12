@@ -531,7 +531,7 @@ export function ManagedServerPanel({
                 </label>
               </header>
               {alive ? (
-                <div className="vx-well vx-managed-log" role="log" aria-label={t("multiplayer:consoleLog")}>
+                <div className="vx-well vx-managed-log" role="log" tabIndex={0} data-focus-mode="inset" aria-label={t("multiplayer:consoleLog")}>
                   {logs.map((log, index) => (
                     <div className={log.stream === "stderr" ? "stderr" : log.stream === "command" ? "command" : ""} key={`${log.timestamp}-${index}`}>
                       <time dateTime={log.timestamp}>{formatDate(log.timestamp, i18n.language, { dateStyle: undefined, timeStyle: "medium", timeZone: "UTC" })}</time> {log.message}

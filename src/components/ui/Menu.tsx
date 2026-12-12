@@ -4,6 +4,7 @@ import { cn } from "../../lib/utils";
 import { GlassSurface } from "../../visual/glass/GlassSystem";
 import { AnchoredPopup, useAnchoredPopup } from "./AnchoredListbox";
 import { IconButton } from "./Button";
+import { focusBesideTrigger } from "./focusOrder";
 import "./menu.css";
 
 const MenuContext = createContext<{
@@ -71,19 +72,7 @@ export function MenuButton({ label, title, size = "sm", className, popupClassNam
     }
     if (key === "Tab") {
       closeAndFocusTrigger();
-      // Continue sequential navigation from the trigger's position. The
-      // portalled menu is at the end of its focus scope in DOM order.
-      const button = trigger.current;
-      const scope = button?.closest('dialog[open], [role="dialog"][aria-modal="true"]') ?? document;
-      const candidates = [...scope.querySelectorAll<HTMLElement>('button, input, textarea, select, a[href], summary, [tabindex]')]
-        .filter(element => element.tabIndex >= 0 && !element.matches(":disabled")
-          && !element.closest("[inert], [hidden], [aria-hidden='true'], .vx-anchored-popup")
-          && (element.checkVisibility?.({ visibilityProperty: true }) ?? true));
-      const next = candidates[candidates.indexOf(button!) + (event.shiftKey ? -1 : 1)];
-      if (next) {
-        event.preventDefault();
-        next.focus({ preventScroll: true });
-      }
+      if (focusBesideTrigger(trigger.current, event.shiftKey)) event.preventDefault();
       return;
     }
     if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(key)) return;

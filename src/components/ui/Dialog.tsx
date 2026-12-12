@@ -8,16 +8,8 @@ import { useOverlayGlass } from "../../visual/glass/glassContext";
 import { sheet } from "../../visual/glass/levels";
 import { cn } from "../../lib/utils";
 import { notifyDialogLayer } from "./ToastProvider";
+import { focusOrder } from "./focusOrder";
 import { SelectionProjectionContext } from "./SelectionMark";
-
-function focusable(dialog: HTMLDialogElement): HTMLElement[] {
-  return [
-    ...dialog.querySelectorAll<HTMLElement>(
-      "button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], [tabindex='0']",
-    ),
-  ].filter(element => element.tabIndex >= 0 && !element.closest("[inert], [hidden], [aria-hidden='true']")
-    && (element.checkVisibility?.({ visibilityProperty: true }) ?? true));
-}
 
 // Controls where Enter edits, opens a choice or re-selects the current tab.
 // Plain buttons are left out: Enter on them runs their action.
@@ -74,7 +66,7 @@ export function Dialog({
   const paragraphIds = paragraphs.map((_, index) => paragraphs.length === 1 ? descriptionId : `${descriptionId}-${index}`);
 
   const focusFirst = useCallback((dialog: HTMLDialogElement) => {
-    const items = focusable(dialog);
+    const items = focusOrder(dialog);
     // An explicit opt-in wins. Otherwise only an input control may take the
     // first focus, because Enter there types or opens a choice instead of
     // running a body action. A dialog without one starts on its heading so a
@@ -151,7 +143,7 @@ export function Dialog({
       return;
     }
     if (event.key !== "Tab") return;
-    const items = focusable(dialog);
+    const items = focusOrder(dialog);
     if (!items.length) {
       event.preventDefault();
       dialog.focus();

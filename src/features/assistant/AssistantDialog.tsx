@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type K
 import { useTranslation } from "react-i18next";
 import { AlertTriangle, Check, Lock, Send, Sparkles, Trash2, X } from "lucide-react";
 import { command } from "../../lib/launcher";
+import { composing } from "../../lib/composition";
 import { normalizeError, type LauncherError } from "../../lib/errors";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
@@ -418,7 +419,7 @@ export function AssistantDialog({
   }
 
   function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
-    if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+    if (event.key === "Enter" && !event.shiftKey && !composing(event.nativeEvent)) {
       event.preventDefault();
       if (busy || pendingApprovals.length > 0 || !status?.ready) return;
       void sendPrompt(input);
@@ -547,6 +548,10 @@ export function AssistantDialog({
           <div
             ref={transcriptRef}
             className="vx-assistant-transcript vx-well"
+            role="log"
+            tabIndex={0}
+            data-focus-mode="inset"
+            aria-label={t("shell:assistant.transcript")}
             aria-live="polite"
             onScroll={handleTranscriptScroll}
           >

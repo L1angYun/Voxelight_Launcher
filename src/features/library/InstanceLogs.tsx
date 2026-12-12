@@ -243,7 +243,7 @@ export function InstanceLogs({ versionId, instanceId }: { versionId: string; ins
 
       {gameLog?.path && gameLog.lines.length ? (
         <div className="vx-game-log__viewport">
-          <div ref={linesRef} className="vx-game-log__lines" role="log" aria-label={t("library:gameLog")} onScroll={scheduleScrollSync}>
+          <div ref={linesRef} className="vx-game-log__lines" role="log" tabIndex={0} data-focus-mode="inset" aria-label={t("library:gameLog")} onScroll={scheduleScrollSync}>
             <GameLogRows lines={visibleLines} />
           </div>
           {visibleLines.length >= 12 ? (

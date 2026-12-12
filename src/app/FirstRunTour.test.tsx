@@ -555,6 +555,76 @@ describe("FirstRunTour", () => {
     expect(live?.textContent).toContain("Player identity");
   });
 
+  it("covers the page while it is open and gives it back before focus returns there", async () => {
+    installLauncher();
+    const page = document.createElement("div");
+    page.className = "vx-app-body";
+    main.before(page);
+    page.append(main);
+    await render(createElement(FirstRunTour));
+    expect(tour()!.getAttribute("aria-modal")).toBe("true");
+    expect(page.inert).toBe(true);
+    await pressKey("Escape");
+    expect(page.inert).toBe(false);
+    expect(document.activeElement).toBe(main);
+    page.replaceWith(main);
+  });
+
+  it("leaves the keyboard to a dialog that opened over it", async () => {
+    const stub = installLauncher();
+    await render(createElement(FirstRunTour));
+    const dialog = document.createElement("dialog");
+    dialog.innerHTML = "<button>Later</button>";
+    dialog.setAttribute("open", "");
+    document.body.append(dialog);
+    const later = dialog.querySelector("button")!;
+    later.focus();
+    await pressKey("Tab");
+    expect(document.activeElement).toBe(later);
+    await pressKey("Escape");
+    expect(tour()).not.toBeNull();
+    expect(stub.setTourCompleted).not.toHaveBeenCalled();
+    dialog.remove();
+    await pressKey("Escape");
+    expect(tour()).toBeNull();
+  });
+
+  async function chooseSecondSource() {
+    for (let i = 0; i < 2; i += 1) await click(tourButton("Next"));
+    const source = [...tour()!.querySelectorAll<HTMLButtonElement>("button[aria-pressed='false']")][0];
+    await click(source);
+    for (let i = 0; i < 2; i += 1) await click(tourButton("Next"));
+  }
+
+  it("keeps choices that could not be saved, and saves them on Retry", async () => {
+    const stub = installLauncher();
+    vi.mocked(stub.saveConfig).mockRejectedValueOnce({ code: "operation.busy", params: {} });
+    await render(createElement(FirstRunTour));
+    await chooseSecondSource();
+    await click(tourButton("Start using Voxelight"));
+    expect(tour()).not.toBeNull();
+    expect(tour()!.querySelector("[role=alert]")?.textContent).toContain("Your choices are not saved yet.");
+    expect(stub.setTourCompleted).not.toHaveBeenCalled();
+
+    await click(tourButton("Retry"));
+    expect(tour()).toBeNull();
+    expect(stub.saveConfig).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(stub.saveConfig).mock.calls[1][0].downloadSource).not.toBe(defaults.downloadSource);
+    expect(stub.setTourCompleted).toHaveBeenCalledTimes(1);
+  });
+
+  it("can be left without the choices that could not be saved", async () => {
+    const stub = installLauncher();
+    vi.mocked(stub.saveConfig).mockRejectedValue({ code: "operation.busy", params: {} });
+    await render(createElement(FirstRunTour));
+    await chooseSecondSource();
+    await click(tourButton("Start using Voxelight"));
+    await click(tourButton("Continue without saving"));
+    expect(tour()).toBeNull();
+    expect(stub.saveConfig).toHaveBeenCalledTimes(1);
+    expect(stub.setTourCompleted).toHaveBeenCalledTimes(1);
+  });
+
   it("closes after a failed tour save for this session", async () => {
     const stub = installLauncher();
     vi.mocked(stub.setTourCompleted).mockRejectedValueOnce(new Error("save failed"));

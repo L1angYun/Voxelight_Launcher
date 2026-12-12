@@ -86,6 +86,25 @@ it("starts a dialog without input controls on its heading, then tabs to the clos
   expect(action).not.toHaveBeenCalled();
 });
 
+it("tabs through disclosures and scrolling regions in both directions", async () => {
+  const dialog = await renderDialog(<>
+    <input id="name" />
+    <details><summary id="more">More</summary></details>
+    <div id="log" role="log" tabIndex={0}>Lines</div>
+  </>, <button id="done">Done</button>);
+  const order = ["name", "more", "log", "done"];
+  const press = (shiftKey = false) => act(async () => document.activeElement!
+    .dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", shiftKey, bubbles: true, cancelable: true })));
+  expect(document.activeElement?.id).toBe("name");
+  const seen = [document.activeElement!.id];
+  for (let i = 0; i < 3; i += 1) { await press(); seen.push(document.activeElement!.id); }
+  expect(seen).toEqual(order);
+  await press();
+  expect(document.activeElement).toBe(dialog.querySelector("[data-dialog-close]"));
+  await press(true); await press(true); await press(true);
+  expect(document.activeElement?.id).toBe("more");
+});
+
 it("lets an explicit autofocus win over the close button and over a field", async () => {
   let dialog = await renderDialog(<p>Remove it?</p>, <>
     <button id="cancel" data-dialog-autofocus="true">Cancel</button><button id="accept">Remove</button>

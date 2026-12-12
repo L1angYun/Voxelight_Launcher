@@ -117,6 +117,19 @@ describe("SearchField", () => {
     expect(onSubmit).toHaveBeenCalledWith("iris");
   });
 
+  it("does not submit while an input method is still composing", async () => {
+    const onSubmit = vi.fn();
+    await renderWithI18n(<SearchField label="Search" value="guang" onChange={() => {}} onSubmit={onSubmit} />);
+    const input = container.querySelector<HTMLInputElement>("input")!;
+    const press = (init: KeyboardEventInit) => act(async () => {
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true, ...init }));
+    });
+    await press({ isComposing: true });
+    expect(onSubmit).not.toHaveBeenCalled();
+    await press({});
+    expect(onSubmit).toHaveBeenCalledWith("guang");
+  });
+
   it("registers mounted search inputs and focuses the highest-priority visible enabled target", async () => {
     await renderWithI18n(
       <>
