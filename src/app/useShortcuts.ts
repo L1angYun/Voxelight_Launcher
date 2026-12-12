@@ -70,7 +70,8 @@ export function useShortcuts(options: UseShortcutsOptions): ShortcutsController 
     function onKeyDown(event: KeyboardEvent) {
       if (event.defaultPrevented || event.metaKey || event.isComposing || event.keyCode === 229) return;
       const { navigate, implemented, onOpenAssistant, onTogglePalette, onToggleQueue, onCreate, onBack } = optionsRef.current;
-      const modal = document.querySelector("dialog[open]:not(.vx-command-palette), .vx-tour__card");
+      // A setup card that is only fading out no longer owns the keyboard.
+      const modal = document.querySelector("dialog[open]:not(.vx-command-palette), .vx-tour[data-present='true']");
       const drawer = document.querySelector(".vx-detail-drawer-layer[data-state='open']");
       const k = matchesKey(event, "k");
       const paletteAction = event.shiftKey ? (k ? onOpenAssistant ?? onTogglePalette : undefined)

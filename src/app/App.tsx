@@ -481,7 +481,7 @@ function AppShellContent() {
   const browserBack = useRef(() => {});
   browserBack.current = () => {
     if (!isLayerPage(page) || !layerHistory.entry || layerHistory.ownsEntry()) return;
-    if (document.querySelector("dialog[open], .vx-tour__card") || navigationPending.current) {
+    if (document.querySelector("dialog[open], .vx-tour[data-present='true']") || navigationPending.current) {
       layerHistory.restore();
       if (paletteOpen) setPaletteOpen(false);
       return;

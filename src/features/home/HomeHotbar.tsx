@@ -85,7 +85,7 @@ export function HomeHotbar({
       if (target instanceof Element
         && target.closest("input, textarea, select, [contenteditable='true'], [role='textbox']")) return;
       if (document.querySelector('[data-page-stage="home"][inert]')) return;
-      if (document.querySelector("dialog[open], .vx-anchored-popup[data-present='true'], .vx-tour, main[inert]")) return;
+      if (document.querySelector("dialog[open], .vx-anchored-popup[data-present='true'], .vx-tour[data-present='true'], main[inert]")) return;
       const index = Number(event.key) - 1;
       if (index >= slots.length) return;
       event.preventDefault();

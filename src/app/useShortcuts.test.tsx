@@ -357,4 +357,28 @@ describe("useShortcuts", () => {
     expect((await press({ key: "j", ctrlKey: true })).defaultPrevented).toBe(true);
     expect(onToggleQueue).toHaveBeenCalledTimes(1);
   });
+
+  it("waits for an open first-run setup, but not for one that is only fading out", async () => {
+    const onTogglePalette = vi.fn();
+    const onToggleQueue = vi.fn();
+    await render(<Harness onNavigate={() => {}} onTogglePalette={onTogglePalette} onToggleQueue={onToggleQueue} />);
+    const setup = document.createElement("div");
+    setup.className = "vx-tour";
+    setup.dataset.present = "true";
+    setup.innerHTML = '<div class="vx-tour__card" role="dialog"></div>';
+    document.body.append(setup);
+    try {
+      await press({ key: "k", ctrlKey: true });
+      await press({ key: "j", ctrlKey: true });
+      expect(onTogglePalette).not.toHaveBeenCalled();
+      expect(onToggleQueue).not.toHaveBeenCalled();
+      setup.dataset.present = "false";
+      await press({ key: "k", ctrlKey: true });
+      await press({ key: "j", ctrlKey: true });
+      expect(onTogglePalette).toHaveBeenCalledTimes(1);
+      expect(onToggleQueue).toHaveBeenCalledTimes(1);
+    } finally {
+      setup.remove();
+    }
+  });
 });

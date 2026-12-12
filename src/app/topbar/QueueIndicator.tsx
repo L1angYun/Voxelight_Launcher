@@ -54,7 +54,7 @@ export function QueueIndicator({
       // The shell's window listener also handles shortcuts. Consume Ctrl+J here
       // before it reaches that listener, including when a modal owns the keys.
       event.preventDefault();
-      if (event.repeat || anchorRef.current?.closest("[inert]") || document.querySelector("dialog[open], .vx-tour__card, .vx-detail-drawer-layer[data-state='open']")) return;
+      if (event.repeat || anchorRef.current?.closest("[inert]") || document.querySelector("dialog[open], .vx-tour[data-present='true'], .vx-detail-drawer-layer[data-state='open']")) return;
       toggle();
     };
     document.addEventListener("keydown", shortcut);

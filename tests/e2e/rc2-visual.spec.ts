@@ -120,3 +120,17 @@ test("the tour's theme switch stays on one line", async ({ page }) => {
   const tops = await options.evaluateAll((items) => items.map((item) => Math.round(item.getBoundingClientRect().top)));
   expect(new Set(tops).size).toBe(1);
 });
+
+test("leaving the setup frames nothing and gives the keyboard back at once", async ({ page }) => {
+  await open(page, { theme: "dark", tourCompleted: false }, { width: 1440, height: 930 });
+  await expect(page.locator(".vx-tour__heading")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".vx-tour[data-present='true']")).toHaveCount(0);
+  await page.keyboard.press("Control+k");
+  await expect(page.locator("dialog.vx-command-palette[open]")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("dialog[open]")).toHaveCount(0);
+  const main = page.locator("main");
+  await expect(main).toBeFocused();
+  expect(await main.evaluate((item) => getComputedStyle(item).outlineStyle)).toBe("none");
+});

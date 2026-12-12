@@ -150,7 +150,7 @@ export function LumenProvider({ children }: { children: ReactNode }) {
         if (!active) return;
         if (event.requestedStop === true) return;
         if (event.code === null || event.code === 0) return;
-        if (document.querySelector("dialog[open], .vx-tour__card")) return;
+        if (document.querySelector("dialog[open], .vx-tour[data-present='true']")) return;
         const instance = tracked?.instanceId
           ? instancesRef.current.find((item) => item.id === tracked.instanceId)
           : undefined;

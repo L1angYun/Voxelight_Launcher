@@ -252,6 +252,8 @@ input, textarea, [contenteditable="true"] { user-select: text; }
 .vx-window-chrome__controls { display: flex; align-items: center; justify-content: flex-end; gap: var(--space-1); }
 .vx-window-chrome__controls .vx-button { border: 0; border-radius: var(--radius-pill); color: var(--text-secondary); }
 .vx-app-main { position: absolute; inset: var(--shell-height) 0 0; z-index: 1; isolation: isolate; min-height: 0; overflow-x: hidden; overflow-y: auto; scrollbar-gutter: stable; scroll-padding-top: var(--space-4); scroll-padding-bottom: var(--space-5); }
+/* Closing the setup or a skip link puts focus on the page itself, which is not a control. */
+.vx-app-main:focus { outline: none; box-shadow: none; --focus-halo-active: var(--shadow-none); }
 /* WP-FX4: as the reading plane scrolls under the floating chrome, its top
    edge fades into the page. It has no hairline: a dotted rule under the bar
    read as a stray line (owner, 2026-12-10). A sticky first child of the scroll
