@@ -65,6 +65,13 @@
     display var(--duration-exit) var(--ease-exit) allow-discrete,
     overlay var(--duration-exit) var(--ease-exit) allow-discrete;
 }
+/* LIGHT_SCRIM "ink". Reduced transparency and high contrast keep their own
+   strong scrim. */
+@media (prefers-reduced-transparency: no-preference) and (forced-colors: none) {
+  :root[data-theme="light"][data-light-scrim="ink"]:not([data-reduced-transparency="true"], [data-high-contrast="true"]) .vx-dialog::backdrop {
+    background: var(--scrim-ink);
+  }
+}
 .vx-dialog[open]::backdrop {
   opacity: 1;
   transition-duration: var(--duration-fast);
@@ -232,6 +239,11 @@
   :root[data-overlay-material="frosted"] .vx-detail-drawer {
     background: var(--surface-overlay);
   }
+  /* DRAWER_BANDS "sheet": the sticky header and tab band are the drawer's own
+     material instead of the page panel colour. */
+  :root[data-overlay-material="frosted"][data-drawer-bands="sheet"] .vx-detail-drawer :is(.vx-detail-header, .vx-instance-tabstrip) {
+    background: var(--surface-overlay);
+  }
   @media (prefers-reduced-transparency: no-preference) and (forced-colors: none) {
     :root[data-overlay-material="frosted"][data-effects="full"]:where(:not([data-reduced-transparency="true"], [data-high-contrast="true"])) .vx-glass-provider[data-glass-mode="full"] .vx-detail-drawer {
       --vx-sheet-tint: max(.8, var(--vx-glass-tint, var(--vx-sheet-min-tint)));
@@ -239,6 +251,12 @@
       border-color: var(--glass-rim-outer);
       border-start-start-radius: var(--vx-sheet-radius);
       box-shadow: var(--edge-overlay-rim), var(--edge-glass-shade);
+      backdrop-filter: blur(var(--vx-sheet-blur)) saturate(var(--glass-saturate));
+    }
+    /* The bands blur what scrolls under them at the drawer's tint, so they read
+       as the sheet itself; over the sheet they come out a shade denser. */
+    :root[data-overlay-material="frosted"][data-drawer-bands="sheet"][data-effects="full"]:where(:not([data-reduced-transparency="true"], [data-high-contrast="true"])) .vx-glass-provider[data-glass-mode="full"] .vx-detail-drawer :is(.vx-detail-header, .vx-instance-tabstrip) {
+      background: color-mix(in oklab, var(--surface-overlay) calc(var(--vx-sheet-tint) * 100%), transparent);
       backdrop-filter: blur(var(--vx-sheet-blur)) saturate(var(--glass-saturate));
     }
     :root[data-overlay-material="frosted"][data-effects="full"]:where(:not([data-reduced-transparency="true"], [data-high-contrast="true"])) .vx-glass-provider[data-glass-mode="full"] .vx-detail-drawer::before {

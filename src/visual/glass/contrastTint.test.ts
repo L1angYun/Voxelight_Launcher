@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { bar, lens, menu } from "./levels";
 import { LENS_BUSY_BLUR_PX, solveSurfaceTint } from "./contrastTint";
 
@@ -103,5 +103,21 @@ describe("G8 contrast-solved glass tint", () => {
     expect(fallback.usedProvider).toBe(false);
     expect(fallback.alpha).toBeGreaterThanOrEqual(lens.tint.dark[0]);
     expect(fallback.alpha).toBeLessThanOrEqual(lens.tint.dark[1]);
+  });
+
+  it("starts menus denser only while MENU_TINT is dense", () => {
+    const calm = () => ({ minLuminance: 0.01, maxLuminance: 0.03, calm: true });
+    const solve = () => solveSurfaceTint({ level: menu, theme: "dark", rect, provider: calm, customBackgroundActive: false }).alpha;
+    const lensAlpha = () => solveSurfaceTint({ level: lens, theme: "dark", rect, provider: calm, customBackgroundActive: false }).alpha;
+    const dataset: DOMStringMap = {};
+    vi.stubGlobal("document", { documentElement: { dataset } });
+    try {
+      expect(solve()).toBe(menu.tint.dark[0]);
+      dataset.menuTint = "dense";
+      expect(solve()).toBe(0.66);
+      expect(lensAlpha()).toBe(lens.tint.dark[0]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

@@ -66,6 +66,10 @@
   [data-theme="light"] .vx-detail-drawer__scrim {
     background: var(--fill-pressed);
   }
+  /* LIGHT_SCRIM "ink" (app/lookMaterial): the same stronger dim as dialogs. */
+  :root[data-theme="light"][data-light-scrim="ink"]:not([data-high-contrast="true"]) .vx-detail-drawer__scrim {
+    background: var(--scrim-ink);
+  }
 
   .vx-library-stage .vx-instance-card__name {
     width: fit-content;

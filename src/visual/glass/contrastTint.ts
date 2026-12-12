@@ -105,6 +105,13 @@ export interface SolvedSurfaceTint {
 }
 
 const DEFAULT_TINT = { dark: "#0e1013", light: "#ffffff" } as const;
+// MENU_TINT "dense" (app/lookMaterial): menus and popovers start here instead
+// of their level's clearest tint. Read from the root at solve time so an A/B
+// can switch it without a rebuild.
+const DENSE_MENU_BASE = { dark: 0.66, light: 0.68 } as const;
+function denseMenus(): boolean {
+  return typeof document !== "undefined" && document.documentElement.dataset.menuTint === "dense";
+}
 const DEFAULT_PRIMARY_TEXT = { dark: "#efede9", light: "#202328" } as const;
 const DEFAULT_BAR_SECONDARY_TEXT = { dark: "#b6b4b0", light: "#484c52" } as const;
 
@@ -126,7 +133,8 @@ export function solveSurfaceTint({
   tintScale = 1,
 }: SolveSurfaceTintInput): SolvedSurfaceTint {
   const scale = Number.isFinite(tintScale) ? Math.min(1, Math.max(0.05, tintScale)) : 1;
-  const [levelBase, levelMax] = level.tint[theme];
+  const [clearBase, levelMax] = level.tint[theme];
+  const levelBase = level.name === "menu" && denseMenus() ? Math.max(clearBase, DENSE_MENU_BASE[theme]) : clearBase;
   // Painted alphas: the calm look scales with the material; the cap does not.
   const baseAlpha = levelBase * scale;
   const maxAlpha = levelMax * scale;

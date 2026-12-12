@@ -2,12 +2,18 @@
 import { readFileSync } from "node:fs";
 import postcss from "postcss";
 import { describe, expect, it } from "vitest";
-import { LIGHT_GLASS, PANEL_MATERIAL } from "./lookMaterial";
+import { DRAWER_BANDS, LIGHT_GLASS, LIGHT_SCRIM, MENU_TINT, PANEL_MATERIAL } from "./lookMaterial";
 
 describe("look switches", () => {
   it("default to the deep light glass and frosted content panels", () => {
     expect(LIGHT_GLASS).toBe("deep");
     expect(PANEL_MATERIAL).toBe("frosted");
+  });
+
+  it("keep today's look for the open rc.2 questions until the owner picks", () => {
+    expect(DRAWER_BANDS).toBe("panel");
+    expect(LIGHT_SCRIM).toBe("cream");
+    expect(MENU_TINT).toBe("adaptive");
   });
 
   it("deepen only the light glass", () => {

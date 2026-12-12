@@ -355,6 +355,9 @@
   --glass-rim-outer: rgb(50 45 36 / .22);
   --glass-rim-inner: inset 0 1px 0 rgb(255 255 255 / .95), inset 0 -1px 0 rgb(50 45 36 / .06);
   --scrim-soft: rgb(243 241 235 / .58);
+  /* LIGHT_SCRIM "ink": an ink dim behind light dialogs and the instance
+     drawer, strong enough to set them apart from the bar and trays behind. */
+  --scrim-ink: rgb(32 35 40 / .28);
   --scrim-strong: rgb(243 241 235 / .92);
   --optical-cold: #606e9b;
   --optical-warm: #9a7153;
