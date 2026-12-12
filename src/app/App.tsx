@@ -8,6 +8,7 @@ import { LibraryPage } from "../features/library/LibraryPage";
 import { DiscoverPage } from "../features/discover/DiscoverPage";
 import { DownloadsPage } from "../features/downloads/DownloadsPage";
 import { useDownloadTasks } from "../features/downloads/useDownloadTasks";
+import { useRetriedTaskRefresh } from "../features/downloads/useRetriedTaskRefresh";
 import { AccountsPage } from "../features/accounts/AccountsPage";
 import { MultiplayerPage } from "../features/multiplayer/MultiplayerPage";
 import { SettingsPage } from "../features/settings/SettingsPage";
@@ -167,7 +168,8 @@ function AppShellContent() {
   const recentCompletionTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastCompletionPulseAtRef = useRef(-Infinity);
   const completionTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
-  const { bootstrapped, bootstrapFailed, data, reload, run, selectInstance, selectedInstance, selectVersion, activeAccount, accountAppearance, config, preparing, progress, running, gamePid } = useLauncher();
+  const { bootstrapped, bootstrapFailed, data, reload, refresh, run, selectInstance, selectedInstance, selectVersion, activeAccount, accountAppearance, config, preparing, progress, running, gamePid } = useLauncher();
+  useRetriedTaskRefresh(downloadTaskList, downloadTasks?.loading ?? true, refresh);
   const lumen = useLumen();
   const world = useMemo(() => deriveWorldState({ preparing, progress, running, gamePid }), [preparing, progress, running, gamePid]);
   const quietMode = useWindowQuiet(world.phase === "running");
