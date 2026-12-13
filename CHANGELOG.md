@@ -11,6 +11,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- The glass slider in the top bar slides to the page you click. It used to appear there at once.
 - Checking for updates from Gitee works on networks that Gitee limits, such as a campus, an office or a VPN shared by many people. The launcher then asks Gitee for its latest release directly, and if that fails too, the message names the limit.
 
 ## [0.7.0-rc.3] - 2026-12-13

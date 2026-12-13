@@ -93,7 +93,6 @@ function JellyNavigationIndicator({
   const frame = useRef<number | null>(null);
   const measureFrame = useRef<number | null>(null);
   const measureFramesRemaining = useRef(0);
-  const snapNextMeasure = useRef(false);
   const previousTime = useRef(0);
   const initialized = useRef(false);
   const wasVisible = useRef(visible);
@@ -185,9 +184,16 @@ function JellyNavigationIndicator({
     if (!visible || staticMotion || frame.current !== null || typeof requestAnimationFrame === "undefined") return;
     setSettled(false);
     previousTime.current = 0;
+    let stalled = false;
     const tick = (now: number) => {
-      const dt = previousTime.current ? (now - previousTime.current) / 1000 : 1 / 60;
+      const elapsed = previousTime.current ? (now - previousTime.current) / 1000 : 1 / 60;
       previousTime.current = now;
+      // One long frame is a page being built: the slide waits for it instead of
+      // arriving unseen. Long frames in a row are a slow display, which keeps
+      // up with the clock.
+      const held = !stalled && elapsed > MOTION.lens.stallSeconds;
+      stalled = elapsed > MOTION.lens.stallSeconds;
+      const dt = held ? MOTION.lens.stallSeconds : elapsed;
       // Keep the shared spring's long-stall cap, but do not lose elapsed time
       // on every low-FPS navigation frame. Measure/paint only once per RAF.
       let remaining = Math.max(0, Math.min(dt, MOTION.lens.maxElapsedSeconds));
@@ -270,13 +276,11 @@ function JellyNavigationIndicator({
     // Only a different selected item earns travel/stretch. Layout and preference
     // updates must also clear velocity left over from an earlier navigation.
     const navigating = measuredActiveId.current !== null && measuredActiveId.current !== activeId;
-    // During a drag, a second measure of the target the lens is already
-    // travelling to (the dragged-over label changes its width and the observer
-    // sees it) only moves the end point; snapping there cut every drag slide
-    // short. Outside a drag, layout updates still snap (window resizes).
-    const travelling = dragging && initialized.current && !staticMotion && !navigating && frame.current !== null &&
-      (springs.x.moving || springs.y.moving);
-    const snapToLayout = !travelling && (!initialized.current || staticMotion || snap || !navigating);
+    // A layout update on the way (a label or the bar changes its width, the
+    // window is resized) only moves the end point; snapping there cut the slide
+    // short. At rest, layout updates still snap.
+    const travelling = !navigating && frame.current !== null && (springs.x.moving || springs.y.moving);
+    const snapToLayout = !initialized.current || staticMotion || snap || !(navigating || travelling);
     measuredActiveId.current = activeId;
     target.current = rect;
     springs.x.target = target.current.x;
@@ -299,18 +303,16 @@ function JellyNavigationIndicator({
     paint();
     if ((snapToLayout && !springs.press.moving) || typeof requestAnimationFrame === "undefined") setSettled(true);
     else start();
-  }, [activeId, dragging, lens, paint, readRect, setSettled, springs, start, staticMotion]);
+  }, [activeId, lens, paint, readRect, setSettled, springs, start, staticMotion]);
 
   const measureRef = useRef(measure);
   measureRef.current = measure;
 
-  const scheduleMeasure = useCallback((snap = false, frames: number = MOTION.lens.settleFrames) => {
-    snapNextMeasure.current ||= snap;
+  const scheduleMeasure = useCallback((frames: number = MOTION.lens.settleFrames) => {
     measureFramesRemaining.current = frames;
     setSettled(false);
     if (staticMotion || typeof requestAnimationFrame === "undefined") {
-      measureRef.current(snapNextMeasure.current);
-      snapNextMeasure.current = false;
+      measureRef.current(true);
       return;
     }
     if (measureFrame.current !== null) return;
@@ -321,8 +323,7 @@ function JellyNavigationIndicator({
         return;
       }
       measureFrame.current = null;
-      measureRef.current(snapNextMeasure.current);
-      snapNextMeasure.current = false;
+      measureRef.current();
     };
     measureFrame.current = requestAnimationFrame(settleLayout);
   }, [setSettled, staticMotion]);
@@ -338,7 +339,6 @@ function JellyNavigationIndicator({
       if (measureFrame.current !== null) cancelAnimationFrame(measureFrame.current);
       frame.current = null;
       measureFrame.current = null;
-      snapNextMeasure.current = false;
       springs.press.snap(0);
       // A slider that hides while held must not leave the labels magnified.
       paintLens(0, 0, 0, 0, 0, 1);
@@ -346,7 +346,7 @@ function JellyNavigationIndicator({
       else setSettled(true);
       return;
     }
-    if (!dragging) scheduleMeasure(false, measuredActiveId.current !== null && measuredActiveId.current !== activeId
+    if (!dragging) scheduleMeasure(measuredActiveId.current !== null && measuredActiveId.current !== activeId
       ? MOTION.lens.navigationFrames : MOTION.lens.settleFrames);
   }, [activeId, dragging, paintLens, scheduleMeasure, setSettled, springs, staticMotion, visible]);
 
@@ -358,7 +358,7 @@ function JellyNavigationIndicator({
 
   useEffect(() => {
     // Without RAF, the first layout effect can precede sibling button refs.
-    if (typeof requestAnimationFrame === "undefined") scheduleMeasure(true);
+    if (typeof requestAnimationFrame === "undefined") scheduleMeasure();
   }, [activeId, scheduleMeasure, staticMotion]);
 
   useEffect(() => {
@@ -372,7 +372,7 @@ function JellyNavigationIndicator({
       const next = readRectRef.current();
       if (!next || sameIndicatorRect(lastMeasuredRectRef.current, next)) return;
       lastMeasuredRectRef.current = next;
-      scheduleMeasureRef.current(true);
+      scheduleMeasureRef.current();
     });
     observer.observe(nav);
     for (const item of itemRefs.current.values()) observer.observe(item);
@@ -454,21 +454,22 @@ function JellyNavigationIndicator({
   }, [itemRefs, navRef, staticMotion, visible]);
 
   useEffect(() => {
-    // Window resizes move items with the layout; snap rather than spring.
-    const remeasure = () => scheduleMeasure(true);
-    window.addEventListener("resize", remeasure);
+    // Window resizes and late fonts move items with the layout. Subscribed once:
+    // `fonts.ready` answers at once from then on, so subscribing again on each
+    // navigation re-measured the lens just as it set off.
     let active = true;
-    const snapToLoadedFont = () => {
-      if (active) scheduleMeasure(true);
+    const remeasure = () => {
+      if (active) scheduleMeasureRef.current();
     };
-    void document.fonts?.ready.then(snapToLoadedFont);
-    document.fonts?.addEventListener?.("loadingdone", snapToLoadedFont);
+    window.addEventListener("resize", remeasure);
+    void document.fonts?.ready.then(remeasure);
+    document.fonts?.addEventListener?.("loadingdone", remeasure);
     return () => {
       active = false;
       window.removeEventListener("resize", remeasure);
-      document.fonts?.removeEventListener?.("loadingdone", snapToLoadedFont);
+      document.fonts?.removeEventListener?.("loadingdone", remeasure);
     };
-  }, [scheduleMeasure]);
+  }, []);
 
   useEffect(() => {
     if (!staticMotion || frame.current === null || typeof cancelAnimationFrame === "undefined") return;

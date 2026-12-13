@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { mkdir, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { installLauncherFixture } from "./fixtures";
@@ -300,6 +300,43 @@ test("one world canvas serves full and lite modes while real data points remain 
   }
 });
 
+/**
+ * Samples the navigation lens on every frame while `move` sends it to another
+ * item, and requires places in between. Software rendering can hold up several
+ * frames in a row, which hides a slide, so a run like that is taken again; a
+ * lens that jumps never shows a place in between, however often it is tried.
+ */
+async function expectLensTravels(page: Page, label: string, move: () => Promise<unknown>, back: () => Promise<unknown>) {
+  const nav = page.locator(".vx-floating-nav");
+  const runs: string[] = [];
+  for (let run = 0; run < 5; run += 1) {
+    if (run) {
+      await back();
+      await page.waitForTimeout(600);
+    }
+    await expect(nav).toHaveAttribute("data-motion-settled", "true");
+    // Places inside the bar: the bar itself may move when a page adds controls beside it.
+    await page.evaluate(() => {
+      const host = window as unknown as { __lensX: number[] };
+      const slot = document.querySelector<HTMLElement>(".vx-floating-nav__indicator-slot")!;
+      host.__lensX = [];
+      const sample = () => {
+        host.__lensX.push(new DOMMatrix(slot.style.transform).e);
+        if (host.__lensX.length < 60) requestAnimationFrame(sample);
+      };
+      requestAnimationFrame(sample);
+    });
+    await move();
+    await expect.poll(() => page.evaluate(() => (window as unknown as { __lensX: number[] }).__lensX.length)).toBe(60);
+    const places = await page.evaluate(() => (window as unknown as { __lensX: number[] }).__lensX);
+    const [low, high] = [places[0], places.at(-1)!].sort((a, b) => a - b);
+    expect(high - low, label).toBeGreaterThan(20);
+    if (places.filter(x => x > low + 3 && x < high - 3).length >= 3) return;
+    runs.push(places.map(Math.round).join(","));
+  }
+  throw new Error(`${label}: the lens jumped in every run\n${runs.join("\n")}`);
+}
+
 test("the liquid navigation slider keeps pressure and edge lag while dragging across groups", async ({ page }) => {
   await installLauncherFixture(page);
   await page.goto("/");
@@ -309,26 +346,12 @@ test("the liquid navigation slider keeps pressure and edge lag while dragging ac
   const settings = (await page.locator('button[data-page="settings"]').boundingBox())!;
   await page.mouse.move(home.x + home.width / 2, home.y + home.height / 2);
   await page.mouse.down();
-  // The lens slides to the dragged-over item on its spring: sample it frame by
-  // frame across one item and require in-between positions, never a one-frame jump.
+  // The lens slides to the dragged-over item on its spring.
   const library = (await page.locator('button[data-page="library"]').boundingBox())!;
-  await page.mouse.move(home.x + home.width / 2 + 8, home.y + home.height / 2);
-  await page.evaluate(() => {
-    const host = window as unknown as { __lensX: number[] };
-    host.__lensX = [];
-    const slot = document.querySelector<HTMLElement>(".vx-floating-nav__indicator-slot")!;
-    const sample = () => {
-      host.__lensX.push(slot.getBoundingClientRect().left);
-      if (host.__lensX.length < 30) requestAnimationFrame(sample);
-    };
-    requestAnimationFrame(sample);
-  });
-  await page.mouse.move(library.x + library.width / 2, library.y + library.height / 2, { steps: 2 });
-  await expect.poll(() => page.evaluate(() => (window as unknown as { __lensX: number[] }).__lensX.length)).toBe(30);
-  const lensX = await page.evaluate(() => (window as unknown as { __lensX: number[] }).__lensX);
-  const start = lensX[0], end = lensX.at(-1)!;
-  expect(end - start).toBeGreaterThan(20);
-  expect(lensX.filter(x => x > start + 3 && x < end - 3).length, `lens positions ${lensX.map(Math.round).join(",")}`).toBeGreaterThanOrEqual(3);
+  const overHome = () => page.mouse.move(home.x + home.width / 2 + 8, home.y + home.height / 2);
+  await overHome();
+  await expectLensTravels(page, "drag",
+    () => page.mouse.move(library.x + library.width / 2, library.y + library.height / 2, { steps: 2 }), overHome);
   await page.mouse.move(settings.x + settings.width / 2, settings.y + settings.height / 2, { steps: 15 });
   await expect(nav).toHaveAttribute("data-dragging", "true");
   const indicator = page.locator(".vx-floating-nav__indicator-slot");
@@ -338,6 +361,20 @@ test("the liquid navigation slider keeps pressure and edge lag while dragging ac
   await expect(page.locator(".vx-settings-page")).toBeInViewport();
   await expect(nav).toHaveAttribute("data-motion-settled", "true");
   await page.screenshot({ path: resolve(evidence, "bar-slider-settings.png") });
+});
+
+test("the liquid navigation slider travels to a clicked destination", async ({ page }) => {
+  await installLauncherFixture(page);
+  await page.goto("/");
+  const nav = page.locator(".vx-floating-nav");
+  await expect(nav).toHaveAttribute("data-motion-settled", "true");
+  const click = async (target: string) => {
+    const bounds = (await nav.locator(`[data-page="${target}"]`).boundingBox())!;
+    await page.mouse.click(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+  };
+  for (const [from, target] of [["home", "settings"], ["settings", "home"], ["home", "library"]]) {
+    await expectLensTravels(page, target, () => click(target), () => click(from));
+  }
 });
 
 for (const mode of ["lite", "reduced-motion", "reduced-transparency", "high-contrast"] as const) {

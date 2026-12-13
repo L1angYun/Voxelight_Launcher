@@ -166,6 +166,104 @@ describe("floating nav highlight", () => {
     expect(container.querySelectorAll(".vx-floating-nav__item.is-highlight")).toHaveLength(0);
   });
 
+  describe("the lens on a click", () => {
+    let frames: Map<number, FrameRequestCallback>;
+    let now: number;
+    let layoutChanged: () => void;
+
+    /** Runs one display frame and returns the lens's place along the bar. */
+    async function nextFrame(milliseconds = 16): Promise<number> {
+      now += milliseconds;
+      const due = [...frames.values()];
+      frames.clear();
+      await act(async () => { for (const run of due) run(now); });
+      const transform = container.querySelector<HTMLElement>(".vx-floating-nav__indicator-slot")!.style.transform;
+      return Number(/translate3d\(([-\d.]+)px/.exec(transform)?.[1]);
+    }
+    async function settle(): Promise<number> {
+      let x = await nextFrame();
+      for (let i = 0; i < 200 && frames.size; i += 1) x = await nextFrame();
+      return x;
+    }
+
+    beforeEach(() => {
+      frames = new Map();
+      now = 1000;
+      let id = 0;
+      vi.stubGlobal("requestAnimationFrame", (run: FrameRequestCallback) => { frames.set(++id, run); return id; });
+      vi.stubGlobal("cancelAnimationFrame", (handle: number) => { frames.delete(handle); });
+      const observers: Array<() => void> = [];
+      layoutChanged = () => observers.forEach((notify) => notify());
+      vi.stubGlobal("ResizeObserver", class {
+        constructor(notify: () => void) { observers.push(notify); }
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      });
+      // Every font is loaded, as on any click after the launcher's start.
+      Object.defineProperty(document, "fonts", { configurable: true, value: { ready: Promise.resolve(), addEventListener() {}, removeEventListener() {} } });
+    });
+    afterEach(() => { Reflect.deleteProperty(document, "fonts"); });
+
+    it("travels to the clicked destination instead of appearing there", async () => {
+      await renderNav({ page: "home" });
+      expect(await settle()).toBe(20);
+      await renderNav({ page: "settings" });
+      const places = [await nextFrame(), await nextFrame(), await nextFrame(), await nextFrame(), await nextFrame()];
+      expect(places.filter((x) => x > 21 && x < 387).length, JSON.stringify(places)).toBeGreaterThanOrEqual(3);
+      expect(await settle()).toBe(388);
+    });
+
+    it("keeps travelling when the layout changes on the way", async () => {
+      await renderNav({ page: "home" });
+      await settle();
+      await renderNav({ page: "settings" });
+      // Once before the first step and once in flight: the bar got 10 px of new content.
+      const measured = HTMLElement.prototype.getBoundingClientRect;
+      let shift = 10;
+      HTMLElement.prototype.getBoundingClientRect = function moved() {
+        const rect = measured.call(this);
+        return this.dataset?.page ? makeRect(rect.left + shift, rect.top, rect.width, rect.height) : rect;
+      };
+      layoutChanged();
+      const places = [await nextFrame(), await nextFrame(), await nextFrame(), await nextFrame(), await nextFrame(), await nextFrame()];
+      shift = 20;
+      layoutChanged();
+      for (let i = 0; i < 6; i += 1) places.push(await nextFrame());
+      const steps = places.map((x, i) => x - (i ? places[i - 1] : 20));
+      expect(Math.max(...steps), JSON.stringify(places)).toBeLessThan(120);
+      expect(places.filter((x) => x > 21 && x < 390).length, JSON.stringify(places)).toBeGreaterThanOrEqual(3);
+      expect(await settle()).toBe(408);
+    });
+
+    it("waits for a page that holds up one frame instead of arriving unseen", async () => {
+      await renderNav({ page: "home" });
+      await settle();
+      await renderNav({ page: "settings" });
+      const before = [await nextFrame(), await nextFrame(), await nextFrame()].at(-1)!;
+      const after = await nextFrame(320);
+      expect(after).toBeGreaterThan(before);
+      expect(after, "the slide goes on where it was").toBeLessThan(250);
+      const places = [after, await nextFrame(), await nextFrame(), await nextFrame()];
+      expect(places.filter((x) => x < 387).length, JSON.stringify(places)).toBeGreaterThanOrEqual(3);
+      expect(await settle()).toBe(388);
+    });
+
+    it("follows a layout change at once while it rests", async () => {
+      await renderNav({ page: "settings" });
+      expect(await settle()).toBe(388);
+      const measured = HTMLElement.prototype.getBoundingClientRect;
+      HTMLElement.prototype.getBoundingClientRect = function moved() {
+        const rect = measured.call(this);
+        return this.dataset?.page ? makeRect(rect.left + 40, rect.top, rect.width, rect.height) : rect;
+      };
+      window.dispatchEvent(new Event("resize"));
+      const places = new Set<number>();
+      for (let i = 0; i < 12; i += 1) places.add(await nextFrame());
+      expect([...places]).toEqual([388, 428]);
+    });
+  });
+
   it("switches the destination label at the midpoint of the layer lens fade", async () => {
     vi.useFakeTimers();
     await renderNav({ page: "library" });

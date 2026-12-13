@@ -365,7 +365,7 @@ test("follows active-item movement caused by sibling resizing without a nav resi
   assert.equal(slot().style.getPropertyValue("--jelly-energy"), "");
 });
 
-test("keeps genuine navigation elastic and snaps layout updates during an active spring", async () => {
+test("keeps genuine navigation elastic and carries it on to a layout that changes on the way", async () => {
   await render("home");
   flush();
   await render("settings");
@@ -373,11 +373,15 @@ test("keeps genuine navigation elastic and snaps layout updates during an active
   assert.ok(Number(slot().style.getPropertyValue("--jelly-energy")) > 0, "actual page navigation should stretch");
   geometry.navWidth = 900;
   geometry.items.settings.x = 450;
+  const place = () => Number(/translate3d\(([-\d.]+)px/.exec(slot().style.transform)[1]);
+  const before = place();
   notify(nav());
   advance(4);
-  assert.equal(slot().style.transform, "translate3d(450px, 0px, 0)");
-  assert.equal(slot().style.getPropertyValue("--jelly-energy"), "");
+  // A label that widens on the click is such a change: jumping to the end here
+  // is what hid the slide.
+  assert.ok(place() > before && place() < 440, `still travelling, at ${place()}`);
   flush();
+  assert.equal(slot().style.transform, "translate3d(450px, 0px, 0)");
   assert.equal(slot().style.getPropertyValue("--jelly-energy"), "");
 });
 
