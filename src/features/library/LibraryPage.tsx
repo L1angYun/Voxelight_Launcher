@@ -1079,6 +1079,7 @@ export function LibraryPage({
             <section
               className="vx-library-group"
               key={group.id}
+              data-count={group.instances.length}
               aria-labelledby={group.label ? `${headingId}-${group.id}` : undefined}
             >
               {group.label ? (
