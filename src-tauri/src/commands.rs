@@ -4788,6 +4788,68 @@ mod scoped_settings_save_tests {
         }
     }
 
+    /// A folder link; removing its target acts like unplugging a drive.
+    #[cfg(windows)]
+    fn mount_folder(link: &Path, target: &Path) {
+        let text = |path: &Path| path.to_string_lossy().replace('/', "\\");
+        let created = std::process::Command::new("cmd").args(["/D", "/C", "mklink", "/J", &text(link), &text(target)])
+            .stdout(std::process::Stdio::null()).status().unwrap();
+        assert!(created.success(), "mklink /J failed");
+    }
+
+    #[test]
+    fn a_game_folder_that_was_never_created_is_empty_not_disconnected() {
+        let (holder, ..) = version_fixture();
+        let available = |path: &Path| Config {
+            game_folders: vec![GameFolder { path: path.display().to_string(), ..Default::default() }],
+            ..Default::default()
+        }.with_folder_availability().game_folders[0].available;
+        assert!(available(&holder.path().join("AppData/.minecraft")));
+        #[cfg(windows)]
+        {
+            let letter = (b'D'..=b'Z').rev().map(char::from)
+                .find(|letter| !Path::new(&format!("{letter}:\\")).exists())
+                .expect("a free drive letter");
+            assert!(!available(Path::new(&format!("{letter}:\\games\\.minecraft"))));
+
+            // A folder link whose target is gone is a drive that is away.
+            let target = holder.path().join("mounted");
+            let link = holder.path().join("link");
+            std::fs::create_dir_all(&target).unwrap();
+            mount_folder(&link, &target);
+            assert!(available(&link.join(".minecraft")));
+            std::fs::remove_dir_all(&target).unwrap();
+            assert!(!available(&link.join(".minecraft")));
+            std::fs::remove_dir(&link).unwrap();
+        }
+    }
+
+    #[test]
+    fn several_slow_game_folders_share_one_wait() {
+        let slow = |_: &Path| {
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            Err(std::io::ErrorKind::NotFound.into())
+        };
+        let folders: Vec<String> = (0..4).map(|index| format!("C:\\slow-{index}")).collect();
+        let started = std::time::Instant::now();
+        assert_eq!(crate::instances::disconnected_folders(&folders, slow), [false; 4]);
+        assert!(started.elapsed() < std::time::Duration::from_millis(700), "{:?}", started.elapsed());
+    }
+
+    #[test]
+    fn a_game_folder_deleted_from_a_connected_drive_still_explains_a_refused_launch() {
+        let (_holder, root, state) = version_fixture();
+        crate::instances::sync_version_instances(&state).unwrap();
+        let instance = &state.snapshot().unwrap().instances[0];
+        let task = state.control.reserve_launch(&instance.version_id, Some(instance.id.clone())).unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+        let error = tokio::runtime::Runtime::new().unwrap().block_on(crate::minecraft::with_launch_preparation(
+            &state, &task, &instance.version_id, Some(&instance.id), |_| async { Ok(()) },
+        )).unwrap_err();
+        let error = crate::errors::expected(error);
+        assert_eq!((error.code.as_str(), &error.params["reason"]), ("gameFolder.unavailable", &serde_json::json!("driveMissing")));
+    }
+
     fn stall_folder_probe() -> std::sync::mpsc::Sender<()> {
         let (release, wait) = std::sync::mpsc::channel();
         crate::instances::FOLDER_PROBE.set(Some(Box::new(move |_| {
@@ -4871,9 +4933,13 @@ mod scoped_settings_save_tests {
         assert!(listing["installedVersions"].as_array().unwrap().is_empty());
     }
 
+    #[cfg(windows)]
     #[test]
     fn game_folder_availability_is_live_and_never_saved() {
         let (holder, root, state) = version_fixture();
+        let drive = holder.path().join("drive");
+        std::fs::rename(&root, &drive).unwrap();
+        mount_folder(&root, &drive);
         let second = holder.path().join("second");
         state.update(|data| {
             data.config.game_folders.retain(|folder| folder.active);
@@ -4906,14 +4972,13 @@ mod scoped_settings_save_tests {
             let saved = serde_json::to_value(&snapshot).unwrap();
             assert!(saved["config"]["gameFolders"][0].get("available").is_none());
         };
-        check([true, false]);
-        let parked = holder.path().join("parked");
-        std::fs::rename(&root, &parked).unwrap();
-        std::fs::create_dir(&second).unwrap();
+        check([true, true]);
+        let unplugged = holder.path().join("unplugged");
+        std::fs::rename(&drive, &unplugged).unwrap();
         check([false, true]);
-        std::fs::remove_dir(&second).unwrap();
-        std::fs::rename(&parked, &root).unwrap();
-        check([true, false]);
+        std::fs::rename(&unplugged, &drive).unwrap();
+        check([true, true]);
+        std::fs::remove_dir(&root).unwrap();
     }
 
     #[test]

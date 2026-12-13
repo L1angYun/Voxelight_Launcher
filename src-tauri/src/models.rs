@@ -200,8 +200,9 @@ impl Config {
     }
 
     pub(crate) fn with_folder_availability(mut self) -> Self {
-        for folder in &mut self.game_folders {
-            folder.available = !crate::instances::game_folder_disconnected(&folder.path);
+        let paths: Vec<String> = self.game_folders.iter().map(|folder| folder.path.clone()).collect();
+        for (folder, gone) in self.game_folders.iter_mut().zip(crate::instances::game_folders_disconnected(&paths)) {
+            folder.available = !gone;
         }
         self
     }

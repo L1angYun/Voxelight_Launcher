@@ -95,7 +95,7 @@ pub(crate) fn directory_tail<'a>(child: &'a Path, parent: &Path) -> Option<&'a P
     Some(child.as_path())
 }
 
-fn canonical_existing_ancestor(path: &Path) -> Result<PathBuf, String> {
+pub(crate) fn canonical_existing_ancestor(path: &Path) -> Result<PathBuf, String> {
     let mut current = path;
     let mut missing = Vec::new();
     loop {

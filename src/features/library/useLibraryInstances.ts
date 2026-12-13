@@ -100,6 +100,7 @@ export function buildLibraryFolders(
     const key = normalizeFolderKey(folder.path);
     if (rows.some((row) => normalizeFolderKey(row.path) === key)) continue;
     const official = isOfficialFolderPath(folder.path);
+    const current = sameGameFolderPath(folder.path, config.gameDirectory);
     const builtIn = official || folder.label.trim() === "" || builtInPaths.has(key);
     if (official || folder.label.trim() === "") builtInPaths.add(key);
     rows.push({
@@ -108,8 +109,10 @@ export function buildLibraryFolders(
       name: folderDisplayName(folder.path, folder.label, t),
       detail: folder.path,
       count: counts.get(key)?.instances,
-      available: counts.get(key)?.available ?? folder.available ?? true,
-      current: sameGameFolderPath(folder.path, config.gameDirectory),
+      // The open folder's list was read with it: while that says the drive is
+      // away, a newer count alone would show an empty folder.
+      available: current && folder.available === false ? false : counts.get(key)?.available ?? folder.available ?? true,
+      current,
       builtIn,
       official,
     });
@@ -426,6 +429,11 @@ export function useLibraryInstances({
     [config.gameFolders],
   );
 
+  const listedWithoutDrive = (config.gameFolders ?? []).some(
+    (folder) => folder.available === false && sameGameFolderPath(folder.path, currentPath));
+  const askedForReturnedDrive = useRef(false);
+  if (!listedWithoutDrive) askedForReturnedDrive.current = false;
+
   // The count response also checks drives for folders outside the current listing.
   useEffect(() => {
     let active = true;
@@ -441,13 +449,18 @@ export function useLibraryInstances({
         }
         setCounts({ instances, rows: map });
         setCountsKnown(true);
+        // The drive of the open folder is back: its instances are read again, once.
+        if (listedWithoutDrive && map.get(normalizeFolderKey(currentPath))?.available && !askedForReturnedDrive.current) {
+          askedForReturnedDrive.current = true;
+          void reload();
+        }
       },
       () => {
         if (active) setCountsKnown(false);
       },
     );
     return () => { active = false; };
-  }, [folderCountsKey, instances]);
+  }, [currentPath, folderCountsKey, instances, listedWithoutDrive, reload]);
 
   const runningInFolder = useMemo(
     () => running.filter((game) => folderInstances.some((instance) => instance.id === game.instanceId)),

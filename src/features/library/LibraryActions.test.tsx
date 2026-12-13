@@ -332,6 +332,27 @@ describe("library folders", () => {
     expect(card("a")).toBeNull();
   });
 
+  it("reads the instances again when the drive is back before the Library opens", async () => {
+    commandMock.mockImplementation(async (name) => name === "list_game_folder_counts"
+      ? [{ path: MAIN, instances: 1, available: true }] : null);
+    launcher = fixture([], { gameFolders: [{ path: MAIN, label: "Main", active: true, available: false }] });
+    await render();
+    // The list still comes from the start, when the drive was away: never an
+    // empty folder that offers to create the first instance.
+    expect(folderRow("Main").textContent).toContain("Drive not connected");
+    expect(launcher.reload).toHaveBeenCalledTimes(1);
+
+    // A drive that answers one check and not the other does not reload forever.
+    launcher = { ...launcher, data: { ...launcher.data, instances: [] } };
+    await render();
+    expect(launcher.reload).toHaveBeenCalledTimes(1);
+
+    launcher = { ...fixture([instance("a", "Alpha")], { gameFolders: [{ path: MAIN, label: "Main", active: true, available: true }] }), reload: launcher.reload };
+    await render();
+    expect(folderRow("Main").textContent).not.toContain("Drive not connected");
+    expect(card("a")).not.toBeNull();
+  });
+
   it("repeats the failed folder action from its Retry", async () => {
     let fail = true;
     commandMock.mockImplementation(async (name) => {

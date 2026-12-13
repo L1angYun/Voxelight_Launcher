@@ -4113,7 +4113,7 @@ where
         let instance = target_instance(&snapshot, id, instance_id)?;
         if let Some(row) = instance {
             let folder = if row.game_folder.is_empty() { &snapshot.config.game_directory } else { &row.game_folder };
-            if crate::instances::game_folder_disconnected(folder) {
+            if crate::instances::game_folder_missing(folder) {
                 return Err(format!("{}{}", crate::errors::GAME_FOLDER_UNAVAILABLE_PREFIX, crate::errors::GAME_FOLDER_DRIVE_MISSING));
             }
         }
