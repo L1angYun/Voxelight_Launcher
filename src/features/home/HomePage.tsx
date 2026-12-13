@@ -491,7 +491,9 @@ export function HomePage({
     ? String(notice.params?.code ?? "—")
     : null;
   const logText = logs.map(entry => `[${entry.level}] ${entry.message}`).join("\n");
-  const firstError = [...logs].reverse().find(entry => /error|fatal/i.test(entry.level))?.message;
+  // The launcher's own exit line repeats the title and is not translated.
+  const firstError = [...logs].reverse()
+    .find(entry => /error|fatal/i.test(entry.level) && !/^Minecraft PID \d+ /.test(entry.message))?.message;
   const noticeCode = String(notice?.params?.code ?? "");
   // The game that crashed, which need not be the instance selected by now.
   const crashParam = (key: string) => {

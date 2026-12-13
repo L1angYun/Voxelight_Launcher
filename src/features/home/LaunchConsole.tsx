@@ -2,6 +2,7 @@ import { CircleStop, LoaderCircle, Play, ScrollText, X } from "lucide-react";
 import {
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type CSSProperties,
@@ -16,6 +17,7 @@ import { StatusMark } from "../../components/ui/StatusMark";
 import { GlassSurface } from "../../visual/glass/GlassSystem";
 import { useAppearance } from "../../app/AppearanceProvider";
 import { useJellyControl } from "./useJellyControl";
+import { capsuleAccentShares } from "../../design/accent";
 import { MOTION } from "../../design/motion";
 import { useMotionTier } from "../../design/useMotionTier";
 import { instanceIssueBlocksLaunch } from "../../lib/gameFolders";
@@ -66,12 +68,11 @@ function supportsWaapi(): boolean {
     && typeof Element.prototype.animate === "function";
 }
 
-/** The accent tint: §3.1's 58→74% (dark) and 80→92% (light) mixes. The values
- * are composition, not another colour; the accent token itself still owns the
- * hue. The light theme supplies a deeper accent (--accent-active) through the
+/** The accent tint: §3.1's 58→74% (dark) and 80→92% (light) mixes, more of it
+ * where the label is dark. The values are composition, not another colour; the
+ * accent token itself still owns the hue. The light theme supplies a deeper accent (--accent-active) through the
  * local `--home-capsule-tint` so the white label keeps 4.5:1 over the dock's frost. */
-function accentTint(theme: "dark" | "light"): string {
-  const [top, bottom] = theme === "light" ? [80, 92] : [58, 74];
+function accentTint([top, bottom]: readonly [number, number]): string {
   const accent = "var(--home-capsule-tint, var(--accent))";
   return `linear-gradient(180deg, color-mix(in oklab, ${accent} ${top}%, transparent), `
     + `color-mix(in oklab, ${accent} ${bottom}%, transparent))`;
@@ -123,6 +124,10 @@ export function LaunchConsole({
   const appearance = useAppearance();
   const { effects, reducedMotion, reducedTransparency, highContrast } = appearance;
   const resolvedTheme = appearance.resolvedTheme ?? "dark";
+  const launchTint = useMemo(
+    () => accentTint(capsuleAccentShares(appearance.accentScale, resolvedTheme)),
+    [appearance.accentScale, resolvedTheme],
+  );
   const { tier } = useMotionTier();
   const staticMotion = reducedMotion || reducedTransparency || highContrast || effects === "lite";
   const launchJelly = useJellyControl<HTMLDivElement>(staticMotion);
@@ -629,7 +634,7 @@ export function LaunchConsole({
   const layerStyle = (visible: boolean): CSSProperties => ({ opacity: visible ? 1 : 0, transition });
   const accentStyle: CSSProperties = {
     ...layerStyle(surfaceState === "idle" && !isBlocked),
-    background: accentTint(resolvedTheme),
+    background: launchTint,
   };
   const trackStyle = layerStyle(surfaceState === "track" && !legacy);
   const runningStyle = layerStyle(surfaceState === "running" && !legacy);
@@ -731,7 +736,7 @@ export function LaunchConsole({
             {latticeVisible && latticeDeterminate && !latticeStarting
               ? <span ref={frontierRef} className="vx-launch-console__edge" aria-hidden="true" /> : null}
             {ignitionActive ? <div className="vx-launch-console__ignition" aria-hidden="true"
-              style={{ background: accentTint(resolvedTheme) }} /> : null}
+              style={{ background: launchTint }} /> : null}
           </GlassSurface>
           {renderedLayers.map(({ layer, node, exiting }) => (
             <div

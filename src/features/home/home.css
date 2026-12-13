@@ -148,10 +148,11 @@
 .vx-home__dock-inner--empty { justify-content: center; gap: var(--space-3); }
 .vx-home__dock-notice {
   margin-block-end: var(--space-3);
-  max-height: calc(var(--space-8) * 1.875);
-  overflow: hidden;
   animation: vx-home-notice-in var(--duration-fast) var(--ease-out) both;
 }
+/* The dock is too narrow for actions beside the message. */
+.vx-home__dock-notice.vx-notice:has(> .vx-notice__actions) { grid-template-columns: auto minmax(0, 1fr); }
+.vx-home__dock-notice > .vx-notice__actions { grid-column: 1 / -1; }
 @keyframes vx-home-notice-in {
   from { opacity: 0; }
   to { opacity: 1; }

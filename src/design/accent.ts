@@ -11,6 +11,8 @@ import {
   DEFAULT_ACCENT,
   fromOklchGamut,
   normalizeHex,
+  parseColor,
+  rgbToHex,
   shortHueDelta,
   toOklch,
   type Oklch,
@@ -168,4 +170,28 @@ export function buildAccentScale(
   });
 
   return { base: fill, hover, active, foreground, ink, indicator };
+}
+
+/** The darkest ground under the launch capsule, and the tone of its pressed fill. */
+const CAPSULE_GROUND = "#07080b";
+const CAPSULE_PRESSED = 0.97;
+
+/**
+ * How much of the accent the launch capsule's glass carries, in percent, at its
+ * top and bottom. The dark dock shows through and darkens the fill: that helps a
+ * white label, while a dark one needs more of the accent to stay readable.
+ */
+export function capsuleAccentShares(scale: AccentScale | undefined, theme: "dark" | "light"): [number, number] {
+  if (theme === "light") return [80, 92];
+  let top = 58;
+  if (scale && scale.foreground !== "#ffffff") {
+    const accent = parseColor(scale.base);
+    const ground = parseColor(CAPSULE_GROUND);
+    const pressed = (share: number) => {
+      const mix = (over: number, under: number) => CAPSULE_PRESSED * (under + (over - under) * share / 100);
+      return rgbToHex(mix(accent.r, ground.r), mix(accent.g, ground.g), mix(accent.b, ground.b));
+    };
+    while (top < 100 && contrast(scale.foreground, pressed(top)) < FILL_TEXT_MINIMUM) top += 2;
+  }
+  return [top, Math.max(74, Math.min(100, top + 8))];
 }

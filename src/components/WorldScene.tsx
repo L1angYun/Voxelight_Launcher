@@ -1441,7 +1441,9 @@ export function WorldScene(props: WorldSceneProps) {
           host!.style.removeProperty("--world-quiet-band-end");
         }
       }
-      renderer?.setQuietBand(quiet);
+      // Discover's results have no panel, so the calm goes on below its header.
+      const open = quiet && document.querySelector("[data-page-stage='discover']:not([inert])");
+      renderer?.setQuietBand(open ? { ...quiet, height: Math.max(quiet.height, hostRect.height - quiet.y) } : quiet);
     }
 
     function scheduleQuietBand() {

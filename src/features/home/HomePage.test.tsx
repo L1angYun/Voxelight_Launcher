@@ -693,6 +693,18 @@ describe("HomePage stage", () => {
     expect(onOpenInstance).toHaveBeenCalledWith("fixture-world", "logs");
   });
 
+  it("leaves the launcher's own exit line out of the crash Notice", async () => {
+    mockLauncher.notice = { kind: "error", code: "game.crashed", params: { code: 1, instanceId: "fixture-world" } };
+    const exitLine = { level: "error" as const, message: "Minecraft PID 4812 已退出，退出码 Some(1)", timestamp: "2026-12-05T12:00:01Z" };
+    mockLauncher.logs = [{ level: "error", message: "java.lang.Exception: fixture", timestamp: "2026-12-05T12:00:00Z" }, exitLine];
+    await render();
+    const notice = () => container.querySelector<HTMLElement>(".vx-home__dock-notice")!;
+    expect(notice().textContent).toContain("java.lang.Exception: fixture");
+    mockLauncher.logs = [exitLine];
+    await render();
+    expect(notice().textContent).not.toContain("PID");
+  });
+
   it("shows an honest empty state and opens the create dialog", async () => {
     mockLauncher.data.instances = [];
     mockLauncher.selectedInstance = undefined;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildAccentScale, contrast, DEFAULT_ACCENT, scaleHueFor } from "./accent";
+import { buildAccentScale, capsuleAccentShares, contrast, DEFAULT_ACCENT, scaleHueFor } from "./accent";
 import { ACCENT_PRESETS } from "./accentPresets";
 import { deriveAmbientPalette } from "./ambient";
 import { shortHueDelta, toOklch } from "./color";
@@ -15,6 +15,24 @@ function accentTokens(scale: ReturnType<typeof buildAccentScale>) {
 }
 
 describe("accent color roles", () => {
+  it("gives a dark launch label enough accent to stand on, and leaves the rest as drawn", () => {
+    // White labels and the light theme keep the two drawn mixes.
+    expect(capsuleAccentShares(buildAccentScale(DEFAULT_ACCENT, "dark"), "dark")).toEqual([58, 74]);
+    expect(capsuleAccentShares(undefined, "dark")).toEqual([58, 74]);
+    expect(capsuleAccentShares(buildAccentScale("#1ba784", "light"), "light")).toEqual([80, 92]);
+
+    for (const colour of ["#1ba784", "#ef8e9e", "#fff4a3", "#92ffff"]) {
+      const scale = buildAccentScale(colour, "dark");
+      expect(scale.foreground, colour).not.toBe("#ffffff");
+      const [top, bottom] = capsuleAccentShares(scale, "dark");
+      expect(bottom).toBeGreaterThanOrEqual(top);
+      const channel = (hex: string, at: number) => parseInt(hex.slice(at, at + 2), 16);
+      const over = [1, 3, 5].map((at) => Math.round(0.97 * (channel("#07080b", at)
+        + (channel(scale.base, at) - channel("#07080b", at)) * top / 100)).toString(16).padStart(2, "0"));
+      expect(contrast(scale.foreground, `#${over.join("")}`), colour).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
   it.each([DEFAULT_ACCENT, "#ffffff", "#fff4a3", "#92ffff"])("keeps %s indicators readable against every light surface", (color) => {
     const scale = buildAccentScale(color, "light");
     expect(scale.indicator).toMatch(/^#[0-9a-f]{6}$/);

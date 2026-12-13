@@ -21,6 +21,9 @@
    margins and fade out before the text column; only smooth light lies under
    words. The strength in the middle animates between such a page and Home. */
 @property --world-dot-middle { syntax: "<number>"; inherits: false; initial-value: 1; }
+/* Home keeps its title and dock in the lower corner, where the dots make way
+   for them as the terrain does. */
+@property --world-dot-corner { syntax: "<number>"; inherits: false; initial-value: 1; }
 .world-scene[data-world-tier="css"]::before {
   --world-dot-margin: max(var(--page-gutter), calc((100% - var(--content-max)) / 2 + var(--page-gutter)));
   --dot-quiet-mask: linear-gradient(
@@ -30,8 +33,15 @@
     rgb(0 0 0 / var(--world-dot-middle)) calc(100% - var(--world-dot-margin)),
     black
   );
-  transition: --world-dot-middle var(--duration-slow) var(--ease-out);
+  mask-image:
+    var(--dot-tile),
+    var(--dot-quiet-mask),
+    radial-gradient(ellipse 960px 800px at 0% 100%, rgb(0 0 0 / var(--world-dot-corner)) 66%, black 100%);
+  mask-size: calc(var(--dot-pitch) * var(--dot-scale, 1)) calc(var(--dot-pitch) * var(--dot-scale, 1)), 100% 100%, 100% 100%;
+  mask-repeat: repeat, no-repeat, no-repeat;
+  transition: --world-dot-middle var(--duration-slow) var(--ease-out), --world-dot-corner var(--duration-slow) var(--ease-out);
 }
+.vx-app-body[data-current-page="home"] > .world-scene[data-world-tier="css"]::before { --world-dot-corner: .06; }
 .vx-app-body:has([data-page-stage]:not([inert]) .vx-page-header) > .world-scene[data-world-tier="css"]::before { --world-dot-middle: 0; }
 /* High contrast asks for plain ground behind words: the terrain only hints. */
 [data-high-contrast="true"] .vx-app-body:has([data-page-stage]:not([inert]) .vx-page-header) > .world-scene:not([data-world-reveal="hidden"]) > .world-scene__canvas { opacity: var(--opacity-faint); }
