@@ -35,6 +35,8 @@
   "install": "インストール",
   "installLatest": "最新の互換バージョンをインストール",
   "installLatestInto": "{{name}} に最新の互換バージョンをインストール",
+  "chooseAnotherInstance": "別のインスタンスを選択",
+  "noCompatibleVersion": "対応するバージョンなし",
   "newInstance": "新しいインスタンス",
   "newInstanceNamed": "{{name}} の新しいインスタンスを作成",
   "add": "追加",

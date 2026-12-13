@@ -29,6 +29,7 @@ function tourDeclarations(selector: string) {
 
 const state = vi.hoisted(() => ({
   launcher: null as unknown as LauncherContextValue,
+  desktop: false,
   appearance: { effects: "full" as "full" | "lite", accentColor: "#0078d4", resolvedTheme: "dark" as "dark" | "light", reducedMotion: true, highContrast: false },
   motionTier: { tier: "none" as "full" | "fade" | "none", sceneStatic: true },
 }));
@@ -36,6 +37,7 @@ vi.mock("./controller/LauncherProvider", () => ({ useLauncher: () => state.launc
 vi.mock("../lib/launcher", async importOriginal => ({
   ...await importOriginal<typeof import("../lib/launcher")>(),
   command: vi.fn(),
+  get desktop() { return state.desktop; },
 }));
 vi.mock("./AppearanceProvider", () => ({
   useAppearance: () => state.appearance,
@@ -211,6 +213,8 @@ afterEach(async () => {
   container.remove();
   main.remove();
   document.querySelectorAll("dialog").forEach((dialog) => dialog.remove());
+  state.desktop = false;
+  vi.mocked(command).mockReset();
   vi.clearAllMocks();
   vi.restoreAllMocks();
 });
@@ -250,7 +254,7 @@ describe("FirstRunTour", () => {
     expect(tour()?.textContent).toContain("Lumen");
     expect(tour()?.textContent).toContain("You bring your own API key");
     expect(tour()?.textContent).toContain("read-only by default");
-    expect(tour()?.textContent).toContain("always asks before making a change");
+    expect(tour()?.textContent).toContain("The access level you choose determines which changes need your confirmation.");
     await click(tourButton("Next"));
     expect(tour()?.textContent).toContain("Step 5 of 5");
     await click(tourButton("Start using Voxelight"));
@@ -260,6 +264,29 @@ describe("FirstRunTour", () => {
     expect(stub.setTourCompleted).toHaveBeenCalledWith(true);
     expect(stub.saveConfig).not.toHaveBeenCalled();
     expect(document.activeElement).toBe(main);
+  });
+
+  it("shows Java detection in progress and the result while the proxy check is still pending", async () => {
+    installLauncher();
+    state.desktop = true;
+    let finishJava!: () => void;
+    const java = new Promise((resolve) => {
+      finishJava = () => resolve([{ path: "java", version: "21", major: 21, is64bit: true }]);
+    });
+    vi.mocked(command).mockImplementation(async (name) => {
+      if (name === "detect_java") return java;
+      if (name === "detect_local_proxies") return new Promise(() => {});
+      return null;
+    });
+    await render(createElement(FirstRunTour));
+    await click(tourButton("Next"));
+    await click(tourButton("Next"));
+
+    expect.soft(tour()?.textContent).toContain("Checking for installed runtimes…");
+    expect.soft(tour()?.textContent).not.toContain("No local Java");
+    await act(async () => finishJava());
+    expect(tour()?.textContent).toContain("Found 1 Java runtime(s) (up to Java 21)");
+    expect(tourButton("Re-scan").disabled).toBe(false);
   });
 
   it("opens Settings > Lumen from Set up now after the first run ends", async () => {

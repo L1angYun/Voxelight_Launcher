@@ -816,6 +816,22 @@ describe("DiscoverPage", () => {
     expect(combobox("Loader").textContent).toBe("Any loader");
   });
 
+  it.each(["rail", "results"])("clears matching and both filters from the %s", async area => {
+    mockLauncher.selectedVersionId = fabricVersion;
+    searchMock.mockResolvedValue(searchPage([]));
+    await render(true, "en-US");
+    await submitSearch("older");
+    const clear = [...container.querySelectorAll<HTMLButtonElement>(`.vx-discover-${area} button`)]
+      .find(button => button.textContent === "Clear filters")!;
+    await act(async () => clear.click());
+    expect(searchMock).toHaveBeenLastCalledWith("search_modrinth", expect.objectContaining({
+      query: area === "results" ? "" : "older", gameVersion: undefined, loader: undefined,
+    }));
+    expect(container.querySelector<HTMLInputElement>(".vx-discover-match input")!.checked).toBe(false);
+    expect(combobox("Game version").textContent).toBe("Any game version");
+    expect(combobox("Loader").textContent).toBe("Any loader");
+  });
+
   it.each(["resourcepack", "shader"])("disables the loader for %s and restores the choice for mods", async type => {
     await render(true, "en-US");
     await act(async () => container.querySelector<HTMLInputElement>(".vx-discover-match input")!.click());
@@ -1045,6 +1061,36 @@ describe("project version fitting", () => {
     await flush();
     return container.querySelector<HTMLDialogElement>(".vx-project-details")!;
   }
+
+  it("offers another instance when the matched target has no releases", async () => {
+    instanceContexts["fixture-world"] = { versionId: "1.21.1", context: { gameVersion: "1.21.1", loader: "fabric" } };
+    useVersionDetails([]);
+    resourcePlan = plan(false);
+    const drawer = await openDrawer();
+    const action = drawer.querySelector<HTMLButtonElement>('.vx-dialog__footer button[data-variant="primary"]')!;
+    expect([action.textContent, action.getAttribute("aria-label")]).toEqual(["Choose another instance", "Choose another instance"]);
+    await act(async () => action.click());
+    expect(container.querySelector<HTMLDialogElement>(".vx-install-target")?.open).toBe(true);
+    expect(commandMock).not.toHaveBeenCalledWith("install_resource", expect.anything());
+  });
+
+  it("offers nothing to install when every release is incompatible with the bound instance", async () => {
+    mockLauncher.selectedInstance = undefined;
+    mockLauncher.selectedVersionId = "";
+    useVersionDetails([{ ...details.versions[0], compatible: false }]);
+    await render(true, "en-US", { boundInstanceId: "fixture-world" });
+    await act(async () => container.querySelector<HTMLButtonElement>(".vx-project-card__details")!.click());
+    const action = [...container.querySelectorAll<HTMLButtonElement>(".vx-project-details .vx-dialog__footer button")].at(-1)!;
+    expect([action.textContent, action.disabled]).toEqual(["No compatible version", true]);
+    expect(action.title).toContain("no resource version");
+  });
+
+  it("does not ask to switch instances when only a version is selected", async () => {
+    mockLauncher.selectedInstance = undefined;
+    useVersionDetails([{ ...details.versions[0], compatible: false }]);
+    const drawer = await openDrawer();
+    expect(drawer.querySelector('.vx-dialog__footer button[data-variant="primary"]')?.textContent).toBe("Install latest compatible");
+  });
 
   it("filters versions by the resolved context of every local instance", async () => {
     addInstance("fabric-a", "Fabric Alpha", fabricVersion, "1.21.1", "fabric");

@@ -59,10 +59,11 @@ export interface ServerStatus {
   online: boolean;
   latencyMs?: number;
   version?: string;
-  playersOnline?: number;
-  playersMax?: number;
+  playersOnline?: number | null;
+  playersMax?: number | null;
   description: string;
-  error?: string;
+  error?: string | null;
+  errorCode?: string | null;
 }
 
 export interface LanWorld {

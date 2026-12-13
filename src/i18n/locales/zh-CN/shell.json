@@ -133,6 +133,7 @@
         "title": "运行环境与下载",
         "body": "选择偏好的下载源，并确认本机 Java 与内存自动分配已就绪。",
         "javaTitle": "Java 运行环境",
+        "javaChecking": "正在检测本机已安装的运行环境……",
         "javaFound": "已检测到 {{count}} 个 Java 环境（最高 Java {{major}}）。",
         "javaNone": "暂未检测到本地 Java——启动游戏时 Voxelight 会自动准备匹配的官方运行时。",
         "redetect": "重新检测",
@@ -157,8 +158,8 @@
         "title": "认识你的可选助手 Lumen",
         "body": "Lumen 是 Voxelight 的可选 AI 助手，可以帮你了解崩溃、下载和实例问题；不配置它也完全不影响游戏。",
         "ownKey": "你需要自备 AI 服务商的 API Key。",
-        "readOnly": "默认以只读方式运行，未经你允许不会改动任何内容。",
-        "asksFirst": "每次修改前都会先征求你的同意。",
+        "readOnly": "Lumen 默认以只读方式运行。",
+        "asksFirst": "哪些更改需要你提前确认，取决于你选择的权限级别。",
         "setUp": "现在设置"
       },
       "ready": {

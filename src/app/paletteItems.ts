@@ -3,7 +3,7 @@ import type { CommandPaletteItem } from "../components/ui/CommandPalette";
 import type { Instance } from "../lib/launcher";
 import { navigationRegistry } from "./registry";
 import type { NavigationPage } from "./navigation";
-import { shortcutPages } from "./useShortcuts";
+import { assistantShortcut, shortcutPages } from "./useShortcuts";
 
 export function paletteItems({ t, implemented, instances, onNavigate, onSelectInstance, onOpenAssistant, onScenic, onHelp }: {
   t: TFunction;
@@ -53,7 +53,7 @@ export function paletteItems({ t, implemented, instances, onNavigate, onSelectIn
       label: t("shell:shortcuts.actions.assistant"),
       group: actions,
       keywords: "lumen ai",
-      shortcut: [ctrl, t("shell:shortcuts.keys.shift"), "K"],
+      shortcut: assistantShortcut(t),
       onRun: onOpenAssistant,
     }] : []),
     ...(onScenic ? [{

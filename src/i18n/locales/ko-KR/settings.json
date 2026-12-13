@@ -400,7 +400,7 @@
     "toolSummary": "엄선된 도구 모음: 런처 도구 총 {{total}}개(읽기 전용 {{readOnly}}개, 제어된 쓰기 {{controlled}}개). 임의의 셸 명령, 런처 디렉터리 외부 경로 및 비밀 키 읽기는 절대 노출되지 않습니다.",
     "proactive": "게임 충돌 시 Lumen 자동 호출",
     "proactiveDescription": "Lumen이 구성되어 있을 때 게임이 비정상 종료되면 충돌 컨텍스트와 함께 자동으로 열고 오류 발생 시 상황별 도움말 바로가기를 표시합니다.",
-    "openDialog": "Lumen 열기 (Ctrl+K)",
+    "openDialog": "Lumen 열기 ({{shortcut}})",
     "ready": "준비됨",
     "mcpTitle": "로컬 MCP 서버",
     "mcpDescription": "시작할 때마다 기본적으로 꺼져 있습니다. 127.0.0.1에만 바인딩되며 세션별 Bearer 토큰과 루프백 Host/Origin 검사가 필요합니다.",

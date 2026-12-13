@@ -35,6 +35,8 @@
   "install": "설치",
   "installLatest": "최신 호환 버전 설치",
   "installLatestInto": "{{name}}에 최신 호환 버전 설치",
+  "chooseAnotherInstance": "다른 인스턴스 선택",
+  "noCompatibleVersion": "호환되는 버전 없음",
   "newInstance": "새 인스턴스",
   "newInstanceNamed": "{{name}}용 새 인스턴스 만들기",
   "add": "추가",

@@ -647,6 +647,8 @@ describe("auto-save", () => {
   it("coalesces rapid immediate changes into one save", async () => {
     await render();
     await click("Appearance");
+    expect(container.querySelector(".vx-settings-section header p")?.textContent)
+      .toContain("previewed immediately and saved automatically");
     await select("Theme", "light");
     await select("Effects level", "lite");
     await settleSave();
@@ -982,6 +984,17 @@ describe("credentials and section guards", () => {
     await click("Clear saved key");
     expect(commandMock).toHaveBeenCalledWith("set_service_secret", { service: "curseforge", secret: "" });
     expect(container.textContent).not.toContain("Saved key is unreadable");
+  });
+
+  it("shows the direct Lumen shortcut on the button and in settings search", async () => {
+    await render({ onOpenAssistant: vi.fn() });
+    const status = await command<object>("get_assistant_status");
+    commandMock.mockResolvedValueOnce({ ...status, ready: true });
+    await click("Lumen & MCP");
+    const label = "Open Lumen (Ctrl+Shift+K)";
+    expect.soft(container.querySelector('[data-settings-target="assistant-status"] button')?.textContent).toBe(label);
+    await search("Open Lumen");
+    expect(searchResult("assistant-status").textContent).toContain(label);
   });
 
   it("can clear an unreadable Lumen key without confirming it", async () => {
@@ -1344,9 +1357,8 @@ describe("settings search index coverage", () => {
     await render();
     const i18n = createLauncherI18n("en-US", "en-US");
     await i18n.initPromise;
-    const t = (key: string) => i18n.t(key);
     for (const entry of settingsIndex) {
-      await search(t(entry.labelKey));
+      await search(i18n.t(entry.labelKey, { shortcut: "Ctrl+Shift+K" }));
       expect(searchResult(entry.target), `${entry.target}`).toBeTruthy();
     }
   }, 30000);

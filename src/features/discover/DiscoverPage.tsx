@@ -342,7 +342,7 @@ export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, 
                 <Select aria-labelledby={loaderLabelId} aria-label={t("library:loader")} value={shownLoader} disabled={lockedFilters || !supportsLoader}
                   onChange={(value) => setLoader(value as DiscoverLoaderFilter)} options={loaderOptions} />
               </div>
-              {boundInstance ? null : <Button variant="ghost" size="sm" disabled={matchInstance && !gameVersion && !loader} onClick={() => clearFilters()}>{t("discover:clearFilters")}</Button>}
+              {boundInstance ? null : <Button variant="ghost" size="sm" disabled={!matchInstance && !gameVersion && !loader} onClick={clearFilters}>{t("discover:clearFilters")}</Button>}
             </section>
           </> : null}
         </Rail>
@@ -368,7 +368,7 @@ export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, 
               {trimmedQuery || gameVersion || loader
                 ? <Button variant="secondary" size="sm" onClick={() => { setQuery(""); setSearch(""); clearFilters(); }}>{t("discover:clearFilters")}</Button>
                 : matchInstance && !boundInstance
-                  ? <Button variant="secondary" size="sm" onClick={() => clearFilters("all")}>{t("discover:noResultsUnmatch")}</Button>
+                  ? <Button variant="secondary" size="sm" onClick={clearFilters}>{t("discover:noResultsUnmatch")}</Button>
                   : null}
               {onOpenSettings ? <Button variant="ghost" size="sm" onClick={onOpenSettings}>{t("discover:openDownloadSettings")}</Button> : null}
             </div>} /> : null}
@@ -405,7 +405,7 @@ export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, 
         </section>
       </Workspace>
       <ProjectDetailsDrawer source={source} project={selectedProject} details={details} loading={detailsLoading}
-        error={detailsError ? errorText(detailsError, t) : ""} targetName={targetName} hasTarget={Boolean(targetVersionId)}
+        error={detailsError ? errorText(detailsError, t) : ""} targetName={targetName} targetKind={targetInstance ? "instance" : targetVersionId ? "version" : undefined} targetFixed={Boolean(boundInstance)}
         instances={fittableInstances} versionsHasMore={versionsHasMore} versionsLoading={versionsLoading} versionsError={versionsError}
         added={selectedProject ? Boolean(boundInstance) && isInstalled(selectedProject) : false} waiting={installingKey !== undefined}
         onLoadMoreVersions={() => void loadMoreVersions()} onRetry={() => selectedProject && void loadProject(selectedProject)} onInstall={() => selectedProject && installProject(selectedProject)}

@@ -242,12 +242,13 @@ export function useDiscover(callbacks: DiscoverOptions = {}) {
     restartSearch();
     updateLoader(next);
   }, [bound, loader, matchInstance]);
-  const clearFilters = useCallback((mode: "match" | "all" = "match") => {
+  const clearFilters = useCallback(() => {
+    if (bound || (!matchInstance && !gameVersion && !loader)) return;
     restartSearch();
-    updateMatchInstance(mode === "match");
+    updateMatchInstance(false);
     updateGameVersion("");
     updateLoader("");
-  }, []);
+  }, [bound, gameVersion, loader, matchInstance]);
   const clearNotice = useCallback(() => setNotice(""), []);
   const clearFeedback = useCallback(() => setFeedback(undefined), []);
   const clearFocus = useCallback(() => setFocusId(undefined), []);

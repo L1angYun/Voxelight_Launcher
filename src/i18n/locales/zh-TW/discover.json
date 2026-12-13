@@ -35,6 +35,8 @@
   "install": "安裝",
   "installLatest": "安裝最新相容版",
   "installLatestInto": "安裝最新相容版至{{name}}",
+  "chooseAnotherInstance": "選擇其他實例",
+  "noCompatibleVersion": "沒有相容的版本",
   "newInstance": "新建實例",
   "newInstanceNamed": "為 {{name}} 新建實例",
   "add": "加入",

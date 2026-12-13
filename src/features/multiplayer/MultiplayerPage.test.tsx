@@ -494,6 +494,23 @@ describe("multiplayer", () => {
     expect(mockLauncher.launchMultiplayer).toHaveBeenCalledWith("version-1.21.1", "play.example.invalid:25565");
   });
 
+  it("distinguishes an invalid status reply from no answer and clears the hint on success", async () => {
+    await render();
+    const row = container.querySelector(".vx-server-row")!;
+    const failure = { online: false, description: "", error: "Diagnostic detail" };
+    commandMock.mockResolvedValueOnce(failure);
+    await click("Check status", row);
+    expect(row.textContent).toContain("The server did not answer. Check the address or try again.");
+
+    commandMock.mockResolvedValueOnce({ ...failure, errorCode: "server.invalidStatus" });
+    await click("Check status", row);
+    expect(row.textContent).toContain("The reply did not include a valid game server status. Check the address and port.");
+    expect(row.textContent).not.toContain("did not answer");
+    await click("Check status", row);
+    expect(row.textContent).toContain("Fixture MOTD");
+    expect(row.textContent).not.toContain("Check the address");
+  });
+
   it("shows the latency radar in idle until queried, then transitions to active and selects nodes", async () => {
     servers = [
       { index: 0, name: "Fixture server", address: "play.example.invalid:25565", hideAddress: false, snapshot: "fixture-0" },
@@ -698,6 +715,24 @@ describe("multiplayer", () => {
     expect(title.querySelector(".vx-server-rail__latency")?.textContent).toBe("42 ms");
     expect(row.querySelector(".vx-rail-list__meta")?.querySelector(".vx-server-rail__latency")).toBeNull();
     expect(row.querySelector(".vx-rail-list__meta")?.textContent).toBe("play.example.invalid:25565");
+  });
+
+  it("omits incomplete player counts and keeps zero players visible", async () => {
+    await render();
+    const row = container.querySelector(".vx-server-row")!;
+    const status = { online: true, latencyMs: 42, version: "1.21.1", description: "Fixture MOTD" };
+    for (const counts of [{ playersOnline: null, playersMax: null }, {}, { playersMax: 20 }, { playersOnline: 3 }, { playersOnline: 3, playersMax: null }]) {
+      commandMock.mockResolvedValueOnce({ ...status, ...counts });
+      await click("Check status", row);
+      expect(row.textContent).toContain("Fixture MOTD");
+      expect(row.textContent).not.toContain("/");
+      expect(row.querySelector(".vx-server-players__grid")).toBeNull();
+    }
+
+    commandMock.mockResolvedValueOnce({ ...status, playersOnline: 0, playersMax: 20 });
+    await click("Check status", row);
+    expect(row.textContent).toContain("0 / 20 players");
+    expect(row.querySelector(".vx-server-players__grid")?.getAttribute("aria-label")).toBe("0 / 20 players");
   });
 
   it("puts +N immediately after the player cells instead of at the far end", async () => {

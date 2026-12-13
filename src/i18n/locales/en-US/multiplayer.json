@@ -259,6 +259,7 @@
       "snapshotChanged": "The saved server list changed. No bookmark was modified. Review the refreshed list before trying again.",
       "busy": "Another server or download operation is still running.",
       "addressInvalid": "Enter a valid hostname or IP address with an optional port.",
+      "invalidStatus": "The reply did not include a valid game server status. Check the address and port.",
       "portInUse": "Another managed server is already using this port.",
       "processUnavailable": "The server process is not running, so this action is unavailable.",
       "importInstaller": "This is an installer, not a server. Run it to install the server, then import the folder it creates.",

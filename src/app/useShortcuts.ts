@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { navigationRegistry, type RegistryItem } from "./registry";
+import { assistantBinding, navigationRegistry, type RegistryItem } from "./registry";
 import type { NavigationPage } from "./FloatingNav";
 
 const textEntrySelector = [
@@ -44,6 +44,14 @@ export function shortcutPages(implemented: ReadonlySet<NavigationPage>): Registr
   return navigationRegistry.enabled({}).filter((item) => implemented.has(item.id));
 }
 
+export function assistantShortcut(t: (key: string) => string): string[] {
+  const { ctrlKey, shiftKey, key } = assistantBinding;
+  const keys = [];
+  if (ctrlKey) keys.push(t("shell:shortcuts.keys.ctrl"));
+  if (shiftKey) keys.push(t("shell:shortcuts.keys.shift"));
+  return [...keys, key.toUpperCase()];
+}
+
 function digitShortcut(event: KeyboardEvent): number | undefined {
   if (event.shiftKey) return undefined;
   if (event.key.length === 1 && event.key >= "1" && event.key <= "7") return Number(event.key);
@@ -73,10 +81,11 @@ export function useShortcuts(options: UseShortcutsOptions): ShortcutsController 
       // A setup card that is only fading out no longer owns the keyboard.
       const modal = document.querySelector("dialog[open]:not(.vx-command-palette), .vx-tour[data-present='true']");
       const drawer = document.querySelector(".vx-detail-drawer-layer[data-state='open']");
-      const k = matchesKey(event, "k");
-      const paletteAction = event.shiftKey ? (k ? onOpenAssistant ?? onTogglePalette : undefined)
-        : (k || matchesKey(event, "p") ? onTogglePalette : undefined);
-      if (event.ctrlKey && !event.altKey && paletteAction) {
+      const assistant = event.ctrlKey === assistantBinding.ctrlKey && event.shiftKey === assistantBinding.shiftKey
+        && matchesKey(event, assistantBinding.key);
+      const palette = event.ctrlKey && !event.shiftKey && (matchesKey(event, "k") || matchesKey(event, "p"));
+      const paletteAction = assistant ? onOpenAssistant ?? onTogglePalette : palette ? onTogglePalette : undefined;
+      if (!event.altKey && paletteAction) {
         event.preventDefault();
         if (!event.repeat && !modal) paletteAction();
         return;

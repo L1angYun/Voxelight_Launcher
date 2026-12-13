@@ -400,7 +400,7 @@
     "toolSummary": "厳選ツールセット：全 {{total}} ツール（読み取り専用 {{readOnly}}、制御書き込み {{controlled}}）。任意のシェルコマンド実行、ランチャー管理外パスへのアクセス、シークレット読み取りは一切公開されません。",
     "proactive": "ゲームクラッシュ時に Lumen を自動起動",
     "proactiveDescription": "Lumen 設定済みの場合、ゲームが異常終了するとクラッシュ情報付きで自動的に Lumen を開き、エラー箇所にヘルプショートカットを表示します。",
-    "openDialog": "Lumen を開く（Ctrl+K）",
+    "openDialog": "Lumen を開く（{{shortcut}}）",
     "ready": "準備完了",
     "mcpTitle": "ローカル MCP サーバー",
     "mcpDescription": "起動時は毎回デフォルトでオフです。127.0.0.1 のみにバインドされ、ループバック Host/Origin 検証とセッションごとの Bearer トークンを必須とします。",

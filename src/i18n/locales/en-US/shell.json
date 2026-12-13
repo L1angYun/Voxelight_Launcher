@@ -134,6 +134,7 @@
         "title": "Runtime & downloads",
         "body": "Choose your preferred download source and inspect Java and automatic memory readiness.",
         "javaTitle": "Java runtime",
+        "javaChecking": "Checking for installed runtimes…",
         "javaFound": "Found {{count}} Java runtime(s) (up to Java {{major}}).",
         "javaNone": "No local Java detected yet — Voxelight can prepare the matching official runtime automatically.",
         "redetect": "Re-scan",
@@ -158,8 +159,8 @@
         "title": "Meet Lumen, your optional assistant",
         "body": "Lumen is Voxelight's optional AI assistant. It can help you understand crashes, downloads and instances, and it is never required to play.",
         "ownKey": "You bring your own API key from an AI provider.",
-        "readOnly": "It is read-only by default and cannot change anything until you allow it.",
-        "asksFirst": "It always asks before making a change.",
+        "readOnly": "Lumen is read-only by default.",
+        "asksFirst": "The access level you choose determines which changes need your confirmation.",
         "setUp": "Set up now"
       },
       "ready": {

@@ -111,6 +111,17 @@ describe("instance settings inheritance and save bar", () => {
     expect(input("instance-memory").getAttribute("placeholder")).toBe("Auto");
   });
 
+  it("announces only the current inheritance summary as overrides change", async () => {
+    await render();
+    const summary = () => [...container.querySelectorAll('.vx-inheritance > span:not([aria-hidden="true"])')]
+      .map(element => element.textContent);
+    expect(summary()).toEqual(["Using launcher defaults"]);
+    await act(async () => buttons().find(button => button.textContent === "Custom")!.click());
+    expect(summary()).toEqual(["1 setting customised"]);
+    await change(input("instance-java"), "custom-java");
+    expect(summary()).toEqual(["2 settings customised"]);
+  });
+
   it("shows the bar only while dirty and resets when the edit is undone", async () => {
     await render();
     await change(input("instance-name"), "Fixture edited");

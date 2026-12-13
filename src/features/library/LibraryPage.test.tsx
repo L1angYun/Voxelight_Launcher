@@ -1502,6 +1502,30 @@ describe("library and instance details", () => {
     expect(container.textContent).not.toContain("内存不足");
   });
 
+  it.each([
+    ["modrinth", "", "click"],
+    ["curseforge", "   ", "Ctrl+Enter"],
+  ] as const)("installs a %s pack under its own title after clearing the optional name to '%s' with %s", async (source, value, action) => {
+    commandMock.mockImplementation(async (name) => {
+      if (name === "list_modpack_versions" || name === "list_curseforge_modpack_versions") return [packVersion("123")];
+      if (name === "install_modrinth_modpack" || name === "install_curseforge_modpack") return { instance, warnings: [] };
+      return null;
+    });
+    await render(createElement(CreateInstanceDialog, { open: true, onOpenChange: vi.fn(), project: pack("42"), source }), "en-US");
+    const input = container.querySelector<HTMLInputElement>('input[id$="-create-instance-name"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect.soft(input.placeholder).toMatch(/instance/i);
+    expect.soft(packInstall().disabled).toBe(false);
+    await act(async () => {
+      if (action === "click") packInstall().click();
+      else input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true, cancelable: true }));
+    });
+    expect(commandMock).toHaveBeenCalledWith(`install_${source}_modpack`, expect.objectContaining({ name: "Pack 42" }));
+  });
+
   it("disables old pack choices while a different project loads and installs only its matching version", async () => {
     const a = pack("a"), b = pack("b");
     let finishB!: (value: ModpackVersion[]) => void;
@@ -1665,7 +1689,7 @@ describe("library and instance details", () => {
     expect(container.textContent).toContain("与其他实例共享");
     await act(async () => Array.from(container.querySelectorAll("button")).find((button) => button.textContent === "更改")!.click());
     expect(confirm).not.toHaveBeenCalled();
-    // One dialog, three explicit choices: copy worlds, start empty, or cancel.
+    expect(container.querySelector("dialog[open] p")?.textContent).toContain("当前使用共享游戏目录");
     await act(async () => Array.from(container.querySelectorAll("button")).find((button) => button.textContent === "隔离并复制世界")!.click());
     expect(confirm).not.toHaveBeenCalled();
     expect(commandMock).toHaveBeenCalledWith("set_instance_isolation", {
@@ -1692,6 +1716,11 @@ describe("library and instance details", () => {
     const share = () => Array.from(container.querySelectorAll("button")).find((button) => button.textContent === "与其他实例共享")!;
     const openShare = async () => {
       await act(async () => Array.from(container.querySelectorAll("button")).find((button) => button.textContent === "更改")!.click());
+      const dialog = container.querySelector("dialog[open]")!;
+      expect(dialog.querySelector("h2")?.textContent).toBe("独立游戏目录");
+      expect(dialog.querySelector("p")?.textContent).toContain("现有存档和模组会保留在原处");
+      expect(dialog.textContent).toContain("复制共享世界");
+      expect(dialog.textContent).toContain("保留独立目录");
       await act(async () => share().click());
     };
     await openShare();

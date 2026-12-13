@@ -69,7 +69,7 @@ export interface InstanceDetailPageProps {
   onLaunch: () => void;
   onBrowseContent?: () => void;
   onOpenSettings?: () => void;
-  onOpenFullPage?: () => void;
+  onOpenFullPage?: (tab: InstanceTab) => void;
   /**
    * Whether the page's icon joins the Library's shared layout. Off when the
    * page grows out of the drawer: the drawer's own header flies there instead
@@ -376,7 +376,7 @@ export function InstanceDetailPage({
         </Button>
       )}
       {mode === "drawer" && onOpenFullPage ? (
-        <IconButton label={t("library:workspace.openFullPage")} icon={<Maximize2 />} onClick={onOpenFullPage} />
+        <IconButton label={t("library:workspace.openFullPage")} icon={<Maximize2 />} onClick={() => onOpenFullPage(tab)} />
       ) : null}
       <MenuButton
         key={instance.id}

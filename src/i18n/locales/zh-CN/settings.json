@@ -400,7 +400,7 @@
     "toolSummary": "已开放精选工具集：共 {{total}} 项启动器工具（{{readOnly}} 项只读、{{controlled}} 项受控写入）。绝不暴露任意 Shell 命令、越界路径或任何密钥读取。",
     "proactive": "游戏异常崩溃时主动唤醒 Lumen",
     "proactiveDescription": "仅在已配置 Lumen 时生效：当游戏非正常退出时自动带崩溃上下文唤醒 Lumen，并在日志报错、下载失败和受限 NAT 场景提供快捷求助入口。",
-    "openDialog": "打开 Lumen（Ctrl+K）",
+    "openDialog": "打开 Lumen（{{shortcut}}）",
     "ready": "就绪",
     "mcpTitle": "本地 MCP 服务",
     "mcpDescription": "每次启动默认关闭。仅监听 127.0.0.1，要求每次会话随机生成的 Bearer 令牌并校验回环 Host/Origin。",

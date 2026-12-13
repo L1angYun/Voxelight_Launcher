@@ -133,6 +133,7 @@
         "title": "執行環境與下載",
         "body": "選擇偏好的下載來源，並確認本機 Java 與記憶體自動配置已就緒。",
         "javaTitle": "Java 執行環境",
+        "javaChecking": "正在偵測本機已安裝的執行環境……",
         "javaFound": "已偵測到 {{count}} 個 Java 環境（最高 Java {{major}}）。",
         "javaNone": "尚未偵測到本機 Java——啟動遊戲時 Voxelight 會自動準備相符的官方執行環境。",
         "redetect": "重新偵測",
@@ -157,8 +158,8 @@
         "title": "認識你的選用助手 Lumen",
         "body": "Lumen 是 Voxelight 的選用 AI 助手，可以協助你了解當機、下載和實例問題；不設定它也完全不影響遊戲。",
         "ownKey": "你需要自備 AI 服務商的 API Key。",
-        "readOnly": "預設以唯讀方式執行，未經你允許不會變更任何內容。",
-        "asksFirst": "每次變更前都會先詢問你。",
+        "readOnly": "Lumen 預設以唯讀模式執行。",
+        "asksFirst": "哪些變更需要你事先確認，取決於你選擇的權限等級。",
         "setUp": "立即設定"
       },
       "ready": {

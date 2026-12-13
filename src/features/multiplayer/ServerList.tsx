@@ -437,14 +437,16 @@ export function ServerList({ model, onImport }: {
                           <span className="vx-mono">{currentStatus.version}</span>
                         </p>
                       ) : null}
-                      {currentStatus.playersOnline !== undefined ? (
+                      {currentStatus.playersOnline != null && currentStatus.playersMax != null ? (
                         <ServerPlayers online={currentStatus.playersOnline} max={currentStatus.playersMax} />
                       ) : null}
                     </>
                   ) : (
                     <div className="vx-well vx-server-unchecked">
                       <WifiOff className="vx-server-unchecked__icon" size={ICON.lg} aria-hidden="true" />
-                      <p>{t("multiplayer:offlineHint")}</p>
+                      <p>{t(currentStatus.errorCode === "server.invalidStatus"
+                        ? "multiplayer:errors.server.invalidStatus"
+                        : "multiplayer:offlineHint")}</p>
                     </div>
                   )}
                 </article>
@@ -491,11 +493,11 @@ export function ServerList({ model, onImport }: {
   );
 }
 
-function ServerPlayers({ online, max }: { online: number; max?: number }) {
+function ServerPlayers({ online, max }: { online: number; max: number }) {
   const { t } = useTranslation();
   const shown = Math.min(20, Math.max(0, online));
   const extra = Math.max(0, online - 20);
-  const label = t("multiplayer:players", { online, max: max ?? "—" });
+  const label = t("multiplayer:players", { online, max });
   return (
     <div className="vx-server-players">
       <div className="vx-server-players__head"><span>{label}</span></div>

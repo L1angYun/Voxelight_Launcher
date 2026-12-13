@@ -1,3 +1,4 @@
+import { assistantShortcut } from "../../app/useShortcuts";
 import { ACCENT_PRESETS } from "../../design/accentPresets";
 
 export type SettingsSectionId = "general" | "appearance" | "game" | "java" | "downloads" | "assistant" | "about";
@@ -29,7 +30,11 @@ export interface SettingsSearchResult {
   sectionLabel: string;
 }
 
-export type SettingsTranslator = (key: string) => string;
+export type SettingsTranslator = (key: string, options?: { shortcut: string }) => string;
+
+export function openAssistantLabel(t: SettingsTranslator) {
+  return t("settings:assistant.openDialog", { shortcut: assistantShortcut(t).join("+") });
+}
 
 const keyword = {
   microsoftAccount: "settings:search.keywords.microsoftAccount",
@@ -189,7 +194,7 @@ export function searchSettings(query: string, t: SettingsTranslator): SettingsSe
   if (!needle) return [];
   const matches: Array<SettingsSearchResult & { labelPrefix: boolean }> = [];
   for (const entry of settingsIndex) {
-    const label = t(entry.labelKey);
+    const label = entry.target === "assistant-status" ? openAssistantLabel(t) : t(entry.labelKey);
     const normalizedLabel = label.trim().toLowerCase();
     const labelPrefix = normalizedLabel.startsWith(needle);
     const matchesLabel = normalizedLabel.includes(needle);

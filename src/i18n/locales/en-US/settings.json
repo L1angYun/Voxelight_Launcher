@@ -403,7 +403,7 @@
     "toolSummary": "Curated toolset: {{total}} launcher tools ({{readOnly}} read-only, {{controlled}} controlled write). Arbitrary shell commands, paths outside launcher directories, and secret reads are never exposed.",
     "proactive": "Proactively wake Lumen on game crashes",
     "proactiveDescription": "When Lumen is configured, automatically open it with crash context if a game exits abnormally, and show contextual help shortcuts on errors.",
-    "openDialog": "Open Lumen (Ctrl+K)",
+    "openDialog": "Open Lumen ({{shortcut}})",
     "ready": "Ready",
     "mcpTitle": "Local MCP server",
     "mcpDescription": "Off by default on every start. Binds strictly to 127.0.0.1 and requires a per-session Bearer token with loopback Host/Origin checks.",

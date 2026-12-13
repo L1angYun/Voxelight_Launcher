@@ -400,7 +400,7 @@
     "toolSummary": "已開放精選工具集：共 {{total}} 項啟動器工具（{{readOnly}} 項唯讀、{{controlled}} 項受控寫入）。絕不暴露任意 Shell 指令、越界路徑或任何金鑰讀取。",
     "proactive": "遊戲異常崩潰時主動喚醒 Lumen",
     "proactiveDescription": "僅在已設定 Lumen 時生效：當遊戲非正常結束時自動帶崩潰上下文喚醒 Lumen，並在日誌發生錯誤、下載失敗與受限 NAT 情境提供快速求助入口。",
-    "openDialog": "開啟 Lumen（Ctrl+K）",
+    "openDialog": "開啟 Lumen（{{shortcut}}）",
     "ready": "就緒",
     "mcpTitle": "本機 MCP 服務",
     "mcpDescription": "每次啟動預設關閉。僅監聽 127.0.0.1，要求每次工作階段隨機產生的 Bearer 權杖並驗證本機回送 Host/Origin。",

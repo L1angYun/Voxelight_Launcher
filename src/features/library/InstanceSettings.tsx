@@ -386,10 +386,10 @@ export function InstanceSettings({
     <form ref={formRef} className="vx-settings-form" onSubmit={submit} noValidate
       onFocus={(event) => { if (!event.target.closest(".vx-detail-savebar")) lastField.current = event.target; }}>
       <div className="vx-inheritance">
-        <StatusMark state="ok" size="sm" label={t("library:workspace.inheritanceDefault")} />
+        <StatusMark state="ok" size="sm" />
         <span>
-          {memoryCustom || javaCustom || windowCustom
-            ? t("library:workspace.inheritanceCount", { count: [memoryCustom, javaCustom, windowCustom].filter(Boolean).length })
+          {formOverrides.length
+            ? t("library:workspace.inheritanceCount", { count: formOverrides.length })
             : t("library:workspace.inheritanceDefault")}
         </span>
         {onOpenSettings ? (
@@ -577,12 +577,16 @@ export function InstanceSettings({
       <Dialog
         open={isolationOpen}
         onOpenChange={(open) => { if (!open) setIsolationOpen(false); }}
-        title={t("library:isolationChoiceTitle", { name: instance.name })}
-        description={t("library:isolationExplain", { name: instance.name })}
+        title={isolated ? t("library:isolatedDirectory") : t("library:isolationChoiceTitle", { name: instance.name })}
+        description={t(isolated ? "library:isolationDedicatedExplain" : "library:isolationExplain", { name: instance.name })}
         footer={<>
           <Button type="button" variant="ghost" onClick={() => setIsolationOpen(false)}>{t("common:actions.cancel")}</Button>
-          <Button type="button" variant="secondary" onClick={() => void switchIsolation("isolated-empty")}>{t("library:isolationChoiceEmpty")}</Button>
-          <Button type="button" variant="primary" onClick={() => void switchIsolation("isolated")}>{t("library:isolationChoiceCopy")}</Button>
+          <Button type="button" variant="secondary" onClick={() => void switchIsolation("isolated-empty")}>
+            {t(isolated ? "library:isolationChoiceKeep" : "library:isolationChoiceEmpty")}
+          </Button>
+          <Button type="button" variant="primary" onClick={() => void switchIsolation("isolated")}>
+            {t(isolated ? "library:isolationCopySharedWorlds" : "library:isolationChoiceCopy")}
+          </Button>
         </>}
       >
         <div className="vx-action-row">

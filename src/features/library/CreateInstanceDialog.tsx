@@ -155,6 +155,7 @@ export function CreateInstanceDialog({
   const validPackVersion = packSource === "curseforge"
     ? numericPackVersion > 0 && numericPackVersion <= 0xffff_ffff
     : Boolean(packVersion);
+  const packInstallDisabled = Boolean(busy) || packState !== "ready" || !validPackVersion;
   const versionCounts = useMemo(() => categoryCounts(allVersions, versionQuery), [allVersions, versionQuery]);
   const installedIds = useMemo(() => new Set(data.installedVersions.filter(version => version.installed).map(version => version.id)),
     [data.installedVersions]);
@@ -437,8 +438,8 @@ export function CreateInstanceDialog({
   }
 
   async function installModpackNow() {
-    if (!isOpen || busy || submitting.current || !project || packState !== "ready" || !validPackVersion || !instanceName.trim()) return;
-    const name = instanceName.trim();
+    if (!isOpen || submitting.current || !project || packInstallDisabled) return;
+    const name = instanceName.trim() || project.title.trim();
     const selectionKept = watchSelection();
     submitting.current = true;
     try {
@@ -514,7 +515,7 @@ export function CreateInstanceDialog({
       if (validSelection) void installNow();
     } else if (mode === "import") {
       void importPack(Boolean(droppedPackPath));
-    } else if (project && packState === "ready" && validPackVersion && instanceName.trim()) {
+    } else {
       void installModpackNow();
     }
   }
@@ -556,7 +557,6 @@ export function CreateInstanceDialog({
   const packFile = droppedPackPath ? droppedFileName(droppedPackPath) : "";
   const title = mode === "modpack" ? t("library:installModpack") : mode === "import" ? t("library:importPack") : t("library:createInstance");
   const description = mode === "import" ? t("library:importDescription") : t("library:createDescription");
-  const packInstallDisabled = Boolean(busy) || packState !== "ready" || !validPackVersion || !instanceName.trim();
   const versionPrimary = <Button variant="primary" type="submit" form={formId} data-create-primary="version"
     disabled={Boolean(busy) || !validSelection}
     onClick={(event) => { event.preventDefault(); void installNow(); }}>{t("library:installPrepare")}</Button>;

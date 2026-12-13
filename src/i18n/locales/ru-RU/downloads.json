@@ -115,6 +115,10 @@
     }
   },
   "summary": "Активных: {{active}}, требуют внимания: {{count}}",
+  "summary_one": "Активных: {{active}}, требует внимания: {{count}}",
+  "summary_few": "Активных: {{active}}, требуют внимания: {{count}}",
+  "summary_many": "Активных: {{active}}, требуют внимания: {{count}}",
+  "summary_other": "Активных: {{active}}, требуют внимания: {{count}}",
   "pauseAll": "Приостановить все",
   "attention": "Требуют внимания",
   "attentionCount": "Требуют внимания: {{count}}",

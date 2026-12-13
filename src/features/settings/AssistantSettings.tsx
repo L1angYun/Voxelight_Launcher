@@ -13,6 +13,7 @@ import { useToast } from "../../components/ui/ToastProvider";
 import { useLumen } from "../../app/controller/LumenProvider";
 import type { AssistantPermission, AssistantProvider, AssistantStatus, McpStatus } from "../../lib/assistantTypes";
 import { SettingsFieldError } from "./FieldFeedback";
+import { openAssistantLabel } from "./settingsIndex";
 import type { SettingsSectionProps } from "./types";
 
 const DEFAULT_BASE_URL: Record<AssistantProvider, string> = {
@@ -247,7 +248,7 @@ export function AssistantSettings({
               </Badge>
               {onOpenAssistant ? (
                 <Button variant="ghost" size="sm" icon={<Bot size={14} />} onClick={onOpenAssistant}>
-                  {t("settings:assistant.openDialog")}
+                  {openAssistantLabel(t)}
                 </Button>
               ) : null}
             </>

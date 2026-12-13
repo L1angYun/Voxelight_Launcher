@@ -94,7 +94,7 @@ export interface InstanceDetailDrawerProps {
   onChanged: () => Promise<void>;
   onLaunch: (instance: Instance) => void;
   /** Replaces the drawer with the full-page workspace without losing the instance. */
-  onOpenFullPage?: () => void;
+  onOpenFullPage?: InstanceDetailPageProps["onOpenFullPage"];
   onBrowseContent?: (instanceId: string) => void;
   onOpenSettings?: () => void;
 }
@@ -524,7 +524,7 @@ export function InstanceDetailDrawer({
                   onDeleted={onClose}
                   onChanged={onChanged}
                   onLaunch={() => onLaunch(activeInstance)}
-                  onOpenFullPage={onOpenFullPage ? () => whenDiscardAllowed(onOpenFullPage) : undefined}
+                  onOpenFullPage={onOpenFullPage ? (tab) => whenDiscardAllowed(() => onOpenFullPage(tab)) : undefined}
                   onBrowseContent={onBrowseContent ? () => onBrowseContent(activeInstance.id) : undefined}
                   onOpenSettings={onOpenSettings}
                 />

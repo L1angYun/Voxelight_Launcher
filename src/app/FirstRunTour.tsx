@@ -81,7 +81,7 @@ export function FirstRunTour({
   const [accountNotice, setAccountNotice] = useState("");
   const [accountError, setAccountError] = useState("");
   const [javaList, setJavaList] = useState<JavaRuntime[] | null>(null);
-  const [javaBusy, setJavaBusy] = useState(false);
+  const [javaBusy, setJavaBusy] = useState(desktop);
   const [memoryOverview, setMemoryOverview] = useState<MemoryOverview | null>(null);
   const [proxyReport, setProxyReport] = useState<LocalProxyReport | null>(null);
   const [finishing, setFinishing] = useState(false);
@@ -286,20 +286,20 @@ export function FirstRunTour({
     const gen = ++probeGenRef.current;
     probeInFlightRef.current = true;
     setJavaBusy(true);
-    try {
-      const [javas, mem, proxies] = await Promise.all([
-        command<JavaRuntime[]>("detect_java").catch(() => null),
-        command<MemoryOverview>("get_memory_overview").catch(() => null),
-        command<LocalProxyReport>("detect_local_proxies").catch(() => null),
-      ]);
-      if (!mountedRef.current || gen !== probeGenRef.current) return;
-      if (javas) setJavaList(javas);
-      if (mem) setMemoryOverview(mem);
-      if (proxies) setProxyReport(proxies);
-    } finally {
-      probeInFlightRef.current = false;
-      if (mountedRef.current && gen === probeGenRef.current) setJavaBusy(false);
-    }
+    const current = () => mountedRef.current && gen === probeGenRef.current;
+    // Re-scan becomes available as soon as Java detection finishes.
+    const javaDetection = command<JavaRuntime[]>("detect_java").catch(() => null);
+    void command<MemoryOverview>("get_memory_overview").then((mem) => {
+      if (current()) setMemoryOverview(mem);
+    }).catch(() => {});
+    void command<LocalProxyReport>("detect_local_proxies").then((proxies) => {
+      if (current()) setProxyReport(proxies);
+    }).catch(() => {});
+    const javas = await javaDetection;
+    probeInFlightRef.current = false;
+    if (!current()) return;
+    if (javas) setJavaList(javas);
+    setJavaBusy(false);
   }, []);
 
   useLayoutEffect(() => {
@@ -327,6 +327,7 @@ export function FirstRunTour({
     setAccountError("");
     setOfflineName("");
     setJavaList(null);
+    setJavaBusy(desktop);
     setMemoryOverview(null);
     setProxyReport(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- snapshot once per tour, including across intro replay
@@ -695,9 +696,11 @@ export function FirstRunTour({
                   </Button>
                 </div>
                 <p className="vx-oobe__muted">
-                  {javaList && javaList.length > 0 && highestJava
-                    ? t("shell:tour.oobe.environment.javaFound", { count: javaList.length, major: highestJava })
-                    : t("shell:tour.oobe.environment.javaNone")}
+                  {javaBusy
+                    ? t("shell:tour.oobe.environment.javaChecking")
+                    : javaList && javaList.length > 0 && highestJava
+                      ? t("shell:tour.oobe.environment.javaFound", { count: javaList.length, major: highestJava })
+                      : t("shell:tour.oobe.environment.javaNone")}
                 </p>
               </div>
 

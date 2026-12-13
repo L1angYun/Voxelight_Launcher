@@ -383,6 +383,16 @@ describe("InstanceDetailDrawer (FX-14)", () => {
     expect(drawer.querySelector('[role="tab"][aria-selected="true"]')?.getAttribute("data-tab")).toBe("logs");
   });
 
+  it.each(["content", "logs"])("keeps the %s tab when expanding to the full page", async (tab) => {
+    await render();
+    await openCard("alpha");
+    const drawer = container.querySelector<HTMLElement>(".vx-detail-drawer")!;
+    await act(async () => drawer.querySelector<HTMLButtonElement>(`[role="tab"][data-tab="${tab}"]`)!.click());
+    await act(async () => drawer.querySelector<HTMLButtonElement>('[aria-label="打开完整页面"]')!.click());
+    const page = container.querySelector(".vx-detail-page--page")!;
+    expect(page.querySelector('[role="tab"][aria-selected="true"]')?.getAttribute("data-tab")).toBe(tab);
+  });
+
   it("asks before unsaved instance settings are discarded by a switch or a close", async () => {
     await render();
     await openCard("alpha");

@@ -35,6 +35,8 @@
   "install": "Install",
   "installLatest": "Install latest compatible",
   "installLatestInto": "Install latest compatible into {{name}}",
+  "chooseAnotherInstance": "Choose another instance",
+  "noCompatibleVersion": "No compatible version",
   "newInstance": "New instance",
   "newInstanceNamed": "Create a new instance for {{name}}",
   "add": "Add",

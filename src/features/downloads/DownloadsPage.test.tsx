@@ -69,8 +69,8 @@ function DownloadHarness() {
   return createElement(DownloadsPage, { model, onNavigate: navigateSpy });
 }
 
-async function render() {
-  const i18n = createLauncherI18n("en-US", "en-US");
+async function render(locale = "en-US") {
+  const i18n = createLauncherI18n(locale, locale);
   await i18n.initPromise;
   await act(async () => {
     root.render(createElement(I18nextProvider, { i18n },
@@ -607,6 +607,20 @@ describe("download task center", () => {
     await render();
     expect(container.querySelector(".vx-page-header__actions")).toBeNull();
     expect(container.querySelector(".vx-empty--panel [data-variant='primary']")).not.toBeNull();
+  });
+
+  it.each([
+    ["en-US", 1, "1 needs attention"],
+    ["es-ES", 1, "requiere atención: 1"],
+    ["es-ES", 2, "requieren atención: 2"],
+    ["ru-RU", 1, "требует внимания: 1"],
+    ["ru-RU", 2, "требуют внимания: 2"],
+    ["ru-RU", 11, "требуют внимания: 11"],
+    ["ru-RU", 21, "требует внимания: 21"],
+  ] as const)("uses the %s heading form for %i failed downloads", async (locale, count, text) => {
+    currentTasks = Array.from({ length: count }, (_, id) => task({ id: String(id), status: "failed", stage: "failed" }));
+    await render(locale);
+    expect(container.querySelector(".vx-page-header__text p")?.textContent).toContain(text);
   });
 
   it("summarizes active and attention work and pauses every running task", async () => {

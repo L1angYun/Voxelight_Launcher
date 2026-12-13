@@ -5,7 +5,7 @@ import { Dialog } from "../components/ui/Dialog";
 import { Kbd } from "../components/ui/Kbd";
 import type { NavigationPage } from "./FloatingNav";
 import { navigationRegistry } from "./registry";
-import { shortcutPages } from "./useShortcuts";
+import { assistantShortcut, shortcutPages } from "./useShortcuts";
 import "./tour.css";
 import "../components/ui/command-palette.css";
 
@@ -42,7 +42,6 @@ export function ShortcutHelp({
   const { t } = useTranslation();
   const headingId = useId();
   const ctrl = t("shell:shortcuts.keys.ctrl");
-  const shift = t("shell:shortcuts.keys.shift");
   const pages = shortcutPages(implemented);
   const goTo = (page: string) => t("shell:shortcuts.actions.goTo", { page });
   const pageEntry = (item: (typeof pages)[number]): ShortcutEntry => {
@@ -60,7 +59,7 @@ export function ShortcutHelp({
   const layers = pages.filter((item) => item.placement === "layer").map(pageEntry);
   const general: ShortcutEntry[] = [
     ...(showPalette ? [{ combos: [[ctrl, "K"]], label: t("shell:shortcuts.actions.palette") }] : []),
-    ...(showAssistant ? [{ combos: [[ctrl, shift, "K"]], label: t("shell:shortcuts.actions.assistant") }] : []),
+    ...(showAssistant ? [{ combos: [assistantShortcut(t)], label: t("shell:shortcuts.actions.assistant") }] : []),
     ...(showTaskLayer ? [{ combos: [[ctrl, "J"]], label: t("shell:shortcuts.actions.taskLayer") }] : []),
     { combos: [[ctrl, "F"]], label: t("shell:shortcuts.actions.search") },
     { combos: [["?"], [t("shell:shortcuts.keys.f1")]], label: t("shell:shortcuts.actions.help") },

@@ -9,7 +9,7 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
     fs,
-    io::{ErrorKind, Read, Write},
+    io::{BufRead, BufReader, ErrorKind, Read, Write},
     net::{Ipv4Addr, SocketAddrV4, TcpStream, ToSocketAddrs, UdpSocket},
     path::PathBuf,
     sync::Arc,
@@ -509,8 +509,37 @@ pub struct ServerStatus {
     pub description: String,
     pub icon: Option<String>,
     pub error: Option<String>,
+    pub error_code: Option<String>,
 }
-fn ping(address: String) -> Result<ServerStatus, String> {
+fn read_status(mut stream: impl BufRead) -> AppResult<serde_json::Value> {
+    // Only classify a reply as malformed once the server has sent data.
+    if stream.fill_buf().map_err(|e| e.to_string())?.is_empty() {
+        return Err(AppError::internal("服务器没有响应"));
+    }
+    let invalid = |detail: String| AppError::new("server.invalidStatus").with_detail(detail);
+    let length = read_varint(&mut stream).map_err(invalid)? as usize;
+    if length > 1024 * 1024 {
+        return Err(invalid("服务器响应超出大小限制".into()));
+    }
+    let mut bytes = vec![0; length];
+    stream.read_exact(&mut bytes).map_err(|e| invalid(e.to_string()))?;
+    let mut cursor = std::io::Cursor::new(bytes);
+    if read_varint(&mut cursor).map_err(invalid)? != 0 {
+        return Err(invalid("服务器状态包类型不正确".into()));
+    }
+    let size = read_varint(&mut cursor).map_err(invalid)? as usize;
+    if size > 1024 * 1024 {
+        return Err(invalid("服务器状态文本过大".into()));
+    }
+    let mut text = vec![0; size];
+    cursor.read_exact(&mut text).map_err(|e| invalid(e.to_string()))?;
+    let data: serde_json::Value = serde_json::from_slice(&text).map_err(|e| invalid(e.to_string()))?;
+    if !data["version"].is_object() && !data["players"].is_object() && data["description"].is_null() {
+        return Err(invalid("服务器响应缺少状态信息".into()));
+    }
+    Ok(data)
+}
+fn ping(address: String) -> AppResult<ServerStatus> {
     let (host, port) = split_address(&address)?;
     let started = Instant::now();
     let endpoints = (host.as_str(), port)
@@ -544,23 +573,7 @@ fn ping(address: String) -> Result<ServerStatus, String> {
     hello.push(1);
     packet(&mut stream, &hello)?;
     packet(&mut stream, &[0])?;
-    let length = read_varint(&mut stream)? as usize;
-    if length > 1024 * 1024 {
-        return Err("服务器响应超出大小限制".into());
-    }
-    let mut bytes = vec![0; length];
-    stream.read_exact(&mut bytes).map_err(|e| e.to_string())?;
-    let mut cursor = std::io::Cursor::new(bytes);
-    if read_varint(&mut cursor)? != 0 {
-        return Err("服务器状态包类型不正确".into());
-    }
-    let size = read_varint(&mut cursor)? as usize;
-    if size > 1024 * 1024 {
-        return Err("服务器状态文本过大".into());
-    }
-    let mut text = vec![0; size];
-    cursor.read_exact(&mut text).map_err(|e| e.to_string())?;
-    let data: serde_json::Value = serde_json::from_slice(&text).map_err(|e| e.to_string())?;
+    let data = read_status(BufReader::new(stream))?;
     fn plain(value: &serde_json::Value) -> String {
         match value {
             serde_json::Value::String(text) => text.clone(),
@@ -593,6 +606,7 @@ fn ping(address: String) -> Result<ServerStatus, String> {
             .filter(|s| s.starts_with("data:image/png;base64,") && s.len() < 128 * 1024)
             .map(str::to_owned),
         error: None,
+        error_code: None,
     })
 }
 #[tauri::command]
@@ -611,7 +625,8 @@ pub async fn ping_server(address: String) -> Result<ServerStatus, String> {
             players_max: None,
             description: String::new(),
             icon: None,
-            error: Some(error),
+            error: error.detail,
+            error_code: Some(error.code),
         }))
 }
 #[derive(Serialize)]
@@ -1044,6 +1059,21 @@ mod tests {
         );
         assert_eq!(fs::read_dir(&directory).unwrap().count(), 4);
         fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn status_reply_distinguishes_malformed_packets_from_no_answer() {
+        let error_code = |bytes: &[u8]| read_status(bytes).unwrap_err().code;
+        assert_ne!(error_code(&[]), "server.invalidStatus");
+        assert_eq!(error_code(&[0x80]), "server.invalidStatus");
+        assert_eq!(error_code(&[3, 0]), "server.invalidStatus");
+        assert_eq!(error_code(&[1, 1]), "server.invalidStatus");
+        assert_eq!(error_code(&[3, 0, 1, b'{']), "server.invalidStatus");
+        assert_eq!(error_code(&[4, 0, 2, b'{', b'}']), "server.invalidStatus");
+        let status = br#"{"version":{"name":"1.21.1"}}"#;
+        let mut packet = vec![status.len() as u8 + 2, 0, status.len() as u8];
+        packet.extend_from_slice(status);
+        assert_eq!(read_status(packet.as_slice()).unwrap()["version"]["name"], "1.21.1");
     }
 
     #[test]

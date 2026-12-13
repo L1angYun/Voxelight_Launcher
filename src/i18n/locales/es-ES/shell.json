@@ -134,6 +134,7 @@
         "title": "Entorno y descargas",
         "body": "Elige tu fuente de descarga preferida y comprueba el estado de Java y la asignación automática de memoria.",
         "javaTitle": "Entorno de ejecución de Java",
+        "javaChecking": "Buscando entornos de ejecución instalados…",
         "javaFound": "Se encontraron {{count}} entornos de Java (hasta Java {{major}}).",
         "javaFound_one": "Se encontró {{count}} entorno de Java (hasta Java {{major}}).",
         "javaNone": "Aún no se ha detectado ningún Java local; Voxelight puede preparar automáticamente el entorno oficial correspondiente.",
@@ -159,8 +160,8 @@
         "title": "Conoce a Lumen, tu asistente opcional",
         "body": "Lumen es el asistente de IA opcional de Voxelight. Puede ayudarte a entender fallos, descargas e instancias, y no es necesario para jugar.",
         "ownKey": "Tú aportas tu propia clave de API del proveedor de IA.",
-        "readOnly": "Empieza en modo de solo lectura y no puede cambiar nada hasta que se lo permitas.",
-        "asksFirst": "Siempre pregunta antes de hacer un cambio.",
+        "readOnly": "Por defecto, Lumen funciona en modo de solo lectura.",
+        "asksFirst": "El nivel de acceso que elijas determina qué cambios tendrás que confirmar antes de que se apliquen.",
         "setUp": "Configurar ahora"
       },
       "ready": {

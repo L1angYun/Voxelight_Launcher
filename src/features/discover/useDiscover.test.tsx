@@ -404,8 +404,8 @@ it("unlocks the game version and loader filters and applies each to a fresh firs
   expect(lastSearch()).toEqual(["search_modrinth", expect.objectContaining({ gameVersion: "1.20.1", loader: "forge", offset: 0 })]);
   await act(async () => current.clearFilters());
   await flush();
-  expect(current.matchInstance).toBe(true);
-  expect(lastSearch()).toEqual(["search_modrinth", expect.objectContaining({ gameVersion: "1.21.1", loader: "fabric", offset: 0 })]);
+  expect(current.matchInstance).toBe(false);
+  expect(lastSearch()).toEqual(["search_modrinth", expect.objectContaining({ gameVersion: undefined, loader: undefined, offset: 0 })]);
 });
 
 it("installs a bound instance's row directly and remembers it as added", async () => {

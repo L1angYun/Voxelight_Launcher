@@ -32,7 +32,7 @@ function hasKey(tree: Record<string, unknown>, qualifiedKey: string): boolean {
 async function translator(locale: (typeof locales)[number]): Promise<{ i18n: LauncherI18n; t: (key: string) => string }> {
   const i18n = createLauncherI18n(locale, locale);
   await i18n.initPromise;
-  return { i18n, t: (key: string) => i18n.t(key) };
+  return { i18n, t: i18n.t };
 }
 
 describe("settings search index", () => {
@@ -53,11 +53,12 @@ describe("settings search index", () => {
   });
 
   it.each(locales)("keeps exact %s labels within the result limit", async (locale) => {
-    const { t } = await translator(locale);
+    const { i18n, t } = await translator(locale);
     const optional = searchSettings(t("settings:service.clientIdOptional"), t);
     expect(optional.map(({ entry }) => entry.target)).toContain("general-client-id");
+    const shortcut = locale === "es-ES" ? "Ctrl+Mayús+K" : "Ctrl+Shift+K";
     for (const entry of settingsIndex) {
-      const matches = searchSettings(t(entry.labelKey), t);
+      const matches = searchSettings(i18n.t(entry.labelKey, { shortcut }), t);
       expect(matches.map((match) => match.entry), entry.labelKey).toContain(entry);
     }
   });

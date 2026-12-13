@@ -43,7 +43,7 @@ for (const way of ["notification", "settings"] as const) test(`a key from an ear
   await expect(toast).toHaveCount(0);
   await notice.getByRole("button", { name: "Use it for this address" }).click();
   await expect(notice).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Open Lumen (Ctrl+K)" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Open Lumen (Ctrl+Shift+K)" })).toBeVisible();
 });
 
 test("an interrupted modpack update is recovered from the library", async ({ page }) => {

@@ -40,6 +40,8 @@ export function createRegistry<Id extends string>(
   };
 }
 
+export const assistantBinding = { ctrlKey: true, shiftKey: true, key: "k" } as const;
+
 export const navigationRegistry = createRegistry([
   { id: "home", labelKey: "navigation.home", placement: "primary" },
   { id: "library", labelKey: "navigation.library", placement: "primary" },

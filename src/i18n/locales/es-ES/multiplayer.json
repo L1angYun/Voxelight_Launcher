@@ -259,6 +259,7 @@
       "snapshotChanged": "La lista de servidores guardados cambió. No se modificó ningún marcador. Revisa la lista actualizada antes de intentarlo de nuevo.",
       "busy": "Todavía hay otra operación de servidor o descarga en curso.",
       "addressInvalid": "Introduce un nombre de host o dirección IP válidos con puerto opcional.",
+      "invalidStatus": "La respuesta no incluye un estado válido del servidor de juego. Comprueba la dirección y el puerto.",
       "portInUse": "Otro servidor gestionado ya está usando este puerto.",
       "processUnavailable": "El proceso del servidor no está en ejecución, así que esta acción no está disponible.",
       "importInstaller": "Esto es un instalador, no un servidor. Ejecútalo para instalar el servidor e importa después la carpeta que cree.",

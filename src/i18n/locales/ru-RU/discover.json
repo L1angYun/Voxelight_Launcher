@@ -35,6 +35,8 @@
   "install": "Установить",
   "installLatest": "Установить последнюю совместимую версию",
   "installLatestInto": "Установить последнюю совместимую версию в {{name}}",
+  "chooseAnotherInstance": "Выбрать другой экземпляр",
+  "noCompatibleVersion": "Нет совместимой версии",
   "newInstance": "Новый экземпляр",
   "newInstanceNamed": "Создать новый экземпляр для {{name}}",
   "add": "Добавить",

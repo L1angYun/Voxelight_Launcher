@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { ArrowDownToLine, Check, Download } from "lucide-react";
 import { ExternalLink } from "../../components/ui/ExternalLink";
 import type { ResourceProject } from "../../lib/launcher";
-import type { ResourceProjectDetails, ResourceSource, ResourceVersion } from "./types";
+import type { ResourceProjectDetails, ResourceSource, ResourceVersion, TargetRow } from "./types";
 import { instancesFitting, type FittableInstance } from "./versionFits";
 import { Button } from "../../components/ui/Button";
 import { Dialog } from "../../components/ui/Dialog";
@@ -30,7 +30,8 @@ export function ProjectDetailsDrawer({
   onClose,
   source,
   targetName,
-  hasTarget,
+  targetKind,
+  targetFixed = false,
   instances = [],
   versionsHasMore = false,
   versionsLoading = false,
@@ -49,7 +50,9 @@ export function ProjectDetailsDrawer({
   onClose: () => void;
   source: ResourceSource;
   targetName: string;
-  hasTarget: boolean;
+  targetKind?: TargetRow["kind"];
+  /** The instance whose content is being browsed is the only target. */
+  targetFixed?: boolean;
   instances?: readonly FittableInstance[];
   versionsHasMore?: boolean;
   versionsLoading?: boolean;
@@ -64,8 +67,8 @@ export function ProjectDetailsDrawer({
   const [descriptionOpen, setDescriptionOpen] = useState(false);
   const [descriptionOverflow, setDescriptionOverflow] = useState(false);
   const descriptionRef = useRef<HTMLParagraphElement>(null);
-  const snapshot = useRef<{ project: ResourceProject; details?: ResourceProjectDetails; loading: boolean; error: string; source: ResourceSource; targetName: string; hasTarget: boolean; versionsHasMore: boolean; versionsLoading: boolean; versionsError: string } | undefined>(undefined);
-  const current = project ? { project, details, loading, error, source, targetName, hasTarget, versionsHasMore, versionsLoading, versionsError } : undefined;
+  const snapshot = useRef<{ project: ResourceProject; details?: ResourceProjectDetails; loading: boolean; error: string; source: ResourceSource; targetName: string; targetKind?: TargetRow["kind"]; versionsHasMore: boolean; versionsLoading: boolean; versionsError: string } | undefined>(undefined);
+  const current = project ? { project, details, loading, error, source, targetName, targetKind, versionsHasMore, versionsLoading, versionsError } : undefined;
   if (current) snapshot.current = current;
   // The parent can close the drawer by dropping `project`, without going
   // through Dialog.onOpenChange. Reset the filter for every open/close so it
@@ -86,8 +89,11 @@ export function ProjectDetailsDrawer({
   const projectKey = `${view.source}:${shown.project_id}`;
   const hasPinnedInstall = shown.project_type !== "modpack";
   const onlyFitting = hasPinnedInstall && fittingProject === projectKey;
-  const installLabel = t("discover:installLatest");
-  const installName = hasPinnedInstall
+  const noneFits = hasPinnedInstall && view.targetKind === "instance" && view.details
+    && !view.versionsHasMore && !view.details.versions.some(version => version.compatible);
+  const chooseAnother = noneFits && !targetFixed;
+  const installLabel = chooseAnother ? t("discover:chooseAnotherInstance") : t("discover:installLatest");
+  const installName = chooseAnother ? installLabel : hasPinnedInstall
     ? t("discover:installLatestInto", { name: view.targetName })
     : `${installLabel} (${t("discover:newInstanceNamed", { name: shown.title })})`;
   // A modpack only opens its own dialog, so it never waits.
@@ -114,7 +120,7 @@ export function ProjectDetailsDrawer({
       title={shown.title}
       closeLabel={t("common:actions.close")}
       className="vx-project-details"
-      footer={<><ExternalLink url={external} variant="ghost">{t("discover:external")}</ExternalLink>{added ? installedAction : <Button variant="primary" icon={<Download size={ICON.md} />} disabled={view.loading || held} title={heldTitle} aria-label={installName} onClick={onInstall}>{installLabel}</Button>}</>}
+      footer={<><ExternalLink url={external} variant="ghost">{t("discover:external")}</ExternalLink>{added ? installedAction : noneFits && targetFixed ? <Button variant="secondary" disabled title={errorText("resource.noCompatibleVersion", t)}>{t("discover:noCompatibleVersion")}</Button> : <Button variant="primary" icon={<Download size={ICON.md} />} disabled={view.loading || held} title={heldTitle} aria-label={installName} onClick={onInstall}>{installLabel}</Button>}</>}
     >
       <div className="vx-project-details__hero">
         <ProjectArt iconUrl={shown.icon_url} className="vx-project-details__art" />
@@ -158,7 +164,7 @@ export function ProjectDetailsDrawer({
                 {hasPinnedInstall ? added
                   ? <Button variant="ghost" size="sm" icon={<Check size={ICON.sm} />} disabled aria-label={t("discover:added")}>{t("discover:added")}</Button>
                   : <Button variant="secondary" size="sm"
-                    disabled={view.hasTarget && !version.compatible || held} title={heldTitle}
+                    disabled={view.targetKind !== undefined && !version.compatible || held} title={heldTitle}
                     aria-label={t("discover:installVersion", { version: rowTitle })}
                     onClick={() => onInstallVersion(version.id)}>{t("discover:install")}</Button>
                   : null}
