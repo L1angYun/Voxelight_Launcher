@@ -47,7 +47,11 @@ fn remove_known(directory: &Path, now: SystemTime) {
         if !ordinary_file(&path) {
             continue;
         }
-        let known = name == HELPER_EXE || name == "download.bin" || name == OWNER || installer_file_name(&name);
+        if super::download::PART_NAMES.contains(&name.as_str()) {
+            crate::download_io::remove_part(&path);
+            continue;
+        }
+        let known = name == HELPER_EXE || name == OWNER || installer_file_name(&name);
         // A non-empty failure log stays for a week; an empty one goes now.
         let log = name == LOG
             && std::fs::metadata(&path).is_ok_and(|metadata| metadata.len() == 0)

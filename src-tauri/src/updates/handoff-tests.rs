@@ -65,6 +65,8 @@ struct FakeDeps {
     others: Result<bool, String>,
     /// A launcher that is opened while the installer runs.
     opened_during_install: bool,
+    opened_during_dialog: bool,
+    no_environment: bool,
     calls: RefCell<Vec<String>>,
     installer_args: RefCell<Vec<String>>,
     installer_env: RefCell<Option<Env>>,
@@ -84,6 +86,8 @@ impl FakeDeps {
             exit_code: Ok(0),
             others: Ok(false),
             opened_during_install: false,
+            opened_during_dialog: false,
+            no_environment: false,
             calls: RefCell::default(),
             installer_args: RefCell::default(),
             installer_env: RefCell::default(),
@@ -113,12 +117,15 @@ impl Deps for FakeDeps {
         self.exits
     }
     fn others_running(&self, _: &Path) -> Result<bool, String> {
-        if self.opened_during_install && self.called("installer") {
+        if (self.opened_during_install && self.called("installer")) || (self.opened_during_dialog && self.called("error")) {
             return Ok(true);
         }
         self.others.clone()
     }
     fn user_environment(&self) -> Option<Env> {
+        if self.no_environment {
+            return None;
+        }
         Some(vec![
             ("Path".into(), "C:/Windows;C:/Users/me/bin".into()),
             ("JAVA_HOME".into(), "C:/Java".into()),
@@ -256,6 +263,41 @@ fn an_installer_failure_keeps_the_log_reports_it_and_starts_the_old_launcher() {
     let deps = FakeDeps { exit_code: Ok(2), opened_during_install: true, ..FakeDeps::working() };
     assert_eq!(run(&stage.inputs(), stage.root.path(), &deps), Outcome::Failed);
     assert_eq!(*deps.calls.borrow(), ["ready", "wait", "installer", "error"]);
+}
+
+#[test]
+fn helper_and_sweep_remove_only_known_download_parts() {
+    for hand_off in [true, false] {
+        let stage = Stage::new();
+        for name in ["download.bin", "download-1.bin", "download-2.bin", "download-other.bin"] {
+            std::fs::write(stage.directory.join(name), b"partial").unwrap();
+        }
+        if hand_off {
+            assert_eq!(run(&stage.inputs(), stage.root.path(), &FakeDeps::working()), Outcome::Installed);
+        } else {
+            sweep(stage.root.path(), |_| Liveness::Stale, SystemTime::now() + Duration::from_secs(7200));
+        }
+        assert_eq!(stage.names(), ["download-other.bin"], "hand_off={hand_off}");
+    }
+}
+
+#[test]
+fn a_launcher_opened_during_the_error_dialog_is_not_relaunched() {
+    for exit_code in [Ok(1), Err(Some(1260))] {
+        let stage = Stage::new();
+        let deps = FakeDeps { exit_code, opened_during_dialog: true, ..FakeDeps::working() };
+        assert_eq!(run(&stage.inputs(), stage.root.path(), &deps), Outcome::Failed);
+        assert_eq!(*deps.calls.borrow(), ["ready", "wait", "installer", "error"]);
+    }
+}
+
+#[test]
+fn missing_child_environment_refuses_the_hand_off_before_ready() {
+    let stage = Stage::new();
+    let deps = FakeDeps { no_environment: true, ..FakeDeps::working() };
+    assert_eq!(run(&stage.inputs(), stage.root.path(), &deps), Outcome::Refused);
+    assert_eq!(*deps.calls.borrow(), ["not_ready"]);
+    assert_eq!(stage.names(), [installer_name((0, 7, 0))]);
 }
 
 #[test]
@@ -471,7 +513,7 @@ fn another_launcher_from_the_same_folder_stops_the_install() {
     let stage = Stage::new();
     let deps = FakeDeps { others: Ok(true), ..FakeDeps::working() };
     assert_eq!(run(&stage.inputs(), stage.root.path(), &deps), Outcome::Failed);
-    assert!(!deps.called("installer"), "the installer would force-close the other launcher");
+    assert!(!deps.called("installer"), "the other launcher still uses the executable");
     assert!(!deps.called("relaunch"), "a launcher is still running");
     let log = std::fs::read_to_string(stage.directory.join("helper.log")).unwrap();
     assert!(log.contains("stage=other-instance\r\n"), "{log}");
@@ -504,7 +546,7 @@ fn the_installer_and_the_relaunch_get_the_users_environment_not_the_helpers() {
         assert_eq!(get("VOXELIGHT_LAUNCHER_DATA_DIR").as_deref(), Some("D:/profile"), "{what}: the profile override");
         assert!(!environment.iter().any(|(key, _)| key.to_string_lossy().starts_with("VOXELIGHT_UPD_")), "{what}: no hand-off values");
     }
-    assert_eq!(helper::child_environment(None, &[]), None, "without a user environment the default is kept");
+    assert_eq!(helper::child_environment(None, &[]), None);
 }
 
 #[cfg(windows)]

@@ -8,7 +8,10 @@ use super::manifest::{
 #[cfg(test)]
 use super::manifest::Version;
 use super::sources::{file_url, get_file, manifest_location_tag, read_body, Request, Response, Transport};
-use super::{Channel, Preference, Source, API_LATEST, API_RELEASES, GITEE_RELEASES, MANIFEST_LATEST, MAX_METADATA_BYTES};
+use super::{
+    Channel, Preference, Source, API_LATEST, API_RELEASES, GITEE_RELEASES, MANIFEST_LATEST,
+    MAX_METADATA_BYTES, MAX_RELEASE_LIST_BYTES,
+};
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -60,8 +63,8 @@ pub(crate) fn rate_limited_until(response: &Response, now: DateTime<Utc>) -> Opt
     Some(retry.unwrap_or(now + ChronoDuration::minutes(1)).clamp(now + ChronoDuration::seconds(1), now + day))
 }
 
-async fn json_of(response: Response) -> Result<serde_json::Value, String> {
-    strict_json(&read_body(response, MAX_METADATA_BYTES).await?)
+async fn json_of(response: Response, limit: usize) -> Result<serde_json::Value, String> {
+    strict_json(&read_body(response, limit).await?, limit)
 }
 
 /// The start of the quota diagnosis, so the renderer can name it (update.rateLimited).
@@ -98,10 +101,11 @@ async fn read_github(
                     if !(200..300).contains(&response.status) {
                         return Err(format!("GitHub 更新检查失败（HTTP {}）", response.status));
                     }
-                    let json = json_of(response).await?;
                     return if channel.includes_prerelease() {
+                        let json = json_of(response, MAX_RELEASE_LIST_BYTES).await?;
                         pick_github_release(&json, channel).map(Answer::Release)
                     } else {
+                        let json = json_of(response, MAX_METADATA_BYTES).await?;
                         parse_release_for_channel(&json, Source::GitHub, None, Channel::Stable).map(Answer::Release)
                     };
                 }
@@ -146,7 +150,8 @@ async fn read_github_fallback(transport: &dyn Transport) -> Result<Release, Stri
         // The answer's own tag is checked against the one GitHub redirected to,
         // so a chain that never named a release binds nothing.
         let tag = expected.as_deref().ok_or("更新信息跳转没有经过任何发布标签")?;
-        return parse_release_for_channel(&json_of(response).await?, Source::GitHub, Some(tag), Channel::Stable);
+        let json = json_of(response, MAX_METADATA_BYTES).await?;
+        return parse_release_for_channel(&json, Source::GitHub, Some(tag), Channel::Stable);
     }
     Err("更新跳转次数过多".into())
 }
@@ -156,11 +161,13 @@ async fn read_gitee(transport: &dyn Transport, channel: Channel) -> Result<Answe
     if !(200..300).contains(&response.status) {
         return Err(format!("Gitee 更新检查失败（HTTP {}）", response.status));
     }
-    let Some((tag, notes)) = pick_gitee_release_for_channel(&json_of(response).await?, channel)? else {
+    let list = json_of(response, MAX_RELEASE_LIST_BYTES).await?;
+    let Some((tag, notes)) = pick_gitee_release_for_channel(&list, channel)? else {
         return Ok(Answer::NoStableRelease(Source::Gitee));
     };
     let manifest = get_file(transport, &file_url(Source::Gitee, &tag, "update.json"), "update.json", Source::Gitee, Some(&tag)).await?;
-    let mut release = parse_release_for_channel(&json_of(manifest).await?, Source::Gitee, Some(&tag), channel)?;
+    let json = json_of(manifest, MAX_METADATA_BYTES).await?;
+    let mut release = parse_release_for_channel(&json, Source::Gitee, Some(&tag), channel)?;
     // The mirror's update.json has no body; its release list carries the notes.
     release.notes = release.notes.or(notes);
     Ok(Answer::Release(release))

@@ -94,7 +94,9 @@ impl Transport for Fake {
                     None => futures_util::stream::iter(vec![Ok(reply.body)]).boxed(),
                     Some(chunks) => futures_util::stream::iter(chunks)
                         .then(|(ms, part)| async move {
-                            tokio::time::sleep(Duration::from_millis(ms)).await;
+                            if ms != 0 {
+                                tokio::time::sleep(Duration::from_millis(ms)).await;
+                            }
                             part
                         })
                         .boxed(),
@@ -108,6 +110,15 @@ fn run<T>(future: impl std::future::Future<Output = T>) -> T {
     tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(future)
 }
 
+async fn check_with(
+    state: &LauncherState,
+    service: &UpdateService,
+    transport: &dyn Transport,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Result<UpdateView, String> {
+    finish_check(state, service, service.forget_check()?, transport, now).await
+}
+
 fn release_json(tag: &str, sha: &str, size: u64) -> serde_json::Value {
     let version = parse_semver(tag).unwrap();
     json!({"tag_name": tag, "draft": false, "prerelease": version.is_prerelease(), "body": format!("notes {tag}"),
@@ -116,7 +127,8 @@ fn release_json(tag: &str, sha: &str, size: u64) -> serde_json::Value {
 
 fn gitee_list(tag: &str) -> serde_json::Value {
     let version = parse_semver(tag).unwrap();
-    json!([{"tag_name": tag, "prerelease": version.is_prerelease(), "body": format!("gitee notes {tag}"), "assets": [{"name": "update.json"}]}])
+    json!([{"tag_name": tag, "prerelease": version.is_prerelease(), "body": format!("gitee notes {tag}"),
+        "assets": [{"name": "update.json"}, {"name": installer_name_for(version)}]}])
 }
 
 fn gitee_manifest_url(tag: &str) -> String {
@@ -150,6 +162,7 @@ fn version_parser_accepts_only_stable_three_part_versions() {
 
 #[test]
 fn strict_json_rejects_duplicate_keys_excess_depth_and_oversize_bodies() {
+    let strict_json = |bytes: &[u8]| strict_json(bytes, MAX_METADATA_BYTES);
     assert!(strict_json(br#"{"a":1,"b":[true,null,"x"]}"#).is_ok());
     assert!(strict_json(br#"{"tag_name":"v1.0.0","tag_name":"v9.9.9"}"#).is_err());
     assert!(strict_json(br#"{"a":{"b":1,"b":2}}"#).is_err());
@@ -162,6 +175,41 @@ fn strict_json_rejects_duplicate_keys_excess_depth_and_oversize_bodies() {
     big.resize(MAX_METADATA_BYTES, b'x');
     big.push(b'"');
     assert!(strict_json(&big).is_err(), "256 KiB + 1");
+}
+
+#[test]
+fn only_release_lists_allow_four_mib_of_metadata() {
+    let tag = "v99.0.0";
+    let manifest = gitee_manifest_url(tag);
+    let padded = |value, size| {
+        let mut reply = ok(value);
+        reply.body.resize(size, b' ');
+        reply
+    };
+    let check_list = |source, size| {
+        let routes = match source {
+            Preference::GitHub => vec![(API_RELEASES, padded(json!([newer_release()]), size))],
+            _ => vec![(GITEE_RELEASES, padded(gitee_list(tag), size)), (&manifest, ok(newer_release()))],
+        };
+        run(check_channel(&Fake::with(routes), source, Channel::Beta, &RateLimit::default(), chrono::Utc::now()))
+    };
+    let limit = 4 * 1024 * 1024;
+    let github = check_list(Preference::GitHub, limit);
+    let gitee = check_list(Preference::Gitee, limit);
+    assert!(github.is_ok() && gitee.is_ok(), "{github:?} {gitee:?}");
+    for source in [Preference::GitHub, Preference::Gitee] {
+        assert_eq!(check_list(source, limit + 1).unwrap_err(), "更新信息超过大小限制");
+    }
+    let large = padded(newer_release(), 256 * 1024 + 1);
+    let fallback = super::sources::file_url(Source::GitHub, tag, "update.json");
+    for (source, routes) in [
+        (Preference::GitHub, vec![(API_LATEST, large.clone())]),
+        (Preference::GitHub, vec![(API_LATEST, status(429)), (MANIFEST_LATEST, moved(&fallback)), (&fallback, large.clone())]),
+        (Preference::Gitee, vec![(GITEE_RELEASES, ok(gitee_list(tag))), (&manifest, large)]),
+    ] {
+        let error = run(check(&Fake::with(routes), source, &RateLimit::default(), chrono::Utc::now())).unwrap_err();
+        assert!(error.ends_with("更新信息超过大小限制"), "{error}");
+    }
 }
 
 #[test]
@@ -216,15 +264,15 @@ fn installer_asset_needs_one_exact_name_a_bounded_size_and_a_sha256_digest() {
 #[test]
 fn gitee_list_picks_the_highest_complete_stable_release() {
     let list = json!([
-        {"tag_name": "v0.7.0", "prerelease": false, "assets": [{"name": "update.json"}], "body": "seven"},
+        gitee_list("v0.7.0")[0],
         {"tag_name": "v0.8.0", "prerelease": false, "assets": []},
         {"tag_name": "v0.9.0", "prerelease": true, "assets": [{"name": "update.json"}]},
         {"tag_name": "nightly", "prerelease": false, "assets": [{"name": "update.json"}]},
-        {"tag_name": "v0.7.5", "prerelease": false, "assets": [{"name": "update.json"}], "body": "seven five"}
+        gitee_list("v0.7.5")[0]
     ]);
-    assert_eq!(pick_gitee_release(&list).unwrap(), Some(("v0.7.5".into(), Some("seven five".into()))));
+    assert_eq!(pick_gitee_release(&list).unwrap(), Some(("v0.7.5".into(), Some("gitee notes v0.7.5".into()))));
     let duplicate = json!([
-        {"tag_name": "v0.7.0", "prerelease": false, "assets": [{"name": "update.json"}]},
+        gitee_list("v0.7.0")[0],
         {"tag_name": "0.7.0", "prerelease": false, "assets": []}
     ]);
     assert!(pick_gitee_release(&duplicate).is_err(), "the same version twice is ambiguous");
@@ -232,6 +280,35 @@ fn gitee_list_picks_the_highest_complete_stable_release() {
     assert!(pick_gitee_release(&two).is_err());
     assert_eq!(pick_gitee_release(&json!([])).unwrap(), None);
     assert!(pick_gitee_release(&json!((0..101).map(|_| json!({})).collect::<Vec<_>>())).is_err());
+}
+
+#[test]
+fn gitee_requires_the_matching_installer_beside_the_manifest() {
+    let mut incomplete = gitee_list("v99.0.0-beta.2");
+    incomplete[0]["assets"][1]["name"] = json!(installer_name((99, 0, 0)));
+    let list = json!([incomplete[0], gitee_list("v98.0.0")[0]]);
+    let picked = pick_gitee_release_for_channel(&list, Channel::Beta).unwrap().unwrap();
+    assert_eq!(picked.0, "v98.0.0");
+    assert!(pick_gitee_release_for_channel(&incomplete, Channel::Beta).is_err());
+}
+
+#[test]
+fn github_beta_prefers_the_highest_compatible_installer_then_the_highest_bare_release() {
+    let mut highest = release_json("v99.0.0-beta.2", SHA, 5);
+    highest["assets"] = json!([]);
+    let mut lower = release_json("v99.0.0-beta.1", SHA, 5);
+    lower["assets"][0]["name"] = json!("other.exe");
+    let bare = json!([lower, highest]);
+    let picked = pick_github_release(&bare, Channel::Beta).unwrap();
+    assert_eq!(picked.tag, "v99.0.0-beta.2");
+    assert!(picked.package.is_none());
+
+    let list = json!([release_json("v97.0.0", SHA, 5), highest, release_json("v98.0.0", SHA, 5), lower]);
+    let picked = pick_github_release(&list, Channel::Beta).unwrap();
+    assert_eq!(picked.package.unwrap().tag, "v98.0.0");
+    let mut damaged = list;
+    damaged[2]["assets"][0]["digest"] = json!(null);
+    assert!(pick_github_release(&damaged, Channel::Beta).is_err());
 }
 
 #[test]
@@ -742,7 +819,7 @@ fn a_verified_download_is_committed_and_held_against_writers() {
     let mut staged = fetch(&fake, &package, Preference::Auto, &root).unwrap();
     assert_eq!(std::fs::read(&staged.installer).unwrap(), BYTES);
     assert_eq!(staged.installer.file_name().unwrap(), "VoxelightLauncher-0.7.0-x64-setup.exe");
-    assert!(!staged.directory.join("download.bin").exists(), "the part was committed under its final name");
+    assert_eq!(std::fs::read_dir(&staged.directory).unwrap().count(), 1, "only the committed installer remains");
     let name = staged.directory.file_name().unwrap().to_string_lossy().into_owned();
     assert!(name.len() == 32 && name.bytes().all(|byte| byte.is_ascii_hexdigit()), "{name}");
     #[cfg(windows)]
@@ -860,6 +937,48 @@ fn a_body_that_ends_early_is_an_integrity_failure_but_a_reset_tries_the_other_so
     reset.done();
 }
 
+#[cfg(windows)]
+#[test]
+fn a_locked_partial_download_does_not_block_the_other_source() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let root = Root::new();
+    let package = package_of(BYTES, Source::GitHub);
+    let reset = chunked(vec![(0, Ok(BYTES[..5].to_vec())), (0, Err(FetchError::Transport("reset".into())))]);
+    let fake = Fake::with(vec![(&file_on(Source::GitHub), reset), (&file_on(Source::Gitee), body(BYTES))]);
+    let held = Mutex::new(None);
+    let progress = |done, total| {
+        if done != total {
+            let directory = std::fs::read_dir(root.path()).unwrap().next().unwrap().unwrap().path();
+            let part = std::fs::read_dir(directory).unwrap().next().unwrap().unwrap().path();
+            let file = std::fs::OpenOptions::new().read(true).share_mode(0x3).open(&part).unwrap();
+            *held.lock().unwrap() = Some((file, part));
+        }
+    };
+    let staged = run(super::download::download(&fake, &package, Preference::Auto, root.path(), &progress, &|| false)).unwrap();
+    assert_eq!(std::fs::read(&staged.installer).unwrap(), BYTES);
+    let (file, part) = held.into_inner().unwrap().unwrap();
+    drop(file);
+    std::fs::remove_file(part).unwrap();
+    fake.done();
+}
+
+#[cfg(windows)]
+#[test]
+fn an_owned_part_retries_a_transient_delete_lock() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let root = Root::new();
+    let path = root.path().join("download-1.bin");
+    let part = crate::download_io::DownloadPart::create(path.clone()).unwrap();
+    let held = std::fs::OpenOptions::new().read(true).share_mode(0x3).open(&path).unwrap();
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(15));
+        drop(held);
+    });
+    drop(part);
+    release.join().unwrap();
+    assert!(!path.exists());
+}
+
 #[test]
 fn a_stalled_read_times_out_and_counts_as_a_transport_failure() {
     let package = package_of(BYTES, Source::GitHub);
@@ -898,6 +1017,21 @@ fn cancel_interrupts_a_stalled_read_and_never_tries_the_other_source() {
     assert_eq!(result.err().as_deref(), Some(crate::downloads::CANCELLED));
     assert!(started.elapsed() < Duration::from_secs(3), "Cancel interrupted the read: {:?}", started.elapsed());
     assert_eq!(stalled.urls(), [file_on(Source::GitHub)], "no other source after a cancel");
+    assert!(root.leftovers().is_empty());
+}
+
+#[test]
+fn cancellation_stops_before_writing_the_next_buffered_chunk() {
+    let package = package_of(BYTES, Source::GitHub);
+    let root = Root::new();
+    let chunks = chunked(vec![(0, Ok(BYTES[..5].to_vec())), (0, Ok(BYTES[5..].to_vec()))]);
+    let fake = Fake::with(vec![(&file_on(Source::GitHub), chunks)]);
+    let written = Mutex::new(Vec::new());
+    let progress = |done, _| written.lock().unwrap().push(done);
+    let cancelled = || !written.lock().unwrap().is_empty();
+    let result = run(super::download::download(&fake, &package, Preference::Auto, root.path(), &progress, &cancelled));
+    assert_eq!(result.err().as_deref(), Some(crate::downloads::CANCELLED));
+    assert_eq!(*written.lock().unwrap(), [5]);
     assert!(root.leftovers().is_empty());
 }
 
@@ -1114,6 +1248,23 @@ fn the_state_reports_the_last_check_for_the_saved_source_and_the_download_phase(
 }
 
 #[test]
+fn a_client_setup_failure_clears_the_previous_check_and_offer() {
+    let (_dir, state) = preference_fixture("github");
+    let service = UpdateService::default();
+    let servers = crate::server_manager::ServerRegistry::default();
+    let fake = Fake::with(vec![(API_LATEST, ok(newer_release()))]);
+    run(check_with(&state, &service, &fake, chrono::Utc::now())).unwrap();
+    assert!(service.check.lock().unwrap().offered.is_some());
+    state.update(|data| {
+        data.config.proxy_mode = "invalid".into();
+        Ok(())
+    }).unwrap();
+    assert_eq!(run(check_launcher_update_inner(&state, &service)).unwrap_err().code, "proxy.invalidMode");
+    assert_eq!(state_with(&state, &service, &servers).unwrap().check, None);
+    assert!(service.check.lock().unwrap().offered.is_none());
+}
+
+#[test]
 fn the_state_lists_a_staged_installer() {
     let (_dir, state) = preference_fixture("github");
     let service = UpdateService::default();
@@ -1311,11 +1462,8 @@ fn beta_channel_supports_semver_prerelease_checks_downloads_and_separate_waterma
     let picked_gh = pick_github_release(&gh_list, Channel::Beta).unwrap();
     assert_eq!(picked_gh.tag, "v99.0.0-beta.2");
 
-    // Gitee Beta picks the highest pre-release or stable carrying update.json; Stable skips pre-releases.
-    let gitee_mixed = json!([
-        {"tag_name": "v98.0.0", "prerelease": false, "assets": [{"name": "update.json"}], "body": "stable"},
-        {"tag_name": "v99.0.0-beta.2", "prerelease": true, "assets": [{"name": "update.json"}], "body": "beta2"}
-    ]);
+    // Stable skips pre-releases.
+    let gitee_mixed = json!([gitee_list("v98.0.0")[0], gitee_list("v99.0.0-beta.2")[0]]);
     assert_eq!(pick_gitee_release_for_channel(&gitee_mixed, Channel::Stable).unwrap().unwrap().0, "v98.0.0");
     assert_eq!(pick_gitee_release_for_channel(&gitee_mixed, Channel::Beta).unwrap().unwrap().0, "v99.0.0-beta.2");
 
@@ -1369,7 +1517,7 @@ fn an_older_check_never_replaces_the_offer_of_a_newer_one() {
     let service = UpdateService::default();
     let servers = crate::server_manager::ServerRegistry::default();
     // The first window's check waits for the network; the reloaded window's check ends first.
-    let answer = || Fake::with(vec![(API_LATEST, delayed(ok(release_json("v98.0.0", SHA, 5)), 200))]);
+    let answer = || Fake::with(vec![(API_LATEST, delayed(ok(release_json("v100.0.0", SHA, 5)), 200))]);
     let (slow, again) = (answer(), answer());
     let fast = Fake::with(vec![(API_LATEST, ok(newer_release()))]);
     run(async {
@@ -1385,6 +1533,7 @@ fn an_older_check_never_replaces_the_offer_of_a_newer_one() {
     assert_eq!(state_with(&state, &service, &servers).unwrap().check.unwrap().latest_version, "99.0.0");
     let offered = service.check.lock().unwrap().offered.as_ref().map(|(package, ..)| package.tag.clone());
     assert_eq!(offered.as_deref(), Some("v99.0.0"), "the displayed result stays the one that can be downloaded");
+    assert_eq!(state.snapshot().unwrap().update_highest_seen.as_deref(), Some("99.0.0"));
 
     // A preference saved another way while a check runs makes its answer unusable.
     run(async {
@@ -1403,7 +1552,9 @@ fn an_older_check_never_replaces_the_offer_of_a_newer_one() {
 
 #[test]
 fn a_staged_installer_is_refused_once_the_channel_or_source_changed() {
-    let (_dir, state) = preference_fixture("github");
+    let (dir, state) = preference_fixture("github");
+    let executable = dir.path().join("launcher.exe");
+    std::fs::write(&executable, b"launcher").unwrap();
     let service = UpdateService::default();
     let root = Root::new();
     set_preferences_with(&state, &service, true, "github", Some("beta")).unwrap();
@@ -1415,17 +1566,40 @@ fn a_staged_installer_is_refused_once_the_channel_or_source_changed() {
     // A factory reset writes the defaults without going through the updater.
     state.update(|data| { data.config.update_channel = "stable".into(); Ok(()) }).unwrap();
     let mut slot = run(async { service.staged.lock().await });
-    let refused = take_verified(&state, &mut slot).err().map(|error| error.code);
+    let refused = prepare_hand_off(&state, &mut slot, &executable).err().map(|error| error.code);
     assert_eq!(refused.as_deref(), Some("update.sourceChanged"), "a beta never installs on Stable");
     state.update(|data| { data.config.update_channel = "beta".into(); Ok(()) }).unwrap();
-    let taken = take_verified(&state, &mut slot).unwrap();
+    let (taken, copy) = prepare_hand_off(&state, &mut slot, &executable).unwrap();
     assert_eq!(taken.update.package.tag, "v99.0.0-beta.2");
-    assert_eq!(take_verified(&state, &mut slot).err().map(|error| error.code).as_deref(), Some("update.notStaged"));
+    let refused = prepare_hand_off(&state, &mut slot, &executable).err().map(|error| error.code);
+    assert_eq!(refused.as_deref(), Some("update.notStaged"));
+    std::fs::remove_file(copy).unwrap();
     drop(taken);
     drop(slot);
     drop(service);
     assert!(root.leftovers().is_empty());
     drop(state);
+}
+
+#[test]
+fn a_failed_helper_copy_keeps_the_verified_installer_staged() {
+    let (_dir, state) = preference_fixture("github");
+    let root = Root::new();
+    let package = package_of(BYTES, Source::GitHub);
+    let fake = Fake::with(vec![(&file_on(Source::GitHub), body(BYTES))]);
+    let update = fetch(&fake, &package, Preference::GitHub, &root).unwrap();
+    let helper = update.directory.join(helper::HELPER_EXE);
+    std::fs::write(&helper, b"existing").unwrap();
+    let executable = root.path().join("launcher.exe");
+    std::fs::write(&executable, b"launcher").unwrap();
+    let mut slot = Some(Staged { update, preference: Preference::GitHub, channel: Channel::Stable });
+    assert!(prepare_hand_off(&state, &mut slot, &executable).is_err());
+    assert!(slot.is_some(), "the verified package stays available for retry");
+    assert_eq!(std::fs::read(&helper).unwrap(), b"existing");
+    std::fs::remove_file(helper).unwrap();
+    let (mut staged, copy) = prepare_hand_off(&state, &mut slot, &executable).unwrap();
+    staged.update.verify().unwrap();
+    std::fs::remove_file(copy).unwrap();
 }
 
 #[test]
@@ -1479,11 +1653,8 @@ fn only_the_chosen_github_release_is_read_in_full_and_gitee_drafts_are_skipped()
     let twice = json!([release_json("v99.0.0", SHA, 5), release_json("v99.0.0", SHA, 5)]);
     assert!(pick_github_release(&twice, Channel::Beta).is_err());
 
-    let assets = json!([{"name": "update.json"}]);
-    let mirror = json!([
-        {"tag_name": "v99.1.0", "prerelease": false, "draft": true, "assets": assets},
-        {"tag_name": "v99.0.0", "prerelease": false, "assets": assets}
-    ]);
+    let mut mirror = json!([gitee_list("v99.1.0")[0], gitee_list("v99.0.0")[0]]);
+    mirror[0]["draft"] = json!(true);
     assert_eq!(pick_gitee_release(&mirror).unwrap().unwrap().0, "v99.0.0");
 }
 

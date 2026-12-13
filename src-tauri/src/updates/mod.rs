@@ -31,6 +31,7 @@ pub(crate) const MANIFEST_LATEST: &str =
 pub(crate) const GITEE_RELEASES: &str =
     "https://gitee.com/api/v5/repos/L1angyun/Voxelight_Launcher/releases?direction=desc&per_page=100";
 pub(crate) const MAX_METADATA_BYTES: usize = 256 * 1024;
+pub(crate) const MAX_RELEASE_LIST_BYTES: usize = 4 * 1024 * 1024;
 pub(crate) const MAX_INSTALLER_BYTES: u64 = 512 * 1024 * 1024;
 pub(crate) const MAX_NOTES_CHARS: usize = 12_000;
 
@@ -285,18 +286,22 @@ fn view(release: &Release, offer: checker::Offer) -> UpdateView {
 
 /// Checks, records the highest version seen (separate monotonic watermarks for
 /// stable and beta channels) and returns the offer.
-pub(crate) async fn check_with(
+async fn finish_check(
     state: &LauncherState,
     service: &UpdateService,
+    run: u64,
     transport: &dyn Transport,
     now: chrono::DateTime<chrono::Utc>,
 ) -> Result<UpdateView, String> {
     let config = state.snapshot()?.config;
     let preference = Preference::parse(&config.update_source).ok_or("更新来源无效")?;
     let channel = Channel::parse(&config.update_channel).ok_or("更新通道无效")?;
-    // HSR clears the result when a check starts: a failed check offers nothing.
-    let run = service.forget_check()?;
     let answer = checker::check_channel(transport, preference, channel, &service.rate_limit, now).await?;
+    // The watermark and the offer must belong to the same check.
+    let mut check = service.check.lock().map_err(|_| "更新状态异常")?;
+    if check.run != run {
+        return Err(SUPERSEDED.into());
+    }
     let snap = state.snapshot()?;
     // Saved another way meanwhile (a factory reset writes the defaults).
     if Preference::parse(&snap.config.update_source) != Some(preference)
@@ -317,7 +322,7 @@ pub(crate) async fn check_with(
                 notes: None,
                 installer_size: None,
             };
-            return service.record_check(run, preference, channel, view, None);
+            return Ok(check.record_check(preference, channel, view, None));
         }
     };
     let seen_stable = snap.update_highest_seen.as_deref().and_then(parse_semver);
@@ -354,28 +359,24 @@ pub(crate) async fn check_with(
     }
     let view = view(&release, offer);
     let package = if offer == checker::Offer::Newer { release.package } else { None };
-    service.record_check(run, preference, channel, view, package)
+    Ok(check.record_check(preference, channel, view, package))
 }
 
-impl UpdateService {
+impl CheckResult {
     fn record_check(
-        &self,
-        run: u64,
+        &mut self,
         preference: Preference,
         channel: Channel,
         view: UpdateView,
         package: Option<manifest::Package>,
-    ) -> Result<UpdateView, String> {
-        let mut check = self.check.lock().map_err(|_| "更新状态异常")?;
-        // Only the newest check may replace what a reloaded window can download.
-        if check.run != run {
-            return Err(SUPERSEDED.into());
-        }
-        check.offered = package.map(|package| (package, preference, channel));
-        check.last = Some((view.clone(), preference, channel));
-        Ok(view)
+    ) -> UpdateView {
+        self.offered = package.map(|package| (package, preference, channel));
+        self.last = Some((view.clone(), preference, channel));
+        view
     }
+}
 
+impl UpdateService {
     /// Clears the result; the returned number identifies a check that starts now.
     fn forget_check(&self) -> Result<u64, String> {
         let mut check = self.check.lock().map_err(|_| "更新状态异常")?;
@@ -428,8 +429,13 @@ pub(crate) async fn check_launcher_update(
     state: tauri::State<'_, Arc<LauncherState>>,
     service: tauri::State<'_, Arc<UpdateService>>,
 ) -> AppResult<UpdateView> {
-    let transport = HttpTransport::new(&state).map_err(check_error)?;
-    check_with(&state, &service, &transport, chrono::Utc::now()).await.map_err(check_error)
+    check_launcher_update_inner(&state, &service).await
+}
+
+async fn check_launcher_update_inner(state: &LauncherState, service: &UpdateService) -> AppResult<UpdateView> {
+    let run = service.forget_check().map_err(check_error)?;
+    let transport = HttpTransport::new(state).map_err(check_error)?;
+    finish_check(state, service, run, &transport, chrono::Utc::now()).await.map_err(check_error)
 }
 
 #[derive(Serialize, Debug, PartialEq)]
@@ -686,10 +692,8 @@ impl Drop for InstallGate<'_> {
     }
 }
 
-/// The H06 gate for the install: refuses while anything runs here, and
-/// while any other process (a launcher with another profile) uses the
-/// installed executable, which the installer would force-close. Checks
-/// that cannot be completed refuse too.
+/// Installation requires an idle launcher and exclusive use of its executable.
+/// A failed process check also blocks the hand-off.
 pub(crate) fn hold_idle<'a>(
     state: &'a LauncherState,
     service: &'a UpdateService,
@@ -717,23 +721,31 @@ pub(crate) fn hold_idle<'a>(
     }
 }
 
-/// Takes the staged installer for the hand-off, re-verified. The saved source
+/// Takes the re-verified installer once the helper is ready. The saved source
 /// or channel may have changed since its check (a factory reset during the
 /// download): that installer is refused, so a beta never installs on Stable.
 /// The caller holds the operation lock, so neither can change after this.
-fn take_verified(state: &LauncherState, slot: &mut Option<Staged>) -> AppResult<Staged> {
+fn prepare_hand_off(
+    state: &LauncherState,
+    slot: &mut Option<Staged>,
+    executable: &std::path::Path,
+) -> AppResult<(Staged, std::path::PathBuf)> {
     use crate::errors::AppError;
-    let staged = slot.as_ref().ok_or_else(|| AppError::new("update.notStaged"))?;
+    let staged = slot.as_mut().ok_or_else(|| AppError::new("update.notStaged"))?;
     let config = state.snapshot()?.config;
     if Preference::parse(&config.update_source) != Some(staged.preference)
         || Channel::parse(&config.update_channel) != Some(staged.channel)
     {
         return Err(AppError::new("update.sourceChanged"));
     }
-    let mut staged = slot.take().ok_or_else(|| AppError::new("update.notStaged"))?;
     // A failed re-check drops the staged update, which removes its files.
-    staged.update.verify()?;
-    Ok(staged)
+    if let Err(error) = staged.update.verify() {
+        *slot = None;
+        return Err(error.into());
+    }
+    let helper_exe = install::copy_helper(executable, &staged.update)?;
+    let staged = slot.take().ok_or_else(|| AppError::new("update.notStaged"))?;
+    Ok((staged, helper_exe))
 }
 
 /// Installs the staged update on exit. Refused unless the launcher is idle:
@@ -761,8 +773,7 @@ pub(crate) async fn install_launcher_update_and_exit(
     let parent = install::current_identity()?;
     let gate = hold_idle(&state, &service, &servers, &executable, parent, process::other_users)?;
     let mut slot = service.staged.lock().await;
-    let staged = take_verified(&state, &mut slot)?;
-    let helper_exe = install::copy_helper(&executable, &staged.update)?;
+    let (staged, helper_exe) = prepare_hand_off(&state, &mut slot, &executable)?;
     let command = install::helper_command(&helper_exe, &staged.update, parent, &executable, &error_text, &logs_text);
     if let Err(error) = install::hand_off(command).await {
         let _ = std::fs::remove_file(&helper_exe);

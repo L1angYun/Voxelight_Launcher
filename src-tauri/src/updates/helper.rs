@@ -174,8 +174,7 @@ pub(crate) trait Deps {
     fn parent_alive(&self, parent: Identity) -> bool;
     /// Waits for the parent to exit; true once it has.
     fn wait_parent(&self, parent: Identity, timeout: Duration) -> bool;
-    /// Whether any process still uses the installed launcher; the installer's
-    /// Restart Manager would force-close it (fails closed).
+    /// Whether any process still uses the installed launcher.
     fn others_running(&self, launcher: &Path) -> Result<bool, String>;
     /// The user's own fresh environment, for the programs started for them.
     fn user_environment(&self) -> Option<Vec<(OsString, OsString)>>;
@@ -237,7 +236,10 @@ fn clean(directory: &Path, installer: &Path, keep_log: bool) {
     if !super::download::checked_ancestors(directory) {
         return;
     }
-    for path in [installer.to_owned(), directory.join("download.bin"), directory.join(OWNER)] {
+    for name in super::download::PART_NAMES {
+        crate::download_io::remove_part(&directory.join(name));
+    }
+    for path in [installer.to_owned(), directory.join(OWNER)] {
         let _ = std::fs::remove_file(path);
     }
     if !keep_log {
@@ -263,13 +265,15 @@ pub(crate) fn run(inputs: &Inputs, root: &Path, deps: &dyn Deps) -> Outcome {
     if !hash_matches(&mut locked, inputs.size, &inputs.sha256) || !deps.parent_alive(inputs.parent) {
         return refuse();
     }
+    let Some(environment) = child_environment(deps.user_environment(), &inputs.profile) else {
+        return refuse();
+    };
     if let Some(own) = deps.own() {
         if let Ok(mut file) = std::fs::OpenOptions::new().write(true).create_new(true).open(directory.join(OWNER)) {
             let _ = file.write_all(&serde_json::to_vec(&own).unwrap_or_default());
         }
     }
     deps.ready();
-    let environment = child_environment(deps.user_environment(), &inputs.profile);
     // The old launcher is started again only once it has exited and no other
     // copy runs; a second copy would be refused by its profile lock.
     let fail = |stage: &str, code: Option<i32>, os_error: Option<i32>, locked: std::fs::File, relaunch: bool| {
@@ -281,16 +285,16 @@ pub(crate) fn run(inputs: &Inputs, root: &Path, deps: &dyn Deps) -> Outcome {
             message.push_str(&format!("\n\n{}\n{}", inputs.logs_text, log.display()));
         }
         deps.show_error(&message);
-        if relaunch {
-            deps.relaunch(&inputs.relaunch, environment.as_deref());
+        // The user may have reopened the launcher while the dialog was up.
+        if relaunch && !matches!(deps.others_running(&inputs.relaunch), Ok(true)) {
+            deps.relaunch(&inputs.relaunch, Some(&environment));
         }
         Outcome::Failed
     };
     if !deps.wait_parent(inputs.parent, PARENT_DEADLINE) {
         return fail("wait-parent", None, None, locked, false);
     }
-    // Another launcher (another profile) from the same folder would be
-    // force-closed by the installer in passive mode: refuse instead.
+    // Another profile may have opened the launcher while the parent exited.
     match deps.others_running(&inputs.relaunch) {
         Ok(false) => {}
         Ok(true) => return fail("other-instance", None, None, locked, false),
@@ -299,15 +303,12 @@ pub(crate) fn run(inputs: &Inputs, root: &Path, deps: &dyn Deps) -> Outcome {
     if !hash_matches(&mut locked, inputs.size, &inputs.sha256) {
         return fail("verify-installer", None, None, locked, true);
     }
-    let code = match deps.run_installer(&inputs.installer, &INSTALLER_ARGS, environment.as_deref()) {
+    let code = match deps.run_installer(&inputs.installer, &INSTALLER_ARGS, Some(&environment)) {
         Ok(code) => code,
         Err(os_error) => return fail("start-installer", None, os_error, locked, true),
     };
     if code != 0 && code != 3010 {
-        // The installer also refuses a launcher that was opened meanwhile: that
-        // one is already on screen, so no second window joins it.
-        let opened = matches!(deps.others_running(&inputs.relaunch), Ok(true));
-        return fail("installer-exit", Some(code), None, locked, !opened);
+        return fail("installer-exit", Some(code), None, locked, true);
     }
     drop(locked);
     clean(&directory, &inputs.installer, false);

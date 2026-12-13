@@ -72,11 +72,15 @@ impl DownloadPart {
     }
 }
 
+pub(crate) fn remove_part(path: &Path) {
+    let _ = crate::storage::retry_transient_io(|| fs::remove_file(path));
+}
+
 impl Drop for DownloadPart {
     fn drop(&mut self) {
         drop(self.file.take());
         if let Some(path) = self.path.take() {
-            let _ = fs::remove_file(path);
+            remove_part(&path);
         }
     }
 }

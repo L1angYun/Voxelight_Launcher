@@ -20,7 +20,8 @@ use std::time::Duration;
 
 const READ_IDLE: Duration = Duration::from_secs(8);
 const TOTAL: Duration = Duration::from_secs(10 * 60);
-const PART: &str = "download.bin";
+// One name per attempt. The last name is for cleanup of earlier downloads.
+pub(super) const PART_NAMES: [&str; 3] = ["download-1.bin", "download-2.bin", "download.bin"];
 
 /// The per-user staging root. Deliberately not the data directory, which
 /// `VOXELIGHT_LAUNCHER_DATA_DIR` can move (for example into a test folder).
@@ -221,6 +222,10 @@ async fn attempt(
     let mut hash = Sha256::new();
     let mut total = 0u64;
     while let Some(chunk) = remote(body.next(), limits, cancelled).await? {
+        // A buffered read can finish before the cancellation future is polled.
+        if cancelled() {
+            return Err(Attempt::Integrity(crate::downloads::CANCELLED.into()));
+        }
         // A reset is a transport failure; a body that ends before its
         // declared length is an integrity failure (HSR ResponseEnded).
         let chunk = chunk.map_err(fetch_failure)?;
@@ -300,14 +305,14 @@ pub(crate) async fn download_with_limits(
         committed: false,
         handed_off: false,
     };
-    let part = directory.join(PART);
     let attempts = locations(package, preference);
     let run = async {
         let mut last = String::from("没有可用的更新下载地址");
-        for (source, url) in &attempts {
+        for (index, (source, url)) in attempts.iter().enumerate() {
             if cancelled() {
                 return Err(crate::downloads::CANCELLED.to_owned());
             }
+            let part = directory.join(PART_NAMES[index]);
             match attempt(transport, package, *source, url, &part, limits, progress, cancelled).await {
                 Ok(()) => return Ok(()),
                 Err(Attempt::Integrity(message)) => return Err(message),

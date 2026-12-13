@@ -1,6 +1,6 @@
 //! Release metadata: SemVer stable & pre-release versions, strict JSON and the
 //! HSR-shaped release object (`tag_name`, `draft`, `prerelease`, `assets[{name,size,digest}]`).
-use super::{installer_name_for, Channel, Source, MAX_INSTALLER_BYTES, MAX_METADATA_BYTES, MAX_NOTES_CHARS};
+use super::{installer_name_for, Channel, Source, MAX_INSTALLER_BYTES, MAX_NOTES_CHARS};
 use serde::de::{DeserializeSeed, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde_json::{Map, Value};
 use std::cmp::Ordering;
@@ -148,8 +148,8 @@ const MAX_DEPTH: usize = 8;
 
 /// JSON that rejects duplicate keys (serde_json keeps the last one) and
 /// nesting deeper than eight levels.
-pub(crate) fn strict_json(bytes: &[u8]) -> Result<Value, String> {
-    if bytes.len() > MAX_METADATA_BYTES {
+pub(crate) fn strict_json(bytes: &[u8], limit: usize) -> Result<Value, String> {
+    if bytes.len() > limit {
         return Err("更新信息超过大小限制".into());
     }
     let mut deserializer = serde_json::Deserializer::from_slice(bytes);
@@ -331,11 +331,10 @@ fn read_package(root: &Map<String, Value>, version: SemVer, tag: &str, source: S
     Ok(found)
 }
 
-/// Picks the highest eligible release from GitHub's `/releases` list for `channel`.
+/// Prefer the highest eligible release with an installer.
 pub(crate) fn pick_github_release(value: &Value, channel: Channel) -> Result<Release, String> {
     let list = value.as_array().filter(|list| list.len() <= 100).ok_or_else(|| invalid("GitHub 发布列表无效"))?;
-    let mut seen = std::collections::HashSet::new();
-    let mut best: Option<(SemVer, &Value, &str)> = None;
+    let mut eligible = std::collections::BTreeMap::new();
     for item in list {
         let Some(obj) = item.as_object() else { continue };
         if obj.get("draft") != Some(&Value::Bool(false)) {
@@ -350,21 +349,22 @@ pub(crate) fn pick_github_release(value: &Value, channel: Channel) -> Result<Rel
         if is_prerelease != version.is_prerelease() {
             continue;
         }
-        if !seen.insert(version) {
+        if eligible.insert(version, (item, tag)).is_some() {
             return Err(invalid("发布列表有重复的发布版本"));
         }
-        if best.as_ref().is_none_or(|(current, ..)| version > *current) {
-            best = Some((version, item, tag));
-        }
     }
-    // Only the chosen release is read in full: a damaged attachment on an
-    // older one never blocks the update.
-    let (_, item, tag) = best.ok_or_else(|| invalid("没有找到可用的发布版本"))?;
-    parse_release_for_channel(item, Source::GitHub, Some(tag), channel)
+    let mut highest = None;
+    for (item, tag) in eligible.into_values().rev() {
+        let release = parse_release_for_channel(item, Source::GitHub, Some(tag), channel)?;
+        if release.package.is_some() {
+            return Ok(release);
+        }
+        highest.get_or_insert(release);
+    }
+    highest.ok_or_else(|| invalid("没有找到可用的发布版本"))
 }
 
-/// The mirror's release list: the highest stable release that carries exactly
-/// one update.json. Ambiguous versions or manifests are errors.
+/// A complete mirror release carries both update.json and its installer.
 #[cfg(test)]
 pub(crate) fn pick_gitee_release(value: &Value) -> Result<Option<(String, Option<String>)>, String> {
     pick_gitee_release_for_channel(value, Channel::Stable)
@@ -416,7 +416,9 @@ pub(crate) fn pick_gitee_release_for_channel(
         if manifests > 1 {
             return Err(invalid("镜像发布包含重复的更新信息"));
         }
-        if manifests == 1 && best.as_ref().is_none_or(|(current, ..)| version > *current) {
+        let installer = installer_name_for(version);
+        let listed = assets.iter().any(|asset| asset.get("name").and_then(Value::as_str) == Some(&installer));
+        if manifests == 1 && listed && best.as_ref().is_none_or(|(current, ..)| version > *current) {
             let notes = release.get("body").and_then(Value::as_str).map(truncate_notes);
             best = Some((version, tag.to_owned(), notes));
         }
