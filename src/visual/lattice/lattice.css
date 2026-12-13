@@ -92,16 +92,18 @@
     opacity: var(--opacity-decor);
     translate: none;
   }
-  /* Full motion: a slow light runs along the fill while work goes on, and an
-     unknown total is a light that travels the groove and back. */
+  /* Full motion: a slow sheen runs along the fill while work goes on, and an
+     unknown total is a light that travels the groove and back. The sheen takes
+     the text colour, which always lies on the far side of the fill from the
+     groove: brighter on dark, deeper on light, so it never hides the share. */
   :root[data-motion-tier="full"]:not([data-effects="lite"]) .vx-lattice-progress[data-status="active"][data-determinate="true"] > .vx-lattice-progress__fill::after {
     content: "";
     position: absolute;
     inset-block: 0;
     inset-inline-start: 0;
     inline-size: 40%;
-    background: linear-gradient(90deg, transparent, var(--accent-foreground), transparent);
-    opacity: var(--opacity-decor);
+    background: linear-gradient(90deg, transparent, var(--text-primary), transparent);
+    opacity: var(--opacity-decor-faint);
     animation: vx-progress-sheen calc(var(--duration-slow) * 8) linear infinite;
   }
   :root[data-motion-tier="full"]:not([data-effects="lite"]) .vx-lattice-progress:is([data-determinate="false"], [data-status="unknown"]):not([data-status="paused"], [data-status="error"]) > .vx-lattice-progress__fill {
@@ -111,8 +113,9 @@
     mask-image: linear-gradient(90deg, transparent, #000, transparent);
     animation: vx-progress-travel calc(var(--duration-slow) * 6) linear infinite alternate;
   }
-  [data-quiet-mode] .vx-lattice-progress__fill,
-  [data-quiet-mode] .vx-lattice-progress__fill::after { animation-play-state: paused !important; }
+  /* Popovers and dialogs are mounted beside the app body, not inside it. */
+  :root:has(.vx-app-body[data-quiet-mode]) .vx-lattice-progress__fill,
+  :root:has(.vx-app-body[data-quiet-mode]) .vx-lattice-progress__fill::after { animation-play-state: paused !important; }
   @keyframes vx-progress-sheen {
     from { translate: -100% 0; }
     to { translate: 250% 0; }
@@ -124,7 +127,8 @@
 }
 
 @layer overrides {
-  [data-high-contrast="true"] .vx-lattice-progress { outline: 1px solid var(--border-strong); }
+  /* The groove's usual colour is a text colour in this mode, as dark as some fills. */
+  [data-high-contrast="true"] .vx-lattice-progress { background: var(--surface-overlay); outline: 1px solid var(--border-strong); }
 
   :is([data-visual-owner="lattice"], .vx-install-target__row):has(> .vx-lattice-frame[data-selected="true"]) { border-color: transparent; }
   .vx-install-target__row:focus-visible:has(> .vx-lattice-frame[data-focused="true"]) {

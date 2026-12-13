@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { DEFAULT_ACCENT } from "../../design/accent";
+import { getColourSnapshot, subscribeColourState } from "../../design/colourStore";
 import { cn } from "../../lib/utils";
 import { LatticeProgressField, type ProgressPalette } from "./progressField";
 import { observeLatticeSize, useLatticeStaticMotion } from "./staticMotion";
@@ -52,15 +53,19 @@ function watchPolicy(listener: () => void): () => void {
     const readTheme = () => {
       const style = getComputedStyle(document.documentElement);
       const token = (name: string) => style.getPropertyValue(name).trim();
+      const colour = getColourSnapshot();
       palette = {
         gas: token("--text-tertiary") || "#a6a6a0",
-        lit: token("--accent-indicator") || token("--accent") || DEFAULT_ACCENT,
+        // The published accent: a new one leaves the root's attributes alone,
+        // and the token still reads as the old one while it blends.
+        lit: colour.published ? colour.scale.indicator : token("--accent-indicator") || token("--accent") || DEFAULT_ACCENT,
       };
     };
     const theme = new MutationObserver(() => { readTheme(); update(); });
     theme.observe(document.documentElement, {
       attributes: true, attributeFilter: ["data-theme", "data-color-scheme", "style", "class"],
     });
+    const stopColour = subscribeColourState(() => { readTheme(); update(); });
     const quiet = new MutationObserver(update);
     if (app) quiet.observe(app, { attributes: true, attributeFilter: ["data-quiet-mode"] });
     const blur = () => { blurred = true; update(); };
@@ -70,6 +75,7 @@ function watchPolicy(listener: () => void): () => void {
     document.addEventListener("visibilitychange", update);
     stopPolicy = () => {
       theme.disconnect();
+      stopColour();
       quiet.disconnect();
       window.removeEventListener("blur", blur);
       window.removeEventListener("focus", focus);
@@ -102,6 +108,7 @@ function ProgressDots({ value }: { value: ProgressValue }) {
     const context = node.getContext("2d");
     if (!context) return;
     const field = new LatticeProgressField(2);
+    let collapsed = false;
     const paint = () => field.draw(context, palette);
     const draw: Frame = seconds => {
       const more = field.step(seconds);
@@ -117,7 +124,7 @@ function ProgressDots({ value }: { value: ProgressValue }) {
       if (paused) {
         removeFrame(draw);
         if (field.dotCount) paint();
-      } else if (field.dotCount) {
+      } else if (field.dotCount && !collapsed) {
         active.add(draw);
         schedule();
       }
@@ -126,7 +133,13 @@ function ProgressDots({ value }: { value: ProgressValue }) {
     const stop = watchPolicy(sync);
     const unobserve = observeLatticeSize(node.parentElement!, (rect, dpr) => {
       const width = Math.round(rect.width * dpr), height = Math.round(rect.height * dpr);
-      if (width <= 0 || height <= 0) return;
+      if (width <= 0 || height <= 0) {
+        // A collapsed slot paints nothing; the next measurement starts it again.
+        collapsed = true;
+        removeFrame(draw);
+        return;
+      }
+      collapsed = false;
       if (node.width !== width) node.width = width;
       if (node.height !== height) node.height = height;
       node.style.width = `${width / dpr}px`;
@@ -164,11 +177,11 @@ export function LatticeProgress({
   variant?: "default" | "compact";
 }) {
   const staticMotion = useLatticeStaticMotion();
-  const determinate = Number.isFinite(total) && total > 0;
-  const safeCompleted = determinate ? Math.max(0, Math.min(Number.isFinite(completed) ? completed : 0, total)) : 0;
-  const fraction = determinate ? safeCompleted / total : 0;
-  const percent = determinate ? Math.round(fraction * 100) : null;
-  const known = determinate && status !== "unknown";
+  // A step without a known end has no share, even when the one before it had a total.
+  const known = Number.isFinite(total) && total > 0 && status !== "unknown";
+  const safeCompleted = known ? Math.max(0, Math.min(Number.isFinite(completed) ? completed : 0, total)) : 0;
+  const fraction = known ? safeCompleted / total : 0;
+  const percent = known ? Math.round(fraction * 100) : null;
   // A long list holds many rows that never move, so dots start with the first
   // animated state; they then stay mounted to fade out instead of vanishing.
   const [hasDots, setHasDots] = useState(animated);
@@ -181,15 +194,15 @@ export function LatticeProgress({
       className={cn("vx-lattice-progress", className)}
       role="progressbar"
       aria-label={label}
-      aria-valuemin={determinate ? 0 : undefined}
-      aria-valuemax={determinate ? total : undefined}
-      aria-valuenow={determinate ? safeCompleted : undefined}
+      aria-valuemin={known ? 0 : undefined}
+      aria-valuemax={known ? total : undefined}
+      aria-valuenow={known ? safeCompleted : undefined}
       aria-valuetext={percent !== null ? `${percent}%` : label}
       data-status={status}
       data-unit={unit}
-      data-determinate={determinate}
+      data-determinate={known}
       data-percent={percent ?? undefined}
-      style={{ "--vx-progress": known ? fraction : 0 } as CSSProperties}
+      style={{ "--vx-progress": fraction } as CSSProperties}
     >
       <span className="vx-lattice-progress__fill" />
     </div>

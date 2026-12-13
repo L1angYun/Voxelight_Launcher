@@ -2,7 +2,10 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { buildAccentScale } from "../../design/accent";
+import { getColourSnapshot, publishColourState, resetColourStoreForTests } from "../../design/colourStore";
 import { LatticeProgress } from "./LatticeProgress";
+import { LatticeProgressField } from "./progressField";
 
 let root: Root;
 let container: HTMLDivElement;
@@ -76,6 +79,54 @@ describe("progress rendering policy", () => {
     expect(bar.dataset.determinate).toBe("false");
     expect(bar.hasAttribute("aria-valuenow")).toBe(false);
     expect(bar.style.getPropertyValue("--vx-progress")).toBe("0");
+  });
+
+  it("never announces a share while the last step has no known end", async () => {
+    await act(async () => root.render(createElement(LatticeProgress, { completed: 100, total: 100, status: "unknown", label: "Preparing the update" })));
+    const bar = container.querySelector<HTMLElement>(".vx-lattice-progress")!;
+    expect(bar.dataset.determinate).toBe("false");
+    for (const name of ["aria-valuenow", "aria-valuemin", "aria-valuemax", "data-percent"]) expect(bar.hasAttribute(name), name).toBe(false);
+    expect(bar.getAttribute("aria-valuetext")).toBe("Preparing the update");
+  });
+
+  it("stops drawing while its slot is collapsed and starts again when it opens", async () => {
+    await act(async () => root.render(progress()));
+    expect(frames.size).toBe(1);
+    width = 0;
+    await act(async () => window.dispatchEvent(new Event("resize")));
+    expect(frames.size).toBe(0);
+    await act(async () => { window.dispatchEvent(new Event("blur")); window.dispatchEvent(new Event("focus")); });
+    expect(frames.size).toBe(0);
+    width = 320;
+    await act(async () => window.dispatchEvent(new Event("resize")));
+    expect(frames.size).toBe(1);
+  });
+
+  it("repaints at the new resolution when only the display scale changes", async () => {
+    let changed: (() => void) | undefined;
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: false,
+      addEventListener: (_: string, listener: () => void) => { if (query.startsWith("(resolution")) changed = listener; },
+      removeEventListener: () => {},
+    }));
+    await act(async () => root.render(progress()));
+    expect(container.querySelector("canvas")!.width).toBe(400);
+    vi.stubGlobal("devicePixelRatio", 1.5);
+    await act(async () => changed?.());
+    expect(container.querySelector("canvas")!.width).toBe(480);
+  });
+
+  it("follows an accent that changes while the dots fly", async () => {
+    const draw = vi.spyOn(LatticeProgressField.prototype, "draw");
+    await act(async () => root.render(progress()));
+    const scale = buildAccentScale("#c42b1c", "dark");
+    const { ambientPalette, theme } = getColourSnapshot();
+    await act(async () => publishColourState({ scale, ambientPalette, theme, now: 0 }));
+    const [id, next] = frames.entries().next().value!;
+    frames.delete(id);
+    next(16);
+    expect(draw.mock.lastCall![1].lit).toBe(scale.indicator);
+    resetColourStoreForTests();
   });
 
   it("sizes from the host and batches active fields into a single frame", async () => {

@@ -124,6 +124,9 @@
   opacity: 1;
   transition: opacity var(--duration-fast) var(--ease-out);
 }
+/* The last work's bar stays mounted to fade out; hidden, it must not animate. */
+.vx-topbar__progress[data-visible="false"] .vx-lattice-progress__fill,
+.vx-topbar__progress[data-visible="false"] .vx-lattice-progress__fill::after { animation-play-state: paused !important; }
 .vx-topbar__queue .vx-topbar__marker-motion:not(.vx-topbar__count)[data-visible="true"] {
   transition-delay: calc(var(--duration-slow) / 2);
 }

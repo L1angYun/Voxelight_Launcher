@@ -63,12 +63,26 @@ function queueMeasurement(elements: Iterable<Element>) {
 
 const onWindowResize = () => queueMeasurement(measurements.keys());
 
+// A window on a display of another scale keeps its CSS sizes, so no observer
+// fires: a query for the current resolution stops matching then.
+let resolution: MediaQueryList | undefined;
+const onResolution = () => {
+  watchResolution();
+  onWindowResize();
+};
+function watchResolution() {
+  resolution?.removeEventListener?.("change", onResolution);
+  resolution = window.matchMedia?.(`(resolution: ${window.devicePixelRatio || 1}dppx)`);
+  resolution?.addEventListener?.("change", onResolution);
+}
+
 export function observeLatticeSize(element: Element, measure: Measurement): () => void {
   if (measurements.size === 0) {
     if (typeof ResizeObserver !== "undefined") {
       observer = new ResizeObserver(entries => queueMeasurement(entries.map(entry => entry.target)));
     }
     window.addEventListener("resize", onWindowResize);
+    watchResolution();
   }
   measurements.set(element, measure);
   observer?.observe(element);
@@ -81,6 +95,8 @@ export function observeLatticeSize(element: Element, measure: Measurement): () =
       observer?.disconnect();
       observer = undefined;
       window.removeEventListener("resize", onWindowResize);
+      resolution?.removeEventListener?.("change", onResolution);
+      resolution = undefined;
     }
   };
 }
