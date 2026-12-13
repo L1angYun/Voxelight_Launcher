@@ -13,6 +13,7 @@ import { Select } from "../../components/ui/Select";
 import { StatusMark, type StatusMarkState } from "../../components/ui/StatusMark";
 import { ExternalLink } from "../../components/ui/ExternalLink";
 import { useToast } from "../../components/ui/ToastProvider";
+import { useLeaveGuard, useSharedSave } from "../../app/leaveGuard";
 import { copyText } from "../../lib/clipboard";
 import { ICON } from "../../design/icons";
 import { formatDate } from "../../i18n/format";
@@ -157,10 +158,27 @@ export function ManagedServerPanel({
     if (result !== undefined) closeCreate();
   }
 
-  async function saveSettings() {
-    const saved = await updateManaged(settings);
-    // The backend may store a trimmed value; the draft is what it saved.
-    if (saved) setSettings(saved.settings);
+  const saves = useSharedSave<boolean>();
+  const saveSettings = () => saves.run(async () => {
+    const submitted = settings;
+    const serverId = selectedManagedId;
+    const saved = await updateManaged(submitted);
+    if (!saved) return false;
+    // The backend may store a trimmed value; the draft is what it saved. By now
+    // the draft can belong to another server, or have been edited again.
+    setSettings((draft) => draftBase.current?.serverId === serverId && sameSettings(draft, submitted) ? saved.settings : draft);
+    return true;
+  });
+  useLeaveGuard(dirty, {
+    save: saveSettings,
+    discard: () => { if (current) setSettings(current.settings); },
+    running: saves.current,
+  });
+
+  /** The server runs with what the form shows, so an edited draft is saved first. */
+  async function start() {
+    if (dirty && !await saveSettings()) return;
+    await startManaged();
   }
 
   async function send(value: string, clear: () => void) {
@@ -348,7 +366,7 @@ export function ManagedServerPanel({
                       icon={<Play />}
                       aria-describedby={eulaBlocksStart ? startReasonId : surviving ? survivingId : undefined}
                       disabled={Boolean(busy) || !current.eulaAccepted || jarMissing || surviving}
-                      onClick={() => void startManaged()}
+                      onClick={() => void start()}
                     >
                       {current.installed || current.source === "imported" ? t("multiplayer:startServer") : t("multiplayer:installAndStart")}
                     </Button>

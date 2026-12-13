@@ -7,6 +7,7 @@ import { GlassProvider } from "../../visual/glass/GlassSystem";
 import { command, defaults, events, type Account, type Bootstrap, type Instance } from "../../lib/launcher";
 import type { LauncherContextValue } from "../../app/controller/types";
 import { createLauncherI18n } from "../../i18n";
+import { LeaveGuardProvider } from "../../app/leaveGuard";
 import { ConfirmContext, ConfirmProvider, type ConfirmFn } from "../../components/ui/ConfirmDialog";
 import { MultiplayerPage } from "./MultiplayerPage";
 import type { ManagedServer, ServerEntry, ServerImportInspection } from "./useMultiplayer";
@@ -141,10 +142,11 @@ function fixture(): LauncherContextValue {
   };
 }
 
-async function render(withConfirmDialog = false) {
+async function render(withConfirmDialog = false, withLeaveGuard = false) {
   const i18n = createLauncherI18n("en-US", "en-US");
   await i18n.initPromise;
-  const page = createElement(GlassProvider, { effects: "lite", reducedMotion: true }, createElement(MultiplayerPage));
+  const page = createElement(GlassProvider, { effects: "lite", reducedMotion: true },
+    withLeaveGuard ? createElement(LeaveGuardProvider, null, createElement(MultiplayerPage)) : createElement(MultiplayerPage));
   await act(async () => root.render(createElement(I18nextProvider, { i18n },
     withConfirmDialog ? createElement(ConfirmProvider, null, page) : createElement(ConfirmContext.Provider, { value: confirmMock }, page))));
 }
@@ -921,6 +923,69 @@ describe("multiplayer", () => {
     expect(rows()[1].getAttribute("aria-selected")).toBe("true");
     expect(container.querySelector<HTMLInputElement>('input[aria-label="Port"]')?.value).toBe("25566");
     expect(commandMock).not.toHaveBeenCalledWith("update_managed_server", expect.anything());
+  });
+
+  it("leaves the newly chosen server's settings alone when the previous server's save answers late", async () => {
+    const second: ManagedServer = { ...managedFixture(), id: "fixture-server-2", name: "Second server",
+      settings: { ...managedFixture().settings, port: 25566 } };
+    let answer: () => void = () => {};
+    const normal = commandMock.getMockImplementation()!;
+    commandMock.mockImplementation(async (name, args) => {
+      if (name === "list_managed_servers") return [managed, second];
+      if (name !== "update_managed_server") return normal(name, args);
+      await new Promise<void>((resolve) => { answer = resolve; });
+      return normal(name, args);
+    });
+    await render();
+    await click("Managed servers");
+    await fill("Port", "25850");
+    await click("Save settings");
+    await act(async () => container.querySelectorAll<HTMLButtonElement>(".vx-managed-list .vx-rail-list__button")[1].click());
+    await act(async () => answer());
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Port"]')?.value).toBe("25566");
+    expect(button(container, "Save settings").disabled).toBe(true);
+  });
+
+  it("starts the server with the settings on screen: an unsaved draft is saved first", async () => {
+    managed = { ...managedFixture(), eulaAccepted: true };
+    await render();
+    await click("Managed servers");
+    await fill("Port", "25640");
+    await click("Start server");
+    const sent = commandMock.mock.calls.map(([name]) => name).filter((name) => name === "update_managed_server" || name === "start_managed_server");
+    expect(sent).toEqual(["update_managed_server", "start_managed_server"]);
+    expect(managed.settings.port).toBe(25640);
+  });
+
+  it("does not start the server when the settings on screen cannot be saved", async () => {
+    managed = { ...managedFixture(), eulaAccepted: true };
+    const normal = commandMock.getMockImplementation()!;
+    commandMock.mockImplementation(async (name, args) => {
+      if (name === "update_managed_server") throw { code: "server.invalidSettings", params: {} };
+      return normal(name, args);
+    });
+    await render();
+    await click("Managed servers");
+    await fill("Port", "0");
+    await click("Start server");
+    expect(commandMock).not.toHaveBeenCalledWith("start_managed_server", expect.anything());
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Port"]')?.value).toBe("0");
+  });
+
+  it("asks before another multiplayer view drops edited server settings", async () => {
+    await render(false, true);
+    await click("Managed servers");
+    await fill("Port", "25612");
+    const guard = () => [...container.querySelectorAll<HTMLDialogElement>("dialog[open]")].find((item) => item.textContent?.includes("Unsaved changes"))!;
+    await click("Network check");
+    await click("Stay", guard());
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Port"]')?.value).toBe("25612");
+    await click("Network check");
+    await click("Save", guard());
+    expect(commandMock).toHaveBeenCalledWith("update_managed_server", { serverId: managed.id, settings: expect.objectContaining({ port: 25612 }) });
+    expect(container.querySelector('input[aria-label="Port"]')).toBeNull();
+    await click("Managed servers");
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Port"]')?.value).toBe("25612");
   });
 
   it("keeps an edited settings draft and a half-typed command when the server list refreshes", async () => {

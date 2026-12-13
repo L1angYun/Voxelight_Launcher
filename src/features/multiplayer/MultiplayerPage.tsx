@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import { LeaveGuardScope, useLeaveGuardScope } from "../../app/leaveGuard";
 import { useMultiplayer } from "./useMultiplayer";
 import { ServerList } from "./ServerList";
 import { ManagedServerPanel } from "./ManagedServerPanel";
@@ -16,13 +17,15 @@ export function MultiplayerPage() {
   const { t, i18n } = useTranslation();
   const model = useMultiplayer();
   const { tab, setTab, error, notice } = model;
+  const viewGuard = useLeaveGuardScope();
   const [importing, setImporting] = useState(false);
   const errorKey = error ? [`multiplayer:errors.${error.code}`, `shell:errors.${error.code}`].find((key) => i18n.exists(key)) : undefined;
   const errorText = error
     ? errorKey ? t(errorKey, error.params) : t("common:errors.internalUnexpected")
     : "";
 
-  function changeTab(next: MultiplayerTab) {
+  async function changeTab(next: MultiplayerTab) {
+    if (next !== tab && !await viewGuard.requestLeave()) return;
     setImporting(false);
     setTab(next);
   }
@@ -42,7 +45,7 @@ export function MultiplayerPage() {
   return (
     <PageShell className="vx-multiplayer-page">
       <PageHeader title={t("multiplayer:title")} description={t("multiplayer:subtitle")}
-        actions={<Segmented className="vx-multiplayer-tabs" semantic="tabs" label={t("multiplayer:views")} value={tab} onChange={changeTab}
+        actions={<Segmented className="vx-multiplayer-tabs" semantic="tabs" label={t("multiplayer:views")} value={tab} onChange={(next) => void changeTab(next)}
           idPrefix="multiplayer-tab" panelId={(id) => `multiplayer-panel-${id}`}
           options={(["servers", "managed", "network"] as const).map((value) => ({ value, label: t(`multiplayer:tab.${value}`) }))} />} />
       {errorText || notice ? (
@@ -52,11 +55,13 @@ export function MultiplayerPage() {
         </div>
       ) : null}
       <SectionPanel selectionKey={tab} role="tabpanel" id={`multiplayer-panel-${tab}`} aria-labelledby={`multiplayer-tab-${tab}`}>
-        {tab === "servers"
-          ? <ServerList model={model} onImport={importFromServers} />
-          : tab === "managed"
-            ? <ManagedServerPanel model={model} importOpen={importing} onImportOpenChange={changeImporting} />
-            : <NetworkCheckPanel model={model} />}
+        <LeaveGuardScope scope={viewGuard}>
+          {tab === "servers"
+            ? <ServerList model={model} onImport={importFromServers} />
+            : tab === "managed"
+              ? <ManagedServerPanel model={model} importOpen={importing} onImportOpenChange={changeImporting} />
+              : <NetworkCheckPanel model={model} />}
+        </LeaveGuardScope>
       </SectionPanel>
     </PageShell>
   );
