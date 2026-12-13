@@ -31,6 +31,8 @@ const GLASS_OWNERS = new Set([
   "src/components/ui/AnchoredListbox.tsx:{className}",
   "src/components/ui/AnchoredListbox.tsx:vx-listbox-surface",
   "src/components/ui/Menu.tsx:{surfaceClass}",
+  // The Add content menu handles its own keys and wears the shared menu surface.
+  "src/features/library/InstanceContent.tsx:vx-menu__surface",
   // L-02: the shared bar popovers (switcher, task layer, account layer) live on
   // GLASS_LEVELS.menu through the one launcher popover surface.
   "src/components/InstanceSwitcher.tsx:vx-launcher-popover__surface",
