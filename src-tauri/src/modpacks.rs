@@ -3658,7 +3658,10 @@ mod tests {
         let pack = game.join("versions/manifest");
         fs::create_dir_all(pack.join("saves/Example")).unwrap();
         fs::write(pack.join("saves/Example/level.dat"), b"level").unwrap();
-        fs::write(pack.join("manifest.json"), br#"{"id":"manifest","inheritsFrom":"1.21.1"}"#).unwrap();
+        fs::create_dir_all(game.join("versions/1.21.1")).unwrap();
+        fs::write(game.join("versions/1.21.1/1.21.1.json"), br#"{"id":"1.21.1","type":"release"}"#).unwrap();
+        fs::write(pack.join("manifest.json"), br#"{"id":"manifest","inheritsFrom":"1.21.1",
+            "libraries":[{"name":"net.fabricmc:fabric-loader:0.16.9"}]}"#).unwrap();
         fs::write(pack.join(".launcher-pack.json"),
             br#"{"dependencies":{"minecraft":"1.21.1","fabric-loader":"0.16.9"}}"#).unwrap();
         let record = instances::build_version_instance(
