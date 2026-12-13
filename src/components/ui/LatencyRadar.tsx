@@ -96,7 +96,6 @@ export function LatencyRadar({
           preserveAspectRatio="none"
           aria-hidden="true"
         >
-          <rect className="vx-latency-radar__hub" x={49} y={88} width={2} height={4} />
           {points.map((point) => (
             <path
               key={point.id}
@@ -106,6 +105,8 @@ export function LatencyRadar({
             />
           ))}
         </svg>
+        {/* Outside the stretched drawing, so this computer stays a square. */}
+        <span className="vx-latency-radar__hub" aria-hidden="true" />
         {scanKey > 0 ? (
           <div key={scanKey} className="vx-latency-radar__sweep" data-sweeping="true" aria-hidden="true" />
         ) : null}

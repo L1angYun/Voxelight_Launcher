@@ -146,11 +146,8 @@ describe("LatencyRadar", () => {
     expect(radar.dataset.state).toBe("active");
     expect(radar.querySelector(".vx-latency-radar__legend")?.textContent).toBe("Alpha — 36 ms");
 
-    const hub = radar.querySelector("rect.vx-latency-radar__hub")!;
-    expect(hub.getAttribute("x")).toBe("49");
-    expect(hub.getAttribute("y")).toBe("88");
-    expect(hub.getAttribute("width")).toBe("2");
-    expect(hub.getAttribute("height")).toBe("4");
+    const hub = radar.querySelector(".vx-latency-radar__stage > .vx-latency-radar__hub")!;
+    expect(hub.getAttribute("aria-hidden")).toBe("true");
 
     const arcs = [...radar.querySelectorAll("path.vx-latency-radar__arc")];
     expect(arcs.map((arc) => arc.getAttribute("data-state"))).toEqual(["good", "slow", "offline", "unknown"]);
