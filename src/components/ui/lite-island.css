@@ -1,0 +1,36 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
+@layer primitives {
+/* Lite has no live world to stand on. The feet are at 84% of the panel. */
+.vx-lite-island {
+  --lite-island-ground: color-mix(in oklab, var(--warning) 58%, var(--text-secondary));
+  position: absolute;
+  inset-block-start: 84%;
+  inset-inline-start: 50%;
+  inline-size: 76%;
+  block-size: auto;
+  transform: translate(-50%, -47%);
+  overflow: visible;
+}
+.vx-lite-island-shadow { stop-color: var(--scrim-strong); }
+[data-theme="light"] .vx-lite-island-shadow { stop-color: color-mix(in oklab, var(--text-primary) 45%, transparent); }
+.vx-lite-island-side { fill: color-mix(in oklab, var(--text-primary) 8%, var(--surface-panel)); }
+.vx-lite-island-edge { fill: color-mix(in oklab, var(--text-primary) 22%, var(--surface-panel)); }
+/* The sides turn away from the light, so paper needs more ink there. */
+[data-theme="light"] .vx-lite-island-side { fill: color-mix(in oklab, var(--text-secondary) 62%, var(--surface-panel)); }
+[data-theme="light"] .vx-lite-island-edge { fill: color-mix(in oklab, var(--text-secondary) 38%, var(--surface-panel)); }
+.vx-lite-island-top {
+  fill: color-mix(in oklab, var(--lite-island-ground) var(--lite-island-tone, 78%), var(--surface-panel));
+  stroke: color-mix(in oklab, var(--text-primary) 18%, var(--surface-panel));
+  stroke-width: .6;
+}
+.vx-lite-island-top[data-tone="1"] { --lite-island-tone: 66%; }
+.vx-lite-island-top[data-tone="2"] { --lite-island-tone: 56%; }
+.vx-lite-island-top[data-tone="3"] { --lite-island-tone: 48%; }
+.vx-lite-island-top[data-tone="4"] { --lite-island-tone: 88%; }
+}
+
+@layer overrides {
+@media (forced-colors: active) {
+  .vx-lite-island { display: none; }
+}
+}

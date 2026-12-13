@@ -10,6 +10,7 @@ import { useLauncher } from "../../app/controller/LauncherProvider";
 import { copyText } from "../../lib/clipboard";
 import { useToast } from "../../components/ui/ToastProvider";
 import { useAppearance } from "../../app/AppearanceProvider";
+import { LiteIsland } from "../../components/ui/LiteIsland";
 import { useLumen } from "../../app/controller/LumenProvider";
 import { useOverture } from "../../visual/overture/OvertureProvider";
 import { CharacterCanvas, type CharacterAnimation } from "../../visual/character/CharacterCanvas";
@@ -775,7 +776,7 @@ export function HomePage({
             onPointerMove={onPillZonePointerMove}
             onPointerLeave={onPillZonePointerLeave}>
             <div className="vx-home__character-orbit" aria-hidden="true">
-              <span className="vx-home__character-floor" />
+              {effects === "lite" ? <LiteIsland /> : <span className="vx-home__character-floor" />}
             </div>
             <span className="vx-home__feet" data-world-anchor aria-hidden="true" />
             {!previewUnavailable ? (
