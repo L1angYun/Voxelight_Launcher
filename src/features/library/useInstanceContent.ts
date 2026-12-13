@@ -710,7 +710,11 @@ export function useWorkspaceContent(versionId: string, instanceId?: string) {
     setCurseforgeSkipped(false);
     setCurseforgeFailed(false);
     const results = await Promise.all(WORKSPACE_KINDS.map(async (resourceType) => {
-      const result = await command<ResourceUpdateCheck>("check_resource_updates", { versionId, instanceId, resourceType });
+      const result = await command<ResourceUpdateCheck>("check_resource_updates", { versionId, instanceId, resourceType })
+        .catch((cause) => {
+          if (resourceType === "mod" && normalizeError(cause).code === "resource.loaderRequired") return;
+          throw cause;
+        });
       return { resourceType, result };
     }));
     if (!current()) return;

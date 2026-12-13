@@ -334,6 +334,49 @@ fn touch(path: &Path, age: Duration) {
     file.set_modified(SystemTime::now() - age).unwrap();
 }
 
+#[cfg(windows)]
+#[test]
+fn clearing_history_keeps_resume_files_and_counts_only_deleted_parts() {
+    let root = Root::new();
+    let store = root.store();
+    fs::create_dir_all(store.root()).unwrap();
+    let part = key().file(store.root(), "part");
+    fs::write(&part, b"012345").unwrap();
+    for extension in ["json", "json.tmp", "owners", "owners.tmp"] {
+        fs::write(key().file(store.root(), extension), b"resume").unwrap();
+    }
+    let other = PartKey::new(Algo::Sha1, &"a".repeat(40), SIZE).unwrap();
+    fs::write(other.file(store.root(), "part"), b"123").unwrap();
+
+    // A reader prevents deletion without holding the launcher's lock.
+    let reader = open_leaf(&part, true).unwrap();
+    assert_eq!(store.remove_unreferenced(), 3);
+    assert_eq!(fs::read(&part).unwrap(), b"012345");
+    for extension in ["json", "json.tmp", "owners", "owners.tmp"] {
+        assert_eq!(fs::read(key().file(store.root(), extension)).unwrap(), b"resume");
+    }
+    drop(reader);
+    assert_eq!(store.remove_unreferenced(), 6);
+    assert!(!key().file(store.root(), "json").exists());
+}
+
+#[cfg(windows)]
+#[test]
+fn sweep_still_counts_a_part_that_could_not_be_deleted() {
+    let root = Root::new();
+    let store = root.store();
+    fs::create_dir_all(store.root()).unwrap();
+    let older = key().file(store.root(), "part");
+    let newer = PartKey::new(Algo::Sha1, &"a".repeat(40), SIZE).unwrap().file(store.root(), "part");
+    fs::write(&older, b"012345").unwrap();
+    touch(&older, Duration::from_secs(60));
+    fs::write(&newer, b"123").unwrap();
+    let _reader = open_leaf(&older, true).unwrap();
+    store.sweep(SystemTime::now(), KEEP, 6);
+    assert!(older.is_file());
+    assert!(!newer.exists());
+}
+
 #[test]
 fn the_sweep_removes_only_old_unlocked_parts_and_then_the_oldest_above_the_cap() {
     let root = Root::new();

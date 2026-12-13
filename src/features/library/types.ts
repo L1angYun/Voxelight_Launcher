@@ -182,7 +182,7 @@ export interface PackUpdatePlan {
   remove: number;
   unchanged: number;
   /** Paths where the user's change and the new version disagree; the default is to keep the user's file. */
-  conflicts: { path: string; reason: PackConflictReason }[];
+  conflicts: { path: string; reason: PackConflictReason; action: "add" | "replace" | "remove"; downloadBytes: number }[];
   /** Files the new version dropped that the user had disabled or deleted: that choice does not carry over to renamed files. */
   droppedIntents: string[];
   /** Files the user changed or deleted that the new version leaves as the installed version had them; kept as the user has them. Sorted paths. */

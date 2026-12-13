@@ -1927,11 +1927,8 @@ async fn mcbbs_into(
     })
 }
 
-/// What kind of archive `import_inner` was given, after the limits for that
-/// kind have been enforced. `personal_only` is true only when no other format
-/// matched: a `launcher-backup.json` marker must not relax the limits for a
-/// MultiMC, MCBBS, Modrinth or CurseForge archive that also carries it.
-#[derive(Debug)]
+/// A backup marker alone must not relax another format's limits.
+#[derive(Debug, Default)]
 struct ImportMarkers {
     personal_only: bool,
     modrinth: bool,
@@ -1961,6 +1958,23 @@ fn inspect_import_archive(
         && !curse
         && mcbbs_entry.is_none()
         && multimc_prefix.is_none();
+    if personal && !personal_only {
+        // A backup can contain a profile called manifest.json. Check the
+        // inventory here and verify its hashes in the personal import.
+        let manifest: Value = zip_json(source, "launcher-backup.json")?;
+        if manifest["instance"]["versionId"].as_str().is_some_and(|id| !id.is_empty()) {
+            let files: Vec<FileRecord> = serde_json::from_value(manifest["files"].clone())
+                .map_err(|_| "个人备份缺少文件校验清单")?;
+            let mut zip = ZipArchive::new(fs::File::open(source).map_err(|e| e.to_string())?)
+                .map_err(|e| e.to_string())?;
+            if manifest["formatVersion"] != 1 || zip.len() != files.len() + 1
+                || files.iter().any(|file| !zip.by_name(&file.relative).is_ok_and(|entry| entry.size() == file.size))
+            {
+                return Err("个人备份内容校验失败，现有实例未改变".into());
+            }
+            return Ok(ImportMarkers { personal_only: true, ..Default::default() });
+        }
+    }
     if !personal_only {
         inspect_zip_limits_controlled(source, MAX_ARCHIVE_BYTES, MAX_PACK_BYTES, MAX_ARCHIVE_BYTES, state)?;
     }
@@ -2222,6 +2236,7 @@ async fn import_inner(
     instances::verify_staged_files(stage, &inventory)?;
     instances::require_staged_file(stage, &format!("{folder}.json"))?;
     instances::require_staged_file(stage, ".launcher-pack.json")?;
+    crate::commands::prepare_isolated_folders(stage)?;
     let mut instance = instances::build_version_instance(
         desired,
         &folder,
@@ -2321,6 +2336,7 @@ async fn import_personal_backup(
     )?;
     instances::verify_staged_files(owned_stage.path(), &backed_up_files)?;
     instances::require_staged_file(owned_stage.path(), &format!("{folder}.json"))?;
+    crate::commands::prepare_isolated_folders(owned_stage.path())?;
     let mut instance = instances::build_version_instance(
         desired,
         &folder,
@@ -3103,8 +3119,15 @@ pub async fn export_modrinth_modpack(
     result.map_err(crate::errors::expected)
 }
 
+fn check_export_size(size: u64, limit: u64) -> Result<(), String> {
+    if size > limit {
+        return Err(format!("{}{size}\t{limit}", crate::errors::SHARED_EXPORT_SIZE_PREFIX));
+    }
+    Ok(())
+}
+
 async fn export_confirmed_shared_pack(
-    state: &LauncherState,
+    state: &Arc<LauncherState>,
     instance: &Instance,
     output: &Path,
     name: Option<String>,
@@ -3143,6 +3166,17 @@ async fn export_confirmed_shared_pack(
         .collect::<Vec<_>>();
     let index=PackIndex{format_version:1,game:"minecraft".into(),version_id:uuid::Uuid::new_v4().to_string(),name:name.unwrap_or_else(||instance.name.clone()),
             summary:Some("Exported by VoxelightLauncher; mods are download references, never bundled without permission.".into()),files:index_files,dependencies:export_dependencies(state,instance)?};
+    let metadata = serde_json::to_vec_pretty(&index).map_err(|e| e.to_string())?;
+    check_export_size(metadata.len() as u64, MAX_METADATA as u64)?;
+    let bundled = raw_files.iter().map(|file| file.size).sum::<u64>();
+    let downloads = index.files.iter().map(|file| file.file_size).sum::<u64>();
+    for size in raw_files.iter().map(|file| file.size).chain(index.files.iter().map(|file| file.file_size)) {
+        check_export_size(size, MAX_ARCHIVE_BYTES)?;
+    }
+    // The ZIP contains the index, while the installed pack contains its downloads.
+    check_export_size(bundled + metadata.len() as u64, MAX_PACK_BYTES)?;
+    check_export_size(bundled + downloads, MAX_PACK_BYTES)?;
+    pack_selection(&index, false)?;
     let parent = output.parent().ok_or("导出目录无效")?;
     checked_absolute(parent)?;
     fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -3150,63 +3184,57 @@ async fn export_confirmed_shared_pack(
         parent,
         &format!(".mrpack-export-{}.part", uuid::Uuid::new_v4()),
     )?;
-    let write_result: Result<(), String> = async {
+    let result = PackExportResult {
+        path: output.to_string_lossy().into_owned(),
+        download_files: index.files.len(),
+        override_files: raw_files.len(),
+        warnings,
+    };
+    let state = state.clone();
+    tokio::task::spawn_blocking(move || {
+        instances::sync_checkpoint(&state)?;
         let file = fs::OpenOptions::new()
             .create_new(true)
             .write(true)
             .open(&temporary)
             .map_err(|e| e.to_string())?;
+        let _cleanup = RemoveOnDrop(temporary.clone());
         let mut zip = ZipWriter::new(file);
         let options = SimpleFileOptions::default()
             .compression_method(CompressionMethod::Deflated)
             .unix_permissions(0o644);
         zip.start_file("modrinth.index.json", options)
             .map_err(|e| e.to_string())?;
-        zip.write_all(&serde_json::to_vec_pretty(&index).map_err(|e| e.to_string())?)
-            .map_err(|e| e.to_string())?;
+        zip.write_all(&metadata).map_err(|e| e.to_string())?;
         for record in &raw_files {
-            state.control.checkpoint().await?;
+            instances::sync_checkpoint(&state)?;
             zip.start_file(
                 format!("overrides/{}", record.relative),
                 options.large_file(record.size >= u32::MAX as u64),
             )
             .map_err(|e| e.to_string())?;
-            std::io::copy(
-                &mut fs::File::open(safe_join(&root, &record.relative)?)
-                    .map_err(|e| e.to_string())?,
-                &mut zip,
-            )
-            .map_err(|e| e.to_string())?;
+            let input = fs::File::open(safe_join(&root, &record.relative)?).map_err(|e| e.to_string())?;
+            crate::content::copy_content(&state, input, &mut zip)?;
         }
         zip.finish()
             .map_err(|e| e.to_string())?
             .sync_all()
             .map_err(|e| e.to_string())?;
-        let verify_root = root.clone();
-        let latest = tokio::task::spawn_blocking(move || {
-            instances::collect_instance_files_controlled(&verify_root, None)
-        })
-            .await
-            .map_err(|error| error.to_string())??;
+        check_export_size(fs::metadata(&temporary).map_err(|e| e.to_string())?.len(), MAX_ARCHIVE_BYTES)?;
+        inspect_zip_limits_controlled(
+            &temporary, MAX_ARCHIVE_BYTES, MAX_PACK_BYTES, MAX_ARCHIVE_BYTES, Some(&state),
+        )?;
+        let latest = instances::collect_instance_files_controlled(&root, Some(&state))?;
         if latest != files {
             return Err("导出期间实例发生变化，请关闭游戏后重试".into());
         }
         if output.exists() {
             return Err("导出期间出现同名文件，现有文件未覆盖".into());
         }
+        instances::sync_checkpoint(&state)?;
         instances::publish_archive_file(&temporary, &output).map_err(|e| e.to_string())
-    }
-    .await;
-    if write_result.is_err() {
-        let _ = fs::remove_file(&temporary);
-    }
-    write_result?;
-    Ok(PackExportResult {
-        path: output.to_string_lossy().into_owned(),
-        download_files: index.files.len(),
-        override_files: raw_files.len(),
-        warnings,
-    })
+    }).await.map_err(|error| error.to_string())??;
+    Ok(result)
 }
 
 #[cfg(test)]
@@ -3622,6 +3650,59 @@ mod tests {
     }
 
     #[test]
+    fn personal_backup_named_manifest_restores_worlds_and_profile() {
+        let root = instances::StagingDirectory::create(test_root()).unwrap();
+        let source = import_fixture(&root.path().join("source"));
+        let archive = root.path().join("manifest.zip");
+        let game = PathBuf::from(source.snapshot().unwrap().config.game_directory);
+        let pack = game.join("versions/manifest");
+        fs::create_dir_all(pack.join("saves/Example")).unwrap();
+        fs::write(pack.join("saves/Example/level.dat"), b"level").unwrap();
+        fs::write(pack.join("manifest.json"), br#"{"id":"manifest","inheritsFrom":"1.21.1"}"#).unwrap();
+        fs::write(pack.join(".launcher-pack.json"),
+            br#"{"dependencies":{"minecraft":"1.21.1","fabric-loader":"0.16.9"}}"#).unwrap();
+        let record = instances::build_version_instance(
+            "manifest", "manifest", &pack, game.to_str().unwrap(), "fabric", "0.16.9",
+        ).unwrap();
+        let record = instances::register_version_instance(&source, record).unwrap();
+        let output = archive.clone();
+        block_on(async move {
+            tokio::task::spawn_blocking(move || {
+                instances::export_zip_inner(&source, &record.id, output.to_str().unwrap())
+            }).await.unwrap().unwrap();
+        });
+
+        let target = import_fixture(&root.path().join("target"));
+        set_import_install(import_fabric_install(root.path().join("target/game")));
+        let result = block_on(import_inner(None, &target, &archive, None, None, false, None)).unwrap();
+        let restored = Path::new(&result.instance.game_directory);
+        assert_eq!(fs::read(restored.join("saves/Example/level.dat")).unwrap(), b"level");
+        assert!(instances::profile_is_owned(&target.snapshot().unwrap(), &restored.join("manifest.json")));
+    }
+
+    #[test]
+    fn imported_pack_is_isolated_without_a_registration() {
+        let root = instances::StagingDirectory::create(test_root()).unwrap();
+        let state = import_fixture(root.path());
+        let game = root.path().join("game");
+        fs::create_dir_all(game.join("saves")).unwrap();
+        let archive = root.path().join("pack.mrpack");
+        let index = json!({
+            "formatVersion": 1, "game": "minecraft", "versionId": "1", "name": "Pack",
+            "files": [], "dependencies": {"minecraft": "1.21.1", "fabric-loader": "0.16.9"}
+        });
+        write_zip_entries(&archive, &[
+            ("modrinth.index.json", index.to_string().as_bytes()),
+            ("overrides/servers.dat", b"servers"),
+        ]);
+        set_import_install(import_fabric_install(game.clone()));
+        block_on(import_inner(None, &state, &archive, None, None, false, None)).unwrap();
+        let own = game.join("versions/Pack");
+        assert_eq!(instances::decide_version_isolation(&game, "Pack", false).unwrap(), (true, own.clone()));
+        assert!(own.join("mods").is_dir() && own.join("saves").is_dir());
+    }
+
+    #[test]
     fn a_personal_backup_of_a_version_folder_imports_into_a_free_and_a_taken_name() {
         let root = test_root();
         // The instance on the old PC: a named Fabric instance with its mods and
@@ -4003,9 +4084,79 @@ mod tests {
     }
 
     #[test]
+    fn shared_export_rejects_an_oversized_index_before_publication() {
+        let fixture = instances::StagingDirectory::create(test_root()).unwrap();
+        let (state, instance) = shared_export_fixture(fixture.path());
+        let state = Arc::new(state);
+        let root = Path::new(&instance.game_directory);
+        let output = fixture.path().join("shared.mrpack");
+        let options = SharedExportOptions::default();
+        let plan = block_on(build_shared_export_plan(&state, &instance, root, options)).unwrap();
+        let error = block_on(export_confirmed_shared_pack(
+            &state, &instance, &output, Some("a".repeat(MAX_METADATA)), options, &plan.preview.fingerprint,
+        )).err().expect("an index larger than 16 MiB cannot be imported");
+        assert!(!output.exists());
+        let error = crate::errors::expected(error);
+        assert_eq!(error.code, "instance.exportSizeLimit");
+        assert_eq!(error.params["limit"], "16 MiB");
+        assert_eq!(error.params["size"], 17);
+    }
+
+    #[test]
+    fn shared_export_reports_the_archive_limit_and_rounded_size() {
+        let cap = 2 * 1024 * 1024 * 1024;
+        check_export_size(cap, MAX_ARCHIVE_BYTES).unwrap();
+        let error = crate::errors::expected(check_export_size(cap + 1, MAX_ARCHIVE_BYTES).unwrap_err());
+        assert_eq!(error.code, "instance.exportSizeLimit");
+        assert_eq!(error.params["limit"], "2 GiB");
+        assert_eq!(error.params["size"], 2049);
+    }
+
+    #[test]
+    fn shared_export_checks_the_finished_archive_before_publication() {
+        let fixture = instances::StagingDirectory::create(test_root()).unwrap();
+        let (state, instance) = shared_export_fixture(fixture.path());
+        let state = Arc::new(state);
+        let root = Path::new(&instance.game_directory);
+        fs::write(root.join("saves/Example/level.dat"), vec![0; 4 * 1024 * 1024]).unwrap();
+        let output = fixture.path().join("shared.mrpack");
+        let options = SharedExportOptions { include_saves: true, ..Default::default() };
+        let plan = block_on(build_shared_export_plan(&state, &instance, root, options)).unwrap();
+        let error = block_on(export_confirmed_shared_pack(
+            &state, &instance, &output, None, options, &plan.preview.fingerprint,
+        )).err().expect("the importer's compression ratio limit must apply");
+        assert!(error.contains("压缩比例"), "{error}");
+        assert!(!output.exists());
+        assert!(top_level_files(fixture.path()).is_empty());
+    }
+
+    #[test]
+    fn shared_export_cancelled_during_final_inventory_does_not_publish() {
+        let fixture = instances::StagingDirectory::create(test_root()).unwrap();
+        let (state, instance) = shared_export_fixture(fixture.path());
+        let state = Arc::new(state);
+        let root = crate::processes::canonical_game_directory(Path::new(&instance.game_directory)).unwrap();
+        let output = fixture.path().join("shared.mrpack");
+        let options = SharedExportOptions { include_saves: true, ..Default::default() };
+        let plan = block_on(build_shared_export_plan(&state, &instance, &root, options)).unwrap();
+        let task = state.control.begin("export", &instance.id, "export").unwrap();
+        let entry = root.join("saves/Example/level.dat");
+        let cancel = state.clone();
+        pack_update::hook(&entry, "entry", || {});
+        pack_update::hook(&entry, "entry", move || cancel.control.cancel(&task));
+        let result = block_on(export_confirmed_shared_pack(
+            &state, &instance, &output, None, options, &plan.preview.fingerprint,
+        ));
+        assert_eq!(result.err().as_deref(), Some(crate::downloads::CANCELLED));
+        assert!(!output.exists());
+        assert!(top_level_files(fixture.path()).is_empty());
+    }
+
+    #[test]
     fn a3_shared_pack_omits_scratch_from_preview_fingerprint_and_archive() {
         let fixture = instances::StagingDirectory::create(test_root()).unwrap();
         let (state, instance) = shared_export_fixture(fixture.path());
+        let state = Arc::new(state);
         let root = Path::new(&instance.game_directory);
         let scratch = root.join(".launcher-temp/run-c6792868-d4ed-42d8-a6fc-4251c8726903");
         fs::create_dir_all(&scratch).unwrap();
@@ -4099,7 +4250,7 @@ mod tests {
                 .unwrap();
                 fixture.mark_running();
                 let error = export_confirmed_shared_pack(
-                    &fixture.state,
+                    &Arc::new(fixture.state),
                     &fixture.instance,
                     &output,
                     None,
@@ -4169,6 +4320,7 @@ mod tests {
     fn h11_shared_export_rejects_stale_fingerprint_then_writes_reconfirmed_content() {
         let fixture = instances::StagingDirectory::create(test_root()).unwrap();
         let (state, instance) = shared_export_fixture(fixture.path());
+        let state = Arc::new(state);
         let root = Path::new(&instance.game_directory);
         let output = fixture.path().canonicalize().unwrap().join("shared.mrpack");
         let options = SharedExportOptions {

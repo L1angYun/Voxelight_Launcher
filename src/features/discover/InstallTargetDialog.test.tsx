@@ -109,6 +109,19 @@ it("names the browsed instance's folder for a manual download, not the selected 
   expect(dialog.textContent).not.toContain("Fixture world");
 });
 
+it.each(["Pack: Lite", "a".repeat(65), "包".repeat(52)])("requires a valid new folder before creating %s", async (name) => {
+  const plan = { ...flow.plan!, targets: [], suggestion: { ...flow.plan!.suggestion!, name } };
+  const dialog = await render({ flow: { ...flow, plan } });
+  const create = [...dialog.querySelectorAll<HTMLButtonElement>("button")].find(item => item.textContent === "Install 4 projects")!;
+  expect(create.disabled).toBe(true);
+  const input = dialog.querySelector<HTMLInputElement>('input[name="resource-instance-name"]')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "Pack Lite");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(create.disabled).toBe(false);
+});
+
 it("retries the loader versions of a new instance after a failure", async () => {
   vi.mocked(command).mockRejectedValueOnce({ code: "internal.unexpected" });
   const plan = { ...flow.plan!, targets: [] };

@@ -2256,7 +2256,8 @@ async fn pinned_targets(
     let (project, file) = get_pinned_file_for_plan(client, key, project_id, resource_type, file_id, kind).await?;
     let manifest = crate::resources::manifest_releases(manifest.await);
     let targets = crate::resources::target_candidates(state)?;
-    Ok(pinned_target_plan(project_id, resource_type, kind, &project, &file, &targets, &manifest))
+    let plan = pinned_target_plan(project_id, resource_type, kind, &project, &file, &targets, &manifest);
+    Ok(crate::resources::with_free_folder_name(state, plan))
 }
 
 pub(crate) async fn create_with_pinned_file(
@@ -2276,7 +2277,7 @@ pub(crate) async fn create_with_pinned_file(
     let (project_id, resource_type) = (project_id.as_str(), resource_type.as_str());
     with_reserved_resource_task(state, task_id, request.clone(), async {
         let kind = ResourceKind::parse(resource_type)?;
-        let name = crate::commands::validate_instance_name(name)?;
+        let name = crate::resources::resource_create_folder(state, name, game_version)?;
         let progress = ResourceProgress::new(app, game_version);
         progress.stage(state, "resource-preflight", "检查资源及必需前置");
         let key = service_key(state)?;
@@ -2734,7 +2735,7 @@ async fn replace_with_file(
     kind: ResourceKind,
     project: &Project,
     file: &CfFile,
-    current: Option<&str>,
+    current: &LocalFile,
     enabled: bool,
 ) -> Result<ResourceInstall, String> {
     validate_id(&file.file_name)?;
@@ -2752,13 +2753,11 @@ async fn replace_with_file(
         None,
         reuse,
         |next, aside| async move {
-            if let Some(current) = current {
-                let from = safe_join(&next, current)?;
-                if !from.is_file() {
-                    return Err("待更新资源不存在".to_string());
-                }
-                fs::rename(&from, safe_join(&aside, current)?).map_err(|e| e.to_string())?;
+            let from = safe_join(&next, &current.name)?;
+            if !from.is_file() || file_hashes(&from)?.0 != current.sha1 {
+                return Err(crate::errors::RESOURCE_PLAN_CHANGED.into());
             }
+            fs::rename(&from, safe_join(&aside, &current.name)?).map_err(|e| e.to_string())?;
             if !enabled && safe_join(&next, &file.file_name)?.exists() {
                 return Err(format!("已存在同名文件 {}，停用的副本未更新，原目录未改变", file.file_name));
             }
@@ -3134,7 +3133,8 @@ async fn newest_release(
             || current.is_some_and(|current| files.iter().any(|file| file.id == current.id));
         for file in files {
             let eligible = compatible(&file, minecraft, loader)
-                && current.is_none_or(|current| file.release_type == 1 && newer(&file, current));
+                && current.is_none_or(|current| file.release_type == 1 && file.id != current.id
+                    && crate::resources::published_later(&file.file_date, &current.file_date));
             if eligible && best.as_ref().is_none_or(|best| newer(&file, best)) {
                 best = Some(file);
             }
@@ -3257,15 +3257,16 @@ pub(crate) async fn update_one(
     if file.id == current.id {
         return Err("资源已是选定版本".into());
     }
-    if !newer(&file, &current) {
-        return Err("所选 CurseForge 文件早于当前文件，更新不会降级".into());
+    if !crate::resources::published_later(&file.file_date, &current.file_date) {
+        return Err(crate::errors::RESOURCE_NOT_NEWER.into());
     }
     if !compatible(&file, minecraft, loader) {
         return Err(crate::resources::no_compatible_version(minecraft, loader));
     }
     let game_dir = directory.parent().ok_or("目标游戏目录无效")?;
     check_dependencies(state, &client, &key, &file, game_dir, minecraft, detected).await?;
-    Ok(replace_with_file(state, directory, kind, &project, &file, Some(file_name), enabled).await?)
+    let local = locals.first().ok_or("待更新资源不存在")?;
+    Ok(replace_with_file(state, directory, kind, &project, &file, local, enabled).await?)
 }
 
 #[cfg(test)]

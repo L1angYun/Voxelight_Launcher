@@ -881,9 +881,11 @@ pub fn offline_uuid(username: &str) -> String {
     uuid::Uuid::from_bytes(bytes).simple().to_string()
 }
 
+pub(crate) const MAX_ID_BYTES: usize = 160;
+
 pub fn validate_id(id: &str) -> Result<(), String> {
     if id.is_empty()
-        || id.len() > 160
+        || id.len() > MAX_ID_BYTES
         || id == "."
         || id == ".."
         || id.ends_with(['.', ' '])

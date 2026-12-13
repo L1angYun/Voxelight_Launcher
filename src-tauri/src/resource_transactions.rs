@@ -101,7 +101,7 @@ struct Action {
     node: Node,
     destination: String,
     keep: Option<String>,
-    remove: Vec<String>,
+    remove: Vec<(String, String)>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -208,26 +208,18 @@ async fn scan(
     for entry in fs::read_dir(directory).map_err(|_| "无法读取本地资源目录")? {
         state.control.checkpoint().await?;
         let path = entry.map_err(|_| "读取资源文件失败")?.path();
-        let metadata = fs::symlink_metadata(&path).map_err(|_| "无法读取资源文件属性")?;
-        if !metadata.is_file() || linked(&metadata) {
-            continue;
-        }
-        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+        let Some((resource, _)) = local_resource_without_metadata(path.clone(), kind)? else {
             continue;
         };
-        let enabled = !name.to_ascii_lowercase().ends_with(".disabled");
-        let base = if enabled {
-            name
-        } else {
-            &name[..name.len() - 9]
+        let file = match fs::File::open(&path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(_) => return Err("无法读取本地资源文件".into()),
         };
-        if !kind.accepts(base) || validate_id(name).is_err() {
-            continue;
-        }
         entries.push(LocalEntry {
-            file_name: name.into(),
-            hash: file_sha512(&path)?,
-            enabled,
+            file_name: resource.file_name,
+            hash: resource_sha512(file)?,
+            enabled: resource.enabled,
             version: None,
         });
     }
@@ -521,7 +513,8 @@ pub(crate) struct InstallEntry<T> {
     pub(crate) verify: fn(&T, &Path) -> Result<bool, String>,
     pub(crate) destination: String,
     pub(crate) keep: Option<String>,
-    pub(crate) remove: Vec<String>,
+    // Filename and SHA-512 at the time the project was identified.
+    pub(crate) remove: Vec<(String, String)>,
 }
 
 /// Result of downloading or reusing one staged entry file.
@@ -595,7 +588,7 @@ where
             if source == InstallSource::Curseforge {
                 return true;
             }
-            let removed: HashSet<_> = entries.iter().flat_map(|entry| &entry.remove).collect();
+            let removed: HashSet<_> = entries.iter().flat_map(|entry| &entry.remove).map(|(file, _)| file).collect();
             before.iter().all(|old| {
                 removed.contains(&old.relative) || files.get(old.relative.as_str()) == Some(&old)
             })
@@ -604,12 +597,13 @@ where
             let mut changed = 0;
             for entry in entries {
                 state.control.checkpoint().await?;
-                for file in &entry.remove {
+                for (file, hash) in &entry.remove {
                     let from = safe_join(&next, file)?;
                     let to = safe_join(&removed, file)?;
-                    if from.is_file() {
-                        fs::rename(from, to).map_err(|e| e.to_string())?;
+                    if !from.is_file() || file_sha512(&from)? != *hash {
+                        return Err(crate::errors::RESOURCE_PLAN_CHANGED.into());
                     }
+                    fs::rename(from, to).map_err(|e| e.to_string())?;
                 }
                 if entry.keep.is_some() {
                     continue;
@@ -700,7 +694,7 @@ fn actions(nodes: Vec<Node>, locals: &[LocalEntry]) -> Result<Vec<Action>, Strin
                 && entry.version.as_ref().is_some_and(|v| v.project_id == node.version.project_id)
             {
                 if keep.as_deref() != Some(entry.file_name.as_str()) {
-                    remove.push(entry.file_name.clone());
+                    remove.push((entry.file_name.clone(), entry.hash.clone()));
                 }
             } else if keep.is_none() && (entry.file_name.eq_ignore_ascii_case(&destination)
                 || entry.file_name.eq_ignore_ascii_case(&file.filename))
@@ -1220,7 +1214,7 @@ pub(crate) fn require_launch_ready(game: &Path) -> Result<(), String> {
 }
 
 pub(crate) fn require_no_pending(directory: &Path) -> Result<(), String> {
-    if history(directory)?.iter().any(|entry| entry.can_recover) {
+    if read_history(directory, true)?.iter().any(|entry| entry.can_recover) {
         return Err(crate::errors::RESOURCE_RECOVERY_REQUIRED.into());
     }
     Ok(())
@@ -1228,7 +1222,7 @@ pub(crate) fn require_no_pending(directory: &Path) -> Result<(), String> {
 
 #[cfg(test)]
 fn recover(directory: &Path) -> Result<(), String> {
-    for row in history(directory)? {
+    for row in read_history(directory, true)? {
         if row.can_recover {
             recover_one(directory, &row.update_id)
                 .map_err(|error| error.detail.unwrap_or(error.code))?;
@@ -1273,16 +1267,31 @@ pub(super) async fn install(
     require_no_pending(directory)?;
     let api = client(state, false)?;
     let locals = scan(state, &api, directory, kind).await?;
-    let root_project = selected.project_id.clone();
     let source = ModrinthSource {
         api: &api,
         minecraft,
         loader,
         locals: &locals,
     };
-    let nodes =
-        resolve_dependency_plan(state, &source, selected, enabled, minecraft, loader, kind).await?;
-    let plan = actions(nodes, &locals)?;
+    install_from_scan(state, directory, source, name, selected, kind, enabled, progress).await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn install_from_scan(
+    state: &Arc<LauncherState>,
+    directory: &Path,
+    source: ModrinthSource<'_>,
+    name: &str,
+    selected: Version,
+    kind: ResourceKind,
+    enabled: bool,
+    progress: Option<&ResourceProgress>,
+) -> Result<ResourceInstall, String> {
+    let root_project = selected.project_id.clone();
+    let nodes = resolve_dependency_plan(
+        state, &source, selected, enabled, source.minecraft, source.loader, kind,
+    ).await?;
+    let plan = actions(nodes, source.locals)?;
     let root_destination = plan
         .iter()
         .find(|action| action.node.version.project_id == root_project)
@@ -1506,15 +1515,22 @@ pub(super) async fn updates(
         };
         identified.insert(entry.file_name.clone());
         if !cache.contains_key(&current.project_id) {
-            cache.insert(
-                current.project_id.clone(),
-                latest(project_versions(&api, &current.project_id, minecraft, loader).await?),
-            );
+            let versions = project_versions(&api, &current.project_id, minecraft, loader).await?;
+            let candidate = versions.into_iter()
+                .filter(|version| version.project_id == current.project_id)
+                .filter_map(|version| {
+                    let published = chrono::DateTime::parse_from_rfc3339(&version.date_published).ok()?;
+                    Some((version, published))
+                })
+                .max_by_key(|(version, date)| (version.version_type == "release", *date))
+                .map(|(version, _)| version);
+            cache.insert(current.project_id.clone(), candidate);
         }
         let Some(new) = cache.get(&current.project_id).and_then(Option::as_ref) else {
             continue;
         };
         if new.id == current.id
+            || !published_later(&new.date_published, &current.date_published)
             || primary_file(new)?
                 .hashes
                 .sha512
@@ -1574,19 +1590,23 @@ pub(super) async fn update_one(
         .as_ref()
         .ok_or("无法识别此文件的 Modrinth 身份，未知资源不会被自动替换")?;
     let new: Version = api_json(&api, &format!("version/{new_id}"), &[]).await?;
-    if new.project_id != current_version.project_id || !compatible(&new, minecraft, loader) {
+    if new.id != new_id || new.project_id != current_version.project_id || !compatible(&new, minecraft, loader) {
         return Err("更新版本与当前项目、Minecraft 或加载器不一致".into());
+    }
+    if new.id == current_version.id || !published_later(&new.date_published, &current_version.date_published)
+        || primary_file(&new)?.hashes.sha512.eq_ignore_ascii_case(&current.hash)
+    {
+        return Err(crate::errors::RESOURCE_NOT_NEWER.into());
     }
     let name = if new.name.is_empty() {
         new.project_id.clone()
     } else {
         new.name.clone()
     };
-    install(
+    install_from_scan(
         state,
         directory,
-        minecraft,
-        loader,
+        ModrinthSource { api: &api, minecraft, loader, locals: &locals },
         &name,
         new,
         kind,
@@ -1597,42 +1617,60 @@ pub(super) async fn update_one(
 }
 
 pub(super) fn history(directory: &Path) -> Result<Vec<ResourceHistory>, String> {
+    read_history(directory, false)
+}
+
+fn read_history(directory: &Path, strict: bool) -> Result<Vec<ResourceHistory>, String> {
     let root = history_root(directory)?;
-    if !root.exists() {
-        return Ok(Vec::new());
-    }
-    let mut output = Vec::new();
-    for entry in fs::read_dir(root).map_err(|e| e.to_string())? {
-        let folder = entry.map_err(|e| e.to_string())?.path();
-        checked_absolute(&folder)?;
+    let entries = match fs::read_dir(root) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error.to_string()),
+    };
+    let read_entry = |folder: &Path| -> Result<Option<ResourceHistory>, String> {
+        checked_absolute(folder)?;
         let path = folder.join("journal.json");
-        if !path.is_file() {
-            continue;
+        if !path.try_exists().map_err(|error| error.to_string())? {
+            return Ok(None);
         }
         let journal = read_journal(&path, directory)?;
-        let can_recover = match recovery_kind(&journal, &folder)? {
+        let can_recover = match recovery_kind(&journal, folder)? {
             None => false,
-            Some(Recovery::Commit) if journal.status == "staged" => has_copy(&folder, "next"),
-            Some(Recovery::Rollback) if has_copy(&folder, "rolled-forward") => true,
-            Some(_) if has_copy(&folder, "before") => true,
+            Some(Recovery::Commit) if journal.status == "staged" => has_copy(folder, "next"),
+            Some(Recovery::Rollback) if has_copy(folder, "rolled-forward") => true,
+            Some(_) if has_copy(folder, "before") => true,
             // A first install can publish next without ever creating a backup.
             Some(_) if !journal.before_exists && directory.is_dir() => {
                 snapshot(directory)?.as_ref() == Some(&journal.after)
             }
             Some(Recovery::Commit) => {
-                ["next", "interrupted", "uncommitted"].iter().any(|name| has_copy(&folder, name))
+                ["next", "interrupted", "uncommitted"].iter().any(|name| has_copy(folder, name))
                     && snapshot(directory)?.as_ref() == journal.before_exists.then_some(&journal.before)
             }
             Some(Recovery::Rollback) => false,
         };
-        output.push(ResourceHistory {
+        Ok(Some(ResourceHistory {
             can_recover,
             update_id: journal.id,
             name: journal.name,
             created_at: journal.created_at,
             status: journal.status,
             projects: journal.projects,
-        });
+        }))
+    };
+    let mut output = Vec::new();
+    for entry in entries {
+        let folder = entry.map_err(|error| error.to_string())?.path();
+        match read_entry(&folder) {
+            Ok(Some(row)) => output.push(row),
+            Ok(None) => {}
+            Err(error) => {
+                eprintln!("[voxelight/resources] cannot read {}: {error}", folder.display());
+                if strict {
+                    return Err(format!("{}{}", crate::errors::RESOURCE_HISTORY_UNREADABLE_PREFIX, folder.display()));
+                }
+            }
+        }
     }
     output.sort_by(|a, b| b.created_at.cmp(&a.created_at));
     Ok(output)
@@ -1708,6 +1746,95 @@ mod tests {
     }
 
     #[test]
+    fn damaged_history_keeps_recovery_visible_and_writes_guarded() {
+        let (root, directory, _, path, journal) = setup();
+        save_journal(&path, &journal).unwrap();
+        let mut bad = journal.clone();
+        bad.id = uuid::Uuid::new_v4().to_string();
+        bad.status = "unknown".into();
+        let damaged = journal_path(&history_root(&directory).unwrap(), &bad.id).unwrap();
+        fs::create_dir_all(damaged.parent().unwrap()).unwrap();
+        for bytes in [b"{".to_vec(), serde_json::to_vec(&bad).unwrap()] {
+            fs::write(&damaged, bytes).unwrap();
+            let rows = history(&directory).unwrap();
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].update_id, journal.id);
+            assert!(rows[0].can_recover);
+        }
+        recover_one(&directory, &journal.id).unwrap();
+        let error = expected(require_no_pending(&directory).unwrap_err());
+        assert_eq!(error.code, "resource.historyUnreadable");
+        assert_eq!(error.params["path"], damaged.parent().unwrap().to_string_lossy().as_ref());
+        fs::remove_file(&damaged).unwrap();
+        require_no_pending(&directory).unwrap();
+        cleanup(&root);
+    }
+
+    #[test]
+    fn scan_skips_a_file_removed_after_enumeration() {
+        let root = root();
+        let directory = root.join("mods");
+        fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("vanished.jar");
+        fs::write(&path, b"temporary").unwrap();
+        let api = crate::storage::test_client();
+        let state = LauncherState::test_fixture(root.join("data"), Persisted::default(), api.clone());
+        tauri::async_runtime::block_on(async {
+            let task = state.control.begin("resource-check", "test", "test").unwrap();
+            state.control.set_paused(&task, true);
+            let mut pending = std::pin::pin!(scan(&state, &api, &directory, ResourceKind::Mod));
+            assert!(futures_util::poll!(&mut pending).is_pending());
+            fs::remove_file(&path).unwrap();
+            state.control.set_paused(&task, false);
+            let entries = pending.await;
+            state.control.finish(&task, None);
+            assert!(entries.unwrap().is_empty());
+        });
+        drop(state);
+        cleanup(&root);
+    }
+
+    #[test]
+    fn changed_removal_aborts_before_installing_the_replacement() {
+        let root = root();
+        let directory = root.join("mods");
+        fs::create_dir_all(&directory).unwrap();
+        let old = directory.join("old.jar");
+        fs::write(&old, b"old").unwrap();
+        let local = LocalEntry {
+            file_name: "old.jar".into(), enabled: true, hash: file_sha512(&old).unwrap(),
+            version: Some(chain_version("project", None)),
+        };
+        let node = Node { version: chain_version("project", None), enabled: true };
+        let action = actions(vec![node], &[local]).unwrap().pop().unwrap();
+        fs::write(&old, b"new").unwrap();
+        let state = Arc::new(LauncherState::test_fixture(
+            root.join("data"), Persisted::default(), crate::storage::test_client(),
+        ));
+        let entry = InstallEntry {
+            source: (), verify: |_, path| Ok(path.is_file()), destination: action.destination.clone(),
+            keep: action.keep, remove: action.remove,
+        };
+        let result = tauri::async_runtime::block_on(install_entries(
+            &state, &directory, "Fixture", InstallSource::Modrinth, action.destination,
+            vec![], vec![entry], ResourceKind::Mod, None, None,
+            |_, next, _| async move {
+                let path = next.join("project.jar");
+                fs::write(&path, b"replacement").unwrap();
+                Ok(StagedFile { path, written: true })
+            },
+        ));
+        let retained = fs::read(&old);
+        let history = history(&directory).unwrap();
+        drop(state);
+        cleanup(&root);
+        let error = result.err().expect("a different file was displaced");
+        assert_eq!(expected(error).code, "resource.planChanged");
+        assert_eq!(retained.unwrap(), b"new");
+        assert!(history.is_empty());
+    }
+
+    #[test]
     fn u1264_downgrade_replaces_a_newer_file_and_the_committed_journal_can_rollback() {
         let (root, directory, transaction, journal_path, mut journal) = setup();
         let next = transaction.join("next");
@@ -1736,13 +1863,13 @@ mod tests {
         ).unwrap();
         let plan = actions(vec![Node { version: pinned, enabled: true }], &locals).unwrap();
         let selected = &plan[0];
-        assert_eq!(selected.remove, ["current.jar"]);
+        assert_eq!(selected.remove, [("current.jar".into(), locals[0].hash.clone())]);
         assert_eq!(selected.destination, "historic.jar");
         assert!(selected.keep.is_none());
 
         // Provider files are synthetic, but this is the actual on-disk journal
         // and the production commit/rollback pair used by installation.
-        for removed in &selected.remove {
+        for (removed, _) in &selected.remove {
             fs::remove_file(next.join(removed)).unwrap();
         }
         fs::write(next.join(&selected.destination), b"historical bytes").unwrap();
@@ -1855,7 +1982,7 @@ mod tests {
     fn c1_staging_is_kept_once_the_journal_is_saved() {
         let source = crate::storage::executable_source(include_str!("resource_transactions.rs"));
         let strip = |text: &str| text.chars().filter(|c| !c.is_whitespace()).collect::<String>();
-        let (_, install) = source.split_once("pub(super) async fn install(").unwrap();
+        let (_, install) = source.split_once("async fn install_from_scan(").unwrap();
         let (install, _) = install.split_once("\n}").unwrap();
         assert!(
             strip(install).contains("install_entries(state,directory,name,InstallSource::Modrinth,root_destination,projects,entries,kind,progress,reuse,download,)"),
@@ -1913,7 +2040,7 @@ mod tests {
         for old in &locals {
             let node = Node { version: chain_version("project", None), enabled: old.enabled };
             let plan = actions(vec![node], &locals).unwrap();
-            assert_eq!(plan[0].remove, [old.file_name.as_str()]);
+            assert_eq!(plan[0].remove, [(old.file_name.clone(), old.hash.clone())]);
         }
     }
 

@@ -31,8 +31,7 @@ const RECORD_GAP: Duration = Duration::from_secs(1);
 /// Kept bytes are hashed in pieces of this size, with an await between them.
 const PREFIX_CHUNK: u64 = 8 * 1024 * 1024;
 const EXTENSIONS: [&str; 6] = ["part", "json", "json.tmp", "lock", "owners", "owners.tmp"];
-/// The files of a part besides its lock.
-const DATA_EXTENSIONS: [&str; 5] = ["part", "json", "json.tmp", "owners", "owners.tmp"];
+const SIDECAR_EXTENSIONS: [&str; 4] = ["json", "json.tmp", "owners", "owners.tmp"];
 /// The tasks remembered per part, newest last.
 const OWNERS_MAX: usize = 16;
 /// Files at least this large are fetched as several ranges at once.
@@ -397,39 +396,50 @@ impl PartStore {
             let newest = files.iter().filter_map(|metadata| metadata.modified().ok()).max().unwrap_or(now);
             let bytes: u64 = files.iter().map(fs::Metadata::len).sum();
             let expired = now.duration_since(newest).is_ok_and(|age| age >= keep);
-            if expired && self.remove_unlocked(&key) {
-                continue;
+            let remaining = if expired { bytes.saturating_sub(self.remove_unlocked(&key)) } else { bytes };
+            if remaining > 0 || !expired {
+                kept.push((newest, remaining, key));
             }
-            kept.push((newest, bytes, key));
         }
         kept
     }
 
-    /// Removes the key's files while holding its lock; false when it is in use.
-    fn remove_unlocked(&self, key: &PartKey) -> bool {
-        self.remove_unlocked_unless(key, |_| false)
+    /// The startup cap also covers the sidecars.
+    fn remove_unlocked(&self, key: &PartKey) -> u64 {
+        self.remove_unlocked_unless(key, |_| false).1
     }
 
-    /// Removes the key's files while holding its lock, unless `keep`, given
-    /// the tasks recorded for the part (None: no readable record), says to
-    /// keep it; false when it is in use or kept.
-    fn remove_unlocked_unless(&self, key: &PartKey, keep: impl FnOnce(Option<Vec<String>>) -> bool) -> bool {
+    /// Returns (part bytes, total bytes) removed under the key's lock.
+    fn remove_unlocked_unless(&self, key: &PartKey, keep: impl FnOnce(Option<Vec<String>>) -> bool) -> (u64, u64) {
         let lock_path = key.file(&self.root, "lock");
         // Created if missing: a download that starts now finds this lock held.
-        let Ok(lock) = open_leaf(&lock_path, true) else { return false };
+        let Ok(lock) = open_leaf(&lock_path, true) else { return (0, 0) };
         if lock.try_lock().is_err() {
-            return false;
+            return (0, 0);
         }
+        let remove = |extension: &str| {
+            let path = key.file(&self.root, extension);
+            crate::storage::retry_transient_io(|| {
+                let metadata = fs::symlink_metadata(&path)?;
+                if !metadata.is_file() || !ordinary(&metadata) {
+                    return Err(io::ErrorKind::InvalidData.into());
+                }
+                fs::remove_file(&path)?;
+                Ok(metadata.len())
+            }).or_else(|error| if error.kind() == io::ErrorKind::NotFound { Ok(0) } else { Err(error) })
+        };
         // Read under the lock: no task can add itself while this decides.
-        if keep(read_owners(&key.file(&self.root, "owners"))) {
-            release_lock(lock, &lock_path);
-            return false;
-        }
-        for extension in DATA_EXTENSIONS {
-            let _ = fs::remove_file(key.file(&self.root, extension));
-        }
+        let removed = if keep(read_owners(&key.file(&self.root, "owners"))) {
+            (0, 0)
+        } else if let Ok(bytes) = remove("part") {
+            let sidecars: u64 = SIDECAR_EXTENSIONS.iter().filter_map(|extension| remove(extension).ok()).sum();
+            (bytes, bytes + sidecars)
+        } else {
+            // The part still needs its resume records.
+            (0, 0)
+        };
         release_lock(lock, &lock_path);
-        true
+        removed
     }
 
     /// Removes every part of this folder that no download holds, returning the
@@ -449,7 +459,7 @@ impl PartStore {
             return 0;
         }
         let Ok(entries) = fs::read_dir(&self.root) else { return 0 };
-        let mut groups: std::collections::BTreeMap<String, (PartKey, u64)> = Default::default();
+        let mut groups = std::collections::BTreeMap::new();
         for entry in entries.flatten() {
             let name = entry.file_name();
             let Some(name) = name.to_str() else { continue };
@@ -461,19 +471,13 @@ impl PartStore {
             if !metadata.is_file() || !ordinary(&metadata) {
                 continue;
             }
-            let group = groups.entry(key.0.clone()).or_insert_with(|| (key, 0));
-            if name.ends_with(".part") {
-                group.1 += metadata.len();
-            }
+            groups.entry(key.0.clone()).or_insert(key);
         }
         let keep = |owners: Option<Vec<String>>| match owners {
             Some(tasks) => tasks.iter().any(|task| resumable.contains(task)),
             None => !resumable.is_empty(),
         };
-        groups
-            .into_values()
-            .filter_map(|(key, bytes)| self.remove_unlocked_unless(&key, keep).then_some(bytes))
-            .sum()
+        groups.into_values().map(|key| self.remove_unlocked_unless(&key, keep).0).sum()
     }
 
     /// Takes back a verified `file` of `size` bytes that a download moved out
@@ -593,9 +597,7 @@ pub(crate) fn sweep(stores: &[PartStore], now: SystemTime, keep: Duration, cap: 
         if total <= cap {
             break;
         }
-        if stores[index].remove_unlocked(&key) {
-            total = total.saturating_sub(bytes);
-        }
+        total -= stores[index].remove_unlocked(&key).min(bytes);
     }
 }
 

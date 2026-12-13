@@ -140,6 +140,9 @@ export function InstallTargetDialog({ flow, boundInstanceId, onClose, onInstall,
     : undefined);
   const shaderWarning = flow.resourceType === "shader";
   const ready = flow.status === "choose" && !unsupported;
+  const folder = name.trim();
+  const invalidFolder = [...folder].length > 64 || new TextEncoder().encode(folder + ".json").length > 160
+    || /[\p{Cc}<>:"/\\|?*;]|\.$/u.test(folder);
   const primaryLabel = row
     ? requiredDependencies > 0 ? t("discover:installCount", { count: totalProjects }) : t("discover:installTarget.installInto", { name: row.name })
     : requiredDependencies > 0 ? t("discover:installCount", { count: totalProjects }) : t("discover:installTarget.createAndInstall");
@@ -148,8 +151,8 @@ export function InstallTargetDialog({ flow, boundInstanceId, onClose, onInstall,
     <Button variant="ghost" disabled={cancelling} onClick={() => void cancel()}>{t("discover:installTarget.cancel")}</Button>
   </> : flow.status === "curseforge" ? <Button variant="primary" onClick={() => { onClose(); onCreateInstance(); }}>{t("discover:installTarget.newInstance")}</Button>
     : manual && flow.status === "choose" ? <ExternalLink url={manualUrl} variant="primary">{t("discover:installTarget.manual.open")}</ExternalLink>
-    : ready && (row || suggestion) ? <Button variant="primary" disabled={!row && (!loaderReady || !name.trim() || name.trim().length > 80 || !gameVersion)}
-      onClick={() => row ? void onInstall(row) : void onCreate({ loader, gameVersion, loaderVersion: loader === "vanilla" ? undefined : loaderState.selected, name: name.trim() })}>
+    : ready && (row || suggestion) ? <Button variant="primary" disabled={!row && (!loaderReady || !folder || invalidFolder || !gameVersion)}
+      onClick={() => row ? void onInstall(row) : void onCreate({ loader, gameVersion, loaderVersion: loader === "vanilla" ? undefined : loaderState.selected, name: folder })}>
       {primaryLabel}
     </Button> : undefined;
 
@@ -217,8 +220,9 @@ export function InstallTargetDialog({ flow, boundInstanceId, onClose, onInstall,
               ? <div className="vx-action-row"><Button variant="secondary" size="sm" loading={loaderState.loading}
                 onClick={() => setLoaderRetry(current => ({ key: versionsKey, attempt: current.attempt + 1 }))}>{t("common:actions.retry")}</Button></div> : null}
             {loader !== "vanilla" && loaderState.key === versionsKey && !loaderState.loading && !loaderState.error && !loaderState.selected ? <p role="status">{t("discover:installTarget.noLoaderVersions")}</p> : null}
-            <Field label={t("discover:installTarget.name")} htmlFor={id + "-name"}>
-              <input id={id + "-name"} name="resource-instance-name" value={name} maxLength={80} onChange={event => setName(event.target.value)} />
+            <Field label={t("discover:installTarget.name")} htmlFor={id + "-name"}
+              error={invalidFolder ? errorText("instance.folderNameInvalid", t) : undefined}>
+              <input id={id + "-name"} name="resource-instance-name" value={name} onChange={event => setName(event.target.value)} />
             </Field>
             <p className="vx-install-target__summary">{t("discover:installTarget.summary", { loader: loaderDisplayName(loader, t), loaderVersion: loader === "vanilla" ? "" : loaderState.selected, gameVersion, title: flow.project.title })}</p>
           </div> : null}

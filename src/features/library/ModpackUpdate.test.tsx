@@ -114,6 +114,38 @@ describe("modpack card", () => {
     expect(container.querySelector(".vx-card")).toBeNull();
   });
 
+  it("updates counts and download size as conflict choices change", async () => {
+    commandMock.mockResolvedValueOnce({
+      managed: true, current: { versionId: "v1", versionNumber: "1.0" }, currentMissing: false, includeOptional: false,
+      newer: [{ id: "v2", versionNumber: "2.0", datePublished: "2026-01-01T00:00:00Z" }],
+    }).mockResolvedValueOnce({
+      from: { versionId: "v1", versionNumber: "1.0" }, to: { versionId: "v2", versionNumber: "2.0" },
+      add: 1, replace: 0, remove: 0, unchanged: 4, downloadBytes: 1024,
+      conflicts: [
+        { path: "mods/a.jar", reason: "userModified", action: "replace", downloadBytes: 2048 },
+        { path: "mods/b.jar", reason: "userDeleted", action: "add", downloadBytes: 4096 },
+        { path: "mods/c.jar", reason: "userModifiedRemovedUpstream", action: "remove", downloadBytes: 0 },
+      ],
+      droppedIntents: [], kept: [], optionalRemoved: [], skipped: [], includeOptional: false, fingerprint: "f",
+    });
+    await render();
+    await act(async () => buttons().find((button) => button.textContent === "Show update plan")!.click());
+    const plan = container.querySelector("[data-update-plan]")!;
+    const toggle = async (path: string) => act(async () => plan.querySelector<HTMLInputElement>(`[data-conflict-path="${path}"]`)!.click());
+    expect(plan.textContent).toContain("Added: 1, Replaced: 0, Removed: 0, Unchanged: 4");
+    expect(plan.textContent).toContain("Download size: 1 KiB");
+    await toggle("mods/a.jar");
+    expect(plan.textContent).toContain("Added: 1, Replaced: 1, Removed: 0, Unchanged: 4");
+    expect(plan.textContent).toContain("Download size: 3 KiB");
+    await toggle("mods/b.jar");
+    await toggle("mods/c.jar");
+    expect(plan.textContent).toContain("Added: 2, Replaced: 1, Removed: 1, Unchanged: 4");
+    expect(plan.textContent).toContain("Download size: 7 KiB");
+    await toggle("mods/a.jar");
+    expect(plan.textContent).toContain("Added: 2, Replaced: 0, Removed: 1, Unchanged: 4");
+    expect(plan.textContent).toContain("Download size: 5 KiB");
+  });
+
   it.each([
     ["backup.restoreRecoveryRequired", ["backups", "recovery"]],
     ["modpack.planChanged", ["backups"]],

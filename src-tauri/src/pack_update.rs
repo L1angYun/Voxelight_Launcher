@@ -394,6 +394,8 @@ struct Prepared {
 pub struct PlanConflict {
     pub path: String,
     pub reason: planner::ConflictReason,
+    pub action: Action,
+    pub download_bytes: u64,
 }
 
 #[derive(Serialize)]
@@ -483,16 +485,15 @@ impl Prepared {
 
     fn summary(&self) -> PackUpdatePlan {
         let count = |action| self.plan.steps.iter().filter(|step| step.action == action).count();
-        let download_bytes = self
-            .plan
-            .steps
-            .iter()
-            .filter(|step| step.action != Action::Remove)
-            .filter_map(|step| match self.upstream.get(&step.path.to_lowercase()) {
-                Some((_, Provided::Download { size, .. } | Provided::Sha1Download { size, .. })) => Some(*size),
-                _ => None,
-            })
-            .sum();
+        let download_bytes = |step: &Step| {
+            if step.action == Action::Remove {
+                return 0;
+            }
+            match self.upstream.get(&step.path.to_lowercase()) {
+                Some((_, Provided::Download { size, .. } | Provided::Sha1Download { size, .. })) => *size,
+                _ => 0,
+            }
+        };
         PackUpdatePlan {
             from: PackVersionRef { version_id: self.pack.version_id.clone(), version_number: self.pack.version_number.clone() },
             to: self.to.clone(),
@@ -502,12 +503,17 @@ impl Prepared {
             unchanged: self.plan.unchanged,
             kept: self.plan.kept.clone(),
             optional_removed: self.optional_removed(),
-            conflicts: self.plan.conflicts.iter().map(|conflict| PlanConflict { path: conflict.path.clone(), reason: conflict.reason }).collect(),
+            conflicts: self.plan.conflicts.iter().map(|conflict| PlanConflict {
+                path: conflict.path.clone(),
+                reason: conflict.reason,
+                action: conflict.upstream.action,
+                download_bytes: download_bytes(&conflict.upstream),
+            }).collect(),
             dropped_intents: self.plan.dropped_intents.clone(),
             skipped: self.plan.skipped.clone(),
             dependency_change: (self.pack.dependencies != self.dependencies)
                 .then(|| DependencyChange { from: self.pack.dependencies.clone(), to: self.dependencies.clone() }),
-            download_bytes,
+            download_bytes: self.plan.steps.iter().map(download_bytes).sum(),
             include_optional: self.include_optional,
             manual: self.manual(),
             fingerprint: self.fingerprint.clone(),

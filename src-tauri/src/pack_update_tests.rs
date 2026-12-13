@@ -340,6 +340,29 @@ impl Scenario {
 }
 
 #[test]
+fn update_preview_reports_the_action_and_download_size_of_each_conflict() {
+    let scenario = Scenario::new();
+    scenario.fixture.write("mods/a.jar", MINE);
+    fs::remove_file(scenario.fixture.live.join("mods/b.jar.disabled")).unwrap();
+    scenario.fixture.write("mods/c.jar", MINE);
+    let api = RangeServer::new(scenario.replies());
+    let _api = Api::at(&api);
+    let plan = scenario.plan(&runtime(), None).unwrap();
+    assert_eq!((plan.add, plan.replace, plan.remove, plan.download_bytes), (1, 1, 0, D1.len() as u64));
+    let conflicts = serde_json::to_value(plan.conflicts).unwrap();
+    for (path, action, bytes) in [
+        ("mods/a.jar", "replace", A2.len()),
+        ("mods/b.jar", "add", B2.len()),
+        ("mods/c.jar", "remove", 0),
+        ("config/x.toml", "replace", 0),
+    ] {
+        let conflict = conflicts.as_array().unwrap().iter().find(|entry| entry["path"] == path).unwrap();
+        assert_eq!(conflict["action"], action, "{path}");
+        assert_eq!(conflict["downloadBytes"], bytes, "{path}");
+    }
+}
+
+#[test]
 fn c10_an_update_keeps_the_users_changes_and_records_the_new_baseline() {
     let scenario = Scenario::new();
     let fixture = &scenario.fixture;

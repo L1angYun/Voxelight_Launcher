@@ -463,6 +463,11 @@ fn compatible(version: &Version, minecraft: &str, loader: Option<&str>) -> bool 
         && loader.is_none_or(|loader| version.loaders.iter().any(|v| v == loader))
 }
 
+pub(crate) fn published_later(candidate: &str, installed: &str) -> bool {
+    let parse = chrono::DateTime::parse_from_rfc3339;
+    matches!((parse(candidate), parse(installed)), (Ok(new), Ok(old)) if new > old)
+}
+
 async fn project_versions(
     client: &reqwest::Client,
     project_id: &str,
@@ -852,7 +857,10 @@ pub(crate) fn detect_loader(json: &Value) -> Option<&'static str> {
 }
 
 fn file_sha512(path: &Path) -> Result<String, String> {
-    let mut file = fs::File::open(path).map_err(|_| "无法读取本地资源文件")?;
+    resource_sha512(fs::File::open(path).map_err(|_| "无法读取本地资源文件")?)
+}
+
+fn resource_sha512(mut file: fs::File) -> Result<String, String> {
     let mut hash = Sha512::new();
     let mut bytes = [0_u8; 128 * 1024];
     loop {
@@ -1559,11 +1567,11 @@ async fn resolve_plan(
         let [version] = metadata.as_slice() else {
             return Err(expected("Modrinth 项目或版本不存在"));
         };
-        return Ok(crate::resource_targets::build_pinned_plan(
+        return Ok(with_free_folder_name(state, crate::resource_targets::build_pinned_plan(
             &project.id, &project.title, &project.project_type, kind, &targets, version, &manifest,
-        ));
+        )));
     }
-    Ok(crate::resource_targets::build_plan(
+    Ok(with_free_folder_name(state, crate::resource_targets::build_plan(
         &project.id,
         &project.title,
         &project.project_type,
@@ -1571,7 +1579,21 @@ async fn resolve_plan(
         &targets,
         &metadata,
         &manifest,
-    ))
+    )))
+}
+
+/// A project title often holds a colon or is already an instance here; the
+/// name suggested from it can be used as it is.
+pub(crate) fn with_free_folder_name(
+    state: &LauncherState,
+    mut plan: crate::resource_targets::ResourceTargetPlan,
+) -> crate::resource_targets::ResourceTargetPlan {
+    let root = state.snapshot()
+        .and_then(|data| crate::processes::configured_game_root(Path::new(&data.config.game_directory)));
+    if let (Some(suggestion), Ok(root)) = (&mut plan.suggestion, root) {
+        suggestion.name = crate::commands::unique_version_folder_name(&root, &suggestion.name, "instance");
+    }
+    plan
 }
 
 #[derive(Serialize)]
@@ -1646,10 +1668,21 @@ pub(crate) fn validate_resource_request(request: &ResourceRequest) -> AppResult<
             if let Some(version) = loader_version.as_deref().filter(|version| !version.is_empty()) {
                 validate_id(version)?;
             }
-            crate::commands::validate_instance_name(name)?;
+            crate::commands::validate_version_folder_name(name)?;
         }
     }
     Ok(())
+}
+
+pub(crate) fn resource_create_folder(state: &LauncherState, name: &str, game_version: &str) -> AppResult<String> {
+    let name = crate::commands::validate_version_folder_name(name)?;
+    let config = state.snapshot()?.config;
+    let root = crate::processes::configured_game_root(Path::new(&config.game_directory))?;
+    if name.eq_ignore_ascii_case(game_version) || crate::commands::folder_name_taken(&root, &name) {
+        return Err(crate::errors::INSTANCE_FOLDER_NAME_TAKEN.into());
+    }
+    crate::commands::require_non_official_folder_name(state, &config, &name)?;
+    Ok(name)
 }
 
 pub(crate) async fn with_reserved_resource_task<T>(
@@ -1845,7 +1878,7 @@ async fn create_with_modrinth(
     let (project_id, resource_type, retry) = (request.project_id.clone(), request.resource_type.clone(), request.clone());
     with_reserved_resource_task(state, task, request, async {
         let kind = ResourceKind::parse(&resource_type)?;
-        let name = crate::commands::validate_instance_name(&name)?;
+        let name = resource_create_folder(state, &name, &game_version)?;
         let progress = ResourceProgress::new(app, &game_version);
         progress.stage(state, "resource-preflight", "检查资源及必需前置");
         let api = client(state, false)?;
@@ -2680,7 +2713,11 @@ fn local_resource_without_metadata(
     path: PathBuf,
     kind: ResourceKind,
 ) -> Result<Option<(LocalResource, fs::Metadata)>, String> {
-    let metadata = fs::symlink_metadata(&path).map_err(|_| "无法读取资源文件信息")?;
+    let metadata = match fs::symlink_metadata(&path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err("无法读取资源文件信息".into()),
+    };
     if !metadata.is_file() || linked(&metadata) {
         return Ok(None);
     }
@@ -2731,6 +2768,17 @@ pub(crate) async fn list_local_resources_for_state(
         .map_err(|_| "资源目录读取任务意外中止")?
 }
 
+fn move_toggled_resource(source: &Path, target: &Path) -> Result<(), String> {
+    crate::storage::retry_transient_io(|| crate::instances::publish_archive_file(source, target))
+        .map_err(|error| {
+            if error.kind() == std::io::ErrorKind::AlreadyExists || target.exists() {
+                same_name_error(&target.file_name().unwrap_or_default().to_string_lossy())
+            } else {
+                "切换资源状态失败，请检查文件是否被游戏占用".into()
+            }
+        })
+}
+
 pub(crate) async fn toggle_resource_for_state(
     state: &Arc<LauncherState>,
     version_id: String,
@@ -2762,10 +2810,7 @@ pub(crate) async fn toggle_resource_for_state(
         };
         validate_id(&target_name)?;
         let target = safe_join(&directory, &target_name)?;
-        if target.exists() {
-            return Err("目标文件名已存在，已保留两个文件。请先手动处理重名文件。".into());
-        }
-        fs::rename(&source, &target).map_err(|_| "切换资源状态失败，请检查文件是否被游戏占用")?;
+        move_toggled_resource(&source, &target)?;
         target
     };
     tokio::task::spawn_blocking(move || local_resource(target, kind))
@@ -2876,10 +2921,7 @@ pub async fn toggle_resource(
         };
         validate_id(&target_name)?;
         let target = safe_join(&directory, &target_name)?;
-        if target.exists() {
-            return Err("目标文件名已存在，已保留两个文件。请先手动处理重名文件。".into());
-        }
-        fs::rename(&source, &target).map_err(|_| "切换资源状态失败，请检查文件是否被游戏占用")?;
+        move_toggled_resource(&source, &target)?;
         target
     };
     // Metadata may open the archive; do that off the async worker and outside the lock.
@@ -3145,7 +3187,7 @@ mod tests {
             (modrinth, "pub async fn update_resource(", LOCK, "resource_transactions::update_one("),
             (modrinth, "pub async fn update_resource(", LOCK, "crate::curseforge::update_one("),
             (modrinth, "pub async fn rollback_resource_update(", LOCK, "resource_transactions::rollback("),
-            (modrinth, "pub async fn toggle_resource(", LOCK, "fs::rename(&source, &target)"),
+            (modrinth, "pub async fn toggle_resource(", LOCK, "move_toggled_resource(&source, &target)"),
             (modrinth, "async fn delete_local_resources_inner(", LOCK, "fs::create_dir(&stage)"),
             (modrinth, "async fn delete_local_resources_inner(", LOCK, "move_file(&paths["),
             (modrinth, "async fn delete_local_resources_inner(", LOCK, "fs::remove_file("),
@@ -3581,6 +3623,30 @@ mod tests {
     }
 
     #[test]
+    fn the_suggested_instance_name_can_be_used_as_it_is() {
+        let (root, state) = resource_fixture();
+        let versions = [pinned_fixture("one", "fixture-project", "1.21.1", "fabric", "a.jar")];
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        for (title, pinned, expected_name) in [
+            ("Chat: Heads?", false, "Chat- Heads-"),
+            ("Fabric-Test", false, "Fabric-Test-2"),
+            ("Fabric-Test", true, "Fabric-Test-2"),
+        ] {
+            let project = serde_json::from_value(serde_json::json!({
+                "id":"fixture-project", "title":title, "project_type":"mod"
+            })).unwrap();
+            let name = rt.block_on(resolve_plan(
+                &state, &project, &versions, ResourceKind::Mod, pinned,
+                std::future::ready(Ok(serde_json::json!({"versions": [{"id": "1.21.1", "type":"release"}]}))),
+            )).unwrap().suggestion.unwrap().name;
+            assert_eq!(name, expected_name);
+            assert_eq!(resource_create_folder(&state, &name, "1.21.1").unwrap(), name);
+        }
+        drop(state);
+        cleanup_fixture(root);
+    }
+
+    #[test]
     fn u1264_pinned_install_uses_the_same_reserved_h06_and_journal_boundaries() {
         let (_, body) = include_str!("resources.rs").split_once("async fn install_modrinth(").unwrap();
         let (body, _) = body.split_once("\n}").unwrap();
@@ -3669,6 +3735,50 @@ mod tests {
                 && root.file_name().unwrap().to_string_lossy().len() == 36
         );
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn resource_list_skips_a_vanished_entry() {
+        let (root, state) = resource_fixture();
+        let path = root.join("temporary.jar");
+        fs::write(&path, b"temporary").unwrap();
+        fs::remove_file(&path).unwrap();
+        let row = local_resource(path, ResourceKind::Mod);
+        drop(state);
+        cleanup_fixture(root);
+        assert!(row.unwrap().is_none());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn toggle_preserves_a_destination_created_while_the_source_is_locked() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let (root, state) = resource_fixture();
+        let directory = mods(&state);
+        fs::create_dir_all(&directory).unwrap();
+        let source = directory.join("a.jar.disabled");
+        let target = directory.join("a.jar");
+        fs::write(&source, b"disabled").unwrap();
+        let lock = fs::OpenOptions::new().read(true).share_mode(1).open(&source).unwrap();
+        let runtime = c8_runtime();
+        let appeared = target.clone();
+        let writer = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(10));
+            fs::write(appeared, b"external").unwrap();
+            drop(lock);
+        });
+        let result = runtime.block_on(toggle_resource_for_state(
+            &state, "fabric-test".into(), None, "mod".into(), "a.jar.disabled".into(),
+        ));
+        writer.join().unwrap();
+        let files = (fs::read(&source), fs::read(&target));
+        drop(state);
+        cleanup_fixture(root);
+        assert_eq!(files.0.unwrap(), b"disabled");
+        assert_eq!(files.1.unwrap(), b"external");
+        let error = expected(result.err().unwrap());
+        assert_eq!(error.code, "resource.sameName");
+        assert_eq!(error.params["file"], "a.jar");
     }
 
     #[test]
@@ -4740,6 +4850,66 @@ mod tests {
     }
 
     #[test]
+    fn automatic_updates_require_a_later_publication_instant() {
+        let (root, state) = resource_fixture();
+        let directory = mods(&state);
+        fs::create_dir_all(&directory).unwrap();
+        fs::write(directory.join("beta.jar"), b"beta").unwrap();
+        let hash = format!("{:x}", Sha512::digest(b"beta"));
+        let cdn = RangeServer::new(vec![]);
+        let mut current = modrinth_version("beta", 12, &cdn, b"beta");
+        current["version_type"] = "beta".into();
+        let mut release = modrinth_version("release", 10, &cdn, b"release");
+        let runtime = c8_runtime();
+        let mut offers = Vec::new();
+        for date in [
+            "2026-01-10T00:00:00Z", "2026-01-12T02:00:00+02:00",
+            "2026-01-12T01:00:00+02:00", "unknown", "2026-01-12T00:00:00.001Z",
+        ] {
+            release["date_published"] = date.into();
+            let api = RangeServer::new(vec![
+                json(serde_json::json!({ &hash: current })),
+                json(serde_json::json!([current, release])),
+            ]);
+            let _endpoints = Endpoints::set(&state, &api, &cdn);
+            let (rows, identified) = runtime.block_on(resource_transactions::updates(
+                &state, &directory, "1.21.1", Some("fabric"), ResourceKind::Mod,
+            )).unwrap();
+            assert!(identified.contains("beta.jar"));
+            offers.push(rows.len());
+        }
+        drop(state);
+        cleanup_fixture(root);
+        assert_eq!(offers, [0, 0, 0, 0, 1]);
+    }
+
+    #[test]
+    fn applying_an_update_rechecks_the_installed_publication_time() {
+        let (root, state) = resource_fixture();
+        let directory = mods(&state);
+        fs::create_dir_all(&directory).unwrap();
+        fs::write(directory.join("beta.jar"), b"beta").unwrap();
+        let cdn = RangeServer::new(vec![Scripted::ok(b"older", "\"o\"")]);
+        let local = json(serde_json::json!({
+            format!("{:x}", Sha512::digest(b"beta")): modrinth_version("beta", 12, &cdn, b"beta")
+        }));
+        let api = RangeServer::new(vec![
+            local.clone(), json(modrinth_version("release", 10, &cdn, b"older")), local,
+        ]);
+        let _endpoints = Endpoints::set(&state, &api, &cdn);
+        let result = c8_runtime().block_on(resource_transactions::update_one(
+            &state, &directory, "1.21.1", Some("fabric"), ResourceKind::Mod, "beta.jar", "release",
+        ));
+        let retained = fs::read(directory.join("beta.jar"));
+        drop(state);
+        cleanup_fixture(root);
+        let error = result.err().expect("an older release replaced the installed build");
+        assert_eq!(expected(error).code, "resource.notNewer");
+        assert_eq!(cdn.count(), 0);
+        assert_eq!(retained.unwrap(), b"beta");
+    }
+
+    #[test]
     fn modrinth_refuses_unrelated_files_at_download_and_disabled_names() {
         for (enabled, occupied) in [(true, "new.jar"), (false, "new.jar"), (false, "new.jar.disabled")] {
             let (root, state) = resource_fixture();
@@ -4969,6 +5139,33 @@ mod tests {
                 name: "Fixture".into(), file_id, resource_version_id: pin.map(str::to_owned),
             },
         }
+    }
+
+    #[test]
+    fn resource_create_validates_the_real_folder_before_reservation() {
+        for name in ["Pack: Lite".into(), "a".repeat(65), "Pack;Old".into()] {
+            let mut request = create_request(ResourceSource::Modrinth, "mod", None, None);
+            let ReservedTarget::Create { name: value, .. } = &mut request.target else { unreachable!() };
+            *value = name.clone();
+            assert_eq!(validate_resource_request(&request).unwrap_err().code,
+                crate::errors::INSTANCE_FOLDER_NAME_INVALID, "{name}");
+        }
+    }
+
+    #[test]
+    fn resource_create_refuses_an_occupied_folder_before_lookup() {
+        let (root, state) = resource_fixture();
+        let api = RangeServer::new(vec![Scripted::status(400)]);
+        let _endpoints = Endpoints::set(&state, &api, &api);
+        let mut request = create_request(ResourceSource::Modrinth, "mod", None, None);
+        let ReservedTarget::Create { name, .. } = &mut request.target else { unreachable!() };
+        *name = "Fabric-Test".into();
+        let task = state.control.reserve_resource(request.clone()).unwrap();
+        let error = run(&state, &task, request).err().unwrap();
+        drop(state);
+        cleanup_fixture(root);
+        assert_eq!(error.code, crate::errors::INSTANCE_FOLDER_NAME_TAKEN);
+        assert_eq!(api.count(), 0);
     }
 
     fn save_curseforge_key(state: &LauncherState) -> String {
@@ -6430,6 +6627,71 @@ mod tests {
             drop(state);
             cleanup_fixture(root);
         }
+    }
+
+    #[test]
+    fn curseforge_update_cannot_use_a_higher_id_as_a_later_time() {
+        let (root, state) = resource_fixture();
+        save_curseforge_key(&state);
+        let directory = mods(&state);
+        fs::create_dir_all(&directory).unwrap();
+        fs::write(directory.join("a.jar"), b"old").unwrap();
+        let cdn = RangeServer::new(vec![Scripted::ok(b"new", "\"n\"")]);
+        let current = c8_fingerprint_of(curseforge_file(4000, "a.jar", 10, &cdn, b"old"), b"old");
+        let mut candidate = curseforge_file(4001, "b.jar", 10, &cdn, b"new");
+        candidate["releaseType"] = 1.into();
+        let api = RangeServer::new(vec![
+            c8_fingerprint_answer(current), c8_project_list(),
+            json(serde_json::json!({"data": [candidate]})), curseforge_project(),
+            json(serde_json::json!({"data": candidate})),
+        ]);
+        let _endpoints = Endpoints::set(&state, &api, &cdn);
+        let runtime = c8_runtime();
+        let (rows, _) = runtime.block_on(crate::curseforge::curseforge_updates(
+            &state, &directory, "1.21.1", Some("fabric"), ResourceKind::Mod, "mod", &HashSet::new(),
+        )).unwrap();
+        let applied = runtime.block_on(crate::curseforge::update_one(
+            &state, &directory, "1.21.1", Some("fabric"), Some("fabric"), ResourceKind::Mod, "mod", "a.jar", 4001,
+        ));
+        drop(state);
+        cleanup_fixture(root);
+        assert_eq!((rows.len(), applied.is_ok(), cdn.count()), (0, false, 0));
+    }
+
+    #[test]
+    fn curseforge_update_rechecks_the_identified_bytes_in_the_stage() {
+        let (root, state) = resource_fixture();
+        save_curseforge_key(&state);
+        let directory = mods(&state);
+        fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("a.jar");
+        fs::write(&path, b"old").unwrap();
+        let cdn = RangeServer::new(vec![Scripted::ok(b"new", "\"n\"")]);
+        let current = c8_fingerprint_of(curseforge_file(4000, "a.jar", 10, &cdn, b"old"), b"old");
+        let candidate = curseforge_file(4001, "b.jar", 11, &cdn, b"new");
+        let api = RangeServer::new(vec![
+            c8_fingerprint_answer(current), curseforge_project(),
+            json(serde_json::json!({"data": candidate})),
+        ]);
+        let _endpoints = Endpoints::set(&state, &api, &cdn);
+        let applied = c8_runtime().block_on(async {
+            let mut update = std::pin::pin!(crate::curseforge::update_one(
+                &state, &directory, "1.21.1", Some("fabric"), Some("fabric"), ResourceKind::Mod, "mod", "a.jar", 4001,
+            ));
+            while api.count() == 0 {
+                assert!(futures_util::poll!(&mut update).is_pending());
+                tokio::task::yield_now().await;
+            }
+            fs::write(&path, b"own").unwrap();
+            update.await
+        });
+        let retained = fs::read(&path);
+        drop(state);
+        cleanup_fixture(root);
+        let error = applied.err().expect("an unrelated replacement was displaced");
+        assert_eq!(error.code, "resource.planChanged");
+        assert_eq!(cdn.count(), 0);
+        assert_eq!(retained.unwrap(), b"own");
     }
 
     #[test]
@@ -9132,7 +9394,7 @@ mod c9_wiring {
         assert!(!modrinth.contains("part.publish(&"), "a Modrinth file never replaces what is in the stage");
         assert!(modrinth.contains("download_resumable(state,file,&url,directory,&expected,parts,key,&client,progress)"));
         assert!(body(&resources, "async fn download_resumable(").contains("crate::parts::publish_new_off_task("));
-        let install = body(&transactions, "pub(super) async fn install(");
+        let install = body(&transactions, "async fn install_from_scan(");
         assert!(install.contains("resource_parts(state,directory)"), "the parts folder is found from the live folder, not next/");
         let download = body(&curseforge, "async fn download(");
         assert!(download.contains("if!download_part(state,&client,&url,file,&expected,reuse,&temporary,progress).await?{"));
@@ -9226,7 +9488,7 @@ mod c8_wiring {
         assert!(commit_compact.contains("resource_transactions::install_entries(state,directory,name,InstallSource::Curseforge,root_destination,projects,entries,kind,Some(progress),reuse,fetch,)"));
         let update = body(&curseforge, "pub(crate) async fn update_one(");
         assert!(update.find("identify(&client, &key, &locals)").unwrap() < update.find("get_pinned_file(").unwrap());
-        assert!(update.trim_end().ends_with("Ok(replace_with_file(state, directory, kind, &project, &file, Some(file_name), enabled).await?)"));
+        assert!(update.trim_end().ends_with("Ok(replace_with_file(state, directory, kind, &project, &file, local, enabled).await?)"));
         let replace = body(&curseforge, "async fn replace_with_file(");
         assert!(replace.find("require_no_pending(directory)").unwrap() < replace.find("stage_commit(").unwrap());
         assert!(replace.contains("download(state, project, file, &next, kind, duplicates, reuse, None)"), "writes only into the staged copy");

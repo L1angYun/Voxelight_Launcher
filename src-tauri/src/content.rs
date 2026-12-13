@@ -646,7 +646,7 @@ async fn list_worlds_inner(
     list_worlds_for_state(&state, version_id, instance_id).await
 }
 
-fn copy_content(state: &LauncherState, mut input: impl Read, mut output: impl Write) -> Result<u64, String> {
+pub(crate) fn copy_content(state: &LauncherState, mut input: impl Read, mut output: impl Write) -> Result<u64, String> {
     let mut buffer = [0; 128 * 1024];
     let mut copied = 0;
     loop {

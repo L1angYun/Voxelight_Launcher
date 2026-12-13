@@ -28,7 +28,7 @@ use crate::{
     instances::{self, checked_absolute, StagingDirectory},
     models::{Config, Instance},
     path_grants::{PathGrants, PathUse},
-    storage::safe_join,
+    storage::{retry_transient_io, safe_join},
 };
 
 const MIB: u64 = 1024 * 1024;
@@ -168,6 +168,18 @@ fn unavailable(detail: impl std::fmt::Display) -> String {
     source_error(SOURCE_UNAVAILABLE_PREFIX, detail)
 }
 
+fn unavailable_at(path: &Path, error: impl std::fmt::Display) -> String {
+    unavailable(format!("{}：{error}", path.display()))
+}
+
+fn source_metadata(path: &Path) -> Result<Option<fs::Metadata>, String> {
+    match retry_transient_io(|| fs::symlink_metadata(path)) {
+        Ok(metadata) => Ok(Some(metadata)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(unavailable_at(path, error)),
+    }
+}
+
 /// `checked_absolute` also refuses junctions in ancestors. A source the user
 /// explicitly picked may live behind one, so resolve the root first exactly as
 /// configured game folders are resolved, then only inspect its children.
@@ -235,7 +247,7 @@ fn open_regular(path: &Path) -> Result<fs::File, String> {
     if is_link_like(&fs::symlink_metadata(path).map_err(unavailable)?) {
         return Err(SOURCE_LINKS.into());
     }
-    let file = options.open(path).map_err(unavailable)?;
+    let file = retry_transient_io(|| options.open(path)).map_err(|error| unavailable_at(path, error))?;
     opened_handle_is_regular(&opened_handle_metadata(&file)?)?;
     Ok(file)
 }
@@ -687,14 +699,15 @@ pub(crate) fn scan_launcher_sources(
 fn prism_data_root(root: &Path) -> Result<PathBuf, String> {
     for name in [".minecraft", "minecraft"] {
         let candidate = root.join(name);
-        let Ok(metadata) = fs::symlink_metadata(&candidate) else {
+        let Some(metadata) = source_metadata(&candidate)? else {
             continue;
         };
         if is_link_like(&metadata) {
             return Err(SOURCE_LINKS.into());
         }
         if metadata.is_dir() {
-            return crate::processes::configured_game_root(&candidate).map_err(|error| unavailable(error));
+            return crate::processes::configured_game_root(&candidate)
+                .map_err(|error| unavailable_at(&candidate, error));
         }
     }
     Ok(root.to_owned())
@@ -1395,7 +1408,7 @@ fn inventory_source(
     state: Option<&crate::storage::LauncherState>,
 ) -> Result<SourceInventory, String> {
     checked_absolute(root).map_err(|_| SOURCE_LINKS.to_owned())?;
-    if !root.is_dir() {
+    if source_metadata(root)?.is_none_or(|metadata| !metadata.is_dir()) {
         return Err(SOURCE_NOT_FOUND.into());
     }
     let mut files = Vec::new();
@@ -1438,14 +1451,16 @@ fn inventory_source(
         if depth > MAX_IMPORT_DEPTH {
             return Err(SOURCE_TOO_MANY.into());
         }
-        let entries = fs::read_dir(directory).map_err(|error| unavailable(error))?;
+        let entries = retry_transient_io(|| fs::read_dir(directory))
+            .map_err(|error| unavailable_at(directory, error))?;
         for entry in entries {
             if let Some(state) = state {
                 instances::sync_checkpoint(state)?;
             }
-            let entry = entry.map_err(|error| unavailable(error))?;
+            let entry = entry.map_err(|error| unavailable_at(directory, error))?;
             let path = entry.path();
-            let metadata = fs::symlink_metadata(&path).map_err(|error| unavailable(error))?;
+            let metadata = retry_transient_io(|| fs::symlink_metadata(&path))
+                .map_err(|error| unavailable_at(&path, error))?;
             if is_link_like(&metadata) {
                 // Never follow a link out of the source instance.
                 skipped.links = true;
@@ -1476,7 +1491,7 @@ fn inventory_source(
     }
     for name in COPY_DIRECTORIES {
         let path = root.join(name);
-        let Ok(metadata) = fs::symlink_metadata(&path) else {
+        let Some(metadata) = source_metadata(&path)? else {
             continue;
         };
         if is_link_like(&metadata) {
@@ -1489,7 +1504,7 @@ fn inventory_source(
     }
     for name in COPY_FILES {
         let path = root.join(name);
-        let Ok(metadata) = fs::symlink_metadata(&path) else {
+        let Some(metadata) = source_metadata(&path)? else {
             continue;
         };
         if is_link_like(&metadata) || !metadata.is_file() {
@@ -1802,6 +1817,7 @@ pub(crate) async fn import_launcher_source_inner(
     )?;
     instances::verify_staged_files(owned_stage.path(), &inventory.files)?;
     instances::require_staged_file(owned_stage.path(), &format!("{folder}.json"))?;
+    crate::commands::prepare_isolated_folders(owned_stage.path())?;
     state.control.checkpoint().await?;
     if let Err((kept, error)) = publish_import_stage(&mut owned_stage, &final_dir) {
         return Err(format!(
@@ -2724,6 +2740,93 @@ mod tests {
         fs::create_dir_all(root.join(SOURCE_STATE_FILE)).unwrap();
         assert!(dismiss_suggestion(&root, "C:/test/source").is_err());
         assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
+        cleanup(&root);
+    }
+
+    #[test]
+    fn sparse_import_is_isolated_even_without_a_registration() {
+        let root = test_root();
+        let state = game_state(&root);
+        let game = root.join("game");
+        let source = prism_instance(&root, false);
+        let data = source.join(".minecraft");
+        write(&game.join("saves/shared/level.dat"), b"shared");
+        write(&data.join("servers.dat"), b"servers");
+        fs::create_dir_all(data.join("mods")).unwrap();
+        fs::create_dir_all(data.join("saves")).unwrap();
+        install_fabric(&game);
+        let result = block_on(import_launcher_source_inner(
+            None, &state, &source, None, None, None, None,
+        )).unwrap();
+        let id = &result.instance.version_id;
+        let (isolated, directory) = instances::decide_version_isolation(&game, id, false).unwrap();
+        assert!(isolated);
+        assert!(directory.join("mods").is_dir() && directory.join("saves").is_dir());
+        assert_eq!(fs::read(directory.join("servers.dat")).unwrap(), b"servers");
+        cleanup(&root);
+    }
+
+    #[test]
+    fn failed_data_folder_probe_does_not_fall_back_to_the_instance_root() {
+        let root = test_root();
+        assert_eq!(prism_data_root(&root).unwrap(), root);
+        let error = prism_data_root(&root.join("invalid\0path")).unwrap_err();
+        assert!(error.starts_with(SOURCE_UNAVAILABLE_PREFIX) && error.contains(".minecraft"), "{error}");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn locked_source_file_stops_import_with_its_path_before_install() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let root = test_root();
+        let state = game_state(&root);
+        let source = prism_instance(&root, true);
+        let path = source.join(".minecraft/servers.dat");
+        let locked = fs::OpenOptions::new().read(true).share_mode(0).open(&path).unwrap();
+        crate::modpacks::set_import_install(|_| panic!("an unreadable source reached installation"));
+        let error = block_on(import_launcher_source_inner(
+            None, &state, &source, None, None, None, None,
+        )).unwrap_err();
+        assert!(error.starts_with(SOURCE_UNAVAILABLE_PREFIX) && error.contains("servers.dat"), "{error}");
+        drop(locked);
+        cleanup(&root);
+    }
+
+    #[test]
+    fn imported_name_keeps_semicolons_only_in_the_display_name() {
+        let root = test_root();
+        let state = game_state(&root);
+        let source = prism_instance(&root, false);
+        let game = root.join("game");
+        fs::create_dir_all(game.join("versions/Pack-Old")).unwrap();
+        install_fabric(&game);
+        let result = block_on(import_launcher_source_inner(
+            None, &state, &source, Some("Pack;Old".into()), None, None, None,
+        )).unwrap();
+        assert_eq!(result.instance.name, "Pack;Old");
+        assert_eq!(result.instance.version_id, "Pack-Old-2");
+        cleanup(&root);
+    }
+
+    #[test]
+    fn repeated_import_of_a_long_name_leaves_room_for_the_profile_and_suffix() {
+        let root = test_root();
+        let state = game_state(&root);
+        let source = prism_instance(&root, false);
+        let game = root.join("game");
+        let name = "材".repeat(52);
+        for suffix in ["", "-2"] {
+            install_fabric(&game);
+            let result = block_on(import_launcher_source_inner(
+                None, &state, &source, Some(name.clone()), None, None, None,
+            )).unwrap();
+            assert_eq!(result.instance.name, name);
+            let id = result.instance.version_id;
+            assert!(id.starts_with('材') && id.ends_with(suffix), "{id}");
+            let profile = format!("{id}.json");
+            assert!(profile.len() <= 160 && game.join("versions").join(id).join(profile).is_file());
+        }
         cleanup(&root);
     }
 

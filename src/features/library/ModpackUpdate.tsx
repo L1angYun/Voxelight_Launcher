@@ -44,7 +44,7 @@ export function ModpackUpdate({
   const [error, setError] = useState("");
   const [selectedVersionId, setSelectedVersionId] = useState("");
   const [includeOptional, setIncludeOptional] = useState(false);
-  const [plan, setPlan] = useState<PackUpdatePlan | null>(null);
+  const [basePlan, setPlan] = useState<PackUpdatePlan | null>(null);
   const [choices, setChoices] = useState<Record<string, boolean>>({});
   const [regenerated, setRegenerated] = useState(false);
   const [appliedVersion, setAppliedVersion] = useState("");
@@ -111,6 +111,14 @@ export function ModpackUpdate({
     }
   };
 
+  const plan = basePlan && { ...basePlan };
+  if (plan) {
+    for (const conflict of plan.conflicts) {
+      if (choices[conflict.path] !== true) continue;
+      plan[conflict.action] += 1;
+      plan.downloadBytes += conflict.downloadBytes;
+    }
+  }
   const manual = plan?.manual ?? [];
   const manualBlocksApply = manual.some((entry) => entry.conflict === false
     || (entry.conflict && choices[entry.path] === true));

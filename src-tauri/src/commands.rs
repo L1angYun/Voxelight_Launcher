@@ -823,11 +823,13 @@ pub(crate) fn validate_instance_name(name: &str) -> Result<String, String> {
     Ok(name)
 }
 
-/// A version folder name is also a Windows directory name. Reserved device
-/// names, separators, trailing dots/spaces and over-long names are refused.
+const MAX_FOLDER_CHARS: usize = 64;
+const MAX_FOLDER_BYTES: usize = crate::storage::MAX_ID_BYTES - ".json".len();
+
+/// The folder name must also fit the matching profile filename.
 pub(crate) fn validate_version_folder_name(name: &str) -> Result<String, String> {
     let name = name.trim();
-    if name.is_empty() || name.contains(';') || name.chars().count() > 64 {
+    if name.contains(';') || name.len() > MAX_FOLDER_BYTES || name.chars().count() > MAX_FOLDER_CHARS {
         return Err(crate::errors::INSTANCE_FOLDER_NAME_INVALID.into());
     }
     validate_id(name).map_err(|_| crate::errors::INSTANCE_FOLDER_NAME_INVALID.to_owned())?;
@@ -896,16 +898,7 @@ pub(crate) fn default_instance_name(
     } else {
         format!("{game_version}-{label}")
     };
-    if !folder_name_taken(root, &base) {
-        return base;
-    }
-    for suffix in 2..=999 {
-        let candidate = format!("{base}-{suffix}");
-        if !folder_name_taken(root, &candidate) {
-            return candidate;
-        }
-    }
-    format!("{base}-{}", uuid::Uuid::new_v4())
+    unique_version_folder_name(root, &base, "instance")
 }
 
 /// The profile value for a standard instance folder: a child of the official
@@ -1217,7 +1210,7 @@ fn write_version_folder_profile_at(
 
 fn replace_profile_bytes(directory: &Path, folder: &str, bytes: &[u8]) -> Result<(), String> {
     let path = safe_join(directory, &format!("{folder}.json"))?;
-    let temporary = safe_join(directory, &format!(".{folder}.json-{}.tmp", uuid::Uuid::new_v4()))?;
+    let temporary = safe_join(directory, &format!(".profile-{}.tmp", uuid::Uuid::new_v4()))?;
     std::fs::write(&temporary, bytes).map_err(|error| format!("无法写入实例版本配置：{error}"))?;
     if let Err(error) = std::fs::rename(&temporary, &path) {
         let _ = std::fs::remove_file(&temporary);
@@ -1228,37 +1221,35 @@ fn replace_profile_bytes(directory: &Path, folder: &str, bytes: &[u8]) -> Result
 
 /// Turn a pack or instance display name into a safe, unique version folder name.
 pub(crate) fn unique_version_folder_name(root: &Path, desired: &str, fallback: &str) -> String {
-    let mut cleaned: String = desired
-        .trim()
-        .chars()
-        .map(|character| {
-            if character.is_control() || "<>:\"/\\|?*".contains(character) {
-                '-'
-            } else {
-                character
+    let mut cleaned = [desired, fallback].into_iter().find_map(|name| {
+        let mut stem = String::new();
+        for mut character in name.trim().chars().take(MAX_FOLDER_CHARS) {
+            if character.is_control() || "<>:\"/\\|?*;".contains(character) {
+                character = '-';
             }
-        })
-        .take(56)
-        .collect();
-    while cleaned.ends_with(['.', ' ']) {
-        cleaned.pop();
-    }
-    if cleaned.is_empty() || validate_id(&cleaned).is_err() {
-        cleaned = fallback.trim().to_owned();
-    }
-    if cleaned.is_empty() {
-        cleaned = "instance".into();
-    }
+            if stem.len() + character.len_utf8() > MAX_FOLDER_BYTES {
+                break;
+            }
+            stem.push(character);
+        }
+        validate_version_folder_name(stem.trim_end_matches(['.', ' '])).ok()
+    }).unwrap_or_else(|| "instance".into());
     if !folder_name_taken(root, &cleaned) {
         return cleaned;
     }
     for suffix in 2..=999 {
-        let candidate = format!("{cleaned}-{suffix}");
+        let suffix = format!("-{suffix}");
+        while cleaned.len() + suffix.len() > MAX_FOLDER_BYTES
+            || cleaned.chars().count() + suffix.len() > MAX_FOLDER_CHARS
+        {
+            cleaned.pop();
+        }
+        let candidate = format!("{cleaned}{suffix}");
         if !folder_name_taken(root, &candidate) {
             return candidate;
         }
     }
-    format!("{cleaned}-{}", uuid::Uuid::new_v4())
+    uuid::Uuid::new_v4().to_string()
 }
 
 #[tauri::command]
@@ -1763,6 +1754,15 @@ struct CopiedVersionFolder {
     profile: Vec<u8>,
 }
 
+// A scan can discover the published folder before its registration is saved.
+pub(crate) fn prepare_isolated_folders(directory: &Path) -> Result<(), String> {
+    for name in ["saves", "mods"] {
+        std::fs::create_dir_all(safe_join(directory, name)?)
+            .map_err(|error| format!("无法创建实例目录 {name}：{error}"))?;
+    }
+    Ok(())
+}
+
 /// Copy `versions/<source.version_id>/` into a staging folder, rewrite its
 /// profile so the copy keeps the real Minecraft version, then publish it at
 /// `versions/<name>/`.
@@ -1864,12 +1864,7 @@ fn copy_version_folder(
         }
     }
     crate::instances::verify_staged_files(staging.path(), &expected)?;
-    // The copy is always an isolated instance, even when the source shared the
-    // root: give it the empty folders isolation expects.
-    std::fs::create_dir_all(staging.path().join("saves"))
-        .map_err(|error| format!("无法创建复制实例的存档目录：{error}"))?;
-    std::fs::create_dir_all(staging.path().join("mods"))
-        .map_err(|error| format!("无法创建复制实例的模组目录：{error}"))?;
+    prepare_isolated_folders(staging.path())?;
     let destination = safe_join(root, &format!("versions/{name}"))?;
     if destination.exists() {
         return Err("实例文件夹名已存在，请换一个名称".into());
@@ -4561,6 +4556,40 @@ mod scoped_settings_save_tests {
         }
         assert!(!file.exists());
         assert_eq!(state.snapshot().unwrap().config.theme, "system");
+    }
+
+    #[test]
+    fn generated_folder_fallbacks_also_obey_typed_name_rules() {
+        let (_holder, root, _) = version_fixture();
+        for name in [
+            unique_version_folder_name(&root, "con", "Pack;Old"),
+            default_instance_name(&root, "Pack;Old", "vanilla"),
+        ] {
+            assert!(validate_version_folder_name(&name).is_ok(), "{name}");
+        }
+        for stem in [format!("{}ab", "材".repeat(51)), "a".repeat(64)] {
+            fs::create_dir_all(root.join("versions").join(&stem)).unwrap();
+            let name = unique_version_folder_name(&root, &stem, "unused");
+            assert!(name.ends_with("-2") && validate_version_folder_name(&name).is_ok(), "{name}");
+        }
+    }
+
+    #[test]
+    fn folder_name_validation_includes_the_profile_extension() {
+        assert!(validate_version_folder_name(&"材".repeat(52)).is_err());
+        assert!(validate_version_folder_name(&format!("{}-2", "材".repeat(51))).is_ok());
+    }
+
+    #[test]
+    fn profile_replacement_accepts_a_full_length_utf8_name() {
+        let (_holder, root, _) = version_fixture();
+        let folder = format!("{}-2", "材".repeat(51));
+        let directory = root.join("versions").join(&folder);
+        fs::create_dir_all(&directory).unwrap();
+        let profile = directory.join(format!("{folder}.json"));
+        fs::write(&profile, b"old").unwrap();
+        replace_profile_bytes(&directory, &folder, b"new").unwrap();
+        assert_eq!(fs::read(profile).unwrap(), b"new");
     }
 
     #[test]

@@ -56,12 +56,12 @@ const file = (name: string, kind: "mod" | "resourcepack" | "shader", enabled = t
   } : undefined,
 });
 
-async function render(language: "en-US" | "zh-CN" = "en-US", instanceId = "fixture") {
+async function render(language: "en-US" | "zh-CN" = "en-US", instanceId = "fixture", loader = "fabric") {
   const i18n = createLauncherI18n(language, language);
   await i18n.initPromise;
   await act(async () => {
     root.render(createElement(I18nextProvider, { i18n },
-      createElement(InstanceContent, { versionId: "1.21.1", instanceId, loader: "fabric" })));
+      createElement(InstanceContent, { versionId: "1.21.1", instanceId, loader })));
     await Promise.resolve();
     await Promise.resolve();
     await Promise.resolve();
@@ -224,6 +224,25 @@ describe("instance content workspace", () => {
     const updateAll = buttons().find((button) => button.textContent?.startsWith("Update all"))!;
     expect(updateAll.disabled).toBe(false);
     expect(updateAll.textContent).toBe("Update all (1)");
+  });
+
+  it("checks packs and shaders on a vanilla instance without requiring a mod loader", async () => {
+    files.mod = [];
+    files.shader = [file("Light", "shader")];
+    commandMock.mockImplementation(async (name, args) => {
+      const kind = String(args?.resourceType);
+      if (name === "list_local_resources") return files[kind];
+      if (name !== "check_resource_updates") return null;
+      if (kind === "mod") throw { code: "resource.loaderRequired" };
+      return {
+        updates: [{ fileName: kind + ".zip", name: kind, currentVersion: "1", newVersion: "2",
+          projectId: kind, newVersionId: "next", enabled: true, source: "modrinth" }],
+        curseforgeSkipped: false,
+      };
+    });
+    await render("en-US", "fixture", "vanilla");
+    await choose("Check updates");
+    expect(buttons().find((button) => button.textContent?.startsWith("Update all"))?.textContent).toBe("Update all (2)");
   });
 
   async function openMenu() {

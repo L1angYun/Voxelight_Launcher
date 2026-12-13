@@ -42,6 +42,9 @@ pub(crate) const RESOURCE_RECOVERY_CONFLICT: &str = "resource.recoveryConflict";
 pub(crate) const RESOURCE_RECOVERY_INCOMPLETE: &str = "resource.recoveryIncomplete";
 pub(crate) const RESOURCE_RECOVERY_NOT_NEEDED: &str = "resource.recoveryNotNeeded";
 pub(crate) const RESOURCE_RECOVERY_REQUIRED: &str = "存在未完成的资源事务，请先在更新历史中恢复。";
+pub(crate) const RESOURCE_HISTORY_UNREADABLE_PREFIX: &str = "无法读取资源事务记录：";
+pub(crate) const RESOURCE_PLAN_CHANGED: &str = "待更新资源已改变，请重新检查更新";
+pub(crate) const RESOURCE_NOT_NEWER: &str = "无法确认所选文件的发布时间晚于当前文件，更新不会降级";
 /// Followed by the human-readable name of the enabled incompatible project.
 pub(crate) const RESOURCE_DEPENDENCY_INCOMPATIBLE_PREFIX: &str = "已启用不兼容的项目：";
 /// Followed by the reason (too many projects or too deep).
@@ -141,6 +144,7 @@ pub(crate) const RETRY_OTHER_FOLDER_PREFIX: &str = "download.retryOtherFolder:";
 pub(crate) const INSTANCE_FOLDER_UNSAFE: &str = "instance.folderUnsafe";
 pub(crate) const INSTANCE_FOLDER_NAME_INVALID: &str = "instance.folderNameInvalid";
 pub(crate) const INSTANCE_FOLDER_NAME_TAKEN: &str = "instance.folderNameTaken";
+pub(crate) const SHARED_EXPORT_SIZE_PREFIX: &str = "instance.exportSizeLimit:";
 pub(crate) const INSTANCE_CREATE_UNSUPPORTED_LOADER: &str = "instance.createUnsupportedLoader";
 pub(crate) const INSTANCE_CONVERT_UNSUPPORTED: &str = "instance.convertUnsupported";
 pub(crate) const INSTANCE_CONVERT_NOT_NEEDED: &str = "instance.convertNotNeeded";
@@ -222,6 +226,14 @@ pub fn expected(detail: impl Into<String>) -> AppError {
             | crate::adopt::SOURCE_TOO_MANY
     ) {
         return AppError::new(detail);
+    }
+    if let Some((size, limit)) = detail.strip_prefix(SHARED_EXPORT_SIZE_PREFIX).and_then(|s| s.split_once('\t')) {
+        let limit = megabytes(limit);
+        let label = if limit >= 1024 { format!("{} GiB", limit / 1024) } else { format!("{limit} MiB") };
+        return AppError::new("instance.exportSizeLimit")
+            .with_param("size", megabytes(size))
+            .with_param("limit", label)
+            .with_detail(detail);
     }
     if let Some(rest) = detail.strip_prefix(crate::adopt::SOURCE_NO_SPACE_PREFIX) {
         let (needed, available) = rest.split_once('\t').unwrap_or((rest, "0"));
@@ -437,6 +449,11 @@ pub fn expected(detail: impl Into<String>) -> AppError {
             return AppError::new(code).with_param("file", file).with_detail(detail);
         }
     }
+    if let Some(path) = detail.strip_prefix(RESOURCE_HISTORY_UNREADABLE_PREFIX) {
+        return AppError::new("resource.historyUnreadable")
+            .with_param("path", path)
+            .with_detail(detail);
+    }
     if let Some(file) = RESOURCE_SAME_NAME
         .iter()
         .find_map(|(prefix, suffix)| detail.strip_prefix(prefix)?.strip_suffix(suffix))
@@ -517,6 +534,8 @@ pub fn expected(detail: impl Into<String>) -> AppError {
             crate::modpacks::pack_update::SHARED_ROOT => "modpack.sharedRoot",
             crate::modpacks::PLATFORM_UNREACHABLE | crate::modpacks::PLATFORM_INTERRUPTED => "modpack.platformUnavailable",
             RESOURCE_RECOVERY_REQUIRED => "resource.recoveryRequired",
+            RESOURCE_PLAN_CHANGED => "resource.planChanged",
+            RESOURCE_NOT_NEWER => "resource.notNewer",
             RESTORE_PENDING => "instance.restorePending",
             CONVERSION_PENDING => "instance.conversionPending",
             INSTALL_GAME_RUNNING => "install.gameRunning",
