@@ -11,8 +11,8 @@ export const PANEL_MATERIAL: "solid" | "frosted" = "frosted";
 // Open questions from the rc.2 visual review, built for an A/B. The first value
 // is today's look and stays the default until the owner picks.
 //  - DRAWER_BANDS: "panel" paints the instance drawer's sticky header and tab
-//    band in the page panel colour; "sheet" gives them the drawer's own sheet
-//    material, so there is no seam between the bands and the body.
+//    band in the page panel colour; "sheet" gives them the drawer's own colour,
+//    opaque, so the bands and the body read as one surface.
 //  - LIGHT_SCRIM: "cream" is the pale wash behind light-theme dialogs (the
 //    instance drawer has a faint ink dim); "ink" gives both one stronger ink dim.
 //  - MENU_TINT: "adaptive" lets menus and popovers start as clear as their

@@ -240,7 +240,8 @@
     background: var(--surface-overlay);
   }
   /* DRAWER_BANDS "sheet": the sticky header and tab band are the drawer's own
-     material instead of the page panel colour. */
+     colour instead of the page panel colour. They stay opaque: rows scroll
+     under them, and any tint below 100% lets that text show behind the title. */
   :root[data-overlay-material="frosted"][data-drawer-bands="sheet"] .vx-detail-drawer :is(.vx-detail-header, .vx-instance-tabstrip) {
     background: var(--surface-overlay);
   }
@@ -251,12 +252,6 @@
       border-color: var(--glass-rim-outer);
       border-start-start-radius: var(--vx-sheet-radius);
       box-shadow: var(--edge-overlay-rim), var(--edge-glass-shade);
-      backdrop-filter: blur(var(--vx-sheet-blur)) saturate(var(--glass-saturate));
-    }
-    /* The bands blur what scrolls under them at the drawer's tint, so they read
-       as the sheet itself; over the sheet they come out a shade denser. */
-    :root[data-overlay-material="frosted"][data-drawer-bands="sheet"][data-effects="full"]:where(:not([data-reduced-transparency="true"], [data-high-contrast="true"])) .vx-glass-provider[data-glass-mode="full"] .vx-detail-drawer :is(.vx-detail-header, .vx-instance-tabstrip) {
-      background: color-mix(in oklab, var(--surface-overlay) calc(var(--vx-sheet-tint) * 100%), transparent);
       backdrop-filter: blur(var(--vx-sheet-blur)) saturate(var(--glass-saturate));
     }
     :root[data-overlay-material="frosted"][data-effects="full"]:where(:not([data-reduced-transparency="true"], [data-high-contrast="true"])) .vx-glass-provider[data-glass-mode="full"] .vx-detail-drawer::before {
