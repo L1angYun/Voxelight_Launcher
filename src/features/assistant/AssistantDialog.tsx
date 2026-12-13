@@ -748,7 +748,6 @@ export function AssistantDialog({
                         </label>
                       ) : null}
                     </div>
-                    {description ? <p>{description}</p> : null}
                     {note ? <p className="vx-assistant-approval__reason">{note}</p> : null}
                     {details.length > 0 ? (
                       <dl className="vx-assistant-approval__details">
@@ -767,6 +766,7 @@ export function AssistantDialog({
                         ))}
                       </dl>
                     ) : null}
+                    {description ? <p>{description}</p> : null}
                     {call.unresolved ? (
                       <p className="vx-assistant-approval__warning" role="note">
                         <AlertTriangle size={ICON.sm} aria-hidden="true" />

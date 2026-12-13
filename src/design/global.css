@@ -105,6 +105,8 @@ input[type="range"]:focus-visible { outline: var(--focus-ring); outline-offset: 
 input[type="range"]:disabled { cursor: not-allowed; }
 input[type="color"] { padding: var(--space-1); }
 a { color: var(--accent-ink); text-underline-offset: 3px; }
+/* A light dialog's frost is a step darker than the reading plane. */
+[data-theme="light"] dialog a { color: color-mix(in oklab, var(--accent-ink) 78%, var(--text-primary)); }
 /* One scrollbar everywhere: a thin thumb on a clear track, with no arrow
    buttons. Only the WebKit pseudo-elements draw it: Chromium ignores them on
    any element where the standard scrollbar-color or scrollbar-width is set

@@ -503,7 +503,7 @@ export function FirstRunTour({
 
         <div className="vx-tour__scroll" key={current.id}>
         <div className="vx-oobe__header">
-          <h2 ref={headingRef} className="vx-tour__heading" tabIndex={-1}>{t(current.titleKey)}</h2>
+          <h2 ref={headingRef} className="vx-tour__heading" tabIndex={-1}>{t(last && unsaved ? "shell:tour.unsavedTitle" : current.titleKey)}</h2>
           <p className="vx-tour__body" id={bodyId}>{t(current.bodyKey)}</p>
         </div>
 
@@ -844,10 +844,9 @@ export function FirstRunTour({
         </div>
 
         {unsaved ? (
-          <Notice className="vx-tour__unsaved" tone="danger" actions={<>
-            <Button variant="ghost" size="sm" onClick={() => skip(unsaved.after)}>{t("shell:tour.leaveUnsaved")}</Button>
-            <Button variant="secondary" size="sm" onClick={() => void finish(unsaved.after)}>{t("common:actions.retry")}</Button>
-          </>}>
+          <Notice className="vx-tour__unsaved" tone="danger" actions={
+            <Button variant="secondary" size="sm" onClick={() => skip(unsaved.after)}>{t("shell:tour.leaveUnsaved")}</Button>
+          }>
             {t("shell:tour.unsaved")}{unsaved.reason ? ` ${unsaved.reason}` : ""}
           </Notice>
         ) : null}
@@ -859,9 +858,9 @@ export function FirstRunTour({
             ref={nextRef}
             variant="primary"
             loading={finishing}
-            onClick={last ? () => void finish() : () => setStep(step + 1)}
+            onClick={unsaved ? () => void finish(unsaved.after) : last ? () => void finish() : () => setStep(step + 1)}
           >
-            {last ? t("shell:tour.finish") : t("shell:tour.next")}
+            {unsaved ? t("common:actions.retry") : last ? t("shell:tour.finish") : t("shell:tour.next")}
           </Button>
         </div>
       </div>

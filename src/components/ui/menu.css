@@ -20,6 +20,8 @@
   text-align: start;
   overflow-wrap: anywhere;
 }
+.vx-menu__item:has(> svg) { display: flex; align-items: center; gap: var(--space-2); }
+.vx-menu__item > svg { flex: none; }
 .vx-menu__item:is(:hover, :focus-visible) { background: var(--fill-hover); }
 .vx-menu__item:focus-visible { outline-offset: var(--focus-ring-offset-inset); }
 .vx-menu__item[data-tone="danger"] { color: var(--danger); }

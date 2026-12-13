@@ -380,6 +380,8 @@
 .vx-network-reach { display: grid; gap: var(--space-3); margin: 0; padding: 0; list-style: none; }
 .vx-network-reach > li { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: var(--space-2); }
 .vx-network-reach > li > div { display: grid; gap: var(--space-half); min-width: 0; }
+/* One label line tall, so the mark is centred on the label and not on the value. */
+.vx-network-reach > li > .vx-status-mark { block-size: 1lh; font: var(--type-meta); }
 .vx-network-reach__label { color: var(--text-tertiary); font: var(--type-meta); }
 .vx-network-reach__value { color: var(--text-primary); font: var(--type-control); overflow-wrap: anywhere; }
 

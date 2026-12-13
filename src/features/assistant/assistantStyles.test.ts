@@ -38,7 +38,7 @@ describe("assistant stylesheet", () => {
   });
 
   it("keeps the approval between the transcript and composer with only its list scrolling", () => {
-    expect(css).toMatch(/\.vx-assistant-transcript-box \{ [^}]*flex: 1 1 0; min-width: 0; min-height: 0;/);
+    expect(css).toMatch(/\.vx-assistant-transcript-box \{ [^}]*flex: 1 1 0; min-width: 0; min-height: var\(--space-8\);/);
     expect(css).toMatch(/\.vx-assistant-approval \{ [^}]*max-height: var\(--assistant-approval-max\); min-height: 0; overflow: hidden;/);
     expect(css).toMatch(/\.vx-assistant-approval__list \{ [^}]*flex: 1 1 auto; [^}]*min-height: 0; [^}]*overflow-y: auto;/);
     expect(css).toMatch(/\.vx-assistant-approval > \.vx-action-row \{ flex: none; padding-top: var\(--space-2\); border-top: var\(--rule\); \}/);

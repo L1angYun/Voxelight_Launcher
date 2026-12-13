@@ -721,6 +721,26 @@ describe("DiscoverPage", () => {
     expect(drawer.textContent).not.toContain("P7dR8mSH");
   });
 
+  it("offers Retry when the details cannot be read, and claims nothing about the versions", async () => {
+    let failing = true;
+    const dispatch = commandMock.getMockImplementation()!;
+    commandMock.mockImplementation(async (name, args) => {
+      if (name === "get_modrinth_project_details" && failing) throw { code: "discover.modrinthUnreachable", params: {} };
+      return dispatch(name, args);
+    });
+    await render();
+    await act(async () => [...container.querySelectorAll("button")].find((button) => button.textContent?.includes("查看详情"))!.click());
+    const drawer = container.querySelector<HTMLDialogElement>(".vx-project-details")!;
+    const notice = () => drawer.querySelector<HTMLElement>(".vx-project-details__error");
+    expect(notice()).not.toBeNull();
+    expect(drawer.querySelector(".vx-project-details__section")).toBeNull();
+
+    failing = false;
+    await act(async () => [...notice()!.querySelectorAll("button")].find((button) => button.textContent === "重试")!.click());
+    expect(notice()).toBeNull();
+    expect(drawer.querySelector(".vx-project-details__section")?.textContent).toContain("1.0");
+  });
+
   it("switches source without losing the selected instance", async () => {
     await render();
     await chooseSource("CurseForge");

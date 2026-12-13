@@ -166,13 +166,14 @@
   cursor: pointer;
 }
 
+/* The grid must not show through a label, so the state tint lies on the panel. */
 .vx-latency-radar__node:hover {
-  background: var(--fill-hover);
+  background: linear-gradient(var(--fill-hover), var(--fill-hover)), var(--surface-panel);
   border-color: var(--border-strong);
 }
 
 .vx-latency-radar__node[aria-pressed="true"] {
-  background: var(--fill-selected);
+  background: linear-gradient(var(--fill-selected), var(--fill-selected)), var(--surface-panel);
   border-color: var(--border-control);
 }
 

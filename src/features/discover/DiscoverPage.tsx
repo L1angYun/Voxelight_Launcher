@@ -410,7 +410,7 @@ export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, 
         error={detailsError ? errorText(detailsError, t) : ""} targetName={targetName} hasTarget={Boolean(targetVersionId)}
         instances={fittableInstances} versionsHasMore={versionsHasMore} versionsLoading={versionsLoading} versionsError={versionsError}
         added={selectedProject ? Boolean(boundInstance) && isInstalled(selectedProject) : false} waiting={installingKey !== undefined}
-        onLoadMoreVersions={() => void loadMoreVersions()} onInstall={() => selectedProject && installProject(selectedProject)}
+        onLoadMoreVersions={() => void loadMoreVersions()} onRetry={() => selectedProject && void loadProject(selectedProject)} onInstall={() => selectedProject && installProject(selectedProject)}
         onInstallVersion={versionId => { if (selectedProject) void installProject(selectedProject, versionId); }} onClose={closeProject} />
       <InstallTargetDialog flow={targetFlow} boundInstanceId={boundInstance?.id} onClose={closeTarget} onInstall={installInto} onCreate={createAndInstall} onCancel={cancelInstall}
         onCreateInstance={() => setCreating(true)} onDownloads={onDownloads} />

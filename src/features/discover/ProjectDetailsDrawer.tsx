@@ -26,6 +26,7 @@ export function ProjectDetailsDrawer({
   onInstall,
   onInstallVersion,
   onLoadMoreVersions,
+  onRetry,
   onClose,
   source,
   targetName,
@@ -44,6 +45,7 @@ export function ProjectDetailsDrawer({
   onInstall: () => void;
   onInstallVersion: (versionId: string) => void;
   onLoadMoreVersions: () => void;
+  onRetry: () => void;
   onClose: () => void;
   source: ResourceSource;
   targetName: string;
@@ -130,8 +132,10 @@ export function ProjectDetailsDrawer({
         ) : null}
       </div>
       <LoadingStatus active={view.loading} visuallyHidden>{t("common:status.loading")}</LoadingStatus>
-      {view.error ? <Notice tone="danger" live="alert" className="vx-project-details__error">{view.error}</Notice> : null}
-      <section className="vx-project-details__section">
+      {view.error ? <Notice tone="danger" live="alert" className="vx-project-details__error"
+        actions={<Button variant="secondary" size="sm" onClick={onRetry}>{t("common:actions.retry")}</Button>}>{view.error}</Notice> : null}
+      {/* Without an answer nothing is known about the versions, least of all that none fits. */}
+      {view.error && !view.details ? null : <section className="vx-project-details__section">
         <h3>{t("discover:versions")}</h3>
         {hasPinnedInstall && view.source === "modrinth" && versions.length > 0 ? <p className="vx-project-details__notice">{t("discover:installVersionNotice")}</p> : null}
         {hasPinnedInstall && versions.length ? <label className="vx-project-details__version-filter">
@@ -170,7 +174,7 @@ export function ProjectDetailsDrawer({
             {view.versionsError ? <Notice tone="danger" live="alert">{errorText(view.versionsError, t)}</Notice> : null}
           </div>
         ) : null}
-      </section>
+      </section>}
       {view.details ? (
         <section className="vx-project-details__section">
           <h3>{t("discover:dependencies")}</h3>

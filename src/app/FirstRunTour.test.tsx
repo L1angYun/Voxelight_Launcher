@@ -631,6 +631,9 @@ describe("FirstRunTour", () => {
     expect(tour()).not.toBeNull();
     expect(tour()!.querySelector("[role=alert]")?.textContent).toContain("Your choices are not saved yet.");
     expect(stub.setTourCompleted).not.toHaveBeenCalled();
+    // The card no longer says that all is set, and its own main button tries again.
+    expect(tour()!.querySelector(".vx-tour__heading")?.textContent).toBe("One step left");
+    expect([...tour()!.querySelectorAll(".vx-tour__actions button")].at(-1)?.textContent).toBe("Retry");
 
     await click(tourButton("Retry"));
     expect(tour()).toBeNull();

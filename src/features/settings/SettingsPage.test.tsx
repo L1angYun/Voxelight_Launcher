@@ -1139,6 +1139,17 @@ describe("section actions", () => {
     expect(container.querySelector(".vx-settings-section h2")?.textContent).toBe("Appearance");
   });
 
+  it("starts a newly opened section at its top", async () => {
+    container.classList.add("vx-app-main");
+    const scrollTo = vi.fn();
+    container.scrollTo = scrollTo as unknown as typeof container.scrollTo;
+    await render();
+    expect(scrollTo).not.toHaveBeenCalled();
+    await click("Appearance");
+    expect(scrollTo).toHaveBeenCalledTimes(1);
+    expect(scrollTo).toHaveBeenCalledWith(expect.objectContaining({ top: 0 }));
+  });
+
   it("uses only seven section rail entries with the registry order", async () => {
     await render();
     const labels = [...container.querySelectorAll(".vx-rail-nav button")].map((item) => item.textContent?.trim());

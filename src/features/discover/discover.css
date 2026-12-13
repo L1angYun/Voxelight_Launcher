@@ -148,7 +148,8 @@
   gap: var(--space-1);
   inline-size: 100%;
   padding: 0;
-  border-radius: var(--radius-pill);
+  /* Forced colours draw an edge around the group; a pill would cut the rows. */
+  border-radius: var(--radius-lg);
   background: transparent;
   box-shadow: none;
 }

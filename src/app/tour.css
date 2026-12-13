@@ -290,6 +290,8 @@
   margin: 0 var(--space-5) var(--space-3);
   animation: vx-tour-step-in var(--duration-normal) var(--ease-out);
 }
+.vx-tour__unsaved.vx-notice:has(> .vx-notice__actions) { grid-template-columns: auto minmax(0, 1fr); }
+.vx-tour__unsaved > .vx-notice__actions { grid-column: 1 / -1; }
 
 /* 64 px footer: Back ghost at the start, primary at the end. */
 .vx-tour__actions {

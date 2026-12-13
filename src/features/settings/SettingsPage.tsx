@@ -24,6 +24,7 @@ import { RailNav } from "../../components/ui/RailNav";
 import { SearchField } from "../../components/ui/SearchField";
 import { SectionPanel } from "../../components/ui/SectionPanel";
 import { ICON } from "../../design/icons";
+import { useMotionTier } from "../../design/useMotionTier";
 import { writeAmbientDaylightEnabled } from "../../design/daylightAmbient";
 import { GeneralSettings } from "./GeneralSettings";
 import { AppearanceSettings } from "./AppearanceSettings";
@@ -167,6 +168,7 @@ export function SettingsPage({
   const [resetOpen, setResetOpen] = useState(false);
   const [resetBusy, setResetBusy] = useState(false);
 
+  const { tier: motionTier } = useMotionTier();
   const mounted = useRef(true);
   const draftRef = useRef(draft);
   const savedRef = useRef(launcherData.config);
@@ -368,7 +370,11 @@ export function SettingsPage({
       if (allowed && mounted.current) show();
     });
   }, [clearInvalid, pendingBlocker, rememberSection, sectionGuard]);
-  const setSection = useCallback((next: Section) => switchSection(next, { remember: true }), [switchSection]);
+  const setSection = useCallback((next: Section) => switchSection(next, {
+    remember: true,
+    // The sections share one scroller, and a new one starts at its first group.
+    then: () => layout.current?.closest(".vx-app-main")?.scrollTo?.({ top: 0, behavior: motionTier === "full" ? "smooth" : "auto" }),
+  }), [motionTier, switchSection]);
 
   // "View update" and "Configure Lumen" pick their section for one visit.
   const [focusUpdates, setFocusUpdates] = useState(0);

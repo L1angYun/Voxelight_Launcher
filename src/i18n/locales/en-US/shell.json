@@ -110,6 +110,7 @@
     "next": "Next",
     "finish": "Start using Voxelight",
     "skip": "Skip",
+    "unsavedTitle": "One step left",
     "unsaved": "Your choices are not saved yet.",
     "leaveUnsaved": "Continue without saving",
     "showAgain": "Open welcome setup",

@@ -1,10 +1,10 @@
 @layer features {
 /* 800×640 at every window: at 1050×720 it keeps the design's 40 px margins.
-   Header 64, context strip 32, transcript well 1fr, approval at most 200 and
+   Header 64, context strip 32, transcript well 1fr, approval at most 320 and
    the composer 96 at the bottom. Only the transcript scrolls. */
 .vx-assistant-dialog {
   --assistant-height: min(640px, calc(100dvh - var(--space-7) - var(--space-6)));
-  --assistant-approval-max: 200px;
+  --assistant-approval-max: 320px;
   width: min(var(--dialog-width-xl), calc(100vw - var(--space-6)));
   height: var(--assistant-height);
   max-height: calc(100dvh - var(--space-6));
@@ -132,12 +132,13 @@
   overflow-wrap: anywhere;
 }
 
+/* A line of the last answer stays in view; the approval card gives way first. */
 .vx-assistant-transcript-box {
   position: relative;
   display: flex;
   flex: 1 1 0;
   min-width: 0;
-  min-height: 0;
+  min-height: var(--space-8);
 }
 
 /* The reading well: the shared sunken surface, one scroll area, padding 16. */
