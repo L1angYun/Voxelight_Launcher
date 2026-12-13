@@ -700,15 +700,7 @@ fn conversion_target_name(
     }
     let display = current.name.trim();
     if let Ok(name) = crate::commands::validate_version_folder_name(display) {
-        if !crate::commands::folder_name_taken(root, &name) {
-            return Ok(name);
-        }
-        for suffix in 2..=999 {
-            let candidate = format!("{name}-{suffix}");
-            if !crate::commands::folder_name_taken(root, &candidate) {
-                return Ok(candidate);
-            }
-        }
+        return Ok(crate::commands::unique_version_folder_name(root, &name, ""));
     }
     Ok(crate::commands::default_instance_name(
         root,
@@ -8152,6 +8144,18 @@ mod backup_recovery_tests {
         assert!(target.join("mods/sodium.jar").is_file());
         assert_eq!(fs::read(target.join(".launcher-temp/user")).unwrap(), b"keep");
         assert!(read_conversion_journal(&state, "retry").unwrap().is_none());
+    }
+
+    #[test]
+    fn a_taken_full_length_name_stays_within_the_folder_rules() {
+        let (_holder, root, _source, state) = conversion_fixture("long", "1.21.1");
+        let name = "a".repeat(64);
+        fs::create_dir_all(root.join("versions").join(&name)).unwrap();
+        let mut current = state.snapshot().unwrap().instances.remove(0);
+        current.name = name.clone();
+        let chosen = conversion_target_name(&root, &current, "1.21.1", None).unwrap();
+        assert_eq!(chosen, format!("{}-2", "a".repeat(62)));
+        assert!(crate::commands::validate_version_folder_name(&chosen).is_ok());
     }
 
     #[test]
