@@ -435,7 +435,12 @@ describe("launcher controller", () => {
     expect(current.notice).toMatchObject({ code: "gameFolder.unavailable", params: { reason: "driveMissing" } });
     expect(commandMock).not.toHaveBeenCalledWith("reserve_launch_task", expect.anything());
     expect(commandMock).not.toHaveBeenCalledWith("launch_game", expect.anything());
-    bootstrap.config.gameFolders[0].available = true;
+    // A new snapshot, as the native command returns it: the folder the page
+    // already holds stays offline until it has reloaded.
+    bootstrap = { ...bootstrap, config: { ...bootstrap.config,
+      gameFolders: bootstrap.config.gameFolders.map((folder) => ({ ...folder, available: true })) } };
+    await act(async () => current.launch("fixture-world"));
+    expect(commandMock).not.toHaveBeenCalledWith("reserve_launch_task", expect.anything());
     await act(async () => current.reload());
     await act(async () => current.launch("fixture-world"));
     expect(commandMock).toHaveBeenCalledWith("reserve_launch_task", expect.objectContaining({ instanceId: "fixture-world" }));

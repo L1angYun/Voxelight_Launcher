@@ -787,6 +787,22 @@ describe("multiplayer", () => {
     const start = button(actions, "Start server");
     expect(start.disabled).toBe(true);
     expect(document.getElementById(start.getAttribute("aria-describedby")!)?.textContent).toContain("process 4120");
+    expect(bench.querySelector<HTMLInputElement>('input[aria-label="Port"]')!.disabled).toBe(true);
+    expect(button(bench, "Save settings").disabled).toBe(true);
+  });
+
+  it("cannot save settings edited before the server turned out to be running already", async () => {
+    await render();
+    await click("Managed servers");
+    await fill("Port", "25570");
+    expect(button(container, "Save settings").disabled).toBe(false);
+    managed = { ...managedFixture(), status: "error", pid: 4120, eulaAccepted: true };
+    await act(async () => listeners.get("launcher://server-state")?.({ serverId: managed.id }));
+    expect(container.querySelector(".vx-managed-workbench")!.textContent).toContain("process 4120");
+    const save = button(container, "Save settings");
+    expect(save.disabled).toBe(true);
+    await act(async () => save.click());
+    expect(commandMock).not.toHaveBeenCalledWith("update_managed_server", expect.anything());
   });
 
   it("confirms Force stop for a server from an earlier session before sending the command", async () => {
