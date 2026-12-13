@@ -33,6 +33,15 @@
   }
 }
 
+/* From there up, who it is and what is shown share one line, and the stage
+   starts higher. */
+@container (min-width: 1141px) {
+  .vx-accounts-main { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+  .vx-accounts-main > * { grid-column: 1 / -1; min-width: 0; }
+  .vx-accounts-main > .vx-account-identity { grid-column: 1; justify-content: start; }
+  .vx-accounts-main > .vx-accounts-mode { grid-column: 2; justify-self: end; }
+}
+
 /* --- accounts rail ------------------------------------------------------ */
 .vx-accounts-rail {
   min-width: 0;
@@ -220,6 +229,23 @@ p.vx-account-list__feedback {
   border-radius: var(--radius-md);
   background: var(--surface-sunken);
 }
+
+/* The stage's own light on the floor, in the colour of the chosen lighting. */
+.vx-appearance-preview__viewport::before {
+  content: "";
+  position: absolute;
+  z-index: 0;
+  inset: 34% 0 0;
+  color: var(--info);
+  background: radial-gradient(closest-side, currentColor, transparent);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--duration-slow) var(--ease-out), color var(--duration-normal) var(--ease-out);
+}
+
+.vx-appearance-preview__viewport[data-lighting="glaze"]::before { color: var(--accent-ink); }
+.vx-appearance-preview__viewport[data-lighting="hearth"]::before { color: var(--warning); }
+.vx-appearance-preview__viewport[data-has-skin="true"]::before { opacity: var(--opacity-faint); }
 
 /* A pale veil under the feet: the primitive's scrim in the dark theme, the
    hairline ink in the light one. */
