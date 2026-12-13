@@ -139,6 +139,7 @@ pub(crate) const INSTANCE_RECYCLE_UNAVAILABLE_PREFIX: &str = "instance.recycleUn
 pub(crate) const INSTANCE_LAUNCH_BLOCKED_PREFIX: &str = "instance.launchBlocked:";
 pub(crate) const GAME_RECORD_FAILED_PREFIX: &str = "无法保存游戏进程记录：";
 pub(crate) const JAVA_HEAP_32BIT_PREFIX: &str = "32 位 Java 的最大内存上限为 ";
+pub(crate) const GAME_JAVA_64BIT_PREFIX: &str = "游戏需要 64 位 Java";
 pub(crate) const CLASSPATH_SEPARATOR_PREFIX: &str = "Java 类路径不能包含分号：";
 pub(crate) const RETRY_OTHER_FOLDER_PREFIX: &str = "download.retryOtherFolder:";
 pub(crate) const INSTANCE_FOLDER_UNSAFE: &str = "instance.folderUnsafe";
@@ -284,6 +285,9 @@ pub fn expected(detail: impl Into<String>) -> AppError {
     }
     if detail.starts_with(GAME_RECORD_FAILED_PREFIX) {
         return AppError::new("launch.gameRecordFailed").with_detail(detail);
+    }
+    if detail.starts_with(GAME_JAVA_64BIT_PREFIX) {
+        return AppError::new("java.requires64Bit").with_detail(detail);
     }
     if detail.starts_with(JAVA_HEAP_32BIT_PREFIX) {
         return AppError::new("java.heap32Bit")

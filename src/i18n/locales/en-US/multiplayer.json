@@ -250,6 +250,7 @@
     "checkedAt": "Checked {{time}}"
   },
   "errors": {
+    "installFailed": "Installation failed. Your server was saved. Choose “{{action}}” to retry.",
     "processFailed": "The server process failed. Review the console logs before restarting.",
     "server": {
       "eulaRequired": "Read and explicitly accept the Minecraft EULA before starting this server.",

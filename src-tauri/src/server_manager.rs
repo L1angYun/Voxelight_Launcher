@@ -2,6 +2,7 @@
 //! software. This registry never controls arbitrary PIDs or the game registry.
 use crate::{
     errors::{expected, AppResult},
+    instances::StagingDirectory,
     minecraft,
     storage::{safe_join, validate_id, LauncherState},
     updates::process::{self, Identity, Liveness},
@@ -1277,8 +1278,9 @@ pub async fn create_managed_server(
     validate_id(&request.version_id)?;
     validate_settings(&request.settings)?;
     let id = uuid::Uuid::new_v4().to_string();
-    let dir = server_directory(&state, &id)?;
-    fs::create_dir_all(&dir).map_err(|_| "无法创建独立服务端目录")?;
+    let pending = StagingDirectory::create(server_directory(&state, &id)?)
+        .map_err(|_| "无法创建独立服务端目录")?;
+    let dir = pending.path();
     let mut definition = ServerDefinition {
         id,
         name: request.name.trim().into(),
@@ -1295,14 +1297,15 @@ pub async fn create_managed_server(
         args_file: None,
         software: None,
     };
-    save_definition(&dir, &definition)?;
+    // Closing the launcher during the installation leaves a server to retry.
+    save_definition(dir, &definition)?;
     atomic_write(
-        &dir,
+        dir,
         "server.properties",
         update_properties("", &definition.settings).as_bytes(),
     )?;
     atomic_write(
-        &dir,
+        dir,
         "eula.txt",
         b"# Accept the Minecraft EULA explicitly in the launcher before starting.\neula=false\n",
     )?;
@@ -1312,16 +1315,28 @@ pub async fn create_managed_server(
         &format!("安装服务端 {}", definition.name),
         &definition.name,
     )?;
-    let result = install_jar(&state, &app, &mut definition, &dir).await;
+    let result = install_jar(&state, &app, &mut definition, dir).await;
     state
         .control
         .finish(&task, result.as_ref().err().map(String::as_str));
+    finish_server_creation(&state, &registry, definition, pending, result)
+}
+
+fn finish_server_creation(
+    state: &LauncherState,
+    registry: &ServerRegistry,
+    mut definition: ServerDefinition,
+    mut pending: StagingDirectory,
+    result: Result<Value, String>,
+) -> Result<ManagedServerInfo, String> {
+    // A saved server can retry installation through its own start action.
     if let Err(error) = result {
-        definition.install_error = Some(error.clone());
-        save_definition(&dir, &definition)?;
-        return Err(error);
+        definition.install_error = Some(error);
+        save_definition(pending.path(), &definition)?;
     }
-    server_info(&state, &registry, definition)
+    let info = server_info(state, registry, definition)?;
+    pending.preserve();
+    Ok(info)
 }
 #[tauri::command]
 pub async fn update_managed_server(
@@ -1420,8 +1435,9 @@ async fn start_managed_server_inner(
             }
         };
         let config = state.snapshot()?.config;
-        let runtime = minecraft::select_or_install_java(state, &app, &config, &metadata).await?;
-        minecraft::validate_java_heap(&runtime, definition.settings.max_memory_mb)?;
+        let runtime = minecraft::select_or_install_java(
+            state, &app, &config, &metadata, minecraft::JavaUse::Server(settings.max_memory_mb),
+        ).await?;
         let temp = crate::storage::runtime_temp_directory(&dir)?;
         let mut command = Command::new(crate::storage::to_process_path(Path::new(&runtime.path))?);
         crate::processes::restrict_java_environment(&mut command);
@@ -1707,6 +1723,42 @@ mod tests {
             args_file: None,
             software: None,
         }
+    }
+
+    #[test]
+    fn failed_install_returns_the_saved_server_for_retry() {
+        let root = fixture_directory();
+        let state = LauncherState::test_fixture(root.clone(), Default::default(), crate::storage::test_client());
+        let registry = ServerRegistry::default();
+        let value = definition();
+        let pending = StagingDirectory::create(server_directory(&state, &value.id).unwrap()).unwrap();
+        atomic_write(pending.path(), "server.properties", update_properties("", &value.settings).as_bytes()).unwrap();
+        let result = finish_server_creation(&state, &registry, value, pending, Err("offline".into()));
+        let servers = list_managed_servers_inner(&state, &registry).unwrap();
+        assert_eq!(servers.len(), 1);
+        assert_eq!(servers[0].error.as_deref(), Some("offline"));
+        let saved = result.unwrap();
+        assert_eq!(saved.id, servers[0].id);
+        assert_eq!(saved.error.as_deref(), Some("offline"));
+        assert!(!saved.installed && !saved.eula_accepted);
+        drop(state);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn unsaved_server_leaves_no_directory_for_retry() {
+        let root = fixture_directory();
+        let state = LauncherState::test_fixture(root.clone(), Default::default(), crate::storage::test_client());
+        let registry = ServerRegistry::default();
+        let value = definition();
+        let dir = server_directory(&state, &value.id).unwrap();
+        let pending = StagingDirectory::create(dir.clone()).unwrap();
+        fs::create_dir(dir.join("server.json")).unwrap();
+        let result = finish_server_creation(&state, &registry, value, pending, Err("offline".into()));
+        assert!(result.is_err());
+        assert!(!dir.exists());
+        drop(state);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

@@ -692,9 +692,45 @@ fn write_profile(state: &LauncherState, root: &Path, profile: &Value) -> Result<
     crate::instances::require_version_available(state, root, id)?;
     let destination = safe_join(root, &format!("versions/{id}/{id}.json"))?;
     fs::create_dir_all(destination.parent().ok_or("版本路径无效")?).map_err(|e| e.to_string())?;
+    let mut repaired = None;
     if destination.is_file() {
-        if existing_loader_profile(root, profile)?.is_some() {
-            return Ok(id.into());
+        if let Some(mut existing) = existing_loader_profile(root, profile)? {
+            if profile["launcherMetadata"]["loader"] != "optifine" {
+                return Ok(id.into());
+            }
+            // Only generated entries must follow the files just published.
+            let libraries = existing["libraries"].as_array_mut().ok_or("依赖列表无效")?;
+            let mut changed = false;
+            for generated in profile["libraries"].as_array().into_iter().flatten() {
+                let artifact = &generated["downloads"]["artifact"];
+                if artifact["url"] != "" {
+                    continue;
+                }
+                let key = minecraft::library_key(generated);
+                let mut found = false;
+                for library in libraries.iter_mut().filter(|entry| minecraft::library_key(entry) == key) {
+                    found = true;
+                    if library["name"] != generated["name"] {
+                        library["name"] = generated["name"].clone();
+                        changed = true;
+                    }
+                    let saved = &mut library["downloads"]["artifact"];
+                    for field in ["path", "sha1", "size", "url"] {
+                        if saved[field] != artifact[field] {
+                            saved[field] = artifact[field].clone();
+                            changed = true;
+                        }
+                    }
+                }
+                if !found {
+                    libraries.push(generated.clone());
+                    changed = true;
+                }
+            }
+            if !changed {
+                return Ok(id.into());
+            }
+            repaired = Some(existing);
         }
         crate::commands::keep_profile_backup(
             &state.data_dir,
@@ -705,7 +741,7 @@ fn write_profile(state: &LauncherState, root: &Path, profile: &Value) -> Result<
         .map_err(|e| format!("备份现有加载器配置失败：{e}"))?;
     }
     let temporary = destination.with_extension(format!("json-{}.tmp", uuid::Uuid::new_v4()));
-    let bytes = serde_json::to_vec_pretty(profile).map_err(|e| e.to_string())?;
+    let bytes = serde_json::to_vec_pretty(repaired.as_ref().unwrap_or(profile)).map_err(|e| e.to_string())?;
     if let Err(error) = fs::write(&temporary, bytes).and_then(|_| fs::rename(&temporary, destination)) {
         let _ = fs::remove_file(temporary);
         return Err(error.to_string());
@@ -1368,7 +1404,7 @@ async fn heavyweight_loader(
     )?;
     stage_verified_base_profile(state, root, game_version, &base_json).await?;
     fs::copy(
-        safe_join(root, &format!("versions/{game_version}/{game_version}.jar"))?,
+        minecraft::prepared_client_jar(base, root, game_version)?,
         safe_join(
             stage,
             &format!("versions/{game_version}/{game_version}.jar"),
@@ -1378,7 +1414,7 @@ async fn heavyweight_loader(
     fs::write(stage.join("launcher_profiles.json"), b"{\"profiles\":{}}")
         .map_err(|e| e.to_string())?;
     let java =
-        minecraft::select_or_install_java(state, app, &state.snapshot()?.config, base).await?;
+        minecraft::select_or_install_java(state, app, &state.snapshot()?.config, base, minecraft::JavaUse::Installer).await?;
     minecraft::log(
         app,
         state,
@@ -1644,10 +1680,7 @@ async fn install_optifine_from_jar(
     if staged != *info {
         return Err(OPTIFINE_CHANGED.into());
     }
-    let vanilla_jar = safe_join(
-        root,
-        &format!("versions/{}/{}.jar", info.mc_version, info.mc_version),
-    )?;
+    let vanilla_jar = minecraft::prepared_client_jar(base, root, &info.mc_version)?;
     if !vanilla_jar.is_file() {
         return Err("缺少对应 Minecraft 版本的客户端 JAR".into());
     }
@@ -1675,7 +1708,7 @@ async fn install_optifine_from_jar(
     }
 
     let java =
-        minecraft::select_or_install_java(state, app, &state.snapshot()?.config, base).await?;
+        minecraft::select_or_install_java(state, app, &state.snapshot()?.config, base, minecraft::JavaUse::Installer).await?;
     let temp = crate::storage::runtime_temp_directory(stage_path)?;
     let mut command = tokio::process::Command::new(crate::storage::to_process_path(Path::new(&java.path))?);
     crate::processes::restrict_java_environment(&mut command);
@@ -3656,6 +3689,47 @@ mod tests {
     }
 
     #[test]
+    fn optifine_reinstall_refreshes_both_artifacts_and_keeps_customizations() {
+        let root = test_root("optifine-reinstall");
+        let (stage, game) = (root.join("stage"), root.join("game"));
+        let info = patched_info(Some("2.3"));
+        fake_patcher_output(&stage, &info);
+        let state = loader_state(&root, crate::storage::test_client());
+        let base = json!({"id":"1.20.4","arguments":{"game":[]}});
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let install = || runtime.block_on(finish_optifine_install(
+            &state, &stage, &game, &base, &info, &|_, _, _| {},
+        )).unwrap();
+        let id = install();
+        let path = game.join(format!("versions/{id}/{id}.json"));
+        let mut custom = minecraft::parse_json(&fs::read(&path).unwrap()).unwrap();
+        custom["arguments"]["jvm"] = json!(["-Dkeep=true"]);
+        custom["libraries"][1]["downloads"]["artifact"]["path"] = json!("wrong.jar");
+        custom["libraries"][0]["custom"] = json!(42);
+        custom["libraries"][0]["downloads"]["artifact"]["note"] = json!("keep");
+        custom["libraries"].as_array_mut().unwrap().insert(0, json!({"name":"extra:library:1"}));
+        custom["libraries"].as_array_mut().unwrap().push(json!({"name":"optifine:launchwrapper-of:2.3:sources"}));
+        fs::write(&path, serde_json::to_vec(&custom).unwrap()).unwrap();
+        let patched = optifine_library_path(&stage, &info).unwrap();
+        let wrapper = launchwrapper_library_path(&stage, "2.3").unwrap();
+        fs::write(&patched, b"new patch").unwrap();
+        fs::write(&wrapper, b"new wrapper").unwrap();
+        install();
+        let repaired = minecraft::parse_json(&fs::read(&path).unwrap()).unwrap();
+        for (i, file) in [(1, patched), (2, wrapper)] {
+            let artifact = &mut custom["libraries"][i]["downloads"]["artifact"];
+            let bytes = fs::read(&file).unwrap();
+            artifact["sha1"] = json!(format!("{:x}", Sha1::digest(&bytes)));
+            artifact["size"] = json!(bytes.len());
+            artifact["path"] = json!(file.strip_prefix(stage.join("libraries")).unwrap().to_string_lossy().replace('\\', "/"));
+        }
+        assert_eq!(repaired, custom);
+        assert!(state.data_dir.join(crate::commands::PROFILE_BACKUP_FOLDER).is_dir());
+        drop(state);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn u7_a_failed_optifine_preparation_leaves_the_game_directory_untouched() {
         let root = test_root("optifine-finish-failed");
         let (stage, game) = (root.join("stage"), root.join("game"));
@@ -3861,6 +3935,15 @@ mod tests {
         };
         let error = check_optifine_target(&state, Some(&unknown), &matching, Some("1.20.1")).unwrap_err();
         assert_eq!(crate::errors::expected(error).code, "instance.baseVersionUnknown");
+        let inactive = crate::models::Instance {
+            kind: "version".into(),
+            game_folder: root.join("other").display().to_string(),
+            ..unknown
+        };
+        let error = check_optifine_target(&state, Some(&inactive), &matching, None).unwrap_err();
+        let error = crate::errors::expected(error);
+        assert_eq!(error.code, "download.retryOtherFolder");
+        assert_eq!(error.params["path"], inactive.game_folder);
         // A new version checks the version picked in the dialog, if any.
         assert!(check_optifine_target(&state, None, &newer, None).is_ok());
         assert!(check_optifine_target(&state, None, &newer, Some("1.21.4")).is_ok());

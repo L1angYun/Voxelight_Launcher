@@ -93,19 +93,25 @@ fn game_root(
     state: &LauncherState,
     version: &str,
     instance_id: Option<&str>,
-) -> Result<PathBuf, String> {
+) -> Result<(PathBuf, Option<String>), String> {
     let data = state.snapshot()?;
     // The same resolution as launch: a version-only caller still means the
     // instance of that version, so its stored isolation decides the folder.
     let instance = minecraft::target_instance(&data, version, instance_id)?;
-    instances::checked_absolute(&minecraft::game_directory(&data.config, version, instance)?)
+    let root = minecraft::game_directory(&data.config, version, instance)?;
+    Ok((instances::checked_absolute(&root)?, instance.map(|item| item.id.clone())))
 }
 
-fn stopped_game_root(
+/// The guard of every command that writes into a game directory. Reading one
+/// stays possible while a restore waits to be finished.
+pub(crate) fn stopped_game_root(
     state: &LauncherState,
     root: &Path,
     instance_id: Option<&str>,
 ) -> Result<PathBuf, String> {
+    if let Some(id) = instance_id {
+        instances::require_no_pending_restore(state, id)?;
+    }
     instances::require_directory_available(state, root)?;
     state.games.require_directory_stopped(root, instance_id, false)
 }
@@ -567,7 +573,7 @@ pub(crate) async fn list_worlds_for_state(
     version_id: String,
     instance_id: Option<String>,
 ) -> Result<Vec<World>, String> {
-    let root = game_root(state, &version_id, instance_id.as_deref())?;
+    let (root, _) = game_root(state, &version_id, instance_id.as_deref())?;
     tokio::task::spawn_blocking(move || {
         let saves = safe_join(&root, "saves")?;
         if !saves.exists() {
@@ -601,7 +607,7 @@ pub(crate) async fn list_world_datapacks_for_state(
     instance_id: Option<String>,
     world_folder: String,
 ) -> Result<Vec<WorldDatapack>, String> {
-    let root = game_root(state, &version_id, instance_id.as_deref())?;
+    let (root, _) = game_root(state, &version_id, instance_id.as_deref())?;
     tokio::task::spawn_blocking(move || list_world_datapacks_in_root(&root, &world_folder))
         .await
         .map_err(|e| e.to_string())?
@@ -615,11 +621,8 @@ pub(crate) async fn toggle_world_datapack_for_state(
     file_name: String,
 ) -> Result<WorldDatapack, String> {
     let _guard = state.operation.lock().await;
-    let root = game_root(state, &version_id, instance_id.as_deref())?;
+    let (root, instance_id) = game_root(state, &version_id, instance_id.as_deref())?;
     let root = stopped_game_root(state, &root, instance_id.as_deref())?;
-    if let Some(id) = instance_id.as_deref() {
-        instances::require_no_pending_restore(state, id)?;
-    }
     tokio::task::spawn_blocking(move || {
         toggle_world_datapack_in_root(&root, &world_folder, &file_name)
     })
@@ -776,11 +779,7 @@ pub async fn backup_world(
 ) -> crate::errors::AppResult<WorldBackup> {
     let output_path = grants.consume(PathUse::WorldWrite, &output_path, &window)?.to_string_lossy().into_owned();
     let _guard = state.operation.lock().await;
-    let data = state.snapshot()?;
-    if let Some(instance) = minecraft::target_instance(&data, &version_id, instance_id.as_deref())? {
-        instances::require_no_pending_restore_for(&state, instance)?;
-    }
-    let root = game_root(&state, &version_id, instance_id.as_deref())?;
+    let (root, instance_id) = game_root(&state, &version_id, instance_id.as_deref())?;
     let root = stopped_game_root(&state, &root, instance_id.as_deref())?;
     let task = state
         .control
@@ -1044,7 +1043,7 @@ pub async fn import_world(
 ) -> crate::errors::AppResult<World> {
     let path = grants.consume(PathUse::WorldRead, &path, &window)?.to_string_lossy().into_owned();
     let _guard = state.operation.lock().await;
-    let root = game_root(&state, &version_id, instance_id.as_deref())?;
+    let (root, instance_id) = game_root(&state, &version_id, instance_id.as_deref())?;
     let path = instances::checked_absolute(Path::new(&path))?;
     if !path
         .extension()
@@ -1053,9 +1052,6 @@ pub async fn import_world(
         return Err("请选择 Java 世界 .zip 文件".into());
     }
     let root = stopped_game_root(&state, &root, instance_id.as_deref())?;
-    if let Some(id) = instance_id.as_deref() {
-        instances::require_no_pending_restore(&state, id)?;
-    }
     let task = state.control.begin("world-import", &version_id, "导入世界")?;
     let shared = state.inner().clone();
     let result =
@@ -1074,10 +1070,8 @@ pub async fn list_screenshots(
     version_id: String,
     instance_id: Option<String>,
 ) -> Result<Vec<Screenshot>, String> {
-    let root = safe_join(
-        &game_root(&state, &version_id, instance_id.as_deref())?,
-        "screenshots",
-    )?;
+    let (game, _) = game_root(&state, &version_id, instance_id.as_deref())?;
+    let root = safe_join(&game, "screenshots")?;
     list_screenshots_in_root(&root)
 }
 
@@ -1117,14 +1111,12 @@ pub async fn read_screenshot(
     instance_id: Option<String>,
     file_name: String,
 ) -> AppResult<ScreenshotData> {
+    let (game, _) = game_root(&state, &version_id, instance_id.as_deref())?;
     validate_id(&file_name)?;
     if !file_name.to_ascii_lowercase().ends_with(".png") {
         return Err("只能预览 screenshots 目录中的 PNG".into());
     }
-    let path = safe_join(
-        &game_root(&state, &version_id, instance_id.as_deref())?,
-        &format!("screenshots/{file_name}"),
-    )?;
+    let path = safe_join(&game, &format!("screenshots/{file_name}"))?;
     let data_url = tokio::task::spawn_blocking(move || png_data(&path, 20 * 1024 * 1024))
         .await
         .map_err(|e| e.to_string())??;
@@ -1258,11 +1250,8 @@ pub async fn import_local_resources(
         return Err("一次请选择 1–100 个资源文件".into());
     }
     let _guard = state.operation.lock().await;
-    let root = game_root(&state, &version_id, instance_id.as_deref())?;
+    let (root, instance_id) = game_root(&state, &version_id, instance_id.as_deref())?;
     let root = stopped_game_root(&state, &root, instance_id.as_deref())?;
-    if let Some(id) = instance_id.as_deref() {
-        instances::require_no_pending_restore(&state, id)?;
-    }
     for folder in folders {
         let directory = safe_join(&root, folder)?;
         crate::resources::resource_transactions::require_no_pending(&directory)?;
@@ -1915,11 +1904,8 @@ pub async fn import_world_datapacks(
         .map(|path| path.to_string_lossy().into_owned())
         .collect::<Vec<_>>();
     let _guard = state.operation.lock().await;
-    let root = game_root(&state, &version_id, instance_id.as_deref())?;
+    let (root, instance_id) = game_root(&state, &version_id, instance_id.as_deref())?;
     let root = stopped_game_root(&state, &root, instance_id.as_deref())?;
-    if let Some(id) = instance_id.as_deref() {
-        instances::require_no_pending_restore(&state, id)?;
-    }
     let shared = state.inner().clone();
     tokio::task::spawn_blocking(move || {
         import_world_datapacks_in_root(&shared, &root, &world_folder, paths)
@@ -1951,11 +1937,8 @@ pub async fn delete_world_datapack(
     file_name: String,
 ) -> AppResult<()> {
     let _guard = state.operation.lock().await;
-    let root = game_root(&state, &version_id, instance_id.as_deref())?;
+    let (root, instance_id) = game_root(&state, &version_id, instance_id.as_deref())?;
     let root = stopped_game_root(&state, &root, instance_id.as_deref())?;
-    if let Some(id) = instance_id.as_deref() {
-        instances::require_no_pending_restore(&state, id)?;
-    }
     tokio::task::spawn_blocking(move || {
         delete_world_datapack_in_root(&root, &world_folder, &file_name)
     })
@@ -2000,10 +1983,7 @@ mod tests {
                 .expect(command);
             let spawn = body.find("tokio::task::spawn_blocking").expect(command);
             assert!(lock < resolve && resolve < guard && guard < spawn, "{command}");
-            if command == "backup_world" {
-                let pending = body.find("instances::require_no_pending_restore_for(").expect("world backup must check pending operations");
-                assert!(lock < pending && pending < spawn);
-            }
+            assert!(body.contains("let (root, instance_id) = game_root("), "{command}");
             if command == "import_world" {
                 let validate = body.find("instances::checked_absolute(Path::new(&path))").unwrap();
                 assert!(resolve < validate && validate < guard, "ZIP validation precedes detection");
@@ -2031,7 +2011,7 @@ mod tests {
         fs::create_dir_all(&world).unwrap();
         fs::write(world.join("level.dat"), b"owned world bytes").unwrap();
         let instance_id = Some(fixture.instance.id.as_str());
-        let root = game_root(&fixture.state, &fixture.instance.version_id, instance_id).unwrap();
+        let (root, _) = game_root(&fixture.state, &fixture.instance.version_id, instance_id).unwrap();
         assert_eq!(
             stopped_game_root(&fixture.state, &root, instance_id).unwrap(),
             fixture.game.canonicalize().unwrap()
@@ -3268,7 +3248,7 @@ mod tests {
         fs::create_dir_all(&world).unwrap();
         fs::write(world.join("level.dat"), b"level").unwrap();
 
-        let root = game_root(&fixture.state, &fixture.instance.version_id, Some(&fixture.instance.id)).unwrap();
+        let (root, _) = game_root(&fixture.state, &fixture.instance.version_id, Some(&fixture.instance.id)).unwrap();
         fixture.mark_running();
         let err = stopped_game_root(&fixture.state, &root, Some(&fixture.instance.id)).unwrap_err();
         assert_eq!(crate::errors::expected(err).code, "instance.running");

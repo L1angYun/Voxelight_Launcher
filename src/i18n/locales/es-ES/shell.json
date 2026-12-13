@@ -330,6 +330,7 @@
     "game.stopFailed": "Voxelight no pudo confirmar que el juego se detuviera. Revisa la ventana del juego antes de iniciar otra sesión.",
     "launch.gameRecordFailed": "El juego se detuvo: Voxelight no pudo guardar el registro que necesita para seguirlo. Revisa el espacio en disco y los permisos, y vuelve a iniciarlo.",
     "launch.classpathSeparator": "Java no puede iniciar el juego si la ruta contiene un punto y coma (;). Cambia el nombre o la ubicación de la carpeta y vuelve a iniciar: {{path}}",
+    "java.requires64Bit": "El juego requiere Java de 64 bits. Elige una versión de 64 bits o borra la ruta de Java para que se seleccione automáticamente.",
     "java.heap32Bit": "Este Java es de 32 bits y puede usar como máximo {{limitMb}} MB. Elige un Java de 64 bits o reduce la memoria máxima.",
     "server.stillRunning": "Este servidor sigue en ejecución desde una sesión anterior del lanzador (proceso {{pid}}). Para detenerlo, elige «Forzar detención» en «Ajustes del servidor».",
     "server.forceStopOnly": "El lanzador ya no controla la consola de este servidor. Solo puedes usar «Forzar detención». Podrías perder los cambios del mundo que no se hayan guardado desde el último guardado automático.",

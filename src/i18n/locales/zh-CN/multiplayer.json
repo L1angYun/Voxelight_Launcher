@@ -249,6 +249,7 @@
     "checkedAt": "检测时间：{{time}}"
   },
   "errors": {
+    "installFailed": "安装失败，服务端已保存。请选择“{{action}}”重试。",
     "processFailed": "服务端进程发生错误，请检查控制台日志后再启动。",
     "server": {
       "eulaRequired": "启动前请阅读并明确同意 Minecraft EULA。",

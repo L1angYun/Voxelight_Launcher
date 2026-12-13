@@ -328,6 +328,7 @@
     "game.stopFailed": "無法確認遊戲已結束。開始下一場之前，請先檢查遊戲視窗。",
     "launch.gameRecordFailed": "遊戲已停止：啟動器無法儲存追蹤它所需的記錄。請檢查磁碟空間和權限，再重新啟動遊戲。",
     "launch.classpathSeparator": "路徑裡有分號（;）時，Java 無法啟動遊戲。請重新命名或移動這個資料夾後再啟動：{{path}}",
+    "java.requires64Bit": "遊戲需要 64 位元 Java。請改用 64 位元 Java，或清空 Java 路徑以自動選擇。",
     "java.heap32Bit": "這個 Java 是 32 位元的，最多只能使用 {{limitMb}} MB 記憶體。請改用 64 位元 Java，或調低最大記憶體。",
     "server.stillRunning": "這個伺服器從上次開啟啟動器時起就一直在執行（處理程序 {{pid}}）。如要停止，請在「伺服器設定」中選擇「強制停止」。",
     "server.forceStopOnly": "啟動器與伺服器主控台的連線已中斷，只能使用「強制停止」。自上次自動儲存以來，世界中尚未儲存的變更可能會遺失。",

@@ -249,6 +249,7 @@
     "checkedAt": "診断日時：{{time}}"
   },
   "errors": {
+    "installFailed": "インストールに失敗しました。サーバーは保存されています。「{{action}}」を選んで再試行してください。",
     "processFailed": "サーバープロセスが異常終了しました。再起動する前にコンソールログを確認してください。",
     "server": {
       "eulaRequired": "このサーバーを起動する前に、Minecraft EULA を確認して明示的に同意してください。",

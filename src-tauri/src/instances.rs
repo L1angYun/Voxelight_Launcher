@@ -2442,6 +2442,9 @@ pub(crate) fn resolve_instance_game_version(
     current: &Instance,
 ) -> Result<String, String> {
     let config = state.snapshot()?.config;
+    // An unrelated profile in the active folder can have the same name.
+    crate::commands::require_active_loader_folder(&config, current)
+        .map_err(|_| format!("{}{}", crate::errors::RETRY_OTHER_FOLDER_PREFIX, current.game_folder))?;
     if let Ok(root) = crate::processes::configured_game_root(Path::new(&config.game_directory)) {
         if let Ok((game_version, _)) = crate::resources::context_for_version(&root, &current.version_id) {
             validate_id(&game_version)?;
@@ -6743,8 +6746,8 @@ mod backup_recovery_tests {
             (include_str!("instances.rs"), "pub(crate) async fn change_instance_loader_for_state(", "let _operation = state", "plan_loader_switch(", "switch_instance_loader("),
             (include_str!("instances.rs"), "pub(crate) fn plan_loader_switch(", "normalize_target_loader(", pending, "Ok(LoaderSwitchPlan {"),
             (include_str!("commands.rs"), "pub(crate) fn set_instance_isolation_inner(", "let _guard = state", pending, "state.update(|data| {"),
-            (include_str!("content.rs"), "pub async fn import_world(", "let _guard = state.operation.lock().await;", pending, "tokio::task::spawn_blocking"),
-            (include_str!("content.rs"), "pub async fn import_local_resources(", "let _guard = state.operation.lock().await;", pending, "tokio::task::spawn_blocking"),
+            (include_str!("content.rs"), "pub async fn import_world(", "let _guard = state.operation.lock().await;", "stopped_game_root(", "tokio::task::spawn_blocking"),
+            (include_str!("content.rs"), "pub async fn import_local_resources(", "let _guard = state.operation.lock().await;", "stopped_game_root(", "tokio::task::spawn_blocking"),
             (include_str!("resources.rs"), "fn recover_resource_update_inner(", "let data = state.snapshot()?;", pending, "resource_transactions::recover_one("),
         ] {
             let (_, body) = source.split_once(function).unwrap();
@@ -6829,6 +6832,54 @@ mod backup_recovery_tests {
     }
 
     #[test]
+    fn bookmark_writes_resolve_the_instance_before_checking_restore() {
+        let (_holder, state, pack) = named_pack_fixture();
+        let runtime = runtime();
+        let save = |id| runtime.block_on(crate::servers::save_server_for_state(
+            &state, "Pack", id, "Test".into(), "test.example.invalid".into(), false,
+        ));
+        let file = Path::new(&pack.game_directory).join("servers.dat");
+        let folder = backup_folder(&state, &pack.id).unwrap();
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join(RESTORE_INTENT), b"pending").unwrap();
+        for id in [None, Some(pack.id.as_str())] {
+            assert_eq!(save(id).unwrap_err(), crate::errors::RESTORE_PENDING);
+        }
+        assert!(!file.exists());
+    }
+
+    #[test]
+    fn bookmark_writes_resolve_the_running_game_by_directory_or_instance() {
+        let (_holder, state, pack) = named_pack_fixture();
+        let root = Path::new(&pack.game_directory);
+        for (directory, id) in [(root, "another"), (root.parent().unwrap(), pack.id.as_str())] {
+            state.games.fixture_running_directory(directory, Some(id));
+            let error = runtime().block_on(crate::servers::save_server_for_state(
+                &state, "Pack", None, "Test".into(), "test.example.invalid".into(), false,
+            )).unwrap_err();
+            assert_eq!(crate::errors::expected(error).code, "instance.running");
+            assert!(!root.join("servers.dat").exists());
+        }
+    }
+
+    #[test]
+    fn version_only_content_writes_refuse_a_pending_restore() {
+        let (_holder, state, pack) = named_pack_fixture();
+        let state = Arc::new(state);
+        let folder = backup_folder(&state, &pack.id).unwrap();
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join(RESTORE_INTENT), b"pending").unwrap();
+        runtime().block_on(async {
+            let result = crate::content::toggle_world_datapack_for_state(
+                &state, "Pack".into(), None, "World".into(), "pack.zip".into(),
+            ).await;
+            assert_eq!(result.unwrap_err(), crate::errors::RESTORE_PENDING);
+            // Looking at the worlds changes nothing.
+            assert!(crate::content::list_worlds_for_state(&state, "Pack".into(), None).await.is_ok());
+        });
+    }
+
+    #[test]
     fn a_loader_switch_refuses_a_pack_in_an_inactive_game_folder() {
         let (holder, state, pack) = named_pack_fixture();
         let other = holder.path().join("other");
@@ -6845,7 +6896,10 @@ mod backup_recovery_tests {
 
         match plan_loader_switch(&state, &pack.id, "vanilla", None) {
             Ok(plan) => panic!("planned an install of {} in the wrong folder", plan.game_version),
-            Err(error) => assert_eq!(error.code, "instance.notFound"),
+            Err(error) => {
+                assert_eq!(error.code, "download.retryOtherFolder");
+                assert_eq!(error.params["path"], pack.game_folder);
+            }
         }
         assert!(backup_files(&state, &pack.id).is_empty());
     }

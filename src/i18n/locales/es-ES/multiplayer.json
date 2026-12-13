@@ -250,6 +250,7 @@
     "checkedAt": "Comprobado: {{time}}"
   },
   "errors": {
+    "installFailed": "La instalación falló. Se guardó el servidor. Elige «{{action}}» para volver a intentarlo.",
     "processFailed": "El proceso del servidor falló. Revisa los registros de la consola antes de reiniciar.",
     "server": {
       "eulaRequired": "Lee y acepta explícitamente el EULA de Minecraft antes de iniciar este servidor.",

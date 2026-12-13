@@ -329,6 +329,7 @@
     "game.stopFailed": "Voxelight could not confirm that the game stopped. Check the game window before starting another session.",
     "launch.gameRecordFailed": "The game was stopped: Voxelight could not save the record it needs to keep track of it. Check the disk space and permissions, then start it again.",
     "launch.classpathSeparator": "Java cannot start the game from a folder whose path contains a semicolon (;). Rename or move this folder, then start again: {{path}}",
+    "java.requires64Bit": "The game requires 64-bit Java. Choose a 64-bit Java runtime or clear the Java path to select one automatically.",
     "java.heap32Bit": "This Java is 32-bit and can use at most {{limitMb}} MB. Choose a 64-bit Java, or lower the maximum memory.",
     "server.stillRunning": "This server is still running from an earlier launcher session (process {{pid}}). To stop it, choose Force stop in Server settings.",
     "server.forceStopOnly": "The launcher no longer controls this server’s console. Only Force stop is available. You may lose unsaved world changes since the last autosave.",

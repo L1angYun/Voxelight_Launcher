@@ -468,6 +468,8 @@ pub fn run() {
                     mcp.stop();
                 }
                 if let Some(state) = handle.try_state::<std::sync::Arc<storage::LauncherState>>() {
+                    #[cfg(windows)]
+                    processes::checkpoint_games(&state);
                     state.control.unbind_events();
                 }
             }

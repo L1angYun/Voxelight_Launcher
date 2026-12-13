@@ -1014,7 +1014,7 @@ fn valid_main_class(metadata: &Value) -> bool {
     })
 }
 
-fn library_key(library: &Value) -> String {
+pub(crate) fn library_key(library: &Value) -> String {
     let name = library["name"].as_str().unwrap_or_default();
     let (coordinate, extension) = name.split_once('@').unwrap_or((name, "jar"));
     let parts: Vec<_> = coordinate.split(':').collect();
@@ -1068,6 +1068,17 @@ pub(crate) fn merge_metadata(parent: &Value, child: &Value) -> Result<Value, Str
     merged.insert("libraries".into(), Value::Array(libraries));
     let mut arguments = parent["arguments"].as_object().cloned().unwrap_or_default();
     if let Some(child_arguments) = child["arguments"].as_object() {
+        // Modern arrays extend the implicit arguments of a legacy parent.
+        if arguments.is_empty() && !child["minecraftArguments"].is_string() {
+            if let Some(legacy) = parent["minecraftArguments"].as_str() {
+                let game = shell_words::split(legacy).map_err(|e| e.to_string())?;
+                arguments.insert("game".into(), json!(game));
+                arguments.insert("jvm".into(), json!([
+                    "-Djava.library.path=${natives_directory}", "-cp", "${classpath}"
+                ]));
+                merged.remove("_launcherLegacyGameArguments");
+            }
+        }
         for (kind, values) in child_arguments {
             let mut inherited = arguments
                 .get(kind)
@@ -2864,6 +2875,11 @@ fn client_jar_path(root: &Path, id: &str, private: bool) -> Result<PathBuf, Stri
     safe_join(root, &format!("versions/{id}/{folder}{id}.jar"))
 }
 
+pub(crate) fn prepared_client_jar(metadata: &Value, root: &Path, id: &str) -> Result<PathBuf, String> {
+    let client_id = metadata["_launcherClientId"].as_str().unwrap_or(id);
+    client_jar_path(root, client_id, metadata["_launcherPrivateClient"] == true)
+}
+
 async fn prepare_client_alias(
     state: &LauncherState,
     root: &Path,
@@ -2889,7 +2905,7 @@ async fn prepare_client_alias(
     };
     if private {
         alias.path = client_jar_path(root, id, true)?;
-        if file_valid(&alias).await? {
+        if alias.path == client.path || file_valid(&alias).await? {
             return Ok(true);
         }
     }
@@ -2972,12 +2988,25 @@ async fn install_with_effective_source_resolved(
         .unwrap_or(id)
         .to_owned();
     let mut files = BTreeMap::<PathBuf, Download>::new();
-    let client = download_from(
+    let mut client = download_from(
         &metadata["downloads"]["client"],
         root,
         Some(&format!("versions/{client_id}/{client_id}.jar")),
     )?;
-    files.insert(client.path.clone(), client.clone());
+    // Only the ownership-checked alias publisher may replace a public client.
+    let public_valid = file_valid(&client).await?;
+    let stage;
+    if !public_valid {
+        client.path = client_jar_path(root, &client_id, true)?;
+        if !client.path.try_exists().map_err(|e| e.to_string())? {
+            // A normal install should leave only one copy in the version folder.
+            stage = crate::instances::StagingDirectory::create(
+                crate::storage::runtime_temp_directory(root)?.join(format!("client-{}", uuid::Uuid::new_v4())),
+            )?;
+            client.path = stage.path().join("client.jar");
+        }
+        files.insert(client.path.clone(), client.clone());
+    }
     let libraries = safe_join(root, "libraries")?;
     for library in metadata["libraries"]
         .as_array()
@@ -3043,11 +3072,12 @@ async fn install_with_effective_source_resolved(
         }
     }
     let files: Vec<_> = files.into_values().collect();
-    let total = files.len();
-    let total_bytes: u64 = files.iter().filter_map(|f| f.size).sum();
-    let completed = AtomicUsize::new(0);
+    let reused_bytes = if public_valid { client.size.unwrap_or(0) } else { 0 };
+    let total = files.len() + usize::from(public_valid);
+    let total_bytes = files.iter().filter_map(|f| f.size).sum::<u64>() + reused_bytes;
+    let completed = AtomicUsize::new(usize::from(public_valid));
     let downloaded = AtomicUsize::new(0);
-    let completed_bytes = AtomicU64::new(0);
+    let completed_bytes = AtomicU64::new(reused_bytes);
     if let Some(app) = app {
         progress(
             app,
@@ -3105,7 +3135,13 @@ async fn install_with_effective_source_resolved(
     .buffer_unordered(config.download_concurrency.clamp(1, 16))
     .try_collect::<Vec<_>>()
     .await?;
-    metadata["_launcherPrivateClient"] = (client_id != id && prepare_client_alias(state, root, id, &client).await?).into();
+    let private_base = !public_valid && prepare_client_alias(state, root, &client_id, &client).await?;
+    let private = if client_id == id {
+        private_base
+    } else {
+        prepare_client_alias(state, root, id, &client).await?
+    };
+    metadata["_launcherPrivateClient"] = private.into();
     metadata["_launcherClientId"] = id.into();
     let count = downloaded.load(Ordering::Relaxed);
     if let Some(app) = app {
@@ -3274,7 +3310,15 @@ pub async fn detect_java(config: &Config, data_dir: &Path) -> Vec<JavaRuntime> {
 }
 
 #[derive(Debug)]
+pub(crate) enum JavaUse {
+    Game,
+    Server(u32),
+    Installer,
+}
+
+#[derive(Debug)]
 struct JavaConstraint {
+    usage: JavaUse,
     required: u32,
     min: u32,
     hard_max: Option<u32>,
@@ -3283,6 +3327,18 @@ struct JavaConstraint {
 }
 
 impl JavaConstraint {
+    fn check_architecture(&self, java: &JavaRuntime) -> Result<(), JavaMismatch> {
+        match self.usage {
+            // The game only prepares 64-bit native libraries.
+            JavaUse::Game if !java.is_64bit => Err(JavaMismatch(format!(
+                "{}，当前选择的是 32 位 Java。请清空 Java 路径以自动选择，或改用 64 位 Java",
+                crate::errors::GAME_JAVA_64BIT_PREFIX,
+            ))),
+            JavaUse::Server(heap) => validate_java_heap(java, heap).map_err(JavaMismatch),
+            _ => Ok(()),
+        }
+    }
+
     fn allows(&self, major: u32) -> bool {
         major >= self.min && self.hard_max.is_none_or(|max| major <= max)
     }
@@ -3376,6 +3432,7 @@ fn java_constraint(metadata: &Value, loader: Option<&str>) -> JavaConstraint {
         }
     };
     JavaConstraint {
+        usage: JavaUse::Game,
         required,
         min: required,
         hard_max: legacy_wrapper.then_some(8),
@@ -3388,7 +3445,7 @@ fn pick_java(runtimes: &[JavaRuntime], constraint: &JavaConstraint) -> Result<Ja
     constraint.validate()?;
     runtimes
         .iter()
-        .filter(|java| constraint.allows(java.major))
+        .filter(|java| constraint.allows(java.major) && constraint.check_architecture(java).is_ok())
         // Soft loader ranges only warn: every allowed runtime is at least `min`,
         // so lowest-major-first already prefers the newest runtime they accept.
         .min_by_key(|java| (
@@ -3442,6 +3499,7 @@ fn pick_configured_java(
         .iter()
         .find(|runtime| runtime.path.eq_ignore_ascii_case(&process_path.to_string_lossy()))
         .ok_or_else(|| JavaMismatch("设置中的 Java 路径无效或无法运行；请重新扫描 Java".into()))?;
+    constraint.check_architecture(runtime)?;
     if !constraint.allows(runtime.major) {
         return Err(JavaMismatch(format!(
             "{}需要 {}，当前选择 Java {}。请清空 Java 路径以自动选择，或安装兼容的 Java",
@@ -3453,7 +3511,7 @@ fn pick_configured_java(
     Ok(runtime.clone())
 }
 
-pub(crate) fn validate_java_heap(java: &JavaRuntime, max_mb: u32) -> Result<(), String> {
+fn validate_java_heap(java: &JavaRuntime, max_mb: u32) -> Result<(), String> {
     let limit = crate::memory::MAX_32BIT_CHOSEN_HEAP_MB;
     if !java.is_64bit && max_mb > limit {
         return Err(format!("{}{limit} MiB，请改用 64 位 Java 或降低最大内存", crate::errors::JAVA_HEAP_32BIT_PREFIX));
@@ -3747,6 +3805,7 @@ async fn install_official_java(
     let mut java = state.control.during_cancellable_io(inspect_java(java_path))
         .await?
         .ok_or("官方Java文件校验通过，但java -version无法运行；请检查系统兼容性和文件权限")?;
+    constraint.check_architecture(&java).map_err(|error| error.to_string())?;
     if java.major != required || !constraint.allows(java.major) {
         return Err(format!(
             "官方Java实际主版本{}与游戏要求{required}不一致",
@@ -3770,9 +3829,11 @@ pub(crate) async fn select_or_install_java(
     app: &AppHandle,
     config: &Config,
     metadata: &Value,
+    usage: JavaUse,
 ) -> Result<JavaRuntime, String> {
     // The managed vanilla server and loader installers pass Mojang metadata.
-    select_or_install_java_constrained(state, app, config, metadata, None).await
+    let constraint = JavaConstraint { usage, ..java_constraint(metadata, None) };
+    select_or_install_java_constrained(state, app, config, metadata, constraint).await
 }
 
 fn java_download_unavailable(error: &str) -> bool {
@@ -3818,9 +3879,8 @@ async fn select_or_install_java_constrained(
     app: &AppHandle,
     config: &Config,
     metadata: &Value,
-    loader: Option<&str>,
+    constraint: JavaConstraint,
 ) -> Result<JavaRuntime, String> {
-    let constraint = java_constraint(metadata, loader);
     let selected = select_java(config, &state.data_dir, &constraint).await;
     let java = if needs_official_install(config, &selected, &constraint) {
         let installed = install_official_java(state, app, metadata, config, &constraint).await;
@@ -3979,8 +4039,7 @@ fn build_classpath(metadata: &Value, root: &Path, id: &str) -> Result<String, St
             paths.push(path);
         }
     }
-    let client_id = metadata["_launcherClientId"].as_str().unwrap_or(id);
-    paths.push(client_jar_path(root, client_id, metadata["_launcherPrivateClient"] == true)?);
+    paths.push(prepared_client_jar(metadata, root, id)?);
     let entries = paths.iter().map(|p| process_path_text(p)).collect::<Result<Vec<_>, _>>()?;
     if let Some(path) = entries.iter().find(|path| path.contains(';')) {
         return Err(format!("{}{path}", crate::errors::CLASSPATH_SEPARATOR_PREFIX));
@@ -3993,6 +4052,14 @@ fn materialize_legacy_assets(
     root: &Path,
     game_dir: &Path,
 ) -> Result<PathBuf, String> {
+    fn digest(path: &Path, limit: u64) -> Result<String, String> {
+        use std::io::Read;
+        let file = fs::File::open(path).map_err(|e| e.to_string())?;
+        let mut hash = Sha1::new();
+        std::io::copy(&mut file.take(limit), &mut hash).map_err(|e| e.to_string())?;
+        Ok(format!("{:x}", hash.finalize()))
+    }
+
     let Some(id) = metadata["assetIndex"]["id"].as_str() else {
         return safe_join(root, "assets");
     };
@@ -4009,30 +4076,49 @@ fn materialize_legacy_assets(
             let hash = object["hash"]
                 .as_str()
                 .filter(|s| valid_sha1(s))
-                .ok_or("资源哈希无效")?;
+                .ok_or("资源哈希无效")?
+                .to_ascii_lowercase();
             let source = safe_join(root, &format!("assets/objects/{}/{hash}", &hash[..2]))?;
-            let targets: Vec<PathBuf> = [
-                if virtual_assets {
-                    Some(safe_join(&directory, name)?)
-                } else {
-                    None
-                },
-                if map_resources {
-                    Some(safe_join(&safe_join(game_dir, "resources")?, name)?)
-                } else {
-                    None
-                },
-            ]
-            .into_iter()
-            .flatten()
-            .collect();
-            for target in targets {
-                fs::create_dir_all(target.parent().ok_or("资源路径无效")?)
-                    .map_err(|e| e.to_string())?;
-                // Resources are immutable content-addressed files; copy only missing entries.
-                if !target.exists() {
-                    fs::copy(&source, &target).map_err(|e| e.to_string())?;
+            let size = match object["size"].as_u64() {
+                Some(size) => size,
+                None => fs::metadata(&source).map_err(|e| e.to_string())?.len(),
+            };
+            for (enabled, resource) in [(virtual_assets, false), (map_resources, true)] {
+                if !enabled {
+                    continue;
                 }
+                let target = if resource {
+                    safe_join(&safe_join(game_dir, "resources")?, name)?
+                } else {
+                    safe_join(&directory, name)?
+                };
+                let exists = target.try_exists().map_err(|e| e.to_string())?;
+                if exists {
+                    let len = fs::metadata(&target).map_err(|e| e.to_string())?.len();
+                    if resource && len >= size {
+                        continue;
+                    }
+                    if len == size && digest(&target, u64::MAX)? == hash {
+                        continue;
+                    }
+                }
+                let parent = target.parent().ok_or("资源路径无效")?;
+                fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+                let temp = parent.join(format!(".launcher-{}.part", uuid::Uuid::new_v4()));
+                let part = crate::download_io::DownloadPart::create(temp.clone()).map_err(|e| e.to_string())?;
+                let copied = fs::copy(&source, &temp).map_err(|e| e.to_string())?;
+                if copied != size || digest(&temp, u64::MAX)? != hash {
+                    return Err("SHA-1 或文件大小校验失败".into());
+                }
+                if resource && exists {
+                    // An interrupted copy is a strict prefix. Other resources belong to the user.
+                    let len = fs::metadata(&target).map_err(|e| e.to_string())?.len();
+                    if len >= size || digest(&target, u64::MAX)? != digest(&temp, len)? {
+                        continue;
+                    }
+                }
+                if exists { part.publish(&target) } else { part.publish_new(&target) }
+                    .map_err(|e| e.to_string())?;
             }
         }
     }
@@ -4354,7 +4440,9 @@ fn metadata_jvm_arguments(
                 jvm.insert(key.to_owned(), value.clone());
             }
         }
-        read_arguments(values, &jvm)
+        let mut arguments = read_arguments(values, &jvm)?;
+        arguments.retain(|arg| !crate::memory::is_memory_argument(arg));
+        Ok(arguments)
     } else {
         Ok(vec![
             format!("-Djava.library.path={}", process_path_text(natives)?),
@@ -4508,7 +4596,8 @@ async fn launch_prepared(
         .filter(|loader| matches!(*loader, "forge" | "neoforge" | "fabric" | "quilt"))
         .or_else(|| crate::resources::detect_loader(&metadata));
     let instance_pin = instance.is_some_and(|row| row.java_path.as_deref().is_some_and(|path| !path.trim().is_empty()));
-    let java = select_or_install_java_constrained(&state, &app, &config, &metadata, loader)
+    let constraint = java_constraint(&metadata, loader);
+    let java = select_or_install_java_constrained(&state, &app, &config, &metadata, constraint)
         .await
         .map_err(|error| name_java_pin_source(error, instance_pin))?;
     fs::create_dir_all(&game_dir).map_err(|e| e.to_string())?;
@@ -4810,6 +4899,57 @@ mod tests {
     }
 
     #[test]
+    fn version_jvm_arguments_cannot_override_the_selected_heap() {
+        let parent = json!({"arguments":{"jvm":["-Xmx8192M", "-Dkeep=true"]}});
+        let child = json!({"arguments":{"jvm":[
+            {"value":["-Xms1G", "-XX:MaxHeapSize=4G", "-XX:InitialHeapSize=2G", "-XX:MinHeapSize=1G"]},
+            "${version_name}", "-Dchild=true"
+        ]}});
+        let metadata = merge_metadata(&parent, &child).unwrap();
+        let variables = HashMap::from([("version_name".into(), "-Xmx16G".into())]);
+        let args = metadata_jvm_arguments(&metadata, &variables, Path::new("natives"), "").unwrap();
+        assert_eq!(args, ["-Dkeep=true", "-Dchild=true"]);
+    }
+
+    #[test]
+    fn modern_extensions_keep_legacy_game_and_jvm_arguments() {
+        block_on(async {
+            let directory = source_test_directory("legacy-extensions");
+            let state = source_test_state(&directory);
+            let config = state.snapshot().unwrap().config;
+            let parent = json!({
+                "mainClass": "example.Main",
+                "minecraftArguments": "--username ${auth_player_name} --version 'old game'"
+            });
+            let variables = HashMap::from([
+                ("auth_player_name".into(), "Aurora".into()),
+                ("classpath".into(), "client.jar".into()),
+                ("natives_directory".into(), "natives".into()),
+            ]);
+            for (child, jvm, game) in [
+                (json!({"arguments":{"jvm":[],"game":[]}}), vec![], vec![]),
+                (json!({"arguments":{"jvm":["-Dextra=true"],"game":["--extra"]}}),
+                    vec!["-Dextra=true"], vec!["--extra"]),
+            ] {
+                let metadata = merge_metadata(&parent, &child).unwrap();
+                let mut args = Vec::new();
+                let count = append_version_launch_arguments(
+                    &state, &directory, &config, None, &metadata, &variables, Path::new("natives"),
+                    "client.jar", None, None, &mut args, &identity_url,
+                ).await.unwrap();
+                let mut expected = vec!["-Djava.library.path=natives", "-cp", "client.jar"];
+                expected.extend(jvm);
+                assert_eq!(&args[..count], expected);
+                let mut expected = vec!["example.Main", "--username", "Aurora", "--version", "old game"];
+                expected.extend(game);
+                assert_eq!(&args[count..args.len() - 4], expected);
+            }
+            drop(state);
+            fs::remove_dir_all(directory).unwrap();
+        });
+    }
+
+    #[test]
     fn legacy_game_session_includes_token_and_undashed_uuid() {
         tokio::runtime::Runtime::new().unwrap().block_on(async {
             let directory = source_test_directory("legacy-session");
@@ -4847,6 +4987,48 @@ mod tests {
         for template in ["${old}", "${game_directory}${old}", "${other"] {
             assert!(expand(template, &variables).is_err());
         }
+    }
+
+    #[test]
+    fn legacy_assets_repair_partial_copies_without_replacing_custom_resources() {
+        let root = source_test_directory("legacy-assets");
+        let game = root.join("instance");
+        let virtual_dir = root.join("assets/virtual/legacy");
+        let resources = game.join("resources");
+        let bytes = b"original";
+        let hash = format!("{:x}", Sha1::digest(bytes));
+        let source = root.join(format!("assets/objects/{}/{hash}", &hash[..2]));
+        let index = root.join("assets/indexes/legacy.json");
+        let metadata = json!({"assetIndex":{"id":"legacy"}});
+        for dir in [source.parent().unwrap(), index.parent().unwrap(), &virtual_dir, &resources] {
+            fs::create_dir_all(dir).unwrap();
+        }
+        fs::write(&source, bytes).unwrap();
+        fs::write(&index, json!({"virtual":true,"map_to_resources":true,
+            "objects":{"sound":{"hash":hash,"size":bytes.len()}}
+        }).to_string()).unwrap();
+        let asset = virtual_dir.join("sound");
+        let resource = resources.join("sound");
+        fs::write(&asset, b"damaged!").unwrap();
+        fs::write(&resource, b"orig").unwrap();
+        fs::hard_link(&resource, root.join("old")).unwrap();
+        assert_eq!(materialize_legacy_assets(&metadata, &root, &game).unwrap(), virtual_dir);
+        assert_eq!(fs::read(&asset).unwrap(), bytes);
+        assert_eq!(fs::read(&resource).unwrap(), bytes);
+        assert_eq!(fs::read(root.join("old")).unwrap(), b"orig");
+        for custom in ["different", "personal", "mine"] {
+            fs::write(&resource, custom).unwrap();
+            fs::write(&asset, []).unwrap();
+            materialize_legacy_assets(&metadata, &root, &game).unwrap();
+            assert_eq!(fs::read(&resource).unwrap(), custom.as_bytes());
+            assert_eq!(fs::read(&asset).unwrap(), bytes);
+        }
+        fs::write(&resource, []).unwrap();
+        fs::write(&source, b"changed!").unwrap();
+        assert!(materialize_legacy_assets(&metadata, &root, &game).is_err());
+        assert!(fs::read(&resource).unwrap().is_empty());
+        assert_eq!(fs::read_dir(&resources).unwrap().count(), 1);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -6318,6 +6500,61 @@ mod tests {
             assert_eq!(scanned[0].java_major, Some(17));
 
             assert_eq!(fs::read(&local_path).unwrap(), serde_json::to_vec_pretty(&local_value).unwrap());
+            drop(state);
+            fs::remove_dir_all(directory).unwrap();
+        });
+    }
+
+    #[test]
+    fn base_client_uses_the_verified_private_copy_and_repairs_owned_files() {
+        block_on(async {
+            let directory = source_test_directory("base-client");
+            let state = source_test_state(&directory);
+            let config = state.snapshot().unwrap().config;
+            let root = Path::new(&config.game_directory);
+            let public = root.join("versions/source-test/source-test.jar");
+            let private = root.join("versions/source-test/.voxelight-client/source-test.jar");
+            fs::create_dir_all(private.parent().unwrap()).unwrap();
+            let child = root.join("versions/Pack");
+            fs::create_dir_all(&child).unwrap();
+            fs::write(child.join("Pack.json"), br#"{"id":"Pack","inheritsFrom":"source-test"}"#).unwrap();
+            let client = b"verified";
+            let profile = serde_json::to_vec(&json!({
+                "id":"source-test", "mainClass":"net.minecraft.client.main.Main", "libraries":[],
+                "downloads":{"client":{"url":"", "size":client.len(),
+                    "sha1":format!("{:x}", Sha1::digest(client))}}
+            })).unwrap();
+            fs::write(public.with_extension("json"), &profile).unwrap();
+            cache_manifest(&state, &manifest_fixture(vec![json!({
+                "id":"source-test", "url":"https://piston-meta.mojang.com/v1/packages/source-test.json",
+                "sha1":format!("{:x}", Sha1::digest(&profile)),
+            })]), false).await;
+            let prepare = |id: &'static str| install_with_effective_source_resolved(
+                &state, None, id, &config, "official", &|url| panic!("unexpected request for {url}"),
+            );
+            fs::write(&public, b"modified").unwrap();
+            fs::write(&private, client).unwrap();
+            let (_, pack) = prepare("Pack").await.unwrap();
+            assert_eq!(fs::read(&public).unwrap(), b"modified");
+            assert_eq!(fs::read(build_classpath(&pack, root, "Pack").unwrap()).unwrap(), client);
+            let (_, direct) = prepare("source-test").await.unwrap();
+            assert_eq!(PathBuf::from(build_classpath(&direct, root, "source-test").unwrap()), private);
+            assert_eq!(fs::read(&public).unwrap(), b"modified");
+
+            fs::remove_file(&public).unwrap();
+            let (_, direct) = prepare("source-test").await.unwrap();
+            assert_eq!(PathBuf::from(build_classpath(&direct, root, "source-test").unwrap()), public);
+            assert_eq!(fs::read(&public).unwrap(), client);
+            fs::write(&public, b"old").unwrap();
+            state.update(|data| {
+                data.owned_profiles.insert(crate::instances::owned_profile_key(&public), crate::instances::sha256(&public)?);
+                Ok(())
+            }).unwrap();
+            prepare("source-test").await.unwrap();
+            assert_eq!(fs::read(&public).unwrap(), client);
+            fs::write(&public, b"edited").unwrap();
+            prepare("source-test").await.unwrap();
+            assert_eq!(fs::read(&public).unwrap(), b"edited");
             drop(state);
             fs::remove_dir_all(directory).unwrap();
         });
@@ -8122,7 +8359,7 @@ mod tests {
         let error = pick_java(&runtimes, &c).unwrap_err().to_string();
         assert!(error.contains("LaunchWrapper") && error.contains("Java 8"), "{error}");
         assert!(error.contains("17、21") && error.contains("自动准备 Java"), "{error}");
-        assert_eq!(pick_java(&[java_fixture(8, false), runtimes[0].clone()], &c).unwrap().major, 8);
+        assert_eq!(pick_java(&[java_fixture(8, true), runtimes[0].clone()], &c).unwrap().major, 8);
     }
 
     #[test]
@@ -8279,8 +8516,47 @@ mod tests {
     }
 
     #[test]
+    fn game_java_skips_32_bit_even_at_the_required_major() {
+        let c = java_constraint(&json!({"javaVersion":{"majorVersion":17}}), None);
+        let runtimes = [java_fixture(17, false), java_fixture(21, true)];
+        assert_eq!(pick_configured_java(&runtimes, "", &c).unwrap().major, 21);
+        let missing = pick_configured_java(&runtimes[..1], "", &c);
+        assert!(missing.is_err());
+        assert!(needs_official_install(&Config::default(), &missing, &c));
+    }
+
+    #[test]
+    fn game_java_rejects_a_32_bit_pin_even_with_a_small_heap() {
+        let c = java_constraint(&legacy_wrapper_java("1.12"), None);
+        let runtimes = [java_fixture(8, false), java_fixture(8, true)];
+        assert!(validate_java_heap(&runtimes[0], 1024).is_ok());
+        let error = pick_configured_java(&runtimes, &runtimes[0].path, &c).unwrap_err().to_string();
+        assert!(error.contains("64 位 Java") && error.contains("请清空 Java 路径"), "{error}");
+        for instance_pin in [true, false] {
+            let detail = name_java_pin_source(error.clone(), instance_pin);
+            assert_eq!(crate::errors::expected(detail).code, "java.requires64Bit");
+        }
+    }
+
+    #[test]
+    fn server_java_checks_the_chosen_heap_before_ranking() {
+        let metadata = json!({"javaVersion":{"majorVersion":17}});
+        let runtimes = [java_fixture(17, false), java_fixture(21, true)];
+        for (heap, expected) in [(2048, 21), (1536, 17)] {
+            let c = JavaConstraint { usage: JavaUse::Server(heap), ..java_constraint(&metadata, None) };
+            let auto = pick_configured_java(&runtimes, "", &c).unwrap();
+            assert_eq!(auto.major, expected, "{heap} MiB");
+            assert!(validate_java_heap(&auto, heap).is_ok());
+            let pinned = pick_configured_java(&runtimes, &runtimes[0].path, &c);
+            assert_eq!(pinned.is_ok(), heap == 1536);
+            let only = pick_configured_java(&runtimes[..1], "", &c);
+            assert_eq!(needs_official_install(&Config::default(), &only, &c), heap == 2048);
+        }
+    }
+
+    #[test]
     fn manual_heap_prefers_same_major_64_bit_java_and_rejects_small_address_spaces() {
-        let c = java_constraint(&legacy_wrapper_java("1.12"), Some("forge"));
+        let c = JavaConstraint { usage: JavaUse::Server(1536), ..java_constraint(&json!({}), None) };
         let runtimes = [java_fixture(8, false), java_fixture(8, true)];
         let auto = pick_configured_java(&runtimes, "", &c).unwrap();
         assert!(auto.is_64bit && validate_java_heap(&auto, 8192).is_ok());
@@ -8308,7 +8584,7 @@ mod tests {
         let picked = pick_java(&runtimes, &c).unwrap();
         assert_eq!(picked.major, 21);
         assert!(picked.is_64bit);
-        assert_eq!(pick_java(&[picked, java_fixture(17, false)], &c).unwrap().major, 17);
+        assert_eq!(pick_java(&[picked, java_fixture(17, true)], &c).unwrap().major, 17);
     }
 
     #[test]

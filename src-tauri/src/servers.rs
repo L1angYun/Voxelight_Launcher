@@ -9,13 +9,14 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
     fs,
-    io::{BufRead, BufReader, ErrorKind, Read, Write},
-    net::{Ipv4Addr, SocketAddrV4, TcpStream, ToSocketAddrs, UdpSocket},
+    io::{ErrorKind, Read, Write},
+    net::{Ipv4Addr, SocketAddrV4, UdpSocket},
     path::PathBuf,
     sync::Arc,
     time::{Duration, Instant},
 };
 use tauri::State;
+use tokio::net::TcpStream;
 
 const MAX_SERVERS_FILE_BYTES: u64 = 16 * 1024 * 1024;
 
@@ -105,10 +106,15 @@ fn target<'a>(
     state: &LauncherState,
     version: &'a str,
     instance_id: Option<&'a str>,
+    for_write: bool,
 ) -> Result<ServerTarget<'a>, String> {
     let data = state.snapshot()?;
     let instance = minecraft::target_instance(&data, version, instance_id)?;
     let root = minecraft::game_directory(&data.config, version, instance)?;
+    if for_write {
+        // The game also saves servers.dat in this directory.
+        crate::content::stopped_game_root(state, &root, instance.map(|item| item.id.as_str()))?;
+    }
     Ok(ServerTarget {
         path: safe_join(&root, "servers.dat")?,
         version_id: version,
@@ -303,7 +309,7 @@ pub(crate) fn list_servers_for_state(
     version_id: &str,
     instance_id: Option<&str>,
 ) -> Result<Vec<ServerEntry>, String> {
-    let target = target(state, version_id, instance_id)?;
+    let target = target(state, version_id, instance_id, false)?;
     let file = read_servers(&target)?;
     Ok(entries(&file.root, &file.snapshot))
 }
@@ -317,7 +323,7 @@ pub(crate) async fn save_server_for_state(
     hide_address: bool,
 ) -> Result<Vec<ServerEntry>, String> {
     let _guard = state.operation.lock().await;
-    let target = target(state, version_id, instance_id)?;
+    let target = target(state, version_id, instance_id, true)?;
     save_server_inner(
         &target,
         ServerInput {
@@ -337,9 +343,7 @@ pub fn list_servers(
     version_id: String,
     instance_id: Option<String>,
 ) -> Result<Vec<ServerEntry>, String> {
-    let target = target(&state, &version_id, instance_id.as_deref())?;
-    let file = read_servers(&target)?;
-    Ok(entries(&file.root, &file.snapshot))
+    list_servers_for_state(&state, &version_id, instance_id.as_deref())
 }
 fn save_server_inner(
     target: &ServerTarget<'_>,
@@ -401,7 +405,7 @@ pub async fn save_server(
     expected: Option<ServerExpected>,
 ) -> AppResult<Vec<ServerEntry>> {
     let _guard = state.operation.lock().await;
-    let target = target(&state, &version_id, instance_id.as_deref())?;
+    let target = target(&state, &version_id, instance_id.as_deref(), true)?;
     save_server_inner(&target, entry, index, expected.as_ref())
 }
 
@@ -429,7 +433,7 @@ pub async fn remove_server(
     expected: Option<ServerExpected>,
 ) -> AppResult<Vec<ServerEntry>> {
     let _guard = state.operation.lock().await;
-    let target = target(&state, &version_id, instance_id.as_deref())?;
+    let target = target(&state, &version_id, instance_id.as_deref(), true)?;
     remove_server_inner(&target, index, expected.as_ref())
 }
 
@@ -479,23 +483,22 @@ fn varint(mut value: u32) -> Vec<u8> {
         }
     }
 }
-fn read_varint(stream: &mut impl Read) -> Result<u32, String> {
+async fn read_varint(stream: &mut (impl tokio::io::AsyncRead + Unpin)) -> Result<u32, String> {
+    use tokio::io::AsyncReadExt;
     let mut value = 0u32;
     for n in 0..5 {
-        let mut byte = [0];
-        stream.read_exact(&mut byte).map_err(|e| e.to_string())?;
-        value |= u32::from(byte[0] & 127) << (7 * n);
-        if byte[0] & 128 == 0 {
+        let byte = stream.read_u8().await.map_err(|e| e.to_string())?;
+        value |= u32::from(byte & 127) << (7 * n);
+        if byte & 128 == 0 {
             return Ok(value);
         }
     }
     Err("服务器数据中的 VarInt 过长".into())
 }
-fn packet(stream: &mut TcpStream, data: &[u8]) -> Result<(), String> {
-    stream
-        .write_all(&varint(data.len() as u32))
-        .and_then(|_| stream.write_all(data))
-        .map_err(|e| e.to_string())
+async fn packet(stream: &mut TcpStream, data: &[u8]) -> Result<(), String> {
+    use tokio::io::AsyncWriteExt;
+    stream.write_all(&varint(data.len() as u32)).await.map_err(|e| e.to_string())?;
+    stream.write_all(data).await.map_err(|e| e.to_string())
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -511,69 +514,60 @@ pub struct ServerStatus {
     pub error: Option<String>,
     pub error_code: Option<String>,
 }
-fn read_status(mut stream: impl BufRead) -> AppResult<serde_json::Value> {
+async fn read_status(mut stream: impl tokio::io::AsyncBufRead + Unpin) -> AppResult<serde_json::Value> {
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt};
     // Only classify a reply as malformed once the server has sent data.
-    if stream.fill_buf().map_err(|e| e.to_string())?.is_empty() {
+    if stream.fill_buf().await.map_err(|e| e.to_string())?.is_empty() {
         return Err(AppError::internal("服务器没有响应"));
     }
     let invalid = |detail: String| AppError::new("server.invalidStatus").with_detail(detail);
-    let length = read_varint(&mut stream).map_err(invalid)? as usize;
+    let length = read_varint(&mut stream).await.map_err(invalid)? as usize;
     if length > 1024 * 1024 {
         return Err(invalid("服务器响应超出大小限制".into()));
     }
     let mut bytes = vec![0; length];
-    stream.read_exact(&mut bytes).map_err(|e| invalid(e.to_string()))?;
+    stream.read_exact(&mut bytes).await.map_err(|e| invalid(e.to_string()))?;
     let mut cursor = std::io::Cursor::new(bytes);
-    if read_varint(&mut cursor).map_err(invalid)? != 0 {
+    if read_varint(&mut cursor).await.map_err(invalid)? != 0 {
         return Err(invalid("服务器状态包类型不正确".into()));
     }
-    let size = read_varint(&mut cursor).map_err(invalid)? as usize;
+    let size = read_varint(&mut cursor).await.map_err(invalid)? as usize;
     if size > 1024 * 1024 {
         return Err(invalid("服务器状态文本过大".into()));
     }
     let mut text = vec![0; size];
-    cursor.read_exact(&mut text).map_err(|e| invalid(e.to_string()))?;
+    AsyncReadExt::read_exact(&mut cursor, &mut text).await.map_err(|e| invalid(e.to_string()))?;
     let data: serde_json::Value = serde_json::from_slice(&text).map_err(|e| invalid(e.to_string()))?;
     if !data["version"].is_object() && !data["players"].is_object() && data["description"].is_null() {
         return Err(invalid("服务器响应缺少状态信息".into()));
     }
     Ok(data)
 }
-fn ping(address: String) -> AppResult<ServerStatus> {
-    let (host, port) = split_address(&address)?;
+async fn ping(address: String, host: String, port: u16) -> AppResult<ServerStatus> {
     let started = Instant::now();
-    let endpoints = (host.as_str(), port)
-        .to_socket_addrs()
-        .map_err(|e| e.to_string())?
-        .take(8)
-        .collect::<Vec<_>>();
+    let endpoints = tokio::net::lookup_host((host.as_str(), port)).await.map_err(|e| e.to_string())?;
     let mut last = String::new();
     let mut connection = None;
-    for endpoint in endpoints {
-        match TcpStream::connect_timeout(&endpoint, Duration::from_secs(2)) {
-            Ok(value) => {
+    for endpoint in endpoints.take(8) {
+        match tokio::time::timeout(Duration::from_secs(2), TcpStream::connect(endpoint)).await {
+            Ok(Ok(value)) => {
                 connection = Some(value);
                 break;
             }
+            Ok(Err(error)) => last = error.to_string(),
             Err(error) => last = error.to_string(),
         }
     }
     let mut stream = connection.ok_or_else(|| format!("无法连接服务器：{last}"))?;
-    stream
-        .set_read_timeout(Some(Duration::from_secs(3)))
-        .map_err(|e| e.to_string())?;
-    stream
-        .set_write_timeout(Some(Duration::from_secs(3)))
-        .map_err(|e| e.to_string())?;
     let mut hello = vec![0];
     hello.extend(varint(u32::MAX));
     hello.extend(varint(host.len() as u32));
     hello.extend(host.as_bytes());
     hello.extend(port.to_be_bytes());
     hello.push(1);
-    packet(&mut stream, &hello)?;
-    packet(&mut stream, &[0])?;
-    let data = read_status(BufReader::new(stream))?;
+    packet(&mut stream, &hello).await?;
+    packet(&mut stream, &[0]).await?;
+    let data = read_status(tokio::io::BufReader::new(stream)).await?;
     fn plain(value: &serde_json::Value) -> String {
         match value {
             serde_json::Value::String(text) => text.clone(),
@@ -611,11 +605,19 @@ fn ping(address: String) -> AppResult<ServerStatus> {
 }
 #[tauri::command]
 pub async fn ping_server(address: String) -> Result<ServerStatus, String> {
-    split_address(&address)?;
-    let original = address.clone();
-    Ok(tokio::task::spawn_blocking(move || ping(address))
+    let (host, port) = split_address(&address)?;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    Ok(status_before(address.clone(), deadline, ping(address, host, port)).await)
+}
+
+async fn status_before(
+    original: String,
+    deadline: Instant,
+    request: impl std::future::Future<Output = AppResult<ServerStatus>>,
+) -> ServerStatus {
+    tokio::time::timeout_at(deadline.into(), request)
         .await
-        .map_err(|e| e.to_string())?
+        .unwrap_or_else(|_| Err(AppError::internal("服务器状态查询超时")))
         .unwrap_or_else(|error| ServerStatus {
             address: original,
             online: false,
@@ -627,7 +629,7 @@ pub async fn ping_server(address: String) -> Result<ServerStatus, String> {
             icon: None,
             error: error.detail,
             error_code: Some(error.code),
-        }))
+        })
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -684,6 +686,31 @@ pub async fn discover_lan() -> Result<Vec<LanWorld>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn status_deadline_includes_lookup_and_slow_partial_reads() {
+        tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap().block_on(async {
+            let (mut reader, mut writer) = tokio::io::duplex(16);
+            let response = async {
+                use tokio::io::AsyncWriteExt;
+                tokio::time::sleep(Duration::from_millis(15)).await;
+                let send = async {
+                    for byte in varint(u32::MAX) {
+                        tokio::time::sleep(Duration::from_millis(5)).await;
+                        writer.write_all(&[byte]).await.unwrap();
+                    }
+                };
+                let (_, read) = futures_util::future::join(send, read_varint(&mut reader)).await;
+                read?;
+                Err(AppError::internal("late response"))
+            };
+            let status = status_before(
+                "example.invalid".into(), Instant::now() + Duration::from_millis(30), response,
+            ).await;
+            assert!(!status.online);
+            assert_eq!(status.error.as_deref(), Some("服务器状态查询超时"));
+        });
+    }
+
     #[test]
     fn addresses_handle_ipv6_and_reject_urls() {
         assert_eq!(split_address("[::1]:25566").unwrap(), ("::1".into(), 25566));
@@ -1063,7 +1090,7 @@ mod tests {
 
     #[test]
     fn status_reply_distinguishes_malformed_packets_from_no_answer() {
-        let error_code = |bytes: &[u8]| read_status(bytes).unwrap_err().code;
+        let error_code = |bytes: &[u8]| tauri::async_runtime::block_on(read_status(bytes)).unwrap_err().code;
         assert_ne!(error_code(&[]), "server.invalidStatus");
         assert_eq!(error_code(&[0x80]), "server.invalidStatus");
         assert_eq!(error_code(&[3, 0]), "server.invalidStatus");
@@ -1073,14 +1100,14 @@ mod tests {
         let status = br#"{"version":{"name":"1.21.1"}}"#;
         let mut packet = vec![status.len() as u8 + 2, 0, status.len() as u8];
         packet.extend_from_slice(status);
-        assert_eq!(read_status(packet.as_slice()).unwrap()["version"]["name"], "1.21.1");
+        assert_eq!(tauri::async_runtime::block_on(read_status(packet.as_slice())).unwrap()["version"]["name"], "1.21.1");
     }
 
     #[test]
     fn varint_round_trips_status_handshake_values() {
         for value in [0, 47, 255, 65535, u32::MAX] {
             assert_eq!(
-                read_varint(&mut std::io::Cursor::new(varint(value))).unwrap(),
+                tauri::async_runtime::block_on(read_varint(&mut std::io::Cursor::new(varint(value)))).unwrap(),
                 value
             );
         }

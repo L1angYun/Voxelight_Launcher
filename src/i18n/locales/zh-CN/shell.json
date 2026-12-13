@@ -328,6 +328,7 @@
     "game.stopFailed": "无法确认游戏已结束。开始另一局前，请先检查游戏窗口。",
     "launch.gameRecordFailed": "游戏已停止：启动器没能保存跟踪它所需的记录。请检查磁盘空间和权限，再重新启动游戏。",
     "launch.classpathSeparator": "路径里有分号（;）时，Java 无法启动游戏。请重命名或移动这个文件夹后再启动：{{path}}",
+    "java.requires64Bit": "游戏需要 64 位 Java。请改用 64 位 Java，或清空 Java 路径以自动选择。",
     "java.heap32Bit": "这个 Java 是 32 位的，最多只能使用 {{limitMb}} MB 内存。请改用 64 位 Java，或调低最大内存。",
     "server.stillRunning": "这个服务端从上次打开启动器时起就一直在运行（进程 {{pid}}）。如需停止，请在“服务端设置”中选择“强制停止”。",
     "server.forceStopOnly": "启动器已与服务端控制台断开连接，只能使用“强制停止”。自上次自动保存以来，世界中尚未保存的更改可能会丢失。",

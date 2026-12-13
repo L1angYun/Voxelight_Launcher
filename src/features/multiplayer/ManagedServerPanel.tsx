@@ -408,7 +408,13 @@ export function ManagedServerPanel({
                 <Notice tone="warning" live="off">
                   <span id={survivingId}>{t("shell:errors.server.stillRunning", { pid: current.pid })}</span>
                 </Notice>
-              ) : current.error ? <Notice tone="danger" live="off">{t("multiplayer:errors.processFailed")}</Notice> : null}
+              ) : current.error ? (
+                <Notice tone="danger" live="off">
+                  {current.source === "vanilla" && !current.installed
+                    ? t("multiplayer:errors.installFailed", { action: t("multiplayer:installAndStart") })
+                    : t("multiplayer:errors.processFailed")}
+                </Notice>
+              ) : null}
               {jarMissing ? (
                 <Notice tone="danger" live="off">
                   {current.argsFile ? t("multiplayer:errors.server.importedArgsMissing") : t("multiplayer:errors.server.importedJarMissing")}

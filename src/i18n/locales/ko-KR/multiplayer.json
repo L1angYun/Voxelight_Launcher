@@ -249,6 +249,7 @@
     "checkedAt": "검사 시각: {{time}}"
   },
   "errors": {
+    "installFailed": "설치에 실패했습니다. 서버는 저장되었습니다. 다시 시도하려면 ‘{{action}}’을 선택하세요.",
     "processFailed": "서버 프로세스에 오류가 발생했습니다. 다시 시작하기 전에 콘솔 로그를 확인하세요.",
     "server": {
       "eulaRequired": "이 서버를 시작하기 전에 Minecraft EULA를 읽고 명시적으로 동의하세요.",

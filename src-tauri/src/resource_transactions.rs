@@ -1,8 +1,10 @@
 //! A resource transaction stages a complete directory and preserves its previous contents.
 use super::*;
 use crate::instances::{checked_absolute, collect_files, rename_owned_directory, FileRecord};
+use crate::storage::retry_transient_io;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::io::{self, BufRead, BufReader, ErrorKind};
 
 #[derive(Clone)]
 struct LocalEntry {
@@ -797,14 +799,25 @@ fn save_journal(path: &Path, journal: &Journal) -> Result<(), String> {
 fn read_journal(path: &Path, directory: &Path) -> Result<Journal, String> {
     checked_absolute(path)?;
     let file = fs::File::open(path).map_err(|e| e.to_string())?;
-    if file.metadata().map_err(|e| e.to_string())?.len() > MAX_JOURNAL_BYTES {
-        return Err("资源事务日志过大".into());
+    decode_journal(BufReader::new(file), path, directory).map_err(|error| error.to_string())
+}
+
+fn decode_journal(reader: BufReader<fs::File>, path: &Path, directory: &Path) -> io::Result<Journal> {
+    let invalid = |message| io::Error::new(ErrorKind::InvalidData, message);
+    if reader.get_ref().metadata()?.len() > MAX_JOURNAL_BYTES {
+        return Err(invalid("资源事务日志过大".to_owned()));
     }
-    let journal: Journal = serde_json::from_reader(std::io::BufReader::new(file.take(MAX_JOURNAL_BYTES)))
-        .map_err(|_| "资源事务日志无效")?;
+    let journal: Journal = serde_json::from_reader(reader.take(MAX_JOURNAL_BYTES)).map_err(|error| {
+        if error.is_io() {
+            error.into()
+        } else {
+            invalid("资源事务日志无效".to_owned())
+        }
+    })?;
     // The instance can move. Its history folder binds the transaction, never the recorded path.
-    if path != journal_path(&history_root(directory)?, &journal.id)? {
-        return Err("资源事务目标目录校验失败".into());
+    let root = history_root(directory).map_err(invalid)?;
+    if path != journal_path(&root, &journal.id).map_err(invalid)? {
+        return Err(invalid("资源事务目标目录校验失败".to_owned()));
     }
     Ok(journal)
 }
@@ -1164,46 +1177,48 @@ fn has_copy(transaction: &Path, name: &str) -> bool {
 }
 
 fn parked_transaction(directory: &Path, transaction: &Path) -> bool {
-    use std::io::BufRead;
     let forward = has_copy(transaction, "rolled-forward");
     let before = has_copy(transaction, "before");
     if !forward && !before {
         return false;
     }
     let path = transaction.join("journal.json");
-    if !fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_file() && !linked(&meta)) {
+    if checked_absolute(&path).is_err() {
         return false;
     }
-
-    // Our writer puts status before both inventories. Skip finished rows with
-    // one buffered read; unfamiliar layouts still go through the full reader.
-    let Ok(file) = fs::File::open(&path) else { return false };
-    let mut reader = std::io::BufReader::new(file);
-    if let Ok(prefix) = reader.fill_buf() {
-        for line in prefix.split(|&b| b == b'\n') {
+    retry_transient_io(|| {
+        let meta = fs::symlink_metadata(&path)?;
+        if !meta.is_file() || linked(&meta) {
+            return Ok(false);
+        }
+        // Finished rows have the status before both inventories.
+        let mut reader = BufReader::new(fs::File::open(&path)?);
+        for line in reader.fill_buf()?.split(|&b| b == b'\n') {
             match line {
-                b"  \"status\": \"committed\"," if !forward => return false,
-                b"  \"status\": \"failed\"," | b"  \"status\": \"rolledBack\"," | b"  \"status\": \"recovered\"," => return false,
+                b"  \"status\": \"committed\"," if !forward => return Ok(false),
+                b"  \"status\": \"failed\"," | b"  \"status\": \"rolledBack\"," | b"  \"status\": \"recovered\"," => return Ok(false),
                 _ => {}
             }
         }
-    }
-    let Ok(journal) = read_journal(&path, directory) else { return false };
-    match journal.status.as_str() {
-        "committing" | "recoveryRequired" => journal.before_exists && before,
-        "rollingBack" | "committed" => forward,
-        _ => false,
-    }
+        let journal = decode_journal(reader, &path, directory)?;
+        Ok(match journal.status.as_str() {
+            "committing" | "recoveryRequired" => journal.before_exists && before,
+            "rollingBack" | "committed" => forward,
+            _ => false,
+        })
+    })
+    // An unreadable file may describe parked resources. Ignore missing or damaged records.
+    .unwrap_or_else(|error| !matches!(error.kind(), ErrorKind::NotFound | ErrorKind::InvalidData))
 }
 
 pub(crate) fn require_launch_ready(game: &Path) -> Result<(), String> {
     for kind in [ResourceKind::Mod, ResourceKind::ResourcePack, ResourceKind::Shader] {
         let directory = game.join(kind.folder());
         let Ok(root) = history_root(&directory) else { continue };
-        let Ok(entries) = fs::read_dir(root) else { continue };
+        let Ok(entries) = retry_transient_io(|| fs::read_dir(&root)) else { continue };
         for entry in entries.flatten() {
             if uuid::Uuid::parse_str(&entry.file_name().to_string_lossy()).is_ok()
-                && entry.metadata().is_ok_and(|meta| meta.is_dir() && !linked(&meta))
+                && retry_transient_io(|| entry.metadata()).is_ok_and(|meta| meta.is_dir() && !linked(&meta))
                 && parked_transaction(&directory, &entry.path())
             {
                 return Err(crate::errors::RESOURCE_RECOVERY_REQUIRED.into());
@@ -2116,6 +2131,34 @@ mod tests {
             cleanup(&root);
             assert!(result.is_err() && unchanged, "{displaced}");
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn launch_retries_locked_journals_and_refuses_unchecked_parked_resources() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let (root, live, transaction, path, mut journal) = setup();
+        journal.status = "committing".into();
+        save_journal(&path, &journal).unwrap();
+        let lock = || fs::OpenOptions::new().read(true).share_mode(0).open(&path).unwrap();
+        let held = lock();
+        require_launch_ready(&root).unwrap();
+        fs::rename(&live, transaction.join("before")).unwrap();
+        let blocked = require_launch_ready(&root);
+        drop(held);
+
+        journal.status = "committed".into();
+        save_journal(&path, &journal).unwrap();
+        let held = lock();
+        let unlock = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            drop(held);
+        });
+        let released = require_launch_ready(&root);
+        unlock.join().unwrap();
+        cleanup(&root);
+        assert_eq!(blocked.unwrap_err(), crate::errors::RESOURCE_RECOVERY_REQUIRED);
+        released.unwrap();
     }
 
     #[test]

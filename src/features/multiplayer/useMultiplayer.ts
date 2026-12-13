@@ -479,9 +479,9 @@ export function useMultiplayer() {
         request: { name: name.trim(), versionId, settings: { ...defaultServerSettings } },
       });
       setSelectedManagedId(result.id);
+      if (mounted.current && result.installed && !result.error) setNotice("serverCreated");
       return result;
     },
-    "serverCreated",
   ), [managedRun]);
 
   const inspectImport = useCallback((kind: ServerImportKind, path: string) => perform(

@@ -183,7 +183,7 @@ impl GameRegistry {
             None,
             &library_root.join("versions/fixture-version"),
             library_root,
-        ), None, |_| {});
+        ), None, 0, |_| {});
     }
 
     /// Installs replace library files and write versions/<id> profiles in the
@@ -281,6 +281,8 @@ struct GameRecord {
     name: String,
     library_root: String,
     created: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    checkpoint: Option<u64>,
 }
 
 #[cfg(windows)]
@@ -302,16 +304,21 @@ fn save_game(
         name: name.to_owned(),
         library_root: game.library_root.clone(),
         created,
+        checkpoint: None,
     };
-    let bytes = serde_json::to_vec(&record).map_err(|error| error.to_string())?;
     let target = record_path(data, &game.game_id)?;
     std::fs::create_dir_all(data.join("running-games")).map_err(|e| e.to_string())?;
-    let mut file = std::fs::OpenOptions::new().write(true).create_new(true)
-        .open(&target).map_err(|e| e.to_string())?;
+    write_game_record(&target, &record).map_err(|e| e.to_string())
+}
+
+#[cfg(windows)]
+fn write_game_record(target: &Path, record: &GameRecord) -> io::Result<()> {
+    let bytes = serde_json::to_vec(record).map_err(io::Error::other)?;
+    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(target)?;
     if let Err(error) = file.write_all(&bytes).and_then(|()| file.sync_all()) {
         drop(file);
         let _ = std::fs::remove_file(target);
-        return Err(error.to_string());
+        return Err(error);
     }
     Ok(())
 }
@@ -338,9 +345,9 @@ pub(crate) async fn record_game(
 }
 
 #[cfg(windows)]
-fn decode_game(path: &Path, bytes: &[u8]) -> Option<(RunningGame, u64)> {
-    let record: GameRecord = serde_json::from_slice(bytes).ok()?;
-    let mut game = record.game;
+fn decode_game(path: &Path, bytes: &[u8]) -> Option<GameRecord> {
+    let mut record: GameRecord = serde_json::from_slice(bytes).ok()?;
+    let game = &mut record.game;
     let id = uuid::Uuid::parse_str(&game.game_id).ok()?;
     if game.game_id != id.to_string()
         || path.file_stem()?.to_str()? != game.game_id
@@ -352,9 +359,52 @@ fn decode_game(path: &Path, bytes: &[u8]) -> Option<(RunningGame, u64)> {
     crate::storage::validate_id(&game.version_id).ok()?;
     crate::instances::validate_absolute_syntax(Path::new(&game.game_directory)).ok()?;
     crate::instances::validate_absolute_syntax(Path::new(&record.library_root)).ok()?;
-    chrono::DateTime::parse_from_rfc3339(&game.started_at).ok()?;
-    game.library_root = record.library_root;
-    Some((game, record.created))
+    let start = chrono::DateTime::parse_from_rfc3339(&game.started_at).ok()?;
+    if let Some(seconds) = record.checkpoint {
+        start.checked_add_signed(chrono::Duration::try_seconds(seconds.try_into().ok()?)?)?;
+    }
+    game.library_root.clone_from(&record.library_root);
+    Some(record)
+}
+
+#[cfg(windows)]
+fn read_game_record(path: &Path) -> io::Result<Option<GameRecord>> {
+    let bytes = crate::storage::retry_transient_io(|| {
+        crate::process_output::scratch_owner::read_marker(path, 512 * 1024)
+    })?;
+    Ok(bytes.and_then(|bytes| decode_game(path, &bytes)))
+}
+
+#[cfg(windows)]
+fn checkpoint_game(data: &Path, game: &RunningGame, seconds: u64) -> Result<(), String> {
+    if game.instance_id.is_none() || seconds == 0 {
+        return Ok(());
+    }
+    let target = record_path(data, &game.game_id)?;
+    let mut record = read_game_record(&target).map_err(|e| e.to_string())?
+        .ok_or("invalid game record")?;
+    if record.checkpoint.unwrap_or(0) >= seconds {
+        return Ok(());
+    }
+    record.checkpoint = Some(seconds);
+    let temp = target.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
+    write_game_record(&temp, &record).map_err(|e| e.to_string())?;
+    if let Err(error) = crate::storage::retry_transient_io(|| std::fs::rename(&temp, &target)) {
+        let _ = std::fs::remove_file(temp);
+        return Err(error.to_string());
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+pub(crate) fn checkpoint_games(state: &LauncherState) {
+    // Serialize with unregister so an older checkpoint cannot replace the final one.
+    let games = state.games.games.lock().unwrap_or_else(|e| e.into_inner());
+    for game in games.values() {
+        if let Err(error) = checkpoint_game(&state.data_dir, &game.info, game.clock.elapsed().as_secs()) {
+            eprintln!("[voxelight/game] cannot save play time checkpoint: {error}");
+        }
+    }
 }
 
 #[cfg(windows)]
@@ -371,23 +421,32 @@ fn recover_records(
         if path.extension().and_then(|s| s.to_str()) != Some("json") {
             continue;
         }
-        let bytes = crate::storage::retry_transient_io(|| {
-            crate::process_output::scratch_owner::read_marker(&path, 512 * 1024)
-        });
-        let record = match bytes {
-            Ok(bytes) => bytes.and_then(|bytes| decode_game(&path, &bytes)),
+        let record = match read_game_record(&path) {
+            Ok(record) => record,
             Err(error) => {
                 eprintln!("[voxelight/game] cannot read game record: {error}");
                 continue;
             }
         };
-        if let Some((game, created)) = record {
+        if let Some(GameRecord { game, created, checkpoint, .. }) = record {
+            let seconds = checkpoint.unwrap_or(0);
             match crate::game_process::GameProcess::recover(game.pid, created) {
                 Ok(Some((process, owner))) if seen.insert((game.pid, created)) => {
-                    let (id, pid) = (game.game_id.clone(), game.pid);
-                    state.games.track(game, Some(Arc::new(owner)), &publish);
-                    watch(id, pid, process);
+                    let elapsed = state.games.track(game.clone(), Some(Arc::new(owner)), seconds, &publish);
+                    if let Err(error) = checkpoint_game(&state.data_dir, &game, elapsed) {
+                        eprintln!("[voxelight/game] cannot save resumed checkpoint: {error}");
+                    }
+                    if let Err(error) = credit_playtime(state, &game, elapsed) {
+                        eprintln!("[voxelight/game] cannot save resumed play time: {error}");
+                    }
+                    watch(game.game_id, game.pid, process);
                     continue;
+                }
+                Ok(None) => {
+                    if let Err(error) = credit_playtime(state, &game, seconds) {
+                        eprintln!("[voxelight/game] cannot save ended play time: {error}");
+                        continue;
+                    }
                 }
                 Err(error) => {
                     eprintln!("[voxelight/game] cannot verify game process: {error}");
@@ -410,10 +469,18 @@ pub(crate) fn recover_games(app: &AppHandle, state: &Arc<LauncherState>) {
             finish_game(&app, &state, &id, pid, process.wait().await);
         });
     });
+    let state = Arc::downgrade(state);
+    tauri::async_runtime::spawn(async move {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(180)).await;
+            let Some(state) = state.upgrade() else { break };
+            let _ = tauri::async_runtime::spawn_blocking(move || checkpoint_games(&state)).await;
+        }
+    });
 }
 
 pub(crate) fn register(app: &AppHandle, state: &LauncherState, game: RunningGame, owner: StopHandle) {
-    state.games.track(game, Some(Arc::new(owner)), |games| {
+    state.games.track(game, Some(Arc::new(owner)), 0, |games| {
         let _ = app.emit("launcher://games", games);
     });
 }
@@ -434,15 +501,23 @@ impl GameRegistry {
         result
     }
 
-    fn track(&self, info: RunningGame, owner: Option<Arc<StopHandle>>, publish: impl FnOnce(Vec<RunningGame>)) {
+    fn track(
+        &self,
+        info: RunningGame,
+        owner: Option<Arc<StopHandle>>,
+        checkpoint: u64,
+        publish: impl FnOnce(Vec<RunningGame>),
+    ) -> u64 {
         let now = Instant::now();
-        let clock = chrono::DateTime::parse_from_rfc3339(&info.started_at).ok()
+        let elapsed = chrono::DateTime::parse_from_rfc3339(&info.started_at).ok()
             .and_then(|start| chrono::Utc::now().signed_duration_since(start).to_std().ok())
-            .and_then(|elapsed| now.checked_sub(elapsed))
-            .unwrap_or(now);
+            .unwrap_or_default()
+            .max(std::time::Duration::from_secs(checkpoint));
+        let clock = now.checked_sub(elapsed).unwrap_or(now);
         self.change(|games| {
             games.insert(info.game_id.clone(), TrackedGame { info, clock, owner });
         }, publish);
+        elapsed.as_secs()
     }
 }
 
@@ -493,7 +568,13 @@ fn record_play_session<Tz: chrono::TimeZone>(
         // of the session rather than the next midnight.
         cursor = cursor + chrono::Duration::seconds(chunk as i64);
     }
-    prune_play_days(play_days, cursor.date_naive());
+    // A delayed session may predate a newer, already credited session.
+    let today = chrono::Utc::now().with_timezone(&cursor.timezone()).date_naive();
+    let latest = play_days.keys().rev()
+        .filter_map(|day| chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d").ok())
+        .find(|day| *day <= today)
+        .unwrap_or(cursor.date_naive());
+    prune_play_days(play_days, latest.max(cursor.date_naive()));
 }
 
 /// Keep only dates in the newest `PLAY_LEDGER_DAYS` window and, defensively,
@@ -532,33 +613,65 @@ fn session_local_start(started_at: &str, seconds: u64) -> chrono::DateTime<chron
         })
 }
 
-fn unregister(state: &LauncherState, game_id: &str, publish: impl FnOnce(Vec<RunningGame>)) -> bool {
-    let Some(game) = state.games.change(|games| games.remove(game_id), publish) else {
-        return false;
-    };
-    if let Some(id) = game.info.instance_id {
-        let seconds = game.clock.elapsed().as_secs();
-        let started = session_local_start(&game.info.started_at, seconds);
-        let _ = state.update(|data| {
-            if let Some(instance) = data.instances.iter_mut().find(|i| i.id == id) {
-                instance.total_play_time = instance.total_play_time.saturating_add(seconds);
-                record_play_session(&mut instance.play_days, started, seconds);
-            }
-            Ok(())
-        });
+fn credit_playtime(state: &LauncherState, game: &RunningGame, seconds: u64) -> Result<(), String> {
+    let Some(id) = &game.instance_id else { return Ok(()) };
+    if seconds == 0 {
+        return Ok(());
     }
+    state.update(|data| {
+        let Some(instance) = data.instances.iter_mut().find(|i| &i.id == id) else { return Ok(()) };
+        // Commit the receipt with the totals. Cleanup can fail or be interrupted.
+        #[cfg(windows)]
+        let previous = {
+            data.credited_game_seconds.retain(|key, _| {
+                !record_path(&state.data_dir, key).is_ok_and(|path| matches!(path.try_exists(), Ok(false)))
+            });
+            let credited = data.credited_game_seconds.entry(game.game_id.clone()).or_default();
+            if *credited >= seconds {
+                return Ok(());
+            }
+            std::mem::replace(credited, seconds)
+        };
+        #[cfg(not(windows))]
+        let previous = 0;
+        let delta = seconds - previous;
+        let start = session_local_start(&game.started_at, seconds) + chrono::Duration::seconds(previous as i64);
+        instance.total_play_time = instance.total_play_time.saturating_add(delta);
+        record_play_session(&mut instance.play_days, start, delta);
+        Ok(())
+    })
+}
+
+fn unregister(
+    state: &LauncherState,
+    game_id: &str,
+    publish: impl FnOnce(Vec<RunningGame>),
+) -> Result<bool, String> {
+    let removed = state.games.change(|games| {
+        let game = games.remove(game_id)?;
+        let seconds = game.clock.elapsed().as_secs();
+        #[cfg(windows)]
+        if let Err(error) = checkpoint_game(&state.data_dir, &game.info, seconds) {
+            eprintln!("[voxelight/game] cannot save final play time checkpoint: {error}");
+        }
+        Some((game.info, seconds))
+    }, publish);
+    let Some((game, seconds)) = removed else { return Ok(false) };
+    credit_playtime(state, &game, seconds)?;
     #[cfg(windows)]
     if let Ok(path) = record_path(&state.data_dir, game_id) {
         let _ = crate::storage::retry_transient_io(|| std::fs::remove_file(&path));
     }
-    true
+    Ok(true)
 }
 
 pub(crate) fn finish_game(app: &AppHandle, state: &LauncherState, game_id: &str, pid: u32, exit: crate::game_process::GameExit) {
-    if !unregister(state, game_id, |games| {
+    match unregister(state, game_id, |games| {
         let _ = app.emit("launcher://games", games);
     }) {
-        return;
+        Ok(false) => return,
+        Ok(true) => {}
+        Err(error) => crate::minecraft::log(app, state, "warn", format!("游戏已结束，但游玩时间保存失败：{error}")),
     }
     let code = exit.code();
     let _ = app.emit(
@@ -1891,6 +2004,8 @@ mod tests {
                 wait = Some(tokio::spawn(actor.wait()));
             });
             assert_eq!(state.games.list().len(), 1);
+            let resumed = state.snapshot().unwrap().instances[0].total_play_time;
+            assert!((30..60).contains(&resumed), "resumed with {resumed} seconds");
             let snapshot = serde_json::to_value(&state.games.list()[0]).unwrap();
             assert_eq!(snapshot, saved["game"]);
             assert!(state.games.require_root_stopped(&root).is_err());
@@ -1905,16 +2020,131 @@ mod tests {
             let exit = wait.unwrap().await.unwrap();
             assert!(exit.requested_stop);
             assert_eq!(exit.code(), child.wait().await.unwrap().code());
-            assert!(unregister(&state, &id, |snapshot| assert!(snapshot.is_empty())));
-            assert!(!unregister(&state, &id, |_| {}));
+            state.games.games.lock().unwrap().get_mut(&id).unwrap().clock -= std::time::Duration::from_secs(10);
+            assert!(unregister(&state, &id, |snapshot| assert!(snapshot.is_empty())).unwrap());
+            assert!(!unregister(&state, &id, |_| {}).unwrap());
             assert!(!path.exists());
             let instance = &state.snapshot().unwrap().instances[0];
-            assert!((30..60).contains(&instance.total_play_time));
+            assert!((resumed + 10..resumed + 30).contains(&instance.total_play_time));
             assert_eq!(instance.play_days.values().sum::<u64>(), instance.total_play_time);
             assert!(state.games.require_root_stopped(&root).is_ok());
             assert!(state.games.require_directory_stopped(&directory, None, false).is_ok());
             assert!(crate::resources::require_target_stopped(&state, "pack", Some("instance")).is_ok());
         });
+    }
+
+    #[cfg(windows)]
+    fn ended_session() -> (crate::storage::SameRootFixture, RunningGame, PathBuf) {
+        let fixture = crate::storage::SameRootFixture::new();
+        let mut game = RunningGame::new(
+            &uuid::Uuid::new_v4().to_string(), std::process::id(), &fixture.instance.version_id,
+            Some(fixture.instance.id.clone()), &fixture.game, fixture.root(),
+        );
+        game.started_at = (chrono::Utc::now() - chrono::Duration::minutes(45)).to_rfc3339();
+        let path = record_path(&fixture.state.data_dir, &game.game_id).unwrap();
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        // The current process cannot have this creation time.
+        let record = serde_json::json!({
+            "game": game, "created": 1, "library_root": game.library_root, "name": fixture.instance.name,
+        });
+        std::fs::write(&path, serde_json::to_vec(&record).unwrap()).unwrap();
+        (fixture, game, path)
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn an_ended_game_credits_only_its_last_checkpoint() {
+        use std::fs;
+        let (fixture, _, path) = ended_session();
+        let mut saved: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        saved["checkpoint"] = 1200.into();
+        fs::write(&path, serde_json::to_vec(&saved).unwrap()).unwrap();
+        recover_records(&fixture.state, |_| {}, |_, _, _| panic!("dead game restored"));
+        let instance = &fixture.state.snapshot().unwrap().instances[0];
+        assert_eq!(instance.total_play_time, 1200);
+        assert_eq!(instance.play_days.values().sum::<u64>(), 1200);
+        assert!(!path.exists());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn checkpointing_keeps_the_last_complete_game_record_until_replaced() {
+        use std::{fs, os::windows::fs::OpenOptionsExt, time::Duration};
+        let (fixture, game, path) = ended_session();
+        let state = &fixture.state;
+        let id = game.game_id.clone();
+        state.games.track(game, None, 0, |_| {});
+        checkpoint_games(state);
+        let previous = fs::read(&path).unwrap();
+        let checkpoint = decode_game(&path, &previous).unwrap().checkpoint.unwrap();
+        assert!((2700..2730).contains(&checkpoint));
+        state.games.games.lock().unwrap().get_mut(&id).unwrap().clock -= Duration::from_secs(20);
+        let lock = fs::OpenOptions::new().read(true).share_mode(1).open(&path).unwrap();
+        checkpoint_games(state);
+        drop(lock);
+        assert_eq!(fs::read(&path).unwrap(), previous);
+        checkpoint_games(state);
+        let saved = read_game_record(&path).unwrap().unwrap();
+        assert!(saved.checkpoint.unwrap() >= checkpoint + 20);
+        assert_eq!(saved.name, fixture.instance.name);
+        assert_eq!(state.snapshot().unwrap().instances[0].total_play_time, 0);
+        assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn replaying_a_delayed_session_preserves_later_play_days() {
+        let (fixture, mut game, _) = ended_session();
+        let today = chrono::Local::now().date_naive();
+        let yesterday = today.pred_opt().unwrap();
+        game.started_at = yesterday.and_hms_opt(12, 0, 0).unwrap().and_local_timezone(chrono::Local)
+            .single().unwrap().to_rfc3339();
+        fixture.state.update(|data| {
+            data.instances[0].play_days.insert(today.to_string(), 180);
+            data.instances[0].total_play_time = 180;
+            Ok(())
+        }).unwrap();
+        credit_playtime(&fixture.state, &game, 300).unwrap();
+        let instance = &fixture.state.snapshot().unwrap().instances[0];
+        assert_eq!(instance.total_play_time, 480);
+        assert_eq!(instance.play_days.get(&yesterday.to_string()), Some(&300));
+        assert_eq!(instance.play_days.get(&today.to_string()), Some(&180));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_failed_playtime_save_keeps_the_final_session_for_one_retry() {
+        use std::fs;
+        let (fixture, game, path) = ended_session();
+        let state = &fixture.state;
+        let id = game.game_id.clone();
+        state.games.track(game, None, 0, |_| {});
+        let profile = state.data_dir.join("state.json");
+        fs::write(&profile, b"{}").unwrap();
+        assert_eq!(unregister(state, &id, |_| {}).unwrap_err(), crate::errors::STORAGE_STATE_CHANGED);
+        assert!(state.games.list().is_empty());
+        assert_eq!(state.snapshot().unwrap().instances[0].total_play_time, 0);
+        assert!(path.exists(), "failed save discarded the game record");
+        let pending = fs::read(&path).unwrap();
+        recover_records(state, |_| {}, |_, _, _| panic!("dead game restored"));
+        assert!(path.exists());
+        fs::remove_file(&profile).unwrap();
+        recover_records(state, |_| {}, |_, _, _| panic!("dead game restored"));
+        assert!(!path.exists());
+        let saved: crate::models::Persisted = serde_json::from_slice(&fs::read(&profile).unwrap()).unwrap();
+        let credited = saved.instances[0].total_play_time;
+        assert!((2700..2730).contains(&credited));
+
+        // The launcher may have exited after the state write but before cleanup.
+        fs::write(&path, pending).unwrap();
+        let data = state.data_dir.clone();
+        drop(fixture.state);
+        let state = LauncherState::test_fixture(data, saved, crate::storage::test_client());
+        recover_records(&state, |_| {}, |_, _, _| panic!("dead game restored"));
+        let instance = &state.snapshot().unwrap().instances[0];
+        assert_eq!(instance.total_play_time, credited);
+        assert_eq!(instance.play_days.values().sum::<u64>(), credited);
+        assert!(!path.exists());
     }
 
     #[cfg(windows)]

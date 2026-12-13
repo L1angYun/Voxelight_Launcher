@@ -1103,6 +1103,33 @@ describe("multiplayer", () => {
     expect(commandMock).not.toHaveBeenCalledWith("start_managed_server", expect.anything());
   });
 
+  it("retries a failed installation on the newly saved server", async () => {
+    const existing = managed;
+    const normal = commandMock.getMockImplementation()!;
+    commandMock.mockImplementation(async (name, args) => {
+      if (name === "create_managed_server") {
+        managed = { ...managedFixture(), id: "retry-id", name: "Retry here", installed: false, status: "error", error: "offline" };
+        return managed;
+      }
+      if (name === "list_managed_servers") return managed === existing ? [existing] : [existing, managed];
+      return normal(name, args);
+    });
+    await render();
+    await click("Managed servers");
+    await click("Add");
+    await fill("Server name", "Retry here");
+    await click("Install server");
+    expect(container.querySelector(".vx-managed-create")).toBeNull();
+    expect(container.querySelector(".vx-managed-workbench h2")?.textContent).toBe("Retry here");
+    expect(container.querySelector(".vx-multiplayer-feedback .vx-notice--success")).toBeNull();
+    expect(container.textContent).toContain("Installation failed");
+    expect(button(container, "Install and start").disabled).toBe(true);
+    await act(async () => container.querySelector<HTMLInputElement>(".vx-managed-eula input")!.click());
+    await click("Install and start");
+    expect(commandMock).toHaveBeenCalledWith("start_managed_server", { serverId: "retry-id" });
+    expect(commandMock.mock.calls.filter(([name]) => name === "create_managed_server")).toHaveLength(1);
+  });
+
   it("uses process failure state instead of a decorative running indicator", async () => {
     managed = { ...managedFixture(), status: "error", error: "native diagnostic" };
     await render();

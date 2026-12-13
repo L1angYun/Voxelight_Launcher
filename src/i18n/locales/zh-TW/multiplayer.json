@@ -249,6 +249,7 @@
     "checkedAt": "偵測時間：{{time}}"
   },
   "errors": {
+    "installFailed": "安裝失敗，伺服器已儲存。請選擇「{{action}}」重試。",
     "processFailed": "伺服器處理程序發生錯誤，請檢查主控台日誌後再啟動。",
     "server": {
       "eulaRequired": "啟動前請閱讀並明確同意 Minecraft EULA。",

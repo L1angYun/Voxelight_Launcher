@@ -442,6 +442,9 @@ pub struct Persisted {
     #[serde(skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub discarded_secret_folders: std::collections::BTreeSet<String>,
     pub instances: Vec<Instance>,
+    /// Seconds already included in play time while a running record can be replayed.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub credited_game_seconds: std::collections::BTreeMap<String, u64>,
     /// SHA-256 of version profiles Voxelight wrote itself, keyed by the
     /// canonical path of the profile file. A matching hash means the launch
     /// path may trust the file as launcher-owned metadata.
@@ -466,6 +469,7 @@ impl Default for Persisted {
             pending_credential_removals: Default::default(),
             discarded_secret_folders: Default::default(),
             instances: Vec::new(),
+            credited_game_seconds: Default::default(),
             owned_profiles: Default::default(),
             update_highest_seen: None,
             update_highest_seen_beta: None,
