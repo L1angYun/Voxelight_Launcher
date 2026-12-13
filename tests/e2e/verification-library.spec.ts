@@ -57,7 +57,7 @@ for (const width of [1050, 1150, 1440]) {
     const layout = await page.locator(".vx-library-page").evaluate((root) => {
       const rail = root.querySelector(".vx-library-rail")!.getBoundingClientRect();
       const pageShell = root.getBoundingClientRect();
-      const grid = root.querySelector(".vx-instance-sheet")!;
+      const grid = root.querySelector(".vx-library-content")!;
       const cards = [...root.querySelectorAll(".vx-instance-card")];
       const toolbar = root.querySelector(".vx-library-toolbar")!.getBoundingClientRect();
       return {

@@ -168,7 +168,7 @@ for (const width of [1280, 1050]) test(`library toolbar, rail and grid keep thei
     const read = (element: Element) => { const bounds = element.getBoundingClientRect(), style = getComputedStyle(element);
       return { className: String(element.className), text: element.textContent, x: bounds.x, right: bounds.right,
         width: bounds.width, height: bounds.height, radius: style.borderRadius, padding: style.padding }; };
-    const grid = root.querySelector(".vx-instance-sheet")!;
+    const grid = root.querySelector(".vx-library-content")!;
     return {
       rail: read(root.querySelector(".vx-library-rail")!),
       toolbar: [...root.querySelectorAll(".vx-library-toolbar .vx-search-field, .vx-library-toolbar .vx-select__surface, .vx-library-toolbar .vx-library-view, .vx-library-toolbar .vx-button")].map(read),

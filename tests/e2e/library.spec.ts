@@ -100,7 +100,7 @@ test("the rail switches folders, shows skeletons and lists only the open folder"
   await expect(page.locator('[data-instance-id="main-one"]')).toHaveCount(0);
   await expect(page.locator(".vx-page-header")).toContainText("Second");
   await expect(folderRow(page, "Second").locator(".vx-rail-list__button")).toHaveAttribute("aria-current", "true");
-  const grid = await page.locator(".vx-instance-sheet").evaluate((element) =>
+  const grid = await page.locator(".vx-library-content").evaluate((element) =>
     getComputedStyle(element).gridTemplateColumns.split(" ").filter(Boolean).length);
   expect(grid).toBe(2);
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
