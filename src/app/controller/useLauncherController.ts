@@ -132,7 +132,9 @@ export function useLauncherController(): LauncherContextValue {
       : game.versionId === selectedVersionId && !game.instanceId,
   );  const accountAppearance = useAccountSkin(activeAccount);
 
-  const publishGames = useCallback((games: RunningGame[]) => {
+  const publishGames = useCallback((listed: RunningGame[]) => {
+    // The first list and the exit events travel apart, so a list can be older.
+    const games = listed.filter((game) => !recentlyExitedGames.current.includes(game.gameId));
     for (const game of games) {
       runningGameTargets.current.set(game.gameId, {
         name: resolveGameName(game.gameId, game.instanceId ?? undefined, game.versionId),
@@ -331,10 +333,13 @@ export function useLauncherController(): LauncherContextValue {
       }
     });
     if (result) {
-      if (!recentlyExitedGames.current.includes(result.gameId)) setLastLaunched({ ...result, instanceId });
-      const name = resolveGameName(result.gameId, instanceId, versionId);
-      runningGameTargets.current.set(result.gameId, { ...runningGameTargets.current.get(result.gameId), name, instanceId });
-      showNotice(name ? "game.launchedNamed" : "game.launched", "success", name ? { name } : undefined);
+      // A game can end before its launch reports back; its exit notice stays then.
+      if (!recentlyExitedGames.current.includes(result.gameId)) {
+        setLastLaunched({ ...result, instanceId });
+        const name = resolveGameName(result.gameId, instanceId, versionId);
+        runningGameTargets.current.set(result.gameId, { ...runningGameTargets.current.get(result.gameId), name, instanceId });
+        showNotice(name ? "game.launchedNamed" : "game.launched", "success", name ? { name } : undefined);
+      }
       // The game is running whatever the next read of the launcher's data says.
       await refresh();
     }
@@ -469,6 +474,7 @@ export function useLauncherController(): LauncherContextValue {
       events<{ gameId: string; pid: number; code: number | null; requestedStop?: boolean }>("launcher://game-exit", (result) => {
         recentlyExitedGames.current = [...recentlyExitedGames.current.slice(-31), result.gameId];
         setLastLaunched(game => game?.gameId === result.gameId ? undefined : game);
+        setRunningGames(games => games.filter((game) => game.gameId !== result.gameId));
         const locallyRequested = requestedStopGames.current.delete(result.gameId);
         const requestedStop = result.requestedStop === true || locallyRequested;
         const name = resolveGameName(result.gameId);

@@ -764,6 +764,27 @@ describe("launcher controller", () => {
     await act(async () => expect(await current.refresh()).toBe(true));
   });
 
+  it("keeps the exit notice of a game that ended before its launch reported back", async () => {
+    let started!: (value: unknown) => void;
+    const dispatch = commandMock.getMockImplementation()!;
+    commandMock.mockImplementation((name, args) => name === "launch_game"
+      ? new Promise((resolve) => { started = resolve; })
+      : dispatch(name, args));
+    await render();
+    const game = { gameId: "brief-game", pid: 91, instanceId: "fixture-world", versionId: "1.21.1", startedAt: "2026-12-13T12:00:00Z" } as RunningGame;
+    let launching!: Promise<void>;
+    await act(async () => { launching = current.launch(); });
+    act(() => listeners.get("launcher://games")?.([game]));
+    await act(async () => listeners.get("launcher://game-exit")?.({ gameId: game.gameId, pid: game.pid, code: 1 }));
+    expect(current.notice).toMatchObject({ kind: "error", code: "game.crashed" });
+
+    await act(async () => { started({ gameId: game.gameId, pid: game.pid, versionId: game.versionId }); await launching; });
+    expect(current.notice).toMatchObject({ kind: "error", code: "game.crashed" });
+    // A list that was read before the exit arrives late and must not bring the game back.
+    act(() => listeners.get("launcher://games")?.([game]));
+    expect(current.running).toEqual([]);
+  });
+
   it("names the game being prepared when a second launch is asked for, and keeps its instance", async () => {
     bootstrap.instances.push(instanceFixture("second", "1.21.1"));
     const normal = commandMock.getMockImplementation()!;
