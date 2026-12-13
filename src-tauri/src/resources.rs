@@ -815,14 +815,51 @@ async fn all_project_versions(
     Ok(versions)
 }
 
-/// Resolve an inherited loader version to its vanilla Minecraft version.
+/// The version folder the inheritance of `selected` ends in, and its loader.
+/// That folder can be a complete version under another name: use
+/// `minecraft_context` where the Minecraft version itself matters.
 pub(crate) fn version_context(
     root: &Path,
     selected: &str,
 ) -> Result<(String, Option<String>), String> {
+    inheritance(root, selected, false).map(|version| (version.folder, version.loader))
+}
+
+/// The Minecraft version `selected` runs, and its loader.
+pub(crate) fn minecraft_context(
+    root: &Path,
+    selected: &str,
+) -> Result<(String, Option<String>), String> {
+    inheritance(root, selected, true)
+        .map(|version| (version.minecraft.unwrap_or(version.folder), version.loader))
+}
+
+/// The loader `selected` runs and its build. A child of a complete version has
+/// both from there. "vanilla" and an empty build when there is none.
+pub(crate) fn loader_context(root: &Path, selected: &str) -> (String, String) {
+    let Ok(version) = inheritance(root, selected, true) else {
+        return ("vanilla".into(), String::new());
+    };
+    let minecraft = version.minecraft.unwrap_or(version.folder);
+    let build = version.build.unwrap_or_default();
+    let build = build.strip_prefix(&format!("{minecraft}-")).unwrap_or(&build).to_owned();
+    (version.loader.unwrap_or_else(|| "vanilla".into()), build)
+}
+
+struct Inheritance {
+    /// The version folder the chain ends in.
+    folder: String,
+    /// The Minecraft version inside it, when it is a complete version.
+    minecraft: Option<String>,
+    loader: Option<String>,
+    build: Option<String>,
+}
+
+fn inheritance(root: &Path, selected: &str, minecraft: bool) -> Result<Inheritance, String> {
     let mut current = selected.to_owned();
     let mut visited = HashSet::new();
     let mut loader = None;
+    let mut build = None;
     for _ in 0..16 {
         validate_id(&current)?;
         if !visited.insert(current.clone()) {
@@ -836,13 +873,22 @@ pub(crate) fn version_context(
         }
         let json: Value =
             serde_json::from_slice(&fs::read(&path).map_err(|_| "无法读取 Minecraft 版本信息")?)
+                .map(crate::merged_profile::normalized)
                 .map_err(|_| "Minecraft 版本 JSON 无效")?;
         if loader.is_none() {
-            loader = detect_loader(&json).map(str::to_owned);
+            if let Some(kind) = detect_loader(&json) {
+                loader = Some(kind.to_owned());
+                build = loader_version(&json, kind).map(str::to_owned);
+            }
         }
         match json.get("inheritsFrom").and_then(Value::as_str) {
             Some(parent) => current = parent.to_owned(),
-            None => return Ok((current, loader)),
+            None => {
+                let minecraft = minecraft
+                    .then(|| crate::merged_profile::contained_version(&json, root, &current))
+                    .flatten();
+                return Ok(Inheritance { folder: current, minecraft, loader, build });
+            }
         }
     }
     Err("Minecraft 版本继承层级过深".into())
@@ -890,6 +936,42 @@ pub(crate) fn detect_loader(json: &Value) -> Option<&'static str> {
     } else {
         None
     }
+}
+
+/// The version of `loader` a profile names: in the launcher's own metadata,
+/// in its libraries, or in the arguments Forge and NeoForge start with.
+pub(crate) fn loader_version<'a>(profile: &'a Value, loader: &str) -> Option<&'a str> {
+    let recorded = profile["launcherMetadata"]["loaderVersion"].as_str();
+    let library = || {
+        profile["libraries"].as_array()?.iter().find_map(|library| {
+            let name = library["name"].as_str()?;
+            let version = match loader {
+                "fabric" => name.strip_prefix("net.fabricmc:fabric-loader:"),
+                "quilt" => name.strip_prefix("org.quiltmc:quilt-loader:"),
+                "neoforge" => name
+                    .strip_prefix("net.neoforged:neoforge:")
+                    .or_else(|| name.strip_prefix("net.neoforged:forge:")),
+                "forge" => name.strip_prefix("net.minecraftforge:forge:"),
+                _ => None,
+            }?;
+            version.split([':', '@']).next()
+        })
+    };
+    let argument = || {
+        let key = match loader {
+            "forge" => "--fml.forgeVersion",
+            "neoforge" => "--fml.neoForgeVersion",
+            _ => return None,
+        };
+        let arguments = profile["arguments"]["game"].as_array()?;
+        let name = arguments.iter().position(|value| value == key)?;
+        arguments.get(name + 1)?.as_str()
+    };
+    recorded
+        .filter(|version| !version.is_empty())
+        .or_else(library)
+        .or_else(argument)
+        .filter(|version| !version.is_empty())
 }
 
 fn file_sha512(path: &Path) -> Result<String, String> {
@@ -1340,7 +1422,7 @@ pub(crate) fn resource_target(
 }
 
 pub(crate) fn context_for_version(root: &Path, version_id: &str) -> AppResult<(String, Option<String>)> {
-    version_context(root, version_id).map_err(|error| {
+    minecraft_context(root, version_id).map_err(|error| {
         if error == "请先安装目标 Minecraft 版本，再安装资源" {
             AppError::new("resource.versionMissing")
                 .with_param("versionId", version_id)
@@ -1475,7 +1557,7 @@ pub(crate) fn target_candidates(
         let instance_root = crate::minecraft::metadata_root(&data, Some(&instance)).ok();
         let context = instance_root
             .as_deref()
-            .and_then(|root| version_context(root, &instance.version_id).ok());
+            .and_then(|root| minecraft_context(root, &instance.version_id).ok());
         candidates.push(crate::resource_targets::TargetCandidate {
             kind: "instance".into(),
             instance_id: Some(instance.id.clone()),
@@ -1506,7 +1588,7 @@ pub(crate) fn target_candidates(
         {
             continue;
         }
-        let context = root.as_deref().and_then(|root| version_context(root, &version.id).ok());
+        let context = root.as_deref().and_then(|root| minecraft_context(root, &version.id).ok());
         candidates.push(crate::resource_targets::TargetCandidate {
             kind: "version".into(),
             instance_id: None,

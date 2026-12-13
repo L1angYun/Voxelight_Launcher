@@ -11,6 +11,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- **Versions installed by other launchers start.** Some launchers keep the game and its loader together in one version file instead of two. This launcher took such files for damaged ones and blocked every one of them. It reads them now, with Fabric, Forge, NeoForge, OptiFine or no loader, finds the Minecraft version inside, and leaves the files as they are.
+- Those versions also show their loader build, find the right mods, and export as a pack with the right versions.
 - The glass slider in the top bar slides to the page you click. It used to appear there at once.
 - Checking for updates from Gitee works on networks that Gitee limits, such as a campus, an office or a VPN shared by many people. The launcher then asks Gitee for its latest release directly, and if that fails too, the message names the limit.
 

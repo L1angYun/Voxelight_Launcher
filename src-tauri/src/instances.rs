@@ -1313,24 +1313,6 @@ pub(crate) fn profile_hash_matches(
         .is_some_and(|expected| *expected == sha256_bytes(bytes))
 }
 
-fn loader_of(root: &Path, version: &str) -> (String, String) {
-    let loader = crate::resources::version_context(root, version)
-        .ok()
-        .and_then(|(_, loader)| loader)
-        .unwrap_or_else(|| "vanilla".into());
-    let loader_version = safe_join(root, &format!("versions/{version}/{version}.json"))
-        .ok()
-        .and_then(|path| fs::read(path).ok())
-        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-        .and_then(|metadata| {
-            metadata["launcherMetadata"]["loaderVersion"]
-                .as_str()
-                .map(str::to_owned)
-        })
-        .unwrap_or_default();
-    (loader, loader_version)
-}
-
 /// The instances the library shows: never a hidden record, and never one whose
 /// version folder is currently missing.
 pub(crate) fn visible_instances(data: &Persisted) -> Vec<Instance> {
@@ -1376,9 +1358,12 @@ pub(crate) fn version_dependants(root: &Path, target: &str) -> Result<Vec<String
             Err(error) => return Err(format!("无法读取版本 {name} 的配置：{error}")),
         };
         let metadata = serde_json::from_slice::<serde_json::Map<String, Value>>(&bytes)
+            .map(|metadata| crate::merged_profile::normalized(Value::Object(metadata)))
             .map_err(|error| format!("无法解析版本 {name} 的配置：{error}"))?;
+        // A `jar` in a complete version only names the file it was copied from.
+        let complete = crate::merged_profile::minecraft_version(&metadata).is_some();
         let mut parents = Vec::new();
-        for key in ["inheritsFrom", "jar"] {
+        for key in if complete { &["inheritsFrom"][..] } else { &["inheritsFrom", "jar"][..] } {
             if let Some(parent) = metadata.get(key).and_then(Value::as_str).filter(|parent| !parent.is_empty()) {
                 if !parents.iter().any(|value: &String| value.eq_ignore_ascii_case(parent)) {
                     parents.push(parent.to_owned());
@@ -1676,7 +1661,7 @@ fn scan_folders_once(
                     } else {
                         let (isolated, directory) =
                             decide_version_isolation(root, &name, data.config.version_isolation)?;
-                        let (loader, loader_version) = loader_of(root, &name);
+                        let (loader, loader_version) = crate::resources::loader_context(root, &name);
                         let instance = Instance {
                             id,
                             name: name.clone(),
@@ -1730,10 +1715,16 @@ fn scan_folders_once(
                     changed = true;
                 }
                 if record.loader.is_empty() {
-                    let (loader, loader_version) = loader_of(root, &name);
+                    let (loader, loader_version) = crate::resources::loader_context(root, &name);
                     record.loader = loader;
                     record.loader_version = loader_version;
                     changed = true;
+                } else if record.loader_version.is_empty() && record.loader != "vanilla" {
+                    let (loader, loader_version) = crate::resources::loader_context(root, &name);
+                    if loader == record.loader && !loader_version.is_empty() {
+                        record.loader_version = loader_version;
+                        changed = true;
+                    }
                 }
                 if record.issue != version.reason_code {
                     record.issue = version.reason_code.clone();
@@ -8231,6 +8222,21 @@ mod backup_recovery_tests {
         assert_eq!(require_no_pending_restore(&state, "damaged").unwrap_err(), crate::errors::CONVERSION_PENDING);
         require_no_pending_restore(&state, &other.id).unwrap();
         sync_version_instances(&state).unwrap();
+    }
+
+    #[test]
+    fn a_complete_version_does_not_depend_on_the_jar_it_was_copied_from() {
+        let (_holder, root, _source, _state) = conversion_fixture("complete", "1.21.1");
+        let write = |name: &str, profile: Value| {
+            fs::create_dir_all(root.join("versions").join(name)).unwrap();
+            fs::write(root.join(format!("versions/{name}/{name}.json")), profile.to_string()).unwrap();
+        };
+        write("Complete", json!({
+            "id": "Complete", "jar": "1.21.1", "clientVersion": "1.21.1", "mainClass": "loader.Main", "libraries": [],
+            "arguments": { "game": ["--username", "${auth_player_name}"] }
+        }));
+        write("Child", json!({ "id": "Child", "jar": "1.21.1" }));
+        assert_eq!(version_dependants(&root, "1.21.1").unwrap(), ["Child"]);
     }
 
     #[cfg(windows)]

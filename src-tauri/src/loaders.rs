@@ -221,7 +221,7 @@ fn optifine_bmclapi_versions(bytes: &[u8]) -> Result<Vec<(String, String, Loader
     Ok(out)
 }
 
-fn version_numbers(version: &str) -> Vec<u64> {
+pub(crate) fn version_numbers(version: &str) -> Vec<u64> {
     version
         .split(|c: char| !c.is_ascii_digit())
         .filter(|p| !p.is_empty())

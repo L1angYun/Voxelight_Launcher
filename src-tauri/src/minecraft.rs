@@ -1117,15 +1117,17 @@ pub(crate) fn merge_metadata(parent: &Value, child: &Value) -> Result<Value, Str
     Ok(Value::Object(merged))
 }
 
-fn merge_chain(mut chain: Vec<Value>) -> Result<Value, String> {
+/// `minecraft` is the vanilla version inside the last profile when that one is
+/// a complete profile under another name; otherwise the last profile is it.
+fn merge_chain(mut chain: Vec<Value>, minecraft: Option<String>) -> Result<Value, String> {
     let base = chain.pop().ok_or("版本继承链为空")?;
-    let base_id = base["id"].as_str().ok_or("原版元数据缺少 ID")?.to_owned();
+    let client_id = base["id"].as_str().ok_or("原版元数据缺少 ID")?.to_owned();
     let mut metadata = base;
     for child in chain.into_iter().rev() {
         metadata = merge_metadata(&metadata, &child)?;
     }
-    metadata["_launcherBaseId"] = base_id.clone().into();
-    metadata["_launcherClientId"] = base_id.into();
+    metadata["_launcherBaseId"] = minecraft.unwrap_or_else(|| client_id.clone()).into();
+    metadata["_launcherClientId"] = client_id.into();
     Ok(metadata)
 }
 
@@ -1171,6 +1173,7 @@ fn resolve_local_chain(
     manifests: &[Value],
 ) -> Result<Value, LocalResolveError> {
     let mut chain = Vec::new();
+    let mut minecraft = None;
     let mut visited = HashSet::new();
     let mut current = id.to_owned();
     loop {
@@ -1186,7 +1189,8 @@ fn resolve_local_chain(
         let local = local_bytes
             .as_deref()
             .ok()
-            .and_then(|bytes| parse_json(bytes).ok());
+            .and_then(|bytes| parse_json(bytes).ok())
+            .map(crate::merged_profile::normalized);
         // An official vanilla id listed in an allowed manifest is always a
         // terminal vanilla profile; ignore any local inheritsFrom/jar fields.
         let listed_in_manifest = manifests
@@ -1197,11 +1201,7 @@ fn resolve_local_chain(
         } else {
             local
                 .as_ref()
-                .and_then(|metadata| {
-                    metadata["inheritsFrom"]
-                        .as_str()
-                        .or_else(|| metadata["jar"].as_str().filter(|jar| *jar != current))
-                })
+                .and_then(|metadata| crate::merged_profile::parent(metadata, &current))
                 .map(str::to_owned)
         };
         if parent.is_none() {
@@ -1238,8 +1238,20 @@ fn resolve_local_chain(
         if metadata["id"].as_str() != Some(current.as_str()) {
             return Err(format!("版本目录与元数据 ID 不匹配：{current}").into());
         }
-        if parent.is_none() && !supported_main_class(&metadata) {
-            return Err("独立第三方版本缺少可验证的原版继承关系".into());
+        if parent.is_none() && !listed_in_manifest {
+            minecraft = crate::merged_profile::minecraft_version(&metadata);
+        }
+        if parent.is_none() && minecraft.is_none() && !supported_main_class(&metadata) {
+            // Only a version that would be refused pays for opening its JAR.
+            if !listed_in_manifest {
+                minecraft = crate::merged_profile::client_version(
+                    &metadata,
+                    &client_jar_path(root, &current, false)?,
+                );
+            }
+            if minecraft.is_none() {
+                return Err("独立第三方版本缺少可验证的原版继承关系".into());
+            }
         }
         chain.push(metadata);
         if let Some(parent) = parent {
@@ -1248,7 +1260,7 @@ fn resolve_local_chain(
             break;
         }
     }
-    Ok(merge_chain(chain)?)
+    Ok(merge_chain(chain, minecraft)?)
 }
 
 fn read_local_profile(path: &Path, id: &str) -> Result<Vec<u8>, String> {
@@ -1359,6 +1371,7 @@ async fn resolve_metadata_at_roots(
     let mut chain = Vec::new();
     let mut visited = HashSet::new();
     let mut current = id.to_owned();
+    let mut minecraft = None;
     let mut prefetched_manifests: Option<Vec<(bool, Vec<u8>, Value)>> = None;
     let owned_profiles = state
         .snapshot()
@@ -1372,7 +1385,7 @@ async fn resolve_metadata_at_roots(
         let path = safe_join(root, &format!("versions/{current}/{current}.json"))?;
         let bytes = read_version_profile(&path).await?;
         let local = match bytes.as_deref().map(parse_json) {
-            Some(Ok(metadata)) => Some(metadata),
+            Some(Ok(metadata)) => Some(crate::merged_profile::normalized(metadata)),
             Some(Err(_)) if known_loader_profile(state, &current)? => {
                 return Err(format!(
                     "{}{current}",
@@ -1385,11 +1398,7 @@ async fn resolve_metadata_at_roots(
         };
         let local_parent = local
             .as_ref()
-            .and_then(|metadata| {
-                metadata["inheritsFrom"]
-                    .as_str()
-                    .or_else(|| metadata["jar"].as_str().filter(|jar| *jar != current))
-            })
+            .and_then(|metadata| crate::merged_profile::parent(metadata, &current))
             .map(str::to_owned);
         // Never allow a tampered vanilla JSON (adding inheritsFrom/jar) to pose
         // as a loader child and inject arguments, mainClass, logging, or libraries.
@@ -1414,8 +1423,15 @@ async fn resolve_metadata_at_roots(
         // allowed manifest is always verified against its manifest entry, so a
         // profile Voxelight once wrote over an official one is replaced, not
         // trusted. A refused parent above already proved the id is listed.
+        // A copy of a complete version can lack the client download; Mojang's
+        // profile of the version it contains supplies it below.
+        let lacks_client = local.as_ref().is_some_and(|metadata| {
+            crate::merged_profile::is_complete(metadata)
+                && metadata["downloads"]["client"]["url"].as_str().is_none()
+        });
         let trusted_owned = parent.is_none()
             && !names_parent
+            && !lacks_client
             && bytes.as_deref().is_some_and(|bytes| {
                 crate::instances::profile_hash_matches(&owned_profiles, &path, bytes)
             })
@@ -1448,7 +1464,41 @@ async fn resolve_metadata_at_roots(
             {
                 return Err("实例版本配置无效".into());
             }
-            chain.push(metadata);
+            minecraft = crate::merged_profile::minecraft_version(&metadata);
+            chain.push(crate::merged_profile::with_newest_libraries(metadata));
+            break;
+        } else if let Some((profile, base)) = complete_profile(
+            state,
+            local.filter(|_| !names_parent),
+            root,
+            &current,
+            source,
+            resolver,
+            preview_cache.is_none().then_some(&state.control),
+            &mut prefetched_manifests,
+        )
+        .await?
+        {
+            // The folder belongs to another launcher and has no vanilla
+            // version beside it, so Mojang's profile of the version it
+            // contains is kept in the launcher's own cache.
+            let cache = match preview_cache {
+                Some(cache) => cache.to_path_buf(),
+                None => safe_join(&state.data_dir, "verified-profiles")?,
+            };
+            let official = official_metadata_at_paths_with_prefetched(
+                state,
+                &base,
+                &cache,
+                Some(root),
+                source,
+                resolver,
+                prefetched_manifests.as_deref(),
+                preview_cache.is_none().then_some(current.as_str()),
+            )
+            .await?;
+            chain.push(crate::merged_profile::with_official(profile, &official));
+            minecraft = Some(base);
             break;
         } else {
             // A mod loader's JSON is custom metadata; only this terminal parent is
@@ -1462,6 +1512,7 @@ async fn resolve_metadata_at_roots(
                     source,
                     resolver,
                     prefetched_manifests.as_deref(),
+                    None,
                 )
                 .await?
             } else {
@@ -1473,6 +1524,7 @@ async fn resolve_metadata_at_roots(
                     source,
                     resolver,
                     prefetched_manifests.as_deref(),
+                    None,
                 )
                 .await?
             };
@@ -1480,7 +1532,41 @@ async fn resolve_metadata_at_roots(
             break;
         }
     }
-    merge_chain(chain)
+    merge_chain(chain, minecraft)
+}
+
+/// A complete profile that is launched as it is, with the Minecraft version it
+/// contains. An id in Mojang's list never counts as one: that profile is
+/// always verified against the list instead.
+#[allow(clippy::too_many_arguments)]
+async fn complete_profile(
+    state: &LauncherState,
+    local: Option<Value>,
+    root: &Path,
+    id: &str,
+    source: &str,
+    resolver: &(dyn Fn(&str) -> String + Sync),
+    control: Option<&crate::downloads::DownloadControl>,
+    prefetched: &mut Option<Vec<(bool, Vec<u8>, Value)>>,
+) -> Result<Option<(Value, String)>, String> {
+    let Some(profile) = local.filter(|profile| {
+        crate::merged_profile::is_complete(profile)
+            && profile["id"].as_str() == Some(id)
+            && valid_main_class(profile)
+    }) else {
+        return Ok(None);
+    };
+    if is_official_id_in_allowed_manifests(state, id, source, resolver, control, prefetched).await? {
+        return Ok(None);
+    }
+    let client = client_jar_path(root, id, false)?;
+    tokio::task::spawn_blocking(move || {
+        let base = crate::merged_profile::minecraft_version(&profile)
+            .or_else(|| crate::merged_profile::client_version(&profile, &client));
+        base.map(|base| (profile, base))
+    })
+    .await
+    .map_err(|error| error.to_string())
 }
 
 /// Resolve only the verified base needed for a character preview. Installed
@@ -2318,6 +2404,54 @@ async fn library_download_with_source_resolved(
         .map(|entry| entry.map(|(file, _)| file))
 }
 
+/// A library of a version that is about to start. Publishers have no checksum
+/// for some: OptiFine's installer makes its JAR on this PC, old Forge keeps
+/// its own only in the installer, and some loaders come from a host this
+/// launcher downloads nothing from. Such a file is used as the launcher that
+/// installed the version left it, like a mod; it is never downloaded.
+async fn launch_library(
+    state: &LauncherState,
+    library: &Value,
+    libraries: &Path,
+    source: &str,
+    resolver: &(dyn Fn(&str) -> String + Sync),
+) -> Result<Option<(Download, Option<PathBuf>)>, String> {
+    let declared = library["downloads"]["artifact"]["sha1"].as_str().or_else(|| library["sha1"].as_str());
+    let name = library["name"].as_str().unwrap_or_default();
+    let made_here = declared.is_none() && name.starts_with("optifine:");
+    let error = if made_here {
+        format!("{}{name}；请重新安装对应加载器", crate::errors::LOADER_ARTIFACT_MISSING_PREFIX)
+    } else {
+        match resolve_library_download(state, library, libraries, None, source, resolver).await {
+            Err(error) if error != crate::downloads::CANCELLED => error,
+            resolved => return resolved,
+        }
+    };
+    let path = match library["downloads"]["artifact"]["path"].as_str() {
+        Some(path) => path.to_owned(),
+        None => maven_path(name)?,
+    };
+    let path = safe_join(libraries, &path)?;
+    let declared = declared.map(str::to_owned);
+    let installed = tokio::task::spawn_blocking(move || {
+        let bytes = fs::read(&path).ok()?;
+        zip::ZipArchive::new(std::io::Cursor::new(&bytes)).ok()?;
+        let sha1 = format!("{:x}", Sha1::digest(&bytes));
+        declared
+            .is_none_or(|declared| declared.eq_ignore_ascii_case(&sha1))
+            .then(|| Download { path, url: String::new(), sha1, size: Some(bytes.len() as u64) })
+    })
+    .await
+    .map_err(|error| error.to_string())?;
+    match installed {
+        Some(file) => {
+            eprintln!("[voxelight/minecraft] {name} is used as installed: {error}");
+            Ok(Some((file, None)))
+        }
+        None => Err(error),
+    }
+}
+
 pub(crate) async fn resolve_library_download(
     state: &LauncherState,
     library: &Value,
@@ -2490,10 +2624,14 @@ async fn official_metadata_at_paths(
         source,
         resolver,
         None,
+        None,
     )
     .await
 }
 
+/// `needed_by` is the complete profile of another launcher that contains this
+/// version: the player knows that name, not the one of the official profile.
+#[allow(clippy::too_many_arguments)]
 async fn official_metadata_at_paths_with_prefetched(
     state: &LauncherState,
     id: &str,
@@ -2502,12 +2640,13 @@ async fn official_metadata_at_paths_with_prefetched(
     source: &str,
     resolver: &(dyn Fn(&str) -> String + Sync),
     prefetched: Option<&[(bool, Vec<u8>, Value)]>,
+    needed_by: Option<&str>,
 ) -> Result<Value, String> {
     validate_id(id)?;
     record_active_data_dir(&state.data_dir);
     let relative = format!("versions/{id}/{id}.json");
     let local_path = safe_join(root, &relative)?;
-    let control = read_only_installed.is_none().then_some(&state.control);
+    let control = (read_only_installed.is_none() || needed_by.is_some()).then_some(&state.control);
     let installed_path = read_only_installed
         .map(|root| safe_join(root, &relative))
         .transpose()?;
@@ -2521,7 +2660,7 @@ async fn official_metadata_at_paths_with_prefetched(
         .await
         .ok()
         .flatten();
-    let has_unverified_valid_local = local_bytes
+    let has_unverified_valid_local = needed_by.is_some() || local_bytes
         .as_deref()
         .is_some_and(is_valid_profile_json)
         || installed_bytes
@@ -2538,6 +2677,9 @@ async fn official_metadata_at_paths_with_prefetched(
     }
     for bytes in local_bytes.iter().chain(installed_bytes.iter()) {
         if let Some(metadata) = verify_bytes_against_manifests(bytes, id, &cached_manifests) {
+            if needed_by.is_some() {
+                keep_for_later_starts(state, id, &local_path, bytes).await;
+            }
             return Ok(metadata);
         }
     }
@@ -2624,6 +2766,9 @@ async fn official_metadata_at_paths_with_prefetched(
             .to_owned();
         for bytes in local_bytes.iter().chain(installed_bytes.iter()) {
             if let Ok(metadata) = parse_official_metadata(bytes, id, &expected) {
+                if needed_by.is_some() {
+                    keep_for_later_starts(state, id, &local_path, bytes).await;
+                }
                 return Ok(metadata);
             }
         }
@@ -2708,8 +2853,9 @@ async fn official_metadata_at_paths_with_prefetched(
         || any_manifest_had_id;
     if has_unverified_valid_local && offline_needs_network && !saw_metadata_validation_error {
         return Err(format!(
-            "{}{id}",
-            crate::errors::PROFILE_OFFLINE_UNVERIFIED_PREFIX
+            "{}{}",
+            crate::errors::PROFILE_OFFLINE_UNVERIFIED_PREFIX,
+            needed_by.unwrap_or(id)
         ));
     }
     Err(format!("原版元数据候选均失败：{}", errors.join("；")))
@@ -2758,6 +2904,16 @@ fn is_valid_profile_json(bytes: &[u8]) -> bool {
 enum PublishOutcome {
     Published,
     PreservedUnverified,
+}
+
+/// A complete version can find its official profile in a vanilla version beside
+/// it. That folder may be deleted later, so the verified bytes are kept. The
+/// start goes on without them; the next one then asks Mojang again.
+async fn keep_for_later_starts(state: &LauncherState, id: &str, path: &Path, verified: &[u8]) {
+    let manifests = profile_ownership_manifests(state).await;
+    if let Err(error) = publish_official_profile(id, path, verified, &manifests).await {
+        eprintln!("[voxelight/minecraft] cannot keep the verified profile of {id}: {error}");
+    }
 }
 
 async fn publish_official_profile(
@@ -3076,8 +3232,7 @@ async fn install_with_effective_source_resolved(
             continue;
         }
         if let Some((file, sidecar)) =
-            resolve_library_download(state, library, &libraries, None, source, resolver)
-                .await?
+            launch_library(state, library, &libraries, source, resolver).await?
         {
             files.insert(file.path.clone(), (file, sidecar));
         }
@@ -3448,7 +3603,7 @@ fn numeric_release(id: &str) -> Option<(u32, u32, u32)> {
     Some((major, minor, patch))
 }
 
-fn required_java_major(metadata: &Value) -> u32 {
+pub(crate) fn required_java_major(metadata: &Value) -> u32 {
     metadata["javaVersion"]["majorVersion"]
         .as_u64()
         .and_then(|major| u32::try_from(major).ok())
@@ -4100,7 +4255,10 @@ fn build_classpath(metadata: &Value, root: &Path, id: &str) -> Result<String, St
             if !path.is_file() {
                 return Err(format!("依赖库缺失：{}", path.display()));
             }
-            paths.push(path);
+            // Older profiles list a JAR again for its natives.
+            if !paths.contains(&path) {
+                paths.push(path);
+            }
         }
     }
     paths.push(prepared_client_jar(metadata, root, id)?);
@@ -5918,6 +6076,371 @@ mod tests {
             drop(resolver);
             drop(server);
             fs::remove_dir_all(directory).unwrap();
+        });
+    }
+
+    /// A version folder as PCL writes it: the vanilla version and the loader
+    /// merged into one profile under a free name, without `inheritsFrom`.
+    struct MergedFixture {
+        directory: PathBuf,
+        root: PathBuf,
+        state: LauncherState,
+        server: TestServer,
+        official: Vec<u8>,
+    }
+
+    const MERGED_ID: &str = "1.20.4Fa";
+
+    fn merged_fixture(label: &str, change: impl FnOnce(&mut Value)) -> MergedFixture {
+        let directory = source_test_directory(label);
+        let root = directory.join("game");
+        fs::create_dir_all(&root).unwrap();
+        let state = LauncherState::test_fixture(
+            directory.join("data"),
+            Persisted {
+                config: Config {
+                    game_directory: root.to_string_lossy().into_owned(),
+                    download_source: "official".into(),
+                    ..Config::default()
+                },
+                ..Persisted::default()
+            },
+            reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(2)).build().unwrap(),
+        );
+        let client = b"official-1.20.4-client-jar";
+        let library = |name: &str, host: &str| {
+            let path = maven_path(name).unwrap();
+            json!({ "name": name, "downloads": { "artifact": {
+                "path": path, "url": format!("https://{host}/{path}"),
+                "sha1": format!("{:x}", Sha1::digest(name.as_bytes())), "size": name.len(),
+            }}})
+        };
+        let official = json!({
+            "id": "1.20.4", "type": "release",
+            "mainClass": "net.minecraft.client.main.Main",
+            "javaVersion": { "component": "java-runtime-gamma", "majorVersion": 17 },
+            "downloads": { "client": {
+                "url": "https://piston-data.mojang.com/v1/objects/client/1.20.4.jar",
+                "sha1": format!("{:x}", Sha1::digest(client)), "size": client.len(),
+            }},
+            "libraries": [library("org.ow2.asm:asm:9.6", "libraries.minecraft.net")],
+            "arguments": {
+                "jvm": ["-Djava.library.path=${natives_directory}", "-cp", "${classpath}"],
+                "game": ["--username", "${auth_player_name}", "--version", "${version_name}"]
+            }
+        });
+        let mut merged = official.clone();
+        merged["id"] = json!(MERGED_ID);
+        merged["clientVersion"] = json!("1.20.4");
+        merged["mainClass"] = json!("net.fabricmc.loader.impl.launch.knot.KnotClient");
+        // Not what Mojang publishes: the client must come from the official profile.
+        merged["downloads"]["client"]["url"] = json!("https://piston-data.mojang.com/v1/objects/changed/client.jar");
+        merged["downloads"]["client"]["sha1"] = json!("0".repeat(40));
+        merged["libraries"] = json!([
+            library("org.ow2.asm:asm:9.6", "libraries.minecraft.net"),
+            library("org.ow2.asm:asm:9.10.1", "maven.fabricmc.net"),
+            library("net.fabricmc:fabric-loader:0.19.3", "maven.fabricmc.net"),
+            library("net.fabricmc:fabric-loader:0.19.3", "maven.fabricmc.net"),
+        ]);
+        change(&mut merged);
+        let folder = root.join(format!("versions/{MERGED_ID}"));
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join(format!("{MERGED_ID}.json")), serde_json::to_vec_pretty(&merged).unwrap()).unwrap();
+        fs::write(folder.join(format!("{MERGED_ID}.jar")), client).unwrap();
+        for name in ["org.ow2.asm:asm:9.6", "org.ow2.asm:asm:9.10.1", "net.fabricmc:fabric-loader:0.19.3"] {
+            let path = root.join("libraries").join(maven_path(name).unwrap());
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, name.as_bytes()).unwrap();
+        }
+        let official = serde_json::to_vec(&official).unwrap();
+        let manifest = manifest_fixture(vec![json!({
+            "id": "1.20.4", "type": "release",
+            "url": "https://piston-meta.mojang.com/v1/packages/1.20.4.json",
+            "sha1": format!("{:x}", Sha1::digest(&official)),
+        })]);
+        let server = TestServer::new(&[
+            ("/piston-meta.mojang.com/mc/game/version_manifest_v2.json", 200, &manifest),
+            ("/piston-meta.mojang.com/v1/packages/1.20.4.json", 200, &official),
+        ]);
+        MergedFixture { directory, root, state, server, official }
+    }
+
+    impl MergedFixture {
+        fn scan(&self) -> InstalledVersion {
+            let mut found = scan_versions_with_data_dir(
+                &self.state.snapshot().unwrap().config,
+                Some(&self.state.data_dir),
+            );
+            assert_eq!(found.len(), 1, "no other version folder appears");
+            found.remove(0)
+        }
+
+        async fn prepare(&self) -> Result<Value, String> {
+            let config = self.state.snapshot().unwrap().config;
+            install_with_effective_source_resolved(
+                &self.state, None, MERGED_ID, &config, "official", &self.server.resolver(),
+            )
+            .await
+            .map(|(_, metadata)| metadata)
+        }
+
+        fn finish(self) {
+            let Self { directory, state, server, .. } = self;
+            drop(server);
+            drop(state);
+            fs::remove_dir_all(directory).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_merged_pcl_version_is_launchable_and_is_not_blocked() {
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let fixture = merged_fixture("merged-scan", |_| {});
+            let scanned = fixture.scan();
+            assert_eq!(scanned.reason, None);
+            assert!(scanned.installed && scanned.launchable);
+            assert_eq!(scanned.java_major, Some(17));
+            crate::instances::sync_version_instances(&fixture.state).unwrap();
+            let instance = fixture.state.snapshot().unwrap().instances[0].clone();
+            assert_eq!(instance.issue, None);
+            assert_eq!(instance.loader, "fabric");
+            let task = fixture.state.control.reserve_launch(MERGED_ID, Some(instance.id.clone())).unwrap();
+            with_launch_preparation(&fixture.state, &task, MERGED_ID, Some(&instance.id), |_| async { Ok(()) })
+                .await
+                .unwrap();
+            fixture.finish();
+        });
+    }
+
+    #[test]
+    fn a_merged_pcl_version_prepares_once_with_the_official_client_and_its_own_loader() {
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let fixture = merged_fixture("merged-prepare", |_| {});
+            let profile = fixture.root.join(format!("versions/{MERGED_ID}/{MERGED_ID}.json"));
+            let before = fs::read(&profile).unwrap();
+            let metadata = fixture.prepare().await.unwrap();
+
+            assert_eq!(metadata["mainClass"], "net.fabricmc.loader.impl.launch.knot.KnotClient");
+            assert_eq!(metadata["_launcherBaseId"], "1.20.4");
+            let official: Value = serde_json::from_slice(&fixture.official).unwrap();
+            assert_eq!(metadata["downloads"], official["downloads"], "the client is the one Mojang publishes");
+            assert_eq!(
+                metadata["arguments"]["game"],
+                json!(["--username", "${auth_player_name}", "--version", "${version_name}"]),
+                "a merged profile already holds every argument once"
+            );
+
+            let classpath = build_classpath(&metadata, &fixture.root, MERGED_ID).unwrap();
+            let names: Vec<_> = classpath.split(';').map(|path| path.rsplit('\\').next().unwrap()).collect();
+            assert_eq!(names, ["asm-9.10.1.jar", "fabric-loader-0.19.3.jar", "1.20.4Fa.jar"]);
+
+            // Another launcher's folder stays as it was: no extra vanilla
+            // version beside it, and the profile itself is untouched.
+            assert_eq!(fs::read(&profile).unwrap(), before);
+            let versions: Vec<_> = fs::read_dir(fixture.root.join("versions")).unwrap()
+                .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+                .collect();
+            assert_eq!(versions, [MERGED_ID]);
+
+            // The verified official profile is kept, so the next start needs no network.
+            let requests = fixture.server.requests().len();
+            fixture.prepare().await.unwrap();
+            assert_eq!(fixture.server.requests().len(), requests);
+            fixture.finish();
+        });
+    }
+
+    #[test]
+    fn a_merged_version_names_the_minecraft_version_it_contains() {
+        for (label, change) in [
+            ("pcl", (|_: &mut Value| {}) as fn(&mut Value)),
+            ("hmcl", |profile| {
+                let object = profile.as_object_mut().unwrap();
+                object.remove("clientVersion");
+                object.insert("jar".into(), json!(MERGED_ID));
+                object.insert("patches".into(), json!([
+                    { "id": "game", "version": "1.20.4" }, { "id": "fabric", "version": "0.19.3" }
+                ]));
+            }),
+            ("forge", |profile| {
+                profile.as_object_mut().unwrap().remove("clientVersion");
+                profile["arguments"]["game"].as_array_mut().unwrap()
+                    .extend([json!("--fml.mcVersion"), json!("1.20.4")]);
+            }),
+            ("fabric", |profile| {
+                profile.as_object_mut().unwrap().remove("clientVersion");
+                profile["libraries"].as_array_mut().unwrap()
+                    .push(json!({ "name": "net.fabricmc:intermediary:1.20.4" }));
+            }),
+        ] {
+            let fixture = merged_fixture(&format!("merged-names-{label}"), change);
+            assert!(fixture.scan().launchable, "{label}");
+            assert_eq!(
+                crate::resources::context_for_version(&fixture.root, MERGED_ID).unwrap(),
+                ("1.20.4".to_owned(), Some("fabric".to_owned())),
+                "{label}"
+            );
+            fixture.finish();
+        }
+    }
+
+    #[test]
+    fn a_complete_version_without_a_recorded_version_is_named_by_its_client() {
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            for (label, main_class) in [
+                ("loader", "net.fabricmc.loader.impl.launch.knot.KnotClient"),
+                // A vanilla version that was only renamed.
+                ("vanilla", "net.minecraft.client.main.Main"),
+            ] {
+                let fixture = merged_fixture(&format!("merged-client-{label}"), |profile| {
+                    profile.as_object_mut().unwrap().remove("clientVersion");
+                    profile["mainClass"] = json!(main_class);
+                });
+                let mut zip = zip::ZipWriter::new(
+                    fs::File::create(fixture.root.join(format!("versions/{MERGED_ID}/{MERGED_ID}.jar"))).unwrap(),
+                );
+                zip.start_file("version.json", zip::write::SimpleFileOptions::default()).unwrap();
+                std::io::Write::write_all(&mut zip, br#"{"id":"1.20.4","name":"1.20.4"}"#).unwrap();
+                zip.finish().unwrap();
+                assert!(fixture.scan().launchable, "{label}");
+                assert_eq!(
+                    crate::resources::context_for_version(&fixture.root, MERGED_ID).unwrap().0, "1.20.4",
+                    "{label}: content is matched with the version the client names"
+                );
+                // This JAR is not Mojang's, so the preparation goes on to fetch
+                // the official client, which this test does not serve.
+                assert!(fixture.prepare().await.is_err(), "{label}");
+                assert!(
+                    fixture.server.requests().iter().any(|request| request.contains("objects/client/1.20.4.jar")),
+                    "{label}: {:?}", fixture.server.requests()
+                );
+                fixture.finish();
+            }
+        });
+    }
+
+    #[test]
+    fn a_merged_version_kept_only_as_patches_prepares() {
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let fixture = merged_fixture("merged-patches", |profile| {
+                let mut game = profile.clone();
+                let object = game.as_object_mut().unwrap();
+                object.remove("clientVersion");
+                object.insert("id".into(), json!("game"));
+                object.insert("version".into(), json!("1.20.4"));
+                *profile = json!({ "id": MERGED_ID, "jar": MERGED_ID, "root": true, "patches": [game] });
+            });
+            assert!(fixture.scan().launchable);
+            assert_eq!(
+                crate::resources::context_for_version(&fixture.root, MERGED_ID).unwrap(),
+                ("1.20.4".to_owned(), Some("fabric".to_owned()))
+            );
+            let metadata = fixture.prepare().await.unwrap();
+            assert_eq!(metadata["mainClass"], "net.fabricmc.loader.impl.launch.knot.KnotClient");
+            assert_eq!(metadata["_launcherBaseId"], "1.20.4");
+            fixture.finish();
+        });
+    }
+
+    #[test]
+    fn a_merged_copy_that_names_no_client_download_uses_the_official_one() {
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let fixture = merged_fixture("merged-copy", |profile| {
+                profile.as_object_mut().unwrap().remove("downloads");
+            });
+            // A copy Voxelight made itself: its hash is on record.
+            let path = fixture.root.join(format!("versions/{MERGED_ID}/{MERGED_ID}.json"));
+            crate::instances::remember_owned_profile(&fixture.state, &path, &fs::read(&path).unwrap()).unwrap();
+            let metadata = fixture.prepare().await.unwrap();
+            let official: Value = serde_json::from_slice(&fixture.official).unwrap();
+            assert_eq!(metadata["downloads"], official["downloads"]);
+            fixture.finish();
+        });
+    }
+
+    #[test]
+    fn a_merged_version_still_starts_offline_after_the_vanilla_version_beside_it_is_deleted() {
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let mut fixture = merged_fixture("merged-beside", |_| {});
+            let vanilla = fixture.root.join("versions/1.20.4");
+            fs::create_dir_all(&vanilla).unwrap();
+            fs::write(vanilla.join("1.20.4.json"), &fixture.official).unwrap();
+            fixture.prepare().await.unwrap();
+            fs::remove_dir_all(&vanilla).unwrap();
+            fixture.server = TestServer::new(&[]);
+            fixture.prepare().await.unwrap();
+            fixture.finish();
+        });
+    }
+
+    #[test]
+    fn a_library_nobody_publishes_a_checksum_for_is_used_as_installed() {
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let jar = || {
+                let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+                zip.start_file("a.class", zip::write::SimpleFileOptions::default()).unwrap();
+                zip.finish().unwrap().into_inner()
+            };
+            for (label, library, name) in [
+                // Made on this PC by the OptiFine installer.
+                ("optifine", json!({ "name": "optifine:OptiFine:1.20.4_HD_U_I7" }), "optifine:OptiFine:1.20.4_HD_U_I7"),
+                // The publisher has no .sha1 file for it.
+                ("no-sidecar", json!({ "name": "net.minecraftforge:forge:1.7.10-10", "url": "https://maven.minecraftforge.net/" }), "net.minecraftforge:forge:1.7.10-10"),
+                // A host this launcher downloads nothing from.
+                ("host", json!({ "name": "com.mumfrey:liteloader:1.12.2", "url": "https://dl.liteloader.com/versions/" }), "com.mumfrey:liteloader:1.12.2"),
+                ("host-sha1", json!({ "name": "net.labymod:LabyMod:4", "downloads": { "artifact": {
+                    "path": "net/labymod/LabyMod/4/LabyMod-4.jar", "url": "https://releases.r2.labymod.net/LabyMod-4.jar",
+                    "sha1": format!("{:x}", Sha1::digest(jar())), "size": jar().len(),
+                }}}), "net.labymod:LabyMod:4"),
+            ] {
+                let fixture = merged_fixture(&format!("merged-local-{label}"), |profile| {
+                    profile["libraries"].as_array_mut().unwrap().push(library);
+                });
+                let path = fixture.root.join("libraries").join(maven_path(name).unwrap());
+                assert!(fixture.prepare().await.is_err(), "{label}: a missing file is still an error");
+                fs::create_dir_all(path.parent().unwrap()).unwrap();
+                fs::write(&path, b"cut off").unwrap();
+                assert!(fixture.prepare().await.is_err(), "{label}: a damaged file is not used");
+                fs::write(&path, jar()).unwrap();
+                let metadata = fixture.prepare().await.unwrap_or_else(|error| panic!("{label}: {error}"));
+                let file = path.file_name().unwrap().to_str().unwrap().to_owned();
+                assert!(build_classpath(&metadata, &fixture.root, MERGED_ID).unwrap().contains(&file), "{label}");
+                assert_eq!(fs::read(&path).unwrap(), jar(), "{label}");
+                if label == "optifine" {
+                    assert!(!fixture.server.requests().iter().any(|request| request.contains("optifine")), "nobody is asked");
+                }
+                fixture.finish();
+            }
+        });
+    }
+
+    #[test]
+    fn a_merged_version_started_offline_for_the_first_time_asks_for_a_connection_by_its_own_name() {
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let mut fixture = merged_fixture("merged-offline", |_| {});
+            fixture.server = TestServer::new(&[]);
+            let error = fixture.prepare().await.unwrap_err();
+            assert_eq!(error, format!("{}{MERGED_ID}", crate::errors::PROFILE_OFFLINE_UNVERIFIED_PREFIX));
+            fixture.finish();
+        });
+    }
+
+    #[test]
+    fn a_merged_version_without_a_known_minecraft_version_stays_blocked() {
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            for (label, base) in [("none", None), ("invalid", Some("../1.20.4")), ("unlisted", Some("1.99"))] {
+                let fixture = merged_fixture(&format!("merged-unknown-{label}"), |profile| {
+                    profile.as_object_mut().unwrap().remove("clientVersion");
+                    if let Some(base) = base {
+                        profile["clientVersion"] = json!(base);
+                    }
+                });
+                if base != Some("1.99") {
+                    assert_eq!(fixture.scan().reason_code.as_deref(), Some("metadataInvalid"), "{label}");
+                }
+                assert!(fixture.prepare().await.is_err(), "{label}");
+                fixture.finish();
+            }
         });
     }
 
@@ -8859,13 +9382,13 @@ mod tests {
             json!({"majorVersion":u64::MAX}),
         ] {
             let child = json!({"id":"pack", "javaVersion":version});
-            let merged = merge_chain(vec![child, base.clone()]).unwrap();
+            let merged = merge_chain(vec![child, base.clone()], None).unwrap();
             assert_eq!(merged["javaVersion"], base["javaVersion"]);
             assert_eq!(pick_java(&runtimes, &java_constraint(&merged, None)).unwrap().major, 21);
         }
         let raised = json!({"id":"loader", "javaVersion":{"majorVersion":25}});
         let child = json!({"id":"pack", "javaVersion":{"majorVersion":17}});
-        let merged = merge_chain(vec![child, raised, base]).unwrap();
+        let merged = merge_chain(vec![child, raised, base], None).unwrap();
         assert!(merged["javaVersion"].get("component").is_none());
         assert_eq!(pick_java(&runtimes, &java_constraint(&merged, None)).unwrap().major, 25);
     }

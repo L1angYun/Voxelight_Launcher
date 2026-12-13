@@ -435,10 +435,12 @@ async fn load_default_skin(
         minecraft::resolve_preview_metadata(state, version_id, &root, &preview, &source)
             .await
             .map_err(|e| format!("解析角色来源版本失败：{e}"))?;
+    // A complete version keeps the client under its own name.
+    let folder = metadata["_launcherClientId"].as_str().unwrap_or(&source_version);
     let installed = minecraft::download_from(
         &metadata["downloads"]["client"],
         &root,
-        Some(&format!("versions/{source_version}/{source_version}.jar")),
+        Some(&format!("versions/{folder}/{folder}.jar")),
     )
     .map_err(|e| format!("官方客户端下载信息无效：{e}"))?;
     if installed.url.is_empty() || installed.size.unwrap_or(0) == 0 {
@@ -2635,6 +2637,26 @@ mod tests {
             assert_eq!(jobs.len(), 1);
             assert_eq!(jobs[0].status, "cancelled");
             assert!(fixture.state.operation.try_lock().is_ok());
+        });
+    }
+
+    #[test]
+    fn a_complete_version_previews_skins_from_its_own_client() {
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let fixture = skin_fixture(Some(FIXTURE_PNG), Some(FIXTURE_PNG));
+            let versions = fixture.jar_path.parent().unwrap().parent().unwrap().to_owned();
+            let folder = versions.join("My Fabric");
+            fs::create_dir_all(&folder).unwrap();
+            fs::write(folder.join("My Fabric.json"), json!({
+                "id": "My Fabric", "clientVersion": "1.20.1", "libraries": [],
+                "mainClass": "net.fabricmc.loader.impl.launch.knot.KnotClient",
+                "arguments": { "game": ["--username", "${auth_player_name}"] }
+            }).to_string()).unwrap();
+            // Only the complete version has the client; there is no network.
+            fs::rename(&fixture.jar_path, folder.join("My Fabric.jar")).unwrap();
+            let steve = load_default_skin(&fixture.state, "steve", Some("My Fabric")).await.unwrap();
+            assert_eq!(steve.source_version.as_deref(), Some("1.20.1"));
+            assert_64x64_data_url(steve.data_url.as_deref().unwrap());
         });
     }
 

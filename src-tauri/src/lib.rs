@@ -20,6 +20,7 @@ mod integrity;
 mod loaders;
 mod minecraft;
 mod memory;
+mod merged_profile;
 mod models;
 mod mod_metadata;
 mod modpacks;

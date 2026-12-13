@@ -762,25 +762,7 @@ fn installed_loader(config: &Config, version_id: &str) -> (String, String) {
     let Ok(root) = crate::processes::configured_game_root(Path::new(&config.game_directory)) else {
         return ("vanilla".into(), String::new());
     };
-    let loader = crate::resources::version_context(&root, version_id)
-        .ok()
-        .and_then(|(_, loader)| loader)
-        .unwrap_or_else(|| "vanilla".into());
-    let version = safe_join(
-        &root,
-        &format!("versions/{version_id}/{version_id}.json"),
-    )
-    .ok()
-    .and_then(|path| std::fs::read(path).ok())
-    .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-    .map(|metadata| {
-        metadata["launcherMetadata"]["loaderVersion"]
-            .as_str()
-            .unwrap_or("")
-            .to_owned()
-    })
-    .unwrap_or_default();
-    (loader, version)
+    crate::resources::loader_context(&root, version_id)
 }
 
 #[tauri::command]
@@ -911,14 +893,25 @@ pub(crate) fn instance_profile_value(
     installed_id: &str,
     loader: &str,
 ) -> Result<Value, String> {
-    let mut profile = if loader == "vanilla" || installed_id == game_version {
-        json!({ "id": name, "inheritsFrom": game_version })
-    } else {
-        let path = safe_join(root, &format!("versions/{installed_id}/{installed_id}.json"))?;
-        let bytes = std::fs::read(&path)
-            .map_err(|error| format!("无法读取加载器配置：{error}"))?;
-        serde_json::from_slice(&bytes).map_err(|error| format!("加载器配置无效：{error}"))?
-    };
+    let vanilla = || json!({ "id": name, "inheritsFrom": game_version });
+    if installed_id == game_version {
+        return Ok(vanilla());
+    }
+    let path = safe_join(root, &format!("versions/{installed_id}/{installed_id}.json"))?;
+    let installed = std::fs::read(&path)
+        .map_err(|error| format!("无法读取加载器配置：{error}"))
+        .and_then(|bytes| {
+            serde_json::from_slice::<Value>(&bytes).map_err(|error| format!("加载器配置无效：{error}"))
+        });
+    // A complete version already holds the vanilla arguments. The new folder
+    // continues that version instead of adding them a second time.
+    if installed.clone().map(crate::merged_profile::normalized).is_ok_and(|profile| crate::merged_profile::is_complete(&profile)) {
+        return Ok(json!({ "id": name, "inheritsFrom": installed_id }));
+    }
+    if loader == "vanilla" {
+        return Ok(vanilla());
+    }
+    let mut profile = installed?;
     if let Some(object) = profile.as_object_mut() {
         object.insert("id".into(), json!(name));
         object.insert("inheritsFrom".into(), json!(game_version));
@@ -1015,6 +1008,7 @@ pub(crate) fn rewrite_version_folder_profile_with<T>(
     let root = crate::processes::configured_game_root(Path::new(&instance.game_folder))
         .or_else(|_| crate::processes::configured_game_root(Path::new(&config.game_directory)))?;
     let directory = safe_join(&root, &format!("versions/{folder}"))?;
+    require_child_version(&root, &folder)?;
     let profile = version_folder_profile_value(state, &root, &folder, installed_id, loader)?;
     let path = safe_join(&directory, &format!("{folder}.json"))?;
     let existing = std::fs::read(&path).map_err(|error| format!("无法读取实例版本配置：{error}"))?;
@@ -1188,7 +1182,18 @@ pub(crate) fn require_switchable_instance(
     let config = state.snapshot()?.config;
     require_active_loader_folder(&config, instance)?;
     let root = crate::processes::configured_game_root(Path::new(&config.game_directory))?;
+    require_child_version(&root, &instance.version_id)?;
     require_own_version_profile(state, &root, &instance.version_id, base)
+}
+
+/// A complete version holds the only copy of its arguments and libraries, so
+/// its loader is never replaced in place, whatever Minecraft version it
+/// contains. A pack update works on a staged copy with its own backup.
+fn require_child_version(root: &Path, folder: &str) -> Result<(), String> {
+    match crate::resources::version_context(root, folder) {
+        Ok((end, _)) if end.eq_ignore_ascii_case(folder) => Err(crate::errors::INSTANCE_LOADER_SWITCH_SHARED.into()),
+        _ => Ok(()),
+    }
 }
 
 /// Write one profile into a live or staged version folder with a same-volume
@@ -1795,7 +1800,7 @@ fn copy_version_folder(
     let config = state.snapshot()?.config;
     let base = if vanilla_terminal_profile(state, &config, &value, &source.version_id) {
         Some(source.version_id.clone())
-    } else if complete_instance_profile(&value) {
+    } else if crate::merged_profile::is_complete(&value) {
         None
     } else {
         Some(copy_profile_base(root, source, name, &value)?)
@@ -1894,22 +1899,6 @@ fn vanilla_terminal_profile(
     ) || official_version_name(state, config, source_id)
 }
 
-/// A merged standalone profile has everything a launch needs. Inheriting from
-/// its old id would make merge_metadata concatenate the complete argument list
-/// onto itself.
-fn complete_instance_profile(profile: &Value) -> bool {
-    let has_arguments = profile["arguments"]["game"]
-        .as_array()
-        .is_some_and(|arguments| !arguments.is_empty())
-        || profile["minecraftArguments"]
-            .as_str()
-            .is_some_and(|arguments| !arguments.trim().is_empty());
-    profile["mainClass"].as_str().is_some_and(|value| !value.trim().is_empty())
-        && profile.get("inheritsFrom").is_none()
-        && profile.get("libraries").and_then(Value::as_array).is_some()
-        && has_arguments
-}
-
 /// The real Minecraft version of the copied profile. A merged or vanilla
 /// standalone profile has no `inheritsFrom`; writing one keeps the chain and
 /// makes the copy launch as the same game version instead of its folder name.
@@ -1977,7 +1966,7 @@ fn copy_profile_metadata(
     base: Option<&str>,
     source_id: &str,
 ) -> serde_json::Map<String, Value> {
-    if base.is_none() && complete_instance_profile(profile) {
+    if base.is_none() && crate::merged_profile::is_complete(profile) {
         let mut object = profile.as_object().cloned().unwrap_or_default();
         object.insert("id".into(), json!(name));
         if object
@@ -6839,6 +6828,19 @@ mod scoped_settings_save_tests {
         assert_eq!(arguments.iter().filter(|value| **value == "--accessToken").count(), 1);
         assert_eq!(copied.version_id, "Merged Copy");
 
+        // A new folder made from it continues it instead of copying it, so the
+        // arguments still appear once.
+        assert_eq!(
+            instance_profile_value(&root, "Continued", "1.21.1", "Merged", "fabric").unwrap(),
+            json!({ "id": "Continued", "inheritsFrom": "Merged" })
+        );
+
+        // Also when the version carries no loader.
+        assert_eq!(
+            instance_profile_value(&root, "Continued", "1.21.1", "Merged", "vanilla").unwrap(),
+            json!({ "id": "Continued", "inheritsFrom": "Merged" })
+        );
+
         // The source folder can never become the copy's base through jar or id.
         let source_instance = Instance {
             version_id: "Merged".into(),
@@ -6848,6 +6850,58 @@ mod scoped_settings_save_tests {
             copy_profile_base(&root, &source_instance, "Merged Copy", &merged).unwrap_err(),
             crate::instances::BASE_VERSION_UNKNOWN
         );
+    }
+
+    /// A version folder with everything in one profile, as other launchers
+    /// install it.
+    fn complete_version(root: &Path, state: &LauncherState) -> Instance {
+        write_test_version(root, "My Fabric", true, json!({
+            "id": "My Fabric", "clientVersion": "1.21.1",
+            "mainClass": "net.fabricmc.loader.impl.launch.knot.KnotClient",
+            "libraries": [{ "name": "net.fabricmc:fabric-loader:0.16.9" }],
+            "arguments": { "game": ["--username", "${auth_player_name}", "--mine"] }
+        }));
+        crate::instances::sync_version_instances(state).unwrap();
+        state.snapshot().unwrap().instances.into_iter()
+            .find(|instance| instance.version_id == "My Fabric").unwrap()
+    }
+
+    #[test]
+    fn a_loader_switch_never_rewrites_a_complete_version() {
+        let (_holder, root, state) = version_fixture();
+        let instance = complete_version(&root, &state);
+        let path = root.join("versions/My Fabric/My Fabric.json");
+        let before = std::fs::read(&path).unwrap();
+        for loader_version in ["0.16.9", "0.17.0", "latest"] {
+            let error = crate::instances::plan_loader_switch(
+                &state, &instance.id, "fabric", Some(loader_version.into()),
+            ).err().unwrap();
+            assert_eq!(error.code, crate::errors::INSTANCE_LOADER_SWITCH_SHARED, "{loader_version}");
+        }
+        write_test_version(&root, "fabric-loader-0.17.0-1.21.1", false, json!({
+            "id": "fabric-loader-0.17.0-1.21.1", "inheritsFrom": "1.21.1", "mainClass": "loader.Main", "libraries": []
+        }));
+        assert_eq!(
+            rewrite_version_folder_profile(&state, &instance, "fabric-loader-0.17.0-1.21.1", "fabric").unwrap_err(),
+            crate::errors::INSTANCE_LOADER_SWITCH_SHARED
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+    }
+
+    #[test]
+    fn an_instance_made_from_a_complete_version_knows_its_loader_build() {
+        let (_holder, root, state) = version_fixture();
+        complete_version(&root, &state);
+        let created = create_instance_from_version_impl(&state, Some("Second".into()), "My Fabric".into(), None).unwrap();
+        assert_eq!((created.loader.as_str(), created.loader_version.as_str()), ("fabric", "0.16.9"));
+        state.update(|data| {
+            data.instances.iter_mut().for_each(|instance| instance.loader_version.clear());
+            Ok(())
+        }).unwrap();
+        crate::instances::sync_version_instances(&state).unwrap();
+        for instance in state.snapshot().unwrap().instances.iter().filter(|instance| instance.loader == "fabric") {
+            assert_eq!(instance.loader_version, "0.16.9", "{}", instance.version_id);
+        }
     }
 
     #[test]

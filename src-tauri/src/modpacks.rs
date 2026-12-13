@@ -2859,23 +2859,10 @@ pub(crate) fn instance_dependencies(
         if !value.is_object() || value.get("inheritsFrom").is_some_and(|parent| !parent.is_string()) {
             return Err("版本元数据无效".into());
         }
+        let value = crate::merged_profile::normalized(value);
         if loader.is_none() {
             if let Some(kind) = crate::resources::detect_loader(&value) {
-                let version = value["launcherMetadata"]["loaderVersion"].as_str()
-                    .filter(|version| !version.is_empty())
-                    .or_else(|| value["libraries"].as_array()?.iter().find_map(|library| {
-                        let name = library["name"].as_str()?;
-                        let version = match kind {
-                            "fabric" => name.strip_prefix("net.fabricmc:fabric-loader:"),
-                            "quilt" => name.strip_prefix("org.quiltmc:quilt-loader:"),
-                            "neoforge" => name.strip_prefix("net.neoforged:neoforge:")
-                                .or_else(|| name.strip_prefix("net.neoforged:forge:")),
-                            "forge" => name.strip_prefix("net.minecraftforge:forge:"),
-                            _ => None,
-                        }?;
-                        version.split([':', '@']).next()
-                    }))
-                    .unwrap_or_default();
+                let version = crate::resources::loader_version(&value, kind).unwrap_or_default();
                 loader = Some((kind, version.to_owned()));
             }
         }
@@ -2885,6 +2872,9 @@ pub(crate) fn instance_dependencies(
                 current = parent.into();
             }
             None => {
+                // A complete version has a name of its own; a pack needs the
+                // Minecraft version inside it.
+                let current = crate::merged_profile::contained_version(&value, &root, &current).unwrap_or(current);
                 let mut deps = BTreeMap::from([("minecraft".into(), current.clone())]);
                 let (kind, version) = loader.unwrap_or((&instance.loader, String::new()));
                 // The pack formats have no key for OptiFine.
@@ -4458,6 +4448,46 @@ mod tests {
             "launcherMetadata":{"loader":"optifine","loaderVersion":"HD_U_J1"}}"#).unwrap();
         let deps = instance_dependencies(&state, &instance).unwrap();
         assert_eq!(deps, BTreeMap::from([("minecraft".to_owned(), "1.21.1".to_owned())]), "no format names OptiFine");
+    }
+
+    #[test]
+    fn a_complete_version_exports_the_minecraft_and_loader_versions_it_contains() {
+        for (loader, key, version, arguments, libraries) in [
+            ("fabric", "fabric-loader", "0.15.11", json!([]), json!([{"name":"net.fabricmc:fabric-loader:0.15.11"}])),
+            ("forge", "forge", "43.5.2", json!(["--fml.forgeVersion", "43.5.2"]), json!([{"name":"net.minecraftforge:fmlloader:1.20.4-43.5.2"}])),
+            ("neoforge", "neoforge", "20.4.80", json!(["--fml.neoForgeVersion", "20.4.80"]), json!([{"name":"net.neoforged:bus:8.0.5"}])),
+        ] {
+            let owned = instances::StagingDirectory::create(test_root()).unwrap();
+            let state = import_fixture(owned.path());
+            let game = owned.path().join("game");
+            let folder = game.join("versions/My Pack");
+            fs::create_dir_all(&folder).unwrap();
+            let mut game_arguments = vec![json!("--username"), json!("${auth_player_name}")];
+            game_arguments.extend(arguments.as_array().unwrap().iter().cloned());
+            fs::write(folder.join("My Pack.json"), json!({
+                "id": "My Pack", "clientVersion": "1.20.4", "mainClass": "loader.Main",
+                "arguments": { "game": game_arguments }, "libraries": libraries,
+            }).to_string()).unwrap();
+            let expected = BTreeMap::from([
+                ("minecraft".to_owned(), "1.20.4".to_owned()), (key.to_owned(), version.to_owned()),
+            ]);
+            instances::sync_version_instances(&state).unwrap();
+            let registered = || state.snapshot().unwrap().instances.into_iter()
+                .find(|instance| instance.version_id == "My Pack").unwrap();
+            let instance = registered();
+            assert_eq!((instance.loader.as_str(), instance.loader_version.as_str()), (loader, version));
+            assert_eq!(instance_dependencies(&state, &instance).unwrap(), expected, "{loader}");
+
+            // A record from before the version was known catches up.
+            state.update(|data| {
+                for instance in &mut data.instances {
+                    instance.loader_version.clear();
+                }
+                Ok(())
+            }).unwrap();
+            instances::sync_version_instances(&state).unwrap();
+            assert_eq!(registered().loader_version, version, "{loader}");
+        }
     }
 
     #[test]

@@ -526,7 +526,7 @@ impl Prepared {
 fn require_dependencies_match(state: &LauncherState, instance: &Instance, recorded: &BTreeMap<String, String>) -> Result<(), String> {
     let (minecraft, loader) = dependencies(recorded)?;
     let root = crate::processes::configured_game_root(Path::new(&state.snapshot()?.config.game_directory))?;
-    let (installed, _) = crate::resources::version_context(&root, &instance.version_id).map_err(|_| DEPENDENCY_DRIFT.to_string())?;
+    let (installed, _) = crate::resources::minecraft_context(&root, &instance.version_id).map_err(|_| DEPENDENCY_DRIFT.to_string())?;
     let loader_matches = match &loader {
         None => instance.loader.is_empty() || instance.loader == "vanilla",
         Some((kind, version)) => instance.loader == *kind && (instance.loader_version == *version
