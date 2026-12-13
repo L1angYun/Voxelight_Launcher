@@ -390,7 +390,7 @@
     "update.otherInstance": "此文件夹中还有另一个启动器（其他配置）正在运行。请先关闭它，再安装更新。",
     "update.otherInstanceUnknown": "无法确认是否有其他启动器正在运行，因此没有安装更新。",
     "update.checkFailed": "无法检查更新，请重试或切换更新来源。",
-    "update.rateLimited": "GitHub 访问受限，备用更新信息也未能获取。请稍后重试。",
+    "update.rateLimited": "更新来源限制了当前网络的访问，备用更新信息也未能获取。请稍后重试，或切换更新来源。",
     "update.timedOut": "检查更新超时，请重试或切换更新来源。",
     "update.downloadFailed": "下载或校验安装包失败。请重试，或从发布页手动下载。",
     "update.cancelled": "已取消更新。",

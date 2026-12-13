@@ -7,6 +7,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `MAJOR.MINOR.PATCH` — Stable release (`v0.7.0`, `v1.0.0`), distributed via the in-app stable auto-updater.
 - `MAJOR.MINOR.PATCH-(alpha|beta|rc).N` — Pre-release (`v0.7.0-beta.1`, `v0.7.0-rc.1`), published as a GitHub/Gitee Pre-release; users on the **Stable** channel never receive pre-releases automatically, while users who opt into the **Beta** update channel in **Settings → About** can update to newer pre-releases and graduate seamlessly to stable releases.
 
+## [Unreleased]
+
+### Fixed
+
+- Checking for updates from Gitee works on networks that Gitee limits, such as a campus, an office or a VPN shared by many people. The launcher then asks Gitee for its latest release directly, and if that fails too, the message names the limit.
+
 ## [0.7.0-rc.3] - 2026-12-13
 
 Old Forge builds install now. The rest of this build is another full review of the code and the interface, with the fixes it led to.

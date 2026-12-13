@@ -502,7 +502,7 @@
       "stale": "The update source offers {{version}}, which is older than a version seen before, so it was ignored. Try again later or choose another update source.",
       "noStableRelease": "No stable version has been released yet. Choose the Beta channel to receive pre-release versions.",
       "failed": "Could not check for updates. Try again or choose another update source.",
-      "rateLimited": "GitHub's request limit was reached and fallback update information is unavailable. Try again later.",
+      "rateLimited": "The update source is limiting requests from this network, and the fallback information could not be read. Try again later or choose another update source.",
       "timedOut": "The update check timed out. Try again or choose another update source.",
       "downloading": "Downloading installer… {{percent}}%",
       "preparing": "Installer verified. Preparing update…",

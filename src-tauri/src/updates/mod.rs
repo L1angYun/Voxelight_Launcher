@@ -1,6 +1,7 @@
 //! Launcher self-update (U0998 / U0932 / U0936), following the HSRUnlocker
 //! design: release metadata from GitHub (API first, static update.json when
-//! rate limited) and the Gitee mirror, checked at the same time in Auto mode.
+//! rate limited) and the Gitee mirror (its release list first, its "latest
+//! release" link when rate limited), checked at the same time in Auto mode.
 //! Every request is made here in Rust, through the user's proxy, with no
 //! automatic redirects.
 pub(crate) mod checker;
@@ -30,6 +31,9 @@ pub(crate) const MANIFEST_LATEST: &str =
     "https://github.com/L1angYun/Voxelight_Launcher/releases/latest/download/update.json";
 pub(crate) const GITEE_RELEASES: &str =
     "https://gitee.com/api/v5/repos/L1angyun/Voxelight_Launcher/releases?direction=desc&per_page=100";
+/// Redirects to the newest release's tag page. Gitee limits its API per
+/// outgoing address, which a campus, an office or a VPN shares; not this link.
+pub(crate) const GITEE_LATEST: &str = "https://gitee.com/L1angyun/Voxelight_Launcher/releases/latest";
 pub(crate) const MAX_METADATA_BYTES: usize = 256 * 1024;
 pub(crate) const MAX_RELEASE_LIST_BYTES: usize = 4 * 1024 * 1024;
 pub(crate) const MAX_INSTALLER_BYTES: u64 = 512 * 1024 * 1024;
@@ -391,7 +395,7 @@ pub(crate) fn check_error(detail: String) -> crate::errors::AppError {
     if crate::network::Error::is_code(&detail) {
         return AppError::new(detail);
     }
-    let code = if detail.starts_with(checker::QUOTA_EXHAUSTED) {
+    let code = if detail.starts_with(checker::QUOTA_EXHAUSTED) || detail.starts_with(checker::GITEE_LIMITED) {
         "update.rateLimited"
     } else if detail.ends_with(checker::TIMED_OUT) {
         "update.timedOut"

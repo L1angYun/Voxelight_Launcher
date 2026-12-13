@@ -212,6 +212,79 @@ fn only_release_lists_allow_four_mib_of_metadata() {
     }
 }
 
+/// Gitee's own "latest release" link; it answers with a redirect to the release's tag.
+const GITEE_LATEST_PAGE: &str = "https://gitee.com/L1angyun/Voxelight_Launcher/releases/latest";
+
+fn gitee_tag_page(tag: &str) -> String {
+    format!("https://gitee.com/L1angyun/Voxelight_Launcher/releases/tag/{tag}")
+}
+
+#[test]
+fn a_limited_gitee_api_falls_back_to_the_latest_release_link() {
+    for (code, channel, tag) in [
+        (403, Channel::Beta, "v99.0.0-rc.1"),
+        (429, Channel::Beta, "v99.0.0"),
+        (403, Channel::Stable, "v99.0.0"),
+    ] {
+        let manifest = gitee_manifest_url(tag);
+        let fake = Fake::with(vec![
+            (GITEE_RELEASES, status(code)),
+            (GITEE_LATEST_PAGE, moved(&gitee_tag_page(tag))),
+            (&manifest, ok(release_json(tag, SHA, 10))),
+        ]);
+        let answer = run(check_channel(&fake, Preference::Gitee, channel, &RateLimit::default(), chrono::Utc::now()));
+        let Ok(Answer::Release(release)) = answer else { panic!("{code} {tag}: {answer:?}") };
+        assert_eq!((release.version, release.source), (parse_semver(tag).unwrap(), Source::Gitee));
+        assert_eq!(release.package.unwrap().sha256, SHA);
+        assert_eq!(fake.urls(), [GITEE_RELEASES, GITEE_LATEST_PAGE, manifest.as_str()]);
+    }
+}
+
+#[test]
+fn the_gitee_fallback_follows_only_this_repositorys_release_tags() {
+    for target in [
+        "https://gitee.com/someone/Voxelight_Launcher/releases/tag/v99.0.0",
+        "https://example.com/L1angyun/Voxelight_Launcher/releases/tag/v99.0.0",
+        "http://gitee.com/L1angyun/Voxelight_Launcher/releases/tag/v99.0.0",
+        "https://gitee.com/L1angyun/Voxelight_Launcher/releases/tag/v99.0.0?next=1",
+        "https://gitee.com/L1angyun/Voxelight_Launcher/releases/tag/v99.0.0/more",
+        "https://gitee.com/L1angyun/Voxelight_Launcher/releases/tag/latest",
+        "https://gitee.com/login",
+    ] {
+        // The fake panics on a request it does not know, so nothing follows the link.
+        let fake = Fake::with(vec![(GITEE_RELEASES, status(403)), (GITEE_LATEST_PAGE, moved(target))]);
+        let error = run(check_channel(&fake, Preference::Gitee, Channel::Beta, &RateLimit::default(), chrono::Utc::now())).unwrap_err();
+        assert_eq!(check_error(error).code, "update.rateLimited", "{target}");
+        fake.done();
+    }
+}
+
+#[test]
+fn the_gitee_fallback_never_calls_an_unclear_answer_up_to_date() {
+    for (channel, page) in [
+        // The newest release is a pre-release: the newest stable one stays unknown.
+        (Channel::Stable, moved(&gitee_tag_page("v99.0.0-rc.1"))),
+        // Older than this build: a newer pre-release may exist.
+        (Channel::Beta, moved(&gitee_tag_page("v0.6.0"))),
+        (Channel::Beta, status(200)),
+        (Channel::Beta, status(403)),
+    ] {
+        let fake = Fake::with(vec![(GITEE_RELEASES, status(403)), (GITEE_LATEST_PAGE, page)]);
+        let error = run(check_channel(&fake, Preference::Gitee, channel, &RateLimit::default(), chrono::Utc::now())).unwrap_err();
+        assert_eq!(check_error(error).code, "update.rateLimited");
+        fake.done();
+    }
+}
+
+#[test]
+fn other_gitee_failures_do_not_use_the_fallback() {
+    for code in [404, 500, 502] {
+        let fake = Fake::with(vec![(GITEE_RELEASES, status(code))]);
+        let error = run(check_channel(&fake, Preference::Gitee, Channel::Beta, &RateLimit::default(), chrono::Utc::now())).unwrap_err();
+        assert_eq!(check_error(error).code, "update.checkFailed", "{code}");
+    }
+}
+
 #[test]
 fn release_must_be_stable_and_bound_to_the_expected_tag() {
     let good = release_json("v0.7.0", SHA, 10);

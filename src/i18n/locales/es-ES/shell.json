@@ -392,7 +392,7 @@
     "update.otherInstance": "Hay otra ventana del iniciador (otro perfil) ejecutándose desde esta carpeta. Ciérrala antes de instalar la actualización.",
     "update.otherInstanceUnknown": "El iniciador no pudo confirmar que no haya otro iniciador en ejecución, por lo que no se instaló la actualización.",
     "update.checkFailed": "No se pudieron buscar actualizaciones. Inténtalo de nuevo o elige otra fuente de actualización.",
-    "update.rateLimited": "Se alcanzó el límite de solicitudes de GitHub y la información alternativa no está disponible. Inténtalo más tarde.",
+    "update.rateLimited": "La fuente de actualización está limitando las solicitudes de esta red y no se pudo leer la información alternativa. Inténtalo más tarde o elige otra fuente de actualización.",
     "update.timedOut": "Se agotó el tiempo al buscar actualizaciones. Inténtalo de nuevo o elige otra fuente.",
     "update.downloadFailed": "No se pudo descargar ni verificar el instalador. Inténtalo de nuevo o descárgalo desde la página de lanzamientos.",
     "update.cancelled": "Actualización cancelada.",

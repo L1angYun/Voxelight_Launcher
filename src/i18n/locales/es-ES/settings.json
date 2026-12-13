@@ -502,7 +502,7 @@
       "stale": "La fuente de actualización ofrece {{version}}, anterior a una versión ya vista, por lo que se ignoró. Inténtalo más tarde o elige otra fuente.",
       "noStableRelease": "Todavía no se ha publicado ninguna versión estable. Elige el canal Beta para recibir versiones preliminares.",
       "failed": "No se pudieron buscar actualizaciones. Inténtalo de nuevo o elige otra fuente de actualización.",
-      "rateLimited": "Se alcanzó el límite de solicitudes de GitHub y la información alternativa no está disponible. Inténtalo más tarde.",
+      "rateLimited": "La fuente de actualización está limitando las solicitudes de esta red y no se pudo leer la información alternativa. Inténtalo más tarde o elige otra fuente de actualización.",
       "timedOut": "Se agotó el tiempo al buscar actualizaciones. Inténtalo de nuevo o elige otra fuente.",
       "downloading": "Descargando instalador… {{percent}}%",
       "preparing": "Instalador verificado. Preparando actualización…",

@@ -2,7 +2,7 @@
 //! HSRUnlocker `UpdateSources.cs`): every hop is HTTPS on 443 with no
 //! userinfo or fragment, stays on an allowlisted host and path, and the
 //! chain has at most five redirects.
-use super::manifest::{parse_semver, parse_version};
+use super::manifest::{parse_semver, parse_version, SemVer};
 use super::{Source, GITEE_REPO, GITHUB_REPO};
 use futures_util::future::BoxFuture;
 use futures_util::stream::BoxStream;
@@ -202,6 +202,16 @@ pub(crate) fn manifest_location_tag(url: &str) -> Result<Option<String>, String>
         }
     }
     Err("更新信息地址不在受信任的仓库端点内".into())
+}
+
+/// The tag that Gitee's `releases/latest` redirects to: only a release tag page of this repository.
+pub(crate) fn gitee_latest_tag(location: &str) -> Option<(String, SemVer)> {
+    let parsed = reqwest::Url::parse(location).ok()?;
+    if !https_443(&parsed) || parsed.host_str() != Some("gitee.com") || parsed.query().is_some() {
+        return None;
+    }
+    let tag = parsed.path().strip_prefix(&format!("{GITEE_REPO}/releases/tag/"))?;
+    Some((tag.to_owned(), parse_semver(tag)?))
 }
 
 pub(crate) async fn read_body(mut response: Response, limit: usize) -> Result<Vec<u8>, String> {

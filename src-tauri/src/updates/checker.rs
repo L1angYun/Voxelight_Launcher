@@ -1,15 +1,15 @@
 //! The update check (ported from HSRUnlocker `UpdateChecker.cs`): GitHub API
 //! first with a tag-bound update.json fallback when rate limited, the Gitee
-//! release list, and in Auto mode both at once with a one-second window for
+//! release list with its "latest release" link behind it, and in Auto mode both at once with a one-second window for
 //! the second answer. Same version with different installer bytes is an error.
 use super::manifest::{
     parse_release_for_channel, pick_gitee_release_for_channel, pick_github_release, strict_json, Release, SemVer,
 };
 #[cfg(test)]
 use super::manifest::Version;
-use super::sources::{file_url, get_file, manifest_location_tag, read_body, Request, Response, Transport};
+use super::sources::{file_url, get_file, gitee_latest_tag, manifest_location_tag, read_body, Request, Response, Transport};
 use super::{
-    Channel, Preference, Source, API_LATEST, API_RELEASES, GITEE_RELEASES, MANIFEST_LATEST,
+    Channel, Preference, Source, API_LATEST, API_RELEASES, GITEE_LATEST, GITEE_RELEASES, MANIFEST_LATEST,
     MAX_METADATA_BYTES, MAX_RELEASE_LIST_BYTES,
 };
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
@@ -69,6 +69,8 @@ async fn json_of(response: Response, limit: usize) -> Result<serde_json::Value, 
 
 /// The start of the quota diagnosis, so the renderer can name it (update.rateLimited).
 pub(crate) const QUOTA_EXHAUSTED: &str = "GitHub API 调用次数已用完";
+/// The same for Gitee, whose limit counts every device behind one outgoing address.
+pub(crate) const GITEE_LIMITED: &str = "Gitee 限制了当前网络的访问";
 /// The end of a source's deadline message (update.timedOut).
 pub(crate) const TIMED_OUT: &str = "更新检查超时";
 
@@ -158,6 +160,12 @@ async fn read_github_fallback(transport: &dyn Transport) -> Result<Release, Stri
 
 async fn read_gitee(transport: &dyn Transport, channel: Channel) -> Result<Answer, String> {
     let response = transport.send(Request { url: GITEE_RELEASES.into(), api: false }).await?;
+    if matches!(response.status, 403 | 429) {
+        return read_gitee_latest(transport, channel)
+            .await
+            .map(Answer::Release)
+            .map_err(|error| format!("{GITEE_LIMITED}，改读最新发布也失败：{error}"));
+    }
     if !(200..300).contains(&response.status) {
         return Err(format!("Gitee 更新检查失败（HTTP {}）", response.status));
     }
@@ -165,12 +173,35 @@ async fn read_gitee(transport: &dyn Transport, channel: Channel) -> Result<Answe
     let Some((tag, notes)) = pick_gitee_release_for_channel(&list, channel)? else {
         return Ok(Answer::NoStableRelease(Source::Gitee));
     };
-    let manifest = get_file(transport, &file_url(Source::Gitee, &tag, "update.json"), "update.json", Source::Gitee, Some(&tag)).await?;
-    let json = json_of(manifest, MAX_METADATA_BYTES).await?;
-    let mut release = parse_release_for_channel(&json, Source::Gitee, Some(&tag), channel)?;
+    let mut release = read_gitee_manifest(transport, &tag, channel).await?;
     // The mirror's update.json has no body; its release list carries the notes.
     release.notes = release.notes.or(notes);
     Ok(Answer::Release(release))
+}
+
+async fn read_gitee_manifest(transport: &dyn Transport, tag: &str, channel: Channel) -> Result<Release, String> {
+    let manifest = get_file(transport, &file_url(Source::Gitee, tag, "update.json"), "update.json", Source::Gitee, Some(tag)).await?;
+    let json = json_of(manifest, MAX_METADATA_BYTES).await?;
+    parse_release_for_channel(&json, Source::Gitee, Some(tag), channel)
+}
+
+/// The newest release without the API. It knows one release only, so an answer
+/// that leaves the channel's newest version open is an error, not "up to date".
+async fn read_gitee_latest(transport: &dyn Transport, channel: Channel) -> Result<Release, String> {
+    let response = transport.send(Request { url: GITEE_LATEST.into(), api: false }).await?;
+    let (tag, version) = response
+        .location
+        .as_deref()
+        .filter(|_| matches!(response.status, 301 | 302 | 303 | 307 | 308))
+        .and_then(gitee_latest_tag)
+        .ok_or_else(|| format!("没有得到发布标签（HTTP {}）", response.status))?;
+    if channel == Channel::Stable && version.is_prerelease() {
+        return Err("最新发布是测试版，无法确认最新正式版".into());
+    }
+    if channel.includes_prerelease() && version < super::current_semver() {
+        return Err("最新发布早于当前版本，无法确认最新测试版".into());
+    }
+    read_gitee_manifest(transport, &tag, channel).await
 }
 
 async fn read_source(

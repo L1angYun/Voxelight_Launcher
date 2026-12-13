@@ -229,7 +229,7 @@ describe("Settings → About → Updates", () => {
   it("names the rate limit and the timeout, and keeps other check failures generic", async () => {
     await render();
     for (const [code, expected] of [
-      ["update.rateLimited", "GitHub's request limit was reached and fallback update information is unavailable. Try again later."],
+      ["update.rateLimited", "The update source is limiting requests from this network, and the fallback information could not be read. Try again later or choose another update source."],
       ["update.timedOut", "The update check timed out. Try again or choose another update source."],
       ["update.checkFailed", "Could not check for updates. Try again or choose another update source."],
       ["internal.unexpected", "Could not check for updates. Try again or choose another update source."],
