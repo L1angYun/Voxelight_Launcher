@@ -12,6 +12,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Added
 - **Old Forge builds install**, such as those for Minecraft 1.7.10, 1.8.9 and 1.12.2. Their installers use an older layout, which the launcher refused with a version mismatch. It reads that layout itself now, so no installer has to run.
 - Forge versions older than 1.7.10 are marked **Not supported** in the version lists, and an install that asks for one stops before the game is downloaded.
+- **Force stop for a server left running by an earlier session.** After a crash the launcher could see such a server but not stop it. It asks first, and checks that the process is still the same one.
+- **A game folder on a drive that is not connected is marked in the Library.** Home and the Library say what to do, and the instances return when the drive does. Network folders and slow drives are never marked.
+
+### Fixed
+- A Forge or NeoForge installer that ends early, for example because it cannot reach its download servers, reports that files are missing instead of leaving an instance that cannot start.
+- The keyboard focus ring on buttons at the edge of the top bar's menus is no longer cut off.
+- The empty server list no longer points to a button that is not there.
 
 ## [0.7.0-rc.2] - 2026-12-12
 
