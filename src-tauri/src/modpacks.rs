@@ -2031,6 +2031,7 @@ fn import_folder_name(
 ) -> Result<String, String> {
     let name = crate::commands::unique_version_folder_name(root, desired, fallback);
     crate::commands::require_non_official_folder_name(state, config, &name)?;
+    instances::require_version_available(state, root, &name)?;
     Ok(name)
 }
 
@@ -2789,25 +2790,20 @@ async fn install_curseforge_modpack_body(
     Ok(result)
 }
 
+pub(crate) fn export_dependencies(
+    state: &LauncherState,
+    instance: &Instance,
+) -> Result<BTreeMap<String, String>, String> {
+    instance_dependencies(state, instance)
+        .map_err(|error| format!("{}{error}", crate::errors::EXPORT_DEPENDENCIES_PREFIX))
+}
+
 pub(crate) fn instance_dependencies(
     state: &LauncherState,
     instance: &Instance,
 ) -> Result<BTreeMap<String, String>, String> {
-    let config = state.snapshot()?.config;
-    let directory = crate::minecraft::game_directory(&config, &instance.version_id, Some(instance))?;
-    let local = directory.join(".launcher-pack.json");
-    if local.is_file() {
-        checked_absolute(&local)?;
-        let value: Value = serde_json::from_slice(&fs::read(local).map_err(|e| e.to_string())?)
-            .map_err(|_| "实例整合包元数据无效")?;
-        if let Ok(deps) =
-            serde_json::from_value::<BTreeMap<String, String>>(value["dependencies"].clone())
-        {
-            dependencies(&deps)?;
-            return Ok(deps);
-        }
-    }
-    let root = crate::processes::configured_game_root(Path::new(&config.game_directory))?;
+    let data = state.snapshot()?;
+    let root = crate::minecraft::metadata_root(&data, Some(instance))?;
     let mut current = instance.version_id.clone();
     let mut visited = HashSet::new();
     let mut loader = None;
@@ -2816,30 +2812,52 @@ pub(crate) fn instance_dependencies(
             return Err("版本继承关系循环".into());
         }
         let path = safe_join(&root, &format!("versions/{current}/{current}.json"))?;
+        // Managed vanilla records can name the base directly. Older records may
+        // have only a pack lock and no loader fields.
+        if visited.len() == 1 && !instance.is_version_folder()
+            && matches!(instance.loader.as_str(), "" | "vanilla") && instance.loader_version.is_empty()
+            && matches!(path.try_exists(), Ok(false))
+        {
+            let directory = crate::minecraft::game_directory(&data.config, &current, Some(instance))?;
+            let local = checked_absolute(&directory.join(".launcher-pack.json"))?;
+            if instance.loader == "vanilla" || !local.try_exists().map_err(|error| error.to_string())? {
+                validate_id(&current)?;
+                return Ok(BTreeMap::from([("minecraft".into(), current)]));
+            }
+            let value: Value = serde_json::from_slice(&fs::read(local).map_err(|e| e.to_string())?)
+                .map_err(|_| "实例整合包元数据无效")?;
+            let deps: BTreeMap<String, String> = serde_json::from_value(value["dependencies"].clone())
+                .map_err(|_| "实例整合包依赖无效")?;
+            if dependencies(&deps)?.0 == current {
+                return Ok(deps);
+            }
+            return Err("实例版本与整合包依赖不一致".into());
+        }
         let value: Value = serde_json::from_slice(
             &fs::read(path).map_err(|_| "缺少版本元数据，无法生成准确的整合包依赖")?,
         )
         .map_err(|_| "版本元数据无效")?;
+        if !value.is_object() || value.get("inheritsFrom").is_some_and(|parent| !parent.is_string()) {
+            return Err("版本元数据无效".into());
+        }
         if loader.is_none() {
-            if let Some(libraries) = value["libraries"].as_array() {
-                for library in libraries {
-                    let Some(name) = library["name"].as_str() else {
-                        continue;
-                    };
-                    for (prefix, key) in [
-                        ("net.fabricmc:fabric-loader:", "fabric-loader"),
-                        ("org.quiltmc:quilt-loader:", "quilt-loader"),
-                        ("net.neoforged:neoforge:", "neoforge"),
-                        ("net.minecraftforge:forge:", "forge"),
-                    ] {
-                        if let Some(version) = name.strip_prefix(prefix) {
-                            loader = Some((
-                                key.to_owned(),
-                                version.split(':').next().unwrap_or(version).to_owned(),
-                            ));
-                        }
-                    }
-                }
+            if let Some(kind) = crate::resources::detect_loader(&value) {
+                let version = value["launcherMetadata"]["loaderVersion"].as_str()
+                    .filter(|version| !version.is_empty())
+                    .or_else(|| value["libraries"].as_array()?.iter().find_map(|library| {
+                        let name = library["name"].as_str()?;
+                        let version = match kind {
+                            "fabric" => name.strip_prefix("net.fabricmc:fabric-loader:"),
+                            "quilt" => name.strip_prefix("org.quiltmc:quilt-loader:"),
+                            "neoforge" => name.strip_prefix("net.neoforged:neoforge:")
+                                .or_else(|| name.strip_prefix("net.neoforged:forge:")),
+                            "forge" => name.strip_prefix("net.minecraftforge:forge:"),
+                            _ => None,
+                        }?;
+                        version.split([':', '@']).next()
+                    }))
+                    .unwrap_or_default();
+                loader = Some((kind, version.to_owned()));
             }
         }
         match value["inheritsFrom"].as_str() {
@@ -2849,14 +2867,25 @@ pub(crate) fn instance_dependencies(
             }
             None => {
                 let mut deps = BTreeMap::from([("minecraft".into(), current.clone())]);
-                if let Some((key, mut version)) = loader {
-                    if key == "forge" {
-                        version = version
-                            .strip_prefix(&format!("{current}-"))
-                            .unwrap_or(&version)
-                            .to_owned();
+                let (kind, version) = loader.unwrap_or((&instance.loader, String::new()));
+                // The pack formats have no key for OptiFine.
+                if !matches!(kind, "" | "vanilla" | "optifine") {
+                    let key = match kind {
+                        "fabric" => "fabric-loader",
+                        "quilt" => "quilt-loader",
+                        _ => kind,
+                    };
+                    let mut version = version.as_str();
+                    if version.is_empty() && instance.loader == kind {
+                        version = &instance.loader_version;
                     }
-                    deps.insert(key, version);
+                    if version.is_empty() {
+                        return Err("缺少加载器版本，无法生成准确的整合包依赖".into());
+                    }
+                    if matches!(kind, "forge" | "neoforge") {
+                        version = version.strip_prefix(&format!("{current}-")).unwrap_or(version);
+                    }
+                    deps.insert(key.to_owned(), version.to_owned());
                 }
                 dependencies(&deps)?;
                 return Ok(deps);
@@ -2950,6 +2979,7 @@ async fn build_shared_export_plan(
     root: &Path,
     options: SharedExportOptions,
 ) -> Result<SharedExportPlan, String> {
+    instances::require_no_pending_restore_for(state, instance)?;
     let root_for_scan = root.to_path_buf();
     let files = tokio::task::spawn_blocking(move || {
         instances::collect_instance_files_controlled(&root_for_scan, None)
@@ -3026,7 +3056,7 @@ pub async fn plan_modrinth_export(
     state: State<'_, Arc<LauncherState>>,
     instance_id: String,
     options: SharedExportOptions,
-) -> Result<SharedExportPreview, String> {
+) -> crate::errors::AppResult<SharedExportPreview> {
     let _operation = state.operation.lock().await;
     let data = state.snapshot()?;
     let instance = instances::instance(&data, &instance_id)?;
@@ -3112,7 +3142,7 @@ async fn export_confirmed_shared_pack(
         .map(|file| file.path.clone())
         .collect::<Vec<_>>();
     let index=PackIndex{format_version:1,game:"minecraft".into(),version_id:uuid::Uuid::new_v4().to_string(),name:name.unwrap_or_else(||instance.name.clone()),
-            summary:Some("Exported by VoxelightLauncher; mods are download references, never bundled without permission.".into()),files:index_files,dependencies:instance_dependencies(state,instance)?};
+            summary:Some("Exported by VoxelightLauncher; mods are download references, never bundled without permission.".into()),files:index_files,dependencies:export_dependencies(state,instance)?};
     let parent = output.parent().ok_or("导出目录无效")?;
     checked_absolute(parent)?;
     fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -4031,6 +4061,19 @@ mod tests {
     }
 
     #[test]
+    fn pending_operations_refuse_shared_export_before_inventory() {
+        let fixture = instances::StagingDirectory::create(test_root()).unwrap();
+        let (state, instance) = shared_export_fixture(fixture.path());
+        let folder = state.data_dir.join("instance-backups").join(&instance.id);
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("restore-in-progress.json"), b"unfinished").unwrap();
+        let result = tokio::runtime::Runtime::new().unwrap().block_on(build_shared_export_plan(
+            &state, &instance, Path::new(&instance.game_directory), SharedExportOptions::default(),
+        ));
+        assert_eq!(result.err().as_deref(), Some(crate::errors::RESTORE_PENDING));
+    }
+
+    #[test]
     fn a4_same_root_blocks_shared_export_before_any_archive_is_created() {
         let fixture = crate::storage::SameRootFixture::new();
         fs::write(
@@ -4193,6 +4236,70 @@ mod tests {
                 .unwrap();
             assert_eq!(contents, "volume=21");
         });
+    }
+
+    #[test]
+    fn portable_exports_use_the_current_loader_and_keep_the_update_baseline() {
+        let owned = instances::StagingDirectory::create(test_root()).unwrap();
+        let root = owned.path();
+        let state = import_fixture(root);
+        let game = root.join("game");
+        let folder = game.join("versions/Pack");
+        fs::create_dir_all(&folder).unwrap();
+        fs::create_dir_all(game.join("versions/1.21.1")).unwrap();
+        fs::write(game.join("versions/1.21.1/1.21.1.json"), r#"{"id":"1.21.1"}"#).unwrap();
+        fs::write(folder.join("Pack.json"), r#"{"id":"Pack","inheritsFrom":"1.21.1",
+            "launcherMetadata":{"loader":"fabric","loaderVersion":"0.16.10"}}"#).unwrap();
+        let baseline = r#"{"formatVersion":2,"dependencies":{"minecraft":"1.21.1","fabric-loader":"0.16.9"}}"#;
+        let lock = folder.join(".launcher-pack.json");
+        fs::write(&lock, baseline).unwrap();
+        let record = instances::build_version_instance(
+            "Pack", "Pack", &folder, game.to_str().unwrap(), "fabric", "0.16.10",
+        ).unwrap();
+        let instance = instances::register_version_instance(&state, record).unwrap();
+        let personal = root.join("Pack.zip");
+        let shared = root.join("Pack.mrpack");
+        block_on(async {
+            let exporter = state.clone();
+            let id = instance.id.clone();
+            let path = personal.to_string_lossy().into_owned();
+            tokio::task::spawn_blocking(move || instances::export_zip_inner(&exporter, &id, &path))
+                .await.unwrap().unwrap();
+            let options = SharedExportOptions::default();
+            let plan = build_shared_export_plan(&state, &instance, &folder, options).await.unwrap();
+            export_confirmed_shared_pack(&state, &instance, &shared, None, options, &plan.preview.fingerprint)
+                .await.unwrap();
+        });
+        for (archive, name) in [(personal, "launcher-backup.json"), (shared, "modrinth.index.json")] {
+            let manifest: Value = zip_json(&archive, name).unwrap();
+            assert_eq!(manifest["dependencies"], json!({"minecraft":"1.21.1","fabric-loader":"0.16.10"}), "{name}");
+        }
+        assert_eq!(fs::read_to_string(lock).unwrap(), baseline);
+    }
+
+    #[test]
+    fn portable_export_can_use_live_libraries_when_the_lock_is_damaged() {
+        let owned = instances::StagingDirectory::create(test_root()).unwrap();
+        let state = import_fixture(owned.path());
+        let game = owned.path().join("other-game");
+        let folder = game.join("versions/Pack");
+        fs::create_dir_all(&folder).unwrap();
+        fs::create_dir_all(game.join("versions/1.21.1")).unwrap();
+        fs::write(game.join("versions/1.21.1/1.21.1.json"), r#"{"id":"1.21.1"}"#).unwrap();
+        fs::write(folder.join(".launcher-pack.json"), "{").unwrap();
+        fs::write(folder.join("Pack.json"), r#"{"id":"Pack","inheritsFrom":"1.21.1",
+            "libraries":[{"name":"net.fabricmc:fabric-loader:0.16.10"}]}"#).unwrap();
+        let instance = instances::build_version_instance(
+            "Pack", "Pack", &folder, game.to_str().unwrap(), "fabric", "",
+        ).unwrap();
+        let deps = instance_dependencies(&state, &instance).unwrap();
+        assert_eq!(deps["fabric-loader"], "0.16.10");
+        fs::write(folder.join("Pack.json"), r#"{"id":"Pack","inheritsFrom":"1.21.1"}"#).unwrap();
+        assert!(instance_dependencies(&state, &instance).is_err(), "unknown loader build");
+        fs::write(folder.join("Pack.json"), r#"{"id":"Pack","inheritsFrom":"1.21.1",
+            "launcherMetadata":{"loader":"optifine","loaderVersion":"HD_U_J1"}}"#).unwrap();
+        let deps = instance_dependencies(&state, &instance).unwrap();
+        assert_eq!(deps, BTreeMap::from([("minecraft".to_owned(), "1.21.1".to_owned())]), "no format names OptiFine");
     }
 
     #[test]

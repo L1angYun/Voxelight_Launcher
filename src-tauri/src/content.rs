@@ -106,6 +106,7 @@ fn stopped_game_root(
     root: &Path,
     instance_id: Option<&str>,
 ) -> Result<PathBuf, String> {
+    instances::require_directory_available(state, root)?;
     state.games.require_directory_stopped(root, instance_id, false)
 }
 
@@ -775,6 +776,10 @@ pub async fn backup_world(
 ) -> crate::errors::AppResult<WorldBackup> {
     let output_path = grants.consume(PathUse::WorldWrite, &output_path, &window)?.to_string_lossy().into_owned();
     let _guard = state.operation.lock().await;
+    let data = state.snapshot()?;
+    if let Some(instance) = minecraft::target_instance(&data, &version_id, instance_id.as_deref())? {
+        instances::require_no_pending_restore_for(&state, instance)?;
+    }
     let root = game_root(&state, &version_id, instance_id.as_deref())?;
     let root = stopped_game_root(&state, &root, instance_id.as_deref())?;
     let task = state
@@ -1995,6 +2000,10 @@ mod tests {
                 .expect(command);
             let spawn = body.find("tokio::task::spawn_blocking").expect(command);
             assert!(lock < resolve && resolve < guard && guard < spawn, "{command}");
+            if command == "backup_world" {
+                let pending = body.find("instances::require_no_pending_restore_for(").expect("world backup must check pending operations");
+                assert!(lock < pending && pending < spawn);
+            }
             if command == "import_world" {
                 let validate = body.find("instances::checked_absolute(Path::new(&path))").unwrap();
                 assert!(resolve < validate && validate < guard, "ZIP validation precedes detection");

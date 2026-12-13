@@ -1088,9 +1088,11 @@ fn record_dependency_change(
     current: &Instance,
     after: &mut Instance,
     stage: &Path,
+    parents: &crate::commands::LoaderParents,
     installed: (String, String, String),
 ) -> Result<Option<FileRecord>, String> {
     let (version_id, loader, loader_version) = installed;
+    after.derived_from = parents.after_switch(current, &version_id);
     let record = if current.is_version_folder() {
         let folder =
             crate::commands::rewrite_version_folder_profile_at(state, current, stage, &version_id, &loader)?;
@@ -1197,8 +1199,9 @@ async fn apply_inner(
     require_downloadable(&prepared, &steps)?;
     let dependency_change = prepared.pack.dependencies != prepared.dependencies;
     if dependency_change {
-        // The new loader or version is installed into the configured root.
-        crate::minecraft::require_install_root_stopped(state, &state.snapshot()?.config)?;
+        let config = state.snapshot()?.config;
+        crate::commands::require_active_loader_folder(&config, &current)?;
+        crate::minecraft::require_install_root_stopped(state, &config)?;
     }
     at(&live, "stage");
     let staged_state = state.clone();
@@ -1257,6 +1260,7 @@ async fn apply_inner(
     }
     let mut after = current.clone();
     if dependency_change {
+        let parents = crate::commands::LoaderParents::before_active_install(state);
         let installed = install_update_dependencies(
             state,
             app,
@@ -1265,7 +1269,7 @@ async fn apply_inner(
         )
         .await?;
         if let Some(profile) =
-            record_dependency_change(state, &current, &mut after, stage.path(), installed)?
+            record_dependency_change(state, &current, &mut after, stage.path(), &parents, installed)?
         {
             expected.insert(profile.relative.to_lowercase(), profile);
         }

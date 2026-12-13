@@ -1404,6 +1404,9 @@ pub(crate) fn require_target_stopped(
     let instance = crate::minecraft::target_instance(&data, version_id, instance_id)
         .map_err(|error| crate::errors::expected(error))?;
     let directory = crate::minecraft::game_directory(&data.config, version_id, instance)?;
+    if instance.is_none() {
+        crate::instances::require_version_available(state, Path::new(&data.config.game_directory), version_id)?;
+    }
     state.games.require_directory_stopped(&directory, instance_id, false)?;
     Ok(instance.map(|instance| instance.id.clone()))
 }
@@ -2636,6 +2639,8 @@ fn recover_resource_update_inner(
     }
     if let Some(instance) = crate::minecraft::target_instance(&data, version_id, instance_id)? {
         crate::instances::require_no_pending_restore(state, &instance.id)?;
+    } else {
+        crate::instances::require_version_available(state, Path::new(&data.config.game_directory), version_id)?;
     }
     resource_transactions::recover_one(&directory, update_id)
 }

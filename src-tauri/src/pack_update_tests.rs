@@ -1503,8 +1503,57 @@ fn pack_update_preserves_unrelated_profile_backups() {
 }
 
 #[test]
+fn a_pack_loader_change_refuses_an_inactive_game_folder_before_install() {
+    let fixture = VersionUpdateFixture::new(None);
+    let archive = mrpack_from(
+        "2.0", vec![index_file("mods/a.jar", A2)], &[],
+        json!({"minecraft": "1.20.1", "fabric-loader": "0.16"}),
+    );
+    fixture.cache(&archive);
+    fixture.cache(A2);
+    let mut replies = Vec::new();
+    for _ in 0..2 {
+        replies.push(version_reply("newver", "2.0", "2026-02-01T00:00:00Z", &archive));
+        replies.push(version_reply("oldver", "1.0", "2026-01-01T00:00:00Z", &archive));
+    }
+    let api = RangeServer::new(replies);
+    let _api = Api::at(&api);
+    let runtime = runtime();
+    let plan = runtime.block_on(prepare(&fixture.state, &fixture.id, "newver", None)).unwrap().summary();
+    assert!(plan.dependency_change.is_some());
+
+    // The same pack in the other folder also matches the recorded dependencies.
+    let other = fixture.holder.path().join("other");
+    write_test_profile(&other, "1.20.1", json!({"id":"1.20.1"}));
+    write_test_profile(&other, "Pack", json!({"id":"Pack", "inheritsFrom":"1.20.1"}));
+    fixture.state.update(|data| {
+        data.config.normalize_game_folders();
+        data.config.game_directory = other.display().to_string();
+        data.config.normalize_game_folders();
+        Ok(())
+    }).unwrap();
+    let error = runtime.block_on(apply_inner(
+        None, &fixture.state, &fixture.id, "newver", plan.include_optional, &plan.fingerprint, &[],
+    )).err().unwrap();
+    assert_eq!(error.code, "instance.notFound", "{error:?}");
+    assert!(fixture.backups().is_empty());
+}
+
+#[test]
 fn n1_a_loader_change_publishes_the_rewritten_profile_with_the_mods() {
     let fixture = VersionUpdateFixture::new(Some(("fabric", "0.15")));
+    const OLD: &str = "fabric-loader-0.15-1.20.1";
+    const NEW: &str = "fabric-loader-0.16-1.20.1";
+    fixture.state.update(|data| {
+        data.instances[0].derived_from = Some(OLD.into());
+        Ok(())
+    }).unwrap();
+    let hidden = |id: &str| {
+        fixture.state.snapshot().unwrap().instances.iter()
+            .find(|instance| instance.version_id == id).unwrap().hidden
+    };
+    instances::sync_version_instances(&fixture.state).unwrap();
+    assert!(hidden(OLD));
     let archive = mrpack_from(
         "2.0",
         vec![index_file("mods/a.jar", A2)],
@@ -1529,6 +1578,10 @@ fn n1_a_loader_change_publishes_the_rewritten_profile_with_the_mods() {
     });
     let (done, profile) =
         run_version_update(&fixture, &archive, json!({"minecraft": "1.20.1", "fabric-loader": "0.16"}));
+    assert_eq!(done.instance.derived_from.as_deref(), Some(NEW));
+    assert!(!hidden(OLD));
+    instances::sync_version_instances(&fixture.state).unwrap();
+    assert!(hidden(NEW));
     assert_eq!(done.instance.version_id, "Pack", "the folder keeps its identity");
     assert_eq!((done.instance.loader.as_str(), done.instance.loader_version.as_str()), ("fabric", "0.16"));
     assert_eq!(fs::read(fixture.live.join("mods/a.jar")).unwrap(), A2, "the new mods are published");
@@ -1654,6 +1707,7 @@ fn h2_a_version_folder_update_rewrites_its_own_profile_and_keeps_its_id() {
         &current,
         &mut after,
         &stage,
+        &crate::commands::LoaderParents::before_active_install(&state),
         (
             "fabric-loader-0.17-1.20.1".into(),
             "fabric".into(),
@@ -1664,6 +1718,7 @@ fn h2_a_version_folder_update_rewrites_its_own_profile_and_keeps_its_id() {
     .expect("the staged profile is part of the expected publish");
     assert_eq!(record.relative, "Pack.json");
     assert_eq!(after.version_id, "Pack", "the version stays the folder name");
+    assert_eq!(after.derived_from, None, "the installer profile already existed");
     assert_eq!((after.loader.as_str(), after.loader_version.as_str()), ("fabric", "0.17"));
     let profile: serde_json::Value =
         serde_json::from_slice(&fs::read(stage.join("Pack.json")).unwrap()).unwrap();

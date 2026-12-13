@@ -2944,6 +2944,7 @@ async fn install_with_effective_source_resolved(
     validate_id(id)?;
     let root = crate::processes::configured_game_root(Path::new(&config.game_directory))?;
     let root = root.as_path();
+    crate::instances::require_version_available(state, root, id)?;
     fs::create_dir_all(root).map_err(|e| e.to_string())?;
     state.control.checkpoint().await?;
     if let Some(app) = app {
@@ -4133,6 +4134,8 @@ where
         // unfinished restore or pack update still has to check.
         if let Some(id) = instance_id {
             crate::instances::require_no_pending_restore(state, id)?;
+        } else {
+            crate::instances::require_version_available(state, Path::new(&snapshot.config.game_directory), id)?;
         }
         crate::resources::resource_transactions::require_launch_ready(&directory)?;
 

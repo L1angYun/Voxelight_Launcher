@@ -694,7 +694,7 @@ fn remove_game_folder_settings_inner(
             !instance.game_folder.is_empty() && same_game_folder_path(&instance.game_folder, &path)
         }).collect::<Vec<_>>();
         for instance in &instances {
-            crate::instances::require_no_pending_restore(state, &instance.id)?;
+            crate::instances::require_no_pending_restore_for(state, instance)?;
         }
         Ok((root, instances))
     })?;
@@ -947,12 +947,12 @@ pub(crate) fn write_instance_profile_at(
 ) -> Result<(), String> {
     let profile = instance_profile_value(root, name, game_version, installed_id, loader)?;
     let bytes = serde_json::to_vec_pretty(&profile).map_err(|error| error.to_string())?;
-    write_instance_profile_bytes(state, root, directory, name, &bytes)
+    write_instance_profile_bytes(directory, name, &bytes)?;
+    let ownership_path = safe_join(&safe_join(root, &format!("versions/{name}"))?, &format!("{name}.json"))?;
+    crate::instances::remember_owned_profile(state, &ownership_path, &bytes)
 }
 
 pub(crate) fn write_instance_profile_bytes(
-    state: &LauncherState,
-    root: &Path,
     directory: &Path,
     name: &str,
     bytes: &[u8],
@@ -966,11 +966,7 @@ pub(crate) fn write_instance_profile_bytes(
     use std::io::Write;
     file.write_all(bytes)
         .and_then(|()| file.sync_all())
-        .map_err(|error| format!("无法写入实例版本配置：{error}"))?;
-    drop(file);
-    let ownership_path = safe_join(&safe_join(root, &format!("versions/{name}"))?, &format!("{name}.json"))?;
-    crate::instances::remember_owned_profile(state, &ownership_path, bytes)?;
-    Ok(())
+        .map_err(|error| format!("无法写入实例版本配置：{error}"))
 }
 
 /// Write the profile that makes `<root>/versions/<name>/` a launchable child of
@@ -984,6 +980,7 @@ pub(crate) fn write_instance_profile(    state: &LauncherState,
     installed_id: &str,
     loader: &str,
 ) -> Result<(), String> {
+    crate::instances::require_version_available(state, root, name)?;
     let directory = safe_join(root, &format!("versions/{name}"))?;
     std::fs::create_dir(&directory)
         .map_err(|error| format!("无法创建实例文件夹（同名文件夹已存在？）：{error}"))?;
@@ -1176,6 +1173,14 @@ fn installer_shaped_folder_name(folder: &str) -> bool {
         .is_some_and(|version| starts_with_digit(version) && version.contains('.'))
 }
 
+/// The installer always writes to the active game folder.
+pub(crate) fn require_active_loader_folder(config: &Config, instance: &Instance) -> Result<(), String> {
+    if instance.is_version_folder() && !same_game_folder_path(&instance.game_folder, &config.game_directory) {
+        return Err("实例不存在，请刷新实例列表".into());
+    }
+    Ok(())
+}
+
 /// The same refusal for a version-folder instance before its loader switch
 /// takes a backup or installs anything. `base` is the Minecraft version the
 /// instance resolves to now.
@@ -1188,8 +1193,8 @@ pub(crate) fn require_switchable_instance(
         return Ok(());
     }
     let config = state.snapshot()?.config;
-    let root = crate::processes::configured_game_root(Path::new(&instance.game_folder))
-        .or_else(|_| crate::processes::configured_game_root(Path::new(&config.game_directory)))?;
+    require_active_loader_folder(&config, instance)?;
+    let root = crate::processes::configured_game_root(Path::new(&config.game_directory))?;
     require_own_version_profile(state, &root, &instance.version_id, base)
 }
 
@@ -1386,6 +1391,17 @@ impl LoaderParents {
             && !self.visible.contains(&lower))
         .then(|| installed_id.to_owned())
     }
+
+    /// Reinstalling the same parent keeps the existing link.
+    pub(crate) fn after_switch(&self, current: &Instance, installed_id: &str) -> Option<String> {
+        if !current.is_version_folder() || current.derived_from.as_deref()
+            .is_some_and(|parent| parent.eq_ignore_ascii_case(installed_id))
+        {
+            current.derived_from.clone()
+        } else {
+            self.derived_from(installed_id, &current.version_id)
+        }
+    }
 }
 
 /// Create a standard instance folder around an install step. Kept separate so
@@ -1419,6 +1435,7 @@ where
     // does not exist yet. Typing that id while the folder exists must not
     // reinstall over a user's shared instance and silently isolate it.
     let registers_vanilla_folder = loader == "vanilla" && name == game_version;
+    crate::instances::require_version_available(state, &root, &name)?;
     if loader != "vanilla" && name == game_version {
         return Err(crate::errors::INSTANCE_FOLDER_NAME_TAKEN.into());
     }
@@ -1463,16 +1480,12 @@ where
         let derived_from = parents.derived_from(&installed_id, &name);
         state.update(|data| {
             if let Some(existing) = data.instances.iter_mut().find(|instance| {
-                instance.is_version_folder()
-                    && instance.version_id == name
-                    && crate::models::same_game_folder_path(
-                        &instance.game_folder,
-                        &config.game_directory,
-                    )
+                crate::instances::matches_version_folder(instance, &config.game_directory, &name)
             }) {
                 existing.hidden = false;
                 existing.folder_missing_since = None;
-                existing.game_directory = crate::storage::display_profile_path(&directory);
+                existing.version_id.clone_from(&name);
+                crate::instances::set_version_directory(existing, &crate::storage::display_profile_path(&directory));
                 existing.isolated = true;
                 existing.loader = detected_loader;
                 existing.loader_version = detected_version;
@@ -1639,6 +1652,7 @@ pub(crate) async fn copy_instance_inner(
         None => unique_version_folder_name(&root, &format!("{} Copy", source.name), &source.version_id),
     };
     require_non_official_folder_name(state, &data.config, &name)?;
+    crate::instances::require_version_available(state, &root, &name)?;
     if folder_name_taken(&root, &name) {
         return Err(crate::errors::INSTANCE_FOLDER_NAME_TAKEN.into());
     }
@@ -5847,6 +5861,46 @@ mod scoped_settings_save_tests {
 
 
     #[test]
+    fn version_deletion_requires_readable_profiles_but_ignores_non_profiles() {
+        let (_holder, root, state) = version_fixture();
+        crate::instances::sync_version_instances(&state).unwrap();
+        let base = state.snapshot().unwrap().instances[0].id.clone();
+        let child = root.join("versions/Child");
+        std::fs::create_dir(&child).unwrap();
+        std::fs::write(root.join("versions/notes.txt"), b"notes").unwrap();
+        assert!(list_instance_dependants_inner(&state, &base).unwrap().is_empty());
+
+        std::fs::write(child.join("Child.json"), b"{").unwrap();
+        let preview = list_instance_dependants_inner(&state, &base);
+        let deletion = delete_instance_inner(&state, &base, true, true);
+        assert!(preview.unwrap_err().contains("Child"));
+        assert!(deletion.unwrap_err().contains("Child"));
+        assert!(root.join("versions/1.21.1/1.21.1.json").is_file());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn version_deletion_refuses_a_locked_child_and_retries_a_brief_lock() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let (_holder, root, state) = version_fixture();
+        crate::instances::sync_version_instances(&state).unwrap();
+        let base = state.snapshot().unwrap().instances[0].id.clone();
+        write_test_version(&root, "Child", false, json!({"id":"Child", "inheritsFrom":"1.21.1"}));
+        let lock = std::fs::OpenOptions::new().read(true).share_mode(0)
+            .open(root.join("versions/Child/Child.json")).unwrap();
+        let error = delete_instance_inner(&state, &base, true, true).unwrap_err();
+        assert!(error.contains("Child"), "{error}");
+        assert!(root.join("versions/1.21.1/1.21.1.json").is_file());
+
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            drop(lock);
+        });
+        assert_eq!(list_instance_dependants_inner(&state, &base).unwrap(), ["Child"]);
+        release.join().unwrap();
+    }
+
+    #[test]
     fn deleting_a_version_folder_refuses_instances_that_inherit_from_it() {
         let (_holder, root, state) = version_fixture();
         write_test_version(&root, "1.21.1-child", false, json!({
@@ -6436,6 +6490,63 @@ mod scoped_settings_save_tests {
             .find(|instance| instance.version_id == "1.21.1")
             .unwrap();
         assert_eq!(record.id, "vx-old-spelling", "existing ids never change under a scan");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn version_case_rename_keeps_the_record_and_rebases_only_isolated_paths() {
+        for isolated in [true, false] {
+            let (_holder, root, state) = version_fixture();
+            write_test_version(&root, "Pack", false, json!({"id":"Pack", "inheritsFrom":"1.21.1"}));
+            if !isolated {
+                std::fs::create_dir(root.join("saves")).unwrap();
+            }
+            crate::instances::sync_version_instances(&state).unwrap();
+            let before = state.update(|data| {
+                let item = data.instances.iter_mut().find(|i| i.version_id == "Pack").unwrap();
+                item.notes = "keep".into();
+                item.name = "Custom name".into();
+                if isolated {
+                    item.icon_path = Some(root.join("versions/Pack/icon.png").display().to_string());
+                }
+                Ok(item.clone())
+            }).unwrap();
+            let renamed = root.join("versions/pack");
+            std::fs::rename(root.join("versions/Pack"), &renamed).unwrap();
+            crate::instances::sync_version_instances(&state).unwrap();
+            let snapshot = state.snapshot().unwrap();
+            assert_eq!(snapshot.instances.len(), 2, "base and one pack");
+            let item = snapshot.instances.iter().find(|i| i.id == before.id).unwrap();
+            assert_eq!(item.version_id, "pack");
+            assert_eq!(item.name, before.name);
+            assert_eq!(item.notes, before.notes);
+            assert_eq!(item.isolated, isolated);
+            if isolated {
+                assert_eq!(Path::new(&item.game_directory), renamed);
+                assert_eq!(Path::new(item.icon_path.as_ref().unwrap()), renamed.join("icon.png"));
+            } else {
+                assert_eq!(item.game_directory, before.game_directory);
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn version_case_rename_reuses_the_registration_before_a_scan() {
+        let (_holder, root, state) = version_fixture();
+        let folder = &state.snapshot().unwrap().config.game_directory;
+        write_test_version(&root, "Pack", false, json!({"id":"Pack", "inheritsFrom":"1.21.1"}));
+        let register = |name: &str| {
+            let path = root.join("versions").join(name);
+            let value = crate::instances::build_version_instance(name, name, &path, folder, "vanilla", "").unwrap();
+            crate::instances::register_version_instance(&state, value).unwrap()
+        };
+        let original = register("Pack");
+        std::fs::rename(root.join("versions/Pack"), root.join("versions/pack")).unwrap();
+        let renamed = register("pack");
+        assert_eq!(renamed.id, original.id);
+        assert_eq!(renamed.version_id, "pack");
+        assert_eq!(state.snapshot().unwrap().instances.len(), 1);
     }
 
     #[test]

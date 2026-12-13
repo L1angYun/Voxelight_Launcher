@@ -1748,6 +1748,7 @@ pub(crate) async fn import_launcher_source_inner(
     };
     let folder = crate::commands::unique_version_folder_name(&root, &folder_base, &game_version);
     crate::commands::require_non_official_folder_name(state, &config, &folder)?;
+    crate::instances::require_version_available(state, &root, &folder)?;
     let final_dir = safe_join(&versions, &folder)?;
     if final_dir.exists() {
         return Err(crate::errors::INSTANCE_FOLDER_NAME_TAKEN.into());

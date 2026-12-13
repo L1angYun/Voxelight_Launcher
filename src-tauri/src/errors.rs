@@ -55,6 +55,8 @@ pub(crate) const RESOURCE_DEPENDENCY_UNAVAILABLE_PREFIX: &str = "必需前置不
 pub(crate) const RESOURCE_DEPENDENCY_CONFLICT_PREFIX: &str = "必需前置冲突：";
 pub(crate) const RESTORE_PENDING: &str = "此实例有未完成的备份恢复或整合包更新，请先在实例备份中恢复，再启动或修改实例。";
 pub(crate) const CONVERSION_PENDING: &str = "此实例有未完成的转换，请先恢复转换再启动或修改实例。";
+pub(crate) const CONVERSION_CONFLICT_PREFIX: &str = "实例中已有同名文件，请换一个转换目标文件夹名：";
+pub(crate) const EXPORT_DEPENDENCIES_PREFIX: &str = "无法确定实例依赖，已停止导出：";
 /// Followed by `<file name>` and one of the endings that say what was kept.
 const RESOURCE_SAME_NAME: [(&str, &str); 3] = [
     (RESOURCE_SAME_NAME_PREFIX, RESOURCE_SAME_NAME_SUFFIX),
@@ -319,6 +321,12 @@ pub fn expected(detail: impl Into<String>) -> AppError {
         return AppError::new("version.loaderReinstall")
             .with_param("id", id)
             .with_detail(detail);
+    }
+    if let Some(file) = detail.strip_prefix(CONVERSION_CONFLICT_PREFIX) {
+        return AppError::new("instance.conversionConflict").with_param("file", file).with_detail(detail);
+    }
+    if detail.starts_with(EXPORT_DEPENDENCIES_PREFIX) {
+        return AppError::new("instance.exportDependenciesUnknown").with_detail(detail);
     }
     if let Some(id) = detail.strip_prefix(PROFILE_CONFLICT_PREFIX) {
         return AppError::new("version.profileConflict")

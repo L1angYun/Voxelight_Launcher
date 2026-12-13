@@ -303,6 +303,8 @@
     "instance.notFound": "La instancia ya no existe. Actualiza la biblioteca.",
     "instance.restorePending": "Esta instancia tiene una restauración de copia de seguridad o una actualización de modpack sin terminar. Recupérala desde las copias de seguridad de la instancia antes de iniciarla o modificarla.",
     "instance.conversionPending": "La conversión anterior de esta instancia no terminó, así que todavía no se puede iniciar ni cambiar. Actualiza la biblioteca: Voxelight terminará o deshará la conversión; después, inténtalo de nuevo.",
+    "instance.conversionConflict": "La instancia ya contiene {{file}}. Elige otro nombre de carpeta para la conversión. No se movió ningún archivo.",
+    "instance.exportDependenciesUnknown": "La exportación se detuvo porque no se pudo identificar la versión del juego o el cargador. Revisa los perfiles de versión de la instancia y vuelve a intentarlo.",
     "backup.notFound": "No se encontró ninguna copia de seguridad coincidente para la instancia.",
     "backup.invalid": "El manifiesto de la copia de seguridad no es válido y no puede usarse.",
     "backup.path": "La ruta de la copia de seguridad no es válida. Elige otra ubicación.",

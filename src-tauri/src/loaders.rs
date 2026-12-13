@@ -689,6 +689,7 @@ async fn prepare_loader_profiles(
 fn write_profile(state: &LauncherState, root: &Path, profile: &Value) -> Result<String, String> {
     let id = profile["id"].as_str().ok_or("加载器版本 ID 缺失")?;
     validate_id(id)?;
+    crate::instances::require_version_available(state, root, id)?;
     let destination = safe_join(root, &format!("versions/{id}/{id}.json"))?;
     fs::create_dir_all(destination.parent().ok_or("版本路径无效")?).map_err(|e| e.to_string())?;
     if destination.is_file() {
@@ -4110,6 +4111,29 @@ mod tests {
             previews.iter().find(|item| item.recommended).map(|item| item.id.as_str()),
             Some("HD_U_G5")
         );
+    }
+
+    #[test]
+    fn pending_conversion_protects_its_profile_from_loader_publication() {
+        let holder = crate::instances::StagingDirectory::create(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("target/loader-tests").join(uuid::Uuid::new_v4().to_string()),
+        ).unwrap();
+        let state = loader_state(holder.path(), crate::storage::test_client());
+        let root = holder.path().join("game");
+        let target = root.join("versions/Pack");
+        fs::create_dir_all(&target).unwrap();
+        let path = target.join("Pack.json");
+        fs::write(&path, b"original").unwrap();
+        let journals = state.data_dir.join("instance-conversions");
+        fs::create_dir_all(&journals).unwrap();
+        fs::write(journals.join("source.json"), json!({
+            "instanceId": "source", "source": root.join("instances/source"), "target": target,
+            "name": "Pack", "gameVersion": "1.21.1", "installedId": "1.21.1",
+            "loader": "vanilla", "loaderVersion": "", "phase": "moving"
+        }).to_string()).unwrap();
+        let result = write_profile(&state, &root, &json!({"id": "Pack"}));
+        assert_eq!(result.unwrap_err(), crate::errors::CONVERSION_PENDING);
+        assert_eq!(fs::read(path).unwrap(), b"original");
     }
 
     #[test]

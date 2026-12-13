@@ -302,6 +302,8 @@
     "instance.notFound": "The instance no longer exists. Refresh the library.",
     "instance.restorePending": "This instance has an unfinished backup restore or modpack update. Recover it from the instance's backups before launching or changing it.",
     "instance.conversionPending": "An earlier conversion of this instance did not finish, so it cannot be launched or changed yet. Refresh the library: Voxelight finishes or undoes the conversion, then try again.",
+    "instance.conversionConflict": "This instance already contains {{file}}. Choose a different folder name for the conversion. No files were moved.",
+    "instance.exportDependenciesUnknown": "Export stopped because the game version or loader could not be determined. Check the instance’s version profiles and try again.",
     "backup.notFound": "No matching instance backup was found.",
     "backup.invalid": "The backup manifest is invalid and cannot be used.",
     "backup.path": "The backup path is invalid. Choose another location.",

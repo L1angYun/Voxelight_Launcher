@@ -301,6 +301,8 @@
     "instance.notFound": "實例不存在，請重新整理實例清單。",
     "instance.restorePending": "此實例有未完成的備份還原或整合包更新。請先在實例備份中完成復原，再啟動或修改此實例。",
     "instance.conversionPending": "此實例上一次的轉換沒有完成，暫時不能啟動或修改。請重新整理實例庫，Voxelight 會完成或還原那次轉換，然後再試。",
+    "instance.conversionConflict": "實例中已有 {{file}}，請改用其他轉換目標資料夾名稱。未移動任何檔案。",
+    "instance.exportDependenciesUnknown": "無法確定遊戲版本或載入器，已停止匯出。請檢查實例的版本設定檔後再試。",
     "backup.notFound": "找不到對應的實例備份。",
     "backup.invalid": "備份清單無效，無法使用此備份。",
     "backup.path": "備份路徑無效，請更換儲存位置。",

@@ -112,6 +112,14 @@ describe("launcher i18n", () => {
     }
   });
 
+  it("names the conflicting file and explains missing export dependencies in every locale", () => {
+    for (const locale of SUPPORTED_LOCALES) {
+      const shell = localeEntries(`./locales/${locale}/shell.json`);
+      expect(shell["errors.instance.conversionConflict"], locale).toContain("{{file}}");
+      expect(shell["errors.instance.exportDependenciesUnknown"], locale).toBeTruthy();
+    }
+  });
+
   it("keeps the accessible names of look-alike controls distinct", () => {
     for (const locale of SUPPORTED_LOCALES) {
       const shell = localeEntries(`./locales/${locale}/shell.json`);
