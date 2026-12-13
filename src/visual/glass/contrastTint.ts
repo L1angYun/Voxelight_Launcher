@@ -112,6 +112,17 @@ const DENSE_MENU_BASE = { dark: 0.66, light: 0.68 } as const;
 function denseMenus(): boolean {
   return typeof document !== "undefined" && document.documentElement.dataset.menuTint === "dense";
 }
+// LIGHT_SCRIM "ink" darkens what a light sheet refracts. Starting denser keeps
+// the sheet light, and its controls at 3:1 with their keyboard focus ring.
+const INK_SCRIM_SHEET_BASE = 0.68;
+function startingTint(level: GlassLevelSpec, theme: "dark" | "light"): number {
+  const clear = level.tint[theme][0];
+  if (level.name === "menu" && denseMenus()) return Math.max(clear, DENSE_MENU_BASE[theme]);
+  if (level.name === "sheet" && theme === "light"
+    && typeof document !== "undefined" && document.documentElement.dataset.lightScrim === "ink")
+    return Math.max(clear, INK_SCRIM_SHEET_BASE);
+  return clear;
+}
 const DEFAULT_PRIMARY_TEXT = { dark: "#efede9", light: "#202328" } as const;
 const DEFAULT_BAR_SECONDARY_TEXT = { dark: "#b6b4b0", light: "#484c52" } as const;
 
@@ -133,8 +144,8 @@ export function solveSurfaceTint({
   tintScale = 1,
 }: SolveSurfaceTintInput): SolvedSurfaceTint {
   const scale = Number.isFinite(tintScale) ? Math.min(1, Math.max(0.05, tintScale)) : 1;
-  const [clearBase, levelMax] = level.tint[theme];
-  const levelBase = level.name === "menu" && denseMenus() ? Math.max(clearBase, DENSE_MENU_BASE[theme]) : clearBase;
+  const levelMax = level.tint[theme][1];
+  const levelBase = startingTint(level, theme);
   // Painted alphas: the calm look scales with the material; the cap does not.
   const baseAlpha = levelBase * scale;
   const maxAlpha = levelMax * scale;

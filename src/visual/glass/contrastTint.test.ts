@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { bar, lens, menu } from "./levels";
+import { bar, lens, menu, sheet } from "./levels";
 import { LENS_BUSY_BLUR_PX, solveSurfaceTint } from "./contrastTint";
 
 const rect = { x: 24, y: 16, width: 200, height: 48 };
@@ -116,6 +116,22 @@ describe("G8 contrast-solved glass tint", () => {
       dataset.menuTint = "dense";
       expect(solve()).toBe(0.66);
       expect(lensAlpha()).toBe(lens.tint.dark[0]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("starts light sheets denser over the ink scrim, so the dim behind a dialog does not grey the dialog", () => {
+    const calm = () => ({ minLuminance: 0.8, maxLuminance: 0.9, calm: true });
+    const solve = (theme: "dark" | "light") =>
+      solveSurfaceTint({ level: sheet, theme, rect, provider: calm, customBackgroundActive: false }).alpha;
+    const dataset: DOMStringMap = {};
+    vi.stubGlobal("document", { documentElement: { dataset } });
+    try {
+      expect(solve("light")).toBe(sheet.tint.light[0]);
+      dataset.lightScrim = "ink";
+      expect(solve("light")).toBe(0.68);
+      expect(solve("dark")).toBe(sheet.tint.dark[0]);
     } finally {
       vi.unstubAllGlobals();
     }
