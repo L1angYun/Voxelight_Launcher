@@ -140,6 +140,13 @@ pub(crate) const INSTANCE_LAUNCH_BLOCKED_PREFIX: &str = "instance.launchBlocked:
 pub(crate) const GAME_RECORD_FAILED_PREFIX: &str = "无法保存游戏进程记录：";
 pub(crate) const JAVA_HEAP_32BIT_PREFIX: &str = "32 位 Java 的最大内存上限为 ";
 pub(crate) const GAME_JAVA_64BIT_PREFIX: &str = "游戏需要 64 位 Java";
+/// The parts of a Java refusal that `java_mismatch` reads back.
+pub(crate) const JAVA_NEEDED: &str = "需要 Java ";
+pub(crate) const JAVA_OR_NEWER: &str = " 或更高版本";
+pub(crate) const JAVA_FOUND: &str = "；检测到的 Java 主版本：";
+pub(crate) const JAVA_SELECTED: &str = "，当前选择 Java ";
+pub(crate) const JAVA_PATH_INVALID: &str = "Java 路径无效或无法运行";
+pub(crate) const JAVA_INSTANCE_PIN: &str = "实例设置中的";
 pub(crate) const CLASSPATH_SEPARATOR_PREFIX: &str = "Java 类路径不能包含分号：";
 pub(crate) const RETRY_OTHER_FOLDER_PREFIX: &str = "download.retryOtherFolder:";
 pub(crate) const INSTANCE_FOLDER_UNSAFE: &str = "instance.folderUnsafe";
@@ -295,6 +302,9 @@ pub fn expected(detail: impl Into<String>) -> AppError {
         return AppError::new("java.heap32Bit")
             .with_param("limitMb", crate::memory::MAX_32BIT_CHOSEN_HEAP_MB)
             .with_detail(detail);
+    }
+    if let Some(error) = java_mismatch(&detail) {
+        return error.with_detail(detail);
     }
     if let Some(path) = detail.strip_prefix(RETRY_OTHER_FOLDER_PREFIX) {
         return AppError::new("download.retryOtherFolder").with_param("path", path);
@@ -782,6 +792,25 @@ fn loader_backup_failure(reason: &str) -> AppError {
         BACKUP_CHANGED => "loader.switchBackupChanged",
         _ => "loader.switchBackupFailed",
     })
+}
+
+/// No installed Java fits, or the one that was chosen does not. Which Java is
+/// needed and where the path is set decide what the player can do about it.
+fn java_mismatch(detail: &str) -> Option<AppError> {
+    let instance = detail.contains(JAVA_INSTANCE_PIN);
+    if detail.contains(JAVA_PATH_INVALID) {
+        return Some(AppError::new(if instance { "java.instancePathInvalid" } else { "java.pathInvalid" }));
+    }
+    let (_, rest) = detail.split_once(JAVA_NEEDED)?;
+    let needed = |range: &str| range.replace(JAVA_OR_NEWER, "+");
+    if let Some((range, _)) = rest.split_once(JAVA_FOUND) {
+        return Some(AppError::new("java.missing").with_param("java", needed(range)));
+    }
+    let (range, rest) = rest.split_once(JAVA_SELECTED)?;
+    let selected: String = rest.chars().take_while(char::is_ascii_digit).collect();
+    Some(AppError::new(if instance { "java.instanceWrongVersion" } else { "java.wrongVersion" })
+        .with_param("java", needed(range))
+        .with_param("selected", selected))
 }
 
 #[cfg(test)]

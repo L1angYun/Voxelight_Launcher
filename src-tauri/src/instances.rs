@@ -3081,7 +3081,11 @@ fn write_archive_controlled(
             let path = safe_join(source, &record.relative)?;
             zip.start_file(&record.relative, backup_file_options(record.size))
                 .map_err(|e| e.to_string())?;
-            let mut source_file = fs::File::open(path).map_err(|e| e.to_string())?;
+            let mut source_file = fs::File::open(path).map_err(|e| match e.kind() {
+                // A program that came with the game removed its own file.
+                std::io::ErrorKind::NotFound => BACKUP_CHANGED.to_owned(),
+                _ => e.to_string(),
+            })?;
             std::io::copy(&mut source_file, &mut zip).map_err(|e| e.to_string())?;
         }
         zip.finish()
@@ -7358,6 +7362,7 @@ mod backup_recovery_tests {
             write_archive_controlled(fixture.path(), &output, files, "launcher-backup.json", b"{}", None)
         };
         assert_eq!(write(&vec![record.clone(); 100_000]).unwrap_err(), "ZIP 文件数量超过限制");
+        assert_eq!(write(&[record.clone()]).unwrap_err(), BACKUP_CHANGED, "the file went before it was read");
         record.size = 32 * 1024 * 1024 * 1024;
         assert_eq!(write(&[record]).unwrap_err(), "ZIP 解压大小超过限制");
         assert!(!output.exists());

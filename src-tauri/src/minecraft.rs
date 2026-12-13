@@ -3405,9 +3405,9 @@ impl JavaConstraint {
 
     fn range(&self) -> String {
         match self.hard_max {
-            Some(max) if self.min == max => format!("Java {max}"),
-            Some(max) => format!("Java {}–{max}", self.min),
-            None => format!("Java {} 或更高版本", self.min),
+            Some(max) if self.min == max => max.to_string(),
+            Some(max) => format!("{}–{max}", self.min),
+            None => format!("{}{}", self.min, crate::errors::JAVA_OR_NEWER),
         }
     }
 
@@ -3525,9 +3525,11 @@ fn pick_java(runtimes: &[JavaRuntime], constraint: &JavaConstraint) -> Result<Ja
                 found.iter().map(u32::to_string).collect::<Vec<_>>().join("、")
             };
             JavaMismatch(format!(
-                "{}需要 {}；检测到的 Java 主版本：{found}。请在设置中启用“自动准备 Java”，或安装兼容的 64 位 Java",
+                "{}{}{}{}{found}。请在设置中启用“自动准备 Java”，或安装兼容的 64 位 Java",
                 constraint.reason,
+                crate::errors::JAVA_NEEDED,
                 constraint.range(),
+                crate::errors::JAVA_FOUND,
             ))
         })
 }
@@ -3558,13 +3560,15 @@ fn pick_configured_java(
     let runtime = runtimes
         .iter()
         .find(|runtime| runtime.path.eq_ignore_ascii_case(&process_path.to_string_lossy()))
-        .ok_or_else(|| JavaMismatch("设置中的 Java 路径无效或无法运行；请重新扫描 Java".into()))?;
+        .ok_or_else(|| JavaMismatch(format!("设置中的 {}；请重新扫描 Java", crate::errors::JAVA_PATH_INVALID)))?;
     constraint.check_architecture(runtime)?;
     if !constraint.allows(runtime.major) {
         return Err(JavaMismatch(format!(
-            "{}需要 {}，当前选择 Java {}。请清空 Java 路径以自动选择，或安装兼容的 Java",
+            "{}{}{}{}{}。请清空 Java 路径以自动选择，或安装兼容的 Java",
             constraint.reason,
+            crate::errors::JAVA_NEEDED,
             constraint.range(),
+            crate::errors::JAVA_SELECTED,
             runtime.major,
         )));
     }
@@ -8537,6 +8541,31 @@ mod tests {
         assert!(global.contains("“设置 › Java”中清空 Java 路径"), "{global}");
         let missing = pick_configured_java(&[], "C:/missing/java.exe", &c).unwrap_err().to_string();
         assert!(name_java_pin_source(missing, true).starts_with("实例设置中的 Java 路径无效"));
+    }
+
+    #[test]
+    fn a_java_that_does_not_fit_says_which_one_is_needed_and_where_it_is_set() {
+        let seventeen = java_fixture(17, true);
+        let old = java_constraint(&legacy_wrapper_java("1.8.9"), Some("forge"));
+        let modern = java_constraint(&json!({"javaVersion":{"majorVersion":21}}), None);
+        let shown = |error: JavaMismatch, pinned| {
+            let error = crate::errors::expected(name_java_pin_source(error.to_string(), pinned));
+            (error.code, serde_json::to_value(error.params).unwrap())
+        };
+        let runtimes = [seventeen.clone()];
+        assert_eq!(shown(pick_java(&runtimes, &old).unwrap_err(), false),
+            ("java.missing".into(), json!({"java":"8"})));
+        assert_eq!(shown(pick_java(&[], &modern).unwrap_err(), false),
+            ("java.missing".into(), json!({"java":"21+"})));
+        for (pinned, wrong, invalid) in [
+            (false, "java.wrongVersion", "java.pathInvalid"),
+            (true, "java.instanceWrongVersion", "java.instancePathInvalid"),
+        ] {
+            assert_eq!(shown(pick_configured_java(&runtimes, &seventeen.path, &old).unwrap_err(), pinned),
+                (wrong.into(), json!({"java":"8", "selected":"17"})));
+            assert_eq!(shown(pick_configured_java(&[], "C:/missing/java.exe", &old).unwrap_err(), pinned),
+                (invalid.into(), json!({})));
+        }
     }
 
     #[test]

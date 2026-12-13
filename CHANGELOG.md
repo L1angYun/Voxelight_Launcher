@@ -58,6 +58,7 @@ Old Forge builds install now. The rest of this build is another full review of t
 - A modpack installs under its own name when the name is left empty. Suggested instance names are always valid and free.
 - A client file that you modified is kept, and the game starts from a verified copy.
 - The game never starts with a 32-bit Java, and a version profile no longer overrides the memory you chose.
+- When no installed Java fits, or the chosen one does not, the launcher names the version that is needed and the setting to change. It used to report an unexpected error.
 - Loader profiles on old versions keep their game and Java arguments, and incomplete sound and language files of old versions are repaired.
 - Installing OptiFine again updates its file records and keeps your changes to the profile.
 - A server whose installation failed stays in the list with **Install and start** for another try, and a status check ends after ten seconds.
