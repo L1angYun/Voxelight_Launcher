@@ -11,6 +11,8 @@ import "./loading-swap.css";
  * fades out under the placeholder and is inert; when loading ends the
  * placeholder dissolves in place while the new content arrives under it, so a
  * list never cuts from its rows to a skeleton or from a skeleton to its rows.
+ * A placeholder taller than the content closes up to it instead of letting the
+ * panel snap shorter.
  */
 export function LoadingSwap({ loading, placeholder, children, className }: {
   loading: boolean;
@@ -27,7 +29,7 @@ export function LoadingSwap({ loading, placeholder, children, className }: {
       {loading ? <motion.div key="placeholder" className="vx-loading-swap__placeholder" aria-hidden="true"
         initial={{ opacity: 0 }}
         animate={{ opacity: 1, transition: { duration: motionDuration(tier, "enter"), ease: [0.23, 1, 0.32, 1] } }}
-        exit={{ opacity: 0, y: tier === "full" ? -4 : 0 }}
+        exit={tier === "full" ? { opacity: 0, y: -4, height: 0 } : { opacity: 0 }}
         transition={{ duration: motionDuration(tier, "slow"), ease: [0.23, 1, 0.32, 1] }}>
         {placeholder}
       </motion.div> : null}

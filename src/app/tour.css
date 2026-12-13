@@ -60,9 +60,11 @@
    starts at x=112, at 1050 at x=24; the bar above stays visible as the map. */
 .vx-tour { position: fixed; inset: 0; z-index: var(--z-popover); pointer-events: auto; }
 .vx-tour[data-present="false"] { pointer-events: none; }
-/* The card owns the screen while it is open: the Home dock and Recent step
-   back completely. Visibility also removes them from the tab order. */
-:root:has(.vx-tour) :is(.vx-home__stage, .vx-home-hotbar, .vx-home__recent) { visibility: hidden; }
+/* The card owns the screen while it is open: the Home dock and hotbar step
+   back completely. The dock fades back in once the card is gone, because both
+   stand in the same place. Visibility also removes them from the tab order. */
+.vx-home__stage { transition: opacity var(--duration-slow) var(--ease-out) var(--duration-exit); }
+:root:has(.vx-tour[data-present="true"]) :is(.vx-home__stage, .vx-home-hotbar) { opacity: 0; visibility: hidden; transition: none; }
 
 .vx-tour__card {
   --tour-top: calc(var(--shell-height, 82px) + var(--space-5));

@@ -55,6 +55,22 @@
   margin-block-end: calc(var(--space-3) * -1);
 }
 
+/* The closing list and the empty state that follows it share one cell: the
+   panel goes straight to its new height, and the text waits for the card. */
+.vx-downloads-active__body {
+  display: grid;
+  min-width: 0;
+}
+
+.vx-downloads-active__body > * {
+  grid-area: 1 / 1;
+  min-width: 0;
+}
+
+.vx-downloads-active__body[data-had-active] > .vx-empty > * {
+  animation-delay: calc(var(--duration-normal) + var(--delay-stagger) * var(--arrive-step));
+}
+
 .vx-task-row-slot {
   min-width: 0;
   padding-block-end: var(--space-3);

@@ -102,6 +102,8 @@ export function sectionTransition(tier: MotionTier) {
 
 export function pageVariants(tier: MotionTier, home: boolean) {
   const animated = !home && tier !== "none";
+  // Home brings its own arrival, but it leaves like any other page: in place.
+  const leaving = tier !== "none";
   // Separate x and scale values: Motion writes transform "none" once both are at
   // rest, and never interpolates a scale towards an "animatable none" of 0.
   const moving = tier === "full" && !home;
@@ -109,7 +111,7 @@ export function pageVariants(tier: MotionTier, home: boolean) {
   return {
     enter: (direction: number) => ({ opacity: animated ? 0 : 1, ...pose(direction * MOTION.page.enterOffset, MOTION.page.enterScale) }),
     ready: { opacity: 1, x: 0, scale: 1, transition: { duration: animated ? motionDuration(tier, "enter") : 0, ease: MOTION.ease } },
-    exit: (direction: number) => ({ opacity: animated ? 0 : 1, ...pose(-direction * MOTION.page.exitOffset, MOTION.page.exitScale),
-      transition: { duration: animated ? motionDuration(tier, "exit") : 0, ease: MOTION.easeExit } }),
+    exit: (direction: number) => ({ opacity: leaving ? 0 : 1, ...pose(-direction * MOTION.page.exitOffset, MOTION.page.exitScale),
+      transition: { duration: motionDuration(tier, "exit"), ease: MOTION.easeExit } }),
   };
 }

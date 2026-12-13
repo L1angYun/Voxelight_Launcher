@@ -61,7 +61,7 @@
 .vx-rail-nav > button[data-selected] svg { color: var(--text-primary); }
 .vx-section-panel { min-width: 0; opacity: 1; transition: opacity var(--section-duration) var(--ease-out); }
 @starting-style {
-.vx-section-panel:not([data-section-motion="none"]) { opacity: 0; }
+.vx-section-panel:not([data-section-motion="none"]) { opacity: var(--opacity-decor-faint); }
 }
 @media (hover: hover) and (pointer: fine) {
   .vx-selection > button:not(:disabled):hover { color: var(--text-primary); }

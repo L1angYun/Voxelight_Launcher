@@ -4,6 +4,8 @@
 .vx-loading-swap { display: grid; min-width: 0; }
 .vx-loading-swap > * { grid-area: 1 / 1; min-width: 0; }
 .vx-loading-swap__placeholder { align-self: start; pointer-events: none; }
+/* The leaving placeholder closes up to the height of the content. */
+.vx-loading-swap:not([data-loading]) > .vx-loading-swap__placeholder { overflow: clip; }
 /* Outgoing content crossfades with the placeholder fading in (both about
    140-180 ms), and comes back at the same speed; arriving rows bring their own
    entry on top of that. */

@@ -61,6 +61,12 @@ export function DownloadsPage({ model, onNavigate, onFlightArrive }: {
   const [notice, setNotice] = useState("");
   const [pausingAll, setPausingAll] = useState(false);
   const [revealTaskId, setRevealTaskId] = useState<string | null>(null);
+  // The list stays until its last card has closed. The empty state shares its
+  // place, so the panel settles to the new height instead of closing first.
+  const [activeListed, setActiveListed] = useState(active.length > 0);
+  const [hadActive, setHadActive] = useState(activeListed);
+  if (active.length > 0 && !activeListed) setActiveListed(true);
+  if (active.length > 0 && !hadActive) setHadActive(true);
   const historyPanel = useRef<HTMLElement | null>(null);
   const titleRef = useRef<HTMLHeadingElement>(null);
   const filteredHistory = historyFilter === "all" ? history : history.filter(task => task.status === historyFilter);
@@ -217,15 +223,19 @@ export function DownloadsPage({ model, onNavigate, onFlightArrive }: {
                   {t("downloads:progress.rate", { rate: formatBytes(totalRate, i18n.language) })}
                 </span> : undefined}
               />
-              {active.length ? (
-                <TaskList tasks={active} {...listProps} animateFirst />
-              ) : (
-                <EmptyState
-                  variant="inline"
-                  title={t("downloads:empty.activeTitle")}
-                  description={t("downloads:empty.activeDescription")}
-                />
-              )}
+              <div className="vx-downloads-active__body" data-had-active={hadActive || undefined}>
+                {active.length || (activeListed && tier !== "none") ? (
+                  <TaskList tasks={active} {...listProps} onEmptied={() => setActiveListed(false)} animateFirst />
+                ) : null}
+                {active.length ? null : (
+                  <EmptyState
+                    variant="inline"
+                    className="vx-arrive"
+                    title={t("downloads:empty.activeTitle")}
+                    description={t("downloads:empty.activeDescription")}
+                  />
+                )}
+              </div>
             </section>
 
             <AnimatePresence initial={false} onExitComplete={() => {

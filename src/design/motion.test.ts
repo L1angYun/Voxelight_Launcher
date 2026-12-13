@@ -168,6 +168,9 @@ describe("frontend motion policy", () => {
     expect(pageVariants("full", false).enter(-1)).toMatchObject({ opacity: 0, x: -10, scale: 1.012 });
     expect(pageVariants("full", true).enter(1)).toMatchObject({ opacity: 1, x: 0, scale: 1 });
     expect(pageVariants("full", false).exit(-1)).toMatchObject({ opacity: 0, x: 6, scale: .985 });
+    // Home brings its own arrival, but it fades out like any other page.
+    expect(pageVariants("full", true).exit(1)).toMatchObject({ opacity: 0, x: 0, scale: 1, transition: { duration: .08 } });
+    expect(pageVariants("none", true).exit(1)).toMatchObject({ opacity: 1, transition: { duration: 0 } });
     // Fade and none tiers only fade.
     expect(pageVariants("fade", false).enter(1)).toMatchObject({ x: 0, scale: 1 });
     expect(pageVariants("full", false).ready).toMatchObject({ opacity: 1, x: 0, scale: 1 });
@@ -179,12 +182,12 @@ describe("frontend motion policy", () => {
       expect(variants.ready.transition.ease).toEqual([.23, 1, .32, 1]);
     }
   });
-  it.each(["full", "fade", "none"] as const)("keeps home glass opaque throughout every %s page transition", (tier) => {
+  it.each(["full", "fade", "none"] as const)("keeps home glass opaque and still while it arrives, and in place while it leaves (%s)", (tier) => {
     const variants = pageVariants(tier, true);
     expect(variants.ready).toMatchObject({ opacity: 1, x: 0, scale: 1, transition: { duration: 0 } });
     for (const direction of [-1, 1]) {
       expect(variants.enter(direction)).toEqual({ opacity: 1, x: 0, scale: 1 });
-      expect(variants.exit(direction)).toMatchObject({ opacity: 1, x: 0, scale: 1, transition: { duration: 0 } });
+      expect(variants.exit(direction)).toMatchObject({ x: 0, scale: 1 });
     }
   });
   it("fades flat Lite content, keeps its home glass stable and makes reduced motion immediate", () => {
