@@ -201,8 +201,8 @@ test("only the progress field and oscilloscope carry the accent on the active ro
   // A second byte snapshot produces a real rate, so the oscilloscope is on the
   // page while the probe runs.
   await publishTasks(page, 1, [
-    { ...first, bytesCompleted: 2048, updatedAt: "2026-01-01T00:00:03Z" },
-    { ...second, bytesCompleted: 2048, updatedAt: "2026-01-01T00:00:03Z" },
+    { ...first, bytesCompleted: 2048, networkBytes: 1024, updatedAt: "2026-01-01T00:00:03Z" },
+    { ...second, bytesCompleted: 2048, networkBytes: 1024, updatedAt: "2026-01-01T00:00:03Z" },
   ]);
   await expect(page.locator(".vx-rate-oscilloscope")).toHaveCount(2);
   // Let the FX8 digit flash and the scope transitions settle before sampling.
@@ -242,7 +242,7 @@ test("high contrast hides the oscilloscope and keeps the text readout", async ({
   await mockTasks(page, [initial]);
   await openDownloads(page);
   await expect(page.locator('[data-task-id="contrast"]')).toBeVisible();
-  await publishTasks(page, 1, [{ ...initial, bytesCompleted: 2048, updatedAt: "2026-01-01T00:00:03Z" }]);
+  await publishTasks(page, 1, [{ ...initial, bytesCompleted: 2048, networkBytes: 1024, updatedAt: "2026-01-01T00:00:03Z" }]);
   await expect(page.locator('[data-task-id="contrast"] .vx-task-row__rate')).toContainText("512 B");
   await expect(page.locator(".vx-rate-oscilloscope")).toHaveCount(0);
   await expect(page.locator('[data-task-id="contrast"] .vx-task-row__percent')).toContainText("100%");
