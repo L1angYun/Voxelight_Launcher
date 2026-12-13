@@ -386,7 +386,8 @@ export function AssistantDialog({
     const nextEntries = [...currentEntries, nextUser];
     entriesRef.current = nextEntries;
     setEntries(nextEntries);
-    setInput("");
+    // A wake prompt is the launcher's: what the user had typed stays.
+    if (!options.wake) setInput("");
     atLatestRef.current = true;
     setAtLatest(true);
     const messages: ChatMessage[] = nextEntries
@@ -407,7 +408,8 @@ export function AssistantDialog({
         // A prompt the launcher sends by itself runs as a read-only wake turn.
         void sendPrompt(wakeRequest.prompt, { wake: true });
       } else {
-        setInput(wakeRequest.prompt);
+        const prompt = wakeRequest.prompt;
+        setInput((draft) => (draft.trim() ? `${draft}\n\n${prompt}` : prompt));
       }
     }
   }, [open, wakeRequest, status?.ready, busy, pendingApprovals.length, onConsumeWake, sendPrompt]);

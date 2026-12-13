@@ -338,6 +338,27 @@ describe("AssistantDialog", () => {
     expect(document.body.textContent).toContain("Crash caused by missing Fabric API dependency.");
   });
 
+  it("keeps a message the user had not sent when a crash wakes Lumen", async () => {
+    commandMock.mockImplementation(async (name) => {
+      if (name === "get_assistant_status") return statusFixture();
+      if (name === "assistant_chat") {
+        return { reply: "Read the log.", traces: [], pendingApprovals: [], continuation: null, model: "m", provider: "openai" } satisfies AssistantTurnResponse;
+      }
+      return null;
+    });
+    const field = () => document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message for Lumen"]')!;
+    await renderDialog({});
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field(), "Which shader fits?");
+      field().dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await renderDialog({ wakeRequest: { id: 3, reason: "Crash", prompt: "Diagnose the crash", autoSend: true } });
+    expect(document.body.textContent).toContain("Read the log.");
+    expect(field().value).toBe("Which shader fits?");
+    await renderDialog({ wakeRequest: { id: 4, reason: "Crash", prompt: "Diagnose it again", autoSend: false } });
+    expect(field().value).toBe("Which shader fits?\n\nDiagnose it again");
+  });
+
   it("lets the user allow calls one by one and sends the rest as denied", async () => {
     const call = (id: string, name: string, overrides: Partial<PendingToolCall> = {}): PendingToolCall => ({
       id,
