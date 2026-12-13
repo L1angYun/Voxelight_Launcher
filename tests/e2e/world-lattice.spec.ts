@@ -75,7 +75,13 @@ async function observeWorldIntro(page: Page) {
 
 const introProbe = (page: Page) => page.evaluate(() => (window as unknown as { __worldIntroProbe: IntroProbe }).__worldIntroProbe);
 const introReport = (probe: IntroProbe) => probe;
+// The intro limits below start here, not at navigation: loading the unbundled dev
+// build takes 1 to 3 seconds, and the launch button appears late in the intro.
+async function introStarted(page: Page) {
+  await page.waitForFunction(() => document.documentElement?.dataset.worldIntro === "on", undefined, { timeout: 15_000 });
+}
 async function pressDuringIntro(page: Page, selector: string) {
+  await introStarted(page);
   const handle = await page.waitForFunction(selector => {
     const control = document.querySelector<HTMLButtonElement>(selector);
     if (document.documentElement?.dataset.worldIntro !== "on" || !control || control.disabled || !control.checkVisibility({ opacityProperty: true })) return null;
@@ -111,6 +117,7 @@ test("world intro: plays once on home, keeps navigation usable, and ends within 
   await observeWorldIntro(page);
   await page.goto("/", { waitUntil: "commit" });
   const scene = page.locator(".vx-global-scene");
+  await introStarted(page);
   await expect.poll(async () => (await introProbe(page)).wordmarkShown, { timeout: 3000 }).toBe(true);
   const during = await withWorldView(page, capture => capture(testInfo.outputPath("intro-forming-real-world.png")));
   expect(worldStructure(during).range).toBeGreaterThanOrEqual(16);
