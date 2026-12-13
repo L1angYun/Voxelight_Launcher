@@ -9,6 +9,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+Old Forge builds install now. The rest of this build is another full review of the code and the interface, with the fixes it led to.
+
 ### Added
 - **Old Forge builds install**, such as those for Minecraft 1.7.10, 1.8.9 and 1.12.2. Their installers use an older layout, which the launcher refused with a version mismatch. It reads that layout itself now, so no installer has to run.
 - Forge versions older than 1.7.10 are marked **Not supported** in the version lists, and so are the 1.7.10 builds before 10.13.1.1217, which cannot start on current Java 8. An install that asks for one stops before the game is downloaded.
@@ -17,15 +19,77 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 - **Download progress is a solid bar.** It used to be rows of small dots that read as a dashed line. On the Downloads page loose dots drift ahead of the bar and fly into it; the task list, the download button and Discover show the bar alone.
+- **Smoother changes between screens.** Home fades out and in with the pages around it, loading lists close to the height of what they loaded, and the last finished download leaves without a jump.
 - The instance page's header and tabs share the colour of the page below them.
 - Dialogs and the instance page dim what is behind them more clearly in the light theme.
 - Menus are denser, so less of the world shows through their text.
+- Update and history rows in an instance show name, source and action in their own columns.
+- Clearing the filters in Discover clears matching, version and loader together.
 
 ### Fixed
-- Discover shows progress on a project while it installs. The space for it stayed empty.
+
+**Your data**
+- Converting, restoring or exporting an instance that is cut off halfway no longer leaves a half-finished one that looks complete. What was unfinished is named, and backups and exports wait for it.
+- Deleting several files checks every folder first, puts everything back when one fails, and says what was done. Deleting from a row's menu names that one file and leaves the ticked ones alone.
+- An export names the loader that is installed now and stops when the game version cannot be told.
+- Deleting a version stops when another version may still need it.
+- Each server keeps its own settings while you type, **Start** saves what is on screen first, and the launcher asks before it drops edits.
+- Updating the launcher asks about unsaved work before it closes.
+- Setup never closes a running launcher unless a person at the screen agrees.
+- **An update is only offered when it was published later** than what you have, and it only replaces the file that was checked. Switching content off or on never overwrites a file that appeared in the meantime.
+- One damaged update record no longer hides the others. A CurseForge update is only taken over when the new file is complete.
+- Importing several files adds all of them or none, and a world import that is cut off leaves nothing in the saves folder.
+- Imported instances keep their own worlds and settings from the first moment. A source file that is in use stops the import with its path.
+- A shared pack that its importers would refuse as too large is stopped before it is written, and cancelling works to the end.
+- A backup that contains another pack's manifest restores as your backup.
+- Play time survives a restart of the launcher and a failed save, and is counted once.
+
+**Accounts and privacy**
+- An automatic renewal keeps the new expiry, name and skin, so the sign-in does not end early.
+- Failed sign-ins say why: no Minecraft licence, an expired grant, an Xbox restriction, too many requests or a proxy that does not answer.
+- Logs and shared files hide quoted secrets, all kinds of proxy addresses and the passwords of login commands.
+
+**Launching and installing**
+- A game that ends right after it starts keeps its crash notice. The whole message and its actions are visible.
 - A Forge or NeoForge installer that ends early, for example because it cannot reach its download servers, reports that files are missing instead of leaving an instance that cannot start.
-- The keyboard focus ring on buttons at the edge of the top bar's menus is no longer cut off.
-- The empty server list no longer points to a button that is not there.
+- **One installation has one progress** over all its files. It used to start again for every dependency. The speed and the remaining time count only what is really downloaded.
+- A slow download is no longer ended after ten minutes while it still makes progress.
+- A modpack's loader version that a download mirror does not list yet is looked up at its publisher.
+- A modpack installs under its own name when the name is left empty. Suggested instance names are always valid and free.
+- A client file that you modified is kept, and the game starts from a verified copy.
+- The game never starts with a 32-bit Java, and a version profile no longer overrides the memory you chose.
+- Loader profiles on old versions keep their game and Java arguments, and incomplete sound and language files of old versions are repaired.
+- Installing OptiFine again updates its file records and keeps your changes to the profile.
+- A server whose installation failed stays in the list with **Install and start** for another try, and a status check ends after ten seconds.
+- Versions are sorted by number, also under a loader's profile.
+
+**Finding and changing things**
+- Discover shows progress on a project while it installs. The space for it stayed empty.
+- A project without a fitting release offers another instance instead of an installation that cannot work.
+- Search in Settings finds every control. A wrong value stays marked until it is corrected, and resetting a page only changes what that page shows.
+- The full page of an instance opens on the tab that the drawer showed.
+- Checking for updates shows that it is checking.
+- An instance picked while another installation runs stays selected.
+- A server that answers with something else than a game server status is told apart from one that does not answer.
+- Screenshots that cannot be shown say why.
+- Instances with OptiFine alone can browse mods for their game version.
+- An update whose dependency must be downloaded by hand names the file, the link and the folder.
+- Checking for updates also covers resource packs and shaders on an instance without a mod loader.
+- The preview of a modpack update follows the choices you make for changed files.
+- A notification no longer covers the buttons of a dialog.
+- The page titles of Discover, Multiplayer and Settings are as sharp as the others.
+
+**Lumen**
+- A long answer that the model cuts off is shown with a note, and an empty one offers **Retry**.
+- Refusing an action while the AI service cannot be reached unlocks the input again.
+- A tool call with arguments that the tool does not know is refused before it is put to you or run.
+
+**Keyboard, focus and screen readers**
+- The focus stays where it was after switching content off or on, pausing a download, saving settings or adding a project.
+- Every ended download is announced, also when several end at once.
+- The focus ring on buttons at the edge of the top bar's menus and in light dialogs is no longer cut off or too faint.
+- Fields on an instance's page scroll clear of the save bar and the tabs.
+- The hint for Lumen names its real shortcut, **Ctrl+Shift+K**.
 
 ## [0.7.0-rc.2] - 2026-12-12
 
