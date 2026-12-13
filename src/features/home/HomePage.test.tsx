@@ -732,6 +732,30 @@ describe("HomePage stage", () => {
     expect(onOpenLibrary).toHaveBeenCalledOnce();
   });
 
+  it("offers Refresh, not an install, while the folder's drive is disconnected", async () => {
+    mockLauncher.config = {
+      ...defaults,
+      gameDirectory: "E:\\Games",
+      gameFolders: [
+        { path: "E:\\Games", label: "Portable", active: true, available: false },
+        { path: "C:\\Library\\Full", label: "Full", active: false, available: true },
+      ],
+    };
+    mockLauncher.data.config = mockLauncher.config;
+    const onOpenLibrary = vi.fn();
+    await render({ onOpenLibrary });
+    const empty = container.querySelector(".vx-home__empty")!;
+    expect(empty.textContent).toContain("驱动器未连接");
+    expect(empty.textContent).not.toContain("创建实例");
+    const buttons = Array.from(empty.querySelectorAll<HTMLButtonElement>("button"));
+    expect(buttons.map(button => button.textContent)).toEqual(["刷新", "打开游戏库"]);
+    const reloads = vi.mocked(mockLauncher.reload).mock.calls.length;
+    await act(async () => buttons[0].click());
+    expect(mockLauncher.reload).toHaveBeenCalledTimes(reloads + 1);
+    await act(async () => buttons[1].click());
+    expect(onOpenLibrary).toHaveBeenCalledOnce();
+  });
+
   it("labels the default character as a preview when no account is selected", async () => {
     mockLauncher.activeAccount = undefined;
     mockLauncher.accountAppearance = {

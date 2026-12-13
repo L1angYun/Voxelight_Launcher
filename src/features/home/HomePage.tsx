@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronDown, FolderInput, FolderOpen, Plus, Upload, UserRound } from "lucide-react";
+import { ChevronDown, FolderInput, FolderOpen, Plus, RotateCcw, Upload, UserRound } from "lucide-react";
 import { assistantTarget } from "../../lib/assistantTarget";
 import { command } from "../../lib/launcher";
 import { gameFolderHolding, sameGameFolderPath } from "../../lib/gameFolders";
@@ -452,7 +452,7 @@ export function HomePage({
   const emptyBody = disconnected ? t("library:driveHint") : folderEmpty ? undefined : t("home:emptyBody");
   // The status sentence belongs in the empty state's description, above its
   // actions, not as a separate line below three buttons.
-  const emptyDescription = [emptyBody, t("home:nothingWillLaunch")].filter(Boolean).join(" ");
+  const emptyDescription = disconnected ? emptyBody : [emptyBody, t("home:nothingWillLaunch")].filter(Boolean).join(" ");
 
   // Named as the Library names it ("Official launcher folder"), never as a raw path.
   const folderName = activeFolder ? folderDisplayName(activeFolder.path, activeFolder.label, t) : config.gameDirectory;
@@ -711,7 +711,17 @@ export function HomePage({
                     className="vx-home__empty"
                     title={emptyTitle}
                     description={emptyDescription}
-                    action={(
+                    action={disconnected ? (
+                      // Creating or importing would target the missing drive.
+                      <div className="vx-home__empty-actions">
+                        <Button variant="secondary" size="md" icon={<RotateCcw size={16} />} onClick={() => void run("bootstrap", reload)}>
+                          {t("library:refresh")}
+                        </Button>
+                        <Button variant="ghost" size="sm" onClick={() => onOpenLibrary?.()}>
+                          {t("home:openLibrary")}
+                        </Button>
+                      </div>
+                    ) : (
                       <div className="vx-home__empty-actions">
                         <Button variant="primary" size="md" icon={<Plus size={16} />} onClick={() => setCreateOpen(true)}>
                           {t("home:createInstance")}
@@ -719,7 +729,7 @@ export function HomePage({
                         <Button variant="secondary" size="sm" icon={<Upload size={16} />} onClick={() => setImportOpen(true)}>
                           {t("home:importPack")}
                         </Button>
-                        {folderEmpty || disconnected ? (
+                        {folderEmpty ? (
                           <Button variant="ghost" size="sm" onClick={() => onOpenLibrary?.()}>
                             {t("home:openLibrary")}
                           </Button>
