@@ -20,7 +20,7 @@ const strokes = (page: Page) => page.evaluate(() => {
   return { arc: getComputedStyle(arc).stroke, track: getComputedStyle(track).stroke };
 });
 
-test("play rings: a played instance shows one captioned 32 px instrument under an unchanged playtime line", async ({ page }) => {
+test("play rings: a played instance shows one captioned 40 px instrument under an unchanged playtime line", async ({ page }) => {
   await openDetail(page);
   const rings = page.locator(".vx-detail-workspace").getByRole("img", { name: "Played 13 h 0 min in the last 8 weeks", exact: true });
   await expect(rings).toBeVisible();
@@ -47,8 +47,8 @@ test("play rings: a played instance shows one captioned 32 px instrument under a
       caption: playtime.querySelector(".vx-overview__recent-text")?.textContent,
     };
   });
-  expect(geometry.ring.width).toBe(32);
-  expect(geometry.ring.height).toBe(32);
+  expect(geometry.ring.width).toBe(40);
+  expect(geometry.ring.height).toBe(40);
   // The total keeps its own line, level with its neighbour's value.
   expect(geometry.playtimeValue).toBe("13 h 0 min");
   expect(Math.abs(geometry.playtimeText.y - geometry.lastPlayedText.y)).toBeLessThan(0.5);
