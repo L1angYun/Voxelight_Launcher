@@ -25,6 +25,10 @@ function watchRevision(watcher: () => void) {
   return () => { watchers.delete(watcher); };
 }
 
+export function useInstanceProfileRevision(): number {
+  return useSyncExternalStore(watchRevision, () => revision);
+}
+
 const keyOf = (instance: InstanceRef) => `${instance.id}\u0000${instance.versionId}`;
 
 /**
@@ -55,7 +59,7 @@ export function resolveInstanceGameVersion(instance: InstanceRef): Promise<strin
 
 export function useInstanceGameVersion(instance?: InstanceRef, enabled = true): string | null {
   const key = instance && enabled ? keyOf(instance) : "";
-  const current = useSyncExternalStore(watchRevision, () => revision);
+  const current = useInstanceProfileRevision();
   const [state, setState] = useState<{ key: string; version: string | null }>(() => ({ key, version: resolved.get(key)?.version ?? null }));
   useEffect(() => {
     if (!instance || !enabled) return;

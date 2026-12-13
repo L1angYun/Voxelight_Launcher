@@ -1,15 +1,18 @@
 import type { TFunction } from "i18next";
+import { errorText } from "../../lib/formatters";
 import { normalizeError } from "../../lib/errors";
 import type { Account } from "../../lib/launcher";
 
-export function accountErrorCodeText(code: string, t: TFunction): string {
+export function accountErrorCodeText(code: string, t: TFunction, params?: Record<string, unknown>): string {
   return t(`accounts:errors.${code}`, {
-    defaultValue: t("common:errors.internalUnexpected"),
+    ...params,
+    defaultValue: errorText(code, t, params),
   });
 }
 
 export function accountErrorText(cause: unknown, t: TFunction): string {
-  return accountErrorCodeText(normalizeError(cause).code, t);
+  const { code, params } = normalizeError(cause);
+  return accountErrorCodeText(code, t, params);
 }
 
 /**

@@ -47,7 +47,7 @@ vi.mock("../design/useMotionTier", () => ({ useMotionTier: () => state.motionTie
 
 type LauncherStub = Pick<
   LauncherContextValue,
-  "bootstrapped" | "config" | "data" | "setConfig" | "saveConfig" | "setTourCompleted" | "reload"
+  "bootstrapped" | "config" | "data" | "setConfig" | "saveConfig" | "setTourCompleted" | "reload" | "refresh"
 >;
 
 let i18n: LauncherI18n;
@@ -69,6 +69,7 @@ function installLauncher({ bootstrapped = true, tourCompleted = false }: { boots
       return next;
     }),
     setTourCompleted: vi.fn(),
+    refresh: vi.fn(async () => true),
     reload: vi.fn(async () => {}),
   };
   vi.mocked(stub.setTourCompleted).mockImplementation(async (completed: boolean) => {
@@ -546,6 +547,24 @@ describe("FirstRunTour", () => {
     expect(back.disabled).toBe(true);
     expect(tour()?.textContent).toContain("Step 1 of 5");
     expect(document.activeElement).toBe(tourButton("Next"));
+  });
+
+  it("reports a failed refresh separately after adding an offline player", async () => {
+    const launcher = installLauncher();
+    vi.mocked(launcher.refresh).mockResolvedValue(false);
+    vi.mocked(launcher.reload).mockRejectedValue({ code: "auth.offlineNameInvalid" });
+    await render(createElement(FirstRunTour));
+    await click(tourButton("Next"));
+    const input = tour()!.querySelector("input")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "Aurora");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    vi.mocked(command).mockResolvedValueOnce([]);
+    await click(tourButton("Add player"));
+    expect(tour()?.textContent).toContain(i18n.t("shell:tour.oobe.account.added", { name: "Aurora" }));
+    expect(tour()!.querySelector('[role="alert"]')).toBeNull();
+    expect(launcher.refresh).toHaveBeenCalledOnce();
   });
 
   it("distinguishes a duplicate offline player from a malformed name", async () => {

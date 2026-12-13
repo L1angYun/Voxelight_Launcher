@@ -35,6 +35,7 @@ vi.mock("../../visual/glass/GlassSystem", () => ({
 vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn(async () => {}) }));
 
 const flow: ResourceTargetFlow = {
+  selectionKept: () => true,
   id: 7,
   open: true,
   status: "choose",

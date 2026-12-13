@@ -7,6 +7,7 @@ import { GlassProvider } from "../../visual/glass/GlassSystem";
 import { createLauncherI18n } from "../../i18n";
 import { command, defaults, type Bootstrap, type ResourceProject } from "../../lib/launcher";
 import type { LauncherContextValue } from "../../app/controller/types";
+import { recheckInstanceGameVersions } from "../../lib/useInstanceGameVersion";
 import { DiscoverPage } from "./DiscoverPage";
 import { ToastProvider } from "../../components/ui/ToastProvider";
 import { openUrl } from "@tauri-apps/plugin-opener";
@@ -1836,6 +1837,45 @@ describe("Discover page states", () => {
     });
     expect(container.querySelector<HTMLButtonElement>(".vx-project-card__install")?.textContent).toBe("已添加");
     expect(container.querySelector<HTMLButtonElement>(".vx-project-card__install")?.disabled).toBe(true);
+  });
+
+  it.each([true, false])("keeps a newer pick while resolving install targets (left Discover: %s)", async left => {
+    let finish!: () => void;
+    const dispatch = commandMock.getMockImplementation()!;
+    commandMock.mockImplementation(async (name, args) => {
+      if (name === "resolve_resource_targets") await new Promise<void>(resolve => { finish = resolve; });
+      return dispatch(name, args);
+    });
+    let picks = 0;
+    mockLauncher.watchSelection = () => { const before = picks; return () => picks === before; };
+    await render();
+    await installCard();
+    if (left) await render(false);
+    picks += 1;
+    await act(async () => finish());
+    // Leaving the page does not take back the click on Install.
+    expect(commandMock).toHaveBeenCalledWith("install_resource", expect.anything());
+    expect(mockLauncher.selectInstance).not.toHaveBeenCalled();
+  });
+
+  it.each(["loader", "profile"])("refreshes compatibility for a bound instance after a %s change", async change => {
+    const id = "fixture-world";
+    const instance = { ...mockLauncher.data.instances[0], loader: "fabric" };
+    mockLauncher.data.instances = [instance];
+    instanceContexts[id] = { versionId: instance.versionId, context: { gameVersion: "1.21.1", loader: "fabric" } };
+    await render(true, "en-US", { boundInstanceId: id });
+    expect(searchMock).toHaveBeenLastCalledWith("search_modrinth", expect.objectContaining({ loader: "fabric" }));
+    instanceContexts[id].context = { gameVersion: "1.21.1", loader: null };
+    commandMock.mockClear();
+    if (change === "loader") {
+      mockLauncher.data.instances = [{ ...instance, loader: "vanilla" }];
+      await render(true, "en-US", { boundInstanceId: id });
+    } else {
+      await act(async () => recheckInstanceGameVersions());
+    }
+    expect(searchMock).toHaveBeenLastCalledWith("search_modrinth", expect.objectContaining({ loader: undefined }));
+    expect(container.querySelector(".vx-project-card__compatibility")?.textContent).toContain("Needs a mod loader");
+    expect(commandMock.mock.calls.filter(([name]) => name === "get_resource_context")).toHaveLength(2);
   });
 
   it("keeps the instance picked while an install was running", async () => {

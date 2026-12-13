@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { command, type Instance, type ResourceProject } from "../../lib/launcher";
 import { useLauncher } from "../../app/controller/LauncherProvider";
+import { useInstanceProfileRevision } from "../../lib/useInstanceGameVersion";
 import { normalizeError, type LauncherError } from "../../lib/errors";
 import type { DiscoverType, ResourceContext, ResourceCreateRequest, ResourceInstallResult, ResourceInstanceResult, ResourceProjectDetails, ResourceSource, ResourceTargetFlow, ResourceTargetPlan, ResourceTaskTarget, ResourceVersionPage, TargetRow } from "./types";
 import { projectTargetFit, type FittableInstance } from "./versionFits";
@@ -178,8 +179,9 @@ export function useDiscover(callbacks: DiscoverOptions = {}) {
   /** Project-level required dependency counts, shared by the install dialog and the details request. */
   const dependencyCounts = useRef<Map<string, number>>(new Map());
   const filterKey = bound ? "bound" : matchInstance ? "match" : `${gameVersion}\u0000${loader}`;
-  const contextKey = JSON.stringify([source, resourceType, search, sort, targetVersionId, targetInstanceId, filterKey]);
-  const selectionKey = JSON.stringify([targetVersionId, targetInstanceId]);
+  const revision = useInstanceProfileRevision();
+  const selectionKey = JSON.stringify([targetVersionId, targetInstanceId, targetInstance?.loader, targetInstance?.loaderVersion, revision]);
+  const contextKey = JSON.stringify([source, resourceType, search, sort, selectionKey, filterKey]);
   const latestContext = useRef(contextKey);
   latestContext.current = contextKey;
   const blocked = useRef(true);
@@ -510,7 +512,6 @@ export function useDiscover(callbacks: DiscoverOptions = {}) {
     const request = reserveInstall(flow, { mode: "existing", versionId: row.versionId, instanceId: row.instanceId ?? undefined, ...pin });
     const flowContext = latestContext.current;
     const installScope = targetInstanceId ?? "";
-    const selectionKept = watchSelection();
     setInstallingKey(`${flow.source}:${flow.project.project_id}`);
     setTargetFlow(current => current?.id === flow.id ? { ...flow, taskId: undefined, open: current.open && current.status !== "resolving", status: "installing" } : current);
     await run("resource.install", async () => {
@@ -520,7 +521,7 @@ export function useDiscover(callbacks: DiscoverOptions = {}) {
           projectId: flow.project.project_id, versionId: row.versionId, instanceId: row.instanceId ?? undefined, resourceType: flow.resourceType, taskId, ...pin,
         });
         // Another instance picked while this downloaded stays picked.
-        if (selectionKept()) {
+        if (flow.selectionKept()) {
           if (row.instanceId) selectInstance(row.instanceId); else selectVersion(row.versionId);
         }
         setInstalled(current => {
@@ -570,7 +571,10 @@ export function useDiscover(callbacks: DiscoverOptions = {}) {
     if (activeInstall.current) return;
     if (source === "curseforge" && pinnedVersionId !== undefined &&
       (!/^[1-9]\d*$/.test(pinnedVersionId) || Number(pinnedVersionId) > 0xffff_ffff)) return;
-    const flow: ResourceTargetFlow = { id: ++targetGeneration.current, open: true, status: "resolving", source, resourceType, project, pinnedVersionId };
+    const flow: ResourceTargetFlow = {
+      id: ++targetGeneration.current, selectionKept: watchSelection(), open: true,
+      status: "resolving", source, resourceType, project, pinnedVersionId,
+    };
     if (source === "curseforge" && pinnedVersionId === undefined) {
       if (!targetInstance) {
         // "Choose when installing" asks every time, whatever version was last
@@ -598,7 +602,6 @@ export function useDiscover(callbacks: DiscoverOptions = {}) {
     const flow = targetFlow;
     if (!flow || activeInstall.current) return;
     const installScope = targetInstanceId ?? "";
-    const selectionKept = watchSelection();
     const target = { ...creation, ...filePin(flow) };
     const request = reserveInstall(flow, { mode: "create", ...target });
     setTargetFlow({ ...flow, taskId: undefined, status: "creating", error: undefined });
@@ -610,7 +613,7 @@ export function useDiscover(callbacks: DiscoverOptions = {}) {
         // The instance exists from here on: a failed read of the launcher's data
         // must not offer to create it again.
         await refresh();
-        if (selectionKept()) { selectVersion(value.instance.versionId); selectInstance(value.instance.id); }
+        if (flow.selectionKept()) { selectVersion(value.instance.versionId); selectInstance(value.instance.id); }
         setInstalled(current => {
           const next = new Set(current);
           next.add(installedKey(flow.project, flow.source, installScope));
@@ -631,7 +634,7 @@ export function useDiscover(callbacks: DiscoverOptions = {}) {
         releaseUnclaimed(request, error);
         if (error.code === "resource.installAfterCreate" && typeof error.params.instanceId === "string") {
           await refresh();
-          if (selectionKept()) {
+          if (flow.selectionKept()) {
             if (typeof error.params.versionId === "string") selectVersion(error.params.versionId);
             selectInstance(error.params.instanceId);
           }

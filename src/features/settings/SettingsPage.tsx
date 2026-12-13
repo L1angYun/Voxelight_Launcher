@@ -633,7 +633,13 @@ export function SettingsPage({
 
   // --- field events -------------------------------------------------------
   function captureSource(event: { target: EventTarget }) {
-    if (event.target instanceof HTMLElement) changeSource.current = event.target;
+    const source = event.target;
+    if (!(source instanceof HTMLElement)) return;
+    changeSource.current = source;
+    // A locally managed field may never call the page's onChange.
+    queueMicrotask(() => {
+      if (changeSource.current === source) changeSource.current = null;
+    });
   }
 
   function onBlurCapture(event: FocusEvent<HTMLDivElement>) {

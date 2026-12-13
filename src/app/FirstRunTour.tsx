@@ -66,7 +66,7 @@ export function FirstRunTour({
   onSetUpLumen?: () => void;
 }) {
   const { t, i18n } = useTranslation();
-  const { bootstrapped, config, data, setConfig, saveConfig, setTourCompleted, reload } = useLauncher();
+  const { bootstrapped, config, data, setConfig, saveConfig, setTourCompleted, refresh } = useLauncher();
   const { tier, sceneStatic } = useMotionTier();
   const appearance = useAppearance();
   const availability = useWorldAvailability();
@@ -240,7 +240,7 @@ export function FirstRunTour({
       await command("add_offline_account", { username: trimmed });
       setOfflineName("");
       setAccountNotice(t("shell:tour.oobe.account.added", { name: trimmed }));
-      await reload?.();
+      await refresh();
     } catch (cause) {
       const err = normalizeError(cause);
       const key = [`accounts:errors.${err.code}`, `shell:errors.${err.code}`, `settings:errors.${err.code}`].find((candidate) => i18n.exists(candidate));

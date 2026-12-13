@@ -615,6 +615,35 @@ describe("auto-save", () => {
     expect(container.querySelector(".vx-settings-sticky-save")).toBeNull();
   });
 
+  it("auto-saves a segment after a locally saved key", async () => {
+    await render();
+    await fill("CurseForge API Key", "fixture-secret");
+    await click("Save key");
+    await click("Java");
+    await click("Manual memory");
+    await settleSave();
+    expect(saveConfigMock).toHaveBeenCalledWith(expect.objectContaining({ memoryMode: "manual" }), { preserveAppearance: true });
+  });
+
+  it("keeps focus in a different field when Java detection finishes late", async () => {
+    const pending = deferred<{ path: string; major: number }[]>();
+    const normal = commandMock.getMockImplementation()!;
+    commandMock.mockImplementation((name, args) => name === "detect_java" ? pending.promise : normal(name, args));
+    await render();
+    await click("Java");
+    const field = container.querySelector<HTMLInputElement>('[aria-label="JVM arguments"]')!;
+    await act(async () => button("Detect Java").focus());
+    await click("Detect Java");
+    await act(async () => field.focus());
+    await fill("JVM arguments", "-X");
+    await act(async () => pending.resolve([{ path: "java", major: 21 }]));
+    expect(document.activeElement).toBe(field);
+    expect(button("Detect Java").getAttribute("aria-expanded")).toBe("false");
+    await act(async () => button("Detect Java").focus());
+    await click("Detect Java");
+    expect(document.activeElement?.getAttribute("role")).toBe("option");
+  });
+
   it("coalesces rapid immediate changes into one save", async () => {
     await render();
     await click("Appearance");

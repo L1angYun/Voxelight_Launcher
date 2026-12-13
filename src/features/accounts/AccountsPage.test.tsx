@@ -796,6 +796,7 @@ describe("login dialog", () => {
   });
 
   it.each([
+    ["en-US", "proxy.authentication", "The proxy requires valid credentials"],
     ["en-US", "auth.clientRejected", "Enable public client flows and personal Microsoft accounts"],
     ["en-US", "auth.appNotApproved", "Your Microsoft login succeeded, but this app has not passed Mojang's Minecraft API review"],
     ["en-US", "auth.rateLimited", "Too many authentication requests"],

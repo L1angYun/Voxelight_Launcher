@@ -48,7 +48,9 @@ export function JavaSettings({ config, onChange, onError, onNotice }: SettingsSe
       const result = await command<JavaRuntime[]>("detect_java");
       setFound(result);
       onNotice(result.length ? "javaDetected" : "javaNotFound", { count: result.length });
-      if (!result.length) {
+      // Disabling Detect while it runs can leave focus on the document.
+      const focus = document.activeElement;
+      if (!result.length || (focus !== document.body && focus !== detectButton.current)) {
         setResultsOpen(false);
         return;
       }

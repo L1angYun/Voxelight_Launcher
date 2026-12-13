@@ -32,6 +32,7 @@ import { ProjectDetailsDrawer } from "./ProjectDetailsDrawer";
 import { CreateInstanceDialog } from "../library/CreateInstanceDialog";
 import { DISCOVER_PAGE_SIZE, DISCOVER_RESULT_LIMIT, DISCOVER_SORTS, useDiscover, type DiscoverLoaderFilter, type DiscoverSort } from "./useDiscover";
 import { InstallTargetDialog } from "./InstallTargetDialog";
+import { useInstanceProfileRevision } from "../../lib/useInstanceGameVersion";
 import type { ResourceContext } from "./types";
 import type { FittableInstance } from "./versionFits";
 import "./discover.css";
@@ -41,7 +42,7 @@ const resourceIcons = { mod: Box, resourcepack: Layers3, shader: Sparkles, modpa
 const loaderFilterValues = ["vanilla", "fabric", "forge", "neoforge", "quilt"] as const;
 
 function instanceContextKey(instance: Instance) {
-  return `${instance.id}\u0000${instance.versionId}`;
+  return JSON.stringify([instance.id, instance.versionId, instance.loader, instance.loaderVersion]);
 }
 
 /** The last folder segment is the chip label; the full path stays in the tooltip. */
@@ -57,28 +58,25 @@ function folderName(path: string) {
  * instance and survives unrelated re-renders.
  */
 function useInstanceContexts(instances: readonly Instance[]): Record<string, ResourceContext> {
-  const [contexts, setContexts] = useState<Record<string, ResourceContext>>({});
-  const cache = useRef<Record<string, ResourceContext>>({});
+  const revision = useInstanceProfileRevision();
+  const [cache, setCache] = useState<{ revision: number; contexts: Record<string, ResourceContext> }>();
+  const contexts = cache?.revision === revision ? cache.contexts : {};
   const listKey = instances.map(instanceContextKey).join("\u0001");
   useEffect(() => {
     let current = true;
-    const missing = instances.filter(instance => !cache.current[instanceContextKey(instance)]);
-    if (!missing.length) {
-      setContexts(cache.current);
-      return;
-    }
-    void Promise.all(missing.map(async (instance) => {
+    const next: Record<string, ResourceContext> = {};
+    void Promise.all(instances.map(async (instance) => {
+      const key = instanceContextKey(instance);
       try {
-        const context = await command<ResourceContext>("get_resource_context", { versionId: instance.versionId, instanceId: instance.id });
-        cache.current[instanceContextKey(instance)] = context;
+        next[key] = contexts[key] ?? await command<ResourceContext>("get_resource_context", { versionId: instance.versionId, instanceId: instance.id });
       } catch {
         // Metadata that cannot be resolved (the backend's metadataMissing) fits nothing.
       }
     })).then(() => {
-      if (current) setContexts({ ...cache.current });
+      if (current) setCache({ revision, contexts: next });
     });
     return () => { current = false; };
-  }, [listKey]);
+  }, [listKey, revision]);
   return contexts;
 }
 

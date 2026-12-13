@@ -90,6 +90,7 @@ export interface ResourceInstallResult {
 export interface ResourceInstanceResult { instance: Instance; install?: ResourceInstallResult | null }
 export interface ResourceTargetFlow {
   id: number;
+  selectionKept: () => boolean;
   open: boolean;
   status: "resolving" | "choose" | "installing" | "creating" | "error" | "curseforge";
   project: ResourceProject;
