@@ -7,7 +7,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `MAJOR.MINOR.PATCH` — Stable release (`v0.7.0`, `v1.0.0`), distributed via the in-app stable auto-updater.
 - `MAJOR.MINOR.PATCH-(alpha|beta|rc).N` — Pre-release (`v0.7.0-beta.1`, `v0.7.0-rc.1`), published as a GitHub/Gitee Pre-release; users on the **Stable** channel never receive pre-releases automatically, while users who opt into the **Beta** update channel in **Settings → About** can update to newer pre-releases and graduate seamlessly to stable releases.
 
-## [Unreleased]
+## [0.7.0-rc.3] - 2026-12-13
 
 Old Forge builds install now. The rest of this build is another full review of the code and the interface, with the fixes it led to.
 
@@ -25,6 +25,11 @@ Old Forge builds install now. The rest of this build is another full review of t
 - Menus are denser, so less of the world shows through their text.
 - Update and history rows in an instance show name, source and action in their own columns.
 - Clearing the filters in Discover clears matching, version and loader together.
+- Small groups in the Library stand side by side when there is room, so fewer rows stay half empty.
+- An empty Lumen conversation starts under Lumen's star, and an empty download queue shows a landing tray.
+- In the Lite effects tier the character on Home stands on a small island.
+- On the accounts page the skin stage starts higher in wide windows, and its floor is lit.
+- The latency lines on the Multiplayer page are thicker, and fast and slow servers have their own colours.
 
 ### Fixed
 
