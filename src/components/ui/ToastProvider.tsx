@@ -79,6 +79,7 @@ export function ToastProvider({ children }: { children?: ReactNode }) {
   });
   const [host, setHost] = useState<{ element: HTMLElement; id: number } | null>(null);
   const root = useRef<HTMLDivElement>(null);
+  const corner = useRef<HTMLDivElement>(null);
   const serial = useRef(0);
   const hostSerial = useRef(0);
   const hostIds = useRef(new WeakMap<HTMLElement, number>());
@@ -147,8 +148,34 @@ export function ToastProvider({ children }: { children?: ReactNode }) {
     update(); document.addEventListener(layerEvent, update);
     return () => document.removeEventListener(layerEvent, update);
   }, []);
+  const inDialog = host !== null && host.element !== root.current;
+  // A dialog's glass would hold a fixed child inside its own box. In the top
+  // layer the host stands in the window's corner and stays part of the dialog,
+  // so its buttons work, and it rises above the dialog's own actions.
+  useLayoutEffect(() => {
+    const node = corner.current;
+    if (!node || !host || !inDialog) return;
+    if (node.showPopover && !node.matches(":popover-open")) node.showPopover();
+    const place = () => {
+      const actions = host.element.querySelector(".vx-dialog__footer, [data-dialog-actions]")?.getBoundingClientRect();
+      const box = node.getBoundingClientRect();
+      const lift = Number.parseFloat(node.style.getPropertyValue("--toast-lift")) || 0;
+      const bottom = window.innerHeight - MOTION.toast.insetPx;
+      const top = bottom - box.height;
+      const meets = actions && box.height > 0 && box.left < actions.right && box.right > actions.left
+        && top < actions.bottom && bottom > actions.top;
+      const next = meets ? Math.ceil(bottom - actions.top + MOTION.toast.gapPx) : 0;
+      if (next !== lift) node.style.setProperty("--toast-lift", `${next}px`);
+    };
+    place();
+    const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(place);
+    observer?.observe(host.element);
+    observer?.observe(node);
+    window.addEventListener("resize", place);
+    return () => { observer?.disconnect(); window.removeEventListener("resize", place); };
+  }, [host, inDialog]);
   return <ToastContext.Provider value={{ notify, dismiss }}>{children}<div ref={root} className="vx-toast-root" />
-    {host ? createPortal(<div className="vx-toast-host" data-no-world-hover>
+    {host ? createPortal(<div ref={corner} className="vx-toast-host" popover={inDialog ? "manual" : undefined} data-no-world-hover>
       {[leaving, toast].map(entry => entry ? <Notification key={`${host.id}:${entry.id}`} toast={entry}
         present={entry === toast} dismiss={dismiss} onHold={setHeld} dismissLabel={t("common:a11y.dismissNotification")} /> : null)}
     </div>, host.element) : null}

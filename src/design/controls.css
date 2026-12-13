@@ -49,6 +49,7 @@
   transition-timing-function: var(--ease-exit);
 }
 .vx-button--primary:active:not(:disabled):not([aria-disabled="true"]) { background: var(--accent-active); }
+.vx-button--tone-danger.vx-button--primary:active:not(:disabled):not([aria-disabled="true"]) { background: linear-gradient(var(--fill-pressed), var(--fill-pressed)), var(--danger-fill); }
 .vx-button--secondary:active:not(:disabled):not([aria-disabled="true"]) { background: var(--fill-pressed); --button-shadow: var(--shadow-none); }
 .vx-button--ghost:active:not(:disabled):not([aria-disabled="true"]) { background: var(--fill-pressed); color: var(--text-primary); }
 .vx-button:is(:disabled,[aria-disabled="true"]) {

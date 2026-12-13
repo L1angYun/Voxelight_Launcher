@@ -141,9 +141,11 @@ export function InstanceWorlds({ versionId, instanceId }: { versionId: string; i
                 title={screenshot.fileName}
                 onClick={() => { void manager.readScreenshot(screenshot.fileName); setPreviewOpen(true); }}
               >
-                <Image size={ICON.lg} aria-hidden="true" />
-                <span>{screenshot.fileName}</span>
-                <small>{sizeText(screenshot.sizeBytes, i18n.language)}</small>
+                <span className="vx-world-row__icon" aria-hidden="true"><Image size={ICON.md} /></span>
+                <span className="vx-world-shot__text">
+                  <strong>{screenshot.fileName}</strong>
+                  <small>{sizeText(screenshot.sizeBytes, i18n.language)}</small>
+                </span>
               </button>
             ))}
           </div>

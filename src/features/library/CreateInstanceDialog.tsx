@@ -684,12 +684,12 @@ export function CreateInstanceDialog({
               {t("common:status.loading")}
             </LoadingStatus>
             {loader !== "vanilla" && (loaderFailure === loaderKey || loaderReady && !loaderVersions.length)
-              ? <div className="vx-action-row">
-                {loaderFailure === loaderKey
-                  ? <span role="alert">{t("library:createMetadata.failedLoader", { loader: names[loader] })}</span>
-                  : null}
-                {retry(() => retryLoader(value => value + 1))}
-              </div> : null}
+              ? loaderFailure === loaderKey
+                ? <Notice tone="danger" live="alert" actions={retry(() => retryLoader(value => value + 1))}>
+                  {t("library:createMetadata.failedLoader", { loader: names[loader] })}
+                </Notice>
+                : <div className="vx-action-row">{retry(() => retryLoader(value => value + 1))}</div>
+              : null}
           </>}
         </div>
       </div>

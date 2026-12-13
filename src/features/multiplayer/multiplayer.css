@@ -335,7 +335,14 @@
 .vx-network-privacy { margin: 0; color: var(--text-tertiary); font: var(--type-meta); text-align: center; }
 
 .vx-network-results { display: grid; gap: var(--space-4); min-width: 0; }
-.vx-network-verdict { grid-template-columns: minmax(0, 1fr); gap: 0; }
+/* The verdict stands straight on the page, so its tint lies on a card surface
+   and no dots run behind the text. */
+.vx-network-verdict {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+  background-image: linear-gradient(var(--notice-bg) 0 0);
+  background-color: var(--surface-card);
+}
 .vx-network-verdict .vx-notice__icon { display: none; }
 .vx-network-verdict__row { display: flex; align-items: center; gap: var(--space-2); }
 

@@ -112,6 +112,17 @@
     translate: 0 calc(-1 * (var(--space-8) + var(--space-3)));
   }
 }
+/* Over a dialog the host is a popover: the browser's own box is taken off. */
+.vx-toast-host[popover] {
+  inset: auto var(--space-5) var(--space-5) auto;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  overflow: visible;
+  translate: 0 calc(-1 * var(--toast-lift, 0px));
+}
 .vx-toast-host .vx-toast { pointer-events: auto; }
 /* Keep a departing toast at the host corner while a replacement enters. */
 .vx-toast-host > .vx-toast[data-present="false"] {

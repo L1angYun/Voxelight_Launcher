@@ -384,6 +384,7 @@ export function InstanceDetailPage({
         title={t("library:moreActions")}
         size="md"
         className="vx-detail-manage"
+        minimumWidth={224}
         popupClassName="vx-detail-manage__popover"
         surfaceClassName="vx-detail-manage__menu"
       >

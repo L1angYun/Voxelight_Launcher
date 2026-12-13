@@ -32,11 +32,16 @@
     from { opacity: 1; transform: none; }
     to { opacity: var(--opacity-header-scroll); transform: translateY(calc(var(--space-1) * -1)); }
   }
-  .vx-page-shell:not(.vx-library-page) > .vx-page-header {
-    animation: vx-page-header-compress linear both;
-    animation-timeline: scroll(nearest block);
-    animation-range: 0px calc(var(--space-8) * 1.875);
-    transform-origin: top left;
+  /* Only once the page has scrolled: at rest the header keeps no layer of its
+     own, whose text would be drawn softer than on the other pages. */
+  .vx-app-main { container-type: scroll-state; }
+  @container scroll-state(scrollable: top) {
+    .vx-page-shell:not(.vx-library-page) > .vx-page-header {
+      animation: vx-page-header-compress linear both;
+      animation-timeline: scroll(nearest block);
+      animation-range: 0px calc(var(--space-8) * 1.875);
+      transform-origin: top left;
+    }
   }
 }
 .vx-workspace { display: grid; grid-template-columns: var(--rail-w) minmax(0,1fr); align-items: start; gap: var(--space-5); min-width: 0; }

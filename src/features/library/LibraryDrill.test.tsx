@@ -122,7 +122,7 @@ describe("library drill focus and scroll", () => {
     expect(popup?.parentElement).toBe(main);
     expect(popup?.closest("[data-page-stage]")).toBeNull();
     expect(popup?.style.position).toBe("fixed");
-    expect(popup?.style.left).toBe("770px");
+    expect(popup?.style.left).toBe("714px");
     expect(popup?.style.top).toBe("206px");
     expect(Number(popup?.style.opacity || 1)).toBe(1);
     await act(async () => summary.click());

@@ -119,6 +119,26 @@ it("retires the outgoing announcement and close action when another logical noti
   expect(document.querySelector(".vx-toast")?.textContent).toContain("Recovered");
   expect(launcherDismissed).not.toHaveBeenCalled();
 });
+it("stands in the window's corner over a dialog and rises above the dialog's own actions", async () => {
+  vi.spyOn(window, "innerHeight", "get").mockReturnValue(720);
+  const actions = document.createElement("div"); actions.className = "vx-dialog__footer";
+  let footer = new DOMRect(300, 640, 680, 40);
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    if (this.matches(".vx-toast-host")) return new DOMRect(620, 632, 400, 64);
+    return this === actions ? footer : new DOMRect();
+  });
+  node.querySelector("dialog")!.append(actions);
+  await click("#notify");
+  expect(document.querySelector<HTMLElement>(".vx-toast-host")!.hasAttribute("popover")).toBe(false);
+  await click("#first");
+  const host = document.querySelector<HTMLElement>("dialog[open] .vx-toast-host")!;
+  expect(host.getAttribute("popover")).toBe("manual");
+  // 24 px window inset, the footer's top edge at 640 and a 12 px gap above it.
+  expect(host.style.getPropertyValue("--toast-lift")).toBe("68px");
+  footer = new DOMRect(100, 400, 500, 40);
+  await act(async () => { window.dispatchEvent(new Event("resize")); });
+  expect(host.style.getPropertyValue("--toast-lift")).toBe("0px");
+});
 it("starts a fresh entrance when an existing notification moves into a dialog", async () => {
   appearance.effects = "full"; appearance.reducedMotion = false;
   await click("#notify");

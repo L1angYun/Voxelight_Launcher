@@ -354,6 +354,7 @@
 }
 /* Focus scrolling keeps the field ring above the body's clip edge. */
 .vx-create-loader-slot .vx-select__button { scroll-margin-block: var(--space-3); }
+.vx-create-loader-slot__content > :is(.vx-notice, .vx-action-row) { margin-block-start: var(--space-2); }
 .vx-create-loader-status {
   position: absolute;
   inset-inline-start: calc(var(--space-2) + var(--space-3));

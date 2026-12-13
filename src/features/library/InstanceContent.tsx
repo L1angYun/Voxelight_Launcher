@@ -28,6 +28,7 @@ import { MenuButton, MenuItem } from "../../components/ui/Menu";
 import { FluidActionTray, sumSelectedBytes } from "../../components/ui/FluidActionTray";
 import { AnchoredPopup, useAnchoredPopup } from "../../components/ui/AnchoredListbox";
 import { LoadingSwap } from "../../components/ui/LoadingSwap";
+import { GlassSurface } from "../../visual/glass/GlassSystem";
 import { LatticePlaceholder } from "../../visual/lattice/LatticePlaceholder";
 import { useWorkspaceContent, workspaceFileKey, workspaceRowKeys } from "./useInstanceContent";
 import { useFileDrop } from "../../app/FileDropContext";
@@ -201,23 +202,25 @@ function AddContentMenu({ label, items }: { label: string; items: readonly AddCo
     >
       {label}
     </Button>
-    <AnchoredPopup popup={popup} className="vx-content-menu-popover">
-      <div ref={(node) => { popup.scrollRef.current = node; }} className="vx-content-menu vx-menu vx-overlay-motion" role="menu" aria-label={label} onKeyDown={onKeyDown}>
-        {items.map((item, index) => (
-          <button
-            key={item.id}
-            type="button"
-            role="menuitem"
-            className="vx-menu__item"
-            tabIndex={index === active ? 0 : -1}
-            disabled={item.disabled}
-            onFocus={() => setActive(index)}
-            onClick={() => choose(item)}
-          >
-            <span className="vx-content-menu__item">{item.icon}{item.label}</span>
-          </button>
-        ))}
-      </div>
+    <AnchoredPopup popup={popup} className="vx-menu-popover">
+      <GlassSurface variant="menu" className="vx-menu__surface vx-overlay-motion">
+        <div ref={(node) => { popup.scrollRef.current = node; }} className="vx-content-menu vx-menu vx-anchored-popup__scroll" role="menu" aria-label={label} onKeyDown={onKeyDown}>
+          {items.map((item, index) => (
+            <button
+              key={item.id}
+              type="button"
+              role="menuitem"
+              className="vx-menu__item"
+              tabIndex={index === active ? 0 : -1}
+              disabled={item.disabled}
+              onFocus={() => setActive(index)}
+              onClick={() => choose(item)}
+            >
+              <span className="vx-content-menu__item">{item.icon}{item.label}</span>
+            </button>
+          ))}
+        </div>
+      </GlassSurface>
     </AnchoredPopup>
   </>;
 }

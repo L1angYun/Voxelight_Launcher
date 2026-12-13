@@ -837,7 +837,7 @@ export function AssistantDialog({
           </section>
         ) : null}
 
-        <form className="vx-assistant-composer" onSubmit={handleSubmit}>
+        <form className="vx-assistant-composer" data-dialog-actions onSubmit={handleSubmit}>
           {locked || approvalClosing ? (
             <p
               className="vx-assistant-locked"

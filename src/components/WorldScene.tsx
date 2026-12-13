@@ -1418,11 +1418,15 @@ export function WorldScene(props: WorldSceneProps) {
       for (const header of headers) {
         const rect = header.getBoundingClientRect();
         if (rect.width <= 0 || rect.height <= 0) continue;
+        // A toolbar straight on the page is read like the header: its fields
+        // are too thin to cover the dots themselves.
+        const toolbar = [...(header.closest("[data-page-stage]")?.querySelectorAll<HTMLElement>(".vx-page-toolbar") ?? [])]
+          .find(item => !item.closest(".vx-panel, .vx-section-panel"))?.getBoundingClientRect();
         return {
           x: rect.left - hostRect.left,
           y: rect.top - hostRect.top,
           width: rect.width,
-          height: rect.height,
+          height: Math.max(rect.height, (toolbar?.height ? toolbar.bottom : rect.top) - rect.top),
         };
       }
       return null;
