@@ -77,6 +77,20 @@ describe("active task list in full motion", () => {
     expect(slots()).toHaveLength(1);
   });
 
+  it("turns Pause into Resume in the same button", async () => {
+    const i18n = createLauncherI18n("en-US", "en-US");
+    await i18n.initPromise;
+    const list = (status: string) => createElement(I18nextProvider, { i18n }, createElement(TaskList, {
+      tasks: [{ ...task("pack"), status }], rates: {}, busyTaskId: null, onAction: vi.fn(),
+    }));
+    await act(async () => root.render(list("running")));
+    const pause = container.querySelector<HTMLButtonElement>('button[aria-label^="Pause"]')!;
+    pause.focus();
+    await act(async () => root.render(list("paused")));
+    expect(container.querySelector('button[aria-label^="Resume"]')).toBe(pause);
+    expect(document.activeElement).toBe(pause);
+  });
+
   it("mounts the atomic rolling figure and compact oscilloscope on a running card", async () => {
     const i18n = createLauncherI18n("en-US", "en-US");
     await i18n.initPromise;

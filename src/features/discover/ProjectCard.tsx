@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowDownToLine, Check, Download, Info, Package, Plus } from "lucide-react";
 import type { ResourceProject } from "../../lib/launcher";
@@ -10,6 +10,7 @@ import { LatticeProgress } from "../../visual/lattice/LatticeProgress";
 import { ICON } from "../../design/icons";
 import { formatNumber } from "../../i18n/format";
 import { cn } from "../../lib/utils";
+import { focusIsLost } from "../../lib/useHeldFocus";
 import { loaderDisplayName } from "../../lib/formatters";
 import { instancesFittingProject, projectDeclaredLoaders, projectTargetFit, type FittableInstance } from "./versionFits";
 
@@ -52,6 +53,19 @@ export function ProjectCard({ project, targetName, gameVersion, targetLoader, in
   const isModpack = project.project_type === "modpack";
   // A modpack only opens its own dialog, so it never waits.
   const held = waiting && !isModpack && !added;
+  const installRef = useRef<HTMLButtonElement>(null);
+  const detailsRef = useRef<HTMLButtonElement>(null);
+  const installHadFocus = useRef(false);
+  // "Added" is not a button any more, so the focus moves on to Details.
+  useLayoutEffect(() => {
+    if (installing) {
+      installHadFocus.current = document.activeElement === installRef.current;
+      return;
+    }
+    if (!installHadFocus.current) return;
+    installHadFocus.current = false;
+    if (added && (focusIsLost() || document.activeElement === installRef.current)) detailsRef.current?.focus({ preventScroll: true });
+  }, [added, installing]);
   const declaredLoaders = projectDeclaredLoaders(project);
   const listSeparator = /^(?:zh|ja)/i.test(i18n.language) ? "、" : ", ";
   const loaderNames = declaredLoaders.map(loader => loaderDisplayName(loader, t)).join(listSeparator);
@@ -103,9 +117,9 @@ export function ProjectCard({ project, targetName, gameVersion, targetLoader, in
       </div>
       <div className="vx-project-card__action-stack">
         <div className="vx-project-card__actions">
-          <Button variant={action.variant} size="sm" className="vx-project-card__install" icon={action.icon} aria-label={action.aria} loading={installing}
+          <Button ref={installRef} variant={action.variant} size="sm" className="vx-project-card__install" icon={action.icon} aria-label={action.aria} loading={installing}
             disabled={action.disabled || held} title={held ? t("discover:installWaiting") : undefined} onClick={onInstall}>{action.label}</Button>
-          <Button variant="ghost" size="sm" className="vx-project-card__details" icon={<Info size={ICON.sm} />} aria-current={selected || undefined} onClick={onOpen}>{t("discover:details")}</Button>
+          <Button ref={detailsRef} variant="ghost" size="sm" className="vx-project-card__details" icon={<Info size={ICON.sm} />} aria-current={selected || undefined} onClick={onOpen}>{t("discover:details")}</Button>
         </div>
         {installing ? <LatticeProgress variant="compact" className="vx-project-card__progress" completed={0} total={0} status="unknown" label={t("discover:installing")} /> : null}
       </div>

@@ -1,6 +1,7 @@
-import { cloneElement, forwardRef, isValidElement, Fragment, type ButtonHTMLAttributes, type ReactElement, type ReactNode } from "react";
+import { cloneElement, forwardRef, isValidElement, useImperativeHandle, useRef, Fragment, type ButtonHTMLAttributes, type ReactElement, type ReactNode } from "react";
 import { cn } from "../../lib/utils";
 import { ICON } from "../../design/icons";
+import { useHeldFocus } from "../../lib/useHeldFocus";
 
 const BUTTON_ICON_SIZE = { sm: ICON.sm, md: ICON.md, lg: ICON.lg } as const;
 
@@ -16,6 +17,10 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
   { variant = "secondary", tone = "default", icon, loading = false, size = "md", className, children, disabled, type = "button", ...props },
   ref,
 ) {
+  const button = useRef<HTMLButtonElement>(null);
+  useImperativeHandle(ref, () => button.current!, []);
+  const off = Boolean(disabled || loading);
+  useHeldFocus(button, off);
   const iconSize = BUTTON_ICON_SIZE[size];
   const iconElement = isValidElement<Record<string, unknown>>(icon) && icon.type !== Fragment
     ? icon as ReactElement<Record<string, unknown>>
@@ -31,12 +36,12 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
   return (
     <button
       {...props}
-      ref={ref}
+      ref={button}
       type={type}
       className={cn("vx-button", `vx-button--${variant}`, `vx-button--tone-${tone}`, `vx-button--${size}`, className)}
       data-variant={variant}
       data-tone={tone}
-      disabled={disabled || loading}
+      disabled={off}
       aria-busy={loading || undefined}
     >
       {icon ? <span className="vx-button__icon" aria-hidden="true">{sizedIcon}</span> : null}

@@ -46,6 +46,16 @@ beforeEach(() => {
 });
 afterEach(() => { act(() => root.unmount()); container.remove(); sheet.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
+it("moves the focus on to Details once the project is added", async () => {
+  await render(false, project, undefined, undefined, [], { bound: true });
+  const button = (name: string) => container.querySelector<HTMLButtonElement>(`.vx-project-card__${name}`)!;
+  button("install").focus();
+  await render(false, project, undefined, undefined, [], { bound: true, installing: true });
+  button("install").blur();
+  await render(false, project, undefined, undefined, [], { bound: true, added: true });
+  expect(document.activeElement).toBe(button("details"));
+});
+
 async function render(
   selected: boolean,
   value: ResourceProject = project,

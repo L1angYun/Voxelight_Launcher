@@ -159,6 +159,7 @@
     "batchDelete":  "删除",
     "batchCompleted":  {"removed": "已从实例移除 {{names}}。", "imported": "已导入 {{names}}。"},
     "batchUnfinished":  "已完成 {{done}}/{{total}} 个，以下文件未更改：{{names}}。",
+    "deleteFileConfirm":  "确定要永久删除“{{name}}”吗？文件将从磁盘永久移除，无法恢复。",
     "batchDeleteConfirm":  "确定要永久删除选中的 {{count}} 个文件吗？文件将从磁盘永久移除，无法恢复。",
     "batchClear":  "清除选择",
     "selectAllCount":  "全选（{{count}}）",

@@ -167,6 +167,19 @@ describe("instance settings inheritance and save bar", () => {
     expect(container.querySelector(".vx-detail-savebar")).toBeNull();
   });
 
+  it("returns the focus from the save bar to the field it came from", async () => {
+    await render();
+    for (const action of ["Save", "Discard changes"]) {
+      input("instance-name").focus();
+      await change(input("instance-name"), "Renamed by " + action);
+      const press = buttons().find((button) => button.closest(".vx-detail-savebar") && button.textContent === action)!;
+      press.focus();
+      await act(async () => press.click());
+      expect(container.querySelector(".vx-detail-savebar"), action).toBeNull();
+      expect(document.activeElement, action).toBe(input("instance-name"));
+    }
+  });
+
   it("submits once while a save is pending, keeps what was typed meanwhile, and leaves focus in the form", async () => {
     let finish = () => {};
     commandMock.mockImplementation(async (name) => {

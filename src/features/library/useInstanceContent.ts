@@ -467,6 +467,17 @@ export function workspaceFileKey(file: LocalResource | ResourceUpdate): string {
   return `${file.kind ?? "resourcepack"}:${file.fileName}`;
 }
 
+/** Names each file's row. Turning a file off only adds a suffix to its name, so
+    its row stays the same one, unless both forms lie side by side. */
+export function workspaceRowKeys(files: readonly LocalResource[]): (file: LocalResource) => string {
+  const enabled = new Set(files.filter((file) => file.enabled).map(workspaceFileKey));
+  return (file) => {
+    const key = workspaceFileKey(file);
+    const shared = file.enabled ? key : key.replace(/\.disabled$/i, "");
+    return !file.enabled && enabled.has(shared) ? key : shared;
+  };
+}
+
 /** What a batch left as it was, beside the error that says why. */
 export interface UnfinishedBatch {
   done: number;

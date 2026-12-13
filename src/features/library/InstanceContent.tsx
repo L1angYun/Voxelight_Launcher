@@ -29,12 +29,13 @@ import { FluidActionTray, sumSelectedBytes } from "../../components/ui/FluidActi
 import { AnchoredPopup, useAnchoredPopup } from "../../components/ui/AnchoredListbox";
 import { LoadingSwap } from "../../components/ui/LoadingSwap";
 import { LatticePlaceholder } from "../../visual/lattice/LatticePlaceholder";
-import { useWorkspaceContent, workspaceFileKey } from "./useInstanceContent";
+import { useWorkspaceContent, workspaceFileKey, workspaceRowKeys } from "./useInstanceContent";
 import { useFileDrop } from "../../app/FileDropContext";
 import { displayName, visibleResources } from "./localContentFilter";
 import { errorText, noticeText, sizeText } from "./utils";
 import { formatDate, formatNumber } from "../../i18n/format";
 import { loaderFamily, loaderFamilyForVersionDirectory } from "../../lib/instanceLoader";
+import { focusIsLost, useHeldFocus } from "../../lib/useHeldFocus";
 
 function LocalModIcon({ fileName, versionId, instanceId, hasIcon }: { fileName: string; versionId: string; instanceId?: string; hasIcon: boolean }) {
   const container = useRef<HTMLSpanElement>(null);
@@ -69,11 +70,25 @@ export function ResourceSwitch({ checked, disabled, onToggle, label, showLabel =
   showLabel?: boolean;
 }) {
   const { t } = useTranslation();
-  return <button type="button" role="switch" className="vx-switch" aria-checked={checked}
+  const control = useRef<HTMLButtonElement>(null);
+  useHeldFocus(control, Boolean(disabled));
+  return <button ref={control} type="button" role="switch" className="vx-switch" aria-checked={checked}
     aria-label={label} disabled={disabled} onClick={onToggle}>
     {showLabel ? <span>{checked ? t("library:enabled") : t("library:disabled")}</span> : null}
     <span className="vx-switch__track" aria-hidden="true" />
   </button>;
+}
+
+/** Rows on their way. A longer wait, such as an update check, says what it is. */
+function ContentSkeleton({ rows, text }: { rows: number; text?: string }) {
+  return <div className="vx-content-skeleton">
+    {text ? <p className="vx-content-skeleton__text">{text}</p> : null}
+    {Array.from({ length: rows }, (_, index) => (
+      <div className="vx-content-skeleton__row" key={index}>
+        <LatticePlaceholder active rows={1} delayMs={0} minHoldMs={0} />
+      </div>
+    ))}
+  </div>;
 }
 
 function LocalFileName({ file, versionId, instanceId }: { file: LocalResource; versionId: string; instanceId?: string }) {
@@ -259,6 +274,7 @@ export function InstanceContent({
   const selectableUpdates = (updates ?? []).filter((update) => !update.manualOnly);
   const selectedUpdates = selectableUpdates.filter((update) =>
     selectedFiles.some((file) => file.fileName === update.fileName && file.kind === update.kind));
+  const rowKey = workspaceRowKeys(files);
   const isSelected = (file: LocalResource) => selectedKeys.has(workspaceFileKey(file));
   const allVisibleSelected = visible.length > 0 && visible.every(isSelected);
   const someVisibleSelected = visible.some(isSelected);
@@ -269,6 +285,13 @@ export function InstanceContent({
     setFocusAfterDelete(false);
     (selectAllRef.current ?? searchRef.current)?.focus();
   }, [files, focusAfterDelete]);
+
+  // The question names the file: another one can be ticked at the same time.
+  const deleteFile = async (file: LocalResource) => {
+    if (await deleteMany([file], t("library:deleteFileConfirm", { name: file.fileName })) && focusIsLost()) {
+      setFocusAfterDelete(true);
+    }
+  };
 
   const deleteSelected = async () => {
     const hadFocus = document.activeElement === deleteRef.current;
@@ -411,15 +434,7 @@ export function InstanceContent({
 
       {view === "files" && busy === "files" && !files.length ? <span className="sr-only" role="status">{t("common:status.loading")}</span> : null}
       {/* The skeleton rows dissolve while the files (or the empty row) arrive under them. */}
-      <LoadingSwap loading={view === "files" && busy === "files" && !files.length} placeholder={
-        <div className="vx-content-skeleton">
-          {Array.from({ length: 8 }, (_, index) => (
-            <div className="vx-content-skeleton__row" key={index} aria-hidden="true">
-              <LatticePlaceholder active rows={1} delayMs={0} minHoldMs={0} />
-            </div>
-          ))}
-        </div>
-      }>
+      <LoadingSwap loading={view === "files" && busy === "files" && !files.length} placeholder={<ContentSkeleton rows={8} />}>
         {view === "files" && !busy && !error && !readError && kindFiles.length === 0 ? (
           <div className="vx-content-empty">
             <div className="vx-content-row vx-content-row--empty">
@@ -465,7 +480,7 @@ export function InstanceContent({
             {visible.map((file) => {
               const label = displayName(file);
               return (
-                <div className="vx-content-row vx-resource-row vx-resource-file-row" role="row" key={workspaceFileKey(file)}>
+                <div className="vx-content-row vx-resource-row vx-resource-file-row" role="row" key={rowKey(file)}>
                   <div role="cell">
                     <label className="vx-content-check">
                       <input
@@ -497,7 +512,7 @@ export function InstanceContent({
                     <MenuItem onSelect={() => void run("folder.open", () => command("open_folder", { kind: "instance", instanceId }))}>
                       <span className="vx-detail-menu__item"><FolderOpen size={ICON.md} aria-hidden="true" />{t("library:openFolder")}</span>
                     </MenuItem>
-                    <MenuItem tone="danger" disabled={Boolean(busy)} onSelect={() => void deleteMany([file], t("library:batchDeleteConfirm", { count: 1 }))}>
+                    <MenuItem tone="danger" disabled={Boolean(busy)} onSelect={() => void deleteFile(file)}>
                       <span className="vx-detail-menu__item"><Trash2 size={ICON.md} aria-hidden="true" />{t("library:batchDelete")}</span>
                     </MenuItem>
                   </MenuButton></span>
@@ -537,10 +552,11 @@ export function InstanceContent({
         <div className="vx-content-updates">
           {manager.curseforgeSkipped ? <Notice tone="info" live="off" className="vx-curseforge-notice">{t("library:curseforgeSkipped")}</Notice> : null}
           {manager.curseforgeFailed ? <Notice tone="warning" live="off" className="vx-curseforge-notice">{t("library:curseforgeFailed")}</Notice> : null}
-          {checkingUpdates ? <p className="sr-only" role="status">{t("library:checkUpdates")}</p> : null}
+          {checkingUpdates ? <p className="sr-only" role="status">{t("settings:updates.status.checking")}</p> : null}
           {(updates?.length ?? 0) > 0 && selectableUpdates.length === 0 && !checkingUpdates ? (
             <Notice tone="info" live="off">{t("library:manualOnlyHint")}</Notice>
           ) : null}
+          <LoadingSwap loading={checkingUpdates} placeholder={<ContentSkeleton rows={4} text={t("settings:updates.status.checking")} />}>
           {!checkingUpdates && !error && !readError && updates === null ? (
             <div className="vx-panel"><EmptyState title={t("library:updatesNotChecked")} /></div>
           ) : null}
@@ -567,6 +583,7 @@ export function InstanceContent({
               ))}
             </div>
           ) : null}
+          </LoadingSwap>
         </div>
       ) : null}
 

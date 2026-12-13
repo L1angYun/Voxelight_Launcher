@@ -159,6 +159,7 @@
     "batchDelete":  "삭제",
     "batchCompleted":  {"removed": "인스턴스에서 {{names}} 파일을 제거했습니다.", "imported": "{{names}} 파일을 가져왔습니다."},
     "batchUnfinished":  "{{total}}개 중 {{done}}개를 완료했습니다. 변경되지 않은 파일: {{names}}.",
+    "deleteFileConfirm":  "“{{name}}” 파일을 디스크에서 영구적으로 삭제할까요? 이 작업은 되돌릴 수 없습니다.",
     "batchDeleteConfirm":  "선택한 {{count}}개 파일을 디스크에서 영구적으로 삭제할까요? 이 작업은 되돌릴 수 없습니다.",
     "batchClear":  "선택 해제",
     "selectAllCount":  "모두 선택({{count}})",

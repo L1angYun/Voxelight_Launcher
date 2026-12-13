@@ -260,7 +260,8 @@ function TaskRow({
   const actions = taskActions(task.status, task.retryable);
   const actionButtons = actions.filter((action) => !compact || action === "retry").map(action => {
     const Icon = actionIcons[action], label = t(`common:actions.${action}`);
-    return <IconButton key={action} variant="ghost" size="sm" icon={<Icon />}
+    // Pause turns into Resume in place, so the focus stays on it.
+    return <IconButton key={action === "resume" ? "pause" : action} variant="ghost" size="sm" icon={<Icon />}
       loading={busyTaskId === task.id} disabled={busyTaskId !== null}
       label={`${label}: ${title}`} onClick={() => onAction(task, action)} />;
   });
@@ -375,6 +376,7 @@ export function TaskList({
   rates,
   busyTaskId,
   onAction,
+  onEmptied,
   animateFirst = false,
   compact = false,
 }: {
@@ -382,6 +384,8 @@ export function TaskList({
   rates: Record<string, number>;
   busyTaskId: string | null;
   onAction: (task: DownloadTask, action: DownloadTaskAction) => void;
+  /** The finished cards have left the list. */
+  onEmptied?: () => void;
   animateFirst?: boolean;
   compact?: boolean;
 }) {
@@ -415,7 +419,7 @@ export function TaskList({
   // Reduced motion and high contrast drop a finished card in the same render.
   return (
     <div className="vx-task-list vx-arrive">
-      {tier === "none" ? slots : <AnimatePresence initial={false}>{slots}</AnimatePresence>}
+      {tier === "none" ? slots : <AnimatePresence initial={false} onExitComplete={onEmptied}>{slots}</AnimatePresence>}
     </div>
   );
 }

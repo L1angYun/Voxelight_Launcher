@@ -233,6 +233,7 @@ export function FirstRunTour({
       setAccountNotice("");
       return;
     }
+    const fromButton = document.activeElement instanceof HTMLButtonElement;
     setAccountBusy(true);
     setAccountError("");
     setAccountNotice("");
@@ -240,6 +241,8 @@ export function FirstRunTour({
       await command("add_offline_account", { username: trimmed });
       setOfflineName("");
       setAccountNotice(t("shell:tour.oobe.account.added", { name: trimmed }));
+      // The emptied name turns the pressed button off; the next step is Next.
+      if (fromButton) nextRef.current?.focus({ preventScroll: true });
       await refresh();
     } catch (cause) {
       const err = normalizeError(cause);

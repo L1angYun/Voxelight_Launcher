@@ -160,6 +160,7 @@
     "batchDelete":  "Delete",
     "batchCompleted":  {"removed": "Removed {{names}} from the instance.", "imported": "Imported {{names}}."},
     "batchUnfinished":  "{{done}} of {{total}} done. Left as they were: {{names}}.",
+    "deleteFileConfirm":  "Permanently delete “{{name}}” from disk? This cannot be undone.",
     "batchDeleteConfirm_one":  "Permanently delete {{count}} selected file from disk? This cannot be undone.",
     "batchDeleteConfirm_other":  "Permanently delete {{count}} selected files from disk? This cannot be undone.",
     "batchClear":  "Clear selection",

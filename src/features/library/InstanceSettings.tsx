@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { pickLauncherPath } from "../../lib/nativePaths";
 import { command, type Instance } from "../../lib/launcher";
 import { normalizeError } from "../../lib/errors";
+import { focusIsLost } from "../../lib/useHeldFocus";
 import { useLauncher } from "../../app/controller/LauncherProvider";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
@@ -129,13 +130,19 @@ export function InstanceSettings({
   }
 
   const dirty = (Object.keys(base) as (keyof InstanceForm)[]).some((key) => form[key] !== base[key]);
-  // The bar leaves with its focused button, so focus goes to the form's first
-  // heading instead of falling to the page. The button is disabled while the
-  // save runs, which already drops its focus.
+  // The bar leaves with its focused button, so focus goes back to the field it
+  // came from instead of falling to the page, or to the form's first heading
+  // when that field is gone. The button is disabled while the save runs, which
+  // already drops its focus.
   const inSaveBar = () => Boolean(document.activeElement?.closest(".vx-detail-savebar"));
-  const focusHeading = () => headingRef.current?.focus({ preventScroll: true });
+  const lastField = useRef<HTMLElement | null>(null);
+  const leaveSaveBar = () => {
+    const field = lastField.current;
+    if (field?.isConnected && !field.matches(":disabled")) field.focus({ preventScroll: true });
+    else headingRef.current?.focus();
+  };
   const discard = () => {
-    if (inSaveBar()) focusHeading();
+    if (inSaveBar()) leaveSaveBar();
     setForm(base);
     setIconPreview(null);
     setSaveError("");
@@ -343,7 +350,7 @@ export function InstanceSettings({
     });
     setSavePending(false);
     if (!stored) return false;
-    if (fromBar && (inSaveBar() || document.activeElement === document.body)) focusHeading();
+    if (fromBar && (inSaveBar() || focusIsLost())) leaveSaveBar();
     // The saved icon has a managed path. Keep only edits made during the save.
     setBase(stored);
     setForm((current) => mergeForm(current, submitted, stored));
@@ -376,7 +383,8 @@ export function InstanceSettings({
   const resetWindow = () => edit({ screenWidth: "", screenHeight: "" });
 
   return (
-    <form ref={formRef} className="vx-settings-form" onSubmit={submit} noValidate>
+    <form ref={formRef} className="vx-settings-form" onSubmit={submit} noValidate
+      onFocus={(event) => { if (!event.target.closest(".vx-detail-savebar")) lastField.current = event.target; }}>
       <div className="vx-inheritance">
         <StatusMark state="ok" size="sm" label={t("library:workspace.inheritanceDefault")} />
         <span>

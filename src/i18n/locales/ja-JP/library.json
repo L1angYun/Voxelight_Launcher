@@ -159,6 +159,7 @@
     "batchDelete":  "削除",
     "batchCompleted":  {"removed": "インスタンスから {{names}} を取り除きました。", "imported": "{{names}} をインポートしました。"},
     "batchUnfinished":  "{{total}} 件中 {{done}} 件が完了しました。変更されていないファイル: {{names}}。",
+    "deleteFileConfirm":  "「{{name}}」をディスクから完全に削除しますか？この操作は元に戻せません。",
     "batchDeleteConfirm":  "選択した {{count}} 件のファイルをディスクから完全に削除しますか？この操作は元に戻せません。",
     "batchClear":  "選択を解除",
     "selectAllCount":  "すべて選択（{{count}}）",

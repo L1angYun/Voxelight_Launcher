@@ -25,6 +25,10 @@
   .vx-detail-content { min-width: 0; padding-block: var(--space-5); }
   .vx-detail-content__notice { margin-block-end: var(--gap-group); }
   .vx-detail-workspace { container-type: inline-size; min-width: 0; padding: 0; border: 0; background: transparent; }
+  /* A field reached by keyboard stops clear of the bands that stay over the
+     scroll: the save bar below and, in the drawer, the header and its tabs. */
+  .vx-detail-workspace :is(input, select, textarea, button, a, [tabindex]):not(.vx-detail-savebar *) { scroll-margin-block: var(--space-4) calc(var(--vx-savebar-height) + var(--space-5)); }
+  .vx-detail-page--drawer .vx-detail-workspace :is(input, select, textarea, button, a, [tabindex]):not(.vx-detail-savebar *) { scroll-margin-block-start: calc(var(--vx-detail-header-height) + var(--row-md) + var(--space-4)); }
   /* One panel recipe in this file: the full-page workspace is a reading panel;
      the drawer already sits on the sheet surface and stays flush. */
   .vx-detail-page--page .vx-detail-workspace { border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); background: var(--surface-panel); padding: var(--inset-panel); }
@@ -163,6 +167,7 @@
   .vx-content-no-match { margin: 0; color: var(--text-secondary); font: var(--type-control); }
   .vx-content-skeleton { display: grid; gap: var(--space-2); }
   .vx-content-skeleton__row { min-block-size: var(--vx-content-row-height); }
+  .vx-content-skeleton__text { margin: 0; padding-block: var(--space-2); color: var(--text-secondary); font: var(--type-body); }
   .vx-content-menu { display: grid; padding: var(--space-1); border-radius: var(--radius-lg); background: var(--surface-overlay); box-shadow: var(--shadow-4); --menu-item-radius: var(--radius-sm); }
   .vx-content-menu__item { display: inline-flex; align-items: center; gap: var(--space-2); }
   .vx-content-menu__item svg { color: var(--text-tertiary); }

@@ -106,6 +106,50 @@ afterEach(() => {
 });
 
 describe("instance content workspace", () => {
+  it("keeps a file's row and its switch in place when the file is turned off", async () => {
+    files.resourcepack.push(file("Gamma", "resourcepack", false));
+    await render();
+    const toggle = (name: string) => container.querySelector<HTMLButtonElement>(`[role="switch"][aria-label*="${name}"]`)!;
+    const alpha = toggle("Alpha");
+    alpha.focus();
+    await act(async () => { alpha.click(); await Promise.resolve(); });
+    await act(async () => { await Promise.resolve(); });
+    expect(alpha.getAttribute("aria-checked")).toBe("false");
+    expect(toggle("Alpha")).toBe(alpha);
+    expect(document.activeElement).toBe(alpha);
+    // Both forms of one name can lie side by side; each keeps its own row.
+    expect(container.querySelectorAll('[role="switch"][aria-label*="Gamma"]')).toHaveLength(2);
+  });
+
+  it("names the file when its own menu deletes it, whatever is ticked", async () => {
+    await render();
+    const check = container.querySelector<HTMLInputElement>('input[aria-label*="Alpha"]')!;
+    await act(async () => check.click());
+    const more = container.querySelector<HTMLButtonElement>('.vx-content-more[aria-label*="Gamma"]')!;
+    Object.defineProperty(more, "getBoundingClientRect", { configurable: true, value: () => new DOMRect(120, 120, 38, 38) });
+    await act(async () => more.click());
+    const remove = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.textContent === "Delete")!;
+    confirm.mockResolvedValue(false);
+    await act(async () => remove.click());
+    expect(confirm.mock.calls[0][0]).toContain("gamma.jar");
+    expect(calls("delete_local_resources")).toHaveLength(0);
+  });
+
+  it("says that it is checking for updates until the answer is there", async () => {
+    let answer = (_: unknown) => {};
+    const waiting = new Promise((resolve) => { answer = resolve; });
+    const base = commandMock.getMockImplementation()!;
+    commandMock.mockImplementation(async (name, args) => name === "check_resource_updates" ? waiting : base(name, args));
+    await render();
+    const check = (await openMenu()).find((item) => item.textContent?.includes("Check updates"))!;
+    await act(async () => check.click());
+    expect(container.querySelector(".vx-content-updates [role=status]")?.textContent).toBe("Checking for updates…");
+    expect(container.querySelector(".vx-content-skeleton__text")?.textContent).toBe("Checking for updates…");
+    await act(async () => { answer({ updates: [], curseforgeSkipped: false }); await waiting; });
+    expect(container.querySelector(".vx-content-updates [role=status]")).toBeNull();
+    expect(container.querySelector(".vx-content-updates")?.textContent).toContain("No updates available");
+  });
+
   it("loads all three folders into one table and swaps the switch without repeating its state", async () => {
     await render();
     expect(calls("list_local_resources").map(([, args]) => (args as { resourceType: string }).resourceType).sort()).toEqual(["mod", "resourcepack", "shader"]);

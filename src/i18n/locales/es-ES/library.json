@@ -160,6 +160,7 @@
     "batchDelete":  "Eliminar",
     "batchCompleted":  {"removed": "Voxelight quitó {{names}} de la instancia.", "imported": "Voxelight importó {{names}}."},
     "batchUnfinished":  "Completados: {{done}} de {{total}}. Sin cambios: {{names}}.",
+    "deleteFileConfirm":  "¿Eliminar permanentemente «{{name}}» del disco? Esta acción no se puede deshacer.",
     "batchDeleteConfirm_one":  "¿Eliminar permanentemente del disco {{count}} archivo seleccionado? Esta acción no se puede deshacer.",
     "batchDeleteConfirm_other":  "¿Eliminar permanentemente del disco {{count}} archivos seleccionados? Esta acción no se puede deshacer.",
     "batchClear":  "Limpiar selección",
