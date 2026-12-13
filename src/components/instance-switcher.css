@@ -32,6 +32,12 @@
   gap: var(--space-1);
   border-block-start: var(--rule);
 }
+/* Header and footer buttons sit flush with the clipped edge, which cut the
+   outer ring off. They take the inset ring instead. */
+.vx-launcher-popover > :is(header, footer) .vx-button:focus-visible {
+  --focus-halo-active: var(--focus-halo-inset);
+  outline-offset: var(--focus-ring-offset-inset);
+}
 .vx-instance-switcher__search {
   padding: var(--space-1);
 }
