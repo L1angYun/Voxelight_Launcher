@@ -216,6 +216,8 @@ export function CreateInstanceDialog({
     setInstanceName(projectName ?? "");
     setNameEdited(false);
     setTargetFolder(data.config.gameDirectory);
+    // A key typed for one import is for that import only.
+    setCurseforgeKey("");
     setError("");
     // A reopened dialog starts without the last search; the type and order stay.
     setVersionQuery("");

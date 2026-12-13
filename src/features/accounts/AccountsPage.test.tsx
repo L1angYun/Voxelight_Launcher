@@ -879,6 +879,22 @@ describe("login dialog", () => {
     expect(mockLauncher.reload).toHaveBeenCalledTimes(1);
   });
 
+  it("opens without the name an earlier sign-in used", async () => {
+    const name = () => container.querySelector<HTMLInputElement>('input[aria-label="Username or email"]')!;
+    await openLogin();
+    await click("Authlib");
+    await fill("Authlib API URL", "https://auth.example.invalid/api/");
+    await fill("Username or email", "fixture-user");
+    await fill("Password", "fixture-password");
+    await click("Sign in with Authlib");
+    await act(async () => buttonContaining("Second").click());
+    expect(container.querySelector("dialog[open]")).toBeNull();
+    await click("Add account");
+    await click("Authlib");
+    expect(name().value).toBe("");
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Authlib API URL"]')!.value).toBe("https://auth.example.invalid/api/");
+  });
+
   it("cancels an Authlib request that is still running when the sign-in method changes", async () => {
     await openLogin();
     await click("Authlib");

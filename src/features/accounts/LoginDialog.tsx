@@ -102,7 +102,10 @@ export function LoginDialog({
     setSavedClientId(config.microsoftClientId || "");
   }, [config.microsoftClientId]);
   useEffect(() => {
-    if (!open) resetAttempt();
+    if (open) return;
+    resetAttempt();
+    // The name can be an email address, and its account may be removed later.
+    setUsername("");
   }, [open]);
 
   useEffect(() => {

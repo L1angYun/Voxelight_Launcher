@@ -186,6 +186,21 @@ describe("create instance version list", () => {
     expect(commandMock).toHaveBeenCalledWith("create_game_instance", expect.objectContaining({ gameVersion: "1.20.4", loader: "vanilla" }));
   });
 
+  it("forgets a CurseForge key typed for one import when the dialog closes", async () => {
+    const key = () => container.querySelector<HTMLInputElement>('input[type="password"]')!;
+    await open();
+    await act(async () => button("Import modpack").click());
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(key(), "one-off-key");
+      key().dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(key().value).toBe("one-off-key");
+    await open(false);
+    await open();
+    await act(async () => button("Import modpack").click());
+    expect(key().value).toBe("");
+  });
+
   it("keeps the picked row in view when the keyboard moves it past the list's edge", async () => {
     await open();
     const element = layOutList();
@@ -197,6 +212,8 @@ describe("create instance version list", () => {
 
   it("leaves a list the user scrolled where it is when the launcher renders the dialog again", async () => {
     await open();
+    // Opening shows the pick on the next frame; only what comes after it counts here.
+    await nextFrame();
     const element = layOutList();
     await press("End");
     expect(element.scrollTop).toBe(264);
