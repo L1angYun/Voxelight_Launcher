@@ -40,6 +40,7 @@
   .vx-library-folder .vx-rail-list__text { gap: 0; }
   .vx-library-folder .vx-rail-list__title { font: var(--type-body-strong); }
   .vx-library-folder .vx-rail-list__meta { color: var(--text-tertiary); font: var(--type-meta); }
+  .vx-library-folder[data-current] .vx-rail-list__meta { color: var(--text-secondary); }
   .vx-library-folder__count {
     flex: none; margin-inline-start: auto; color: var(--text-tertiary); font: var(--type-meta);
     font-variant-numeric: tabular-nums;
@@ -353,7 +354,7 @@
   @media (max-width: 1179px) {
     .vx-library-page {
       --vx-library-select-w: 140px;
-      --vx-library-list-playtime-w: calc(var(--space-8) + var(--space-4));
+      --vx-library-list-playtime-w: calc(var(--space-8) + var(--space-6));
       --vx-library-list-date-w: 0px;
       --vx-library-list-status-w: var(--space-6);
     }

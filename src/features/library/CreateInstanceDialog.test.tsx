@@ -483,12 +483,16 @@ describe("create instance beta.5 layout", () => {
     expect(select().textContent).toBe("2");
     expect(primary().disabled).toBe(false);
     await act(async () => select().click());
-    expect(options()).toEqual([["No loader versions available", null], ["3 / Not supported", "true"], ["2", null]]);
+    expect(options()).toEqual([["3 / Not supported", "true"], ["2", null]]);
     layout.mockRestore();
 
     versions = versions.slice(0, 1);
     await act(async () => button("NeoForge").click());
-    expect(select().textContent).toBe("No loader versions available");
+    expect(select().textContent).toBe("Select loader version");
     expect(primary().disabled).toBe(true);
+
+    versions = [];
+    await act(async () => button("Quilt").click());
+    expect(select().textContent).toBe("No loader versions available");
   });
 });

@@ -563,7 +563,7 @@ export function CreateInstanceDialog({
   const footerSummary = mode === "version" ? (
     <>
       <span>{chosenVersion || t("library:selectVersion")}</span>
-      <span>{names[loader]}{loaderReady && loaderVersion ? ` ${loaderVersion}` : ""}</span>
+      <span>{names[loader]}{loader !== "vanilla" && loader !== "optifine" && loaderReady && loaderVersion ? ` ${loaderVersion}` : ""}</span>
       {folderChanges ? <span className="vx-create-footer__switch">{t("library:createFolderSwitches", { name: targetFolderChoice.label })}</span> : null}
     </>
   ) : mode === "import" ? (
@@ -663,9 +663,10 @@ export function CreateInstanceDialog({
             <Field label={t("library:loaderVersion")} htmlFor={`${modeId}-create-loader-version`}>
               <Select id={`${modeId}-create-loader-version`} compact aria-label={t("library:loaderVersion")}
                 value={displayLoaderChoice ? loaderVersion : ""} onChange={setLoaderVersion}
+                triggerLabel={displayLoaderChoice && loaderVersions.length && !loaderVersion ? t("library:selectLoaderVersion") : undefined}
                 disabled={!isOpen || loader === "vanilla" || !loaderReady || !loaderVersions.length} required
                 options={[
-                  { value: "", label: displayLoaderChoice ? t("library:noLoaderVersions") : "\u00a0" },
+                  ...(displayLoaderChoice && loaderVersions.length ? [] : [{ value: "", label: displayLoaderChoice ? t("library:noLoaderVersions") : "\u00a0" }]),
                   ...(displayLoaderChoice ? loaderVersions.map((version) => ({
                     value: version.id,
                     label: `${version.id}${version.supported === false ? ` / ${t("library:loaderVersionUnsupported")}` : version.recommended ? ` / ${t("library:recommended")}` : ""}`,

@@ -157,6 +157,9 @@
     border-block-end: 0;
   }
   .vx-content-row--empty > .vx-panel { inline-size: 100%; }
+  /* Update and history rows have no check box, icon, version or state column. */
+  .vx-content-row.vx-content-row--entry { grid-template-columns: minmax(0, 1fr) auto; padding-block: var(--space-2); }
+  .vx-content-row--entry > .vx-content-name { grid-template-columns: minmax(0, 1fr); }
   .vx-content-no-match { margin: 0; color: var(--text-secondary); font: var(--type-control); }
   .vx-content-skeleton { display: grid; gap: var(--space-2); }
   .vx-content-skeleton__row { min-block-size: var(--vx-content-row-height); }
@@ -232,8 +235,6 @@
   .vx-settings-group__label { color: var(--text-primary); font: var(--type-label); }
   .vx-settings-inline-fields { display: flex; flex-wrap: wrap; gap: var(--space-4); }
   .vx-settings-inline-fields .vx-field { inline-size: var(--field-width-md); }
-  .vx-settings-inline-fields #instance-width,
-  .vx-settings-inline-fields #instance-height { inline-size: var(--field-width-number); }
   .vx-settings-form input:not([type="checkbox"]) { inline-size: 100%; min-width: 0; }
   .vx-settings-form textarea { inline-size: 100%; min-width: 0; resize: vertical; }
   .vx-settings-icon { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }

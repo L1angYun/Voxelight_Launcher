@@ -543,7 +543,7 @@ export function InstanceContent({
           {updates?.length ? (
             <div className="vx-content-table vx-resource-list vx-arrive" role="table" aria-label={t("library:workspace.contentTable")}>
               {updates.map((update) => (
-                <div className="vx-content-row vx-resource-row" role="row" key={`${update.kind ?? ""}:${update.fileName}:${update.newVersionId}`}>
+                <div className="vx-content-row vx-content-row--entry vx-resource-row" role="row" key={`${update.kind ?? ""}:${update.fileName}:${update.newVersionId}`}>
                   <div className="vx-content-name">
                     <div>
                       <strong>{update.name}</strong>
@@ -575,7 +575,7 @@ export function InstanceContent({
           {history?.length ? (
             <div className="vx-content-table vx-resource-list vx-arrive" role="table" aria-label={t("library:workspace.contentTable")}>
               {history.map((entry) => (
-                <div className="vx-content-row vx-resource-row" role="row" key={`${entry.kind ?? ""}:${entry.updateId}`}>
+                <div className="vx-content-row vx-content-row--entry vx-resource-row" role="row" key={`${entry.kind ?? ""}:${entry.updateId}`}>
                   <div className="vx-content-name">
                     <div>
                       <strong>{entry.name}</strong>
