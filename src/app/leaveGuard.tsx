@@ -46,8 +46,11 @@ export interface LeaveGuardActions {
 }
 
 export interface LeaveGuardController {
-  /** Resolves true when leaving may proceed, false when the user stays. */
-  requestLeave: () => Promise<boolean>;
+  /**
+   * Resolves true when leaving may proceed, false when the user stays.
+   * "install" names what closes the launcher: an update that is ready.
+   */
+  requestLeave: (kind?: "page" | "install") => Promise<boolean>;
 }
 
 type LeaveGuardRegistration = {
@@ -58,8 +61,8 @@ type LeaveGuardRegistration = {
 };
 
 type RegistrationSource = () => Iterable<LeaveGuardRegistration>;
-/** "page" names leaving the page; "section" names switching a part of it. */
-type LeaveKind = "page" | "section";
+/** "page" names leaving the page; "section" names switching a part of it; "install" closes the launcher for an update. */
+type LeaveKind = "page" | "section" | "install";
 
 type LeaveRequest = {
   promise: Promise<boolean>;
@@ -198,7 +201,7 @@ export function LeaveGuardProvider({ children }: { children?: ReactNode }) {
   }, [blocking, openPrompt, waitSilently]);
 
   const requestLeave = useCallback(
-    (): Promise<boolean> => requestLeaveWithin(everything, "page"),
+    (leaveKind: LeaveKind = "page"): Promise<boolean> => requestLeaveWithin(everything, leaveKind),
     [everything, requestLeaveWithin],
   );
 
@@ -274,12 +277,13 @@ export function LeaveGuardProvider({ children }: { children?: ReactNode }) {
             if (!next) stay();
           }}
           title={t("common:leaveGuard.title")}
-          description={kind === "section" ? t("common:leaveGuard.sectionDescription") : t("common:leaveGuard.description")}
+          description={kind === "section" ? t("common:leaveGuard.sectionDescription")
+            : kind === "install" ? t("common:leaveGuard.installDescription") : t("common:leaveGuard.description")}
           closeLabel={t("common:a11y.closeDialog")}
           footer={
             <>
               <Button variant="ghost" disabled={saving && !waiting} onClick={stay}>
-                {t("common:leaveGuard.stay")}
+                {kind === "install" ? t("common:leaveGuard.installStay") : t("common:leaveGuard.stay")}
               </Button>
               <Button variant="secondary" disabled={saving} onClick={discard}>
                 {t("common:leaveGuard.discard")}
@@ -292,7 +296,8 @@ export function LeaveGuardProvider({ children }: { children?: ReactNode }) {
         >
           {waiting ? (
             <p className="vx-settings-notice" role="status">
-              {kind === "section" ? t("common:leaveGuard.sectionWaitingForSave") : t("common:leaveGuard.waitingForSave")}
+              {kind === "section" ? t("common:leaveGuard.sectionWaitingForSave")
+                : kind === "install" ? t("common:leaveGuard.installWaitingForSave") : t("common:leaveGuard.waitingForSave")}
             </p>
           ) : null}
           {error ? <p className="vx-settings-error" role="alert">{error.message?.trim() || t("common:leaveGuard.saveFailed")}</p> : null}

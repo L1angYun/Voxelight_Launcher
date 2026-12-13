@@ -46,7 +46,10 @@
     "saveFailed": "无法保存更改，你仍留在当前页面。",
     "waitingForSave": "更改仍在保存中，保存完成后将离开此页面。",
     "sectionDescription": "切换到其他分组前保存更改，或放弃这些更改。",
-    "sectionWaitingForSave": "更改仍在保存中，保存完成后将切换分组。"
+    "sectionWaitingForSave": "更改仍在保存中，保存完成后将切换分组。",
+    "installDescription": "安装更新会关闭启动器。先保存更改，或放弃这些更改。",
+    "installStay": "暂不安装",
+    "installWaitingForSave": "更改仍在保存中，保存完成后开始安装更新。"
   },
   "a11y": {
     "dismissNotification": "关闭通知",

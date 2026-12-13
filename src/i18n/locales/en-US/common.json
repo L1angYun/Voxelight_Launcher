@@ -46,7 +46,10 @@
     "saveFailed": "Your changes could not be saved. You are still on this page.",
     "waitingForSave": "Your changes are still being saved. You will leave this page when the save finishes.",
     "sectionDescription": "Save your changes before switching to another section, or discard them.",
-    "sectionWaitingForSave": "Your changes are still being saved. The section will switch when the save finishes."
+    "sectionWaitingForSave": "Your changes are still being saved. The section will switch when the save finishes.",
+    "installDescription": "Installing the update closes the launcher. Save your changes first, or discard them.",
+    "installStay": "Not now",
+    "installWaitingForSave": "Changes are still being saved. The update is installed when they are saved."
   },
   "a11y": {
     "dismissNotification": "Dismiss notification",

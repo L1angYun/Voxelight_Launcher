@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { useTranslation } from "react-i18next";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useLauncher } from "../../app/controller/LauncherProvider";
+import { useLeaveGuardController } from "../../app/leaveGuard";
 import { useIntroStage } from "../../components/world/introStage";
 import { useToast } from "../../components/ui/ToastProvider";
 import { command, desktop, events, type Config } from "../../lib/launcher";
@@ -52,6 +53,8 @@ export interface LauncherUpdates {
   /** HSR clears the result when the source changes: the next check uses the new source. */
   sourceChanged: () => void;
   dismissNotice: () => void;
+  /** Asks about unsaved work before the install closes the launcher; false keeps the launcher open. */
+  guardInstall: (ask: (() => Promise<boolean>) | null) => void;
 }
 
 const idle: LauncherUpdates = {
@@ -66,6 +69,7 @@ const idle: LauncherUpdates = {
   cancel: () => {},
   sourceChanged: () => {},
   dismissNotice: () => {},
+  guardInstall: () => {},
 };
 const Context = createContext<LauncherUpdates>(idle);
 export const useLauncherUpdates = () => useContext(Context);
@@ -97,6 +101,7 @@ export function LauncherUpdateProvider({ children, pollMs = 1000 }: { children?:
   const generation = useRef(0);
   const mounted = useRef(true);
   const cancelRequested = useRef(false);
+  const installGuard = useRef<(() => Promise<boolean>) | null>(null);
   // HSR offers the startup result only if "check on startup" is still on when
   // the check ends, and a dismissed notice never comes back this session.
   const config: Config = data.config;
@@ -178,6 +183,14 @@ export function LauncherUpdateProvider({ children, pollMs = 1000 }: { children?:
       }
       setProgress(1);
       setStatus({ key: "preparing" });
+      // The user may have gone on editing during the download. Staying keeps
+      // the verified installer for the next try.
+      const leave = await (installGuard.current?.() ?? true);
+      if (!mounted.current || run !== generation.current) return;
+      if (!leave) {
+        setStatus({ key: "cancelled" });
+        return;
+      }
       // On success the launcher exits and the helper runs the installer.
       await command("install_launcher_update_and_exit", {
         errorText: t("settings:updates.helperFailed"),
@@ -210,6 +223,10 @@ export function LauncherUpdateProvider({ children, pollMs = 1000 }: { children?:
   const sourceChanged = useCallback(() => {
     if (!busy.current) clearResult();
   }, [clearResult]);
+
+  const guardInstall = useCallback((ask: (() => Promise<boolean>) | null) => {
+    installGuard.current = ask;
+  }, []);
 
   const dismissNotice = useCallback(() => {
     noticeDismissed.current = true;
@@ -284,8 +301,8 @@ export function LauncherUpdateProvider({ children, pollMs = 1000 }: { children?:
 
   const value = useMemo<LauncherUpdates>(() => ({
     result, status, progress, checking, installing, notice,
-    check: () => check(false), install, cancel, sourceChanged, dismissNotice,
-  }), [result, status, progress, checking, installing, notice, check, install, cancel, sourceChanged, dismissNotice]);
+    check: () => check(false), install, cancel, sourceChanged, dismissNotice, guardInstall,
+  }), [result, status, progress, checking, installing, notice, check, install, cancel, sourceChanged, dismissNotice, guardInstall]);
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }
 
@@ -301,13 +318,19 @@ function followedStatus(phase: UpdateState["download"]): UpdateStatus {
  * release dialog; one without an installer keeps a small toast that opens the
  * release page. Both wait while a launcher notice holds the single toast slot,
  * the intro runs, or a game is being prepared or runs. Closing the offer
- * dismisses it for the session.
+ * dismisses it for the session. It also asks about unsaved pages before an
+ * install closes the launcher: it sits inside the shell, next to the pages.
  */
 export function UpdateNoticeBridge() {
   const { t } = useTranslation();
   const { notice: launcherNotice, preparing, running } = useLauncher();
   const { stage: introStage } = useIntroStage();
-  const { notice, dismissNotice } = useLauncherUpdates();
+  const { notice, dismissNotice, guardInstall } = useLauncherUpdates();
+  const { requestLeave } = useLeaveGuardController();
+  useEffect(() => {
+    guardInstall(() => requestLeave("install"));
+    return () => guardInstall(null);
+  }, [guardInstall, requestLeave]);
   const { notify, dismiss } = useToast();
   const [dialog, setDialog] = useState<{ view: UpdateView; open: boolean } | null>(null);
   // HSR shows it only while no session runs (StartupUpdateNotice Visible()).

@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
-import { act, createElement, type ReactNode } from "react";
+import { act, createElement, Fragment, useState, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nextProvider } from "react-i18next";
 import { command, defaults, events, type Config } from "../../lib/launcher";
 import { LauncherError } from "../../lib/errors";
 import { createLauncherI18n } from "../../i18n";
+import { LeaveGuardProvider, useLeaveGuard } from "../../app/leaveGuard";
 import { ToastProvider } from "../../components/ui/ToastProvider";
 import { LauncherUpdateProvider, UpdateNoticeBridge, useLauncherUpdates, type LauncherUpdates, type UpdateState, type UpdateView } from "./LauncherUpdates";
 
@@ -52,7 +53,8 @@ async function render(children: ReactNode = null, pollMs = 5) {
   const i18n = createLauncherI18n("en-US", "en-US");
   await i18n.initPromise;
   await act(async () => root.render(createElement(I18nextProvider, { i18n },
-    createElement(ToastProvider, null, createElement(LauncherUpdateProvider, { pollMs }, createElement(Probe), children)))));
+    createElement(ToastProvider, null, createElement(LeaveGuardProvider, null,
+      createElement(LauncherUpdateProvider, { pollMs }, createElement(Probe), children))))));
 }
 
 const flush = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
@@ -180,6 +182,41 @@ describe("launcher update session state", () => {
     await flush();
     expect(dialog()?.open).toBe(true);
     expect(dialog()?.textContent).toContain("Installer verified. Preparing update…");
+  });
+
+  it("asks about unsaved work before the launcher closes for the install, and keeps the installer when the user stays", async () => {
+    const discard = vi.fn();
+    function Draft() {
+      const [dirty, setDirty] = useState(true);
+      useLeaveGuard(dirty, { save: () => {}, discard: () => { discard(); setDirty(false); } });
+      return null;
+    }
+    respond({
+      get_launcher_update_state: () => idleState,
+      check_launcher_update: () => newer,
+      download_launcher_update: () => ({ version: "0.7.0", fileName: "x", size: 1024 }),
+      install_launcher_update_and_exit: () => new Promise(() => {}),
+    });
+    await render(createElement(Fragment, null, createElement(UpdateNoticeBridge), createElement(Draft)));
+    await flush();
+    const guardButton = (label: string) => [...document.querySelectorAll<HTMLButtonElement>("dialog[open] button")]
+      .find((item) => item.textContent === label)!;
+
+    await act(async () => void latest.install());
+    await flush();
+    expect(calls("install_launcher_update_and_exit")).toHaveLength(0);
+    await act(async () => guardButton("Not now").click());
+    expect(calls("install_launcher_update_and_exit")).toHaveLength(0);
+    expect(discard).not.toHaveBeenCalled();
+    expect(latest.installing).toBe(false);
+    expect(latest.status).toEqual({ key: "cancelled" });
+
+    await act(async () => void latest.install());
+    await flush();
+    await act(async () => guardButton("Discard").click());
+    await flush();
+    expect(discard).toHaveBeenCalledTimes(1);
+    expect(calls("install_launcher_update_and_exit")).toHaveLength(1);
   });
 
   it("shows an install failure inside the dialog with a Retry action", async () => {

@@ -307,6 +307,7 @@ beforeEach(() => {
     cancel: vi.fn(),
     sourceChanged: vi.fn(),
     dismissNotice: vi.fn(),
+    guardInstall: vi.fn(),
   };
   commandMock.mockReset();
   commandMock.mockImplementation(async (name, args) => {

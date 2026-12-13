@@ -46,7 +46,10 @@
     "saveFailed": "無法儲存變更，你仍留在目前頁面。",
     "waitingForSave": "變更仍在儲存中，儲存完成後將離開此頁面。",
     "sectionDescription": "切換到其他分組前儲存變更，或捨棄這些變更。",
-    "sectionWaitingForSave": "變更仍在儲存中，儲存完成後將切換分組。"
+    "sectionWaitingForSave": "變更仍在儲存中，儲存完成後將切換分組。",
+    "installDescription": "安裝更新會關閉啟動器。先儲存變更，或放棄這些變更。",
+    "installStay": "暫不安裝",
+    "installWaitingForSave": "變更仍在儲存中，儲存完成後開始安裝更新。"
   },
   "a11y": {
     "dismissNotification": "關閉通知",

@@ -46,7 +46,10 @@
     "saveFailed": "No se pudieron guardar los cambios. Sigues en esta página.",
     "waitingForSave": "Tus cambios se siguen guardando. Saldrás de esta página cuando termine el guardado.",
     "sectionDescription": "Guarda los cambios antes de cambiar a otra sección o descártalos.",
-    "sectionWaitingForSave": "Tus cambios se siguen guardando. La sección cambiará cuando termine el guardado."
+    "sectionWaitingForSave": "Tus cambios se siguen guardando. La sección cambiará cuando termine el guardado.",
+    "installDescription": "Instalar la actualización cierra el lanzador. Guarda antes los cambios o descártalos.",
+    "installStay": "Ahora no",
+    "installWaitingForSave": "Los cambios aún se están guardando. La actualización se instalará cuando terminen."
   },
   "a11y": {
     "dismissNotification": "Descartar notificación",
