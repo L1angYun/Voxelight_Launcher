@@ -106,10 +106,12 @@
       "alreadyRetried": "This task was already retried. Use the newer task instead."
     }
   },
-  "summary": "{{active}} active, {{attention}} need attention",
+  "summary": "{{active}} active, {{count}} need attention",
+  "summary_one": "{{active}} active, {{count}} needs attention",
   "pauseAll": "Pause all",
   "attention": "Needs attention",
   "attentionCount": "{{count}} need attention",
+  "attentionCount_one": "{{count}} needs attention",
   "details": "Details",
   "queueError": "Couldn't read the download queue. Retry in a moment.",
   "totalSpeed": "Total speed {{rate}}/s",

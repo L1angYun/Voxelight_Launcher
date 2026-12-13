@@ -616,7 +616,7 @@ describe("download task center", () => {
       task({ id: "failed", status: "failed", stage: "failed" }),
     ];
     await render();
-    expect(container.querySelector(".vx-page-header__text p")?.textContent).toBe("2 active, 1 need attention");
+    expect(container.querySelector(".vx-page-header__text p")?.textContent).toBe("2 active, 1 needs attention");
     const pauseAll = button(container.querySelector(".vx-page-header__actions")!, "Pause all");
     expect(pauseAll.getAttribute("aria-busy")).toBeNull();
     await act(async () => pauseAll.click());

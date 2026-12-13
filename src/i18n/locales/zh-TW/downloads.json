@@ -106,7 +106,7 @@
       "alreadyRetried": "此任務已經重試過，請在新的任務上操作。"
     }
   },
-  "summary": "{{active}} 個進行中，{{attention}} 項需要處理",
+  "summary": "{{active}} 個進行中，{{count}} 項需要處理",
   "pauseAll": "全部暫停",
   "attention": "需要處理",
   "attentionCount": "{{count}} 項需要處理",

@@ -15,6 +15,7 @@ import { ExternalLink } from "../../components/ui/ExternalLink";
 import { useToast } from "../../components/ui/ToastProvider";
 import { useLeaveGuard, useSharedSave } from "../../app/leaveGuard";
 import { copyText } from "../../lib/clipboard";
+import { loaderDisplayName } from "../../lib/formatters";
 import { ICON } from "../../design/icons";
 import { formatDate } from "../../i18n/format";
 import { ImportServerDialog } from "./ImportServerDialog";
@@ -313,7 +314,7 @@ export function ManagedServerPanel({
                         <span>{importedLabel(current)}</span>{" "}
                         <span>{current.versionId}</span>
                       </>
-                    ) : <span>Vanilla {current.versionId}</span>}{" "}
+                    ) : <span>{loaderDisplayName("vanilla", t)} {current.versionId}</span>}{" "}
                     <span>Java {current.javaMajor ?? t("multiplayer:javaAuto")}</span>
                   </p>
                 </div>

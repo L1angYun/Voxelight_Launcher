@@ -75,7 +75,7 @@ export function DownloadsPage({ model, onNavigate, onFlightArrive }: {
   }, 0);
   const busy = loading || busyTaskId !== null || bulkBusy;
   const errorText = error ? downloadErrorText(error, t, t("downloads:queueError")) : "";
-  const summary = t("downloads:summary", { active: active.length, attention: attention.length });
+  const summary = t("downloads:summary", { active: active.length, count: attention.length });
 
   useEffect(() => {
     if (!revealTaskId) return;

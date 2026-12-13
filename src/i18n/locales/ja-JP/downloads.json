@@ -106,7 +106,7 @@
       "alreadyRetried": "このタスクはすでに再試行されています。新しいタスクを操作してください。"
     }
   },
-  "summary": "進行中 {{active}} 件、対応が必要 {{attention}} 件",
+  "summary": "進行中 {{active}} 件、対応が必要 {{count}} 件",
   "pauseAll": "すべて一時停止",
   "attention": "対応が必要",
   "attentionCount": "対応が必要 {{count}} 件",

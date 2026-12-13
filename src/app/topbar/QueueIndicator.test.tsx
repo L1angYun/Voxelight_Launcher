@@ -41,3 +41,19 @@ it("announces the end of a download while the queue was never opened", async () 
   expect(status.textContent).toContain("sodium.jar");
   expect(status.textContent).toContain("Failed");
 });
+
+it("announces every download that ended at once, and the same failure again after a retry", async () => {
+  await render([task({}), task({ id: "t2", target: "iris.jar" })]);
+  const status = container.querySelector('[role="status"]')!;
+  await render([task({ status: "completed" }), task({ id: "t2", target: "iris.jar", status: "failed" })]);
+  expect(status.textContent).toContain("sodium.jar");
+  expect(status.textContent).toContain("iris.jar");
+  // A retry is a new task with the same title. The live region only speaks when its content changes.
+  await render([task({ id: "t3", target: "iris.jar" })]);
+  await render([task({ id: "t3", target: "iris.jar", status: "failed" })]);
+  const spoken = status.firstElementChild;
+  await render([task({ id: "t4", target: "iris.jar" })]);
+  await render([task({ id: "t4", target: "iris.jar", status: "failed" })]);
+  expect(status.textContent).toContain("iris.jar");
+  expect(status.firstElementChild).not.toBe(spoken);
+});

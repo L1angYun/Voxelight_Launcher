@@ -107,7 +107,7 @@
       "alreadyRetried": "Esta tarea ya se reintentó. Usa la tarea más reciente."
     }
   },
-  "summary": "Activas: {{active}}; requieren atención: {{attention}}",
+  "summary": "Activas: {{active}}; requieren atención: {{count}}",
   "pauseAll": "Pausar todo",
   "attention": "Atención",
   "attentionCount": "{{count}} requieren atención",
