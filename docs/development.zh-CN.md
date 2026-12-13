@@ -107,9 +107,9 @@ Voxelight Launcher 遵循 [语义化版本 2.0.0（SemVer）](https://semver.org
 
 ## 发布
 
-1. 运行 `npm run version:set -- <版本>`（预发布如 `0.7.0-beta.1`，正式版如 `0.7.0`），整理 `CHANGELOG.md`，运行 `npm run version:check` 校验一致后构建安装程序。
+1. 运行 `npm run version:set -- <版本>`（预发布如 `0.7.0-beta.1`，正式版如 `0.7.0`），整理 `CHANGELOG.md`，运行 `npm run version:check` 校验一致后用 `scripts\build.ps1` 构建安装程序（只运行 `npm run desktop:build` 不会打包 Voxelight Setup，第 3 步会拒绝那个安装程序）。
 2. 签名（可选）：`scripts\build.ps1 -PrepareSigning`（只要可执行文件时加 `-NoBundle`）在新文件夹里重新构建，并写出签名回执。然后运行 `scripts\desktop.ps1 -Action sign -CertificateThumbprint <指纹> -SigningReceipt <回执>`，用当前用户证书存储里的证书签名（不用 PFX 文件和密码），通过 `timestamp.digicert.com` 加时间戳。它为独立的可执行文件和安装程序签名，安装程序里打包的那份可执行文件不签名。回执里的文件有变化就要重新构建。
-3. `node scripts/release-metadata.mjs --installer "<路径>\Voxelight Launcher_<版本>_x64-setup.exe" --out releases\<版本>-installer`（预发布构建加 `--prerelease`）把安装程序复制为 `VoxelightLauncher-<版本>-x64-setup.exe`，并据此写出 `update.json`。
+3. `node scripts/release-metadata.mjs --installer "<target>\release\bundle\nsis\VoxelightLauncher-<版本>-x64-setup.exe" --out releases\<版本>-installer`（预发布构建加 `--prerelease`）复制安装程序，并据此写出 `update.json`。
 4. 在同一个代码目录运行 `npm run source:package`。
 5. `node scripts/prepare-release-assets.mjs --version <版本> --installer releases\<版本>-installer\VoxelightLauncher-<版本>-x64-setup.exe --source releases\<版本>\VoxelightLauncher-<版本>-source.zip --out releases\<版本>-assets`（预发布构建加 `--prerelease`）。
 6. 把这四个文件上传到 `v<版本>` 的 GitHub 发布和 Gitee 发布（`-alpha`/`-beta`/`-rc` 勾选为预发布）：先传安装程序、源码包和 `SHA256SUMS.txt`，最后传 `update.json`。

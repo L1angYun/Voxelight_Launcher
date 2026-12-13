@@ -3,6 +3,13 @@ import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { fileURLToPath, URL } from "node:url";
 
+// The development server must not hand out local build settings (they can hold
+// keys) or build output. Vite's own list has to be repeated: this replaces it.
+const privateFiles = [
+  ".env", ".env.*", "*.{crt,pem,key,p12,pfx,cer,der}", ".npmrc", ".yarnrc.yml", "**/.git/**",
+  "**/.cargo/**", "**/src-tauri/target/**",
+];
+
 export default defineConfig(({ mode }) => {
   const srcAlias = fileURLToPath(new URL("./src", import.meta.url));
   if (mode === "setup") {
@@ -15,6 +22,7 @@ export default defineConfig(({ mode }) => {
       server: {
         port: 1421,
         strictPort: true,
+        fs: { deny: privateFiles },
         watch: {
           ignored: [
             "**/src-tauri/**",
@@ -40,6 +48,7 @@ export default defineConfig(({ mode }) => {
     server: {
       port: 1420,
       strictPort: true,
+      fs: { deny: privateFiles },
       // Rust and installer outputs contain HTML/DLLs. Watching them can restart
       // the UI during compilation and hit files locked by the Windows linker.
       watch: {
