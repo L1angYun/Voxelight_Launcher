@@ -1,0 +1,27 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
+@layer primitives {
+.vx-lumen-star {
+  display: block;
+  inline-size: 80px;
+  block-size: 80px;
+  /* The light stays inside the mark, off the sentence below it. */
+  background: radial-gradient(closest-side, var(--accent-soft), transparent);
+}
+.vx-lumen-star rect {
+  fill: color-mix(in oklab, var(--accent-ink) calc(100% - var(--vx-star-step) * 13%), transparent);
+  animation: vx-lumen-star-in var(--duration-slow) var(--ease-out) calc(var(--delay-stagger) * var(--vx-star-step)) backwards;
+}
+.vx-lumen-star rect[data-core] { fill: var(--text-primary); }
+@keyframes vx-lumen-star-in { from { opacity: 0; } }
+@media (max-height: 740px) {
+  .vx-lumen-star { inline-size: var(--glyph-lg); block-size: var(--glyph-lg); }
+}
+}
+
+@layer overrides {
+[data-high-contrast="true"] .vx-lumen-star { background: none; }
+@media (forced-colors: active) {
+  .vx-lumen-star { background: none; }
+  .vx-lumen-star rect { fill: CanvasText; }
+}
+}

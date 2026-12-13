@@ -154,11 +154,17 @@
   scrollbar-gutter: stable;
 }
 
+/* A new conversation starts in the middle of the well; the first message
+   takes over from the top. */
+.vx-assistant-transcript:has(> .vx-assistant-empty) { align-content: safe center; }
+
 .vx-assistant-empty {
   display: grid;
-  gap: var(--space-3);
-  color: var(--text-secondary);
-  font: var(--type-body);
+  justify-items: center;
+  gap: var(--space-4);
+  color: var(--text-primary);
+  font: var(--type-body-strong);
+  text-align: center;
 }
 
 .vx-assistant-empty p {
@@ -166,10 +172,22 @@
 }
 
 .vx-assistant-prompts {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
   gap: var(--space-2);
+  max-inline-size: 100%;
 }
+
+.vx-assistant-prompts .vx-button__label {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  min-width: 0;
+  text-align: start;
+}
+
+.vx-assistant-prompts svg { flex: none; color: var(--text-tertiary); }
 
 .vx-assistant-message {
   display: grid;

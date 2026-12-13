@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { AlertTriangle, Check, Lock, Send, Sparkles, Trash2, X } from "lucide-react";
+import { AlertTriangle, Check, ChevronRight, Lock, Send, Sparkles, Trash2, X } from "lucide-react";
 import { command } from "../../lib/launcher";
 import { composing } from "../../lib/composition";
 import { normalizeError, type LauncherError } from "../../lib/errors";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { Dialog } from "../../components/ui/Dialog";
+import { LumenStar } from "../../components/ui/LumenStar";
 import { Notice } from "../../components/ui/Notice";
 import { StatusMark } from "../../components/ui/StatusMark";
 import { StepTrajectory, type StepTrajectoryStatus } from "../../components/ui/StepTrajectory";
@@ -606,6 +607,7 @@ export function AssistantDialog({
           >
             {entries.length === 0 ? (
               <div className="vx-assistant-empty">
+                <LumenStar />
                 {newSession ? <p role="status">{t("shell:assistant.newSession")}</p> : null}
                 {status ? (
                   <p>
@@ -620,14 +622,14 @@ export function AssistantDialog({
                       <Button
                         key={prompt}
                         variant="secondary"
-                        size="sm"
                         disabled={busy}
                         onClick={() => {
                           setInput(prompt);
                           textareaRef.current?.focus();
                         }}
                       >
-                        {prompt}
+                        <span>{prompt}</span>
+                        <ChevronRight size={ICON.sm} aria-hidden="true" />
                       </Button>
                     ))}
                   </div>
