@@ -628,9 +628,56 @@ pub async fn choose_launcher_path(
     Ok(Some(canonical.iter().map(|path| crate::storage::display_profile_path(path)).collect()))
 }
 
+pub(crate) fn write_new_export(
+    path: &Path,
+    write: impl FnOnce(&mut fs::File) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    let pending = path.with_file_name(format!(".launcher-export-{}.part", uuid::Uuid::new_v4()));
+    let mut file = fs::OpenOptions::new().write(true).create_new(true).open(&pending)?;
+    let written = write(&mut file).and_then(|()| file.sync_all());
+    drop(file);
+    let result = written.and_then(|()| crate::instances::publish_archive_file(&pending, path));
+    if result.is_err() {
+        let _ = fs::remove_file(pending);
+    }
+    result
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failed_export_removes_partial_file_and_allows_retry_without_overwriting() {
+        use std::io::{Error, ErrorKind, Write};
+        let root = drop_fixture();
+        let path = root.path().join("report.txt");
+        let failure = write_new_export(&path, |file| {
+            file.write_all(b"partial")?;
+            Err(Error::other("fixture write failed"))
+        });
+        assert_eq!(failure.unwrap_err().kind(), ErrorKind::Other);
+        assert!(!path.exists());
+        assert_eq!(fs::read_dir(root.path()).unwrap().count(), 0);
+        write_new_export(&path, |file| file.write_all(b"complete")).unwrap();
+        let existing = write_new_export(&path, |file| file.write_all(b"replacement"));
+        assert_eq!(existing.unwrap_err().kind(), ErrorKind::AlreadyExists);
+        assert_eq!(fs::read(path).unwrap(), b"complete");
+    }
+
+    #[test]
+    fn export_preserves_a_destination_created_during_the_write() {
+        use std::io::{ErrorKind, Write};
+        let root = drop_fixture();
+        let path = root.path().join("preset.json");
+        let result = write_new_export(&path, |file| {
+            file.write_all(b"preset")?;
+            fs::File::create_new(&path)?.write_all(b"other")
+        });
+        assert_eq!(result.unwrap_err().kind(), ErrorKind::AlreadyExists);
+        assert_eq!(fs::read(path).unwrap(), b"other");
+        assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1);
+    }
 
     #[test]
     fn v2_server_jar_and_folder_grants_take_only_their_kind_and_peeking_keeps_them() {

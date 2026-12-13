@@ -38,7 +38,13 @@ pub const CLIENT_MISSING: &str = "请先在设置中填写你自己合法注册�
 pub const CLIENT_REJECTED: &str =
     "Microsoft 应用配置被拒绝，请开启公共客户端流并支持个人 Microsoft 账号，再重试登录。";
 pub const APP_NOT_APPROVED: &str = "Microsoft 账号已登录成功，但此应用尚未通过 Mojang 的 Minecraft API 审核。请完成应用审核或使用已获准的 Client ID。";
-pub const MC_RATE_LIMITED: &str = "Minecraft 认证请求过于频繁，请稍后重试。";
+pub const AUTH_RATE_LIMITED: &str = "认证请求过于频繁，请稍后重试。";
+pub const GAME_NOT_OWNED: &str = "此账号没有可验证的 Minecraft Java 所有权，请检查购买记录或有效的 Game Pass 权限";
+pub const GRANT_EXPIRED: &str = "登录授权已失效或需要重新确认，请重新登录";
+pub const XBOX_PROFILE_MISSING: &str = "此 Microsoft 账号尚未建立 Xbox 档案，请先访问 Xbox 官网完成创建";
+pub const XBOX_REGION_UNSUPPORTED: &str = "该地区的 Xbox Live 服务不可用";
+pub const XBOX_AGE_CHECK: &str = "Xbox 要求完成年龄或成人身份验证，请到 Xbox 官网处理";
+pub const XBOX_FAMILY_REQUIRED: &str = "此儿童账号需要加入 Microsoft 家庭并获得监护人许可";
 pub const MC_EXCHANGE_FAILED: &str =
     "Minecraft 令牌交换失败，请检查应用的 Minecraft 服务准入与账号权限";
 pub const XBOX_FAILED: &str =
@@ -134,6 +140,10 @@ impl AuthTransport for HttpTransport {
                 }
             })?;
             let status = response.status().as_u16();
+            // A throttled provider may send HTML instead of JSON.
+            if status == 429 {
+                return Err(AUTH_RATE_LIMITED.into());
+            }
             // Do not follow redirects: a password, refresh token or bearer token must never be forwarded to another origin.
             if (300..400).contains(&status) {
                 return Err(
@@ -621,10 +631,7 @@ impl AuthService {
             })
         });
         if !owned {
-            return Err(
-                "此账号没有可验证的 Minecraft Java 所有权，请检查购买记录或有效的 Game Pass 权限"
-                    .into(),
-            );
+            return Err(GAME_NOT_OWNED.into());
         }
         let profile = self.minecraft_profile(&access_token).await?;
         let record = CredentialRecord {
@@ -940,39 +947,31 @@ impl AuthService {
 
     #[cfg(test)]
     pub async fn refresh_account(&self, account_id: &str) -> Result<AuthenticatedAccount, String> {
-        self.refresh_account_with_generation(account_id, None).await
+        self.refresh_account_with_generation(account_id, None, |_: &AuthenticatedAccount| Ok(())).await
     }
 
     pub(crate) async fn refresh_account_with_generation(
         &self,
         account_id: &str,
         generation: Option<&AccountGeneration>,
+        commit: impl LoginCommit,
     ) -> Result<AuthenticatedAccount, String> {
         let _guard = self.refresh_lock.lock().await;
         let (record, generation) = self.record_snapshot(account_id, generation)?;
-        let record = self.refresh_record(record, &generation).await?;
-        let profile = if record.account_type == "authlib" {
-            self.authlib_profile(&record)
-                .await
-                .unwrap_or_else(|_| PlayerProfile {
-                    id: record.uuid.clone(),
-                    name: record.username.clone(),
-                    ..Default::default()
-                })
-        } else {
-            self.profile_for(&record).await?
-        };
-        self.update_current_account(account_id, &generation, || {
-            Ok(account_dto(&record, &profile))
-        })
+        let (_, account) = self.refresh_record(record, &generation, commit).await?;
+        Ok(account)
     }
 
-    pub async fn game_credentials(&self, account_id: &str) -> Result<GameCredentials, String> {
+    pub(crate) async fn game_credentials(
+        &self,
+        account_id: &str,
+        commit: impl LoginCommit,
+    ) -> Result<GameCredentials, String> {
         let _guard = self.refresh_lock.lock().await;
         let (mut record, generation) = self.record_snapshot(account_id, None)?;
         if record.account_type == "microsoft" {
             if record.expires_at.unwrap_or(0) <= chrono::Utc::now().timestamp() + 120 {
-                record = self.refresh_record(record, &generation).await?;
+                record = self.refresh_record(record, &generation, commit).await?.0;
             } else {
                 // A still-dated token can have been revoked. Confirm with the official profile endpoint before launch.
                 let response = self
@@ -984,7 +983,7 @@ impl AuthService {
                     ))
                     .await?;
                 if response.status == 401 || response.status == 403 {
-                    record = self.refresh_record(record, &generation).await?;
+                    record = self.refresh_record(record, &generation, commit).await?.0;
                 } else if response.status != 200 {
                     return Err("无法验证账号会话，请检查网络或重新登录".into());
                 } else {
@@ -1011,7 +1010,7 @@ impl AuthService {
                 ))
                 .await?;
             if response.status == 401 || response.status == 403 {
-                record = self.refresh_record(record, &generation).await?;
+                record = self.refresh_record(record, &generation, commit).await?.0;
             } else if response.status != 200 && response.status != 204 {
                 return Err("无法验证第三方会话，请检查网络后重新登录".into());
             }
@@ -1048,8 +1047,9 @@ impl AuthService {
         &self,
         record: CredentialRecord,
         generation: &AccountGeneration,
-    ) -> Result<CredentialRecord, String> {
-        let mut next = if record.account_type == "microsoft" {
+        commit: impl LoginCommit,
+    ) -> Result<(CredentialRecord, AuthenticatedAccount), String> {
+        let (mut next, profile) = if record.account_type == "microsoft" {
             let client_id = record
                 .microsoft_client_id
                 .as_deref()
@@ -1073,13 +1073,10 @@ impl AuthService {
             if response.status != 200 {
                 return Err(oauth_error(&response.body));
             }
-            let (next, _) = self
-                .exchange_microsoft(
-                    client_id,
-                    parse_microsoft_token(&response.body, Some(old_refresh))?,
-                )
-                .await?;
-            next
+            self.exchange_microsoft(
+                client_id,
+                parse_microsoft_token(&response.body, Some(old_refresh))?,
+            ).await?
         } else if record.account_type == "authlib" {
             let server = record.authlib_server.as_deref().ok_or("认证服务缺失")?;
             let client_token = record
@@ -1098,7 +1095,12 @@ impl AuthService {
             let mut next = record.clone();
             next.access_token = string_field(&response.body, "accessToken")?;
             next.username = selected.name;
-            next
+            let profile = self.authlib_profile(&next).await.unwrap_or_else(|_| PlayerProfile {
+                id: next.uuid.clone(),
+                name: next.username.clone(),
+                ..Default::default()
+            });
+            (next, profile)
         } else {
             return Err("此账号不支持刷新".into());
         };
@@ -1106,21 +1108,26 @@ impl AuthService {
             return Err("刷新后的账号身份与原账号不一致，已拒绝替换".into());
         }
         next.account_id = record.account_id;
-        // A concurrent logout/new login must not be undone by this earlier network refresh.
-        let id = next.account_id.clone();
-        self.update_current_account(&id, generation, move || {
-            self.save_record_unlocked(&next)?;
-            Ok(next)
-        })
+        let mut guard = self.current_account_guard(&next.account_id, generation)?;
+        let account = self.save_account(&mut guard, &next, &profile, commit)?;
+        Ok((next, account))
     }
 
-    pub async fn get_profile(&self, account_id: &str) -> Result<PlayerProfile, String> {
-        self.game_credentials(account_id).await?;
+    pub(crate) async fn get_profile(
+        &self,
+        account_id: &str,
+        commit: impl LoginCommit,
+    ) -> Result<PlayerProfile, String> {
+        self.game_credentials(account_id, commit).await?;
         self.profile_for(&self.load_record(account_id)?).await
     }
     /// Safe metadata refresh after an appearance change; avoids an unnecessary forced OAuth refresh.
-    pub async fn account_info(&self, account_id: &str) -> Result<AuthenticatedAccount, String> {
-        let profile = self.get_profile(account_id).await?;
+    pub(crate) async fn account_info(
+        &self,
+        account_id: &str,
+        commit: impl LoginCommit,
+    ) -> Result<AuthenticatedAccount, String> {
+        let profile = self.get_profile(account_id, commit).await?;
         Ok(account_dto(&self.load_record(account_id)?, &profile))
     }
     async fn profile_for(&self, record: &CredentialRecord) -> Result<PlayerProfile, String> {
@@ -1153,14 +1160,15 @@ impl AuthService {
         parse_texture_profile(&response.body, &record.uuid, &record.username)
     }
 
-    pub async fn upload_skin(
+    pub(crate) async fn upload_skin(
         &self,
         account_id: &str,
         png: &[u8],
         model: &str,
+        commit: impl LoginCommit,
     ) -> Result<PlayerProfile, String> {
         validate_skin_png(png, model)?;
-        let credentials = self.game_credentials(account_id).await?;
+        let credentials = self.game_credentials(account_id, commit).await?;
         if credentials.account_type != "microsoft" {
             return Err(
                 "此上传入口只适用于 Microsoft 正版账号；第三方皮肤请到对应认证服务管理".into(),
@@ -1184,19 +1192,25 @@ impl AuthService {
         }
         self.profile_for(&self.load_record(account_id)?).await
     }
-    pub async fn reset_skin(&self, account_id: &str) -> Result<PlayerProfile, String> {
+    pub(crate) async fn reset_skin(
+        &self,
+        account_id: &str,
+        commit: impl LoginCommit,
+    ) -> Result<PlayerProfile, String> {
         self.change_profile(
             account_id,
             "DELETE",
             "/minecraft/profile/skins/active",
             None,
+            commit,
         )
         .await
     }
-    pub async fn select_cape(
+    pub(crate) async fn select_cape(
         &self,
         account_id: &str,
         cape_id: Option<&str>,
+        commit: impl LoginCommit,
     ) -> Result<PlayerProfile, String> {
         let path = "/minecraft/profile/capes/active";
         let value = if let Some(id) = cape_id {
@@ -1210,6 +1224,7 @@ impl AuthService {
             if value.is_some() { "PUT" } else { "DELETE" },
             path,
             value,
+            commit,
         )
         .await
     }
@@ -1219,8 +1234,9 @@ impl AuthService {
         method: &'static str,
         path: &str,
         body: Option<Value>,
+        commit: impl LoginCommit,
     ) -> Result<PlayerProfile, String> {
-        let credentials = self.game_credentials(account_id).await?;
+        let credentials = self.game_credentials(account_id, commit).await?;
         if credentials.account_type != "microsoft" {
             return Err("此操作只适用于 Microsoft 正版账号".into());
         }
@@ -1404,6 +1420,15 @@ impl AuthService {
         generation: &AccountGeneration,
         update: impl FnOnce() -> Result<T, String>,
     ) -> Result<T, String> {
+        let _guard = self.current_account_guard(id, generation)?;
+        update()
+    }
+
+    fn current_account_guard(
+        &self,
+        id: &str,
+        generation: &AccountGeneration,
+    ) -> Result<std::sync::MutexGuard<'_, CredentialState>, String> {
         let guard = self
             .secret_mutation_lock
             .lock()
@@ -1411,7 +1436,7 @@ impl AuthService {
         if guard.pending_removals.contains(id) || !guard.has_generation(id, generation) {
             return Err(crate::errors::ACCOUNT_SESSION_CHANGED.into());
         }
-        update()
+        Ok(guard)
     }
 
     fn commit_login(
@@ -1421,8 +1446,6 @@ impl AuthService {
         profile: &PlayerProfile,
         commit: impl LoginCommit,
     ) -> Result<AuthenticatedAccount, String> {
-        let account = account_dto(record, profile);
-        let key = format!("account:{}", record.account_id);
         let mut guard = self
             .secret_mutation_lock
             .lock()
@@ -1430,6 +1453,23 @@ impl AuthService {
         if !guard.allows(ticket) {
             return Err(LOGIN_CANCELLED.into());
         }
+        let account = self.save_account(&mut guard, record, profile, commit)?;
+        guard.pending_removals.remove(&record.account_id);
+        guard
+            .generations
+            .insert(record.account_id.clone(), AccountGeneration(Arc::new(())));
+        Ok(account)
+    }
+
+    fn save_account(
+        &self,
+        guard: &mut CredentialState,
+        record: &CredentialRecord,
+        profile: &PlayerProfile,
+        commit: impl LoginCommit,
+    ) -> Result<AuthenticatedAccount, String> {
+        let account = account_dto(record, profile);
+        let key = format!("account:{}", record.account_id);
         // The stored form, never decrypted here: a record that this Windows
         // user cannot read is exactly what signing in again has to replace.
         let previous = self.secrets.stored(&key)?;
@@ -1437,8 +1477,7 @@ impl AuthService {
             commit.reserve(&record.account_id)?;
         }
         self.save_record_unlocked(record)?;
-        // Both changes are serialized under one lock. A failed state write
-        // restores prior credentials (re-login) or deletes our new entry.
+        // A failed state write restores the prior credentials under the same lock.
         if let Err(error) = commit.commit(&account) {
             let restored = if let Some(previous) = previous {
                 self.secrets.restore(&key, &previous)
@@ -1452,10 +1491,6 @@ impl AuthService {
             }
             return Err(error);
         }
-        guard.pending_removals.remove(&record.account_id);
-        guard
-            .generations
-            .insert(record.account_id.clone(), AccountGeneration(Arc::new(())));
         Ok(account)
     }
 
@@ -1569,9 +1604,7 @@ fn oauth_error(value: &Value) -> String {
     match value["error"].as_str().unwrap_or("") {
         "authorization_declined" | "access_denied" => "用户拒绝了授权，登录已结束".into(),
         "expired_token" | "bad_verification_code" => "设备代码已过期或无效，请重新开始登录".into(),
-        "invalid_grant" | "interaction_required" => {
-            "登录授权已失效或需要重新确认，请重新登录".into()
-        }
+        "invalid_grant" | "interaction_required" => GRANT_EXPIRED.into(),
         "invalid_client" | "unauthorized_client" | "invalid_scope" => CLIENT_REJECTED.into(),
         _ => "Microsoft 授权失败，请检查应用配置与网络后重试".into(),
     }
@@ -1584,28 +1617,24 @@ fn minecraft_login_error(status: u16, body: &Value) -> String {
     {
         APP_NOT_APPROVED.into()
     } else if status == 429 {
-        MC_RATE_LIMITED.into()
+        AUTH_RATE_LIMITED.into()
     } else {
         MC_EXCHANGE_FAILED.into()
     }
 }
 fn xsts_error(value: &Value) -> String {
     match value["XErr"].as_u64() {
-        Some(2148916233) => {
-            "此 Microsoft 账号尚未建立 Xbox 档案，请先访问 Xbox 官网完成创建".into()
-        }
-        Some(2148916235) => "该地区的 Xbox Live 服务不可用".into(),
-        Some(2148916236 | 2148916237) => {
-            "Xbox 要求完成年龄或成人身份验证，请到 Xbox 官网处理".into()
-        }
-        Some(2148916238) => "此儿童账号需要加入 Microsoft 家庭并获得监护人许可".into(),
+        Some(2148916233) => XBOX_PROFILE_MISSING.into(),
+        Some(2148916235) => XBOX_REGION_UNSUPPORTED.into(),
+        Some(2148916236 | 2148916237) => XBOX_AGE_CHECK.into(),
+        Some(2148916238) => XBOX_FAMILY_REQUIRED.into(),
         _ => XBOX_FAILED.into(),
     }
 }
 fn authlib_error(status: u16) -> String {
     match status {
         401 | 403 => "第三方认证失败，用户名、密码或会话可能无效，请重新登录".into(),
-        429 => "第三方服务请求过于频繁，请稍后重试".into(),
+        429 => AUTH_RATE_LIMITED.into(),
         _ => format!("第三方认证服务请求失败（HTTP {status}），请检查 API 根地址或稍后重试"),
     }
 }
@@ -2045,8 +2074,7 @@ mod tests {
                     .unwrap()
                     .upgrade()
                     .unwrap();
-                // refresh_record already saved new credentials; force logout during
-                // the *final* profile fetch before the Tauri command calls remember.
+                // Log out during the final profile fetch, before the guarded save.
                 assert!(auth.load_record(&final_id).is_ok());
                 crate::commands::remove_account_inner(&final_state, &auth, final_id.clone())
                     .unwrap();
@@ -2058,7 +2086,7 @@ mod tests {
                 })
             });
             let mut steps = vec![token];
-            steps.extend(exchange_steps());
+            steps.extend(exchange_steps().into_iter().take(4));
             steps.push(delayed_profile);
             let transport = MockTransport::new(steps);
             let auth = Arc::new(AuthService::with_backends(
@@ -2142,7 +2170,7 @@ mod tests {
                 })
             });
             let mut steps = vec![token];
-            steps.extend(exchange_steps());
+            steps.extend(exchange_steps().into_iter().take(4));
             steps.push(delayed_profile);
             let transport = MockTransport::new(steps);
             let auth = Arc::new(AuthService::with_backends(
@@ -2368,7 +2396,7 @@ mod tests {
                 preset_path.to_string_lossy().into_owned(),
             )
             .unwrap();
-            for file in [data_dir.join("state.json"), preset_path] {
+            for file in [data_dir.join("state.json"), preset_path.clone()] {
                 let bytes = std::fs::read(&file).unwrap();
                 let contents = String::from_utf8(bytes).unwrap();
                 assert!(
@@ -2376,13 +2404,15 @@ mod tests {
                     "built-in ID reached a config file"
                 );
                 let saved: Value = serde_json::from_str(&contents).unwrap();
-                assert_eq!(saved["config"]["microsoftClientId"], "");
                 assert_eq!(saved["config"]["maxMemoryMb"], 8192);
                 assert_eq!(saved["config"]["language"], "en-US");
-                assert_eq!(
-                    saved["config"]["gameDirectory"],
-                    game_dir.to_string_lossy().as_ref()
-                );
+                if file == preset_path {
+                    assert!(saved["config"].get("microsoftClientId").is_none());
+                    assert!(saved["config"].get("gameDirectory").is_none());
+                } else {
+                    assert_eq!(saved["config"]["microsoftClientId"], "");
+                    assert_eq!(saved["config"]["gameDirectory"], game_dir.to_string_lossy().as_ref());
+                }
             }
             drop(state);
             std::fs::remove_dir_all(root).unwrap();
@@ -2803,6 +2833,111 @@ mod tests {
     }
 
     #[test]
+    fn automatic_renewal_updates_the_saved_account_only_on_success() {
+        run(async {
+            let mut steps = vec![reply(TOKEN_URL, 400, json!({"error":"invalid_grant"})), token_step()];
+            let mut profile = profile_body();
+            profile["name"] = json!("Aurora");
+            steps.extend(exchange_steps().into_iter().take(4));
+            steps.push(reply(&format!("{MC_API}/minecraft/profile"), 200, profile.clone()));
+            steps.push(reply(&format!("{MC_API}/minecraft/profile"), 200, profile));
+            let (auth, transport, _) = service(steps);
+            let state = account_transaction_state();
+            let record = ms_record();
+            let id = &record.account_id;
+            auth.save_record(&record).unwrap();
+            crate::auth_commands::remember(&state, &account_dto(&record, &PlayerProfile::default())).unwrap();
+            let path = state.data_dir.join("state.json");
+            let before = std::fs::read(&path).unwrap();
+            let save = crate::auth_commands::SaveRefresh(&state, None);
+            assert!(auth.game_credentials(id, save).await.is_err());
+            assert!(std::fs::read(&path).unwrap() == before);
+            auth.get_profile(id, save).await.unwrap();
+            transport.done();
+            let saved: crate::models::Persisted = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+            let current = state.snapshot().unwrap();
+            cleanup_account_transaction_state(state);
+            for account in [&saved.accounts[0], &current.accounts[0]] {
+                assert_eq!(account.expires_at, auth.load_record(id).unwrap().expires_at);
+                assert_eq!(account.username, "Aurora");
+                assert_eq!(account.skin_model.as_deref(), Some("slim"));
+                assert_eq!(account.skin_url.as_deref(), Some("https://textures.minecraft.net/texture/test"));
+                assert!(account.is_selected);
+            }
+        });
+    }
+
+    #[test]
+    fn renewal_for_launch_and_skin_changes_commits_before_the_next_action() {
+        run(async {
+            for skin in [false, true] {
+                let mut steps = vec![token_step()];
+                steps.extend(exchange_steps());
+                if skin {
+                    steps.push(reply(&format!("{MC_API}/minecraft/profile/skins/active"), 403, Value::Null));
+                }
+                let (auth, transport, _) = service(steps);
+                let state = account_transaction_state();
+                let mut record = ms_record();
+                record.username = "Aurora".into();
+                auth.save_record(&record).unwrap();
+                crate::auth_commands::remember(&state, &account_dto(&record, &PlayerProfile::default())).unwrap();
+                let save = crate::auth_commands::SaveRefresh(&state, None);
+                if skin {
+                    // The skin request can fail after the session was renewed.
+                    assert!(auth.reset_skin(&record.account_id, save).await.is_err());
+                } else {
+                    let game = auth.game_credentials(&record.account_id, save).await.unwrap();
+                    auth.start_signed_in(&record.account_id, &game, || Ok(())).unwrap();
+                }
+                transport.done();
+                let renewed = auth.load_record(&record.account_id).unwrap();
+                let saved = state.snapshot().unwrap();
+                cleanup_account_transaction_state(state);
+                assert_ne!(renewed.expires_at, record.expires_at);
+                assert_eq!(saved.accounts[0].expires_at, renewed.expires_at);
+                assert_eq!(saved.accounts[0].username, renewed.username);
+                assert_eq!(saved.accounts[0].skin_model.as_deref(), Some("slim"));
+            }
+        });
+    }
+
+    #[test]
+    fn a_failed_renewal_commit_restores_the_previous_credentials() {
+        run(async {
+            let mut steps = vec![token_step()];
+            steps.extend(exchange_steps());
+            let (auth, transport, _) = service(steps);
+            let state = account_transaction_state();
+            let record = ms_record();
+            auth.save_record(&record).unwrap();
+            let save = crate::auth_commands::SaveRefresh(&state, None);
+            let error = auth.game_credentials(&record.account_id, save).await.err().unwrap();
+            transport.done();
+            assert_eq!(error, crate::errors::ACCOUNT_SESSION_CHANGED);
+            assert!(state.snapshot().unwrap().accounts.is_empty());
+            assert_eq!(auth.load_record(&record.account_id).unwrap().expires_at, record.expires_at);
+            cleanup_account_transaction_state(state);
+        });
+    }
+
+    #[test]
+    fn provider_failures_have_distinct_auth_codes() {
+        for (detail, code) in [
+            (authlib_error(429), "auth.rateLimited"),
+            (oauth_error(&json!({"error":"invalid_grant"})), "auth.grantExpired"),
+            (oauth_error(&json!({"error":"interaction_required"})), "auth.grantExpired"),
+            (xsts_error(&json!({"XErr":2148916233u64})), "auth.xboxProfileMissing"),
+            (xsts_error(&json!({"XErr":2148916235u64})), "auth.xboxRegionUnsupported"),
+            (xsts_error(&json!({"XErr":2148916236u64})), "auth.xboxAgeCheck"),
+            (xsts_error(&json!({"XErr":2148916237u64})), "auth.xboxAgeCheck"),
+            (xsts_error(&json!({"XErr":2148916238u64})), "auth.xboxFamilyRequired"),
+        ] {
+            assert_eq!(crate::errors::expected(detail).code, code);
+        }
+    }
+
+    #[test]
     fn no_ownership_never_saves_an_authenticated_account() {
         run(async {
             let mut steps = vec![device_step(), token_step()];
@@ -2820,12 +2955,13 @@ mod tests {
                 .await
                 .unwrap();
             due(&service, &login.session_id);
-            assert!(service
+            let error = service
                 .poll_microsoft(&login.session_id)
                 .await
                 .err()
-                .unwrap()
-                .contains("所有权"));
+                .unwrap();
+            assert!(error.contains("所有权"));
+            assert_eq!(crate::errors::expected(error).code, "auth.gameNotOwned");
             assert!(secrets.entries.lock().unwrap().is_empty());
             transport.done();
         });
@@ -2852,7 +2988,7 @@ mod tests {
             let original = ms_record();
             service.save_record(&original).unwrap();
             let game = service
-                .game_credentials(&original.account_id)
+                .game_credentials(&original.account_id, |_: &AuthenticatedAccount| Ok(()))
                 .await
                 .unwrap();
             assert_eq!(game.access_token, "test-minecraft-token");
@@ -2879,7 +3015,7 @@ mod tests {
             record.expires_at = Some(chrono::Utc::now().timestamp() + 3600);
             service.save_record(&record).unwrap();
             assert!(service
-                .game_credentials(&record.account_id)
+                .game_credentials(&record.account_id, |_: &AuthenticatedAccount| Ok(()))
                 .await
                 .err()
                 .unwrap()
@@ -2975,7 +3111,7 @@ mod tests {
             *owner.lock().unwrap() = Some(Arc::downgrade(&service));
             service.save_record(&original).unwrap();
             assert!(service
-                .game_credentials(&original.account_id)
+                .game_credentials(&original.account_id, |_: &AuthenticatedAccount| Ok(()))
                 .await
                 .is_err());
             assert!(secrets.entries.lock().unwrap().is_empty());
@@ -3154,7 +3290,7 @@ mod tests {
         let id = record.account_id.clone();
         let (auth, _, _) = service(vec![Box::new(|_| Ok(AuthResponse { status: 204, body: Value::Null }))]);
         auth.save_record(&record).unwrap();
-        let credentials = run(auth.game_credentials(&id)).unwrap();
+        let credentials = run(auth.game_credentials(&id, |_: &AuthenticatedAccount| Ok(()))).unwrap();
         assert_eq!(auth.start_signed_in(&id, &credentials, || Ok("started")).unwrap(), "started");
         auth.remove_account_transaction(&id, || Ok(()), || Ok(())).unwrap();
         let started = auth.start_signed_in(&id, &credentials, || -> Result<(), String> {
@@ -3279,10 +3415,14 @@ mod tests {
                     body: json!({"accessToken":"new-authlib-token","clientToken":"test-client-token","selectedProfile":{"id":PROFILE_ID,"name":"TestPlayer"}}),
                 })
             });
-            let (service, transport, _) = service(vec![validate, refresh]);
+            let textures = reply(
+                &format!("https://auth.example.invalid/api/sessionserver/session/minecraft/profile/{PROFILE_ID}"),
+                503, Value::Null,
+            );
+            let (service, transport, _) = service(vec![validate, refresh, textures]);
             let record = auth_record();
             service.save_record(&record).unwrap();
-            let game = service.game_credentials(&record.account_id).await.unwrap();
+            let game = service.game_credentials(&record.account_id, |_: &AuthenticatedAccount| Ok(())).await.unwrap();
             assert_eq!(game.access_token, "new-authlib-token");
             assert_eq!(
                 game.authlib_server.as_deref(),

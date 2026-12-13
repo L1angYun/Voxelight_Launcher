@@ -160,6 +160,16 @@ afterEach(async () => {
 });
 
 describe("launcher controller", () => {
+  it("reloads the active and listed account after automatic renewal", async () => {
+    bootstrap.accounts[0].expiresAt = 1;
+    await render();
+    const renewed = { ...bootstrap.accounts[0], username: "Aurora", expiresAt: 4102444800, skinModel: "slim" };
+    bootstrap = { ...bootstrap, accounts: [renewed] };
+    await act(async () => listeners.get("launcher://accounts-changed")?.(null));
+    expect(current.activeAccount).toEqual(renewed);
+    expect(current.data.accounts).toEqual([renewed]);
+  });
+
   it("ignores the cancelled initial failure after StrictMode's active bootstrap succeeds", async () => {
     const normal = commandMock.getMockImplementation()!;
     let reject!: (reason: Error) => void;

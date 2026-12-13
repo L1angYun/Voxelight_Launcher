@@ -129,6 +129,7 @@
     "keyConfiguredPlaceholder": "暗号化キーを保存済み（空欄で現状維持）",
     "saveKey": "キーを保存",
     "configured": "設定済み",
+    "keyUnreadable": "保存済みのキーを読み取れません。消去するか、新しいキーを入力してください。",
     "clearKey": "保存済みキーを消去"
   },
   "preset": {

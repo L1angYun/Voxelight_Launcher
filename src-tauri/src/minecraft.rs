@@ -4521,7 +4521,7 @@ async fn launch_prepared(
         let auth = app
             .try_state::<Arc<crate::auth::AuthService>>()
             .ok_or("认证服务未初始化")?;
-        Some(auth.game_credentials(&account.id).await?)
+        Some(auth.game_credentials(&account.id, crate::auth_commands::SaveRefresh(&state, Some(&app))).await?)
     } else {
         None
     };

@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { parse, type Rule } from "postcss";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nextProvider } from "react-i18next";
-import { defaults, type Config } from "../lib/launcher";
+import { command, defaults, type Config } from "../lib/launcher";
 import type { LauncherContextValue } from "./controller/types";
 import { createLauncherI18n, type LauncherI18n } from "../i18n";
 import { publishIntroStage } from "../components/world/introStage";
@@ -33,6 +33,10 @@ const state = vi.hoisted(() => ({
   motionTier: { tier: "none" as "full" | "fade" | "none", sceneStatic: true },
 }));
 vi.mock("./controller/LauncherProvider", () => ({ useLauncher: () => state.launcher }));
+vi.mock("../lib/launcher", async importOriginal => ({
+  ...await importOriginal<typeof import("../lib/launcher")>(),
+  command: vi.fn(),
+}));
 vi.mock("./AppearanceProvider", () => ({
   useAppearance: () => state.appearance,
 }));
@@ -542,6 +546,24 @@ describe("FirstRunTour", () => {
     expect(back.disabled).toBe(true);
     expect(tour()?.textContent).toContain("Step 1 of 5");
     expect(document.activeElement).toBe(tourButton("Next"));
+  });
+
+  it("distinguishes a duplicate offline player from a malformed name", async () => {
+    installLauncher();
+    await render(createElement(FirstRunTour));
+    await click(tourButton("Next"));
+    const input = tour()!.querySelector("input")!;
+    const submit = async (name: string) => {
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, name);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await click(tourButton("Add player"));
+      return tour()!.querySelector('[role="alert"]')?.textContent;
+    };
+    expect(await submit("!")).toContain("Enter 3–16");
+    vi.mocked(command).mockRejectedValueOnce({ code: "auth.offlineAccountExists" });
+    expect(await submit("Aurora")).toContain("This offline account already exists. Choose it from the account list.");
   });
 
   it("announces the newly selected step through a polite live region", async () => {

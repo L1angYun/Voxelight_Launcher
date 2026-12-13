@@ -26,9 +26,13 @@ const kinds: Record<string, typeof Download> = {
 };
 
 function taskInstance(task: DownloadTask, instances: Instance[]) {
+  if (task.kind === "clone") {
+    if (!task.resultInstanceId || task.resultInstanceId === task.target) return undefined;
+    return instances.find(instance => instance.id === task.resultInstanceId);
+  }
   const exact = instances.find(instance => task.target === instance.id || task.target === instance.gameDirectory);
   if (exact) return exact;
-  if (!["launch", "install", "loader", "instance-create", "modpack", "modpack-update", "clone", "launcher-import"].includes(task.kind)) return undefined;
+  if (!["launch", "install", "loader", "instance-create", "modpack", "modpack-update", "launcher-import"].includes(task.kind)) return undefined;
   const matches = instances.filter(instance => task.target === instance.versionId
     || task.target === instance.name || task.displayTarget === instance.name);
   return matches.length === 1 ? matches[0] : undefined;

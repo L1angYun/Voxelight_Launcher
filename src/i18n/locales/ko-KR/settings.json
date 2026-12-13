@@ -129,6 +129,7 @@
     "keyConfiguredPlaceholder": "암호화된 키 저장됨(유지하려면 비워 두세요)",
     "saveKey": "키 저장",
     "configured": "설정됨",
+    "keyUnreadable": "저장된 키를 읽을 수 없습니다. 키를 지우거나 새 키를 입력하세요.",
     "clearKey": "저장된 키 지우기"
   },
   "preset": {

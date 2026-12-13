@@ -32,6 +32,7 @@ pub struct AssistantStatus {
     /// Whether the saved key belongs to the saved API address.
     pub api_key_configured: bool,
     pub api_key_unconfirmed: bool,
+    pub api_key_unreadable: bool,
     /// The origin the saved key belongs to, and is only ever sent to.
     pub api_key_endpoint: Option<String>,
     pub provider: String,
@@ -166,10 +167,11 @@ pub(crate) fn validate_config(config: &Config) -> Result<(), String> {
 
 fn build_status(state: &LauncherState, mcp: &McpService) -> Result<AssistantStatus, String> {
     let config = state.snapshot()?.config;
-    let (api_key_endpoint, api_key_unconfirmed) = match load_saved_key(&state.data_dir)? {
-        KeyState::Bound(saved) => (Some(saved.endpoint), false),
-        KeyState::Unconfirmed(_) => (None, true),
-        KeyState::Missing => (None, false),
+    let (api_key_endpoint, api_key_unconfirmed, api_key_unreadable) = match load_saved_key(&state.data_dir) {
+        Ok(KeyState::Bound(saved)) => (Some(saved.endpoint), false, false),
+        Ok(KeyState::Unconfirmed(_)) => (None, true, false),
+        Ok(KeyState::Missing) => (None, false, false),
+        Err(_) => (None, false, true),
     };
     let api_key_configured = api_key_endpoint.is_some()
         && endpoint_origin(&config.assistant_provider, &config.assistant_base_url).ok() == api_key_endpoint;
@@ -182,11 +184,12 @@ fn build_status(state: &LauncherState, mcp: &McpService) -> Result<AssistantStat
     let loopback_endpoint = validate_base_url(&effective)
         .map(|url| is_loopback_url(&url))
         .unwrap_or(false);
-    let ready = !api_key_unconfirmed && !config.assistant_model.trim().is_empty()
+    let ready = !api_key_unconfirmed && !api_key_unreadable && !config.assistant_model.trim().is_empty()
         && (api_key_configured || loopback_endpoint);
     Ok(AssistantStatus {
         api_key_configured,
         api_key_unconfirmed,
+        api_key_unreadable,
         api_key_endpoint,
         provider,
         base_url: config.assistant_base_url,
@@ -215,11 +218,12 @@ pub fn get_assistant_status(
 pub fn confirm_assistant_api_key(
     state: State<'_, Arc<LauncherState>>,
     mcp: State<'_, Arc<McpService>>,
+    expected_origin: String,
 ) -> AppResult<AssistantStatus> {
-    confirm_saved_key(&state, &mcp).map_err(expected)
+    confirm_saved_key(&state, &mcp, &expected_origin).map_err(expected)
 }
 
-fn confirm_saved_key(state: &LauncherState, mcp: &McpService) -> Result<AssistantStatus, String> {
+fn confirm_saved_key(state: &LauncherState, mcp: &McpService, expected_origin: &str) -> Result<AssistantStatus, String> {
     // A reset or settings save must not change the destination during confirmation.
     let _guard = state
         .operation
@@ -230,6 +234,9 @@ fn confirm_saved_key(state: &LauncherState, mcp: &McpService) -> Result<Assistan
         return Err(ASSISTANT_API_KEY_REQUIRED.into());
     };
     let config = state.snapshot()?.config;
+    if endpoint_origin(&config.assistant_provider, &config.assistant_base_url)? != expected_origin {
+        return Err(ASSISTANT_API_KEY_UNCONFIRMED.into());
+    }
     save_key(&state.data_dir, &config.assistant_provider, &config.assistant_base_url, key.trim())?;
     drop(_write);
     drop(_guard);
@@ -837,6 +844,48 @@ mod tests {
     }
 
     #[test]
+    fn unreadable_lumen_key_keeps_other_assistant_status_available() {
+        let (_root, ctx) = fixture_context();
+        let mcp = McpService::default();
+        let data_dir = &ctx.state.data_dir;
+        let secrets = data_dir.join("secrets");
+        std::fs::create_dir_all(&secrets).unwrap();
+        let name = crate::secrets::file_name(&format!("service:{ASSISTANT_SECRET_KEY}"));
+        std::fs::write(secrets.join(name), b"unreadable").unwrap();
+        ctx.state.update(|data| {
+            data.config.assistant_base_url = "http://localhost:8000".into();
+            data.config.assistant_model = "fixture".into();
+            Ok(())
+        }).unwrap();
+        let status = build_status(&ctx.state, &mcp).unwrap();
+        assert!(!status.api_key_configured && !status.api_key_unconfirmed && !status.ready);
+        assert_eq!(status.model, "fixture");
+        assert_eq!(status.mcp.port, 25590);
+        assert_eq!(serde_json::to_value(&status).unwrap()["apiKeyUnreadable"], true);
+        assert!(load_saved_key(data_dir).is_err());
+        save_key(data_dir, "openai", "", "").unwrap();
+        assert!(build_status(&ctx.state, &mcp).unwrap().ready);
+    }
+
+    #[test]
+    fn unconfirmed_key_rejects_a_changed_origin() {
+        let (_root, ctx) = fixture_context();
+        let mcp = McpService::default();
+        let data_dir = &ctx.state.data_dir;
+        crate::secrets::save_service_secret(data_dir, ASSISTANT_SECRET_KEY, "synthetic").unwrap();
+        let shown = build_status(&ctx.state, &mcp).unwrap();
+        let origin = endpoint_origin(&shown.provider, &shown.base_url).unwrap();
+        assert_eq!(origin, "https://api.openai.com");
+        ctx.state.update(|data| {
+            data.config.assistant_base_url = "https://api.openai.com:8443/v1".into();
+            Ok(())
+        }).unwrap();
+        let error = confirm_saved_key(&ctx.state, &mcp, &origin).unwrap_err();
+        assert_eq!(expected(error).code, "assistant.apiKeyUnconfirmed");
+        assert!(matches!(load_saved_key(data_dir).unwrap(), KeyState::Unconfirmed(_)));
+    }
+
+    #[test]
     fn unconfirmed_key_blocks_even_loopback_requests_until_confirmed() {
         let (_root, ctx) = fixture_context();
         let mcp = McpService::default();
@@ -868,7 +917,7 @@ mod tests {
         assert_eq!(wire["apiKeyUnconfirmed"], true);
         assert!(!wire.to_string().contains(&key));
         assert!(crate::secrets::load_service_secret(data_dir, ASSISTANT_SECRET_KEY).unwrap().as_ref() == Some(&key));
-        let confirmed = confirm_saved_key(&ctx.state, &mcp).unwrap();
+        let confirmed = confirm_saved_key(&ctx.state, &mcp, &origin).unwrap();
         assert!(confirmed.api_key_configured && confirmed.ready && !confirmed.api_key_unconfirmed);
         assert_eq!(confirmed.api_key_endpoint.as_ref(), Some(&origin));
         assert_eq!(confirmed.provider, "anthropic");
@@ -892,7 +941,7 @@ mod tests {
             let request = serde_json::from_value(json!({ "messages": [] })).unwrap();
             assert_eq!(runtime.block_on(run_chat(&ctx, request)).unwrap_err().code, "assistant.apiKeyUnconfirmed");
         }
-        let refused = confirm_saved_key(&ctx.state, &McpService::default()).unwrap_err();
+        let refused = confirm_saved_key(&ctx.state, &McpService::default(), "http://invalid.example").unwrap_err();
         assert_eq!(expected(refused).code, "assistant.invalidBaseUrl");
         assert!(matches!(load_saved_key(data_dir).unwrap(), KeyState::Unconfirmed(_)));
     }
@@ -911,7 +960,7 @@ mod tests {
             let status = build_status(&ctx.state, &mcp).unwrap();
             assert!(!status.api_key_unconfirmed);
             assert_eq!(status.api_key_configured, !replacement.is_empty());
-            assert_eq!(expected(confirm_saved_key(&ctx.state, &mcp).unwrap_err()).code, "assistant.apiKeyRequired");
+            assert_eq!(expected(confirm_saved_key(&ctx.state, &mcp, "https://api.openai.com").unwrap_err()).code, "assistant.apiKeyRequired");
         }
     }
 
@@ -939,12 +988,12 @@ mod tests {
         assert!(status.api_key_unconfirmed && !status.api_key_configured && !status.ready);
         assert!(status.api_key_endpoint.is_none());
         assert!(matches!(key_for(data_dir, &openai), Err(e) if e == ASSISTANT_API_KEY_UNCONFIRMED));
-        let confirmed = confirm_saved_key(&ctx.state, &mcp).unwrap();
+        let confirmed = confirm_saved_key(&ctx.state, &mcp, "https://api.openai.com").unwrap();
         assert!(confirmed.api_key_configured && !confirmed.api_key_unconfirmed);
         assert!(key_for(data_dir, &openai).unwrap().as_ref() == Some(&key));
 
         use_address("openai", "https://other.example.invalid/v1");
-        assert_eq!(expected(confirm_saved_key(&ctx.state, &mcp).unwrap_err()).code, "assistant.apiKeyRequired");
+        assert_eq!(expected(confirm_saved_key(&ctx.state, &mcp, "https://other.example.invalid").unwrap_err()).code, "assistant.apiKeyRequired");
 
         for other in [
             "https://other.example.invalid/v1/chat/completions",

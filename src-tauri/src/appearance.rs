@@ -78,6 +78,17 @@ pub fn set_launcher_background(
     set_launcher_background_inner(state, path).map(Config::with_folder_availability).map_err(expected)
 }
 
+// New settings stay local until they are known to be portable.
+fn portable_setting(name: &str) -> bool {
+    matches!(name,
+        "maxMemoryMb" | "memoryMode" | "minMemoryMb" | "versionIsolation" | "javaAutoDownload"
+        | "downloadConcurrency" | "downloadLimitKib" | "downloadSource" | "screenWidth" | "screenHeight"
+        | "theme" | "language" | "accentColor" | "accentSource" | "effects" | "worldScene"
+        | "worldMaterial" | "soundEnabled" | "ambientLightEnabled" | "ambientLightIntensity"
+        | "backgroundBlur" | "backgroundDim" | "backgroundDrift" | "backgroundWorld" | "defaultSkin"
+    )
+}
+
 pub(crate) fn export_launcher_config_inner(
     state: &LauncherState,
     path: String,
@@ -90,18 +101,12 @@ pub(crate) fn export_launcher_config_inner(
     {
         return Err("请选择绝对路径的 JSON 配置文件".into());
     }
-    let bytes = serde_json::to_vec_pretty(
-        &serde_json::json!({"formatVersion":1,"config":state.snapshot()?.config.saved_config()}),
-    )
-    .map_err(|e| e.to_string())?;
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(target)
-        .map_err(|e| format!("无法创建预设文件（不会覆盖已有文件）：{e}"))?;
-    file.write_all(&bytes)
-        .and_then(|_| file.sync_all())
+    let mut config = state.snapshot()?.config.saved_config();
+    config.as_object_mut().ok_or("config 必须是对象")?.retain(|name, _| portable_setting(name));
+    let bytes = serde_json::to_vec_pretty(&serde_json::json!({"formatVersion":1,"config":config}))
         .map_err(|e| e.to_string())?;
+    crate::path_grants::write_new_export(target, |file| file.write_all(&bytes))
+        .map_err(|e| format!("无法创建预设文件（不会覆盖已有文件）：{e}"))?;
     Ok(path)
 }
 #[tauri::command]
@@ -115,7 +120,7 @@ pub fn export_launcher_config(
     export_launcher_config_inner(state.inner(), path).map_err(expected)
 }
 
-fn read_config_preset(path: &str) -> Result<Config, String> {
+fn read_config_preset(path: &str, previous: &Config) -> Result<Config, String> {
     let target = Path::new(&path);
     if !target.is_absolute() {
         return Err("请选择本地配置文件".into());
@@ -129,12 +134,20 @@ fn read_config_preset(path: &str) -> Result<Config, String> {
     if value["formatVersion"].as_u64() != Some(1) {
         return Err("请选择本启动器导出的配置预设".into());
     }
-    let migrated = crate::storage::migrate_state_json(serde_json::json!({
+    let mut migrated = crate::storage::migrate_state_json(serde_json::json!({
         "config": value["config"].clone(),
     }))?;
-    let config: Config =
-        serde_json::from_value(migrated["config"].clone()).map_err(|e| e.to_string())?;
-    Ok(config)
+    // Omitted local paths must not revert to defaults. Older presets still go
+    // through the same migration, sanitization and path authorization.
+    let fields = migrated["config"].as_object_mut().ok_or("config 必须是对象")?;
+    if let serde_json::Value::Object(current) = previous.saved_config() {
+        for (name, value) in current {
+            if !portable_setting(&name) {
+                fields.entry(name).or_insert(value);
+            }
+        }
+    }
+    serde_json::from_value(migrated["config"].take()).map_err(|e| e.to_string())
 }
 
 /// Older presets can carry heap flags in the custom JVM arguments, which the
@@ -197,7 +210,7 @@ pub(crate) struct ImportedPreset {
 
 #[cfg(test)]
 fn import_launcher_config_inner(state: &LauncherState, path: String) -> Result<ImportedPreset, String> {
-    let mut config = read_config_preset(&path)?;
+    let mut config = read_config_preset(&path, &state.snapshot()?.config)?;
     let heap_arguments_removed = strip_heap_arguments(&mut config)?;
     let config = crate::commands::save_config_inner(state, config)?;
     Ok(ImportedPreset { config, heap_arguments_removed })
@@ -212,7 +225,7 @@ pub async fn import_launcher_config(
 ) -> AppResult<ImportedPreset> {
     let path = grants.consume(PathUse::PresetRead, &path, &window)?.to_string_lossy().into_owned();
     let previous = state.snapshot()?.config;
-    let mut config = read_config_preset(&path)?;
+    let mut config = read_config_preset(&path, &previous)?;
     sanitize_imported_preset(&previous, &mut config);
     crate::path_grants::authorize_changed_config_paths(
         &window,
@@ -230,6 +243,48 @@ pub async fn import_launcher_config(
 mod tests {
     use super::*;
     use crate::models::Persisted;
+
+    #[test]
+    fn portable_preset_omits_local_and_ignored_settings() {
+        let root = crate::instances::StagingDirectory::create(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("target/appearance-tests")
+                .join(uuid::Uuid::new_v4().to_string()),
+        ).unwrap();
+        let mut data = Persisted::default();
+        data.config.jvm_arguments = "-Dexample.password=synthetic".into();
+        data.config.java_path = root.path().join("java.exe").display().to_string();
+        data.config.game_directory = root.path().join("game").display().to_string();
+        data.config.game_folders[0].path.clone_from(&data.config.game_directory);
+        data.config.custom_background = Some(root.path().join("wall.png").display().to_string());
+        data.config.proxy_host = "proxy.example.invalid".into();
+        data.config.proxy_port = 8080;
+        data.config.assistant_model = root.path().join("model").display().to_string();
+        data.config.theme = "dark".into();
+        data.config.max_memory_mb = 8192;
+        let state = LauncherState::test_fixture(root.path().join("data"), data, crate::storage::test_client());
+        let file = root.path().join("portable.json");
+        export_launcher_config_inner(&state, file.display().to_string()).unwrap();
+        let preset: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        let config = &preset["config"];
+        for field in [
+            "jvmArguments", "gameDirectory", "gameFolders", "javaPath", "customBackground",
+            "proxyMode", "proxyScheme", "proxyHost", "proxyPort", "proxyUser", "gameProxyMode",
+            "microsoftClientId", "assistantProvider", "assistantBaseUrl", "assistantModel",
+            "assistantMcpPort", "assistantPermission", "assistantProactive", "checkForUpdates",
+            "updateSource", "updateChannel", "tourCompleted",
+        ] {
+            assert!(config.get(field).is_none(), "unexpected preset field: {field}");
+        }
+        assert_eq!(config["theme"], "dark");
+        assert_eq!(config["maxMemoryMb"], 8192);
+        let previous = state.snapshot().unwrap().config;
+        let mut imported = read_config_preset(file.to_str().unwrap(), &previous).unwrap();
+        sanitize_imported_preset(&previous, &mut imported);
+        assert_eq!(imported.game_directory, previous.game_directory);
+        assert_eq!(imported.game_folders, previous.game_folders);
+        assert_eq!(imported.java_path, previous.java_path);
+        assert_eq!(imported.assistant_model, previous.assistant_model);
+    }
 
     #[test]
     fn u1_the_home_background_is_read_off_the_main_thread() {

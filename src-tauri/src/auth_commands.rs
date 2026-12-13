@@ -10,7 +10,7 @@ use crate::{
     storage::LauncherState,
 };
 use std::sync::Arc;
-use tauri::State;
+use tauri::{Emitter, State};
 pub(crate) fn remember(state: &LauncherState, value: &AuthenticatedAccount) -> Result<(), String> {
     state.update(|data| {
         data.pending_credential_removals.remove(&value.id);
@@ -67,6 +67,20 @@ impl crate::auth::LoginCommit for SaveLogin<'_> {
 
     fn commit(self, account: &AuthenticatedAccount) -> Result<(), String> {
         remember(self.0, account)
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct SaveRefresh<'a>(pub(crate) &'a LauncherState, pub(crate) Option<&'a tauri::AppHandle>);
+
+impl crate::auth::LoginCommit for SaveRefresh<'_> {
+    fn commit(self, account: &AuthenticatedAccount) -> Result<(), String> {
+        remember_existing(self.0, account)?;
+        // A manual refresh already reloads the account list.
+        if let Some(app) = self.1 {
+            let _ = app.emit("launcher://accounts-changed", &account.id);
+        }
+        Ok(())
     }
 }
 
@@ -183,20 +197,16 @@ pub(crate) async fn refresh_account_inner(
     account_id: &str,
 ) -> Result<AuthenticatedAccount, String> {
     let generation = auth.account_generation(account_id)?;
-    let account = auth
-        .refresh_account_with_generation(account_id, Some(&generation))
-        .await?;
-    auth.update_current_account(account_id, &generation, || {
-        remember_existing(state, &account)
-    })?;
-    Ok(account)
+    auth.refresh_account_with_generation(account_id, Some(&generation), SaveRefresh(state, None)).await
 }
 #[tauri::command]
 pub async fn get_player_profile(
+    app: tauri::AppHandle,
+    state: State<'_, Arc<LauncherState>>,
     auth: State<'_, Arc<AuthService>>,
     account_id: String,
 ) -> AppResult<PlayerProfile> {
-    auth.get_profile(&account_id).await.map_err(expected)
+    auth.get_profile(&account_id, SaveRefresh(&state, Some(&app))).await.map_err(expected)
 }
 fn encode_skin_preview_file(path: &std::path::Path) -> AppResult<String> {
     const PNG_SIGNATURE: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
@@ -228,6 +238,7 @@ pub async fn read_skin_preview(
 
 #[tauri::command]
 pub async fn upload_account_skin(
+    app: tauri::AppHandle,
     window: tauri::WebviewWindow,
     grants: State<'_, PathGrants>,
     state: State<'_, Arc<LauncherState>>,
@@ -251,11 +262,12 @@ pub async fn upload_account_skin(
     }
     let bytes = std::fs::read(path).map_err(|e| expected(e.to_string()))?;
     let generation = auth.account_generation(&account_id).map_err(expected)?;
+    let save = SaveRefresh(&state, Some(&app));
     let result = auth
-        .upload_skin(&account_id, &bytes, &model)
+        .upload_skin(&account_id, &bytes, &model, save)
         .await
         .map_err(expected)?;
-    let account = auth.account_info(&account_id).await.map_err(expected)?;
+    let account = auth.account_info(&account_id, save).await.map_err(expected)?;
     auth.update_current_account(&account_id, &generation, || {
         remember_existing(&state, &account)
     })
@@ -264,13 +276,15 @@ pub async fn upload_account_skin(
 }
 #[tauri::command]
 pub async fn reset_account_skin(
+    app: tauri::AppHandle,
     state: State<'_, Arc<LauncherState>>,
     auth: State<'_, Arc<AuthService>>,
     account_id: String,
 ) -> AppResult<PlayerProfile> {
     let generation = auth.account_generation(&account_id).map_err(expected)?;
-    let result = auth.reset_skin(&account_id).await.map_err(expected)?;
-    let account = auth.account_info(&account_id).await.map_err(expected)?;
+    let save = SaveRefresh(&state, Some(&app));
+    let result = auth.reset_skin(&account_id, save).await.map_err(expected)?;
+    let account = auth.account_info(&account_id, save).await.map_err(expected)?;
     auth.update_current_account(&account_id, &generation, || {
         remember_existing(&state, &account)
     })
@@ -279,11 +293,13 @@ pub async fn reset_account_skin(
 }
 #[tauri::command]
 pub async fn select_account_cape(
+    app: tauri::AppHandle,
+    state: State<'_, Arc<LauncherState>>,
     auth: State<'_, Arc<AuthService>>,
     account_id: String,
     cape_id: Option<String>,
 ) -> AppResult<PlayerProfile> {
-    auth.select_cape(&account_id, cape_id.as_deref())
+    auth.select_cape(&account_id, cape_id.as_deref(), SaveRefresh(&state, Some(&app)))
         .await
         .map_err(expected)
 }
@@ -313,11 +329,13 @@ pub fn get_service_status(
 }
 
 pub(crate) fn service_status_for(state: &LauncherState) -> AppResult<serde_json::Value> {
-    let curseforge =
-        crate::secrets::load_service_secret(&state.data_dir, crate::curseforge_key::CURSEFORGE_SECRET_KEY)?
-            .is_some_and(|secret| !secret.is_empty());
+    let curseforge = crate::secrets::load_service_secret(&state.data_dir, crate::curseforge_key::CURSEFORGE_SECRET_KEY)
+        .map(|saved| saved.is_some_and(|secret| !secret.is_empty()));
     let config = state.snapshot()?.config;
-    let mut status = service_status(curseforge, crate::curseforge_key::builtin_cf_key(), &config, builtin_client_id());
+    let mut status = service_status(matches!(curseforge, Ok(true)), crate::curseforge_key::builtin_cf_key(), &config, builtin_client_id());
+    if curseforge.is_err() {
+        status["curseforgeUnreadable"] = serde_json::json!(true);
+    }
     match crate::network::proxy_credentials_configured(&state.data_dir, &config) {
         Ok(configured) => status["proxyCredentialsConfigured"] = serde_json::json!(configured),
         Err(_) => status["proxyCredentialsUnreadable"] = serde_json::json!(true),
@@ -347,6 +365,28 @@ mod tests {
     use crate::models::Config;
     const BUILTIN: &str = "11111111-1111-1111-1111-111111111111";
     const USER: &str = "22222222-2222-2222-2222-222222222222";
+
+    #[test]
+    fn unreadable_curseforge_key_keeps_other_service_status_available() {
+        let root = crate::instances::StagingDirectory::create(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/core-tests")
+                .join(uuid::Uuid::new_v4().to_string()),
+        ).unwrap();
+        let state = LauncherState::test_fixture(root.path().join("data"), Default::default(), crate::storage::test_client());
+        let key = crate::curseforge_key::CURSEFORGE_SECRET_KEY;
+        let secrets = state.data_dir.join("secrets");
+        std::fs::create_dir_all(&secrets).unwrap();
+        std::fs::write(secrets.join(crate::secrets::file_name(&format!("service:{key}"))), b"unreadable").unwrap();
+        let status = service_status_for(&state).unwrap();
+        assert_eq!(status["curseforgeUnreadable"], true);
+        assert_eq!(status["curseforgeConfigured"], false);
+        assert!(status["curseforgeBuiltin"].is_boolean());
+        assert!(status["microsoftConfigured"].is_boolean());
+        assert_eq!(status["proxyCredentialsConfigured"], false);
+        assert!(crate::curseforge_key::effective_cf_key(&state.data_dir, None).is_err());
+        crate::secrets::save_service_secret(&state.data_dir, key, "").unwrap();
+        assert_ne!(service_status_for(&state).unwrap()["curseforgeUnreadable"], true);
+    }
 
     #[test]
     fn service_status_exposes_boolean_builtin_and_override_state_only() {

@@ -451,6 +451,9 @@ export function useLauncherController(): LauncherContextValue {
       .then(publishGames)
       .catch(() => {});
     const disposers = [
+      events("launcher://accounts-changed", () => {
+        if (active) void refresh();
+      }),
       events<RunningGame[]>("launcher://games", publishGames),
       events<Progress>("launcher://progress", (event) => {
         if (!active) return;
@@ -494,7 +497,7 @@ export function useLauncherController(): LauncherContextValue {
       ++bootstrapGeneration.current;
       for (const promise of disposers) void promise.then((dispose) => dispose());
     };
-  }, [publishGames, reload, resolveGameName, showNotice]);
+  }, [publishGames, refresh, reload, resolveGameName, showNotice]);
 
   return {
     bootstrapped,

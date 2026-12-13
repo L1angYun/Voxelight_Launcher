@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useLauncher } from "../../app/controller/LauncherProvider";
+import { events } from "../../lib/launcher";
 import { AccountList } from "./AccountList";
 import { AppearancePanel } from "./AppearancePanel";
 import { LoginDialog } from "./LoginDialog";
@@ -34,6 +35,11 @@ export function AccountsPage() {
       return next;
     });
   }
+
+  useEffect(() => {
+    const dispose = events<string>("launcher://accounts-changed", id => markUnverified(id, false));
+    return () => { void dispose.then(stop => stop()); };
+  }, []);
 
   const sessionUnverified = Boolean(activeAccount && accountSessionUnverified(activeAccount, unverified));
 

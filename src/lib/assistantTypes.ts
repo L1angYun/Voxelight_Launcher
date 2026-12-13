@@ -21,6 +21,7 @@ export interface AssistantStatus {
   apiKeyEndpoint: string | null;
   /** A key from an earlier version, saved without its address: it stays unused until it is confirmed. */
   apiKeyUnconfirmed: boolean;
+  apiKeyUnreadable?: boolean;
   provider: AssistantProvider;
   baseUrl: string;
   effectiveBaseUrl: string;

@@ -130,6 +130,7 @@
     "keyConfiguredPlaceholder": "Encrypted key saved; leave blank to keep it",
     "saveKey": "Save key",
     "configured": "Configured",
+    "keyUnreadable": "Saved key is unreadable. Clear it or enter a new key.",
     "clearKey": "Clear saved key"
   },
   "preset": {

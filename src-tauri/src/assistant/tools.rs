@@ -989,9 +989,30 @@ fn redact_strings(value: &mut Value) {
     match value {
         Value::String(text) => *text = crate::processes::redact(text),
         Value::Array(items) => items.iter_mut().for_each(redact_strings),
-        Value::Object(map) => map.values_mut().for_each(redact_strings),
+        Value::Object(map) => {
+            // PAC subscription paths are private to the settings page.
+            if let Some(pac) = map.get_mut("autoConfigUrl") {
+                *pac = pac.as_str()
+                    .and_then(|url| reqwest::Url::parse(url).ok())
+                    .map_or(Value::Null, |url| Value::String(url.origin().ascii_serialization()));
+            }
+            map.values_mut().for_each(redact_strings);
+        }
         Value::Null | Value::Bool(_) | Value::Number(_) => {}
     }
+}
+
+#[test]
+fn proxy_tool_returns_only_the_pac_origin_and_settings_keep_the_path() {
+    let report = crate::network::LocalProxyReport {
+        system_proxy: None,
+        auto_config_url: crate::network::sanitize_pac_url("https://proxy.invalid:8181/pac/subscription/profile.pac?x=1#here"),
+        candidates: vec![],
+    };
+    let mut result = json!(report);
+    assert_eq!(result["autoConfigUrl"], "https://proxy.invalid:8181/pac/subscription/profile.pac");
+    redact_strings(&mut result);
+    assert_eq!(result["autoConfigUrl"], "https://proxy.invalid:8181");
 }
 
 /// Runs a tool for Lumen or an MCP client. Its result and its error text go to the chat

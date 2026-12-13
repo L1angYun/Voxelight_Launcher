@@ -129,6 +129,7 @@
     "keyConfiguredPlaceholder": "已加密保存，留空不修改",
     "saveKey": "保存密钥",
     "configured": "已配置",
+    "keyUnreadable": "已保存的密钥无法读取。请清除或输入新密钥。",
     "clearKey": "清除已保存的密钥"
   },
   "preset": {

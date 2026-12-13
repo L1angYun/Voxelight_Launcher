@@ -129,6 +129,7 @@
     "keyConfiguredPlaceholder": "已加密儲存，留空不修改",
     "saveKey": "儲存金鑰",
     "configured": "已設定",
+    "keyUnreadable": "無法讀取已儲存的金鑰。請清除或輸入新金鑰。",
     "clearKey": "清除已儲存的金鑰"
   },
   "preset": {

@@ -105,6 +105,9 @@ pub struct DownloadJob {
     pub label: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display_target: Option<String>,
+    // Older clone tasks only recorded their source in target.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result_instance_id: Option<String>,
     pub status: String,
     pub stage: String,
     pub completed: usize,
@@ -575,6 +578,7 @@ fn insert_job(state: &mut Scheduler, id: &str, job: NewJob<'_>, folder: Option<&
         target: job.target.into(),
         label: job.label.into(),
         display_target: job.display_target.map(str::to_owned),
+        result_instance_id: None,
         status: if job.start_now { "running" } else { "queued" }.into(),
         stage: "queued".into(),
         completed: 0,
@@ -1167,9 +1171,15 @@ impl DownloadControl {
     }
 
     pub fn finish(&self, id: &str, error: Option<&str>) {
+        self.finish_with_result(id, error.map_or(Ok(None), Err));
+    }
+
+    pub(crate) fn finish_with_result(&self, id: &str, result: Result<Option<&str>, &str>) {
         self.mutate(true, |state| {
             let job = state.jobs.iter_mut().find(|job| job.id == id)?;
             let signal = state.live.remove(id)?.signal;
+            job.result_instance_id = result.ok().flatten().map(str::to_owned);
+            let error = result.err();
             let (status, stage, message) = match error {
                 None => ("completed", "complete", "任务完成"),
                 Some(_) if *signal.borrow() == RunSignal::Cancelled => {

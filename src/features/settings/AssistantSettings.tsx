@@ -71,20 +71,18 @@ export function AssistantSettings({
     }
   }, [lumen.managed, lumen.status]);
 
+  const refreshStatus = lumen.managed ? lumen.refreshStatus : loadStandaloneStatus;
   useEffect(() => {
-    if (lumen.managed) {
-      void lumen.refreshStatus();
-    } else {
-      void loadStandaloneStatus();
-    }
-  }, [lumen.managed, lumen.refreshStatus, loadStandaloneStatus]);
+    void refreshStatus();
+  }, [refreshStatus]);
 
   const effectiveStatus = lumen.managed ? lumen.status : localStatus;
   // A saved key belongs to one address. The address on screen may not be saved
   // yet, so it is compared here and not through the saved settings' status.
   const apiKeyEndpoint = effectiveStatus?.apiKeyEndpoint ?? null;
-  const apiKeyConfigured = apiKeyEndpoint !== null
-    && endpointOrigin(config.assistantProvider, config.assistantBaseUrl) === apiKeyEndpoint;
+  const apiKeyUnreadable = effectiveStatus?.apiKeyUnreadable;
+  const currentOrigin = endpointOrigin(config.assistantProvider, config.assistantBaseUrl);
+  const apiKeyConfigured = apiKeyEndpoint !== null && currentOrigin === apiKeyEndpoint;
   // Confirming uses the saved address, which may differ from the one on screen.
   const unconfirmedEndpoint = effectiveStatus?.apiKeyUnconfirmed
     ? endpointOrigin(effectiveStatus.provider, effectiveStatus.baseUrl) ?? effectiveStatus.baseUrl
@@ -112,11 +110,7 @@ export function AssistantSettings({
           provider: config.assistantProvider,
           baseUrl: config.assistantBaseUrl,
         });
-        if (lumen.managed) {
-          await lumen.refreshStatus();
-        } else {
-          await loadStandaloneStatus();
-        }
+        await refreshStatus();
         if (!mountedRef.current) return true;
         if (secret.trim()) {
           // A newer key may have been typed while this one was being saved.
@@ -135,10 +129,10 @@ export function AssistantSettings({
     });
   }
 
-  async function confirmApiKey() {
+  async function confirmApiKey(expectedOrigin: string) {
     setBusyKey(true);
     try {
-      const next = await command<AssistantStatus>("confirm_assistant_api_key");
+      const next = await command<AssistantStatus>("confirm_assistant_api_key", { expectedOrigin });
       if (lumen.managed) {
         await lumen.refreshStatus();
       } else if (mountedRef.current) {
@@ -147,6 +141,7 @@ export function AssistantSettings({
       }
       if (mountedRef.current) onNotice("assistantKeySaved");
     } catch (cause) {
+      await refreshStatus();
       if (mountedRef.current) onError(cause);
     } finally {
       if (mountedRef.current) setBusyKey(false);
@@ -333,7 +328,13 @@ export function AssistantSettings({
             tone="warning"
             actions={
               <>
-                <Button variant="secondary" size="sm" data-settings-target="assistant-confirm-key" disabled={busyKey} onClick={() => void confirmApiKey()}>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  data-settings-target="assistant-confirm-key"
+                  disabled={busyKey || currentOrigin !== unconfirmedEndpoint}
+                  onClick={() => void confirmApiKey(unconfirmedEndpoint)}
+                >
                   {t("settings:assistant.apiKeyConfirm")}
                 </Button>
                 <Button variant="ghost" size="sm" data-settings-target="assistant-clear-key" disabled={busyKey} onClick={() => void saveApiKey("")}>
@@ -345,11 +346,13 @@ export function AssistantSettings({
             {t("settings:assistant.apiKeyUnconfirmed", { endpoint: unconfirmedEndpoint })}
           </Notice>
         ) : null}
-        {apiKeyEndpoint !== null ? (
+        {apiKeyEndpoint !== null || apiKeyUnreadable ? (
           <p role="status">
-            {apiKeyConfigured
-              ? t("settings:service.configured")
-              : t("settings:assistant.apiKeyElsewhere", { endpoint: apiKeyEndpoint })}{" "}
+            {apiKeyUnreadable
+              ? t("settings:service.keyUnreadable")
+              : apiKeyConfigured
+                ? t("settings:service.configured")
+                : t("settings:assistant.apiKeyElsewhere", { endpoint: apiKeyEndpoint })}{" "}
             <Button variant="ghost" data-settings-target="assistant-clear-key" disabled={busyKey} onClick={() => void saveApiKey("")}>
               {t("settings:service.clearKey")}
             </Button>

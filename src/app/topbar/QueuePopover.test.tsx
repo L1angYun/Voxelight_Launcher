@@ -132,6 +132,27 @@ afterEach(async () => {
 });
 
 describe("QueuePopover", () => {
+  it("localizes a rate limit during launch", async () => {
+    const failed = task("Pine", "failed", { kind: "launch", cause: { code: "auth.rateLimited", params: {} } });
+    await render([failed], model([], [failed]));
+    expect(dialog()?.textContent).toContain("Too many authentication requests");
+  });
+
+  it("opens only a completed clone's recorded copy and never guesses from its source or name", async () => {
+    launcherState.data.instances = [instance("source"), instance("copy")];
+    const completed = [
+      task("new", "completed", { kind: "clone", target: "source", resultInstanceId: "copy" }),
+      task("old", "completed", { kind: "clone", target: "source", displayTarget: "copy" }),
+      task("gone", "completed", { kind: "clone", target: "source", resultInstanceId: "removed" }),
+    ];
+    await render(completed, model([], completed));
+    const rows = document.querySelectorAll(".vx-queue-popup__done-row");
+    expect(rows[1].querySelector("button")).toBeNull();
+    expect(rows[2].querySelector("button")).toBeNull();
+    await click(rows[0].querySelector("button"));
+    expect(openInstance).toHaveBeenCalledWith("copy");
+  });
+
   it("says which folder a refused retry belongs to, and why a task could not open its folder", async () => {
     const away = task("Away", "failed", {
       error: "gameFolder.unavailable:driveMissing",

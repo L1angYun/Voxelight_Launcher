@@ -536,9 +536,17 @@ pub fn expected(detail: impl Into<String>) -> AppError {
             ACCOUNT_SESSION_CHANGED => "auth.sessionChanged",
             CREDENTIAL_CLEANUP_PENDING => "auth.credentialCleanupPending",
             CREDENTIAL_RECOVERY_FAILED => "auth.credentialRecoveryFailed",
-            crate::auth::MC_RATE_LIMITED => "auth.rateLimited",
+            crate::auth::AUTH_RATE_LIMITED => "auth.rateLimited",
+            crate::auth::GAME_NOT_OWNED => "auth.gameNotOwned",
+            crate::auth::GRANT_EXPIRED => "auth.grantExpired",
+            crate::auth::XBOX_PROFILE_MISSING => "auth.xboxProfileMissing",
+            crate::auth::XBOX_REGION_UNSUPPORTED => "auth.xboxRegionUnsupported",
+            crate::auth::XBOX_AGE_CHECK => "auth.xboxAgeCheck",
+            crate::auth::XBOX_FAMILY_REQUIRED => "auth.xboxFamilyRequired",
             crate::auth::MC_EXCHANGE_FAILED => "auth.minecraftExchangeFailed",
             crate::auth::XBOX_FAILED => "auth.xboxFailed",
+            "此离线账号已存在" => "auth.offlineAccountExists",
+            "玩家名需为 3–16 位英文字母、数字或下划线" => "auth.offlineNameInvalid",
             "此实例已在运行，请勿重复启动"
             | "此实例的游戏仍在运行。请先正常退出游戏，再备份、克隆、导出或恢复实例。" => {
                 "instance.running"
@@ -855,14 +863,14 @@ mod tests {
     #[test]
     fn microsoft_auth_constants_map_to_stable_error_codes() {
         use crate::auth::{
-            APP_NOT_APPROVED, CLIENT_MISSING, CLIENT_REJECTED, MC_EXCHANGE_FAILED, MC_RATE_LIMITED,
+            APP_NOT_APPROVED, AUTH_RATE_LIMITED, CLIENT_MISSING, CLIENT_REJECTED, MC_EXCHANGE_FAILED,
             XBOX_FAILED,
         };
         for (detail, code) in [
             (CLIENT_MISSING, "auth.clientIdRequired"),
             (CLIENT_REJECTED, "auth.clientRejected"),
             (APP_NOT_APPROVED, "auth.appNotApproved"),
-            (MC_RATE_LIMITED, "auth.rateLimited"),
+            (AUTH_RATE_LIMITED, "auth.rateLimited"),
             (MC_EXCHANGE_FAILED, "auth.minecraftExchangeFailed"),
             (XBOX_FAILED, "auth.xboxFailed"),
         ] {

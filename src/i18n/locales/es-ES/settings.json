@@ -130,6 +130,7 @@
     "keyConfiguredPlaceholder": "Clave cifrada guardada; déjalo vacío para conservarla",
     "saveKey": "Guardar clave",
     "configured": "Configurada",
+    "keyUnreadable": "No se puede leer la clave guardada. Bórrala o introduce una nueva.",
     "clearKey": "Borrar clave guardada"
   },
   "preset": {

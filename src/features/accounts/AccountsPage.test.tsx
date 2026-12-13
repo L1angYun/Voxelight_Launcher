@@ -7,7 +7,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nextProvider } from "react-i18next";
 import { GlassProvider } from "../../visual/glass/GlassSystem";
-import { command, defaults, type Account, type Bootstrap } from "../../lib/launcher";
+import { command, defaults, events, type Account, type Bootstrap } from "../../lib/launcher";
 import { useDefaultSkin } from "../../lib/defaultSkin";
 import type { PlayerProfile } from "../../lib/playerProfile";
 import type { LauncherContextValue } from "../../app/controller/types";
@@ -35,6 +35,7 @@ let effects: "full" | "lite" = "full";
 vi.mock("../../lib/launcher", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../lib/launcher")>()),
   command: vi.fn(),
+  events: vi.fn(async () => () => {}),
   desktop: true,
 }));
 vi.mock("../../lib/defaultSkin", async (importOriginal) => ({
@@ -798,6 +799,12 @@ describe("login dialog", () => {
     ["en-US", "auth.clientRejected", "Enable public client flows and personal Microsoft accounts"],
     ["en-US", "auth.appNotApproved", "Your Microsoft login succeeded, but this app has not passed Mojang's Minecraft API review"],
     ["en-US", "auth.rateLimited", "Too many authentication requests"],
+    ["en-US", "auth.gameNotOwned", "Minecraft: Java Edition"],
+    ["en-US", "auth.grantExpired", "Sign in again"],
+    ["en-US", "auth.xboxProfileMissing", "Create an Xbox profile"],
+    ["en-US", "auth.xboxRegionUnsupported", "unavailable in your region"],
+    ["en-US", "auth.xboxAgeCheck", "verify your age"],
+    ["en-US", "auth.xboxFamilyRequired", "Microsoft family"],
     ["en-US", "auth.minecraftExchangeFailed", "Minecraft could not complete sign-in"],
     ["en-US", "auth.xboxFailed", "Xbox authentication failed"],
     ["zh-CN", "auth.clientRejected", "允许公共客户端流"],
@@ -835,6 +842,15 @@ describe("login dialog", () => {
     expect(offlineTab.getAttribute("aria-selected")).toBe("true");
     expect(commandMock).toHaveBeenCalledWith("cancel_auth_login", { sessionId: device.sessionId });
     expect(commandMock.mock.calls.filter(([name]) => name === "cancel_auth_login")).toHaveLength(1);
+  });
+
+  it("explains how to select a duplicate offline player", async () => {
+    await openLogin();
+    await click("Offline");
+    await fill("Player name", "Aurora");
+    commandMock.mockRejectedValueOnce({ code: "auth.offlineAccountExists" });
+    await click("Add offline account");
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("This offline account already exists. Choose it from the account list.");
   });
 
   it("creates an offline account through the footer action", async () => {
@@ -1068,6 +1084,22 @@ describe("account list actions", () => {
     await click("Refresh CyanFixture session");
     expect(container.querySelector(".vx-account-row[data-status]")).toBeNull();
     expect(container.textContent).toContain("Microsoft");
+  });
+
+  it("clears a failed session check after automatic renewal", async () => {
+    let renewed: ((id: string) => void) | undefined;
+    vi.mocked(events).mockImplementationOnce(async (name, callback) => {
+      if (name === "launcher://accounts-changed") renewed = callback;
+      return () => {};
+    });
+    const player = { ...microsoft, username: "Aurora" };
+    setAccounts([player]);
+    commandMock.mockRejectedValueOnce({ code: "auth.credentialsRejected" });
+    await render();
+    await click("Refresh Aurora session");
+    expect(container.querySelector(".vx-account-row[data-status]")).not.toBeNull();
+    act(() => renewed?.(player.id));
+    expect(container.querySelector(".vx-account-row[data-status]")).toBeNull();
   });
 
   it("clears the session warning when the same account signs in again", async () => {

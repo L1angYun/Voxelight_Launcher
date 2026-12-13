@@ -2873,8 +2873,8 @@ fn copy_world_atomically(root: &Path, source: &Path, target: &Path, name: &std::
 }
 
 #[tauri::command]
-pub fn add_offline_account(state: Shared<'_>, username: String) -> Result<Vec<Account>, String> {
-    add_offline_account_inner(&state, &username)
+pub fn add_offline_account(state: Shared<'_>, username: String) -> AppResult<Vec<Account>> {
+    add_offline_account_inner(&state, &username).map_err(expected)
 }
 
 fn add_offline_account_inner(state: &LauncherState, username: &str) -> Result<Vec<Account>, String> {
@@ -3102,16 +3102,19 @@ pub(crate) async fn reset_launcher_state_inner(
     let fresh = Config::default();
     let data_dir = state.data_dir.clone();
     let mut committed = None;
-    let mut discarded = None;
+    let mut discarded = Vec::new();
     let result = auth.reset_all_credentials(|| {
         let live = state.snapshot()?;
         let mut account_ids: std::collections::BTreeSet<String> =
             live.accounts.iter().map(|account| account.id.clone()).collect();
         account_ids.extend(live.pending_credential_removals.iter().cloned());
+        // A locked key may still be waiting for an earlier reset to roll back.
+        let older = crate::secrets::SetAside::outstanding(&data_dir)
+            .map_err(|_| crate::errors::RESET_SECRETS_LOCKED.to_owned())?;
         let aside = set_service_secrets_aside(&data_dir, &account_ids)?;
         let pending = account_ids.clone();
         let saved = state.update(|data| {
-            data.discarded_secret_folders.extend(aside.iter().map(crate::secrets::SetAside::name));
+            data.discarded_secret_folders.extend(older.iter().chain(&aside).map(crate::secrets::SetAside::name));
             data.config = fresh.clone();
             data.accounts.clear();
             data.instances.clear();
@@ -3129,7 +3132,11 @@ pub(crate) async fn reset_launcher_state_inner(
                 return Err(error);
             }
         };
-        discarded = aside.filter(crate::secrets::SetAside::discard).map(|aside| aside.name());
+        for folder in older.into_iter().chain(aside) {
+            if folder.discard() {
+                discarded.push(folder.name());
+            }
+        }
         committed = Some(saved.clone());
         Ok((saved, account_ids))
     });
@@ -3138,10 +3145,12 @@ pub(crate) async fn reset_launcher_state_inner(
     };
     state.control.set_limit(saved.download_limit_kib);
     state.control.set_concurrency(saved.download_concurrency);
-    if let Some(name) = discarded {
+    if !discarded.is_empty() {
         // A failure only leaves the name of a folder that no longer exists.
         let _ = state.update(|data| {
-            data.discarded_secret_folders.remove(&name);
+            for name in discarded {
+                data.discarded_secret_folders.remove(&name);
+            }
             Ok(())
         });
     }
@@ -4028,6 +4037,17 @@ mod tests {
     }
 
     #[test]
+    fn duplicate_offline_player_is_distinct_from_an_invalid_name() {
+        let fixture = ResetFixture::new();
+        add_offline_account_inner(&fixture.state, "Aurora").unwrap();
+        for (name, code) in [("Aurora", "auth.offlineAccountExists"), ("!", "auth.offlineNameInvalid")] {
+            let error = add_offline_account_inner(&fixture.state, name).err().unwrap();
+            assert_eq!(expected(error).code, code);
+        }
+        assert_eq!(fixture.state.snapshot().unwrap().accounts.len(), 1);
+    }
+
+    #[test]
     fn an_offline_account_may_share_its_name_with_an_online_one() {
         let fixture = ResetFixture::new();
         fixture.auth.sign_in_fixture(&fixture.state, "microsoft-same-name").unwrap();
@@ -4070,6 +4090,44 @@ mod tests {
             assert_eq!(reset_folders(&fixture), 0);
             std::fs::write(&file, original).unwrap();
         });
+    }
+
+    #[test]
+    fn startup_recovery_leaves_unrelated_backup_folders_alone() {
+        let fixture = ResetFixture::new();
+        let data_dir = &fixture.state.data_dir;
+        let other = format!("secrets-reset-{}-backup", uuid::Uuid::new_v4());
+        for name in ["secrets-reset-backup", &other] {
+            let folder = data_dir.join(name);
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join("backup.dpapi"), b"fixture").unwrap();
+        }
+        let discarded = std::collections::BTreeSet::from([other.clone()]);
+        let gone = crate::secrets::recover(data_dir, &discarded);
+        assert!(data_dir.join("secrets-reset-backup/backup.dpapi").is_file());
+        assert!(data_dir.join(other).join("backup.dpapi").is_file());
+        assert!(gone.is_empty());
+        assert!(!data_dir.join("secrets/backup.dpapi").exists());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_later_reset_retires_a_locked_interrupted_reset() {
+        let fixture = ResetFixture::new();
+        let data_dir = &fixture.state.data_dir;
+        let key = crate::curseforge_key::CURSEFORGE_SECRET_KEY;
+        crate::secrets::save_service_secret(data_dir, key, "synthetic").unwrap();
+        let aside = crate::secrets::SetAside::take(data_dir, &Default::default()).unwrap().unwrap();
+        let live = fixture.secret_path(&format!("service:{key}"));
+        let locked = lock_file(&data_dir.join(aside.name()).join(live.file_name().unwrap()));
+        crate::secrets::recover(data_dir, &Default::default());
+        assert!(!live.exists());
+        tokio::runtime::Runtime::new().unwrap().block_on(fixture.reset()).unwrap();
+        drop(locked);
+        let queued = fixture.persisted().discarded_secret_folders;
+        crate::secrets::recover(data_dir, &queued);
+        assert!(!live.exists(), "an unfinished restore must not undo the later reset");
+        assert!(!data_dir.join(aside.name()).exists());
     }
 
     #[cfg(windows)]

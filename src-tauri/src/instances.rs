@@ -2789,9 +2789,10 @@ pub(crate) async fn clone_instance_for_state_locked(
     let result = tokio::task::spawn_blocking(move || clone_inner(&arc, &instance_id, &name))
         .await
         .unwrap_or_else(|e| Err(format!("克隆任务异常：{e}")));
-    state
-        .control
-        .finish(&task, result.as_ref().err().map(String::as_str));
+    state.control.finish_with_result(
+        &task,
+        result.as_ref().map(|copy| Some(copy.id.as_str())).map_err(String::as_str),
+    );
     result
 }
 
@@ -4800,6 +4801,24 @@ mod backup_recovery_tests {
             export_zip_inner(state, &instance.id, output.to_str().unwrap()).unwrap();
             assert_instance_archive_omits_runtime_scratch(&output);
         });
+    }
+
+    #[test]
+    fn completed_clone_identifies_the_new_instance() {
+        let root = fixture_folder("clone-task");
+        let source = root.path().join("game/instances/source");
+        fs::create_dir_all(&source).unwrap();
+        fs::write(source.join("options.txt"), b"test").unwrap();
+        let original = backup_manifest("source", &source, vec![]).instance;
+        let state = Arc::new(fixture_state(root.path(), &original));
+        let copy = tokio::runtime::Runtime::new().unwrap()
+            .block_on(crate::commands::copy_instance_inner(&state, &original.id, Some("Pine Copy")))
+            .unwrap();
+        let task = &state.control.list()[0];
+        assert_eq!(task.status, "completed");
+        assert_eq!(task.display_target.as_deref(), Some("Pine Copy"));
+        assert_ne!(copy.id, original.id);
+        assert_eq!(serde_json::to_value(task).unwrap()["resultInstanceId"], copy.id);
     }
 
     #[test]

@@ -72,7 +72,7 @@ function LauncherNoticeBridge({ introActive, page }: { introActive: boolean; pag
       return;
     }
     if (notice.kind !== "error" && introActive) return;
-    const key = [`shell:notifications.${notice.code}`, `shell:errors.${notice.code}`, `settings:errors.${notice.code}`].find(key => i18n.exists(key));
+    const key = [`shell:notifications.${notice.code}`, `shell:errors.${notice.code}`, `settings:errors.${notice.code}`, `accounts:errors.${notice.code}`].find(key => i18n.exists(key));
     notify({
       id: "launcher",
       message: key ? t(key, localizedErrorParams(notice.code, notice.params, t)) : t("common:errors.internalUnexpected"),

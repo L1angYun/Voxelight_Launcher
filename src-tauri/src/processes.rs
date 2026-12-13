@@ -858,6 +858,21 @@ pub fn register_secret(value: &str) {
 
 pub fn redact(text: &str) -> String {
     use std::sync::LazyLock;
+    const UNQUOTED: &str = r#"[^\s,;"']+"#;
+    fn secret_field(prefix: &str, unquoted: &str) -> regex::Regex {
+        // Inside quotes, only an unescaped matching quote ends the value.
+        regex::Regex::new(&format!(
+            r#"(?i)({prefix})("(?:\\.|[^"\\\r\n])*"?|'(?:\\.|[^'\\\r\n])*'?|{unquoted})"#,
+        )).expect("constant regex")
+    }
+    fn masked_field(captures: &regex::Captures, marker: &str) -> String {
+        let quote = match captures[2].as_bytes()[0] {
+            b'"' => "\"",
+            b'\'' => "'",
+            _ => "",
+        };
+        format!("{}{quote}{marker}{quote}", &captures[1])
+    }
     static AUTHORIZATION: LazyLock<regex::Regex> = LazyLock::new(|| {
         // Schemes such as Digest can contain quoted values, commas and spaces.
         regex::Regex::new(r#"(?i)((?:proxy-)?authorization[ \t"':=]+)[^\r\n]+"#)
@@ -866,18 +881,16 @@ pub fn redact(text: &str) -> String {
     static URL_USERINFO: LazyLock<regex::Regex> = LazyLock::new(|| {
         // All of the authority before its last '@' is userinfo; RFC 3986 allows
         // sub-delimiters such as , ; ' there, so they must not end the match.
-        regex::Regex::new(r#"(?i)(\bhttps?://)[^/?#\s"]*@"#)
+        regex::Regex::new(r#"(?i)(\b(?:https?|socks4a?|socks5h?)://)[^/?#\s"]*@"#)
             .expect("constant regex")
     });
     static BARE_BEARER: LazyLock<regex::Regex> = LazyLock::new(|| {
-        regex::Regex::new(r#"(?i)(\bbearer\s+)["']?([^\s,;"']+)["']?"#)
-            .expect("constant regex")
+        secret_field(r"\bbearer\s+", UNQUOTED)
     });
     static TOKEN_ARGUMENT: LazyLock<regex::Regex> = LazyLock::new(|| {
         // Vanilla passes --accessToken as a separate argument; legacy loaders
         // also print --session or comma-separated forms.
-        regex::Regex::new(r#"(?i)(--(?:access[_-]?token|session)[\s,'\"=]+)([^\s,;\"'\]]+)"#)
-            .expect("constant regex")
+        secret_field(r#"--(?:access[_-]?token|session)["']?[\s,=]+"#, r#"[^\s,;"'\]]+"#)
     });
     static SESSION_ID: LazyLock<regex::Regex> = LazyLock::new(|| {
         regex::Regex::new(r"\(Session ID is [^)]*\)").expect("constant regex")
@@ -897,14 +910,12 @@ pub fn redact(text: &str) -> String {
             .expect("constant regex")
     });
     static SECRET: LazyLock<regex::Regex> = LazyLock::new(|| {
-        // A comma is accepted only for token keys so ordinary prose such as
-        // "authorization, ..." is not mistaken for a credential.
-        regex::Regex::new(r#"(?i)((?:(?:access[_-]?token|refresh[_-]?token)[\s"':=,]+|(?:client[_-]?secret|password|x-api-key)[\s"':=]+))([^\s,;"']+)"#)
-            .expect("constant regex")
-    });
-    static CLIENT_ID: LazyLock<regex::Regex> = LazyLock::new(|| {
-        regex::Regex::new(r#"(?i)(--clientId[\s,'\"=]+|clientid=)([^\s,;\"'\]]+)"#)
-            .expect("constant regex")
+        // Launchers also print comma-separated argument lists.
+        secret_field(concat!(
+            r#"(?:access[_-]?token|refresh[_-]?token)["']?[\s:=,]+"#,
+            r#"|(?:client[_-]?secret|password|x-api-key)["']?[\s:=]+"#,
+            r#"|--client[_-]?id["']?[\s,=]+|client[_-]?id["']?\s*[:=]\s*"#,
+        ), UNQUOTED)
     });
     let text = secret_registry()
         .read()
@@ -913,21 +924,22 @@ pub fn redact(text: &str) -> String {
     let text = URL_USERINFO.replace_all(&text, "${1}[已隐藏]@");
     let text = AUTHORIZATION.replace_all(&text, "${1}[已隐藏]");
     let text = BARE_BEARER.replace_all(&text, "${1}[已隐藏]");
-    let text = TOKEN_ARGUMENT.replace_all(&text, "${1}<redacted>");
+    let text = TOKEN_ARGUMENT.replace_all(&text, |captures: &regex::Captures| {
+        masked_field(captures, REDACTED_MARKER)
+    });
     let text = SESSION_ID.replace_all(&text, "(Session ID is <redacted>)");
     let text = TOKEN_SESSION.replace_all(&text, "token:<redacted>");
     let text = API_KEY.replace_all(&text, "sk-<redacted>");
     let text = JWT.replace_all(&text, "<redacted>");
     // An exact marker left by the rules above is already masked; anything else
     // after a key, including a value that contains or starts with '<', is not.
-    let text = SECRET.replace_all(&text, |captures: &regex::Captures| {
-        if &captures[2] == REDACTED_MARKER {
+    SECRET.replace_all(&text, |captures: &regex::Captures| {
+        if captures[2].trim_matches(['"', '\'']) == REDACTED_MARKER {
             captures[0].to_owned()
         } else {
-            format!("{}[已隐藏]", &captures[1])
+            masked_field(captures, "[已隐藏]")
         }
-    });
-    CLIENT_ID.replace_all(&text, "${1}[已隐藏]").into_owned()
+    }).into_owned()
 }
 #[tauri::command]
 pub fn diagnose_instance(
@@ -949,16 +961,22 @@ pub(crate) fn diagnose_instance_inner(
     let instance = crate::minecraft::target_instance(&data, &version_id, instance_id.as_deref())?;
     let root = crate::minecraft::game_directory(&data.config, &version_id, instance)?;
     let crashes = safe_join(&root, "crash-reports")?;
-    let latest = safe_join(&root, "logs/latest.log").ok().filter(|path| path.is_file());
+    let latest = safe_join(&root, "logs/latest.log").ok().and_then(|path| {
+        let metadata = path.metadata().ok()?;
+        metadata.is_file().then_some((metadata.modified().ok()?, path))
+    });
     let session_start = instance
         .and_then(|row| row.last_played.as_deref())
         .and_then(|date| chrono::DateTime::parse_from_rfc3339(date).ok())
         .map(std::time::SystemTime::from)
         .or_else(|| {
             // Allow coarse filesystem timestamps and trailing shutdown log lines.
-            std::fs::metadata(latest.as_ref()?).ok()?.modified().ok()?
-                .checked_sub(std::time::Duration::from_secs(2))
+            latest.as_ref()?.0.checked_sub(std::time::Duration::from_secs(2))
         });
+    // The JVM can exit before it rotates the previous session's log. FAT drives
+    // round the time of a file down to two seconds.
+    let latest = latest.filter(|(time, _)| session_start.is_none_or(|start| *time + std::time::Duration::from_secs(2) >= start))
+        .map(|(_, path)| path);
     let mut candidates = Vec::new();
     if let Ok(entries) = std::fs::read_dir(crashes) {
         for entry in entries.flatten() {
@@ -1300,11 +1318,10 @@ fn write_diagnostics_file(destination: &Path, report: &[u8]) -> Result<(), Strin
     {
         return Err("请选择绝对路径的 .txt 诊断报告文件".into());
     }
-    let mut file = std::fs::OpenOptions::new().create_new(true).write(true).open(destination)
+    crate::path_grants::write_new_export(destination, |file| file.write_all(report))
         .map_err(|error| if error.kind() == io::ErrorKind::AlreadyExists {
             "报告文件已存在，请选择新文件名以保留原文件".to_owned()
-        } else { error.to_string() })?;
-    file.write_all(report).and_then(|()| file.sync_all()).map_err(|e| e.to_string())
+        } else { error.to_string() })
 }
 
 #[cfg(test)]
@@ -1542,6 +1559,28 @@ mod tests {
             drop(self.state);
             let _ = std::fs::remove_dir_all(self.root);
         }
+    }
+
+    #[test]
+    fn diagnosis_skips_latest_log_written_before_the_session() {
+        let fixture = GameLogFixture::new(Some(b"OutOfMemoryError"));
+        let launch = chrono::Utc::now() - chrono::Duration::minutes(1);
+        fixture.state.update(|data| {
+            data.instances.push(crate::models::Instance {
+                id: "pack".into(), version_id: "1.21.1".into(), kind: "version".into(),
+                game_directory: fixture.game.display().to_string(), last_played: Some(launch.to_rfc3339()),
+                ..Default::default()
+            });
+            Ok(())
+        }).unwrap();
+        std::fs::File::options().write(true).open(fixture.game.join("logs/latest.log")).unwrap()
+            .set_modified((launch - chrono::Duration::seconds(3)).into()).unwrap();
+        let diagnosis = diagnose_instance_inner(&fixture.state, "1.21.1".into(), None).unwrap();
+        let report = diagnostic_export_text(&fixture.state, "1.21.1", Some("pack"), "now").unwrap();
+        fixture.cleanup();
+        assert_eq!(diagnosis.kind, DiagnosisKind::Empty);
+        assert!(diagnosis.log_path.is_none() && diagnosis.excerpt.is_empty());
+        assert!(!report.contains("OutOfMemoryError"));
     }
 
     #[test]
@@ -2152,6 +2191,36 @@ mod tests {
     }
 
     #[test]
+    fn diagnostics_mask_quoted_secrets_through_the_closing_quote() {
+        for (line, expected) in [
+            (r#"-Dhttp.proxyPassword="one, two; \"three\" four" next"#, r#"-Dhttp.proxyPassword="[已隐藏]" next"#),
+            (r#"{"password": "one two, three", "status": "ok"}"#, r#"{"password": "[已隐藏]", "status": "ok"}"#),
+            (r#"client_secret='one\'s two; three' next"#, r#"client_secret='[已隐藏]' next"#),
+            (r#"refresh_token, "one two, three" next"#, r#"refresh_token, "[已隐藏]" next"#),
+            (r#"--accessToken "one two, three" next"#, r#"--accessToken "<redacted>" next"#),
+            (r#"--session 'one two, three' next"#, r#"--session '<redacted>' next"#),
+            (r#"Bearer "one two, three" next"#, r#"Bearer [已隐藏] next"#),
+        ] {
+            assert!(redact(line) == expected);
+        }
+    }
+
+    #[test]
+    fn diagnostics_keep_masking_unquoted_passwords_with_brackets_on_repeated_reads() {
+        let masked = redact("password=one]two next");
+        assert!(masked == "password=[已隐藏] next");
+        assert!(redact(&masked) == masked);
+    }
+
+    #[test]
+    fn diagnostics_mask_userinfo_for_every_proxy_scheme() {
+        for scheme in ["http", "https", "socks4", "socks4a", "socks5", "SOCKS5H"] {
+            let line = format!("{scheme}://Aurora:fixture,pass@proxy.invalid:1080/path");
+            assert!(redact(&line) == format!("{scheme}://[已隐藏]@proxy.invalid:1080/path"), "{scheme}");
+        }
+    }
+
+    #[test]
     fn diagnostics_redact_client_id_arguments_and_assignments() {
         const ID: &str = "11111111-1111-1111-1111-111111111111";
         for input in [
@@ -2160,6 +2229,9 @@ mod tests {
             format!("--clientId={ID}"),
             format!("clientid={ID}"),
             format!("--CLIENTID, '{ID}']"),
+            format!(r#"{{"clientId": "{ID}"}}"#),
+            format!("client_id={ID}"),
+            format!(r#"{{"client_id":"{ID}"}}"#),
         ] {
             let masked = redact(&input);
             assert!(!masked.contains(ID));

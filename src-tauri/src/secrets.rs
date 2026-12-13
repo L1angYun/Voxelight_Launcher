@@ -117,6 +117,11 @@ pub(crate) fn file_name(key: &str) -> String {
 
 const ASIDE_PREFIX: &str = "secrets-reset-";
 
+fn reset_folder_name(name: &str) -> bool {
+    name.strip_prefix(ASIDE_PREFIX)
+        .is_some_and(|id| id.len() == 36 && uuid::Uuid::parse_str(id).is_ok())
+}
+
 /// Secret files that a factory reset moved out of the secrets folder and has
 /// not deleted yet. Moving can be undone, so a reset that cannot finish gives
 /// every key back; only a committed one deletes them.
@@ -126,6 +131,21 @@ pub(crate) struct SetAside {
 }
 
 impl SetAside {
+    pub(crate) fn outstanding(data_dir: &Path) -> std::io::Result<Vec<Self>> {
+        let mut folders = Vec::new();
+        for entry in fs::read_dir(data_dir)? {
+            let entry = entry?;
+            if !reset_folder_name(&entry.file_name().to_string_lossy()) {
+                continue;
+            }
+            let metadata = entry.metadata()?;
+            if metadata.is_dir() && !crate::resources::linked(&metadata) {
+                folders.push(Self { secrets: data_dir.join("secrets"), folder: entry.path() });
+            }
+        }
+        Ok(folders)
+    }
+
     /// Moves every secret file except those named in `keep`. A file that cannot
     /// be moved puts the ones already moved back and fails the whole step.
     pub(crate) fn take(
@@ -193,10 +213,11 @@ impl SetAside {
 /// Also drops the staging file of a credential that was never put in place.
 pub(crate) fn recover(data_dir: &Path, discarded: &BTreeSet<String>) -> Vec<String> {
     let secrets = data_dir.join("secrets");
-    for entry in fs::read_dir(data_dir).into_iter().flatten().flatten() {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if name.starts_with(ASIDE_PREFIX) && !discarded.contains(&name) {
-            SetAside { secrets: secrets.clone(), folder: entry.path() }.restore();
+    for aside in SetAside::outstanding(data_dir).unwrap_or_default() {
+        if discarded.contains(&aside.name()) {
+            aside.discard();
+        } else {
+            aside.restore();
         }
     }
     // After the files are back, since a folder can hold such a staging file too.
@@ -208,11 +229,7 @@ pub(crate) fn recover(data_dir: &Path, discarded: &BTreeSet<String>) -> Vec<Stri
     }
     discarded
         .iter()
-        .filter(|name| {
-            name.starts_with(ASIDE_PREFIX)
-                && !name.contains(['/', '\\'])
-                && SetAside { secrets: secrets.clone(), folder: data_dir.join(name) }.discard()
-        })
+        .filter(|name| reset_folder_name(name) && matches!(data_dir.join(name).try_exists(), Ok(false)))
         .cloned()
         .collect()
 }

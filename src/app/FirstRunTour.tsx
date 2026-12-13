@@ -243,8 +243,8 @@ export function FirstRunTour({
       await reload?.();
     } catch (cause) {
       const err = normalizeError(cause);
-      const key = [`shell:errors.${err.code}`, `settings:errors.${err.code}`].find((candidate) => i18n.exists(candidate));
-      setAccountError(key ? t(key, err.params) : t("shell:tour.oobe.account.invalidName"));
+      const key = [`accounts:errors.${err.code}`, `shell:errors.${err.code}`, `settings:errors.${err.code}`].find((candidate) => i18n.exists(candidate));
+      setAccountError(key ? t(key, err.params) : t("common:errors.internalUnexpected"));
     } finally {
       setAccountBusy(false);
     }

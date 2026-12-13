@@ -18,6 +18,7 @@ export function GeneralSettings({ config, onChange, onPersisted, onError, onNoti
   const keyInputId = useId();
   const [key, setKey] = useState("");
   const [configured, setConfigured] = useState(false);
+  const [unreadable, setUnreadable] = useState(false);
   const [builtin, setBuiltin] = useState(false);
   const [curseforgeBuiltin, setCurseforgeBuiltin] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -35,9 +36,15 @@ export function GeneralSettings({ config, onChange, onPersisted, onError, onNoti
   const loadServiceStatus = useCallback(async () => {
     const gen = ++statusGenRef.current;
     try {
-      const value = await command<{ curseforgeConfigured: boolean; curseforgeBuiltin?: boolean; microsoftBuiltin?: boolean }>("get_service_status");
+      const value = await command<{
+        curseforgeConfigured: boolean;
+        curseforgeUnreadable?: boolean;
+        curseforgeBuiltin?: boolean;
+        microsoftBuiltin?: boolean;
+      }>("get_service_status");
       if (!mountedRef.current || gen !== statusGenRef.current) return;
       setConfigured(value.curseforgeConfigured);
+      setUnreadable(value.curseforgeUnreadable === true);
       setCurseforgeBuiltin(value.curseforgeBuiltin === true);
       setBuiltin(value.microsoftBuiltin === true);
     } catch (cause) {
@@ -54,7 +61,9 @@ export function GeneralSettings({ config, onChange, onPersisted, onError, onNoti
       setBusy(true);
       try {
         const value = await command<boolean>("set_service_secret", { service: "curseforge", secret });
+        statusGenRef.current += 1;
         setConfigured(value);
+        setUnreadable(false);
         if (secret) {
           // A newer key may have been typed while this one was being saved.
           setKey((typed) => typed === secret ? "" : typed);
@@ -130,14 +139,19 @@ export function GeneralSettings({ config, onChange, onPersisted, onError, onNoti
               value={key}
               placeholder={configured
                 ? t("settings:service.keyConfiguredPlaceholder")
-                : curseforgeBuiltin ? t("settings:service.curseforgeBuiltinPlaceholder") : t("settings:service.keyPlaceholder")}
+                : curseforgeBuiltin && !unreadable ? t("settings:service.curseforgeBuiltinPlaceholder") : t("settings:service.keyPlaceholder")}
               onChange={(event) => setKey(event.target.value)}
             />
             <Button variant="secondary" data-settings-target="general-save-key" icon={<KeyRound size={14} />} loading={busy} disabled={!key.trim()} onClick={() => void saveSecret(key)}>{t("settings:service.saveKey")}</Button>
           </span>
           <small className="vx-settings-hint" id={keyHintId}>{t("settings:service.keySeparateHint")}</small>
         </div>
-        {configured ? <p role="status">{t("settings:service.configured")} <Button variant="ghost" data-settings-target="general-clear-key" disabled={busy} onClick={() => void saveSecret("")}>{t("settings:service.clearKey")}</Button></p> : null}
+        {configured || unreadable ? (
+          <p role="status">
+            {t(unreadable ? "settings:service.keyUnreadable" : "settings:service.configured")}{" "}
+            <Button variant="ghost" data-settings-target="general-clear-key" disabled={busy} onClick={() => void saveSecret("")}>{t("settings:service.clearKey")}</Button>
+          </p>
+        ) : null}
       </section>
 
       <section className="vx-settings-group">

@@ -1651,7 +1651,15 @@ fn validate_console_command(command: &str) -> Result<String, String> {
     Ok(command.into())
 }
 fn redact_console(text: &str) -> String {
-    let safe = crate::processes::redact(text);
+    static PASSWORD_COMMAND: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"(?i)^>\s*/?(?:login|l|register|reg|changepassword|changepw|authme\s+(?:register|password|changepassword)\s+\S+)\s+")
+            .expect("constant regex")
+    });
+    // Some plugins take both the old and new password, or ask for confirmation.
+    let safe = match PASSWORD_COMMAND.find(text) {
+        Some(prefix) => format!("{}[已隐藏]", prefix.as_str()),
+        None => crate::processes::redact(text),
+    };
     safe.chars()
         .filter(|c| !c.is_control() || *c == '\t')
         .take(8192)
@@ -1966,6 +1974,28 @@ mod tests {
         for secret in ["private-bearer-token", "private-access", "private-password"] {
             assert!(!safe.contains(secret));
         }
+    }
+    #[test]
+    fn console_masks_login_passwords_in_memory_and_on_disk() {
+        let dir = fixture_directory();
+        let registry = ServerRegistry::default();
+        for command in [
+            "login", "L", "register", "reg", "changePassword", "changepw",
+            "authme register Aurora", "AuthMe PASSWORD Aurora", "authme changepassword Aurora",
+        ] {
+            let submitted = format!("{command} fixture-first fixture-second");
+            let validated = validate_console_command(&format!("/{submitted}")).unwrap();
+            assert!(validated == submitted);
+            registry.log("server", &dir, "command", &format!("> {validated}"), &None);
+            let message = registry.logs.lock().unwrap()["server"].back().unwrap().message.clone();
+            assert!(message == format!("> {command} [已隐藏]"), "{command}");
+            assert!(redact_console(&message) == message);
+        }
+        let saved = fs::read_to_string(dir.join("launcher-console.jsonl")).unwrap();
+        cleanup(&dir);
+        assert!(!saved.contains("fixture-"));
+        assert_eq!(redact_console("> whitelist add Aurora"), "> whitelist add Aurora");
+        assert_eq!(redact_console("> say login complete"), "> say login complete");
     }
     #[test]
     fn console_redacts_entire_authorization_values_for_any_scheme() {

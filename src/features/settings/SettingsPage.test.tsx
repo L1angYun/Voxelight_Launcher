@@ -104,6 +104,7 @@ function fixture(): LauncherContextValue {
 /** The origin the saved Lumen key was entered for, as the backend reports it. */
 let savedKeyEndpoint: string | null = null;
 let savedKeyUnconfirmed = false;
+let savedKeyUnreadable = false;
 
 async function render(props: Parameters<typeof SettingsPage>[0] = {}, language: "en-US" | "zh-CN" = "en-US") {
   const i18n = createLauncherI18n(language, language);
@@ -324,6 +325,7 @@ beforeEach(() => {
       apiKeyConfigured: false,
       apiKeyEndpoint: savedKeyEndpoint,
       apiKeyUnconfirmed: savedKeyUnconfirmed,
+      apiKeyUnreadable: savedKeyUnreadable,
       provider: mockLauncher.config.assistantProvider,
       baseUrl: mockLauncher.config.assistantBaseUrl,
       effectiveBaseUrl: "https://api.openai.com/v1",
@@ -335,7 +337,11 @@ beforeEach(() => {
       mcp: { running: false, port: mockLauncher.config.assistantMcpPort, url: null, tokenMasked: null },
       tools: [],
     };
-    if (name === "set_assistant_api_key") { savedKeyUnconfirmed = false; return Boolean(args?.secret); }
+    if (name === "set_assistant_api_key") {
+      savedKeyUnconfirmed = false;
+      savedKeyUnreadable = false;
+      return Boolean(args?.secret);
+    }
     if (name === "confirm_assistant_api_key") {
       savedKeyUnconfirmed = false;
       savedKeyEndpoint = "https://api.openai.com";
@@ -393,6 +399,7 @@ afterEach(async () => {
   container.remove();
   savedKeyEndpoint = null;
   savedKeyUnconfirmed = false;
+  savedKeyUnreadable = false;
   vi.clearAllMocks();
   vi.restoreAllMocks();
 });
@@ -936,6 +943,29 @@ describe("credentials and section guards", () => {
     fieldFor("Lumen API key");
   });
 
+  it("can clear an unreadable CurseForge key while other service status stays visible", async () => {
+    commandMock.mockImplementationOnce(async () => ({
+      curseforgeConfigured: false, curseforgeUnreadable: true, curseforgeBuiltin: true, microsoftBuiltin: true,
+    }));
+    await render();
+    expect(container.textContent).toContain("A built-in Microsoft app is available");
+    expect(container.textContent).toContain("Saved key is unreadable");
+    await click("Clear saved key");
+    expect(commandMock).toHaveBeenCalledWith("set_service_secret", { service: "curseforge", secret: "" });
+    expect(container.textContent).not.toContain("Saved key is unreadable");
+  });
+
+  it("can clear an unreadable Lumen key without confirming it", async () => {
+    savedKeyUnreadable = true;
+    await render();
+    await click("Lumen & MCP");
+    expect(container.textContent).toContain("Saved key is unreadable");
+    expect(container.textContent).not.toContain("Use it for this address");
+    await click("Clear saved key");
+    expect(commandMock).toHaveBeenCalledWith("set_assistant_api_key", expect.objectContaining({ secret: "" }));
+    expect(container.textContent).not.toContain("Saved key is unreadable");
+  });
+
   it("offers a saved Lumen key only for the address it was entered for", async () => {
     savedKeyEndpoint = "https://api.openai.com";
     await render();
@@ -967,11 +997,23 @@ describe("credentials and section guards", () => {
     // The unsaved address on screen is not the one a confirmation uses.
     await fill("API base URL (optional)", "https://relay.example.invalid/v1");
     expect(container.textContent).toContain("Confirm to send it only to https://api.openai.com, or clear it.");
+    expect(button("Use it for this address").disabled).toBe(true);
     await fill("API base URL (optional)", "");
     await click("Use it for this address");
-    expect(commandMock).toHaveBeenCalledWith("confirm_assistant_api_key");
+    expect(commandMock).toHaveBeenCalledWith("confirm_assistant_api_key", { expectedOrigin: "https://api.openai.com" });
     expect(field().placeholder).toContain("Encrypted key saved");
     expect(actions()).not.toContain("Use it for this address");
+  });
+
+  it("refreshes Lumen status when the saved address changed during confirmation", async () => {
+    savedKeyUnconfirmed = true;
+    await render();
+    await click("Lumen & MCP");
+    mockLauncher.config = { ...mockLauncher.config, assistantBaseUrl: "https://relay.example.invalid:8443/v1" };
+    commandMock.mockRejectedValueOnce({ code: "assistant.apiKeyUnconfirmed" });
+    await click("Use it for this address");
+    expect(commandMock).toHaveBeenLastCalledWith("get_assistant_status");
+    expect(container.textContent).toContain("Confirm to send it only to https://relay.example.invalid:8443, or clear it.");
   });
 
   it("clears a key saved without its address", async () => {
