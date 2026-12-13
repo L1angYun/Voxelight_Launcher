@@ -85,6 +85,9 @@ export function ProjectDetailsDrawer({
   const hasPinnedInstall = shown.project_type !== "modpack";
   const onlyFitting = hasPinnedInstall && fittingProject === projectKey;
   const installLabel = t("discover:installLatest");
+  const installName = hasPinnedInstall
+    ? t("discover:installLatestInto", { name: view.targetName })
+    : `${installLabel} (${t("discover:newInstanceNamed", { name: shown.title })})`;
   // A modpack only opens its own dialog, so it never waits.
   const held = waiting && hasPinnedInstall;
   const heldTitle = held ? t("discover:installWaiting") : undefined;
@@ -109,7 +112,7 @@ export function ProjectDetailsDrawer({
       title={shown.title}
       closeLabel={t("common:actions.close")}
       className="vx-project-details"
-      footer={<><ExternalLink url={external} variant="ghost">{t("discover:external")}</ExternalLink>{added ? installedAction : <Button variant="primary" icon={<Download size={ICON.md} />} disabled={view.loading || held} title={heldTitle} aria-label={t("discover:installLatestInto", { name: view.targetName })} onClick={onInstall}>{installLabel}</Button>}</>}
+      footer={<><ExternalLink url={external} variant="ghost">{t("discover:external")}</ExternalLink>{added ? installedAction : <Button variant="primary" icon={<Download size={ICON.md} />} disabled={view.loading || held} title={heldTitle} aria-label={installName} onClick={onInstall}>{installLabel}</Button>}</>}
     >
       <div className="vx-project-details__hero">
         <ProjectArt iconUrl={shown.icon_url} className="vx-project-details__art" />

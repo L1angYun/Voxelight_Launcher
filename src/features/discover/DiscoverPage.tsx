@@ -123,7 +123,7 @@ export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, 
     versionsHasMore, versionsLoading, versionsError, loadMoreVersions,
     modpack, closeModpack, loadProject, closeProject, installProject, installed,
     targetFlow, closeTarget, installInto, createAndInstall, cancelInstall, context,
-    matchInstance, setMatchInstance, gameVersion, setGameVersion, loader, setLoader, clearFilters,
+    matchInstance, setMatchInstance, gameVersion, setGameVersion, setLoader, clearFilters,
     installingKey, isInstalled,
   } = discover;
   const resultsRef = useRef<HTMLElement>(null);
@@ -149,14 +149,16 @@ export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, 
       ? t("discover:results.count", { shown: formatNumber(resources.length, i18n.language), total: formatNumber(reachableTotal, i18n.language) })
       : resources.length ? t("discover:results.showing", { shown: formatNumber(resources.length, i18n.language) }) : ""
     : "";
+  const supportsLoader = resourceType === "mod";
+  const loader = supportsLoader ? discover.loader : "";
   const chips = matchInstance || resourceType === "modpack" ? [] : [
     gameVersion ? t("discover:filter.gameVersion", { value: gameVersion }) : "",
     loader ? t("discover:filter.loader", { value: loaderDisplayName(loader, t) }) : "",
   ].filter(Boolean);
   const contextLoader = context ? (context.loader ?? "vanilla") : "";
-  const shownGameVersion = matchInstance || boundInstance ? context?.gameVersion ?? "" : gameVersion;
-  const shownLoader = matchInstance || boundInstance ? contextLoader : loader;
   const lockedFilters = Boolean(boundInstance) || matchInstance;
+  const shownGameVersion = lockedFilters ? context?.gameVersion ?? "" : gameVersion;
+  const shownLoader = supportsLoader && lockedFilters ? contextLoader : loader;
   // `get_resource_context` resolves to a context or rejects; a missing answer
   // still leaves the browsing UI usable instead of dereferencing nothing.
   const vanillaTarget = resourceType === "mod" && context != null && (!context.loader || context.loader.toLowerCase() === "vanilla");
@@ -166,7 +168,7 @@ export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, 
   const headingActions = (vanillaTarget && !vanillaEmpty) || chips.length ? (
     <div className="vx-discover-heading__actions">
       {vanillaTarget && !vanillaEmpty ? <Notice className="vx-discover-vanilla" tone="info" live="off">{t("discover:vanillaNotice")}</Notice> : null}
-      {chips.length ? <div className="vx-discover-heading__chips">{chips.map(chip => <Chip key={chip} label={chip} />)}</div> : null}
+      {chips.length ? <SectionPanel selectionKey={loader} className="vx-discover-heading__chips">{chips.map(chip => <Chip key={chip} label={chip} />)}</SectionPanel> : null}
     </div>
   ) : undefined;
   const availableTypes = boundInstance ? resourceTypes.filter(value => value !== "modpack") : resourceTypes;
@@ -339,10 +341,10 @@ export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, 
               </div>
               <div className="vx-discover-filter">
                 <span id={loaderLabelId}>{t("library:loader")}</span>
-                <Select aria-labelledby={loaderLabelId} aria-label={t("library:loader")} value={shownLoader} disabled={lockedFilters}
+                <Select aria-labelledby={loaderLabelId} aria-label={t("library:loader")} value={shownLoader} disabled={lockedFilters || !supportsLoader}
                   onChange={(value) => setLoader(value as DiscoverLoaderFilter)} options={loaderOptions} />
               </div>
-              {boundInstance ? null : <Button variant="ghost" size="sm" disabled={matchInstance && !gameVersion && !loader} onClick={clearFilters}>{t("discover:clearFilters")}</Button>}
+              {boundInstance ? null : <Button variant="ghost" size="sm" disabled={matchInstance && !gameVersion && !loader} onClick={() => clearFilters()}>{t("discover:clearFilters")}</Button>}
             </section>
           </> : null}
         </Rail>
@@ -368,7 +370,7 @@ export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, 
               {trimmedQuery || gameVersion || loader
                 ? <Button variant="secondary" size="sm" onClick={() => { setQuery(""); setSearch(""); clearFilters(); }}>{t("discover:clearFilters")}</Button>
                 : matchInstance && !boundInstance
-                  ? <Button variant="secondary" size="sm" onClick={() => setMatchInstance(false)}>{t("discover:noResultsUnmatch")}</Button>
+                  ? <Button variant="secondary" size="sm" onClick={() => clearFilters("all")}>{t("discover:noResultsUnmatch")}</Button>
                   : null}
               {onOpenSettings ? <Button variant="ghost" size="sm" onClick={onOpenSettings}>{t("discover:openDownloadSettings")}</Button> : null}
             </div>} /> : null}

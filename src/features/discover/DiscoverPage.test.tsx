@@ -781,6 +781,39 @@ describe("DiscoverPage", () => {
     expect(container.textContent).not.toContain("没有找到相关资源");
   });
 
+  it("searches without a version or loader when asked to show every version and loader", async () => {
+    mockLauncher.selectedVersionId = fabricVersion;
+    searchMock.mockResolvedValue(searchPage([]));
+    await render(true, "en-US");
+    expect(searchMock).toHaveBeenLastCalledWith("search_modrinth", expect.objectContaining({ gameVersion: "1.21.1", loader: "fabric" }));
+
+    const showAll = [...container.querySelectorAll("button")].find(button => button.textContent === "Show every version and loader")!;
+    await act(async () => showAll.click());
+    expect(container.querySelector<HTMLInputElement>(".vx-discover-match input")!.checked).toBe(false);
+    expect(searchMock).toHaveBeenLastCalledWith("search_modrinth", expect.objectContaining({ gameVersion: undefined, loader: undefined }));
+    expect(combobox("Game version").textContent).toBe("Any game version");
+    expect(combobox("Loader").textContent).toBe("Any loader");
+  });
+
+  it.each(["resourcepack", "shader"])("disables the loader for %s and restores the choice for mods", async type => {
+    await render(true, "en-US");
+    await act(async () => container.querySelector<HTMLInputElement>(".vx-discover-match input")!.click());
+    await act(async () => combobox("Loader").click());
+    await act(async () => document.querySelector<HTMLElement>('[role="option"][data-value="forge"]')!.click());
+    expect(container.querySelector(".vx-discover-heading__chips")?.textContent).toContain("Loader: Forge");
+
+    await act(async () => container.querySelector<HTMLButtonElement>("#discover-type-" + type)!.click());
+    expect(searchMock).toHaveBeenLastCalledWith("search_modrinth", expect.objectContaining({ resourceType: type, loader: undefined }));
+    expect(combobox("Loader").disabled).toBe(true);
+    expect(combobox("Loader").textContent).toBe("Any loader");
+    expect(container.querySelector(".vx-discover-heading__chips")?.textContent).toBe("Version: 1.21.1");
+
+    await act(async () => container.querySelector<HTMLButtonElement>("#discover-type-mod")!.click());
+    expect(combobox("Loader").disabled).toBe(false);
+    expect(combobox("Loader").textContent).toBe("Forge");
+    expect(searchMock).toHaveBeenLastCalledWith("search_modrinth", expect.objectContaining({ resourceType: "mod", loader: "forge" }));
+  });
+
   it("shows how many results are visible, the source total, and the non-default filter chips", async () => {
     mockLauncher.selectedVersionId = fabricVersion;
     mockLauncher.selectedInstance!.loader = "fabric";
@@ -1102,6 +1135,20 @@ describe("project version fitting", () => {
     const reopened = drawer.querySelector<HTMLInputElement>(".vx-project-details__version-filter input")!;
     expect(reopened.checked).toBe(false);
     expect(versionRows(drawer)).toHaveLength(1);
+  });
+
+  it("announces a new instance for the modpack details install action", async () => {
+    const pack = { ...project, project_type: "modpack", title: "Example pack" };
+    searchMock.mockResolvedValue(searchPage([pack], 1));
+    await render(true, "en-US");
+    await act(async () => container.querySelector<HTMLButtonElement>("#discover-type-modpack")!.click());
+    await act(async () => container.querySelector<HTMLButtonElement>(".vx-project-card__actions button:last-child")!.click());
+    const install = [...container.querySelectorAll<HTMLButtonElement>(".vx-project-details .vx-dialog__footer button")]
+      .find(button => button.textContent === "Install latest compatible")!;
+    expect(install.getAttribute("aria-label")).toContain("Create a new instance for Example pack");
+    expect(install.getAttribute("aria-label")).not.toContain(mockLauncher.selectedInstance!.name);
+    await act(async () => install.click());
+    expect(container.querySelector(".vx-create-dialog[open]")).not.toBeNull();
   });
 
   it("shows no fit text and no filter for modpacks", async () => {

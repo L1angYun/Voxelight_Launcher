@@ -240,9 +240,9 @@ export function useDiscover(callbacks: DiscoverOptions = {}) {
     restartSearch();
     updateLoader(next);
   }, [bound, loader, matchInstance]);
-  const clearFilters = useCallback(() => {
+  const clearFilters = useCallback((mode: "match" | "all" = "match") => {
     restartSearch();
-    updateMatchInstance(true);
+    updateMatchInstance(mode === "match");
     updateGameVersion("");
     updateLoader("");
   }, []);
