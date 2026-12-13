@@ -22,7 +22,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { crc32, inflateRawSync } from "node:zlib";
 import { createHash } from "node:crypto";
-import { assertEmptyOutput, assertNoLinks, installerName, MAX_INSTALLER_BYTES, PRERELEASE, STABLE, stageOutput } from "./release-metadata.mjs";
+import { assertEmptyOutput, assertNoLinks, assertSetupExecutable, installerName, MAX_INSTALLER_BYTES, PRERELEASE, STABLE, stageOutput } from "./release-metadata.mjs";
 
 export const MAX_MANIFEST_BYTES = 64 * 1024;
 export const MAX_SOURCE_BYTES = 512 * 1024 * 1024;
@@ -147,8 +147,11 @@ function checkSourceManifest(files, version) {
   if (manifest?.version !== version) {
     throw new Error(`The source archive manifest version (${manifest?.version ?? "missing"}) does not match ${version}.`);
   }
+  if (!Array.isArray(manifest.files) || manifest.files.length === 0) {
+    throw new Error("The source archive manifest must list at least one file.");
+  }
   const listed = new Set([name]);
-  for (const entry of Array.isArray(manifest.files) ? manifest.files : []) {
+  for (const entry of manifest.files) {
     const file = files.get(`${prefix}${entry?.path}`);
     if (!file || file.length !== entry.bytes || sha256(file) !== entry.sha256) {
       throw new Error(`The source archive does not hold ${entry?.path} as its manifest lists it.`);
@@ -260,9 +263,7 @@ export function prepare({ version, installer, source, out, prerelease = false })
   }
   const inputs = selected.map((input) => readInput(input, input.limit));
   const [installerFile, sourceFile, manifestFile] = inputs;
-  if (installerFile.bytes[0] !== 0x4d || installerFile.bytes[1] !== 0x5a) {
-    throw new Error("The installer is not a Windows executable.");
-  }
+  assertSetupExecutable(installerFile.bytes, version);
   checkManifest(strictJson(manifestFile.bytes), version, installerFile, { prerelease });
   checkZip(sourceFile.bytes, version);
 

@@ -20,7 +20,7 @@
 
 !define /ifndef ERROR_MORE_DATA 234
 
-; Checks whether app is running or not and prompts to kill it.
+; Only an interactive confirmation may close the launcher.
 !macro CheckIfAppIsRunning executablePath productName
   !define UniqueID ${__LINE__}
 
@@ -33,43 +33,35 @@
   Pop $R3
 
   !insertmacro RestartManager_StartSession $R0
-  ${If} $R0 != ""
-    !insertmacro RestartManager_RegisterFile $R0 "${executablePath}"
-    ${If} $0 = 0
-      System::Call 'RSTRTMGR::RmGetList(p R0, *i .r1, *i .r2, p 0, *i .r3) i .r0'
-      ; ERROR_SUCCESS means no running processes, ERROR_MORE_DATA means there're some
-      ${If} $0 = ${ERROR_MORE_DATA}
-        IfSilent kill_${UniqueID} 0
-        ${IfThen} $PassiveMode != 1 ${|} MessageBox MB_OKCANCEL $R2 IDOK kill_${UniqueID} IDCANCEL cancel_${UniqueID} ${|}
-        kill_${UniqueID}:
-          ; Call manually here to get the result
-          ; !insertmacro RestartManager_Shutdown $R0
-          System::Call 'RSTRTMGR::RmShutdown(p R0, i ${RmForceShutdown}, p 0) i .r0'
-          ${If} $0 = 0
-            Goto app_check_done_${UniqueID}
-          ${Else}
-            IfSilent silent_${UniqueID} ui_${UniqueID}
-            silent_${UniqueID}:
-              System::Call 'kernel32::AttachConsole(i -1)i.r0'
-              ${If} $0 != 0
-                System::Call 'kernel32::GetStdHandle(i -11)i.r0'
-                System::call 'kernel32::SetConsoleTextAttribute(i r0, i 0x0004)' ; set red color
-                FileWrite $0 "$R1$\n"
-              ${EndIf}
-              !insertmacro RestartManager_EndSession $R0
-              Abort
-            ui_${UniqueID}:
-              !insertmacro RestartManager_EndSession $R0
-              Abort $R3
-          ${EndIf}
-        cancel_${UniqueID}:
-          !insertmacro RestartManager_EndSession $R0
-          Abort $R1
-        app_check_done_${UniqueID}:
-      ${EndIf}
+  ${If} $R0 == ""
+    Abort $R1
+  ${EndIf}
+  !insertmacro RestartManager_RegisterFile $R0 "${executablePath}"
+  ${If} $0 != 0
+    !insertmacro RestartManager_EndSession $R0
+    Abort $R1
+  ${EndIf}
+
+  System::Call 'RSTRTMGR::RmGetList(p R0, *i .r1, *i .r2, p 0, *i .r3) i .r0'
+  ${If} $0 = ${ERROR_MORE_DATA}
+    ${IfNot} ${Silent}
+    ${AndIf} $PassiveMode != 1
+      MessageBox MB_OKCANCEL $R2 IDOK kill_${UniqueID}
     ${EndIf}
     !insertmacro RestartManager_EndSession $R0
+    Abort $R1
+
+    kill_${UniqueID}:
+    System::Call 'RSTRTMGR::RmShutdown(p R0, i ${RmForceShutdown}, p 0) i .r0'
+    ${If} $0 != 0
+      !insertmacro RestartManager_EndSession $R0
+      Abort $R3
+    ${EndIf}
+  ${ElseIf} $0 != 0
+    !insertmacro RestartManager_EndSession $R0
+    Abort $R1
   ${EndIf}
+  !insertmacro RestartManager_EndSession $R0
 
   !undef UniqueID
 !macroend

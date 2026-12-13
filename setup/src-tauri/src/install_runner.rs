@@ -96,11 +96,7 @@ pub fn measure_directory_bytes(dir: &Path, modified_after: Option<SystemTime>) -
     total
 }
 
-/// Refuses the silent NSIS run while the installed launcher is still running.
-///
-/// The NSIS template's `CheckIfAppIsRunning` force-closes the app in silent
-/// mode. The interactive UI must ask the user first (the launcher may be
-/// mid-download or mid-game), so this is a normal retryable error instead.
+/// A running launcher is a retryable error in the interactive UI.
 pub fn ensure_launcher_closed(
     target_dir: &Path,
     running: bool,
@@ -220,8 +216,7 @@ pub fn run_interactive_install(
     }
     let target_dir = PathBuf::from(&validation.normalized_path);
 
-    // The NSIS template kills a running launcher in silent mode. Detect it
-    // before extracting or running anything so the user can close it and retry.
+    // Let the user close the launcher and retry before extraction.
     ensure_launcher_closed(
         &target_dir,
         crate::process_scan::launcher_is_running(&target_dir),

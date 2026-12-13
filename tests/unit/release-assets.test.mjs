@@ -16,12 +16,8 @@ import { checkManifest, prepare, sourceName, strictJson } from "../../scripts/pr
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const VERSION = "0.7.0";
-// Shaped like Voxelight Setup: an MZ header plus the marker the setup crate
-// compiles into its executable. A raw Tauri NSIS output has no such marker.
-const INSTALLER = Buffer.concat([
-  Buffer.from("MZ synthetic setup bytes"),
-  Buffer.from(SETUP_BINARY_MARKER, "ascii"),
-]);
+const setupBytes = (version) => Buffer.from(`MZ synthetic setup bytes${SETUP_BINARY_MARKER}:${version}\0`, "ascii");
+const INSTALLER = setupBytes(VERSION);
 const RAW_NSIS = Buffer.from("MZ synthetic raw NSIS installer without a setup marker");
 
 const CRC = Array.from({ length: 256 }, (_, n) => {
@@ -218,9 +214,18 @@ for (const version of ["v0.7.0", "0.7", "0.7.0.0", "0.7.0-preview", "0.7.0+build
 test("rejects installer bytes that changed after update.json was written, even at the same length", () => {
   const f = fixture();
   const changed = Buffer.from(INSTALLER);
-  changed[changed.length - 1] ^= 1;
+  changed[2] ^= 1;
   writeFileSync(f.installer, changed);
   rejected(f, /must match the selected file/);
+});
+
+test("staging refuses a renamed prerelease even when update.json matches the selected bytes", () => {
+  for (const bytes of [setupBytes(`${VERSION}-rc.2`), setupBytes("0.7.1"), RAW_NSIS]) {
+    const f = fixture();
+    writeFileSync(f.installer, bytes);
+    writeFileSync(f.manifest, JSON.stringify(manifestFor(bytes)));
+    rejected(f, /Setup (version|marker)/);
+  }
 });
 
 for (const kind of ["installer", "source", "manifest"]) {
@@ -284,6 +289,14 @@ test("rejects source archives that are not readable ZIP files with data", () => 
     writeFileSync(f.source, bytes);
     assert.throws(() => run(f), pattern, what);
     assert.equal(existsSync(f.out), false, what);
+  }
+});
+
+test("rejects a source archive whose manifest lists no files", () => {
+  for (const files of [[], undefined, "invalid"]) {
+    const f = fixture();
+    writeFileSync(f.source, zip([[`${PREFIX}SOURCE_MANIFEST.json`, JSON.stringify({ version: VERSION, files })]]));
+    rejected(f, /manifest must list at least one file/);
   }
 });
 
@@ -472,8 +485,8 @@ function metadataRoot(versions = {}) {
   writeFileSync(join(base, "src-tauri", "tauri.conf.json"), JSON.stringify({ version: tauri }));
   const build = join(base, "bundle");
   mkdirSync(build);
-  const installer = join(build, tauriOutputName(VERSION));
-  writeFileSync(installer, INSTALLER);
+  const installer = join(build, tauriOutputName(pkg));
+  writeFileSync(installer, setupBytes(pkg));
   return { base, installer, out: join(base, "installer-out") };
 }
 
@@ -493,6 +506,42 @@ test("release-metadata copies the final installer under the fixed name and write
   writeFileSync(join(m.base, "source", "source.zip"), SOURCE);
   prepare({ version: VERSION, installer: result.installer, source: join(m.base, "source", "source.zip"), out });
   assert.equal(readdirSync(out).length, 4);
+});
+
+test("release-metadata checks the full embedded Setup version before writing output", () => {
+  for (const bytes of [setupBytes(`${VERSION}-rc.2`), setupBytes("0.7.1"), Buffer.from(`MZ${SETUP_BINARY_MARKER}`)]) {
+    const m = metadataRoot();
+    writeFileSync(m.installer, bytes);
+    assert.throws(() => writeMetadata({ root: m.base, installer: m.installer, out: m.out }), /Setup version/);
+    assert.equal(existsSync(m.out), false);
+  }
+});
+
+test("release-metadata and prepare-release-assets support explicit --prerelease builds", () => {
+  const version = "0.7.0-beta.1";
+  const m = metadataRoot({ pkg: version, cargo: version, tauri: version });
+  const options = { root: m.base, installer: m.installer, out: m.out };
+  assert.throws(() => writeMetadata(options), /not a stable/);
+  writeFileSync(m.installer, setupBytes("0.7.0-beta.10"));
+  assert.throws(() => writeMetadata({ ...options, prerelease: true }), /Setup version/);
+  writeFileSync(m.installer, setupBytes(version));
+  const meta = writeMetadata({ ...options, prerelease: true });
+  const manifest = JSON.parse(readFileSync(meta.manifest, "utf8"));
+  assert.equal(manifest.tag_name, `v${version}`);
+  assert.equal(manifest.prerelease, true);
+  assert.equal(manifest.draft, false);
+
+  const prefix = `VoxelightLauncher-${version}/`;
+  const source = join(m.base, "bundle", "source.zip");
+  writeFileSync(source, zip([
+    ...SOURCE_FILES.map(([name, ...rest]) => [prefix + name, ...rest]),
+    [`${prefix}SOURCE_MANIFEST.json`, sourceManifest(SOURCE_FILES, version)],
+  ]));
+  const inputs = { version, installer: meta.installer, source, out: join(m.base, "staged") };
+  assert.throws(() => prepare(inputs), /stable/);
+  const staged = prepare({ ...inputs, prerelease: true });
+  assert.equal(staged.files.length, 4);
+  assert.equal(staged.version, version);
 });
 
 test("release-metadata accepts the Tauri output name only when the Setup marker is present", () => {

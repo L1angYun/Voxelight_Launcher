@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Process scan used before the interactive install starts.
 //!
-//! Silent NSIS mode force-closes a running launcher (`CheckIfAppIsRunning` in
-//! the installer template). The interactive Setup UI must ask first, so it
-//! checks for `<target>\voxelight-launcher.exe` and refuses with a localized
-//! "close Voxelight and retry" error instead of letting NSIS kill the app.
+//! Setup can show a localized retry message before extracting the payload.
+//! The installer checks again in case the launcher started during extraction.
 use crate::registry::MAIN_BINARY_NAME;
 use std::path::{Path, PathBuf};
 

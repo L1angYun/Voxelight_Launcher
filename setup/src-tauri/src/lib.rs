@@ -31,10 +31,12 @@ use tauri_plugin_dialog::DialogExt;
 
 pub const LAUNCHER_VERSION: &str = env!("VOXELIGHT_LAUNCHER_VERSION");
 
-/// Compiled-in proof that this executable is Voxelight Setup rather than the
-/// raw NSIS payload. `scripts/release-metadata.mjs` refuses to publish a file
-/// without this marker. Keep the two strings in sync.
-pub const SETUP_BINARY_MARKER: &str = "VOXELIGHT_SETUP_HOST_V1";
+/// Keep the full version and terminator in sync with scripts/release-metadata.mjs.
+pub const SETUP_BINARY_MARKER: &str = concat!(
+    "VOXELIGHT_SETUP_HOST_V1:",
+    env!("VOXELIGHT_LAUNCHER_VERSION"),
+    "\0"
+);
 const GPL3_LICENSE_TEXT: &str = include_str!("../../../LICENSE");
 
 #[derive(Default)]

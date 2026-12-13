@@ -12,6 +12,7 @@ const config = JSON.parse(fs.readFileSync(path.join(root, "src-tauri", "tauri.co
 const nsis = config.bundle.windows.nsis;
 const requiredFiles = [
   "installer.nsi",
+  "utils.nsh",
   "VoxelightPages.nsh",
   "VoxelightPalette.nsh",
   "README.md",
@@ -951,11 +952,40 @@ assert(
 
 // 7b. An unattended run never closes a running launcher, and the launcher's
 // executable is the last file copied, so a failed update keeps the old one.
+const utils = fs.readFileSync(path.join(installerRoot, "utils.nsh"), "utf8");
+const appCheck = macroSource(utils, "CheckIfAppIsRunning").replace(/;[^\r\n]*/g, "").replace(/\s+/g, " ");
+const refuse = "!insertmacro RestartManager_EndSession $R0 Abort $R1";
+assert(
+  appCheck.includes([
+    "${If} $0 = ${ERROR_MORE_DATA}",
+    "${IfNot} ${Silent}",
+    "${AndIf} $PassiveMode != 1",
+    "MessageBox MB_OKCANCEL $R2 IDOK kill_${UniqueID}",
+    "${EndIf}",
+    refuse,
+    "kill_${UniqueID}:",
+  ].join(" ")) &&
+    appCheck.match(/kill_\$\{UniqueID\}/g)?.length === 2 &&
+    appCheck.indexOf("RSTRTMGR::RmShutdown") > appCheck.indexOf("kill_${UniqueID}:"),
+  "Only the interactive prompt may authorize launcher shutdown",
+);
+assert(
+  appCheck.includes('RestartManager_StartSession $R0 ${If} $R0 == "" Abort $R1') &&
+    appCheck.includes('RestartManager_RegisterFile $R0 "${executablePath}" ${If} $0 != 0 ' + refuse) &&
+    appCheck.includes("RSTRTMGR::RmGetList") &&
+    appCheck.includes("${ElseIf} $0 != 0 " + refuse),
+  "A failed process check must stop installation",
+);
+assert(
+  template.includes('!include "{{installer_hooks}}"') &&
+    customPages.includes('!include "${__FILEDIR__}\\utils.nsh"') &&
+    !template.includes('!include "utils.nsh"'),
+  "The installer must use the checked-in utils.nsh",
+);
 for (const section of ["Section Install", "Section Uninstall"]) {
   const start = template.search(new RegExp(`^${section}\\s*$`, "m"));
   const body = start < 0 ? "" : template.slice(start, template.indexOf("\nSectionEnd", start));
-  const refuse = body.indexOf("!insertmacro RefuseRunningAppUnattended ");
-  assert(refuse >= 0 && refuse < body.indexOf("!insertmacro CheckIfAppIsRunning "), `${section} must refuse a running launcher in /S and /P before CheckIfAppIsRunning can close it`);
+  assert(body.includes("!insertmacro CheckIfAppIsRunning "), `${section} must check for a running launcher`);
   if (section === "Section Install") {
     const launcher = body.indexOf('File "${MAINBINARYSRCPATH}"');
     assert(
@@ -966,7 +996,7 @@ for (const section of ["Section Install", "Section Uninstall"]) {
 }
 assert(/^AllowSkipFiles off\s*$/m.test(template), "The installer must stop when a file cannot be written (AllowSkipFiles off)");
 
-// 8. A running launcher is detected before the silent payload can kill it
+// 8. Setup checks for a running launcher before starting the silent payload.
 assert(
   setupInstallRunner.includes("launcherRunning") && setupInstallRunner.includes("ensure_launcher_closed"),
   "Voxelight Setup must refuse a silent install while the target launcher is running",
@@ -1008,8 +1038,9 @@ assert(
 
 // 11. Release tooling: Setup marker + fresh NSIS payload only
 assert(
-  setupLib.includes("VOXELIGHT_SETUP_HOST_V1"),
-  "Voxelight Setup must compile its release marker into the executable",
+  /concat!\(\s*"VOXELIGHT_SETUP_HOST_V1:",\s*env!\("VOXELIGHT_LAUNCHER_VERSION"\),\s*"\\0"/.test(setupLib) &&
+    setupMain.includes("black_box(voxelight_setup_lib::SETUP_BINARY_MARKER)"),
+  "Voxelight Setup must retain its versioned release marker",
 );
 assert(
   setupPayload.includes("PAYLOAD_SHA256"),

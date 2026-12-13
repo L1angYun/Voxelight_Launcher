@@ -29,9 +29,17 @@ export const rawNsisName = (version) => `Voxelight Launcher_${version}_x64-nsis.
  */
 export const SETUP_BINARY_MARKER = "VOXELIGHT_SETUP_HOST_V1";
 
-/** True only when `bytes` carry the marker compiled into Voxelight Setup. */
-export function isSetupExecutable(bytes) {
-  return bytes.includes(Buffer.from(SETUP_BINARY_MARKER, "ascii"));
+export function assertSetupExecutable(bytes, version) {
+  if (bytes[0] !== 0x4d || bytes[1] !== 0x5a) throw new Error("The installer is not a Windows executable.");
+  const offset = bytes.indexOf(SETUP_BINARY_MARKER);
+  if (offset < 0) {
+    throw new Error("The installer lacks the Voxelight Setup marker. A raw NSIS installer cannot be published as Setup.");
+  }
+  // The terminator keeps a stable version from matching a prerelease prefix.
+  const expected = Buffer.from(`${SETUP_BINARY_MARKER}:${version}\0`, "ascii");
+  if (!bytes.subarray(offset, offset + expected.length).equals(expected)) {
+    throw new Error(`The embedded Setup version must match ${version}.`);
+  }
 }
 
 /** package.json, Cargo.toml and tauri.conf.json must name the same version. */
@@ -167,13 +175,7 @@ export function writeMetadata({ root, installer, out, prerelease = false }) {
   if (stat.size > MAX_INSTALLER_BYTES) throw new Error("The installer is larger than the launcher accepts (512 MiB).");
   const bytes = readFileSync(source);
   if (bytes.length !== stat.size) throw new Error("The installer changed while it was read.");
-  if (bytes[0] !== 0x4d || bytes[1] !== 0x5a) throw new Error("The installer is not a Windows executable.");
-  if (!isSetupExecutable(bytes)) {
-    throw new Error(
-      `Refusing to publish ${base}: it does not carry the Voxelight Setup marker. ` +
-      `Build the release with scripts/build.ps1; a raw NSIS installer cannot be published as Setup.`,
-    );
-  }
+  assertSetupExecutable(bytes, version);
   const digest = sha256(bytes);
 
   const manifest = {

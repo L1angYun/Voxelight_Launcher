@@ -25,7 +25,6 @@ ManifestDPIAwareness PerMonitorV2
 !include FileFunc.nsh
 !include x64.nsh
 !include WordFunc.nsh
-!include "utils.nsh"
 !include "FileAssociation.nsh"
 !include "Win\COM.nsh"
 !include "Win\Propkey.nsh"
@@ -37,31 +36,6 @@ ${StrLoc}
 ; A file that cannot be written stops the installation. The default lets one be
 ; skipped, and an unattended run skips it without a word and reports success.
 AllowSkipFiles off
-
-; CheckIfAppIsRunning closes the launcher itself when nobody can be asked. A
-; session someone opened while an update was starting is not ours to end, so an
-; unattended run stops here instead; only the prompt may agree to close it.
-!macro RefuseRunningAppUnattended executablePath productName
-  ${If} ${Silent}
-  ${OrIf} $PassiveMode = 1
-    !insertmacro RestartManager_StartSession $R0
-    ${If} $R0 != ""
-      StrCpy $R2 0
-      !insertmacro RestartManager_RegisterFile $R0 "${executablePath}"
-      ${If} $0 = 0
-        ; ERROR_MORE_DATA: at least one process uses the file.
-        System::Call 'RSTRTMGR::RmGetList(p R0, *i .r1, *i .r2, p 0, *i .r3) i .r0'
-        StrCpy $R2 $0
-      ${EndIf}
-      !insertmacro RestartManager_EndSession $R0
-      ${If} $R2 = ${ERROR_MORE_DATA}
-        nsis_tauri_utils::StrReplace "$(appRunning)" "{{product_name}}" "${productName}"
-        Pop $R1
-        Abort $R1
-      ${EndIf}
-    ${EndIf}
-  ${EndIf}
-!macroend
 
 !define WEBVIEW2APPGUID "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
 
@@ -738,7 +712,6 @@ Section Install
     !insertmacro NSIS_HOOK_PREINSTALL
   !endif
 
-  !insertmacro RefuseRunningAppUnattended "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
   !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
 
   ; Copy resources
@@ -874,7 +847,6 @@ Section Uninstall
     !insertmacro NSIS_HOOK_PREUNINSTALL
   !endif
 
-  !insertmacro RefuseRunningAppUnattended "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
   !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
 
   ; Delete the app directory and its content from disk

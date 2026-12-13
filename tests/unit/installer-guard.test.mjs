@@ -18,7 +18,7 @@ import test from "node:test";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const guard = join(root, "scripts", "check-installer.mjs");
-const installerFiles = ["installer.nsi", "VoxelightPages.nsh", "VoxelightPalette.nsh", "README.md"];
+const installerFiles = ["installer.nsi", "utils.nsh", "VoxelightPages.nsh", "VoxelightPalette.nsh", "README.md"];
 const installerAssets = [
   "sidebar.bmp",
   "header.bmp",
@@ -122,6 +122,7 @@ function expectGuardFailure(mutator, pattern) {
 }
 
 const installer = "src-tauri/installer/windows/installer.nsi";
+const utils = "src-tauri/installer/windows/utils.nsh";
 const pages = "src-tauri/installer/windows/VoxelightPages.nsh";
 
 test("installer guard accepts the checked-in template", () => {
@@ -554,12 +555,28 @@ test("installer guard rejects high-contrast branch and reset regressions", () =>
   }, /must not extract the baked scene bitmap/);
 });
 
+test("installer guard requires a successful process check and an interactive prompt before shutdown", () => {
+  for (const check of ['${If} $R0 == ""', "${If} $0 != 0", "RSTRTMGR::RmGetList", "${ElseIf} $0 != 0"]) {
+    expectGuardFailure((fixture) => {
+      mutate(fixture, utils, (source) => replaceOnce(source, check, "Skipped"));
+    }, /process check/);
+  }
+  for (const condition of ["${IfNot} ${Silent}", "${AndIf} $PassiveMode != 1", "MessageBox MB_OKCANCEL $R2"]) {
+    expectGuardFailure((fixture) => {
+      mutate(fixture, utils, (source) => replaceOnce(source, condition, ""));
+    }, /interactive prompt/);
+  }
+  expectGuardFailure((fixture) => {
+    mutate(fixture, pages, (source) => replaceOnce(source, '!include "${__FILEDIR__}\\utils.nsh"', ""));
+  }, /checked-in utils.nsh/);
+});
+
 test("installer guard keeps unattended runs away from a running launcher and copies it last", () => {
   for (const occurrence of [1, 2]) {
     expectGuardFailure((fixture) => {
       mutate(fixture, installer, (source) =>
-        replaceOccurrence(source, "  !insertmacro RefuseRunningAppUnattended ", "  ; ", occurrence));
-    }, /must refuse a running launcher in \/S and \/P/);
+        replaceOccurrence(source, "  !insertmacro CheckIfAppIsRunning ", "  ; ", occurrence));
+    }, /must check for a running launcher/);
   }
 
   expectGuardFailure((fixture) => {

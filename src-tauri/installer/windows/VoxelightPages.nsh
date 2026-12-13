@@ -8,6 +8,7 @@
 !include WinVer.nsh
 !include Util.nsh
 !include WinMessages.nsh
+!include "${__FILEDIR__}\utils.nsh"
 !include "${__FILEDIR__}\VoxelightPalette.nsh"
 
 !ifndef VOXELIGHT_THEME_FOLLOW_SYSTEM

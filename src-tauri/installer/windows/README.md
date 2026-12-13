@@ -73,10 +73,9 @@ The corresponding license texts are distributed with the application in
   `scripts/generate-installer-assets.py` was corrected (Tauri requires the file
   but the full-window pages never display it).
 
-- `/S` and `/P` runs stop when the launcher is still running
-  (`RefuseRunningAppUnattended`) instead of closing it; only the interactive
-  prompt may agree to that. `utils.nsh` is written by Tauri at build time, so
-  the check lives in `installer.nsi`.
+- `VoxelightPages.nsh` includes the checked-in `utils.nsh` by absolute path.
+  Its `CheckIfAppIsRunning` stops on a failed check. If the launcher is
+  running, `/S` and `/P` stop and only the interactive prompt can close it.
 - The main executable is copied after the resources and external binaries, and
   `AllowSkipFiles off` turns a file that cannot be written into a failed
   installation: an update that fails on a resource leaves the old launcher.
