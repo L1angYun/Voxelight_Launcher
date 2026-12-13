@@ -293,10 +293,26 @@ fn forge_supported(game_version: &str) -> bool {
     version_numbers(game_version) >= vec![1, 7, 10]
 }
 
-/// Refuses a loader that cannot be installed for a game version. An install
-/// that fetches the game first asks here, before its first download.
-pub(crate) fn refuse_unsupported_build(loader: &str, game_version: &str) -> Result<(), String> {
-    if loader == "forge" && !forge_supported(game_version) {
+/// Whether one Forge build for a game version can be installed and started.
+/// Builds for 1.7.10 before 10.13.1.1217 stop at once on Java 8u20 and later
+/// with a `ConcurrentModificationException`, because they sort the tweaker
+/// list while the game walks through it. No older Java can be downloaded.
+fn forge_build_supported(game_version: &str, build: &str) -> bool {
+    forge_supported(game_version)
+        && (game_version != "1.7.10" || version_numbers(build) >= vec![10, 13, 1, 1217])
+}
+
+/// Refuses a loader that cannot be installed for a game version. `requested`
+/// is the build asked for, or empty or `latest` when the list decides. An
+/// install that fetches the game first asks here, before its first download.
+pub(crate) fn refuse_unsupported_build(loader: &str, game_version: &str, requested: &str) -> Result<(), String> {
+    let requested = requested.trim();
+    let supported = if requested.is_empty() || requested == "latest" {
+        forge_supported(game_version)
+    } else {
+        forge_build_supported(game_version, requested)
+    };
+    if loader == "forge" && !supported {
         return Err(LOADER_BUILD_UNSUPPORTED.into());
     }
     Ok(())
@@ -330,11 +346,10 @@ fn choose_loader_version(loader: &str, choices: &[LoaderVersion], requested: &st
 }
 
 fn mark_forge_versions(game_version: &str, promotions: Option<&Value>, versions: &mut [LoaderVersion]) {
-    let supported = forge_supported(game_version);
     let recommended = promotions.and_then(|p| p["promos"][format!("{game_version}-recommended")].as_str());
     for version in versions {
-        version.supported = supported;
-        version.recommended = supported && recommended.is_some_and(|number| is_forge_build(&version.id, number));
+        version.supported = forge_build_supported(game_version, &version.id);
+        version.recommended = version.supported && recommended.is_some_and(|number| is_forge_build(&version.id, number));
     }
 }
 
@@ -1968,7 +1983,7 @@ async fn resolve_loader_install(
     loader_name(loader)?;
     validate_id(game_version)?;
     refuse_online_optifine(loader)?;
-    refuse_unsupported_build(loader, game_version)?;
+    refuse_unsupported_build(loader, game_version, loader_version)?;
     if matches!(loader, "forge" | "neoforge") {
         crate::network::Settings::from_config(&state.snapshot()?.config)
             .and_then(|proxy| proxy.installer_args())
@@ -1988,7 +2003,7 @@ pub async fn install_loader(
     loader_version: String,
 ) -> crate::errors::AppResult<LoaderInstallResult> {
     refuse_online_optifine(&loader).map_err(crate::errors::expected)?;
-    refuse_unsupported_build(&loader, &game_version).map_err(crate::errors::expected)?;
+    refuse_unsupported_build(&loader, &game_version, &loader_version).map_err(crate::errors::expected)?;
     let _guard = state
         .operation
         .try_lock()
@@ -2317,12 +2332,12 @@ mod tests {
     fn forge_builds_without_an_installer_are_marked_and_never_recommended() {
         for game in ["1.1", "1.2.5", "1.4.7", "1.5.2", "1.6.4", "1.7.2"] {
             assert!(!forge_supported(game), "{game}");
-            assert_eq!(refuse_unsupported_build("forge", game).unwrap_err(), LOADER_BUILD_UNSUPPORTED);
-            assert!(refuse_unsupported_build("vanilla", game).is_ok(), "only Forge is refused");
+            assert_eq!(refuse_unsupported_build("forge", game, "").unwrap_err(), LOADER_BUILD_UNSUPPORTED);
+            assert!(refuse_unsupported_build("vanilla", game, "").is_ok(), "only Forge is refused");
         }
         for game in ["1.7.10", "1.8.9", "1.12.2", "1.20.1", "1.21.1", "26.1"] {
             assert!(forge_supported(game), "{game}");
-            assert!(refuse_unsupported_build("forge", game).is_ok(), "{game}");
+            assert!(refuse_unsupported_build("forge", game, "latest").is_ok(), "{game}");
         }
         let version = |id: &str, supported: bool| LoaderVersion {
             id: id.into(), stable: true, recommended: false, supported,
@@ -2349,6 +2364,27 @@ mod tests {
             let recommended: Vec<_> = versions.iter().filter(|v| v.recommended).map(|v| v.id.as_str()).collect();
             assert_eq!(recommended, [expected]);
         }
+    }
+
+    #[test]
+    fn forge_1710_builds_that_stop_on_todays_java_8_are_not_supported() {
+        let broken = ["10.13.0.1150", "10.13.0.1208", "10.13.1.1216", "10.13.1.1216-new"];
+        let working = ["10.13.1.1217", "10.13.1.1217-1.7.10", "10.13.2.1230", "10.13.4.1614-1.7.10"];
+        let mut versions = broken.iter().chain(&working).map(|id| LoaderVersion {
+            id: id.to_string(), stable: true, recommended: false, supported: true,
+        }).collect::<Vec<_>>();
+        mark_forge_versions("1.7.10", None, &mut versions);
+        let supported: Vec<_> = versions.iter().filter(|v| v.supported).map(|v| v.id.as_str()).collect();
+        assert_eq!(supported, working);
+        for id in broken {
+            assert_eq!(refuse_unsupported_build("forge", "1.7.10", id).unwrap_err(), LOADER_BUILD_UNSUPPORTED, "{id}");
+        }
+        for id in working.into_iter().chain(["", "latest"]) {
+            assert!(refuse_unsupported_build("forge", "1.7.10", id).is_ok(), "{id}");
+        }
+        // Other game versions number their builds on their own.
+        assert!(refuse_unsupported_build("forge", "26.1", "1.0.0").is_ok());
+        assert!(refuse_unsupported_build("fabric", "1.7.10", "0.1.0").is_ok());
     }
 
     #[test]
@@ -3638,8 +3674,8 @@ mod tests {
         let (client, connections) = counting_client();
         let state = loader_state(&root, client);
         let runtime = tokio::runtime::Runtime::new().unwrap();
-        for version in ["latest", "9.11.1.965"] {
-            let error = runtime.block_on(resolve_loader_install(&state, "forge", "1.6.4", version)).unwrap_err();
+        for (game, version) in [("1.6.4", "latest"), ("1.6.4", "9.11.1.965"), ("1.7.10", "10.13.0.1208")] {
+            let error = runtime.block_on(resolve_loader_install(&state, "forge", game, version)).unwrap_err();
             assert_eq!(error, LOADER_BUILD_UNSUPPORTED);
         }
         assert_eq!(connections.load(std::sync::atomic::Ordering::SeqCst), 0);

@@ -2546,9 +2546,9 @@ pub(crate) fn plan_loader_switch(
     crate::resources::require_target_stopped(state, &current.version_id, Some(instance_id))?;
     crate::minecraft::require_install_root_stopped(state, &state.snapshot()?.config)?;
     let game_version = resolve_instance_game_version(state, &current)?;
-    crate::loaders::refuse_unsupported_build(&target_loader, &game_version)?;
-    crate::commands::require_switchable_instance(state, &current, &game_version)?;
     let requested_version = loader_version.unwrap_or_default().trim().to_owned();
+    crate::loaders::refuse_unsupported_build(&target_loader, &game_version, &requested_version)?;
+    crate::commands::require_switchable_instance(state, &current, &game_version)?;
     if target_loader != "vanilla" && !requested_version.is_empty() && requested_version != "latest" {
         validate_id(&requested_version)?;
     }
@@ -7341,13 +7341,15 @@ mod backup_recovery_tests {
         let root = fixture_folder("loader-switch-unsupported");
         let directory = root.path().join("game/instances/survival");
         fs::create_dir_all(&directory).unwrap();
-        let current = build_instance("Survival", "1.6.4", &directory, "vanilla", "").unwrap();
-        let state = fixture_state(root.path(), &current);
-        let Err(error) = plan_loader_switch(&state, &current.id, "Forge", None) else {
-            panic!("unsupported Forge was accepted");
-        };
-        assert_eq!(error.code, "loader.buildUnsupported");
-        assert!(backup_files(&state, &current.id).is_empty());
+        for (game, build) in [("1.6.4", None), ("1.7.10", Some(" 10.13.0.1208 "))] {
+            let current = build_instance("Survival", game, &directory, "vanilla", "").unwrap();
+            let state = fixture_state(root.path(), &current);
+            let Err(error) = plan_loader_switch(&state, &current.id, "Forge", build.map(str::to_owned)) else {
+                panic!("unsupported Forge was accepted for {game}");
+            };
+            assert_eq!(error.code, "loader.buildUnsupported");
+            assert!(backup_files(&state, &current.id).is_empty());
+        }
     }
 
     #[test]

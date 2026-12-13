@@ -11,7 +11,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 - **Old Forge builds install**, such as those for Minecraft 1.7.10, 1.8.9 and 1.12.2. Their installers use an older layout, which the launcher refused with a version mismatch. It reads that layout itself now, so no installer has to run.
-- Forge versions older than 1.7.10 are marked **Not supported** in the version lists, and an install that asks for one stops before the game is downloaded.
+- Forge versions older than 1.7.10 are marked **Not supported** in the version lists, and so are the 1.7.10 builds before 10.13.1.1217, which cannot start on current Java 8. An install that asks for one stops before the game is downloaded.
 - **Force stop for a server left running by an earlier session.** After a crash the launcher could see such a server but not stop it. It asks first, and checks that the process is still the same one.
 - **A game folder on a drive that is not connected is marked in the Library.** Home and the Library say what to do, and the instances return when the drive does. Network folders and slow drives are never marked.
 

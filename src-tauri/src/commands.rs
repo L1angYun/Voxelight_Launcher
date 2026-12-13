@@ -1292,6 +1292,7 @@ pub(crate) async fn create_game_instance_inner(
     loader: String,
     loader_version: String,
 ) -> Result<Instance, String> {
+    crate::loaders::refuse_unsupported_build(&loader, &game_version, &loader_version)?;
     let install_state = state.clone();
     let install_version = game_version.clone();
     let install_loader = loader.clone();
@@ -1403,7 +1404,7 @@ where
     if !matches!(loader.as_str(), "vanilla" | "fabric" | "quilt" | "forge" | "neoforge") {
         return Err(crate::errors::INSTANCE_CREATE_UNSUPPORTED_LOADER.into());
     }
-    crate::loaders::refuse_unsupported_build(&loader, &game_version)?;
+    crate::loaders::refuse_unsupported_build(&loader, &game_version, "")?;
     let _guard = state
         .operation
         .try_lock()
