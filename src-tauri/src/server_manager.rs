@@ -159,6 +159,7 @@ pub(crate) const SERVER_STILL_RUNNING: &str = "此服务端仍在其他启动器
 #[serde(rename_all = "camelCase")]
 struct ServerRecord {
     server_id: String,
+    directory: Option<PathBuf>,
     pid: u32,
     created: u64,
     bind_address: IpAddr,
@@ -181,8 +182,8 @@ fn server_records(state: &LauncherState) -> Result<PathBuf, String> {
     safe_join(&state.data_dir, "server-processes")
 }
 
-fn live_record(records: &Path, id: &str, cleanup: bool) -> Result<Option<ServerRecord>, String> {
-    let path = safe_join(records, &format!("{id}.json"))?;
+fn live_record(state: &LauncherState, id: &str, cleanup: bool) -> Result<Option<ServerRecord>, String> {
+    let path = safe_join(&server_records(state)?, &format!("{id}.json"))?;
     let mut data = Vec::new();
     match fs::File::open(&path) {
         Ok(file) => file.take(4097).read_to_end(&mut data).map_err(|_| "无法读取服务端配置")?,
@@ -191,6 +192,23 @@ fn live_record(records: &Path, id: &str, cleanup: bool) -> Result<Option<ServerR
     };
     if let Ok(record) = serde_json::from_slice::<ServerRecord>(&data) {
         if data.len() <= 4096 && record.server_id.eq_ignore_ascii_case(id) && record.pid != 0 && record.created != 0 && record.port != 0 {
+            if let Some(saved) = &record.directory {
+                let dir = server_directory(state, id)?.canonicalize().map_err(|_| PROCESS_UNVERIFIED)?;
+                #[cfg(windows)]
+                let matches = {
+                    use std::os::windows::ffi::OsStrExt;
+                    use windows::Win32::Globalization::{CompareStringOrdinal, CSTR_EQUAL};
+                    let saved: Vec<_> = saved.as_os_str().encode_wide().collect();
+                    let dir: Vec<_> = dir.as_os_str().encode_wide().collect();
+                    // Compare the saved spelling without opening a path from another profile.
+                    unsafe { CompareStringOrdinal(&saved, &dir, true) == CSTR_EQUAL }
+                };
+                #[cfg(not(windows))]
+                let matches = *saved == dir;
+                if !matches {
+                    return Ok(None);
+                }
+            }
             match process::liveness(Identity { pid: record.pid, created: record.created }) {
                 Liveness::Alive => return Ok(Some(record)),
                 Liveness::Unknown => return Err(PROCESS_UNVERIFIED.into()),
@@ -204,8 +222,8 @@ fn live_record(records: &Path, id: &str, cleanup: bool) -> Result<Option<ServerR
     Ok(None)
 }
 
-fn check_previous_server(records: &Path, id: &str) -> Result<(), String> {
-    if let Some(record) = live_record(records, id, true)? {
+fn check_previous_server(state: &LauncherState, id: &str) -> Result<(), String> {
+    if let Some(record) = live_record(state, id, true)? {
         return Err(format!("{SERVER_STILL_RUNNING}{}", record.pid));
     }
     Ok(())
@@ -289,13 +307,13 @@ impl ServerRegistry {
             .flatten()
             .is_some_and(|entry| entry.alive.load(Ordering::SeqCst))
     }
-    fn binding_in_use(&self, records: &Path, binding: SocketAddr) -> Result<bool, String> {
+    fn binding_in_use(&self, state: &LauncherState, binding: SocketAddr) -> Result<bool, String> {
         if self.processes.lock().map_err(|_| "服务端进程锁异常")?.values()
             .any(|entry| entry.alive.load(Ordering::SeqCst) && bindings_overlap(entry.binding, binding))
         {
             return Ok(true);
         }
-        let files = match fs::read_dir(records) {
+        let files = match fs::read_dir(server_records(state)?) {
             Ok(files) => files,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
             Err(_) => return Err("无法读取服务端列表".into()),
@@ -307,7 +325,7 @@ impl ServerRegistry {
             if uuid::Uuid::parse_str(id).is_err() || self.running(id) {
                 continue;
             }
-            if let Ok(Some(record)) = live_record(records, id, false) {
+            if let Ok(Some(record)) = live_record(state, id, false) {
                 if bindings_overlap(SocketAddr::new(record.bind_address, record.port), binding) {
                     return Ok(true);
                 }
@@ -438,6 +456,8 @@ impl ServerRegistry {
         }
         #[cfg(windows)]
         fs::create_dir_all(records).map_err(|_| "无法创建服务端配置文件")?;
+        #[cfg(windows)]
+        let directory = dir.canonicalize().map_err(|_| PROCESS_UNVERIFIED)?;
         command
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
@@ -459,6 +479,7 @@ impl ServerRegistry {
             let path = safe_join(records, &name)?;
             let data = ServerRecord {
                 server_id: id.clone(),
+                directory: Some(directory),
                 pid,
                 created: child_created(&child)?,
                 bind_address: binding.ip(),
@@ -1095,7 +1116,7 @@ fn server_info(
     let process = registry.process(&definition.id)?;
     let mut previous_pid = None;
     if process.is_none() {
-        match live_record(&server_records(state)?, &definition.id, false) {
+        match live_record(state, &definition.id, false) {
             Ok(Some(record)) => {
                 previous_pid = Some(record.pid);
                 error = Some(format!("{SERVER_STILL_RUNNING}{}", record.pid));
@@ -1358,7 +1379,7 @@ async fn start_managed_server_inner(
     registry.require_stopped(&server_id)?;
     let dir = server_directory(state, &server_id)?;
     let records = server_records(state)?;
-    check_previous_server(&records, &server_id)?;
+    check_previous_server(state, &server_id)?;
     let mut definition = load_definition(&dir)?;
     require_eula(&definition, &dir)?;
     let settings = settings_from_properties(&properties(&dir)?, &definition.settings)?;
@@ -1370,7 +1391,7 @@ async fn start_managed_server_inner(
         return Err(IMPORTED_JAR_MISSING.into());
     }
     let binding = server_binding(&settings, port);
-    if registry.binding_in_use(&records, binding)? {
+    if registry.binding_in_use(state, binding)? {
         return Err("另一个由启动器管理的服务端已使用此端口，请先更换端口".into());
     }
     // The server follows the global game proxy mode, and a TLS
@@ -1486,22 +1507,25 @@ pub(crate) async fn stop_managed_server_for_state(
         return Err("已有服务端操作正在进行".into());
     }
     let dir = server_directory(state, server_id)?;
-    let records = server_records(state)?;
     let unavailable = crate::errors::SERVER_PROCESS_UNAVAILABLE;
-    let record = live_record(&records, server_id, true)?.ok_or(unavailable)?;
+    let record = live_record(state, server_id, true)?.ok_or(unavailable)?;
     if !force {
         return Err(crate::errors::SERVER_FORCE_STOP_ONLY.into());
+    }
+    // Older records can warn about a running process but cannot authorize a stop.
+    if record.directory.is_none() {
+        return Err(PROCESS_UNVERIFIED.into());
     }
     load_definition(&dir)?;
     let identity = Identity { pid: record.pid, created: record.created };
     let Some(held) = process::open_alive(identity) else {
-        return match live_record(&records, server_id, true)? {
+        return match live_record(state, server_id, true)? {
             None => Err(unavailable.into()),
             Some(_) => Err(PROCESS_UNVERIFIED.into()),
         };
     };
     let result = stop_previous_tree(identity, held).await;
-    if live_record(&records, server_id, true)?.is_some() {
+    if live_record(state, server_id, true)?.is_some() {
         return Err(crate::errors::SERVER_FORCE_STOP_FAILED.into());
     }
     if let Some(app) = app {
@@ -1759,6 +1783,7 @@ mod tests {
     #[test]
     fn running_bindings_use_startup_properties_and_respect_wildcards() {
         let dir = fixture_directory();
+        let state = LauncherState::test_fixture(dir.clone(), Default::default(), crate::storage::test_client());
         let registry = ServerRegistry::default();
         let id = "fixture";
         let base = ServerSettings::default();
@@ -1771,7 +1796,7 @@ mod tests {
         }
         let used = |host: &str, port| {
             let settings = ServerSettings { bind_address: host.into(), ..Default::default() };
-            registry.binding_in_use(&dir, server_binding(&settings, port)).unwrap()
+            registry.binding_in_use(&state, server_binding(&settings, port)).unwrap()
         };
         assert!(!used("", base.port));
         assert!(!used("192.168.1.10", 25570));
@@ -1780,7 +1805,8 @@ mod tests {
         }
         registry.process(id).unwrap().unwrap().alive.store(false, Ordering::SeqCst);
         assert!(!used("", 25570));
-        cleanup(&dir);
+        drop(state);
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -2014,17 +2040,29 @@ mod tests {
     }
 
     #[cfg(windows)]
-    async fn previous_server_fixture(force: bool, matches: bool) {
+    #[derive(Clone, Copy, PartialEq)]
+    enum PreviousRecord {
+        Matching,
+        Stale,
+        Copied,
+        Legacy,
+    }
+
+    #[cfg(windows)]
+    async fn previous_server_fixture(force: bool, kind: PreviousRecord) {
         use tokio::io::AsyncBufReadExt;
+        use PreviousRecord::*;
 
         let root = fixture_directory();
-        let state = LauncherState::test_fixture(root.clone(), Default::default(), crate::storage::test_client());
+        let state = LauncherState::test_fixture(root.join("données"), Default::default(), crate::storage::test_client());
         let registry = ServerRegistry::default();
         let definition = definition();
         let id = &definition.id;
         let dir = server_directory(&state, id).unwrap();
         fs::create_dir_all(&dir).unwrap();
         save_definition(&dir, &definition).unwrap();
+        let original = if kind == Copied { root.join("original/servers").join(id) } else { dir.clone() };
+        fs::create_dir_all(&original).unwrap();
         let records = server_records(&state).unwrap();
         fs::create_dir_all(&records).unwrap();
         let path = records.join(format!("{id}.json"));
@@ -2039,6 +2077,7 @@ mod tests {
         "#;
         let mut child = Command::new("powershell.exe")
             .args(["-NoProfile", "-NonInteractive", "-Command", script])
+            .current_dir(&original)
             .creation_flags(0x08000000)
             .stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped())
             .kill_on_drop(true).spawn().unwrap();
@@ -2052,14 +2091,18 @@ mod tests {
             created: values.next().unwrap().parse().unwrap(),
         };
         let worker = process::open_alive(worker).unwrap();
-        let record = ServerRecord {
-            server_id: id.clone(), pid: child.id().unwrap(),
-            created: child_created(&child).unwrap() + u64::from(!matches),
-            bind_address: Ipv4Addr::LOCALHOST.into(), port,
-        };
+        let pid = child.id().unwrap();
+        let mut record = serde_json::json!({
+            "serverId": id, "pid": pid, "created": child_created(&child).unwrap() + u64::from(kind == Stale),
+            "bindAddress": "127.0.0.1", "port": port,
+        });
+        if kind != Legacy {
+            record["directory"] = original.canonicalize().unwrap().to_string_lossy().to_uppercase().into();
+        }
         fs::write(&path, serde_json::to_vec(&record).unwrap()).unwrap();
-        let binding = SocketAddr::new(record.bind_address, port);
-        assert_eq!(registry.binding_in_use(&records, binding).unwrap(), matches);
+        let binding = SocketAddr::new(Ipv4Addr::LOCALHOST.into(), port);
+        let info = server_info(&state, &registry, definition.clone()).unwrap();
+        let in_use = registry.binding_in_use(&state, binding).unwrap();
         let result = stop_managed_server_for_state(None, &state, &registry, id, force).await;
         let stopped = child.try_wait().unwrap().is_some();
         let worker_stopped = process::wait_held(&worker, Duration::from_millis(250));
@@ -2068,9 +2111,17 @@ mod tests {
             tokio::time::timeout(Duration::from_secs(5), child.wait()).await.unwrap().unwrap();
         }
         assert!(registry.try_hold().is_some());
-        assert_eq!(stopped, force && matches);
-        assert_eq!(worker_stopped, force && matches);
-        if !matches {
+        assert_eq!(stopped, force && kind == Matching);
+        assert_eq!(worker_stopped, force && kind == Matching);
+        assert_eq!(info.pid, matches!(kind, Matching | Legacy).then_some(pid));
+        assert_eq!(in_use, matches!(kind, Matching | Legacy));
+        if kind == Copied {
+            assert!(result.is_err());
+            assert_eq!(info.status, "stopped");
+        } else if kind == Legacy {
+            assert_eq!(result.unwrap_err(), PROCESS_UNVERIFIED);
+            assert!(path.exists());
+        } else if kind == Stale {
             assert!(!path.exists());
             assert_eq!(expected(result.unwrap_err()).code, "server.processUnavailable");
         } else if !force {
@@ -2079,9 +2130,9 @@ mod tests {
         } else {
             result.unwrap();
             assert!(!path.exists());
-            assert!(!registry.binding_in_use(&records, binding).unwrap());
+            assert!(!registry.binding_in_use(&state, binding).unwrap());
             assert!(std::net::TcpListener::bind(binding).is_ok());
-            assert!(check_previous_server(&records, id).is_ok());
+            assert!(check_previous_server(&state, id).is_ok());
             assert!(registry.require_stopped(id).is_ok());
             let info = server_info(&state, &registry, definition).unwrap();
             assert!(info.pid.is_none());
@@ -2094,19 +2145,31 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn previous_server_force_stop_ends_tree_and_releases_port_lock_and_record() {
-        run(previous_server_fixture(true, true));
+        run(previous_server_fixture(true, PreviousRecord::Matching));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_copied_server_record_is_hidden_and_cannot_stop_the_original() {
+        run(previous_server_fixture(true, PreviousRecord::Copied));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_legacy_server_record_is_visible_but_cannot_authorize_force_stop() {
+        run(previous_server_fixture(true, PreviousRecord::Legacy));
     }
 
     #[cfg(windows)]
     #[test]
     fn previous_server_mismatched_creation_time_clears_record_without_stopping_anything() {
-        run(previous_server_fixture(true, false));
+        run(previous_server_fixture(true, PreviousRecord::Stale));
     }
 
     #[cfg(windows)]
     #[test]
     fn previous_server_graceful_stop_requires_force_and_preserves_record() {
-        run(previous_server_fixture(false, true));
+        run(previous_server_fixture(false, PreviousRecord::Matching));
     }
 
     #[cfg(windows)]
@@ -2121,12 +2184,12 @@ mod tests {
         let path = records.join(format!("{id}.json"));
         let identity = process::current().unwrap();
         let mut record = ServerRecord {
-            server_id: id.clone(), pid: identity.pid, created: identity.created,
+            server_id: id.clone(), directory: None, pid: identity.pid, created: identity.created,
             bind_address: "127.0.0.1".parse().unwrap(), port: 25570,
         };
         fs::write(&path, serde_json::to_vec(&record).unwrap()).unwrap();
-        assert!(check_previous_server(&records, &id.to_ascii_uppercase()).is_err());
-        let error = expected(check_previous_server(&records, id).unwrap_err());
+        assert!(check_previous_server(&state, &id.to_ascii_uppercase()).is_err());
+        let error = expected(check_previous_server(&state, id).unwrap_err());
         assert_eq!(error.code, "server.stillRunning");
         assert_eq!(error.params["pid"], identity.pid);
         let registry = ServerRegistry::default();
@@ -2135,12 +2198,12 @@ mod tests {
         assert_eq!(info.status, "error");
         assert!(info.error.unwrap().contains(&identity.pid.to_string()));
         assert!(!registry.any_running());
-        assert!(registry.binding_in_use(&records, "0.0.0.0:25570".parse().unwrap()).unwrap());
-        assert!(!registry.binding_in_use(&records, "127.0.0.2:25570".parse().unwrap()).unwrap());
+        assert!(registry.binding_in_use(&state, "0.0.0.0:25570".parse().unwrap()).unwrap());
+        assert!(!registry.binding_in_use(&state, "127.0.0.2:25570".parse().unwrap()).unwrap());
         record.created += 1;
         for bytes in [serde_json::to_vec(&record).unwrap(), b"{".to_vec(), vec![0; 4097]] {
             fs::write(&path, bytes).unwrap();
-            check_previous_server(&records, id).unwrap();
+            check_previous_server(&state, id).unwrap();
             assert!(!path.exists());
         }
         drop(state);
@@ -2160,9 +2223,10 @@ mod tests {
                 command.args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
                     &format!("[Console]::WriteLine('READY'); if ([Console]::ReadLine() -eq 'stop') {{ [Console]::WriteLine('SAVED'); {action} }}")]);
                 registry.spawn_owned(id.clone(), dir.clone(), &dir, server_binding(&ServerSettings::default(), 25570), command, None).unwrap();
-                let record = live_record(&dir, &id, false).unwrap().unwrap();
+                let record: ServerRecord = serde_json::from_slice(&fs::read(dir.join(format!("{id}.json"))).unwrap()).unwrap();
                 assert_eq!(record.pid, registry.process(&id).unwrap().unwrap().pid);
                 assert_eq!(record.port, 25570);
+                assert_eq!(record.directory, Some(dir.canonicalize().unwrap()));
                 ids.push(id);
             }
             let logged = |id: &str, text: &str| registry.logs.lock().unwrap()
