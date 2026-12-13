@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { filledColumns, LatticeProgressField, progressGrid, scanContains, type ProgressContext } from "./progressField";
+import { filledColumns, LatticeProgressField, progressGrid, type ProgressContext } from "./progressField";
 
-const palette = { gas: "gas", solid: "solid", flash: "flash" };
+const palette = { gas: "gas", lit: "lit" };
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -37,8 +37,8 @@ function run(field: LatticeProgressField, seconds: number) {
 describe("progress point field", () => {
   it.each([[1, 6], [1.25, 8], [1.5, 9], [2, 12]])("uses 6 CSS px snapped pitch at DPR %s", (dpr, pitchDp) => {
     expect(progressGrid(300, 20, dpr)).toMatchObject({ rows: 2, pitchDp });
-    expect(progressGrid(300, 32, dpr)).toMatchObject({ rows: 3, pitchDp });
-    expect(progressGrid(300, 20, dpr, true).rows).toBe(1);
+    // Two rows at most: both land inside the solid bar that takes them in.
+    expect(progressGrid(300, 32, dpr)).toMatchObject({ rows: 2, pitchDp });
   });
 
   it("fits whole columns, leaving at most one pixel of asymmetry at the edges", () => {
@@ -58,62 +58,58 @@ describe("progress point field", () => {
     expect(filledColumns(Number.NaN, 40)).toBe(0);
   });
 
-  it("sweeps a band across the columns while the total is unknown", () => {
-    const lit = (seconds: number) =>
-      Array.from({ length: 40 }, (_, column) => scanContains(column, 40, seconds)).filter(Boolean).length;
-    expect(lit(0)).toBe(0);
-    expect(lit(1.5556)).toBeGreaterThan(5);
-    expect(lit(1.5556)).toBeLessThan(14);
+  it("only drifts while the total is unknown", () => {
     const field = build(0.5);
-    field.setScanning();
-    field.settle();
-    expect(field.targetColumns).toBe(0);
+    field.setDrifting();
     run(field, 1);
-    expect(field.solidCount).toBeGreaterThan(0);
+    expect(field.targetColumns).toBe(0);
+    expect(field.solidCount).toBe(0);
+    expect(field.step(1 / 60)).toBe(true);
   });
 
   it("builds and dissolves whole columns as progress changes", () => {
     const field = build(0);
-    expect(field.dotCount).toBe(150);
+    expect(field.dotCount).toBe(100);
     field.setTarget(0.5);
     run(field, 5);
-    expect(field.solidCount).toBe(75);
-    expect(field.lockedCount).toBe(75);
+    expect(field.solidCount).toBe(50);
+    expect(field.lockedCount).toBe(50);
     field.setTarget(0.25);
     run(field, 3);
-    expect(field.solidCount).toBe(36);
-    expect(field.lockedCount).toBe(36);
+    expect(field.solidCount).toBe(24);
+    expect(field.lockedCount).toBe(24);
   });
 
-  it("settles when paused and uses no more animation frames until resumed", () => {
+  it("freezes in place when paused and uses no more animation frames until resumed", () => {
     const field = build(0);
     field.setTarget(0.5);
     expect(field.step(1 / 60)).toBe(true);
+    const locked = field.lockedCount;
     field.setPaused(true);
-    expect(field.lockedCount).toBe(75);
+    expect(field.lockedCount).toBe(locked);
     expect(field.step(1 / 60)).toBe(false);
     field.setPaused(false);
     expect(field.step(1 / 60)).toBe(true);
   });
 
-  it("draws gas at 34% and integer squares with up to three fills while locking", () => {
+  it("leaves the done share to the bar: drifting dots at 34%, then dots flying into it", () => {
     const field = build(0.5, 1.5);
     const { context, fills } = recorder();
     field.draw(context, palette);
-    expect(fills.map(fill => [fill.colour, fill.alpha])).toEqual([["gas", 0.34], ["solid", 1]]);
-    expect(fills[1].path.rects).toHaveLength(75);
-    expect(fills[1].path.rects.every(([x, y, w, h]) => Number.isInteger(x) && Number.isInteger(y) && w === 3 && h === 3)).toBe(true);
+    expect(fills.map(fill => [fill.colour, fill.alpha])).toEqual([["gas", 0.34]]);
     field.setTarget(0.9);
-    let flashed = false, converged = false;
+    let converged = false;
     for (let frame = 0; frame < 150; frame += 1) {
       field.step(1 / 60);
       field.draw(context, palette);
-      expect(fills.length).toBeLessThanOrEqual(3);
-      flashed ||= fills.some(fill => fill.colour === "flash" && fill.path.rects.length > 0);
-      converged ||= fills.some(fill => fill.colour === "solid" && fill.path.arcs.length > 0);
+      expect(fills.length).toBeLessThanOrEqual(2);
+      converged ||= fills.some(fill => fill.colour === "lit" && fill.path.arcs.length > 0);
     }
-    expect(flashed).toBe(true);
     expect(converged).toBe(true);
+    // Dots that arrived are under the bar and no longer drawn.
+    run(field, 4);
+    field.draw(context, palette);
+    expect(fills.map(fill => fill.colour)).toEqual(["gas"]);
     expect(context.globalAlpha).toBe(1);
   });
 });

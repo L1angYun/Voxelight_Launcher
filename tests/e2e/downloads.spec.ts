@@ -105,7 +105,7 @@ test("task progress, pause and resume use the same task snapshot", async ({ page
   const card = page.locator('[data-task-id="task-active"]');
   await expect(card).toContainText("65 / 130 个文件");
   await expect(card).toContainText("50%");
-  await expect(card.locator("canvas.vx-lattice-progress")).toHaveCount(1);
+  await expect(card.locator(".vx-lattice-progress__fill")).toHaveCount(1);
   await expect(page.getByText("等待执行", { exact: true })).toHaveCount(0);
   await expect(page.getByText("Legacy task label", { exact: true })).toHaveCount(0);
   await card.getByRole("button", { name: /^暂停:/ }).click();
@@ -225,7 +225,7 @@ test("only the progress field and oscilloscope carry the accent on the active ro
       .map((element) => ({
         tag: element.tagName,
         className: element.getAttribute("class") ?? "",
-        allowed: element.matches(".vx-lattice-progress rect[data-built='true'], .vx-rate-oscilloscope__bar"),
+        allowed: element.matches(".vx-lattice-progress__fill, .vx-rate-oscilloscope__bar"),
       }));
     return { accentRgb, hits };
   });

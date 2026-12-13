@@ -45,22 +45,37 @@ const progress = (status: "active" | "paused" | "error" = "active", variant: "de
   createElement(LatticeProgress, { completed: 50, total: 100, label: "Download", status, variant });
 
 describe("progress rendering policy", () => {
-  it.each(["effects", "reducedMotion", "highContrast"] as const)("uses SVG without creating canvas when %s requests static motion", async (mode) => {
+  it.each(["effects", "reducedMotion", "highContrast"] as const)("draws only the bar, without a canvas, when %s requests static motion", async (mode) => {
     document.documentElement.dataset[mode] = mode === "effects" ? "lite" : "true";
     await act(async () => root.render(progress()));
-    const svg = container.querySelector("svg")!;
-    expect(svg.getAttribute("role")).toBe("progressbar");
-    expect(svg.getAttribute("aria-valuenow")).toBe("50");
-    expect(svg.querySelectorAll('rect[data-built="true"]')).toHaveLength(75);
-    expect(svg.querySelectorAll('rect[data-built="false"]')).toHaveLength(75);
-    expect(container.querySelector("canvas")).toBeNull();
+    const bar = container.querySelector<HTMLElement>('[role="progressbar"]')!;
+    expect(bar.getAttribute("aria-valuenow")).toBe("50");
+    expect(bar.style.getPropertyValue("--vx-progress")).toBe("0.5");
+    expect(bar.querySelector(".vx-lattice-progress__fill")).not.toBeNull();
+    expect(container.querySelector("canvas, svg")).toBeNull();
     expect(frames.size).toBe(0);
   });
 
-  it("renders compact progress as one whole-column row", async () => {
+  // Rows of small dots read as a dashed line, so the done share is always a solid bar.
+  it.each(["full", "lite"])("draws compact progress as a solid bar, never a row of dots (%s)", async effects => {
+    document.documentElement.dataset.effects = effects;
     await act(async () => root.render(progress("active", "compact")));
-    expect(container.querySelectorAll('svg rect[data-built="true"]')).toHaveLength(25);
-    expect(container.querySelectorAll('svg rect')).toHaveLength(50);
+    expect(container.querySelector("svg, canvas, rect")).toBeNull();
+    const bar = container.querySelector<HTMLElement>('.vx-lattice-progress-host[data-compact] > .vx-lattice-progress[role="progressbar"]')!;
+    expect(bar.getAttribute("aria-valuenow")).toBe("50");
+    expect(bar.getAttribute("aria-valuetext")).toBe("50%");
+    expect(bar.dataset.percent).toBe("50");
+    expect(bar.style.getPropertyValue("--vx-progress")).toBe("0.5");
+    expect(bar.querySelectorAll(".vx-lattice-progress__fill")).toHaveLength(1);
+    expect(frames.size).toBe(0);
+  });
+
+  it("marks a compact bar without a known total so it never shows a made-up share", async () => {
+    await act(async () => root.render(createElement(LatticeProgress, { completed: 0, total: 0, status: "unknown", label: "Installing", variant: "compact" })));
+    const bar = container.querySelector<HTMLElement>(".vx-lattice-progress")!;
+    expect(bar.dataset.determinate).toBe("false");
+    expect(bar.hasAttribute("aria-valuenow")).toBe(false);
+    expect(bar.style.getPropertyValue("--vx-progress")).toBe("0");
   });
 
   it("sizes from the host and batches active fields into a single frame", async () => {
@@ -79,10 +94,29 @@ describe("progress rendering policy", () => {
     expect(frames.size).toBe(1);
   });
 
-  it.each(["paused", "error"] as const)("stops the shared frame when each field becomes %s", async status => {
+  it.each(["paused", "error"] as const)("stops the shared frame when each field becomes %s, and fades the dots on the same bar", async status => {
     await act(async () => root.render(progress()));
     expect(frames.size).toBe(1);
+    const bar = container.querySelector('[role="progressbar"]'), field = container.querySelector<HTMLElement>("canvas")!;
+    expect(field.getAttribute("aria-hidden")).toBe("true");
+    // The bar paints over the dots: what reaches it disappears into it.
+    expect(field.nextElementSibling).toBe(bar);
+    expect(field.dataset.visible).toBe("true");
     await act(async () => root.render(progress(status)));
+    expect(frames.size).toBe(0);
+    expect(container.querySelector('[role="progressbar"]')).toBe(bar);
+    expect(container.querySelector("canvas")).toBe(field);
+    expect(field.dataset.visible).toBe("false");
+  });
+
+  it("gives a row that never animates no canvas, and keeps one that did", async () => {
+    const row = (animated: boolean) => createElement(LatticeProgress, { completed: 50, total: 100, label: "Row", animated });
+    await act(async () => root.render(row(false)));
+    expect(container.querySelector("canvas")).toBeNull();
+    await act(async () => root.render(row(true)));
+    expect(container.querySelector("canvas")).not.toBeNull();
+    await act(async () => root.render(row(false)));
+    expect(container.querySelector<HTMLElement>("canvas")!.dataset.visible).toBe("false");
     expect(frames.size).toBe(0);
   });
 
@@ -104,19 +138,4 @@ describe("progress rendering policy", () => {
     expect(frames.size).toBe(1);
   });
 
-  it("keeps offscreen progress accessible and defers its static geometry until entry", async () => {
-    let enter!: IntersectionObserverCallback;
-    vi.stubGlobal("IntersectionObserver", class {
-      constructor(callback: IntersectionObserverCallback) { enter = callback; }
-      observe() {}
-      disconnect() {}
-    });
-    await act(async () => root.render(createElement(LatticeProgress, { completed: 50, total: 100, label: "Offscreen", animated: false })));
-    const svg = container.querySelector("svg")!;
-    expect(svg.getAttribute("aria-label")).toBe("Offscreen");
-    expect(svg.querySelector("rect")).toBeNull();
-    await act(async () => enter([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver));
-    expect(svg.querySelector("rect")).not.toBeNull();
-    expect(frames.size).toBe(0);
-  });
 });

@@ -139,8 +139,7 @@
   min-width: 0;
 }
 
-/* The active row's field is three dot rows at the fine pitch: 20 px, not the
-   default 32 px reading strip. */
+/* The bar sits in a 20 px slot: room for the dots that drift around it. */
 .vx-task-row__progress .vx-lattice-progress-host {
   block-size: var(--downloads-progress-height);
   min-inline-size: 0;

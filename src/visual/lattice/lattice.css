@@ -44,14 +44,88 @@
     height: var(--control-sm);
     min-width: 0;
   }
-  .vx-launch-status .vx-lattice-progress-host { height: calc(var(--space-4) + var(--space-1)); }
   .vx-lattice-progress-host[data-compact] { height: var(--lattice-pitch-fine-snap); }
-  .vx-lattice-progress { position: absolute; inset: 0 auto auto 0; display: block; min-width: 0; }
-  .vx-lattice-progress rect { fill: var(--lattice-dot-color); }
-  .vx-lattice-progress rect[data-built="true"] { fill: var(--accent-indicator); }
+  /* The progress bar: a groove with a solid accent fill that is strongest at its
+     leading edge. The fill slides in from the left, so its round end and its
+     strongest end are always the same point. Neither spaced dots nor blocks draw
+     the share; the lattice is the loose dots that fly into it. */
+  .vx-lattice-progress {
+    position: absolute;
+    inset: 0;
+    block-size: var(--space-2);
+    margin-block: auto;
+    overflow: hidden;
+    border-radius: var(--radius-pill);
+    background: var(--border-subtle);
+  }
+  .vx-lattice-progress-host[data-compact] > .vx-lattice-progress { block-size: var(--space-1); }
+  .vx-lattice-progress__fill {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    border-radius: var(--radius-pill);
+    background-color: var(--accent-indicator);
+    translate: calc((var(--vx-progress, 0) - 1) * 100%) 0;
+    transition: translate var(--duration-slow) var(--ease-out), background-color var(--duration-normal) var(--ease-out);
+  }
+  .vx-lattice-progress__fill::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(90deg, transparent 50%, var(--accent-ink));
+    transition: opacity var(--duration-normal) var(--ease-out);
+  }
+  .vx-lattice-progress[data-status="paused"] > .vx-lattice-progress__fill { background-color: var(--text-tertiary); }
+  .vx-lattice-progress[data-status="error"] > .vx-lattice-progress__fill { background-color: var(--danger); }
+  .vx-lattice-progress:is([data-status="paused"], [data-status="error"]) > .vx-lattice-progress__fill::before { opacity: 0; }
+  /* The loose dots drift ahead of the bar and fly into it (progressField.ts). */
+  .vx-lattice-progress__dots {
+    position: absolute;
+    inset: 0 auto auto 0;
+    display: block;
+    pointer-events: none;
+    transition: opacity var(--duration-slow) var(--ease-out);
+  }
+  .vx-lattice-progress__dots[data-visible="false"] { opacity: 0; }
+  /* No known total: a calm tint over the whole groove, never a made-up share. */
+  .vx-lattice-progress:is([data-determinate="false"], [data-status="unknown"]) > .vx-lattice-progress__fill {
+    opacity: var(--opacity-decor);
+    translate: none;
+  }
+  /* Full motion: a slow light runs along the fill while work goes on, and an
+     unknown total is a light that travels the groove and back. */
+  :root[data-motion-tier="full"]:not([data-effects="lite"]) .vx-lattice-progress[data-status="active"][data-determinate="true"] > .vx-lattice-progress__fill::after {
+    content: "";
+    position: absolute;
+    inset-block: 0;
+    inset-inline-start: 0;
+    inline-size: 40%;
+    background: linear-gradient(90deg, transparent, var(--accent-foreground), transparent);
+    opacity: var(--opacity-decor);
+    animation: vx-progress-sheen calc(var(--duration-slow) * 8) linear infinite;
+  }
+  :root[data-motion-tier="full"]:not([data-effects="lite"]) .vx-lattice-progress:is([data-determinate="false"], [data-status="unknown"]):not([data-status="paused"], [data-status="error"]) > .vx-lattice-progress__fill {
+    inline-size: 40%;
+    opacity: 1;
+    -webkit-mask-image: linear-gradient(90deg, transparent, #000, transparent);
+    mask-image: linear-gradient(90deg, transparent, #000, transparent);
+    animation: vx-progress-travel calc(var(--duration-slow) * 6) linear infinite alternate;
+  }
+  [data-quiet-mode] .vx-lattice-progress__fill,
+  [data-quiet-mode] .vx-lattice-progress__fill::after { animation-play-state: paused !important; }
+  @keyframes vx-progress-sheen {
+    from { translate: -100% 0; }
+    to { translate: 250% 0; }
+  }
+  @keyframes vx-progress-travel {
+    from { translate: -70% 0; }
+    to { translate: 220% 0; }
+  }
 }
 
 @layer overrides {
+  [data-high-contrast="true"] .vx-lattice-progress { outline: 1px solid var(--border-strong); }
+
   :is([data-visual-owner="lattice"], .vx-install-target__row):has(> .vx-lattice-frame[data-selected="true"]) { border-color: transparent; }
   .vx-install-target__row:focus-visible:has(> .vx-lattice-frame[data-focused="true"]) {
     outline: none;
@@ -68,8 +142,8 @@
   }
 
   @media (forced-colors: active) {
-    .vx-lattice-progress { forced-color-adjust: none; }
-    .vx-lattice-progress rect { fill: GrayText; }
-    .vx-lattice-progress rect[data-built="true"] { fill: Highlight; }
+    .vx-lattice-progress { forced-color-adjust: none; background: Canvas; outline: 1px solid ButtonText; }
+    .vx-lattice-progress__fill { background-color: Highlight; }
+    .vx-lattice-progress__fill::before { display: none; }
   }
 }

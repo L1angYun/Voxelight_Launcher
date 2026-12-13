@@ -107,7 +107,7 @@ export function ProjectCard({ project, targetName, gameVersion, targetLoader, in
             disabled={action.disabled || held} title={held ? t("discover:installWaiting") : undefined} onClick={onInstall}>{action.label}</Button>
           <Button variant="ghost" size="sm" className="vx-project-card__details" icon={<Info size={ICON.sm} />} aria-current={selected || undefined} onClick={onOpen}>{t("discover:details")}</Button>
         </div>
-        {installing ? <LatticeProgress className="vx-project-card__progress" completed={0} total={0} status="unknown" label={t("discover:installing")} /> : null}
+        {installing ? <LatticeProgress variant="compact" className="vx-project-card__progress" completed={0} total={0} status="unknown" label={t("discover:installing")} /> : null}
       </div>
     </article>
   );

@@ -278,7 +278,7 @@ test("one world canvas serves full and lite modes while real data points remain 
     await expect(current.locator('[data-home-hotbar] .vx-home-hotbar__slot[data-current="true"]')).toHaveCount(1);
     await openLayerPage(current, "downloads");
     const row = current.locator('[data-task-id="point-regression"]');
-    // Animated progress paints a canvas; static motion (and Lite) draws the same field as SVG dots.
+    // Every tier draws the same solid bar; full motion adds the loose dots around it.
     const progress = row.locator('.vx-lattice-progress[role="progressbar"]');
     await expect(progress).toBeVisible();
     await expect(progress).toHaveAttribute("aria-valuenow", "1024");
@@ -293,13 +293,9 @@ test("one world canvas serves full and lite modes while real data points remain 
       return copy.textContent?.trim();
     })).toBe("50%");
     await expect.poll(() => progress.evaluate((element: Element) => {
-      if (element instanceof HTMLCanvasElement) {
-        const pixels = element.getContext("2d")!.getImageData(0, 0, element.width, element.height).data;
-        return pixels.some((value, index) => index % 4 === 3 && value > 0);
-      }
-      // 50 % of the SVG field is built, and the rest stays as unbuilt dots.
-      return element.querySelectorAll('rect[data-built="true"]').length > 0 && element.querySelectorAll('rect[data-built="false"]').length > 0;
-    })).toBe(true);
+      const track = element.getBoundingClientRect(), fill = element.querySelector(".vx-lattice-progress__fill")!.getBoundingClientRect();
+      return Math.round((fill.right - track.left) / track.width * 100);
+    })).toBe(50);
     await context.close();
   }
 });

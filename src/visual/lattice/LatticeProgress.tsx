@@ -1,7 +1,7 @@
-import { useLayoutEffect, useRef, useState, type ComponentProps } from "react";
+import { useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { DEFAULT_ACCENT } from "../../design/accent";
 import { cn } from "../../lib/utils";
-import { filledColumns, LatticeProgressField, progressGrid, type ProgressPalette } from "./progressField";
+import { LatticeProgressField, type ProgressPalette } from "./progressField";
 import { observeLatticeSize, useLatticeStaticMotion } from "./staticMotion";
 import type { LatticeStatus } from "./model";
 import "./lattice.css";
@@ -54,8 +54,7 @@ function watchPolicy(listener: () => void): () => void {
       const token = (name: string) => style.getPropertyValue(name).trim();
       palette = {
         gas: token("--text-tertiary") || "#a6a6a0",
-        solid: token("--accent-indicator") || token("--accent") || DEFAULT_ACCENT,
-        flash: token("--text-primary") || "#ece7da",
+        lit: token("--accent-indicator") || token("--accent") || DEFAULT_ACCENT,
       };
     };
     const theme = new MutationObserver(() => { readTheme(); update(); });
@@ -88,11 +87,11 @@ function watchPolicy(listener: () => void): () => void {
   };
 }
 
-type ProgressValue = { determinate: boolean; fraction: number; status: LatticeStatus };
-type SurfaceProps = ComponentProps<"svg"> & ComponentProps<"canvas">;
+type ProgressValue = { fraction: number | null; running: boolean };
 
-function AnimatedProgress({ value, attrs }: { value: ProgressValue; attrs: SurfaceProps }) {
-  const host = useRef<HTMLDivElement>(null);
+/** The dots around the bar, painted under it and hidden from assistive tech: a
+ *  calm tier, a paused task or a hidden window loses nothing but the dots. */
+function ProgressDots({ value }: { value: ProgressValue }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const current = useRef(value);
   current.current = value;
@@ -110,10 +109,10 @@ function AnimatedProgress({ value, attrs }: { value: ProgressValue; attrs: Surfa
       return more;
     };
     const sync = () => {
-      const { determinate, fraction, status } = current.current;
-      if (determinate && status !== "unknown") field.setTarget(fraction);
-      else field.setScanning();
-      const paused = status === "paused" || status === "error" || status === "done" || suspended;
+      const { fraction, running } = current.current;
+      if (fraction === null) field.setDrifting();
+      else field.setTarget(fraction);
+      const paused = !running || suspended;
       field.setPaused(paused);
       if (paused) {
         removeFrame(draw);
@@ -125,7 +124,7 @@ function AnimatedProgress({ value, attrs }: { value: ProgressValue; attrs: Surfa
     };
     syncRef.current = sync;
     const stop = watchPolicy(sync);
-    const unobserve = observeLatticeSize(host.current!, (rect, dpr) => {
+    const unobserve = observeLatticeSize(node.parentElement!, (rect, dpr) => {
       const width = Math.round(rect.width * dpr), height = Math.round(rect.height * dpr);
       if (width <= 0 || height <= 0) return;
       if (node.width !== width) node.width = width;
@@ -144,51 +143,14 @@ function AnimatedProgress({ value, attrs }: { value: ProgressValue; attrs: Surfa
     };
   }, []);
 
-  useLayoutEffect(() => syncRef.current?.(), [value.determinate, value.fraction, value.status]);
+  useLayoutEffect(() => syncRef.current?.(), [value.fraction, value.running]);
 
-  return <div ref={host} className="vx-lattice-progress-host"><canvas ref={canvas} {...attrs} /></div>;
+  return <canvas ref={canvas} className="vx-lattice-progress__dots" data-visible={value.running} aria-hidden="true" />;
 }
 
-function StaticProgress({ fraction, compact, attrs }: { fraction: number; compact: boolean; attrs: SurfaceProps }) {
-  const host = useRef<HTMLDivElement>(null);
-  const [size, setSize] = useState({ width: 0, height: 0, dpr: 1 });
-  useLayoutEffect(() => {
-    const node = host.current!;
-    let stop: (() => void) | undefined;
-    const start = () => {
-      stop ??= observeLatticeSize(node, (rect, dpr) => {
-        const width = Math.round(rect.width * dpr), height = Math.round(rect.height * dpr);
-        setSize(previous => previous.width === width && previous.height === height && previous.dpr === dpr
-          ? previous : { width, height, dpr });
-      });
-    };
-    // A task list can keep hundreds of offscreen rows mounted.
-    const intersection = typeof IntersectionObserver === "undefined" ? null : new IntersectionObserver(entries => {
-      if (entries.some(entry => entry.isIntersecting)) { intersection?.disconnect(); start(); }
-    }, { rootMargin: "120px 0px" });
-    if (intersection) intersection.observe(node);
-    else start();
-    return () => { intersection?.disconnect(); stop?.(); };
-  }, []);
-  const { width, height, dpr } = size;
-  const grid = progressGrid(width / dpr, height / dpr, dpr, compact);
-  const filled = filledColumns(fraction, grid.columns);
-  const half = grid.size / 2;
-
-  return <div ref={host} className="vx-lattice-progress-host" data-compact={compact || undefined}>
-    <svg {...attrs} width={width / dpr} height={height / dpr}
-      viewBox={width && height ? `0 0 ${width} ${height}` : undefined} shapeRendering="crispEdges">
-      {Array.from({ length: grid.rows * grid.columns }, (_, i) => {
-        const column = i % grid.columns;
-        return <rect key={i} data-built={column < filled}
-          x={Math.round(grid.x - half + column * grid.pitchDp)}
-          y={Math.round(grid.y - half + Math.floor(i / grid.columns) * grid.pitchDp)}
-          width={grid.size} height={grid.size} />;
-      })}
-    </svg>
-  </div>;
-}
-
+/** One solid bar shows the share; rows of small dots read as a dashed line. In a
+ *  roomy slot the lattice's loose dots drift ahead of the bar and fly into it.
+ *  `compact` is the bar alone. */
 export function LatticeProgress({
   completed, total, status = "active", label, unit = "bytes", animated = true, className, variant = "default",
 }: {
@@ -206,20 +168,30 @@ export function LatticeProgress({
   const safeCompleted = determinate ? Math.max(0, Math.min(Number.isFinite(completed) ? completed : 0, total)) : 0;
   const fraction = determinate ? safeCompleted / total : 0;
   const percent = determinate ? Math.round(fraction * 100) : null;
-  const attrs = {
-    className: cn("vx-lattice-progress", className),
-    role: "progressbar",
-    "aria-label": label,
-    "aria-valuemin": determinate ? 0 : undefined,
-    "aria-valuemax": determinate ? total : undefined,
-    "aria-valuenow": determinate ? safeCompleted : undefined,
-    "aria-valuetext": percent !== null ? `${percent}%` : label,
-    "data-status": status,
-    "data-unit": unit,
-    "data-determinate": determinate,
-    "data-percent": percent ?? undefined,
-  } as const;
-  return staticMotion || !animated || variant === "compact"
-    ? <StaticProgress attrs={attrs} compact={variant === "compact"} fraction={status === "unknown" ? 0 : fraction} />
-    : <AnimatedProgress attrs={attrs} value={{ determinate, fraction, status }} />;
+  const known = determinate && status !== "unknown";
+  // A long list holds many rows that never move, so dots start with the first
+  // animated state; they then stay mounted to fade out instead of vanishing.
+  const [hasDots, setHasDots] = useState(animated);
+  if (animated && !hasDots) setHasDots(true);
+
+  return <div className="vx-lattice-progress-host" data-compact={variant === "compact" || undefined}>
+    {variant === "default" && hasDots && !staticMotion
+      ? <ProgressDots value={{ fraction: known ? fraction : null, running: animated && (status === "active" || status === "unknown") }} /> : null}
+    <div
+      className={cn("vx-lattice-progress", className)}
+      role="progressbar"
+      aria-label={label}
+      aria-valuemin={determinate ? 0 : undefined}
+      aria-valuemax={determinate ? total : undefined}
+      aria-valuenow={determinate ? safeCompleted : undefined}
+      aria-valuetext={percent !== null ? `${percent}%` : label}
+      data-status={status}
+      data-unit={unit}
+      data-determinate={determinate}
+      data-percent={percent ?? undefined}
+      style={{ "--vx-progress": known ? fraction : 0 } as CSSProperties}
+    >
+      <span className="vx-lattice-progress__fill" />
+    </div>
+  </div>;
 }

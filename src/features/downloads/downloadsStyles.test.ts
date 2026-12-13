@@ -114,7 +114,7 @@ describe("downloads stylesheet", () => {
     expect(taskListSource).not.toContain("vx-task-row--card");
   });
 
-  it("draws the progress strip at three dot rows and keeps the readout box reserved", () => {
+  it("gives the progress bar room for its drifting dots and keeps the readout box reserved", () => {
     const progress = baseRule(".vx-task-row__progress");
     expect(declarations(progress).get("grid-template-columns")).toBe("minmax(0, 1fr) auto auto");
     expect(declarations(progress).get("min-block-size")).toBe("var(--downloads-progress-row)");

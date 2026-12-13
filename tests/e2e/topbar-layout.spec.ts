@@ -209,7 +209,11 @@ test.describe("queue indicator", () => {
       const compact = (await queue.locator(".vx-topbar__progress").boundingBox())!;
       expect(compact.width).toBeCloseTo(24, 0);
       expect(compact.height).toBeCloseTo(6, 0);
-      await expect.poll(() => queue.locator(".vx-lattice-progress rect").count()).toBeGreaterThan(0);
+      // A solid bar, half filled: the fill's right edge sits at the track's middle.
+      await expect.poll(() => queue.locator(".vx-lattice-progress").evaluate(bar => {
+        const track = bar.getBoundingClientRect(), fill = bar.querySelector(".vx-lattice-progress__fill")!.getBoundingClientRect();
+        return Math.round((fill.right - track.left) / track.width * 100);
+      })).toBe(50);
       await capture("active");
       await emit("failed");
       await expect(queue).toHaveAttribute("data-queue-state", "attention");

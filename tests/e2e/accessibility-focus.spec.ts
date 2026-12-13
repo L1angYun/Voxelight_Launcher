@@ -485,69 +485,31 @@ nativeTest("R3-3 ruled focus sampling: the previously failing Close station reta
   }, null, 2));
 });
 
-nativeTest("R2-01 en light 1050 downloads completed columns have three-to-one contrast", async ({ page }, info) => {
+nativeTest("R2-01 en light 1050 the done share of a download has three-to-one contrast", async ({ page }, info) => {
   await page.setViewportSize({ width: 1050, height: 720 });
   await installLauncherFixture(page, { theme: "light", stress: true });
   await page.goto("/");
   await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
   await openLayerPage(page, "downloads");
   await expect(page.locator('[data-page-stage="downloads"]')).toHaveCSS("opacity", "1");
-  // The first half of the active task is genuinely complete. Inspect its solid
-  // columns; terminal history rows may later have no progress visualization.
-  const canvas = page.locator('[data-task-id="task-long"] canvas.vx-lattice-progress');
-  await canvas.scrollIntoViewIfNeeded();
-  await expect(canvas).toHaveAttribute("data-percent", "50");
-  const readCores = () => canvas.evaluate(element => {
-    const canvas = element as HTMLCanvasElement, context = canvas.getContext("2d")!;
-    const bytes = context.getImageData(0, 0, canvas.width, canvas.height).data;
-    const token = getComputedStyle(document.documentElement);
-    const color = token.getPropertyValue("--accent-indicator").trim() || token.getPropertyValue("--accent").trim();
-    const probe = document.createElement("canvas"); probe.width = probe.height = 1;
-    const p = probe.getContext("2d")!; p.fillStyle = color; p.fillRect(0, 0, 1, 1);
-    const expected = [...p.getImageData(0, 0, 1, 1).data].slice(0, 3);
-    const cores = [];
-    for (let y = 0; y < canvas.height; y++) for (let x = 0; x < canvas.width * .4; x++) {
-      const offset = (y * canvas.width + x) * 4;
-      if (bytes[offset + 3] === 255 && expected.every((value, index) => value === bytes[offset + index])) cores.push({ x, y });
-    }
-    return { cores, expected, bounds: canvas.getBoundingClientRect().toJSON(), width: canvas.width, height: canvas.height };
+  // Half of the active task is done. Compare the fill with the empty groove beside it.
+  const bar = page.locator('[data-task-id="task-long"] .vx-lattice-progress');
+  await bar.scrollIntoViewIfNeeded();
+  await expect(bar).toHaveAttribute("data-percent", "50");
+  await page.locator('[data-task-id="task-long"] .vx-lattice-progress__dots').evaluateAll(dots => {
+    for (const element of dots) (element as HTMLElement).style.setProperty("visibility", "hidden", "important");
   });
-  await expect.poll(async () => (await readCores()).cores.length).toBeGreaterThan(20);
-  const painted = await readCores();
-  const normal = decodePng(await page.screenshot({ path: info.outputPath("en-light-1050-downloads.png"), scale: "css" }));
-  const previous = await canvas.evaluate(element => {
-    const value = element.style.getPropertyValue("visibility"), priority = element.style.getPropertyPriority("visibility");
-    element.style.setProperty("visibility", "hidden", "important"); return { value, priority };
-  });
-  let background;
-  try {
-    await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
-    background = decodePng(await page.screenshot({ path: info.outputPath("downloads-under-progress.png"), scale: "css" }));
-  } finally {
-    await canvas.evaluate((element, previous) => {
-      if (previous.value) element.style.setProperty("visibility", previous.value, previous.priority);
-      else element.style.removeProperty("visibility");
-    }, previous);
-  }
-  const samples = painted.cores.flatMap(core => {
-    const x = Math.floor(painted.bounds.x + (core.x + .5) * painted.bounds.width / painted.width);
-    const y = Math.floor(painted.bounds.y + (core.y + .5) * painted.bounds.height / painted.height);
-    if (x < 0 || y < 0 || x >= normal.width || y >= normal.height) return [];
-    const offset = (y * normal.width + x) * 4;
-    const foreground = [...normal.pixels.subarray(offset, offset + 3)];
-    // Ignore antialiased edges: only opaque dot cores whose compositor color
-    // matches the actual canvas solid palette are contrast samples.
-    if (foreground.some((value, index) => Math.abs(value - painted.expected[index]) > 2)) return [];
-    const under = [...background.pixels.subarray(offset, offset + 3)];
-    return [{ x, y, foreground, background: under, ratio: contrast(foreground, under) }];
-  });
-  const minimum = Math.min(...samples.map(sample => sample.ratio));
-  await writeFile(info.outputPath("completed-columns-contrast.json"), JSON.stringify({
-    progressPercent: 50, inspectedFraction: .4, palette: painted.expected, sampledPixels: samples.length, minimum,
-    worst: [...samples].sort((a, b) => a.ratio - b.ratio).slice(0, 10),
-  }, null, 2));
-  expect(samples.length).toBeGreaterThan(20);
-  expect(minimum).toBeGreaterThanOrEqual(3);
+  const box = (await bar.boundingBox())!;
+  // Disabled animations leave out the light that runs along the fill.
+  const image = decodePng(await page.screenshot({ path: info.outputPath("en-light-1050-downloads.png"), scale: "css", animations: "disabled" }));
+  const at = (share: number) => {
+    const offset = (Math.floor(box.y + box.height / 2) * image.width + Math.floor(box.x + box.width * share)) * 4;
+    return [...image.pixels.subarray(offset, offset + 3)];
+  };
+  const empty = at(.75);
+  const samples = [.02, .1, .2, .3, .4, .48].map(share => ({ share, fill: at(share), ratio: contrast(at(share), empty) }));
+  await writeFile(info.outputPath("progress-contrast.json"), JSON.stringify({ progressPercent: 50, empty, samples }, null, 2));
+  expect(Math.min(...samples.map(sample => sample.ratio))).toBeGreaterThanOrEqual(3);
 });
 
 nativeTest("R2-02 keyboard launch follows preparation running and idle with the cancel guard", async ({ page }, info) => {

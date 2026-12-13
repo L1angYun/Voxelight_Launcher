@@ -15,7 +15,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Force stop for a server left running by an earlier session.** After a crash the launcher could see such a server but not stop it. It asks first, and checks that the process is still the same one.
 - **A game folder on a drive that is not connected is marked in the Library.** Home and the Library say what to do, and the instances return when the drive does. Network folders and slow drives are never marked.
 
+### Changed
+- **Download progress is a solid bar.** It used to be rows of small dots that read as a dashed line. On the Downloads page loose dots drift ahead of the bar and fly into it; the task list, the download button and Discover show the bar alone.
+- The instance page's header and tabs share the colour of the page below them.
+- Dialogs and the instance page dim what is behind them more clearly in the light theme.
+- Menus are denser, so less of the world shows through their text.
+
 ### Fixed
+- Discover shows progress on a project while it installs. The space for it stayed empty.
 - A Forge or NeoForge installer that ends early, for example because it cannot reach its download servers, reports that files are missing instead of leaving an instance that cannot start.
 - The keyboard focus ring on buttons at the edge of the top bar's menus is no longer cut off.
 - The empty server list no longer points to a button that is not there.

@@ -293,5 +293,7 @@ it("offers Add and Added in bound mode and keeps the inline progress inside the 
   await render(false, project, "1.21.1", "fabric", [], { bound: true, installing: true });
   const installing = container.querySelector<HTMLElement>(".vx-project-card__action-stack > .vx-lattice-progress-host")!;
   expect(installing).not.toBeNull();
-  expect(installing.querySelector(".vx-lattice-progress")).not.toBeNull();
+  // The slot is one thin row: only the bar draws there, the dot field has no room.
+  expect(installing.hasAttribute("data-compact")).toBe(true);
+  expect(installing.querySelector(".vx-lattice-progress__fill")).not.toBeNull();
 });
