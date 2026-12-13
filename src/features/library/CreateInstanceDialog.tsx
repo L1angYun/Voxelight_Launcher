@@ -563,7 +563,7 @@ export function CreateInstanceDialog({
   const footerSummary = mode === "version" ? (
     <>
       <span>{chosenVersion || t("library:selectVersion")}</span>
-      <span>{loader === "vanilla" ? names.vanilla : `${names[loader]}${loaderVersion ? ` ${loaderVersion}` : ""}`}</span>
+      <span>{names[loader]}{loaderReady && loaderVersion ? ` ${loaderVersion}` : ""}</span>
       {folderChanges ? <span className="vx-create-footer__switch">{t("library:createFolderSwitches", { name: targetFolderChoice.label })}</span> : null}
     </>
   ) : mode === "import" ? (

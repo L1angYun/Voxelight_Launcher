@@ -63,7 +63,7 @@ export function InstanceWorlds({ versionId, instanceId }: { versionId: string; i
         secondary={<Button variant="secondary" icon={<Upload size={ICON.md} />} onClick={() => setImportOpen(true)}>{t("library:importWorld")}</Button>}
       />
       {error ? (
-        <Notice tone="danger" actions={<Button variant="secondary" size="sm" onClick={() => void manager.refresh()}>{t("common:actions.retry")}</Button>}>
+        <Notice tone="danger" actions={<Button variant="secondary" size="sm" onClick={() => void manager.retry()}>{t("common:actions.retry")}</Button>}>
           {errorText(error, t)}
         </Notice>
       ) : null}

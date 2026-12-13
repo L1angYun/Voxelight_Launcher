@@ -401,6 +401,27 @@ describe("library folders", () => {
     expect(compared).not.toContain("Gamma");
   });
 
+  it("updates hidden rows without reopening the dialog after a late restore", async () => {
+    let finish!: () => void;
+    const restored = new Promise<void>(resolve => { finish = resolve; });
+    commandMock.mockImplementation(async name => {
+      if (name === "list_hidden_instances") return [instance("pine", "Pine"), instance("cedar", "Cedar")];
+      if (name === "restore_instance") return restored;
+      return null;
+    });
+    await render();
+    await click(button("Hidden", container));
+    const dialog = document.querySelector<HTMLDialogElement>("dialog[open]")!;
+    await click(button("Restore", dialog));
+    await act(async () => { dialog.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+    expect(dialog.open).toBe(false);
+    await act(async () => finish());
+    expect(launcher.refresh).toHaveBeenCalled();
+    expect(dialog.textContent).not.toContain("Pine");
+    expect(dialog.textContent).toContain("Cedar");
+    expect(dialog.open).toBe(false);
+  });
+
   it("says why the hidden instances could not be listed and retries in place", async () => {
     let fail = true;
     commandMock.mockImplementation(async (name) => {

@@ -400,6 +400,16 @@ describe("create instance beta.5 layout", () => {
     expect(launcher.selectInstance).toHaveBeenCalledWith("created-instance");
   });
 
+  it("omits the previous loader version from the OptiFine summary", async () => {
+    await open();
+    const loader = () => container.querySelector(".vx-create-footer__summary span:nth-child(2)")?.textContent;
+    await act(async () => button("Fabric").click());
+    expect(loader()).toBe("Fabric 0.16.9");
+    await act(async () => button("OptiFine").click());
+    expect(loader()).toBe("OptiFine");
+    expect(primary().disabled).toBe(true);
+  });
+
   it("reveals the opened loader field when it takes focus, and keeps the row static in the calm tiers", async () => {
     await open();
     const fabric = [...container.querySelectorAll<HTMLButtonElement>('[role="radio"]')]

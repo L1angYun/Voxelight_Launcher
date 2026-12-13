@@ -137,6 +137,13 @@ describe("PCL version lines and groups", () => {
 });
 
 describe("library listing", () => {
+  it("sorts releases by game version, loader profiles among them, and other ids afterwards", () => {
+    const versions = ["24w14a", "1.21.1", "fabric-loader-0.16.9-1.20.1", "1.10", "custom", "1.7.10", "24w9a", "1.9", "1.7.2", "1.20.1"];
+    const rows = versions.map(versionId => instance({ id: versionId, versionId }));
+    expect(sortLibraryInstances(rows, "version").map(row => row.versionId))
+      .toEqual(["1.7.2", "1.7.10", "1.9", "1.10", "1.20.1", "fabric-loader-0.16.9-1.20.1", "1.21.1", "24w9a", "24w14a", "custom"]);
+  });
+
   it("matches the query across name, version, loader and category only", () => {
     const value = instance({ name: "Survival", versionId: "1.21.1", loader: "fabric", category: "Building" });
     expect(matchesLibraryQuery(value, "")).toBe(true);

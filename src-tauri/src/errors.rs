@@ -199,6 +199,8 @@ pub fn expected(detail: impl Into<String>) -> AppError {
             | INSTANCE_CONVERSION_NOT_PENDING
             | INSTANCE_ISOLATION_UNSUPPORTED
             | INSTANCE_ISOLATION_COPY_ONLY
+            | crate::content::SCREENSHOT_INVALID
+            | crate::content::SCREENSHOT_TOO_LARGE
     ) {
         return AppError::new(detail);
     }

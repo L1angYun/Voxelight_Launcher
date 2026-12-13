@@ -303,6 +303,8 @@
     "backup.notFound": "找不到對應的實例備份。",
     "backup.invalid": "備份清單無效，無法使用此備份。",
     "backup.path": "備份路徑無效，請更換儲存位置。",
+    "screenshot.invalid": "這張截圖不是有效的 PNG 圖片，無法預覽。",
+    "screenshot.tooLarge": "這張截圖過大，無法預覽。",
     "resource.pathUnsafe": "資源路徑不安全，請重新選擇。",
     "resource.unavailable": "無法讀取資源目錄，請檢查存取權限。",
     "resource.sameName": "已有一個內容不同的同名檔案 {{file}}。請先備份或重新命名它；沒有變更任何內容。",

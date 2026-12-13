@@ -50,9 +50,9 @@ export function NetworkCheckPanel({ model }: { model: ReturnType<typeof useMulti
     ? formatDirectAddress(report.ipv4.publicIp, effectivePort, false)
     : null;
 
-  async function copyAddress(key: string, value: string) {
+  async function copyAddress(value: string) {
     const done = await copyText(value);
-    setCopiedTarget(done ? key : "");
+    setCopiedTarget(done ? value : "");
     if (!done) notify({ id: "clipboard", message: t("common:errorPanel.copyFailed"), kind: "error" });
   }
 
@@ -185,10 +185,10 @@ export function NetworkCheckPanel({ model }: { model: ReturnType<typeof useMulti
                           size="sm"
                           variant="secondary"
                           disabled={!portValid}
-                          icon={copiedTarget === "v6" ? <Check size={ICON.sm} /> : <Copy size={ICON.sm} />}
-                          onClick={() => void copyAddress("v6", directV6)}
+                          icon={copiedTarget === directV6 ? <Check size={ICON.sm} /> : <Copy size={ICON.sm} />}
+                          onClick={() => void copyAddress(directV6)}
                         >
-                          {copiedTarget === "v6" ? t("multiplayer:network.copied") : t("multiplayer:network.copyAddress")}
+                          {copiedTarget === directV6 ? t("multiplayer:network.copied") : t("multiplayer:network.copyAddress")}
                         </Button>
                       </div>
                     </div>
@@ -202,10 +202,10 @@ export function NetworkCheckPanel({ model }: { model: ReturnType<typeof useMulti
                           size="sm"
                           variant="secondary"
                           disabled={!portValid}
-                          icon={copiedTarget === "v4" ? <Check size={ICON.sm} /> : <Copy size={ICON.sm} />}
-                          onClick={() => void copyAddress("v4", directV4)}
+                          icon={copiedTarget === directV4 ? <Check size={ICON.sm} /> : <Copy size={ICON.sm} />}
+                          onClick={() => void copyAddress(directV4)}
                         >
-                          {copiedTarget === "v4" ? t("multiplayer:network.copied") : t("multiplayer:network.copyAddress")}
+                          {copiedTarget === directV4 ? t("multiplayer:network.copied") : t("multiplayer:network.copyAddress")}
                         </Button>
                       </div>
                     </div>

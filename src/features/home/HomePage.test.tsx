@@ -557,6 +557,29 @@ describe("HomePage stage", () => {
     }
   });
 
+  it.each([false, true])("keeps the hotbar tip, shortcut and tab stop with the focused instance after selection (hovered %s)", async hovered => {
+    mockLauncher.data.accounts[0].username = "Aurora";
+    mockLauncher.data.instances = [instance("pine", "Pine"), instance("cedar", "Cedar")];
+    mockLauncher.selectedInstance = mockLauncher.data.instances[0];
+    await render();
+    const hotbar = container.querySelector<HTMLElement>("[data-home-hotbar]")!;
+    const first = hotbar.querySelector<HTMLButtonElement>('[data-instance-id="pine"]')!;
+    const second = hotbar.querySelector<HTMLButtonElement>('[data-instance-id="cedar"]')!;
+    await act(async () => first.focus());
+    await act(async () => { first.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true })); });
+    expect(document.activeElement).toBe(second);
+    if (hovered) await act(async () => { second.dispatchEvent(new MouseEvent("mouseover", { bubbles: true })); });
+    await act(async () => second.click());
+    expect(mockLauncher.selectInstance).toHaveBeenCalledWith("cedar");
+    mockLauncher.selectedInstance = mockLauncher.data.instances[1];
+    await render();
+    expect(document.activeElement).toBe(second);
+    expect(hotbar.querySelector(".vx-home-hotbar__tip-name")?.textContent).toBe("Cedar");
+    expect(hotbar.querySelector("kbd")?.textContent).toBe("1");
+    expect(hotbar.querySelector('[tabindex="0"]')).toBe(second);
+    expect(second.getAttribute("aria-describedby")).toBe("home-hotbar-tip");
+  });
+
   it("hides the hotbar while preparing and refuses keys there", async () => {
     mockLauncher.data.instances = [
       instance("fixture-world", "合成测试世界"),

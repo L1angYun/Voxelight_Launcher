@@ -144,6 +144,7 @@ export function InstanceOverview({
       const outputPath = await pickLauncherPath("instanceArchive", `${instance.name}-backup.zip`);
       if (!outputPath) return;
       await command("export_instance_zip", { instanceId: instance.id, outputPath });
+      setExportOpen(false);
       setNotice("exportComplete");
     });
 

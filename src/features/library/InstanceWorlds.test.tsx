@@ -99,6 +99,31 @@ afterEach(() => {
 });
 
 describe("instance worlds workspace", () => {
+  it.each([
+    ["screenshot.invalid", "This screenshot cannot be read as a PNG image."],
+    ["screenshot.tooLarge", "This screenshot is too large to preview."],
+  ])("explains a failed preview and retries the same screenshot after repair (%s)", async (code, message) => {
+    let repaired = false;
+    const normal = commandMock.getMockImplementation()!;
+    commandMock.mockImplementation(async (name, args) => {
+      if (name === "list_screenshots") return ["first.png", "second.png"].map(fileName => ({ fileName, sizeBytes: 68 }));
+      if (name === "read_screenshot") {
+        if (!repaired) throw { code, params: {} };
+        return { fileName: args?.fileName, dataUrl: "data:image/png;base64,AA==" };
+      }
+      return normal(name, args);
+    });
+    await render();
+    await act(async () => container.querySelector<HTMLButtonElement>('.vx-world-shot[title="second.png"]')!.click());
+    expect.soft(container.querySelector("[role=alert]")?.textContent).toContain(message);
+    repaired = true;
+    commandMock.mockClear();
+    await act(async () => buttons().find(button => button.textContent === "Retry")!.click());
+    expect(commandMock).toHaveBeenCalledWith("read_screenshot", { versionId: "1.21.1", instanceId: "fixture", fileName: "second.png" });
+    expect(container.querySelector("dialog[open] img")?.getAttribute("alt")).toBe("second.png");
+    expect(container.querySelector("[role=alert]")).toBeNull();
+  });
+
   it("keeps the name field in the import dialog, not in the toolbar", async () => {
     await render();
     const toolbar = container.querySelector<HTMLElement>(".vx-worlds__toolbar")!;

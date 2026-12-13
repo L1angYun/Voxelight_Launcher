@@ -15,7 +15,7 @@ import { errorText } from "../../lib/formatters";
 import { instancesInGameFolder, sameGameFolderPath } from "../../lib/gameFolders";
 import { loaderFamily, loaderFamilyForVersionDirectory } from "../../lib/instanceLoader";
 import { baseGameVersion } from "../../lib/instanceVersion";
-import { APRIL_FOOLS_IDS } from "../../lib/versionCatalog";
+import { APRIL_FOOLS_IDS, compareVersionIds } from "../../lib/versionCatalog";
 
 /** How many cards a folder lists before "Show more". */
 export const LIBRARY_BATCH = 48;
@@ -229,7 +229,16 @@ export function applyLibraryFilter(
 export function sortLibraryInstances(instances: readonly Instance[], sort: LibrarySort): Instance[] {
   return [...instances].sort((a, b) => {
     if (sort === "name") return a.name.localeCompare(b.name);
-    if (sort === "version") return a.versionId.localeCompare(b.versionId);
+    if (sort === "version") {
+      // Releases first, by the game version under a loader's profile id. Snapshots
+      // and folder names do not compare with them, so they follow by their own id.
+      const release = /^\d+(?:\.\d+)+$/;
+      const left = baseGameVersion(a), right = baseGameVersion(b);
+      const dotted = [left, right].map((id) => release.test(id));
+      if (dotted[0] !== dotted[1]) return dotted[0] ? -1 : 1;
+      return (dotted[0] ? compareVersionIds(left, right) : 0)
+        || a.versionId.localeCompare(b.versionId, undefined, { numeric: true });
+    }
     return (b.lastPlayed ?? b.createdAt).localeCompare(a.lastPlayed ?? a.createdAt);
   });
 }

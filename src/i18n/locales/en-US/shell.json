@@ -304,6 +304,8 @@
     "backup.notFound": "No matching instance backup was found.",
     "backup.invalid": "The backup manifest is invalid and cannot be used.",
     "backup.path": "The backup path is invalid. Choose another location.",
+    "screenshot.invalid": "This screenshot cannot be read as a PNG image.",
+    "screenshot.tooLarge": "This screenshot is too large to preview.",
     "resource.pathUnsafe": "The resource path is unsafe. Choose another path.",
     "resource.unavailable": "The resource directory cannot be read. Check access permissions.",
     "resource.sameName": "A different file named {{file}} is already there. Back it up or rename it first; nothing was changed.",

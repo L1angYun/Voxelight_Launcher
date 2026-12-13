@@ -24,6 +24,8 @@ const WORLD_MANIFEST: &str = "launcher-world-backup.json";
 const MAX_WORLD_MANIFEST_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_NBT_BYTES: usize = 16 * 1024 * 1024;
 const MAX_NBT_TAGS: usize = 1_000_000;
+pub const SCREENSHOT_INVALID: &str = "screenshot.invalid";
+pub const SCREENSHOT_TOO_LARGE: &str = "screenshot.tooLarge";
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -247,7 +249,7 @@ fn png_data(path: &Path, limit: u64) -> Result<String, String> {
     instances::checked_absolute(path)?;
     let metadata = fs::metadata(path).map_err(|e| e.to_string())?;
     if !metadata.is_file() || metadata.len() > limit {
-        return Err("PNG 图片超出大小限制".into());
+        return Err(SCREENSHOT_TOO_LARGE.into());
     }
     let bytes = fs::read(path).map_err(|e| e.to_string())?;
     png_preview_data(&bytes, 16384)
@@ -255,7 +257,7 @@ fn png_data(path: &Path, limit: u64) -> Result<String, String> {
 
 pub(crate) fn png_preview_data(bytes: &[u8], max_dimension: u32) -> Result<String, String> {
     if bytes.len() < 24 || !bytes.starts_with(b"\x89PNG\r\n\x1a\n") || &bytes[12..16] != b"IHDR" {
-        return Err("图片不是有效 PNG".into());
+        return Err(SCREENSHOT_INVALID.into());
     }
     let width = u32::from_be_bytes(bytes[16..20].try_into().map_err(|_| "PNG 宽度无效")?);
     let height = u32::from_be_bytes(bytes[20..24].try_into().map_err(|_| "PNG 高度无效")?);
@@ -265,7 +267,7 @@ pub(crate) fn png_preview_data(bytes: &[u8], max_dimension: u32) -> Result<Strin
         || height > max_dimension
         || u64::from(width) * u64::from(height) > 64 * 1024 * 1024
     {
-        return Err("PNG 像素尺寸超出预览限制".into());
+        return Err(SCREENSHOT_TOO_LARGE.into());
     }
     Ok(format!("data:image/png;base64,{}", STANDARD.encode(bytes)))
 }
@@ -1109,7 +1111,7 @@ pub async fn read_screenshot(
     version_id: String,
     instance_id: Option<String>,
     file_name: String,
-) -> Result<ScreenshotData, String> {
+) -> AppResult<ScreenshotData> {
     validate_id(&file_name)?;
     if !file_name.to_ascii_lowercase().ends_with(".png") {
         return Err("只能预览 screenshots 目录中的 PNG".into());
@@ -1118,14 +1120,10 @@ pub async fn read_screenshot(
         &game_root(&state, &version_id, instance_id.as_deref())?,
         &format!("screenshots/{file_name}"),
     )?;
-    tokio::task::spawn_blocking(move || {
-        Ok(ScreenshotData {
-            file_name,
-            data_url: png_data(&path, 20 * 1024 * 1024)?,
-        })
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    let data_url = tokio::task::spawn_blocking(move || png_data(&path, 20 * 1024 * 1024))
+        .await
+        .map_err(|e| e.to_string())??;
+    Ok(ScreenshotData { file_name, data_url })
 }
 
 fn import_verified_file<T>(
@@ -2175,12 +2173,14 @@ mod tests {
         let root = root();
         let path = root.join("image.png");
         fs::write(&path, b"not a PNG").unwrap();
-        assert!(png_data(&path, 1024).is_err());
+        assert_eq!(png_data(&path, 1024).unwrap_err(), SCREENSHOT_INVALID);
+        assert_eq!(png_data(&path, 4).unwrap_err(), SCREENSHOT_TOO_LARGE);
+        assert_eq!(expected(SCREENSHOT_INVALID).code, SCREENSHOT_INVALID);
         let mut bytes = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR".to_vec();
         bytes.extend(20000u32.to_be_bytes());
         bytes.extend(20000u32.to_be_bytes());
         fs::write(&path, bytes).unwrap();
-        assert!(png_data(&path, 1024).is_err());
+        assert_eq!(png_data(&path, 1024).unwrap_err(), SCREENSHOT_TOO_LARGE);
     }
     #[test]
     fn gzip_world_metadata_rejects_expansion_over_limit() {

@@ -804,13 +804,11 @@ export function LibraryPage({
   }
 
   async function restoreHidden(instance: Instance) {
-    const result = await run("instance.restore", async () => {
+    await run("instance.restore", async () => {
       await command("restore_instance", { instanceId: instance.id });
       setHiddenInstances((list) => list.filter((item) => item.id !== instance.id));
       await refresh();
-      return true;
     });
-    if (result) setHiddenOpen(true);
   }
 
   // Read when a background install ends, long after the render that started it.

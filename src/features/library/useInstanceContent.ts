@@ -939,7 +939,7 @@ export function useWorlds(versionId: string, instanceId?: string) {
   const [preview, setPreview] = useState<Preview | null>(null);
   const [worldName, setWorldName] = useState("");
   const [busy, setBusy] = useState(versionId && desktop ? "worlds" : "");
-  const [error, setError] = useState("");
+  const [error, setError] = useState<string | { code: string; fileName: string }>("");
   const [notice, setNotice] = useState("");
   const generation = useRef(0);
 
@@ -1025,13 +1025,19 @@ export function useWorlds(versionId: string, instanceId?: string) {
       const result = await command<Preview>("read_screenshot", { versionId, instanceId, fileName });
       if (request === generation.current) setPreview(result);
     } catch (cause) {
-      if (request === generation.current) setError(normalizeError(cause).code);
+      if (request !== generation.current) return;
+      setError({ code: normalizeError(cause).code, fileName });
     } finally {
       if (request === generation.current) setBusy("");
     }
   }, [busy, instanceId, versionId]);
 
-  return { worlds, screenshots, preview, worldName, setWorldName, busy, error, notice, refresh, importWorld, backupWorld, readScreenshot, clearPreview: () => setPreview(null) };
+  return {
+    worlds, screenshots, preview, worldName, setWorldName, busy, notice, importWorld, backupWorld, readScreenshot,
+    error: typeof error === "string" ? error : error.code,
+    retry: () => typeof error === "string" ? refresh() : readScreenshot(error.fileName),
+    clearPreview: () => setPreview(null),
+  };
 }
 
 export function useInstanceBackups(instanceId: string) {

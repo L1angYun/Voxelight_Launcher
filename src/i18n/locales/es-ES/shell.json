@@ -305,6 +305,8 @@
     "backup.notFound": "No se encontró ninguna copia de seguridad coincidente para la instancia.",
     "backup.invalid": "El manifiesto de la copia de seguridad no es válido y no puede usarse.",
     "backup.path": "La ruta de la copia de seguridad no es válida. Elige otra ubicación.",
+    "screenshot.invalid": "No se puede leer esta captura de pantalla como imagen PNG.",
+    "screenshot.tooLarge": "Esta captura de pantalla es demasiado grande para mostrar una vista previa.",
     "resource.pathUnsafe": "La ruta del recurso no es segura. Elige otra ruta.",
     "resource.unavailable": "No se puede leer el directorio de recursos. Comprueba los permisos de acceso.",
     "resource.sameName": "Ya hay otro archivo llamado {{file}}. Haz una copia o cámbiale el nombre primero; no se ha cambiado nada.",

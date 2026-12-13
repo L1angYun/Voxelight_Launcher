@@ -21,7 +21,7 @@ vi.mock("../../lib/launcher", async (importOriginal) => ({
 vi.mock("../../app/controller/LauncherProvider", () => ({
   useLauncher: () => ({
     config: { ...defaults, memoryMode: "manual", maxMemoryMb: 1024, javaPath: "" },
-    activeAccount: { username: "Fixture" },
+    activeAccount: { username: "Aurora" },
     run: (_key: string, action: () => Promise<unknown>) => action(),
   }),
 }));
@@ -116,6 +116,21 @@ describe("instance overview", () => {
     expect(dialog.querySelectorAll('input[type="checkbox"]')).toHaveLength(4);
     expect(dialog.querySelector(".vx-export-pack legend")?.textContent).toBe("Include in the Modrinth modpack");
     expect(dialog.classList.contains("vx-detail-export-dialog")).toBe(true);
+  });
+
+  it("closes Export after a personal backup, restores focus and announces completion", async () => {
+    commandMock.mockImplementation(async name => name === "choose_launcher_path" ? ["C:\\backup.zip"] : null);
+    await render();
+    const opener = [...container.querySelectorAll("button")].find(button => button.textContent === "Export")!;
+    opener.focus();
+    await act(async () => opener.click());
+    const backup = [...container.querySelectorAll<HTMLButtonElement>("dialog[open] button")]
+      .find(button => button.textContent === "Export personal backup")!;
+    await act(async () => backup.click());
+    expect(commandMock).toHaveBeenCalledWith("export_instance_zip", { instanceId: instance.id, outputPath: "C:\\backup.zip" });
+    expect(container.querySelector("dialog[open]")).toBeNull();
+    expect(document.activeElement).toBe(opener);
+    expect(container.querySelector('.vx-overview__operations [role="status"]')?.textContent).toContain("Export complete.");
   });
 
   it("keeps the playtime reading and its 32 px rings in one facts row", async () => {

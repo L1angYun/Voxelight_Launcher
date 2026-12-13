@@ -303,6 +303,8 @@
     "backup.notFound": "没有找到对应的实例备份。",
     "backup.invalid": "备份清单无效，无法使用此备份。",
     "backup.path": "备份路径无效，请更换保存位置。",
+    "screenshot.invalid": "此截图不是有效的 PNG 图片，无法预览。",
+    "screenshot.tooLarge": "此截图过大，无法预览。",
     "resource.pathUnsafe": "资源路径不安全，请重新选择。",
     "resource.unavailable": "无法读取资源目录，请检查访问权限。",
     "resource.sameName": "已有一个内容不同的同名文件 {{file}}。请先备份或重命名它；没有改动任何内容。",

@@ -34,9 +34,10 @@ export function HomeHotbar({
 }) {
   const { t } = useTranslation();
   const { tier } = useMotionTier();
-  const [hovered, setHovered] = useState<number | null>(null);
-  const [focusIndex, setFocusIndex] = useState(0);
-  const [focusedSlot, setFocusedSlot] = useState<number | null>(null);
+  const [hovered, setHovered] = useState<string | null>(null);
+  // Start at the first slot. Only the create button has a null id.
+  const [focusId, setFocusId] = useState<string | null>();
+  const [slotFocused, setSlotFocused] = useState(false);
   const slotRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
   const slots = useMemo(() => {
@@ -52,11 +53,11 @@ export function HomeHotbar({
 
   const visible = !hidden && slots.length > 0 && !disabled;
   const totalStops = slots.length + 1;
-  const activeStop = focusIndex < slots.length ? focusIndex : -1;
+  const focusIndex = slots.findIndex(instance => instance.id === focusId);
+  const activeStop = focusId === null ? slots.length : Math.max(0, focusIndex);
 
   function focusAt(index: number) {
     const next = Math.max(0, Math.min(totalStops - 1, index));
-    setFocusIndex(next);
     slotRefs.current[next]?.focus({ preventScroll: true });
   }
 
@@ -98,8 +99,9 @@ export function HomeHotbar({
   }, [disabled, onSelect, slots, visible]);
 
   if (slots.length === 0) return null;
-  const tipIndex = hovered ?? focusedSlot;
-  const tip = tipIndex !== null && tipIndex < slots.length ? slots[tipIndex] : undefined;
+  const tipId = hovered ?? (slotFocused ? focusId : null);
+  const tipIndex = slots.findIndex(instance => instance.id === tipId);
+  const tip = slots[tipIndex];
 
   return (
     <div
@@ -115,7 +117,7 @@ export function HomeHotbar({
         <div className="vx-home-hotbar__tip" role="tooltip" id="home-hotbar-tip">
           <span className="vx-home-hotbar__tip-name">{tip.name}</span>
           <span className="vx-home-hotbar__tip-meta">{instanceVersionLine(tip, t)}</span>
-          <Kbd>{tipIndex! + 1}</Kbd>
+          <Kbd>{tipIndex + 1}</Kbd>
         </div>
       ) : null}
       <GlassSurface variant="bar" className="vx-home-hotbar__bar">
@@ -140,10 +142,10 @@ export function HomeHotbar({
               aria-label={t("home:hotbarSlot", { name: instance.name, key: index + 1 })}
               aria-describedby={tipIndex === index ? "home-hotbar-tip" : undefined}
               tabIndex={index === activeStop ? 0 : -1}
-              onMouseEnter={() => setHovered(index)}
-              onMouseLeave={() => setHovered(current => current === index ? null : current)}
-              onFocus={() => { setFocusIndex(index); setFocusedSlot(index); }}
-              onBlur={() => { setFocusedSlot(null); setHovered(null); }}
+              onMouseEnter={() => setHovered(instance.id)}
+              onMouseLeave={() => setHovered(current => current === instance.id ? null : current)}
+              onFocus={() => { setFocusId(instance.id); setSlotFocused(true); }}
+              onBlur={() => { setSlotFocused(false); setHovered(null); }}
               onClick={() => selectAt(index)}
             >
               <span className="vx-home-hotbar__glyph" aria-hidden="true">
@@ -158,8 +160,8 @@ export function HomeHotbar({
             transition={{ duration: tier === "full" ? MOTION.duration.slow : 0, ease: [0.23, 1, 0.32, 1] }}
             className="vx-home-hotbar__slot vx-home-hotbar__slot--create"
             aria-label={t("home:createInstance")}
-            tabIndex={focusIndex >= slots.length ? 0 : -1}
-            onFocus={() => { setFocusIndex(slots.length); setFocusedSlot(null); }}
+            tabIndex={activeStop === slots.length ? 0 : -1}
+            onFocus={() => setFocusId(null)}
             onBlur={() => setHovered(null)}
             onClick={() => { if (!disabled) onCreate(); }}
           >

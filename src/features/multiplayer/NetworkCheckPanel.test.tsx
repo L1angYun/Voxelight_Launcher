@@ -34,7 +34,7 @@ vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn() }));
 
 const account: Account = {
   id: "fixture-account",
-  username: "Fixture",
+  username: "Aurora",
   uuid: "11111111111111111111111111111111",
   type: "microsoft",
   isSelected: true,
@@ -219,6 +219,27 @@ describe("NetworkCheckPanel", () => {
     await act(async () => copyButtons[0].click());
     expect(navigator.clipboard.writeText).toHaveBeenCalledWith("[2409:8a00:1234::42]:25570");
     expect(container.textContent).toContain("Copied");
+  });
+
+  it.each(["ipv6", "ipv4"] as const)("shows Copy again when a new report changes the copied %s address", async family => {
+    await renderPage();
+    await act(async () => findButton("Network check").click());
+    await act(async () => findButton("Run network check").click());
+    const row = () => [...container.querySelectorAll(".vx-network-address-row")]
+      .find(node => node.querySelector("code")?.textContent?.includes(mockReport[family].publicIp!))!;
+    await act(async () => row().querySelector("button")!.click());
+    expect(row().querySelector("button")?.textContent).toBe("Copied");
+
+    mockReport = {
+      ...mockReport,
+      ipv6: { ...mockReport.ipv6, publicIp: "2409:8a00:1234::43" },
+      ipv4: { ...mockReport.ipv4, publicIp: "198.51.100.43" },
+      directConnectIpv6: "[2409:8a00:1234::43]:25565",
+      directConnectIpv4: "198.51.100.43:25565",
+    };
+    await act(async () => findButton("Run again").click());
+    expect(row().querySelector("button")?.textContent).toBe("Copy");
+    expect(navigator.clipboard.writeText).toHaveBeenCalledTimes(1);
   });
 
   it("keeps each direct-connect Copy at the end of its address value line", async () => {
