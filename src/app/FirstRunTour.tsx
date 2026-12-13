@@ -50,6 +50,12 @@ const barLayerItems = [
   { id: "accounts", icon: UserRound },
 ] as const;
 
+/** A drawer that was open under the setup is still the active layer. */
+function focusCoveredLayer() {
+  (document.querySelector<HTMLElement>('.vx-app-body [role="dialog"][aria-modal="true"]')
+    ?? document.querySelector<HTMLElement>("main"))?.focus({ preventScroll: true });
+}
+
 export function FirstRunTour({
   reopen = false,
   onDismissed,
@@ -115,7 +121,7 @@ export function FirstRunTour({
       setPresent(false);
       return;
     }
-    document.querySelector<HTMLElement>("main")?.focus({ preventScroll: true });
+    focusCoveredLayer();
     return afterOverlayExit(card, () => setPresent(false), tier === "none" ? 0 : undefined);
   }, [tier, visible]);
   const current = oobeSteps[step];
@@ -345,7 +351,7 @@ export function FirstRunTour({
     closingDialog?.addEventListener("close", finishDialogClose, { once: true });
     return () => {
       closingDialog?.removeEventListener("close", finishDialogClose);
-      document.querySelector<HTMLElement>("main")?.focus({ preventScroll: true });
+      focusCoveredLayer();
     };
   }, [visible]);
 

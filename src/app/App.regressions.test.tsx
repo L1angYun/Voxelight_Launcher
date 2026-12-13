@@ -72,7 +72,7 @@ vi.mock("../features/home/HomePage", async () => {
   const { useLauncher } = await import("./controller/LauncherProvider");
   return {
     HomePage: () => {
-      const { selectedInstance } = useLauncher();
+      const { selectedInstance, launch } = useLauncher();
       return createElement(
         "div",
         null,
@@ -83,7 +83,7 @@ vi.mock("../features/home/HomePage", async () => {
         ),
         createElement(
           "button",
-          { type: "button", "data-launch-primary": "" },
+          { type: "button", "data-launch-primary": "", onClick: () => void launch() },
           "Launch fixture",
         ),
       );
@@ -130,7 +130,19 @@ vi.mock("../features/settings/SettingsPage", async () => {
   };
 });
 
-vi.mock("../features/library/LibraryPage", () => ({ LibraryPage: () => null }));
+vi.mock("../features/library/LibraryPage", async () => {
+  const { createElement, useRef } = await import("react");
+  return {
+    // Stands on an instance's full page until the list is asked for again.
+    LibraryPage: ({ navResetTick }: { navResetTick: number }) => {
+      const first = useRef(navResetTick);
+      return navResetTick === first.current
+        ? createElement("h1", null, "Instance page")
+        : createElement("div", { className: "vx-library-folder" },
+          createElement("button", { type: "button", role: "option", "aria-selected": true }, "Current folder"));
+    },
+  };
+});
 vi.mock("../features/discover/DiscoverPage", () => ({ DiscoverPage: () => null }));
 vi.mock("../features/downloads/DownloadsPage", () => ({ DownloadsPage: () => null }));
 vi.mock("../features/accounts/AccountsPage", () => ({ AccountsPage: () => null }));
@@ -366,6 +378,52 @@ describe("palette selection after a saved game-folder switch", () => {
     expect(fixture.config.gameDirectory).toBe("D:\\NewGame");
     // Six sequential waits through a full app render: the 5 s default runs out
     // when the gate builds Rust and TypeScript beside it.
+  }, 15_000);
+});
+
+describe("instance selection while a launch is being prepared", () => {
+  it("offers no other instance in the command palette", async () => {
+    fixture.instances.push(makeInstance("other-instance", "Other instance", "C:\\OldGame"));
+    const normal = mocks.command.getMockImplementation()!;
+    mocks.command.mockImplementation(async (name: string, args?: Record<string, unknown>) => {
+      if (name === "bootstrap") {
+        return { ...bootstrapSnapshot(), accounts: [{ id: "a", username: "Aurora", uuid: "", type: "offline", isSelected: true }] };
+      }
+      if (name === "reserve_launch_task") return "launch-task";
+      if (name === "launch_game") return new Promise(() => {});
+      return normal(name, args);
+    });
+    await renderApp();
+    const found = async () => {
+      await pressKey("p", { ctrlKey: true });
+      await waitFor(() => Boolean(document.querySelector(".vx-command-palette__input")), "the palette did not open");
+      await fill(document.querySelector<HTMLInputElement>(".vx-command-palette__input")!, "Other instance");
+      const offered = [...document.querySelectorAll('[role="option"]')].some((item) => item.textContent?.includes("Other instance"));
+      await pressKey("p", { ctrlKey: true });
+      return offered;
+    };
+    await waitFor(() => Boolean(container.querySelector("[data-launch-primary]")), "Home did not render");
+    expect(await found()).toBe(true);
+    await act(async () => container.querySelector<HTMLButtonElement>("[data-launch-primary]")!.click());
+    await waitFor(() => mocks.command.mock.calls.some(([name]) => name === "launch_game"), "the launch did not start");
+    expect(await found()).toBe(false);
+  }, 15_000);
+});
+
+describe("Manage folders", () => {
+  it("leaves an instance's full page and focuses the current folder", async () => {
+    await renderApp();
+    await pressKey("2", { ctrlKey: true });
+    await waitFor(() => Boolean(container.textContent?.includes("Instance page")), "the Library did not open");
+    // jsdom measures everything as zero, and a switcher whose button is off the screen closes.
+    vi.spyOn(container.querySelector<HTMLElement>(".vx-topbar__instance")!, "getBoundingClientRect")
+      .mockReturnValue(new DOMRect(400, 20, 200, 40));
+    await act(async () => container.querySelector<HTMLButtonElement>(".vx-topbar__instance")!.click());
+    const manage = () => document.querySelector<HTMLButtonElement>('button[aria-label="Manage folders"]') ?? buttonWithText("Manage folders");
+    await waitFor(() => Boolean(manage()), "the switcher did not open");
+    await act(async () => manage()!.click());
+    await waitFor(() => document.activeElement?.textContent === "Current folder", "the current folder did not get the focus");
+    expect(container.textContent).not.toContain("Instance page");
   }, 15_000);
 });
 

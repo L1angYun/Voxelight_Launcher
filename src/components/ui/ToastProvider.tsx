@@ -11,7 +11,16 @@ import { afterOverlayExit } from "../../app/modalPresence";
 import { useMotionTier } from "../../design/useMotionTier";
 
 export type ToastKind = "info" | "success" | "warning" | "error";
-export interface ToastMessage { message: string; kind?: ToastKind; id?: string; onDismiss?: () => void; action?: { label: string; onClick: () => void } }
+export interface ToastMessage {
+  message: string;
+  kind?: ToastKind;
+  id?: string;
+  /** Closed by the user or run out. */
+  onDismiss?: () => void;
+  /** Another notification took its place. */
+  onReplace?: () => void;
+  action?: { label: string; onClick: () => void };
+}
 interface ToastEntry extends ToastMessage { id: string; revision: number }
 const TOAST_ICONS = { info: Info, success: CircleCheck, warning: TriangleAlert, error: CircleAlert } as const;
 const empty = { notify: (_message: ToastMessage) => {}, dismiss: (_id?: string) => {} };
@@ -78,7 +87,9 @@ export function ToastProvider({ children }: { children?: ReactNode }) {
     // Revisions renew the dwell timer; a logical notification keeps its DOM and focus.
     const revision = ++serial.current;
     const entry = { ...next, id: next.id ?? `toast-${revision}`, revision };
+    const replaced = current.current;
     current.current = entry;
+    if (replaced && replaced.id !== entry.id) replaced.onReplace?.();
     setToasts(previous => ({
       toast: entry,
       leaving: previous.toast && previous.toast.id !== entry.id ? previous.toast

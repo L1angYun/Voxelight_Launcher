@@ -78,6 +78,7 @@ function LauncherNoticeBridge({ introActive, page }: { introActive: boolean; pag
       message: key ? t(key, localizedErrorParams(notice.code, notice.params, t)) : t("common:errors.internalUnexpected"),
       kind: notice.kind,
       onDismiss: dismissNotice,
+      onReplace: dismissNotice,
       action: notice.code === "refresh.failed" ? { label: t("common:actions.retry"), onClick: () => void refresh() } : undefined,
     });
   }, [notice, introActive, page, dismissNotice, refresh, t, i18n, notify, dismiss]);
@@ -522,7 +523,8 @@ function AppShellContent() {
   const commands = paletteItems({
     t,
     implemented: implementedPages,
-    instances: data.instances ?? [],
+    // Home shows the launch being prepared, so its instance stays selected until then.
+    instances: preparing ? [] : data.instances ?? [],
     onNavigate: navigate,
     onSelectInstance: (id) => navigate("home", undefined, () => setPendingInstanceSelection(id)),
     onOpenAssistant: lumen.configured ? () => lumen.openLumen() : undefined,
@@ -600,6 +602,11 @@ function AppShellContent() {
           onNavigate={navigate}
           onSearch={openPalette}
           onOpenInstance={onOpenInstance}
+          onManageFolders={(onCommit) => navigate("library", undefined, () => {
+            // The list may be hidden behind an instance's full page.
+            if (page === "library") setNavResetTick(tick => tick + 1);
+            onCommit();
+          })}
           selectedInstance={selectedInstance}
           attentionTaskCount={downloadTaskList.filter((task) => task.status === "failed" || task.status === "interrupted").length}
           taskProgress={downloadTasks.active?.[0]}

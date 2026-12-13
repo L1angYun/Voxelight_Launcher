@@ -89,6 +89,7 @@ async function renderNav(props: Partial<Parameters<typeof FloatingNav>[0]> & { p
     destination: isLayerPage(page) ? "library" : page,
     onOpenInstance: () => {},
     onSearch: () => {},
+    onManageFolders: () => {},
     onNavigate: props.onNavigate ?? (() => {}),
     implemented: props.implemented ?? allPages,
     activeTaskCount: props.activeTaskCount ?? 0,

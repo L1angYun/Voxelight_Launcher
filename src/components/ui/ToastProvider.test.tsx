@@ -13,6 +13,7 @@ const appearance = vi.hoisted(() => ({ effects: "lite", reducedMotion: true }));
 vi.mock("../../app/AppearanceProvider", () => ({ useAppearance: () => appearance }));
 let root: Root, node: HTMLDivElement;
 const launcherDismissed = vi.fn();
+const launcherReplaced = vi.fn();
 function Harness() {
   const { notify, dismiss } = useToast();
   const [first, setFirst] = useState(false), [second, setSecond] = useState(false);
@@ -23,7 +24,7 @@ function Harness() {
     <button id="kind-error" onClick={() => notify({ message: "Error", kind: "error" })}>error</button>
     <button id="replace" onClick={() => notify({ message: "Recovered" })}>replace</button>
     <button id="launcher" onClick={() => notify({ id: "launcher", message: "Preparing launch", onDismiss: launcherDismissed })}>launcher</button>
-    <button id="launcher-replace" onClick={() => notify({ id: "launcher", message: "Launch failed", kind: "error", onDismiss: launcherDismissed })}>launcher replace</button>
+    <button id="launcher-replace" onClick={() => notify({ id: "launcher", message: "Launch failed", kind: "error", onDismiss: launcherDismissed, onReplace: launcherReplaced })}>launcher replace</button>
     <button id="launcher-dismiss" onClick={() => dismiss("launcher")}>launcher dismiss</button>
     <button id="first" onClick={() => setFirst(true)}>first</button><button id="second" onClick={() => setSecond(true)}>second</button>
     <Dialog open={first} onOpenChange={setFirst} title="First"><button id="other-tab" role="tab" tabIndex={-1}>other</button>
@@ -32,7 +33,7 @@ function Harness() {
 }
 async function click(selector: string) { await act(async () => { node.querySelector<HTMLButtonElement>(selector)!.click(); }); }
 beforeEach(async () => {
-  launcherDismissed.mockClear();
+  launcherDismissed.mockClear(); launcherReplaced.mockClear();
   appearance.effects = "lite"; appearance.reducedMotion = true;
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   node = document.createElement("div"); document.body.append(node); root = createRoot(node);
@@ -51,6 +52,13 @@ it("keeps one notification above the most recently opened dialog and rehosts it 
   await click("#close-first");
   expect(document.querySelector(".vx-toast")?.closest("dialog")).toBeNull();
   expect(document.querySelectorAll(".vx-toast")).toHaveLength(1);
+});
+it("tells the owner when another notification takes its place, without calling it dismissed", async () => {
+  await click("#launcher"); await click("#launcher-replace");
+  expect(launcherReplaced).not.toHaveBeenCalled();
+  await click("#replace");
+  expect(launcherReplaced).toHaveBeenCalledTimes(1);
+  expect(launcherDismissed).not.toHaveBeenCalled();
 });
 it("replaces a notification and lets the visible close action dismiss it", async () => {
   await click("#notify"); await click("#replace");

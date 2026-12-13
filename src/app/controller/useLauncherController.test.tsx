@@ -203,14 +203,16 @@ describe("launcher controller", () => {
   it("publishes a completed save even when a pre-save Bootstrap response arrives afterwards", async () => {
     await render();
     const normal = commandMock.getMockImplementation()!;
-    let resolveOld!: (data: Bootstrap) => void;
+    const reads: ((data: Bootstrap) => void)[] = [];
     commandMock.mockImplementation(async (name,args) => name === "bootstrap"
-      ? new Promise((resolve) => { resolveOld = resolve; }) : normal(name,args));
+      ? new Promise((resolve) => { reads.push(resolve); }) : normal(name,args));
     let reload!: Promise<void>;
     await act(async () => { reload = current.reload(); });
     const revised = { ...current.config, theme: "light" as const };
     await act(async () => current.saveConfig(revised));
-    await act(async () => { resolveOld(bootstrap); await reload; });
+    await act(async () => { reads[0](bootstrap); });
+    expect(current.config.theme).toBe("light");
+    await act(async () => { reads[1]({ ...bootstrap, config: revised }); await reload; });
     expect(current.data.config.theme).toBe("light");
     expect(current.config.theme).toBe("light");
   });
@@ -232,6 +234,39 @@ describe("launcher controller", () => {
     expect(current.data.config.theme).toBe("light");
   });
 
+  it("reads again when a config save lands during a reload, so what the reload was for is not lost", async () => {
+    await render();
+    const account = { ...bootstrap.accounts[0], id: "added", username: "Aurora" };
+    const normal = commandMock.getMockImplementation()!;
+    let resolveOld: (value: Bootstrap) => void = () => {}, reads = 0;
+    commandMock.mockImplementation(async (name, args) => {
+      if (name !== "bootstrap") return normal(name, args);
+      reads += 1;
+      return reads === 1 ? new Promise((resolve) => { resolveOld = resolve; }) : bootstrap;
+    });
+    const before = bootstrap;
+    bootstrap = { ...bootstrap, accounts: [...bootstrap.accounts, account] };
+    let reload!: Promise<void>;
+    await act(async () => { reload = current.reload(); });
+    await act(async () => { await current.setTourCompleted(true); });
+    bootstrap = { ...bootstrap, config: { ...bootstrap.config, tourCompleted: true } };
+    await act(async () => { resolveOld({ ...before, accounts: bootstrap.accounts }); await reload; });
+    expect(current.data.accounts.map((item) => item.username)).toContain("Aurora");
+    expect(current.config.tourCompleted).toBe(true);
+  });
+  it("leaves the lifetime of a notice to the notification that shows it", async () => {
+    await render();
+    vi.useFakeTimers();
+    try {
+      await act(async () => { await current.run("fixture", async () => { throw new LauncherError("desktop.required"); }); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+      expect(current.notice?.code).toBe("desktop.required");
+      await act(async () => current.dismissNotice());
+      expect(current.notice).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it("exposes a retryable initial bootstrap failure without treating a later reload failure as boot failure", async () => {
     const normal = commandMock.getMockImplementation()!;
     commandMock.mockImplementation(async (name, args) => {

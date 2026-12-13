@@ -534,6 +534,7 @@ export function FloatingNav({
   selectedInstance,
   onOpenInstance,
   onSearch,
+  onManageFolders,
   onLibraryArrival,
   flightTasks = NO_TASKS,
   downloadModel,
@@ -556,6 +557,8 @@ export function FloatingNav({
   selectedInstance?: Instance;
   onOpenInstance: (id: string) => void;
   onSearch: () => void;
+  /** Opens the Library's folder list; the callback runs once the page is there. */
+  onManageFolders: (onCommit: () => void) => void;
   onLibraryArrival?: () => void;
   flightTasks?: readonly DownloadTask[];
   /** The app's download model; the queue popover reads it instead of loading its own copy. */
@@ -876,7 +879,7 @@ export function FloatingNav({
     <WindowChrome inert={inert} cluster={<>
       <InstanceAnchor instance={selectedInstance} visible={page !== "home"} onViewDetails={onOpenInstance}
         preparing={flightTasks.some(task => task.kind === "launch" && ["queued", "running", "paused"].includes(task.status))}
-        onManageFolders={onCommit => onNavigate("library", undefined, onCommit)} onDownloads={() => onNavigate("downloads")} />
+        onManageFolders={onManageFolders} onDownloads={() => onNavigate("downloads")} />
       <SearchTrigger onOpen={onSearch} />
       {implemented.has("downloads") ? <QueueIndicator activeCount={activeTaskCount} attentionCount={attentionTaskCount}
         progress={taskProgress} recentlyCompleted={recentlyCompleted} selected={page === "downloads"}

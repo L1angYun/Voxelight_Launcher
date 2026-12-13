@@ -79,6 +79,7 @@ export function useLauncherController(): LauncherContextValue {
   const [config, setConfigValue] = useState<Config>(defaults);
   const canonicalConfig = useRef<Config>(defaults);
   const bootstrapGeneration = useRef(0);
+  const configRevision = useRef(0);
   const [manifest, setManifest] = useState<VersionManifest | null>(null);
   const [selection, setSelection] = useState<Selection>({ versionId: "", versionOnly: false });
   // The latest instance list, so a selection made right after `await reload()`
@@ -101,7 +102,6 @@ export function useLauncherController(): LauncherContextValue {
   const runningGameTargets = useRef(new Map<string, { name: string; instanceId?: string; gameDirectory?: string }>());
   const selectionRevision = useRef(0);
   const gamePid = lastLaunched?.pid;
-  const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const operationCount = useRef(0);
 
   const resolveGameName = useCallback((gameId?: string, instanceId?: string, versionId?: string) => {
@@ -150,20 +150,14 @@ export function useLauncherController(): LauncherContextValue {
       params?: Record<string, unknown>,
       error?: LauncherNotice["error"],
     ) => {
+      // The notification that shows it decides when it ends: a timer here would
+      // take it away from someone reading it or about to press Retry.
       setNotice({ code, kind, params, error });
-      if (noticeTimer.current) clearTimeout(noticeTimer.current);
-      noticeTimer.current = setTimeout(
-        () => setNotice(null),
-        kind === "error" ? 11000 : 5000,
-      );
     },
     [],
   );
 
-  const dismissNotice = useCallback(() => {
-    if (noticeTimer.current) clearTimeout(noticeTimer.current);
-    setNotice(null);
-  }, []);
+  const dismissNotice = useCallback(() => setNotice(null), []);
 
   const publishConfig = useCallback((saved: Config) => {
     const previous = canonicalConfig.current;
@@ -182,14 +176,19 @@ export function useLauncherController(): LauncherContextValue {
 
   const reload = useCallback(async () => {
     const request = ++bootstrapGeneration.current;
-    let result: Bootstrap;
-    try {
-      result = await command<Bootstrap>("bootstrap");
-    } catch (error) {
-      if (request === bootstrapGeneration.current) throw error;
-      return;
-    }
-    if (request !== bootstrapGeneration.current) return;
+    let result: Bootstrap, revision: number;
+    do {
+      // A config save that lands during the read makes it stale. Read again:
+      // the caller is waiting for something new, such as an added account.
+      revision = configRevision.current;
+      try {
+        result = await command<Bootstrap>("bootstrap");
+      } catch (error) {
+        if (request === bootstrapGeneration.current) throw error;
+        return;
+      }
+      if (request !== bootstrapGeneration.current) return;
+    } while (revision !== configRevision.current);
     const normalizedConfig = withConfigDefaults(result.config);
     instancesRef.current = result.instances;
     setData({ ...result, config: normalizedConfig });
@@ -244,7 +243,7 @@ export function useLauncherController(): LauncherContextValue {
         ? await command<Config>("save_appearance_config", { patch: options.appearancePatch })
         : await command<Config>("save_config", { config: next, ...options }));
       // A read initiated before this durable save cannot publish a stale snapshot.
-      ++bootstrapGeneration.current;
+      ++configRevision.current;
       const previous = canonicalConfig.current;
       canonicalConfig.current = value;
       setData((current) => ({ ...current, config: value }));
@@ -259,7 +258,7 @@ export function useLauncherController(): LauncherContextValue {
   const setTourCompleted = useCallback(async (completed: boolean) => {
     const value = await command<Config>("set_tour_completed", { completed });
     // A read initiated before this durable save cannot publish a stale snapshot.
-    ++bootstrapGeneration.current;
+    ++configRevision.current;
     const previous = canonicalConfig.current;
     canonicalConfig.current = value;
     setData((current) => ({ ...current, config: value }));
@@ -494,7 +493,6 @@ export function useLauncherController(): LauncherContextValue {
       active = false;
       ++bootstrapGeneration.current;
       for (const promise of disposers) void promise.then((dispose) => dispose());
-      if (noticeTimer.current) clearTimeout(noticeTimer.current);
     };
   }, [publishGames, reload, resolveGameName, showNotice]);
 

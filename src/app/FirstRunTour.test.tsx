@@ -682,6 +682,25 @@ describe("FirstRunTour", () => {
     expect(document.activeElement).not.toBe(launch);
   });
 
+  it("gives the focus back to a drawer that was open under the setup", async () => {
+    installLauncher();
+    const drawer = document.createElement("section");
+    drawer.setAttribute("role", "dialog");
+    drawer.setAttribute("aria-modal", "true");
+    drawer.tabIndex = -1;
+    const body = document.createElement("div");
+    body.className = "vx-app-body";
+    body.append(drawer);
+    document.body.append(body);
+    try {
+      await render(createElement(ReopenHarness));
+      await click(tourButton("Skip"));
+      expect(document.activeElement).toBe(drawer);
+    } finally {
+      body.remove();
+    }
+  });
+
   it("names the five destinations and three bar layers without separator dots in every locale", async () => {
     for (const locale of ["en-US", "zh-CN", "zh-TW", "ja-JP", "ko-KR", "ru-RU", "es-ES"] as const) {
       const local = createLauncherI18n(locale, locale);

@@ -69,21 +69,20 @@ function ConnectedSwitcher({ switcher, instance, available, onViewDetails, onMan
 
   useEffect(() => {
     if (!manageRequested) return;
-    const focusFolder = () => {
-      const stage = document.querySelector('[data-page-stage="library"]:not([inert])');
-      const target = stage?.querySelector<HTMLElement>(".vx-library-folder-select button, [data-library-folder-current]")
-        ?? stage?.querySelector<HTMLElement>("h1");
+    const focusIn = (selector: string) => {
+      const target = document.querySelector<HTMLElement>(`[data-page-stage="library"]:not([inert]) ${selector}`);
       if (!target) return false;
       if (target.matches("h1")) target.tabIndex = -1;
       target.focus({ preventScroll: true });
       setManageRequested(false);
       return true;
     };
+    const focusFolder = () => focusIn('.vx-library-folder [role="option"][aria-selected="true"]');
     if (focusFolder()) return;
     const observer = new MutationObserver(() => { if (focusFolder()) observer.disconnect(); });
     const main = document.querySelector("main");
     if (main) observer.observe(main, { childList: true, subtree: true });
-    const timeout = window.setTimeout(() => setManageRequested(false), 600);
+    const timeout = window.setTimeout(() => { if (!focusIn("h1")) setManageRequested(false); }, 600);
     return () => { observer.disconnect(); window.clearTimeout(timeout); };
   }, [manageRequested]);
 
