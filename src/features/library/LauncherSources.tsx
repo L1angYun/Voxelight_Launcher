@@ -405,9 +405,8 @@ export function LauncherImportDialog({
   activeFolder?: string;
   /** Resolves false when saving the folder failed or was cancelled. */
   onAddGameFolder: (source: LauncherSource) => boolean | void | Promise<boolean | void>;
-  /** `dismissed` means the dialog was closed while the copy ran: the instance is
-      there, but the page the user went on with must stay as it is. */
-  onImported: (result: LauncherImportResult, dismissed: boolean) => void | Promise<void>;
+  /** The result can be dismissed while the page refreshes. */
+  onImported: (result: LauncherImportResult, isCurrent: () => boolean) => void | Promise<void>;
 }) {
   const { t, i18n } = useTranslation();
   const confirm = useConfirm();
@@ -476,9 +475,10 @@ export function LauncherImportDialog({
     }
   }
 
+  useEffect(() => () => { session.current += 1; }, [open]);
+
   useEffect(() => {
     if (!open) {
-      session.current += 1;
       picked.current = false;
       hadSelection.current = false;
       setSelected(null);
@@ -558,6 +558,8 @@ export function LauncherImportDialog({
       setError(normalizeError({ code: "launcherSource.requiresLoader", params: {}, detail: "loader" }));
       return;
     }
+    const started = session.current;
+    const isCurrent = () => session.current === started;
     const confirmed = await confirm(
       asksForVersion
         ? t("library:launcherSources.confirmImportManual", {
@@ -571,8 +573,7 @@ export function LauncherImportDialog({
           }),
       { title: t("library:launcherSources.confirmImportTitle"), confirmLabel: t("library:launcherSources.importCopy") },
     );
-    if (!confirmed) return;
-    const started = session.current;
+    if (!confirmed || !isCurrent()) return;
     setImporting(true);
     setError(null);
     try {
@@ -583,14 +584,13 @@ export function LauncherImportDialog({
         loader: asksForVersion && isLauncherLoader(loader) ? loader : undefined,
         loaderVersion: asksForVersion && loader !== "vanilla" ? loaderVersion.trim() : undefined,
       });
-      const dismissed = session.current !== started;
-      if (!dismissed) setResult(value);
-      await onImported(value, dismissed);
-      await refresh();
+      if (isCurrent()) setResult(value);
+      await onImported(value, isCurrent);
+      if (isCurrent()) await refresh();
     } catch (cause) {
-      if (session.current === started) setError(normalizeError(cause));
+      if (isCurrent()) setError(normalizeError(cause));
     } finally {
-      if (session.current === started) setImporting(false);
+      if (isCurrent()) setImporting(false);
     }
   }
 

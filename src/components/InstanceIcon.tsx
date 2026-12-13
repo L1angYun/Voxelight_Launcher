@@ -21,7 +21,7 @@ export function InstanceIconCacheProvider({ children }: { children: ReactNode })
 
 export type IconInstance = Pick<Instance, "id" | "iconPath" | "versionId" | "createdAt"> & { loader?: string | null };
 
-export function InstanceIcon({ instance }: { instance: IconInstance }) {
+export function InstanceIcon({ instance, preview }: { instance: IconInstance; preview?: string }) {
   const { id, iconPath, loader, versionId, createdAt } = instance;
   const failures = useContext(IconFailures);
   const [localFailure, setLocalFailure] = useState<string>();
@@ -32,7 +32,7 @@ export function InstanceIcon({ instance }: { instance: IconInstance }) {
   const requestKey = key && localFailure !== key && !failures?.keys.has(key) ? key : null;
 
   useEffect(() => {
-    if (!requestKey || !iconPath) return;
+    if (preview || !requestKey || !iconPath) return;
     let active = true;
     void command<string | null>("read_instance_icon", { instanceId: id, iconPath }).then(src => {
       if (!active) return;
@@ -42,12 +42,12 @@ export function InstanceIcon({ instance }: { instance: IconInstance }) {
       if (active) remember(requestKey);
     });
     return () => { active = false; };
-  }, [id, iconPath, requestKey, remember]);
+  }, [id, iconPath, preview, requestKey, remember]);
 
   const declared = loaderFamily(loader);
   const profile = loaderFamilyForVersionDirectory(versionId);
   const family = (declared === "unknown" || declared === "vanilla") && profile !== "vanilla" ? profile : declared;
-  const src = image?.key === requestKey ? image.src : undefined;
+  const src = preview ?? (image?.key === requestKey ? image.src : undefined);
 
   return (
     <span className="vx-instance-icon" data-custom={src ? "true" : undefined} aria-hidden="true">

@@ -521,6 +521,7 @@ export function InstanceDetailDrawer({
                   instance={activeInstance}
                   running={runningInstanceIds?.has(activeInstance.id) ?? false}
                   onBack={handleCloseAction}
+                  onDeleted={onClose}
                   onChanged={onChanged}
                   onLaunch={() => onLaunch(activeInstance)}
                   onOpenFullPage={onOpenFullPage ? () => whenDiscardAllowed(onOpenFullPage) : undefined}

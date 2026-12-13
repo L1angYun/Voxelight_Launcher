@@ -36,6 +36,18 @@ describe("backend reason codes", () => {
     }
   });
 
+  it("explains an incomplete profile and a conflicting file in every locale", async () => {
+    for (const locale of SUPPORTED_LOCALES) {
+      const t = await launcherT(locale);
+      for (const code of ["modpack.missingGameVersion", "modpack.conflictingLoaders", "resource.alreadyExists"]) {
+        const text = errorText(code, t, { file: "Aurora.jar" });
+        expect(text, locale).not.toBe(t("common:errors.internalUnexpected"));
+        if (code === "resource.alreadyExists") expect(text).toContain("Aurora.jar");
+      }
+      expect(errorText("launcherSource.invalidProfile", t, { reason: "未知错误" })).not.toContain("未知错误");
+    }
+  });
+
   it("read as one sentence in English", async () => {
     const t = await launcherT("en-US");
     expect(errorText("instance.recycleUnavailable", t, { reason: "pathTooLong" })).toBe(

@@ -185,6 +185,34 @@ describe("interrupted restores and modpack updates", () => {
   const parked = { instanceId: "parked", name: "Parked", kind: "packUpdate", missing: true };
   const notice = () => container.querySelector<HTMLElement>(".vx-library-interrupted__item");
 
+  it("offers retry when interrupted instances cannot be listed", async () => {
+    let attempts = 0;
+    commandMock.mockImplementation(async (name) => {
+      if (name !== "list_interrupted_instances") return [];
+      if (++attempts === 1) throw { code: "internal.unexpected" };
+      return [parked];
+    });
+    await render();
+    const section = container.querySelector<HTMLElement>(".vx-library-interrupted")!;
+    expect(section.textContent).toContain("Could not check for interrupted restores or modpack updates.");
+    await click(button("Retry", section));
+    expect(section.textContent).toContain("Parked");
+    expect(section.textContent).not.toContain("Retry");
+  });
+
+  it("removes a recovered instance even if the launcher refresh fails", async () => {
+    vi.mocked(launcher.refresh).mockResolvedValue(false);
+    commandMock.mockImplementation(async (name) => {
+      if (name === "list_interrupted_instances" && !calls("recover_instance_restore").length) return [parked];
+      return [];
+    });
+    await render();
+    await click(button("Recover"));
+    expect(launcher.refresh).toHaveBeenCalledOnce();
+    expect(notice()).toBeNull();
+    expect(calls("recover_instance_restore")).toHaveLength(1);
+  });
+
   it("offers the recovery of an instance the library cannot list, and reads the library again", async () => {
     let interrupted = [parked];
     commandMock.mockImplementation(async (name) => {
@@ -227,6 +255,25 @@ describe("library details", () => {
   it.each(["drawer", "page"] as const)("opens the requested tab in the %s at once", async (presentation) => {
     await render({ detailRequest: { instanceId: "b", tab: "content", requestId: 1, presentation } });
     expect(container.querySelector('.vx-instance-tabstrip [role="tab"][aria-selected="true"]')?.getAttribute("data-tab")).toBe("content");
+  });
+
+  it.each(["drawer", "page"] as const)("closes deleted settings in the %s even when the launcher cannot refresh", async (presentation) => {
+    vi.mocked(launcher.refresh).mockResolvedValue(false);
+    confirmMock.mockResolvedValue(false);
+    const rest = commandMock.getMockImplementation()!;
+    commandMock.mockImplementation(async (name, args) => name === "list_instance_dependants" ? [] : rest(name, args));
+    await render({ detailRequest: { instanceId: "a", tab: "settings", requestId: 1, presentation } });
+    const field = container.querySelector<HTMLInputElement>("#instance-name")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, "Draft");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await click(button("Delete instance"));
+    await click(document.querySelector<HTMLButtonElement>("[data-delete-recycle]")!);
+    expect(calls("delete_instance")).toHaveLength(1);
+    expect(launcher.refresh).toHaveBeenCalledOnce();
+    expect(confirmMock).not.toHaveBeenCalled();
+    expect(container.querySelector(".vx-settings-form")).toBeNull();
   });
 
   it("asks about unsaved settings before Back leaves the full page", async () => {
@@ -365,6 +412,44 @@ describe("library folders", () => {
     await click(button("Retry"));
     expect(calls("set_active_game_folder")).toEqual([{ path: OTHER }, { path: OTHER }]);
     expect(buttons().some((item) => item.textContent === "Retry")).toBe(false);
+  });
+
+  it("replays a folder move by path against the current folder names and order", async () => {
+    vi.mocked(launcher.saveConfig).mockRejectedValueOnce({ code: "internal.unexpected" });
+    await render();
+    await chooseInMenu(folderRow("Other").querySelector<HTMLElement>(".vx-library-folder__menu")!, "Move up");
+    launcher.config = { ...launcher.config, gameFolders: [
+      { path: "C:\\New", label: "New", active: false },
+      ...launcher.config.gameFolders.map(folder => folder.path === MAIN ? { ...folder, label: "Renamed" } : folder),
+    ] };
+    launcher.data = { ...launcher.data, config: launcher.config };
+    await render();
+    await click(button("Retry"));
+    const saved = vi.mocked(launcher.saveConfig).mock.calls.at(-1)![0];
+    expect(saved.gameFolders.map(folder => folder.label)).toEqual(["New", "Other", "Renamed"]);
+  });
+
+  it("retires a failed folder move when another folder edit succeeds", async () => {
+    vi.mocked(launcher.saveConfig).mockRejectedValueOnce({ code: "internal.unexpected" });
+    await render();
+    await chooseInMenu(folderRow("Other").querySelector<HTMLElement>(".vx-library-folder__menu")!, "Move up");
+    expect(button("Retry")).toBeDefined();
+    await chooseInMenu(folderRow("Main").querySelector<HTMLElement>(".vx-library-folder__menu")!, "Move down");
+    expect(launcher.saveConfig).toHaveBeenCalledTimes(2);
+    expect(buttons().some(item => item.textContent === "Retry")).toBe(false);
+  });
+
+  it("compares resolved versions and leaves an unreadable profile unmarked", async () => {
+    commandMock.mockImplementation(async (name, args) =>
+      name === "get_resource_context" && args?.instanceId !== "c" ? { gameVersion: "1.21.1" } : null);
+    await render();
+    await selectCards("a", "b", "c");
+    await click(button("Compare"));
+    const cells = [...document.querySelectorAll<HTMLElement>(".vx-compare-table tbody tr:first-child td")];
+    expect(cells.map(cell => cell.textContent)).toEqual(["1.21.1", "1.21.1", ""]);
+    expect(cells.some(cell => cell.dataset.diff)).toBe(false);
+    await click(document.querySelectorAll<HTMLButtonElement>(".vx-compare-pin")[2]);
+    expect(cells.some(cell => cell.dataset.diff)).toBe(false);
   });
 
   it("removes a folder and its instances' settings in one native write, then focuses the folder left", async () => {

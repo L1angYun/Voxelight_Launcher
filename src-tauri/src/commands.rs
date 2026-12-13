@@ -1508,9 +1508,7 @@ where
         })
     }
     .await;
-    state
-        .control
-        .finish(&task, result.as_ref().err().map(String::as_str));
+    state.control.finish_with_result(&task, result.as_ref());
     if let Err(error) = &result {
         let line = format!(
             "{} [error] 创建实例失败：{error}\n",
@@ -6547,6 +6545,9 @@ mod scoped_settings_save_tests {
                 install,
             ))
             .unwrap();
+        let task = &state.control.list()[0];
+        assert_eq!(task.result_instance_id.as_ref(), Some(&named.id));
+        assert_eq!(serde_json::to_value(task).unwrap()["resultGameFolder"], named.game_folder);
         assert_eq!(named.derived_from, None, "the pre-existing base is not hidden");
         crate::instances::sync_version_instances(&state).unwrap();
         let visible = active_folder_instances(&state.snapshot().unwrap());

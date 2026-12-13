@@ -19,11 +19,12 @@ export function downloadErrorText(error: LauncherError, t: TFunction, fallback: 
   });
 }
 
-/** Why a task stopped, in the user's language. */
-export function taskFailure(task: DownloadTask, t: TFunction): string {
+/** Why a task stopped, in the user's language. A native text without a code is Chinese at times: only a Chinese reader gets it. */
+export function taskFailure(task: DownloadTask, t: TFunction, language: string): string {
   const cause = normalizeError(task.cause ?? task.error);
+  const readable = task.error && cause.detail && (language.startsWith("zh") || !/\p{Script=Han}/u.test(cause.detail));
   const fallback = task.status === "interrupted"
     ? t(task.retryable ? "downloads:interruptedDescription" : "downloads:interruptedNoRetry")
     : t("downloads:errors.taskFailed");
-  return downloadErrorText(cause, t, task.error ? cause.detail || fallback : fallback);
+  return downloadErrorText(cause, t, readable ? cause.detail! : fallback);
 }

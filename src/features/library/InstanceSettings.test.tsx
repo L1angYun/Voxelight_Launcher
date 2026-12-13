@@ -5,6 +5,7 @@ import { I18nextProvider } from "react-i18next";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createLauncherI18n } from "../../i18n";
 import { command, defaults, type Instance } from "../../lib/launcher";
+import { ConfirmContext, type ConfirmFn } from "../../components/ui/ConfirmDialog";
 import { InstanceSettings } from "./InstanceSettings";
 
 vi.mock("../../lib/launcher", async (importOriginal) => ({
@@ -29,6 +30,9 @@ vi.mock("../../visual/glass/GlassSystem", () => ({
 const commandMock = vi.mocked(command);
 let root: Root;
 let container: HTMLDivElement;
+const confirmMock = vi.fn<ConfirmFn>();
+const openSettings = vi.fn();
+const onBackupsChanged = vi.fn(async () => {});
 let onChanged: () => Promise<void>;
 
 const instance: Instance = {
@@ -50,14 +54,15 @@ async function render(running = false, row = instance) {
   const i18n = createLauncherI18n("en-US", "en-US");
   await i18n.initPromise;
   await act(async () => root.render(createElement(I18nextProvider, { i18n },
-    createElement(InstanceSettings, {
+    createElement(ConfirmContext.Provider, { value: confirmMock }, createElement(InstanceSettings, {
       instance: row,
       running,
       onChanged,
-      onOpenSettings: vi.fn(),
+      onOpenSettings: openSettings,
+      onBackupsChanged,
       onRequestBackup: vi.fn(),
       onRequestDelete: vi.fn(),
-    }))));
+    })))));
 }
 
 const buttons = () => [...container.querySelectorAll<HTMLButtonElement>("button")];
@@ -72,6 +77,9 @@ const change = async (element: HTMLInputElement, value: string) => {
 beforeEach(() => {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   commandMock.mockReset();
+  confirmMock.mockReset().mockResolvedValue(true);
+  openSettings.mockReset();
+  onBackupsChanged.mockClear();
   commandMock.mockImplementation(async (name) => {
     if (name === "get_resource_context") return { gameVersion: "1.21.1" };
     if (name === "list_loader_versions") return [];
@@ -198,6 +206,69 @@ describe("instance settings inheritance and save bar", () => {
     await change(input("instance-name"), "Fixture edited");
     await act(async () => buttons().find((button) => button.textContent === "Save")!.click());
     expect(commandMock).toHaveBeenCalledWith("update_instance", expect.objectContaining({ memoryMode: "auto" }));
+  });
+
+  it("clears just the maximum when the custom memory box is emptied", async () => {
+    await render(false, { ...instance, memoryMode: "manual", maxMemoryMb: 8192, minMemoryMb: 2048 });
+    await change(input("instance-memory"), "");
+    await act(async () => buttons().find((button) => button.textContent === "Save")!.click());
+    expect(commandMock).toHaveBeenCalledWith("update_instance", expect.objectContaining({
+      memoryMode: "manual", clearMaxMemory: true, maxMemoryMb: null, minMemoryMb: 2048,
+    }));
+    expect(container.querySelector(".vx-detail-savebar")).toBeNull();
+  });
+
+  it("limits a category to the 64 characters accepted on save", async () => {
+    await render();
+    expect(input("instance-category").maxLength).toBe(64);
+  });
+
+  it("delegates leaving for launcher settings to the navigation guard", async () => {
+    await render();
+    await change(input("instance-name"), "Draft name");
+    await act(async () => buttons().find((button) => button.textContent === "Open launcher settings")!.click());
+    expect(openSettings).toHaveBeenCalledOnce();
+    expect(confirmMock).not.toHaveBeenCalled();
+  });
+
+  it("shows the icon returned by the picker before saving its path", async () => {
+    const path = "C:\\Fixture\\new.png";
+    const src = "data:image/png;base64,AAAA";
+    const saved = "C:\\Fixture\\saved.png";
+    commandMock.mockImplementation(async (name) => {
+      if (name === "choose_instance_icon") return [path, src];
+      if (name === "update_instance") return { ...instance, iconPath: saved };
+      if (name === "read_instance_icon") return src;
+      if (name === "choose_launcher_path") return [path];
+      return null;
+    });
+    await render();
+    await act(async () => buttons().find((button) => button.textContent === "Choose icon")!.click());
+    expect(container.querySelector(".vx-settings-icon img")?.getAttribute("src")).toBe(src);
+    expect(commandMock.mock.calls.some(([name]) => name === "read_instance_icon")).toBe(false);
+    await act(async () => buttons().find((button) => button.textContent === "Save")!.click());
+    expect(commandMock).toHaveBeenCalledWith("update_instance", expect.objectContaining({ iconPath: path }));
+    await change(input("instance-name"), "Renamed");
+    await act(async () => buttons().find((button) => button.textContent === "Save")!.click());
+    expect(commandMock).toHaveBeenLastCalledWith("update_instance", expect.objectContaining({ iconPath: saved }));
+  });
+
+  it.each([
+    ["Vanilla", "Apply change", "change_instance_loader"],
+    ["OptiFine", "Import OptiFine installer JAR\u2026", "install_optifine_installer"],
+  ])("rereads backups after changing to %s", async (loader, action, commandName) => {
+    commandMock.mockImplementation(async (name) => {
+      if (name === "get_resource_context") return { gameVersion: "1.21.1" };
+      if (name === "choose_launcher_path") return ["C:\\Fixture\\installer.jar"];
+      if (name === commandName) return { backupId: "before" };
+      return [];
+    });
+    await render();
+    for (const label of ["Change loader", loader, action]) {
+      await act(async () => buttons().find((button) => button.textContent === label)!.click());
+    }
+    expect(commandMock.mock.calls.some(([name]) => name === commandName)).toBe(true);
+    expect(onBackupsChanged).toHaveBeenCalledOnce();
   });
 
   it("asks the backend to clear the window size when it is reset", async () => {

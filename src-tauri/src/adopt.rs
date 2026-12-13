@@ -720,7 +720,12 @@ fn multimc_source(root: &Path, picked: &Path) -> Result<LauncherSource, String> 
     let pack: crate::modpacks::MultiMcPack = serde_json::from_value(pack)
         .map_err(|error| invalid_profile(error))?;
     let (deps, ignored) = crate::modpacks::multimc_dependencies(&pack).map_err(|error| {
-        if error == crate::modpacks::UNSUPPORTED_MMC_FORMAT { error } else { invalid_profile(error) }
+        match error.as_str() {
+            crate::modpacks::UNSUPPORTED_MMC_FORMAT
+            | crate::modpacks::MISSING_GAME_VERSION
+            | crate::modpacks::CONFLICTING_LOADERS => error,
+            _ => invalid_profile(error),
+        }
     })?;
     let (game_version, loader) =
         crate::modpacks::dependencies(&deps).map_err(|error| invalid_profile(error))?;
@@ -1989,9 +1994,7 @@ pub async fn import_launcher_instance(
         loader_version,
     )
     .await;
-    state
-        .control
-        .finish(&task, result.as_ref().err().map(String::as_str));
+    state.control.finish_with_result(&task, result.as_ref().map(|import| &import.instance));
     if result.is_err() {
         // A failed import keeps the dialog open for a retry; the consumed
         // source grant must still authorize that retry.
@@ -2207,6 +2210,26 @@ mod tests {
             write(&instance.join("instance.cfg.bak"), b"backup");
         }
         instance
+    }
+
+    #[test]
+    fn malformed_mmc_components_have_translatable_errors() {
+        let root = test_root();
+        let instance = prism_instance(&root, false);
+        for (components, code) in [
+            (json!([]), "modpack.missingGameVersion"),
+            (json!([
+                { "uid": "net.minecraft", "version": "1.21.1" },
+                { "uid": "net.fabricmc.fabric-loader", "version": "0.16" },
+                { "uid": "net.minecraftforge", "version": "52" }
+            ]), "modpack.conflictingLoaders"),
+        ] {
+            write_json(&instance.join("mmc-pack.json"), &json!({ "formatVersion": 1, "components": components }));
+            let error = classify_source(&instance, None).map_err(crate::errors::expected).unwrap_err();
+            assert_eq!(error.code, code);
+            assert!(error.params.is_empty());
+        }
+        cleanup(&root);
     }
 
     #[test]

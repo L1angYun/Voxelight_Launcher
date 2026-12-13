@@ -8,6 +8,7 @@ export interface DownloadTask {
   target: string;
   label: string;
   displayTarget?: string | null;
+  resultGameFolder?: string | null;
   resultInstanceId?: string | null;
   status: string;
   stage: string;

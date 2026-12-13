@@ -1344,12 +1344,14 @@ export async function installLauncherFixture(
             return structuredClone(toggled);
           }
           if (name === "delete_local_resources") {
-            const key = localResourceKey(args);
-            const files = localResourceSets.get(key) ?? [];
-            const requested = Array.isArray(args?.fileNames) ? args.fileNames.map(String) : [];
-            const removeSet = new Set(requested);
-            const deleted = files.filter(file => removeSet.has(file.fileName)).map(file => file.fileName);
-            localResourceSets.set(key, files.filter(file => !removeSet.has(file.fileName)));
+            const deleted: string[] = [];
+            for (const group of args?.groups as { resourceType: string; fileNames: string[] }[]) {
+              const key = localResourceKey({ ...args, resourceType: group.resourceType });
+              const files = localResourceSets.get(key) ?? [];
+              const removeSet = new Set(group.fileNames);
+              deleted.push(...files.filter(file => removeSet.has(file.fileName)).map(file => file.fileName));
+              localResourceSets.set(key, files.filter(file => !removeSet.has(file.fileName)));
+            }
             return { deleted };
           }
           if (name === "import_local_resources") {

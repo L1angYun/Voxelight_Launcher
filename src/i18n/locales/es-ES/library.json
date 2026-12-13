@@ -158,6 +158,7 @@
     "batchEnable":  "Activar",
     "batchDisable":  "Desactivar",
     "batchDelete":  "Eliminar",
+    "batchCompleted":  {"removed": "Voxelight quitó {{names}} de la instancia.", "imported": "Voxelight importó {{names}}."},
     "batchUnfinished":  "Completados: {{done}} de {{total}}. Sin cambios: {{names}}.",
     "batchDeleteConfirm_one":  "¿Eliminar permanentemente del disco {{count}} archivo seleccionado? Esta acción no se puede deshacer.",
     "batchDeleteConfirm_other":  "¿Eliminar permanentemente del disco {{count}} archivos seleccionados? Esta acción no se puede deshacer.",
@@ -368,6 +369,7 @@
                           "unreadable":  "{{file}}: no se pudo leer esta copia de seguridad."
                       },
     "backupInterrupted":  "La restauración de copia de seguridad anterior se interrumpió. Recupérala antes de seleccionar otra copia.",
+    "interruptedReadFailed":  "No se pudieron comprobar las restauraciones ni las actualizaciones de paquetes de mods interrumpidas.",
     "interruptedBackup":  "Se interrumpió la restauración de una copia de seguridad de «{{name}}».",
     "interruptedPackUpdate":  "Se interrumpió la actualización del modpack de «{{name}}».",
     "interruptedMissing":  "No aparecerá en la biblioteca hasta que la recuperes. No muevas sus archivos.",

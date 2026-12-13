@@ -157,6 +157,7 @@
     "batchEnable":  "有効化",
     "batchDisable":  "無効化",
     "batchDelete":  "削除",
+    "batchCompleted":  {"removed": "インスタンスから {{names}} を取り除きました。", "imported": "{{names}} をインポートしました。"},
     "batchUnfinished":  "{{total}} 件中 {{done}} 件が完了しました。変更されていないファイル: {{names}}。",
     "batchDeleteConfirm":  "選択した {{count}} 件のファイルをディスクから完全に削除しますか？この操作は元に戻せません。",
     "batchClear":  "選択を解除",
@@ -365,6 +366,7 @@
                           "unreadable":  "{{file}}：このバックアップを読み込めませんでした。"
                       },
     "backupInterrupted":  "前回のバックアップ復元が中断されました。別のバックアップを選択する前に復旧してください。",
+    "interruptedReadFailed":  "中断された復元や Mod パックの更新を確認できませんでした。",
     "interruptedBackup":  "「{{name}}」のバックアップ復元が中断されました。",
     "interruptedPackUpdate":  "「{{name}}」の MODパック更新が中断されました。",
     "interruptedMissing":  "復旧するまでライブラリには表示されません。ファイルは移動しないでください。",

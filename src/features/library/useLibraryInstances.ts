@@ -601,17 +601,21 @@ export function useLibraryInstances({
   const readAgainRef = useRef(readAgain);
   readAgainRef.current = readAgain;
 
-  const retryFolderAction = useCallback(async () => {
-    const again = failedFolderAction.current ?? readAgain;
+  const clearFolderError = useCallback(() => {
     failedFolderAction.current = null;
     setFolderError(null);
+  }, []);
+
+  const retryFolderAction = useCallback(async () => {
+    const again = failedFolderAction.current ?? readAgain;
+    clearFolderError();
     await again();
-  }, [readAgain]);
+  }, [clearFolderError, readAgain]);
 
   const switchFolder = useCallback(async (path: string) => {
     if (sameGameFolderPath(path, currentPath) || busyPath) return false;
     setBusyPath(path);
-    setFolderError(null);
+    clearFolderError();
     try {
       if (await folderDownloadActive()) {
         toast.notify({
@@ -633,11 +637,12 @@ export function useLibraryInstances({
     } finally {
       setBusyPath(null);
     }
-  }, [busyPath, clearSelection, currentPath, reload, report, t, toast]);
+  }, [busyPath, clearFolderError, clearSelection, currentPath, reload, report, t, toast]);
 
   const persistFolders = useCallback(async (
     folders: Config["gameFolders"],
     gameDirectory: string,
+    retry: () => Promise<boolean>,
   ): Promise<boolean> => {
     try {
       await saveConfig(
@@ -645,34 +650,46 @@ export function useLibraryInstances({
         { preserveAppearance: true },
       );
     } catch (cause) {
-      report(cause, () => latest.current.persistFolders(folders, gameDirectory));
+      report(cause, retry);
       return false;
     }
+    clearFolderError();
     // A saved config is the result; a failed rescan must not report it as not
     // saved (the folder row is gone either way and the page keeps the last list).
     await readAgain();
     return true;
-  }, [config, readAgain, report, saveConfig]);
+  }, [clearFolderError, config, readAgain, report, saveConfig]);
+
+  const setFolderLabel = useCallback(async (path: string, label: string): Promise<boolean> => {
+    const next = (config.gameFolders ?? []).map((folder) =>
+      sameGameFolderPath(folder.path, path) ? { ...folder, label } : folder);
+    if (next.every((folder, index) => folder === config.gameFolders[index])) return false;
+    return persistFolders(next, config.gameDirectory, () => latest.current.setFolderLabel(path, label));
+  }, [config.gameDirectory, config.gameFolders, persistFolders]);
 
   const renameFolder = useCallback(async (path: string, name: string) => {
     const label = name.trim();
-    if (!label) return false;
-    const next = (config.gameFolders ?? []).map((folder) =>
-      sameGameFolderPath(folder.path, path) ? { ...folder, label } : folder);
-    return persistFolders(next, config.gameDirectory);
-  }, [config.gameDirectory, config.gameFolders, persistFolders]);
+    return label ? setFolderLabel(path, label) : false;
+  }, [setFolderLabel]);
 
-  const restoreName = useCallback(async (path: string) => {
-    const next = (config.gameFolders ?? []).map((folder) =>
-      sameGameFolderPath(folder.path, path) ? { ...folder, label: "" } : folder);
-    return persistFolders(next, config.gameDirectory);
+  const restoreName = useCallback((path: string) => setFolderLabel(path, ""), [setFolderLabel]);
+
+  const moveByPath = useCallback(async (path: string, anchor: string, after: boolean): Promise<boolean> => {
+    const current = config.gameFolders ?? [];
+    const from = current.findIndex(folder => sameGameFolderPath(folder.path, path));
+    const target = current.findIndex(folder => sameGameFolderPath(folder.path, anchor));
+    if (from < 0 || target < 0 || from === target) return false;
+    // Removing the source shifts the anchor left when the source was above it.
+    const to = target - Number(from < target) + Number(after);
+    if (from === to) return false;
+    const next = moveFolder(current, from, to);
+    return persistFolders(next, config.gameDirectory, () => latest.current.moveByPath(path, anchor, after));
   }, [config.gameDirectory, config.gameFolders, persistFolders]);
 
   const reorderFolder = useCallback(async (from: number, to: number) => {
-    const next = moveFolder(config.gameFolders ?? [], from, to);
-    if (next.every((folder, index) => folder === config.gameFolders[index])) return false;
-    return persistFolders(next, config.gameDirectory);
-  }, [config.gameDirectory, config.gameFolders, persistFolders]);
+    if (!folders[from] || !folders[to]) return false;
+    return moveByPath(folders[from].path, folders[to].path, from < to);
+  }, [folders, moveByPath]);
 
   const removeFolder = useCallback(async (path: string, cleanup: boolean) => {
     const preferred = sameGameFolderPath(path, currentPath)
@@ -681,12 +698,13 @@ export function useLibraryInstances({
     const remaining = (config.gameFolders ?? []).filter(
       (folder) => !sameGameFolderPath(folder.path, path),
     );
+    if (remaining.length === config.gameFolders.length) return false;
     if (!remaining.length) {
       toast.notify({ message: t("library:removeFolder.lastBlocked"), kind: "warning" });
       return false;
     }
     setBusyPath(path);
-    setFolderError(null);
+    clearFolderError();
     try {
       const active = preferred && remaining.some((folder) => sameGameFolderPath(folder.path, preferred))
         ? preferred
@@ -707,7 +725,7 @@ export function useLibraryInstances({
         ...folder,
         active: sameGameFolderPath(folder.path, nextDirectory),
       }));
-      const saved = await persistFolders(nextFolders, nextDirectory);
+      const saved = await persistFolders(nextFolders, nextDirectory, () => latest.current.removeFolder(path, cleanup));
       if (saved) {
         clearSelection();
         setSelectionMode(false);
@@ -719,9 +737,9 @@ export function useLibraryInstances({
     } finally {
       setBusyPath(null);
     }
-  }, [clearSelection, config.gameDirectory, config.gameFolders, currentPath, folders, persistFolders, readAgain, report, t, toast]);
+  }, [clearFolderError, clearSelection, config.gameDirectory, config.gameFolders, currentPath, folders, persistFolders, readAgain, report, t, toast]);
 
-  const addFolder = useCallback(async (path: string, name: string) => {
+  const addFolder = useCallback(async (path: string, name: string, activate = folderInstances.length === 0): Promise<boolean> => {
     const label = name.trim();
     if (!path || !label) return false;
     if ((config.gameFolders ?? []).some((folder) => sameGameFolderPath(folder.path, path))) {
@@ -730,7 +748,6 @@ export function useLibraryInstances({
     const current = config.gameFolders?.length
       ? config.gameFolders
       : [{ path: config.gameDirectory, label: "", active: true }];
-    const activate = folderInstances.length === 0;
     const next = [
       ...current.map((folder) => ({
         ...folder,
@@ -738,7 +755,7 @@ export function useLibraryInstances({
       })),
       { path, label, active: false },
     ];
-    const saved = await persistFolders(next, config.gameDirectory);
+    const saved = await persistFolders(next, config.gameDirectory, () => latest.current.addFolder(path, label, activate));
     if (saved && activate) {
       // The saved config already mirrors this; the explicit command keeps the
       // backend's active-folder state authoritative after an import.
@@ -762,7 +779,7 @@ export function useLibraryInstances({
 
   const rescan = useCallback(async (path: string) => {
     setBusyPath(path);
-    setFolderError(null);
+    clearFolderError();
     try {
       if (!disconnected) await command("scan_versions");
       await reload();
@@ -771,9 +788,9 @@ export function useLibraryInstances({
     } finally {
       setBusyPath(null);
     }
-  }, [disconnected, reload, report]);
+  }, [clearFolderError, disconnected, reload, report]);
   // A retry runs against the folders as they are by then.
-  const actions = { switchFolder, persistFolders, removeFolder, openFolder, rescan };
+  const actions = { switchFolder, setFolderLabel, moveByPath, addFolder, removeFolder, openFolder, rescan };
   const latest = useRef(actions);
   latest.current = actions;
 

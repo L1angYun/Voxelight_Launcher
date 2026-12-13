@@ -268,7 +268,7 @@ export function DownloadsPage({ model, onNavigate, onFlightArrive }: {
                       const kind = t(registeredLabel(downloadKindRegistry, task.kind), { ns: "downloads" });
                       const title = downloadTaskTitle(task, kind, t);
                       const canRetry = taskActions(task.status, task.retryable).includes("retry");
-                      const cause = taskFailure(task, t);
+                      const cause = taskFailure(task, t, i18n.language);
                       return (
                         <Notice
                           key={task.id}

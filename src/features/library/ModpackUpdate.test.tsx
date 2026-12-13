@@ -114,7 +114,10 @@ describe("modpack card", () => {
     expect(container.querySelector(".vx-card")).toBeNull();
   });
 
-  it("reads the backups again before it opens their recovery for a failed update", async () => {
+  it.each([
+    ["backup.restoreRecoveryRequired", ["backups", "recovery"]],
+    ["modpack.planChanged", ["backups"]],
+  ] as const)("rereads backups after %s before any recovery", async (code, expected) => {
     commandMock.mockImplementation(async (name) => {
       if (name === "check_modpack_update") return {
         managed: true, current: { versionId: "v1", versionNumber: "1.2.3" }, currentMissing: false, includeOptional: false,
@@ -125,7 +128,7 @@ describe("modpack card", () => {
         add: 1, replace: 0, remove: 0, unchanged: 0, conflicts: [], droppedIntents: [], kept: [], optionalRemoved: [],
         skipped: [], dependencyChange: null, downloadBytes: 1, includeOptional: false, fingerprint: "f",
       };
-      if (name === "apply_modpack_update") throw { code: "backup.restoreRecoveryRequired", params: { kind: "packUpdate" } };
+      if (name === "apply_modpack_update") throw { code, params: { kind: "packUpdate" } };
       return null;
     });
     const order: string[] = [];
@@ -139,6 +142,6 @@ describe("modpack card", () => {
     });
     await press("Show update plan");
     await press("Apply update");
-    expect(order).toEqual(["backups", "recovery"]);
+    expect(order).toEqual(expected);
   });
 });

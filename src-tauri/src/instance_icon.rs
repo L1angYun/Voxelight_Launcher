@@ -1,4 +1,8 @@
-use crate::{instances, storage::LauncherState};
+use crate::{
+    instances,
+    path_grants::{choose_launcher_path, PathGrants, PathUse},
+    storage::LauncherState,
+};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use std::{fs, io::Read, path::Path, sync::Arc};
 use tauri::State;
@@ -204,6 +208,10 @@ fn read_saved_icon(state: &LauncherState, instance_id: &str, icon_path: &str) ->
     if !custom {
         pack_icon_relative(Path::new(&record.game_directory), path)?;
     }
+    read_icon(path, custom)
+}
+
+fn read_icon(path: &Path, custom: bool) -> Option<String> {
     let bytes = read_bounded(
         path,
         if custom {
@@ -221,6 +229,24 @@ fn read_saved_icon(state: &LauncherState, instance_id: &str, icon_path: &str) ->
         "data:{media_type};base64,{}",
         STANDARD.encode(bytes)
     ))
+}
+
+/// Only the picker supplies a preview path. Save still needs the same grant.
+#[tauri::command]
+pub async fn choose_instance_icon(
+    window: tauri::WebviewWindow,
+    grants: State<'_, PathGrants>,
+) -> crate::errors::AppResult<Option<(String, Option<String>)>> {
+    let choice = choose_launcher_path(window.clone(), grants.clone(), PathUse::InstanceIcon, None).await?;
+    let Some(path) = choice.and_then(|mut paths| paths.pop()) else {
+        return Ok(None);
+    };
+    let selected = grants.peek(PathUse::InstanceIcon, &path, &window)?;
+    let preview = tokio::task::spawn_blocking(move || read_icon(&selected, true))
+        .await
+        .ok()
+        .flatten();
+    Ok(Some((path, preview)))
 }
 
 /// Serve a saved icon without granting WebView access to arbitrary local files.
@@ -333,6 +359,9 @@ mod tests {
             .starts_with("data:image/x-icon;base64,"));
         assert_eq!(read("pack", &custom), None);
         assert_eq!(read("outside", &outside), None);
+        assert_eq!(read_icon(&outside, true), read("pack", &pack));
+        fs::File::options().write(true).open(&outside).unwrap().set_len(CUSTOM_ICON_LIMIT as u64 + 1).unwrap();
+        assert_eq!(read_icon(&outside, true), None);
         fs::remove_file(&pack).unwrap();
         assert_eq!(read("pack", &pack), None);
     }

@@ -278,7 +278,7 @@ function TaskRow({
       ? bytesCompleted
       : "—";
 
-  const failure = task.status === "failed" || task.status === "interrupted" ? taskFailure(task, t) : null;
+  const failure = task.status === "failed" || task.status === "interrupted" ? taskFailure(task, t, i18n.language) : null;
 
   if (compact) return <article className="vx-task-row vx-task-row--history"
     data-task-id={task.id} data-status={task.status} data-stage={task.stage}
@@ -287,7 +287,7 @@ function TaskRow({
     aria-labelledby={`${titleId} ${kindId}`} tabIndex={-1}>
     <div className="vx-task-row__name">
       <h3 id={titleId} title={title}>{name}</h3>
-      {failure ? <p className="vx-task-row__failure" title={failure}>{failure}</p> : null}
+      {failure ? <p className="vx-task-row__failure" title={task.cause ? failure : task.error || failure}>{failure}</p> : null}
     </div>
     <span className="vx-task-row__kind" id={kindId} title={kind}>{kind}</span>
     <span className="vx-task-row__size">{historySize}</span>

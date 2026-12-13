@@ -450,6 +450,23 @@ describe("InstanceDetailDrawer (FX-14)", () => {
     expect(document.activeElement).not.toBe(back);
   });
 
+  it("wraps Tab from the last menu trigger to the first drawer control", async () => {
+    await render();
+    await openCard("alpha");
+    const drawer = container.querySelector<HTMLElement>(".vx-detail-drawer")!;
+    await act(async () => drawer.querySelector<HTMLButtonElement>('[role="tab"][data-tab="content"]')!.click());
+    const trigger = drawer.querySelector<HTMLButtonElement>('.vx-content-toolbar [aria-haspopup="menu"]')!;
+    vi.spyOn(trigger, "getBoundingClientRect").mockReturnValue(new DOMRect(900, 160, 120, 38));
+    await act(async () => trigger.click());
+    const items = () => [...document.querySelectorAll<HTMLButtonElement>(".vx-content-menu [role=menuitem]")];
+    await act(async () => items().find(item => item.textContent === "更新")!.click());
+    await act(async () => trigger.click());
+    const tab = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true });
+    await act(async () => { items()[0].dispatchEvent(tab); });
+    expect(tab.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(drawer.querySelector(".vx-detail-header > button:first-child"));
+  });
+
   it("brings the control that Tab reaches into the drawer's view", async () => {
     await render();
     await openCard("alpha");

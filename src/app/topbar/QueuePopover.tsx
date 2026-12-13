@@ -2,6 +2,7 @@ import { useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObj
 import { Archive, Box, Coffee, Download, Globe, Package, Pause, Play, X } from "lucide-react";
 import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import { useTranslation } from "react-i18next";
+import { useLeaveGuardController } from "../leaveGuard";
 import { useLauncher } from "../controller/LauncherProvider";
 import { LauncherPopover, useLauncherPopover } from "../../components/InstanceSwitcher";
 import { Button, IconButton } from "../../components/ui/Button";
@@ -17,7 +18,8 @@ import { useMotionTier } from "../../design/useMotionTier";
 import { groupDownloadTasks, taskActions, useDownloadTasks, type DownloadTask, type DownloadTaskAction, type DownloadTasksModel } from "../../features/downloads/useDownloadTasks";
 import { downloadErrorText, taskFailure, taskTitle } from "../../features/downloads/taskText";
 import { formatNumber } from "../../i18n/format";
-import type { Instance } from "../../lib/launcher";
+import { sameGameFolderPath } from "../../lib/gameFolders";
+import { command, type Config, type Instance } from "../../lib/launcher";
 import { LatticeProgress } from "../../visual/lattice/LatticeProgress";
 
 const kinds: Record<string, typeof Download> = {
@@ -25,17 +27,24 @@ const kinds: Record<string, typeof Download> = {
   resource: Package, modpack: Package, backup: Archive, "world-backup": Archive, "server-install": Globe,
 };
 
-function taskInstance(task: DownloadTask, instances: Instance[]) {
-  if (task.kind === "clone") {
-    if (!task.resultInstanceId || task.resultInstanceId === task.target) return undefined;
-    return instances.find(instance => instance.id === task.resultInstanceId);
+interface TaskInstance {
+  id: string;
+  switchTo?: string;
+}
+
+function taskInstance(task: DownloadTask, instances: Instance[], config: Config): TaskInstance | undefined {
+  if (["clone", "instance-create", "modpack", "launcher-import", "resource"].includes(task.kind)) {
+    const id = task.resultInstanceId;
+    if (!id || (task.kind === "clone" && id === task.target)) return undefined;
+    const folder = task.resultGameFolder;
+    if (folder && !sameGameFolderPath(folder, config.gameDirectory)) {
+      const registered = config.gameFolders.find(item => sameGameFolderPath(item.path, folder));
+      return registered && registered.available !== false ? { id, switchTo: registered.path } : undefined;
+    }
+    return instances.find(instance => instance.id === id);
   }
-  const exact = instances.find(instance => task.target === instance.id || task.target === instance.gameDirectory);
-  if (exact) return exact;
-  if (!["launch", "install", "loader", "instance-create", "modpack", "modpack-update", "launcher-import"].includes(task.kind)) return undefined;
-  const matches = instances.filter(instance => task.target === instance.versionId
-    || task.target === instance.name || task.displayTarget === instance.name);
-  return matches.length === 1 ? matches[0] : undefined;
+  // Versions and display names can belong to another folder.
+  return instances.find(instance => task.target === instance.id || task.target === instance.gameDirectory);
 }
 
 function QueueRowMotion({ children }: { children: ReactNode }) {
@@ -92,7 +101,8 @@ function QueueWithOwnModel(props: QueueContentsProps) {
 
 function QueueBody({ layer, id, tasks, model, onOpenDownloads, onBrowse, onOpenInstance }: QueueContentsProps & { model: DownloadTasksModel }) {
   const { t, i18n } = useTranslation();
-  const { data } = useLauncher();
+  const { data, config, run, refresh } = useLauncher();
+  const { requestLeave } = useLeaveGuardController();
   const openRef = useRef<HTMLButtonElement>(null);
   const [pausing, setPausing] = useState(false);
   const bulkInProgress = useRef(false);
@@ -128,6 +138,15 @@ function QueueBody({ layer, id, tasks, model, onOpenDownloads, onBrowse, onOpenI
   function go(action: () => void) {
     layer.dismiss();
     action();
+  }
+
+  async function openResult({ id, switchTo }: TaskInstance) {
+    if (switchTo) {
+      if (!await requestLeave()) return;
+      const switched = await run("folder.open", () => command<Config>("set_active_game_folder", { path: switchTo }));
+      if (!switched || !await refresh()) return;
+    }
+    onOpenInstance(id);
   }
 
   async function pauseAll() {
@@ -201,7 +220,7 @@ function QueueBody({ layer, id, tasks, model, onOpenDownloads, onBrowse, onOpenI
           <AnimatePresence initial={false}>
             {currentAttention.map(task => {
               const title = titleFor(task);
-              const reason = taskFailure(task, t);
+              const reason = taskFailure(task, t, i18n.language);
               return <QueueRowMotion key={task.id}>
                 <ListRow className="vx-queue-popup__attention-row" divider={false} leading={<StatusMark state="error" />}
                   title={<span title={title}>{title}</span>} description={<span title={reason}>{reason}</span>}
@@ -216,11 +235,11 @@ function QueueBody({ layer, id, tasks, model, onOpenDownloads, onBrowse, onOpenI
           <AnimatePresence initial={false}>
             {currentDone.map(task => {
               const title = titleFor(task);
-              const instance = taskInstance(task, data.instances ?? []);
+              const instance = taskInstance(task, data.instances ?? [], config);
               return <QueueRowMotion key={task.id}>
                 <ListRow className="vx-queue-popup__done-row" divider={false} leading={<StatusMark state="ok" />}
                   title={<span title={title}>{title}</span>}
-                  actions={instance ? <Button size="sm" variant="ghost" onClick={() => go(() => onOpenInstance(instance.id))}>{t("shell:queuePopover.open")}</Button> : undefined} />
+                  actions={instance ? <Button size="sm" variant="ghost" onClick={() => go(() => void openResult(instance))}>{t("shell:queuePopover.open")}</Button> : undefined} />
               </QueueRowMotion>;
             })}
           </AnimatePresence>

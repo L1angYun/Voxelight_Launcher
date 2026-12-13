@@ -15,6 +15,7 @@ import { command, type Instance } from "../../lib/launcher";
 import { normalizeError } from "../../lib/errors";
 import { useLauncher } from "../../app/controller/LauncherProvider";
 import { Button, IconButton } from "../../components/ui/Button";
+import { useToast } from "../../components/ui/ToastProvider";
 import { useConfirm } from "../../components/ui/ConfirmDialog";
 import { Dialog } from "../../components/ui/Dialog";
 import { MenuButton, MenuItem } from "../../components/ui/Menu";
@@ -44,6 +45,7 @@ import type {
   RestoreInstanceBackupResult,
 } from "./types";
 import { errorText, formatPlaytime, loaderText, sizeText } from "./utils";
+import { useInstanceWork } from "./useInstanceWork";
 import { useInstanceBackups } from "./useInstanceContent";
 import { RecoveryPaths, recoveryPathsOf, restoreFailureText } from "./restoreRecovery";
 import { InstanceDiscardGuardContext } from "./instanceDiscardGuard";
@@ -61,6 +63,8 @@ export interface InstanceDetailPageProps {
   /** Opens this tab; a new `id` asks again for an instance that is already open. */
   tabRequest?: { tab: InstanceTab; id: number };
   onBack: () => void;
+  /** Native deletion leaves no draft to save. */
+  onDeleted?: () => void;
   onChanged: () => Promise<void>;
   onLaunch: () => void;
   onBrowseContent?: () => void;
@@ -73,6 +77,9 @@ export interface InstanceDetailPageProps {
    */
   sharedIdentity?: boolean;
 }
+
+// Deliver a completed operation to the current view, including after expansion.
+const backupReaders = new Map<string, (replaced: boolean) => Promise<void>>();
 
 function folderLabel(path: string): string {
   return path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
@@ -115,6 +122,7 @@ export function InstanceDetailPage({
   deferContent = false,
   tabRequest,
   onBack,
+  onDeleted = onBack,
   onChanged,
   onLaunch,
   onBrowseContent,
@@ -123,13 +131,15 @@ export function InstanceDetailPage({
 }: InstanceDetailPageProps) {
   const { t, i18n } = useTranslation();
   const confirm = useConfirm();
-  const { run, stop, running: runningGames = [] } = useLauncher();
+  const { notify } = useToast();
+  const { run, stop, config, refresh, running: runningGames = [] } = useLauncher();
   const [tab, setTab] = useState<InstanceTab>(tabRequest?.tab ?? "overview");
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [dependants, setDependants] = useState<string[]>([]);
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [deleteError, setDeleteError] = useState("");
   const [recycleUnavailable, setRecycleUnavailable] = useState(false);
+  const [directoryRevision, setDirectoryRevision] = useState(0);
   const [backupOpen, setBackupOpen] = useState(false);
   const [selectedBackup, setSelectedBackup] = useState("");
   const [backupFeedback, setBackupFeedback] = useState<
@@ -140,25 +150,28 @@ export function InstanceDetailPage({
   const backup = useInstanceBackups(instance.id);
   // The drawer swaps instances without remounting this page, so an answer that
   // arrives late must check that its instance is still the one on screen.
-  const shownId = useRef(instance.id);
-  useLayoutEffect(() => { shownId.current = instance.id; }, [instance.id]);
+  const shownId = useRef<string | null>(instance.id);
+  useLayoutEffect(() => {
+    shownId.current = instance.id;
+    const read = (replaced: boolean) => {
+      if (replaced) setDirectoryRevision((revision) => revision + 1);
+      return backup.refresh();
+    };
+    backupReaders.set(instance.id, read);
+    return () => {
+      shownId.current = null;
+      if (backupReaders.get(instance.id) === read) backupReaders.delete(instance.id);
+    };
+  }, [instance.id, backup.refresh]);
   const stillShown = () => shownId.current === instance.id;
-  // One backup, restore or recovery at a time: the second press of a button
-  // would otherwise queue another archive behind the first.
-  const backupWork = useRef(new Set<string>());
-  const [backupWorkId, setBackupWorkId] = useState<string | null>(null);
-  const backupPending = backupWorkId === instance.id;
-  const runBackupWork = async (labelKey: string, task: () => Promise<void>) => {
-    const id = instance.id;
-    if (backupWork.current.has(id)) return;
-    backupWork.current.add(id);
-    setBackupWorkId(id);
-    try {
-      await run(labelKey, task);
-    } finally {
-      backupWork.current.delete(id);
-      setBackupWorkId((current) => current === id ? null : current);
-    }
+  const { busy: backupPending, start: runBackupWork } = useInstanceWork(instance.id, "backup");
+  const copy = useInstanceWork(instance.id, "copy");
+  const refreshBackups = async (replaced = false) => {
+    await backupReaders.get(instance.id)?.(replaced);
+  };
+  const openBackups = () => {
+    void backup.refresh();
+    setBackupOpen(true);
   };
 
   // Another tab unmounts the settings form, so its unsaved edits are asked about first.
@@ -211,14 +224,14 @@ export function InstanceDetailPage({
   const elapsed = running ? formatElapsed(runningGame?.startedAt, now) : "";
   const blockedText = instance.issue ? t(`library:instanceIssue.${instance.issue}`) : "";
   const blocksLaunch = instanceIssueBlocksLaunch(instance.issue);
-  const folder = instance.gameFolder ?? instance.gameDirectory;
+  const folder = instance.gameFolder || config?.gameDirectory || instance.gameDirectory;
 
   const openFolder = useCallback(() => {
     void run("folder.open", () => command("open_folder", { kind: "instance", instanceId: instance.id }));
   }, [instance.id, run]);
 
   const duplicate = () =>
-    void run("instance.clone", async () => {
+    void copy.start("instance.clone", async () => {
       await command("copy_instance", { instanceId: instance.id });
       await onChanged();
     });
@@ -249,26 +262,28 @@ export function InstanceDetailPage({
       setDeleteBusy(true);
       try {
         await command("delete_instance", { instanceId: instance.id, confirmed: true, permanent });
-        if (stillShown()) setDeleteOpen(false);
-        await onChanged();
-        if (stillShown()) onBack();
       } catch (cause) {
         if (!stillShown()) throw cause;
         const fault = normalizeError(cause);
         setDeleteError(errorText(fault.code, t, fault.params));
         if (fault.code === "instance.recycleUnavailable") setRecycleUnavailable(true);
+        return;
       } finally {
-        setDeleteBusy(false);
+        if (stillShown()) setDeleteBusy(false);
       }
+      if (stillShown()) {
+        setDeleteOpen(false);
+        onDeleted();
+      }
+      await refresh();
     });
   };
 
   const createBackup = () =>
     void runBackupWork("instance.backup", async () => {
       await command("backup_instance", { instanceId: instance.id });
-      if (!stillShown()) return;
-      setBackupFeedback({ text: t("library:notice.backupCreated") });
-      await backup.refresh();
+      if (stillShown()) setBackupFeedback({ text: t("library:notice.backupCreated") });
+      await refreshBackups();
     });
 
   const reportRestoreFailure = (error: unknown) => {
@@ -304,10 +319,10 @@ export function InstanceDetailPage({
         });
       } catch (error) {
         reportRestoreFailure(error);
-        await backup.refresh();
+        await refreshBackups();
         return;
       }
-      await backup.refresh();
+      await refreshBackups(true);
       await onChanged();
     });
   };
@@ -327,10 +342,10 @@ export function InstanceDetailPage({
         });
       } catch (error) {
         reportRestoreFailure(error);
-        await backup.refresh();
+        await refreshBackups();
         return;
       }
-      await backup.refresh();
+      await refreshBackups(true);
       await onChanged();
     });
   };
@@ -375,10 +390,10 @@ export function InstanceDetailPage({
         <MenuItem onSelect={openFolder}>
           <span className="vx-detail-menu__item"><FolderOpen size={ICON.md} aria-hidden="true" />{t("library:openFolder")}</span>
         </MenuItem>
-        <MenuItem onSelect={duplicate}>
+        <MenuItem disabled={copy.busy} onSelect={duplicate}>
           <span className="vx-detail-menu__item"><Copy size={ICON.md} aria-hidden="true" />{t("library:copyInstance")}</span>
         </MenuItem>
-        <MenuItem onSelect={() => setBackupOpen(true)}>
+        <MenuItem onSelect={openBackups}>
           <span className="vx-detail-menu__item"><Archive size={ICON.md} aria-hidden="true" />{t("library:backups")}</span>
         </MenuItem>
         <MenuItem onSelect={remove}>
@@ -438,15 +453,21 @@ export function InstanceDetailPage({
                 <InstanceOverview
                   instance={instance}
                   onChanged={onChanged}
-                  onRequestBackup={() => setBackupOpen(true)}
-                  onBackupsChanged={backup.refresh}
+                  onRequestBackup={(id, message) => {
+                    if (shownId.current === id) setBackupOpen(true);
+                    else notify({
+                      kind: "warning",
+                      message: t("shell:queuePopover.taskStatus", { name: instance.name, status: message }),
+                    });
+                  }}
+                  onBackupsChanged={refreshBackups}
                   onBrowseContent={onBrowseContent}
                   onOpenSettings={() => setTab("settings")}
                 />
               ) : null}
               {tab === "content" ? (
                 <InstanceContent
-                  key={instance.id}
+                  key={instance.id + ":" + directoryRevision}
                   versionId={instance.versionId}
                   instanceId={instance.id}
                   loader={instance.loader}
@@ -456,7 +477,7 @@ export function InstanceDetailPage({
               ) : null}
               {tab === "worlds" ? (
                 <InstanceWorlds
-                  key={instance.id}
+                  key={instance.id + ":" + directoryRevision}
                   versionId={instance.versionId}
                   instanceId={instance.id}
                 />
@@ -476,7 +497,8 @@ export function InstanceDetailPage({
                   onChanged={onChanged}
                   onBrowseContent={onBrowseContent}
                   onOpenSettings={onOpenSettings}
-                  onRequestBackup={() => setBackupOpen(true)}
+                  onRequestBackup={openBackups}
+                  onBackupsChanged={refreshBackups}
                   onRequestDelete={instance.kind === "version" ? removeFiles : remove}
                 />
               ) : null}

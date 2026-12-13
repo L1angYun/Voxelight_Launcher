@@ -1035,7 +1035,13 @@ describe("library and instance details", () => {
     const previous = "C:\\SyntheticFixture\\before-restore";
     const confirm = confirmMock.mockResolvedValueOnce(false).mockResolvedValue(true);
     let restored = false;
-    commandMock.mockImplementation(async (name) => {
+    commandMock.mockImplementation(async (name, args) => {
+      if (name === "list_local_resources") return args?.resourceType === "resourcepack" ? [presentFile] : [];
+      if (name === "check_resource_updates") return {
+        updates: args?.resourceType === "resourcepack" ? [{
+          ...presentFile, currentVersion: "1.0", newVersion: "1.1", projectId: "p", newVersionId: "v", source: "modrinth",
+        }] : [],
+      };
       if (name === "list_instance_backups") return {
         backups: restored ? [retained, stable] : [stable], warnings: [{ fileName: "broken.zip", reason: "invalid" }],
       };
@@ -1048,6 +1054,15 @@ describe("library and instance details", () => {
     const clickText = (label: string) => [...container.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === label)!;
     try {
       await render(createElement(InstanceDetailPage, { instance, onBack: vi.fn(), onChanged: vi.fn(async () => {}), onLaunch: vi.fn() }));
+      await act(async () => container.querySelector<HTMLButtonElement>("#instance-tab-content")!.click());
+      const reads = () => commandMock.mock.calls.filter(([name]) => name === "list_local_resources").length;
+      expect(reads()).toBe(3);
+      const selection = () => container.querySelector<HTMLInputElement>(".vx-content-row input")!;
+      await act(async () => selection().click());
+      await clickContentMenu("检查更新");
+      await clickContentMenu("文件");
+      expect(selection().checked).toBe(true);
+      expect(clickText("全部更新（1）").disabled).toBe(false);
       await clickManageMenu("备份与恢复");
       expect(container.textContent).toContain("broken.zip");
       const backup = container.querySelector<HTMLButtonElement>('button[aria-label="选择要恢复的备份"]');
@@ -1067,7 +1082,10 @@ describe("library and instance details", () => {
       expect(commandMock).toHaveBeenCalledWith("restore_instance_backup", { instanceId: instance.id, backupId: stable.id });
       expect(container.textContent).toContain(previous);
       expect(container.textContent).toContain("恢复前备份");
-      expect(commandMock.mock.calls.filter(([name]) => name === "list_instance_backups")).toHaveLength(2);
+      expect(reads()).toBe(6);
+      expect(selection().checked).toBe(false);
+      expect(clickText("全部更新").disabled).toBe(true);
+      expect(commandMock.mock.calls.filter(([name]) => name === "list_instance_backups")).toHaveLength(3);
     } finally {
       confirm.mockRestore();
     }
@@ -1123,6 +1141,7 @@ describe("library and instance details", () => {
     const find = (label: string) => [...container.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === label);
     try {
       await render(createElement(InstanceDetailPage, { instance, onBack: vi.fn(), onChanged: vi.fn(async () => {}), onLaunch: vi.fn() }));
+      await act(async () => container.querySelector<HTMLButtonElement>("#instance-tab-worlds")!.click());
       await clickManageMenu("备份与恢复");
       expect(commandMock.mock.calls.some(([name]) => name === "recover_instance_restore")).toBe(false);
       expect(find("恢复备份")?.disabled).toBe(true);
@@ -1135,6 +1154,8 @@ describe("library and instance details", () => {
       await act(async () => recover!.click());
       expect(commandMock).toHaveBeenCalledWith("recover_instance_restore", { instanceId: instance.id });
       expect(container.textContent).toContain(preservedDirectory);
+      expect(commandMock.mock.calls.filter(([name]) => name === "list_worlds")).toHaveLength(2);
+      expect(commandMock.mock.calls.filter(([name]) => name === "list_screenshots")).toHaveLength(2);
       expect(find("恢复中断的备份操作")).toBeUndefined();
     } finally {
       confirm.mockRestore();
@@ -2090,7 +2111,7 @@ describe("library and instance details", () => {
           resources = resources.map((file) => file.fileName === fileName
             ? { ...file, enabled: !file.enabled, fileName: file.enabled ? `${file.fileName}.disabled` : file.fileName.replace(/\.disabled$/, "") }
             : file);
-          return resources.find((file) => file.fileName === fileName || file.fileName === `${fileName}.disabled`) ?? null;
+          return resources.find((file) => file.fileName.replace(/\.disabled$/, "") === fileName.replace(/\.disabled$/, ""));
         }
         return [];
       });
@@ -2264,7 +2285,7 @@ describe("library and instance details", () => {
           resources = resources.map((file) => file.fileName === fileName
             ? { ...file, enabled: !file.enabled, fileName: file.enabled ? `${file.fileName}.disabled` : file.fileName.replace(/\.disabled$/, "") }
             : file);
-          return resources.find((file) => file.name === fileName.replace(/\.disabled$/, "")) ?? null;
+          return resources.find((file) => file.fileName.replace(/\.disabled$/, "") === fileName.replace(/\.disabled$/, ""));
         }
         return [];
       });
@@ -2300,7 +2321,7 @@ describe("library and instance details", () => {
           resources = resources.map((file) => file.fileName === fileName
             ? { ...file, fileName: `${fileName}.disabled`, enabled: false }
             : file);
-          return null;
+          return resources.find((file) => file.fileName === fileName + ".disabled");
         }
         return [];
       });
@@ -2377,7 +2398,7 @@ describe("library and instance details", () => {
           ? { updates, curseforgeSkipped: false }
           : { updates: [], curseforgeSkipped: false };
         if (name === "delete_local_resources") {
-          const fileNames = args?.fileNames as string[];
+          const [{ fileNames }] = args?.groups as { fileNames: string[] }[];
           resources = resources.filter((file) => !fileNames.includes(file.fileName));
           return { deleted: fileNames };
         }
@@ -2395,8 +2416,8 @@ describe("library and instance details", () => {
       await act(async () => remove.click());
       expect(String(confirm.mock.calls[0][0])).toContain("2");
       expect(commandMock).toHaveBeenCalledWith("delete_local_resources", {
-        versionId: "1.21.1", instanceId: instance.id, resourceType: "resourcepack",
-        fileNames: ["alpha.jar", "beta.jar"],
+        versionId: "1.21.1", instanceId: instance.id,
+        groups: [{ resourceType: "resourcepack", fileNames: ["alpha.jar", "beta.jar"] }],
       });
       expect(commandMock.mock.calls.filter(([name, args]) => name === "list_local_resources" && (args as { resourceType?: string })?.resourceType === "resourcepack")).toHaveLength(2);
       expect(tray()).toBeNull();

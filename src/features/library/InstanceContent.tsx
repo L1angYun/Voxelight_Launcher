@@ -95,9 +95,9 @@ function LocalFileName({ file, versionId, instanceId }: { file: LocalResource; v
 }
 
 /** A few names say which files are meant; the rest is a number. */
-function shortList(names: readonly string[]) {
-  const shown = names.slice(0, 4).join(", ");
-  return names.length > 4 ? `${shown} +${names.length - 4}` : shown;
+function shortList(names: readonly string[], most = 4) {
+  const shown = names.slice(0, most).join(", ");
+  return names.length > most ? `${shown} +${names.length - most}` : shown;
 }
 
 interface AddContentItem {
@@ -124,8 +124,7 @@ function AddContentMenu({ label, items }: { label: string; items: readonly AddCo
 
   useEffect(() => {
     if (!open) return;
-    setActive(0);
-    const first = popup.scrollRef.current?.querySelector<HTMLButtonElement>('[role="menuitem"]');
+    const first = popup.scrollRef.current?.querySelector<HTMLButtonElement>('[role="menuitem"]:not(:disabled)');
     first?.focus({ preventScroll: true });
   }, [open, popup.scrollRef]);
 
@@ -226,7 +225,7 @@ export function InstanceContent({
   const toast = useToast();
   const manager = useWorkspaceContent(versionId, instanceId);
   const {
-    kind, setKind, view, setView, files, updates, history, checkingUpdates, busy, error, notice, noticeParams,
+    kind, setKind, view, setView, files, updates, history, checkingUpdates, busy, error, readError, notice, noticeParams,
     selectedFiles, selectedKeys, selectFile, selectVisible, clearSelection, toggleMany, deleteMany,
     refresh, toggle, checkUpdates, showHistory, rollback, recover, applyUpdate, applyUpdates, importFiles, importPaths, unfinished,
   } = manager;
@@ -303,7 +302,7 @@ export function InstanceContent({
     id: "check",
     label: t("library:checkUpdates"),
     icon: <RefreshCw size={ICON.md} aria-hidden="true" />,
-    disabled: files.length === 0 && busy !== "files",
+    disabled: !files.length || Boolean(busy),
     onSelect: () => void checkUpdates(),
   });
   addItems.push({
@@ -316,15 +315,22 @@ export function InstanceContent({
     id: "history",
     label: t("library:history"),
     icon: <HistoryIcon size={ICON.md} aria-hidden="true" />,
+    disabled: Boolean(busy),
     onSelect: () => void showHistory(),
   });
-  addItems.push({ id: "import", label: t("library:importResources"), icon: <Plus size={ICON.md} aria-hidden="true" />, onSelect: () => void importFiles() });
+  addItems.push({ id: "import", disabled: Boolean(busy), label: t("library:importResources"), icon: <Plus size={ICON.md} aria-hidden="true" />, onSelect: () => void importFiles() });
   addItems.push({
     id: "files",
     label: t("library:files"),
     icon: <FileText size={ICON.md} aria-hidden="true" />,
     onSelect: () => setView("files"),
   });
+
+  const retry = t("common:actions.retry");
+  const errorAction = error?.action === "import" ? { label: t("library:importResources"), run: importFiles }
+    : error?.action === "updates" ? { label: retry, run: checkUpdates }
+      : error?.action === "history" ? { label: retry, run: showHistory }
+        : { label: error ? t("library:refresh") : retry, run: refresh };
 
   const toolbar = (
     <PageToolbar
@@ -377,18 +383,19 @@ export function InstanceContent({
   return (
     <div className="vx-content vx-resource-files">
       {toolbar}
-      {error ? (
-        <Notice tone="danger" actions={<Button variant="secondary" onClick={() => {
-          if (view === "updates") void checkUpdates();
-          else if (view === "history") void showHistory();
-          else void refresh();
-        }}>{t("common:actions.retry")}</Button>}>
-          {errorText(error, t)}
-          {unfinished ? ` ${t("library:batchUnfinished", {
+      {error || readError ? (
+        <Notice tone="danger" actions={<Button variant="secondary" disabled={Boolean(busy)}
+          onClick={() => void errorAction.run()}>{errorAction.label}</Button>}>
+          {error ? errorText(error.cause.code, t, error.cause.params) : null}
+          {unfinished?.completed?.names.length ? " " + t("library:batchCompleted." + unfinished.completed.action, {
+            names: shortList(unfinished.completed.names, 12),
+          }) : null}
+          {unfinished?.names.length ? " " + t("library:batchUnfinished", {
             done: unfinished.done,
             total: unfinished.total,
-            names: shortList(unfinished.names),
-          })}` : null}
+            names: shortList(unfinished.names, unfinished.completed ? 12 : 4),
+          }) : null}
+          {readError ? " " + errorText(readError.code, t, readError.params) : null}
         </Notice>
       ) : null}
       {notice ? <Notice tone="success" live="status">{noticeText(notice, t, noticeParams)}</Notice> : null}
@@ -413,7 +420,7 @@ export function InstanceContent({
           ))}
         </div>
       }>
-        {view === "files" && !busy && !error && kindFiles.length === 0 ? (
+        {view === "files" && !busy && !error && !readError && kindFiles.length === 0 ? (
           <div className="vx-content-empty">
             <div className="vx-content-row vx-content-row--empty">
               <div className="vx-panel">
@@ -490,7 +497,7 @@ export function InstanceContent({
                     <MenuItem onSelect={() => void run("folder.open", () => command("open_folder", { kind: "instance", instanceId }))}>
                       <span className="vx-detail-menu__item"><FolderOpen size={ICON.md} aria-hidden="true" />{t("library:openFolder")}</span>
                     </MenuItem>
-                    <MenuItem tone="danger" onSelect={() => void deleteMany([file], t("library:batchDeleteConfirm", { count: 1 }))}>
+                    <MenuItem tone="danger" disabled={Boolean(busy)} onSelect={() => void deleteMany([file], t("library:batchDeleteConfirm", { count: 1 }))}>
                       <span className="vx-detail-menu__item"><Trash2 size={ICON.md} aria-hidden="true" />{t("library:batchDelete")}</span>
                     </MenuItem>
                   </MenuButton></span>
@@ -501,7 +508,7 @@ export function InstanceContent({
         ) : null}
       </LoadingSwap>
 
-      {view === "files" && !busy && !error && kindFiles.length > 0 && visible.length === 0 ? (
+      {view === "files" && !busy && !error && !readError && kindFiles.length > 0 && visible.length === 0 ? (
         <p className="vx-content-no-match vx-resource-no-match">{t("library:resourceNoMatch")}</p>
       ) : null}
 
@@ -534,7 +541,7 @@ export function InstanceContent({
           {(updates?.length ?? 0) > 0 && selectableUpdates.length === 0 && !checkingUpdates ? (
             <Notice tone="info" live="off">{t("library:manualOnlyHint")}</Notice>
           ) : null}
-          {!checkingUpdates && !error && updates === null ? (
+          {!checkingUpdates && !error && !readError && updates === null ? (
             <div className="vx-panel"><EmptyState title={t("library:updatesNotChecked")} /></div>
           ) : null}
           {!checkingUpdates && updates?.length === 0 ? (
@@ -566,7 +573,7 @@ export function InstanceContent({
       {view === "history" ? (
         <div className="vx-content-history">
           {busy === "history" ? <p className="sr-only" role="status">{t("common:status.loading")}</p> : null}
-          {busy !== "history" && !error && history === null ? (
+          {busy !== "history" && !error && !readError && history === null ? (
             <div className="vx-panel"><EmptyState title={t("library:historyNotLoaded")} /></div>
           ) : null}
           {busy !== "history" && history?.length === 0 ? (

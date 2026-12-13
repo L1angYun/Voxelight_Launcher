@@ -739,6 +739,11 @@ mod tests {
         assert!(table.consume_all(PathUse::Background, &[&display], "other", now).is_err());
         assert_eq!(table.consume_all(PathUse::Background, &[&display], "main", now).unwrap(), vec![selected.clone()]);
         assert!(table.consume_all(PathUse::Background, &[&display], "main", now).is_err());
+        table.insert_all(PathUse::InstanceIcon, &[selected.clone()], "main", now).unwrap();
+        assert!(table.peek_at(PathUse::InstanceIcon, &other, "main", now).is_err());
+        assert!(table.peek_at(PathUse::InstanceIcon, &display, "other", now).is_err());
+        assert_eq!(table.peek_at(PathUse::InstanceIcon, &display, "main", now).unwrap(), selected);
+        assert!(table.consume_all(PathUse::InstanceIcon, &[&display], "main", now).is_ok());
         table.insert_all(PathUse::Background, &[selected], "main", now).unwrap();
         assert!(table.consume_all(PathUse::Background, &[&display], "main", now + LIFE).is_err());
     }

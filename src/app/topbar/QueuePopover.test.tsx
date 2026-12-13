@@ -22,7 +22,19 @@ vi.mock("../../features/downloads/useDownloadTasks", async importOriginal => {
   const actual = await importOriginal<typeof import("../../features/downloads/useDownloadTasks")>();
   return { ...actual, useDownloadTasks: () => downloadsState.model };
 });
-const launcherState = vi.hoisted(() => ({ data: { instances: [] as Instance[] } }));
+const folder = vi.hoisted(() => ({
+  requestLeave: vi.fn(), command: vi.fn(), refresh: vi.fn(),
+}));
+vi.mock("../leaveGuard", () => ({ useLeaveGuardController: () => folder }));
+vi.mock("../../lib/launcher", async importOriginal => ({
+  ...await importOriginal<typeof import("../../lib/launcher")>(), command: folder.command,
+}));
+const launcherState = vi.hoisted(() => ({
+  data: { instances: [] as Instance[] },
+  config: { gameDirectory: "B", gameFolders: [{ path: "A" }, { path: "B" }] },
+  run: async (_label: string, work: () => Promise<unknown>) => work(),
+  refresh: folder.refresh,
+}));
 vi.mock("../controller/LauncherProvider", () => ({ useLauncher: () => launcherState }));
 
 let anchor = { x: 900, y: 24, width: 44, height: 44 };
@@ -115,6 +127,9 @@ beforeEach(() => {
   openDownloads = vi.fn();
   browse = vi.fn();
   openInstance = vi.fn();
+  folder.requestLeave.mockReset().mockResolvedValue(true);
+  folder.command.mockReset().mockResolvedValue({ gameDirectory: "A" });
+  folder.refresh.mockReset().mockResolvedValue(true);
   launcherState.data = { instances: [instance("inst")] };
   downloadsState.model = model([], []);
   container = document.createElement("div");
@@ -136,6 +151,61 @@ describe("QueuePopover", () => {
     const failed = task("Pine", "failed", { kind: "launch", cause: { code: "auth.rateLimited", params: {} } });
     await render([failed], model([], [failed]));
     expect(dialog()?.textContent).toContain("Too many authentication requests");
+  });
+
+  it.each(["instance-create", "modpack", "launcher-import", "resource"])("opens the recorded %s result in its own folder", async kind => {
+    const result = { resultInstanceId: "created", resultGameFolder: "A" };
+    const completed = [
+      task("Survival", "completed", { kind, target: "1.21.1", ...result }),
+      task("Legacy", "completed", { kind, target: "1.21.1" }),
+      task("Unrelated", "completed", { kind, target: "inst" }),
+    ];
+    await render(completed, model([], completed));
+    const rows = document.querySelectorAll(".vx-queue-popup__done-row");
+    expect(rows[1].querySelector("button")).toBeNull();
+    expect(rows[2].querySelector("button")).toBeNull();
+    await click(rows[0].querySelector("button"));
+    expect(folder.requestLeave).toHaveBeenCalledOnce();
+    expect(folder.command).toHaveBeenCalledWith("set_active_game_folder", { path: "A" });
+    expect(folder.refresh).toHaveBeenCalledBefore(openInstance);
+    expect(openInstance).toHaveBeenCalledWith("created");
+  });
+
+  it("omits a removed result and one from a forgotten folder, even with matching names", async () => {
+    const completed = [
+      task("inst", "completed", { kind: "modpack", resultInstanceId: "removed", resultGameFolder: "B" }),
+      task("other", "completed", { kind: "instance-create", target: "1.21.1", resultInstanceId: "missing", resultGameFolder: "C" }),
+      task("new", "completed", { kind: "instance-create", target: "1.21.1", resultInstanceId: "inst", resultGameFolder: "B" }),
+    ];
+    await render(completed, model([], completed));
+    const rows = document.querySelectorAll(".vx-queue-popup__done-row");
+    expect(rows[0].querySelector("button")).toBeNull();
+    expect(rows[1].querySelector("button")).toBeNull();
+    await click(rows[2].querySelector("button"));
+    expect(openInstance).toHaveBeenCalledWith("inst");
+    expect(folder.command).not.toHaveBeenCalled();
+  });
+
+  it("keeps the current folder if the user stays", async () => {
+    folder.requestLeave.mockResolvedValue(false);
+    const result = { resultInstanceId: "created", resultGameFolder: "A" };
+    const done = task("Survival", "completed", { kind: "instance-create", target: "1.21.1", ...result });
+    await render([done], model([], [done]));
+    await click(button("Open"));
+    expect(folder.requestLeave).toHaveBeenCalledOnce();
+    expect(folder.command).not.toHaveBeenCalled();
+    expect(openInstance).not.toHaveBeenCalled();
+  });
+
+  it("localizes duplicate files and keeps unknown native details out of the summary", async () => {
+    const failed = [
+      task("Duplicate", "failed", { error: "已存在", cause: { code: "resource.alreadyExists", params: { file: "Aurora.jar" } } }),
+      task("Unknown", "failed", { error: "读写失败" }),
+    ];
+    await render(failed, model([], failed));
+    expect(dialog()?.textContent).toContain("Aurora.jar already exists");
+    expect(dialog()?.textContent).toContain("The task did not complete");
+    expect(dialog()?.textContent).not.toMatch(/[一-鿿]/);
   });
 
   it("opens only a completed clone's recorded copy and never guesses from its source or name", async () => {

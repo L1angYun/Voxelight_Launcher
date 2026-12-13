@@ -36,6 +36,7 @@ export function InterruptedInstances({ instances, onRecovered }: {
   const confirm = useConfirm();
   const { notify } = useToast();
   const { tier } = useMotionTier();
+  const [loadFailed, setLoadFailed] = useState(false);
   const [items, setItems] = useState<InterruptedInstance[]>([]);
   const [pending, setPending] = useState<string | null>(null);
   const [failures, setFailures] = useState<Record<string, { text: string; paths?: BackupRecoveryPaths }>>({});
@@ -46,9 +47,11 @@ export function InterruptedInstances({ instances, onRecovered }: {
     const run = ++generation.current;
     try {
       const next = await command<InterruptedInstance[]>("list_interrupted_instances");
-      if (run === generation.current) setItems(Array.isArray(next) ? next : []);
+      if (run !== generation.current) return;
+      setLoadFailed(false);
+      setItems(Array.isArray(next) ? next : []);
     } catch {
-      // The instance pages still offer the recovery, and the next refresh reads the list again.
+      if (run === generation.current) setLoadFailed(true);
     }
   }, []);
 
@@ -80,25 +83,26 @@ export function InterruptedInstances({ instances, onRecovered }: {
         message: t(packUpdate ? "library:modpackUpdate.recovered" : "library:backupRecovered"),
         kind: "success",
       });
-      await onRecovered();
-      await load();
+      setItems((current) => current.filter((row) => row.instanceId !== item.instanceId));
+      await Promise.all([onRecovered(), load()]);
     } finally {
       busy.current = false;
       setPending(null);
     }
   }
 
+  const exit = {
+    ...(tier === "full" ? { height: 0, paddingBottom: 0 } : {}),
+    opacity: 0,
+    transition: { duration: motionDuration(tier, "enter"), ease: MOTION.easeExit },
+  };
   const rows = items.map((item) => {
     const failure = failures[item.instanceId];
     return (
       <motion.div
         key={item.instanceId}
         className="vx-library-interrupted__item"
-        exit={{
-          ...(tier === "full" ? { height: 0, paddingBottom: 0 } : {}),
-          opacity: 0,
-          transition: { duration: motionDuration(tier, "enter"), ease: MOTION.easeExit },
-        }}
+        exit={exit}
       >
         <Notice
           tone="warning"
@@ -127,6 +131,18 @@ export function InterruptedInstances({ instances, onRecovered }: {
       </motion.div>
     );
   });
+
+  if (loadFailed) rows.unshift(
+    <motion.div
+      key="load-error"
+      className="vx-library-interrupted__item"
+      exit={exit}
+    >
+      <Notice tone="danger" actions={
+        <Button variant="secondary" size="sm" onClick={() => void load()}>{t("common:actions.retry")}</Button>
+      }>{t("library:interruptedReadFailed")}</Notice>
+    </motion.div>,
+  );
 
   // A recovered instance folds its notice away; without motion it is gone in the same render.
   return (

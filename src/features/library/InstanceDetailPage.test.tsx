@@ -7,6 +7,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createLauncherI18n } from "../../i18n";
 import { command, defaults, type Instance } from "../../lib/launcher";
+import { ConfirmContext } from "../../components/ui/ConfirmDialog";
 import { InstanceDetailPage, type InstanceDetailPageProps } from "./InstanceDetailPage";
 import { createInstanceDiscardGuard, InstanceDiscardGuardContext, type InstanceDiscardGuard } from "./instanceDiscardGuard";
 
@@ -18,6 +19,8 @@ const rule = (css: string, selector: string) => {
   return new RegExp(`(?:^|[\\s,}])${escaped}\\s*\\{([^}]*)\\}`, "m").exec(css)?.[1] ?? "";
 };
 
+const notify = vi.fn();
+const refresh = vi.fn(async () => false);
 const commandMock = vi.mocked(command);
 let root: Root;
 let container: HTMLDivElement;
@@ -31,11 +34,16 @@ vi.mock("../../app/controller/LauncherProvider", () => ({
   useLauncher: () => ({
     run: async (_key: string, task: () => Promise<unknown>) => task(),
     stop: vi.fn(),
-    config: defaults,
+    config: { ...defaults, gameDirectory: "C:\\Games\\Main" },
+    refresh,
     logs: [],
     running: [],
-    activeAccount: { username: "Fixture" },
+    activeAccount: { username: "Aurora" },
   }),
+}));
+vi.mock("../../components/ui/ToastProvider", async (original) => ({
+  ...(await original<typeof import("../../components/ui/ToastProvider")>()),
+  useToast: () => ({ notify }),
 }));
 vi.mock("../../app/AppearanceProvider", () => ({
   useAppearance: () => ({ effects: "lite", reducedMotion: true, reducedTransparency: false, highContrast: false }),
@@ -63,6 +71,7 @@ async function render(
   await i18n.initPromise;
   const { guard = null, ...props } = extra;
   await act(async () => root.render(createElement(I18nextProvider, { i18n },
+    createElement(ConfirmContext.Provider, { value: async () => true },
     createElement(InstanceDiscardGuardContext.Provider, { value: guard }, createElement(InstanceDetailPage, {
       instance: shown,
       mode,
@@ -74,7 +83,7 @@ async function render(
       onOpenFullPage: mode === "drawer" ? vi.fn() : undefined,
       onOpenSettings: vi.fn(),
       ...props,
-    })))));
+    }))))));
 }
 
 async function openMore(item: string) {
@@ -100,6 +109,8 @@ beforeEach(() => {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   commandMock.mockReset();
   onBack.mockReset();
+  refresh.mockClear();
+  notify.mockClear();
   commandMock.mockImplementation(async (name) => {
     if (name === "list_instance_backups") return { backups: [], warnings: [], recovery: null };
     if (name === "list_instance_dependants") return [];
@@ -202,6 +213,90 @@ describe("instance workspace frame", () => {
 });
 
 describe("work that outlives the instance on screen", () => {
+  it("opens the active root for an old instance without a game folder", async () => {
+    await render("page", false, { ...instance, kind: "managed", gameFolder: "" });
+    const link = container.querySelector<HTMLButtonElement>(".vx-facts .vx-detail-link")!;
+    expect(link.textContent).toBe("Main");
+    expect(container.querySelector(".vx-detail-header__folder")?.textContent).toBe("Main");
+    await act(async () => link.click());
+    expect(commandMock).toHaveBeenCalledWith("open_game_folder", { path: "C:\\Games\\Main" });
+    await openMore("Open folder");
+    expect(commandMock).toHaveBeenCalledWith("open_folder", { kind: "instance", instanceId: instance.id });
+  });
+
+  it("closes a deleted instance before attempting a retryable launcher refresh", async () => {
+    const onChanged = vi.fn(async () => { throw new Error("Read failed"); });
+    await render("page", false, instance, { onChanged });
+    await openMore("Delete instance folder");
+    await act(async () => document.querySelector<HTMLButtonElement>("[data-delete-recycle]")!.click());
+    expect(onBack).toHaveBeenCalledOnce();
+    expect(refresh).toHaveBeenCalledOnce();
+    expect(onBack).toHaveBeenCalledBefore(refresh);
+    expect(onChanged).not.toHaveBeenCalled();
+    expect(document.querySelector("dialog[open]")).toBeNull();
+  });
+
+  it("shares one pending copy across both controls for the same instance", async () => {
+    const answers = holdCommand("copy_instance");
+    await render();
+    const copy = [...container.querySelectorAll("button")].find((item) => item.textContent === "Copy instance")!;
+    await act(async () => { copy.click(); copy.click(); });
+    expect(answers).toHaveLength(1);
+    expect(copy.disabled).toBe(true);
+    await openMore("Copy instance");
+    expect(answers).toHaveLength(1);
+    expect(document.querySelector<HTMLButtonElement>('.vx-menu__item:disabled')?.textContent).toBe("Copy instance");
+    await act(async () => answers[0](null));
+    expect(copy.disabled).toBe(false);
+  });
+
+  it("keeps a pending backup when a drawer is replaced by a full page", async () => {
+    const answers = holdCommand("backup_instance");
+    await render();
+    await openMore("Backups and restore");
+    await act(async () => dialogButton("Create backup").click());
+    await act(async () => root.render(null));
+    await render("page");
+    await openMore("Backups and restore");
+    expect(dialogButton("Create backup").disabled).toBe(true);
+    await act(async () => dialogButton("Create backup").click());
+    expect(answers).toHaveLength(1);
+    const reads = () => commandMock.mock.calls.filter(([name]) => name === "list_instance_backups").length;
+    const before = reads();
+    await act(async () => answers[0](null));
+    expect(dialogButton("Create backup").disabled).toBe(false);
+    expect(reads()).toBeGreaterThan(before);
+  });
+
+  it.each([
+    ["backup.restoreRecoveryRequired", "recovery action"],
+    ["backup.restoreRolledBack", "original directory was restored"],
+  ])("reports a late %s for the original instance without opening another's backups", async (code, reason) => {
+    let fail!: (error: unknown) => void;
+    commandMock.mockImplementation(async (name) => {
+      if (name === "list_instance_backups") return { backups: [], warnings: [], recovery: null };
+      if (name === "check_modpack_update") return {
+        managed: true, current: { versionId: "v1", versionNumber: "1.0" }, includeOptional: false,
+        newer: [{ id: "v2", name: "Release", versionNumber: "2.0", gameVersions: ["1.21.1"], loaders: ["fabric"] }],
+      };
+      if (name === "plan_modpack_update") return {
+        from: { versionId: "v1", versionNumber: "1.0" }, to: { versionId: "v2", versionNumber: "2.0" },
+        conflicts: [], droppedIntents: [], kept: [], optionalRemoved: [], skipped: [], downloadBytes: 1, includeOptional: false, fingerprint: "f",
+      };
+      if (name === "apply_modpack_update") return new Promise((_, reject) => { fail = reject; });
+      return null;
+    });
+    await render();
+    for (const label of ["Show update plan", "Apply update"]) {
+      await act(async () => [...container.querySelectorAll("button")].find((button) => button.textContent === label)!.click());
+    }
+    await render("drawer", false, second);
+    await act(async () => fail({ code, params: { kind: "packUpdate" } }));
+    expect(document.querySelector("dialog[open]")).toBeNull();
+    expect(notify.mock.lastCall?.[0].message).toContain(instance.name);
+    expect(notify.mock.lastCall?.[0].message).toContain(reason);
+  });
+
   it("opens no delete dialog for an instance switched to while the check ran", async () => {
     const answers = holdCommand("list_instance_dependants");
     await render();
@@ -213,12 +308,14 @@ describe("work that outlives the instance on screen", () => {
 
   it("does not close the instance switched to when the earlier deletion ends", async () => {
     const answers = holdCommand("delete_instance");
-    await render();
+    const onDeleted = vi.fn();
+    await render("drawer", false, instance, { onDeleted });
     await openMore("Delete instance folder");
     await act(async () => document.querySelector<HTMLButtonElement>("[data-delete-recycle]")!.click());
     await render("drawer", false, second);
     await act(async () => answers[0](null));
     expect(onBack).not.toHaveBeenCalled();
+    expect(onDeleted).not.toHaveBeenCalled();
     expect(container.querySelector(".vx-detail-header h1")?.textContent).toBe("Second");
   });
 

@@ -1160,6 +1160,7 @@ fn import_verified_file<T>(
     result
 }
 
+pub(crate) const RESOURCE_EXISTS_SUFFIX: &str = " 已存在，未覆盖现有资源";
 pub(crate) const RESOURCE_NOT_ZIP_SUFFIX: &str = " 不是有效的 JAR/ZIP";
 pub(crate) const RESOURCE_TYPE_UNKNOWN_SUFFIX: &str = " 不是可识别的模组、资源包或光影包，请选择对应分类后再导入";
 
@@ -1223,7 +1224,7 @@ fn plan_local_imports(root: &Path, paths: &[String], resource_type: &str) -> Res
         }
         let destination = safe_join(&safe_join(root, folder)?, &name)?;
         if destination.exists() {
-            return Err(format!("{name} 已存在，未覆盖现有资源"));
+            return Err(format!("{name}{RESOURCE_EXISTS_SUFFIX}"));
         }
         if resource_type != "auto" {
             archive()?;
@@ -1267,31 +1268,40 @@ pub async fn import_local_resources(
     let shared = state.inner().clone();
     let result = tokio::task::spawn_blocking(move || {
         let plan = plan_local_imports(&root, &paths, &resource_type)?;
-        let mut result = Vec::new();
-        for LocalImport { source, destination, name: file_name, size: size_bytes } in plan {
+        copy_local_imports(&shared, plan)
+    })
+    .await
+    .unwrap_or_else(|error| Err(expected(error.to_string())));
+    let failure = result.as_ref().err().map(|error| error.detail.as_deref().unwrap_or(&error.code));
+    state.control.finish(&task, failure);
+    result
+}
+
+fn copy_local_imports(state: &LauncherState, plan: Vec<LocalImport>) -> AppResult<Vec<ImportedResource>> {
+    let mut result: Vec<ImportedResource> = Vec::new();
+    for LocalImport { source, destination, name: file_name, size: size_bytes } in plan {
+        let copy = || -> Result<(), String> {
             fs::create_dir_all(destination.parent().ok_or("文件名无效")?).map_err(|e| e.to_string())?;
             import_verified_file(
-                &shared, &source, &destination, "resource", "复制期间出现同名资源，现有文件未覆盖",
+                state, &source, &destination, "resource", &format!("{file_name}{RESOURCE_EXISTS_SUFFIX}"),
                 |temporary| {
                     let file = fs::File::open(temporary).map_err(|e| e.to_string())?;
                     ZipArchive::new(file).map_err(|_| format!("{file_name}{RESOURCE_NOT_ZIP_SUFFIX}"))?;
                     Ok(())
                 },
-            )?;
-            result.push(ImportedResource {
-                file_name,
-                path: destination.to_string_lossy().into_owned(),
-                size_bytes,
-            });
+            )
+        };
+        if let Err(error) = copy() {
+            let imported = result.into_iter().map(|file| file.file_name).collect::<Vec<_>>();
+            return Err(expected(error).with_param("imported", imported));
         }
-        Ok(result)
-    })
-    .await
-    .unwrap_or_else(|error| Err(error.to_string()));
-    state
-        .control
-        .finish(&task, result.as_ref().err().map(String::as_str));
-    result.map_err(expected)
+        result.push(ImportedResource {
+            file_name,
+            path: destination.to_string_lossy().into_owned(),
+            size_bytes,
+        });
+    }
+    Ok(result)
 }
 
 fn reject_path_links(path: &Path) -> Result<(), String> {
@@ -2714,6 +2724,26 @@ mod tests {
     }
 
     #[test]
+    fn local_import_existing_file_reports_its_name() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let _entered = runtime.enter();
+        let fixture = crate::storage::SameRootFixture::new();
+        let source = fixture.root().join("Aurora.jar");
+        write_zip_file(&source, &[("fabric.mod.json", b"{}")]);
+        let paths = [source.to_string_lossy().into_owned()];
+        let plan = plan_local_imports(&fixture.game, &paths, "mod").unwrap();
+        fs::create_dir_all(fixture.game.join("mods")).unwrap();
+        fs::write(fixture.game.join("mods/Aurora.jar"), b"existing").unwrap();
+        for error in [
+            expected(plan_local_imports(&fixture.game, &paths, "mod").err().unwrap()),
+            copy_local_imports(&fixture.state, plan).err().unwrap(),
+        ] {
+            assert_eq!(error.code, "resource.alreadyExists");
+            assert_eq!(error.params["file"], "Aurora.jar");
+        }
+    }
+
+    #[test]
     fn dropped_files_go_to_the_folder_of_what_they_are() {
         let fixture = crate::storage::SameRootFixture::new();
         let files = fixture.root().join("dropped");
@@ -2741,6 +2771,24 @@ mod tests {
         assert_eq!((error.code.as_str(), &error.params["file"]), ("resource.fileInvalid", &json!("broken.jar")));
         assert!(plan_local_imports(&fixture.game, &[paths[2].clone()], "mod").is_err());
         assert!(!fixture.game.join("mods").exists(), "planning writes nothing");
+    }
+
+    #[test]
+    fn local_import_failure_names_only_committed_files() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let _entered = runtime.enter();
+        let fixture = crate::storage::SameRootFixture::new();
+        let paths = ["first.jar", "later.jar"].map(|name| {
+            let path = fixture.root().join(name);
+            write_zip_file(&path, &[("fabric.mod.json", b"{}")]);
+            path.to_string_lossy().into_owned()
+        });
+        let plan = plan_local_imports(&fixture.game, &paths, "mod").unwrap();
+        fs::remove_file(&paths[1]).unwrap();
+        let error = copy_local_imports(&fixture.state, plan).err().unwrap();
+        assert!(fixture.game.join("mods/first.jar").exists());
+        assert!(!fixture.game.join("mods/later.jar").exists());
+        assert_eq!(error.params.get("imported"), Some(&json!(["first.jar"])));
     }
 
     #[test]

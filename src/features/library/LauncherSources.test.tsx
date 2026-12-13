@@ -317,7 +317,8 @@ describe("LauncherImportDialog", () => {
       name: "Adopted Prism",
     }));
     await settle();
-    expect(onImported).toHaveBeenCalledWith(expect.objectContaining({ instance: expect.objectContaining({ id: "imported-instance" }) }), false);
+    expect(onImported).toHaveBeenCalledWith(expect.objectContaining({ instance: expect.objectContaining({ id: "imported-instance" }) }), expect.any(Function));
+    expect(onImported.mock.calls[0][1]()).toBe(true);
     expect(container.textContent).toContain("“Adopted Prism” was imported");
     expect(container.textContent).toContain("Links inside the source instance were skipped");
     // The result heading receives focus so keyboard users do not fall to body.
@@ -351,7 +352,8 @@ describe("LauncherImportDialog", () => {
     await settle();
     // The copy exists and the page reloads it, but this dialog and the page's
     // selection stay where the user is now.
-    expect(onImported).toHaveBeenCalledWith(expect.objectContaining({ copiedFiles: 7 }), true);
+    expect(onImported).toHaveBeenCalledWith(expect.objectContaining({ copiedFiles: 7 }), expect.any(Function));
+    expect(onImported.mock.calls[0][1]()).toBe(false);
     expect(container.textContent).not.toContain("was imported");
     expect(hasButton("Import…")).toBe(true);
     expect(onOpenChange).not.toHaveBeenCalled();

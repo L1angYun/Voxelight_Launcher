@@ -157,6 +157,7 @@
     "batchEnable":  "활성화",
     "batchDisable":  "비활성화",
     "batchDelete":  "삭제",
+    "batchCompleted":  {"removed": "인스턴스에서 {{names}} 파일을 제거했습니다.", "imported": "{{names}} 파일을 가져왔습니다."},
     "batchUnfinished":  "{{total}}개 중 {{done}}개를 완료했습니다. 변경되지 않은 파일: {{names}}.",
     "batchDeleteConfirm":  "선택한 {{count}}개 파일을 디스크에서 영구적으로 삭제할까요? 이 작업은 되돌릴 수 없습니다.",
     "batchClear":  "선택 해제",
@@ -365,6 +366,7 @@
                           "unreadable":  "{{file}}: 이 백업을 읽을 수 없습니다."
                       },
     "backupInterrupted":  "이전 백업 복원이 중단되었습니다. 다른 백업을 선택하기 전에 먼저 복구하세요.",
+    "interruptedReadFailed":  "중단된 복원 또는 모드팩 업데이트가 있는지 확인할 수 없습니다.",
     "interruptedBackup":  "\"{{name}}\"의 백업 복원이 중단되었습니다.",
     "interruptedPackUpdate":  "\"{{name}}\"의 모드팩 업데이트가 중단되었습니다.",
     "interruptedMissing":  "복구하기 전에는 라이브러리에 표시되지 않습니다. 파일을 그대로 두세요.",

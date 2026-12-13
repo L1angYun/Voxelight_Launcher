@@ -375,6 +375,7 @@ pub fn run() {
             downloads::clear_unfinished_downloads,
             downloads::clear_download_history,
             instances::update_instance,
+            instance_icon::choose_instance_icon,
             instance_icon::read_instance_icon,
             instances::convert_managed_instance,
             instances::recover_instance_conversion,

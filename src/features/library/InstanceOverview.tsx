@@ -17,6 +17,7 @@ import {
 import { ICON } from "../../design/icons";
 import { GameVersion } from "../../lib/useInstanceGameVersion";
 import { formatDate } from "../../i18n/format";
+import { useInstanceWork } from "./useInstanceWork";
 import { ModpackUpdate } from "./ModpackUpdate";
 import { formatPlaytime, loaderText } from "./utils";
 import "../../components/ui/spec-nameplate.css";
@@ -42,7 +43,7 @@ export function InstanceOverview({
 }: {
   instance: Instance;
   onChanged: () => Promise<void>;
-  onRequestBackup?: () => void;
+  onRequestBackup?: (instanceId: string, message: string) => void;
   /** Reads the backup list again after a modpack update wrote or restored one. */
   onBackupsChanged?: () => Promise<void>;
   onBrowseContent?: () => void;
@@ -51,6 +52,7 @@ export function InstanceOverview({
   const { t, i18n } = useTranslation();
   const confirm = useConfirm();
   const { activeAccount, config, run } = useLauncher();
+  const copy = useInstanceWork(instance.id, "copy");
   const [notice, setNotice] = useState("");
   const [exportOpen, setExportOpen] = useState(false);
   const [share, setShare] = useState<{ instanceId: string; options: Record<string, boolean>; preview: SharePreview } | null>(null);
@@ -63,7 +65,7 @@ export function InstanceOverview({
   if (owner.current !== instance.id) owner.current = instance.id;
 
   const effectiveJava = instance.javaPath || config?.javaPath || "";
-  const folder = instance.gameFolder ?? instance.gameDirectory;
+  const folder = instance.gameFolder || config?.gameDirectory || instance.gameDirectory;
   const effectiveMemMode = instance.memoryMode ?? (instance.maxMemoryMb != null ? "manual" : config?.memoryMode ?? "auto");
   const effectiveMaxMem = instance.maxMemoryMb ?? config?.maxMemoryMb ?? null;
   const memoryText = effectiveMemMode === "auto" || !effectiveMaxMem
@@ -124,9 +126,9 @@ export function InstanceOverview({
   };
 
   const duplicate = () =>
-    void run("instance.clone", async () => {
+    void copy.start("instance.clone", async () => {
       await command("copy_instance", { instanceId: instance.id });
-      setNotice("instanceCloned");
+      if (owner.current === instance.id) setNotice("instanceCloned");
       await onChanged();
     });
 
@@ -171,11 +173,6 @@ export function InstanceOverview({
       });
       setNotice("exportComplete");
     });
-  };
-
-  const onModpackRecovery = (error: unknown) => {
-    const code = error && typeof error === "object" && "code" in error ? String((error as { code: unknown }).code) : "";
-    if (code === "backup.restoreRecoveryRequired" || code === "backup.restoreRolledBack") onRequestBackup?.();
   };
 
   const recentSeconds = derivePlayRings(instance.playDays).recentSeconds;
@@ -248,7 +245,7 @@ export function InstanceOverview({
           instance={instance}
           onChanged={onChanged}
           onBackupsChanged={onBackupsChanged ?? (async () => {})}
-          onRecoveryFault={onModpackRecovery}
+          onRecoveryFault={onRequestBackup}
         />
 
         <div className="vx-overview__rule" role="separator" />
@@ -259,7 +256,7 @@ export function InstanceOverview({
             <Button variant="secondary" icon={<Download size={ICON.md} />} onClick={() => setExportOpen(true)}>
               {t("library:workspace.export")}
             </Button>
-            <Button variant="secondary" icon={<Copy size={ICON.md} />} onClick={duplicate}>
+            <Button variant="secondary" icon={<Copy size={ICON.md} />} disabled={copy.busy} onClick={duplicate}>
               {t("library:copyInstance")}
             </Button>
             <Button variant="secondary" icon={<FolderOpen size={ICON.md} />} onClick={openInstanceFolder}>

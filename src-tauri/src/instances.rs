@@ -2060,6 +2060,7 @@ fn runtime_memory_changes(
     memory_mode: Option<String>,
     min_memory_mb: Option<u32>,
     clear_min_memory: bool,
+    clear_max_memory: bool,
 ) -> Result<Vec<(String, Value)>, String> {
     let mut changes: Vec<(String, Value)> = Vec::new();
     if reset_runtime {
@@ -2081,6 +2082,8 @@ fn runtime_memory_changes(
             return Err("实例内存需要在 512–65536 MB 之间".into());
         }
         changes.push(("maxMemoryMb".into(), json!(memory)));
+    } else if clear_max_memory {
+        changes.push(("maxMemoryMb".into(), Value::Null));
     }
     if let Some(mode) = memory_mode {
         if mode == "inherit" {
@@ -2187,6 +2190,7 @@ pub async fn update_instance(
     memory_mode: Option<String>,
     min_memory_mb: Option<u32>,
     clear_min_memory: Option<bool>,
+    clear_max_memory: Option<bool>,
     java_path: Option<String>,
     jvm_arguments: Option<String>,
     screen_width: Option<u32>,
@@ -2203,11 +2207,6 @@ pub async fn update_instance(
         else { Some(grants.choose_or_confirm(PathUse::Java, path.trim(), &window, true).await?
             .to_string_lossy().into_owned()) }
     } else { None };
-    let icon_path = if let Some(path) = icon_path.filter(|path| Some(path.as_str()) != previous.icon_path.as_deref()) {
-        if path.trim().is_empty() { Some(path) }
-        else { Some(grants.consume(PathUse::InstanceIcon, &path, &window)?
-            .to_string_lossy().into_owned()) }
-    } else { None };
     let _operation = state.operation.lock().await;
     require_no_pending_restore(&state, &instance_id)?;
     let current = instance(&state.snapshot()?, &instance_id)?;
@@ -2220,6 +2219,7 @@ pub async fn update_instance(
         memory_mode,
         min_memory_mb,
         clear_min_memory.unwrap_or(false),
+        clear_max_memory.unwrap_or(false),
     )?;
     if let Some(mode) = game_proxy_mode {
         let value = if mode == "default" {
@@ -2280,11 +2280,12 @@ pub async fn update_instance(
         }
         changes.push(("notes".into(), json!(notes)));
     }
-    if let Some(icon) = icon_path {
+    // The icon picker grants a single save. Validate the other fields first.
+    if let Some(icon) = icon_path.filter(|path| Some(path.as_str()) != current.icon_path.as_deref()) {
         let value = if icon.trim().is_empty() {
             Value::Null
         } else {
-            let source = checked_absolute(Path::new(&icon))?;
+            let source = grants.consume(PathUse::InstanceIcon, &icon, &window)?;
             let extension = source
                 .extension()
                 .and_then(|s| s.to_str())
@@ -2690,6 +2691,7 @@ pub(crate) async fn update_instance_safe_settings(
         memory_mode,
         min_memory_mb,
         clear_min_memory,
+        false,
     )?;
     if let Some(mode) = game_proxy_mode {
         let value = if mode == "default" {
@@ -2789,10 +2791,7 @@ pub(crate) async fn clone_instance_for_state_locked(
     let result = tokio::task::spawn_blocking(move || clone_inner(&arc, &instance_id, &name))
         .await
         .unwrap_or_else(|e| Err(format!("克隆任务异常：{e}")));
-    state.control.finish_with_result(
-        &task,
-        result.as_ref().map(|copy| Some(copy.id.as_str())).map_err(String::as_str),
-    );
+    state.control.finish_with_result(&task, result.as_ref());
     result
 }
 
@@ -4547,6 +4546,20 @@ mod tests {
     }
 
     #[test]
+    fn instance_fields_are_checked_before_consuming_the_icon_selection() {
+        let (_, body) = include_str!("instances.rs").split_once("pub async fn update_instance(").unwrap();
+        let body = crate::storage::executable_source(body.split_once("\n}").unwrap().0);
+        let icon = body.find("grants.consume(PathUse::InstanceIcon").unwrap();
+        for check in [
+            "runtime_memory_changes(", "validate_game_save(", "validate_instance_memory(",
+            "validate_changed_heap_arguments(", "window_size_changes(", "validate_name(",
+            "category.chars().count()", "notes.chars().count()",
+        ] {
+            assert!(body.find(check).unwrap() < icon, "{check}");
+        }
+    }
+
+    #[test]
     fn c5_instance_memory_changes_validate_modes_inherit_and_reset() {
         let apply = |changes: Vec<(String, Value)>, start: Instance| {
             let mut row = start;
@@ -4557,18 +4570,20 @@ mod tests {
             max_memory_mb: Some(6144), memory_mode: Some("manual".into()), min_memory_mb: Some(1024),
             ..Default::default()
         };
-        assert!(runtime_memory_changes(false, None, Some("bogus".into()), None, false).is_err());
-        assert!(runtime_memory_changes(false, Some(256), None, None, false).is_err());
-        let inherit = apply(runtime_memory_changes(false, Some(4096), Some("inherit".into()), None, false).unwrap(), start.clone());
+        assert!(runtime_memory_changes(false, None, Some("bogus".into()), None, false, false).is_err());
+        assert!(runtime_memory_changes(false, Some(256), None, None, false, false).is_err());
+        let inherit = apply(runtime_memory_changes(false, Some(4096), Some("inherit".into()), None, false, false).unwrap(), start.clone());
         assert_eq!((inherit.max_memory_mb, inherit.memory_mode.as_deref()), (None, None),
             "inherit must not leave a max that the legacy rule reads as manual");
-        let reset = apply(runtime_memory_changes(true, None, None, None, false).unwrap(), start.clone());
+        let reset = apply(runtime_memory_changes(true, None, None, None, false, false).unwrap(), start.clone());
         assert_eq!((reset.max_memory_mb, reset.memory_mode.as_deref(), reset.min_memory_mb), (None, None, None));
-        let auto = apply(runtime_memory_changes(false, Some(6144), Some("auto".into()), None, false).unwrap(), start.clone());
+        let auto = apply(runtime_memory_changes(false, Some(6144), Some("auto".into()), None, false, false).unwrap(), start.clone());
         assert_eq!((auto.max_memory_mb, auto.memory_mode.as_deref(), auto.min_memory_mb), (Some(6144), Some("auto"), Some(1024)));
-        let cleared = apply(runtime_memory_changes(false, None, None, None, true).unwrap(), start.clone());
+        let cleared = apply(runtime_memory_changes(false, None, None, None, true, false).unwrap(), start.clone());
         assert_eq!(cleared.min_memory_mb, None);
-        let set = apply(runtime_memory_changes(false, None, None, Some(2048), false).unwrap(), start);
+        let no_max = apply(runtime_memory_changes(false, None, Some("manual".into()), None, false, true).unwrap(), start.clone());
+        assert_eq!((no_max.memory_mode.as_deref(), no_max.max_memory_mb, no_max.min_memory_mb), (Some("manual"), None, Some(1024)));
+        let set = apply(runtime_memory_changes(false, None, None, Some(2048), false, false).unwrap(), start);
         assert_eq!(set.min_memory_mb, Some(2048));
     }
 

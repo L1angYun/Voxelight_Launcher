@@ -66,6 +66,7 @@ export function InstanceSettings({
   onChanged,
   onOpenSettings,
   onRequestBackup,
+  onBackupsChanged,
   onRequestDelete,
 }: {
   instance: Instance;
@@ -74,6 +75,7 @@ export function InstanceSettings({
   onBrowseContent?: () => void;
   onOpenSettings?: () => void;
   onRequestBackup?: () => void;
+  onBackupsChanged?: () => Promise<void>;
   onRequestDelete?: () => void;
 }) {
   const { t } = useTranslation();
@@ -87,6 +89,7 @@ export function InstanceSettings({
   const [base, setBase] = useState(form);
   const { name, category, notes, iconPath, memoryMode, maxMemoryMb, minMemoryMb, javaPath, jvmArguments, gameProxyMode, screenWidth, screenHeight } = form;
   const edit = (changes: Partial<InstanceForm>) => setForm((current) => ({ ...current, ...changes }));
+  const [iconPreview, setIconPreview] = useState<{ path: string; src: string } | null>(null);
   const [saveError, setSaveError] = useState("");
   const [isolationOpen, setIsolationOpen] = useState(false);
   const [loaderOpen, setLoaderOpen] = useState(false);
@@ -115,6 +118,7 @@ export function InstanceSettings({
     setBase(saved);
     if (!same) {
       setSaveError("");
+      setIconPreview(null);
       setIsolationOpen(false);
     }
     if (!same || loaded.loader !== instance.loader || loaded.loaderVersion !== instance.loaderVersion) {
@@ -133,6 +137,7 @@ export function InstanceSettings({
   const discard = () => {
     if (inSaveBar()) focusHeading();
     setForm(base);
+    setIconPreview(null);
     setSaveError("");
   };
   const confirmDiscardEdits = async () => !dirty || confirm(t("common:leaveGuard.sectionDescription"), {
@@ -275,6 +280,7 @@ export function InstanceSettings({
         skipBackup,
       }));
       toast.notify({ message: t(result?.backupId ? "library:notice.loaderChangedBackup" : "library:notice.loaderChanged"), kind: "success" });
+      await onBackupsChanged?.();
       await onChanged();
     });
   };
@@ -290,9 +296,18 @@ export function InstanceSettings({
         skipBackup,
       }));
       toast.notify({ message: t(result?.backupId ? "library:notice.loaderChangedBackup" : "library:notice.loaderChanged"), kind: "success" });
+      await onBackupsChanged?.();
       await onChanged();
     });
   };
+
+  const chooseIcon = () => void run("instance.settings", async () => {
+    const choice = await command<[string, string | null] | null>("choose_instance_icon");
+    if (!choice) return;
+    const [path, src] = choice;
+    setIconPreview(src ? { path, src } : null);
+    edit({ iconPath: path });
+  });
 
   const save = () => saving.run(async () => {
     const submitted = form;
@@ -301,7 +316,7 @@ export function InstanceSettings({
     setSavePending(true);
     const stored = await run("instance.settings", async () => {
       try {
-        await command("update_instance", {
+        const updated = await command<Instance>("update_instance", {
           instanceId: instance.id,
           name,
           category,
@@ -311,6 +326,7 @@ export function InstanceSettings({
           minMemoryMb: minMemoryMb ? Number(minMemoryMb) : null,
           clearMinMemory: !minMemoryMb,
           maxMemoryMb: maxMemoryMb ? Number(maxMemoryMb) : null,
+          clearMaxMemory: !maxMemoryMb,
           javaPath,
           jvmArguments,
           gameProxyMode,
@@ -318,7 +334,7 @@ export function InstanceSettings({
           screenWidth: screenWidth ? Number(screenWidth) : null,
           screenHeight: screenHeight ? Number(screenHeight) : null,
         });
-        return true;
+        return updated ? formOf(updated) : submitted;
       } catch (cause) {
         const fault = normalizeError(cause);
         setSaveError(errorText(fault.code, t, fault.params));
@@ -328,7 +344,10 @@ export function InstanceSettings({
     setSavePending(false);
     if (!stored) return false;
     if (fromBar && (inSaveBar() || document.activeElement === document.body)) focusHeading();
-    setBase(submitted);
+    // The saved icon has a managed path. Keep only edits made during the save.
+    setBase(stored);
+    setForm((current) => mergeForm(current, submitted, stored));
+    setIconPreview((current) => current?.path === submitted.iconPath ? null : current);
     toast.notify({ message: t("library:notice.settingsSaved"), kind: "success" });
     // The save stands even when the list cannot be read again right after it.
     await run("instance.settings", onChanged);
@@ -370,7 +389,7 @@ export function InstanceSettings({
             type="button"
             variant="ghost"
             size="sm"
-            onClick={() => void confirmDiscardEdits().then((allowed) => { if (allowed) onOpenSettings?.(); })}
+            onClick={onOpenSettings}
           >
             {t("library:workspace.openLauncher")}
           </Button>
@@ -385,15 +404,15 @@ export function InstanceSettings({
           <input id="instance-name" required maxLength={80} value={name} onChange={(event) => edit({ name: event.target.value })} />
         </Field>
         <Field label={t("library:category")} htmlFor="instance-category">
-          <input id="instance-category" maxLength={80} value={category} onChange={(event) => edit({ category: event.target.value })} />
+          <input id="instance-category" maxLength={64} value={category} onChange={(event) => edit({ category: event.target.value })} />
         </Field>
         <div className="vx-settings-group__row">
           <span className="vx-settings-group__label">{t("library:workspace.icon")}</span>
           <div className="vx-settings-icon">
             <span className="vx-settings-icon__preview" aria-hidden="true">
-              <InstanceIcon instance={{ ...instance, iconPath: iconPath || null }} />
+              <InstanceIcon instance={{ ...instance, iconPath: iconPath || null }} preview={iconPreview?.path === iconPath ? iconPreview.src : undefined} />
             </span>
-            <Button type="button" variant="secondary" onClick={() => void run("instance.settings", () => pickLauncherPath("instanceIcon").then((path) => { if (typeof path === "string") edit({ iconPath: path }); }))}>
+            <Button type="button" variant="secondary" onClick={chooseIcon}>
               {t("library:chooseIcon")}
             </Button>
             {iconPath ? <Button type="button" variant="ghost" onClick={() => edit({ iconPath: "" })}>{t("library:workspace.reset")}</Button> : null}

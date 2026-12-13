@@ -160,7 +160,7 @@ beforeEach(() => {
   commandMock.mockImplementation(async (name) => {
     if (name === "list_launcher_sources") return [official];
     if (name === "dismiss_launcher_suggestion") return undefined;
-    if (name === "list_hidden_instances") return [];
+    if (name === "list_hidden_instances" || name === "list_interrupted_instances") return [];
     if (name === "choose_launcher_path") return null;
     if (name === "set_active_game_folder") return mockLauncher.config;
     if (name === "import_launcher_instance") {
@@ -221,6 +221,40 @@ describe("the empty library", () => {
     expect(scans).toBeGreaterThanOrEqual(2);
     expect(importDialog.hasAttribute("open")).toBe(true);
     expect(importDialog.textContent).not.toContain("Add game folder");
+  });
+
+  it("activates a new game folder when retrying a failed add from the empty library", async () => {
+    saveConfig.mockRejectedValueOnce({ code: "internal.unexpected" });
+    await render();
+    await act(async () => button("Import existing games").click());
+    await act(async () => button("Add game folder").click());
+    const dialog = container.querySelector<HTMLDialogElement>("dialog.vx-launcher-import-dialog")!;
+    await act(async () => dialog.querySelector<HTMLButtonElement>("[data-dialog-close]")!.click());
+    await act(async () => button("Retry").click());
+    expect(saveConfig).toHaveBeenCalledTimes(2);
+    expect(commandMock).toHaveBeenCalledWith("set_active_game_folder", { path: official.source.path });
+  });
+
+  it("leaves a reopened import alone when the previous result finishes refreshing", async () => {
+    let finish!: () => void;
+    mockLauncher.refresh = vi.fn(() => new Promise<boolean>(resolve => { finish = () => resolve(true); }));
+    commandMock.mockImplementation(async name => {
+      if (name === "list_launcher_sources") return [prism];
+      if (name === "import_launcher_instance") return { instance: importedInstance, copiedFiles: 1, copiedBytes: 2048, warnings: [] };
+      return [];
+    });
+    await render();
+    await act(async () => button("Import existing games").click());
+    await act(async () => button("Import…").click());
+    await act(async () => button("Import as a copy").click());
+    const dialog = container.querySelector<HTMLDialogElement>("dialog.vx-launcher-import-dialog")!;
+    await act(async () => dialog.querySelector<HTMLButtonElement>(".vx-dialog__footer button")!.click());
+    await act(async () => button("Import existing games").click());
+    expect(dialog.open).toBe(true);
+    await act(async () => finish());
+    expect(mockLauncher.selectInstance).not.toHaveBeenCalled();
+    expect(dialog.open).toBe(true);
+    expect(container.querySelector(".vx-detail-drawer")).toBeNull();
   });
 
   it("keeps the result view open when an import has warnings", async () => {

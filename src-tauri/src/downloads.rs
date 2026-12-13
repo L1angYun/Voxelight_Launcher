@@ -1,7 +1,7 @@
 use crate::{
     errors::{expected, AppResult},
     minecraft,
-    models::ProgressEvent,
+    models::{Instance, ProgressEvent},
     storage::LauncherState,
 };
 use futures_util::{future::Either, pin_mut};
@@ -105,9 +105,11 @@ pub struct DownloadJob {
     pub label: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display_target: Option<String>,
-    // Older clone tasks only recorded their source in target.
+    // Older tasks only recorded the input, which may name a different instance.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub result_instance_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result_game_folder: Option<String>,
     pub status: String,
     pub stage: String,
     pub completed: usize,
@@ -314,6 +316,7 @@ tokio::task_local! {
 }
 
 struct PendingTask {
+    result_instance: Option<(String, String)>,
     admission: Option<AdmissionCheck>,
     signal: watch::Sender<RunSignal>,
     reservation: Option<Reservation>,
@@ -579,6 +582,7 @@ fn insert_job(state: &mut Scheduler, id: &str, job: NewJob<'_>, folder: Option<&
         label: job.label.into(),
         display_target: job.display_target.map(str::to_owned),
         result_instance_id: None,
+        result_game_folder: None,
         status: if job.start_now { "running" } else { "queued" }.into(),
         stage: "queued".into(),
         completed: 0,
@@ -598,6 +602,7 @@ fn insert_job(state: &mut Scheduler, id: &str, job: NewJob<'_>, folder: Option<&
     state.live.insert(
         id.to_owned(),
         PendingTask {
+            result_instance: None,
             admission: None,
             signal: watch::channel(RunSignal::Ready).0,
             reservation: job.reservation,
@@ -1170,16 +1175,30 @@ impl DownloadControl {
         self.create_job(kind, target, label, Some(display_target), None, true)
     }
 
-    pub fn finish(&self, id: &str, error: Option<&str>) {
-        self.finish_with_result(id, error.map_or(Ok(None), Err));
+    // A queued install returns to its runner before the terminal snapshot is published.
+    pub(crate) fn record_instance(&self, id: &str, instance: &Instance) {
+        let Ok(mut state) = self.scheduler.lock() else { return };
+        if let Some(task) = state.live.get_mut(id) {
+            task.result_instance = Some((instance.id.clone(), instance.game_folder.clone()));
+        }
     }
 
-    pub(crate) fn finish_with_result(&self, id: &str, result: Result<Option<&str>, &str>) {
+    pub(crate) fn finish_with_result(&self, id: &str, result: Result<&Instance, &String>) {
+        if let Ok(instance) = result {
+            self.record_instance(id, instance);
+        }
+        self.finish(id, result.err().map(String::as_str));
+    }
+
+    pub fn finish(&self, id: &str, error: Option<&str>) {
         self.mutate(true, |state| {
             let job = state.jobs.iter_mut().find(|job| job.id == id)?;
-            let signal = state.live.remove(id)?.signal;
-            job.result_instance_id = result.ok().flatten().map(str::to_owned);
-            let error = result.err();
+            let task = state.live.remove(id)?;
+            let signal = task.signal;
+            if let (None, Some((instance, folder))) = (error, task.result_instance) {
+                job.result_instance_id = Some(instance);
+                job.result_game_folder = (!folder.is_empty()).then_some(folder);
+            }
             let (status, stage, message) = match error {
                 None => ("completed", "complete", "任务完成"),
                 Some(_) if *signal.borrow() == RunSignal::Cancelled => {
@@ -2158,6 +2177,26 @@ mod tests {
         control.set_retry(&pack, None);
         control.finish(&pack, Some("kept"));
         assert!(!job(&control, &pack).retryable);
+    }
+
+    #[test]
+    fn queued_pack_result_survives_reopening_history() {
+        let journal = Journal::new(serde_json::Value::Null);
+        let control = journal.load();
+        let request = RetryRequest::ModrinthModpack {
+            project_id: "pack".into(), modpack_version_id: "v1".into(), name: None, include_optional: false,
+        };
+        let id = control.enqueue_recorded("modpack", "pack", "Pack", request).unwrap();
+        let operation = tokio::sync::Mutex::new(());
+        let pack = Instance { id: "new".into(), game_folder: "A".into(), ..Default::default() };
+        tokio::runtime::Runtime::new().unwrap().block_on(control.run_queued(&operation, &id, || async {
+            control.record_instance(&id, &pack);
+            assert!(job(&control, &id).result_instance_id.is_none());
+            Ok(())
+        })).unwrap().unwrap();
+        let row = job(&journal.load(), &id);
+        assert_eq!(row.result_instance_id.as_deref(), Some("new"));
+        assert_eq!(row.result_game_folder.as_deref(), Some("A"));
     }
 
     #[test]

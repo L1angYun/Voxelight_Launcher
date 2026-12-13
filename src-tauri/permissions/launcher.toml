@@ -95,6 +95,7 @@ commands.allow = [
   "convert_managed_instance",
   "recover_instance_conversion",
   "update_instance",
+  "choose_instance_icon",
   "read_instance_icon",
   "change_instance_loader",
   "backup_instance",

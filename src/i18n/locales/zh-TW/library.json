@@ -157,6 +157,7 @@
     "batchEnable":  "啟用",
     "batchDisable":  "停用",
     "batchDelete":  "刪除",
+    "batchCompleted":  {"removed": "已從實例移除 {{names}}。", "imported": "已匯入 {{names}}。"},
     "batchUnfinished":  "已完成 {{done}}/{{total}} 個，以下檔案未變更：{{names}}。",
     "batchDeleteConfirm":  "確定要永久刪除選取的 {{count}} 個檔案嗎？檔案將從磁碟永久移除，無法復原。",
     "batchClear":  "清除選取",
@@ -365,6 +366,7 @@
                           "unreadable":  "{{file}}：無法讀取此備份。"
                       },
     "backupInterrupted":  "上次備份還原中斷。請先復原此次操作，再選擇新的備份。",
+    "interruptedReadFailed":  "無法檢查是否有中斷的還原或整合包更新。",
     "interruptedBackup":  "「{{name}}」的備份還原中斷了。",
     "interruptedPackUpdate":  "「{{name}}」的整合包更新中斷了。",
     "interruptedMissing":  "復原之前，它不會顯示在遊戲庫中。請不要移動它的檔案。",

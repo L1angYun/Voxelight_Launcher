@@ -2,6 +2,9 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type Drag
 import { useTranslation } from "react-i18next";
 import { Check, ChevronRight, Folder, FolderPlus, PackageOpen, Upload, X } from "lucide-react";
 import { ICON } from "../../design/icons";
+import { normalizeError } from "../../lib/errors";
+import { errorText } from "../../lib/formatters";
+import { useLeaveGuardScope } from "../../app/leaveGuard";
 import { pickLauncherPath } from "../../lib/nativePaths";
 import { command, type Config, type Instance, type RemoteVersion, type ResourceProject, type ResourceSource, type VersionManifest } from "../../lib/launcher";
 import { useLauncher } from "../../app/controller/LauncherProvider";
@@ -85,6 +88,7 @@ export function CreateInstanceDialog({
   const { tier: motionTier } = useMotionTier();
   const { data, manifest: initialManifest, run, reload, refresh, selectInstance, watchSelection, busy, saveConfig } = useLauncher();
   const { notify } = useToast();
+  const { context: leaveGuard } = useLeaveGuardScope();
   const [creationMode, setMode] = useState<"version" | "import">(initialMode);
   const [droppedPackPath, setDroppedPackPath] = useState<string | null>(initialPackPath);
   const packSource = source ?? "modrinth";
@@ -333,9 +337,11 @@ export function CreateInstanceDialog({
 
   /** Installs go into the active game folder, so a different target becomes active first. */
   async function enterTargetFolder() {
-    if (!targetFolder || sameGameFolderPath(targetFolder, data.config.gameDirectory)) return;
+    if (!targetFolder || sameGameFolderPath(targetFolder, data.config.gameDirectory)) return true;
+    if (leaveGuard && !await leaveGuard.requestLeave()) return false;
     await command<Config>("set_active_game_folder", { path: targetFolder });
     await reload();
+    return true;
   }
 
   /**
@@ -349,22 +355,19 @@ export function CreateInstanceDialog({
     await onInstalled?.(versionId, instanceId);
   }
 
-  /** A suggested name was checked against the open folder only; another folder gets its own. */
-  const requestedName = () => nameEdited || !targetFolder || sameGameFolderPath(targetFolder, data.config.gameDirectory)
-    ? instanceName.trim() || undefined
-    : undefined;
+  // The backend chooses the default for the actual folder, version and loader.
+  const requestedName = nameEdited ? instanceName.trim() || undefined : undefined;
 
   async function installNow() {
     if (!isOpen || busy || !validSelection || submitting.current) return;
     submitting.current = true;
     const selectionKept = watchSelection();
-    const name = requestedName();
     try {
       await run("instance.install", async () => {
-        await enterTargetFolder();
+        if (!await enterTargetFolder()) return;
         continueInBackground(instanceName.trim() || chosenVersion);
         const instance = await command<Instance>("create_game_instance", {
-          name,
+          name: requestedName,
           gameVersion: chosenVersion,
           loader,
           loaderVersion,
@@ -381,12 +384,11 @@ export function CreateInstanceDialog({
     setError("");
     submitting.current = true;
     const selectionKept = watchSelection();
-    const name = requestedName();
     try {
       await run("instance.install", async () => {
         const path = await pickLauncherPath("optifineInstaller");
         if (!path) return;
-        await enterTargetFolder();
+        if (!await enterTargetFolder()) return;
         continueInBackground(instanceName.trim() || "OptiFine");
         const installed = await command<LoaderResult>("install_optifine_installer", {
           path,
@@ -395,7 +397,7 @@ export function CreateInstanceDialog({
         // The installer writes a shared loader profile. Promote it into the
         // standard named instance folder so it behaves like every other instance.
         const instance = await command<Instance>("create_instance_from_version", {
-          name,
+          name: requestedName,
           versionId: installed.versionId,
         });
         await finishInstall(installed.versionId, instance.id, selectionKept);
@@ -415,9 +417,9 @@ export function CreateInstanceDialog({
         const preselected = useDropped ? droppedPackPath : null;
         const path = preselected ?? (await pickLauncherPath("packRead"));
         if (!path) return;
-        if (preselected) setDroppedPackPath(null);
         if (project && packSource === "curseforge" && !/\.zip$/i.test(path)) { setError(t("discover:curseforgeZipRequired")); return; }
-        await enterTargetFolder();
+        if (!await enterTargetFolder()) return;
+        if (preselected) setDroppedPackPath(null);
         continueInBackground(instanceName.trim() || path.split(/[\\/]/).pop() || path);
         const result = await command<PackResult>("import_modpack", {
           path,
@@ -441,7 +443,7 @@ export function CreateInstanceDialog({
     submitting.current = true;
     try {
       await run("instance.modpack", async () => {
-        await enterTargetFolder();
+        if (!await enterTargetFolder()) return;
         continueInBackground(name);
         let result: PackResult;
         if (packSource === "curseforge") {
@@ -480,6 +482,7 @@ export function CreateInstanceDialog({
 
   async function addGameFolder() {
     if (addingFolder || busy) return;
+    setError("");
     setAddingFolder(true);
     try {
       const path = await pickLauncherPath("gameDirectory");
@@ -497,6 +500,9 @@ export function CreateInstanceDialog({
         await reload();
         setTargetFolder(path);
       });
+    } catch (cause) {
+      const { code, params } = normalizeError(cause);
+      setError(errorText(code, t, params));
     } finally {
       setAddingFolder(false);
     }

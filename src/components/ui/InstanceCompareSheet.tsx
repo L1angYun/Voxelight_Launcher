@@ -1,5 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Check } from "lucide-react";
+import { useDisplayGameVersion } from "../../lib/useInstanceGameVersion";
+import type { Instance } from "../../lib/launcher";
 import { Dialog } from "./Dialog";
 import "./instance-compare-sheet.css";
 
@@ -10,6 +12,7 @@ export interface CompareInstanceColumn {
   name: string;
   /** Instance glyph for the stacked column head; decorative. */
   icon?: ReactNode;
+  profile?: Pick<Instance, "id" | "versionId" | "loader">;
   values: Record<CompareFieldKey, string>;
 }
 
@@ -60,10 +63,11 @@ export function computeCompareRows(
       cells: columns.map((col) => {
         const value = col.values[field.key];
         const isBaseline = baseline?.id === col.id;
+        const comparable = field.key !== "version" || Boolean(baseValue && value.trim());
         return {
           id: col.id,
           value,
-          diff: !isBaseline && value.trim() !== baseValue,
+          diff: !isBaseline && comparable && value.trim() !== baseValue,
           isBaseline,
         };
       }),
@@ -136,7 +140,15 @@ export function InstanceCompareSheet({
     .map((id) => instances.find((item) => item.id === id))
     .filter((item): item is CompareInstanceColumn => Boolean(item));
   const resolvedBaseline = activeColumns.find((col) => col.id === baselineId)?.id ?? activeColumns[0]?.id;
-  const rows = computeCompareRows(activeColumns, resolvedBaseline, fields);
+  // Only the three visible columns need profile reads.
+  const versions = [
+    useDisplayGameVersion(activeColumns[0]?.profile),
+    useDisplayGameVersion(activeColumns[1]?.profile),
+    useDisplayGameVersion(activeColumns[2]?.profile),
+  ];
+  const rows = computeCompareRows(activeColumns.map((column, index) => column.profile
+    ? { ...column, values: { ...column.values, version: versions[index] } }
+    : column), resolvedBaseline, fields);
 
   function toggleSelection(id: string) {
     setSelectedIds((current) => {

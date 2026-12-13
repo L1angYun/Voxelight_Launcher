@@ -1794,6 +1794,7 @@ where
     }
     .await;
     let install = result.map_err(|error| after_create_error(error, Some(&instance)))?;
+    state.control.record_instance(task, &instance);
     Ok(ResourceInstanceResult { instance, install })
 }
 
@@ -2903,87 +2904,115 @@ fn delete_file_names(file_names: Vec<String>) -> Result<Vec<String>, String> {
     Ok(names)
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeleteResourceGroup {
+    resource_type: String,
+    file_names: Vec<String>,
+}
+
 #[tauri::command]
 pub async fn delete_local_resources(
     state: tauri::State<'_, Arc<LauncherState>>,
     version_id: String,
     instance_id: Option<String>,
-    resource_type: String,
-    file_names: Vec<String>,
+    groups: Vec<DeleteResourceGroup>,
 ) -> AppResult<DeleteResourcesResult> {
-    let kind = ResourceKind::parse(&resource_type)?;
-    delete_local_resources_inner(&state, version_id, instance_id, kind, file_names).await
+    delete_local_resources_inner(&state, version_id, instance_id, groups).await
 }
 
-/// Every path is validated before any file is removed, so a refused batch
-/// leaves all of its valid files in place.
+/// Validate every folder before staging the first file.
 async fn delete_local_resources_inner(
     state: &LauncherState,
     version_id: String,
     instance_id: Option<String>,
-    kind: ResourceKind,
-    file_names: Vec<String>,
+    groups: Vec<DeleteResourceGroup>,
 ) -> AppResult<DeleteResourcesResult> {
-    let file_names = delete_file_names(file_names)?;
+    if groups.is_empty() {
+        return Err("请选择要删除的资源文件".into());
+    }
+    let mut folders = HashSet::new();
+    let mut selection = Vec::new();
+    for group in groups {
+        let kind = ResourceKind::parse(&group.resource_type)?;
+        if !folders.insert(kind.folder()) {
+            return Err("请选择有效的资源文件".into());
+        }
+        selection.push((kind, delete_file_names(group.file_names)?));
+    }
     let _operation = state.operation.lock().await;
     require_resource_stopped(state, &version_id, instance_id.as_deref())?;
-    let directory = resource_directory(
-        &state.snapshot()?,
-        &version_id,
-        instance_id.as_deref(),
-        kind,
-    )?;
-    resource_transactions::require_no_pending(&directory)?;
-    reject_links(&directory)?;
-    tokio::task::spawn_blocking(move || {
-        let mut paths = Vec::with_capacity(file_names.len());
-        for file_name in &file_names {
-            let path = safe_join(&directory, file_name)?;
-            reject_links(&path)?;
-            let Some((_, metadata)) = local_resource_without_metadata(path.clone(), kind)? else {
-                return Err(format!("请选择有效的资源文件：{file_name}"));
-            };
-            if cfg!(windows) && metadata.permissions().readonly() {
-                return Err(format!("无法删除资源文件：{file_name}"));
+    let data = state.snapshot()?;
+    tokio::task::spawn_blocking(move || -> AppResult<DeleteResourcesResult> {
+        let mut paths = Vec::new();
+        let mut file_names = Vec::new();
+        for (kind, names) in selection {
+            let directory = resource_directory(&data, &version_id, instance_id.as_deref(), kind)?;
+            resource_transactions::require_no_pending(&directory)?;
+            reject_links(&directory)?;
+            for file_name in names {
+                let path = safe_join(&directory, &file_name)?;
+                reject_links(&path)?;
+                let Some((_, metadata)) = local_resource_without_metadata(path.clone(), kind)? else {
+                    return Err(expected(format!("请选择有效的资源文件：{file_name}")));
+                };
+                if cfg!(windows) && metadata.permissions().readonly() {
+                    return Err(expected(format!("无法删除资源文件：{file_name}")));
+                }
+                paths.push((path, kind));
+                file_names.push(file_name);
             }
-            paths.push(path);
         }
         if paths.len() == 1 {
-            fs::remove_file(&paths[0]).map_err(|_| format!("无法删除资源文件：{}", file_names[0]))?;
+            fs::remove_file(&paths[0].0).map_err(|_| format!("无法删除资源文件：{}", file_names[0]))?;
             return Ok(DeleteResourcesResult { deleted: file_names });
         }
+        let directory = paths[0].0.parent().ok_or("资源目录无效")?;
         let stage = directory.join(format!(".launcher-delete-{}", uuid::Uuid::new_v4()));
         fs::create_dir(&stage).map_err(|e| format!("无法创建独立暂存目录：{e}"))?;
+        // Two folders can have a file with the same name.
+        let cleanup = || {
+            for folder in &folders {
+                let _ = fs::remove_dir(stage.join(folder));
+            }
+            let _ = fs::remove_dir(&stage);
+        };
+        for folder in &folders {
+            if let Err(error) = fs::create_dir(stage.join(folder)) {
+                cleanup();
+                return Err(expected(format!("无法创建独立暂存目录：{error}")));
+            }
+        }
+        let staged = |index: usize| stage.join(paths[index].1.folder()).join(&file_names[index]);
         let move_file = |from: &Path, to: &Path| {
             crate::storage::retry_transient_io(|| crate::instances::publish_archive_file(from, to))
         };
         // Rollback must never overwrite a file that appeared at the original path.
         for (index, name) in file_names.iter().enumerate() {
-            if move_file(&paths[index], &stage.join(name)).is_err() {
-                let mut restored = true;
+            if move_file(&paths[index].0, &staged(index)).is_err() {
+                let mut removed = Vec::new();
                 for i in (0..index).rev() {
-                    if move_file(&stage.join(&file_names[i]), &paths[i]).is_err() {
-                        restored = false;
+                    if move_file(&staged(i), &paths[i].0).is_err() {
+                        removed.push(format!("{}:{}", paths[i].1.project_type(), file_names[i]));
                     }
                 }
-                if !restored {
-                    return Err(format!("{}{}", crate::errors::RESOURCE_DELETE_INCOMPLETE_PREFIX, stage.display()));
+                if !removed.is_empty() {
+                    let detail = format!("{}{}", crate::errors::RESOURCE_DELETE_INCOMPLETE_PREFIX, stage.display());
+                    return Err(expected(detail).with_param("removed", removed));
                 }
-                let _ = fs::remove_dir(&stage);
-                return Err(format!("无法删除资源文件：{name}"));
+                cleanup();
+                return Err(expected(format!("无法删除资源文件：{name}")));
             }
         }
-        // The whole batch is now out of the live set. Cleanup can no
-        // longer turn a committed deletion into a partial failure.
-        for name in &file_names {
-            let _ = crate::storage::retry_transient_io(|| fs::remove_file(stage.join(name)));
+        // Cleanup cannot turn an already committed deletion into a partial failure.
+        for index in 0..file_names.len() {
+            let _ = crate::storage::retry_transient_io(|| fs::remove_file(staged(index)));
         }
-        let _ = fs::remove_dir(&stage);
+        cleanup();
         Ok(DeleteResourcesResult { deleted: file_names })
     })
     .await
     .map_err(|_| expected("资源删除任务意外中止"))?
-    .map_err(expected)
 }
 
 #[cfg(test)]
@@ -3164,8 +3193,7 @@ mod tests {
                 &fixture.state,
                 fixture.instance.version_id.clone(),
                 Some(fixture.instance.id.clone()),
-                kind,
-                file_names,
+                vec![DeleteResourceGroup { resource_type: kind.project_type().into(), file_names }],
             ))
     }
 
@@ -3229,6 +3257,35 @@ mod tests {
         });
         fs::write(folder.join("journal.json"), journal.to_string()).unwrap();
         id
+    }
+
+    #[test]
+    fn mixed_delete_checks_every_folder_before_committing() {
+        let (fixture, mods) = u2_delete_fixture(ResourceKind::Mod);
+        fs::write(mods.join("keep.jar"), b"first").unwrap();
+        let packs = fixture.game.join("resourcepacks");
+        fs::create_dir_all(&packs).unwrap();
+        let shaders = fixture.game.join("shaderpacks");
+        fs::create_dir_all(&shaders).unwrap();
+        fs::write(shaders.join("other.zip"), b"shader").unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let delete = || runtime.block_on(delete_local_resources_inner(
+            &fixture.state,
+            fixture.instance.version_id.clone(),
+            Some(fixture.instance.id.clone()),
+            vec![
+                DeleteResourceGroup { resource_type: "mod".into(), file_names: vec!["keep.jar".into()] },
+                DeleteResourceGroup { resource_type: "shader".into(), file_names: vec!["other.zip".into()] },
+                DeleteResourceGroup { resource_type: "resourcepack".into(), file_names: vec!["other.zip".into()] },
+            ],
+        ));
+        assert!(delete().is_err());
+        assert!(mods.join("keep.jar").exists(), "the first group was already deleted");
+        fs::write(packs.join("other.zip"), b"second").unwrap();
+        delete().unwrap();
+        assert!(!mods.join("keep.jar").exists());
+        assert!(!packs.join("other.zip").exists());
+        assert!(!shaders.join("other.zip").exists());
     }
 
     #[test]
@@ -3631,6 +3688,25 @@ mod tests {
         assert_eq!(jobs.len(), 1);
         assert_eq!(jobs[0].status, "cancelled");
         assert_eq!(jobs[0].kind, "resource");
+        drop(state);
+        cleanup_fixture(root);
+    }
+
+    #[test]
+    fn resource_creation_records_the_instance_in_history() {
+        let (root, state) = resource_fixture();
+        let task = state.control.begin("resource", "project", "Install").unwrap();
+        let result = tauri::async_runtime::block_on(create_resource_instance_then_install(
+            &state, &task, "Example".into(), "fabric-test".into(), None,
+            |_| async { Ok(ResourceInstall {
+                name: "Example".into(), file_name: "file.jar".into(), path: "mods/file.jar".into(),
+                warning: None, update_id: None, dependency_count: 0, changed_count: 1, already_installed: false,
+            }) },
+        )).unwrap();
+        finish_resource_task(&state, &task, None);
+        let job = &state.control.list()[0];
+        assert_eq!(job.result_instance_id.as_ref(), Some(&result.instance.id));
+        assert_eq!(job.result_game_folder.as_ref(), Some(&result.instance.game_folder));
         drop(state);
         cleanup_fixture(root);
     }

@@ -644,11 +644,16 @@ describe("download task center", () => {
     expect(container.querySelectorAll('[data-task-id="failed"]')).toHaveLength(1);
   });
 
-  it("says why a task failed, where it needs attention and in the history", async () => {
-    currentTasks = [task({ id: "failed", status: "failed", stage: "failed", error: "SHA-1 mismatch for sodium.jar" })];
+  it.each([
+    ["SHA-1 mismatch for sodium.jar", "SHA-1 mismatch for sodium.jar"],
+    ["读写失败", "The task did not complete"],
+  ])("says why a task failed, in a text the reader can read (%s)", async (error, shown) => {
+    currentTasks = [task({ id: "failed", status: "failed", stage: "failed", error })];
     await render();
-    expect(container.querySelector(".vx-downloads-attention__cause")?.textContent).toBe("SHA-1 mismatch for sodium.jar");
-    expect(article("failed").querySelector(".vx-task-row__failure")?.textContent).toBe("SHA-1 mismatch for sodium.jar");
+    const history = article("failed").querySelector(".vx-task-row__failure")!;
+    expect(container.querySelector(".vx-downloads-attention__cause")?.textContent).toContain(shown);
+    expect(history.textContent).toContain(shown);
+    expect(history.getAttribute("title")).toBe(error);
   });
 
   it("reveals the matching history row from Details even through a filter", async () => {

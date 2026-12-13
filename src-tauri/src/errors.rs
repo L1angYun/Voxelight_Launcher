@@ -177,6 +177,8 @@ pub fn expected(detail: impl Into<String>) -> AppError {
     if matches!(
         detail.as_str(),
         crate::modpacks::UNSUPPORTED_MMC_FORMAT
+            | crate::modpacks::MISSING_GAME_VERSION
+            | crate::modpacks::CONFLICTING_LOADERS
             | GAME_FOLDER_NOT_FOUND
             | GAME_FOLDER_UNSUPPORTED
             | GAME_FOLDER_NESTED
@@ -419,6 +421,7 @@ pub fn expected(detail: impl Into<String>) -> AppError {
             .with_detail(detail);
     }
     for (suffix, code) in [
+        (crate::content::RESOURCE_EXISTS_SUFFIX, "resource.alreadyExists"),
         (crate::content::RESOURCE_NOT_ZIP_SUFFIX, "resource.fileInvalid"),
         (crate::content::RESOURCE_TYPE_UNKNOWN_SUFFIX, "resource.typeUnknown"),
     ] {

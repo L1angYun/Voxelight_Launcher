@@ -909,7 +909,7 @@ pub(crate) fn dependencies(
 ) -> Result<(String, Option<(String, String)>), String> {
     let minecraft = values
         .get("minecraft")
-        .ok_or("整合包没有声明 Minecraft 版本")?
+        .ok_or(MISSING_GAME_VERSION)?
         .clone();
     validate_id(&minecraft)?;
     let mut loader = None;
@@ -925,7 +925,7 @@ pub(crate) fn dependencies(
             _ => return Err(format!("整合包要求尚不支持的依赖 {key}")),
         };
         if loader.is_some() {
-            return Err("同一整合包声明了多个不兼容的加载器".into());
+            return Err(CONFLICTING_LOADERS.into());
         }
         validate_id(value)?;
         loader = Some((kind.into(), value.clone()));
@@ -1713,6 +1713,8 @@ fn fallback_pack_name(archive: &Path, prefix: &str) -> String {
         .to_owned()
 }
 
+pub(crate) const MISSING_GAME_VERSION: &str = "modpack.missingGameVersion";
+pub(crate) const CONFLICTING_LOADERS: &str = "modpack.conflictingLoaders";
 pub(crate) const UNSUPPORTED_MMC_FORMAT: &str = "modpack.unsupportedMmcFormat";
 
 pub(crate) fn multimc_dependencies(pack: &MultiMcPack) -> Result<(BTreeMap<String, String>, Vec<String>), String> {
@@ -2548,9 +2550,7 @@ pub async fn import_modpack(
         None,
     )
     .await;
-    state
-        .control
-        .finish(&task, result.as_ref().err().map(String::as_str));
+    state.control.finish_with_result(&task, result.as_ref().map(|pack| &pack.instance));
     result.map_err(crate::errors::expected)
 }
 #[tauri::command]
@@ -2575,9 +2575,7 @@ pub async fn install_modrinth_modpack(
     let task = state.control.begin_recorded("modpack", &project_id, "安装 Modrinth 整合包", display, retry)?;
     let result = install_modrinth_modpack_body(&app, &state, &project_id, &modpack_version_id, name, include_optional.unwrap_or(false)).await;
     forget_retry_when_kept(&state, &task, &result);
-    state
-        .control
-        .finish(&task, result.as_ref().err().map(String::as_str));
+    state.control.finish_with_result(&task, result.as_ref().map(|pack| &pack.instance));
     result.map_err(crate::errors::expected)
 }
 
@@ -2605,9 +2603,7 @@ pub async fn install_curseforge_modpack(
     let task = state.control.begin_recorded("modpack", &project_id, "安装 CurseForge 整合包", display, retry)?;
     let result = install_curseforge_modpack_body(&app, &state, &project_id, file_id, name, include_optional.unwrap_or(false)).await;
     forget_retry_when_kept(&state, &task, &result);
-    state
-        .control
-        .finish(&task, result.as_ref().err().map(String::as_str));
+    state.control.finish_with_result(&task, result.as_ref().map(|pack| &pack.instance));
     result.map_err(crate::errors::expected)
 }
 
@@ -2628,7 +2624,7 @@ pub(crate) async fn run_queued_curseforge_modpack(
         .run_queued(&state.operation, &task, || async {
             let result = install_curseforge_modpack_body(&app, &state, &project_id, file_id, name, include_optional).await;
             forget_retry_when_kept(&state, &task, &result);
-            result
+            result.inspect(|pack| state.control.record_instance(&task, &pack.instance))
         })
         .await;
     if let Some(Err(error)) = result {
@@ -2652,7 +2648,7 @@ pub(crate) async fn run_queued_modpack(
         .run_queued(&state.operation, &task, || async {
             let result = install_modrinth_modpack_body(&app, &state, &project_id, &modpack_version_id, name, include_optional).await;
             forget_retry_when_kept(&state, &task, &result);
-            result
+            result.inspect(|pack| state.control.record_instance(&task, &pack.instance))
         })
         .await;
     if let Some(Err(error)) = result {
@@ -4407,7 +4403,7 @@ mod tests {
         // retry reaches the log as a failed loader retry does.
         let forget = "forget_retry_when_kept(&state, &task, &result);";
         assert!(online.find("install_modrinth_modpack_body(").unwrap() < online.find(forget).unwrap());
-        assert!(online.find(forget).unwrap() < online.find(".finish(&task,").unwrap());
+        assert!(online.find(forget).unwrap() < online.find(".finish_with_result(&task,").unwrap());
         assert!(queued.find("install_modrinth_modpack_body(").unwrap() < queued.find(forget).unwrap());
         let logged = queued.find("if let Some(Err(error)) = result {").unwrap();
         assert!(queued[logged..].contains("crate::minecraft::log(&app, &state, \"error\", error);"));
@@ -5648,7 +5644,7 @@ mod tests {
         assert!(command.find("begin_recorded(").unwrap() < body_call);
         let forget = "forget_retry_when_kept(&state, &task, &result);";
         assert!(body_call < command.find(forget).unwrap());
-        assert!(command.find(forget).unwrap() < command.find(".finish(&task,").unwrap());
+        assert!(command.find(forget).unwrap() < command.find(".finish_with_result(&task,").unwrap());
         assert!(command.trim_end().ends_with("result.map_err(crate::errors::expected)"));
         let queued = body("pub(crate) async fn run_queued_curseforge_modpack(");
         let run = queued.find(".run_queued(&state.operation, &task,").unwrap();

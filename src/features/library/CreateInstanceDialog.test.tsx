@@ -6,6 +6,7 @@ import { I18nextProvider } from "react-i18next";
 import { createLauncherI18n } from "../../i18n";
 import { command, defaults, type Bootstrap, type Instance, type VersionManifest } from "../../lib/launcher";
 import type { LauncherContextValue } from "../../app/controller/types";
+import { LeaveGuardProvider, useLeaveGuard } from "../../app/leaveGuard";
 import { CreateInstanceDialog } from "./CreateInstanceDialog";
 
 vi.mock("../../lib/launcher", async (importOriginal) => ({
@@ -119,6 +120,7 @@ beforeEach(() => {
     if (name === "list_versions") return launcher.manifest ?? manifest;
     if (name === "list_loader_versions") return [{ id: "0.16.9", stable: true, recommended: true }];
     if (name === "suggest_instance_name") return args?.gameVersion as string;
+    if (name === "import_modpack") return { instance };
     if (name === "create_game_instance") return { ...instance, versionId: args?.gameVersion as string };
     return null;
   });
@@ -368,6 +370,66 @@ describe("create instance beta.5 layout", () => {
     expect(folder.textContent).toContain("Main");
     expect(folder.textContent).toContain("Current");
     expect(container.querySelector(".vx-create-folder-pick button + button, .vx-create-folder-pick > button")).not.toBeNull();
+  });
+
+  it.each(["version", "import"] as const)("checks unsaved edits before switching folders for %s", async (mode) => {
+    function DirtyEditor() {
+      useLeaveGuard(true, { save: () => false, discard: vi.fn() });
+      return null;
+    }
+    const config = { ...launcher.data.config, gameDirectory: "C:\\Main", gameFolders: [
+      { path: "C:\\Main", label: "Main", active: true }, { path: "C:\\Second", label: "Second", active: false },
+    ] };
+    launcher = { ...launcher, data: { ...launcher.data, config } };
+    const translator = createLauncherI18n("en-US", "en-US");
+    await translator.initPromise;
+    await act(async () => root.render(<I18nextProvider i18n={translator}>
+      <LeaveGuardProvider>
+        <DirtyEditor />
+        <CreateInstanceDialog open onOpenChange={onOpenChange} initialPackPath={mode === "import" ? "pack.mrpack" : null} />
+      </LeaveGuardProvider>
+    </I18nextProvider>));
+    const folder = container.querySelector<HTMLButtonElement>('[id$="-create-folder"]')!;
+    vi.spyOn(folder, "getBoundingClientRect").mockReturnValue(new DOMRect(400, 160, 240, 38));
+    await act(async () => folder.click());
+    const second = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(option => option.textContent?.includes("Second"))!;
+    await act(async () => second.click());
+    await act(async () => primary(mode).click());
+    expect(commandMock.mock.calls.some(([name]) => name === "set_active_game_folder")).toBe(false);
+    await act(async () => button("Save").click());
+    await act(async () => button("Stay").click());
+    expect(commandMock.mock.calls.some(([name]) => name === "set_active_game_folder")).toBe(false);
+    expect(onOpenChange).not.toHaveBeenCalled();
+    const action = mode === "import" ? "import_modpack" : "create_game_instance";
+    expect(commandMock.mock.calls.some(([name]) => name === action)).toBe(false);
+    await act(async () => primary(mode).click());
+    await act(async () => button("Discard").click());
+    expect(commandMock).toHaveBeenCalledWith("set_active_game_folder", { path: "C:\\Second" });
+    expect(commandMock).toHaveBeenCalledWith(action, expect.objectContaining(mode === "import"
+      ? { path: "pack.mrpack" } : { gameVersion: "1.21.4" }));
+  });
+
+  it("does not submit the previous suggestion while a new one is pending", async () => {
+    await open();
+    const name = container.querySelector<HTMLInputElement>('[id$="-create-instance-name"]')!;
+    expect(name.value).toBe("1.21.4");
+    commandMock.mockImplementationOnce(() => new Promise(() => {}));
+    await press("End");
+    await act(async () => {
+      name.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true, cancelable: true }));
+    });
+    expect(commandMock).toHaveBeenCalledWith("create_game_instance", expect.objectContaining({ gameVersion: "1.20.1", name: undefined }));
+  });
+
+  it("shows a failed game folder picker in the dialog and accepts cancellation", async () => {
+    await open();
+    const add = container.querySelector<HTMLButtonElement>(".vx-create-folder-row button")!;
+    commandMock.mockRejectedValueOnce({ code: "storage.pathAuthorizationRequired" });
+    await act(async () => add.click());
+    expect(container.querySelector("dialog[open]")?.textContent).toContain("Choose or approve this exact path");
+    await act(async () => add.click());
+    expect(container.querySelector("dialog[open]")?.textContent).not.toContain("Choose or approve this exact path");
+    expect(launcher.saveConfig).not.toHaveBeenCalled();
   });
 
   it("sends no suggested name to a folder it was not checked against", async () => {

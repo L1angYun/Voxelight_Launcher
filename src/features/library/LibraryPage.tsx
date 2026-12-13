@@ -76,7 +76,6 @@ import { InterruptedInstances } from "./InterruptedInstances";
 import { formatPlaytime, loaderText } from "./utils";
 import {
   LIBRARY_BATCH,
-  baseGameVersion,
   folderNameFromPath,
   requestServerFolderImport,
   useLibraryInstances,
@@ -835,11 +834,11 @@ export function LibraryPage({
     return saved;
   }
 
-  async function imported(result: LauncherImportResult, dismissed: boolean) {
+  async function imported(result: LauncherImportResult, isCurrent: () => boolean) {
     await refresh();
-    if (!dismissed) selectInstance(result.instance.id);
+    if (!isCurrent()) return;
+    selectInstance(result.instance.id);
     play({ id: `instance-imported-${result.instance.id}`, kind: "instance-installed", targetId: result.instance.id });
-    if (dismissed) return;
     if (result.warnings.length === 0) {
       setLauncherOpen(false);
       openDetail(result.instance.id);
@@ -933,8 +932,9 @@ export function LibraryPage({
         id: instance.id,
         name: instance.name,
         icon: <InstanceIcon instance={instance} />,
+        profile: instance,
         values: {
-          version: baseGameVersion(instance),
+          version: "",
           loader: loaderText(instance, t),
           playtime: formatPlaytime(instance.totalPlayTime, t),
           lastPlayed: instance.lastPlayed
@@ -1119,6 +1119,7 @@ export function LibraryPage({
         running={model.runningIds.has(selectedInstance.id)}
         tabRequest={tabRequest}
         onBack={leaveFullPage}
+        onDeleted={closeDetail}
         onChanged={reload}
         onLaunch={() => void launchInstance(selectedInstance)}
         onBrowseContent={onBrowseContent ? () => onBrowseContent(selectedInstance.id) : undefined}
@@ -1277,7 +1278,7 @@ export function LibraryPage({
             {model.folderError}
           </Notice>
         ) : null}
-        <InterruptedInstances instances={data.instances} onRecovered={reload} />
+        <InterruptedInstances instances={data.instances} onRecovered={refresh} />
         <Workspace className="vx-library-workspace">
           <LibraryRail
             folders={model.folders}

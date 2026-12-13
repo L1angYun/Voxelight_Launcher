@@ -35,7 +35,7 @@ export function ModpackUpdate({
   instance: Instance;
   onChanged: () => Promise<void>;
   onBackupsChanged: () => Promise<void>;
-  onRecoveryFault: (error: unknown) => void;
+  onRecoveryFault?: (instanceId: string, message: string) => void;
 }) {
   const { t, i18n } = useTranslation();
   const confirm = useConfirm();
@@ -146,13 +146,16 @@ export function ModpackUpdate({
       } catch (fault) {
         const failure = normalizeError(fault);
         if (failure.code === "modpack.planChanged") {
+          // The backup can be written before the final plan check.
+          await onBackupsChanged();
           await loadPlan(approved.to.versionId, approved.includeOptional, true);
         } else {
-          setError(updateFailureText(failure));
+          const message = updateFailureText(failure);
+          setError(message);
           // The recovery action is part of the backup list, so read it before its dialog opens.
           await onBackupsChanged();
           if (failure.code === "backup.restoreRecoveryRequired" || failure.code === "backup.restoreRolledBack") {
-            onRecoveryFault(fault);
+            onRecoveryFault?.(instance.id, message);
           }
         }
       } finally {
