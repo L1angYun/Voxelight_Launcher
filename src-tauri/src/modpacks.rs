@@ -932,6 +932,16 @@ pub(crate) fn dependencies(
     }
     Ok((minecraft, loader))
 }
+
+// An installed pack's lock can still name an unsupported build.
+fn check_incoming_dependencies(values: &BTreeMap<String, String>) -> Result<(), String> {
+    let (game, loader) = dependencies(values)?;
+    if let Some((kind, version)) = loader {
+        crate::loaders::refuse_unsupported_build(&kind, &game, &version)?;
+    }
+    Ok(())
+}
+
 /// A test's stand-in for the Minecraft and loader install of an import, run
 /// when the import has no window (never in a release build).
 #[cfg(test)]
@@ -992,7 +1002,7 @@ fn pack_selection(index: &PackIndex, optional: bool) -> Result<(Vec<&PackFile>, 
     if index.format_version != 1 || index.game != "minecraft" {
         return Err("不支持此 Modrinth 整合包格式或游戏".into());
     }
-    dependencies(&index.dependencies)?;
+    check_incoming_dependencies(&index.dependencies)?;
     if index.files.len() > 20_000 {
         return Err("整合包文件数量超过限制".into());
     }
@@ -1233,7 +1243,7 @@ fn curse_dependencies(minecraft: &CurseMinecraft) -> Result<BTreeMap<String, Str
         };
         deps.insert(key.into(), version.into());
     }
-    dependencies(&deps)?;
+    check_incoming_dependencies(&deps)?;
     Ok(deps)
 }
 
@@ -1341,8 +1351,8 @@ async fn curse_into(
         safe_join(stage, prefix)?;
     }
     let name = pack_display_name(&manifest.name);
-    let session = crate::curseforge::CfSession::new(state, key.as_deref())?;
     let deps = curse_dependencies(&manifest.minecraft)?;
+    let session = crate::curseforge::CfSession::new(state, key.as_deref())?;
     let skipped = manifest
         .files
         .iter()
@@ -1754,6 +1764,7 @@ async fn multimc_into(
 ) -> Result<StagedPack, String> {
     let pack: MultiMcPack = zip_json(archive, &format!("{prefix}mmc-pack.json"))?;
     let (deps, warnings) = multimc_dependencies(&pack)?;
+    check_incoming_dependencies(&deps)?;
     let name = multimc_instance_cfg_name(archive, prefix)
         .unwrap_or_else(|| fallback_pack_name(archive, prefix));
     let name = pack_display_name(&name);
@@ -1820,7 +1831,7 @@ fn mcbbs_dependencies(manifest: &McbbsManifest) -> Result<(BTreeMap<String, Stri
             }
         }
     }
-    dependencies(&deps)?;
+    check_incoming_dependencies(&deps)?;
     Ok((deps, warnings))
 }
 
@@ -4570,6 +4581,48 @@ mod tests {
         );
         cleanup(&root);
     }
+    #[test]
+    fn incoming_packs_refuse_unsupported_forge_before_processing_members() {
+        let root = instances::StagingDirectory::create(test_root()).unwrap();
+        let state = import_fixture(root.path());
+        c12_save_key(&state);
+        let api = RangeServer::new(vec![c12_json(json!({"data": []})); 2]);
+        let _endpoints = c12_endpoints(&state, &api);
+        let archive = root.path().join("pack.zip");
+        let stage = root.path().join("stage");
+        fs::create_dir(&stage).unwrap();
+        let index = json!({
+            "formatVersion":1, "game":"minecraft", "versionId":"1", "name":"Pack",
+            "dependencies":{"minecraft":"1.7.10", "forge":"10.13.0.1150"},
+            "files":[{"path":"mods/required.jar", "hashes":{}, "downloads":[], "fileSize":1}]
+        });
+        let manifest = json!({
+            "manifestType":"minecraftModpack", "manifestVersion":1, "name":"Pack",
+            "minecraft":{"version":"1.7.10", "modLoaders":[{"id":"forge-10.13.0.1150"}]},
+            "addons":[{"id":"game","version":"1.7.10"}, {"id":"forge","version":"10.13.0.1150"}],
+            "files":[{"projectID":1, "fileID":2}]
+        });
+        let mmc = json!({"formatVersion":1, "components":[
+            {"uid":"net.minecraft","version":"1.7.10"}, {"uid":"net.minecraftforge","version":"10.13.0.1150"}
+        ]});
+        write_zip_entries(&archive, &[
+            ("modrinth.index.json", index.to_string().as_bytes()),
+            ("manifest.json", manifest.to_string().as_bytes()),
+            ("mcbbs.packmeta", manifest.to_string().as_bytes()),
+            ("mmc-pack.json", mmc.to_string().as_bytes()),
+            (".minecraft/mods/required.jar", b"mod"),
+        ]);
+        let errors = [
+            block_on(mrpack_into(&state, &archive, &stage, false)).err(),
+            block_on(curse_into(&state, &archive, &stage, None, false)).err(),
+            block_on(mcbbs_into(&state, &archive, &stage, "mcbbs.packmeta", None, false)).err(),
+            block_on(multimc_into(&state, &archive, &stage, "")).err(),
+        ];
+        assert_eq!(errors.each_ref().map(Option::as_deref), [Some(crate::loaders::LOADER_BUILD_UNSUPPORTED); 4]);
+        assert_eq!(api.count(), 0);
+        assert!(fs::read_dir(stage).unwrap().next().is_none());
+    }
+
     #[test]
     fn unsupported_and_multiple_loaders_never_silently_fall_back_to_vanilla() {
         assert!(dependencies(&BTreeMap::from([

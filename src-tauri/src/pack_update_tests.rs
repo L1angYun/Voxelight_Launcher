@@ -822,6 +822,27 @@ fn c10_optional_files_a_plan_would_remove_are_named() {
 }
 
 #[test]
+fn unsupported_forge_is_readable_in_a_lock_but_refused_in_an_update() {
+    let fixture = Fixture::new();
+    let deps = json!({"minecraft":"1.7.10", "forge":"10.13.0.1150"});
+    let mut old = lock(&[], &[]);
+    old["dependencies"] = deps.clone();
+    assert!(matches!(parse_lock(old.to_string().as_bytes()), Management::Managed(_)));
+
+    fixture.write(LOCK, lock(&[], &[]).to_string().as_bytes());
+    let archive = mrpack_from("2.0", vec![index_file("mods/required.jar", b"mod")], &[], deps);
+    fixture.cache(&archive);
+    let api = RangeServer::new(vec![
+        version_reply("newver", "2.0", "2026-02-01T00:00:00Z", &archive),
+        version_reply("oldver", "1.0", "2026-01-01T00:00:00Z", &archive),
+    ]);
+    let _api = Api::at(&api);
+    let error = runtime().block_on(prepare(&fixture.state, "test", "newver", None)).err();
+    assert_eq!(error.as_deref(), Some(crate::loaders::LOADER_BUILD_UNSUPPORTED));
+    assert_eq!(api.count(), 2);
+}
+
+#[test]
 fn c10_a_version_with_a_file_no_lock_can_hold_is_not_planned() {
     let fixture = Fixture::new();
     fixture.write("config/empty.txt", b"");

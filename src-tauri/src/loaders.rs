@@ -635,6 +635,7 @@ fn compatible_loader_profile(existing: &Value, profile: &Value) -> bool {
         if let Some(entry) = embedded {
             let Some(hash) = entry["downloads"]["artifact"]["sha1"].as_str() else { return false };
             return libraries.iter().any(|library| library["name"] == coordinate
+                && library["downloads"]["artifact"]["size"] == entry["downloads"]["artifact"]["size"]
                 && library["downloads"]["artifact"]["sha1"].as_str().is_some_and(|sha1| sha1.eq_ignore_ascii_case(hash)));
         }
     }
@@ -1070,9 +1071,7 @@ async fn commit_staged_libraries(
         }
     }
 
-    // What the installer's own post-processing made, such as Forge's remapped
-    // and patched client, has no declared digest, and the game does not start
-    // without it. It is published as it was staged, with that digest.
+    // Generated files without library metadata must be published as staged.
     let declared: HashSet<PathBuf> = files.iter().map(|file| file.path.clone()).collect();
     for (path, size) in staged {
         if declared.contains(&path) {
@@ -1130,6 +1129,7 @@ async fn commit_staged_libraries(
             };
             published.0.push((destination.clone(), backup));
             part.publish(&destination).map_err(|e| e.to_string())?;
+            crate::modpacks::pack_update::at(root, "library");
         }
         state.control.checkpoint().await?;
         write_profile(state, root, profile)
@@ -1425,13 +1425,21 @@ fn library_has_download(library: &Value) -> bool {
         && library["url"].as_str().is_none_or(|base| !base.is_empty())
 }
 
+fn processor_value<'a>(installer: &'a Value, value: &'a str) -> Option<&'a str> {
+    match value.strip_prefix('{').and_then(|s| s.strip_suffix('}')) {
+        Some(key) => installer["data"][key]["client"].as_str(),
+        None => Some(value),
+    }
+}
+
 fn verify_installer_outputs(stage: &Path, installer: &Value, profile: &Value, expected: &Value) -> Result<(), String> {
     let libraries = safe_join(stage, "libraries")?;
-    let require = |path: PathBuf| {
+    let incomplete = crate::errors::LOADER_INSTALLER_INCOMPLETE;
+    let require = |path: &Path| {
         if fs::metadata(path).is_ok_and(|file| file.is_file() && file.len() > 0) {
             Ok(())
         } else {
-            Err(crate::errors::LOADER_INSTALLER_INCOMPLETE.to_owned())
+            Err(incomplete.to_owned())
         }
     };
     // Preparation can fetch ordinary and native libraries independently.
@@ -1444,13 +1452,13 @@ fn verify_installer_outputs(stage: &Path, installer: &Value, profile: &Value, ex
             if !minecraft::native_only(library) {
                 let path = installer_library_path(&libraries, library)?;
                 if !library_has_download(library) {
-                    require(path)?;
+                    require(&path)?;
                 }
             }
             if let Some(native) = minecraft::native_classifier(library)? {
                 if native["url"].as_str().is_none_or(str::is_empty) {
-                    let path = native["path"].as_str().ok_or(crate::errors::LOADER_INSTALLER_INCOMPLETE)?;
-                    require(safe_join(&libraries, path)?)?;
+                    let path = native["path"].as_str().ok_or(incomplete)?;
+                    require(&safe_join(&libraries, path)?)?;
                 }
                 minecraft::download_from(native, &libraries, None)?;
             }
@@ -1462,15 +1470,13 @@ fn verify_installer_outputs(stage: &Path, installer: &Value, profile: &Value, ex
             continue;
         }
         // Processors without an outputs hash map still name destinations in their arguments.
-        let declared = processor["outputs"].as_object().into_iter().flat_map(|map| map.keys().map(String::as_str));
+        let declared = processor["outputs"].as_object().into_iter().flatten()
+            .map(|(output, hash)| (output.as_str(), hash.as_str()));
         let arguments = processor["args"].as_array().into_iter().flat_map(|args| args.windows(2))
             .filter(|pair| matches!(pair[0].as_str(), Some("--output" | "--slim" | "--extra")))
-            .filter_map(|pair| pair[1].as_str());
-        for output in declared.chain(arguments) {
-            let value = match output.strip_prefix('{').and_then(|s| s.strip_suffix('}')) {
-                Some(key) => installer["data"][key]["client"].as_str().ok_or(crate::errors::LOADER_INSTALLER_INCOMPLETE)?,
-                None => output,
-            };
+            .filter_map(|pair| pair[1].as_str().map(|output| (output, None)));
+        for (output, hash) in declared.chain(arguments) {
+            let value = processor_value(installer, output).ok_or(incomplete)?;
             let value = value.replace("{SIDE}", "client").replace('\\', "/");
             let path = if let Some(name) = value.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
                 safe_join(&libraries, &minecraft::maven_path(name)?)?
@@ -1479,7 +1485,13 @@ fn verify_installer_outputs(stage: &Path, installer: &Value, profile: &Value, ex
             } else {
                 safe_join(stage, value.strip_prefix("{ROOT}/").unwrap_or(&value))?
             };
-            require(path)?;
+            require(&path)?;
+            if let Some(hash) = hash.and_then(|value| processor_value(installer, value)) {
+                let hash = hash.trim_matches(['\'', '"']);
+                if minecraft::valid_sha1(hash) && !sha1_file(&path).map_err(|_| incomplete)?.eq_ignore_ascii_case(hash) {
+                    return Err(incomplete.into());
+                }
+            }
         }
     }
     Ok(())
@@ -1984,7 +1996,8 @@ async fn resolve_loader_install(
     validate_id(game_version)?;
     refuse_online_optifine(loader)?;
     refuse_unsupported_build(loader, game_version, loader_version)?;
-    if matches!(loader, "forge" | "neoforge") {
+    // Older Forge installers can be unpacked without Java.
+    if loader == "neoforge" || (loader == "forge" && version_numbers(game_version) >= vec![1, 13]) {
         crate::network::Settings::from_config(&state.snapshot()?.config)
             .and_then(|proxy| proxy.installer_args())
             .map_err(|error| error.code().to_owned())?;
@@ -3044,6 +3057,25 @@ mod tests {
     }
 
     #[test]
+    fn official_installer_checks_processor_output_sha1() {
+        let stage = installer_stage();
+        let file = stage.path().join("patched.jar");
+        let digest = format!("'{:X}'", Sha1::digest(b"generated"));
+        let profile = json!({"libraries":[]});
+        for hash in [digest.as_str(), "{PATCHED_SHA}"] {
+            let installer = json!({
+                "data":{"PATCHED_SHA":{"client":digest,"server":"ignored"}},
+                "processors":[{"outputs":{"{ROOT}/patched.jar":hash}}]
+            });
+            let check = || verify_installer_outputs(stage.path(), &installer, &profile, &profile);
+            fs::write(&file, b"generated").unwrap();
+            assert_eq!(check(), Ok(()));
+            fs::write(&file, b"corrupted").unwrap();
+            assert_eq!(check(), Err("loader.installerIncomplete".into()), "{hash}");
+        }
+    }
+
+    #[test]
     fn official_installer_zero_exit_requires_complete_client_outputs() {
         tokio::runtime::Runtime::new().unwrap().block_on(async {
             let root = test_root("official-installer");
@@ -3052,7 +3084,10 @@ mod tests {
             let libraries = stage.join("libraries");
             let patched = minecraft::maven_path("net.minecraftforge:forge:1.20.1-47:client").unwrap();
             let installer = json!({
-                "data":{"PATCHED":{"client":"[net.minecraftforge:forge:1.20.1-47:client]"}},
+                "data":{
+                    "PATCHED":{"client":"[net.minecraftforge:forge:1.20.1-47:client]"},
+                    "PATCHED_SHA":{"client":format!("'{:x}'", Sha1::digest(b"generated"))}
+                },
                 "processors":[
                     {"sides":["client"],"outputs":{"{PATCHED}":"{PATCHED_SHA}"}},
                     {"args":["--output","[group:extra:1]"]},
@@ -3459,50 +3494,73 @@ mod tests {
     }
 
     #[test]
-    fn old_installer_repairs_a_damaged_loader_checksum() {
-        let root = test_root("old-installer-checksum");
-        let game = root.join("game");
-        let (stage, profile) = staged_old_installer(&root);
-        let id = profile["id"].as_str().unwrap();
-        let live = game.join(format!("versions/{id}/{id}.json"));
-        let mut damaged = profile.clone();
-        damaged["libraries"][0]["downloads"]["artifact"]["sha1"] = json!("0".repeat(40));
-        fs::create_dir_all(live.parent().unwrap()).unwrap();
-        fs::write(&live, serde_json::to_vec(&damaged).unwrap()).unwrap();
-        let (client, connections) = counting_client();
-        let state = loader_state(&root, client);
-        tokio::runtime::Runtime::new().unwrap()
-            .block_on(finish_old_installer(&state, &stage, &game, profile, &|_, _, _| {})).unwrap();
-        let written = minecraft::parse_json(&fs::read(&live).unwrap()).unwrap();
-        assert_eq!(written["libraries"][0]["downloads"]["artifact"]["sha1"], format!("{:x}", Sha1::digest(b"universal")));
-        assert_eq!(connections.load(std::sync::atomic::Ordering::SeqCst), 0);
-        drop(state);
-        fs::remove_dir_all(root).unwrap();
+    fn old_installer_repairs_a_damaged_loader_checksum_or_size() {
+        for (field, wrong) in [("sha1", json!("0".repeat(40))), ("size", json!(1))] {
+            let root = test_root("old-installer-checksum");
+            let game = root.join("game");
+            let (stage, profile) = staged_old_installer(&root);
+            let id = profile["id"].as_str().unwrap();
+            let live = game.join(format!("versions/{id}/{id}.json"));
+            let mut damaged = profile.clone();
+            damaged["libraries"][0]["downloads"]["artifact"][field] = wrong;
+            fs::create_dir_all(live.parent().unwrap()).unwrap();
+            let original = serde_json::to_vec(&damaged).unwrap();
+            fs::write(&live, &original).unwrap();
+            let (client, connections) = counting_client();
+            let state = loader_state(&root, client);
+            tokio::runtime::Runtime::new().unwrap()
+                .block_on(finish_old_installer(&state, &stage, &game, profile, &|_, _, _| {})).unwrap();
+            let written = minecraft::parse_json(&fs::read(&live).unwrap()).unwrap();
+            let artifact = &written["libraries"][0]["downloads"]["artifact"];
+            assert_eq!(artifact["sha1"], format!("{:x}", Sha1::digest(b"universal")));
+            assert_eq!(artifact["size"], b"universal".len());
+            assert!(fs::read_dir(state.data_dir.join(crate::commands::PROFILE_BACKUP_FOLDER)).unwrap()
+                .flatten().any(|entry| fs::read(entry.path()).unwrap() == original));
+            assert_eq!(connections.load(std::sync::atomic::Ordering::SeqCst), 0);
+            drop(state);
+            fs::remove_dir_all(root).unwrap();
+        }
     }
 
     #[test]
     fn failed_or_cancelled_old_installer_puts_the_old_files_back() {
-        for cancelled in [false, true] {
+        for (cancelled, replacing) in [(false, true), (true, true), (true, false)] {
             let root = test_root("old-installer-rollback");
             let game = root.join("game");
             let (stage, profile) = staged_old_installer(&root);
             let live = game.join("libraries").join(OLD_FORGE_JAR);
             fs::create_dir_all(live.parent().unwrap()).unwrap();
-            fs::write(&live, b"old").unwrap();
+            if replacing {
+                fs::write(&live, b"old").unwrap();
+            }
             if !cancelled {
                 fs::write(game.join("versions"), b"blocked").unwrap();
             }
-            let state = loader_state(&root, crate::storage::test_client());
+            let state = Arc::new(loader_state(&root, crate::storage::test_client()));
             let task = state.control.begin("loader", "fixture", "Fixture").unwrap();
+            let wrapper = game.join("libraries/net/minecraft/launchwrapper/1.12/launchwrapper-1.12.jar");
+            if cancelled {
+                let (state, live, wrapper) = (state.clone(), live.clone(), wrapper.clone());
+                crate::modpacks::pack_update::hook(&game, "library", move || {
+                    assert_eq!(fs::read(live).unwrap(), b"universal");
+                    assert!(!wrapper.exists());
+                    state.control.cancel(&task);
+                });
+            }
             let result = tokio::runtime::Runtime::new().unwrap().block_on(finish_old_installer(
-                &state, &stage, &game, profile, &|_, done, total| {
-                    if cancelled && done == total {
-                        state.control.cancel(&task);
-                    }
-                },
+                &state, &stage, &game, profile, &|_, _, _| {},
             ));
-            assert!(result.is_err());
-            assert_eq!(fs::read(&live).unwrap(), b"old");
+            if cancelled {
+                assert_eq!(result, Err(crate::downloads::CANCELLED.into()));
+            } else {
+                assert!(result.is_err());
+            }
+            if replacing {
+                assert_eq!(fs::read(&live).unwrap(), b"old");
+            } else {
+                assert!(!live.exists());
+            }
+            assert!(!wrapper.exists());
             // An antivirus program may keep a copy of its own here for a moment.
             let left: Vec<_> = fs::read_dir(live.parent().unwrap()).unwrap().flatten()
                 .map(|entry| entry.file_name().to_string_lossy().into_owned())
@@ -3666,6 +3724,32 @@ mod tests {
         assert_eq!(fs::read_dir(&staged_dir).unwrap().count(), 1);
 
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn old_forge_defers_the_installer_proxy_check_until_java_is_needed() {
+        let root = test_root("old-forge-proxy");
+        let state = loader_state(&root, crate::storage::test_client());
+        state.update(|data| {
+            data.config.proxy_mode = "custom".into();
+            data.config.proxy_scheme = "https".into();
+            data.config.proxy_host = "proxy.example.invalid".into();
+            data.config.proxy_port = 8443;
+            data.config.game_proxy_mode = "off".into();
+            Ok(())
+        }).unwrap();
+        // Stop at the version-list request, after the proxy check.
+        let task = state.control.begin("loader", "fixture", "Fixture").unwrap();
+        state.control.cancel(&task);
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        for (loader, game) in [("forge", "1.13"), ("neoforge", "1.20.1")] {
+            let error = runtime.block_on(resolve_loader_install(&state, loader, game, "latest")).unwrap_err();
+            assert_eq!(error, "proxy.tlsInheritance");
+        }
+        let error = runtime.block_on(resolve_loader_install(&state, "forge", "1.8.9", OLD_FORGE)).unwrap_err();
+        assert_eq!(error, crate::downloads::CANCELLED);
+        drop(state);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
