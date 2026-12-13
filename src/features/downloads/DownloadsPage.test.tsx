@@ -605,7 +605,7 @@ describe("download task center", () => {
     await render();
     const empty = container.querySelector<HTMLElement>(".vx-downloads-empty .vx-empty--panel");
     expect(empty).not.toBeNull();
-    expect(empty!.querySelector(".vx-empty__icon.vx-icon-tile svg")).not.toBeNull();
+    expect(empty!.querySelector(".vx-empty__graphic [data-empty-graphic='tray']")).not.toBeNull();
     const browse = button(empty!, "Browse content");
     const install = button(empty!, "Install a game version");
     expect(browse.dataset.variant).toBe("primary");

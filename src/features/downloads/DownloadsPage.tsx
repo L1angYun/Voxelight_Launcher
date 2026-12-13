@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AnimatePresence, motion } from "motion/react";
-import { Download, Globe, Library, Pause, RefreshCw } from "lucide-react";
+import { Globe, Library, Pause, RefreshCw } from "lucide-react";
 import { downloadKindRegistry } from "../../app/registry";
 import { useViewState } from "../../app/viewState";
 import { EmptyState } from "../../components/ui/Feedback";
@@ -190,7 +190,7 @@ export function DownloadsPage({ model, onNavigate, onFlightArrive }: {
           <div className="vx-panel vx-downloads-empty">
             <EmptyState
               variant="panel"
-              icon={<Download size={ICON.xl} />}
+              graphic="tray"
               title={t("downloads:empty.title")}
               description={t("downloads:empty.description")}
               action={

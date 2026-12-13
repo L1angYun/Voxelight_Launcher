@@ -7,6 +7,13 @@
   color: var(--text-secondary);
 }
 
+.vx-empty__graphic[data-graphic="tray"] {
+  inline-size: 130px;
+  block-size: 92px;
+  /* Light from the tray, kept inside the drawing and off the text below it. */
+  background: radial-gradient(closest-side, var(--accent-soft), transparent);
+}
+
 .vx-empty-graphic {
   display: block;
   overflow: visible;
@@ -28,6 +35,19 @@
   fill: currentColor;
   opacity: var(--opacity-faint);
 }
+
+.vx-empty-graphic__footprint { stroke: var(--text-tertiary); }
+.vx-empty-graphic__tray { stroke: var(--accent-ink); fill: var(--accent-soft); }
+.vx-empty-graphic__edge { stroke: var(--accent-ink); }
+.vx-empty-graphic__arrow { stroke: var(--text-primary); }
+.vx-empty-graphic__dots { fill: var(--accent-ink); }
+
+/* Once, as the page arrives: the arrow and its dots come down into the tray. */
+@keyframes vx-empty-landing {
+  from { opacity: 0; transform: translateY(calc(var(--space-3) * -1)); }
+  to { opacity: 1; transform: none; }
+}
+.vx-empty-graphic__landing { animation: vx-empty-landing var(--duration-slow) var(--ease-out) var(--duration-fast) backwards; }
 
 @keyframes vx-empty-draw {
   from {
@@ -73,6 +93,9 @@
   .vx-empty-graphic__fill {
     fill: none;
   }
+
+  .vx-empty-graphic--tray path { stroke: CanvasText; fill: none; }
+  .vx-empty-graphic--tray rect { fill: CanvasText; }
 
   .vx-empty-graphic__stroke {
     animation: none;

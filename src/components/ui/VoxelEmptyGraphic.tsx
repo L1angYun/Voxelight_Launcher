@@ -2,7 +2,7 @@ import { LATTICE } from "../../visual/lattice/grammar";
 import { cn } from "../../lib/utils";
 import "./voxel-empty.css";
 
-export type VoxelEmptyVariant = "voxel" | "blueprint";
+export type VoxelEmptyVariant = "voxel" | "blueprint" | "tray";
 
 const LATTICE_POINTS: ReadonlyArray<readonly [number, number]> = [
   [32, 42],
@@ -14,6 +14,29 @@ const LATTICE_POINTS: ReadonlyArray<readonly [number, number]> = [
   [40, 38],
 ];
 
+/** Loose dots around the tray's arrow: x, y and edge length. */
+const TRAY_DOTS: ReadonlyArray<readonly [number, number, number]> = [
+  [38, 28, 4], [91, 25, 4], [81, 10, 3], [27, 38, 3], [46, 12, 3], [97, 41, 3],
+];
+
+/** The receiver files come down to: an isometric tray with its own footprint. */
+function TrayGraphic({ className }: { className?: string }) {
+  return (
+    <svg className={cn("vx-empty-graphic vx-empty-graphic--tray", className)} data-empty-graphic="tray"
+      width="130" height="92" viewBox="0 0 130 92" fill="none" aria-hidden="true" focusable="false">
+      <path className="vx-empty-graphic__footprint" d="M6 54 65 28 124 54 65 81Z" strokeWidth="1.5" strokeDasharray="2 5" />
+      <path className="vx-empty-graphic__tray" d="M21 56 65 37 109 56V65L65 84 21 65Z" strokeWidth="1.5" strokeLinejoin="round" />
+      <path className="vx-empty-graphic__edge" d="M21 56 65 75 109 56M65 75V84" strokeWidth="1.5" strokeLinejoin="round" />
+      <g className="vx-empty-graphic__landing">
+        <path className="vx-empty-graphic__arrow" d="M65 11V48M53 36 65 48 77 36" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" />
+        <g className="vx-empty-graphic__dots" shapeRendering="crispEdges">
+          {TRAY_DOTS.map(([x, y, size]) => <rect key={`${x}-${y}`} x={x} y={y} width={size} height={size} />)}
+        </g>
+      </g>
+    </svg>
+  );
+}
+
 /**
  * Crisp 28px isometric voxel cube and 1px drafting blueprint empty-state mark.
  */
@@ -24,6 +47,7 @@ export function VoxelEmptyGraphic({
   variant?: VoxelEmptyVariant;
   className?: string;
 }) {
+  if (variant === "tray") return <TrayGraphic className={className} />;
   return (
     <svg
       className={cn("vx-empty-graphic", `vx-empty-graphic--${variant}`, className)}

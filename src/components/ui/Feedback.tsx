@@ -41,7 +41,7 @@ export function EmptyState({
       aria-labelledby={titleId}
     >
       {graphic && variant === "panel" ? (
-        <div className="vx-empty__graphic" aria-hidden="true">
+        <div className="vx-empty__graphic" data-graphic={graphic} aria-hidden="true">
           <VoxelEmptyGraphic variant={graphic} />
         </div>
       ) : icon ? (
