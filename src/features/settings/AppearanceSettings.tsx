@@ -257,7 +257,7 @@ export function AppearanceSettings({ config, onChange, onPersistedPatch, onError
           </label>
           <div className="vx-action-row" data-settings-target="appearance-background">
             <Button variant="secondary" icon={<Image size={15} />} onClick={() => void background()}>{t("settings:background.choose")}</Button>
-            {config.customBackground ? <Button variant="ghost" icon={<X size={15} />} onClick={() => void background("")}>{t("settings:background.reset")}</Button> : null}
+            {config.customBackground ? <Button variant="ghost" data-settings-target="appearance-background-reset" icon={<X size={15} />} onClick={() => void background("")}>{t("settings:background.reset")}</Button> : null}
           </div>
           <div className="vx-settings-fields">
             <label className="vx-settings-range" data-settings-target="appearance-background-blur">
@@ -361,6 +361,7 @@ export function AppearanceSettings({ config, onChange, onPersistedPatch, onError
               size="sm"
               icon={<RotateCcw size={14} />}
               data-world-intro-replay=""
+              data-settings-target="appearance-replay-intro"
               aria-label={t("settings:worldPreview.replayIntro")}
               onClick={requestWorldIntroReplay}
             >

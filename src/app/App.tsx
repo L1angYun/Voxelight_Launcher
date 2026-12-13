@@ -648,7 +648,8 @@ function AppShellContent() {
             {page === "accounts" ? <AccountsPage /> : null}
             {page === "settings" ? (
               <SettingsPage
-                {...{ onOpenInstance }}
+                onOpenInstance={onOpenInstance}
+                onOpenLibrary={() => navigate("library")}
                 focusAssistant={assistantSettingsFocus?.visit === visit ? assistantSettingsFocus.tick : 0}
                 onOpenAssistant={lumen.configured ? () => lumen.openLumen() : undefined}
               />

@@ -15,22 +15,6 @@ const OVERRIDE_LABEL: Record<InstanceOverride, string> = {
   window: "settings:override.window",
 };
 
-/** The app's instance handler takes the drawer tab; Settings types it with one argument. */
-type OpenInstanceSettings = (instanceId: string, tab?: "settings") => void;
-
-/**
- * Pass the Settings tab only when the host's handler declares it; a one
- * argument host still opens the instance overview.
- */
-function openSettingsTab(
-  open: SettingsSectionProps["onOpenInstance"],
-  instanceId: string,
-): void {
-  if (!open) return;
-  if (open.length >= 2) (open as OpenInstanceSettings)(instanceId, "settings");
-  else open(instanceId);
-}
-
 /**
  * Settings › Game in the PCL model: folders are managed in Library, so this
  * section only owns launch defaults and the instances that override them.
@@ -118,7 +102,7 @@ export function GameSettings({
                     aria-label={t("settings:openInstance", { name: instance.name })}
                     title={instance.name}
                     data-settings-primary={onOpenInstance ? "" : undefined}
-                    onClick={() => openSettingsTab(onOpenInstance, instance.id)}
+                    onClick={() => onOpenInstance?.(instance.id, "settings")}
                   >
                     {t("settings:override.open")}
                   </Button>

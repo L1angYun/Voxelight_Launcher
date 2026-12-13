@@ -152,7 +152,7 @@
     "willResetRegistry": "Instance registrations, download history, and the local MCP server are cleared.",
     "preservedNote": "Your Minecraft game directory, worlds, mods, resource packs, backups, and managed server files on disk are never deleted."
   },
-  "appearanceDescription": "Language and appearance preview immediately. Save to keep them.",
+  "appearanceDescription": "Language and appearance changes are previewed immediately and saved automatically.",
   "appearanceGroup": {
     "interface": "Interface and theme",
     "world": "3D world",
@@ -252,7 +252,7 @@
   "gameDescription": "Launch defaults for new instances.",
   "game": {
     "foldersInLibrary": "Game folders are managed in Library",
-    "foldersInLibraryScope": "Game folders are managed in Library; {{name}} overrides these launcher defaults in its own settings.",
+    "foldersInLibraryScope": "Game folders are managed in Library. {{name}} can override these defaults in its own settings.",
     "openLibrary": "Open Library",
     "launchDefaults": "Launch defaults",
     "isolationDescription": "Keep saves, mods, and settings separate for each game version."

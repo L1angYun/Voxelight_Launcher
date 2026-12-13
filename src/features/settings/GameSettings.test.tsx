@@ -136,7 +136,6 @@ describe("Settings > Game", () => {
     expect(open.getAttribute("aria-label")).toBe("Open Custom settings");
     expect(open.querySelector("svg.lucide-arrow-up-right")).not.toBeNull();
     await act(async () => open.click());
-    // SettingsPage still types the host callback with one argument.
     expect(opened).toEqual(["custom"]);
   });
 
@@ -176,7 +175,7 @@ describe("Settings > Game", () => {
 
   it("shows the instance scope sentence when Settings was opened from an instance", async () => {
     await render({ instances: [], scopeName: "Custom" });
-    expect(container.textContent).toContain("Game folders are managed in Library; Custom overrides these launcher defaults in its own settings.");
+    expect(container.textContent).toContain("Game folders are managed in Library. Custom can override these defaults in its own settings.");
     expect(container.querySelectorAll(".vx-settings-folder-line p")).toHaveLength(1);
   });
 });

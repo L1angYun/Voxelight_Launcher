@@ -23,7 +23,7 @@ export function AboutSettings({ focusUpdates, onFocusHandled, onError, ...props 
           <dt>{t("settings:about.license")}</dt><dd>{packageJson.license}</dd>
           <dt>{t("settings:about.typeface")}</dt><dd>{t("settings:about.typefaceCredit")}</dd>
           <dt>{t("settings:about.source")}</dt>
-          <dd><ExternalLink url={packageJson.homepage}>{packageJson.homepage}</ExternalLink></dd>
+          <dd data-settings-target="about-source"><ExternalLink url={packageJson.homepage}>{packageJson.homepage}</ExternalLink></dd>
         </dl>
         <p>{t("settings:about.dataNotice")}</p>
         <p>{t("settings:about.secretNotice")}</p>

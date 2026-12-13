@@ -24,6 +24,7 @@ import { RailNav } from "../../components/ui/RailNav";
 import { SearchField } from "../../components/ui/SearchField";
 import { SectionPanel } from "../../components/ui/SectionPanel";
 import { ICON } from "../../design/icons";
+import { writeAmbientDaylightEnabled } from "../../design/daylightAmbient";
 import { GeneralSettings } from "./GeneralSettings";
 import { AppearanceSettings } from "./AppearanceSettings";
 import { GameSettings } from "./GameSettings";
@@ -36,7 +37,8 @@ import {
   SETTINGS_FIELD_ERROR_ID as FIELD_ERROR_ID,
   SettingsFieldFeedbackContext,
 } from "./FieldFeedback";
-import { searchSettings, type SettingsEntry, type SettingsSectionId } from "./settingsIndex";
+import { searchSettings, settingsIndex, type SettingsEntry, type SettingsSectionId } from "./settingsIndex";
+import type { SettingsSectionProps } from "./types";
 import "./settings.css";
 
 type Section = SettingsSectionId;
@@ -54,7 +56,7 @@ const sectionIcons = {
 /** Fields each section takes back to launcher defaults (folders and secrets stay out). */
 const sectionResetKeys: Record<Section, readonly (keyof Config)[]> = {
   general: ["microsoftClientId"],
-  appearance: appearanceFields,
+  appearance: appearanceFields.filter((key) => key !== "defaultSkin"),
   game: ["versionIsolation", "screenWidth", "screenHeight"],
   java: ["javaPath", "memoryMode", "maxMemoryMb", "minMemoryMb", "jvmArguments", "javaAutoDownload"],
   downloads: ["downloadSource", "downloadConcurrency", "downloadLimitKib", "proxyMode", "proxyScheme", "proxyHost", "proxyPort", "gameProxyMode"],
@@ -140,7 +142,7 @@ export function SettingsPage({
   focusAssistant?: number;
   onOpenAssistant?: () => void;
   onOpenLibrary?: () => void;
-  onOpenInstance?: (instanceId: string) => void;
+  onOpenInstance?: SettingsSectionProps["onOpenInstance"];
   fromInstance?: string;
   onBackToInstance?: () => void;
 }) {
@@ -157,6 +159,7 @@ export function SettingsPage({
   const [phase, setPhase] = useState<SettingsSavePhase>("idle");
   const [failure, setFailure] = useState<LauncherError | null>(null);
   const [fieldError, setFieldError] = useState<FieldError | null>(null);
+  const [invalidDraft, setInvalidDraft] = useState(false);
   const [actionError, setActionError] = useState<LauncherError | null>(null);
   const [actionNotice, setActionNotice] = useState<{ code: string; params?: Record<string, unknown> } | null>(null);
   // What was saved is durable; only reading the launcher's data again failed.
@@ -172,52 +175,9 @@ export function SettingsPage({
   const saveTimerPending = useRef(false);
   const savedTimer = useRef<number | undefined>(undefined);
   const changeSource = useRef<HTMLElement | null>(null);
-  const lastTextField = useRef<HTMLInputElement | null>(null);
   const invalidField = useRef<HTMLInputElement | null>(null);
   /** Fields whose value in the draft is not confirmed yet, with the input that owns it. */
   const uncommitted = useRef(new Map<keyof Config, HTMLInputElement>());
-
-  const sectionGuard = useLeaveGuardScope();
-  const switchPending = useRef(false);
-  const switchSection = useCallback((next: Section, options: { remember?: boolean; then?: () => void } = {}) => {
-    const show = () => {
-      setShownSection(next);
-      clearFieldAssociation(invalidField.current);
-      invalidField.current = null;
-      setFieldError(null);
-      setActionError(null);
-      setActionNotice(null);
-      if (options.remember) rememberSection(next);
-      options.then?.();
-    };
-    if (next === shownSection.current || !sectionGuard.blocked()) {
-      show();
-      return;
-    }
-    if (switchPending.current) return;
-    switchPending.current = true;
-    void sectionGuard.requestLeave().then((allowed) => {
-      switchPending.current = false;
-      if (allowed && mounted.current) show();
-    });
-  }, [rememberSection, sectionGuard]);
-  const setSection = useCallback((next: Section) => switchSection(next, { remember: true }), [switchSection]);
-
-  // "View update" and "Configure Lumen" pick their section for one visit.
-  const [focusUpdates, setFocusUpdates] = useState(0);
-  const handledReview = useRef(0);
-  const handledAssistant = useRef(0);
-  const focusHandled = useCallback(() => setFocusUpdates(0), []);
-  useEffect(() => {
-    if (!reviewUpdates || reviewUpdates === handledReview.current) return;
-    handledReview.current = reviewUpdates;
-    switchSection("about", { then: () => setFocusUpdates(reviewUpdates) });
-  }, [reviewUpdates, switchSection]);
-  useEffect(() => {
-    if (!focusAssistant || focusAssistant === handledAssistant.current) return;
-    handledAssistant.current = focusAssistant;
-    switchSection("assistant");
-  }, [focusAssistant, switchSection]);
 
   const [query, setQuery] = useState("");
   const [pendingTarget, setPendingTarget] = useState<SettingsEntry | null>(null);
@@ -349,6 +309,7 @@ export function SettingsPage({
     clearFieldAssociation(invalidField.current);
     invalidField.current = null;
     setFieldError(null);
+    setInvalidDraft(false);
   }, []);
 
   const showInvalid = useCallback((input: HTMLInputElement, error: Omit<FieldError, "target">) => {
@@ -365,14 +326,65 @@ export function SettingsPage({
     setPhase("error");
   }, []);
 
-  const pendingBlocker = useCallback((): LeaveGuardSaveResult | null => {
-    const input = invalidField.current ?? (lastTextField.current?.isConnected ? lastTextField.current : null);
-    if (!input?.isConnected) return null;
-    const error = validateField(input);
-    if (!error) return null;
-    showInvalid(input, error);
-    return { ok: false, message: t("settings:validation.summary", { field: error.field, message: error.message }) };
-  }, [showInvalid, t, validateField]);
+  const pendingBlocker = useCallback((report = true): LeaveGuardSaveResult | null => {
+    // Check the marked field first, then every other unconfirmed edit.
+    for (const input of new Set([invalidField.current, ...uncommitted.current.values()])) {
+      if (!input?.isConnected) continue;
+      const error = validateField(input);
+      if (!error) continue;
+      if (report) showInvalid(input, error);
+      else setInvalidDraft(true);
+      return { ok: false, message: t("settings:validation.summary", { field: error.field, message: error.message }) };
+    }
+    clearInvalid();
+    return null;
+  }, [clearInvalid, showInvalid, t, validateField]);
+
+  const sectionGuard = useLeaveGuardScope();
+  const switchPending = useRef(false);
+  const switchSection = useCallback((next: Section, options: { remember?: boolean; then?: () => void } = {}) => {
+    if (next === shownSection.current) {
+      if (options.remember) rememberSection(next);
+      options.then?.();
+      return;
+    }
+    const show = () => {
+      setShownSection(next);
+      clearInvalid();
+      setActionError(null);
+      setActionNotice(null);
+      if (options.remember) rememberSection(next);
+      options.then?.();
+    };
+    pendingBlocker();
+    if (!sectionGuard.blocked()) {
+      show();
+      return;
+    }
+    if (switchPending.current) return;
+    switchPending.current = true;
+    void sectionGuard.requestLeave().then((allowed) => {
+      switchPending.current = false;
+      if (allowed && mounted.current) show();
+    });
+  }, [clearInvalid, pendingBlocker, rememberSection, sectionGuard]);
+  const setSection = useCallback((next: Section) => switchSection(next, { remember: true }), [switchSection]);
+
+  // "View update" and "Configure Lumen" pick their section for one visit.
+  const [focusUpdates, setFocusUpdates] = useState(0);
+  const handledReview = useRef(0);
+  const handledAssistant = useRef(0);
+  const focusHandled = useCallback(() => setFocusUpdates(0), []);
+  useEffect(() => {
+    if (!reviewUpdates || reviewUpdates === handledReview.current) return;
+    handledReview.current = reviewUpdates;
+    switchSection("about", { then: () => setFocusUpdates(reviewUpdates) });
+  }, [reviewUpdates, switchSection]);
+  useEffect(() => {
+    if (!focusAssistant || focusAssistant === handledAssistant.current) return;
+    handledAssistant.current = focusAssistant;
+    switchSection("assistant");
+  }, [focusAssistant, switchSection]);
 
   const persistChanges = useCallback(async (changes: Partial<Config>): Promise<LeaveGuardSaveResult> => {
     if (mounted.current) {
@@ -515,7 +527,6 @@ export function SettingsPage({
     setActionNotice(null);
     clearInvalid();
     uncommitted.current.clear();
-    lastTextField.current = null;
   }, [clearInvalid, clearSaveTimers, setConfig]);
 
   /** Takes back only the fields that cannot be saved, for leaving their section. */
@@ -523,7 +534,6 @@ export function SettingsPage({
     const back = Object.fromEntries([...uncommitted.current.keys()].map((key) => [key, savedRef.current[key]]));
     const next = { ...draftRef.current, ...back } as Config;
     uncommitted.current.clear();
-    lastTextField.current = null;
     updateDraft(next);
     setConfig(next);
     clearInvalid();
@@ -538,22 +548,18 @@ export function SettingsPage({
     const source = changeSource.current;
     changeSource.current = null;
     if (source instanceof HTMLInputElement) {
-      if (source.type === "range") {
-        lastTextField.current = null;
-        return;
-      }
+      if (source.type === "range") return;
       if (isDeferredInput(source)) {
-        lastTextField.current = source;
         for (const key of edited) uncommitted.current.set(key, source);
-        if (invalidField.current && invalidField.current !== source && !invalidField.current.isConnected) clearInvalid();
-        if (invalidField.current === source && !validateField(source)) clearInvalid();
+        // Guard an invalid draft immediately but wait for blur or Enter to show its first error.
+        pendingBlocker(invalidField.current !== null);
         return;
       }
     }
     // Any other control says at once what it wants.
     for (const key of edited) uncommitted.current.delete(key);
     scheduleSave();
-  }, [clearInvalid, scheduleSave, setConfig, updateDraft, validateField]);
+  }, [pendingBlocker, scheduleSave, setConfig, updateDraft]);
 
   const adoptPersisted = useCallback(async (next: Config) => {
     clearSaveTimers();
@@ -637,8 +643,8 @@ export function SettingsPage({
       showInvalid(target, error);
       return;
     }
-    if (invalidField.current === target) clearInvalid();
     commitField(target);
+    if (invalidField.current === target) pendingBlocker();
     if (dirtyRef.current) void save(false);
   }
 
@@ -652,8 +658,8 @@ export function SettingsPage({
       showInvalid(target, error);
       return;
     }
-    if (invalidField.current === target) clearInvalid();
     commitField(target);
+    if (invalidField.current === target) pendingBlocker();
     void save(false);
   }
 
@@ -757,7 +763,9 @@ export function SettingsPage({
     }
     function start() {
       if (cancelled) return;
-      const target = findTarget(entry.target) ?? findTarget(entry.fallbackTarget);
+      // The field for an action can itself be hidden by a mode choice.
+      const target = findTarget(entry.target) ?? findTarget(entry.fallbackTarget)
+        ?? findTarget(settingsIndex.find((item) => item.target === entry.fallbackTarget)?.fallbackTarget);
       if (!target) {
         focusSectionFallback();
         return;
@@ -849,9 +857,15 @@ export function SettingsPage({
         markSaved();
         await refreshLauncher();
       } else {
+        if (section === "appearance") {
+          if (draftRef.current.customBackground) {
+            const saved = await command<Config>("set_launcher_background", { path: null });
+            await patchPersisted({ customBackground: saved.customBackground });
+          }
+          writeAmbientDaylightEnabled(false);
+        }
         const next = { ...draftRef.current } as Record<string, unknown>;
         for (const key of sectionResetKeys[section]) next[key] = defaults[key];
-        lastTextField.current = null;
         clearInvalid();
         uncommitted.current.clear();
         updateDraft(next as unknown as Config);
@@ -906,7 +920,7 @@ export function SettingsPage({
                 icon={<ArrowUpRight size={ICON.sm} />}
                 title={selectedInstance.name}
                 aria-label={t("settings:openInstance", { name: selectedInstance.name })}
-                onClick={() => onOpenInstance?.(selectedInstance.id)}
+                onClick={() => onOpenInstance?.(selectedInstance.id, "settings")}
               >
                 {t("settings:openInstance", { name: selectedInstance.name })}
               </Button>
@@ -997,7 +1011,7 @@ export function SettingsPage({
             })}
           />
           <SettingsSaveStatus
-            phase={phase}
+            phase={fieldError ? "error" : phase}
             detail={saveDetail}
             onRetry={failure ? () => void save() : undefined}
           />
@@ -1053,7 +1067,7 @@ export function SettingsPage({
             >
               <SectionPanel selectionKey={section} className="vx-settings-content__inner">
                 <LeaveGuardScope scope={sectionGuard}>
-                  <InvalidFieldGuard invalid={fieldError !== null} save={() => save()} revert={revertUncommitted} />
+                  <InvalidFieldGuard invalid={invalidDraft || fieldError !== null} save={() => save()} revert={revertUncommitted} />
                   {section === "general" ? <GeneralSettings {...sectionProps} /> : null}
                   {section === "appearance" ? <AppearanceSettings {...sectionProps} /> : null}
                   {section === "game" ? <GameSettings {...sectionProps} /> : null}

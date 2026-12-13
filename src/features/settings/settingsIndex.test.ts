@@ -36,13 +36,13 @@ async function translator(locale: (typeof locales)[number]): Promise<{ i18n: Lau
 }
 
 describe("settings search index", () => {
-  it("keeps every label and keyword available in both locales", () => {
+  it("keeps every label, choice and keyword available in all locales", () => {
     const trees = Object.fromEntries(locales.map((locale) => [locale, readLocale(locale)])) as Record<(typeof locales)[number], Record<string, unknown>>;
     for (const entry of settingsIndex) {
       expect(entry.labelKey, entry.target).toMatch(/^settings:/);
       for (const locale of locales) expect(hasKey(trees[locale], entry.labelKey), `${locale} ${entry.labelKey}`).toBe(true);
       for (const keyword of entry.keywords ?? []) {
-        expect(keyword, entry.target).toMatch(/^settings:search\.keywords\./);
+        expect(keyword, entry.target).toMatch(/^settings:/);
         for (const locale of locales) expect(hasKey(trees[locale], keyword), `${locale} ${keyword}`).toBe(true);
       }
     }
@@ -50,6 +50,16 @@ describe("settings search index", () => {
 
   it("uses only valid settings section ids", () => {
     for (const entry of settingsIndex) expect(sectionIds, entry.target).toContain(entry.section);
+  });
+
+  it.each(locales)("keeps exact %s labels within the result limit", async (locale) => {
+    const { t } = await translator(locale);
+    const optional = searchSettings(t("settings:service.clientIdOptional"), t);
+    expect(optional.map(({ entry }) => entry.target)).toContain("general-client-id");
+    for (const entry of settingsIndex) {
+      const matches = searchSettings(t(entry.labelKey), t);
+      expect(matches.map((match) => match.entry), entry.labelKey).toContain(entry);
+    }
   });
 
   it("keeps every target and fallback present in the section component sources", () => {

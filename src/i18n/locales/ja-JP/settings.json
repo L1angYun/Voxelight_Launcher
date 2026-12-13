@@ -151,7 +151,7 @@
     "willResetRegistry": "インスタンス登録、ダウンロード履歴、ローカル MCP サーバーがリセットまたは停止されます。",
     "preservedNote": "ディスク上の Minecraft ゲームディレクトリ、ワールド、MOD、リソースパック、バックアップ、管理サーバーのファイルは一切削除されません。"
   },
-  "appearanceDescription": "言語と外観は即座にプレビューされます。保存すると設定が維持されます。",
+  "appearanceDescription": "言語と外観の変更はすぐにプレビューされ、自動的に保存されます。",
   "appearanceGroup": {
     "interface": "インターフェースとテーマ",
     "world": "3D ワールド",
@@ -251,7 +251,7 @@
   "gameDescription": "新しいインスタンスの起動既定値です。",
   "game": {
     "foldersInLibrary": "ゲームフォルダーはライブラリで管理します",
-    "foldersInLibraryScope": "ゲームフォルダーはライブラリで管理され、{{name}} は独自の設定でこれらのランチャー既定値を上書きします。",
+    "foldersInLibraryScope": "ゲームフォルダーはライブラリで管理します。{{name}} の設定でランチャーの既定値を上書きできます。",
     "openLibrary": "ライブラリを開く",
     "launchDefaults": "起動の既定値",
     "isolationDescription": "ゲームバージョンごとにセーブデータ、MOD、設定を分けて保存します。"

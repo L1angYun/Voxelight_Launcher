@@ -171,18 +171,18 @@ export function UpdateSettings({ config, onPersistedPatch, onError, focusRequest
           {t("settings:updates.checkNow")}
         </Button>
         {available ? (
-          <Button variant="ghost" icon={<OpenIcon size={15} />} disabled={!unblocked} onClick={() => void openRelease()}>
+          <Button variant="ghost" data-settings-target="about-update-release" icon={<OpenIcon size={15} />} disabled={!unblocked} onClick={() => void openRelease()}>
             {t("settings:updates.openRelease")}
           </Button>
         ) : null}
         {canInstall && !installing ? (
-          <Button ref={installButton} variant="primary" icon={<Download size={15} />} disabled={!unblocked || gameRunning}
+          <Button ref={installButton} variant="primary" data-settings-target="about-update-install" icon={<Download size={15} />} disabled={!unblocked || gameRunning}
             onClick={() => void updates.install()}>
             {t(status.key === "downloadFailed" || status.key === "installFailed" ? "settings:updates.retryInstall" : "settings:updates.install")}
           </Button>
         ) : null}
         {installing && status.key === "downloading" ? (
-          <Button variant="ghost" icon={<X size={15} />} onClick={updates.cancel}>{t("settings:updates.cancel")}</Button>
+          <Button variant="ghost" data-settings-target="about-update-cancel" icon={<X size={15} />} onClick={updates.cancel}>{t("settings:updates.cancel")}</Button>
         ) : null}
       </div>
       {canInstall ? <p className="vx-settings-explanation">{t("settings:updates.installTip")}</p> : null}

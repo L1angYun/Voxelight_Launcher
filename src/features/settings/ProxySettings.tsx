@@ -131,8 +131,8 @@ function ProxyActions({ config, endpointSaved, onError, onNotice }: Pick<Setting
             </label>
           </div>
           <div className="vx-action-row" data-settings-target="downloads-proxy-credentials-actions">
-            <Button disabled={!endpointSaved || loadingStatus || busy || !username} onClick={() => void saveCredentials(false)}>{t("settings:proxy.saveCredentials")}</Button>
-            {configured || statusUnreadable ? <Button variant="ghost" disabled={busy || loadingStatus} onClick={() => void saveCredentials(true)}>{t("settings:proxy.clearCredentials")}</Button> : null}
+            <Button data-settings-primary="" disabled={!endpointSaved || loadingStatus || busy || !username} onClick={() => void saveCredentials(false)}>{t("settings:proxy.saveCredentials")}</Button>
+            {configured || statusUnreadable ? <Button variant="ghost" data-settings-target="downloads-proxy-clear" disabled={busy || loadingStatus} onClick={() => void saveCredentials(true)}>{t("settings:proxy.clearCredentials")}</Button> : null}
           </div>
           {configured ? <><p>{t("settings:proxy.credentialsConfigured")}</p><p className="vx-settings-explanation">{t("settings:proxy.javaNoCredentials")}</p></> : null}
         </>
@@ -222,7 +222,7 @@ export function ProxySettings({ config, savedConfig, onChange, onError, onNotice
           </div>
         </div>
         {detected && detected.candidates.length > 0 ? (
-          <ul className="vx-proxy-detected__list">
+          <ul className="vx-proxy-detected__list" data-settings-target="downloads-proxy-apply">
             {detected.candidates.map((item) => (
               <li key={item.url} className="vx-proxy-detected__row">
                 <div className="vx-proxy-detected__info">

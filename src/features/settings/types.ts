@@ -17,5 +17,5 @@ export interface SettingsSectionProps {
   /** Opens Library's game-folder rail (PCL model). */
   onOpenLibrary?: () => void;
   /** Opens one instance's settings (drawer) from the override list. */
-  onOpenInstance?: (instanceId: string) => void;
+  onOpenInstance?: (instanceId: string, tab: "settings") => void;
 }

@@ -318,6 +318,7 @@ export function AssistantSettings({
             <Button
               variant="secondary"
               icon={<KeyRound size={14} />}
+              data-settings-target="assistant-save-key"
               loading={busyKey}
               disabled={!apiKey.trim()}
               onClick={() => void saveApiKey(apiKey)}
@@ -332,10 +333,10 @@ export function AssistantSettings({
             tone="warning"
             actions={
               <>
-                <Button variant="secondary" size="sm" disabled={busyKey} onClick={() => void confirmApiKey()}>
+                <Button variant="secondary" size="sm" data-settings-target="assistant-confirm-key" disabled={busyKey} onClick={() => void confirmApiKey()}>
                   {t("settings:assistant.apiKeyConfirm")}
                 </Button>
-                <Button variant="ghost" size="sm" disabled={busyKey} onClick={() => void saveApiKey("")}>
+                <Button variant="ghost" size="sm" data-settings-target="assistant-clear-key" disabled={busyKey} onClick={() => void saveApiKey("")}>
                   {t("settings:service.clearKey")}
                 </Button>
               </>
@@ -349,7 +350,7 @@ export function AssistantSettings({
             {apiKeyConfigured
               ? t("settings:service.configured")
               : t("settings:assistant.apiKeyElsewhere", { endpoint: apiKeyEndpoint })}{" "}
-            <Button variant="ghost" disabled={busyKey} onClick={() => void saveApiKey("")}>
+            <Button variant="ghost" data-settings-target="assistant-clear-key" disabled={busyKey} onClick={() => void saveApiKey("")}>
               {t("settings:service.clearKey")}
             </Button>
           </p>
@@ -460,6 +461,7 @@ export function AssistantSettings({
                 <Button
                   variant="secondary"
                   icon={<Copy size={14} />}
+                  data-settings-target="assistant-mcp-copy"
                   disabled={busyMcp}
                   onClick={() => void copyMcpConfig()}
                 >
@@ -468,6 +470,7 @@ export function AssistantSettings({
                 <Button
                   variant="ghost"
                   icon={<RefreshCw size={14} />}
+                  data-settings-target="assistant-mcp-rotate"
                   disabled={busyMcp}
                   onClick={() => void rotateToken()}
                 >

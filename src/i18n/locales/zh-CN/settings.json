@@ -151,7 +151,7 @@
     "willResetRegistry": "实例注册列表、下载历史记录与本地 MCP 服务将被重置或停止。",
     "preservedNote": "你的 Minecraft 游戏目录、世界存档、模组、资源包、实例备份和托管服务端文件均不会被删除。"
   },
-  "appearanceDescription": "语言与外观立即预览，保存后长期生效。",
+  "appearanceDescription": "语言与外观的更改可即时预览，并会自动保存。",
   "appearanceGroup": {
     "interface": "界面与主题",
     "world": "3D 世界",
@@ -251,7 +251,7 @@
   "gameDescription": "新实例的启动默认值。",
   "game": {
     "foldersInLibrary": "游戏文件夹在游戏库中管理",
-    "foldersInLibraryScope": "游戏文件夹在游戏库中管理；{{name}} 会在自己的设置中覆盖这些启动器默认值。",
+    "foldersInLibraryScope": "游戏文件夹在游戏库中管理。你可以在 {{name}} 的设置中覆盖这些启动器默认值。",
     "openLibrary": "打开游戏库",
     "launchDefaults": "启动默认值",
     "isolationDescription": "为每个游戏版本保存独立的存档、模组和设置。"

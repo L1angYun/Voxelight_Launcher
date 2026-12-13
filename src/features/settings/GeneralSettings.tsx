@@ -133,11 +133,11 @@ export function GeneralSettings({ config, onChange, onPersisted, onError, onNoti
                 : curseforgeBuiltin ? t("settings:service.curseforgeBuiltinPlaceholder") : t("settings:service.keyPlaceholder")}
               onChange={(event) => setKey(event.target.value)}
             />
-            <Button variant="secondary" icon={<KeyRound size={14} />} loading={busy} disabled={!key.trim()} onClick={() => void saveSecret(key)}>{t("settings:service.saveKey")}</Button>
+            <Button variant="secondary" data-settings-target="general-save-key" icon={<KeyRound size={14} />} loading={busy} disabled={!key.trim()} onClick={() => void saveSecret(key)}>{t("settings:service.saveKey")}</Button>
           </span>
           <small className="vx-settings-hint" id={keyHintId}>{t("settings:service.keySeparateHint")}</small>
         </div>
-        {configured ? <p role="status">{t("settings:service.configured")} <Button variant="ghost" disabled={busy} onClick={() => void saveSecret("")}>{t("settings:service.clearKey")}</Button></p> : null}
+        {configured ? <p role="status">{t("settings:service.configured")} <Button variant="ghost" data-settings-target="general-clear-key" disabled={busy} onClick={() => void saveSecret("")}>{t("settings:service.clearKey")}</Button></p> : null}
       </section>
 
       <section className="vx-settings-group">

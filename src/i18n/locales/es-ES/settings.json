@@ -152,7 +152,7 @@
     "willResetRegistry": "Se limpian los registros de instancias, el historial de descargas y el servidor MCP local.",
     "preservedNote": "Nunca se eliminan tu directorio de juego de Minecraft, mundos, mods, paquetes de recursos, copias de seguridad ni los archivos de servidores gestionados en el disco."
   },
-  "appearanceDescription": "El idioma y la apariencia se previsualizan al instante. Guarda para conservarlos.",
+  "appearanceDescription": "Los cambios de idioma y apariencia se muestran al instante en la vista previa y se guardan automáticamente.",
   "appearanceGroup": {
     "interface": "Interfaz y tema",
     "world": "Mundo 3D",
@@ -252,7 +252,7 @@
   "gameDescription": "Valores de inicio predeterminados para instancias nuevas.",
   "game": {
     "foldersInLibrary": "Las carpetas de juego se gestionan en la biblioteca",
-    "foldersInLibraryScope": "Las carpetas de juego se gestionan en la biblioteca; {{name}} anula estos valores predeterminados del iniciador en sus propios ajustes.",
+    "foldersInLibraryScope": "Las carpetas de juego se gestionan en la biblioteca. {{name}} puede cambiar estos valores predeterminados en sus propios ajustes.",
     "openLibrary": "Abrir biblioteca",
     "launchDefaults": "Valores de inicio",
     "isolationDescription": "Mantén mundos, mods y ajustes separados para cada versión del juego."

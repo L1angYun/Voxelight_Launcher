@@ -62,7 +62,7 @@ export function DownloadSettings({ savedConfig, ...props }: SettingsSectionProps
           </p>
         ) : null}
         {config.downloadSource !== "official" ? (
-          <p className="vx-settings-explanation">
+          <p className="vx-settings-explanation" data-settings-target="downloads-mirror-link">
             {t("settings:downloadSource.mirrorNotice")}{" "}
             <ExternalLink url="https://bmclapi2.bangbang93.com/">{t("settings:downloadSource.mirrorLink")}</ExternalLink>
           </p>

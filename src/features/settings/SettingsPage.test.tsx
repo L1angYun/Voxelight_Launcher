@@ -8,13 +8,15 @@ import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vite
 import { I18nextProvider } from "react-i18next";
 import { command, defaults, type Bootstrap, type Config, type Instance } from "../../lib/launcher";
 import { LauncherError } from "../../lib/errors";
+import { readAmbientDaylightEnabled } from "../../design/daylightAmbient";
 import type { LauncherContextValue } from "../../app/controller/types";
 import { LeaveGuardProvider, useLeaveGuardController } from "../../app/leaveGuard";
 import { resetViewState } from "../../app/viewState";
+import { settingsSectionRegistry } from "../../app/registry";
 import { createLauncherI18n } from "../../i18n";
 import { ToastProvider } from "../../components/ui/ToastProvider";
 import { SettingsPage } from "./SettingsPage";
-import { settingsIndex } from "./settingsIndex";
+import { searchSettings, settingsIndex } from "./settingsIndex";
 import type { LauncherUpdates } from "../updates/LauncherUpdates";
 
 const mocks = vi.hoisted(() => ({ open: vi.fn(), save: vi.fn(), openUrl: vi.fn() }));
@@ -474,7 +476,7 @@ describe("settings shell", () => {
     expect(link.getAttribute("title")).toBe("Fixture World");
     expect(link.querySelector("svg.lucide-arrow-up-right")).not.toBeNull();
     await click("Open Fixture World settings");
-    expect(onOpenInstance).toHaveBeenCalledWith("fixture-instance");
+    expect(onOpenInstance).toHaveBeenCalledWith("fixture-instance", "settings");
     const back = container.querySelector('[data-testid="settings-return-bar"]')!;
     expect(back.textContent).toContain("From Fixture World");
     await act(async () => back.querySelector("button")!.click());
@@ -488,12 +490,12 @@ describe("settings shell", () => {
     const onOpenInstance = vi.fn();
     await render({ onOpenInstance, onOpenLibrary: vi.fn() });
     await click("Game");
-    expect(container.textContent).toContain("Game folders are managed in Library; Fixture World overrides these launcher defaults in its own settings.");
+    expect(container.textContent).toContain("Game folders are managed in Library. Fixture World can override these defaults in its own settings.");
     expect(container.querySelector(".vx-settings-scope-line")).toBeNull();
     expect(container.textContent).toContain("Overridden");
     expect(container.textContent).toContain("Memory");
     await click("Open");
-    expect(onOpenInstance).toHaveBeenCalledWith("override-instance");
+    expect(onOpenInstance).toHaveBeenCalledWith("override-instance", "settings");
     const open = [...container.querySelectorAll<HTMLButtonElement>(".vx-settings-overrides button")]
       .find((candidate) => candidate.getAttribute("aria-label") === "Open Overridden settings")!;
     expect(open.querySelector("svg.lucide-arrow-up-right")).not.toBeNull();
@@ -674,6 +676,63 @@ describe("auto-save", () => {
       expect.objectContaining({ screenWidth: 1600 }),
       { preserveAppearance: true },
     );
+  });
+
+  it("moves the single error back to width when height is corrected and still guards the section", async () => {
+    await renderWithLeave();
+    await click("Game");
+    await fill("Game window width", "100");
+    await pressEnter("Game window width");
+    await fill("Game window height", "100");
+    await pressEnter("Game window height");
+    expect(saveDetail()).toContain("Game window height");
+
+    await fill("Game window height", "900");
+    await pressEnter("Game window height");
+    expect(saveDetail()).toContain("Game window width");
+    expect(saveStatus()).toBe("Not saved");
+    expect(container.querySelectorAll(".vx-field__error")).toHaveLength(1);
+    const marked = container.querySelector('[aria-invalid="true"]');
+    expect(marked?.getAttribute("aria-label")).toBe("Game window width");
+    expect(marked?.getAttribute("aria-describedby")).toContain("vx-settings-field-error");
+    expect(savedPatch()).toMatchObject({ screenWidth: defaults.screenWidth, screenHeight: 900 });
+
+    await click("Java");
+    expect(leaveDialog()?.textContent).toContain("switching to another section");
+    await act(async () => dialogButton("Save").click());
+    expect(leaveDialog()?.textContent).toContain("Game window width");
+    expect(saveConfigMock).toHaveBeenCalledTimes(1);
+    await act(async () => dialogButton("Stay").click());
+    await fill("Game window width", "1600");
+    await blurField("Game window width");
+    expect(saveDetail()).toBe("");
+    await click("Java");
+    expect(container.querySelector(".vx-settings-section h2")?.textContent).toBe("Java");
+  });
+
+  it("keeps the invalid field and its guard when reselecting the current section", async () => {
+    await renderWithLeave();
+    await click("Game");
+    await fill("Game window width", "100");
+    await blurField("Game window width");
+    await click("Game");
+    expect(leaveDialog()).toBeNull();
+    expect(saveDetail()).toContain("Game window width");
+    expect(container.querySelector('[aria-invalid="true"]')?.getAttribute("aria-label")).toBe("Game window width");
+    await click("Java");
+    expect(leaveDialog()?.textContent).toContain("switching to another section");
+  });
+
+  it("checks unconfirmed fields on a section switch even before blur", async () => {
+    await renderWithLeave();
+    await click("Game");
+    await fill("Game window height", "100");
+    await click("Java");
+    expect(leaveDialog()).not.toBeNull();
+    expect(container.querySelector('[aria-invalid="true"]')?.getAttribute("aria-label")).toBe("Game window height");
+    await act(async () => dialogButton("Discard").click());
+    await click("Game");
+    expect(inputValue("Game window height")).toBe(String(defaults.screenHeight));
   });
 
   it("saves another change without the field that is still being typed in", async () => {
@@ -943,6 +1002,34 @@ describe("credentials and section guards", () => {
 });
 
 describe("section actions", () => {
+  it("resets daylight and the custom background without changing the Players default", async () => {
+    const storage = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => storage.set(key, value),
+      removeItem: (key: string) => storage.delete(key),
+    });
+    mockLauncher.config.defaultSkin = "alex";
+    mockLauncher.config.customBackground = "C:\\SyntheticFixture\\background.png";
+    try {
+      await render();
+      await click("Appearance");
+      const daylight = container.querySelector<HTMLInputElement>('[data-settings-target="appearance-ambient-daylight"] input')!;
+      await act(async () => daylight.click());
+      expect(readAmbientDaylightEnabled()).toBe(true);
+      await click("Reset section");
+      await act(async () => dialogButton("Reset section").click());
+      expect.soft(mockLauncher.config.defaultSkin).toBe("alex");
+      expect.soft(savedPatch()).not.toHaveProperty("defaultSkin");
+      expect.soft(readAmbientDaylightEnabled()).toBe(false);
+      expect.soft(commandMock).toHaveBeenCalledWith("set_launcher_background", { path: null });
+      expect.soft(mockLauncher.config.customBackground).toBeNull();
+      expect(daylight.checked).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("resets the current section to defaults after confirmation", async () => {
     await render();
     await click("Game");
@@ -1105,14 +1192,79 @@ describe("settings layout styles", () => {
 });
 
 describe("settings search index coverage", () => {
-  it("indexes only settings that are rendered", async () => {
+  it("finds every rendered target and control label in its own section", async () => {
+    Object.assign(mockLauncher.config, {
+      accentSource: "custom", accentColor: "#123456", customBackground: "background.png",
+      proxyMode: "custom", proxyHost: "localhost", proxyPort: 8080, downloadSource: "auto",
+    });
+    savedKeyUnconfirmed = true;
+    updates.current.result = {
+      currentVersion: "1.0", latestVersion: "1.1", status: "newer", installerSize: 1024,
+      source: "github", releaseUrl: "https://example.invalid", notes: null,
+    };
+    await render();
+    const i18n = createLauncherI18n("en-US", "en-US");
+    await i18n.initPromise;
+    const t = (key: string) => i18n.t(key);
+    for (const { id } of settingsSectionRegistry.enabled({})) {
+      await click(t(`settings:section.${id}`));
+      if (id === "assistant") await click("Start MCP server");
+      const section = container.querySelector<HTMLElement>(".vx-settings-section")!;
+      const indexed = new Set(settingsIndex.filter((entry) => entry.section === id).map((entry) => entry.target));
+      const targets = [...section.querySelectorAll<HTMLElement>("[data-settings-target]")];
+      expect.soft(targets.map((row) => row.dataset.settingsTarget!).filter((target) => !indexed.has(target)), id).toEqual([]);
+
+      const controls = section.querySelectorAll<HTMLElement>('input, button, a[href], [role="radiogroup"], [role="group"][aria-label]');
+      for (const control of controls) {
+        const label = control.getAttribute("aria-label") ?? control.closest("dd")?.previousElementSibling?.textContent ?? control.textContent!.trim();
+        const target = control.closest<HTMLElement>("[data-settings-target]")?.dataset.settingsTarget;
+        const matches = searchSettings(label, t).filter(({ entry }) => entry.section === id);
+        expect.soft(matches.map(({ entry }) => entry.target), `${id} / ${label}`).toContain(target);
+      }
+    }
+  });
+
+  it.each([
+    ["General", "CurseForge API Key"],
+    ["Lumen & MCP", "Lumen API key"],
+  ])("focuses the Save key action in %s when enabled", async (section, label) => {
+    await render();
+    await click(section);
+    await fill(label, "fixture-key");
+    await search("Save key");
+    const result = searchResults().find((option) => option.closest('[role="group"]')?.getAttribute("aria-label") === section);
+    await act(async () => result!.click());
+    await wait(60);
+    expect(document.activeElement).toBe(button("Save key"));
+  });
+
+  it("focuses the proxy username while Save proxy credentials is disabled", async () => {
+    Object.assign(mockLauncher.config, { proxyMode: "custom", proxyHost: "localhost", proxyPort: 8080 });
+    await render();
+    commandMock.mockImplementationOnce(async () => ({ proxyCredentialsConfigured: true }));
+    await click("Downloads");
+    await search("Save proxy credentials");
+    await act(async () => searchResults()[0].click());
+    await wait(60);
+    expect(button("Save proxy credentials").disabled).toBe(true);
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("Proxy username");
+  });
+
+  it("reveals proxy mode when the credentials section is hidden", async () => {
+    await render();
+    await search("Save proxy credentials");
+    await act(async () => searchResults()[0].click());
+    await wait(60);
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("Launcher proxy mode");
+  });
+
+  it("returns every indexed label in the search popover", async () => {
     await render();
     const i18n = createLauncherI18n("en-US", "en-US");
     await i18n.initPromise;
     const t = (key: string) => i18n.t(key);
     for (const entry of settingsIndex) {
       await search(t(entry.labelKey));
-      if (entry.target === "game-overrides" || entry.target === "game-folders") continue;
       expect(searchResult(entry.target), `${entry.target}`).toBeTruthy();
     }
   }, 30000);

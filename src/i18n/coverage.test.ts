@@ -157,6 +157,21 @@ describe("launcher i18n", () => {
     }
   });
 
+  it.each([
+    ["en-US", "can override", "preview", "saved automatically"],
+    ["es-ES", "puede", "vista previa", "automáticamente"],
+    ["ja-JP", "上書きできます", "プレビュー", "自動的に保存"],
+    ["ko-KR", "재정의할 수", "미리", "자동으로 저장"],
+    ["ru-RU", "можно переопределить", "предпросмотр", "автоматически"],
+    ["zh-CN", "可以", "预览", "自动保存"],
+    ["zh-TW", "可以", "預覽", "自動儲存"],
+  ])("describes optional instance overrides and automatic appearance saves in %s", (locale, optional, preview, autosave) => {
+    const settings = localeEntries(`./locales/${locale}/settings.json`);
+    expect.soft(settings["game.foldersInLibraryScope"]).toContain(optional);
+    expect.soft(settings.appearanceDescription).toContain(preview);
+    expect.soft(settings.appearanceDescription).toContain(autosave);
+  });
+
   it("formats numbers, dates, and bytes with the requested locale", () => {
     expect(formatNumber(1234567, "en-US")).toBe("1,234,567");
     expect(formatDate("2026-10-26T00:00:00Z", "en-US")).toBe("Oct 26, 2026");

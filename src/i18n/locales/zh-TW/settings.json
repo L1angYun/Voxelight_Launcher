@@ -151,7 +151,7 @@
     "willResetRegistry": "實例登錄清單、下載歷史記錄與本機 MCP 服務將被重設或停止。",
     "preservedNote": "你的 Minecraft 遊戲目錄、世界存檔、模組、資源包、實例備份和託管伺服器檔案皆不會被刪除。"
   },
-  "appearanceDescription": "語言與外觀立即預覽，儲存後長期生效。",
+  "appearanceDescription": "語言與外觀的變更可即時預覽，並會自動儲存。",
   "appearanceGroup": {
     "interface": "介面與主題",
     "world": "3D 世界",
@@ -251,7 +251,7 @@
   "gameDescription": "新實例的啟動預設值。",
   "game": {
     "foldersInLibrary": "遊戲資料夾在遊戲庫中管理",
-    "foldersInLibraryScope": "遊戲資料夾在遊戲庫中管理；{{name}} 會在自己的設定中覆寫這些啟動器預設值。",
+    "foldersInLibraryScope": "遊戲資料夾在遊戲庫中管理。你可以在 {{name}} 的設定中覆寫這些啟動器預設值。",
     "openLibrary": "開啟遊戲庫",
     "launchDefaults": "啟動預設值",
     "isolationDescription": "為每個遊戲版本儲存獨立的存檔、模組與設定。"

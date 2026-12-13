@@ -245,7 +245,7 @@ it("never renders a completion sweep when a download completes", async () => {
   expect(pulse()).toBeNull();
 });
 
-describe("download completion ceremony coordination", () => {
+describe("app navigation and download completion", () => {
   const makeTask = (id: string, status: string): DownloadTask => ({
     id, status, kind: "install", target: "26.3", label: "Fixture download", stage: "download",
     completed: 3, total: 5, bytesCompleted: 25, bytesTotal: 100, message: "",
@@ -274,6 +274,18 @@ describe("download completion ceremony coordination", () => {
     const update = (tasks: DownloadTask[]) => act(async () => receiveTasks({ revision: ++revision, tasks }));
     return { update };
   }
+
+  it.each(["Open Library", "Manage in Library"])("navigates from Game settings with %s", async (label) => {
+    await mountFullApp();
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "5", code: "Digit5", ctrlKey: true, bubbles: true }));
+    });
+    const button = (text: string) => [...container.querySelectorAll<HTMLButtonElement>(".vx-settings-page button")]
+      .find((item) => item.textContent?.trim() === text)!;
+    await act(async () => button("Game").click());
+    await act(async () => button(label).click());
+    expect(container.querySelector('[data-page="library"]')?.getAttribute("aria-current")).toBe("page");
+  }, 20_000);
 
   it("ignores failed or cancelled transitions and pulses WindowRim + Library badge on real completion", async () => {
     const { update } = await mountFullApp();
