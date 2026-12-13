@@ -9,6 +9,7 @@ import { createLauncherI18n } from "../../i18n";
 import { command } from "../../lib/launcher";
 import type { LocalResource } from "./types";
 import { InstanceContent } from "./InstanceContent";
+import { useResourceManager } from "./useInstanceContent";
 
 const css = readFileSync(join(process.cwd(), "src/features/library/instance-detail.css"), "utf8");
 const commandMock = vi.mocked(command);
@@ -106,6 +107,28 @@ afterEach(() => {
 });
 
 describe("instance content workspace", () => {
+  it("retains manual update parameters and refreshes a category after a failed import", async () => {
+    let manager!: ReturnType<typeof useResourceManager>;
+    function Category() {
+      manager = useResourceManager("1.21.1", "fixture");
+      return null;
+    }
+    const i18n = createLauncherI18n("en-US", "en-US");
+    await i18n.initPromise;
+    await act(async () => root.render(createElement(I18nextProvider, { i18n }, createElement(Category))));
+    const params = { name: "Fixture", file: "fixture.zip", url: "https://example.org/fixture", folder: "resourcepacks" };
+    commandMock.mockRejectedValueOnce({ code: "resource.dependencyManualDownload", params });
+    await act(async () => manager.applyUpdate({
+      fileName: "old.zip", name: "Fixture", projectId: "456", currentVersion: "1", newVersion: "2",
+      newVersionId: "123", enabled: true, source: "curseforge",
+    }));
+    expect(manager.error).toMatchObject({ code: "resource.dependencyManualDownload", params });
+    commandMock.mockRejectedValueOnce({ code: "resource.unavailable" });
+    await act(async () => manager.importPaths(["a.zip", "b.zip"]));
+    expect(calls("list_local_resources")).toHaveLength(2);
+    expect(manager.error).toMatchObject({ code: "resource.unavailable" });
+  });
+
   it("keeps a file's row and its switch in place when the file is turned off", async () => {
     files.resourcepack.push(file("Gamma", "resourcepack", false));
     await render();
@@ -473,6 +496,19 @@ describe("instance content workspace", () => {
     const attempts = () => calls("update_resource").map(([, args]) => args?.fileName);
     const offered = () => [...container.querySelectorAll(".vx-content-updates .vx-content-row strong")].map((node) => node.textContent);
 
+    it("shows the file, link and folder for a manual update dependency", async () => {
+      await updateAll(["Alpha", "Beta"], (name) => {
+        if (name === "alpha.jar") throw {
+          code: "resource.dependencyManualDownload",
+          params: { name: "Fixture", file: "fixture-1.0.jar", url: "https://example.org/fixture", folder: "mods" },
+        };
+      });
+      const message = container.querySelector('[role="alert"]')?.textContent;
+      for (const detail of ["Fixture", "fixture-1.0.jar", "https://example.org/fixture", "mods"]) {
+        expect(message).toContain(detail);
+      }
+    });
+
     it("keeps an earlier failure on screen after a later file succeeds", async () => {
       await updateAll(["Alpha", "Beta"], (fileName) => {
         if (fileName === "alpha.jar") throw { code: "resource.unavailable", params: {} };
@@ -529,13 +565,12 @@ describe("instance content workspace", () => {
       expect(container.querySelector(".vx-notice--success")?.textContent).toBe("Resources imported. Files of other types left out: 2.");
     });
 
-    it("puts files that fit the shown type there and has the rest sorted", async () => {
+    it("keeps a mixed selection in one import with the shown category", async () => {
       await render();
       await act(async () => buttons().find((button) => button.textContent === "Shaders (0)")!.click());
       await dropped({ mods: ["C:\\in\\a.jar"], zips: ["C:\\in\\b.zip"] });
       expect(imports()).toEqual([
-        { resourceType: "shader", paths: ["C:\\in\\b.zip"] },
-        { resourceType: "auto", paths: ["C:\\in\\a.jar"] },
+        { resourceType: "shader", paths: ["C:\\in\\a.jar", "C:\\in\\b.zip"] },
       ]);
     });
 
@@ -552,16 +587,18 @@ describe("instance content workspace", () => {
       await act(async () => finish());
     });
 
-    it("names the files a half-failed import left out", async () => {
+    it("rereads the list and names the entire failed selection", async () => {
       const normal = commandMock.getMockImplementation()!;
       commandMock.mockImplementation(async (name, args) => {
-        if (name === "import_local_resources" && args?.resourceType === "auto") throw { code: "resource.unavailable", params: {} };
+        if (name === "import_local_resources") throw { code: "resource.unavailable", params: {} };
         return normal(name, args);
       });
       await render();
       await act(async () => buttons().find((button) => button.textContent === "Mods (1)")!.click());
       await dropped({ mods: ["C:\\in\\a.jar"], zips: ["C:\\in\\b.zip"] });
-      expect(container.querySelector('[role="alert"]')?.textContent).toContain("1 of 2 done. Left as they were: b.zip.");
+      expect(imports()).toHaveLength(1);
+      expect(calls("list_local_resources")).toHaveLength(6);
+      expect(container.querySelector('[role="alert"]')?.textContent).toContain("0 of 2 done. Left as they were: a.jar, b.zip.");
     });
 
     it("rereads and names files copied before a single import group failed", async () => {

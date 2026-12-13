@@ -34,7 +34,7 @@ import { DISCOVER_PAGE_SIZE, DISCOVER_RESULT_LIMIT, DISCOVER_SORTS, useDiscover,
 import { InstallTargetDialog } from "./InstallTargetDialog";
 import { useInstanceProfileRevision } from "../../lib/useInstanceGameVersion";
 import type { ResourceContext } from "./types";
-import type { FittableInstance } from "./versionFits";
+import { modLoader, type FittableInstance } from "./versionFits";
 import "./discover.css";
 
 const resourceTypes = ["modpack", "mod", "resourcepack", "shader"] as const;
@@ -156,10 +156,10 @@ export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, 
   const contextLoader = context ? (context.loader ?? "vanilla") : "";
   const lockedFilters = Boolean(boundInstance) || matchInstance;
   const shownGameVersion = lockedFilters ? context?.gameVersion ?? "" : gameVersion;
-  const shownLoader = supportsLoader && lockedFilters ? contextLoader : loader;
+  const shownLoader = supportsLoader && lockedFilters ? (contextLoader === "optifine" ? "" : contextLoader) : loader;
   // `get_resource_context` resolves to a context or rejects; a missing answer
   // still leaves the browsing UI usable instead of dereferencing nothing.
-  const vanillaTarget = resourceType === "mod" && context != null && (!context.loader || context.loader.toLowerCase() === "vanilla");
+  const vanillaTarget = resourceType === "mod" && context != null && !modLoader(context.loader);
   // Matching a vanilla instance can find no mods at all: the empty state says
   // why and how to go on, instead of "nothing found" beside a loader notice.
   const vanillaEmpty = vanillaTarget && (matchInstance || Boolean(boundInstance)) && !loading && !error && resources.length === 0;

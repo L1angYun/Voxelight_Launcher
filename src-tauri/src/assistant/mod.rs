@@ -24,6 +24,8 @@ pub(crate) const ASSISTANT_API_KEY_UNCONFIRMED: &str = "请先确认是否将已
 pub(crate) const ASSISTANT_MODEL_REQUIRED: &str = "请先在「设置 → Lumen 与 MCP」中填写模型名称";
 pub(crate) const ASSISTANT_INVALID_BASE_URL: &str = "助手 API 地址必须为 HTTPS 网址，或本机回环 HTTP（127.0.0.1 / localhost）";
 pub(crate) const ASSISTANT_PROVIDER_ERROR: &str = "AI 服务请求失败";
+pub(crate) const ASSISTANT_REPLY_TRUNCATED: &str = "assistant.replyTruncated";
+pub(crate) const ASSISTANT_EMPTY_REPLY: &str = "assistant.emptyReply";
 pub(crate) const ASSISTANT_EMPTY_MESSAGE: &str = "请输入消息内容";
 
 #[derive(Clone, Debug, Serialize)]
@@ -1410,6 +1412,34 @@ mod tests {
                 ),
             );
             assert_eq!(status, 200, "{body}");
+            service.stop();
+        });
+    }
+
+    #[test]
+    fn mcp_rejects_invalid_tool_arguments_before_running_the_tool() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(async {
+            let (_root, ctx) = fixture_context();
+            set_permission(&ctx, "fullAccess");
+            let service = McpService::default();
+            let port = service
+                .start(ctx.clone(), 0, tokio::runtime::Handle::current())
+                .unwrap()
+                .port;
+            let token = service.token().unwrap();
+            for (name, args, key) in [
+                ("clear_unfinished_downloads", json!({ "taskId": "one" }), "taskId"),
+                ("retry_failed_downloads", json!({ "taskId": "one" }), "taskId"),
+                ("update_instance_notes", json!({ "instanceId": "inst-1", "notes": "Oops", "extra": true }), "extra"),
+                ("update_instance_notes", json!({ "instanceId": "inst-1", "notes": "Oops", "category": null }), "category"),
+                ("list_instances", json!({ "name": "one" }), "name"),
+            ] {
+                let reply = mcp_call(port, &token, &tool_call(name, args));
+                assert_eq!(reply["result"]["isError"], true, "{reply}");
+                assert!(result_text(&reply).contains(key), "{reply}");
+            }
+            assert_eq!(notes(&ctx), "Initial note");
             service.stop();
         });
     }

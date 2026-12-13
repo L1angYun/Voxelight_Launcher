@@ -943,7 +943,6 @@ fn import_world_inner(
 ) -> Result<World, String> {
     let prefix = inspect_world_archive(path)?;
     let saves = safe_join(root, "saves")?;
-    fs::create_dir_all(&saves).map_err(|e| e.to_string())?;
     let mut folder = name
         .as_deref()
         .map(str::trim)
@@ -973,8 +972,9 @@ fn import_world_inner(
         );
     }
     let destination = safe_join(&saves, &folder)?;
-    let stage = safe_join(&saves, &format!(".world-import-{}", uuid::Uuid::new_v4()))?;
-    fs::create_dir(&stage).map_err(|e| e.to_string())?;
+    // Keep unfinished worlds outside saves, on the same volume.
+    let stage = safe_join(root, &format!(".world-import-{}", uuid::Uuid::new_v4()))?;
+    let mut staged = instances::StagingDirectory::create(stage)?;
     let mut archive = ZipArchive::new(fs::File::open(path).map_err(|e| e.to_string())?)
         .map_err(|e| e.to_string())?;
     for index in 0..archive.len() {
@@ -987,7 +987,7 @@ fn import_world_inner(
         if relative.is_empty() || entry.is_dir() {
             continue;
         }
-        let target = safe_join(&stage, &relative)?;
+        let target = safe_join(staged.path(), &relative)?;
         fs::create_dir_all(target.parent().ok_or("ZIP 路径无效")?).map_err(|e| e.to_string())?;
         let expected = entry.size();
         let mut output = fs::OpenOptions::new()
@@ -997,37 +997,41 @@ fn import_world_inner(
             .map_err(|e| e.to_string())?;
         let copied = copy_content(state, entry.by_ref().take(expected + 1), &mut output)?;
         if copied != expected {
-            return Err("世界 ZIP 解压长度与清单不符，暂存副本保留，原世界未改变".into());
+            return Err("世界 ZIP 解压长度与清单不符，原世界未改变".into());
         }
         output.sync_all().map_err(|e| e.to_string())?;
     }
     instances::sync_checkpoint(state)?;
-    let mut world = world_info(&stage, &folder)?;
+    let mut world = world_info(staged.path(), &folder)?;
     if let Some(error) = world.error.take() {
         return Err(error);
     }
+    instances::sync_checkpoint(state)?;
+    fs::create_dir_all(&saves).map_err(|e| e.to_string())?;
     if destination.exists() {
+        staged.preserve();
         return Err("导入期间出现同名世界，未覆盖；暂存副本保留".into());
     }
-    instances::sync_checkpoint(state)?;
-    if let Err(error) = instances::rename_owned_directory(&stage, &destination) {
-        let files = instances::collect_files_controlled(&stage, Some(state))?;
-        copy_world_fallback(state, root, &stage, &destination, &files).map_err(|copy_error| {
+    if let Err(error) = instances::rename_owned_directory(staged.path(), &destination) {
+        let files = instances::collect_files_controlled(staged.path(), Some(state))?;
+        if let Err(copy_error) = copy_world_fallback(state, root, staged.path(), &destination, &files) {
             if copy_error == crate::downloads::CANCELLED {
-                return copy_error;
+                return Err(copy_error);
             }
-            format!(
+            staged.preserve();
+            return Err(format!(
                 "世界目录提交失败（{error}），校验复制也失败（{copy_error}）；暂存副本保留于 {}",
-                stage.display()
-            )
-        })?;
+                staged.path().display()
+            ));
+        }
         // The verified fallback succeeds even when Windows disallows renaming a
         // newly created directory. Preserve its source instead of changing ACLs.
         world.warning = Some(format!(
             "Windows 拒绝目录改名，已用校验复制导入；恢复用暂存副本保留于 {}",
-            stage.display()
+            staged.path().display()
         ));
     }
+    staged.preserve();
     Ok(world)
 }
 
@@ -1123,38 +1127,62 @@ pub async fn read_screenshot(
     Ok(ScreenshotData { file_name, data_url })
 }
 
-fn import_verified_file<T>(
+fn import_verified_files<T>(
     state: &LauncherState,
-    source: &Path,
-    destination: &Path,
+    plan: &[LocalImport],
     kind: &str,
-    exists: &str,
-    inspect: impl FnOnce(&Path) -> Result<T, String>,
-) -> Result<T, String> {
-    let expected = hash(state, source)?;
-    let temporary = destination.with_file_name(format!(".{kind}-import-{}.part", uuid::Uuid::new_v4()));
-    let mut output = fs::File::create_new(&temporary).map_err(|e| e.to_string())?;
-    let result = (|| {
-        let input = fs::File::open(source).map_err(|e| e.to_string())?;
-        copy_content(state, input, &mut output)?;
-        output.sync_all().map_err(|e| e.to_string())?;
-        drop(output);
-        if hash(state, &temporary)? != expected || hash(state, source)? != expected {
-            return Err("复制期间源资源发生变化，现有资源未覆盖".into());
+    exists: impl Fn(&str) -> String,
+    inspect: impl Fn(&LocalImport, &Path) -> Result<T, String>,
+) -> Result<Vec<T>, (String, Vec<String>)> {
+    let mut staged = Vec::with_capacity(plan.len());
+    let mut published = 0;
+    let result = (|| -> Result<Vec<T>, String> {
+        let mut entries = Vec::with_capacity(plan.len());
+        for item in plan {
+            let expected = hash(state, &item.source)?;
+            fs::create_dir_all(item.destination.parent().ok_or("文件名无效")?).map_err(|e| e.to_string())?;
+            let temporary = item.destination.with_file_name(format!(".{kind}-import-{}.part", uuid::Uuid::new_v4()));
+            let mut output = fs::File::create_new(&temporary).map_err(|e| e.to_string())?;
+            staged.push((temporary.clone(), expected.clone()));
+            let input = fs::File::open(&item.source).map_err(|e| e.to_string())?;
+            copy_content(state, input, &mut output)?;
+            output.sync_all().map_err(|e| e.to_string())?;
+            drop(output);
+            if hash(state, &temporary)? != expected || hash(state, &item.source)? != expected {
+                return Err("复制期间源资源发生变化，现有资源未覆盖".into());
+            }
+            entries.push(inspect(item, &temporary)?);
         }
-        let entry = inspect(&temporary)?;
-        instances::sync_checkpoint(state)?;
-        instances::publish_archive_file(&temporary, destination).map_err(|e| {
-            if destination.exists() { exists.to_string() } else { e.to_string() }
-        })?;
-        Ok(entry)
+        for (item, (temporary, _)) in plan.iter().zip(&staged) {
+            instances::sync_checkpoint(state)?;
+            instances::publish_archive_file(temporary, &item.destination).map_err(|e| {
+                if item.destination.exists() { exists(&item.name) } else { e.to_string() }
+            })?;
+            published += 1;
+        }
+        Ok(entries)
     })();
-    if result.is_err() {
-        if let Err(error) = retry_transient_io(|| fs::remove_file(&temporary)) {
-            eprintln!("[voxelight/content] could not remove temporary {kind} import: {error}");
+    result.map_err(|error| {
+        let mut remaining = Vec::new();
+        for (index, (item, (temporary, digest))) in plan.iter().zip(staged).enumerate() {
+            let path = if index < published {
+                // Rollback must ignore cancellation and leave replaced files alone.
+                if reject_path_links(&item.destination).is_err() || instances::sha256(&item.destination) != Ok(digest) {
+                    continue;
+                }
+                &item.destination
+            } else {
+                &temporary
+            };
+            if let Err(e) = retry_transient_io(|| fs::remove_file(path)) {
+                if index < published && e.kind() != std::io::ErrorKind::NotFound {
+                    remaining.push(item.name.clone());
+                }
+                eprintln!("[voxelight/content] could not remove {kind} import: {e}");
+            }
         }
-    }
-    result
+        (error, remaining)
+    })
 }
 
 pub(crate) const RESOURCE_EXISTS_SUFFIX: &str = " 已存在，未覆盖现有资源";
@@ -1190,10 +1218,18 @@ struct LocalImport {
     size: u64,
 }
 
+fn mixed_local_import(paths: &[String]) -> bool {
+    let has = |extension: &str| paths.iter().any(|path| {
+        Path::new(path).extension().is_some_and(|ext| ext.eq_ignore_ascii_case(extension))
+    });
+    has("jar") && has("zip")
+}
+
 /// Checks every file before the first one is copied. "auto" sorts each into its own folder.
 fn plan_local_imports(root: &Path, paths: &[String], resource_type: &str) -> Result<Vec<LocalImport>, String> {
     let mut plan = Vec::new();
     let mut destinations = HashSet::new();
+    let mixed = mixed_local_import(paths);
     for path in paths {
         let source = instances::checked_absolute(Path::new(path))?;
         let metadata = fs::metadata(&source).map_err(|e| e.to_string())?;
@@ -1206,12 +1242,16 @@ fn plan_local_imports(root: &Path, paths: &[String], resource_type: &str) -> Res
             ZipArchive::new(fs::File::open(&source).map_err(|e| e.to_string())?)
                 .map_err(|_| format!("{name}{RESOURCE_NOT_ZIP_SUFFIX}"))
         };
-        let (folder, extension) = if resource_type == "auto" {
+        let selected = local_resource_target(resource_type);
+        let detect = resource_type == "auto" || (mixed && selected.is_some_and(|(_, extension)| {
+            !source.extension().is_some_and(|ext| ext.eq_ignore_ascii_case(extension))
+        }));
+        let (folder, extension) = if detect {
             detected_resource_type(&archive()?, &source)
                 .and_then(local_resource_target)
                 .ok_or_else(|| format!("{name}{RESOURCE_TYPE_UNKNOWN_SUFFIX}"))?
         } else {
-            local_resource_target(resource_type).ok_or("不支持的本地资源类型")?
+            selected.ok_or("不支持的本地资源类型")?
         };
         if !source.extension().is_some_and(|value| value.eq_ignore_ascii_case(extension)) {
             return Err(format!("该分类只接受 .{extension} 文件"));
@@ -1223,7 +1263,7 @@ fn plan_local_imports(root: &Path, paths: &[String], resource_type: &str) -> Res
         if destination.exists() {
             return Err(format!("{name}{RESOURCE_EXISTS_SUFFIX}"));
         }
-        if resource_type != "auto" {
+        if !detect {
             archive()?;
         }
         plan.push(LocalImport { source, destination, name, size: metadata.len() });
@@ -1243,6 +1283,9 @@ pub async fn import_local_resources(
 ) -> AppResult<Vec<ImportedResource>> {
     let paths = grants.consume_resources(&paths, &window)?.into_iter().map(|path| path.to_string_lossy().into_owned()).collect::<Vec<_>>();
     let folders = match resource_type.as_str() {
+        "shader" if mixed_local_import(&paths) => vec!["mods", "shaderpacks"],
+        "resourcepack" if mixed_local_import(&paths) => vec!["mods", "resourcepacks"],
+        "mod" if mixed_local_import(&paths) => vec!["mods", "resourcepacks", "shaderpacks"],
         "auto" => vec!["mods", "resourcepacks", "shaderpacks"],
         kind => vec![local_resource_target(kind).ok_or("不支持的本地资源类型")?.0],
     };
@@ -1272,30 +1315,18 @@ pub async fn import_local_resources(
 }
 
 fn copy_local_imports(state: &LauncherState, plan: Vec<LocalImport>) -> AppResult<Vec<ImportedResource>> {
-    let mut result: Vec<ImportedResource> = Vec::new();
-    for LocalImport { source, destination, name: file_name, size: size_bytes } in plan {
-        let copy = || -> Result<(), String> {
-            fs::create_dir_all(destination.parent().ok_or("文件名无效")?).map_err(|e| e.to_string())?;
-            import_verified_file(
-                state, &source, &destination, "resource", &format!("{file_name}{RESOURCE_EXISTS_SUFFIX}"),
-                |temporary| {
-                    let file = fs::File::open(temporary).map_err(|e| e.to_string())?;
-                    ZipArchive::new(file).map_err(|_| format!("{file_name}{RESOURCE_NOT_ZIP_SUFFIX}"))?;
-                    Ok(())
-                },
-            )
-        };
-        if let Err(error) = copy() {
-            let imported = result.into_iter().map(|file| file.file_name).collect::<Vec<_>>();
-            return Err(expected(error).with_param("imported", imported));
-        }
-        result.push(ImportedResource {
-            file_name,
-            path: destination.to_string_lossy().into_owned(),
-            size_bytes,
-        });
-    }
-    Ok(result)
+    import_verified_files(
+        state, &plan, "resource", |name| format!("{name}{RESOURCE_EXISTS_SUFFIX}"),
+        |item, temporary| {
+            let file = fs::File::open(temporary).map_err(|e| e.to_string())?;
+            ZipArchive::new(file).map_err(|_| format!("{}{RESOURCE_NOT_ZIP_SUFFIX}", item.name))?;
+            Ok(ImportedResource {
+                file_name: item.name.clone(),
+                path: item.destination.to_string_lossy().into_owned(),
+                size_bytes: item.size,
+            })
+        },
+    ).map_err(|(error, imported)| expected(error).with_param("imported", imported))
 }
 
 fn reject_path_links(path: &Path) -> Result<(), String> {
@@ -1732,23 +1763,19 @@ fn import_world_datapacks_in_root(
         if destination.exists() {
             return Err(DATAPACK_EXISTS.into());
         }
-        plan.push((source, destination, file_name));
+        plan.push(LocalImport { source, destination, name: file_name, size: meta.len() });
     }
     fs::create_dir_all(&datapacks).map_err(|e| e.to_string())?;
     reject_path_links(&datapacks)?;
-    let mut imported = Vec::with_capacity(plan.len());
-    for (source, destination, file_name) in plan {
-        imported.push(import_verified_file(
-            state, &source, &destination, "datapack", DATAPACK_EXISTS,
-            |temporary| {
-                if read_zip_pack_mcmeta(temporary)?.is_none() {
-                    return Err(DATAPACK_INVALID.into());
-                }
-                read_datapack_entry(temporary, &file_name)?.ok_or_else(|| DATAPACK_INVALID.to_string())
-            },
-        )?);
-    }
-    Ok(imported)
+    import_verified_files(
+        state, &plan, "datapack", |_| DATAPACK_EXISTS.into(),
+        |item, temporary| {
+            if read_zip_pack_mcmeta(temporary)?.is_none() {
+                return Err(DATAPACK_INVALID.into());
+            }
+            read_datapack_entry(temporary, &item.name)?.ok_or_else(|| DATAPACK_INVALID.to_string())
+        },
+    ).map_err(|(error, _)| error)
 }
 
 fn toggle_failure() -> String {
@@ -2241,6 +2268,40 @@ mod tests {
             assert_eq!(writer.written, size.min(128 * 1024));
             state.control.finish(&id, Some(crate::downloads::CANCELLED));
         }
+    }
+
+    #[test]
+    fn cancelled_world_import_removes_its_stage() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let _entered = runtime.enter();
+        let fixture = crate::storage::SameRootFixture::new();
+        let path = fixture.root().join("world.zip");
+        write_zip_file(&path, &[("World/level.dat", b"nbt")]);
+        fs::create_dir_all(fixture.game.join("saves/Existing")).unwrap();
+        let before = tree_snapshot(&fixture.game);
+        let task = fixture.state.control.begin("world-import", "World", "Import").unwrap();
+        fixture.state.control.cancel(&task);
+        let result = import_world_inner(&fixture.state, &fixture.game, &path, None);
+        assert_eq!(result.err().unwrap(), crate::downloads::CANCELLED);
+        assert_eq!(tree_snapshot(&fixture.game), before);
+    }
+
+    #[test]
+    fn failed_world_import_cleans_up_after_extracting_level_data() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let _entered = runtime.enter();
+        let fixture = crate::storage::SameRootFixture::new();
+        let path = fixture.root().join("world.zip");
+        write_zip_file(&path, &[("World/level.dat", b"nbt"), ("World/region/data", b"region bytes")]);
+        let mut zip = fs::read(&path).unwrap();
+        let offset = zip.windows(12).position(|bytes| bytes == b"region bytes").unwrap();
+        zip[offset] ^= 1;
+        fs::write(&path, zip).unwrap();
+        assert_eq!(inspect_world_archive(&path).unwrap(), "World/");
+        fs::create_dir_all(fixture.game.join("saves/Existing")).unwrap();
+        let before = tree_snapshot(&fixture.game);
+        assert!(import_world_inner(&fixture.state, &fixture.game, &path, None).is_err());
+        assert_eq!(tree_snapshot(&fixture.game), before);
     }
 
     #[test]
@@ -2763,7 +2824,7 @@ mod tests {
     }
 
     #[test]
-    fn local_import_failure_names_only_committed_files() {
+    fn local_import_failure_leaves_no_part_of_the_batch() {
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let _entered = runtime.enter();
         let fixture = crate::storage::SameRootFixture::new();
@@ -2774,10 +2835,46 @@ mod tests {
         });
         let plan = plan_local_imports(&fixture.game, &paths, "mod").unwrap();
         fs::remove_file(&paths[1]).unwrap();
+        assert!(copy_local_imports(&fixture.state, plan).is_err());
+        assert!(tree_snapshot(&fixture.game.join("mods")).is_empty());
+    }
+
+    #[test]
+    fn local_import_publication_conflict_keeps_only_the_racing_file() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let _entered = runtime.enter();
+        let fixture = crate::storage::SameRootFixture::new();
+        let paths = ["first.jar", "later.jar"].map(|name| {
+            let path = fixture.root().join(name);
+            write_zip_file(&path, &[("fabric.mod.json", b"{}")]);
+            path.to_string_lossy().into_owned()
+        });
+        let plan = plan_local_imports(&fixture.game, &paths, "mod").unwrap();
+        let mods = fixture.game.join("mods");
+        fs::create_dir_all(&mods).unwrap();
+        fs::write(mods.join("later.jar"), b"existing").unwrap();
+        let before = tree_snapshot(&mods);
         let error = copy_local_imports(&fixture.state, plan).err().unwrap();
-        assert!(fixture.game.join("mods/first.jar").exists());
-        assert!(!fixture.game.join("mods/later.jar").exists());
-        assert_eq!(error.params.get("imported"), Some(&json!(["first.jar"])));
+        assert_eq!(error.code, "resource.alreadyExists");
+        assert_eq!(tree_snapshot(&mods), before);
+        fs::remove_file(mods.join("later.jar")).unwrap();
+        let plan = plan_local_imports(&fixture.game, &paths, "mod").unwrap();
+        assert_eq!(copy_local_imports(&fixture.state, plan).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn mixed_import_preserves_the_selected_zip_category() {
+        let fixture = crate::storage::SameRootFixture::new();
+        let paths = ["mod.jar", "pack.zip"].map(|name| {
+            let path = fixture.root().join(name);
+            write_zip_file(&path, &[("pack.mcmeta", b"{}")]);
+            path.to_string_lossy().into_owned()
+        });
+        for (kind, folder) in [("shader", "shaderpacks"), ("mod", "resourcepacks")] {
+            let plan = plan_local_imports(&fixture.game, &paths, kind).unwrap();
+            assert_eq!(plan[0].destination, fixture.game.join("mods/mod.jar"));
+            assert_eq!(plan[1].destination, fixture.game.join(folder).join("pack.zip"));
+        }
     }
 
     #[test]
@@ -2789,20 +2886,30 @@ mod tests {
         let source = fixture.root().join("source.jar");
         let target = fixture.game.join("target.jar");
         write_zip_file(&source, &[("example", b"data")]);
+        let import = |destination: &Path, inspect: &dyn Fn(&Path)| {
+            let plan = [LocalImport {
+                source: source.clone(),
+                destination: destination.into(),
+                name: destination.file_name().unwrap().to_string_lossy().into_owned(),
+                size: fs::metadata(&source).unwrap().len(),
+            }];
+            import_verified_files(state, &plan, "resource", |_| "exists".into(), |_, path| {
+                inspect(path);
+                Ok(())
+            }).map_err(|(error, _)| error)
+        };
         let id = state.control.begin("local-resource-import", "World", "Import").unwrap();
-        let cancelled = import_verified_file(state, &source, &target, "resource", "exists", |temp| {
+        let cancelled = import(&target, &|temp| {
             assert_eq!(fs::read(temp).unwrap(), fs::read(&source).unwrap());
             assert!(!target.exists());
             state.control.cancel(&id);
-            Ok(())
         });
         assert_eq!(cancelled.unwrap_err(), crate::downloads::CANCELLED);
         state.control.finish(&id, Some(crate::downloads::CANCELLED));
         assert_eq!(fs::read_dir(&fixture.game).unwrap().count(), 0);
 
-        let conflict = import_verified_file(state, &source, &target, "resource", "exists", |_| {
+        let conflict = import(&target, &|_| {
             fs::write(&target, b"existing").unwrap();
-            Ok(())
         });
         assert_eq!(conflict.unwrap_err(), "exists");
         assert_eq!(fs::read(&target).unwrap(), b"existing");
@@ -2810,7 +2917,7 @@ mod tests {
 
         let id = state.control.begin("local-resource-import", "World", "Import").unwrap();
         let published = fixture.game.join("published.jar");
-        import_verified_file(state, &source, &published, "resource", "exists", |_| Ok(())).unwrap();
+        import(&published, &|_| {}).unwrap();
         state.control.cancel(&id);
         state.control.finish(&id, None);
         assert_eq!(state.control.list().into_iter().find(|job| job.id == id).unwrap().status, "completed");
@@ -2818,18 +2925,19 @@ mod tests {
     }
 
     #[test]
-    fn rejected_datapack_entry_leaves_neither_a_live_zip_nor_a_temp() {
+    fn rejected_datapack_entry_leaves_no_part_of_the_batch() {
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let _entered = runtime.enter();
         let fixture = crate::storage::SameRootFixture::new();
         let world = fixture.game.join("saves/World");
         fs::create_dir_all(world.join("datapacks")).unwrap();
         fs::write(world.join("level.dat"), b"nbt").unwrap();
-        let source = fixture.root().join(".datapack-import-reserved.zip");
-        write_zip_file(&source, &[("pack.mcmeta", br#"{"pack":{}}"#)]);
-        let result = import_world_datapacks_in_root(
-            &fixture.state, &fixture.game, "World", vec![source.to_string_lossy().into_owned()],
-        );
+        let paths = ["first.zip", ".datapack-import-reserved.zip"].map(|name| {
+            let source = fixture.root().join(name);
+            write_zip_file(&source, &[("pack.mcmeta", br#"{"pack":{}}"#)]);
+            source.to_string_lossy().into_owned()
+        });
+        let result = import_world_datapacks_in_root(&fixture.state, &fixture.game, "World", paths.into());
         assert_eq!(result.unwrap_err(), DATAPACK_INVALID);
         assert_eq!(fs::read_dir(world.join("datapacks")).unwrap().count(), 0);
     }

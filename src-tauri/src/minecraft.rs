@@ -654,9 +654,17 @@ async fn fetch_loader_versions_resolved<T>(
     source: &str,
     resolver: &(dyn Fn(&str) -> String + Sync),
     fallback_data_dir: Option<&Path>,
+    accept_mirror: impl Fn(&[T]) -> bool,
     validate: impl Fn(&[u8]) -> Result<Vec<T>, String>,
 ) -> Result<(Vec<u8>, Vec<T>, UrlCandidate), String> {
-    fetch_bytes_candidates_prefer_resolved(client, url, limit, source, resolver, None, |bytes, _| validate(bytes), |versions, candidate| {
+    fetch_bytes_candidates_prefer_resolved(client, url, limit, source, resolver, None, |bytes, candidate| {
+        let versions = validate(bytes)?;
+        // A stale mirror cannot decide that a pinned build is unavailable.
+        if candidate.mirror && !accept_mirror(&versions) {
+            return Err("镜像列表缺少指定的加载器版本".into());
+        }
+        Ok(versions)
+    }, |versions, candidate| {
         !candidate.mirror || !versions.is_empty()
     }, fallback_data_dir.map(|dir| (dir, LoaderMirrorStage::Metadata))).await
 }
@@ -666,9 +674,10 @@ pub(crate) async fn fetch_loader_versions<T>(
     url: &str,
     limit: usize,
     source: &str,
+    accept_mirror: impl Fn(&[T]) -> bool,
     validate: impl Fn(&[u8]) -> Result<Vec<T>, String>,
 ) -> Result<Vec<T>, String> {
-    fetch_loader_versions_resolved(state.client()?, url, limit, source, &identity_url, Some(&state.data_dir), validate)
+    fetch_loader_versions_resolved(state.client()?, url, limit, source, &identity_url, Some(&state.data_dir), accept_mirror, validate)
         .await.map(|(_, versions, _)| versions)
 }
 
@@ -1736,6 +1745,12 @@ impl crate::parts::Hooks for DownloadPolicy<'_> {
             Self::Uncapped => crate::parts::STALL,
         }
     }
+    async fn wait_for_stall(&self) {
+        match self {
+            Self::Foreground(control) => control.wait_for_stall().await,
+            _ => tokio::time::sleep(self.stall_limit()).await,
+        }
+    }
     /// A task's downloads share its connections; a preview (no task) is
     /// left out, so it never waits behind an install.
     fn connections(&self) -> Option<&crate::downloads::Connections> {
@@ -2255,7 +2270,25 @@ pub(crate) fn native_only(library: &Value) -> bool {
         && library.get("sha1").is_none()
 }
 
-pub(crate) async fn library_download(
+/// Only publish a sidecar after the matching library has passed verification.
+/// Without one the next install asks the publisher again, so a failure here is no error.
+pub(crate) async fn cache_verified_library(path: Option<&Path>, hash: &str) {
+    let Some(path) = path else { return };
+    let write = async {
+        tokio::fs::create_dir_all(path.parent().unwrap_or(path)).await?;
+        let temp = path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
+        let mut part = crate::download_io::DownloadPart::create(temp)?;
+        part.file().write_all(hash.as_bytes()).await?;
+        part.file().flush().await?;
+        part.publish(path)
+    };
+    if let Err(error) = write.await {
+        eprintln!("[voxelight/minecraft] cannot remember a verified library: {error}");
+    }
+}
+
+#[cfg(test)]
+async fn library_download(
     state: &LauncherState,
     library: &Value,
     root: &Path,
@@ -2263,6 +2296,7 @@ pub(crate) async fn library_download(
     library_download_with_source(state, library, root, "official").await
 }
 
+#[cfg(test)]
 async fn library_download_with_source(
     state: &LauncherState,
     library: &Value,
@@ -2272,6 +2306,7 @@ async fn library_download_with_source(
     library_download_with_source_resolved(state, library, root, source, &identity_url).await
 }
 
+#[cfg(test)]
 async fn library_download_with_source_resolved(
     state: &LauncherState,
     library: &Value,
@@ -2279,6 +2314,18 @@ async fn library_download_with_source_resolved(
     source: &str,
     resolver: &(dyn Fn(&str) -> String + Sync),
 ) -> Result<Option<Download>, String> {
+    resolve_library_download(state, library, root, None, source, resolver).await
+        .map(|entry| entry.map(|(file, _)| file))
+}
+
+pub(crate) async fn resolve_library_download(
+    state: &LauncherState,
+    library: &Value,
+    root: &Path,
+    existing_libraries: Option<&Path>,
+    source: &str,
+    resolver: &(dyn Fn(&str) -> String + Sync),
+) -> Result<Option<(Download, Option<PathBuf>)>, String> {
     if let Some(artifact) = library["downloads"].get("artifact") {
         if artifact["sha1"].as_str().is_some_and(valid_sha1) {
             let fallback_path = if artifact["path"].as_str().is_none() {
@@ -2286,11 +2333,7 @@ async fn library_download_with_source_resolved(
             } else {
                 None
             };
-            return Ok(Some(download_from(
-                artifact,
-                root,
-                fallback_path.as_deref(),
-            )?));
+            return Ok(Some((download_from(artifact, root, fallback_path.as_deref())?, None)));
         }
     }
     // Older versions use Maven coordinates and a publisher sidecar checksum.
@@ -2312,38 +2355,54 @@ async fn library_download_with_source_resolved(
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
         .unwrap_or_else(|| format!("{}/{path}", base.trim_end_matches('/')));
-    let hash = if let Some(hash) = library["sha1"].as_str().filter(|hash| valid_sha1(hash)) {
-        hash.to_ascii_lowercase()
-    } else {
-        let (_, hash, _) = fetch_bytes_candidates_resolved(
-            state.client()?,
-            &format!("{url}.sha1"),
-            1024,
-            source,
-            resolver,
-            Some(&state.control),
-            |bytes| {
-                let checksum = std::str::from_utf8(bytes)
-                    .map_err(|_| "依赖校验值无效")?
-                    .split_whitespace()
-                    .next()
-                    .unwrap_or("")
-                    .to_ascii_lowercase();
-                if !valid_sha1(&checksum) {
-                    return Err("旧版依赖缺少有效校验值".into());
-                }
-                Ok(checksum)
-            },
-        )
-        .await?;
-        hash
-    };
-    Ok(Some(Download {
+    let mut download = Download {
         path: safe_join(root, &path)?,
         url,
-        sha1: hash,
+        sha1: String::new(),
         size: library["downloads"]["artifact"]["size"].as_u64().or_else(|| library["size"].as_u64()).filter(|n| *n > 0),
-    }))
+    };
+    if let Some(hash) = library["sha1"].as_str().filter(|hash| valid_sha1(hash)) {
+        download.sha1 = hash.to_ascii_lowercase();
+        return Ok(Some((download, None)));
+    }
+    trusted_url(&download.url)?;
+    let key = sha2::Sha256::digest(json!([library["name"].as_str(), path, download.url]).to_string());
+    let cache = safe_join(&state.data_dir, &format!("verified-libraries/{key:x}.sha1"))?;
+    if let Ok(input) = tokio::fs::File::open(&cache).await {
+        let mut hash = String::new();
+        if input.take(41).read_to_string(&mut hash).await.is_ok() && valid_sha1(&hash) {
+            download.sha1 = hash.to_ascii_lowercase();
+            let mut local = download.clone();
+            if let Some(live) = existing_libraries.filter(|_| !local.path.exists()) {
+                local.path = safe_join(live, &path)?;
+            }
+            if file_valid(&local).await? {
+                return Ok(Some((download, None)));
+            }
+        }
+    }
+    let (_, hash, _) = fetch_bytes_candidates_resolved(
+        state.client()?,
+        &format!("{}.sha1", download.url),
+        1024,
+        source,
+        resolver,
+        Some(&state.control),
+        |bytes| {
+            let checksum = std::str::from_utf8(bytes)
+                .map_err(|_| "依赖校验值无效")?
+                .split_whitespace()
+                .next()
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            if !valid_sha1(&checksum) {
+                return Err("旧版依赖缺少有效校验值".into());
+            }
+            Ok(checksum)
+        },
+    ).await?;
+    download.sha1 = hash;
+    Ok(Some((download, Some(cache))))
 }
 
 pub(crate) fn native_classifier(library: &Value) -> Result<Option<&Value>, String> {
@@ -2987,7 +3046,7 @@ async fn install_with_effective_source_resolved(
         .as_str()
         .unwrap_or(id)
         .to_owned();
-    let mut files = BTreeMap::<PathBuf, Download>::new();
+    let mut files = BTreeMap::new();
     let mut client = download_from(
         &metadata["downloads"]["client"],
         root,
@@ -3005,7 +3064,7 @@ async fn install_with_effective_source_resolved(
             )?;
             client.path = stage.path().join("client.jar");
         }
-        files.insert(client.path.clone(), client.clone());
+        files.insert(client.path.clone(), (client.clone(), None));
     }
     let libraries = safe_join(root, "libraries")?;
     for library in metadata["libraries"]
@@ -3016,14 +3075,14 @@ async fn install_with_effective_source_resolved(
         if !rules_allow(library.get("rules")) {
             continue;
         }
-        if let Some(file) =
-            library_download_with_source_resolved(state, library, &libraries, source, resolver)
+        if let Some((file, sidecar)) =
+            resolve_library_download(state, library, &libraries, None, source, resolver)
                 .await?
         {
-            files.insert(file.path.clone(), file);
+            files.insert(file.path.clone(), (file, sidecar));
         }
         if let Some(file) = native_download(library, &libraries)? {
-            files.insert(file.path.clone(), file);
+            files.insert(file.path.clone(), (file, None));
         }
     }
     if !metadata["assetIndex"].is_null() {
@@ -3068,13 +3127,13 @@ async fn install_with_effective_source_resolved(
                 sha1: hash,
                 size: object["size"].as_u64(),
             };
-            files.insert(file.path.clone(), file);
+            files.insert(file.path.clone(), (file, None));
         }
     }
     let files: Vec<_> = files.into_values().collect();
     let reused_bytes = if public_valid { client.size.unwrap_or(0) } else { 0 };
     let total = files.len() + usize::from(public_valid);
-    let total_bytes = files.iter().filter_map(|f| f.size).sum::<u64>() + reused_bytes;
+    let total_bytes = files.iter().filter_map(|(file, _)| file.size).sum::<u64>() + reused_bytes;
     let completed = AtomicUsize::new(usize::from(public_valid));
     let downloaded = AtomicUsize::new(0);
     let completed_bytes = AtomicU64::new(reused_bytes);
@@ -3091,7 +3150,7 @@ async fn install_with_effective_source_resolved(
             format!("检查并下载 {total} 个文件"),
         );
     }
-    stream::iter(files.into_iter().map(|file| {
+    stream::iter(files.into_iter().map(|(file, sidecar)| {
         let completed = &completed;
         let downloaded = &downloaded;
         let completed_bytes = &completed_bytes;
@@ -3108,6 +3167,7 @@ async fn install_with_effective_source_resolved(
                 part_store_for(state, &file).as_ref(),
             )
             .await?;
+            cache_verified_library(sidecar.as_deref(), &file.sha1).await;
             if was_downloaded {
                 downloaded.fetch_add(1, Ordering::Relaxed);
             }
@@ -7544,6 +7604,29 @@ mod tests {
     }
 
     #[test]
+    fn stale_mirror_list_checks_the_publisher_for_a_pinned_loader() {
+        block_on(async {
+            let url = "https://meta.fabricmc.net/v2/versions/loader/1.20.1";
+            let mirror = "/bmclapi2.bangbang93.com/fabric-meta/v2/versions/loader/1.20.1";
+            let publisher = "/meta.fabricmc.net/v2/versions/loader/1.20.1";
+            for (status, reply) in [(200, b"[2]".as_slice()), (500, b"offline".as_slice())] {
+                let server = TestServer::new(&[(mirror, 200, b"[1]"), (publisher, status, reply)]);
+                let result = fetch_loader_versions_resolved(
+                    &crate::storage::test_client(), url, 4096, "bmclapi", &server.resolver(), None,
+                    |versions| versions.contains(&2),
+                    |bytes| serde_json::from_slice::<Vec<u8>>(bytes).map_err(|e| e.to_string()),
+                ).await;
+                assert_eq!(server.requests(), [mirror, publisher]);
+                if status == 200 {
+                    assert_eq!(result.unwrap().1, [2]);
+                } else {
+                    assert!(result.is_err(), "an unavailable publisher cannot disprove the pin");
+                }
+            }
+        });
+    }
+
+    #[test]
     fn u0259_empty_mirror_metadata_falls_back_without_discarding_legitimate_empty_lists() {
         tokio::runtime::Runtime::new().unwrap().block_on(async {
             let official = "https://meta.fabricmc.net/v2/versions/loader/1.20.1";
@@ -7552,7 +7635,7 @@ mod tests {
             for (status, response, expected) in [(200, b"[1]".as_slice(), 1), (200, b"[]".as_slice(), 0), (500, b"unavailable".as_slice(), 0)] {
                 let server = TestServer::new(&[(mirror_route, 200, b"[]"), (official_route, status, response)]);
                 let client = reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(2)).build().unwrap();
-                let (_, actual, candidate) = fetch_loader_versions_resolved(&client, official, 4096, "bmclapi", &server.resolver(), None, |bytes| {
+                let (_, actual, candidate) = fetch_loader_versions_resolved(&client, official, 4096, "bmclapi", &server.resolver(), None, |_| true, |bytes| {
                     serde_json::from_slice::<Vec<u8>>(bytes).map_err(|error| error.to_string())
                 }).await.unwrap();
                 assert_eq!(actual.len(), expected);
@@ -7634,6 +7717,7 @@ mod tests {
             let client = reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(2)).build().unwrap();
             let (_, versions, candidate) = fetch_loader_versions_resolved(
                 &client, official, 4096, "bmclapi", &server.resolver(), Some(dir.path()),
+                |_| true,
                 |bytes| serde_json::from_slice::<Vec<u8>>(bytes).map_err(|error| error.to_string()),
             ).await.unwrap();
             assert_eq!(versions, [1]);
@@ -8038,6 +8122,68 @@ mod tests {
                     assert_eq!(server.requests(), [mirror_path.as_str()]);
                 }
             }
+            drop(state);
+            fs::remove_dir_all(directory).unwrap();
+        });
+    }
+
+    #[test]
+    fn verified_library_sidecar_survives_restart_for_an_unchanged_profile() {
+        block_on(async {
+            let directory = source_test_directory("verified-sidecar");
+            let state = source_test_state(&directory);
+            let config = state.snapshot().unwrap().config;
+            let game = Path::new(&config.game_directory);
+            let library = json!({"name":"org.example:demo:1","url":"https://maven.fabricmc.net/"});
+            let profile = game.join("versions/custom/custom.json");
+            let bytes = serde_json::to_vec(&json!({
+                "id":"custom", "inheritsFrom":"fixture", "mainClass":"group.Main", "libraries":[library]
+            })).unwrap();
+            fs::create_dir_all(profile.parent().unwrap()).unwrap();
+            fs::write(&profile, &bytes).unwrap();
+            let parent = serde_json::to_vec(&json!({
+                "id":"fixture", "mainClass":"net.minecraft.client.main.Main", "libraries":[],
+                "downloads":{"client":{"url":"https://piston-data.mojang.com/client.jar",
+                    "size":6,"sha1":format!("{:x}", Sha1::digest(b"client"))}}
+            })).unwrap();
+            let manifest = manifest_fixture(vec![json!({
+                "id":"fixture", "url":"https://piston-meta.mojang.com/fixture.json",
+                "sha1":format!("{:x}", Sha1::digest(&parent))
+            })]);
+            let hash = format!("{:x}", Sha1::digest(b"demo"));
+            let server = TestServer::new(&[
+                ("/piston-meta.mojang.com/mc/game/version_manifest_v2.json", 200, &manifest),
+                ("/piston-meta.mojang.com/fixture.json", 200, &parent),
+                ("/piston-data.mojang.com/client.jar", 200, b"client"),
+                ("/maven.fabricmc.net/org/example/demo/1/demo-1.jar.sha1", 200, hash.as_bytes()),
+                ("/maven.fabricmc.net/org/example/demo/1/demo-1.jar", 200, b"demo"),
+            ]);
+            install_with_effective_source_resolved(&state, None, "custom", &config, "official", &server.resolver()).await.unwrap();
+            assert_eq!(fs::read(profile).unwrap(), bytes);
+            drop(state);
+            let state = source_test_state(&directory);
+            let libraries = game.join("libraries");
+            let offline = |_: &str| String::new();
+            let cached = library_download_with_source_resolved(&state, &library, &libraries, "official", &offline)
+                .await.expect("verified library should need no second sidecar request").unwrap();
+            assert_eq!(cached.sha1, hash);
+            let (staged, pending) = resolve_library_download(
+                &state, &library, &directory.join("stage/libraries"), Some(&libraries), "official", &offline,
+            ).await.unwrap().unwrap();
+            assert_eq!(staged.sha1, hash);
+            assert!(pending.is_none());
+            let mut changed = library.clone();
+            changed["sha1"] = "a".repeat(40).into();
+            assert_eq!(library_download(&state, &changed, &libraries).await.unwrap().unwrap().sha1, "a".repeat(40));
+            changed = library.clone();
+            changed["url"] = "https://libraries.minecraft.net/".into();
+            assert!(library_download_with_source_resolved(&state, &changed, &libraries, "official", &offline).await.is_err());
+            changed = library.clone();
+            changed["name"] = "org.example:other:1".into();
+            changed["downloads"] = json!({"artifact":{"path":"org/example/demo/1/demo-1.jar"}});
+            assert!(library_download_with_source_resolved(&state, &changed, &libraries, "official", &offline).await.is_err());
+            fs::write(cached.path, b"bad!").unwrap();
+            assert!(library_download_with_source_resolved(&state, &library, &libraries, "official", &offline).await.is_err());
             drop(state);
             fs::remove_dir_all(directory).unwrap();
         });

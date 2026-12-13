@@ -16,6 +16,8 @@ export interface DownloadTask {
   total: number;
   bytesCompleted: number;
   bytesTotal: number;
+  networkBytes?: number;
+  remainingBytes?: number;
   message: string;
   error?: string | null;
   /** The error as a code and its parameters, where the backend knows one. */
@@ -162,7 +164,7 @@ export function useDownloadTasks(): DownloadTasksModel {
       const before = previous.get(task.id);
       if (!before || task.status !== "running" || before.status !== "running") continue;
       const elapsed = (Date.parse(task.updatedAt) - Date.parse(before.updatedAt)) / 1000;
-      const bytes = task.bytesCompleted - before.bytesCompleted;
+      const bytes = (task.networkBytes ?? 0) - (before.networkBytes ?? 0);
       if (elapsed > 0 && bytes > 0) nextRates[task.id] = bytes / elapsed;
     }
     previousTasks.current = visible;

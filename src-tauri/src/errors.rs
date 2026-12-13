@@ -210,6 +210,8 @@ pub fn expected(detail: impl Into<String>) -> AppError {
             | INSTANCE_ISOLATION_COPY_ONLY
             | crate::content::SCREENSHOT_INVALID
             | crate::content::SCREENSHOT_TOO_LARGE
+            | crate::assistant::ASSISTANT_REPLY_TRUNCATED
+            | crate::assistant::ASSISTANT_EMPTY_REPLY
     ) {
         return AppError::new(detail);
     }

@@ -254,8 +254,9 @@ function TaskRow({
   const runningRate = task.status === "running" && rate !== undefined && Number.isFinite(rate) && rate > 0
     ? rate
     : undefined;
-  const remaining = runningRate && bytesTotalKnown && safeBytesCompleted < task.bytesTotal
-    ? remainingLabel((task.bytesTotal - safeBytesCompleted) / runningRate, i18n.language)
+  const remainingBytes = task.remainingBytes ?? (task.bytesTotal - safeBytesCompleted);
+  const remaining = runningRate && bytesTotalKnown && remainingBytes > 0
+    ? remainingLabel(remainingBytes / runningRate, i18n.language)
     : null;
   const actions = taskActions(task.status, task.retryable);
   const actionButtons = actions.filter((action) => !compact || action === "retry").map(action => {

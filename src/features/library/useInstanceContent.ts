@@ -31,7 +31,7 @@ export function useResourceManager(versionId: string, instanceId?: string) {
   const [curseforgeFailed, setCurseforgeFailed] = useState(false);
   const [history, setHistory] = useState<ResourceHistory[] | null>(null);
   const [busy, setBusy] = useState(versionId && desktop ? "files" : "");
-  const [error, setError] = useState("");
+  const [error, setError] = useState<LauncherError | null>(null);
   const [notice, setNotice] = useState("");
   const [noticeParams, setNoticeParams] = useState<Record<string, unknown> | undefined>(undefined);
   const generation = useRef(0);
@@ -39,7 +39,7 @@ export function useResourceManager(versionId: string, instanceId?: string) {
 
   const selectionArgs = useCallback(() => ({ versionId, instanceId, resourceType: kind }), [instanceId, kind, versionId]);
   const report = useCallback((request: number, cause: unknown) => {
-    if (request === generation.current) setError(normalizeError(cause).code);
+    if (request === generation.current) setError(normalizeError(cause));
   }, []);
 
   // Selection is keyed by fileName: `name` strips the `.disabled` suffix, so an
@@ -69,17 +69,17 @@ export function useResourceManager(versionId: string, instanceId?: string) {
   }, []);
   const clearSelection = useCallback(() => setSelectedFileNames(new Set()), []);
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (importError: LauncherError | null = null) => {
     if (!versionId || !desktop) return;
     const request = ++generation.current;
     setBusy("files");
-    setError("");
+    setError(importError);
     try {
       const result = await command<LocalResource[]>("list_local_resources", selectionArgs());
       if (request === generation.current) setFiles(result);
     } catch (cause) {
       if (request === generation.current) setFiles([]);
-      report(request, cause);
+      if (!importError) report(request, cause);
     } finally {
       if (request === generation.current) setBusy("");
     }
@@ -95,7 +95,7 @@ export function useResourceManager(versionId: string, instanceId?: string) {
     setHistory(null);
     setView("files");
     setBusy("");
-    setError("");
+    setError(null);
     const carry = preservedNotice.current;
     preservedNotice.current = null;
     setNotice(carry ?? "");
@@ -114,7 +114,7 @@ export function useResourceManager(versionId: string, instanceId?: string) {
     setCurseforgeSkipped(false);
     setCurseforgeFailed(false);
     setBusy("updates");
-    setError("");
+    setError(null);
     setNotice("");
     try {
       const result = await command<ResourceUpdateCheck>("check_resource_updates", selectionArgs());
@@ -141,7 +141,7 @@ export function useResourceManager(versionId: string, instanceId?: string) {
     setView("history");
     setHistory(null);
     setBusy("history");
-    setError("");
+    setError(null);
     setNotice("");
     try {
       const result = await command<ResourceHistory[]>("list_resource_update_history", selectionArgs());
@@ -158,7 +158,7 @@ export function useResourceManager(versionId: string, instanceId?: string) {
     if (!desktop || busy) return;
     const request = ++generation.current;
     setBusy(`toggle:${file.fileName}`);
-    setError("");
+    setError(null);
     setNotice("");
     try {
       await command("toggle_resource", { ...selectionArgs(), fileName: file.fileName });
@@ -194,7 +194,7 @@ export function useResourceManager(versionId: string, instanceId?: string) {
     const request = ++generation.current;
     const target = selectionArgs();
     setBusy("toggle:batch");
-    setError("");
+    setError(null);
     setNotice("");
     let failed = false;
     try {
@@ -253,7 +253,7 @@ export function useResourceManager(versionId: string, instanceId?: string) {
     const request = ++generation.current;
     const target = selectionArgs();
     setBusy("delete:batch");
-    setError("");
+    setError(null);
     setNotice("");
     try {
       const result = await command<{ deleted: string[] }>("delete_local_resources", {
@@ -314,7 +314,7 @@ export function useResourceManager(versionId: string, instanceId?: string) {
     const request = ++generation.current;
     const target = selectionArgs();
     setBusy(`update:${update.fileName}`);
-    setError("");
+    setError(null);
     setNotice("");
     try {
       await command("update_resource", {
@@ -357,7 +357,7 @@ export function useResourceManager(versionId: string, instanceId?: string) {
       || !await confirm(confirmation, { tone: "danger" })) return;
     const request = ++generation.current;
     setBusy(`rollback:${entry.updateId}`);
-    setError("");
+    setError(null);
     setNotice("");
     try {
       const result = await command<RollbackResult>("rollback_resource_update", { ...selectionArgs(), updateId: entry.updateId });
@@ -380,7 +380,7 @@ export function useResourceManager(versionId: string, instanceId?: string) {
     const request = ++generation.current;
     const target = selectionArgs();
     setBusy(`recover:${entry.updateId}`);
-    setError("");
+    setError(null);
     setNotice("");
     try {
       const result = await command<RollbackResult>("recover_resource_update", { ...target, updateId: entry.updateId });
@@ -410,7 +410,7 @@ export function useResourceManager(versionId: string, instanceId?: string) {
     const effectiveKind = targetKind ?? kind;
     const request = ++generation.current;
     setBusy("import");
-    setError("");
+    setError(null);
     setNotice("");
     setNoticeParams(undefined);
     try {
@@ -424,17 +424,17 @@ export function useResourceManager(versionId: string, instanceId?: string) {
       setNotice("resourceImported");
       await refresh();
     } catch (cause) {
-      report(request, cause);
+      if (request === generation.current) await refresh(normalizeError(cause));
     } finally {
       if (request === generation.current) setBusy("");
     }
-  }, [busy, instanceId, kind, refresh, report, setKind, versionId]);
+  }, [busy, instanceId, kind, refresh, setKind, versionId]);
 
   const importFiles = useCallback(async () => {
     if (!desktop || busy) return;
     let paths: string[] | null = null;
     try { paths = await pickLauncherPaths("localResources"); }
-    catch (cause) { setError(normalizeError(cause).code); return; }
+    catch (cause) { setError(normalizeError(cause)); return; }
     if (!paths?.length) return;
     await importPaths(paths);
   }, [busy, importPaths]);
@@ -816,41 +816,26 @@ export function useWorkspaceContent(versionId: string, instanceId?: string) {
   const importPaths = useCallback((dropped?: string[], skipped = 0) => run("import", async (current) => {
     const paths = dropped ?? await pickLauncherPaths("localResources");
     if (!paths?.length || !current()) return;
-    // A ZIP can be a resource or shader pack. Let the backend sort files outside the shown type.
+    // Keep the whole selection in one command, including files outside the shown type.
     const fits = (path: string) => kind !== "all" && path.toLowerCase().endsWith(kind === "mod" ? ".jar" : ".zip");
-    const groups = [
-      { resourceType: kind, paths: paths.filter(fits) },
-      { resourceType: "auto", paths: paths.filter((path) => !fits(path)) },
-    ].filter((group) => group.paths.length);
-    const imported: string[] = [];
-    const left: string[] = [];
-    let failure: LauncherError | undefined;
-    for (const group of groups) {
-      const names = group.paths.map((path) => path.split(/[\\/]/).at(-1) ?? path);
-      try {
-        await command("import_local_resources", { versionId, instanceId, ...group });
-        imported.push(...names);
-      } catch (cause) {
-        const error = normalizeError(cause);
-        failure ??= error;
-        // The native copy loop commits in order and stops at its first failure.
-        const copied = error.params.imported;
-        if (Array.isArray(copied)) imported.push(...copied);
-        left.push(...names.slice(Array.isArray(copied) ? copied.length : 0));
-      }
-    }
-    if (!current()) return;
-    await loadAll(current);
-    if (!current()) return;
-    if (failure) {
-      if (paths.length > 1) {
+    const resourceType = paths.some(fits) ? kind : "auto";
+    try {
+      await command("import_local_resources", { versionId, instanceId, resourceType, paths });
+    } catch (cause) {
+      if (current() && paths.length > 1) {
+        const copied = normalizeError(cause).params.imported;
+        const imported = Array.isArray(copied) ? copied : [];
+        const names = paths.map((path) => path.split(/[\\/]/).at(-1) ?? path);
         setUnfinished({
-          done: imported.length, total: paths.length, names: left,
+          done: imported.length, total: paths.length, names: names.filter((name) => !imported.includes(name)),
           completed: { action: "imported", names: imported },
         });
       }
-      throw failure;
+      throw cause;
+    } finally {
+      if (current()) await loadAll(current);
     }
+    if (!current()) return;
     setNoticeParams(skipped ? { count: skipped } : undefined);
     setNotice(skipped ? "resourceImportedOthersSkipped" : "resourceImported");
   }), [instanceId, kind, loadAll, run, versionId]);

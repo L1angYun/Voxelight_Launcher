@@ -649,7 +649,7 @@ describe("AssistantDialog", () => {
       .toEqual(["Summarize my instances and installed versions.", "Retried successfully."]);
   });
 
-  describe("when something fails after Lumen changed an instance", () => {
+  describe("when something fails after an approval decision", () => {
     const call: PendingToolCall = {
       id: "c1", name: "update_instance_notes", arguments: {}, description: "", details: [], unresolved: false, reason: "controlled",
     };
@@ -665,6 +665,53 @@ describe("AssistantDialog", () => {
     const button = (label: string) => Array.from(document.querySelectorAll<HTMLButtonElement>("button")).find((item) => item.textContent === label)!;
     const approve = () => act(async () => button("Approve and run").click());
     const retry = () => act(async () => button("Retry").click());
+
+    it("shows a cut-off answer with a note under it and no Retry", async () => {
+      commandMock.mockResolvedValueOnce(statusFixture())
+        .mockResolvedValueOnce(turn({ reply: "The first half", error: { code: "assistant.replyTruncated", params: {} } }));
+      await renderDialog();
+      await askStarter();
+      const answer = document.querySelector(".vx-assistant-message--assistant");
+      expect(answer?.textContent).toContain("The first half");
+      expect(answer?.textContent).toContain("length limit");
+      expect(document.querySelector(".vx-assistant-error")).toBeNull();
+    });
+
+    it.each([
+      ["assistant.replyTruncated", "length limit"],
+      ["assistant.emptyReply", "empty reply"],
+    ])("shows %s and retries only the answer", async (code, message) => {
+      commandMock.mockResolvedValueOnce(statusFixture())
+        .mockResolvedValueOnce(turn({ pendingApprovals: [call], continuation: waiting }))
+        .mockResolvedValueOnce(turn({ traces: done, continuation: answered, error: { code, params: {} } }))
+        .mockResolvedValueOnce(turn({ reply: "Saved." }));
+      await renderDialog();
+      await askStarter();
+      await approve();
+      expect(document.querySelector('[role="alert"]')?.textContent).toContain(message);
+      await retry();
+      expect(requests()[2]).toEqual({ messages: [], approvedCallIds: [], deniedCallIds: [], pendingContinuation: answered });
+      expect(document.querySelector(".vx-assistant-transcript")?.textContent).toContain("Saved.");
+    });
+
+    it("clears a denied approval and unlocks the input when the reply fails", async () => {
+      const onMutated = vi.fn(async () => {});
+      commandMock.mockResolvedValueOnce(statusFixture())
+        .mockResolvedValueOnce(turn({ pendingApprovals: [call], continuation: waiting }))
+        .mockResolvedValueOnce(turn({
+          traces: [{ ...done[0], status: "denied" }], continuation: answered,
+          error: { code: "assistant.providerError", params: {} },
+        }))
+        .mockResolvedValueOnce(turn({ reply: "Nothing changed." }));
+      await renderDialog({ onMutated });
+      await askStarter();
+      await act(async () => buttonByText("Deny").click());
+      expect(document.querySelector('[data-testid="lumen-approval"][data-present="true"]')).toBeNull();
+      expect(document.querySelector<HTMLTextAreaElement>(".vx-assistant-composer textarea")?.disabled).toBe(false);
+      await retry();
+      expect(requests()[2]).toEqual({ messages: [], approvedCallIds: [], deniedCallIds: [], pendingContinuation: answered });
+      expect(onMutated).not.toHaveBeenCalled();
+    });
 
     it("keeps the result and asks only for the missing reply", async () => {
       const onMutated = vi.fn(async () => {});

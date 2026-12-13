@@ -404,6 +404,8 @@
     "assistant.modelRequired": "Enter a model name in Settings → Lumen & MCP first.",
     "assistant.invalidBaseUrl": "The Lumen API base URL must use HTTPS, or loopback HTTP (127.0.0.1 / localhost).",
     "assistant.providerError": "The configured AI service returned an error.",
+    "assistant.replyTruncated": "The model reached its length limit before it finished the reply.",
+    "assistant.emptyReply": "The model returned an empty reply.",
     "assistant.emptyMessage": "Enter a message before sending.",
     "instance.deleteDependants": "This version folder cannot be deleted because these instances inherit from it: {{instances}}. Delete those instances first, or keep this one.",
     "instance.officialVersionName": "That name is an official Minecraft version. A version folder with an official id but a different base cannot launch; choose another name.",

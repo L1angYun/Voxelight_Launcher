@@ -157,7 +157,7 @@ describe("instance worlds workspace", () => {
     });
   });
 
-  it("imports, toggles and deletes a data pack for the open world", async () => {
+  async function openDataPacks() {
     await render();
     await flush();
     const more = container.querySelector<HTMLButtonElement>(".vx-world-row .vx-menu__trigger")!;
@@ -166,7 +166,22 @@ describe("instance worlds workspace", () => {
     await act(async () => [...document.querySelectorAll<HTMLButtonElement>(".vx-menu__item")]
       .find((item) => item.textContent?.includes("Data packs"))!.click());
     await flush();
+  }
 
+  it("refreshes data packs after a failed import and keeps the error", async () => {
+    await openDataPacks();
+    packs = [];
+    commandMock.mockRejectedValueOnce({ code: "datapack.invalid" });
+    pickLauncherPathsMock.mockResolvedValue(["C:\\packs\\New.zip", "C:\\packs\\Broken.zip"]);
+    await act(async () => buttons().find((button) => button.textContent === "Import data packs")!.click());
+    await flush();
+    const dialog = container.querySelector("dialog[open]")!;
+    expect(dialog.textContent).toContain("No data packs in this world");
+    expect(dialog.textContent).toContain("Data packs must be valid .zip archives containing pack.mcmeta.");
+  });
+
+  it("imports, toggles and deletes a data pack for the open world", async () => {
+    await openDataPacks();
     pickLauncherPathsMock.mockResolvedValue(["C:\\packs\\New.zip"]);
     await act(async () => [...container.querySelectorAll<HTMLButtonElement>("button")]
       .find((button) => button.textContent === "Import data packs")!.click());

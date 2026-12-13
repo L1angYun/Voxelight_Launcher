@@ -1145,6 +1145,9 @@ pub(crate) trait Hooks {
     fn checkpoint(&self) -> impl std::future::Future<Output = Result<(), String>>;
     fn throttle(&self, bytes: usize) -> impl std::future::Future<Output = Result<(), String>>;
     fn stall_limit(&self) -> Duration;
+    fn wait_for_stall(&self) -> impl std::future::Future<Output = ()> {
+        tokio::time::sleep(self.stall_limit())
+    }
     /// The connections a transfer takes its permits from; None: unlimited,
     /// and never segmented.
     fn connections(&self) -> Option<&crate::downloads::Connections> {
@@ -1174,6 +1177,9 @@ impl<H: Hooks + Sync> Hooks for Reporting<'_, H> {
     fn stall_limit(&self) -> Duration {
         self.hooks.stall_limit()
     }
+    async fn wait_for_stall(&self) {
+        self.hooks.wait_for_stall().await
+    }
     fn connections(&self) -> Option<&crate::downloads::Connections> {
         self.hooks.connections()
     }
@@ -1196,10 +1202,12 @@ pub(crate) async fn connection<H: Hooks>(hooks: &H) -> Result<Option<crate::down
 
 /// `future`, cancellable, failing when nothing arrives for the stall limit.
 pub(crate) async fn within_stall<H: Hooks, F: std::future::Future>(hooks: &H, future: F) -> Result<F::Output, String> {
-    hooks
-        .cancellable(tokio::time::timeout(hooks.stall_limit(), future))
-        .await?
-        .map_err(|_| STALLED.to_owned())
+    let stall = hooks.wait_for_stall();
+    futures_util::pin_mut!(stall, future);
+    match hooks.cancellable(futures_util::future::select(future, stall)).await? {
+        futures_util::future::Either::Left((value, _)) => Ok(value),
+        futures_util::future::Either::Right(_) => Err(STALLED.into()),
+    }
 }
 
 /// One attempt to bring the part in `slot` to `size` bytes from `requested`.
@@ -1311,12 +1319,12 @@ pub(crate) async fn transfer<H: Hooks>(
         let chunk = chunk.map_err(|error| error.without_url().to_string())?;
         part.write(at, &chunk).map_err(io)?;
         at += chunk.len() as u64;
+        hooks.throttle(chunk.len()).await?;
         hooks.received(part.done());
         hash(&chunk);
         if part.record_due() {
             durable(part, false).await.map_err(io)?;
         }
-        hooks.throttle(chunk.len()).await?;
     }
     drop(main);
     durable(part, true).await.map_err(io)?;
@@ -1590,11 +1598,11 @@ async fn continue_rest<H: Hooks>(
         let chunk = chunk.map_err(|error| error.without_url().to_string())?;
         part.write(at, &chunk).map_err(io)?;
         at += chunk.len() as u64;
+        hooks.throttle(chunk.len()).await?;
         hooks.received(part.done());
         if part.record_due() {
             durable(part, false).await.map_err(io)?;
         }
-        hooks.throttle(chunk.len()).await?;
     }
     Ok(())
 }
@@ -1655,10 +1663,10 @@ impl Fetcher<'_, '_, '_> {
                 } else {
                     chunk
                 };
+                hooks.throttle(chunk.len()).await?;
                 self.shared.write(at, &chunk, hooks).map_err(io)?;
                 at += chunk.len() as u64;
                 self.shared.record_if_due().await.map_err(io)?;
-                hooks.throttle(chunk.len()).await?;
             }
         }
         .await;
@@ -1733,10 +1741,10 @@ impl Fetcher<'_, '_, '_> {
             if *at + chunk.len() as u64 > to {
                 return refuse(OVERRUN);
             }
+            hooks.throttle(chunk.len()).await?;
             self.shared.write(*at, &chunk, hooks).map_err(|error| error.to_string())?;
             *at += chunk.len() as u64;
             self.shared.record_if_due().await.map_err(|error| error.to_string())?;
-            hooks.throttle(chunk.len()).await?;
         }
         Ok(())
     }

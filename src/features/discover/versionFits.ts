@@ -21,6 +21,11 @@ export interface FittableInstance {
 
 const normalized = (value: string) => value.trim().toLowerCase();
 
+export function modLoader(value: string | null | undefined): string {
+  const loader = normalized(value ?? "");
+  return KNOWN_MOD_LOADERS.has(loader) ? loader : "";
+}
+
 /**
  * Mirrors the target planner in `src-tauri/src/resource_targets.rs`: a version
  * fits when its game versions contain the instance's resolved game version
@@ -43,8 +48,8 @@ export function instancesFitting(
     const game = instance.gameVersion ? normalized(instance.gameVersion) : "";
     if (!game || !games.has(game)) return false;
     if (!isMod) return true;
-    const loader = normalized(instance.loader ?? "");
-    if (!loader || loader === "vanilla") return false;
+    const loader = modLoader(instance.loader);
+    if (!loader) return false;
     return loaders.has(loader);
   });
 }
@@ -86,9 +91,9 @@ export function projectTargetFit(
   if (normalized(project.project_type) !== "mod") return { state: "fits" };
   // An unresolved target loader is unknown, not vanilla: do not invent a loader requirement.
   if (targetLoader === undefined) return { state: "fits" };
-  const loader = normalized(targetLoader ?? "");
+  const loader = modLoader(targetLoader);
   const declared = projectDeclaredLoaders(project);
-  if (!loader || loader === "vanilla") return { state: "needsLoader", loader: declared[0] ?? null };
+  if (!loader) return { state: "needsLoader", loader: declared[0] ?? null };
   if (declared.length > 0 && !declared.includes(loader)) return { state: "needsLoader", loader: declared[0] };
   return { state: "fits" };
 }
@@ -109,9 +114,7 @@ export function instancesFittingProject(
     const game = instance.gameVersion ? normalized(instance.gameVersion) : "";
     if (!game || !games.has(game)) return false;
     if (!isMod) return true;
-    const loader = normalized(instance.loader ?? "");
-    if (!loader || loader === "vanilla") return false;
-    if (declaredLoaders.length > 0) return declaredLoaders.includes(loader);
-    return KNOWN_MOD_LOADERS.has(loader);
+    const loader = modLoader(instance.loader);
+    return !!loader && (!declaredLoaders.length || declaredLoaders.includes(loader));
   });
 }

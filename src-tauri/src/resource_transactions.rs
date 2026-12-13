@@ -1307,6 +1307,12 @@ async fn install_from_scan(
         state, &source, selected, enabled, source.minecraft, source.loader, kind,
     ).await?;
     let plan = actions(nodes, source.locals)?;
+    if let Some(progress) = progress {
+        let sizes = plan.iter().map(|action| {
+            primary_file(&action.node.version).map(|file| (file.size, action.keep.is_some()))
+        }).collect::<Result<Vec<_>, _>>()?;
+        progress.begin_plan(state, sizes.into_iter())?;
+    }
     let root_destination = plan
         .iter()
         .find(|action| action.node.version.project_id == root_project)
@@ -1404,24 +1410,8 @@ fn rename_staged(from: &Path, to: &Path, reuse: Option<&crate::parts::Reuse>) ->
     Ok(())
 }
 
-pub(crate) async fn stage_commit<T, F, Fut>(
-    state: &Arc<LauncherState>,
-    directory: &Path,
-    name: &str,
-    projects: Vec<String>,
-    progress: Option<&ResourceProgress>,
-    reuse: Option<&crate::parts::Reuse>,
-    apply: F,
-) -> Result<(String, T), String>
-where
-    F: FnOnce(PathBuf, PathBuf) -> Fut,
-    Fut: std::future::Future<Output = Result<T, String>>,
-{
-    stage_commit_checked(state, directory, name, projects, progress, reuse, |_, _, _| true, apply).await
-}
-
 #[allow(clippy::too_many_arguments)]
-async fn stage_commit_checked<T, F, Fut>(
+pub(crate) async fn stage_commit_checked<T, F, Fut>(
     state: &Arc<LauncherState>,
     directory: &Path,
     name: &str,
@@ -2009,9 +1999,7 @@ mod tests {
             strip(entries).contains("stage_commit_checked(state,directory,name,projects,progress,reuse,"),
             "the shared install forwards progress and reuse to stage_commit"
         );
-        let (_, wrapper) = source.split_once("pub(crate) async fn stage_commit<").unwrap();
-        let (wrapper, body) = wrapper.split_once("async fn stage_commit_checked<").unwrap();
-        assert!(strip(wrapper).contains("stage_commit_checked(state,directory,name,projects,progress,reuse,"));
+        let (_, body) = source.split_once("async fn stage_commit_checked<").unwrap();
         let (body, _) = body.split_once("\n}").unwrap();
         let swept = body.find("sweep_unjournaled(&root,").unwrap();
         let created = body.find("StagingDirectory::create(transaction.clone())").unwrap();

@@ -1556,7 +1556,7 @@ fn every_one_go_file_request_waits_for_a_connection_first() {
         ("minecraft.rs", include_str!("minecraft.rs"), "async fn download_once(", "crate::parts::connection(&policy).await?", "request.send()"),
         ("modpacks.rs", include_str!("modpacks.rs"), "async fn fetch_whole(", "crate::parts::connection(&control).await?", "request.send()"),
         ("resources.rs", include_str!("resources.rs"), "async fn download_verified_progress(", "state.control.connection().await?", "client.get(url.clone()).send()"),
-        ("curseforge.rs", include_str!("curseforge.rs"), "async fn download(", "state.control.connection().await?", "during_cancellable_io(client.get(url).send())"),
+        ("curseforge.rs", include_str!("curseforge.rs"), "async fn download(", "state.control.connection().await?", "within_stall(&control, client.get(url).send())"),
     ] {
         let source = crate::storage::executable_source(text);
         let body = source.split_once(function).unwrap_or_else(|| panic!("{name}: {function}")).1;

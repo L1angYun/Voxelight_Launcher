@@ -325,6 +325,11 @@ pub(crate) fn is_forge_build(id: &str, number: &str) -> bool {
     id.strip_prefix(number).is_some_and(|rest| rest.is_empty() || rest.starts_with('-'))
 }
 
+fn pinned_build<'a>(loader: &str, choices: &'a [LoaderVersion], requested: &str) -> Option<&'a LoaderVersion> {
+    choices.iter().find(|v| v.id == requested)
+        .or_else(|| choices.iter().find(|v| loader == "forge" && is_forge_build(&v.id, requested)))
+}
+
 /// The build an install uses, settled before anything is downloaded.
 fn choose_loader_version(loader: &str, choices: &[LoaderVersion], requested: &str) -> Result<String, String> {
     let latest = requested.is_empty() || requested == "latest";
@@ -335,9 +340,7 @@ fn choose_loader_version(loader: &str, choices: &[LoaderVersion], requested: &st
             .ok_or("此游戏版本没有可安装的加载器版本")?
     } else {
         validate_id(requested)?;
-        choices.iter().find(|v| v.id == requested)
-            .or_else(|| choices.iter().find(|v| loader == "forge" && is_forge_build(&v.id, requested)))
-            .ok_or("所选加载器版本不在对应游戏版本的官方列表中")?
+        pinned_build(loader, choices, requested).ok_or("所选加载器版本不在对应游戏版本的官方列表中")?
     };
     if !choice.supported {
         return Err(LOADER_BUILD_UNSUPPORTED.into());
@@ -403,9 +406,11 @@ pub async fn loader_versions(
     state: &LauncherState,
     loader: &str,
     game_version: &str,
+    pin: Option<&str>,
 ) -> Result<Vec<LoaderVersion>, String> {
     loader_name(loader)?;
     validate_id(game_version)?;
+    let accept_mirror = |versions: &[LoaderVersion]| pin.is_none_or(|id| pinned_build(loader, versions, id).is_some());
     // A list request; the install path cancels it through controlled_loader_fetch.
     let source = crate::source_select::passive_download_source(state, &state.snapshot()?.config.download_source).await?;
     let mut result;
@@ -421,6 +426,7 @@ pub async fn loader_versions(
                 &format!("{base}/versions/loader/{game_version}"),
                 16 * 1024 * 1024,
                 &source,
+                accept_mirror,
                 |bytes| {
                     let metadata = minecraft::parse_json(bytes)?;
                     let mut versions = Vec::new();
@@ -440,6 +446,7 @@ pub async fn loader_versions(
                 "https://maven.minecraftforge.net/net/minecraftforge/forge/maven-metadata.xml",
                 16 * 1024 * 1024,
                 &source,
+                accept_mirror,
                 |xml| maven_versions(xml, &format!("{game_version}-"), true),
             ).await?;
             let promotions = minecraft::fetch_bytes(
@@ -459,6 +466,7 @@ pub async fn loader_versions(
                     "https://maven.neoforged.net/releases/net/neoforged/forge/maven-metadata.xml",
                     16 * 1024 * 1024,
                     &source,
+                    accept_mirror,
                     |xml| maven_versions(xml, "1.20.1-", true),
                 ).await?;
             } else {
@@ -485,6 +493,7 @@ pub async fn loader_versions(
                         "https://maven.neoforged.net/releases/net/neoforged/neoforge/maven-metadata.xml",
                         16 * 1024 * 1024,
                         &source,
+                        accept_mirror,
                         |xml| maven_versions(xml, &neo_prefix(game_version), false),
                     ).await
                 };
@@ -521,7 +530,7 @@ pub async fn list_loader_versions(
     loader: String,
     game_version: String,
 ) -> Result<Vec<LoaderVersion>, String> {
-    let mut versions = loader_versions(&state, &loader, &game_version).await?;
+    let mut versions = loader_versions(&state, &loader, &game_version, None).await?;
     versions.truncate(200);
     Ok(versions)
 }
@@ -556,10 +565,12 @@ async fn prepare_profile(
         if !minecraft::rules_allow(library.get("rules")) {
             continue;
         }
-        let artifact = minecraft::library_download(state, library, libraries).await?;
-        let native = minecraft::native_download(library, libraries)?;
+        let artifact = minecraft::resolve_library_download(
+            state, library, libraries, existing_libraries, "official", &minecraft::identity_url,
+        ).await?;
+        let native = minecraft::native_download(library, libraries)?.map(|file| (file, None));
         for (ordinary, download) in [(true, artifact), (false, native)] {
-            let Some(download) = download else { continue };
+            let Some((download, sidecar)) = download else { continue };
             let relative = download.path.strip_prefix(libraries)
                 .map_err(|_| "加载器依赖路径越界")?
                 .to_string_lossy()
@@ -568,11 +579,13 @@ async fn prepare_profile(
             if let Some(cache) = existing_libraries.filter(|_| !download.path.exists()) {
                 let cached = Download { path: safe_join(cache, &relative)?, ..download.clone() };
                 if minecraft::file_valid(&cached).await? {
+                    minecraft::cache_verified_library(sidecar.as_deref(), &download.sha1).await;
                     continue;
                 }
             }
             minecraft::ensure_loader_download(state, &download, &source, Some(&state.control)).await?;
             if ordinary {
+                minecraft::cache_verified_library(sidecar.as_deref(), &download.sha1).await;
                 let size = fs::metadata(&download.path).map_err(|e| e.to_string())?.len();
                 set_library_artifact(library, json!({
                     "path":relative,"url":download.url,"sha1":download.sha1,"size":size
@@ -2036,8 +2049,9 @@ async fn resolve_loader_install(
             .and_then(|proxy| proxy.installer_args())
             .map_err(|error| error.code().to_owned())?;
     }
+    let pin = (!matches!(loader_version, "" | "latest")).then_some(loader_version);
     // Cancellation must interrupt a stalled list request and stop any fallback.
-    let choices = controlled_loader_fetch(&state.control, loader_versions(state, loader, game_version)).await?;
+    let choices = controlled_loader_fetch(&state.control, loader_versions(state, loader, game_version, pin)).await?;
     choose_loader_version(loader, &choices, loader_version)
 }
 
@@ -2264,7 +2278,7 @@ mod tests {
     fn c8_install_time_loader_requests_are_cancellable() {
         let source = crate::storage::executable_source(include_str!("loaders.rs"));
         for call in [
-            "controlled_loader_fetch(&state.control, loader_versions(state, loader, game_version)).await?",
+            "controlled_loader_fetch(&state.control, loader_versions(state, loader, game_version, pin)).await?",
             "controlled_loader_fetch(&state.control, minecraft::fetch_bytes(state.client()?, &url, 8 * 1024 * 1024)).await?",
         ] {
             assert!(source.contains(call), "{call}");

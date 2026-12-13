@@ -403,6 +403,8 @@
     "assistant.modelRequired": "先に「設定 → Lumen & MCP」でモデル名を入力してください。",
     "assistant.invalidBaseUrl": "Lumen API ベース URL には HTTPS、またはローカルループバック HTTP（127.0.0.1 / localhost）を使用してください。",
     "assistant.providerError": "設定された AI サービスからエラーが返されました。",
+    "assistant.replyTruncated": "出力の長さが上限に達したため、モデルの回答が途中で切れました。",
+    "assistant.emptyReply": "モデルからの回答が空でした。",
     "assistant.emptyMessage": "送信する前にメッセージを入力してください。",
     "instance.deleteDependants": "次のインスタンスがこのバージョンフォルダーを継承しているため削除できません：{{instances}}。先にこれらのインスタンスを削除するか、このバージョンを残してください。",
     "instance.officialVersionName": "その名前は正式な Minecraft バージョンです。公式 ID と同じ名前で継承元が異なるバージョンフォルダーは起動できないため、別の名前を選んでください。",

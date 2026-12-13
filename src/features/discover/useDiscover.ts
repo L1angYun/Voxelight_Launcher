@@ -4,7 +4,7 @@ import { useLauncher } from "../../app/controller/LauncherProvider";
 import { useInstanceProfileRevision } from "../../lib/useInstanceGameVersion";
 import { normalizeError, type LauncherError } from "../../lib/errors";
 import type { DiscoverType, ResourceContext, ResourceCreateRequest, ResourceInstallResult, ResourceInstanceResult, ResourceProjectDetails, ResourceSource, ResourceTargetFlow, ResourceTargetPlan, ResourceTaskTarget, ResourceVersionPage, TargetRow } from "./types";
-import { projectTargetFit, type FittableInstance } from "./versionFits";
+import { modLoader, projectTargetFit, type FittableInstance } from "./versionFits";
 
 const targetErrors = new Set(["resource.loaderRequired", "resource.noCompatibleVersion", "resource.versionMissing"]);
 
@@ -63,7 +63,9 @@ async function fetchSearchPage(request: {
     resourceType: request.resourceType,
     // A modpack brings its own game version and loader; the target instance does not filter it.
     gameVersion: request.resourceType === "modpack" ? undefined : request.gameVersion,
-    loader: request.resourceType === "mod" ? request.loader : undefined,
+    loader: request.resourceType === "mod" ? modLoader(request.loader) || undefined : undefined,
+    ...(request.source === "modrinth" && request.resourceType === "mod" && request.loader === "optifine"
+      ? { gameVersionOnly: true } : {}),
     offset: request.offset,
     limit: request.limit,
     sort: request.sort,
@@ -226,7 +228,7 @@ export function useDiscover(callbacks: DiscoverOptions = {}) {
     if (!next) {
       const inherited = (context?.loader ?? "vanilla").toLowerCase();
       updateGameVersion(context?.gameVersion ?? "");
-      updateLoader((loaderFilterValues as readonly string[]).includes(inherited) ? inherited as DiscoverLoaderFilter : "vanilla");
+      updateLoader((loaderFilterValues as readonly string[]).includes(inherited) ? inherited as DiscoverLoaderFilter : "");
     }
     updateMatchInstance(next);
   }, [context, matchInstance]);
@@ -288,10 +290,7 @@ export function useDiscover(callbacks: DiscoverOptions = {}) {
       // Matching keeps the source query on the target's resolved pair; unlocked filters use their own values.
       const searchGameVersion = bound || matchInstance ? value?.gameVersion ?? "" : gameVersion;
       const selectedLoader = bound || matchInstance ? value?.loader ?? "vanilla" : loader;
-      // Vanilla is shown as the target's loader, but it is not a Modrinth facet:
-      // searching for it would return no mods at all. Without the facet the rows
-      // can say which ones need a loader instead.
-      const searchLoader = selectedLoader && selectedLoader.toLowerCase() !== "vanilla" ? selectedLoader : "";
+      const searchLoader = selectedLoader.toLowerCase();
       const page = await fetchSearchPage({
         source, query: search, resourceType, sort, offset: 0, limit: SEARCH_PAGE_SIZE,
         gameVersion: searchGameVersion || undefined,

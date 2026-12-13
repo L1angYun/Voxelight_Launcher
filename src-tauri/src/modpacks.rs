@@ -609,6 +609,9 @@ impl crate::parts::Hooks for &crate::downloads::DownloadControl {
     fn stall_limit(&self) -> std::time::Duration {
         crate::downloads::DownloadControl::stall_limit(self)
     }
+    async fn wait_for_stall(&self) {
+        crate::downloads::DownloadControl::wait_for_stall(self).await
+    }
     fn connections(&self) -> Option<&crate::downloads::Connections> {
         Some(crate::downloads::DownloadControl::connections(self))
     }

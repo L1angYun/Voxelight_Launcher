@@ -403,6 +403,8 @@
     "assistant.modelRequired": "请先在「设置 → Lumen 与 MCP」中填写模型名称。",
     "assistant.invalidBaseUrl": "Lumen API 基础地址必须使用 HTTPS，或本机回环 HTTP（127.0.0.1 / localhost）。",
     "assistant.providerError": "所配置的 AI 服务返回了错误。",
+    "assistant.replyTruncated": "模型的回复已达到长度上限，内容不完整。",
+    "assistant.emptyReply": "模型返回了空白回复。",
     "assistant.emptyMessage": "发送前请输入消息内容。",
     "instance.deleteDependants": "以下实例继承自此版本文件夹，删除后它们将无法启动：{{instances}}。请先删除这些实例，或保留此版本。",
     "instance.officialVersionName": "该名称是官方 Minecraft 版本。若实例文件夹使用官方版本 ID 但基础版本不同，将无法启动；请换一个名称。",

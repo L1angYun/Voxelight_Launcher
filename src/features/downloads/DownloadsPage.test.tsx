@@ -405,7 +405,7 @@ describe("download task center", () => {
   });
 
   it("draws the same figure without the roll and no rate oscilloscope on a calm tier", async () => {
-    currentTasks = [task({ id: "plain", bytesCompleted: 1024, bytesTotal: 2048 })];
+    currentTasks = [task({ id: "plain", bytesCompleted: 1024, bytesTotal: 2048, networkBytes: 1024 })];
     await render();
     const row = article("plain");
     expect(row.querySelector(".vx-task-row__percent")?.textContent).toContain("50%");
@@ -417,6 +417,7 @@ describe("download task center", () => {
     currentTasks = [task({
       id: "plain",
       bytesCompleted: 2048,
+      networkBytes: 2048,
       bytesTotal: 2048,
       updatedAt: "2026-01-01T00:00:02Z",
     })];
@@ -560,13 +561,33 @@ describe("download task center", () => {
     expect(article("retry-1").textContent).toContain("Queued");
   });
 
+  it("excludes cached and resumed bytes from the rate and remaining time", async () => {
+    const snapshot = (bytesCompleted: number, networkBytes: number, seconds: number) => ({
+      ...task({ id: "reuse", bytesCompleted, bytesTotal: 12288, updatedAt: `2026-01-01T00:00:0${seconds}Z` }),
+      networkBytes,
+    });
+    currentTasks = [snapshot(0, 0, 0)];
+    await render();
+    currentTasks = [snapshot(4096, 0, 1)];
+    await act(async () => listeners.get("launcher://tasks")?.({ revision: ++revision, tasks: currentTasks }));
+    expect(article("reuse").textContent).not.toContain("/s");
+    currentTasks = [snapshot(8192, 1024, 3)];
+    await act(async () => listeners.get("launcher://tasks")?.({ revision: ++revision, tasks: currentTasks }));
+    expect(article("reuse").textContent).toContain("512 B/s");
+    expect(article("reuse").textContent).toContain("8s");
+    currentTasks = [{ ...snapshot(8192, 2048, 5), remainingBytes: 6144 }];
+    await act(async () => listeners.get("launcher://tasks")?.({ revision: ++revision, tasks: currentTasks }));
+    expect(article("reuse").textContent).toContain("12s");
+  });
+
   it("derives rate only from two real byte snapshots", async () => {
-    currentTasks = [task({ id: "rate", bytesCompleted: 1024 })];
+    currentTasks = [task({ id: "rate", bytesCompleted: 1024, networkBytes: 1024 })];
     await render();
     expect(article("rate").textContent).not.toContain("/s");
     currentTasks = [task({
       id: "rate",
       bytesCompleted: 2048,
+      networkBytes: 2048,
       updatedAt: "2026-01-01T00:00:02Z",
     })];
     await act(async () => listeners.get("launcher://tasks")?.({ revision: ++revision, tasks: currentTasks }));

@@ -76,6 +76,44 @@ pub struct ToolSpec {
     pub input_schema: Value,
 }
 
+impl ToolSpec {
+    pub(super) fn argument_error(&self, arguments: &Value) -> Option<String> {
+        let Some(args) = arguments.as_object() else {
+            return Some("Tool arguments must be a JSON object.".into());
+        };
+        if let Some(reason) = refusal_before_approval(self.name, arguments) {
+            return Some(reason);
+        }
+        if let Some(required) = self.input_schema["required"].as_array() {
+            for key in required.iter().filter_map(Value::as_str) {
+                if !args.contains_key(key) {
+                    return Some(format!("Missing required parameter '{key}'."));
+                }
+            }
+        }
+        // Every tool in the catalog accepts a closed object of scalar fields.
+        for (key, value) in args {
+            let Some(field) = self.input_schema["properties"].get(key) else {
+                return Some(format!("Unknown parameter '{key}'."));
+            };
+            let valid = match field["type"].as_str() {
+                Some("string") => value.is_string()
+                    && field["enum"].as_array().is_none_or(|choices| choices.contains(value)),
+                Some("boolean") => value.is_boolean(),
+                Some("integer") => value.as_i64().is_some_and(|n| {
+                    field["minimum"].as_i64().is_none_or(|min| n >= min)
+                        && field["maximum"].as_i64().is_none_or(|max| n <= max)
+                }),
+                _ => false,
+            };
+            if !valid {
+                return Some(format!("Invalid value for parameter '{key}'."));
+            }
+        }
+        None
+    }
+}
+
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolSummary {
@@ -1087,16 +1125,10 @@ async fn run_tool(
 ) -> Result<Value, ToolExecError> {
     let spec = find_tool(name)
         .ok_or_else(|| ToolExecError::UnknownTool(format!("Unknown tool '{name}'.")))?;
-    if !arguments.is_object() && !arguments.is_null() {
-        return Err(ToolExecError::Failed(
-            "Tool arguments must be a JSON object.".into(),
-        ));
+    if let Some(reason) = spec.argument_error(arguments) {
+        return Err(ToolExecError::Failed(reason));
     }
-    let args = if arguments.is_null() {
-        &json!({})
-    } else {
-        arguments
-    };
+    let args = arguments;
 
     if spec.tier == ToolTier::Controlled {
         if let Some(reason) = controlled_refusal(name, permission, explicitly_approved) {
@@ -1237,7 +1269,7 @@ async fn run_tool(
                 .unwrap_or(15)
                 .clamp(1, 30) as usize;
             crate::loaders::refuse_online_optifine(&loader).map_err(ToolExecError::Failed)?;
-            let mut versions = crate::loaders::loader_versions(&ctx.state, &loader, &game_version)
+            let mut versions = crate::loaders::loader_versions(&ctx.state, &loader, &game_version, None)
                 .await
                 .map_err(ToolExecError::Failed)?;
             versions.truncate(limit);

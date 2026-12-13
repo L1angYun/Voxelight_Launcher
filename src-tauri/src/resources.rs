@@ -175,6 +175,15 @@ pub struct DeleteResourcesResult {
 pub(super) struct ResourceProgress {
     app: Option<AppHandle>,
     version_id: String,
+    plan: std::sync::Mutex<Option<ResourceTotals>>,
+}
+
+#[derive(Default)]
+struct ResourceTotals {
+    files: usize,
+    bytes: u64,
+    verified_files: usize,
+    verified_bytes: u64,
 }
 
 impl ResourceProgress {
@@ -182,7 +191,23 @@ impl ResourceProgress {
         Self {
             app: app.cloned(),
             version_id: version_id.into(),
+            plan: std::sync::Mutex::new(None),
         }
+    }
+
+    pub(crate) fn begin_plan(&self, state: &LauncherState, files: impl Iterator<Item = (u64, bool)>) -> Result<(), String> {
+        let mut plan = ResourceTotals::default();
+        for (size, kept) in files {
+            plan.files += 1;
+            plan.bytes = plan.bytes.checked_add(size).ok_or("资源文件总大小超出限制")?;
+            if kept {
+                plan.verified_files += 1;
+                plan.verified_bytes += size;
+            }
+        }
+        self.emit(state, "resource-download", 0, plan.files, 0, plan.bytes, "检查资源及必需前置");
+        *self.plan.lock().unwrap() = Some(plan);
+        Ok(())
     }
 
     pub(crate) fn emit(
@@ -195,7 +220,7 @@ impl ResourceProgress {
         bytes_total: u64,
         message: &str,
     ) {
-        let event = crate::models::ProgressEvent {
+        let mut event = crate::models::ProgressEvent {
             task_id: String::new(),
             operation: String::new(),
             version_id: self.version_id.clone(),
@@ -206,6 +231,20 @@ impl ResourceProgress {
             bytes_total,
             message: message.into(),
         };
+        if let Some(plan) = self.plan.lock().unwrap().as_mut() {
+            // The transaction transfers one file at a time.
+            event.bytes_completed = plan.verified_bytes;
+            if stage == "resource-download" {
+                event.bytes_completed += bytes_completed;
+                if completed == 1 {
+                    plan.verified_files += 1;
+                    plan.verified_bytes += bytes_total;
+                }
+            }
+            event.completed = plan.verified_files;
+            event.total = plan.files;
+            event.bytes_total = plan.bytes;
+        }
         if let (Some(event), Some(app)) = (state.control.record_progress(event), &self.app) {
             let _ = app.emit("launcher://progress", event);
         }
@@ -378,8 +417,8 @@ pub(super) fn client(state: &LauncherState, download: bool) -> Result<reqwest::C
             " (Tauri desktop)"
         ))
         .connect_timeout(Duration::from_secs(20))
-        .timeout(Duration::from_secs(if download { 600 } else { 60 }))
         .redirect(redirects);
+    let builder = if download { builder } else { builder.timeout(Duration::from_secs(60)) };
     #[cfg(test)]
     let builder = match test_endpoints() {
         Some(endpoints) => builder.resolve("cdn.modrinth.com", endpoints.cdn),
@@ -593,11 +632,11 @@ fn modrinth_version(
     needs_loader: bool,
 ) -> ResourceVersion {
     let matches = context.is_some_and(|target| {
-        (!needs_loader || target.loader.is_some())
+        (!needs_loader || target.mod_loader().is_some())
             && compatible(
                 &version,
                 &target.game_version,
-                target.loader.as_deref().filter(|_| needs_loader),
+                target.mod_loader().filter(|_| needs_loader),
             )
     });
     ResourceVersion {
@@ -649,10 +688,7 @@ async fn modrinth_details_source(
             &api,
             &project.id,
             &target.game_version,
-            target
-                .loader
-                .as_deref()
-                .filter(|_| kind == ResourceKind::Mod),
+            target.mod_loader().filter(|_| kind == ResourceKind::Mod),
         )
         .await?
     } else {
@@ -1164,7 +1200,8 @@ async fn download_verified_progress(
                     break permit;
                 }
             };
-            let response = state.control.during_cancellable_io(client.get(url.clone()).send())
+            let control = &state.control;
+            let response = crate::parts::within_stall(&control, client.get(url.clone()).send())
                 .await?
                 .map_err(|_| DownloadAttemptError::Retry("下载 Modrinth 资源失败，请重试".into()))?;
             if !response.status().is_success() {
@@ -1192,7 +1229,7 @@ async fn download_verified_progress(
             let mut hash = Sha512::new();
             let mut size = 0_u64;
             let mut stream = response.bytes_stream();
-            while let Some(chunk) = state.control.during_cancellable_io(stream.next()).await? {
+            while let Some(chunk) = crate::parts::within_stall(&control, stream.next()).await? {
                 let chunk = chunk
                     .map_err(|_| DownloadAttemptError::Retry("资源传输中断，请重新安装".into()))?;
                 state.control.throttle(chunk.len()).await?;
@@ -1284,6 +1321,7 @@ pub(crate) fn resource_target(
     let directory = resource_directory(&data, version_id, instance_id, kind)?;
     let root = crate::minecraft::metadata_root(&data, instance)?;
     let (minecraft, detected_loader) = context_for_version(&root, version_id)?;
+    let detected_loader = detected_loader.filter(|loader| loader != "optifine");
     let loader = if kind == ResourceKind::Mod {
         Some(detected_loader.clone().ok_or_else(|| {
             AppError::new("resource.loaderRequired")
@@ -1318,6 +1356,12 @@ pub(crate) fn context_for_version(root: &Path, version_id: &str) -> AppResult<(S
 pub struct ResourceContext {
     pub game_version: String,
     pub loader: Option<String>,
+}
+
+impl ResourceContext {
+    pub(crate) fn mod_loader(&self) -> Option<&str> {
+        self.loader.as_deref().filter(|loader| *loader != "optifine")
+    }
 }
 
 #[tauri::command]
@@ -2193,7 +2237,8 @@ pub(crate) fn modrinth_search_query(
     let limit = search_limit(limit)?;
     let offset = search_offset(offset, limit)?;
     let index = modrinth_sort(sort)?;
-    let facets = modrinth_search_facets(project_type, game_version, loader, true)?;
+    let supported_loaders = !matches!(loader, Some("optifine" | "any"));
+    let facets = modrinth_search_facets(project_type, game_version, loader, supported_loaders)?;
     Ok(SearchQuery {
         params: vec![
             ("query".to_owned(), query.to_owned()),
@@ -2337,6 +2382,7 @@ pub async fn search_modrinth(
     query: String,
     resource_type: String,
     game_version: Option<String>,
+    game_version_only: Option<bool>,
     loader: Option<String>,
     offset: Option<u32>,
     limit: Option<u32>,
@@ -2347,7 +2393,7 @@ pub async fn search_modrinth(
         &query,
         &resource_type,
         game_version.as_deref(),
-        loader.as_deref(),
+        if game_version_only == Some(true) { Some("any") } else { loader.as_deref() },
         offset,
         limit,
         sort.as_deref(),
@@ -2589,13 +2635,12 @@ pub async fn update_resource(
             None | Some("modrinth") => {}
             Some("curseforge") => {
                 let new_file_id = new_file_id.ok_or_else(|| expected("CurseForge 文件标识无效"))?;
-                let detected = resource_context(&state, &version_id, instance_id.as_deref())?.loader;
                 return crate::curseforge::update_one(
                     state.inner(),
                     &target.directory,
                     &target.minecraft,
                     target.loader.as_deref(),
-                    detected.as_deref(),
+                    target.detected_loader.as_deref(),
                     kind,
                     &resource_type,
                     &file_name,
@@ -2708,6 +2753,14 @@ fn local_resource(path: PathBuf, kind: ResourceKind) -> Result<Option<LocalResou
     Ok(Some(resource))
 }
 
+pub(crate) fn resource_file_name(name: &str) -> (&str, bool) {
+    if name.to_ascii_lowercase().ends_with(".disabled") {
+        (&name[..name.len() - ".disabled".len()], false)
+    } else {
+        (name, true)
+    }
+}
+
 /// File-state checks only; never opens the archive.
 fn local_resource_without_metadata(
     path: PathBuf,
@@ -2728,12 +2781,7 @@ fn local_resource_without_metadata(
     else {
         return Ok(None);
     };
-    let enabled = !file_name.to_ascii_lowercase().ends_with(".disabled");
-    let original = if enabled {
-        file_name.as_str()
-    } else {
-        &file_name[..file_name.len() - 9]
-    };
+    let (original, enabled) = resource_file_name(&file_name);
     if !kind.accepts(original) || validate_id(&file_name).is_err() {
         return Ok(None);
     }
@@ -3882,6 +3930,35 @@ mod tests {
         );
         finish_resource_task(&state, &task, Some(&error));
         assert_eq!(state.control.list()[0].status, "failed");
+        drop(state);
+        cleanup_fixture(root);
+    }
+
+    #[test]
+    fn creating_a_resource_instance_does_not_complete_the_task_during_preparation() {
+        let (root, state) = resource_fixture();
+        let task = state.control.begin("resource", "project", "Fixture").unwrap();
+        let progress = ResourceProgress::new(None, "fabric-test");
+        progress.stage(&state, "resource-loader", "Prepare");
+        progress.emit(&state, "download", 4, 10, 80, 200, "Game");
+        progress.emit(&state, "complete", 10, 10, 200, 200, "Game finished");
+        let job = task_row(&state, &task);
+        assert_eq!(job.stage, "resource-loader");
+        assert_eq!((job.completed, job.total, job.bytes_completed, job.bytes_total), (4, 10, 80, 200));
+        progress.stage(&state, "resource-create", "Create");
+        let job = task_row(&state, &task);
+        assert_eq!((job.stage.as_str(), job.total, job.bytes_total), ("resource-create", 0, 0));
+        progress.begin_plan(&state, [(10, true), (20, false)].into_iter()).unwrap();
+        for bytes in [12, 4] {
+            progress.emit(&state, "resource-download", 0, 1, bytes, 20, "Transfer");
+            let row = task_row(&state, &task);
+            assert_eq!(row.bytes_completed, 22);
+            assert_eq!(row.remaining_bytes, Some(20 - bytes));
+        }
+        progress.emit(&state, "resource-download", 1, 1, 20, 20, "Verified");
+        progress.stage(&state, "resource-commit", "Commit");
+        assert_eq!(task_row(&state, &task).bytes_completed, 30);
+        finish_resource_task(&state, &task, None);
         drop(state);
         cleanup_fixture(root);
     }
@@ -6082,7 +6159,7 @@ mod tests {
             let directory = mods(&state);
             fs::create_dir_all(&directory).unwrap();
             let old_bytes = b"old disabled file".as_slice();
-            fs::write(directory.join("old.jar.disabled"), old_bytes).unwrap();
+            fs::write(directory.join("old.jar.DISABLED"), old_bytes).unwrap();
             let new_bytes = b"new file for a disabled slot".as_slice();
             let cdn = RangeServer::new(vec![Scripted::ok(new_bytes, "\"n\"")]);
             let current = c8_fingerprint_of(
@@ -6106,13 +6183,13 @@ mod tests {
                     Some("fabric"),
                     ResourceKind::Mod,
                     "mod",
-                    "old.jar.disabled",
+                    "old.jar.DISABLED",
                     1001,
                 ))
                 .unwrap();
             assert_eq!(installed.file_name, "new.jar.disabled");
             assert!(installed.update_id.is_some());
-            assert!(!directory.join("old.jar.disabled").exists());
+            assert!(!directory.join("old.jar.DISABLED").exists());
             assert_eq!(
                 fs::read(directory.join("new.jar.disabled")).unwrap(),
                 new_bytes
@@ -7716,7 +7793,19 @@ mod tests {
         let _endpoints = Endpoints::set(&state, &api, &cdn);
         let request = curseforge_existing_request("456", Some(20001));
         let task = state.control.reserve_resource(request.clone()).unwrap();
+        let (updates, snapshots) = std::sync::mpsc::channel();
+        state.control.set_emitter(move |snapshot| {
+            updates.send(serde_json::to_value(snapshot).unwrap()["tasks"][0].clone()).unwrap();
+        });
         let installed = run(&state, &task, request).unwrap().installed().unwrap();
+        state.control.unbind_events();
+        let total = (main_bytes.len() + dep_bytes.len()) as u64;
+        let rows: Vec<_> = snapshots.iter().skip_while(|row| row["stage"] != "resource-download").collect();
+        assert_eq!(rows.first().unwrap()["bytesCompleted"], 0);
+        assert_eq!(rows.last().unwrap()["bytesCompleted"], total);
+        assert!(rows.iter().all(|row| row["total"] == 2 && row["bytesTotal"] == total));
+        assert!(rows.iter().any(|row| row["completed"] == 1 && row["bytesCompleted"] == main_bytes.len()));
+        assert!(rows.windows(2).all(|w| w[0]["bytesCompleted"].as_u64() <= w[1]["bytesCompleted"].as_u64()));
         assert_eq!(installed.file_name, "main.jar");
         assert!(installed.update_id.is_some());
         assert!(
@@ -8649,7 +8738,9 @@ mod tests {
             row.bytes_completed,
             row.bytes_total
         );
-        assert_eq!(row.bytes_total, small_dep_bytes.len() as u64);
+        assert_eq!(row.bytes_total, (main_bytes.len() + small_dep_bytes.len()) as u64);
+        assert_eq!((row.completed, row.total), (1, 2));
+        assert!(row.bytes_completed > main_bytes.len() as u64);
         drop((endpoints, api, cdn));
 
         // 2) Resumable part path (>= 1 MiB): cut mid-stream and verify Reporting emitted byte progress.
@@ -8687,7 +8778,9 @@ mod tests {
             row.bytes_completed,
             row.bytes_total
         );
-        assert_eq!(row.bytes_total, big_dep_bytes.len() as u64);
+        assert_eq!(row.bytes_total, (main_bytes.len() + big_dep_bytes.len()) as u64);
+        assert_eq!((row.completed, row.total), (1, 2));
+        assert!(row.bytes_completed > main_bytes.len() as u64);
         drop(state);
         cleanup_fixture(root);
     }
@@ -8737,6 +8830,11 @@ mod tests {
             Some("已校验 1 个必需前置，本次新增或更新 1 个资源")
         );
         assert_eq!(cdn.count(), 1, "only the missing dependency is downloaded");
+        let row = task_row(&state, &task);
+        assert_eq!(serde_json::to_value(&row).unwrap()["networkBytes"], dep_bytes.len() as u64);
+        let total = (main_bytes.len() + dep_bytes.len()) as u64;
+        assert_eq!((row.completed, row.total), (2, 2));
+        assert_eq!((row.bytes_completed, row.bytes_total), (total, total));
         assert_eq!(fs::read(directory.join("main.jar")).unwrap(), main_bytes);
         assert_eq!(fs::read(directory.join("dependency.jar")).unwrap(), dep_bytes);
         drop(state);
@@ -9121,13 +9219,14 @@ mod tests {
         let (reused, shared, verified, part_key, cancelled) = (&reuse, &state, &bytes, &key, &task);
         // The downloads are in place, then the install is cancelled at the
         // check before the journal.
-        let result = c8_runtime().block_on(resource_transactions::stage_commit(
+        let result = c8_runtime().block_on(resource_transactions::stage_commit_checked(
             &state,
             &directory,
             "Fixture",
             Vec::new(),
             None,
             Some(&reuse),
+            |_, _, _| true,
             |next, _| async move {
                 let file = next.join("big.jar");
                 fs::write(&file, verified).map_err(|e| e.to_string())?;
@@ -9303,6 +9402,7 @@ mod tests {
         assert_eq!(installed.file_name, "resumed.jar");
         assert_eq!(fs::read(mods(&state).join("resumed.jar")).unwrap(), bytes);
         assert_eq!(cdn.header(1, "range").as_deref(), Some(format!("bytes={done}-").as_str()), "the second install resumes");
+        assert_eq!(serde_json::to_value(task_row(&state, &task)).unwrap()["networkBytes"], bytes.len() as u64 - done);
         assert_eq!(cdn.header(1, "if-range").as_deref(), Some("\"r1\""), "only if the file is unchanged");
         assert_eq!(
             cdn.sent.load(std::sync::atomic::Ordering::SeqCst),
@@ -9379,6 +9479,20 @@ mod tests {
 
 #[cfg(test)]
 mod c9_wiring {
+    #[test]
+    fn single_request_downloads_use_the_part_stall_clock() {
+        for (source, marker) in [
+            (include_str!("resources.rs"), "async fn download_verified_progress("),
+            (include_str!("curseforge.rs"), "async fn download("),
+        ] {
+            let source = crate::storage::executable_source(source);
+            let body = source.split_once(marker).unwrap().1.split_once("\n}").unwrap().0;
+            assert_eq!(body.matches("within_stall(").count(), 2, "{marker} headers and body");
+            let transfers = source.split_once("mod tests {").unwrap().0;
+            assert!(!transfers.contains("from_secs(600)") && !transfers.contains("if download { 600 }"));
+        }
+    }
+
     /// A staged resource file is moved in without replacing anything, and the
     /// part comes from outside the staged copy.
     #[test]
@@ -9490,7 +9604,7 @@ mod c8_wiring {
         assert!(update.find("identify(&client, &key, &locals)").unwrap() < update.find("get_pinned_file(").unwrap());
         assert!(update.trim_end().ends_with("Ok(replace_with_file(state, directory, kind, &project, &file, local, enabled).await?)"));
         let replace = body(&curseforge, "async fn replace_with_file(");
-        assert!(replace.find("require_no_pending(directory)").unwrap() < replace.find("stage_commit(").unwrap());
+        assert!(replace.find("require_no_pending(directory)").unwrap() < replace.find("stage_commit_checked(").unwrap());
         assert!(replace.contains("download(state, project, file, &next, kind, duplicates, reuse, None)"), "writes only into the staged copy");
         assert!(replace.contains("if enabled { Duplicates::SetAside(&aside) } else { Duplicates::Keep }"), "a disabled update leaves enabled copies alone");
     }
@@ -9535,8 +9649,8 @@ mod c8_wiring {
             assert!(calls > 0, "{marker} makes CurseForge requests");
         }
         let download = body("async fn download(");
-        assert!(download.contains("during_cancellable_io(client.get(url).send())"));
-        assert!(download.contains("whileletSome(chunk)=state.control.during_cancellable_io(stream.next()).await?"));
+        assert!(download.contains("within_stall(&control,client.get(url).send())"));
+        assert!(download.contains("whileletSome(chunk)=crate::parts::within_stall(&control,stream.next()).await?"));
         // Searches, project details and version pages are not tasks: a
         // cancelled install must not stop them. Read the bodies that send the
         // requests, not only the command wrappers.
@@ -9649,7 +9763,7 @@ mod c8_wiring {
             "categories:neoforge",
             "categories:quilt",
         ];
-        for loader in [None, Some(""), Some("vanilla"), Some("optifine")] {
+        for loader in [None, Some(""), Some("vanilla")] {
             let query =
                 modrinth_search_query("", "mod", Some("1.21.1"), loader, None, None, None).unwrap();
             assert_eq!(
@@ -9682,6 +9796,34 @@ mod c8_wiring {
         let query = query_params(&api, 0);
         let sent: Vec<Vec<String>> = serde_json::from_str(&query["facets"]).unwrap();
         assert_eq!(sent[2], any, "the Discover command keeps the four-loader group");
+    }
+
+    #[test]
+    fn optifine_modrinth_search_and_file_pages_only_filter_by_game() {
+        for loader in ["any", "optifine"] {
+            let search = modrinth_search_query("", "mod", Some("1.21.1"), Some(loader), None, None, None).unwrap();
+            assert_eq!(facets(&search), [vec!["project_type:mod"], vec!["versions:1.21.1"]]);
+        }
+        let (folder, state) = discover_fixture();
+        let versions = folder.path().join("game/versions");
+        for (name, data) in [
+            ("1.21.1", r#"{"id":"1.21.1"}"#),
+            ("optifine-test", r#"{"inheritsFrom":"1.21.1","launcherMetadata":{"loader":"optifine"}}"#),
+        ] {
+            let dir = versions.join(name);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join(format!("{name}.json")), data).unwrap();
+        }
+        let api = RangeServer::new(vec![modrinth_project(), json(serde_json::json!([modrinth_paging_version(1)]))]);
+        let cdn = RangeServer::new(Vec::new());
+        let _endpoints = Endpoints::set(&state, &api, &cdn);
+        let details = c8_runtime().block_on(modrinth_details_for_state(
+            &state, "fixture-project".into(), Some("optifine-test".into()), None, "mod".into(),
+        )).unwrap();
+        let query = query_params(&api, 1);
+        assert_eq!(query["game_versions"], r#"["1.21.1"]"#);
+        assert!(!query.contains_key("loaders"));
+        assert!(!details.details.versions[0].compatible);
     }
 
     #[test]

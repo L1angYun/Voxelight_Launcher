@@ -415,6 +415,8 @@
     "assistant.modelRequired": "Сначала укажите название модели в разделе «Настройки → Lumen и MCP».",
     "assistant.invalidBaseUrl": "Базовый URL API Lumen должен использовать HTTPS или локальный HTTP (127.0.0.1 / localhost).",
     "assistant.providerError": "Настроенный ИИ-сервис вернул ошибку.",
+    "assistant.replyTruncated": "Модель достигла ограничения по длине и не закончила ответ.",
+    "assistant.emptyReply": "Модель вернула пустой ответ.",
     "assistant.emptyMessage": "Введите сообщение перед отправкой.",
     "instance.deleteDependants": "Папку версии нельзя удалить: от неё наследуются эти экземпляры: {{instances}}. Сначала удалите их или оставьте эту версию.",
     "instance.officialVersionName": "Это имя официальной версии Minecraft. Папка версии с официальным ID, но другой базовой версией не запустится; выберите другое имя.",

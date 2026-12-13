@@ -116,6 +116,10 @@ pub struct DownloadJob {
     pub total: usize,
     pub bytes_completed: u64,
     pub bytes_total: u64,
+    #[serde(default)]
+    pub network_bytes: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remaining_bytes: Option<u64>,
     pub message: String,
     pub error: Option<String>,
     pub created_at: String,
@@ -316,6 +320,7 @@ tokio::task_local! {
 }
 
 struct PendingTask {
+    network_bytes: u64,
     result_instance: Option<(String, String)>,
     admission: Option<AdmissionCheck>,
     signal: watch::Sender<RunSignal>,
@@ -589,6 +594,8 @@ fn insert_job(state: &mut Scheduler, id: &str, job: NewJob<'_>, folder: Option<&
         total: 0,
         bytes_completed: 0,
         bytes_total: 0,
+        network_bytes: 0,
+        remaining_bytes: None,
         message: if job.start_now { "正在准备" } else { "等待执行" }.into(),
         error: None,
         created_at: time.clone(),
@@ -602,6 +609,7 @@ fn insert_job(state: &mut Scheduler, id: &str, job: NewJob<'_>, folder: Option<&
     state.live.insert(
         id.to_owned(),
         PendingTask {
+            network_bytes: 0,
             result_instance: None,
             admission: None,
             signal: watch::channel(RunSignal::Ready).0,
@@ -712,7 +720,7 @@ impl DownloadControl {
         });
     }
 
-    fn set_emitter(&self, emit: impl Fn(DownloadSnapshot) + Send + Sync + 'static) {
+    pub(crate) fn set_emitter(&self, emit: impl Fn(DownloadSnapshot) + Send + Sync + 'static) {
         if let Ok(mut emitter) = self.emitter.lock() {
             *emitter = Some(Arc::new(emit));
         }
@@ -1194,6 +1202,7 @@ impl DownloadControl {
         self.mutate(true, |state| {
             let job = state.jobs.iter_mut().find(|job| job.id == id)?;
             let task = state.live.remove(id)?;
+            job.network_bytes = task.network_bytes;
             let signal = task.signal;
             if let (None, Some((instance, folder))) = (error, task.result_instance) {
                 job.result_instance_id = Some(instance);
@@ -1221,10 +1230,28 @@ impl DownloadControl {
     pub fn record_progress(&self, mut progress: ProgressEvent) -> Option<ProgressEvent> {
         self.mutate(false, |state| {
             let id = state.active.as_ref()?;
-            if *state.live.get(id)?.signal.borrow() == RunSignal::Cancelled {
+            let task = state.live.get(id)?;
+            if *task.signal.borrow() == RunSignal::Cancelled {
                 return None;
             }
             let job = state.jobs.iter_mut().find(|job| &job.id == id)?;
+            // A nested game install shows its amounts and speed under the stage of
+            // the enclosing resource task, and cannot finish that task.
+            if job.kind == "resource" && job.stage == "resource-loader" && !progress.stage.starts_with("resource-") {
+                if progress.stage == "complete" {
+                    return None;
+                }
+                progress.stage.clone_from(&job.stage);
+            }
+            job.network_bytes = task.network_bytes;
+            // A retry can increase the remaining work without moving the bar back.
+            job.remaining_bytes = (progress.stage == "resource-download")
+                .then(|| progress.bytes_total.saturating_sub(progress.bytes_completed));
+            if progress.stage == "resource-download"
+                && job.stage == progress.stage && job.bytes_total == progress.bytes_total
+            {
+                progress.bytes_completed = progress.bytes_completed.max(job.bytes_completed);
+            }
             progress.task_id.clone_from(id);
             progress.operation.clone_from(&job.kind);
             job.stage.clone_from(&progress.stage);
@@ -1331,6 +1358,23 @@ impl DownloadControl {
         }
     }
 
+    pub(crate) async fn wait_for_stall(&self) {
+        let limit = self.stall_limit();
+        let Some(mut signal) = self.active_signal() else {
+            return tokio::time::sleep(limit).await;
+        };
+        loop {
+            let paused = *signal.borrow_and_update() == RunSignal::Paused;
+            if paused {
+                if signal.changed().await.is_err() {
+                    return;
+                }
+            } else if !matches!(tokio::time::timeout(limit, signal.changed()).await, Ok(Ok(()))) {
+                return;
+            }
+        }
+    }
+
     #[cfg(test)]
     pub(crate) fn set_stall_limit(&self, limit: Duration) {
         self.stall_ms.store(limit.as_millis().max(1) as u64, Ordering::Relaxed);
@@ -1404,7 +1448,14 @@ impl DownloadControl {
     }
 
     pub async fn throttle(&self, bytes: usize) -> Result<(), String> {
-        self.wait_for_bandwidth(bytes, self.active_signal()).await
+        // Only fresh response bytes pass through the foreground limiter.
+        let signal = self.scheduler.lock().ok().and_then(|mut state| {
+            let Scheduler { active, live, .. } = &mut *state;
+            let task = live.get_mut(active.as_ref()?)?;
+            task.network_bytes = task.network_bytes.saturating_add(bytes as u64);
+            Some(task.signal.subscribe())
+        });
+        self.wait_for_bandwidth(bytes, signal).await
     }
 
     pub(crate) async fn throttle_preview(&self, bytes: usize) -> Result<(), String> {
@@ -1676,6 +1727,29 @@ mod tests {
     use crate::parts::{Algo, PartKey, PartStore};
     use futures_util::FutureExt;
     use std::sync::{atomic::AtomicBool, mpsc};
+
+    #[test]
+    fn paused_transfer_does_not_spend_its_stall_budget() {
+        let control = DownloadControl::default();
+        let task = control.begin("resource", "fixture", "Fixture").unwrap();
+        control.set_stall_limit(Duration::from_millis(100));
+        tauri::async_runtime::block_on(async {
+            let (sent, received) = tokio::sync::oneshot::channel();
+            let pause = async {
+                control.set_paused(&task, true);
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                control.set_paused(&task, false);
+                let _ = sent.send(());
+            };
+            let (result, _) = futures_util::future::join(
+                crate::parts::within_stall(&&control, received), pause,
+            ).await;
+            result.unwrap().unwrap();
+            let stalled = crate::parts::within_stall(&&control, std::future::pending::<()>()).await;
+            assert_eq!(stalled.unwrap_err(), crate::parts::STALLED);
+        });
+        control.finish(&task, None);
+    }
 
     #[test]
     fn m04_cancellation_cannot_disappear_between_queued_and_running() {

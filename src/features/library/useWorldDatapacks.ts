@@ -22,11 +22,11 @@ export function useWorldDatapacks(versionId: string, instanceId: string | undefi
   const [notice, setNotice] = useState("");
   const generation = useRef(0);
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (importError = "") => {
     if (!versionId || !worldFolder || !desktop) return;
     const request = ++generation.current;
     setBusy("list");
-    setError("");
+    setError(importError);
     try {
       const next = await command<WorldDatapack[]>("list_world_datapacks", {
         versionId,
@@ -37,7 +37,7 @@ export function useWorldDatapacks(versionId: string, instanceId: string | undefi
     } catch (cause) {
       if (request === generation.current) {
         setDatapacks([]);
-        setError(normalizeError(cause).code);
+        setError(importError || normalizeError(cause).code);
       }
     } finally {
       if (request === generation.current) setBusy("");
@@ -81,7 +81,7 @@ export function useWorldDatapacks(versionId: string, instanceId: string | undefi
       setNotice("datapacksImported");
       await refresh();
     } catch (cause) {
-      if (request === generation.current) setError(normalizeError(cause).code);
+      if (request === generation.current) await refresh(normalizeError(cause).code);
     } finally {
       if (request === generation.current) setBusy("");
     }

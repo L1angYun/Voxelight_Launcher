@@ -405,6 +405,8 @@
     "assistant.modelRequired": "Introduce primero un nombre de modelo en Ajustes → Lumen y MCP.",
     "assistant.invalidBaseUrl": "La URL base de la API de Lumen debe usar HTTPS o HTTP en loopback (127.0.0.1 / localhost).",
     "assistant.providerError": "El servicio de IA configurado devolvió un error.",
+    "assistant.replyTruncated": "El modelo alcanzó el límite de longitud antes de terminar la respuesta.",
+    "assistant.emptyReply": "El modelo devolvió una respuesta vacía.",
     "assistant.emptyMessage": "Escribe un mensaje antes de enviar.",
     "instance.deleteDependants": "No se puede eliminar esta carpeta de versión porque estas instancias heredan de ella: {{instances}}. Elimina esas instancias primero o conserva esta versión.",
     "instance.officialVersionName": "Ese nombre es una versión oficial de Minecraft. Una carpeta de versión con un id oficial pero otra versión base no se puede iniciar; elige otro nombre.",

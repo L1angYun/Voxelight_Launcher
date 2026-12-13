@@ -894,6 +894,21 @@ describe("DiscoverPage", () => {
     expect(badge.querySelector(".vx-status-mark")?.getAttribute("data-state")).toBe("unknown");
   });
 
+  it("browses both sources by game only for an OptiFine instance without a mod loader", async () => {
+    instanceContexts["fixture-world"] = { versionId: "1.21.1", context: { gameVersion: "1.21.1", loader: "optifine" } };
+    searchMock.mockResolvedValue(searchPage([{ ...project, versions: ["1.21.1"] }]));
+    await render(true, "en-US");
+    for (const source of ["modrinth", "curseforge"]) {
+      if (source === "curseforge") await chooseSource("CurseForge");
+      expect(searchMock).toHaveBeenLastCalledWith(`search_${source}`, expect.objectContaining({
+        gameVersion: "1.21.1", loader: undefined,
+        ...(source === "modrinth" ? { gameVersionOnly: true } : {}),
+      }));
+      expect(container.querySelector(".vx-discover-vanilla")?.textContent).toContain("No mod loader");
+      expect(container.querySelector(".vx-project-card__compatibility")?.textContent).toBe("Needs a mod loader");
+    }
+  });
+
   it("does not claim a fit on mods when the target is vanilla", async () => {
     // The default fixture world is vanilla 1.21.1, which the install dialog lists as incompatible for mods.
     searchMock.mockResolvedValue(searchPage([{ ...project, versions: ["1.21.1"] }]));

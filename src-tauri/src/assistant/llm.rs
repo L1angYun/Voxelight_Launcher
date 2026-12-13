@@ -8,8 +8,9 @@ use super::{
     approval::{self, ApprovalDetail, ApprovalReason, TurnBinding},
     is_loopback_url,
     tools::{self, PermissionTier, ToolContext, ToolSpec, ToolTier},
-    validate_base_url, ASSISTANT_API_KEY_REQUIRED, ASSISTANT_EMPTY_MESSAGE,
+    validate_base_url, ASSISTANT_API_KEY_REQUIRED, ASSISTANT_EMPTY_MESSAGE, ASSISTANT_EMPTY_REPLY,
     ASSISTANT_INVALID_BASE_URL, ASSISTANT_MODEL_REQUIRED, ASSISTANT_PROVIDER_ERROR,
+    ASSISTANT_REPLY_TRUNCATED,
 };
 use crate::models::Config;
 use serde::{Deserialize, Serialize};
@@ -157,6 +158,8 @@ pub(crate) struct ProviderTurn {
     pub(crate) text: String,
     pub(crate) tool_calls: Vec<RawToolCall>,
     pub(crate) assistant_message: Value,
+    /// The answer stopped at the length limit. Its text is still worth showing.
+    pub(crate) truncated: bool,
 }
 
 pub fn effective_base_url(provider: &str, configured: &str) -> String {
@@ -295,6 +298,13 @@ pub(crate) fn parse_openai_response(body: &Value) -> Result<ProviderTurn, String
             .join("\n"),
         _ => String::new(),
     };
+    let truncated = body["choices"][0]["finish_reason"] == "length";
+    // The arguments of a cut-off call cannot be trusted.
+    if truncated
+        && (text.trim().is_empty() || message["tool_calls"].as_array().is_some_and(|calls| !calls.is_empty()))
+    {
+        return Err(ASSISTANT_REPLY_TRUNCATED.into());
+    }
 
     let mut tool_calls = Vec::new();
     let mut replay = message.get("tool_calls").and_then(Value::as_array).cloned();
@@ -346,6 +356,7 @@ pub(crate) fn parse_openai_response(body: &Value) -> Result<ProviderTurn, String
         text,
         tool_calls,
         assistant_message,
+        truncated,
     })
 }
 
@@ -356,7 +367,7 @@ pub(crate) fn build_anthropic_payload(
 ) -> Value {
     let mut body = json!({
         "model": model,
-        "max_tokens": 2048,
+        "max_tokens": 4096,
         "system": SYSTEM_PROMPT,
         "messages": messages,
     });
@@ -382,6 +393,10 @@ pub(crate) fn parse_anthropic_response(body: &Value) -> Result<ProviderTurn, Str
         .and_then(Value::as_array)
         .cloned()
         .ok_or_else(|| "Missing content array in Anthropic response".to_owned())?;
+    let truncated = body["stop_reason"] == "max_tokens";
+    if truncated && content.iter().any(|block| block["type"] == "tool_use") {
+        return Err(ASSISTANT_REPLY_TRUNCATED.into());
+    }
 
     let mut text_parts = Vec::new();
     let mut tool_calls = Vec::new();
@@ -418,13 +433,18 @@ pub(crate) fn parse_anthropic_response(body: &Value) -> Result<ProviderTurn, Str
         }
     }
 
+    let text = text_parts.join("\n");
+    if truncated && text.trim().is_empty() {
+        return Err(ASSISTANT_REPLY_TRUNCATED.into());
+    }
     Ok(ProviderTurn {
-        text: text_parts.join("\n"),
+        text,
         tool_calls,
         assistant_message: json!({
             "role": "assistant",
             "content": content,
         }),
+        truncated,
     })
 }
 
@@ -671,7 +691,14 @@ async fn send_provider_request(
     } else {
         parse_openai_response(&parsed)
     }
-    .map_err(|detail| format!("{ASSISTANT_PROVIDER_ERROR}: {detail}"))?;
+    .map_err(|detail| match detail.as_str() {
+        ASSISTANT_REPLY_TRUNCATED => detail,
+        _ => format!("{ASSISTANT_PROVIDER_ERROR}: {detail}"),
+    })?;
+    // A summary retry has no tools, even if the model asks to call one again.
+    if turn.text.trim().is_empty() && (turn.tool_calls.is_empty() || specs.is_empty()) {
+        return Err(ASSISTANT_EMPTY_REPLY.into());
+    }
     if !turn.tool_calls.is_empty() && turn.assistant_message.to_string().len() > MAX_RESPONSE_BYTES {
         return Err(CONTINUATION_LIMIT.into());
     }
@@ -879,6 +906,7 @@ pub async fn run_turn(
     let mut wake = request.wake;
     let mut unapproved_writes = 0usize;
     let mut ran_tool = false;
+    let mut answered_approvals = false;
     let mut consumed_approval_ids = Vec::new();
     let mut summary_only = false;
     let mut excess = HashSet::new();
@@ -904,6 +932,7 @@ pub async fn run_turn(
             return Err(CONTINUATION_LIMIT.into());
         }
         ran_tool = summary_only;
+        answered_approvals = !continuation.pending_calls.is_empty();
         provider_messages = continuation.provider_messages;
         round = continuation.round;
         wake |= continuation.wake;
@@ -1018,7 +1047,7 @@ pub async fn run_turn(
         excess.clear();
         let turn = match response {
             Ok(turn) => turn,
-            Err(error) if ran_tool => {
+            Err(error) if ran_tool || answered_approvals => {
                 let mut error = crate::errors::expected(error);
                 error.detail = None;
                 return Ok(AssistantTurnResponse {
@@ -1055,7 +1084,7 @@ pub async fn run_turn(
                 continuation: None,
                 model,
                 provider: provider.to_owned(),
-                error: None,
+                error: turn.truncated.then(|| crate::errors::expected(ASSISTANT_REPLY_TRUNCATED)),
                 consumed_approval_ids: Vec::new(),
             });
         }
@@ -1094,7 +1123,8 @@ pub async fn run_turn(
 
             calls_used += 1;
 
-            if let Some(parse_err) = call.args_error {
+            let args_error = call.args_error.or_else(|| spec.and_then(|item| item.argument_error(&call.arguments)));
+            if let Some(parse_err) = args_error {
                 traces.push(ToolTraceItem {
                     id: call.id.clone(),
                     name: call.name.clone(),
@@ -1125,20 +1155,6 @@ pub async fn run_turn(
                         tier,
                         "blocked",
                         WAKE_BLOCKED,
-                    );
-                    continue;
-                }
-                // A call that can never run is not put to the user.
-                if let Some(reason) = tools::refusal_before_approval(&call.name, &call.arguments) {
-                    refuse_call(
-                        &mut traces,
-                        &mut completed_results,
-                        call.id,
-                        call.name,
-                        call.arguments,
-                        tier,
-                        "error",
-                        &reason,
                     );
                     continue;
                 }

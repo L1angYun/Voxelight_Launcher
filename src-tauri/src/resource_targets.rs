@@ -204,7 +204,7 @@ pub(crate) fn rows(
                 Some("running")
             } else if game.is_none() {
                 Some("metadataMissing")
-            } else if kind == ResourceKind::Mod && loader.is_none_or(|loader| loader == "vanilla") {
+            } else if kind == ResourceKind::Mod && loader.is_none_or(|loader| matches!(loader, "vanilla" | "optifine")) {
                 Some("vanilla")
             } else if !versions.iter().any(|version| {
                 version
@@ -582,8 +582,9 @@ mod tests {
         let mut directory = candidate("Fabric Directory", Some("1.21.1"), Some("fabric"));
         directory.kind = "version".into();
         directory.instance_id = None;
+        let optifine = candidate("OptiFine", Some("1.21.1"), Some("optifine"));
         let rows = rows(
-            &[inherited, vanilla, directory],
+            &[inherited, vanilla, directory, optifine],
             &versions,
             ResourceKind::Mod,
         );
@@ -597,6 +598,9 @@ mod tests {
         let vanilla = rows.iter().find(|row| row.name == "Vanilla").unwrap();
         assert!(!vanilla.compatible);
         assert_eq!(vanilla.reason.as_deref(), Some("vanilla"));
+        let optifine = rows.iter().find(|row| row.name == "OptiFine").unwrap();
+        assert!(!optifine.compatible);
+        assert_eq!(optifine.reason.as_deref(), Some("vanilla"));
         assert!(rows
             .iter()
             .any(|row| row.kind == "version" && row.instance_id.is_none() && row.compatible));

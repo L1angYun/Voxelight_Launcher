@@ -105,7 +105,7 @@ fn apply_loader_compatibility(
     if resource_type == "mod" {
         for version in versions {
             version.compatible &= target
-                .and_then(|target| target.loader.as_deref())
+                .and_then(|target| target.mod_loader())
                 .is_some_and(|loader| version.loaders.iter().any(|tag| tag == loader));
         }
     }
@@ -212,8 +212,9 @@ async fn curseforge_source(
         .map(|target| target.game_version.clone())
         .unwrap_or_default();
     let loader = filter
-        .and_then(|target| target.loader.clone())
-        .filter(|_| kind == ResourceKind::Mod);
+        .and_then(|target| target.mod_loader())
+        .filter(|_| kind == ResourceKind::Mod)
+        .map(str::to_owned);
     Ok(CurseforgeSource {
         id,
         target,
@@ -506,7 +507,7 @@ fn kind_for_class(class: u64) -> Option<ResourceKind> {
 }
 fn loader_code(loader: &str) -> Result<u32, String> {
     match loader.to_ascii_lowercase().as_str() {
-        "" | "vanilla" | "any" => Ok(0),
+        "" | "vanilla" | "optifine" | "any" => Ok(0),
         "forge" => Ok(1),
         "fabric" => Ok(4),
         "quilt" => Ok(5),
@@ -865,6 +866,37 @@ fn dependency_request_error(id: u64, error: String) -> String {
         error
     }
 }
+
+fn prefer_dependency(best: &mut Option<CfFile>, file: CfFile) {
+    let rank = |file: &CfFile| match file.release_type {
+        1 => 2,
+        2 => 1,
+        _ => 0,
+    };
+    if best.as_ref().is_none_or(|old| rank(&file) > rank(old)
+        || (rank(&file) == rank(old) && newer(&file, old)))
+    {
+        *best = Some(file);
+    }
+}
+
+fn available_dependency(project: &Project, kind: ResourceKind, file: Option<CfFile>) -> Result<CfFile, String> {
+    let unavailable = |reason: &str| dependency_unavailable_error(&project.name, reason);
+    let file = file.ok_or_else(|| unavailable("必需前置没有适用于当前游戏版本和加载器的文件"))?;
+    validate_id(&file.file_name).map_err(|reason| unavailable(&reason))?;
+    if !kind.accepts(&file.file_name) {
+        return Err(unavailable("必需前置文件类型与资源分类不匹配"));
+    }
+    if file.file_length == 0 || file.file_length > MAX_FILE {
+        return Err(unavailable("必需前置文件大小无效或超过 1 GiB"));
+    }
+    if is_restricted_file(project, &file) {
+        return Err(dependency_manual_error(project, &file, kind));
+    }
+    expected_hashes(&file).map_err(|reason| unavailable(&reason))?;
+    Ok(file)
+}
+
 fn client_file(file: &CfFile) -> bool {
     file.is_available && !file.is_server_pack && (file.game_id == 0 || file.game_id == 432)
 }
@@ -939,7 +971,10 @@ async fn files_page_with_total(
         query.push(("gameVersion".into(), minecraft.into()));
     }
     if let Some(loader) = loader {
-        query.push(("modLoaderType".into(), loader_code(loader)?.to_string()));
+        let code = loader_code(loader)?;
+        if code != 0 {
+            query.push(("modLoaderType".into(), code.to_string()));
+        }
     }
     let result: Response<Vec<CfFile>> =
         api(client, key, &format!("mods/{project}/files"), &query).await?;
@@ -1159,9 +1194,7 @@ impl CurseforgeDependencySource<'_> {
         let loader = (self.kind == ResourceKind::Mod)
             .then_some(self.loader)
             .flatten();
-        let mut release: Option<CfFile> = None;
-        let mut beta: Option<CfFile> = None;
-        let mut other: Option<CfFile> = None;
+        let mut best = None;
         for page in 0..10 {
             self.state.control.checkpoint().await?;
             let (files, _) = in_task(
@@ -1175,48 +1208,14 @@ impl CurseforgeDependencySource<'_> {
                 if !compatible(&file, self.minecraft, loader) {
                     continue;
                 }
-                let is_newer =
-                    |best: &Option<CfFile>| best.as_ref().is_none_or(|best| newer(&file, best));
-                match file.release_type {
-                    1 if is_newer(&release) => release = Some(file),
-                    2 if is_newer(&beta) => beta = Some(file),
-                    _ if is_newer(&other) => other = Some(file),
-                    _ => {}
-                }
+                prefer_dependency(&mut best, file);
             }
             // Pages are newest first: the first release found is the newest.
-            if release.is_some() || short {
+            if best.as_ref().is_some_and(|file| file.release_type == 1) || short {
                 break;
             }
         }
-        let file = release.or(beta).or(other).ok_or_else(|| {
-            dependency_unavailable_error(
-                &project.name,
-                &format!(
-                    "CurseForge 必需前置「{}」没有适用于当前游戏版本和加载器的文件",
-                    project.name
-                ),
-            )
-        })?;
-        validate_id(&file.file_name)
-            .map_err(|reason| dependency_unavailable_error(&project.name, &reason))?;
-        if !self.kind.accepts(&file.file_name) {
-            return Err(dependency_unavailable_error(
-                &project.name,
-                "CurseForge 必需前置文件类型与资源分类不匹配",
-            ));
-        }
-        if file.file_length == 0 || file.file_length > MAX_FILE {
-            return Err(dependency_unavailable_error(
-                &project.name,
-                "CurseForge 必需前置文件大小无效或超过 1 GiB",
-            ));
-        }
-        if is_restricted_file(project, &file) {
-            return Err(dependency_manual_error(project, &file, self.kind));
-        }
-        expected_hashes(&file)
-            .map_err(|reason| dependency_unavailable_error(&project.name, &reason))?;
+        let file = available_dependency(project, self.kind, best)?;
         if let Ok(mut files) = self.files.lock() {
             files.insert(file.id, file.clone());
         }
@@ -1587,18 +1586,18 @@ async fn check_dependencies(
         if dependency.mod_id == selected.mod_id && dependency.relation_type == 3 {
             return Err("CurseForge 依赖关系回指当前项目，拒绝循环依赖".into());
         }
-        let request_error = |error| if dependency.relation_type == 3 {
-            dependency_request_error(dependency.mod_id, error)
-        } else {
-            error
-        };
+        let request_error = |error| dependency_request_error(dependency.mod_id, error);
         let project: Response<Project> =
             in_task(state, api(client, key, &format!("mods/{}", dependency.mod_id), &[])).await.map_err(request_error)?;
+        if project.data.id != dependency.mod_id || project.data.game_id != 432 {
+            return Err(dependency_unavailable_error(&dependency.mod_id.to_string(), "项目身份或游戏不一致"));
+        }
         let class = project.data.class_id.unwrap_or(0);
-        let known = installed.get(&class);
+        let known = installed.get(&class).filter(|hashes| !hashes.is_empty());
         let dependency_loader = (class == 6).then_some(loader).flatten();
         let mut found = None;
-        if known.is_some_and(|hashes| !hashes.is_empty()) {
+        let mut candidate = None;
+        if known.is_some() || dependency.relation_type == 3 {
             for offset in (0..500).step_by(50) {
                 state.control.checkpoint().await?;
                 let (files, _) = in_task(
@@ -1611,23 +1610,23 @@ async fn check_dependencies(
                     if !compatible(&file, minecraft, dependency_loader) {
                         continue;
                     }
-                    let expected = expected_hashes(&file)?;
-                    let best = expected
-                        .iter()
-                        .find(|v| v.0 == 1)
-                        .or_else(|| expected.first())
-                        .ok_or("依赖文件缺少校验")?;
-                    if known
-                        .is_some_and(|hashes| hashes.contains(&format!("{}:{}", best.0, best.1)))
-                    {
-                        found = Some(file);
-                        break;
+                    if let Some(hashes) = known {
+                        if let Ok(expected) = expected_hashes(&file) {
+                            let best = expected.iter().find(|v| v.0 == 1).unwrap_or(&expected[0]);
+                            if hashes.contains(&format!("{}:{}", best.0, best.1)) {
+                                found = Some(file);
+                                break;
+                            }
+                        } else if !is_restricted_file(&project.data, &file) || dependency.relation_type == 5 {
+                            return Err(dependency_unavailable_error(&project.data.name, "依赖文件缺少校验"));
+                        }
                     }
+                    prefer_dependency(&mut candidate, file);
                 }
-                if found.is_some() || short {
+                if found.is_some() || short || (known.is_none() && candidate.as_ref().is_some_and(|f| f.release_type == 1)) {
                     break;
                 }
-                if offset == 450 {
+                if offset == 450 && known.is_some() {
                     return Err(format!(
                         "「{}」兼容文件过多，无法完整核对；请先安装其最新兼容版本再重试",
                         project.data.name
@@ -1645,6 +1644,8 @@ async fn check_dependencies(
         } else if let Some(file) = found {
             pending.extend(file.dependencies);
         } else {
+            let kind = kind_for_class(class).ok_or_else(|| dependency_install_first_error(&project.data, None))?;
+            available_dependency(&project.data, kind, candidate)?;
             missing.push(format!(
                 "{}（项目 {}）",
                 project.data.name, dependency.mod_id
@@ -1744,7 +1745,6 @@ async fn download(
             " (Tauri desktop)"
         ))
         .connect_timeout(Duration::from_secs(20))
-        .timeout(Duration::from_secs(600))
         .redirect(reqwest::redirect::Policy::custom(|attempt| {
             if attempt.previous().len() >= 5 {
                 attempt.error("重定向过多")
@@ -1778,10 +1778,8 @@ async fn download(
                     break permit;
                 }
             };
-            // Downloads run inside a task: a cancel drops a stalled connection at once.
-            let response = state
-                .control
-                .during_cancellable_io(client.get(url).send())
+            let control = &state.control;
+            let response = crate::parts::within_stall(&control, client.get(url).send())
                 .await?
                 .map_err(|error| crate::network::proxy_auth_code(&error)
                     .unwrap_or_else(|| "CurseForge 下载连接失败".into()))?;
@@ -1813,7 +1811,7 @@ async fn download(
             let mut md5 = md5::Context::new();
             let mut count = 0u64;
             let mut stream = response.bytes_stream();
-            while let Some(chunk) = state.control.during_cancellable_io(stream.next()).await? {
+            while let Some(chunk) = crate::parts::within_stall(&control, stream.next()).await? {
                 state.control.checkpoint().await?;
                 let chunk = chunk.map_err(|_| "CurseForge 文件传输中断")?;
                 state.control.throttle(chunk.len()).await?;
@@ -2527,6 +2525,7 @@ async fn install_prepared(
         root_destination,
         ..
     } = prepared;
+    progress.begin_plan(state, entries.iter().map(|entry| (entry.source.1.file_length, entry.keep.is_some())))?;
     // Parts live beside the game folder, not in next/: they outlive a failed stage.
     let parts = crate::resources::resource_parts(state, directory).map(crate::parts::Reuse::new);
     let reuse = parts.as_ref();
@@ -2654,6 +2653,7 @@ pub(crate) async fn install_curseforge(
         // present root with required/incompatible dependencies still resolves
         // them so missing dependencies are installed in one transaction.
         if exact_root && !needs_dependencies {
+            progress.emit(state, "complete", 1, 1, file.file_length, file.file_length, "资源已是选定版本");
             return Ok(ResourceInstall {
                 name: project.data.name,
                 path: directory.join(&file.file_name).to_string_lossy().into_owned(),
@@ -2680,6 +2680,8 @@ pub(crate) async fn install_curseforge(
         )
         .await?;
         if exact_root && prepared.all_dependencies_kept() {
+            progress.begin_plan(state, prepared.entries.iter().map(|entry| (entry.source.1.file_length, true)))?;
+            progress.stage(state, "complete", "资源及其必需前置已是选定版本");
             return Ok(ResourceInstall {
                 name: project.data.name,
                 path: directory
@@ -2745,13 +2747,19 @@ async fn replace_with_file(
     // Parts live beside the game folder, not in next/: they outlive a failed stage.
     let parts = crate::resources::resource_parts(state, directory).map(crate::parts::Reuse::new);
     let reuse = parts.as_ref();
-    let (id, (written, replaced)) = crate::resources::resource_transactions::stage_commit(
+    let expected = expected_hashes(file)?;
+    let (id, (written, replaced)) = resource_transactions::stage_commit_checked(
         state,
         directory,
         &project.name,
         projects,
         None,
         reuse,
+        |_, after, next| {
+            after.iter().any(|record| record.relative == installed_name && record.size == file.file_length)
+                && file_hashes(&next.join(&installed_name))
+                    .is_ok_and(|values| matches(&values, file.file_length, &expected))
+        },
         |next, aside| async move {
             let from = safe_join(&next, &current.name)?;
             if !from.is_file() || file_hashes(&from)?.0 != current.sha1 {
@@ -2765,6 +2773,10 @@ async fn replace_with_file(
             let downloaded = download(state, project, file, &next, kind, duplicates, reuse, None).await?;
             if !enabled {
                 publish_disabled(&downloaded.path, &next, &file.file_name, reuse)?;
+            }
+            #[cfg(test)]
+            if let Some(change) = tests::CHANGE_REPLACEMENT.take() {
+                change(&next);
             }
             let mut replaced: Vec<String> = fs::read_dir(&aside)
                 .map_err(|e| e.to_string())?
@@ -2826,10 +2838,7 @@ fn candidate_names(directory: &Path, kind: ResourceKind, skip: &HashSet<String>)
         if skip.contains(&name) {
             continue;
         }
-        let (base, enabled) = match name.strip_suffix(".disabled") {
-            Some(base) => (base, false),
-            None => (name.as_str(), true),
-        };
+        let (base, enabled) = crate::resources::resource_file_name(&name);
         if kind.accepts(base) {
             names.push((name.clone(), enabled));
         }
@@ -3244,7 +3253,7 @@ pub(crate) async fn update_one(
     }
     let key = service_key(state)?;
     let client = api_client(state)?;
-    let enabled = !file_name.ends_with(".disabled");
+    let (_, enabled) = crate::resources::resource_file_name(file_name);
     let locals = local_files(state, directory, vec![(file_name.to_owned(), enabled)]).await?;
     let identified = in_task(state, identify(&client, &key, &locals)).await?;
     let (mod_id, current) = identified
@@ -3273,6 +3282,53 @@ pub(crate) async fn update_one(
 mod tests {
     use super::*;
     use crate::parts::range_server::{RangeServer, Scripted};
+
+    thread_local! {
+        pub(super) static CHANGE_REPLACEMENT: std::cell::Cell<Option<fn(&Path)>> = const { std::cell::Cell::new(None) };
+    }
+
+    #[test]
+    fn update_rechecks_the_staged_replacement_before_commit() {
+        let changes: [fn(&Path); 4] = [
+            |next| fs::remove_file(next.join("example.jar.disabled")).unwrap(),
+            |next| fs::rename(next.join("example.jar.disabled"), next.join("example.jar")).unwrap(),
+            |next| fs::write(next.join("example.jar.disabled"), b"ab").unwrap(),
+            |next| fs::write(next.join("example.jar.disabled"), b"xyz").unwrap(),
+        ];
+        for change in changes {
+            let (folder, state) = u27_state();
+            let directory = folder.path().join("mods");
+            fs::create_dir(&directory).unwrap();
+            let name = "old.jar.disabled".to_owned();
+            fs::write(directory.join(&name), b"old").unwrap();
+            let current = LocalFile {
+                sha1: file_hashes(&directory.join(&name)).unwrap().0,
+                name, enabled: false, fingerprint: 0, size: 3,
+            };
+            let project = serde_json::from_value(u27_project(Some(true), None)).unwrap();
+            let cdn = RangeServer::new(vec![Scripted::ok(b"abc", "\"a\"")]);
+            let mut file = example();
+            let port = cdn.address.parse::<std::net::SocketAddr>().unwrap().port();
+            file.download_url = Some(format!("http://mediafilez.forgecdn.net:{port}/example.jar"));
+            CHANGE_REPLACEMENT.set(Some(change));
+            let result = run_api(&cdn, replace_with_file(
+                &Arc::new(state), &directory, ResourceKind::Mod, &project, &file, &current, false,
+            ));
+            assert_eq!(cdn.count(), 1);
+            assert!(CHANGE_REPLACEMENT.take().is_none());
+            assert!(result.is_err(), "changed replacement committed");
+            assert_eq!(fs::read(directory.join(&current.name)).unwrap(), b"old");
+            assert_eq!(fs::read_dir(&directory).unwrap().count(), 1);
+        }
+    }
+
+    #[test]
+    fn update_scan_keeps_mixed_case_disabled_files() {
+        let folder = c9_folder();
+        let name = "Example.jar.DiSABLED";
+        fs::write(folder.path().join(name), b"abc").unwrap();
+        assert_eq!(candidate_names(folder.path(), ResourceKind::Mod, &HashSet::new()), [(name.into(), false)]);
+    }
 
     fn api_answer(data: serde_json::Value) -> Scripted {
         Scripted::ok(serde_json::json!({ "data": data }).to_string().as_bytes(), "\"j\"")
@@ -3412,6 +3468,64 @@ mod tests {
             )).err().unwrap();
             assert_eq!(error.code, "discover.projectNotFound");
         }
+    }
+
+    #[test]
+    fn update_dependency_reports_the_manual_file_and_folder() {
+        let (folder, state) = u27_state();
+        let client = api_client(&state).unwrap();
+        let mut dependency = u27_project(Some(true), Some(U27_PAGE));
+        dependency["id"] = 789.into();
+        let mut file = u27_file(None);
+        file["modId"] = 789.into();
+        let api = RangeServer::new(vec![api_answer(dependency), api_answer(serde_json::json!([file]))]);
+        let error = expected(run_api(&api, check_dependencies(
+            &state, &client, "fixture-key", &example(), folder.path(), "1.21.1", Some("fabric"),
+        )).unwrap_err());
+        assert_eq!(error.code, "resource.dependencyManualDownload");
+        assert_eq!(error.params["name"], "Fixture");
+        assert_eq!(error.params["file"], "fixture-1.0.jar");
+        assert_eq!(error.params["folder"], "mods");
+        assert_eq!(error.params["url"], U27_PAGE);
+    }
+
+    #[test]
+    fn update_dependency_reports_a_missing_incompatible_project() {
+        let (folder, state) = u27_state();
+        let client = api_client(&state).unwrap();
+        let mut selected = example();
+        selected.dependencies[0].relation_type = 5;
+        let api = RangeServer::new(vec![Scripted::status(404)]);
+        let error = expected(run_api(&api, check_dependencies(
+            &state, &client, "fixture-key", &selected, folder.path(), "1.21.1", Some("fabric"),
+        )).unwrap_err());
+        assert_eq!(error.code, "resource.dependencyUnavailable");
+        assert_eq!(error.params["name"], "789");
+    }
+
+    #[test]
+    fn optifine_mod_browsing_keeps_the_game_but_omits_the_loader() {
+        let (folder, state) = u27_state();
+        let directory = folder.path().join("game/versions/optifine-test");
+        fs::create_dir_all(&directory).unwrap();
+        fs::write(directory.join("optifine-test.json"),
+            r#"{"inheritsFrom":"1.21.1","launcherMetadata":{"loader":"optifine"}}"#).unwrap();
+        let key = ["$", "2a", "$", "10", "$"].join("") + &"a".repeat(53);
+        crate::secrets::save_service_secret(&state.data_dir, "curseforge-api-key", &key).unwrap();
+        let source = tauri::async_runtime::block_on(curseforge_source(
+            &state, "456", Some("optifine-test"), None, "mod",
+        )).unwrap();
+        assert_eq!(source.game, "1.21.1");
+        assert_eq!(source.loader, None);
+        let mut versions = vec![curseforge_version(&example(), "1.21.1")];
+        versions[0].loaders = vec!["optifine".into()];
+        apply_loader_compatibility(&mut versions, source.target.as_ref(), "mod");
+        assert!(!versions[0].compatible);
+        let (_, query) = curseforge_search_query(
+            String::new(), "mod", Some(source.game), Some("optifine".into()), None, None, None,
+        ).unwrap();
+        assert_eq!(query.param("modLoaderType"), None);
+        assert_eq!(query.param("gameVersion"), Some("1.21.1"));
     }
 
     #[test]

@@ -28,6 +28,8 @@ import "./assistant.css";
 interface TranscriptEntry extends ChatMessage {
   id: string;
   traces?: ToolTraceItem[];
+  /** The model stopped at its length limit; what it wrote is shown with this note. */
+  cutOff?: LauncherError;
 }
 
 const CONTEXT_PAGES = ["home", "library", "discover", "multiplayer", "downloads", "accounts", "settings"] as const;
@@ -327,6 +329,9 @@ export function AssistantDialog({
       return;
     }
     const assistantText = response.reply.trim();
+    const failure = response.error ? normalizeError(response.error) : null;
+    // An answer without its end is still an answer, so it gets a note and no Retry.
+    const cutOff = assistantText && failure ? failure : undefined;
     if (assistantText || response.traces.length > 0) {
       setEntries((current) => [
         ...current,
@@ -335,6 +340,7 @@ export function AssistantDialog({
           role: "assistant",
           content: assistantText,
           traces: response.traces,
+          cutOff,
         },
       ]);
     }
@@ -347,7 +353,7 @@ export function AssistantDialog({
       : null;
     const unread = await refreshChanges();
     if (!mountedRef.current || session !== sessionRef.current) return;
-    if (response.error) setError(normalizeError(response.error));
+    if (failure && !cutOff) setError(failure);
     else if (unread) setError(unread);
   }, [refreshChanges]);
 
@@ -665,6 +671,9 @@ export function AssistantDialog({
                   ) : null}
                   {entry.content ? (
                     <p className="vx-assistant-message__body">{entry.content}</p>
+                  ) : null}
+                  {entry.cutOff ? (
+                    <span className="vx-assistant-message__role">{errorMessage(entry.cutOff)}</span>
                   ) : null}
                 </article>
               ))
