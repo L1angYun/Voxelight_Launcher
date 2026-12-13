@@ -10,10 +10,10 @@ describe("look switches", () => {
     expect(PANEL_MATERIAL).toBe("frosted");
   });
 
-  it("keep today's look for the open rc.2 questions until the owner picks", () => {
-    expect(DRAWER_BANDS).toBe("panel");
-    expect(LIGHT_SCRIM).toBe("cream");
-    expect(MENU_TINT).toBe("adaptive");
+  it("default to the sheet drawer bands, the ink dim and the denser menus", () => {
+    expect(DRAWER_BANDS).toBe("sheet");
+    expect(LIGHT_SCRIM).toBe("ink");
+    expect(MENU_TINT).toBe("dense");
   });
 
   it("deepen only the light glass", () => {

@@ -8,8 +8,8 @@
 export const LIGHT_GLASS: "soft" | "deep" = "deep";
 export const PANEL_MATERIAL: "solid" | "frosted" = "frosted";
 
-// Open questions from the rc.2 visual review, built for an A/B. The first value
-// is today's look and stays the default until the owner picks.
+// Chosen after a second A/B (2026-12-13), following the rc.2 visual review. The
+// first value of each is the earlier look.
 //  - DRAWER_BANDS: "panel" paints the instance drawer's sticky header and tab
 //    band in the page panel colour; "sheet" gives them the drawer's own colour,
 //    opaque, so the bands and the body read as one surface.
@@ -18,6 +18,6 @@ export const PANEL_MATERIAL: "solid" | "frosted" = "frosted";
 //  - MENU_TINT: "adaptive" lets menus and popovers start as clear as their
 //    level allows; "dense" starts them denser, so a bright scene behind a
 //    popover shows less through its text.
-export const DRAWER_BANDS: "panel" | "sheet" = "panel";
-export const LIGHT_SCRIM: "cream" | "ink" = "cream";
-export const MENU_TINT: "adaptive" | "dense" = "adaptive";
+export const DRAWER_BANDS: "panel" | "sheet" = "sheet";
+export const LIGHT_SCRIM: "cream" | "ink" = "ink";
+export const MENU_TINT: "adaptive" | "dense" = "dense";
