@@ -151,6 +151,26 @@ test("the archive guard scans public credentials even when the source hash match
   rejected(archive.check(), "src/demo.ts:2:clientId");
 });
 
+test("the archive guard scans the manifest text itself", t => {
+  const archive = extractedSource(t);
+  archive.manifest.clientId = mixed;
+  archive.writeManifest();
+  rejected(archive.check(), "SOURCE_MANIFEST.json:1:clientId");
+});
+
+test("the public guard reports long, varied OAuth values even in test fixtures", t => {
+  const repo = repository(t);
+  const path = "tests/fixtures/response.json";
+  repo.write(path, JSON.stringify({ access_token: "test-token", refresh_token: "ab".repeat(32) }));
+  assert.equal(repo.check().status, 0);
+  const value = createHash("sha256").update("synthetic response").digest("base64url");
+  repo.write(path, JSON.stringify({ access_token: value, refresh_token: value }, null, 2));
+  const result = repo.check();
+  rejected(result, path + ":2:access_token");
+  rejected(result, path + ":3:refresh_token");
+  assert.equal(result.output.includes(value), false);
+});
+
 test("the public guard rejects CurseForge shapes in the checkout and separately in the index", t => {
   const repo = repository(t);
   const path = "src/fixture.ts";
@@ -412,6 +432,21 @@ test("launcher data and Cargo configuration are rejected at any depth, in the ch
   }
 });
 
+test("the history guard rejects deleted account paths on other branches", t => {
+  const repo = repository(t);
+  repo.write("clean.txt", "clean\n");
+  repo.commit();
+  repo.git("checkout", "-qb", "profile");
+  const paths = ["state.json", "user/Secrets/nested/data", "user/old.DPAPI"];
+  for (const path of paths) repo.write(path, "synthetic\n");
+  repo.commit();
+  repo.git("rm", "-q", ...paths);
+  repo.commit();
+  repo.git("checkout", "-q", "main");
+  const result = repo.check();
+  for (const path of paths) rejected(result, path + ":1:account-history");
+});
+
 test("the archive guard rejects agent, hidden, media and process paths whose hashes match", t => {
   for (const [path, key] of [
     ["src/.mcp.json", "dot-path"],
@@ -448,6 +483,16 @@ test("tracked files remain guarded after matching an ignore rule", t => {
   repo.write(".gitignore", "ignored.txt\n");
   repo.write("ignored.txt", `clientId: "${mixed}"`);
   rejected(repo.check(), "ignored.txt:1:clientId");
+});
+
+test("ignored files inside public fail the guard even when their contents are harmless", t => {
+  const repo = repository(t);
+  repo.write(".gitignore", publicIgnore);
+  repo.write("session.log", "ignored outside public\n");
+  repo.write("public/asset.txt", "visible\n");
+  assert.equal(repo.check().status, 0);
+  repo.write("public/nested/session.log", "bundled\n");
+  rejected(repo.check(), "public/nested/session.log:1:ignored-public");
 });
 
 test("the staged version is guarded even when the working copy has been cleaned", t => {

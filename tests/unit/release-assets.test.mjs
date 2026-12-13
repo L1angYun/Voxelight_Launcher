@@ -73,7 +73,16 @@ function zip(entries) {
 }
 
 const PREFIX = `VoxelightLauncher-${VERSION}/`;
-const SOURCE_FILES = [["README.md", "synthetic source"], ["src/main.rs", "fn main() {}\n".repeat(20), 8]];
+const sourceFiles = (version) => [
+  ["README.md", "synthetic source"],
+  ["src/main.rs", "fn main() {}\n".repeat(20), 8],
+  ["package.json", JSON.stringify({ name: "voxelight-launcher", version, license: "GPL-3.0-only" })],
+  ["package-lock.json", "{}"],
+  ["src-tauri/Cargo.toml", "[package]\n"],
+  ["src-tauri/Cargo.lock", "# synthetic lock\n"],
+  ["scripts/check-public-secrets.mjs", "// The archive's own guard cannot be trusted.\n"],
+];
+const SOURCE_FILES = sourceFiles(VERSION);
 const sourceManifest = (files = SOURCE_FILES, version = VERSION) => JSON.stringify({
   project: "Voxelight Launcher",
   version,
@@ -298,6 +307,17 @@ test("rejects a source archive whose manifest lists no files", () => {
     writeFileSync(f.source, zip([[`${PREFIX}SOURCE_MANIFEST.json`, JSON.stringify({ version: VERSION, files })]]));
     rejected(f, /manifest must list at least one file/);
   }
+});
+
+test("release staging runs the public guard on a hash-valid source archive", () => {
+  const f = fixture();
+  const id = ["11111111", "2222", "1111", "2222", "111111111111"].join("-");
+  const files = [...SOURCE_FILES, ["scripts/build.mjs", `const clientId = "${id}";\n`, 8]];
+  writeFileSync(f.source, zip([
+    ...files.map(([name, ...rest]) => [PREFIX + name, ...rest]),
+    [`${PREFIX}SOURCE_MANIFEST.json`, sourceManifest(files)],
+  ]));
+  rejected(f, /public secrets guard/i);
 });
 
 test("rejects a source archive that cannot prove its version or its contents", () => {
@@ -533,9 +553,10 @@ test("release-metadata and prepare-release-assets support explicit --prerelease 
 
   const prefix = `VoxelightLauncher-${version}/`;
   const source = join(m.base, "bundle", "source.zip");
+  const files = sourceFiles(version);
   writeFileSync(source, zip([
-    ...SOURCE_FILES.map(([name, ...rest]) => [prefix + name, ...rest]),
-    [`${prefix}SOURCE_MANIFEST.json`, sourceManifest(SOURCE_FILES, version)],
+    ...files.map(([name, ...rest]) => [prefix + name, ...rest]),
+    [`${prefix}SOURCE_MANIFEST.json`, sourceManifest(files, version)],
   ]));
   const inputs = { version, installer: meta.installer, source, out: join(m.base, "staged") };
   assert.throws(() => prepare(inputs), /stable/);

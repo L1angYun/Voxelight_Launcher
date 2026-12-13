@@ -32,11 +32,13 @@ const CLIENT_VALUE = new RegExp(
   String.raw`(?<![\w])((?:[a-z_][\w-]*)?client[_-]?id)(?![\w-])["']?(?:\s*[:=,]\s*|\s+)(?:&(?:'static\s+)?str\s*=\s*)?(?:\{[^{}]*?\bvalue\s*[:=]\s*|(?:Some|String::from)\s*\(\s*)?["']?(${UUID_SOURCE})`,
   "gi",
 );
+const OAUTH_VALUE = /\b((?:access|refresh)_token)["']?\s*[:=]\s*["']?([^\s"',;&\\]{32,})/gi;
 
 const diagnostics = new Set();
 function diagnostic(path, line, key) {
   // Even a hostile filename must not turn a diagnostic into a value leak.
   const safe = value => String(value)
+    .replace(OAUTH_VALUE, "$1=[redacted]")
     .replace(new RegExp(UUID_SOURCE, "gi"), "[redacted]")
     .replace(CF_REDACT, "[redacted]")
     .replace(/[\r\n\t\0]/g, "_");
@@ -317,6 +319,10 @@ function cargoPath(path) {
 }
 
 function inspectSecrets(path, text) {
+  for (const match of text.matchAll(OAUTH_VALUE)) {
+    // Short labels and repeated-character fixtures are common in tests.
+    if (new Set(match[2]).size >= 12) diagnostic(path, lineAt(text, match.index), match[1]);
+  }
   for (const match of clientValues(text)) {
     if (!/^([0-9a-f])\1{31}$/i.test(match.value.replaceAll("-", ""))) {
       diagnostic(path, lineAt(text, match.index), match.key);
@@ -357,6 +363,7 @@ const HISTORY_PATHSPECS = [
   ":(top,icase).claude", ":(top,icase).codex", ":(top,icase).superpowers", ":(top,icase).cursor",
   ":(top,icase).playwright-mcp", ":(top,icase).mcp.json", ":(top,icase,glob)**/CLAUDE.md",
   ":(top,icase,glob)**/AGENTS.md", ":(top,icase)docs/superpowers", ":(top,icase)docs/reports",
+  ":(top,icase,glob)**/state.json", ":(top,icase,glob)**/secrets/**", ":(top,icase,glob)**/*.dpapi",
 ];
 // Hidden files are usually tool scratch files; these are the expected ones.
 const DOTFILES = new Set([".gitignore", ".gitattributes", ".editorconfig"]);
@@ -382,6 +389,7 @@ function inspectHistory(root, privateMode, privateValues) {
     const name = path.replace(/^\n+/, "");
     if (AGENT_PATH.test(name)) diagnostic(name, 1, "agent-history");
     else if (PROCESS_PATH.test(name)) diagnostic(name, 1, "process-history");
+    else if (ACCOUNT_PATH.test(name)) diagnostic(name, 1, "account-history");
   }
   // Lines added anywhere in history: a local path that was committed and then
   // removed is still public once pushed.
@@ -472,8 +480,10 @@ function inspectArchive(root) {
   }
   const { target: manifestFile, stat: manifestStat } = archiveObject(root, ARCHIVE_MANIFEST, "archive-manifest");
   if (!manifestStat.isFile() || manifestStat.size > MAX_MANIFEST_BYTES) fail(ARCHIVE_MANIFEST, "archive-manifest");
+  const manifestBytes = readFileSync(manifestFile);
+  inspectPublicText(ARCHIVE_MANIFEST, manifestBytes);
   let manifest;
-  try { manifest = JSON.parse(readFileSync(manifestFile, "utf8")); }
+  try { manifest = JSON.parse(manifestBytes.toString("utf8")); }
   catch { fail(ARCHIVE_MANIFEST, "archive-manifest"); }
   if (manifest?.project !== "Voxelight Launcher" || manifest.license !== "GPL-3.0-only"
     || typeof manifest.version !== "string" || !/^\d+\.\d+\.\d+(?:-(?:alpha|beta|rc)\.\d+)?$/.test(manifest.version)
@@ -535,6 +545,11 @@ function inspect(root) {
   const privateValue = git(root, ["config", "--local", "--bool", "--get", "voxelight.private"], { missing: true });
   const privateMode = privateValue?.toString("utf8").trim() === "true";
   const paths = new Set(git(root, ["ls-files", "-co", "--exclude-standard", "-z"]).toString("utf8").split("\0").filter(Boolean));
+  // Vite copies public assets even when Git ignores them.
+  const ignored = git(root, ["ls-files", "--others", "--ignored", "--exclude-standard", "-z", "--", "public/"]);
+  for (const path of ignored.toString("utf8").split("\0")) {
+    if (path) diagnostic(path, 1, "ignored-public");
+  }
   const entries = git(root, ["ls-files", "--stage", "-z"]).toString("utf8").split("\0").filter(Boolean).map(line => {
     const tab = line.indexOf("\t");
     const [mode, oid] = line.slice(0, tab).split(" ");

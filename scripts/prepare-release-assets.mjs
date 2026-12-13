@@ -4,10 +4,11 @@
 //
 // Inputs: the installer written by scripts/release-metadata.mjs (with the
 // update.json beside it) and the source ZIP from `npm run source:package`.
-// It checks that update.json describes exactly that installer, that the source
+// It checks that update.json describes exactly that installer and the source
 // ZIP holds this version's SOURCE_MANIFEST.json and exactly the files it lists
-// (length, CRC and SHA-256), and that the output is a new or empty directory
-// apart from the inputs. Then it copies the three reviewed files without
+// (length, CRC and SHA-256). The extracted files must pass the public secrets
+// guard. The output must be a new or empty directory apart from the inputs.
+// Then it copies the three reviewed files without
 // replacing anything, writes SHA256SUMS.txt (LF) and confirms that exactly those
 // four files were staged. A failed attempt removes whatever it wrote.
 //
@@ -17,7 +18,9 @@
 // Usage: node scripts/prepare-release-assets.mjs --version <x.y.z>
 //          --installer <dir>/VoxelightLauncher-<x.y.z>-x64-setup.exe
 //          --source <source zip> --out <new or empty directory>
-import { lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { crc32, inflateRawSync } from "node:zlib";
@@ -209,6 +212,7 @@ export function checkZip(data, expectedVersion) {
       throw new Error("The source archive must hold nonempty file data.");
     }
     checkSourceManifest(files, expectedVersion);
+    return files;
   } catch (error) {
     if (error instanceof RangeError || error?.code?.startsWith?.("Z_") || error?.code === "ERR_BUFFER_TOO_LARGE") {
       throw new Error("The source archive is damaged or cannot be read.");
@@ -221,6 +225,27 @@ export function checkZip(data, expectedVersion) {
 function within(child, parent) {
   const relative = path.relative(parent, child);
   return relative === "" || (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
+}
+
+function guardSource(files, version) {
+  const prefix = `VoxelightLauncher-${version}/`;
+  const root = mkdtempSync(path.join(tmpdir(), "voxelight-source-"));
+  try {
+    for (const [name, bytes] of files) {
+      const file = path.join(root, name.slice(prefix.length));
+      if (!name.startsWith(prefix) || name.includes(":") || !within(file, root)) {
+        throw new Error("The source archive entry path is unsafe.");
+      }
+      mkdirSync(path.dirname(file), { recursive: true });
+      writeFileSync(file, bytes, { flag: "wx" });
+    }
+    // Run the checkout's guard. Nothing from the archive may execute.
+    const guard = fileURLToPath(new URL("./check-public-secrets.mjs", import.meta.url));
+    const result = spawnSync(process.execPath, [guard, "--archive", "--root", root], { windowsHide: true });
+    if (result.error || result.status !== 0) throw new Error("The source archive failed the public secrets guard.");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 }
 
 function readInput(input, limit) {
@@ -265,7 +290,7 @@ export function prepare({ version, installer, source, out, prerelease = false })
   const [installerFile, sourceFile, manifestFile] = inputs;
   assertSetupExecutable(installerFile.bytes, version);
   checkManifest(strictJson(manifestFile.bytes), version, installerFile, { prerelease });
-  checkZip(sourceFile.bytes, version);
+  guardSource(checkZip(sourceFile.bytes, version), version);
 
   const files = stageOutput(output, (write) => {
     const written = [];
