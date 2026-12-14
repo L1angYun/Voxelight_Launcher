@@ -1,4 +1,4 @@
-import { memo, useState, type FocusEvent, type MouseEvent } from "react";
+import { memo, useId, useState, type FocusEvent, type MouseEvent } from "react";
 import { motion } from "motion/react";
 import { useTranslation } from "react-i18next";
 import { Clock3, Play, ScrollText, Square, Timer } from "lucide-react";
@@ -72,6 +72,7 @@ export const InstanceCard = memo(function InstanceCard({
   const { t, i18n } = useTranslation();
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
+  const weeksId = useId();
   const blocked = instanceIssueBlocksLaunch(instance.issue);
   const issueText = instance.issue ? t(`library:instanceIssue.${instance.issue}`) : "";
   const playedDate = instance.lastPlayed ?? instance.createdAt;
@@ -227,7 +228,7 @@ export const InstanceCard = memo(function InstanceCard({
     </span>
   ) : null;
   const weeks = (
-    <span className="vx-instance-card__weeks">
+    <span className="vx-instance-card__weeks" id={weeksId}>
       <PlayWeeks playDays={instance.playDays} />
     </span>
   );
@@ -253,6 +254,7 @@ export const InstanceCard = memo(function InstanceCard({
       className="vx-instance-card__select"
       aria-current={current ? "true" : undefined}
       aria-label={t("library:openInstance", { name: instance.name })}
+      aria-describedby={weeksId}
       onClick={onActivate}
     >
       {identity}

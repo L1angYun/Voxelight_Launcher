@@ -93,6 +93,9 @@ describe("InstanceCard", () => {
     expect(card.querySelector(".vx-instance-card__weeks .vx-play-weeks")).not.toBeNull();
     const button = card.querySelector<HTMLButtonElement>(".vx-instance-card__select")!;
     expect(button.getAttribute("aria-current")).toBe("true");
+    // A button hides the role of what is in it, so the chart describes the button.
+    const description = document.getElementById(button.getAttribute("aria-describedby")!)!;
+    expect(description.firstElementChild?.getAttribute("aria-label")).toMatch(/^Played .+ in the last 8 weeks$/);
     expect(card.querySelector(".vx-lattice-frame[data-selected='true']")).not.toBeNull();
     expect(cardCss).toMatch(/\.vx-instance-card \{[^}]*block-size: var\(--vx-library-card-h\);[^}]*border-radius: var\(--radius-md\);/s);
     expect(cardCss).toMatch(/\.vx-instance-card__date time \{[^}]*white-space: nowrap;/s);

@@ -6,7 +6,7 @@ import { formatPlaytime } from "../../features/library/utils";
 import { cn } from "../../lib/utils";
 import "./play-weeks.css";
 
-/** Eight columns, one per rolling week; the current week is the last one. */
+/** Eight columns, one per rolling week; the last one ends today. */
 export const PLAY_WEEKS = 8;
 export const PLAY_WEEKS_DAYS = PLAY_WEEKS * 7;
 /** A short but real week still shows: the least share of its column, in percent. */
@@ -17,7 +17,7 @@ const RISE_ANIMATION = "vx-play-weeks-rise";
 const QUIET_SCOPE = '[data-quiet-mode], [data-scenic="true"]';
 
 export interface PlayWeek {
-  /** 0 is the oldest week, 7 the current week. */
+  /** 0 is the oldest week, 7 the last seven days. */
   week: number;
   seconds: number;
   /** The week as a percentage of the busiest one; 0 for a silent week. */
@@ -96,9 +96,12 @@ export function derivePlayWeeks(
 export function PlayWeeks({
   playDays,
   now,
+  byWeek = false,
   className,
 }: {
   playDays?: Record<string, number> | null;
+  /** Name every week instead of the total, where the total already stands beside the chart. */
+  byWeek?: boolean;
   /** Test seam; production always uses today's local date. */
   now?: Date;
   className?: string;
@@ -135,8 +138,10 @@ export function PlayWeeks({
       className={cn("vx-play-weeks", className)}
       data-rising={rising ? "true" : undefined}
       role="img"
-      // The name is the summary; the tooltip adds how to read the chart.
-      aria-label={summary}
+      // The tooltip adds how to read the chart.
+      aria-label={byWeek
+        ? t("library:weeks.byWeek", { list: weeks.map(({ seconds }) => formatPlaytime(seconds, t)).join(t("library:weeks.separator")) })
+        : summary}
       title={`${summary}\n${t("library:weeks.legend")}`}
       onAnimationEnd={finish}
     >

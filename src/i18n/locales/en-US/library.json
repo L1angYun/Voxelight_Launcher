@@ -100,7 +100,9 @@
     "weeks":  {
                   "summary":  "Played {{recent}} in the last 8 weeks",
                   "caption":  "Last 8 weeks",
-                  "legend":  "Each column is a week, the last one is this week; a taller column means more play."
+                  "legend":  "Each column is seven days, the last one ends today; a taller column means more play.",
+                  "byWeek":  "By week, oldest first: {{list}}",
+                  "separator":  ", "
               },
     "openFolder":  "Open folder",
     "copyInstance":  "Copy instance",

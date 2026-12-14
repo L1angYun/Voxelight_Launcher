@@ -104,9 +104,14 @@ describe("PlayWeeks", () => {
     expect(chart()!.getAttribute("role")).toBe("img");
     // The summary is the name; the tooltip adds how to read the columns.
     expect(chart()!.getAttribute("aria-label")).toBe(summary);
-    expect(chart()!.getAttribute("title")).toBe(`${summary}\nEach column is a week, the last one is this week; a taller column means more play.`);
+    expect(chart()!.getAttribute("title")).toBe(`${summary}\nEach column is seven days, the last one ends today; a taller column means more play.`);
     // Nothing leaks into the surrounding <dd> text.
     expect(container.textContent).toBe("");
+  });
+
+  it("reads out each week where the total already stands beside it", async () => {
+    await render({ playDays, now: NOW, byWeek: true });
+    expect(chart()!.getAttribute("aria-label")).toBe("By week, oldest first: 1 min, 0 min, 0 min, 15 min, 0 min, 30 min, 1 h 0 min, 2 h 0 min");
   });
 
   it("measures every week against the busiest one and keeps a short week visible", () => {

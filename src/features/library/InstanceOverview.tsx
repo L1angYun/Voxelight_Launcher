@@ -219,7 +219,7 @@ export function InstanceOverview({
                 <dt>{t("library:weeks.caption")}</dt>
                 <dd>{formatPlaytime(recentSeconds, t)}</dd>
                 <dd className="vx-overview__weeks">
-                  <PlayWeeks key={instance.id} playDays={instance.playDays} />
+                  <PlayWeeks key={instance.id} playDays={instance.playDays} byWeek />
                 </dd>
               </div>
             ) : null}

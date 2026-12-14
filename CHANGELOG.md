@@ -10,14 +10,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Changed
-- **The last eight weeks are solid columns**, one per week with this week on the right, on the Library's cards and in an instance's overview. They were rings with small dots, and a single played week looked like a dotted disc. The columns rise once when they appear.
+- **The last eight weeks are solid columns**, one for every seven days with the last seven on the right, on the Library's cards and in an instance's overview. They were rings with small dots, and a single played week looked like a dotted disc. The columns rise once when they appear.
 
 ### Fixed
 
 - **Versions installed by other launchers start.** Some launchers keep the game and its loader together in one version file instead of two. This launcher took such files for damaged ones and blocked every one of them. It reads them now, with Fabric, Forge, NeoForge, OptiFine or no loader, finds the Minecraft version inside, and does not rewrite those files.
 - Those versions also show their loader build, find the right mods, and export as a pack with the right versions. Pack formats have no entry for OptiFine, so a pack leaves it out.
 - Installing the loader build that an instance already has repairs the loader and keeps the instance's own start options. They were lost before.
-- Installing a loader stops when another launcher keeps a version of its own under the same name. That version was replaced before.
+- Installing a loader stops when another launcher keeps a complete version of its own under the same name. That version was replaced before.
 - A modpack update checks which loader is really installed in the instance.
 - The glass slider in the top bar slides to the page you click. It used to appear there at once.
 - Checking for updates from Gitee works on networks that Gitee limits, such as a campus, an office or a VPN shared by many people. The launcher then asks Gitee for its latest release directly, and if that fails too, the message names the limit.

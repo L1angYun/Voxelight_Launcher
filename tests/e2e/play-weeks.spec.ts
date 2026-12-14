@@ -25,7 +25,7 @@ test("play weeks: a played instance shows one captioned chart beside its total",
   await openDetail(page);
   const chart = page.locator(".vx-detail-workspace").getByRole("img", { name: "Played 13 h 0 min in the last 8 weeks", exact: true });
   await expect(chart).toBeVisible();
-  await expect(chart).toHaveAttribute("title", "Played 13 h 0 min in the last 8 weeks\nEach column is a week, the last one is this week; a taller column means more play.");
+  await expect(chart).toHaveAttribute("title", "Played 13 h 0 min in the last 8 weeks\nEach column is seven days, the last one ends today; a taller column means more play.");
   await expect(chart.locator(".vx-play-weeks__week")).toHaveCount(8);
   await expect(chart.locator(".vx-play-weeks__fill")).toHaveCount(8);
   await expect(page.locator(".vx-play-weeks canvas, .vx-play-weeks svg")).toHaveCount(0);
