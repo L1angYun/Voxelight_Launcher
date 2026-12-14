@@ -127,7 +127,8 @@ async function tracePanelResize(page: Page, info: TestInfo, state: "profiles" | 
   expect(affected.length).toBeGreaterThan(1);
   // The mark may still be sliding to a tab that was chosen a moment ago. The panel's new
   // height must not push it off that line, resize it or send it back.
-  let distance = Infinity;
+  const before = frames.filter(frame => !frame.active).at(-1);
+  let distance = before ? Math.abs(before.edges[0]) : Infinity;
   for (const frame of affected) {
     const [left, right, top, bottom] = frame.edges, at = `at ${frame.at.toFixed(1)}ms`;
     for (const difference of [top, bottom, right - left])
