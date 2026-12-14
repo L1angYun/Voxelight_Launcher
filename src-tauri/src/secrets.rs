@@ -147,7 +147,8 @@ impl SetAside {
     }
 
     /// Moves every secret file except those named in `keep`. A file that cannot
-    /// be moved puts the ones already moved back and fails the whole step.
+    /// be moved, not even after a scanner had time to let go of it, puts the ones
+    /// already moved back and fails the whole step.
     pub(crate) fn take(
         data_dir: &Path,
         keep: &HashSet<std::ffi::OsString>,
@@ -169,7 +170,8 @@ impl SetAside {
         fs::create_dir(&folder)?;
         let aside = Self { secrets, folder };
         for name in names {
-            if let Err(error) = fs::rename(aside.secrets.join(&name), aside.folder.join(&name)) {
+            let (from, to) = (aside.secrets.join(&name), aside.folder.join(&name));
+            if let Err(error) = crate::storage::retry_transient_io(|| fs::rename(&from, &to)) {
                 aside.restore();
                 return Err(error);
             }
@@ -189,18 +191,16 @@ impl SetAside {
         let _ = fs::create_dir_all(&self.secrets);
         for entry in fs::read_dir(&self.folder).into_iter().flatten().flatten() {
             let target = self.secrets.join(entry.file_name());
-            if !target.exists() {
-                let _ = fs::rename(entry.path(), target);
-            } else {
-                let _ = fs::remove_file(entry.path());
-            }
+            let _ = crate::storage::retry_transient_io(|| {
+                if target.exists() { fs::remove_file(entry.path()) } else { fs::rename(entry.path(), &target) }
+            });
         }
-        let _ = fs::remove_dir(&self.folder);
+        let _ = crate::storage::remove_emptied_dir(&self.folder);
     }
 
     /// True once nothing of the folder is left.
     pub(crate) fn discard(&self) -> bool {
-        match fs::remove_dir_all(&self.folder) {
+        match crate::storage::retry_transient_io(|| fs::remove_dir_all(&self.folder)) {
             Ok(()) => true,
             Err(error) => error.kind() == std::io::ErrorKind::NotFound,
         }
@@ -397,6 +397,40 @@ mod tests {
         assert!(store.get("account:test").unwrap().is_none());
         remove_empty_dir(&root.join("secrets"));
         remove_empty_dir(&root);
+    }
+
+    /// A scanner that holds a file for a moment must not cost a key or leave the
+    /// reset's folder behind.
+    #[cfg(windows)]
+    #[test]
+    fn a_reset_gives_back_a_file_that_a_scanner_holds_for_a_moment() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let data_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("target/auth-tests")
+            .join(format!("launcher-aside-{}", uuid::Uuid::new_v4()));
+        let secrets = data_dir.join("secrets");
+        std::fs::create_dir_all(&secrets).unwrap();
+        for name in ["first.dpapi", "second.dpapi"] {
+            std::fs::write(secrets.join(name), name).unwrap();
+        }
+        let held = |path: std::path::PathBuf| {
+            let file = std::fs::OpenOptions::new().read(true).share_mode(1).open(path).unwrap();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+                drop(file);
+            })
+        };
+        let scanner = held(secrets.join("second.dpapi"));
+        let aside = SetAside::take(&data_dir, &HashSet::new()).unwrap().unwrap();
+        scanner.join().unwrap();
+        let scanner = held(aside.folder.join("first.dpapi"));
+        aside.restore();
+        scanner.join().unwrap();
+        for name in ["first.dpapi", "second.dpapi"] {
+            assert_eq!(std::fs::read_to_string(secrets.join(name)).unwrap(), name);
+        }
+        assert!(!aside.folder.exists(), "the reset's own folder is gone");
+        std::fs::remove_dir_all(&data_dir).unwrap();
     }
 
     /// Removes a directory that must be empty: nothing (no ciphertext, no
