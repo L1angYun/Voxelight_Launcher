@@ -317,13 +317,14 @@ impl PartStore {
         crate::instances::checked_absolute(&self.root).map_err(io::Error::other)?;
         fs::create_dir_all(&self.root)?;
         crate::instances::checked_absolute(&self.root).map_err(io::Error::other)?;
-        let lock = open_leaf(&key.file(&self.root, "lock"), true)?;
+        // A scanner may briefly hold any of the three. Giving up here starts a long download again.
+        let lock = crate::storage::retry_transient_io(|| open_leaf(&key.file(&self.root, "lock"), true))?;
         match lock.try_lock() {
             Ok(()) => {}
             Err(fs::TryLockError::WouldBlock) => return Ok(None),
             Err(fs::TryLockError::Error(error)) => return Err(error),
         }
-        let part = open_leaf(&key.file(&self.root, "part"), true)?;
+        let part = crate::storage::retry_transient_io(|| open_leaf(&key.file(&self.root, "part"), true))?;
         let length = part.metadata()?.len();
         drop(open_record(&key.file(&self.root, "owners"))?);
         let sidecar = key.file(&self.root, "json");
@@ -715,7 +716,7 @@ fn open_record(path: &Path) -> io::Result<Option<fs::File>> {
 }
 
 fn read_record<T: serde::de::DeserializeOwned>(path: &Path) -> io::Result<Option<T>> {
-    let Some(file) = open_record(path)? else { return Ok(None) };
+    let Some(file) = crate::storage::retry_transient_io(|| open_record(path))? else { return Ok(None) };
     let mut bytes = Vec::new();
     file.take(SIDECAR_MAX + 1).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > SIDECAR_MAX {
@@ -1835,6 +1836,32 @@ mod removal_tests {
 
     fn key(n: u64, size: u64) -> PartKey {
         PartKey::new(Algo::Sha1, &format!("{n:040x}"), size).unwrap()
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_scanner_that_holds_a_file_for_a_moment_does_not_lose_the_part() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let root = temp_root();
+        let store = PartStore::new(root.join("parts"));
+        fs::create_dir_all(store.root()).unwrap();
+        let key = key(1, 100);
+        fs::write(key.file(store.root(), "lock"), b"").unwrap();
+        fs::write(key.file(store.root(), "part"), vec![7u8; 60]).unwrap();
+        fs::write(key.file(store.root(), "json"), serde_json::to_vec(&serde_json::json!({
+            "version": 1, "size": 100, "done": 50, "validator": { "origin": "http://a", "etag": "\"v\"" }
+        })).unwrap()).unwrap();
+        for held in ["lock", "part", "json"] {
+            let handle = fs::OpenOptions::new().read(true).share_mode(0).open(key.file(store.root(), held)).unwrap();
+            let scanner = std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(15));
+                drop(handle);
+            });
+            let part = store.open(&key, 100).unwrap_or_else(|error| panic!("{held}: {error}")).expect("nobody else has the part");
+            assert_eq!(part.done(), 50, "{held}");
+            scanner.join().unwrap();
+        }
+        let _ = fs::remove_dir_all(root);
     }
 
     #[test]
