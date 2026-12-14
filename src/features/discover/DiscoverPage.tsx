@@ -11,6 +11,7 @@ import { Select } from "../../components/ui/Select";
 import { EmptyState } from "../../components/ui/Feedback";
 import { ErrorBanner } from "../../components/ui/ErrorSurface";
 import { LoadingStatus } from "../../components/ui/LoadingStatus";
+import { Collapse } from "../../components/ui/Collapse";
 import { LoadingSwap } from "../../components/ui/LoadingSwap";
 import { Notice } from "../../components/ui/Notice";
 import { PageHeader, PageShell } from "../../components/ui/PageShell";
@@ -122,7 +123,7 @@ export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, 
     modpack, closeModpack, loadProject, closeProject, installProject, installed,
     targetFlow, closeTarget, installInto, createAndInstall, cancelInstall, context,
     matchInstance, setMatchInstance, gameVersion, setGameVersion, setLoader, clearFilters,
-    installingKey, isInstalled,
+    installingKey, landedKey, isInstalled,
   } = discover;
   const resultsRef = useRef<HTMLElement>(null);
   useCardGlowContainer(resultsRef, tier === "full");
@@ -281,7 +282,6 @@ export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, 
         <input type="checkbox" checked={matchInstance} onChange={(event) => setMatchInstance(event.target.checked)} />
         <span>{t("discover:matchInstance")}</span>
       </label>
-      {resourceType === "shader" ? <p className="vx-discover-warning" role="note">{t("discover:installTarget.shaderWarning")}</p> : null}
     </div>
   );
 
@@ -295,7 +295,9 @@ export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, 
         <Rail className="vx-discover-rail" label={t("discover:railLabel")}>
           <section className="vx-discover-rail-block">
             <SectionHeading id={targetHeadingId} variant="overline" title={t("discover:installTo")} />
-            {targetControl}
+            <SectionPanel selectionKey={resourceType === "modpack" ? "new" : "existing"} order={resourceType === "modpack" ? 0 : 1} axis="y" boxed>
+              {targetControl}
+            </SectionPanel>
           </section>
           <div className="vx-discover-rail-rule" role="presentation" />
           <section className="vx-discover-rail-block">
@@ -327,8 +329,12 @@ export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, 
                   label: <>{t("discover:type." + value)}{count ? <span className="vx-discover-type-count">{count}</span> : null}</>,
                 };
               })} />
+            {/* Below the types, so choosing one never moves the others from under the pointer. */}
+            <Collapse open={resourceType === "shader" && !boundInstance}>
+              <p className="vx-discover-warning" role="note">{t("discover:installTarget.shaderWarning")}</p>
+            </Collapse>
           </section>
-          {resourceType !== "modpack" ? <>
+          <Collapse open={resourceType !== "modpack"}>
             <div className="vx-discover-rail-rule" role="presentation" />
             <section className="vx-discover-rail-block">
               <SectionHeading variant="overline" title={t("discover:filterTitle")} />
@@ -344,7 +350,7 @@ export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, 
               </div>
               {boundInstance ? null : <Button variant="ghost" size="sm" disabled={!matchInstance && !gameVersion && !loader} onClick={clearFilters}>{t("discover:clearFilters")}</Button>}
             </section>
-          </> : null}
+          </Collapse>
         </Rail>
         <section ref={resultsRef} className="vx-discover-results" id="discover-results" role="tabpanel" aria-labelledby={"discover-type-" + resourceType}>
           <SectionHeading className="vx-discover-heading" as="h2" title={t("discover:type." + resourceType)}
@@ -376,12 +382,13 @@ export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, 
               arrive it dissolves over them while they slide in one by one. */}
           <LoadingSwap loading={loading && resources.length === 0}
             placeholder={<LatticePlaceholder className="vx-discover-skeleton" active rows={6} variant="media" />}>
-            <SectionPanel selectionKey={resultKey} className="vx-project-grid" aria-busy={loading} inert={loading || stale}>
+            <SectionPanel selectionKey={resultKey} order={resources.length ? resourceTypes.indexOf(resourceType) : undefined} axis="y" rows
+              className="vx-project-grid" aria-busy={loading} inert={loading || stale}>
               {resources.map((project) => {
                 const key = `${source}:${project.project_id}`;
                 const added = Boolean(boundInstance) && isInstalled(project);
                 return <ProjectCard key={source + "-" + project.project_id} project={project} targetName={targetName} gameVersion={context?.gameVersion} targetLoader={context ? context.loader : undefined} instances={fittableInstances}
-                  selected={selectedProject?.project_id === project.project_id} bound={Boolean(boundInstance)} added={added} installing={installingKey === key}
+                  selected={selectedProject?.project_id === project.project_id} bound={Boolean(boundInstance)} added={added} installing={installingKey === key} landed={landedKey === key}
                   waiting={installingKey !== undefined && installingKey !== key}
                   onOpen={() => void loadProject(project)} onInstall={() => void installProject(project)} />;
               })}

@@ -62,7 +62,7 @@ async function render(
   gameVersion?: string,
   targetLoader?: string | null,
   instances: readonly FittableInstance[] = [],
-  extra: { bound?: boolean; added?: boolean; installing?: boolean } = {},
+  extra: { bound?: boolean; added?: boolean; installing?: boolean; landed?: boolean } = {},
 ) {
   const i18n = createLauncherI18n("en-US", "en-US"); await i18n.initPromise;
   await act(async () => root.render(<I18nextProvider i18n={i18n}><ProjectCard project={value} gameVersion={gameVersion} targetLoader={targetLoader}
@@ -82,6 +82,16 @@ function ruleDeclarations(selector: string) {
   expect(found, selector).toHaveLength(1);
   return found[0];
 }
+
+it("puts a check on the artwork of the project that was just installed", async () => {
+  await render(false);
+  expect(container.querySelector(".vx-project-card__landed")).toBeNull();
+  await render(false, project, undefined, undefined, [], { landed: true });
+  const check = container.querySelector(".vx-project-card__landed")!;
+  expect(check.querySelector("svg")).not.toBeNull();
+  // The toast says it; the mark is only the same news where the eye already is.
+  expect(check.getAttribute("aria-hidden")).toBe("true");
+});
 
 it("exposes current project on its focusable Details control and preserves its direct dotted frame", async () => {
   await render(true);

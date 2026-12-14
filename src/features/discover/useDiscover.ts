@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { MOTION } from "../../design/motion";
 import { command, type Instance, type ResourceProject } from "../../lib/launcher";
 import { useLauncher } from "../../app/controller/LauncherProvider";
 import { useInstanceProfileRevision } from "../../lib/useInstanceGameVersion";
@@ -168,6 +169,13 @@ export function useDiscover(callbacks: DiscoverOptions = {}) {
   const [resolvedContext, setResolvedContext] = useState<{ key: string; value?: ResourceContext }>();
   const [installed, setInstalled] = useState<ReadonlySet<string>>(() => new Set());
   const [installingKey, setInstallingKey] = useState<string>();
+  /** The project whose install just finished; its row says so for a moment. */
+  const [landedKey, setLandedKey] = useState<string>();
+  useEffect(() => {
+    if (!landedKey) return;
+    const timer = window.setTimeout(() => setLandedKey(undefined), MOTION.duration.highlight * 1000);
+    return () => window.clearTimeout(timer);
+  }, [landedKey]);
   const searchGeneration = useRef(0);
   const pageGeneration = useRef(0);
   const detailGeneration = useRef(0);
@@ -529,6 +537,7 @@ export function useDiscover(callbacks: DiscoverOptions = {}) {
           next.add(installedKey(flow.project, flow.source, installScope));
           return next;
         });
+        if (!installedResource?.alreadyInstalled) setLandedKey(`${flow.source}:${flow.project.project_id}`);
         const dependencies = installedResource?.dependencyCount ?? 0;
         if (installedResource?.alreadyInstalled) {
           reportNotice("resourceAlreadyInstalled");
@@ -619,6 +628,7 @@ export function useDiscover(callbacks: DiscoverOptions = {}) {
           next.add(installedKey(flow.project, flow.source, installScope));
           return next;
         });
+        setLandedKey(`${flow.source}:${flow.project.project_id}`);
         const dependencies = value.install?.dependencyCount ?? 0;
         if (dependencies > 0) {
           reportNotice("resourceInstalledNewWithDependencies", {
@@ -679,5 +689,5 @@ export function useDiscover(callbacks: DiscoverOptions = {}) {
     selectedProject, details, detailsLoading, detailsError, versionsHasMore, versionsLoading, versionsError, loadMoreVersions,
     modpack, closeModpack, targetFlow, closeTarget, installInto, createAndInstall, cancelInstall,
     loadProject, closeProject, installProject, installed: completed, clearNotice,
-    installingKey, isInstalled: installedNow };
+    installingKey, landedKey, isInstalled: installedNow };
 }

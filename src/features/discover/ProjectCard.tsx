@@ -25,7 +25,7 @@ export function ProjectArt({ iconUrl, className }: { iconUrl: string | null; cla
   );
 }
 
-export function ProjectCard({ project, targetName, gameVersion, targetLoader, instances = [], selected = false, bound = false, added = false, installing = false, waiting = false, onOpen, onInstall }: {
+export function ProjectCard({ project, targetName, gameVersion, targetLoader, instances = [], selected = false, bound = false, added = false, installing = false, landed = false, waiting = false, onOpen, onInstall }: {
   project: ResourceProject;
   targetName: string;
   /** The resolved game version of the install target; drives the compatibility mark. */
@@ -41,6 +41,8 @@ export function ProjectCard({ project, targetName, gameVersion, targetLoader, in
   added?: boolean;
   /** This project's install request is in flight. */
   installing?: boolean;
+  /** This project's install has just finished. */
+  landed?: boolean;
   /** Another project's is, and only one runs at a time. */
   waiting?: boolean;
   onOpen: () => void;
@@ -103,6 +105,7 @@ export function ProjectCard({ project, targetName, gameVersion, targetLoader, in
       <LatticeFrame hovered={hovered} focused={focused} selected={selected} signature={project.project_id} />
       <CardGlow />
       <ProjectArt iconUrl={project.icon_url} className="vx-project-card__art" />
+      {landed ? <span className="vx-project-card__landed" aria-hidden="true"><Check className="vx-check-draw" size={ICON.sm} /></span> : null}
       <div className="vx-project-card__body">
         <div className="vx-project-card__identity"><h3 id={titleId} title={project.title}>{project.title}</h3>{project.author ? <span title={project.author}>{project.author}</span> : null}</div>
         <p className="vx-project-card__description">{project.description || t("discover:noDescription")}</p>

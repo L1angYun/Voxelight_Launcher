@@ -101,6 +101,7 @@
 .vx-discover-rail .vx-section-heading { margin-block-end: 0; }
 .vx-discover-rail .vx-section-heading__row { min-block-size: var(--lh-caption); }
 .vx-discover-rail-rule { border-top: var(--rule); margin-block: 0; }
+.vx-collapse .vx-discover-rail-rule { margin-block-end: var(--space-1); }
 
 .vx-discover-target { display: grid; gap: var(--space-2); min-width: 0; }
 .vx-discover-target .vx-select { inline-size: 100%; }
@@ -134,7 +135,7 @@
 }
 
 .vx-discover-match input { flex: none; margin: 0; }
-.vx-discover-warning { margin: 0; color: var(--text-secondary); font: var(--type-meta); overflow-wrap: anywhere; }
+.vx-discover-warning { margin: 0; padding: var(--space-1) var(--space-3) 0; color: var(--text-secondary); font: var(--type-meta); overflow-wrap: anywhere; }
 
 /* Pressables in the rail are pills; the type list reads as four 44px rows. */
 .vx-discover-source,
@@ -335,7 +336,7 @@
    frame are not content and take no part: an arrival that fills forwards at
    opacity 1 would pin them visible, and the glow would stay wherever the
    pointer last left a row. */
-.vx-project-grid > .vx-project-card > :not(.vx-card-glow, .vx-lattice-frame) {
+.vx-project-grid > .vx-project-card > :not(.vx-card-glow, .vx-lattice-frame, .vx-project-card__landed) {
   --row-arrive-step: 0;
   animation: vx-discover-row-arrive calc(var(--duration-slow) * 1.5) var(--ease-out) both;
   animation-delay: calc(var(--delay-stagger) * var(--row-arrive-step));
@@ -387,6 +388,28 @@
   border-radius: var(--radius-sm);
   box-shadow: inset 0 0 0 1px var(--border-subtle);
   pointer-events: none;
+}
+/* An install that just finished lands on its project's artwork. */
+.vx-project-card__landed {
+  position: absolute;
+  inset-block-start: calc(var(--space-3) + var(--glyph-lg) - var(--icon-sm));
+  inset-inline-start: calc(var(--space-3) + var(--glyph-lg) - var(--icon-sm));
+  display: grid;
+  place-items: center;
+  inline-size: var(--icon-xl);
+  block-size: var(--icon-xl);
+  border: 1px solid var(--border-subtle);
+  border-radius: 50%;
+  background: var(--surface-overlay);
+  color: var(--success);
+  box-shadow: var(--shadow-2);
+  pointer-events: none;
+  animation: vx-discover-landed calc(var(--duration-slow) * 6) var(--ease-out) both;
+}
+@keyframes vx-discover-landed {
+  from { opacity: 0; scale: .7; }
+  14%, 84% { opacity: 1; scale: 1; }
+  to { opacity: 0; scale: 1; }
 }
 /* A remote icon arrives softly, from a light blur and a touch of scale to sharp,
    while the placeholder glyph fades out under it instead of the icon popping in. */

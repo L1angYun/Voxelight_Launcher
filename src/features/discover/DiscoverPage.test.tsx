@@ -1955,6 +1955,13 @@ describe("Discover page states", () => {
     expect(container.querySelector('.vx-toast[role="status"]')?.textContent).toContain("资源已安装");
   });
 
+  it("marks the project whose install just finished, for a moment", async () => {
+    await render(); await installCard();
+    expect(container.querySelector('[data-project-id="sodium"] .vx-project-card__landed')).not.toBeNull();
+    expect(container.querySelectorAll(".vx-project-card__landed")).toHaveLength(1);
+    await vi.waitFor(() => expect(container.querySelector(".vx-project-card__landed")).toBeNull(), { timeout: 4000 });
+  });
+
   it("reports a created instance as created when the read after it fails", async () => {
     resourcePlan = plan(false);
     vi.mocked(mockLauncher.reload).mockRejectedValue({ code: "internal.unexpected" });
