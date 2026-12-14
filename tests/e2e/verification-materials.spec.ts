@@ -93,6 +93,10 @@ async function prepare(page: Page, theme: Theme, effects: Effects) {
     return stage && Number(getComputedStyle(stage).opacity) === 1;
   });
   await page.mouse.move(1436, 926);
+  // The slider is at rest and no label is still changing its colour.
+  await expect(page.locator('.vx-floating-nav [data-page="library"]')).toHaveClass(/is-highlight/);
+  await page.waitForFunction(() => document.querySelector(".vx-floating-nav")?.getAttribute("data-motion-settled") === "true"
+    && [...document.querySelectorAll(".vx-floating-nav__item")].every(item => item.getAnimations({ subtree: true }).length === 0));
   await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
 }
 

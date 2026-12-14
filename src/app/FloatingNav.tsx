@@ -69,7 +69,7 @@ function JellyNavigationIndicator({
   dragging,
   pressRef,
   pressPointRef,
-  onSettled,
+  onArrive,
 }: {
   activeId: string;
   visible: boolean;
@@ -83,7 +83,8 @@ function JellyNavigationIndicator({
   pressRef: MutableRefObject<(pressed: boolean) => void>;
   /** The pointer of the current press in client space; null for a key press. */
   pressPointRef: MutableRefObject<{ x: number; y: number } | null>;
-  onSettled: (id: string) => void;
+  /** The lens covers the destination's label; it may still be coming to rest. */
+  onArrive: (id: string) => void;
 }) {
   const indicatorRef = useRef<HTMLDivElement>(null);
   const lensImageRef = useRef<SVGFEImageElement>(null);
@@ -177,11 +178,22 @@ function JellyNavigationIndicator({
 
   const setSettled = useCallback((settled: boolean) => {
     navRef.current?.setAttribute("data-motion-settled", String(settled));
-    if (settled) onSettled(activeId);
-  }, [activeId, navRef, onSettled]);
+    if (settled) onArrive(activeId);
+  }, [activeId, navRef, onArrive]);
   // A running slide outlives a page change and must report to the page of now.
   const setSettledRef = useRef(setSettled);
   setSettledRef.current = setSettled;
+
+  // The spring's last small movements take several times as long as the way
+  // itself. The label does not wait for them.
+  const lightCovered = useCallback(() => {
+    const rect = target.current;
+    if (!rect || measuredActiveId.current !== activeId) return;
+    const missing = Math.hypot(springs.x.value - rect.x, springs.y.value - rect.y);
+    if (missing <= rect.width * MOTION.lens.coverShare) onArrive(activeId);
+  }, [activeId, onArrive, springs]);
+  const lightCoveredRef = useRef(lightCovered);
+  lightCoveredRef.current = lightCovered;
 
   const start = useCallback(() => {
     if (!visible || staticMotion || frame.current !== null || typeof requestAnimationFrame === "undefined") return;
@@ -217,6 +229,7 @@ function JellyNavigationIndicator({
         remaining -= seconds;
       }
       paint();
+      lightCoveredRef.current();
       const moving = Object.values(springs).some((spring) => spring.moving);
       if (moving) frame.current = requestAnimationFrame(tick);
       else {
@@ -626,8 +639,8 @@ export function FloatingNav({
   const glassRefracts = useGlassRefraction();
   const pressPointRef = useRef<{ x: number; y: number } | null>(null);
   // The lens owns the "current" look: a destination label only turns current when
-  // the lens settles on it, so travel never shows a second highlight.
-  const settledHighlight = useCallback((id: string) => {
+  // the lens covers it, so travel never shows a second highlight.
+  const arrivedHighlight = useCallback((id: string) => {
     const current = pageRef.current;
     // A layer -> destination mount settles immediately; the label still waits
     // for the midpoint of the lens fade-in (the layer effect owns that switch).
@@ -686,7 +699,7 @@ export function FloatingNav({
       }, halfFade);
     } else {
       // Destination to destination: hold every label at rest until the lens
-      // settles on the target; layer-to-layer keeps no destination current.
+      // covers the target; layer-to-layer keeps no destination current.
       setHighlightPage(snaps && !nextLayer ? page : null);
     }
     return () => {
@@ -964,7 +977,7 @@ export function FloatingNav({
           dragging={dragPage !== undefined}
           pressRef={pressRef}
           pressPointRef={pressPointRef}
-          onSettled={settledHighlight}
+          onArrive={arrivedHighlight}
         />
       </nav>
     </WindowChrome>

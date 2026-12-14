@@ -266,6 +266,19 @@ describe("floating nav highlight", () => {
       expect(highlighted()).toEqual(["library"]);
     });
 
+    it("lights the destination once the slider covers it, not after its last small movement", async () => {
+      await renderNav({ page: "home" });
+      await settle();
+      await renderNav({ page: "settings" });
+      let x = 20;
+      while (frames.size && highlighted().length === 0) x = await nextFrame();
+      expect(highlighted()).toEqual(["settings"]);
+      expect(x, "the slider is over the label").toBeGreaterThan(360);
+      expect(frames.size, "and still coming to rest").toBeGreaterThan(0);
+      expect(await settle()).toBe(388);
+      expect(highlighted()).toEqual(["settings"]);
+    });
+
     it("marks the last destination when the page changes again on the way", async () => {
       await renderNav({ page: "home" });
       await settle();

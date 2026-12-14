@@ -70,6 +70,8 @@ export const MOTION = {
     bend: { stiffness: 190, damping: 14 },
     settleFrames: 3, navigationFrames: 1,
     maxElapsedSeconds: 1, stallSeconds: .05, substepSeconds: 1 / 120,
+    /** The part of its width the lens may still miss when it lights the label under it. */
+    coverShare: .1,
   },
   identity: { stiffness: 380, damping: 36 },
   section: { stiffness: 420, damping: 38 },
