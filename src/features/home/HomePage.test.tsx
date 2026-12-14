@@ -614,6 +614,19 @@ describe("HomePage stage", () => {
     expect(container.querySelector(".vx-home__title-line[data-swap='out']")).toBeNull();
   });
 
+  it("marks only the details that another instance changes", async () => {
+    const marked = () => [...container.querySelectorAll(".vx-home__meta > li[data-changed]")].map((item) => item.textContent);
+    const details = () => [...container.querySelectorAll(".vx-home__meta > li")].map((item) => item.textContent);
+    await render();
+    expect(marked(), "opening Home marks nothing").toEqual([]);
+    const before = details();
+    mockLauncher.data.instances.push(instance("fixture-b", "第二个测试世界", { loader: "quilt" }));
+    mockLauncher.selectedInstance = mockLauncher.data.instances[1];
+    await render();
+    expect(marked()).toEqual(details().filter((detail) => !before.includes(detail)));
+    expect(marked()).toEqual(["Quilt"]);
+  });
+
   it("keeps the hotbar while a game runs and offers Launch after switching to another instance", async () => {
     const other = instance("fixture-other", "其他世界");
     mockLauncher.data.instances.push(other);

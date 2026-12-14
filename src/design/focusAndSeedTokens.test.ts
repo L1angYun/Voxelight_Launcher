@@ -195,7 +195,7 @@ describe("tokens seeded for later packages (DL-01 goal 6)", () => {
 
   it("seeds the status marks, glyph sizes, menu offset and the cold-ink overlay", () => {
     expect(root).toMatchObject({
-      "--control-groove": "6px", "--mark-sm": "var(--control-groove)", "--mark-md": "8px", "--glyph-sm": "24px", "--glyph-md": "32px", "--glyph-lg": "48px",
+      "--control-groove": "6px", "--mark-md": "8px", "--glyph-sm": "24px", "--glyph-md": "32px", "--glyph-lg": "48px",
       "--surface-overlay": "#22252b",
     });
     const generated = declarations(TOKENS, ":root");

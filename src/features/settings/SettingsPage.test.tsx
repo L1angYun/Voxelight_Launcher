@@ -612,6 +612,7 @@ describe("auto-save", () => {
       { appearancePatch: expect.objectContaining({ theme: "light" }) },
     );
     expect(saveStatus()).toBe("Saved");
+    expect(container.querySelector(".vx-settings-save-status__mark > svg"), "a check signs the save off").not.toBeNull();
     expect(container.querySelector(".vx-settings-sticky-save")).toBeNull();
   });
 
@@ -1266,7 +1267,7 @@ describe("settings layout styles", () => {
 
   it("gives the idle save slot, field hints and the system accent the shared meta type", () => {
     const source = css();
-    expect(source).toContain(".vx-settings-save-status__hint { display: flex; align-items: center; min-block-size: var(--lh-body); margin: 0; padding-inline-start: calc(var(--mark-sm) + var(--space-2)); color: var(--text-tertiary); font: var(--type-meta); overflow-wrap: anywhere; }");
+    expect(source).toContain(".vx-settings-save-status__hint { display: flex; align-items: center; min-block-size: var(--lh-body); margin: 0; padding-inline-start: calc(var(--icon-sm) + var(--space-2)); color: var(--text-tertiary); font: var(--type-meta); overflow-wrap: anywhere; }");
     expect(source).toContain(".vx-settings-check small, .vx-settings-fields small { color: var(--text-tertiary); font: var(--type-meta); }");
     expect(source).toContain(".vx-settings-system-accent { display: inline-flex; align-items: center; gap: var(--space-2); min-width: 0; color: var(--text-tertiary); font: var(--type-meta); overflow-wrap: anywhere; }");
   });

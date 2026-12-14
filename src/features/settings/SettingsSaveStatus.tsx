@@ -1,15 +1,16 @@
+import { Check } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "../../components/ui/Button";
 import { StatusMark, type StatusMarkState } from "../../components/ui/StatusMark";
+import { ICON } from "../../design/icons";
 import { cn } from "../../lib/utils";
 import "./settings.css";
 
 /** The four visual states of the rail save indicator (spec §3.9). */
 export type SettingsSavePhase = "idle" | "saving" | "saved" | "error";
 
-const STATE: Record<Exclude<SettingsSavePhase, "idle">, StatusMarkState> = {
+const STATE: Record<Exclude<SettingsSavePhase, "idle" | "saved">, StatusMarkState> = {
   saving: "busy",
-  saved: "ok",
   error: "error",
 };
 
@@ -49,7 +50,11 @@ export function SettingsSaveStatus({
       >
         {phase === "idle" ? null : (
           <div className="vx-settings-save-status__line">
-            <StatusMark state={STATE[phase]} size="sm" />
+            <span className="vx-settings-save-status__mark">
+              {phase === "saved"
+                ? <Check key="saved" className="vx-settle vx-check-draw" size={ICON.sm} aria-hidden="true" />
+                : <StatusMark state={STATE[phase]} size="sm" />}
+            </span>
             <span className="vx-settings-save-status__label">{label}</span>
             {phase === "error" && onRetry ? (
               <Button variant="secondary" size="sm" onClick={onRetry}>

@@ -111,10 +111,12 @@
   overflow-wrap: anywhere;
 }
 .vx-home__title-swap[data-swap="true"] .vx-home__title-line[data-swap="out"] {
-  animation: vx-home-title-out var(--duration-fast) var(--ease-exit) both;
+  animation: vx-home-title-out var(--duration-exit) var(--ease-out) both;
 }
+/* The new name waits for half of the old one's fade: two large names on one
+   line were both readable for a moment. */
 .vx-home__title-swap[data-swap="true"] .vx-home__title-line[data-swap="in"] {
-  animation: vx-home-title-in var(--duration-slow) var(--ease-out) both;
+  animation: vx-home-title-in var(--duration-fast) var(--ease-out) calc(var(--duration-exit) / 2) both;
 }
 @keyframes vx-home-title-out {
   from { opacity: 1; }
@@ -193,7 +195,31 @@
   white-space: nowrap;
   overflow: hidden;
 }
-.vx-home__meta > li { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.vx-home__meta > li { position: relative; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* Another instance: what differs fades in over a line that is drawn under it
+   and goes again, so the eye finds the version or loader that changed. */
+.vx-home__meta > li[data-changed] { animation: vx-home-content-reveal var(--duration-normal) var(--ease-out) backwards; }
+.vx-home__meta > li[data-changed]::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  block-size: 2px;
+  border-radius: var(--radius-pill);
+  background: var(--accent-ink);
+  opacity: 0;
+  transform-origin: 0 50%;
+  animation: vx-home-detail-line calc(var(--duration-slow) * 4) var(--ease-out);
+}
+.vx-home__meta > li[data-changed="fade"]::after { animation-name: vx-home-detail-line-fade; }
+@keyframes vx-home-detail-line {
+  from { opacity: 1; transform: scaleX(0); }
+  30%, 60% { opacity: 1; transform: scaleX(1); }
+  to { opacity: 0; transform: scaleX(1); }
+}
+@keyframes vx-home-detail-line-fade {
+  from, to { opacity: 0; }
+  20%, 60% { opacity: 1; }
+}
 .vx-launch-console__picker { margin: 0 0 var(--space-2); }
 .vx-home__picker-row { display: flex; align-items: center; gap: var(--space-2); height: var(--control-two-line); }
 .vx-home__picker-wrap { flex: 1 1 auto; min-width: 0; height: 100%; }
@@ -777,7 +803,7 @@
 .vx-home[data-motion-tier="none"] :where(.vx-home__layout, .vx-home__layout *) { animation: none !important; transition: none !important; }
 .vx-home[data-motion-tier="fade"] .spin { animation: none !important; }
 .vx-home[data-motion-tier="fade"] .vx-button:active { transform: none; }
-.vx-home[data-returning="true"]:not([data-motion-tier="none"]) :is(.vx-home__console-name, .vx-home__meta, .vx-home__empty, .vx-home__preview-source, .vx-home-hotbar) {
+.vx-home[data-returning="true"]:not([data-motion-tier="none"]) :is(.vx-home__console-name, .vx-home__dock-wrap, .vx-home__preview-source, .vx-home-hotbar) {
   animation: vx-home-content-reveal var(--duration-fast) var(--ease-out) both;
 }
 @keyframes vx-home-content-reveal {

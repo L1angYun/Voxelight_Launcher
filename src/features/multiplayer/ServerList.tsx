@@ -393,7 +393,7 @@ export function ServerList({ model, onImport }: {
                       <p>{current.hideAddress ? t("multiplayer:hiddenAddress") : readableAddress(current.address)}</p>
                       <span className="vx-server-row__state">
                         <StatusMark size="md" state={latencyBandToStatus(band)} label={bandLabel(band)} hideLabel={false} />
-                        {currentLatency ? <span className="vx-server-row__latency vx-mono">{currentLatency}</span> : null}
+                        {currentLatency ? <span key={currentLatency} className="vx-server-row__latency vx-mono vx-settle">{currentLatency}</span> : null}
                       </span>
                     </div>
                     <MenuButton label={t("multiplayer:more")} className="vx-server-row__more">

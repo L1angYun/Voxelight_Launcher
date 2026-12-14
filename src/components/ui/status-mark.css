@@ -15,8 +15,8 @@
 }
 
 .vx-status-mark--sm .vx-status-mark__glyph {
-  width: var(--mark-sm);
-  height: var(--mark-sm);
+  width: var(--control-groove);
+  height: var(--control-groove);
 }
 
 .vx-status-mark[data-tone="success"] {

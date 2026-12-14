@@ -23,7 +23,22 @@
 .vx-arrive > :nth-child(6) { --arrive-step: 5; }
 .vx-arrive > :nth-child(7) { --arrive-step: 6; }
 .vx-arrive > :nth-child(n + 8) { --arrive-step: 7; }
+/* One value that was just read or changed settles into its place. */
+.vx-settle { animation: vx-settle var(--duration-normal) var(--ease-out) backwards; }
+@keyframes vx-settle {
+  from { opacity: 0; transform: translateY(calc(var(--arrive-rise) / 3)); }
+  to { opacity: 1; transform: none; }
+}
+/* A check is drawn the way one is written. Its path is 22.6 units long, just
+   under two rises; without a rise (the fade tier) it is there at once. */
+.vx-check-draw > path {
+  stroke-dasharray: 24;
+  animation: vx-check-draw var(--duration-slow) var(--ease-out) var(--duration-exit) backwards;
+}
+@keyframes vx-check-draw { from { stroke-dashoffset: calc(var(--arrive-rise) * 2); } }
 @media (prefers-reduced-motion: reduce) {
   :root:not([data-motion-tier]) .vx-arrive > * { animation: none; }
+  :root:not([data-motion-tier]) .vx-settle,
+  :root:not([data-motion-tier]) .vx-check-draw > path { animation: none; }
 }
 }

@@ -95,6 +95,13 @@ export function identityTransition(tier: MotionTier) {
     : { duration: motionDuration(tier, "content"), ease: MOTION.ease };
 }
 
+/**
+ * Groups, cards and their icons gliding to new places in a list: one clock for
+ * all of them, or an icon trails its own card. They set off half a fade late,
+ * when what a search dropped is already going.
+ */
+export const LIST_GLIDE = { duration: MOTION.duration.enter, delay: MOTION.duration.exit / 2, ease: MOTION.ease };
+
 export function sectionTransition(tier: MotionTier) {
   return tier === "full"
     ? { type: "spring" as const, ...MOTION.section }

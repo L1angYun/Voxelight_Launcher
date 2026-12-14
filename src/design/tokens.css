@@ -257,7 +257,6 @@
   /* The range's recessed groove; a small status mark is one groove across. */
   --control-groove: 6px;
   /* Status marks and instance glyph size tiers. */
-  --mark-sm: var(--control-groove);
   --mark-md: 8px;
   --glyph-sm: 24px;
   --glyph-md: 32px;

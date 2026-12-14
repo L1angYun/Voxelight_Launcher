@@ -69,6 +69,18 @@ function useTitleSwap(value: string, instant = false) {
   return swap;
 }
 
+/** The details that came with the instance shown now; a detail that loads later marks nothing. */
+function useChangedDetails(id: string | undefined, details: readonly string[]): readonly string[] {
+  const shown = useRef<{ id: string | undefined; details: readonly string[]; changed: readonly string[] }>({ id, details, changed: [] });
+  const last = shown.current;
+  if (last.id !== id) {
+    shown.current = { id, details, changed: last.id ? details.filter((detail) => !last.details.includes(detail)) : [] };
+  } else if (last.details !== details) {
+    shown.current = { ...last, details };
+  }
+  return shown.current.changed;
+}
+
 export function HomePage({
   returning = false,
   onCommitted,
@@ -435,12 +447,13 @@ export function HomePage({
   ) : undefined;
 
   const title = currentInstance?.name ?? t("home:title");
-  const titleSwap = useTitleSwap(title, tier === "none" || staticScene);
+  const titleSwap = useTitleSwap(title, tier === "none");
   const stageTitle = currentInstance?.name ?? (versionLabel || t("home:title"));
   const metaTokens = useMemo(
     () => (currentInstance ? [...instanceSummary(currentInstance, t, currentGameVersion), javaLabel] : []),
     [currentInstance, currentGameVersion, javaLabel, t],
   );
+  const changedDetails = useChangedDetails(currentInstance?.id, metaTokens);
   const stageState = running
     ? "running"
     : preparing
@@ -690,7 +703,7 @@ export function HomePage({
                     exitedCode={exitedCode}
                     meta={metaTokens.length > 0 ? (
                       <ul className="vx-home__meta" aria-label={`${t("home:instance")} ${stageTitle}`}>
-                        {metaTokens.map((token, index) => <li key={`${index}:${token}`}>{token}</li>)}
+                        {metaTokens.map((token, index) => <li key={`${index}:${token}`} data-changed={changedDetails.includes(token) ? tier : undefined}>{token}</li>)}
                       </ul>
                     ) : undefined}
                     picker={pickerSlot}

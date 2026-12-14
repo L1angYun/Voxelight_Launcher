@@ -58,6 +58,18 @@
   min-width: 0;
 }
 
+/* The mark and the check share one box, so the words never move. */
+.vx-settings-save-status__mark {
+  display: grid;
+  place-items: center;
+  flex: none;
+  inline-size: var(--icon-sm);
+}
+
+.vx-settings-save-status__mark > svg {
+  color: var(--success);
+}
+
 .vx-settings-save-status__label {
   min-width: 0;
   overflow-wrap: anywhere;
@@ -83,13 +95,13 @@
 }
 
 /* The idle note sits outside the live region so a save does not announce it.
-   It reserves the sm mark and its gap, keeping the text start constant. */
+   It reserves the mark's box and its gap, keeping the text start constant. */
 .vx-settings-save-status__hint {
   display: flex;
   align-items: center;
   min-block-size: var(--lh-body);
   margin: 0;
-  padding-inline-start: calc(var(--mark-sm) + var(--space-2));
+  padding-inline-start: calc(var(--icon-sm) + var(--space-2));
   color: var(--text-tertiary);
   font: var(--type-meta);
   overflow-wrap: anywhere;

@@ -273,9 +273,20 @@ p.vx-account-list__feedback {
   z-index: 1;
 }
 
+/* The character steps onto the pedestal instead of being there at once. */
 .vx-appearance-preview .vx-character-canvas__mount {
   height: 100%;
+  transform-origin: 50% 86%;
+  transition: opacity var(--duration-normal) var(--ease-out), scale var(--duration-slow) var(--ease-out);
 }
+
+.vx-appearance-preview .vx-character-canvas[data-character-state="loading"] .vx-character-canvas__mount {
+  opacity: 0;
+  scale: .985;
+  transition: none;
+}
+
+:root[data-motion-tier="fade"] .vx-appearance-preview .vx-character-canvas__mount { scale: 1; }
 
 .vx-appearance-preview .vx-skin-pedestal__svg {
   width: min(var(--accounts-pedestal-width), 86%);
@@ -432,6 +443,9 @@ p.vx-account-list__feedback {
   padding: 0;
   border: 0;
 }
+
+/* A legend stands outside its fieldset's grid, so it brings the gap itself. */
+.vx-skin-field > legend { margin-block-end: var(--space-2); }
 
 .vx-skin-field > legend,
 .vx-skin-field > span {
