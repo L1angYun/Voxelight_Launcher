@@ -23,7 +23,9 @@ export const LIBRARY_BATCH = 48;
 export type LibraryView = "grid" | "list";
 export type LibrarySort = "recent" | "name" | "version";
 export type LibraryGroupBy = "category" | "loader" | "none";
-export type LibraryFilter = "all" | "running" | "attention" | "recent";
+/** In the rail's order. */
+export const LIBRARY_FILTERS = ["all", "running", "attention", "recent"] as const;
+export type LibraryFilter = typeof LIBRARY_FILTERS[number];
 
 export interface GameFolderCount {
   path: string;

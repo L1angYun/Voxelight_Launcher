@@ -1,5 +1,5 @@
-import { memo, useId, useState, type FocusEvent, type MouseEvent } from "react";
-import { motion } from "motion/react";
+import { memo, useId, useState, type FocusEvent, type MouseEvent, type Ref } from "react";
+import { motion, useIsPresent } from "motion/react";
 import { useTranslation } from "react-i18next";
 import { Clock3, Play, ScrollText, Square, Timer } from "lucide-react";
 import type { Instance } from "../../lib/launcher";
@@ -9,7 +9,7 @@ import { MenuButton, MenuItem } from "../../components/ui/Menu";
 import { StatusMark } from "../../components/ui/StatusMark";
 import { PlayWeeks } from "../../components/ui/PlayWeeks";
 import { LatticeFrame } from "../../visual/lattice/LatticeFrame";
-import { MOTION, motionDuration } from "../../design/motion";
+import { LIST_GLIDE, motionDuration } from "../../design/motion";
 import { ICON } from "../../design/icons";
 import { formatDate } from "../../i18n/format";
 import { cn } from "../../lib/utils";
@@ -36,6 +36,7 @@ export const InstanceCard = memo(function InstanceCard({
   selectionMode = false,
   crystallizing = false,
   layoutOrder,
+  ref,
   onOpen,
   onLaunch,
   onStop,
@@ -58,6 +59,7 @@ export const InstanceCard = memo(function InstanceCard({
   selectionMode?: boolean;
   crystallizing?: boolean;
   layoutOrder?: string;
+  ref?: Ref<HTMLElement>;
   onOpen: () => void;
   onLaunch: () => void;
   onStop: () => void;
@@ -73,6 +75,9 @@ export const InstanceCard = memo(function InstanceCard({
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
   const weeksId = useId();
+  // A card that a search dropped, or that was removed, only fades: it takes no
+  // input and nobody finds it by its id any more.
+  const present = useIsPresent();
   const blocked = instanceIssueBlocksLaunch(instance.issue);
   const issueText = instance.issue ? t(`library:instanceIssue.${instance.issue}`) : "";
   const playedDate = instance.lastPlayed ?? instance.createdAt;
@@ -180,7 +185,8 @@ export const InstanceCard = memo(function InstanceCard({
       (current || checked) && "is-selected",
       running && "is-running",
     ),
-    "data-instance-id": instance.id,
+    "data-instance-id": present ? instance.id : undefined,
+    inert: !present || undefined,
     "data-view": view,
     "data-visual-owner": "lattice",
     "data-card-glow-host": "",
@@ -272,12 +278,14 @@ export const InstanceCard = memo(function InstanceCard({
 
   const article = (
     <motion.article
+      ref={ref}
       {...common}
       {...(layoutOrder
         ? {
             layout: "position" as const,
             layoutDependency: layoutOrder,
-            transition: { layout: { duration: motionDuration("full", "enter"), ease: MOTION.ease } },
+            transition: { layout: LIST_GLIDE },
+            exit: { opacity: 0, transition: { duration: motionDuration("full", "exit") } },
           }
         : {})}
     >

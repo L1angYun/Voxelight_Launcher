@@ -10,9 +10,10 @@ import {
   type CSSProperties,
   type KeyboardEvent,
   type MouseEvent,
+  type Ref,
   type RefObject,
 } from "react";
-import { LayoutGroup, usePresence } from "motion/react";
+import { AnimatePresence, LayoutGroup, motion, usePresence } from "motion/react";
 import { useTranslation } from "react-i18next";
 import {
   FolderOpen,
@@ -60,7 +61,7 @@ import { InstanceIcon } from "../../components/InstanceIcon";
 import { LatticePlaceholder } from "../../visual/lattice/LatticePlaceholder";
 import { formatDate } from "../../i18n/format";
 import { ICON } from "../../design/icons";
-import { motionDuration } from "../../design/motion";
+import { LIST_GLIDE, motionDuration } from "../../design/motion";
 import { useMotionTier } from "../../design/useMotionTier";
 import { cn } from "../../lib/utils";
 import type { Instance } from "../../lib/launcher";
@@ -76,6 +77,7 @@ import { InterruptedInstances } from "./InterruptedInstances";
 import { formatPlaytime, loaderText } from "./utils";
 import {
   LIBRARY_BATCH,
+  LIBRARY_FILTERS,
   folderNameFromPath,
   requestServerFolderImport,
   useLibraryInstances,
@@ -178,6 +180,7 @@ const LibraryCardItem = memo(function LibraryCardItem({
   crystallizing,
   layoutOrder,
   actionsRef,
+  ref,
 }: {
   instance: Instance;
   index: number;
@@ -192,6 +195,8 @@ const LibraryCardItem = memo(function LibraryCardItem({
   crystallizing: boolean;
   layoutOrder?: string;
   actionsRef: RefObject<LibraryCardActions>;
+  /** AnimatePresence measures a leaving card through it. */
+  ref?: Ref<HTMLElement>;
 }) {
   const onOpen = useCallback(() => actionsRef.current.openDetail(instance.id), [actionsRef, instance.id]);
   const onLaunch = useCallback(() => actionsRef.current.launchInstance(instance), [actionsRef, instance]);
@@ -209,6 +214,7 @@ const LibraryCardItem = memo(function LibraryCardItem({
 
   return (
     <InstanceCard
+      ref={ref}
       instance={instance}
       view={view}
       current={current}
@@ -987,6 +993,19 @@ export function LibraryPage({
     toggleSelected: (id, index) => model.toggleSelected(id, index),
   };
 
+  // Groups and cards glide to their new places together, so a heading never
+  // arrives before its cards; a long list changes at once.
+  const layoutOrder = tier === "full" && visibleIds.length <= 40
+    ? [model.sort, model.view, model.groupBy, ...visibleIds].join(" ")
+    : undefined;
+  const glide = layoutOrder
+    ? {
+        layout: "position" as const,
+        layoutDependency: layoutOrder,
+        transition: { layout: LIST_GLIDE },
+        exit: { opacity: 0, transition: { duration: motionDuration("full", "exit") } },
+      }
+    : {};
   const cardNode = (instance: Instance) => {
     const index = visibleIds.indexOf(instance.id);
     const runningGame = running.find((game) => game.instanceId === instance.id);
@@ -1004,7 +1023,7 @@ export function LibraryPage({
         checked={model.selectedIds.has(instance.id)}
         selectionMode={model.selectionMode}
         crystallizing={overtureCurrent?.kind === "instance-installed" && overtureCurrent.targetId === instance.id}
-        layoutOrder={tier === "full" && model.visibleInstances.length <= 40 ? `${model.sort}:${model.view}:${model.groupBy}` : undefined}
+        layoutOrder={layoutOrder}
         actionsRef={cardActionsRef}
       />
     );
@@ -1050,8 +1069,10 @@ export function LibraryPage({
             }
           />
         </div>
-      ) : model.filteredCount === 0 ? (
-        <div className="vx-library-no-results">
+      ) : (
+        <>
+          {model.filteredCount === 0 ? (
+        <div className="vx-library-no-results vx-arrive">
           <EmptyState
             variant="inline"
             icon={<SearchX size={ICON.lg} />}
@@ -1073,10 +1094,12 @@ export function LibraryPage({
             }
           />
         </div>
-      ) : (
-        <>
+          ) : null}
+          {/* What a search drops fades where it stood, out of the others' way. */}
+          <AnimatePresence initial={false} mode="popLayout">
           {model.groups.map((group) => (
-            <section
+            <motion.section
+              {...glide}
               className="vx-library-group"
               key={group.id}
               data-count={group.instances.length}
@@ -1085,7 +1108,7 @@ export function LibraryPage({
               {group.label ? (
                 <SectionHeading
                   id={`${headingId}-${group.id}`}
-                  className="vx-library-group__heading"
+                  className="vx-library-group__heading vx-settle"
                   title={group.label}
                   count={group.instances.length}
                 />
@@ -1094,10 +1117,11 @@ export function LibraryPage({
                 className={cn("vx-instance-sheet vx-arrive", `vx-instance-sheet--${model.view}`, model.view === "list" && "vx-instance-sheet--list")}
                 data-view={model.view}
               >
-                {group.instances.map(cardNode)}
+                <AnimatePresence initial={false} mode="popLayout" propagate>{group.instances.map(cardNode)}</AnimatePresence>
               </div>
-            </section>
+            </motion.section>
           ))}
+          </AnimatePresence>
           {model.hasMore ? (
             <div className="vx-library-more-row">
               <Button variant="secondary" size="md" onClick={() => { model.showMore(); }}>
@@ -1311,6 +1335,9 @@ export function LibraryPage({
             <LoadingStatus active={Boolean(model.busyPath)} visuallyHidden>{t("library:loading")}</LoadingStatus>
             <LoadingSwap loading={Boolean(model.busyPath)} placeholder={<LibrarySkeleton />}>
               <SectionPanel
+                key={config.gameDirectory}
+                order={LIBRARY_FILTERS.indexOf(model.filter)}
+                axis="y"
                 className="vx-library-listing"
                 selectionKey={`${config.gameDirectory}\u0000${model.groupBy}\u0000${model.filter}\u0000${model.view}`}
                 aria-busy={model.busyPath !== null || undefined}

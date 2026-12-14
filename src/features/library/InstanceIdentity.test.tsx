@@ -25,7 +25,7 @@ vi.mock("motion/react", () => {
   const article = ({ transition: _transition, layout: _layout, layoutDependency: _dependency, ...props }:
     HTMLAttributes<HTMLElement> & { transition?: unknown; layout?: unknown; layoutDependency?: unknown }) =>
     createElement("article", props);
-  return { motion: { span, article }, LayoutGroup: ({ children }: { children?: ReactNode }) => createElement(Fragment, null, children) };
+  return { motion: { span, article }, useIsPresent: () => true, LayoutGroup: ({ children }: { children?: ReactNode }) => createElement(Fragment, null, children) };
 });
 vi.mock("../../lib/launcher", () => ({ desktop: false }));
 vi.mock("react-i18next", () => ({

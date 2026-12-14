@@ -40,6 +40,9 @@
 
   .vx-detail-drawer-layer {
     --vx-drawer-width: clamp(760px, 72vw, 1080px);
+    /* The sheet comes into focus from just beside its place. A slide over its
+       whole width outran the instance's icon, which flies to the header. */
+    --vx-drawer-travel: var(--space-7);
     position: fixed;
     inset: var(--shell-height, 0px) 0 0 0;
     z-index: var(--z-chrome);
@@ -94,7 +97,7 @@
     opacity: 1;
     transform: translateX(0);
     will-change: transform;
-    transition: transform var(--duration-slow) var(--ease-out);
+    transition: transform var(--duration-slow) var(--ease-out), opacity var(--duration-normal) var(--ease-out);
   }
   .vx-detail-drawer::before {
     content: "";
@@ -116,10 +119,10 @@
     transition: opacity var(--duration-exit) var(--ease-exit);
   }
   .vx-detail-drawer-layer[data-state="closing"] > .vx-detail-drawer {
-    opacity: 1;
-    transform: translateX(100%);
+    opacity: 0;
+    transform: translateX(calc(var(--vx-drawer-travel) / 2));
     pointer-events: none;
-    transition: transform var(--duration-exit) var(--ease-exit);
+    transition: transform var(--duration-exit) var(--ease-exit), opacity var(--duration-exit) var(--ease-exit);
   }
 
   @starting-style {
@@ -127,7 +130,8 @@
       opacity: 0;
     }
     .vx-detail-drawer-layer[data-state="open"] > .vx-detail-drawer {
-      transform: translateX(100%);
+      opacity: 0;
+      transform: translateX(var(--vx-drawer-travel));
     }
   }
 

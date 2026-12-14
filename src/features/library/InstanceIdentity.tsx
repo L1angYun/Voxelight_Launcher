@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
 import { motion } from "motion/react";
-import { identityTransition, type MotionTier } from "../../design/motion";
+import { identityTransition, LIST_GLIDE, type MotionTier } from "../../design/motion";
 import { InstanceIcon, type IconInstance } from "../../components/InstanceIcon";
 import "../../components/ui/instance-crystallize.css";
 
@@ -55,7 +55,9 @@ export function InstanceIdentity({
       data-identity-kind={kind}
       data-crystallize={crystallize ? "true" : undefined}
       data-layout-id={layoutId}
-      {...(layoutId && sharedLayout ? { layoutId, layoutDependency: `${identity}:${placement}`, transition: identityTransition(tier),
+      {...(layoutId && sharedLayout ? { layoutId, layoutDependency: `${identity}:${placement}`, 
+        // Between the card and the details it flies on its own; inside the list it rides its card.
+        transition: placement === "detail" || returning.current === identityKey ? identityTransition(tier) : LIST_GLIDE,
         onLayoutAnimationStart: () => {
           if (placement !== "card" || returning.current !== identityKey) return;
           const card = element.current?.closest<HTMLElement>(".vx-instance-card");

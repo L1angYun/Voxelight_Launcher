@@ -32,6 +32,7 @@ import { useMotionTier } from "../../design/useMotionTier";
 import "./create-instance.css";
 
 /** The loader choices keep the order of the reference launcher: vanilla first, OptiFine last. */
+const MODES = ["version", "import", "modpack"] as const;
 const LOADERS: readonly Loader[] = ["vanilla", "fabric", "forge", "neoforge", "quilt", "optifine"];
 
 /**
@@ -831,7 +832,7 @@ export function CreateInstanceDialog({
         onKeyDown={formKeyDown}>
         {/* Both columns change with the mode, so the panel the mode switch names
             holds both and fades in as one. */}
-        <SectionPanel key={`${mode}-panel`} id={panelId} selectionKey={mode}
+        <SectionPanel id={panelId} selectionKey={mode} order={MODES.indexOf(mode)}
           className="vx-create-columns"
           role={!projectName ? "tabpanel" : undefined}
           aria-labelledby={!projectName ? `${modeId}-mode-${creationMode}` : undefined}>

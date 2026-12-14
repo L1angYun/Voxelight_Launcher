@@ -141,6 +141,9 @@
     display: grid; align-content: start; gap: var(--space-4); min-width: 0;
   }
   .vx-library-listing { min-width: 0; container: vx-library-listing / inline-size; }
+  /* A leaving group or card keeps its place by its offsets, so each level is the
+     one its children are measured from, whether or not it is moving itself. */
+  .vx-library-content, .vx-library-group, .vx-instance-sheet { position: relative; }
   .vx-library-group + .vx-library-group { margin-block-start: var(--space-5); }
   /* The groups share the cards' columns, so a group that holds one or two
      instances takes their width and the next one follows beside it. */
@@ -257,6 +260,17 @@
   }
   .vx-instance-card__launch:hover:not(:disabled) { background: var(--fill-selected); }
   .vx-instance-card[data-running] { border-color: var(--border-strong); }
+  /* The game that runs is marked at the card's edge, where the eye goes down the list. */
+  .vx-instance-card::before {
+    content: ""; position: absolute; z-index: 1; inset-block: 0; inset-inline-start: 0; margin-block: auto;
+    inline-size: var(--space-half); block-size: var(--space-6); border-radius: var(--radius-pill); background: var(--success);
+    opacity: 0; scale: 1 0; pointer-events: none;
+    transition: opacity var(--duration-exit) var(--ease-exit), scale var(--duration-exit) var(--ease-exit);
+  }
+  .vx-instance-card[data-running]::before {
+    opacity: 1; scale: 1 1;
+    transition: opacity var(--duration-fast) var(--ease-out), scale var(--duration-slow) var(--ease-out);
+  }
   .vx-instance-card[data-drawer-current] {
     outline: var(--focus-ring); outline-offset: calc(var(--focus-ring-offset) * -1);
   }
@@ -326,7 +340,7 @@
   .vx-library-empty-actions {
     display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--space-2);
   }
-  .vx-library-no-results { padding: var(--space-6) 0; }
+  .vx-library-no-results { padding: 0; }
   .vx-library-skeleton { min-width: 0; }
   .vx-instance-card--skeleton {
     --icon-tile-lg: var(--glyph-lg); overflow: hidden; padding: var(--space-4);

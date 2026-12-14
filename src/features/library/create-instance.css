@@ -149,6 +149,8 @@
 .vx-create-heading,
 .vx-create-folder-group__label,
 .vx-create-loader-group > legend {
+  /* A legend stands outside its fieldset's grid, so it brings the gap itself. */
+  margin-block-end: var(--space-2);
   padding: 0;
   color: var(--text-primary);
   font: var(--type-label);

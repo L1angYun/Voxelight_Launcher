@@ -253,6 +253,39 @@ test("an empty folder keeps the rail and one primary, with no create tile", asyn
   await expect(page.locator(".vx-page-header__actions .vx-library-more")).toBeVisible();
 });
 
+test("a search fades what it drops where it stood", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 930 });
+  await installLauncherFixture(page, { effects: "full", instances: [
+    { name: "Alpha", loader: "fabric" }, { name: "Beta", loader: "fabric" }, { name: "Gamma", loader: "forge" }, { name: "Delta", loader: "quilt" },
+  ] });
+  await openLibrary(page);
+  await expect(page.locator(".vx-instance-card")).toHaveCount(4);
+  await page.waitForTimeout(800);
+  await page.evaluate(() => {
+    const cards = [...document.querySelectorAll<HTMLElement>(".vx-instance-card")].map((element) => {
+      const { x, y } = element.getBoundingClientRect();
+      return { element, name: element.querySelector(".vx-instance-card__name")!.textContent!, x, y };
+    });
+    const seen: { name: string; moved: number; opacity: number }[] = [];
+    Object.assign(window, { seen });
+    const sample = () => {
+      for (const { element, name, x, y } of cards) {
+        if (!element.isConnected || name === "Delta") continue;
+        const now = element.getBoundingClientRect();
+        const group = element.closest<HTMLElement>(".vx-library-group")!;
+        seen.push({ name, moved: Math.hypot(now.x - x, now.y - y), opacity: Number(getComputedStyle(element).opacity) * Number(getComputedStyle(group).opacity) });
+      }
+      requestAnimationFrame(sample);
+    };
+    requestAnimationFrame(sample);
+  });
+  await page.locator(".vx-library-commandbar input").first().fill("Delta");
+  await expect(page.locator(".vx-instance-card")).toHaveCount(1);
+  const seen = await page.evaluate(() => (window as unknown as { seen: { name: string; moved: number; opacity: number }[] }).seen);
+  expect(seen.some(({ opacity }) => opacity < 1), "they fade").toBe(true);
+  expect(Math.max(...seen.map(({ moved }) => moved)), "and stay where they were").toBeLessThanOrEqual(2);
+});
+
 test("the drawer header names the switched instance and navigation lets the drawer finish exiting", async ({ page }) => {
   await page.setViewportSize({ width: 1050, height: 720 });
   await installLauncherFixture(page, { instanceCount: 4, effects: "full" });
@@ -280,36 +313,31 @@ test("the drawer header names the switched instance and navigation lets the draw
     evidence.hidden = true;
     evidence.id = "drawer-exit-probe";
     document.body.append(evidence);
-    const layer = element.parentElement;
-    // Count only the part of the drawer still inside its clipping layer; the
-    // drawer starts flush with the layer's right edge, so this reaches 0 when
-    // translateX(100%) has completed.
-    const visibleWidth = () => String(
-      (layer?.getBoundingClientRect().right ?? window.innerWidth) - element.getBoundingClientRect().left,
-    );
+    // The drawer fades out beside its place: how much of it still shows.
+    const shown = () => getComputedStyle(element).opacity;
     // The outgoing page and the drawer share the 80 ms exit clock (2.6 line
     // 182). Read the final geometry in the capture phase of the drawer's own
     // transitionend: React unmounts it from a target-phase listener in that
     // same frame, and a per-frame sample can only observe the frame before the
     // end (≈90% progress), never the 100% geometry.
-    let finalVisibleWidth = "";
+    let finalOpacity = "";
     const onTransitionEnd = (event: TransitionEvent) => {
       if (event.target !== element) return;
       if (event.propertyName !== "transform" && event.propertyName !== "opacity") return;
-      finalVisibleWidth = visibleWidth();
+      finalOpacity = shown();
     };
     document.addEventListener("transitionend", onTransitionEnd, true);
     // Fallback if that event is swallowed (for example when the node is
     // removed in the same frame): the last sampled geometry after the
     // transition ran to completion is 0 as well.
-    let lastVisibleWidth = "";
+    let lastSampled = "";
     const sample = () => {
       if (!element.isConnected) {
-        evidence.value = finalVisibleWidth || lastVisibleWidth;
+        evidence.value = finalOpacity || lastSampled;
         document.removeEventListener("transitionend", onTransitionEnd, true);
         return;
       }
-      lastVisibleWidth = visibleWidth();
+      lastSampled = shown();
       requestAnimationFrame(sample);
     };
     requestAnimationFrame(sample);
@@ -318,9 +346,9 @@ test("the drawer header names the switched instance and navigation lets the draw
   await expect(drawer).toHaveCount(0);
   await expect(page.locator(".vx-home")).toBeVisible();
   await expect.poll(() => page.locator("#drawer-exit-probe").evaluate((element: HTMLOutputElement) => element.value)).not.toBe("");
-  const lastVisibleWidth = await page.locator("#drawer-exit-probe").evaluate((element: HTMLOutputElement) => element.value);
-  expect(lastVisibleWidth).not.toBe("");
-  expect(Number(lastVisibleWidth)).toBeLessThanOrEqual(1);
+  const lastOpacity = await page.locator("#drawer-exit-probe").evaluate((element: HTMLOutputElement) => element.value);
+  expect(lastOpacity).not.toBe("");
+  expect(Number(lastOpacity)).toBeLessThanOrEqual(0.01);
 });
 
 for (const mode of ["lite", "reduced motion", "high contrast", "forced colors"] as const) {
