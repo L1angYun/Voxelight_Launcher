@@ -71,6 +71,7 @@ export function SectionPanel({ selectionKey, order, axis = "x", boxed = false, r
   useEffect(() => { arrive.current = onArrive; });
   const mounted = useRef(shown.key);
   const entering = useRef<Animation[]>([]);
+  const resizing = useRef<Animation | undefined>(undefined);
   useEffect(() => () => {
     for (const animation of entering.current) animation.cancel();
     entering.current = [];
@@ -90,14 +91,18 @@ export function SectionPanel({ selectionKey, order, axis = "x", boxed = false, r
       ], options));
       const height = element.getBoundingClientRect().height;
       if (boxed && Math.abs(height - start.height) > 1) {
-        entering.current.push(element.animate([
+        resizing.current = element.animate([
           { height: `${start.height}px`, overflowY: "clip" },
           { height: `${height}px`, overflowY: "clip" },
-        ], { ...options, duration: motionDuration("full", "slow") * 1000 }));
+        ], { ...options, duration: motionDuration("full", "slow") * 1000 });
+        entering.current.push(resizing.current);
       }
     }
     arrive.current?.();
   }, [axis, boxed, rows, shown.key]);
+
+  // A host that looks for something inside needs the whole section at once.
+  useLayoutEffect(() => { if (!boxed) resizing.current?.cancel(); }, [boxed]);
 
   return <Section {...props} key={shown.key} node={node} tier={tier} frozen={leaving} />;
 }

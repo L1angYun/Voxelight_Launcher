@@ -152,6 +152,16 @@ describe("SectionPanel", () => {
     heights.b = 160;
   });
 
+  it("shows the whole section at once when the host drops the box", () => {
+    act(() => root.render(<Sections boxed />));
+    choose("b");
+    pass(exitMs);
+    const [enter, height] = runs.slice(1);
+    act(() => root.render(<Sections boxed={false} />));
+    expect(height.cancel, "nothing clips what the host looks for").toHaveBeenCalled();
+    expect(enter.cancel).not.toHaveBeenCalled();
+  });
+
   it("stops what still moves when motion is turned off", () => {
     act(() => root.render(<Sections boxed />));
     choose("b");
