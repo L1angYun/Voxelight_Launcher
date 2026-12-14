@@ -197,19 +197,27 @@ impl RangeServer {
                         },
                         None => break,
                     };
-                    let Ok((mut stream, _)) = listener.accept() else { break };
-                    if released.load(Ordering::SeqCst) {
-                        break;
-                    }
-                    stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-                    let mut request = Vec::new();
-                    let mut buffer = [0u8; 4096];
-                    while !request.windows(4).any(|bytes| bytes == b"\r\n\r\n") {
-                        match std::io::Read::read(&mut stream, &mut buffer) {
-                            Ok(0) | Err(_) => break,
-                            Ok(count) => request.extend_from_slice(&buffer[..count]),
+                    // A connection that sends nothing, such as another server's wake-up call
+                    // to a port this one has now, must not use up the reply.
+                    let next = loop {
+                        let Ok((mut stream, _)) = listener.accept() else { break None };
+                        if released.load(Ordering::SeqCst) {
+                            break None;
                         }
-                    }
+                        stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                        let mut request = Vec::new();
+                        let mut buffer = [0u8; 4096];
+                        while !request.windows(4).any(|bytes| bytes == b"\r\n\r\n") {
+                            match std::io::Read::read(&mut stream, &mut buffer) {
+                                Ok(0) | Err(_) => break,
+                                Ok(count) => request.extend_from_slice(&buffer[..count]),
+                            }
+                        }
+                        if !request.is_empty() {
+                            break Some((stream, request));
+                        }
+                    };
+                    let Some((mut stream, request)) = next else { break };
                     let text = String::from_utf8_lossy(&request).into_owned();
                     let mut headers: HashMap<String, String> = text
                         .lines()
@@ -370,6 +378,15 @@ mod server_tests {
 
     fn whole() -> Vec<u8> {
         (0u8..10).collect()
+    }
+
+    #[test]
+    fn a_connection_that_asks_nothing_uses_up_no_reply() {
+        // Another server of a parallel test that shuts down can knock on a port this one got after it.
+        let server = RangeServer::new(vec![Scripted::ok(&whole(), "\"e\"")]);
+        drop(TcpStream::connect(&server.address).unwrap());
+        assert_eq!(fetch(&server, &[]).body, whole());
+        assert_eq!(server.count(), 1);
     }
 
     #[test]
