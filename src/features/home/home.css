@@ -111,10 +111,11 @@
   overflow-wrap: anywhere;
 }
 .vx-home__title-swap[data-swap="true"] .vx-home__title-line[data-swap="out"] {
-  animation: vx-home-title-out var(--duration-exit) var(--ease-out) both;
+  animation: vx-home-title-out var(--duration-exit) linear both;
 }
 /* The new name waits for half of the old one's fade: two large names on one
-   line were both readable for a moment. */
+   line were both readable for a moment. The old one fades steadily, so the line
+   is never empty between them. */
 .vx-home__title-swap[data-swap="true"] .vx-home__title-line[data-swap="in"] {
   animation: vx-home-title-in var(--duration-fast) var(--ease-out) calc(var(--duration-exit) / 2) both;
 }
