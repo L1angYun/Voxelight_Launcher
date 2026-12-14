@@ -442,6 +442,10 @@ export function InstanceDetailDrawer({
         wait(8);
         return;
       }
+      // The section can be there before the first press was carried out.
+      const waiting = waitingTabs.current;
+      waitingTabs.current = null;
+      if (waiting && waiting.from === document.activeElement) for (let step = 0; step < waiting.steps; step += 1) stepFocus(false);
       stepFocus(event.shiftKey);
     }
   }, [handleCloseAction, open, stepFocus, stepInstance]);

@@ -144,8 +144,12 @@ export function InstanceSettings({
   // A question can stay open while a save finishes, so what it decides about is read afterwards.
   const latest = useRef({ base, dirty });
   latest.current = { base, dirty };
+  // The values that a running save compares the form with when it is done. What
+  // was discarded in the meantime is no edit: the form takes what was stored.
+  const savedAgainst = useRef(form);
   const discard = () => {
     if (inSaveBar()) leaveSaveBar();
+    savedAgainst.current = latest.current.base;
     setForm(latest.current.base);
     setIconPreview(null);
     setSaveError("");
@@ -328,6 +332,7 @@ export function InstanceSettings({
 
   const save = () => saving.run(async () => {
     const submitted = form;
+    savedAgainst.current = submitted;
     const fromBar = inSaveBar();
     setSaveError("");
     setSavePending(true);
@@ -363,7 +368,8 @@ export function InstanceSettings({
     if (fromBar && (inSaveBar() || focusIsLost())) leaveSaveBar();
     // The saved icon has a managed path. Keep only edits made during the save.
     setBase(stored);
-    setForm((current) => mergeForm(current, submitted, stored));
+    const against = savedAgainst.current;
+    setForm((current) => mergeForm(current, against, stored));
     setIconPreview((current) => current?.path === submitted.iconPath ? null : current);
     toast.notify({ message: t("library:notice.settingsSaved"), kind: "success" });
     // The save stands even when the list cannot be read again right after it.

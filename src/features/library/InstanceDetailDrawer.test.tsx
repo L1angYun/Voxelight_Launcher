@@ -465,12 +465,14 @@ describe("InstanceDetailDrawer (FX-14)", () => {
       await act(async () => drawer.querySelector<HTMLButtonElement>('[role="tab"][data-tab="settings"]')!.click());
       await act(async () => { await new Promise((resolve) => setTimeout(resolve, 120)); });
       const name = drawer.querySelector<HTMLInputElement>("#instance-name")!;
-      await act(async () => {
-        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(name, "Alpha Saved");
+      const type = (value: string) => act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(name, value);
         name.dispatchEvent(new Event("input", { bubbles: true }));
       });
+      await type("Alpha Saved");
       await save();
       expect(updates()).toBe(1);
+      await type("Alpha Later");
       await act(async () => drawer.querySelector<HTMLButtonElement>('[role="tab"][data-tab="overview"]')!.click());
       await act(async () => finish());
       await act(async () => main.querySelector<HTMLButtonElement>("dialog.vx-confirm-dialog [data-confirm-accept]")!.click());
@@ -479,6 +481,33 @@ describe("InstanceDetailDrawer (FX-14)", () => {
       await save();
       expect(updates(), "the old values are not written over the saved ones").toBe(1);
     } finally { delete (Element.prototype as { animate?: unknown }).animate; }
+  });
+
+  it.each([true, false])("drops what was typed during a save and takes what the save stored (stored: %s)", async (stored) => {
+    let finish!: () => void;
+    const dispatch = commandMock.getMockImplementation()!;
+    commandMock.mockImplementation(async (name, args) => {
+      if (name !== "update_instance") return dispatch(name, args);
+      await new Promise<void>((resolve) => { finish = resolve; });
+      if (!stored) throw { code: "internal.unexpected", params: {} };
+      return { ...alpha, name: "Alpha Saved" };
+    });
+    await render();
+    await openCard("alpha");
+    const drawer = container.querySelector<HTMLElement>(".vx-detail-drawer")!;
+    await act(async () => drawer.querySelector<HTMLButtonElement>('[role="tab"][data-tab="settings"]')!.click());
+    const name = drawer.querySelector<HTMLInputElement>("#instance-name")!, before = name.value;
+    const type = (value: string) => act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(name, value);
+      name.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await type("Alpha Saved");
+    await act(async () => drawer.querySelector<HTMLFormElement>("form")!.requestSubmit());
+    await type("Alpha Later");
+    await act(async () => [...drawer.querySelectorAll<HTMLButtonElement>(".vx-detail-savebar button")].find((button) => button.type === "button")!.click());
+    await act(async () => finish());
+    expect(name.value).toBe(stored ? "Alpha Saved" : before);
+    expect(drawer.querySelector(".vx-detail-savebar"), "nothing is left to save").toBeNull();
   });
 
   it("stops the swap of an instance when the motion is turned off", async () => {
@@ -530,7 +559,21 @@ describe("InstanceDetailDrawer (FX-14)", () => {
       const panel = drawer.querySelector('[role="tabpanel"]')!;
       expect(panel.contains(document.activeElement)).toBe(true);
       expect(document.activeElement).not.toBe(first);
-      expect((document.activeElement as HTMLElement).id).not.toBe((first as HTMLElement).id || "none");
+
+      // The section can be there before the first press was carried out.
+      await act(async () => overview.click());
+      for (const ms of [100, 100]) await act(async () => { await new Promise((resolve) => setTimeout(resolve, ms)); });
+      const steps: (Element | null)[] = [];
+      const step = () => act(async () => { document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true })); });
+      tab.focus();
+      for (let press = 0; press < 2; press += 1) { await step(); steps.push(document.activeElement); }
+      tab.focus();
+      await act(async () => tab.click());
+      await step();
+      expect(document.activeElement).toBe(tab);
+      drawer.querySelector(".vx-detail-workspace[inert]")!.removeAttribute("inert");
+      await step();
+      expect(document.activeElement).toBe(steps[1]);
     } finally {
       delete (Element.prototype as { animate?: unknown }).animate;
       if (ownCheck) Object.defineProperty(Element.prototype, "checkVisibility", ownCheck);
