@@ -141,9 +141,12 @@ export function InstanceSettings({
     if (field?.isConnected && !field.matches(":disabled")) field.focus({ preventScroll: true });
     else headingRef.current?.focus();
   };
+  // A question can stay open while a save finishes, so what it decides about is read afterwards.
+  const latest = useRef({ base, dirty });
+  latest.current = { base, dirty };
   const discard = () => {
     if (inSaveBar()) leaveSaveBar();
-    setForm(base);
+    setForm(latest.current.base);
     setIconPreview(null);
     setSaveError("");
   };
@@ -155,7 +158,7 @@ export function InstanceSettings({
       tone: "danger",
     });
     // The form stays on screen while it fades out; Ctrl+S must find nothing to save there.
-    if (allowed && dirty) discard();
+    if (allowed && latest.current.dirty) discard();
     return allowed;
   };
   useInstanceDiscardCheck(dirty, confirmDiscardEdits);
@@ -167,6 +170,8 @@ export function InstanceSettings({
       if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "s") return;
       if (document.querySelector("dialog[open]")) return;
       event.preventDefault();
+      // A section on its way out is only a picture of itself.
+      if (formRef.current?.closest("[inert]")) return;
       formRef.current?.requestSubmit();
     };
     document.addEventListener("keydown", onKeyDown);

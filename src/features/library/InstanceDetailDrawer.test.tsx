@@ -447,6 +447,58 @@ describe("InstanceDetailDrawer (FX-14)", () => {
     } finally { delete (Element.prototype as { animate?: unknown }).animate; }
   });
 
+  it("discards back to what a save stored while the question was open", async () => {
+    Element.prototype.animate = vi.fn(() => ({ cancel: vi.fn(), finished: new Promise(() => {}) })) as never;
+    let finish!: () => void;
+    const dispatch = commandMock.getMockImplementation()!;
+    commandMock.mockImplementation(async (name, args) => {
+      if (name !== "update_instance") return dispatch(name, args);
+      await new Promise<void>((resolve) => { finish = resolve; });
+      return { ...alpha, name: "Alpha Saved" };
+    });
+    const updates = () => commandMock.mock.calls.filter(([name]) => name === "update_instance").length;
+    const save = () => act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "s", ctrlKey: true, bubbles: true, cancelable: true })); });
+    try {
+      await render();
+      await openCard("alpha");
+      const drawer = container.querySelector<HTMLElement>(".vx-detail-drawer")!;
+      await act(async () => drawer.querySelector<HTMLButtonElement>('[role="tab"][data-tab="settings"]')!.click());
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 120)); });
+      const name = drawer.querySelector<HTMLInputElement>("#instance-name")!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(name, "Alpha Saved");
+        name.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await save();
+      expect(updates()).toBe(1);
+      await act(async () => drawer.querySelector<HTMLButtonElement>('[role="tab"][data-tab="overview"]')!.click());
+      await act(async () => finish());
+      await act(async () => main.querySelector<HTMLButtonElement>("dialog.vx-confirm-dialog [data-confirm-accept]")!.click());
+      expect(name.isConnected, "the form is still on its way out").toBe(true);
+      expect(name.value).toBe("Alpha Saved");
+      await save();
+      expect(updates(), "the old values are not written over the saved ones").toBe(1);
+    } finally { delete (Element.prototype as { animate?: unknown }).animate; }
+  });
+
+  it("stops the swap of an instance when the motion is turned off", async () => {
+    const cancel = vi.fn();
+    Element.prototype.animate = vi.fn(() => ({ cancel, finished: new Promise(() => {}) })) as never;
+    try {
+      await render();
+      await openCard("alpha");
+      await act(async () => {
+        container.querySelector<HTMLElement>(".vx-detail-header h1")!
+          .dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+      });
+      expect(container.querySelector<HTMLElement>(".vx-detail-header h1")!.textContent).toBe("Beta World");
+      const before = cancel.mock.calls.length;
+      appearanceState.reducedMotion = true;
+      await render();
+      expect(cancel.mock.calls.length).toBeGreaterThan(before);
+    } finally { delete (Element.prototype as { animate?: unknown }).animate; }
+  });
+
   it("lets Tab wait for the section that a tab has just opened", async () => {
     Element.prototype.animate = vi.fn(() => ({ cancel: vi.fn(), finished: new Promise(() => {}) })) as never;
     const ownCheck = Object.getOwnPropertyDescriptor(Element.prototype, "checkVisibility");
@@ -465,6 +517,20 @@ describe("InstanceDetailDrawer (FX-14)", () => {
       // Two steps: the section changes when the first one ends.
       for (const ms of [100, 100]) await act(async () => { await new Promise((resolve) => setTimeout(resolve, ms)); });
       expect(drawer.querySelector('[role="tabpanel"]')!.contains(document.activeElement)).toBe(true);
+      const first = document.activeElement;
+
+      // Every press counts: two of them reach the second control.
+      const overview = drawer.querySelector<HTMLButtonElement>('[role="tab"][data-tab="overview"]')!;
+      await act(async () => overview.click());
+      for (const ms of [100, 100]) await act(async () => { await new Promise((resolve) => setTimeout(resolve, ms)); });
+      tab.focus();
+      await act(async () => tab.click());
+      for (let press = 0; press < 2; press += 1) await act(async () => { tab.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true })); });
+      for (const ms of [100, 100]) await act(async () => { await new Promise((resolve) => setTimeout(resolve, ms)); });
+      const panel = drawer.querySelector('[role="tabpanel"]')!;
+      expect(panel.contains(document.activeElement)).toBe(true);
+      expect(document.activeElement).not.toBe(first);
+      expect((document.activeElement as HTMLElement).id).not.toBe((first as HTMLElement).id || "none");
     } finally {
       delete (Element.prototype as { animate?: unknown }).animate;
       if (ownCheck) Object.defineProperty(Element.prototype, "checkVisibility", ownCheck);

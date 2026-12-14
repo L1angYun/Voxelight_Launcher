@@ -306,7 +306,8 @@ export function InstanceDetailDrawer({
     };
   }, [tier]);
 
-  useEffect(() => () => switchAnimationRef.current?.cancel(), []);
+  // Turning the motion off stops what still moves.
+  useEffect(() => () => switchAnimationRef.current?.cancel(), [tier]);
 
   useLayoutEffect(() => {
     if (!open || !instance) {
@@ -393,6 +394,7 @@ export function InstanceDetailDrawer({
     focusItem(items[(currentPos + (backwards ? items.length - 1 : 1)) % items.length]);
   }, []);
 
+  const waitingTabs = useRef<{ from: Element | null; steps: number } | null>(null);
   const processKeyDown = useCallback((event: KeyboardEvent | ReactKeyboardEvent<HTMLElement>) => {
     if (!open || event.defaultPrevented || hasBlockingOverlay()) return;
 
@@ -418,12 +420,24 @@ export function InstanceDetailDrawer({
       if (!drawer) return;
       event.preventDefault();
       if (!event.shiftKey && drawer.querySelector(".vx-detail-workspace[inert]")) {
-        // The section of the tab that was just chosen comes after the last one has left.
+        // The section of the tab that was just chosen comes after the last one
+        // has left. Every press until then counts, unless the focus went elsewhere.
         const from = document.activeElement;
+        if (waitingTabs.current?.from === from) {
+          waitingTabs.current.steps += 1;
+          return;
+        }
+        const waiting = { from, steps: 1 };
+        waitingTabs.current = waiting;
         const wait = (tries: number) => window.setTimeout(() => {
+          if (waitingTabs.current !== waiting) return;
+          if (document.activeElement === from && tries > 0 && drawer.querySelector(".vx-detail-workspace[inert]")) {
+            wait(tries - 1);
+            return;
+          }
+          waitingTabs.current = null;
           if (document.activeElement !== from) return;
-          if (tries > 0 && drawer.querySelector(".vx-detail-workspace[inert]")) wait(tries - 1);
-          else stepFocus(false);
+          for (let step = 0; step < waiting.steps; step += 1) stepFocus(false);
         }, EXIT_FALLBACK_EXTRA_MS);
         wait(8);
         return;

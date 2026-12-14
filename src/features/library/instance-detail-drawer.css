@@ -62,7 +62,8 @@
     z-index: 0;
     background: var(--scrim-soft);
     opacity: 1;
-    transition: opacity var(--duration-slow) var(--ease-out);
+    /* Steady as well: the ease-out would dim a light list in one frame. */
+    transition: opacity var(--duration-normal) linear;
   }
   /* The light scrim token is a pale wash that barely registers over a light
      list; a low-alpha ink dim reads as depth instead. */
@@ -98,7 +99,7 @@
     transform: translateX(0);
     will-change: transform;
     /* Steady, where the ease-out would light the whole sheet in one frame. */
-    transition: transform var(--duration-slow) var(--ease-out), opacity var(--duration-normal) linear;
+    transition: transform var(--duration-slow) var(--ease-out), opacity var(--duration-fast) linear;
   }
   .vx-detail-drawer::before {
     content: "";
@@ -153,14 +154,21 @@
     height: 0;
   }
 
-  /* The sheet covers the list before its own text comes up, so the two are
-     never read through each other. */
+  /* The sheet covers the list before its own text comes up, and the text goes
+     before the sheet does, so the two are never read through each other.
+     Nothing on the sheet can be pressed until it can be seen: a discrete value
+     changes half-way, so the presses start while the text comes up. */
   .vx-detail-drawer__body {
     min-width: 0;
-    transition: opacity var(--duration-normal) linear calc(var(--duration-exit) / 2);
+    transition: opacity var(--duration-fast) linear var(--duration-exit), pointer-events var(--duration-normal) linear allow-discrete;
   }
   @starting-style {
-    .vx-detail-drawer__body { opacity: 0; }
+    .vx-detail-drawer__body { opacity: 0; pointer-events: none; }
+  }
+  .vx-detail-drawer-layer[data-state="closing"] .vx-detail-drawer__body {
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity var(--duration-exit) linear;
   }
 
   /* Avoid competing drill-in animations inside the already sliding drawer. */
@@ -258,7 +266,7 @@
     opacity: 1;
     transform: none;
     will-change: auto;
-    transition: opacity var(--duration-normal) linear;
+    transition: opacity var(--duration-fast) linear;
   }
   @starting-style {
     .vx-detail-drawer-layer[data-motion-tier="fade"][data-state="open"] > .vx-detail-drawer { opacity: 0; transform: none; }
