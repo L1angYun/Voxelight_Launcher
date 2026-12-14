@@ -143,7 +143,7 @@
   .vx-library-listing { min-width: 0; container: vx-library-listing / inline-size; }
   /* A leaving group or card keeps its place by its offsets, so each level is the
      one its children are measured from, whether or not it is moving itself. */
-  .vx-library-content, .vx-library-group, .vx-instance-sheet { position: relative; }
+  .vx-library-content, .vx-library-group { position: relative; }
   .vx-library-group + .vx-library-group { margin-block-start: var(--space-5); }
   /* The groups share the cards' columns, so a group that holds one or two
      instances takes their width and the next one follows beside it. */
@@ -164,7 +164,7 @@
   }
   .vx-library-group__heading { margin-block-end: var(--space-3); }
   .vx-instance-sheet {
-    display: grid; align-items: stretch;
+    position: relative; display: grid; align-items: stretch;
     grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
     gap: var(--space-4); min-width: 0;
   }
