@@ -1722,14 +1722,18 @@ fn scan_folders_once(
                     record.game_folder = scan.configured.clone();
                     changed = true;
                 }
-                if record.loader.is_empty() || record.loader == "vanilla" {
+                let vanilla = record.loader == "vanilla";
+                // Most vanilla records are right: ask for the loader alone first, which opens no JAR.
+                if record.loader.is_empty()
+                    || vanilla && crate::resources::version_context(root, &name).is_ok_and(|(_, loader)| loader.is_some())
+                {
                     let (loader, loader_version) = crate::resources::loader_context(root, &name);
                     if loader != record.loader {
                         record.loader = loader;
                         record.loader_version = loader_version;
                         changed = true;
                     }
-                } else if record.loader_version.is_empty() {
+                } else if !vanilla && record.loader_version.is_empty() {
                     let (loader, loader_version) = crate::resources::loader_context(root, &name);
                     if loader == record.loader && !loader_version.is_empty() {
                         record.loader_version = loader_version;
