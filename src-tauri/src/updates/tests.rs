@@ -260,6 +260,18 @@ fn the_gitee_fallback_follows_only_this_repositorys_release_tags() {
 }
 
 #[test]
+fn a_gitee_fallback_timeout_preserves_the_api_limit() {
+    let fake = Fake::with(vec![
+        (GITEE_RELEASES, status(429)),
+        (GITEE_LATEST_PAGE, delayed(status(500), 60_000)),
+    ]);
+    let error = run(check(&fake, Preference::Gitee, &RateLimit::default(), chrono::Utc::now())).unwrap_err();
+    assert!(error.ends_with(super::checker::TIMED_OUT), "{error}");
+    assert_eq!(check_error(error).code, "update.rateLimited");
+    fake.done();
+}
+
+#[test]
 fn the_gitee_fallback_never_calls_an_unclear_answer_up_to_date() {
     for (channel, page) in [
         // The newest release is a pre-release: the newest stable one stays unknown.

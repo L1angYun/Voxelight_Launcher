@@ -1298,15 +1298,12 @@ pub(crate) async fn create_game_instance_inner(
     let install_version = game_version.clone();
     let install_loader = loader.clone();
     let install = async move {
-        let (_, base) = minecraft::install(&install_state, app, &install_version).await?;
-        let base_id = base["id"]
-            .as_str()
-            .filter(|id| !id.is_empty())
-            .unwrap_or(&install_version)
-            .to_owned();
         if install_loader == "vanilla" {
-            Ok::<_, String>((base_id, install_version.clone(), String::new()))
+            let (_, base) = minecraft::install(&install_state, app, &install_version).await?;
+            let base_id = base["id"].as_str().filter(|id| !id.is_empty()).unwrap_or(&install_version).to_owned();
+            Ok::<_, String>((base_id, install_version, String::new()))
         } else {
+            // The loader install checks its destination before fetching the game.
             let installed = crate::loaders::install_loader_inner(
                 &install_state,
                 app,
@@ -1315,7 +1312,7 @@ pub(crate) async fn create_game_instance_inner(
                 &loader_version,
             )
             .await?;
-            Ok((base_id, installed.version_id, installed.loader_version))
+            Ok((install_version, installed.version_id, installed.loader_version))
         }
     };
     create_game_instance_with(state, name, game_version, loader, install).await
@@ -1798,9 +1795,10 @@ fn copy_version_folder(
     // arguments and pass --username & co. twice. Anything else inherits the
     // real base found from its own fields.
     let config = state.snapshot()?.config;
+    let normalized = crate::merged_profile::normalized(value.clone());
     let base = if vanilla_terminal_profile(state, &config, &value, &source.version_id) {
         Some(source.version_id.clone())
-    } else if crate::merged_profile::is_complete(&value) {
+    } else if crate::merged_profile::is_complete(&normalized) {
         None
     } else {
         Some(copy_profile_base(root, source, name, &value)?)
@@ -1957,16 +1955,14 @@ fn copy_profile_base(
     Err(crate::instances::BASE_VERSION_UNKNOWN.into())
 }
 
-/// Rewrite the profile id and, when the source is incomplete, make the copy
-/// inherit its base. A complete standalone profile is copied verbatim except
-/// for its id and a jar that pointed at the source folder.
-fn copy_profile_metadata(
+/// Without a replacement base, only the id and a self-referencing jar change.
+pub(crate) fn copy_profile_metadata(
     profile: &Value,
     name: &str,
     base: Option<&str>,
     source_id: &str,
 ) -> serde_json::Map<String, Value> {
-    if base.is_none() && crate::merged_profile::is_complete(profile) {
+    if base.is_none() {
         let mut object = profile.as_object().cloned().unwrap_or_default();
         object.insert("id".into(), json!(name));
         if object
@@ -6779,6 +6775,55 @@ mod scoped_settings_save_tests {
         assert!(crate::instances::visible_instances(&after).iter().any(|instance| {
             instance.version_id == "fabric-loader-0.18.0-1.21.1" && !instance.hidden
         }), "deleting the child reveals its parent");
+    }
+
+    fn patched_fabric() -> Value {
+        json!({
+            "id": "Pack", "jar": "Pack", "root": true,
+            "patches": [
+                { "id": "fabric", "priority": 30000, "mainClass": "loader.Main",
+                  "libraries": [{ "name": "net.fabricmc:fabric-loader:0.15.11" }] },
+                { "id": "game", "version": "1.20.4", "priority": 0,
+                  "mainClass": "net.minecraft.client.main.Main", "libraries": [],
+                  "arguments": { "game": ["--username", "${auth_player_name}"] } }
+            ]
+        })
+    }
+
+    #[test]
+    fn copying_a_patches_only_profile_renames_only_the_version() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let mut game_only = patched_fabric();
+        game_only["patches"].as_array_mut().unwrap().remove(0);
+        for mut expected in [patched_fabric(), game_only] {
+            let (_holder, root, state) = version_fixture();
+            write_test_version(&root, "Pack", true, expected.clone());
+            crate::instances::sync_version_instances(&state).unwrap();
+            let source = state.snapshot().unwrap().instances.into_iter().find(|i| i.version_id == "Pack").unwrap();
+            runtime.block_on(copy_instance_inner(&state, &source.id, Some("Second"))).unwrap();
+            expected["id"] = json!("Second");
+            expected["jar"] = json!("Second");
+            let path = root.join("versions/Second/Second.json");
+            assert_eq!(serde_json::from_slice::<Value>(&std::fs::read(path).unwrap()).unwrap(), expected);
+            assert!(root.join("versions/Second/Second.jar").is_file());
+        }
+    }
+
+    #[test]
+    fn rescanning_a_vanilla_registration_finds_the_loader_in_patches() {
+        let (_holder, root, state) = version_fixture();
+        write_test_version(&root, "Pack", true, patched_fabric());
+        let registered = crate::instances::build_version_instance(
+            "Pack", "Pack", &root.join("versions/Pack"), &root.to_string_lossy(), "vanilla", "",
+        ).unwrap();
+        let id = registered.id.clone();
+        crate::instances::register(&state, registered).unwrap();
+        crate::instances::sync_version_instances(&state).unwrap();
+        let updated = crate::instances::instance(&state.snapshot().unwrap(), &id).unwrap();
+        assert_eq!((updated.loader.as_str(), updated.loader_version.as_str()), ("fabric", "0.15.11"));
+        crate::instances::sync_version_instances(&state).unwrap();
+        let again = crate::instances::instance(&state.snapshot().unwrap(), &id).unwrap();
+        assert_eq!((again.loader, again.loader_version), (updated.loader, updated.loader_version));
     }
 
     #[test]

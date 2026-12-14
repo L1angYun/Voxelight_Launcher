@@ -158,13 +158,11 @@ async fn read_github_fallback(transport: &dyn Transport) -> Result<Release, Stri
     Err("更新跳转次数过多".into())
 }
 
-async fn read_gitee(transport: &dyn Transport, channel: Channel) -> Result<Answer, String> {
+async fn read_gitee(transport: &dyn Transport, channel: Channel, limited: &mut bool) -> Result<Answer, String> {
     let response = transport.send(Request { url: GITEE_RELEASES.into(), api: false }).await?;
     if matches!(response.status, 403 | 429) {
-        return read_gitee_latest(transport, channel)
-            .await
-            .map(Answer::Release)
-            .map_err(|error| format!("{GITEE_LIMITED}，改读最新发布也失败：{error}"));
+        *limited = true;
+        return read_gitee_latest(transport, channel).await.map(Answer::Release);
     }
     if !(200..300).contains(&response.status) {
         return Err(format!("Gitee 更新检查失败（HTTP {}）", response.status));
@@ -211,13 +209,20 @@ async fn read_source(
     limit: &RateLimit,
     now: DateTime<Utc>,
 ) -> Result<Answer, String> {
+    // The deadline can drop the fallback before it returns an error.
+    let mut gitee_limited = false;
     let (deadline, read) = match source {
         Source::GitHub => (GITHUB_DEADLINE, futures_util::future::Either::Left(read_github(transport, channel, limit, now))),
-        Source::Gitee => (GITEE_DEADLINE, futures_util::future::Either::Right(read_gitee(transport, channel))),
+        Source::Gitee => (GITEE_DEADLINE, futures_util::future::Either::Right(read_gitee(transport, channel, &mut gitee_limited))),
     };
-    tokio::time::timeout(deadline, read)
+    let answer = tokio::time::timeout(deadline, read)
         .await
-        .unwrap_or_else(|_| Err(format!("{} {TIMED_OUT}", source.label())))
+        .unwrap_or_else(|_| Err(format!("{} {TIMED_OUT}", source.label())));
+    if gitee_limited {
+        answer.map_err(|error| format!("{GITEE_LIMITED}，改读最新发布也失败：{error}"))
+    } else {
+        answer
+    }
 }
 
 /// Picks between the two answers (HSR `Select`): a higher version wins; the

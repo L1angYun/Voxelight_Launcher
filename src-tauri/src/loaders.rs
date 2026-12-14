@@ -661,6 +661,11 @@ fn compatible_loader_profile(existing: &Value, profile: &Value) -> bool {
 
 fn existing_loader_profile(root: &Path, profile: &Value) -> Result<Option<Value>, String> {
     let id = profile["id"].as_str().ok_or("加载器版本 ID 缺失")?;
+    Ok(loader_destination(root, id)?.filter(|existing| compatible_loader_profile(existing, profile)))
+}
+
+// The installer supplies the final id, so check again at publication.
+fn loader_destination(root: &Path, id: &str) -> Result<Option<Value>, String> {
     validate_id(id)?;
     let path = safe_join(root, &format!("versions/{id}/{id}.json"))?;
     if !path.is_file() {
@@ -675,7 +680,29 @@ fn existing_loader_profile(root: &Path, profile: &Value) -> Result<Option<Value>
     if bytes.len() as u64 > LIMIT {
         return Ok(None);
     }
-    Ok(minecraft::parse_json(&bytes).ok().filter(|existing| compatible_loader_profile(existing, profile)))
+    let existing = minecraft::parse_json(&bytes).ok().map(crate::merged_profile::normalized);
+    if existing.as_ref().is_some_and(crate::merged_profile::is_complete) {
+        return Err(format!("{}{id}", crate::errors::PROFILE_CONFLICT_PREFIX));
+    }
+    Ok(existing)
+}
+
+pub(crate) fn check_loader_destination(root: &Path, loader: &str, game: &str, build: &str) -> Result<(), String> {
+    let id = match loader {
+        "fabric" | "quilt" => format!("{loader}-loader-{build}-{game}"),
+        "optifine" => format!("{game}-OptiFine_{build}"),
+        "neoforge" if game != "1.20.1" => format!("neoforge-{build}"),
+        "forge" | "neoforge" => {
+            // Older Forge installers used both the short and the Maven version.
+            if version_numbers(game) < vec![1, 13] {
+                loader_destination(root, &format!("{game}-Forge{build}"))?;
+                loader_destination(root, &format!("{game}-forge{game}-{build}"))?;
+            }
+            format!("{game}-forge-{build}")
+        }
+        _ => return Ok(()),
+    };
+    loader_destination(root, &id).map(|_| ())
 }
 
 async fn prepare_loader_profiles(
@@ -686,8 +713,9 @@ async fn prepare_loader_profiles(
     progress: &LibraryProgress<'_>,
 ) -> Result<Vec<Download>, String> {
     let libraries = safe_join(stage.unwrap_or(root), "libraries")?;
+    let existing = existing_loader_profile(root, profile)?;
     let mut verified = prepare_profile(state, profile, &libraries, None, progress).await?;
-    if let Some(mut existing) = existing_loader_profile(root, profile)? {
+    if let Some(mut existing) = existing {
         let live = safe_join(root, "libraries")?;
         verified.extend(prepare_profile(
             state, &mut existing, &libraries, stage.map(|_| live.as_path()), progress,
@@ -1861,7 +1889,7 @@ fn check_optifine_target(
         Some(current) => crate::instances::resolve_instance_game_version(state, current)?,
         None => match expected_game_version.map(str::trim).filter(|value| !value.is_empty()) {
             Some(version) => version.to_owned(),
-            None => return Ok(()),
+            None => info.mc_version.clone(),
         },
     };
     if target != info.mc_version {
@@ -1872,7 +1900,8 @@ fn check_optifine_target(
     if let Some(current) = current {
         crate::commands::require_switchable_instance(state, current, &target)?;
     }
-    Ok(())
+    let root = crate::processes::configured_game_root(Path::new(&state.snapshot()?.config.game_directory))?;
+    check_loader_destination(&root, "optifine", &target, &info.edition)
 }
 
 /// `skip_backup` is the window's second, explicit choice after the backup
@@ -2050,9 +2079,17 @@ async fn resolve_loader_install(
             .map_err(|error| error.code().to_owned())?;
     }
     let pin = (!matches!(loader_version, "" | "latest")).then_some(loader_version);
+    let root = crate::processes::configured_game_root(Path::new(&state.snapshot()?.config.game_directory))?;
+    if let Some(build) = pin {
+        check_loader_destination(&root, loader, game_version, build)?;
+    }
     // Cancellation must interrupt a stalled list request and stop any fallback.
     let choices = controlled_loader_fetch(&state.control, loader_versions(state, loader, game_version, pin)).await?;
-    choose_loader_version(loader, &choices, loader_version)
+    let build = choose_loader_version(loader, &choices, loader_version)?;
+    if pin != Some(build.as_str()) {
+        check_loader_destination(&root, loader, game_version, &build)?;
+    }
+    Ok(build)
 }
 
 #[tauri::command]
@@ -3839,6 +3876,60 @@ mod tests {
         assert_eq!(error, crate::downloads::CANCELLED);
         drop(state);
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_complete_installer_destination_is_refused_before_fetching_versions() {
+        let holder = crate::instances::StagingDirectory::create(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("target/core-tests").join(uuid::Uuid::new_v4().to_string()),
+        ).unwrap();
+        let state = loader_state(holder.path(), crate::storage::test_client());
+        let task = state.control.begin("loader", "fixture", "Fixture").unwrap();
+        // Even reaching the version list would return cancellation.
+        state.control.cancel(&task);
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        for (loader, game, build, id) in [
+            ("fabric", "1.21.1", "0.16.9", "fabric-loader-0.16.9-1.21.1"),
+            ("quilt", "1.21.1", "0.27.1", "quilt-loader-0.27.1-1.21.1"),
+            ("forge", "1.21.1", "52.0.10", "1.21.1-forge-52.0.10"),
+            ("forge", "1.8.9", OLD_FORGE, "1.8.9-forge1.8.9-11.15.1.2318-1.8.9"),
+            ("neoforge", "1.21.1", "21.1.77", "neoforge-21.1.77"),
+            ("optifine", "1.20.4", "HD_U_I7", "1.20.4-OptiFine_HD_U_I7"),
+        ] {
+            let directory = holder.path().join("game/versions").join(id);
+            fs::create_dir_all(&directory).unwrap();
+            fs::write(directory.join(format!("{id}.json")), json!({
+                "id": id, "mainClass": "custom.Main", "clientVersion": game,
+                "libraries": [], "arguments": { "game": ["--username", "${auth_player_name}"] }
+            }).to_string()).unwrap();
+            let error = if loader == "optifine" {
+                check_optifine_target(&state, None, &patched_info(None), None).unwrap_err()
+            } else {
+                runtime.block_on(resolve_loader_install(&state, loader, game, build)).unwrap_err()
+            };
+            assert_eq!(error, format!("{}{id}", crate::errors::PROFILE_CONFLICT_PREFIX));
+        }
+    }
+
+    #[test]
+    fn loader_publication_preserves_a_complete_destination_in_patches() {
+        let holder = crate::instances::StagingDirectory::create(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("target/core-tests").join(uuid::Uuid::new_v4().to_string()),
+        ).unwrap();
+        let state = loader_state(holder.path(), crate::storage::test_client());
+        let root = holder.path().join("game");
+        let id = "fabric-loader-0.16.9-1.21.1";
+        let directory = root.join("versions").join(id);
+        fs::create_dir_all(&directory).unwrap();
+        let path = directory.join(format!("{id}.json"));
+        let original = json!({ "id": id, "patches": [{
+            "id": "game", "version": "1.21.1", "mainClass": "custom.Main",
+            "libraries": [], "arguments": { "game": ["--username", "${auth_player_name}"] }
+        }] }).to_string();
+        fs::write(&path, &original).unwrap();
+        let result = write_profile(&state, &root, &json!({ "id": id, "inheritsFrom": "1.21.1" }));
+        assert_eq!(result.unwrap_err(), format!("{}{id}", crate::errors::PROFILE_CONFLICT_PREFIX));
+        assert_eq!(fs::read_to_string(path).unwrap(), original);
     }
 
     #[test]

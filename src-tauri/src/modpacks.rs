@@ -2861,12 +2861,9 @@ pub(crate) fn instance_dependencies(
         }
         let value = crate::merged_profile::normalized(value);
         if loader.is_none() {
-            if let Some(kind) = crate::resources::detect_loader(&value) {
-                let version = crate::resources::loader_version(&value, kind).unwrap_or_default();
-                loader = Some((kind, version.to_owned()));
-            }
+            loader = crate::resources::profile_loader(&value);
         }
-        match value["inheritsFrom"].as_str() {
+        match crate::merged_profile::parent(&value, &current) {
             Some(parent) => {
                 validate_id(parent)?;
                 current = parent.into();
@@ -4451,9 +4448,39 @@ mod tests {
     }
 
     #[test]
+    fn jar_children_use_the_merged_parent_for_resources_and_export() {
+        let owned = instances::StagingDirectory::create(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("target/core-tests").join(uuid::Uuid::new_v4().to_string()),
+        ).unwrap();
+        let state = import_fixture(owned.path());
+        let game = owned.path().join("game");
+        let folder = game.join("versions/Pack");
+        fs::create_dir_all(&folder).unwrap();
+        fs::create_dir_all(game.join("versions/Base")).unwrap();
+        fs::write(game.join("versions/Base/Base.json"), json!({
+            "id": "Base", "clientVersion": "1.20.4", "mainClass": "loader.Main",
+            "arguments": {"game": ["--username", "${auth_player_name}"]},
+            "libraries": [{"name": "net.fabricmc:fabric-loader:0.16.9"}]
+        }).to_string()).unwrap();
+        fs::write(folder.join("Pack.json"), r#"{"id":"Pack","jar":"Base","libraries":[]}"#).unwrap();
+        let instance = instances::build_version_instance(
+            "Pack", "Pack", &folder, game.to_str().unwrap(), "vanilla", "",
+        ).unwrap();
+        assert_eq!(crate::resources::minecraft_context(&game, "Pack").unwrap(), ("1.20.4".into(), Some("fabric".into())));
+        assert_eq!(instance_dependencies(&state, &instance).unwrap(), BTreeMap::from([
+            ("minecraft".into(), "1.20.4".into()), ("fabric-loader".into(), "0.16.9".into()),
+        ]));
+    }
+
+    #[test]
     fn a_complete_version_exports_the_minecraft_and_loader_versions_it_contains() {
         for (loader, key, version, arguments, libraries) in [
             ("fabric", "fabric-loader", "0.15.11", json!([]), json!([{"name":"net.fabricmc:fabric-loader:0.15.11"}])),
+            ("fabric", "fabric-loader", "0.16.9", json!([]), json!([
+                {"name":"net.fabricmc:fabric-loader:0.15.11"},
+                {"name":"net.fabricmc:fabric-loader:0.17.0", "rules":[{"action":"allow", "os":{"name":"linux"}}]},
+                {"name":"net.fabricmc:fabric-loader:0.16.9"}
+            ])),
             ("forge", "forge", "43.5.2", json!(["--fml.forgeVersion", "43.5.2"]), json!([{"name":"net.minecraftforge:fmlloader:1.20.4-43.5.2"}])),
             ("neoforge", "neoforge", "20.4.80", json!(["--fml.neoForgeVersion", "20.4.80"]), json!([{"name":"net.neoforged:bus:8.0.5"}])),
         ] {

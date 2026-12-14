@@ -1003,7 +1003,7 @@ fn scan_missing_base_code(id: &str, client_id: &str) -> &'static str {
     }
 }
 
-fn supported_main_class(metadata: &Value) -> bool {
+pub(crate) fn supported_main_class(metadata: &Value) -> bool {
     matches!(
         metadata["mainClass"].as_str(),
         Some("net.minecraft.client.main.Main" | "net.minecraft.client.Minecraft")
@@ -1263,7 +1263,7 @@ fn resolve_local_chain(
     Ok(merge_chain(chain, minecraft)?)
 }
 
-fn read_local_profile(path: &Path, id: &str) -> Result<Vec<u8>, String> {
+pub(crate) fn read_local_profile(path: &Path, id: &str) -> Result<Vec<u8>, String> {
     use std::io::Read;
     let file = fs::File::open(path).map_err(|error| {
         if error.kind() == std::io::ErrorKind::NotFound {
@@ -1423,15 +1423,8 @@ async fn resolve_metadata_at_roots(
         // allowed manifest is always verified against its manifest entry, so a
         // profile Voxelight once wrote over an official one is replaced, not
         // trusted. A refused parent above already proved the id is listed.
-        // A copy of a complete version can lack the client download; Mojang's
-        // profile of the version it contains supplies it below.
-        let lacks_client = local.as_ref().is_some_and(|metadata| {
-            crate::merged_profile::is_complete(metadata)
-                && metadata["downloads"]["client"]["url"].as_str().is_none()
-        });
         let trusted_owned = parent.is_none()
             && !names_parent
-            && !lacks_client
             && bytes.as_deref().is_some_and(|bytes| {
                 crate::instances::profile_hash_matches(&owned_profiles, &path, bytes)
             })
@@ -1455,21 +1448,9 @@ async fn resolve_metadata_at_roots(
             }
             chain.push(metadata);
             current = parent;
-        } else if trusted_owned {
-            // Voxelight wrote this profile itself (its hash is recorded), so a
-            // named instance profile is trusted without a Mojang manifest entry.
-            let metadata = local.ok_or("实例版本配置缺失")?;
-            if metadata["id"].as_str() != Some(current.as_str())
-                || (metadata.get("mainClass").is_some() && !valid_main_class(&metadata))
-            {
-                return Err("实例版本配置无效".into());
-            }
-            minecraft = crate::merged_profile::minecraft_version(&metadata);
-            chain.push(crate::merged_profile::with_newest_libraries(metadata));
-            break;
         } else if let Some((profile, base)) = complete_profile(
             state,
-            local.filter(|_| !names_parent),
+            local.clone().filter(|_| !names_parent),
             root,
             &current,
             source,
@@ -1477,7 +1458,9 @@ async fn resolve_metadata_at_roots(
             preview_cache.is_none().then_some(&state.control),
             &mut prefetched_manifests,
         )
-        .await?
+        .await
+        // A copy we wrote starts as it is when nothing says what it contains.
+        .or_else(|error| if trusted_owned { Ok(None) } else { Err(error) })?
         {
             // The folder belongs to another launcher and has no vanilla
             // version beside it, so Mojang's profile of the version it
@@ -1499,6 +1482,18 @@ async fn resolve_metadata_at_roots(
             .await?;
             chain.push(crate::merged_profile::with_official(profile, &official));
             minecraft = Some(base);
+            break;
+        } else if trusted_owned {
+            // Voxelight wrote this profile itself (its hash is recorded), so a
+            // named instance profile is trusted without a Mojang manifest entry.
+            let metadata = local.ok_or("实例版本配置缺失")?;
+            if metadata["id"].as_str() != Some(current.as_str())
+                || (metadata.get("mainClass").is_some() && !valid_main_class(&metadata))
+            {
+                return Err("实例版本配置无效".into());
+            }
+            minecraft = crate::merged_profile::minecraft_version(&metadata);
+            chain.push(crate::merged_profile::with_newest_libraries(metadata));
             break;
         } else {
             // A mod loader's JSON is custom metadata; only this terminal parent is
@@ -2653,6 +2648,8 @@ async fn official_metadata_at_paths_with_prefetched(
     let verified_cache_path = verified_profile_path(&state.data_dir, id)?;
     let local_bytes = read_version_profile(&local_path).await?;
     let installed_bytes = match installed_path.as_ref() {
+        // A vanilla sibling is optional for a complete version.
+        Some(path) if needed_by.is_some() => read_version_profile(path).await.ok().flatten(),
         Some(path) => read_version_profile(path).await?,
         None => None,
     };
@@ -2678,7 +2675,7 @@ async fn official_metadata_at_paths_with_prefetched(
     for bytes in local_bytes.iter().chain(installed_bytes.iter()) {
         if let Some(metadata) = verify_bytes_against_manifests(bytes, id, &cached_manifests) {
             if needed_by.is_some() {
-                keep_for_later_starts(state, id, &local_path, bytes).await;
+                keep_for_later_starts(state, id, bytes).await;
             }
             return Ok(metadata);
         }
@@ -2767,7 +2764,7 @@ async fn official_metadata_at_paths_with_prefetched(
         for bytes in local_bytes.iter().chain(installed_bytes.iter()) {
             if let Ok(metadata) = parse_official_metadata(bytes, id, &expected) {
                 if needed_by.is_some() {
-                    keep_for_later_starts(state, id, &local_path, bytes).await;
+                    keep_for_later_starts(state, id, bytes).await;
                 }
                 return Ok(metadata);
             }
@@ -2909,9 +2906,8 @@ enum PublishOutcome {
 /// A complete version can find its official profile in a vanilla version beside
 /// it. That folder may be deleted later, so the verified bytes are kept. The
 /// start goes on without them; the next one then asks Mojang again.
-async fn keep_for_later_starts(state: &LauncherState, id: &str, path: &Path, verified: &[u8]) {
-    let manifests = profile_ownership_manifests(state).await;
-    if let Err(error) = publish_official_profile(id, path, verified, &manifests).await {
+async fn keep_for_later_starts(state: &LauncherState, id: &str, verified: &[u8]) {
+    if let Err(error) = cache_verified_profile(state, id, verified).await {
         eprintln!("[voxelight/minecraft] cannot keep the verified profile of {id}: {error}");
     }
 }
@@ -6343,6 +6339,71 @@ mod tests {
     }
 
     #[test]
+    fn a_copied_complete_profile_uses_its_sources_verified_client() {
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let holder = crate::instances::StagingDirectory::create(source_test_directory("copied-base")).unwrap();
+            let state = Arc::new(source_test_state(holder.path()));
+            let root = holder.path().join("game");
+            let official = serde_json::to_vec(&json!({
+                "id": "1.20.4", "mainClass": "net.minecraft.client.main.Main", "libraries": [],
+                "downloads": { "client": { "url": "https://piston-data.mojang.com/client.jar",
+                    "sha1": format!("{:x}", Sha1::digest(b"official")) } }
+            })).unwrap();
+            fs::create_dir_all(root.join("versions/1.20.4")).unwrap();
+            fs::write(root.join("versions/1.20.4/1.20.4.json"), &official).unwrap();
+            cache_manifest(&state, &manifest_fixture(vec![json!({
+                "id": "1.20.4", "url": "https://piston-meta.mojang.com/v1/packages/1.20.4.json",
+                "sha1": format!("{:x}", Sha1::digest(&official))
+            })]), false).await;
+            let folder = root.join("versions/Custom");
+            fs::create_dir_all(&folder).unwrap();
+            fs::write(folder.join("Custom.jar"), b"official").unwrap();
+            fs::write(folder.join("Custom.json"), json!({
+                "id": "Custom", "clientVersion": "1.20.4", "mainClass": "loader.Main",
+                "libraries": [{ "name": "net.fabricmc:fabric-loader:0.15.11" }],
+                "arguments": { "game": ["--username", "${auth_player_name}"] },
+                "downloads": { "client": { "url": "https://example.invalid/stale.jar", "sha1": "0".repeat(40) } }
+            }).to_string()).unwrap();
+            crate::instances::sync_version_instances(&state).unwrap();
+            let source = state.snapshot().unwrap().instances.into_iter().find(|i| i.version_id == "Custom").unwrap();
+            crate::commands::copy_instance_inner(&state, &source.id, Some("Second")).await.unwrap();
+            let offline = |url: &str| panic!("unexpected request for {url}");
+            let original = resolve_metadata_resolved(&state, "Custom", &root, "official", &offline).await.unwrap();
+            let copy = resolve_metadata_resolved(&state, "Second", &root, "official", &offline).await.unwrap();
+            assert_eq!(original["downloads"]["client"]["sha1"], format!("{:x}", Sha1::digest(b"official")));
+            assert_eq!(copy["downloads"], original["downloads"]);
+            assert_eq!(copy["_launcherBaseId"], "1.20.4");
+        });
+    }
+
+    #[test]
+    fn a_copy_whose_minecraft_version_nobody_names_starts_as_it_was_written() {
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let holder = crate::instances::StagingDirectory::create(source_test_directory("unnamed-copy")).unwrap();
+            let state = Arc::new(source_test_state(holder.path()));
+            let root = holder.path().join("game");
+            cache_manifest(&state, &manifest_fixture(vec![json!({
+                "id": "1.20.4", "url": "https://piston-meta.mojang.com/v1/packages/1.20.4.json", "sha1": "0".repeat(40)
+            })]), false).await;
+            let folder = root.join("versions/Old");
+            fs::create_dir_all(&folder).unwrap();
+            fs::write(folder.join("Old.jar"), b"client").unwrap();
+            fs::write(folder.join("Old.json"), json!({
+                "id": "Old", "mainClass": "net.minecraft.launchwrapper.Launch", "libraries": [],
+                "minecraftArguments": "--username ${auth_player_name}",
+                "downloads": { "client": { "url": "https://piston-data.mojang.com/client.jar",
+                    "sha1": format!("{:x}", Sha1::digest(b"client")) } }
+            }).to_string()).unwrap();
+            crate::instances::sync_version_instances(&state).unwrap();
+            let source = state.snapshot().unwrap().instances.into_iter().find(|i| i.version_id == "Old").unwrap();
+            crate::commands::copy_instance_inner(&state, &source.id, Some("Second")).await.unwrap();
+            let offline = |url: &str| panic!("unexpected request for {url}");
+            let copy = resolve_metadata_resolved(&state, "Second", &root, "official", &offline).await.unwrap();
+            assert_eq!(copy["downloads"]["client"]["sha1"], format!("{:x}", Sha1::digest(b"client")));
+        });
+    }
+
+    #[test]
     fn a_merged_copy_that_names_no_client_download_uses_the_official_one() {
         tokio::runtime::Runtime::new().unwrap().block_on(async {
             let fixture = merged_fixture("merged-copy", |profile| {
@@ -6370,6 +6431,61 @@ mod tests {
             fixture.server = TestServer::new(&[]);
             fixture.prepare().await.unwrap();
             fixture.finish();
+        });
+    }
+
+    const OFFLINE_BASE: &[u8] = br#"{"id":"1.20.4","mainClass":"net.minecraft.client.main.Main","libraries":[]}"#;
+
+    async fn offline_merged_base(state: &LauncherState, root: &Path) -> Value {
+        let manifest = manifest_fixture(vec![json!({
+            "id": "1.20.4",
+            "url": "https://piston-meta.mojang.com/v1/packages/1.20.4.json",
+            "sha1": format!("{:x}", Sha1::digest(OFFLINE_BASE)),
+        })]);
+        cache_manifest(state, &manifest, false).await;
+        official_metadata_at_paths_with_prefetched(
+            state, "1.20.4", &state.data_dir.join("verified-profiles"), Some(root),
+            "official", &|url| panic!("unexpected request for {url}"), None, Some(MERGED_ID),
+        ).await.unwrap()
+    }
+
+    #[test]
+    fn a_verified_sibling_refreshes_an_obsolete_merged_base_cache() {
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let directory = source_test_directory("merged-stale-cache");
+            let state = source_test_state(&directory.join("data"));
+            let root = directory.join("game");
+            let sibling = root.join("versions/1.20.4/1.20.4.json");
+            fs::create_dir_all(sibling.parent().unwrap()).unwrap();
+            fs::write(&sibling, OFFLINE_BASE).unwrap();
+            let cache = verified_profile_path(&state.data_dir, "1.20.4").unwrap();
+            fs::create_dir_all(cache.parent().unwrap()).unwrap();
+            fs::write(&cache, br#"{"id":"1.20.4","mainClass":"net.minecraft.client.main.Main","type":"release"}"#).unwrap();
+
+            offline_merged_base(&state, &root).await;
+            assert_eq!(fs::read(&cache).unwrap(), OFFLINE_BASE);
+            fs::remove_file(sibling).unwrap();
+            assert_eq!(offline_merged_base(&state, &root).await["id"], "1.20.4");
+            drop(state);
+            fs::remove_dir_all(directory).unwrap();
+        });
+    }
+
+    #[test]
+    fn a_cached_merged_base_survives_an_oversized_sibling() {
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let directory = source_test_directory("merged-oversized-sibling");
+            let state = source_test_state(&directory.join("data"));
+            let root = directory.join("game");
+            cache_verified_profile(&state, "1.20.4", OFFLINE_BASE).await.unwrap();
+            let sibling = root.join("versions/1.20.4/1.20.4.json");
+            fs::create_dir_all(sibling.parent().unwrap()).unwrap();
+            fs::File::create(&sibling).unwrap().set_len(VERSION_PROFILE_BYTES + 1).unwrap();
+
+            assert_eq!(offline_merged_base(&state, &root).await["id"], "1.20.4");
+            assert_eq!(fs::metadata(sibling).unwrap().len(), VERSION_PROFILE_BYTES + 1);
+            drop(state);
+            fs::remove_dir_all(directory).unwrap();
         });
     }
 

@@ -525,12 +525,13 @@ impl Prepared {
 /// planned from a baseline the instance no longer follows could not be right.
 fn require_dependencies_match(state: &LauncherState, instance: &Instance, recorded: &BTreeMap<String, String>) -> Result<(), String> {
     let (minecraft, loader) = dependencies(recorded)?;
-    let root = crate::processes::configured_game_root(Path::new(&state.snapshot()?.config.game_directory))?;
-    let (installed, _) = crate::resources::minecraft_context(&root, &instance.version_id).map_err(|_| DEPENDENCY_DRIFT.to_string())?;
+    let root = crate::minecraft::metadata_root(&state.snapshot()?, Some(instance))?;
+    let (installed, installed_loader, build) = crate::resources::installed_version(&root, &instance.version_id)
+        .map_err(|_| DEPENDENCY_DRIFT.to_string())?;
     let loader_matches = match &loader {
-        None => instance.loader.is_empty() || instance.loader == "vanilla",
-        Some((kind, version)) => instance.loader == *kind && (instance.loader_version == *version
-            || (kind == "forge" && crate::loaders::is_forge_build(&instance.loader_version, version))),
+        None => installed_loader == "vanilla",
+        Some((kind, version)) => installed_loader == *kind && (build == *version
+            || (kind == "forge" && crate::loaders::is_forge_build(&build, version))),
     };
     if installed != minecraft || !loader_matches {
         return Err(DEPENDENCY_DRIFT.into());

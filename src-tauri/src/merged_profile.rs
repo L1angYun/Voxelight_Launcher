@@ -27,6 +27,12 @@ fn has_vanilla_arguments(profile: &Value) -> bool {
 /// would make merge_metadata concatenate the complete argument list onto
 /// itself.
 pub(crate) fn is_complete(profile: &Value) -> bool {
+    // Some legacy children repeat all game arguments but still need the parent's client and libraries.
+    if profile["jar"].as_str().is_some_and(|jar| !jar.is_empty() && jar != profile["id"])
+        && profile["downloads"]["client"].is_null() && profile["assetIndex"].is_null()
+    {
+        return false;
+    }
     profile["mainClass"].as_str().is_some_and(|value| !value.trim().is_empty())
         && profile.get("inheritsFrom").is_none()
         && profile.get("libraries").and_then(Value::as_array).is_some()
@@ -81,9 +87,25 @@ fn join_argument_formats(profile: &mut Value) {
     let Some(added) = profile["arguments"]["game"].as_array().filter(|_| !has_vanilla_arguments(&modern)) else {
         return;
     };
-    let Some(Ok(mut arguments)) = profile["minecraftArguments"].as_str().map(shell_words::split) else { return };
-    arguments.extend(added.iter().filter_map(Value::as_str).map(str::to_owned));
-    profile["arguments"]["game"] = json!(arguments);
+    let Some(Ok(legacy)) = profile["minecraftArguments"].as_str().map(shell_words::split) else { return };
+    let mut arguments: Vec<_> = legacy.into_iter().map(Value::String).collect();
+    arguments.extend_from_slice(added);
+    profile["arguments"]["game"] = Value::Array(arguments);
+    // Without a JVM array the launcher already supplies both defaults.
+    if let Some(jvm) = profile["arguments"].get_mut("jvm").and_then(Value::as_array_mut) {
+        let mut options = jvm.iter().filter(|arg| rules_allow(arg.get("rules"))).flat_map(|arg| {
+            let value = arg.get("value").unwrap_or(arg);
+            value.as_str().into_iter().chain(value.as_array().into_iter().flatten().filter_map(Value::as_str))
+        });
+        let mut defaults = Vec::new();
+        if !options.clone().any(|arg| arg.starts_with("-Djava.library.path=")) {
+            defaults.push(json!("-Djava.library.path=${natives_directory}"));
+        }
+        if !options.any(|arg| matches!(arg, "-cp" | "-classpath" | "--class-path") || arg.starts_with("--class-path=")) {
+            defaults.extend([json!("-cp"), json!("${classpath}")]);
+        }
+        jvm.splice(..0, defaults);
+    }
     if let Some(object) = profile.as_object_mut() {
         object.remove("minecraftArguments");
         object.remove("_launcherLegacyGameArguments");
@@ -164,11 +186,12 @@ pub(crate) fn client_version(profile: &Value, client: &Path) -> Option<String> {
 }
 
 /// The Minecraft version in the complete version folder `id`, also when only
-/// its JAR names it. A folder that is called like a release is that release,
-/// and its JAR is not opened for the same answer.
+/// its JAR names it. Skip the JAR for ordinary numbered vanilla releases.
 pub(crate) fn contained_version(profile: &Value, root: &Path, id: &str) -> Option<String> {
     minecraft_version(profile).or_else(|| {
-        if id.bytes().all(|byte| byte.is_ascii_digit() || byte == b'.') {
+        if id.contains('.') && id.bytes().all(|byte| byte.is_ascii_digit() || byte == b'.')
+            && crate::minecraft::supported_main_class(profile)
+        {
             return None;
         }
         client_version(profile, &safe_join(root, &format!("versions/{id}/{id}.jar")).ok()?)
@@ -197,6 +220,24 @@ pub(crate) fn with_official(mut profile: Value, official: &Value) -> Value {
     if let Some(java) = official.get("javaVersion") {
         if required_java_major(&profile) <= required_java_major(official) {
             profile["javaVersion"] = java.clone();
+        }
+    }
+    // Old Forge lists the native classifier without its download. Keep the profile's rules and exclusions.
+    if let (Some(libraries), Some(vanilla)) = (profile["libraries"].as_array_mut(), official["libraries"].as_array()) {
+        for library in libraries {
+            let Some(native) = library["natives"]["windows"].as_str() else { continue };
+            let key = native.replace("${arch}", "64");
+            if !library["downloads"]["classifiers"][&key].is_null() { continue }
+            let Some(name) = library["name"].as_str() else { continue };
+            let Some(source) = vanilla.iter().find(|entry| {
+                entry["name"] == name && rules_allow(entry.get("rules")) && entry["downloads"]["classifiers"][&key].is_object()
+            }) else { continue };
+            let classifiers = &library["downloads"]["classifiers"];
+            if (library["downloads"].is_null() || library["downloads"].is_object())
+                && (classifiers.is_null() || classifiers.is_object())
+            {
+                library["downloads"]["classifiers"][&key] = source["downloads"]["classifiers"][&key].clone();
+            }
         }
     }
     with_newest_libraries(profile)
@@ -256,8 +297,21 @@ mod tests {
         assert!(!is_complete(&profile), "the vanilla arguments are missing");
         assert_eq!(parent(&profile, "My Forge"), Some("1.19.2"));
         profile["arguments"]["game"].as_array_mut().unwrap().extend([json!("--username"), json!("${auth_player_name}")]);
+        profile["assetIndex"] = json!({ "id": "1.19" });
         assert!(is_complete(&profile));
         assert_eq!(parent(&profile, "My Forge"), None, "a complete profile was copied from that file");
+    }
+
+    #[test]
+    fn legacy_forge_arguments_do_not_replace_the_jar_parent() {
+        let profile = normalized(json!({
+            "id": "Forge", "jar": "1.8.9", "mainClass": "net.minecraft.launchwrapper.Launch",
+            "minecraftArguments": format!("{LEGACY} --tweakClass net.minecraftforge.fml.common.launcher.FMLTweaker"),
+            "libraries": [{ "name": "net.minecraftforge:forge:1.8.9-11.15.1.2318-1.8.9" }]
+        }));
+        assert_eq!(parent(&profile, "Forge"), Some("1.8.9"));
+        assert!(!is_complete(&profile));
+        assert_eq!(minecraft_version(&profile), None);
     }
 
     #[test]
@@ -296,6 +350,7 @@ mod tests {
         });
         let merged = normalized(profile.clone());
         assert_eq!(merged["arguments"]["game"], legacy_then_tweaker);
+        assert!(merged["arguments"].get("jvm").is_none());
         assert_eq!(normalized(merged.clone()), merged);
         // A modern list that is complete itself stays, and so does a child.
         profile["arguments"]["game"] = json!(["--username", "${auth_player_name}"]);
@@ -303,6 +358,71 @@ mod tests {
         let child = json!({ "id": "Lite", "inheritsFrom": "1.12.2", "minecraftArguments": LEGACY,
             "arguments": { "game": ["--tweakClass", "liteloader.Tweaker"] } });
         assert_eq!(normalized(child.clone()), child);
+    }
+
+    #[test]
+    fn legacy_arguments_keep_conditional_game_options() {
+        let tweak = json!({
+            "rules": [{ "action": "allow", "os": { "name": "windows" } }],
+            "value": ["--tweakClass", "liteloader.Tweaker"]
+        });
+        let profile = normalized(json!({
+            "id": "Lite", "mainClass": "net.minecraft.launchwrapper.Launch", "libraries": [],
+            "minecraftArguments": LEGACY, "arguments": { "game": [tweak, "--extra"] }
+        }));
+        assert_eq!(profile["arguments"]["game"], json!([
+            "--username", "${auth_player_name}", "--gameDir", "${game_directory}", tweak, "--extra"
+        ]));
+    }
+
+    #[test]
+    fn mixed_arguments_keep_only_missing_implicit_jvm_options() {
+        let natives = "-Djava.library.path=${natives_directory}";
+        let windows = json!({
+            "rules": [{ "action": "allow", "os": { "name": "windows" } }],
+            "value": ["-classpath", "custom.jar"]
+        });
+        let linux = json!({
+            "rules": [{ "action": "allow", "os": { "name": "linux" } }],
+            "value": "-Djava.library.path=/custom"
+        });
+        for (added, expected) in [
+            (json!([]), json!([natives, "-cp", "${classpath}"])),
+            (json!(["-Dextra=true"]), json!([natives, "-cp", "${classpath}", "-Dextra=true"])),
+            (json!(["-Djava.library.path=bin"]), json!(["-cp", "${classpath}", "-Djava.library.path=bin"])),
+            (json!([windows, linux]), json!([natives, windows, linux])),
+            (json!([natives, "-cp", "${classpath}"]), json!([natives, "-cp", "${classpath}"])),
+        ] {
+            let profile = normalized(json!({
+                "id": "Lite", "mainClass": "net.minecraft.launchwrapper.Launch", "libraries": [],
+                "minecraftArguments": LEGACY, "arguments": { "game": ["--extra"], "jvm": added }
+            }));
+            assert_eq!(profile["arguments"]["jvm"], expected, "{added}");
+            assert_eq!(normalized(profile.clone()), profile);
+        }
+    }
+
+    #[test]
+    fn legacy_natives_use_the_matching_official_classifier() {
+        let name = "org.lwjgl.lwjgl:lwjgl-platform:2.9.1";
+        let rules = json!([{ "action": "allow", "os": { "name": "windows" } }]);
+        let extract = json!({ "exclude": ["META-INF/"] });
+        let profile = json!({ "libraries": [
+            { "name": name, "natives": { "windows": "natives-windows" }, "rules": rules, "extract": extract,
+              "downloads": { "classifiers": { "natives-linux": { "path": "linux.jar" } } } }
+        ] });
+        let classifier = json!({ "path": "lwjgl-platform-2.9.1-natives-windows.jar", "url": "",
+            "sha1": "0123456789abcdef0123456789abcdef01234567" });
+        let official = json!({ "libraries": [
+            { "name": "org.lwjgl.lwjgl:lwjgl-platform:2.8.0", "downloads": { "classifiers": { "natives-windows": {} } } },
+            { "name": name, "downloads": { "classifiers": { "natives-windows": classifier } } }
+        ] });
+        let merged = with_official(profile, &official);
+        let library = &merged["libraries"][0];
+        assert_eq!(crate::minecraft::native_classifier(library).unwrap(), Some(&classifier));
+        assert_eq!(library["downloads"]["classifiers"]["natives-linux"]["path"], "linux.jar");
+        assert_eq!(library["rules"], rules);
+        assert_eq!(library["extract"], extract);
     }
 
     #[test]
@@ -375,6 +495,7 @@ mod tests {
     fn a_profile_that_inherits_or_is_incomplete_names_no_version() {
         let complete = json!({
             "id": "Pack", "clientVersion": "1.20.4", "jar": "Other",
+            "downloads": { "client": { "url": "client.jar" } },
             "mainClass": "net.fabricmc.loader.impl.launch.knot.KnotClient",
             "libraries": [], "arguments": { "game": ["--username"] }
         });
@@ -390,6 +511,30 @@ mod tests {
         incomplete.as_object_mut().unwrap().remove("arguments");
         assert_eq!(minecraft_version(&incomplete), None);
         assert_eq!(parent(&incomplete, "Pack"), Some("Other"));
+    }
+
+    #[test]
+    fn a_numeric_loader_folder_can_take_its_version_from_the_client() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("target/core-tests")
+            .join(format!("numeric-version-{}", uuid::Uuid::new_v4()));
+        let folder = root.join("versions/42");
+        std::fs::create_dir_all(&folder).unwrap();
+        let mut jar = zip::ZipWriter::new(std::fs::File::create(folder.join("42.jar")).unwrap());
+        jar.start_file("version.json", zip::write::SimpleFileOptions::default()).unwrap();
+        std::io::Write::write_all(&mut jar, br#"{"id":"1.20.4"}"#).unwrap();
+        jar.finish().unwrap();
+        let mut profile = json!({
+            "id": "42", "mainClass": "net.fabricmc.loader.impl.launch.knot.KnotClient",
+            "libraries": [{ "name": "net.fabricmc:fabric-loader:0.15.11" }], "arguments": { "game": ["--username"] }
+        });
+        let version = contained_version(&profile, &root, "42");
+        profile["mainClass"] = json!("net.minecraft.client.main.Main");
+        profile["libraries"] = json!([]);
+        let vanilla = contained_version(&profile, &root, "42");
+        std::fs::remove_dir_all(root).unwrap();
+        assert_eq!(version.as_deref(), Some("1.20.4"));
+        assert_eq!(vanilla.as_deref(), Some("1.20.4"));
     }
 
     #[test]

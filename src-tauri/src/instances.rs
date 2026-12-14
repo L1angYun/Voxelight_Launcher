@@ -1142,9 +1142,17 @@ fn convert_managed_instance_using(
     // 1. Back up first. A failed backup stops the conversion before any move.
     let backup = write_backup(state, &current, false, &|_| None)?;
     let loader = if current.loader.is_empty() { "vanilla" } else { &current.loader };
-    let profile = crate::commands::instance_profile_value(
-        &root, &name, &game_version, &current.version_id, loader,
-    )?;
+    // Keep every parent of a custom base without adding a level to the chain.
+    let profile = if crate::resources::version_context(&root, &current.version_id)
+        .is_ok_and(|(folder, _)| folder != game_version && folder != current.version_id)
+    {
+        let id = &current.version_id;
+        let path = safe_join(&root, &format!("versions/{id}/{id}.json"))?;
+        let child = crate::minecraft::parse_json(&crate::minecraft::read_local_profile(&path, id)?)?;
+        Value::Object(crate::commands::copy_profile_metadata(&child, &name, None, id))
+    } else {
+        crate::commands::instance_profile_value(&root, &name, &game_version, &current.version_id, loader)?
+    };
     let bytes = serde_json::to_vec_pretty(&profile).map_err(|error| error.to_string())?;
     let journal = ConversionJournal {
         instance_id: current.id.clone(),
@@ -1714,12 +1722,14 @@ fn scan_folders_once(
                     record.game_folder = scan.configured.clone();
                     changed = true;
                 }
-                if record.loader.is_empty() {
+                if record.loader.is_empty() || record.loader == "vanilla" {
                     let (loader, loader_version) = crate::resources::loader_context(root, &name);
-                    record.loader = loader;
-                    record.loader_version = loader_version;
-                    changed = true;
-                } else if record.loader_version.is_empty() && record.loader != "vanilla" {
+                    if loader != record.loader {
+                        record.loader = loader;
+                        record.loader_version = loader_version;
+                        changed = true;
+                    }
+                } else if record.loader_version.is_empty() {
                     let (loader, loader_version) = crate::resources::loader_context(root, &name);
                     if loader == record.loader && !loader_version.is_empty() {
                         record.loader_version = loader_version;
@@ -2443,7 +2453,8 @@ pub(crate) fn resolve_instance_game_version(
 }
 
 /// The loader metadata write. Only record_loader_change calls it, after the
-/// loader is installed and its pre-switch backup (if any) is on disk.
+/// loader is installed and its pre-switch backup (if any) is on disk. Return
+/// whether the installed version or the child's own profile changed.
 fn apply_instance_loader_update(
     state: &LauncherState,
     instance_id: &str,
@@ -2451,14 +2462,23 @@ fn apply_instance_loader_update(
     new_loader: &str,
     new_loader_version: &str,
     parents: &crate::commands::LoaderParents,
-) -> Result<Instance, String> {
+) -> Result<(Instance, bool), String> {
     validate_id(new_version_id)?;
     let normalized_loader = normalize_target_loader(new_loader)?;
     if normalized_loader != "vanilla" {
         validate_id(new_loader_version)?;
     }
     let current = instance(&state.snapshot()?, instance_id)?;
-    let derived_from = parents.after_switch(&current, new_version_id);
+    let keep_child = current.is_version_folder() && normalized_loader != "vanilla"
+        && inherited_loader(&current).is_some_and(|(kind, build)| kind == normalized_loader && build == new_loader_version);
+    if keep_child && current.loader == normalized_loader && current.loader_version == new_loader_version {
+        return Ok((current, false));
+    }
+    let derived_from = if keep_child {
+        current.derived_from.clone()
+    } else {
+        parents.after_switch(&current, new_version_id)
+    };
     let effective_version_id = if current.is_version_folder() {
         current.version_id.as_str()
     } else {
@@ -2491,9 +2511,15 @@ fn apply_instance_loader_update(
                 release_loader_parent(data, &parent, &game_folder);
             }
         }
-        Ok(data.instances[index].clone())
+        let updated = data.instances[index].clone();
+        let changed = if current.is_version_folder() {
+            profile.is_some()
+        } else {
+            installed_loader(&updated) != installed_loader(&current)
+        };
+        Ok((updated, changed))
     });
-    if current.is_version_folder() {
+    if current.is_version_folder() && !keep_child {
         crate::commands::rewrite_version_folder_profile_with(
             state, &current, new_version_id, &normalized_loader,
             |path, bytes| commit(Some((path, bytes))),
@@ -2531,6 +2557,24 @@ fn set_loader_parent_hidden(data: &mut Persisted, parent: &str, game_folder: &st
     }
 }
 
+// Only a loader supplied by a parent can be repaired without replacing the child.
+fn inherited_loader(current: &Instance) -> Option<(String, String)> {
+    let root = crate::processes::configured_game_root(Path::new(&current.game_folder)).ok()?;
+    let id = &current.version_id;
+    let path = safe_join(&root, &format!("versions/{id}/{id}.json")).ok()?;
+    let bytes = crate::minecraft::read_local_profile(&path, id).ok()?;
+    let profile = crate::merged_profile::normalized(crate::minecraft::parse_json(&bytes).ok()?);
+    let parent = crate::merged_profile::parent(&profile, id)?;
+    let (game, loader, build) = crate::resources::installed_version(&root, parent).ok()?;
+    if let Some((kind, version)) = crate::resources::profile_loader(&profile) {
+        let version = version.strip_prefix(&format!("{game}-")).unwrap_or(&version);
+        if kind != loader || (!version.is_empty() && version != build) {
+            return None;
+        }
+    }
+    Some((loader, build))
+}
+
 /// Files are kept during a loader switch, but worlds opened with a different
 /// loader can permanently lose modded blocks, items, entities and inventories.
 /// Reinstalling the loader and version the instance already uses changes
@@ -2542,19 +2586,19 @@ fn loader_switch_needs_backup(
     target_loader: &str,
     target_version: &str,
 ) -> bool {
-    let current_loader = match current.loader.trim().to_ascii_lowercase() {
-        loader if loader.is_empty() => "vanilla".to_owned(),
-        loader => loader,
-    };
+    let (_, current_loader, current_version) = installed_loader(current);
     let target_loader = target_loader.trim().to_ascii_lowercase();
-    if current_loader != target_loader {
-        return true;
-    }
     if target_loader == "vanilla" {
-        return false;
+        return current_loader != target_loader;
     }
     let target_version = target_version.trim();
-    target_version.is_empty() || target_version == "latest" || target_version != current.loader_version
+    if target_version.is_empty() || target_version == "latest" {
+        return true;
+    }
+    if current.is_version_folder() {
+        return !inherited_loader(current).is_some_and(|(loader, build)| loader == target_loader && build == target_version);
+    }
+    current_loader != target_loader || target_version != current_version
 }
 
 /// A cancelled backup is the user's Cancel, not a backup failure; every other
@@ -2615,7 +2659,7 @@ async fn record_loader_change(
             parents,
         )
     });
-    let changed = matches!(&result, Ok(updated) if installed_loader(updated) != installed_loader(current));
+    let changed = matches!(&result, Ok((_, true)));
     let mut backup_id = None;
     if let Some(backup) = backup {
         if let Err(error) = &result {
@@ -2637,7 +2681,7 @@ async fn record_loader_change(
         .await;
     }
     Ok(InstanceLoaderChange {
-        instance: result?,
+        instance: result?.0,
         backup_id,
     })
 }
@@ -2691,13 +2735,14 @@ pub(crate) fn plan_loader_switch(
     let current = instance(&state.snapshot()?, instance_id)?;
     crate::commands::require_isolated_instance(&current)?;
     crate::resources::require_target_stopped(state, &current.version_id, Some(instance_id))?;
-    crate::minecraft::require_install_root_stopped(state, &state.snapshot()?.config)?;
+    let root = crate::minecraft::require_install_root_stopped(state, &state.snapshot()?.config)?;
     let game_version = resolve_instance_game_version(state, &current)?;
     let requested_version = loader_version.unwrap_or_default().trim().to_owned();
     crate::loaders::refuse_unsupported_build(&target_loader, &game_version, &requested_version)?;
     crate::commands::require_switchable_instance(state, &current, &game_version)?;
     if target_loader != "vanilla" && !requested_version.is_empty() && requested_version != "latest" {
         validate_id(&requested_version)?;
+        crate::loaders::check_loader_destination(&root, &target_loader, &game_version, &requested_version)?;
     }
     Ok(LoaderSwitchPlan {
         current,
@@ -6778,7 +6823,7 @@ mod backup_recovery_tests {
 
         assert_eq!(resolve_instance_game_version(&state, &registered).unwrap(), "1.21.1");
 
-        let switched = apply_instance_loader_update(
+        let (switched, _) = apply_instance_loader_update(
             &state,
             &registered.id,
             "1.21.1-forge-52.0.10",
@@ -6795,7 +6840,7 @@ mod backup_recovery_tests {
         assert_eq!(switched.game_directory, registered.game_directory);
         assert!(inst_dir.join("saves/world/level.dat").is_file());
 
-        let vanilla = apply_instance_loader_update(&state, &registered.id, "1.21.1", "vanilla", "", &crate::commands::LoaderParents::default()).unwrap();
+        let (vanilla, _) = apply_instance_loader_update(&state, &registered.id, "1.21.1", "vanilla", "", &crate::commands::LoaderParents::default()).unwrap();
         assert_eq!(vanilla.version_id, "1.21.1");
         assert_eq!(vanilla.loader, "vanilla");
         assert_eq!(vanilla.loader_version, "");
@@ -7086,7 +7131,7 @@ mod backup_recovery_tests {
 
         // An instance's own profile still switches.
         assert!(plan_loader_switch(&state, &id_of("Lonely"), "forge", None).is_ok());
-        let switched = apply_instance_loader_update(
+        let (switched, _) = apply_instance_loader_update(
             &state,
             &id_of("Lonely"),
             "fabric-loader-0.16.9-1.21.1",
@@ -7740,6 +7785,75 @@ mod backup_recovery_tests {
     }
 
     #[test]
+    fn reinstalling_an_inherited_loader_keeps_the_child_profile() {
+        let runtime = runtime();
+        for (parent, loader, build, requested, recorded) in [
+            ("1.20.4-OptiFine_HD_U_I7", "optifine", "HD_U_I7", "HD_U_I7", "HD_U_I7"),
+            ("fabric-loader-0.15.11-1.20.4", "fabric", "0.15.11", "0.15.11", "0.15.11"),
+            ("fabric-loader-0.15.11-1.20.4", "fabric", "0.15.11", "latest", "0.15.11"),
+            ("fabric-loader-0.15.11-1.20.4", "fabric", "0.15.11", "latest", ""),
+        ] {
+            let (_holder, root, _, state) = conversion_fixture("managed", "1.20.4");
+            let state = Arc::new(state);
+            let folder = root.join("versions/Custom");
+            let path = folder.join("Custom.json");
+            fs::create_dir_all(&folder).unwrap();
+            fs::create_dir_all(root.join("versions").join(parent)).unwrap();
+            fs::write(root.join(format!("versions/{parent}/{parent}.json")), json!({
+                "id": parent, "inheritsFrom": "1.20.4", "mainClass": "loader.Main", "libraries": [],
+                "launcherMetadata": { "loader": loader, "loaderVersion": build }
+            }).to_string()).unwrap();
+            let original = json!({
+                "id": "Custom", "inheritsFrom": parent, "arguments": { "jvm": ["-Dcustom=true"] }
+            }).to_string();
+            fs::write(&path, &original).unwrap();
+            let child = register(&state, build_version_instance(
+                "Custom", "Custom", &folder, &root.to_string_lossy(), loader, recorded,
+            ).unwrap()).unwrap();
+            let change = runtime.block_on(run_loader_switch(
+                &state, &child, LoaderSwitchBackup::Required, loader, requested, async {
+                    if requested == build {
+                        assert!(backup_files(&state, &child.id).is_empty());
+                    }
+                    Ok((parent.into(), loader.into(), build.into()))
+                },
+            )).unwrap();
+            assert_eq!(fs::read_to_string(&path).unwrap(), original, "{loader} {requested}");
+            assert_eq!(change.instance.loader_version, build);
+            assert!(change.backup_id.is_none());
+            assert!(backup_files(&state, &child.id).is_empty());
+        }
+    }
+
+    #[test]
+    fn a_stale_loader_registration_cannot_discard_a_changed_child_backup() {
+        let (_holder, root, _, state) = conversion_fixture("managed", "1.21.1");
+        let state = Arc::new(state);
+        let folder = root.join("versions/Custom");
+        let path = folder.join("Custom.json");
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(&path, br#"{"id":"Custom","inheritsFrom":"1.21.1","custom":true}"#).unwrap();
+        let child = register(&state, build_version_instance(
+            "Custom", "Custom", &folder, &root.to_string_lossy(), "fabric", "0.16.9",
+        ).unwrap()).unwrap();
+        let change = runtime().block_on(run_loader_switch(
+            &state, &child, LoaderSwitchBackup::Required, "fabric", "0.16.9", async {
+                let id = "fabric-loader-0.16.9-1.21.1";
+                fs::create_dir_all(root.join("versions").join(id)).unwrap();
+                fs::write(root.join(format!("versions/{id}/{id}.json")), json!({
+                    "id": id, "inheritsFrom": "1.21.1", "mainClass": "loader.Main",
+                    "libraries": [{ "name": "net.fabricmc:fabric-loader:0.16.9" }]
+                }).to_string()).unwrap();
+                fabric_install()
+            },
+        )).unwrap();
+        let updated: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+        assert_eq!(updated["mainClass"], "loader.Main");
+        let backup = change.backup_id.expect("replacing the child keeps its backup");
+        assert_eq!(backup_files(&state, &child.id), [format!("{backup}.zip")]);
+    }
+
+    #[test]
     fn u7_reinstalling_the_same_loader_and_version_needs_no_backup() {
         let with = |loader: &str, version: &str| Instance {
             loader: loader.into(),
@@ -8233,6 +8347,7 @@ mod backup_recovery_tests {
         };
         write("Complete", json!({
             "id": "Complete", "jar": "1.21.1", "clientVersion": "1.21.1", "mainClass": "loader.Main", "libraries": [],
+            "assetIndex": { "id": "17" },
             "arguments": { "game": ["--username", "${auth_player_name}"] }
         }));
         write("Child", json!({ "id": "Child", "jar": "1.21.1" }));
@@ -8448,6 +8563,41 @@ mod backup_recovery_tests {
         assert!(target.join(format!("{name}.json")).is_file());
         assert!(source.exists());
         assert!(read_conversion_journal(&state, "foreign").unwrap().is_some());
+    }
+
+    #[test]
+    fn conversion_keeps_the_chain_to_a_complete_custom_base() {
+        let (_holder, root, _, state) = conversion_fixture("managed", "Child");
+        let write = |id: &str, profile: Value| {
+            fs::create_dir_all(root.join("versions").join(id)).unwrap();
+            fs::write(root.join(format!("versions/{id}/{id}.json")), profile.to_string()).unwrap();
+        };
+        write("CustomBase", json!({
+            "id": "CustomBase", "clientVersion": "1.20.4", "mainClass": "loader.Main",
+            "libraries": [{ "name": "net.fabricmc:fabric-loader:0.15.11" }],
+            "arguments": { "game": ["--username", "${auth_player_name}"], "jvm": ["-Dbase=true"] }
+        }));
+        // The installed chain already uses all sixteen levels.
+        let mut parent = "CustomBase".to_owned();
+        for level in 1..=13 {
+            let id = format!("Layer{level}");
+            write(&id, json!({ "id": id, "inheritsFrom": parent }));
+            parent = id;
+        }
+        write("Middle", json!({ "id": "Middle", "inheritsFrom": parent }));
+        write("Child", json!({ "id": "Child", "inheritsFrom": "Middle", "arguments": { "jvm": ["-Dchild=true"] } }));
+        assert_eq!(crate::resources::version_context(&root, "Child").unwrap().0, "CustomBase");
+        state.update(|data| {
+            data.instances[0].loader = "fabric".into();
+            data.instances[0].loader_version = "0.15.11".into();
+            Ok(())
+        }).unwrap();
+        blocking(&runtime(), move || convert_managed_instance_inner(&state, "managed", Some("Converted"))).unwrap();
+        assert!(version_dependants(&root, "Middle").unwrap().contains(&"Converted".to_owned()));
+        assert_eq!(crate::resources::version_context(&root, "Converted").unwrap().0, "CustomBase");
+        assert_eq!(crate::resources::minecraft_context(&root, "Converted").unwrap().0, "1.20.4");
+        let metadata = crate::minecraft::resolve_local_metadata(&root, "Converted").unwrap();
+        assert_eq!(metadata["arguments"]["jvm"], json!(["-Dbase=true", "-Dchild=true"]));
     }
 
     #[test]
@@ -8834,7 +8984,7 @@ mod backup_recovery_tests {
             },
             crate::storage::test_client(),
         );
-        let switched = apply_instance_loader_update(
+        let (switched, _) = apply_instance_loader_update(
             &state,
             "vx-survival",
             "fabric-loader-0.16.9-1.21.1",

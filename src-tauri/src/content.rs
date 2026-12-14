@@ -411,6 +411,16 @@ async fn preview_client_file(
     if let Some(file) = verify_client(cached).await? {
         return Ok(file);
     }
+    // A modified public JAR leaves the verified client under the same basename.
+    if let Some(name) = installed.path.file_name() {
+        let private = minecraft::Download {
+            path: installed.path.with_file_name(".voxelight-client").join(name),
+            ..installed.clone()
+        };
+        if let Some(file) = verify_client(&private).await? {
+            return Ok(file);
+        }
+    }
     fetch.await?;
     verify_client(cached)
         .await?
@@ -2698,6 +2708,42 @@ mod tests {
                 0,
                 "passive preview cannot create or replace a cancellable foreground download"
             );
+        });
+    }
+
+    #[test]
+    fn preview_uses_a_verified_private_client_when_the_public_jar_is_modified() {
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let directory = instances::StagingDirectory::create(
+                Path::new(env!("CARGO_MANIFEST_DIR")).join("target/core-tests").join(uuid::Uuid::new_v4().to_string()),
+            ).unwrap();
+            let state = LauncherState::test_fixture(
+                directory.path().to_owned(), crate::models::Persisted::default(), reqwest::Client::new(),
+            );
+            let folder = directory.path().join("game/versions/Pack");
+            fs::create_dir_all(folder.join(".voxelight-client")).unwrap();
+            let installed = minecraft::Download {
+                path: folder.join("Pack.jar"),
+                url: "https://piston-data.mojang.com/client.jar".into(),
+                sha1: format!("{:x}", sha1::Sha1::digest(b"original")),
+                size: Some(8),
+            };
+            let cached = minecraft::Download {
+                path: directory.path().join("preview-cache/clients/client.jar"),
+                ..installed.clone()
+            };
+            fs::write(&installed.path, b"modified").unwrap();
+            let private = folder.join(".voxelight-client/Pack.jar");
+            fs::write(&private, b"original").unwrap();
+            let offline = || async { Err("offline".into()) };
+            let mut file = preview_client_file(&state, &installed, &cached, offline()).await.unwrap();
+            let mut bytes = Vec::new();
+            file.read_to_end(&mut bytes).unwrap();
+            assert_eq!(bytes, b"original");
+            assert_eq!(fs::read(&installed.path).unwrap(), b"modified");
+            drop(file);
+            fs::write(private, b"tampered").unwrap();
+            assert_eq!(preview_client_file(&state, &installed, &cached, offline()).await.unwrap_err(), "offline");
         });
     }
 

@@ -1755,6 +1755,34 @@ fn h2_a_version_folder_update_rewrites_its_own_profile_and_keeps_its_id() {
 }
 
 #[test]
+fn pack_dependencies_follow_the_profile_in_the_instances_own_folder() {
+    let root = instances::StagingDirectory::create(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("target/core-tests").join(uuid::Uuid::new_v4().to_string()),
+    ).unwrap();
+    let state = super::super::tests::import_fixture(root.path());
+    let game = root.path().join("other");
+    let mut instance = Instance {
+        version_id: "Pack".into(), game_folder: game.to_string_lossy().into_owned(),
+        loader: "fabric".into(), loader_version: "0.15.11".into(), ..Default::default()
+    };
+    let recorded = BTreeMap::from([("minecraft".into(), "1.20.4".into()), ("fabric-loader".into(), "0.15.11".into())]);
+    let profile = |name: &str| json!({
+        "id": "Pack", "clientVersion": "1.20.4", "mainClass": "loader.Main",
+        "arguments": {"game": ["--username", "${auth_player_name}"]}, "libraries": [{"name": name}]
+    });
+    let matching = profile("net.fabricmc:fabric-loader:0.15.11");
+    write_test_profile(&root.path().join("game"), "Pack", matching.clone());
+    for name in ["net.minecraftforge:forge:1.20.4-49.0.1", "net.fabricmc:fabric-loader:0.16.9"] {
+        write_test_profile(&game, "Pack", profile(name));
+        assert_eq!(require_dependencies_match(&state, &instance, &recorded), Err(DEPENDENCY_DRIFT.into()), "{name}");
+    }
+    write_test_profile(&game, "Pack", matching);
+    instance.loader = "vanilla".into();
+    instance.loader_version.clear();
+    assert_eq!(require_dependencies_match(&state, &instance, &recorded), Ok(()));
+}
+
+#[test]
 fn pack_dependencies_accept_the_forge_branch_only_for_the_same_build() {
     let root = instances::StagingDirectory::create(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("target/pack-update-tests").join(uuid::Uuid::new_v4().to_string()),
@@ -1771,8 +1799,12 @@ fn pack_dependencies_accept_the_forge_branch_only_for_the_same_build() {
         ("quilt", "0.17.0-beta.4", "quilt-loader", "0.17.0", false),
         ("forge", "10.13.4.1614-1.7.10", "forge", "10.13.4.1614", true),
     ] {
+        write_test_profile(&root.path().join("game"), "Pack", json!({
+            "id": "Pack", "inheritsFrom": "1.7.10",
+            "launcherMetadata": {"loader": kind, "loaderVersion": installed}
+        }));
         let instance = Instance {
-            version_id: "1.7.10".into(), loader: kind.into(), loader_version: installed.into(), ..Default::default()
+            version_id: "Pack".into(), loader: kind.into(), loader_version: installed.into(), ..Default::default()
         };
         let recorded = BTreeMap::from([("minecraft".into(), "1.7.10".into()), (key.into(), requested.into())]);
         let result = require_dependencies_match(&state, &instance, &recorded);

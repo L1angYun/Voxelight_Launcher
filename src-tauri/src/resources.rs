@@ -837,13 +837,18 @@ pub(crate) fn minecraft_context(
 /// The loader `selected` runs and its build. A child of a complete version has
 /// both from there. "vanilla" and an empty build when there is none.
 pub(crate) fn loader_context(root: &Path, selected: &str) -> (String, String) {
-    let Ok(version) = inheritance(root, selected, true) else {
-        return ("vanilla".into(), String::new());
-    };
+    installed_version(root, selected)
+        .map(|(_, loader, build)| (loader, build))
+        .unwrap_or_else(|_| ("vanilla".into(), String::new()))
+}
+
+/// Resolve Minecraft, loader and build from the same inheritance chain.
+pub(crate) fn installed_version(root: &Path, selected: &str) -> Result<(String, String, String), String> {
+    let version = inheritance(root, selected, true)?;
     let minecraft = version.minecraft.unwrap_or(version.folder);
     let build = version.build.unwrap_or_default();
     let build = build.strip_prefix(&format!("{minecraft}-")).unwrap_or(&build).to_owned();
-    (version.loader.unwrap_or_else(|| "vanilla".into()), build)
+    Ok((minecraft, version.loader.unwrap_or_else(|| "vanilla".into()), build))
 }
 
 struct Inheritance {
@@ -876,12 +881,12 @@ fn inheritance(root: &Path, selected: &str, minecraft: bool) -> Result<Inheritan
                 .map(crate::merged_profile::normalized)
                 .map_err(|_| "Minecraft 版本 JSON 无效")?;
         if loader.is_none() {
-            if let Some(kind) = detect_loader(&json) {
+            if let Some((kind, version)) = profile_loader(&json) {
                 loader = Some(kind.to_owned());
-                build = loader_version(&json, kind).map(str::to_owned);
+                build = Some(version);
             }
         }
-        match json.get("inheritsFrom").and_then(Value::as_str) {
+        match crate::merged_profile::parent(&json, &current) {
             Some(parent) => current = parent.to_owned(),
             None => {
                 let minecraft = minecraft
@@ -892,6 +897,26 @@ fn inheritance(root: &Path, selected: &str, minecraft: bool) -> Result<Inheritan
         }
     }
     Err("Minecraft 版本继承层级过深".into())
+}
+
+pub(crate) fn profile_loader(profile: &Value) -> Option<(&'static str, String)> {
+    // A merged profile can list several builds, but only one reaches the classpath.
+    let mut kind = detect_loader(profile)?;
+    let mut selected;
+    let profile = if crate::merged_profile::is_complete(profile) {
+        selected = crate::merged_profile::with_newest_libraries(profile.clone());
+        if let Some(libraries) = selected["libraries"].as_array_mut() {
+            let count = libraries.len();
+            libraries.retain(|library| crate::minecraft::rules_allow(library.get("rules")));
+            if libraries.len() != count {
+                kind = detect_loader(&selected)?;
+            }
+        }
+        &selected
+    } else {
+        profile
+    };
+    Some((kind, loader_version(profile, kind).unwrap_or_default().to_owned()))
 }
 
 pub(crate) fn detect_loader(json: &Value) -> Option<&'static str> {
@@ -940,7 +965,7 @@ pub(crate) fn detect_loader(json: &Value) -> Option<&'static str> {
 
 /// The version of `loader` a profile names: in the launcher's own metadata,
 /// in its libraries, or in the arguments Forge and NeoForge start with.
-pub(crate) fn loader_version<'a>(profile: &'a Value, loader: &str) -> Option<&'a str> {
+fn loader_version<'a>(profile: &'a Value, loader: &str) -> Option<&'a str> {
     let recorded = profile["launcherMetadata"]["loaderVersion"].as_str();
     let library = || {
         profile["libraries"].as_array()?.iter().find_map(|library| {
@@ -952,6 +977,7 @@ pub(crate) fn loader_version<'a>(profile: &'a Value, loader: &str) -> Option<&'a
                     .strip_prefix("net.neoforged:neoforge:")
                     .or_else(|| name.strip_prefix("net.neoforged:forge:")),
                 "forge" => name.strip_prefix("net.minecraftforge:forge:"),
+                "optifine" => name.strip_prefix("optifine:OptiFine:")?.split_once('_').map(|(_, edition)| edition),
                 _ => None,
             }?;
             version.split([':', '@']).next()
@@ -4845,6 +4871,12 @@ mod tests {
             })),
             Some("forge")
         );
+    }
+
+    #[test]
+    fn optifine_edition_comes_from_the_coordinate() {
+        let profile = serde_json::json!({"libraries": [{"name": "optifine:OptiFine:1.12.2_HD_U_G5"}]});
+        assert_eq!(loader_version(&profile, "optifine"), Some("HD_U_G5"));
     }
 
     #[test]
