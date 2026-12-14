@@ -179,10 +179,13 @@ function JellyNavigationIndicator({
     navRef.current?.setAttribute("data-motion-settled", String(settled));
     if (settled) onSettled(activeId);
   }, [activeId, navRef, onSettled]);
+  // A running slide outlives a page change and must report to the page of now.
+  const setSettledRef = useRef(setSettled);
+  setSettledRef.current = setSettled;
 
   const start = useCallback(() => {
     if (!visible || staticMotion || frame.current !== null || typeof requestAnimationFrame === "undefined") return;
-    setSettled(false);
+    setSettledRef.current(false);
     previousTime.current = 0;
     let stalled = false;
     const tick = (now: number) => {
@@ -219,11 +222,12 @@ function JellyNavigationIndicator({
       else {
         frame.current = null;
         previousTime.current = 0;
-        setSettled(true);
+        // A waiting measurement knows the next place and reports for it.
+        if (measureFrame.current === null) setSettledRef.current(true);
       }
     };
     frame.current = requestAnimationFrame(tick);
-  }, [paint, setSettled, springs, staticMotion, visible]);
+  }, [paint, springs, staticMotion, visible]);
 
   useEffect(() => {
     pressRef.current = (pressed: boolean) => {
@@ -339,22 +343,24 @@ function JellyNavigationIndicator({
       if (measureFrame.current !== null) cancelAnimationFrame(measureFrame.current);
       frame.current = null;
       measureFrame.current = null;
-      springs.press.snap(0);
-      // A slider that hides while held must not leave the labels magnified.
-      paintLens(0, 0, 0, 0, 0, 1);
+      // A slider that hides while held or on its way stops where it is and
+      // must not leave the labels magnified.
+      for (const spring of [springs.x, springs.y]) spring.snap(spring.value);
+      for (const spring of [springs.press, springs.stretch, springs.bendX, springs.bendY]) spring.snap(0);
+      paint();
       if (entering) measureRef.current(true);
       else setSettled(true);
       return;
     }
     if (!dragging) scheduleMeasure(measuredActiveId.current !== null && measuredActiveId.current !== activeId
       ? MOTION.lens.navigationFrames : MOTION.lens.settleFrames);
-  }, [activeId, dragging, paintLens, scheduleMeasure, setSettled, springs, staticMotion, visible]);
+  }, [activeId, dragging, paint, scheduleMeasure, setSettled, springs, staticMotion, visible]);
 
   useEffect(() => {
     // Button callback refs are reattached after child layout effects, so drag
     // targets must be measured from the passive phase.
-    if (dragging) measureRef.current();
-  }, [activeId, dragging, staticMotion]);
+    if (dragging && visible) measureRef.current();
+  }, [activeId, dragging, staticMotion, visible]);
 
   useEffect(() => {
     // Without RAF, the first layout effect can precede sibling button refs.

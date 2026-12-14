@@ -249,6 +249,58 @@ describe("floating nav highlight", () => {
       expect(await settle()).toBe(388);
     });
 
+    const highlighted = () => [...container.querySelectorAll<HTMLElement>(".is-highlight")].map((item) => item.dataset.page);
+    const press = (id: NavigationPage, type: "keydown" | "keyup") => act(async () => {
+      container.querySelector<HTMLElement>(`[data-page="${id}"]`)!.dispatchEvent(new KeyboardEvent(type, { key: "Enter", bubbles: true }));
+    });
+
+    it("marks the destination when the press is still moving as the page changes", async () => {
+      await renderNav({ page: "home" });
+      await settle();
+      await press("library", "keydown");
+      for (let i = 0; i < 4; i += 1) await nextFrame();
+      await press("library", "keyup");
+      await renderNav({ page: "library" });
+      expect(highlighted()).toEqual([]);
+      expect(await settle()).toBe(112);
+      expect(highlighted()).toEqual(["library"]);
+    });
+
+    it("marks the last destination when the page changes again on the way", async () => {
+      await renderNav({ page: "home" });
+      await settle();
+      await renderNav({ page: "settings" });
+      for (let i = 0; i < 8; i += 1) await nextFrame();
+      await renderNav({ page: "library" });
+      await nextFrame();
+      expect(highlighted(), "no label is current while the lens travels").toEqual([]);
+      expect(await settle()).toBe(112);
+      expect(highlighted()).toEqual(["library"]);
+    });
+
+    it("stays where it is when a layer page hides it during a drag", async () => {
+      const pointer = (type: string, id: NavigationPage) => act(async () => {
+        const item = container.querySelector<HTMLElement>(`[data-page="${id}"]`)!;
+        const { left, top } = item.getBoundingClientRect();
+        const event = new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, buttons: 1, clientX: left + 30, clientY: top + 10 });
+        Object.defineProperty(event, "pointerId", { value: 1 });
+        item.dispatchEvent(event);
+      });
+      const slot = () => container.querySelector<HTMLElement>(".vx-floating-nav__indicator-slot")!;
+      await renderNav({ page: "home" });
+      await settle();
+      await pointer("pointerdown", "home");
+      await nextFrame();
+      await pointer("pointermove", "library");
+      for (let i = 0; i < 4; i += 1) await nextFrame();
+      await renderNav({ page: "downloads" });
+      const hidden = slot().style.cssText;
+      expect(slot().style.getPropertyValue("--jelly-energy"), "no deformation is left on the hidden lens").toBe("");
+      await pointer("pointermove", "settings");
+      await nextFrame();
+      expect(slot().style.cssText).toBe(hidden);
+    });
+
     it("follows a layout change at once while it rests", async () => {
       await renderNav({ page: "settings" });
       expect(await settle()).toBe(388);
