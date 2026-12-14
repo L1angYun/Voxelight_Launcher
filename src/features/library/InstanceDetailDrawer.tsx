@@ -365,6 +365,34 @@ export function InstanceDetailDrawer({
     whenDiscardAllowed(onClose);
   }, [onClose, open, whenDiscardAllowed]);
 
+  const stepFocus = useCallback((backwards: boolean) => {
+    const drawer = drawerRef.current;
+    if (!drawer) return;
+    const items = focusOrder(drawer);
+    // The drawer scrolls on its own: the control that takes the focus is
+    // brought into view there, and nothing around the drawer moves.
+    const focusItem = (item: HTMLElement) => {
+      item.focus({ preventScroll: true });
+      if (scrollRef.current?.contains(item)) item.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    };
+    if (!items.length) {
+      drawer.focus({ preventScroll: true });
+      return;
+    }
+    const active = document.activeElement as HTMLElement | null;
+    const currentPos = active ? items.indexOf(active) : -1;
+    if (currentPos < 0) {
+      const direction = backwards ? Node.DOCUMENT_POSITION_PRECEDING : Node.DOCUMENT_POSITION_FOLLOWING;
+      const candidates = backwards ? [...items].reverse() : items;
+      const next = active && drawer.contains(active)
+        ? candidates.find((item) => active.compareDocumentPosition(item) & direction)
+        : undefined;
+      focusItem(next ?? (backwards ? items[items.length - 1] : items[0]));
+      return;
+    }
+    focusItem(items[(currentPos + (backwards ? items.length - 1 : 1)) % items.length]);
+  }, []);
+
   const processKeyDown = useCallback((event: KeyboardEvent | ReactKeyboardEvent<HTMLElement>) => {
     if (!open || event.defaultPrevented || hasBlockingOverlay()) return;
 
@@ -388,37 +416,21 @@ export function InstanceDetailDrawer({
     if (event.key === "Tab") {
       const drawer = drawerRef.current;
       if (!drawer) return;
-      const items = focusOrder(drawer);
-      // The drawer scrolls on its own: the control that takes the focus is
-      // brought into view there, and nothing around the drawer moves.
-      const focusItem = (item: HTMLElement) => {
-        item.focus({ preventScroll: true });
-        if (scrollRef.current?.contains(item)) item.scrollIntoView?.({ block: "nearest", inline: "nearest" });
-      };
-      if (!items.length) {
-        event.preventDefault();
-        drawer.focus({ preventScroll: true });
-        return;
-      }
-      const active = document.activeElement as HTMLElement | null;
-      const currentPos = active ? items.indexOf(active) : -1;
-      if (currentPos < 0) {
-        const direction = event.shiftKey ? Node.DOCUMENT_POSITION_PRECEDING : Node.DOCUMENT_POSITION_FOLLOWING;
-        const candidates = event.shiftKey ? [...items].reverse() : items;
-        const next = active && drawer.contains(active)
-          ? candidates.find((item) => active.compareDocumentPosition(item) & direction)
-          : undefined;
-        event.preventDefault();
-        focusItem(next ?? (event.shiftKey ? items[items.length - 1] : items[0]));
-        return;
-      }
       event.preventDefault();
-      const targetIndex = event.shiftKey
-        ? (currentPos <= 0 ? items.length - 1 : currentPos - 1)
-        : (currentPos >= items.length - 1 ? 0 : currentPos + 1);
-      focusItem(items[targetIndex]);
+      if (!event.shiftKey && drawer.querySelector(".vx-detail-workspace[inert]")) {
+        // The section of the tab that was just chosen comes after the last one has left.
+        const from = document.activeElement;
+        const wait = (tries: number) => window.setTimeout(() => {
+          if (document.activeElement !== from) return;
+          if (tries > 0 && drawer.querySelector(".vx-detail-workspace[inert]")) wait(tries - 1);
+          else stepFocus(false);
+        }, EXIT_FALLBACK_EXTRA_MS);
+        wait(8);
+        return;
+      }
+      stepFocus(event.shiftKey);
     }
-  }, [handleCloseAction, open, stepInstance]);
+  }, [handleCloseAction, open, stepFocus, stepInstance]);
 
   useEffect(() => {
     if (!open) return;

@@ -147,12 +147,17 @@ export function InstanceSettings({
     setIconPreview(null);
     setSaveError("");
   };
-  const confirmDiscardEdits = async () => !dirty || confirm(t("common:leaveGuard.sectionDescription"), {
-    title: t("common:leaveGuard.title"),
-    confirmLabel: t("library:discardChanges"),
-    cancelLabel: t("common:leaveGuard.stay"),
-    tone: "danger",
-  });
+  const confirmDiscardEdits = async () => {
+    const allowed = !dirty || await confirm(t("common:leaveGuard.sectionDescription"), {
+      title: t("common:leaveGuard.title"),
+      confirmLabel: t("library:discardChanges"),
+      cancelLabel: t("common:leaveGuard.stay"),
+      tone: "danger",
+    });
+    // The form stays on screen while it fades out; Ctrl+S must find nothing to save there.
+    if (allowed && dirty) discard();
+    return allowed;
+  };
   useInstanceDiscardCheck(dirty, confirmDiscardEdits);
   useLeaveGuard(dirty, { save: () => save(), discard, running: () => saving.current() });
 

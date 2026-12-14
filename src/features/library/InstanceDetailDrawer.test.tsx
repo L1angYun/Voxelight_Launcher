@@ -425,6 +425,53 @@ describe("InstanceDetailDrawer (FX-14)", () => {
     expect(heading.textContent).toBe("Beta World");
   });
 
+  it("drops discarded settings at once, while their section still fades out", async () => {
+    Element.prototype.animate = vi.fn(() => ({ cancel: vi.fn(), finished: new Promise(() => {}) })) as never;
+    try {
+      await render();
+      await openCard("alpha");
+      const drawer = container.querySelector<HTMLElement>(".vx-detail-drawer")!;
+      await act(async () => drawer.querySelector<HTMLButtonElement>('[role="tab"][data-tab="settings"]')!.click());
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 120)); });
+      const name = drawer.querySelector<HTMLInputElement>("#instance-name")!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(name, "Alpha Edited");
+        name.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await act(async () => drawer.querySelector<HTMLButtonElement>('[role="tab"][data-tab="overview"]')!.click());
+      await act(async () => main.querySelector<HTMLButtonElement>("dialog.vx-confirm-dialog [data-confirm-accept]")!.click());
+      expect(name.isConnected, "the form is still on its way out").toBe(true);
+      await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "s", ctrlKey: true, bubbles: true, cancelable: true })); });
+      expect(commandMock.mock.calls.filter(([command]) => command === "update_instance")).toEqual([]);
+      expect(name.value).toBe("Alpha World");
+    } finally { delete (Element.prototype as { animate?: unknown }).animate; }
+  });
+
+  it("lets Tab wait for the section that a tab has just opened", async () => {
+    Element.prototype.animate = vi.fn(() => ({ cancel: vi.fn(), finished: new Promise(() => {}) })) as never;
+    const ownCheck = Object.getOwnPropertyDescriptor(Element.prototype, "checkVisibility");
+    Element.prototype.checkVisibility = function visible() { return !this.closest("dialog:not([open])"); };
+    try {
+      await render();
+      await openCard("alpha");
+      const drawer = container.querySelector<HTMLElement>(".vx-detail-drawer")!;
+      const tab = drawer.querySelector<HTMLButtonElement>('[role="tab"][data-tab="settings"]')!;
+      tab.focus();
+      await act(async () => tab.click());
+      const press = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true });
+      await act(async () => { tab.dispatchEvent(press); });
+      expect(press.defaultPrevented).toBe(true);
+      expect(document.activeElement).toBe(tab);
+      // Two steps: the section changes when the first one ends.
+      for (const ms of [100, 100]) await act(async () => { await new Promise((resolve) => setTimeout(resolve, ms)); });
+      expect(drawer.querySelector('[role="tabpanel"]')!.contains(document.activeElement)).toBe(true);
+    } finally {
+      delete (Element.prototype as { animate?: unknown }).animate;
+      if (ownCheck) Object.defineProperty(Element.prototype, "checkVisibility", ownCheck);
+      else delete (Element.prototype as { checkVisibility?: unknown }).checkVisibility;
+    }
+  });
+
   it("recedes the listing around its visible centre and marks the card the drawer shows", async () => {
     await render();
     await openCard("alpha");

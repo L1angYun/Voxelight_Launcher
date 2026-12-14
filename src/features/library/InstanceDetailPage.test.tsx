@@ -336,6 +336,19 @@ describe("work that outlives the instance on screen", () => {
 });
 
 describe("tabs of an open instance", () => {
+  it("keeps the focus when a control inside one section opens another", async () => {
+    await render("drawer", false, { ...instance, loader: "vanilla", loaderVersion: "" }, { tabRequest: { tab: "content", id: 1 } });
+    const kind = container.querySelector<HTMLButtonElement>('#instance-detail-panel [role="combobox"]')!;
+    Object.defineProperty(kind, "getBoundingClientRect", { configurable: true, value: () => new DOMRect(300, 200, 160, 32) });
+    await act(async () => kind.click());
+    await act(async () => document.querySelector<HTMLElement>('[role="option"][data-value="mod"]')!.click());
+    const change = [...container.querySelectorAll<HTMLButtonElement>("#instance-detail-panel .vx-notice button")].at(-1)!;
+    change.focus();
+    await act(async () => change.click());
+    expect(selectedTab()).toBe("instance-tab-settings");
+    expect(document.activeElement?.id).toBe("instance-tab-settings");
+  });
+
   it("opens a requested tab, and asks before unsaved settings leave with the old one", async () => {
     const guard = createInstanceDiscardGuard();
     const answer = { allowed: false };

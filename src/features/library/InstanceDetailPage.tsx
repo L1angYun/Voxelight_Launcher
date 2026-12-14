@@ -185,6 +185,11 @@ export function InstanceDetailPage({
     }
     void allowed.then((ok) => { if (ok && shownId.current === instance.id) setTab(next); });
   }, [discardGuard, instance.id, tab]);
+  // The control that asks for the settings leaves with its section, so the focus goes to their tab.
+  const openInstanceSettings = () => {
+    document.getElementById("instance-tab-settings")?.focus({ preventScroll: true });
+    setTab("settings");
+  };
   const handledTabRequest = useRef(tabRequest?.id);
   useEffect(() => {
     if (!tabRequest || tabRequest.id === handledTabRequest.current) return;
@@ -467,7 +472,7 @@ export function InstanceDetailPage({
                   }}
                   onBackupsChanged={refreshBackups}
                   onBrowseContent={onBrowseContent}
-                  onOpenSettings={() => setTab("settings")}
+                  onOpenSettings={openInstanceSettings}
                 />
               ) : null}
               {tab === "content" ? (
@@ -477,7 +482,7 @@ export function InstanceDetailPage({
                   instanceId={instance.id}
                   loader={instance.loader}
                   onBrowseContent={onBrowseContent}
-                  onOpenSettings={() => setTab("settings")}
+                  onOpenSettings={openInstanceSettings}
                 />
               ) : null}
               {tab === "worlds" ? (
