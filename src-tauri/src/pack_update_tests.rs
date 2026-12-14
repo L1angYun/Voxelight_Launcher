@@ -1783,6 +1783,33 @@ fn pack_dependencies_follow_the_profile_in_the_instances_own_folder() {
 }
 
 #[test]
+fn pack_dependencies_find_the_build_where_the_launch_takes_it_from() {
+    let root = instances::StagingDirectory::create(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("target/pack-update-tests").join(uuid::Uuid::new_v4().to_string()),
+    ).unwrap();
+    let state = super::super::tests::import_fixture(root.path());
+    let game = root.path().join("game");
+    let instance = Instance { version_id: "Pack".into(), ..Default::default() };
+    let recorded = BTreeMap::from([("minecraft".into(), "1.20.1".into()), ("fabric-loader".into(), "0.16.9".into())]);
+    write_test_profile(&game, "1.20.1", json!({ "id": "1.20.1" }));
+    write_test_profile(&game, "Fabric", json!({
+        "id": "Fabric", "inheritsFrom": "1.20.1", "mainClass": "net.fabricmc.loader.impl.launch.knot.KnotClient",
+        "libraries": [{ "name": "net.fabricmc:fabric-loader:0.16.9" }]
+    }));
+    // The child repeats the loader's main class, its parent brings the build.
+    write_test_profile(&game, "Pack", json!({
+        "id": "Pack", "inheritsFrom": "Fabric", "mainClass": "net.fabricmc.loader.impl.launch.knot.KnotClient"
+    }));
+    assert_eq!(require_dependencies_match(&state, &instance, &recorded), Ok(()));
+    // Another program updated the library and left our own note behind.
+    write_test_profile(&game, "Pack", json!({
+        "id": "Pack", "inheritsFrom": "1.20.1", "libraries": [{ "name": "net.fabricmc:fabric-loader:0.16.10" }],
+        "launcherMetadata": { "loader": "fabric", "loaderVersion": "0.16.9" }
+    }));
+    assert_eq!(require_dependencies_match(&state, &instance, &recorded), Err(DEPENDENCY_DRIFT.into()));
+}
+
+#[test]
 fn pack_dependencies_accept_the_forge_branch_only_for_the_same_build() {
     let root = instances::StagingDirectory::create(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("target/pack-update-tests").join(uuid::Uuid::new_v4().to_string()),

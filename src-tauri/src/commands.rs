@@ -903,18 +903,21 @@ pub(crate) fn instance_profile_value(
         .and_then(|bytes| {
             serde_json::from_slice::<Value>(&bytes).map_err(|error| format!("加载器配置无效：{error}"))
         });
+    let normalized = installed.clone().map(crate::merged_profile::normalized).unwrap_or_default();
     // A complete version already holds the vanilla arguments. The new folder
     // continues that version instead of adding them a second time.
-    if installed.clone().map(crate::merged_profile::normalized).is_ok_and(|profile| crate::merged_profile::is_complete(&profile)) {
+    if crate::merged_profile::is_complete(&normalized) {
         return Ok(json!({ "id": name, "inheritsFrom": installed_id }));
     }
     if loader == "vanilla" {
         return Ok(vanilla());
     }
     let mut profile = installed?;
+    // A child of a loader version has the loader only through that parent.
+    let parent = crate::merged_profile::parent(&normalized, installed_id).unwrap_or(game_version);
     if let Some(object) = profile.as_object_mut() {
         object.insert("id".into(), json!(name));
-        object.insert("inheritsFrom".into(), json!(game_version));
+        object.insert("inheritsFrom".into(), json!(parent));
         object.remove("jar");
     }
     Ok(profile)
@@ -1002,27 +1005,67 @@ pub(crate) fn rewrite_version_folder_profile_with<T>(
     loader: &str,
     commit: impl FnOnce(&Path, &[u8]) -> Result<T, String>,
 ) -> Result<T, String> {
-    let folder = instance.version_id.clone();
-    validate_version_folder_name(&folder)?;
     let config = state.snapshot()?.config;
     let root = crate::processes::configured_game_root(Path::new(&instance.game_folder))
         .or_else(|_| crate::processes::configured_game_root(Path::new(&config.game_directory)))?;
-    let directory = safe_join(&root, &format!("versions/{folder}"))?;
-    require_child_version(&root, &folder)?;
-    let profile = version_folder_profile_value(state, &root, &folder, installed_id, loader)?;
+    let folder = &instance.version_id;
+    let profile = version_folder_profile_value(state, &root, folder, installed_id, loader)?;
+    replace_version_folder_profile(&root, folder, &profile, commit)
+}
+
+/// Write the loader's own parts of `installed_id` into an instance that already
+/// runs that build: its libraries. Arguments and everything else stay. `None`
+/// when the instance has them all, and nothing is written.
+pub(crate) fn refresh_loader_libraries(
+    state: &LauncherState,
+    root: &Path,
+    instance: &Instance,
+    installed_id: &str,
+    loader: &str,
+) -> Result<Option<Value>, String> {
+    let folder = &instance.version_id;
+    let installed = version_folder_profile_value(state, root, folder, installed_id, loader)?;
+    let path = safe_join(root, &format!("versions/{folder}/{folder}.json"))?;
+    let mut profile = crate::minecraft::parse_json(&crate::minecraft::read_local_profile(&path, folder)?)?;
+    let before = profile.clone();
+    if let (Some(own), Some(fresh)) = (profile["libraries"].as_array_mut(), installed["libraries"].as_array()) {
+        // Old profiles list a JAR and its natives under one name.
+        let named = |list: &[Value], name: &Value| list.iter().filter(|entry| entry["name"] == *name).cloned().collect::<Vec<_>>();
+        for library in fresh {
+            let name = &library["name"];
+            let wanted = named(fresh, name);
+            if named(own, name) != wanted {
+                let at = own.iter().position(|entry| entry["name"] == *name).unwrap_or(own.len());
+                own.retain(|entry| entry["name"] != *name);
+                own.splice(at..at, wanted);
+            }
+        }
+    }
+    Ok((profile != before).then_some(profile))
+}
+
+pub(crate) fn replace_version_folder_profile<T>(
+    root: &Path,
+    folder: &str,
+    profile: &Value,
+    commit: impl FnOnce(&Path, &[u8]) -> Result<T, String>,
+) -> Result<T, String> {
+    validate_version_folder_name(folder)?;
+    let directory = safe_join(root, &format!("versions/{folder}"))?;
+    require_child_version(root, folder)?;
     let path = safe_join(&directory, &format!("{folder}.json"))?;
     let existing = std::fs::read(&path).map_err(|error| format!("无法读取实例版本配置：{error}"))?;
     let current: Value = serde_json::from_slice(&existing)
         .map_err(|error| format!("实例版本配置无效：{error}"))?;
-    if current["id"].as_str() != Some(folder.as_str()) {
+    if current["id"].as_str() != Some(folder) {
         return Err("实例版本配置的 ID 与其文件夹不一致，已保留原文件".into());
     }
-    let bytes = serde_json::to_vec_pretty(&profile).map_err(|error| error.to_string())?;
-    replace_profile_bytes(&directory, &folder, &bytes)?;
+    let bytes = serde_json::to_vec_pretty(profile).map_err(|error| error.to_string())?;
+    replace_profile_bytes(&directory, folder, &bytes)?;
     commit(&path, &bytes).map_err(|error| {
         let rollback = match std::fs::read(&path) {
             Ok(live) if live == existing => Ok(()),
-            Ok(live) if live == bytes => replace_profile_bytes(&directory, &folder, &existing),
+            Ok(live) if live == bytes => replace_profile_bytes(&directory, folder, &existing),
             Ok(_) => Err(crate::errors::STORAGE_STATE_CHANGED.to_owned()),
             Err(read) => Err(read.to_string()),
         };
@@ -1331,6 +1374,8 @@ pub(crate) struct LoaderParents {
     known: bool,
     folders: std::collections::HashSet<String>,
     visible: std::collections::HashSet<String>,
+    /// For a loader switch: what the instance started with before it.
+    pub(crate) loader: Option<crate::instances::EffectiveLoader>,
 }
 
 impl LoaderParents {
@@ -1359,7 +1404,7 @@ impl LoaderParents {
             })
             .map(|instance| instance.version_id.to_ascii_lowercase())
             .collect();
-        Self { known: true, folders, visible }
+        Self { known: true, folders, visible, loader: None }
     }
 
     /// `before_install` for the active game folder, where every install goes.
@@ -1810,10 +1855,17 @@ fn copy_version_folder(
         .map_err(|error| format!("无法写入复制实例的版本配置：{error}"))?;
     std::fs::remove_file(&profile_path)
         .map_err(|error| format!("无法整理复制实例的版本配置：{error}"))?;
-    let jar = staging.path().join(format!("{}.jar", source.version_id));
-    if jar.is_file() {
-        std::fs::rename(&jar, staging.path().join(format!("{name}.jar")))
-            .map_err(|error| format!("无法整理复制实例的客户端文件：{error}"))?;
+    // The client JARs carry the version's name: the public one and the verified private copy.
+    let mut clients = Vec::new();
+    for folder in ["", ".voxelight-client/"] {
+        let old = format!("{folder}{}.jar", source.version_id);
+        let new = format!("{folder}{name}.jar");
+        let (from, to) = (safe_join(staging.path(), &old)?, safe_join(staging.path(), &new)?);
+        if from.is_file() && (folder.is_empty() || !to.exists()) {
+            std::fs::rename(&from, &to)
+                .map_err(|error| format!("无法整理复制实例的客户端文件：{error}"))?;
+            clients.push((old, new));
+        }
     }
     // A stale profile backup must not become part of a new copy.
     for file in &files {
@@ -1826,29 +1878,21 @@ fn copy_version_folder(
         .iter()
         .filter(|record| {
             !record.relative.eq_ignore_ascii_case(&format!("{}.json", source.version_id))
-                && !record.relative.eq_ignore_ascii_case(&format!("{}.jar", source.version_id))
                 && profile_backup_token(&record.relative, &source.version_id).is_none()
         })
         .cloned()
+        .map(|mut record| {
+            if let Some((_, new)) = clients.iter().find(|(old, _)| record.relative.eq_ignore_ascii_case(old)) {
+                record.relative.clone_from(new);
+            }
+            record
+        })
         .collect();
     expected.push(crate::instances::FileRecord {
         relative: format!("{name}.json"),
         size: output.len() as u64,
         sha256: crate::instances::sha256_bytes(&output),
     });
-    if staging.path().join(format!("{name}.jar")).is_file() {
-        expected.push(crate::instances::FileRecord {
-            relative: format!("{name}.jar"),
-            size: files
-                .iter()
-                .find(|record| record.relative.eq_ignore_ascii_case(&format!("{}.jar", source.version_id)))
-                .map_or(0, |record| record.size),
-            sha256: files
-                .iter()
-                .find(|record| record.relative.eq_ignore_ascii_case(&format!("{}.jar", source.version_id)))
-                .map_or_else(String::new, |record| record.sha256.clone()),
-        });
-    }
     #[cfg(test)]
     {
         let mut hook = COPY_STAGE_HOOK
@@ -1975,7 +2019,10 @@ pub(crate) fn copy_profile_metadata(
         return object;
     }
     let loader = crate::resources::detect_loader(profile);
-    let mut object = if loader.is_some() || profile.get("inheritsFrom").is_some() {
+    // A child that only names its parent's JAR is a child too, whatever its loader.
+    let child = profile.get("inheritsFrom").is_some()
+        || base.is_some_and(|base| base != source_id && profile["jar"].as_str() == Some(base));
+    let mut object = if loader.is_some() || child {
         profile.as_object().cloned().unwrap_or_default()
     } else {
         serde_json::Map::new()
@@ -4831,6 +4878,10 @@ mod scoped_settings_save_tests {
         }
     }
 
+    fn read_test_profile(root: &Path, id: &str) -> Value {
+        serde_json::from_slice(&std::fs::read(root.join(format!("versions/{id}/{id}.json"))).unwrap()).unwrap()
+    }
+
     #[test]
     fn game_folder_availability_skips_unc_without_probing() {
         let (called, calls) = std::sync::mpsc::channel();
@@ -6947,6 +6998,62 @@ mod scoped_settings_save_tests {
         for instance in state.snapshot().unwrap().instances.iter().filter(|instance| instance.loader == "fabric") {
             assert_eq!(instance.loader_version, "0.16.9", "{}", instance.version_id);
         }
+    }
+
+    #[test]
+    fn an_instance_made_from_a_loader_child_keeps_the_loader_between() {
+        let (_holder, root, state) = version_fixture();
+        write_test_version(&root, "fabric-loader-0.16.9-1.21.1", false, json!({
+            "id": "fabric-loader-0.16.9-1.21.1", "inheritsFrom": "1.21.1", "mainClass": "loader.Main",
+            "libraries": [{ "name": "net.fabricmc:fabric-loader:0.16.9" }]
+        }));
+        for (folder, key) in [("Through Jar", "jar"), ("Through Parent", "inheritsFrom")] {
+            write_test_version(&root, folder, false, json!({
+                "id": folder, (key): "fabric-loader-0.16.9-1.21.1", "arguments": { "jvm": ["-Dcustom=true"] }
+            }));
+            let name = format!("{folder} Two");
+            let created = create_instance_from_version_impl(&state, Some(name.clone()), folder.into(), None).unwrap();
+            assert_eq!(created.loader, "fabric", "{key}");
+            assert_eq!(read_test_profile(&root, &name), json!({
+                "id": name, "inheritsFrom": "fabric-loader-0.16.9-1.21.1", "arguments": { "jvm": ["-Dcustom=true"] }
+            }));
+            assert_eq!(
+                crate::resources::installed_version(&root, &name).unwrap(),
+                ("1.21.1".into(), "fabric".into(), "0.16.9".into()), "{key}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_copied_version_brings_its_private_client_under_the_new_name() {
+        let (_holder, root, state) = version_fixture();
+        complete_version(&root, &state);
+        let private = root.join("versions/My Fabric/.voxelight-client");
+        std::fs::create_dir_all(&private).unwrap();
+        std::fs::write(private.join("My Fabric.jar"), b"official client").unwrap();
+        let source = state.snapshot().unwrap().instances.into_iter().find(|record| record.version_id == "My Fabric").unwrap();
+        copy_version_folder(&state, &source, &root, "Second").unwrap();
+        let copied = root.join("versions/Second/.voxelight-client");
+        assert_eq!(std::fs::read(copied.join("Second.jar")).unwrap(), b"official client");
+        assert!(!copied.join("My Fabric.jar").exists());
+        assert!(private.join("My Fabric.jar").is_file());
+    }
+
+    #[test]
+    fn copying_a_child_of_an_unknown_loader_keeps_its_start_options() {
+        let (_holder, root, state) = version_fixture();
+        let arguments = "--username ${auth_player_name} --tweakClass com.mumfrey.liteloader.launch.LiteLoaderTweaker";
+        write_test_version(&root, "Lite", false, json!({
+            "id": "Lite", "jar": "1.21.1", "mainClass": "net.minecraft.launchwrapper.Launch",
+            "minecraftArguments": arguments, "libraries": [{ "name": "com.mumfrey:liteloader:1.8.9" }]
+        }));
+        crate::instances::sync_version_instances(&state).unwrap();
+        let source = state.snapshot().unwrap().instances.into_iter().find(|record| record.version_id == "Lite").unwrap();
+        copy_version_folder(&state, &source, &root, "Lite Two").unwrap();
+        assert_eq!(read_test_profile(&root, "Lite Two"), json!({
+            "id": "Lite Two", "inheritsFrom": "1.21.1", "mainClass": "net.minecraft.launchwrapper.Launch",
+            "minecraftArguments": arguments, "libraries": [{ "name": "com.mumfrey:liteloader:1.8.9" }]
+        }));
     }
 
     #[test]

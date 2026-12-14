@@ -27,9 +27,10 @@ fn has_vanilla_arguments(profile: &Value) -> bool {
 /// would make merge_metadata concatenate the complete argument list onto
 /// itself.
 pub(crate) fn is_complete(profile: &Value) -> bool {
-    // Some legacy children repeat all game arguments but still need the parent's client and libraries.
+    // Some children repeat all game arguments, even the asset index, but still need the parent's client and libraries.
+    // Only a merged file says which client it holds.
     if profile["jar"].as_str().is_some_and(|jar| !jar.is_empty() && jar != profile["id"])
-        && profile["downloads"]["client"].is_null() && profile["assetIndex"].is_null()
+        && profile["downloads"]["client"].is_null() && profile["clientVersion"].is_null()
     {
         return false;
     }
@@ -80,19 +81,19 @@ fn from_patches(profile: &Value) -> Option<Value> {
     is_complete(&merged).then_some(merged)
 }
 
-/// A loader can add a modern argument list to a version that still keeps its
+/// A loader can add modern argument lists to a version that still keeps its
 /// own arguments in the old text form. Both are needed.
 fn join_argument_formats(profile: &mut Value) {
-    let modern = json!({ "arguments": profile["arguments"] });
-    let Some(added) = profile["arguments"]["game"].as_array().filter(|_| !has_vanilla_arguments(&modern)) else {
-        return;
-    };
     let Some(Ok(legacy)) = profile["minecraftArguments"].as_str().map(shell_words::split) else { return };
-    let mut arguments: Vec<_> = legacy.into_iter().map(Value::String).collect();
-    arguments.extend_from_slice(added);
-    profile["arguments"]["game"] = Value::Array(arguments);
+    let modern = json!({ "arguments": profile["arguments"] });
+    if has_vanilla_arguments(&modern) {
+        return;
+    }
+    let joined = profile["arguments"]["game"].as_array().map(|added| {
+        legacy.into_iter().map(Value::String).chain(added.iter().cloned()).collect::<Vec<_>>()
+    });
     // Without a JVM array the launcher already supplies both defaults.
-    if let Some(jvm) = profile["arguments"].get_mut("jvm").and_then(Value::as_array_mut) {
+    if let Some(jvm) = profile.pointer_mut("/arguments/jvm").and_then(Value::as_array_mut) {
         let mut options = jvm.iter().filter(|arg| rules_allow(arg.get("rules"))).flat_map(|arg| {
             let value = arg.get("value").unwrap_or(arg);
             value.as_str().into_iter().chain(value.as_array().into_iter().flatten().filter_map(Value::as_str))
@@ -106,6 +107,8 @@ fn join_argument_formats(profile: &mut Value) {
         }
         jvm.splice(..0, defaults);
     }
+    let Some(joined) = joined else { return };
+    profile["arguments"]["game"] = Value::Array(joined);
     if let Some(object) = profile.as_object_mut() {
         object.remove("minecraftArguments");
         object.remove("_launcherLegacyGameArguments");
@@ -298,6 +301,9 @@ mod tests {
         assert_eq!(parent(&profile, "My Forge"), Some("1.19.2"));
         profile["arguments"]["game"].as_array_mut().unwrap().extend([json!("--username"), json!("${auth_player_name}")]);
         profile["assetIndex"] = json!({ "id": "1.19" });
+        assert!(!is_complete(&profile), "the client and the vanilla libraries are still the parent's");
+        assert_eq!(parent(&profile, "My Forge"), Some("1.19.2"));
+        profile["downloads"] = json!({ "client": { "sha1": "x" } });
         assert!(is_complete(&profile));
         assert_eq!(parent(&profile, "My Forge"), None, "a complete profile was copied from that file");
     }
@@ -398,6 +404,14 @@ mod tests {
                 "minecraftArguments": LEGACY, "arguments": { "game": ["--extra"], "jvm": added }
             }));
             assert_eq!(profile["arguments"]["jvm"], expected, "{added}");
+            assert_eq!(normalized(profile.clone()), profile);
+            // The same without a modern game list: the old text stays as it is.
+            let profile = normalized(json!({
+                "id": "Lite", "mainClass": "net.minecraft.launchwrapper.Launch", "libraries": [],
+                "minecraftArguments": LEGACY, "arguments": { "jvm": added }
+            }));
+            assert_eq!(profile["arguments"], json!({ "jvm": expected }), "{added}");
+            assert_eq!(profile["minecraftArguments"], LEGACY);
             assert_eq!(normalized(profile.clone()), profile);
         }
     }

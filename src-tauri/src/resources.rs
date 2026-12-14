@@ -880,10 +880,13 @@ fn inheritance(root: &Path, selected: &str, minecraft: bool) -> Result<Inheritan
             serde_json::from_slice(&fs::read(&path).map_err(|_| "无法读取 Minecraft 版本信息")?)
                 .map(crate::merged_profile::normalized)
                 .map_err(|_| "Minecraft 版本 JSON 无效")?;
-        if loader.is_none() {
+        // A child can name its loader and leave the build to the parent.
+        if build.as_deref().is_none_or(str::is_empty) {
             if let Some((kind, version)) = profile_loader(&json) {
-                loader = Some(kind.to_owned());
-                build = Some(version);
+                if loader.as_deref().is_none_or(|loader| loader == kind) {
+                    loader = Some(kind.to_owned());
+                    build = Some(version);
+                }
             }
         }
         match crate::merged_profile::parent(&json, &current) {
@@ -966,6 +969,8 @@ pub(crate) fn detect_loader(json: &Value) -> Option<&'static str> {
 /// The version of `loader` a profile names: in the launcher's own metadata,
 /// in its libraries, or in the arguments Forge and NeoForge start with.
 fn loader_version<'a>(profile: &'a Value, loader: &str) -> Option<&'a str> {
+    // The library is what starts. Only Fabric and Quilt name it exactly like the build.
+    let exact = matches!(loader, "fabric" | "quilt");
     let recorded = profile["launcherMetadata"]["loaderVersion"].as_str();
     let library = || {
         profile["libraries"].as_array()?.iter().find_map(|library| {
@@ -993,7 +998,10 @@ fn loader_version<'a>(profile: &'a Value, loader: &str) -> Option<&'a str> {
         let name = arguments.iter().position(|value| value == key)?;
         arguments.get(name + 1)?.as_str()
     };
-    recorded
+    exact
+        .then(library)
+        .flatten()
+        .or(recorded)
         .filter(|version| !version.is_empty())
         .or_else(library)
         .or_else(argument)

@@ -2473,9 +2473,24 @@ fn apply_instance_loader_update(
         validate_id(new_loader_version)?;
     }
     let current = instance(&state.snapshot()?, instance_id)?;
-    let keep_child = current.is_version_folder() && normalized_loader != "vanilla"
-        && inherited_loader(&current).is_some_and(|(kind, build)| kind == normalized_loader && build == new_loader_version);
-    if keep_child && current.loader == normalized_loader && current.loader_version == new_loader_version {
+    let installs = |loader: &EffectiveLoader| loader.kind == normalized_loader && loader.build == new_loader_version;
+    let switchable = current.is_version_folder() && normalized_loader != "vanilla";
+    // The build the instance had before: a repair. Its own profile stays, apart from the loader's libraries in it.
+    let repaired = switchable.then_some(parents.loader.as_ref()).flatten().filter(|loader| installs(loader));
+    // The parent was replaced in place: the child follows it, and the build did change.
+    let keep_child = repaired.is_some()
+        || switchable && effective_loader(&current).is_some_and(|loader| !loader.embedded && installs(&loader));
+    let refreshed = match repaired {
+        Some(loader) if loader.embedded => {
+            let root = crate::processes::configured_game_root(Path::new(&current.game_folder))?;
+            crate::commands::refresh_loader_libraries(state, &root, &current, new_version_id, &normalized_loader)?
+                .map(|profile| (root, profile))
+        }
+        _ => None,
+    };
+    if repaired.is_some() && refreshed.is_none()
+        && current.loader == normalized_loader && current.loader_version == new_loader_version
+    {
         return Ok((current, false));
     }
     let derived_from = if keep_child {
@@ -2517,13 +2532,17 @@ fn apply_instance_loader_update(
         }
         let updated = data.instances[index].clone();
         let changed = if current.is_version_folder() {
-            profile.is_some()
+            repaired.is_none()
         } else {
             installed_loader(&updated) != installed_loader(&current)
         };
         Ok((updated, changed))
     });
-    if current.is_version_folder() && !keep_child {
+    if let Some((root, profile)) = &refreshed {
+        crate::commands::replace_version_folder_profile(
+            root, &current.version_id, profile, |path, bytes| commit(Some((path, bytes))),
+        )
+    } else if current.is_version_folder() && !keep_child {
         crate::commands::rewrite_version_folder_profile_with(
             state, &current, new_version_id, &normalized_loader,
             |path, bytes| commit(Some((path, bytes))),
@@ -2561,8 +2580,16 @@ fn set_loader_parent_hidden(data: &mut Persisted, parent: &str, game_folder: &st
     }
 }
 
-// Only a loader supplied by a parent can be repaired without replacing the child.
-fn inherited_loader(current: &Instance) -> Option<(String, String)> {
+/// The loader a version folder starts with, read from its files.
+pub(crate) struct EffectiveLoader {
+    kind: String,
+    build: String,
+    /// In the instance's own profile, not in a parent's.
+    embedded: bool,
+}
+
+/// `None` when the profile cannot be read, or names another loader or build than its parent.
+fn effective_loader(current: &Instance) -> Option<EffectiveLoader> {
     let root = crate::processes::configured_game_root(Path::new(&current.game_folder)).ok()?;
     let id = &current.version_id;
     let path = safe_join(&root, &format!("versions/{id}/{id}.json")).ok()?;
@@ -2572,11 +2599,14 @@ fn inherited_loader(current: &Instance) -> Option<(String, String)> {
     let (game, loader, build) = crate::resources::installed_version(&root, parent).ok()?;
     if let Some((kind, version)) = crate::resources::profile_loader(&profile) {
         let version = version.strip_prefix(&format!("{game}-")).unwrap_or(&version);
+        if loader == "vanilla" && !version.is_empty() {
+            return Some(EffectiveLoader { kind: kind.into(), build: version.into(), embedded: true });
+        }
         if kind != loader || (!version.is_empty() && version != build) {
             return None;
         }
     }
-    Some((loader, build))
+    Some(EffectiveLoader { kind: loader, build, embedded: false })
 }
 
 /// Files are kept during a loader switch, but worlds opened with a different
@@ -2600,7 +2630,7 @@ fn loader_switch_needs_backup(
         return true;
     }
     if current.is_version_folder() {
-        return !inherited_loader(current).is_some_and(|(loader, build)| loader == target_loader && build == target_version);
+        return !effective_loader(current).is_some_and(|loader| loader.kind == target_loader && loader.build == target_version);
     }
     current_loader != target_loader || target_version != current_version
 }
@@ -2712,7 +2742,8 @@ pub(crate) async fn run_loader_switch(
     };
     // What versions/ holds before the install, to tell a loader folder this
     // switch creates from one that was already there.
-    let parents = crate::commands::LoaderParents::before_active_install(state);
+    let mut parents = crate::commands::LoaderParents::before_active_install(state);
+    parents.loader = current.is_version_folder().then(|| effective_loader(current)).flatten();
     record_loader_change(state, current, snapshot, &parents, install.await).await
 }
 
@@ -7827,6 +7858,90 @@ mod backup_recovery_tests {
             assert!(change.backup_id.is_none());
             assert!(backup_files(&state, &child.id).is_empty());
         }
+    }
+
+    /// `versions/<id>/<id>.json` in `root`.
+    fn write_version(root: &Path, profile: &Value) -> PathBuf {
+        let id = profile["id"].as_str().unwrap();
+        let folder = root.join("versions").join(id);
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join(format!("{id}.json")), serde_json::to_vec_pretty(profile).unwrap()).unwrap();
+        folder
+    }
+
+    #[test]
+    fn reinstalling_an_embedded_loader_keeps_the_child_and_every_backup() {
+        for (id, loader, build, library) in [
+            ("1.20.4-OptiFine_HD_U_I7", "optifine", "HD_U_I7", "optifine:OptiFine:1.20.4_HD_U_I7"),
+            ("fabric-loader-0.15.11-1.20.4", "fabric", "0.15.11", "net.fabricmc:fabric-loader:0.15.11"),
+        ] {
+            let (_holder, root, _, state) = conversion_fixture("managed", "1.20.4");
+            let state = Arc::new(state);
+            let installed = json!({
+                "id": id, "inheritsFrom": "1.20.4", "mainClass": "loader.Main", "libraries": [{ "name": library }],
+                "launcherMetadata": { "loader": loader, "loaderVersion": build }
+            });
+            write_version(&root, &installed);
+            let mut own = installed.clone();
+            own["id"] = "Custom".into();
+            own["arguments"] = json!({ "jvm": ["-Dcustom=true"] });
+            let folder = write_version(&root, &own);
+            let path = folder.join("Custom.json");
+            let original = fs::read(&path).unwrap();
+            let child = register(&state, build_version_instance(
+                "Custom", "Custom", &folder, &root.to_string_lossy(), loader, build,
+            ).unwrap()).unwrap();
+            for day in 1..=2 {
+                dated_switch_backup(&state, &child, &format!("2026-01-0{day}T00:00:00+00:00"));
+            }
+            let kept = backup_files(&state, &child.id);
+            let repair = |install: Value| runtime().block_on(run_loader_switch(
+                &state, &child, LoaderSwitchBackup::Required, loader, build, async {
+                    assert_eq!(backup_files(&state, &child.id), kept, "a repair takes no backup");
+                    write_version(&root, &install);
+                    Ok((id.into(), loader.into(), build.into()))
+                },
+            )).unwrap();
+            for _ in 0..2 {
+                assert!(repair(installed.clone()).backup_id.is_none());
+                assert_eq!(fs::read(&path).unwrap(), original, "{loader}");
+            }
+            assert_eq!(backup_files(&state, &child.id), kept, "{loader}");
+
+            // The loader's own files follow the repair, the player's options stay.
+            let mut repaired = installed.clone();
+            repaired["libraries"] = json!([{ "name": library, "sha1": "a" }, { "name": "loader:helper:1" }]);
+            assert!(repair(repaired.clone()).backup_id.is_none());
+            own["libraries"] = repaired["libraries"].clone();
+            assert_eq!(serde_json::from_slice::<Value>(&fs::read(&path).unwrap()).unwrap(), own, "{loader}");
+            assert_eq!(backup_files(&state, &child.id), kept, "{loader}");
+        }
+    }
+
+    #[test]
+    fn a_parent_replaced_in_place_keeps_the_switch_backup() {
+        let (_holder, root, _, state) = conversion_fixture("managed", "1.21.1");
+        let state = Arc::new(state);
+        let parent = |build: &str| json!({
+            "id": "fabric-loader-0.16.9-1.21.1", "inheritsFrom": "1.21.1", "mainClass": "loader.Main",
+            "libraries": [{ "name": format!("net.fabricmc:fabric-loader:{build}") }]
+        });
+        write_version(&root, &parent("0.15.11"));
+        let folder = write_version(&root, &json!({ "id": "Custom", "inheritsFrom": "fabric-loader-0.16.9-1.21.1" }));
+        let original = fs::read(folder.join("Custom.json")).unwrap();
+        let child = register(&state, build_version_instance(
+            "Custom", "Custom", &folder, &root.to_string_lossy(), "fabric", "0.15.11",
+        ).unwrap()).unwrap();
+        let change = runtime().block_on(run_loader_switch(
+            &state, &child, LoaderSwitchBackup::Required, "fabric", "0.16.9", async {
+                write_version(&root, &parent("0.16.9"));
+                fabric_install()
+            },
+        )).unwrap();
+        let backup = change.backup_id.expect("the instance runs another build now");
+        assert_eq!(backup_files(&state, &child.id), [format!("{backup}.zip")]);
+        assert_eq!(fs::read(folder.join("Custom.json")).unwrap(), original);
+        assert_eq!(change.instance.loader_version, "0.16.9");
     }
 
     #[test]
