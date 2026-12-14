@@ -131,6 +131,31 @@ describe("SectionPanel", () => {
     expect(panel().querySelector("input")!.value).toBe("typed");
   });
 
+  it("goes on from the height it has when the next section is chosen while it still changes", () => {
+    act(() => root.render(<Sections boxed />));
+    choose("b");
+    pass(exitMs);
+    heights.b = 300;
+    choose("c");
+    heights.b = 220;
+    pass(exitMs);
+    expect(panel().id).toBe("panel-c");
+    expect(runs.at(-1)!.frames.map((frame) => frame.height)).toEqual(["220px", "400px"]);
+    heights.b = 160;
+  });
+
+  it("stops what still moves when motion is turned off", () => {
+    act(() => root.render(<Sections boxed />));
+    choose("b");
+    pass(exitMs);
+    const [enter, height] = runs.slice(1);
+    expect(enter.cancel).not.toHaveBeenCalled();
+    motion.tier = "none";
+    act(() => root.render(<Sections boxed />));
+    expect(enter.cancel).toHaveBeenCalled();
+    expect(height.cancel).toHaveBeenCalled();
+  });
+
   it.each<[string, MotionTier, boolean]>([["in Lite", "fade", true], ["with reduced motion", "none", true], ["for sections without an order", "full", false]])(
     "changes at once %s", (_name, tier, order) => {
       motion.tier = tier;

@@ -3,7 +3,9 @@ import { createContext, useContext, useId, useLayoutEffect, useRef, type ReactNo
 import { MOTION, sectionTransition } from "../../design/motion";
 import { useMotionTier } from "../../design/useMotionTier";
 
-interface MarkPlace { x: number; y: number; width: number; height: number }
+interface MarkPlace { x: number; y: number; width: number; height: number; host: HTMLElement }
+
+const placeOf = (host: HTMLElement): MarkPlace => ({ x: host.offsetLeft, y: host.offsetTop, width: host.offsetWidth, height: host.offsetHeight, host });
 
 const LastPlaceContext = createContext<RefObject<MarkPlace | null> | null>(null);
 
@@ -33,10 +35,12 @@ function useLocalGlide(location: string, enabled: boolean, animated: boolean) {
     const mark = ref.current;
     const host = mark?.parentElement;
     if (!enabled || !lastPlace || !mark || !host) return;
-    const to = { x: host.offsetLeft, y: host.offsetTop, width: host.offsetWidth, height: host.offsetHeight };
-    const from = lastPlace.current;
+    const to = placeOf(host);
+    let from = lastPlace.current;
     lastPlace.current = to;
-    if (!from || !animated || typeof mark.animate !== "function" || (from.x === to.x && from.y === to.y)) return;
+    // A closed dialog has no measures; its first place is looked up now.
+    if (from && !from.width) from = placeOf(from.host);
+    if (!from?.width || !animated || typeof mark.animate !== "function" || (from.x === to.x && from.y === to.y)) return;
     const { width, height } = getComputedStyle(mark);
     const flight = mark.animate([
       { translate: `${from.x - to.x}px ${from.y - to.y}px`, width: `${from.width}px`, height: `${from.height}px` },
@@ -50,6 +54,7 @@ function useLocalGlide(location: string, enabled: boolean, animated: boolean) {
         y: between(from.y, to.y, progress),
         width: between(from.width, to.width, progress),
         height: between(from.height, to.height, progress),
+        host,
       };
       flight.cancel();
     };

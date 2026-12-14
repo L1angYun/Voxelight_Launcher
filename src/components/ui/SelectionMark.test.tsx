@@ -9,6 +9,7 @@ vi.mock("../../app/AppearanceProvider", () => ({ useAppearance: () => appearance
 
 let root: Root, container: HTMLDivElement;
 let progress: number | null;
+let hidden = false;
 const animate = vi.fn(() => ({ cancel: vi.fn(), effect: { getComputedTiming: () => ({ progress }) } }));
 const originalLeft = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetLeft")!;
 const originalWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetWidth")!;
@@ -19,8 +20,8 @@ beforeEach(() => {
   progress = 1;
   animate.mockClear();
   Object.defineProperty(HTMLElement.prototype, "animate", { configurable: true, value: animate });
-  Object.defineProperty(HTMLElement.prototype, "offsetLeft", { configurable: true, get() { return Number(this.dataset.x ?? 0); } });
-  Object.defineProperty(HTMLElement.prototype, "offsetWidth", { configurable: true, get() { return Number(this.dataset.w ?? 0); } });
+  Object.defineProperty(HTMLElement.prototype, "offsetLeft", { configurable: true, get() { return hidden ? 0 : Number(this.dataset.x ?? 0); } });
+  Object.defineProperty(HTMLElement.prototype, "offsetWidth", { configurable: true, get() { return hidden ? 0 : Number(this.dataset.w ?? 0); } });
   container = document.createElement("div"); document.body.append(container); root = createRoot(container);
 });
 afterEach(() => {
@@ -48,6 +49,14 @@ it("glides from the item it leaves, measured inside its own group", async () => 
   expect(animate).not.toHaveBeenCalled();
   await select("two");
   expect(animate).toHaveBeenCalledOnce();
+  expect(firstFrame()).toEqual({ translate: "-100px 0px", width: "50px", height: "0px" });
+});
+
+it("finds the place it leaves when its dialog was still closed at the first look", async () => {
+  hidden = true;
+  await select("one");
+  hidden = false;
+  await select("two");
   expect(firstFrame()).toEqual({ translate: "-100px 0px", width: "50px", height: "0px" });
 });
 

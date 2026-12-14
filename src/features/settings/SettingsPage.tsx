@@ -1082,7 +1082,8 @@ export function SettingsPage({
                 ? { id: FIELD_ERROR_ID, target: fieldError.target, message: fieldError.message }
                 : null}
             >
-              <SectionPanel selectionKey={section} order={settingsSectionRegistry.ids().indexOf(section)} axis="y" boxed
+              {/* A field that the search asked for may lie below the old height: the box has its full height at once. */}
+              <SectionPanel selectionKey={section} order={settingsSectionRegistry.ids().indexOf(section)} axis="y" boxed={!pendingTarget}
                 className="vx-settings-content__inner">
                 <LeaveGuardScope scope={sectionGuard}>
                   <InvalidFieldGuard invalid={invalidDraft || fieldError !== null} save={() => save()} revert={revertUncommitted} />

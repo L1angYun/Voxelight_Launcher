@@ -48,14 +48,14 @@ export function SectionPanel({ selectionKey, order, axis = "x", boxed = false, r
     const element = node.current;
     if (!leaving || !element) return;
     const side = () => Math.sign((next.current.order ?? 0) - (shown.order ?? 0)) || 1;
-    const { height } = element.getBoundingClientRect();
     const wasInert = element.hasAttribute("inert");
     element.toggleAttribute("inert", true);
     // From wherever it is: a list that waits for its next results is already dim.
     const exit = element.animate([{ opacity: 0, transform: shift(axis, -side() * MOTION.page.exitOffset) }], { duration: motionDuration("full", "exit") * 1000, easing: ease(MOTION.easeExit), fill: "forwards" });
     // A timer rather than the animation's end: a hidden window pauses animations.
     const timer = window.setTimeout(() => {
-      from.current = { side: side(), height };
+      // Measured now: the box may still have been on its way to this section's height.
+      from.current = { side: side(), height: element.getBoundingClientRect().height };
       setShown(next.current);
     }, motionDuration("full", "exit") * 1000);
     return () => {
@@ -68,24 +68,30 @@ export function SectionPanel({ selectionKey, order, axis = "x", boxed = false, r
   const arrive = useRef(onArrive);
   useEffect(() => { arrive.current = onArrive; });
   const mounted = useRef(shown.key);
+  const entering = useRef<Animation[]>([]);
+  useEffect(() => () => {
+    for (const animation of entering.current) animation.cancel();
+    entering.current = [];
+  }, [tier]);
   useLayoutEffect(() => {
     if (mounted.current === shown.key) return;
     mounted.current = shown.key;
     const element = node.current;
     const start = from.current;
     from.current = null;
+    entering.current = [];
     if (start && element) {
       const options = { duration: motionDuration("full", "enter") * 1000, easing: ease(MOTION.ease) };
-      if (!rows) element.animate([
+      if (!rows) entering.current.push(element.animate([
         { opacity: 0, transform: shift(axis, start.side * MOTION.page.enterOffset) },
         { opacity: 1, transform: "translate(0px, 0px)" },
-      ], options);
+      ], options));
       const height = element.getBoundingClientRect().height;
       if (boxed && Math.abs(height - start.height) > 1) {
-        element.animate([
+        entering.current.push(element.animate([
           { height: `${start.height}px`, overflowY: "clip" },
           { height: `${height}px`, overflowY: "clip" },
-        ], { ...options, duration: motionDuration("full", "slow") * 1000 });
+        ], { ...options, duration: motionDuration("full", "slow") * 1000 }));
       }
     }
     arrive.current?.();
