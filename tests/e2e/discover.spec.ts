@@ -118,6 +118,23 @@ test("a row's controls cannot be pressed before the row has begun to arrive", as
   await page.getByRole("button", { name: "探索", exact: true }).click();
   const row = page.locator(".vx-project-card").nth(1);
   await expect(row).toBeVisible();
+  // The row itself opens the details, so it waits as well.
+  const presses = await page.evaluate(async () => {
+    const earlier = document.querySelectorAll<HTMLElement>(".vx-project-card")[1];
+    document.querySelector<HTMLElement>("#discover-type-shader")!.click();
+    const seen: { value: string; opacity: number }[] = [];
+    for (const end = performance.now() + 900; performance.now() < end;) {
+      const card = document.querySelectorAll<HTMLElement>(".vx-project-card")[1];
+      const body = card?.querySelector(".vx-project-card__body");
+      if (body && card !== earlier) seen.push({ value: getComputedStyle(card).pointerEvents, opacity: Number(getComputedStyle(body).opacity) });
+      await new Promise(requestAnimationFrame);
+    }
+    return seen;
+  });
+  expect(presses[0]).toEqual({ value: "none", opacity: 0 });
+  expect(presses.filter(({ opacity }) => opacity === 0).every(({ value }) => value === "none")).toBe(true);
+  expect(presses.filter(({ opacity }) => opacity > .6).every(({ value }) => value === "auto")).toBe(true);
+  await expect(row).toBeVisible();
   const at = (elapsed: "waiting" | "arriving") => row.evaluate((card, when) => [...card.children].flatMap((part) => part.getAnimations()
     .filter((animation) => (animation as CSSAnimation).animationName === "vx-discover-row-arrive")
     .map((animation) => {

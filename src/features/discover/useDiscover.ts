@@ -205,6 +205,9 @@ export function useDiscover(callbacks: DiscoverOptions = {}) {
   const context = resolvedContext?.key === selectionKey ? resolvedContext.value : undefined;
   const installedKey = useCallback((project: ResourceProject, projectSource: ResourceSource, instanceId?: string) =>
     `${instanceId ?? ""}:${projectSource}:${project.project_id}`, []);
+  /** The same for one finished install, which may also have gone to a plain version folder. */
+  const landingKey = useCallback((project: ResourceProject, projectSource: ResourceSource, instanceId?: string | null, versionId?: string) =>
+    installedKey(project, projectSource, instanceId || `version:${versionId ?? ""}`), [installedKey]);
   function reportFeedback(value: DiscoverFeedback) { setFeedback(value); callbacks.onFeedback?.(value); }
   function reportNotice(code: string, params?: Record<string, unknown>) { setNotice(code); callbacks.onNotice?.(code, params); }
   function restartSearch() { blocked.current = true; ++targetGeneration.current; ++pageGeneration.current; }
@@ -537,7 +540,7 @@ export function useDiscover(callbacks: DiscoverOptions = {}) {
           next.add(installedKey(flow.project, flow.source, installScope));
           return next;
         });
-        if (!installedResource?.alreadyInstalled) setLandedKey(installedKey(flow.project, flow.source, row.instanceId ?? undefined));
+        if (!installedResource?.alreadyInstalled) setLandedKey(landingKey(flow.project, flow.source, row.instanceId, row.versionId));
         const dependencies = installedResource?.dependencyCount ?? 0;
         if (installedResource?.alreadyInstalled) {
           reportNotice("resourceAlreadyInstalled");
@@ -677,7 +680,7 @@ export function useDiscover(callbacks: DiscoverOptions = {}) {
   const installedNow = useCallback((project: ResourceProject) =>
     installed.has(installedKey(project, source, targetInstanceId)), [installed, installedKey, source, targetInstanceId]);
   const landedNow = useCallback((project: ResourceProject) =>
-    landedKey === installedKey(project, source, targetInstanceId), [installedKey, landedKey, source, targetInstanceId]);
+    landedKey === landingKey(project, source, targetInstanceId, targetVersionId), [landedKey, landingKey, source, targetInstanceId, targetVersionId]);
 
   /** The creation dialog closed when the install went to the background, and it
    *  has read the launcher's data and settled the selection by now. */

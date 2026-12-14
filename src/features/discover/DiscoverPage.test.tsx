@@ -1982,6 +1982,31 @@ describe("Discover page states", () => {
     expect(container.querySelector(".vx-project-card__landed")).toBeNull();
   });
 
+  it("shows no check for another version folder picked while the install ran", async () => {
+    let finish!: () => void;
+    const dispatch = commandMock.getMockImplementation()!;
+    commandMock.mockImplementation(async (name, args) => {
+      if (name === "install_resource") await new Promise<void>(resolve => { finish = resolve; });
+      return dispatch(name, args);
+    });
+    let picked = false;
+    mockLauncher.watchSelection = () => () => !picked;
+    mockLauncher.selectedInstance = undefined;
+    resourcePlan = { ...plan(), targets: [{ kind: "version", instanceId: null, versionId: "1.21.1", name: "1.21.1", gameVersion: "1.21.1", loader: null, compatible: true }] };
+    await render(); await installCard();
+    await act(async () => dialogButton("安装到 1.21.1").click());
+    picked = true;
+    mockLauncher.selectedVersionId = fabricVersion;
+    await render();
+    await act(async () => finish());
+    expect(container.querySelector('.vx-toast[role="status"]')?.textContent).toContain("资源已安装");
+    expect(container.querySelector(".vx-project-card__landed")).toBeNull();
+
+    mockLauncher.selectedVersionId = "1.21.1";
+    await render();
+    expect(container.querySelector(".vx-project-card__landed"), "the folder it went to shows it").not.toBeNull();
+  });
+
   it("reports a created instance as created when the read after it fails", async () => {
     resourcePlan = plan(false);
     vi.mocked(mockLauncher.reload).mockRejectedValue({ code: "internal.unexpected" });
