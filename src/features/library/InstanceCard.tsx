@@ -9,7 +9,7 @@ import { MenuButton, MenuItem } from "../../components/ui/Menu";
 import { StatusMark } from "../../components/ui/StatusMark";
 import { PlayWeeks } from "../../components/ui/PlayWeeks";
 import { LatticeFrame } from "../../visual/lattice/LatticeFrame";
-import { LIST_GLIDE, motionDuration } from "../../design/motion";
+import { listGlide } from "./LibraryGroup";
 import { ICON } from "../../design/icons";
 import { formatDate } from "../../i18n/format";
 import { cn } from "../../lib/utils";
@@ -280,14 +280,7 @@ export const InstanceCard = memo(function InstanceCard({
     <motion.article
       ref={ref}
       {...common}
-      {...(layoutOrder
-        ? {
-            layout: "position" as const,
-            layoutDependency: layoutOrder,
-            transition: { layout: LIST_GLIDE },
-            exit: { opacity: 0, transition: { duration: motionDuration("full", "exit") } },
-          }
-        : {})}
+      {...listGlide(layoutOrder)}
     >
       {frame}
       <CardGlow />

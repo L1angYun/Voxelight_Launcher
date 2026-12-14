@@ -13,7 +13,7 @@ import {
   type Ref,
   type RefObject,
 } from "react";
-import { AnimatePresence, LayoutGroup, motion, usePresence } from "motion/react";
+import { AnimatePresence, LayoutGroup, usePresence } from "motion/react";
 import { useTranslation } from "react-i18next";
 import {
   FolderOpen,
@@ -51,7 +51,6 @@ import { Notice } from "../../components/ui/Notice";
 import { PageHeader, PageShell } from "../../components/ui/PageShell";
 import { PageToolbar } from "../../components/ui/PageToolbar";
 import { SearchField } from "../../components/ui/SearchField";
-import { SectionHeading } from "../../components/ui/SectionHeading";
 import { SectionPanel } from "../../components/ui/SectionPanel";
 import { Segmented } from "../../components/ui/Segmented";
 import { Select } from "../../components/ui/Select";
@@ -61,11 +60,12 @@ import { InstanceIcon } from "../../components/InstanceIcon";
 import { LatticePlaceholder } from "../../visual/lattice/LatticePlaceholder";
 import { formatDate } from "../../i18n/format";
 import { ICON } from "../../design/icons";
-import { LIST_GLIDE, motionDuration } from "../../design/motion";
+import { motionDuration } from "../../design/motion";
 import { useMotionTier } from "../../design/useMotionTier";
 import { cn } from "../../lib/utils";
 import type { Instance } from "../../lib/launcher";
 import { InstanceCard } from "./InstanceCard";
+import { LibraryGroup } from "./LibraryGroup";
 import { InstanceDetailDrawer } from "./InstanceDetailDrawer";
 import { InstanceDetailPage, type InstanceDetailPageProps } from "./InstanceDetailPage";
 import { LibraryRail } from "./LibraryRail";
@@ -672,10 +672,12 @@ export function LibraryPage({
     if (pendingFocusRef.current === null) return;
     pendingFocusRef.current = null;
     const root = rootRef.current;
-    const card = root?.querySelector<HTMLElement>(".vx-instance-card__select");
+    // Not the first one in the document: the hidden card is still fading out there.
+    const first = model.visibleInstances[0];
+    const card = first && findCard(first.id)?.querySelector<HTMLElement>(".vx-instance-card__select");
     const heading = root?.querySelector<HTMLElement>(".vx-library-page h1");
     (card ?? heading)?.focus({ preventScroll: true });
-  }, [model.visibleInstances, model.selectionMode]);
+  }, [findCard, model.visibleInstances, model.selectionMode]);
 
   useEffect(() => {
     if (!model.strip || model.strip.kind !== "running") return;
@@ -995,19 +997,17 @@ export function LibraryPage({
 
   // Groups and cards glide to their new places together, so a heading never
   // arrives before its cards; a long list changes at once.
-  const layoutOrder = tier === "full" && visibleIds.length <= 40
+  const short = visibleIds.length <= 40;
+  const layoutOrder = tier === "full" && short
     ? [model.sort, model.view, model.groupBy, ...visibleIds].join(" ")
     : undefined;
-  const glide = layoutOrder
-    ? {
-        layout: "position" as const,
-        layoutDependency: layoutOrder,
-        transition: { layout: LIST_GLIDE },
-        exit: { opacity: 0, transition: { duration: motionDuration("full", "exit") } },
-      }
-    : {};
+  // Taking a card out of the flow costs a measurement, so the cards of a long list just go.
+  const wasShort = useRef(short);
+  const presenceMode = layoutOrder && wasShort.current ? "popLayout" : "sync";
+  useEffect(() => { wasShort.current = short; });
+  const visibleIndex = new Map(visibleIds.map((id, index) => [id, index]));
   const cardNode = (instance: Instance) => {
-    const index = visibleIds.indexOf(instance.id);
+    const index = visibleIndex.get(instance.id) ?? 0;
     const runningGame = running.find((game) => game.instanceId === instance.id);
     return (
       <LibraryCardItem
@@ -1072,55 +1072,47 @@ export function LibraryPage({
       ) : (
         <>
           {model.filteredCount === 0 ? (
-        <div className="vx-library-no-results vx-arrive">
-          <EmptyState
-            variant="inline"
-            icon={<SearchX size={ICON.lg} />}
-            title={model.query.trim()
-              ? t("library:noSearchResults", { query: model.query.trim() })
-              : t("library:noFilterResults")}
-            description={t("library:noSearchDescription")}
-            action={
-              <Button
-                variant="secondary"
-                size="md"
-                onClick={() => {
-                  model.setQuery("");
-                  model.setFilter("all");
-                }}
-              >
-                {t("library:clearSearch")}
-              </Button>
-            }
-          />
-        </div>
+            <div className="vx-library-no-results vx-arrive">
+              <EmptyState
+                variant="inline"
+                icon={<SearchX size={ICON.lg} />}
+                title={model.query.trim()
+                  ? t("library:noSearchResults", { query: model.query.trim() })
+                  : t("library:noFilterResults")}
+                description={t("library:noSearchDescription")}
+                action={
+                  <Button
+                    variant="secondary"
+                    size="md"
+                    onClick={() => {
+                      model.setQuery("");
+                      model.setFilter("all");
+                    }}
+                  >
+                    {t("library:clearSearch")}
+                  </Button>
+                }
+              />
+            </div>
           ) : null}
           {/* What a search drops fades where it stood, out of the others' way. */}
-          <AnimatePresence initial={false} mode="popLayout">
-          {model.groups.map((group) => (
-            <motion.section
-              {...glide}
-              className="vx-library-group"
-              key={group.id}
-              data-count={group.instances.length}
-              aria-labelledby={group.label ? `${headingId}-${group.id}` : undefined}
-            >
-              {group.label ? (
-                <SectionHeading
-                  id={`${headingId}-${group.id}`}
-                  className="vx-library-group__heading vx-settle"
-                  title={group.label}
-                  count={group.instances.length}
-                />
-              ) : null}
-              <div
-                className={cn("vx-instance-sheet vx-arrive", `vx-instance-sheet--${model.view}`, model.view === "list" && "vx-instance-sheet--list")}
-                data-view={model.view}
+          <AnimatePresence initial={false} mode={presenceMode} presenceAffectsLayout={false}>
+            {model.groups.map((group) => (
+              <LibraryGroup
+                key={group.id}
+                layoutOrder={layoutOrder}
+                headingId={`${headingId}-${group.id}`}
+                label={group.label}
+                count={group.instances.length}
               >
-                <AnimatePresence initial={false} mode="popLayout" propagate>{group.instances.map(cardNode)}</AnimatePresence>
-              </div>
-            </motion.section>
-          ))}
+                <div
+                  className={cn("vx-instance-sheet vx-arrive", `vx-instance-sheet--${model.view}`, model.view === "list" && "vx-instance-sheet--list")}
+                  data-view={model.view}
+                >
+                  <AnimatePresence initial={false} mode={presenceMode} presenceAffectsLayout={false} propagate>{group.instances.map(cardNode)}</AnimatePresence>
+                </div>
+              </LibraryGroup>
+            ))}
           </AnimatePresence>
           {model.hasMore ? (
             <div className="vx-library-more-row">

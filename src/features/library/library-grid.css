@@ -144,7 +144,8 @@
   /* A leaving group or card keeps its place by its offsets, so each level is the
      one its children are measured from, whether or not it is moving itself. */
   .vx-library-content, .vx-library-group { position: relative; }
-  .vx-library-group + .vx-library-group { margin-block-start: var(--space-5); }
+  /* Gaps, not margins: a group taken out of the flow would keep its margin on top of its place. */
+  .vx-library-content[data-view="list"] { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-5); }
   /* The groups share the cards' columns, so a group that holds one or two
      instances takes their width and the next one follows beside it. */
   .vx-library-content[data-view="grid"] {
@@ -153,7 +154,6 @@
     gap: var(--space-5) var(--space-4);
   }
   .vx-library-content[data-view="grid"] > * { grid-column: 1 / -1; min-width: 0; }
-  .vx-library-content[data-view="grid"] > .vx-library-group { margin-block-start: 0; }
   .vx-library-content[data-view="grid"] > .vx-library-group[data-count="1"] { grid-column: auto; }
   /* 3 × 280 + 2 × 16, then 4 × 280 + 3 × 16. */
   @container vx-library-listing (min-width: 872px) {
@@ -163,6 +163,12 @@
     .vx-library-content[data-view="grid"] > .vx-library-group[data-count="3"] { grid-column: span 3; }
   }
   .vx-library-group__heading { margin-block-end: var(--space-3); }
+  /* A group on its way may pass over another card's text. Its heading has no
+     ground of its own, so it goes out for the way and comes back at the end. */
+  .vx-library-group[data-gliding] > .vx-library-group__heading {
+    animation: vx-library-heading-glide calc(var(--duration-normal) + var(--duration-exit)) linear;
+  }
+  @keyframes vx-library-heading-glide { 30%, 65% { opacity: 0; } }
   .vx-instance-sheet {
     position: relative; display: grid; align-items: stretch;
     grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));

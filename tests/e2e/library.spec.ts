@@ -253,27 +253,28 @@ test("an empty folder keeps the rail and one primary, with no create tile", asyn
   await expect(page.locator(".vx-page-header__actions .vx-library-more")).toBeVisible();
 });
 
-test("a search fades what it drops where it stood", async ({ page }) => {
+for (const view of ["grid", "list"] as const) test(`a search fades what it drops where it stood in the ${view}`, async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 930 });
   await installLauncherFixture(page, { effects: "full", instances: [
     { name: "Alpha", loader: "fabric" }, { name: "Beta", loader: "fabric" }, { name: "Gamma", loader: "forge" }, { name: "Delta", loader: "quilt" },
   ] });
   await openLibrary(page);
   await expect(page.locator(".vx-instance-card")).toHaveCount(4);
+  if (view === "list") await page.getByRole("button", { name: "列表视图", exact: true }).click();
   await page.waitForTimeout(800);
   await page.evaluate(() => {
     const cards = [...document.querySelectorAll<HTMLElement>(".vx-instance-card")].map((element) => {
       const { x, y } = element.getBoundingClientRect();
       return { element, name: element.querySelector(".vx-instance-card__name")!.textContent!, x, y };
     });
-    const seen: { name: string; moved: number; opacity: number }[] = [];
+    const seen: { name: string; moved: number; opacity: number; inert: boolean }[] = [];
     Object.assign(window, { seen });
     const sample = () => {
       for (const { element, name, x, y } of cards) {
         if (!element.isConnected || name === "Delta") continue;
         const now = element.getBoundingClientRect();
         const group = element.closest<HTMLElement>(".vx-library-group")!;
-        seen.push({ name, moved: Math.hypot(now.x - x, now.y - y), opacity: Number(getComputedStyle(element).opacity) * Number(getComputedStyle(group).opacity) });
+        seen.push({ name, moved: Math.hypot(now.x - x, now.y - y), opacity: Number(getComputedStyle(element).opacity) * Number(getComputedStyle(group).opacity), inert: group.inert });
       }
       requestAnimationFrame(sample);
     };
@@ -281,9 +282,43 @@ test("a search fades what it drops where it stood", async ({ page }) => {
   });
   await page.locator(".vx-library-commandbar input").first().fill("Delta");
   await expect(page.locator(".vx-instance-card")).toHaveCount(1);
-  const seen = await page.evaluate(() => (window as unknown as { seen: { name: string; moved: number; opacity: number }[] }).seen);
+  const seen = await page.evaluate(() => (window as unknown as { seen: { name: string; moved: number; opacity: number; inert: boolean }[] }).seen);
   expect(seen.some(({ opacity }) => opacity < 1), "they fade").toBe(true);
   expect(Math.max(...seen.map(({ moved }) => moved)), "and stay where they were").toBeLessThanOrEqual(2);
+  expect(seen.filter(({ name, opacity }) => name === "Gamma" && opacity < 0.95).every(({ inert }) => inert), "a group on its way out is no longer read").toBe(true);
+});
+
+test("an instance that a quick search dropped and brought back is there again", async ({ page }) => {
+  await installLauncherFixture(page, { effects: "full", instances: [{ name: "Pine" }, { name: "Port" }, { name: "Bay" }] });
+  await openLibrary(page);
+  const cards = page.locator(".vx-instance-card");
+  await expect(cards).toHaveCount(3);
+  await page.waitForTimeout(800);
+  for (const gap of [50, 70, 90]) {
+    await page.locator(".vx-library-commandbar input").first().evaluate(async (input: HTMLInputElement, step) => {
+      const type = (value: string) => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      };
+      const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+      type("p"); await pause(50); type("pi"); await pause(step); type("");
+    }, gap);
+    await page.waitForTimeout(700);
+    await expect(cards).toHaveCount(3);
+    expect(await cards.evaluateAll((all) => all.map((card) => [getComputedStyle(card).opacity, (card as HTMLElement).inert]))).toEqual([["1", false], ["1", false], ["1", false]]);
+  }
+});
+
+test("hiding the first instance hands the focus to the next one", async ({ page }) => {
+  await installLauncherFixture(page, { effects: "full", instances: [{ name: "Alpha" }, { name: "Beta" }, { name: "Gamma" }] });
+  await openLibrary(page);
+  await expect(page.locator(".vx-instance-card")).toHaveCount(3);
+  const second = await page.locator(".vx-instance-card").nth(1).getAttribute("data-instance-id");
+  await page.getByRole("button", { name: "批量选择", exact: true }).click();
+  await page.locator(".vx-instance-card__select").first().click();
+  await page.locator(".vx-fluid-tray--sticky").getByRole("button", { name: "隐藏", exact: true }).click();
+  await expect(page.locator(".vx-instance-card")).toHaveCount(2);
+  await expect(page.locator(openCard(second!))).toBeFocused();
 });
 
 test("the drawer header names the switched instance and navigation lets the drawer finish exiting", async ({ page }) => {
