@@ -775,6 +775,11 @@ export function SettingsPage({
     }
     function start() {
       if (cancelled) return;
+      // The section that holds the field arrives after the last one has left.
+      if (layout.current?.querySelector(":scope > [inert]")) {
+        scheduleRetry(start);
+        return;
+      }
       // The field for an action can itself be hidden by a mode choice.
       const target = findTarget(entry.target) ?? findTarget(entry.fallbackTarget)
         ?? findTarget(settingsIndex.find((item) => item.target === entry.fallbackTarget)?.fallbackTarget);
@@ -1077,7 +1082,8 @@ export function SettingsPage({
                 ? { id: FIELD_ERROR_ID, target: fieldError.target, message: fieldError.message }
                 : null}
             >
-              <SectionPanel selectionKey={section} className="vx-settings-content__inner">
+              <SectionPanel selectionKey={section} order={settingsSectionRegistry.ids().indexOf(section)} axis="y" boxed
+                className="vx-settings-content__inner">
                 <LeaveGuardScope scope={sectionGuard}>
                   <InvalidFieldGuard invalid={invalidDraft || fieldError !== null} save={() => save()} revert={revertUncommitted} />
                   {section === "general" ? <GeneralSettings {...sectionProps} /> : null}

@@ -22,6 +22,7 @@ import { MenuButton, MenuItem } from "../../components/ui/Menu";
 import { Notice } from "../../components/ui/Notice";
 import { PageShell } from "../../components/ui/PageShell";
 import { SectionPanel } from "../../components/ui/SectionPanel";
+import { instanceTabRegistry } from "../../app/registry";
 import { Select } from "../../components/ui/Select";
 import { StatusMark } from "../../components/ui/StatusMark";
 import { Chip } from "../../components/ui/Chip";
@@ -213,11 +214,12 @@ export function InstanceDetailPage({
     return () => window.clearInterval(timer);
   }, [running]);
 
-  useEffect(() => {
+  const scrollToTop = useCallback(() => {
     const scroll = contentRef.current?.closest<HTMLElement>(".vx-detail-drawer__scroll")
       ?? contentRef.current?.closest<HTMLElement>(".vx-app-main");
     if (scroll) scroll.scrollTop = 0;
-  }, [tab]);
+  }, []);
+  useEffect(scrollToTop, [scrollToTop]);
 
   const runningGame = runningGames.find((game) => game.instanceId === instance.id
     || (game.instanceId == null && game.versionId === instance.versionId));
@@ -443,6 +445,8 @@ export function InstanceDetailPage({
         ) : null}
         <SectionPanel
           selectionKey={tab}
+          order={instanceTabRegistry.ids().indexOf(tab)}
+          onArrive={scrollToTop}
           id="instance-detail-panel"
           role="tabpanel"
           aria-labelledby={`instance-tab-${tab}`}

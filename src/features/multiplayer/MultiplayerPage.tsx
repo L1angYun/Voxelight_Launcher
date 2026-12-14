@@ -11,7 +11,8 @@ import { SectionPanel } from "../../components/ui/SectionPanel";
 import { Notice } from "../../components/ui/Notice";
 import "./multiplayer.css";
 
-type MultiplayerTab = "servers" | "managed" | "network";
+const TABS = ["servers", "managed", "network"] as const;
+type MultiplayerTab = typeof TABS[number];
 
 export function MultiplayerPage() {
   const { t, i18n } = useTranslation();
@@ -47,14 +48,14 @@ export function MultiplayerPage() {
       <PageHeader title={t("multiplayer:title")} description={t("multiplayer:subtitle")}
         actions={<Segmented className="vx-multiplayer-tabs" semantic="tabs" label={t("multiplayer:views")} value={tab} onChange={(next) => void changeTab(next)}
           idPrefix="multiplayer-tab" panelId={(id) => `multiplayer-panel-${id}`}
-          options={(["servers", "managed", "network"] as const).map((value) => ({ value, label: t(`multiplayer:tab.${value}`) }))} />} />
+          options={TABS.map((value) => ({ value, label: t(`multiplayer:tab.${value}`) }))} />} />
       {errorText || notice ? (
         <div className="vx-multiplayer-feedback">
           {errorText ? <Notice tone="danger">{errorText}</Notice> : null}
           {notice ? <Notice tone="success" live="status">{t(`multiplayer:notice.${notice}`)}</Notice> : null}
         </div>
       ) : null}
-      <SectionPanel selectionKey={tab} role="tabpanel" id={`multiplayer-panel-${tab}`} aria-labelledby={`multiplayer-tab-${tab}`}>
+      <SectionPanel selectionKey={tab} order={TABS.indexOf(tab)} role="tabpanel" id={`multiplayer-panel-${tab}`} aria-labelledby={`multiplayer-tab-${tab}`}>
         <LeaveGuardScope scope={viewGuard}>
           {tab === "servers"
             ? <ServerList model={model} onImport={importFromServers} />

@@ -4,10 +4,12 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { LoadingSwap } from "./LoadingSwap";
 
-vi.mock("../../app/AppearanceProvider", () => ({ useAppearance: () => ({ effects: "lite", reducedMotion: true }) }));
+const appearance = vi.hoisted(() => ({ effects: "lite", reducedMotion: true }));
+vi.mock("../../app/AppearanceProvider", () => ({ useAppearance: () => appearance }));
 let root: Root, container: HTMLDivElement;
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  appearance.reducedMotion = true;
   container = document.createElement("div"); document.body.append(container); root = createRoot(container);
 });
 afterEach(() => { act(() => root.unmount()); container.remove(); vi.unstubAllGlobals(); });
@@ -24,6 +26,14 @@ it("keeps the outgoing content in place but inert under the placeholder while lo
   expect(swap.hasAttribute("data-loading")).toBe(false);
   expect(container.querySelector(".vx-loading-swap__content")!.hasAttribute("inert")).toBe(false);
   expect(container.querySelector("#new")).not.toBeNull();
+});
+
+it("keeps a placeholder unseen at first, so a quick answer never flashes one", async () => {
+  appearance.reducedMotion = false;
+  await act(async () => root.render(<LoadingSwap loading placeholder={<p id="skeleton">Loading</p>}><p>Rows</p></LoadingSwap>));
+  const placeholder = container.querySelector<HTMLElement>(".vx-loading-swap__placeholder")!;
+  expect(placeholder.style.opacity).toBe("0");
+  await vi.waitFor(() => expect(placeholder.style.opacity).toBe("1"), { timeout: 3000 });
 });
 
 it("fades a placeholder in when loading starts after mount", async () => {
