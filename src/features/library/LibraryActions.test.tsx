@@ -134,6 +134,34 @@ describe("library actions on several instances", () => {
     expect(calls("remove_instance")).toEqual([{ instanceId: "managed", hide: true }]);
   });
 
+  it.each(["another folder", "another instance", "nowhere"])("hands the focus on after hiding, unless it went to %s", async (went) => {
+    let finish!: () => void;
+    vi.mocked(launcher.reload).mockImplementation(() => new Promise<void>((resolve) => { finish = resolve; }));
+    await render();
+    await chooseInMenu(button("More", card("a")), "Hide");
+    const { config, data } = launcher;
+    const other = went === "another folder", shown = other ? { ...config, gameDirectory: OTHER } : config;
+    const instances = [...data.instances.slice(1), instance("d", "Delta", { gameFolder: OTHER }), instance("e", "Epsilon", { gameFolder: OTHER })];
+    launcher = { ...launcher, config: shown, data: { ...data, config: shown, instances } };
+    await render();
+    const to = { "another folder": "e", "another instance": "c", nowhere: undefined }[went];
+    if (to) await act(async () => select(to).focus());
+    await act(async () => finish());
+    expect(document.activeElement).toBe(select(to ?? "b"));
+  });
+
+  it("keeps the focus on an instance whose tick box leaves with the selection", async () => {
+    let finish!: () => void;
+    vi.mocked(launcher.reload).mockImplementation(() => new Promise<void>((resolve) => { finish = resolve; }));
+    await render();
+    await selectCards("a");
+    await click(button("Hide"));
+    await act(async () => card("c").querySelector<HTMLInputElement>('input[type="checkbox"]')!.focus());
+    await act(async () => finish());
+    expect(card("c").querySelector('input[type="checkbox"]')).toBeNull();
+    expect(document.activeElement).toBe(select("c"));
+  });
+
   it("reads the list again after a batch that failed midway and keeps the rest selected", async () => {
     commandMock.mockImplementation(async (name, args) => {
       if (name === "remove_instance" && args?.instanceId === "b") throw { code: "internal.unexpected" };

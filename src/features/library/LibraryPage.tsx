@@ -327,6 +327,8 @@ export function LibraryPage({
   const [hiddenError, setHiddenError] = useState("");
   const [hiddenLoading, setHiddenLoading] = useState(false);
   const batchBusy = useRef(false);
+  const folderRef = useRef(config.gameDirectory);
+  folderRef.current = config.gameDirectory;
   const [batchPending, setBatchPending] = useState(false);
   const [revealListing, setRevealListing] = useState(false);
   const [compareOpen, setCompareOpen] = useState(false);
@@ -771,6 +773,7 @@ export function LibraryPage({
     if (!ids.length || batchBusy.current) return;
     batchBusy.current = true;
     setBatchPending(true);
+    const from = document.activeElement, folder = folderRef.current;
     let done = 0;
     try {
       await run(labelKey, async () => {
@@ -786,6 +789,14 @@ export function LibraryPage({
     }
     if (done < ids.length) return;
     model.exitSelection();
+    // Whoever went to another folder or another instance meanwhile keeps the
+    // focus. The tick box of that instance leaves with the selection mode.
+    const active = document.activeElement, other = active?.closest<HTMLElement>("[data-instance-id]");
+    if (folderRef.current !== folder) return;
+    if (active !== from && other && !ids.includes(other.dataset.instanceId!)) {
+      if (active!.matches("input")) other.querySelector<HTMLElement>(".vx-instance-card__select")?.focus({ preventScroll: true });
+      return;
+    }
     pendingFocusRef.current = {};
     setFocusRequest((count) => count + 1);
   }
