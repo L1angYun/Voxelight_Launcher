@@ -326,7 +326,8 @@
    than the card, so the card keeps its scroll-driven entry below. While the next
    batch loads, the outgoing rows step back, so a switch reads as out, then in. */
 @keyframes vx-discover-row-arrive {
-  from { opacity: 0; transform: translateY(var(--arrive-rise)); }
+  /* Hidden until its turn comes, so nobody presses a button that is not there yet. */
+  from { opacity: 0; visibility: hidden; transform: translateY(var(--arrive-rise)); }
   to { opacity: 1; transform: none; }
 }
 .vx-project-grid { transition: opacity var(--duration-slow) var(--ease-out); }

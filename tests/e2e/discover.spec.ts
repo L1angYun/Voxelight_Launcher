@@ -110,6 +110,28 @@ test("results keep the 112/120 row rhythm and start above 320 with no solid prim
   }
 });
 
+test("a row's controls cannot be pressed before the row has begun to arrive", async ({ page }) => {
+  const second = { ...project, project_id: "lithium", slug: "lithium", title: "Lithium" };
+  await installLauncherFixture(page, { instanceLoader: "fabric", modrinthSearch: { hits: [project, second], totalHits: 2 } });
+  await mockRemote(page);
+  await page.goto("/");
+  await page.getByRole("button", { name: "探索", exact: true }).click();
+  const row = page.locator(".vx-project-card").nth(1);
+  await expect(row).toBeVisible();
+  const at = (elapsed: "waiting" | "arriving") => row.evaluate((card, when) => [...card.children].flatMap((part) => part.getAnimations()
+    .filter((animation) => (animation as CSSAnimation).animationName === "vx-discover-row-arrive")
+    .map((animation) => {
+      animation.pause();
+      const delay = Number(animation.effect!.getTiming().delay);
+      animation.currentTime = when === "waiting" ? delay / 2 : delay + 20;
+      return getComputedStyle(part).visibility;
+    })), elapsed);
+  const waiting = await at("waiting");
+  expect(waiting.length).toBeGreaterThan(0);
+  expect(new Set(waiting)).toEqual(new Set(["hidden"]));
+  expect(new Set(await at("arriving"))).toEqual(new Set(["visible"]));
+});
+
 test("the pointer glow fades from every row the pointer leaves, after the rows have arrived", async ({ page }) => {
   const second = { ...project, project_id: "lithium", slug: "lithium", title: "Lithium" };
   await installLauncherFixture(page, {

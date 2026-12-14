@@ -169,7 +169,7 @@ export function useDiscover(callbacks: DiscoverOptions = {}) {
   const [resolvedContext, setResolvedContext] = useState<{ key: string; value?: ResourceContext }>();
   const [installed, setInstalled] = useState<ReadonlySet<string>>(() => new Set());
   const [installingKey, setInstallingKey] = useState<string>();
-  /** The project whose install just finished; its row says so for a moment. */
+  /** The project and the instance whose install just finished; the row says so for a moment. */
   const [landedKey, setLandedKey] = useState<string>();
   useEffect(() => {
     if (!landedKey) return;
@@ -537,7 +537,7 @@ export function useDiscover(callbacks: DiscoverOptions = {}) {
           next.add(installedKey(flow.project, flow.source, installScope));
           return next;
         });
-        if (!installedResource?.alreadyInstalled) setLandedKey(`${flow.source}:${flow.project.project_id}`);
+        if (!installedResource?.alreadyInstalled) setLandedKey(installedKey(flow.project, flow.source, row.instanceId ?? undefined));
         const dependencies = installedResource?.dependencyCount ?? 0;
         if (installedResource?.alreadyInstalled) {
           reportNotice("resourceAlreadyInstalled");
@@ -628,7 +628,7 @@ export function useDiscover(callbacks: DiscoverOptions = {}) {
           next.add(installedKey(flow.project, flow.source, installScope));
           return next;
         });
-        setLandedKey(`${flow.source}:${flow.project.project_id}`);
+        setLandedKey(installedKey(flow.project, flow.source, value.instance.id));
         const dependencies = value.install?.dependencyCount ?? 0;
         if (dependencies > 0) {
           reportNotice("resourceInstalledNewWithDependencies", {
@@ -676,6 +676,8 @@ export function useDiscover(callbacks: DiscoverOptions = {}) {
 
   const installedNow = useCallback((project: ResourceProject) =>
     installed.has(installedKey(project, source, targetInstanceId)), [installed, installedKey, source, targetInstanceId]);
+  const landedNow = useCallback((project: ResourceProject) =>
+    landedKey === installedKey(project, source, targetInstanceId), [installedKey, landedKey, source, targetInstanceId]);
 
   /** The creation dialog closed when the install went to the background, and it
    *  has read the launcher's data and settled the selection by now. */
@@ -689,5 +691,5 @@ export function useDiscover(callbacks: DiscoverOptions = {}) {
     selectedProject, details, detailsLoading, detailsError, versionsHasMore, versionsLoading, versionsError, loadMoreVersions,
     modpack, closeModpack, targetFlow, closeTarget, installInto, createAndInstall, cancelInstall,
     loadProject, closeProject, installProject, installed: completed, clearNotice,
-    installingKey, landedKey, isInstalled: installedNow };
+    installingKey, isLanded: landedNow, isInstalled: installedNow };
 }

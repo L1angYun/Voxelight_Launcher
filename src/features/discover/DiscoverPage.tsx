@@ -123,7 +123,7 @@ export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, 
     modpack, closeModpack, loadProject, closeProject, installProject, installed,
     targetFlow, closeTarget, installInto, createAndInstall, cancelInstall, context,
     matchInstance, setMatchInstance, gameVersion, setGameVersion, setLoader, clearFilters,
-    installingKey, landedKey, isInstalled,
+    installingKey, isLanded, isInstalled,
   } = discover;
   const resultsRef = useRef<HTMLElement>(null);
   useCardGlowContainer(resultsRef, tier === "full");
@@ -388,7 +388,7 @@ export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, 
                 const key = `${source}:${project.project_id}`;
                 const added = Boolean(boundInstance) && isInstalled(project);
                 return <ProjectCard key={source + "-" + project.project_id} project={project} targetName={targetName} gameVersion={context?.gameVersion} targetLoader={context ? context.loader : undefined} instances={fittableInstances}
-                  selected={selectedProject?.project_id === project.project_id} bound={Boolean(boundInstance)} added={added} installing={installingKey === key} landed={landedKey === key}
+                  selected={selectedProject?.project_id === project.project_id} bound={Boolean(boundInstance)} added={added} installing={installingKey === key} landed={isLanded(project)}
                   waiting={installingKey !== undefined && installingKey !== key}
                   onOpen={() => void loadProject(project)} onInstall={() => void installProject(project)} />;
               })}

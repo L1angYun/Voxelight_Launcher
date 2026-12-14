@@ -1962,6 +1962,26 @@ describe("Discover page states", () => {
     await vi.waitFor(() => expect(container.querySelector(".vx-project-card__landed")).toBeNull(), { timeout: 4000 });
   });
 
+  it("shows no check in the rows of an instance picked while the install ran", async () => {
+    let finish!: () => void;
+    const dispatch = commandMock.getMockImplementation()!;
+    commandMock.mockImplementation(async (name, args) => {
+      if (name === "install_resource") await new Promise<void>(resolve => { finish = resolve; });
+      return dispatch(name, args);
+    });
+    let picked = false;
+    mockLauncher.watchSelection = () => () => !picked;
+    await render(); await installCard();
+    picked = true;
+    const other = { ...mockLauncher.selectedInstance!, id: "other", name: "Other" };
+    mockLauncher.data.instances = [...mockLauncher.data.instances, other];
+    mockLauncher.selectedInstance = other;
+    await render();
+    await act(async () => finish());
+    expect(container.querySelector('.vx-toast[role="status"]')?.textContent).toContain("资源已安装");
+    expect(container.querySelector(".vx-project-card__landed")).toBeNull();
+  });
+
   it("reports a created instance as created when the read after it fails", async () => {
     resourcePlan = plan(false);
     vi.mocked(mockLauncher.reload).mockRejectedValue({ code: "internal.unexpected" });
