@@ -297,7 +297,8 @@ export function LibraryPage({
   const previousDetail = useRef<{ key: string; id: string; fullPage: boolean } | null>(null);
   const previousResetTick = useRef(navResetTick);
   const resetReturn = useRef(false);
-  const pendingFocusRef = useRef<"first" | null>(null);
+  const pendingFocusRef = useRef<{ waitingFrom?: Element | null } | null>(null);
+  const [focusRequest, setFocusRequest] = useState(0);
   const tabRequestId = useRef(0);
   const [tabRequest, setTabRequest] = useState<InstanceDetailPageProps["tabRequest"]>();
   const [selectedId, setSelectedId] = useState<string>();
@@ -670,17 +671,27 @@ export function LibraryPage({
   // card, or the page heading when the folder is empty.
   const firstVisibleId = model.visibleInstances[0]?.id;
   const takePendingFocus = useCallback(() => {
-    if (pendingFocusRef.current === null) return;
-    const root = rootRef.current;
+    const pending = pendingFocusRef.current;
+    if (!pending) return;
+    const root = rootRef.current, active = document.activeElement;
+    // Whoever types, or went elsewhere while the request waited, keeps the focus.
+    if (active?.matches("input, textarea") || ("waitingFrom" in pending && active !== pending.waitingFrom && active !== document.body)) {
+      pendingFocusRef.current = null;
+      return;
+    }
     // Not the first one in the document: the hidden card is still fading out there.
     const card = firstVisibleId && findCard(firstVisibleId)?.querySelector<HTMLElement>(".vx-instance-card__select");
-    // While the list changes its view or loads, its cards cannot take the focus. The next list asks again.
-    if (card && card.closest("[inert]")) return;
+    // While the list changes its view or loads, its cards cannot take the focus,
+    // and a new one is not there yet. The next list asks again.
+    if (firstVisibleId && (card || root?.querySelector(".vx-library-listing"))?.closest("[inert]")) {
+      if (!("waitingFrom" in pending)) pending.waitingFrom = active;
+      return;
+    }
     pendingFocusRef.current = null;
     const heading = root?.querySelector<HTMLElement>(".vx-library-page h1");
     (card || heading)?.focus({ preventScroll: true });
   }, [findCard, firstVisibleId]);
-  useLayoutEffect(takePendingFocus, [takePendingFocus, model.visibleInstances, model.selectionMode, model.busyPath]);
+  useLayoutEffect(takePendingFocus, [takePendingFocus, focusRequest, model.visibleInstances, model.selectionMode, model.busyPath]);
 
   useEffect(() => {
     if (!model.strip || model.strip.kind !== "running") return;
@@ -775,7 +786,8 @@ export function LibraryPage({
     }
     if (done < ids.length) return;
     model.exitSelection();
-    pendingFocusRef.current = "first";
+    pendingFocusRef.current = {};
+    setFocusRequest((count) => count + 1);
   }
 
   /** Hiding keeps the record and the files; Show hidden instances brings the instance back. */
@@ -999,10 +1011,10 @@ export function LibraryPage({
   };
 
   // Groups and cards glide to their new places together, so a heading never
-  // arrives before its cards; a long list changes at once.
-  const layoutOrder = tier === "full" && visibleIds.length <= 40
-    ? [model.sort, model.view, model.groupBy, ...visibleIds].join(" ")
-    : undefined;
+  // arrives before its cards. A long list is not measured for every change: it
+  // moves only when it becomes a short one, or the other way round.
+  const layoutOrder = tier !== "full" ? undefined
+    : visibleIds.length > 40 ? "long" : [model.sort, model.view, model.groupBy, ...visibleIds].join(" ");
   const visibleIndex = new Map(visibleIds.map((id, index) => [id, index]));
   const cardNode = (instance: Instance) => {
     const index = visibleIndex.get(instance.id) ?? 0;

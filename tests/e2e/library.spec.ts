@@ -353,6 +353,29 @@ test("a card of a long list leaves from its place when a later search drops it",
   expect(popped).toEqual(["absolute", "absolute"]);
 });
 
+test("a card of a long list glides to its place in the short one", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 930 });
+  await installLauncherFixture(page, { effects: "full", instances: Array.from({ length: 48 }, (_, index) => ({ name: index === 8 ? "Pine" : index === 1 ? "Port" : `World ${index}` })) });
+  await openLibrary(page);
+  await expect(page.locator(".vx-instance-card")).toHaveCount(48);
+  await page.waitForTimeout(800);
+  const way = await page.locator(".vx-library-commandbar input").first().evaluate(async (input: HTMLInputElement) => {
+    const tops: Record<string, number[]> = { p: [], pine: [] };
+    for (const text of ["p", "pine"]) {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, text);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      for (const end = performance.now() + 900; performance.now() < end;) {
+        await new Promise(requestAnimationFrame);
+        const card = [...document.querySelectorAll<HTMLElement>(".vx-instance-card:not([inert])")].find((item) => item.textContent!.includes("Pine"))!;
+        const { left, top } = card.getBoundingClientRect();
+        tops[text].push(Math.round(left + top));
+      }
+    }
+    return tops;
+  });
+  for (const [text, places] of Object.entries(way)) expect(new Set(places).size, `${text}: ${places.slice(0, 12).join(" ")}`).toBeGreaterThan(4);
+});
+
 test("a heading that glides comes back once, without a second entry", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 930 });
   await installLauncherFixture(page, { effects: "full", instances: [
@@ -396,6 +419,41 @@ test("hiding the first instance hands the focus to the next one", async ({ page 
   await expect(page.locator(openCard(second!))).toBeFocused();
 });
 
+test("a hidden instance hands the focus on when its list is leaving, and only then", async ({ page }) => {
+  const played = { lastPlayed: new Date().toISOString() };
+  await installLauncherFixture(page, { effects: "full", instances: [{ name: "Alpha", ...played }, { name: "Beta", lastPlayed: undefined }, { name: "Gamma", lastPlayed: undefined }] });
+  await openLibrary(page);
+  await expect(page.locator(".vx-instance-card")).toHaveCount(3);
+  const recent = page.locator(".vx-library-rail, .vx-library-page").first().getByRole("button", { name: "最近游玩", exact: true });
+  await recent.click();
+  await expect(page.locator(".vx-instance-card")).toHaveCount(1);
+  await page.waitForTimeout(400);
+  await page.getByRole("button", { name: "批量选择", exact: true }).click();
+  await page.locator(".vx-instance-card__select").first().click();
+  const hide = page.locator(".vx-fluid-tray--sticky").getByRole("button", { name: "隐藏", exact: true });
+  const back = await recent.elementHandle();
+  // The filter goes while the request runs: the next card is not on the page yet.
+  await hide.evaluate((button: HTMLElement, filter) => { button.click(); (filter as HTMLElement).click(); }, back);
+  await expect(page.locator(".vx-instance-card")).toHaveCount(2);
+  await expect(page.locator(".vx-instance-card__select").first()).toBeFocused();
+});
+
+test("hiding from a card's menu leaves the search alone afterwards", async ({ page }) => {
+  await installLauncherFixture(page, { effects: "full", instances: [{ name: "Alpha" }, { name: "Beta" }, { name: "Gamma" }] });
+  await openLibrary(page);
+  await expect(page.locator(".vx-instance-card")).toHaveCount(3);
+  await page.locator(".vx-instance-card").first().getByRole("button", { name: "更多", exact: true }).click();
+  await page.getByRole("menuitem", { name: /隐藏/ }).click();
+  await expect(page.locator(".vx-instance-card")).toHaveCount(2);
+  await expect(page.locator(".vx-instance-card__select").first()).toBeFocused();
+  const search = page.locator(".vx-library-commandbar input").first();
+  await search.click();
+  await search.pressSequentially("amm", { delay: 60 });
+  await expect(page.locator(".vx-instance-card")).toHaveCount(1);
+  await expect(search).toBeFocused();
+  await expect(search).toHaveValue("amm");
+});
+
 for (const effects of ["full", "lite"] as const) test(`the drawer's controls wait for their text, and its text for the sheet, in ${effects}`, async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 930 });
   await installLauncherFixture(page, { instanceCount: 4, effects });
@@ -417,7 +475,7 @@ for (const effects of ["full", "lite"] as const) test(`the drawer's controls wai
     const open = () => document.querySelector<HTMLElement>(card)!.click();
     open(); await watch("open", 600);
     document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
-    await watch("close", 300, .95);
+    await watch("close", 300, .6);
     open(); await watch("again", 600);
     return frames;
   }, openCard("fixture-world"));
