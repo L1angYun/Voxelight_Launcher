@@ -9881,7 +9881,7 @@ mod tests {
         assert_eq!(server.header(1, "if-range").as_deref(), Some("\"v1\""));
         assert_eq!(server.sent.load(Ordering::SeqCst), 3 * MIB, "every byte was sent once");
         assert_eq!(fixture.target_entries(), ["client.jar"], "no part beside the target");
-        assert!(fixture.parts().is_empty(), "the published part leaves nothing behind: {:?}", fixture.parts());
+        assert_eq!(crate::storage::left_behind(|| fixture.parts()), [""; 0], "the published part leaves nothing behind");
     }
 
     #[test]
@@ -10294,7 +10294,7 @@ mod tests {
         assert_eq!(control.connections().peak(), 4);
         assert_eq!(control.connections().in_use(), 0);
         assert_eq!(fixture.target_entries(), ["client.jar"], "no part beside the target");
-        assert!(fixture.parts().is_empty(), "{:?}", fixture.parts());
+        assert_eq!(crate::storage::left_behind(|| fixture.parts()), [""; 0]);
     }
 
     #[test]

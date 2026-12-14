@@ -1103,6 +1103,19 @@ pub(crate) fn executable_source(text: &str) -> String {
         .join("\n")
 }
 
+/// What `list` still names after a moment. Windows lists a deleted file until a
+/// scanner lets go of it, so a test looks again before it calls one left behind.
+#[cfg(test)]
+pub(crate) fn left_behind(list: impl Fn() -> Vec<String>) -> Vec<String> {
+    for _ in 0..40 {
+        if list().is_empty() {
+            return Vec::new();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    list()
+}
+
 #[cfg(test)]
 pub(crate) fn test_client() -> reqwest::Client {
     reqwest::Client::builder()

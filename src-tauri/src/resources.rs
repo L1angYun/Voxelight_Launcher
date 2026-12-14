@@ -9322,7 +9322,7 @@ mod tests {
         assert_eq!(installed.file_name, "new.jar.disabled");
         assert_eq!(fs::read(directory.join("new.jar.disabled")).unwrap(), new_bytes);
         assert_eq!(cdn.count(), 1, "the file was downloaded once");
-        assert!(c9_tree(&c9_parts(&root)).is_empty(), "{:?}", c9_tree(&c9_parts(&root)));
+        assert_eq!(crate::storage::left_behind(|| c9_tree(&c9_parts(&root))), [""; 0]);
         drop(state);
         cleanup_fixture(root);
     }
@@ -9437,7 +9437,7 @@ mod tests {
         assert_eq!(cdn.header(0, "range").as_deref(), Some(format!("bytes={C9_MIB}-").as_str()));
         assert_eq!(c8_snapshot(&directory), before);
         assert!(journals(&state).is_empty());
-        assert!(c9_tree(&c9_parts(&root)).is_empty(), "the bad part is gone: {:?}", c9_tree(&c9_parts(&root)));
+        assert_eq!(crate::storage::left_behind(|| c9_tree(&c9_parts(&root))), [""; 0], "the bad part is gone");
         let installed = c8_runtime().block_on(update()).unwrap();
         assert_eq!(cdn.header(1, "range"), None, "the next update downloads the whole file");
         assert_eq!(fs::read(directory.join(&installed.file_name)).unwrap(), new_bytes);
@@ -9534,7 +9534,7 @@ mod tests {
         let journals = journals(&state);
         assert_eq!(journals.len(), 1);
         assert!(!journals[0].contains(".part") && !journals[0].contains(".json"), "{}", journals[0]);
-        assert!(c9_tree(&c9_parts(&root)).is_empty(), "the published part leaves nothing behind: {:?}", c9_tree(&c9_parts(&root)));
+        assert_eq!(crate::storage::left_behind(|| c9_tree(&c9_parts(&root))), [""; 0], "the published part leaves nothing behind");
         drop(state);
         cleanup_fixture(root);
     }
@@ -9590,7 +9590,7 @@ mod tests {
         assert_eq!(fs::read(directory.join("new.jar")).unwrap(), new_bytes);
         assert!(installed.warning.as_deref().is_some_and(|warning| warning.contains("example-2.jar")), "{:?}", installed.warning);
         assert_eq!(journals(&state).len(), 1);
-        assert!(c9_tree(&c9_parts(&root)).is_empty(), "{:?}", c9_tree(&c9_parts(&root)));
+        assert_eq!(crate::storage::left_behind(|| c9_tree(&c9_parts(&root))), [""; 0]);
         let rolled_back = resource_transactions::rollback(&directory, installed.update_id.as_deref().unwrap()).unwrap();
         assert_eq!(rolled_back.status, "rolledBack");
         assert_eq!(c8_snapshot(&directory), before, "rollback restores both old files");
