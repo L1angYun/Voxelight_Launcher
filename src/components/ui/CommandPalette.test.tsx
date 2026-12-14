@@ -7,6 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createLauncherI18n, type LauncherI18n } from "../../i18n";
 import { CommandPalette, filterPaletteItems, type CommandPaletteItem } from "./CommandPalette";
 
+vi.mock("../../app/AppearanceProvider", () => ({ useAppearance: () => ({ effects: "full", reducedMotion: false }) }));
+
 let container: HTMLDivElement;
 let root: Root;
 let i18n: LauncherI18n;
@@ -100,6 +102,44 @@ describe("CommandPalette", () => {
     expect(filterPaletteItems(items, "set").map((item) => item.id)).toEqual(["set"]);
     expect(filterPaletteItems(items, "mod").map((item) => item.id)).toEqual(["lib"]);
     expect(filterPaletteItems(items, "zzz")).toEqual([]);
+  });
+
+  it("keeps a row that still matches while the query grows, so the list never plays in again for every letter", async () => {
+    await renderPalette();
+    const input = document.querySelector<HTMLInputElement>(".vx-command-palette__input")!;
+    await type(input, "go");
+    const library = options().find((option) => option.textContent?.includes("Library"))!;
+    await type(input, "go to l");
+    expect(options().find((option) => option.textContent?.includes("Library"))).toBe(library);
+  });
+
+  it("draws the highlight as one mark that moves to the selected row", async () => {
+    await renderPalette();
+    const input = document.querySelector<HTMLInputElement>(".vx-command-palette__input")!;
+    expect(document.querySelectorAll("[data-selection-mark]")).toHaveLength(1);
+    expect(selectedOptions()[0].querySelector("[data-selection-mark]")).not.toBeNull();
+    await act(async () => { input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })); });
+    expect(document.querySelectorAll("[data-selection-mark]")).toHaveLength(1);
+    expect(options().indexOf(selectedOptions()[0])).toBe(1);
+    expect(selectedOptions()[0].querySelector("[data-selection-mark]")).not.toBeNull();
+  });
+
+  it("presses the pictured arrow key while the real one is held", async () => {
+    await renderPalette();
+    const input = document.querySelector<HTMLInputElement>(".vx-command-palette__input")!;
+    const pressed = () => [...document.querySelectorAll(".vx-kbd[data-pressed]")].map((key) => key.textContent);
+    const send = (type: string, key: string) => act(async () => {
+      input.dispatchEvent(new KeyboardEvent(type, { key, bubbles: true }));
+    });
+    expect(pressed()).toEqual([]);
+    await send("keydown", "ArrowDown");
+    expect(pressed()).toEqual(["↓"]);
+    await send("keyup", "ArrowDown");
+    expect(pressed()).toEqual([]);
+    await send("keydown", "ArrowUp");
+    expect(pressed()).toEqual(["↑"]);
+    await act(async () => input.dispatchEvent(new FocusEvent("focusout", { bubbles: true })));
+    expect(pressed()).toEqual([]);
   });
 
   it("draws no ribbed band across the top of the sheet", async () => {

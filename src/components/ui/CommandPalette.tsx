@@ -7,7 +7,9 @@ import { IconButton } from "./Button";
 import { composing } from "../../lib/composition";
 import { Dialog } from "./Dialog";
 import { Kbd } from "./Kbd";
+import { SelectionGroup, SelectionMark } from "./SelectionMark";
 import "./search-field.css";
+import "./selection.css";
 import "./command-palette.css";
 
 export interface CommandPaletteItem {
@@ -117,6 +119,8 @@ export function CommandPalette({
   // the list edge is never pulled out from under the pointer.
   const [scrollRequest, setScrollRequest] = useState(0);
   const activeOptionRef = useRef<string | undefined>(undefined);
+  /** The arrow key held down now; its picture in the footer goes down with it. */
+  const [heldArrow, setHeldArrow] = useState<"ArrowUp" | "ArrowDown" | null>(null);
 
   const askLumen = onAskLumen ?? (lumen.configured
     ? (prompt: string) => lumen.openLumen({ prompt, autoSend: true })
@@ -126,6 +130,7 @@ export function CommandPalette({
     if (!open) {
       setQuery("");
       setActiveIndex(0);
+      setHeldArrow(null);
       return;
     }
     setQuery("");
@@ -178,10 +183,12 @@ export function CommandPalette({
     if (optionIds.length === 0 || composing(event.nativeEvent)) return;
     if (event.key === "ArrowDown") {
       event.preventDefault();
+      setHeldArrow("ArrowDown");
       setActiveIndex((current) => (current + 1) % optionIds.length);
       requestScroll();
     } else if (event.key === "ArrowUp") {
       event.preventDefault();
+      setHeldArrow("ArrowUp");
       setActiveIndex((current) => (current - 1 + optionIds.length) % optionIds.length);
       requestScroll();
     } else if (event.key === "Home") {
@@ -218,6 +225,7 @@ export function CommandPalette({
         }}
         onClick={() => runItem(item)}
       >
+        {selected ? <SelectionMark location={rowId(item)} /> : null}
         <span className="vx-command-palette__label">{item.label}</span>
         {showGroup ? <span className="vx-command-palette__meta">{item.group}</span> : null}
         {item.shortcut && item.shortcut.length > 0 ? (
@@ -234,7 +242,6 @@ export function CommandPalette({
     );
   }
 
-  const resultKey = `${browse ? "browse" : `query:${trimmedQuery}`}:${askLumenRow ? "ask" : "plain"}`;
   const enterKey = t("shell:shortcuts.keys.enter");
   const escapeKey = t("shell:shortcuts.keys.esc");
 
@@ -272,6 +279,8 @@ export function CommandPalette({
               requestScroll();
             }}
             onKeyDown={handleKeyDown}
+            onKeyUp={() => setHeldArrow(null)}
+            onBlur={() => setHeldArrow(null)}
           />
           {query.length > 0 ? (
             <IconButton
@@ -290,8 +299,9 @@ export function CommandPalette({
           ) : null}
         </div>
         {optionIds.length > 0 ? (
+          <SelectionGroup>
           <ul
-            key={resultKey}
+            key={browse ? "browse" : "ranked"}
             id={listId}
             className="vx-command-palette__list"
             role="listbox"
@@ -318,6 +328,7 @@ export function CommandPalette({
                     onMouseEnter={() => setActiveIndex(0)}
                     onClick={runAskLumen}
                   >
+                    {activeIsAsk ? <SelectionMark location={askLumenId} /> : null}
                     <Sparkles className="vx-command-palette__ask-icon" size={ICON.md} aria-hidden="true" />
                     <span className="vx-command-palette__label">
                       {t("shell:palette.askLumen", { query: trimmedQuery })}
@@ -328,16 +339,17 @@ export function CommandPalette({
               </>
             )}
           </ul>
+          </SelectionGroup>
         ) : (
-          <div key={resultKey} className="vx-command-palette__empty" role="status">
+          <div className="vx-command-palette__empty" role="status">
             <SearchX size={ICON.xl} aria-hidden="true" />
             <p>{browse ? emptyLabel : t("shell:palette.noResults", { query: trimmedQuery })}</p>
           </div>
         )}
         <div className="vx-command-palette__footer">
           <span className="vx-command-palette__hint">
-            <Kbd>↑</Kbd>
-            <Kbd>↓</Kbd>
+            <Kbd data-pressed={heldArrow === "ArrowUp" || undefined}>↑</Kbd>
+            <Kbd data-pressed={heldArrow === "ArrowDown" || undefined}>↓</Kbd>
             <span>{t("shell:palette.hints.select")}</span>
           </span>
           <span className="vx-command-palette__hint">
