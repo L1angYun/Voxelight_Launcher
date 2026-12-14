@@ -9,6 +9,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.7.0-rc.4] - 2026-12-14
+
+Versions that other launchers installed start now. This build also replaces the remaining hard cuts between contents with short transitions.
+
 ### Changed
 - **The last eight weeks are solid columns**, one for every seven days with the last seven on the right, on the Library's cards and in an instance's overview. They were rings with small dots, and a single played week looked like a dotted disc. The columns rise once when they appear, and a screen reader hears what each one holds.
 - **One section leaves before the next one comes.** In Settings, an instance, Multiplayer, Discover and the create dialog the old content used to be replaced in a single frame. It fades out towards its side now, the new one follows, and panels grow or shrink to their new height.
@@ -26,9 +30,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Installing a loader stops when another launcher keeps a complete version of its own under the same name. That version was replaced before.
 - A modpack update checks which loader is really installed in the instance.
 - Repairs and copies keep more of an instance's own version file: a reinstall of the same loader build only refreshes its libraries, and a copy brings its client and start options along.
+- Resetting the launcher waits for a virus scanner that holds a saved key for a moment. When the reset cannot finish, every key goes back to its place.
 - A download that a virus scanner holds for a moment is kept and goes on, where it used to start again from zero.
 - The glass slider in the top bar slides to the page you click. It used to appear there at once.
-- Discarding edits while an instance's settings are being saved keeps what the save stored. The old values came back before, and the next save could write them.
+- Discarding edits while an instance's settings are being saved keeps what the save stored. The old values came back before, and the next save could write them. Settings that are opened again right after a save show what was saved, also when the Library could not be read again, and leaving them while they are saved waits for the save.
 - After an instance is hidden or moved to the Recycle Bin, the keyboard focus goes to the next card right away. From a card's menu it was lost, and jumped out of the search field on the next letter.
 - Checking for updates from Gitee works on networks that Gitee limits, such as a campus, an office or a VPN shared by many people. The launcher then asks Gitee for its latest release directly, and if that fails too, the message names the limit.
 
