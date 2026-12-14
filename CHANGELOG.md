@@ -28,6 +28,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Repairs and copies keep more of an instance's own version file: a reinstall of the same loader build only refreshes its libraries, and a copy brings its client and start options along.
 - A download that a virus scanner holds for a moment is kept and goes on, where it used to start again from zero.
 - The glass slider in the top bar slides to the page you click. It used to appear there at once.
+- Discarding edits while an instance's settings are being saved keeps what the save stored. The old values came back before, and the next save could write them.
+- After an instance is hidden or moved to the Recycle Bin, the keyboard focus goes to the next card right away. From a card's menu it was lost, and jumped out of the search field on the next letter.
 - Checking for updates from Gitee works on networks that Gitee limits, such as a campus, an office or a VPN shared by many people. The launcher then asks Gitee for its latest release directly, and if that fails too, the message names the limit.
 
 ## [0.7.0-rc.3] - 2026-12-13
