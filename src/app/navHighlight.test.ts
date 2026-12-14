@@ -279,6 +279,33 @@ describe("floating nav highlight", () => {
       expect(highlighted()).toEqual(["settings"]);
     });
 
+    it.each([320, 300, 280, 260, 240])("lights no label that it only passes (turned at %i)", async (turn) => {
+      await renderNav({ page: "settings" });
+      await settle();
+      await renderNav({ page: "home" });
+      // At full speed towards the label that becomes the destination now.
+      let x = 388;
+      while (x > turn) x = await nextFrame();
+      await renderNav({ page: "discover" });
+      for (const places = [x]; places.length < 60 && frames.size;) {
+        places.push(x = await nextFrame());
+        if (highlighted().length) break;
+      }
+      expect(highlighted()).toEqual(["discover"]);
+      const after = [];
+      for (let i = 0; i < 200 && frames.size; i += 1) after.push(await nextFrame());
+      expect(Math.max(...after.map((at) => Math.abs(at - 204))), "it stays on the label that it lit").toBeLessThan(16);
+    });
+
+    it("lights nothing when a layer page opens before it has arrived", async () => {
+      await renderNav({ page: "home" });
+      await settle();
+      await renderNav({ page: "settings" });
+      for (let i = 0; i < 4; i += 1) await nextFrame();
+      await renderNav({ page: "downloads" });
+      expect(highlighted()).toEqual([]);
+    });
+
     it("marks the last destination when the page changes again on the way", async () => {
       await renderNav({ page: "home" });
       await settle();

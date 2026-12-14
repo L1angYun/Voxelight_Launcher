@@ -185,12 +185,14 @@ function JellyNavigationIndicator({
   setSettledRef.current = setSettled;
 
   // The spring's last small movements take several times as long as the way
-  // itself. The label does not wait for them.
+  // itself. The label does not wait for them, but it does wait for a lens that
+  // only passes over it.
   const lightCovered = useCallback(() => {
     const rect = target.current;
     if (!rect || measuredActiveId.current !== activeId) return;
     const missing = Math.hypot(springs.x.value - rect.x, springs.y.value - rect.y);
-    if (missing <= rect.width * MOTION.lens.coverShare) onArrive(activeId);
+    const speed = Math.hypot(springs.x.velocity, springs.y.velocity);
+    if (missing <= rect.width * MOTION.lens.coverShare && speed <= rect.width * MOTION.lens.coverSpeed) onArrive(activeId);
   }, [activeId, onArrive, springs]);
   const lightCoveredRef = useRef(lightCovered);
   lightCoveredRef.current = lightCovered;
@@ -676,8 +678,7 @@ export function FloatingNav({
     const nextLayer = isLayerPage(page);
     const halfFade = MOTION.duration.exit * 500;
     if (!previousLayer && nextLayer) {
-      // Hold the outgoing destination through the first half of the lens fade.
-      setHighlightPage(previous);
+      // The label that is lit stays so through the first half of the lens fade.
       if (snaps) {
         setHighlightPage(null);
         return;

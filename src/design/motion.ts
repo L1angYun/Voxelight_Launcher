@@ -72,6 +72,8 @@ export const MOTION = {
     maxElapsedSeconds: 1, stallSeconds: .05, substepSeconds: 1 / 120,
     /** The part of its width the lens may still miss when it lights the label under it. */
     coverShare: .1,
+    /** How many of its widths a second the lens may still travel then. */
+    coverSpeed: 4,
   },
   identity: { stiffness: 380, damping: 36 },
   section: { stiffness: 420, damping: 38 },
