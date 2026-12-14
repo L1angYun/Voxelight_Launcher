@@ -90,7 +90,7 @@ describe("InstanceCard", () => {
     expect(card.querySelector(".vx-instance-card__loader")?.textContent).toBe("Fabric 0.16.9");
     const time = card.querySelector(".vx-instance-card__date time")!;
     expect(time.getAttribute("datetime")).toBe("2026-12-03T08:00:00Z");
-    expect(card.querySelector(".vx-instance-card__rings .vx-instance-rings")).not.toBeNull();
+    expect(card.querySelector(".vx-instance-card__weeks .vx-play-weeks")).not.toBeNull();
     const button = card.querySelector<HTMLButtonElement>(".vx-instance-card__select")!;
     expect(button.getAttribute("aria-current")).toBe("true");
     expect(card.querySelector(".vx-lattice-frame[data-selected='true']")).not.toBeNull();

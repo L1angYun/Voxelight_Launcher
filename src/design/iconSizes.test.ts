@@ -135,14 +135,13 @@ describe("icon system", () => {
     expect(pixelValue(tokens, "--icon-lg")).toBe(ICON.lg);
     expect(pixelValue(tokens, "--icon-xl")).toBe(ICON.xl);
     expect(pixelValue(tokens, "--icon-stroke")).toBe(ICON_STROKE);
-    expect(pixelValue(tokens, "--icon-stroke-small")).toBe(ICON_STROKE_SMALL);
   });
 
   it("draws lucide at an absolute stroke that does not scale with the icon box", () => {
     const global = readFileSync("src/design/global.css", "utf8");
     expect(global).toMatch(/svg\.lucide\s*\{[^}]*stroke-width:\s*var\(--icon-stroke\)/);
     expect(global).toMatch(/svg\.lucide\s+:is\([^)]*\)\s*\{[^}]*vector-effect:\s*non-scaling-stroke/);
-    expect(global).toMatch(/svg\.lucide:is\(\[width="12"\], \[width="14"\]\)\s*\{[^}]*--icon-stroke:\s*var\(--icon-stroke-small\)/);
+    expect(/svg\.lucide:is\(\[width="12"\], \[width="14"\]\)\s*\{[^}]*--icon-stroke:\s*([\d.]+)px/.exec(global)?.[1]).toBe(String(ICON_STROKE_SMALL));
   });
 
   it("does not add icon-size or stroke literals beyond the staged migration baseline", () => {

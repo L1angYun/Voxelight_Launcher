@@ -34,7 +34,7 @@ button, input, select, textarea { outline-offset: var(--focus-ring-offset); }
 /* Absolute optical stroke: a 12px icon and a 24px icon read the same weight. */
 svg.lucide { stroke-width: var(--icon-stroke); }
 svg.lucide :is(path, line, polyline, polygon, circle, rect, ellipse) { vector-effect: non-scaling-stroke; }
-svg.lucide:is([width="12"], [width="14"]) { --icon-stroke: var(--icon-stroke-small); }
+svg.lucide:is([width="12"], [width="14"]) { --icon-stroke: 1.25px; }
 h1, h2, h3, h4, p, figure { margin: 0; }
 h1, h2, h3, h4, strong { overflow-wrap: anywhere; }
 :where(b, strong) { font-weight: var(--weight-strong); }

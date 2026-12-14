@@ -97,10 +97,10 @@
     "playtime":  "Tiempo jugado",
     "minutes":  "{{count}} min",
     "playtimeHoursMinutes":  "{{hours}} h {{minutes}} min",
-    "rings":  {
+    "weeks":  {
                   "summary":  "{{recent}} de juego en las últimas 8 semanas",
                   "caption":  "Últimas 8 semanas",
-                  "legend":  "Cada anillo es una semana y el exterior es la actual; cuanto más largo el arco, más se jugó."
+                  "legend":  "Cada columna es una semana y la última es la actual; cuanto más alta, más se jugó."
               },
     "openFolder":  "Abrir carpeta",
     "copyInstance":  "Copiar instancia",

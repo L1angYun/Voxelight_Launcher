@@ -8,7 +8,7 @@ import { Button } from "../../components/ui/Button";
 import { useConfirm } from "../../components/ui/ConfirmDialog";
 import { Dialog } from "../../components/ui/Dialog";
 import { Notice } from "../../components/ui/Notice";
-import { derivePlayRings, InstanceRings } from "../../components/ui/InstanceRings";
+import { derivePlayWeeks, PlayWeeks } from "../../components/ui/PlayWeeks";
 import {
   evaluatePreflightStatuses,
   PreflightChecklist,
@@ -175,7 +175,7 @@ export function InstanceOverview({
     });
   };
 
-  const recentSeconds = derivePlayRings(instance.playDays).recentSeconds;
+  const recentSeconds = derivePlayWeeks(instance.playDays).recentSeconds;
   return (
     <div className="vx-overview vx-overview-ledger">
       <div className="vx-overview__left">
@@ -211,21 +211,18 @@ export function InstanceOverview({
             </div>
             <div>
               <dt>{t("library:playtime")}</dt>
-              <dd className="vx-overview__playtime">
-                <span>{formatPlaytime(instance.totalPlayTime, t)}</span>
-                {/* The rings are a chart, so they carry a visible caption: what
-                    they cover and how much was played in that span. */}
-                {recentSeconds > 0 ? (
-                  <span className="vx-overview__recent">
-                    <InstanceRings key={instance.id} playDays={instance.playDays} className="vx-overview__rings" />
-                    <span className="vx-overview__recent-text">
-                      <span>{t("library:rings.caption")}</span>
-                      <span>{formatPlaytime(recentSeconds, t)}</span>
-                    </span>
-                  </span>
-                ) : null}
-              </dd>
+              <dd>{formatPlaytime(instance.totalPlayTime, t)}</dd>
             </div>
+            {/* A fact like the others, with its chart in the second column. */}
+            {recentSeconds > 0 ? (
+              <div className="vx-overview__recent">
+                <dt>{t("library:weeks.caption")}</dt>
+                <dd>{formatPlaytime(recentSeconds, t)}</dd>
+                <dd className="vx-overview__weeks">
+                  <PlayWeeks key={instance.id} playDays={instance.playDays} />
+                </dd>
+              </div>
+            ) : null}
           </dl>
         </section>
       </div>

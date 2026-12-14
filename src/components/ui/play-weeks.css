@@ -1,0 +1,64 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
+@layer primitives {
+  /* Eight solid columns that share the width they are given. */
+  .vx-play-weeks {
+    display: grid;
+    grid-template-columns: repeat(8, minmax(0, 1fr));
+    gap: var(--space-half);
+    flex: none;
+    inline-size: var(--glyph-lg);
+    block-size: var(--glyph-md);
+  }
+
+  /* A week: an even, quiet column in its full height, so an empty week is
+     still a place in time. It clips the fill that rises inside it. */
+  .vx-play-weeks__week {
+    position: relative;
+    overflow: hidden;
+    border-radius: var(--radius-pill);
+    background: var(--fill-selected);
+  }
+
+  /* What was played, from the bottom up, against the busiest week. */
+  .vx-play-weeks__fill {
+    position: absolute;
+    inset-inline: 0;
+    inset-block-end: 0;
+    block-size: var(--vx-week-share);
+    border-radius: inherit;
+    background: var(--accent-indicator);
+  }
+
+  /* The fills rise once, one week after the other, and then stand still. React
+     sets `data-rising` for that single run and clears it when the last played
+     week has arrived, so no later state change can restart it. */
+  .vx-play-weeks[data-rising="true"] .vx-play-weeks__fill {
+    animation: vx-play-weeks-rise var(--duration-spring-enter) var(--ease-spring-enter) backwards;
+    animation-delay: calc(var(--vx-week) * var(--duration-fast) / 5);
+  }
+
+  @keyframes vx-play-weeks-rise {
+    from { transform: translateY(100%); }
+    to { transform: none; }
+  }
+}
+
+@layer overrides {
+  /* The rise plays only in the Full tier (PlayWeeks sets data-rising there), and the
+     "none" motion tier zeroes its duration; the media query covers the frame before the
+     tier is resolved. */
+  @media (prefers-reduced-motion: reduce), (prefers-reduced-transparency: reduce) {
+    .vx-play-weeks .vx-play-weeks__fill { animation: none; }
+  }
+
+  /* High contrast: the fills take the strongest ink on the stronger column. */
+  :where([data-high-contrast="true"]) .vx-play-weeks__fill { background: var(--text-primary); }
+
+  /* Forced colours also set high contrast; these come last at the same
+     specificity, so they win: data in CanvasText, an outlined column for the scale. */
+  @media (forced-colors: active) {
+    .vx-play-weeks { forced-color-adjust: none; }
+    .vx-play-weeks__week { border: 1px solid GrayText; background: Canvas; }
+    .vx-play-weeks__fill { background: CanvasText; animation: none; }
+  }
+}

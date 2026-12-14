@@ -76,7 +76,7 @@ export async function installLauncherFixture(
     /**
      * Give the first generated instance a real-looking eight-week local play
      * ledger (with matching playtime and today as its last play) for the play
-     * rings. Off by default, so every other spec keeps a never-played instance.
+     * weekly chart. Off by default, so every other spec keeps a never-played instance.
      */
     playHistory?: boolean;
   } = {},

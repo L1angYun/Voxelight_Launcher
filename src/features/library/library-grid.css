@@ -220,10 +220,10 @@
   .vx-instance-card__playtime {
     display: inline-flex; align-items: center; gap: var(--space-1); min-width: 0; flex: none;
   }
-  /* The instrument at its own 40 px, centred under the glyph. */
-  .vx-instance-card__rings {
-    grid-column: 1; grid-row: 1 / 4; display: grid; align-self: end; justify-self: center;
-    inline-size: var(--icon-tile); block-size: var(--icon-tile);
+  /* The last eight weeks, as wide as the glyph above and level with the date beside it. */
+  .vx-instance-card__weeks {
+    grid-column: 1; grid-row: 1 / 4; display: grid; align-content: center; align-self: end;
+    block-size: var(--icon-tile);
   }
   .vx-instance-card__check {
     position: absolute; inset-block-start: var(--space-2); inset-inline-start: var(--space-2);

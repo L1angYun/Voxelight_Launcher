@@ -93,7 +93,8 @@ describe("instance overview", () => {
     expect(container.querySelectorAll(".vx-well")).toHaveLength(2);
     expect(container.querySelector(".vx-well .vx-panel")).toBeNull();
     expect(container.querySelector(".vx-well .vx-card")).toBeNull();
-    expect(container.querySelectorAll(".vx-facts > div")).toHaveLength(7);
+    // Seven facts, and the last eight weeks for an instance that was played in them.
+    expect(container.querySelectorAll(".vx-facts > div")).toHaveLength(8);
     expect(container.querySelector(".vx-facts > div")?.getAttribute("style")).toBeNull();
     expect(container.querySelectorAll(".vx-preflight__item")).toHaveLength(4);
     expect(container.querySelector(".vx-overview__operations")?.querySelectorAll(".vx-action-row .vx-button")).toHaveLength(3);
@@ -133,14 +134,16 @@ describe("instance overview", () => {
     expect(container.querySelector('.vx-overview__operations [role="status"]')?.textContent).toContain("Export complete.");
   });
 
-  it("keeps the playtime reading and its 32 px rings in one facts row", async () => {
+  it("gives the last eight weeks a fact of their own, with the chart beside its total", async () => {
     await render();
-    const row = [...container.querySelectorAll<HTMLElement>(".vx-facts > div")]
-      .find((cell) => cell.querySelector(".vx-instance-rings"))!;
-    expect(row.textContent).toContain("1 h 0 min");
-    expect(row.querySelector(".vx-instance-rings")).not.toBeNull();
+    const rows = [...container.querySelectorAll<HTMLElement>(".vx-facts > div")];
+    const recent = rows.find((cell) => cell.querySelector(".vx-play-weeks"))!;
     // The chart is captioned: what span it covers, and the play time in it.
-    expect(row.querySelector(".vx-overview__recent-text")?.textContent).toContain("Last 8 weeks");
+    expect(recent.querySelector("dt")?.textContent).toBe("Last 8 weeks");
+    expect([...recent.querySelectorAll("dd")].map((value) => value.textContent)).toEqual(["1 h 0 min", ""]);
+    expect(recent.querySelector("dd.vx-overview__weeks > .vx-play-weeks")).not.toBeNull();
+    expect(rows.at(-1)).toBe(recent);
+    expect(rows.at(-2)?.querySelector("dt")?.textContent).toBe("Playtime");
   });
 
   it("names the containing game folder, not the instance subdirectory", async () => {

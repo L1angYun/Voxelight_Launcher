@@ -9,6 +9,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+- **The last eight weeks are solid columns**, one per week with this week on the right, on the Library's cards and in an instance's overview. They were rings with small dots, and a single played week looked like a dotted disc. The columns rise once when they appear.
+
 ### Fixed
 
 - **Versions installed by other launchers start.** Some launchers keep the game and its loader together in one version file instead of two. This launcher took such files for damaged ones and blocked every one of them. It reads them now, with Fabric, Forge, NeoForge, OptiFine or no loader, finds the Minecraft version inside, and leaves the files as they are.

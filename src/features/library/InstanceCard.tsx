@@ -7,7 +7,7 @@ import { Button, IconButton } from "../../components/ui/Button";
 import { CardGlow } from "../../components/ui/CardGlow";
 import { MenuButton, MenuItem } from "../../components/ui/Menu";
 import { StatusMark } from "../../components/ui/StatusMark";
-import { InstanceRings } from "../../components/ui/InstanceRings";
+import { PlayWeeks } from "../../components/ui/PlayWeeks";
 import { LatticeFrame } from "../../visual/lattice/LatticeFrame";
 import { MOTION, motionDuration } from "../../design/motion";
 import { ICON } from "../../design/icons";
@@ -226,9 +226,9 @@ export const InstanceCard = memo(function InstanceCard({
       <span>{playtime}</span>
     </span>
   ) : null;
-  const rings = (
-    <span className="vx-instance-card__rings">
-      <InstanceRings playDays={instance.playDays} />
+  const weeks = (
+    <span className="vx-instance-card__weeks">
+      <PlayWeeks playDays={instance.playDays} />
     </span>
   );
 
@@ -256,7 +256,7 @@ export const InstanceCard = memo(function InstanceCard({
       onClick={onActivate}
     >
       {identity}
-      {rings}
+      {weeks}
       <span className="vx-instance-card__name" title={instance.name}>{instance.name}</span>
       <span className="vx-instance-card__versionline" title={versionTitle(instance, pclVersionLine(instance, t))}>
         {versionLine}
