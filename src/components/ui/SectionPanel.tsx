@@ -50,8 +50,10 @@ export function SectionPanel({ selectionKey, order, axis = "x", boxed = false, r
     const side = () => Math.sign((next.current.order ?? 0) - (shown.order ?? 0)) || 1;
     const wasInert = element.hasAttribute("inert");
     element.toggleAttribute("inert", true);
-    // From wherever it is: a list that waits for its next results is already dim.
-    const exit = element.animate([{ opacity: 0, transform: shift(axis, -side() * MOTION.page.exitOffset) }], { duration: motionDuration("full", "exit") * 1000, easing: ease(MOTION.easeExit), fill: "forwards" });
+    // From how it looks now, spelled out: a list that waits for its next results
+    // is being dimmed, and without a first frame the fade would start at that end.
+    const { opacity, transform } = getComputedStyle(element);
+    const exit = element.animate([{ opacity: opacity || "1", transform: transform && transform !== "none" ? transform : shift(axis, 0) }, { opacity: 0, transform: shift(axis, -side() * MOTION.page.exitOffset) }], { duration: motionDuration("full", "exit") * 1000, easing: ease(MOTION.easeExit), fill: "forwards" });
     // A timer rather than the animation's end: a hidden window pauses animations.
     const timer = window.setTimeout(() => {
       // Measured now: the box may still have been on its way to this section's height.

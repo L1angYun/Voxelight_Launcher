@@ -131,6 +131,14 @@ describe("SectionPanel", () => {
     expect(panel().querySelector("input")!.value).toBe("typed");
   });
 
+  it("fades from how it looks, not from where another fade is going", () => {
+    act(() => root.render(<Sections />));
+    panel().style.opacity = "0.6";
+    choose("b");
+    expect(runs[0].frames[0].opacity).toBe("0.6");
+    expect(runs[0].frames.at(-1)!.opacity).toBe(0);
+  });
+
   it("goes on from the height it has when the next section is chosen while it still changes", () => {
     act(() => root.render(<Sections boxed />));
     choose("b");
