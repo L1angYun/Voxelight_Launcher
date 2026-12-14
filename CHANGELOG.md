@@ -10,7 +10,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Changed
-- **The last eight weeks are solid columns**, one for every seven days with the last seven on the right, on the Library's cards and in an instance's overview. They were rings with small dots, and a single played week looked like a dotted disc. The columns rise once when they appear.
+- **The last eight weeks are solid columns**, one for every seven days with the last seven on the right, on the Library's cards and in an instance's overview. They were rings with small dots, and a single played week looked like a dotted disc. The columns rise once when they appear, and a screen reader hears what each one holds.
+- **One section leaves before the next one comes.** In Settings, an instance, Multiplayer, Discover and the create dialog the old content used to be replaced in a single frame. It fades out towards its side now, the new one follows, and panels grow or shrink to their new height.
+- **A search in the Library glides.** What drops out fades where it stood, and the remaining groups, cards and icons move to their new places together. The search for a page or a command keeps one highlight that slides from row to row, and no longer replays the whole list for every letter.
+- An instance opens beside its card and fades in, where the panel used to rush across the window.
+- Switches inside dialogs slide like the ones outside.
+- Small signs for what just happened: Home underlines the details that change with another instance, a running game lights the edge of its card, a saved setting and a finished install are ticked off, and the pictured arrow keys in the command search go down with yours.
+- In Discover the note about shaders stands below the content types, so picking one never moves the others from under the pointer.
 
 ### Fixed
 
@@ -19,6 +25,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Installing the loader build that an instance already has repairs the loader and keeps the instance's own start options. They were lost before.
 - Installing a loader stops when another launcher keeps a complete version of its own under the same name. That version was replaced before.
 - A modpack update checks which loader is really installed in the instance.
+- Repairs and copies keep more of an instance's own version file: a reinstall of the same loader build only refreshes its libraries, and a copy brings its client and start options along.
+- A download that a virus scanner holds for a moment is kept and goes on, where it used to start again from zero.
 - The glass slider in the top bar slides to the page you click. It used to appear there at once.
 - Checking for updates from Gitee works on networks that Gitee limits, such as a campus, an office or a VPN shared by many people. The launcher then asks Gitee for its latest release directly, and if that fails too, the message names the limit.
 
