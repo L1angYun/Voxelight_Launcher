@@ -276,6 +276,44 @@ fn the_gitee_fallback_never_calls_an_unclear_answer_up_to_date() {
     }
 }
 
+/// Refuses Gitee's API the way a limited address sees it; everything else goes out for real.
+struct LimitedApi {
+    api: Fake,
+    real: HttpTransport,
+}
+
+impl Transport for LimitedApi {
+    fn send(&self, request: Request) -> BoxFuture<'_, Result<Response, String>> {
+        if request.url == GITEE_RELEASES {
+            return self.api.send(request);
+        }
+        self.real.send(request)
+    }
+}
+
+#[test]
+#[ignore = "asks gitee.com for the latest release; run explicitly before a release"]
+fn the_real_latest_release_link_stands_in_for_a_limited_api() {
+    let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("target/core-tests")
+        .join(format!("gitee-latest-{}", uuid::Uuid::new_v4()));
+    let data = directory.join("data");
+    std::fs::create_dir_all(&data).unwrap();
+    let state = LauncherState::test_fixture(data, crate::models::Persisted::default(), reqwest::Client::new());
+    let transport = LimitedApi {
+        api: Fake::with(vec![(GITEE_RELEASES, status(403))]),
+        real: HttpTransport::new(&state).unwrap(),
+    };
+    let answer = run(check_channel(&transport, Preference::Gitee, Channel::Beta, &RateLimit::default(), chrono::Utc::now()));
+    drop(state);
+    let _ = std::fs::remove_dir_all(&directory);
+    let Ok(Answer::Release(release)) = answer else { panic!("{answer:?}") };
+    println!("{:?} from {:?}", release.version, release.source);
+    assert!(release.version >= current_semver());
+    assert_eq!(release.source, Source::Gitee);
+    assert!(release.package.is_some());
+}
+
 #[test]
 fn other_gitee_failures_do_not_use_the_fallback() {
     for code in [404, 500, 502] {
