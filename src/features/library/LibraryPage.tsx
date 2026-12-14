@@ -668,16 +668,19 @@ export function LibraryPage({
 
   // After a batch action the tray leaves and focus goes to the first remaining
   // card, or the page heading when the folder is empty.
-  useLayoutEffect(() => {
+  const firstVisibleId = model.visibleInstances[0]?.id;
+  const takePendingFocus = useCallback(() => {
     if (pendingFocusRef.current === null) return;
-    pendingFocusRef.current = null;
     const root = rootRef.current;
     // Not the first one in the document: the hidden card is still fading out there.
-    const first = model.visibleInstances[0];
-    const card = first && findCard(first.id)?.querySelector<HTMLElement>(".vx-instance-card__select");
+    const card = firstVisibleId && findCard(firstVisibleId)?.querySelector<HTMLElement>(".vx-instance-card__select");
+    // While the list changes its view or loads, its cards cannot take the focus. The next list asks again.
+    if (card && card.closest("[inert]")) return;
+    pendingFocusRef.current = null;
     const heading = root?.querySelector<HTMLElement>(".vx-library-page h1");
-    (card ?? heading)?.focus({ preventScroll: true });
-  }, [findCard, model.visibleInstances, model.selectionMode]);
+    (card || heading)?.focus({ preventScroll: true });
+  }, [findCard, firstVisibleId]);
+  useLayoutEffect(takePendingFocus, [takePendingFocus, model.visibleInstances, model.selectionMode, model.busyPath]);
 
   useEffect(() => {
     if (!model.strip || model.strip.kind !== "running") return;
@@ -997,14 +1000,9 @@ export function LibraryPage({
 
   // Groups and cards glide to their new places together, so a heading never
   // arrives before its cards; a long list changes at once.
-  const short = visibleIds.length <= 40;
-  const layoutOrder = tier === "full" && short
+  const layoutOrder = tier === "full" && visibleIds.length <= 40
     ? [model.sort, model.view, model.groupBy, ...visibleIds].join(" ")
     : undefined;
-  // Taking a card out of the flow costs a measurement, so the cards of a long list just go.
-  const wasShort = useRef(short);
-  const presenceMode = layoutOrder && wasShort.current ? "popLayout" : "sync";
-  useEffect(() => { wasShort.current = short; });
   const visibleIndex = new Map(visibleIds.map((id, index) => [id, index]));
   const cardNode = (instance: Instance) => {
     const index = visibleIndex.get(instance.id) ?? 0;
@@ -1095,8 +1093,10 @@ export function LibraryPage({
               />
             </div>
           ) : null}
-          {/* What a search drops fades where it stood, out of the others' way. */}
-          <AnimatePresence initial={false} mode={presenceMode} presenceAffectsLayout={false}>
+          {/* What a search drops fades where it stood, out of the others' way. The mode
+              stays the same for every length and tier: a card that mounted in another
+              one could not be taken out of the flow later. */}
+          <AnimatePresence initial={false} mode="popLayout" presenceAffectsLayout={false}>
             {model.groups.map((group) => (
               <LibraryGroup
                 key={group.id}
@@ -1109,7 +1109,7 @@ export function LibraryPage({
                   className={cn("vx-instance-sheet vx-arrive", `vx-instance-sheet--${model.view}`, model.view === "list" && "vx-instance-sheet--list")}
                   data-view={model.view}
                 >
-                  <AnimatePresence initial={false} mode={presenceMode} presenceAffectsLayout={false} propagate>{group.instances.map(cardNode)}</AnimatePresence>
+                  <AnimatePresence initial={false} mode="popLayout" presenceAffectsLayout={false} propagate>{group.instances.map(cardNode)}</AnimatePresence>
                 </div>
               </LibraryGroup>
             ))}
@@ -1333,6 +1333,7 @@ export function LibraryPage({
                 className="vx-library-listing"
                 selectionKey={`${config.gameDirectory}\u0000${model.groupBy}\u0000${model.filter}\u0000${model.view}`}
                 aria-busy={model.busyPath !== null || undefined}
+                onArrive={takePendingFocus}
               >
                 {listing}
               </SectionPanel>

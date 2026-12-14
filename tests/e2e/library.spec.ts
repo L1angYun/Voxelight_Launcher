@@ -309,6 +309,81 @@ test("an instance that a quick search dropped and brought back is there again", 
   }
 });
 
+test("a card that comes back with a long list is there again", async ({ page }) => {
+  // 41 cards change at once, 40 glide: the way back crosses that line while cards still fade.
+  const instances = [...Array.from({ length: 38 }, (_, index) => ({ name: `Port ${index}` })), { name: "Pine" }, { name: "Pi" }, { name: "Bay" }];
+  await installLauncherFixture(page, { effects: "full", instances });
+  await openLibrary(page);
+  const cards = page.locator(".vx-instance-card");
+  await expect(cards).toHaveCount(41);
+  await page.waitForTimeout(800);
+  for (const gap of [40, 60, 80]) {
+    await page.locator(".vx-library-commandbar input").first().evaluate(async (input: HTMLInputElement, step) => {
+      const type = (value: string) => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      };
+      const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+      type("p"); await pause(600); type("pi"); await pause(50); type("pin"); await pause(step); type("");
+    }, gap);
+    await page.waitForTimeout(700);
+    await expect(cards).toHaveCount(41);
+    const state = await cards.evaluateAll((all) => all.filter((card) => getComputedStyle(card).opacity !== "1" || (card as HTMLElement).inert).length);
+    expect(state).toBe(0);
+  }
+});
+
+test("a card of a long list leaves from its place when a later search drops it", async ({ page }) => {
+  const instances = [...Array.from({ length: 38 }, (_, index) => ({ name: `Bay ${index}` })), { name: "Port A" }, { name: "Port B" }, { name: "Pine" }];
+  await installLauncherFixture(page, { effects: "full", instances });
+  await openLibrary(page);
+  await expect(page.locator(".vx-instance-card")).toHaveCount(41);
+  const search = page.locator(".vx-library-commandbar input").first();
+  await search.fill("p");
+  await expect(page.locator(".vx-instance-card")).toHaveCount(3);
+  await page.waitForTimeout(600);
+  // The cards were there before the list was short enough to glide.
+  const popped = await search.evaluate(async (input: HTMLInputElement) => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "pine");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    await new Promise(requestAnimationFrame);
+    await new Promise(requestAnimationFrame);
+    return [...document.querySelectorAll<HTMLElement>(".vx-instance-card[inert], .vx-instance-card")].filter((card) => !card.textContent!.includes("Pine")).map((card) => getComputedStyle(card).position);
+  });
+  expect(popped).toEqual(["absolute", "absolute"]);
+});
+
+test("a heading that glides comes back once, without a second entry", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 930 });
+  await installLauncherFixture(page, { effects: "full", instances: [
+    { name: "Alpha", loader: "fabric" }, { name: "Beta", loader: "fabric" }, { name: "Gamma", loader: "forge" }, { name: "Delta", loader: "quilt" },
+  ] });
+  await openLibrary(page);
+  await expect(page.locator(".vx-instance-card")).toHaveCount(4);
+  await page.waitForTimeout(800);
+  await page.evaluate(() => {
+    const group = [...document.querySelectorAll<HTMLElement>(".vx-library-group")].find((item) => item.textContent!.includes("Delta"))!;
+    const heading = group.querySelector(".vx-library-group__heading")!;
+    const seen: number[] = [], entries: string[] = [];
+    Object.assign(window, { heading: seen, entries });
+    heading.addEventListener("animationstart", (event) => entries.push((event as AnimationEvent).animationName));
+    const sample = () => { seen.push(Number(getComputedStyle(heading).opacity)); requestAnimationFrame(sample); };
+    requestAnimationFrame(sample);
+  });
+  await page.locator(".vx-library-commandbar input").first().fill("Delta");
+  await page.waitForTimeout(900);
+  const { heading: seen, entries } = await page.evaluate(() => {
+    const { heading, entries } = window as unknown as { heading: number[]; entries: string[] };
+    return { heading, entries };
+  });
+  const gone = seen.findIndex((opacity) => opacity < .05);
+  expect(gone, "it goes out for the way").toBeGreaterThan(0);
+  const back = seen.findIndex((opacity, index) => index > gone && opacity > .9);
+  expect(back).toBeGreaterThan(gone);
+  expect(Math.min(...seen.slice(back)), "and stays once it is back").toBeGreaterThan(.89);
+  expect(entries, "its first entry is not played again").not.toContain("vx-settle");
+});
+
 test("hiding the first instance hands the focus to the next one", async ({ page }) => {
   await installLauncherFixture(page, { effects: "full", instances: [{ name: "Alpha" }, { name: "Beta" }, { name: "Gamma" }] });
   await openLibrary(page);
@@ -319,6 +394,43 @@ test("hiding the first instance hands the focus to the next one", async ({ page 
   await page.locator(".vx-fluid-tray--sticky").getByRole("button", { name: "隐藏", exact: true }).click();
   await expect(page.locator(".vx-instance-card")).toHaveCount(2);
   await expect(page.locator(openCard(second!))).toBeFocused();
+});
+
+for (const effects of ["full", "lite"] as const) test(`the drawer's controls wait for their text, and its text for the sheet, in ${effects}`, async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 930 });
+  await installLauncherFixture(page, { instanceCount: 4, effects });
+  await openLibrary(page);
+  await expect(page.locator(openCard("fixture-world"))).toBeVisible();
+  await page.waitForTimeout(800);
+  const seen = await page.evaluate(async (card) => {
+    const frames: { step: string; sheet: number; body: number; presses: string }[] = [];
+    const watch = async (step: string, ms: number, until = 0) => {
+      for (const end = performance.now() + ms; performance.now() < end;) {
+        await new Promise(requestAnimationFrame);
+        const sheet = document.querySelector(".vx-detail-drawer"), body = document.querySelector(".vx-detail-drawer__body");
+        if (!sheet || !body) continue;
+        const shown = Number(getComputedStyle(sheet).opacity);
+        frames.push({ step, sheet: shown, body: Number(getComputedStyle(body).opacity), presses: getComputedStyle(body).pointerEvents });
+        if (shown < until) return;
+      }
+    };
+    const open = () => document.querySelector<HTMLElement>(card)!.click();
+    open(); await watch("open", 600);
+    document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    await watch("close", 300, .95);
+    open(); await watch("again", 600);
+    return frames;
+  }, openCard("fixture-world"));
+  const open = seen.filter(({ step }) => step === "open");
+  expect(open[0]).toMatchObject({ body: 0, presses: "none" });
+  expect(open.filter(({ body }) => body < .05).every(({ presses }) => presses === "none"), "nobody presses what is not there yet").toBe(true);
+  expect(Math.max(...open.filter(({ sheet }) => sheet < .6).map(({ body }) => body)), "the sheet covers the list first").toBeLessThan(.2);
+  expect(open.at(-1)).toMatchObject({ sheet: 1, body: 1, presses: "auto" });
+  // Closing and opening again in the middle: the text never stands on a sheet that is see-through.
+  const turned = seen.filter(({ step }) => step !== "open");
+  expect(turned.some(({ sheet }) => sheet < 1), "it was on its way out").toBe(true);
+  expect(Math.max(...turned.filter(({ sheet }) => sheet < .6).map(({ body }) => body), 0)).toBeLessThan(.7);
+  expect(turned.at(-1)).toMatchObject({ sheet: 1, body: 1, presses: "auto" });
 });
 
 test("the drawer header names the switched instance and navigation lets the drawer finish exiting", async ({ page }) => {

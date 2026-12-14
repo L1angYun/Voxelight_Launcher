@@ -163,12 +163,6 @@
     .vx-library-content[data-view="grid"] > .vx-library-group[data-count="3"] { grid-column: span 3; }
   }
   .vx-library-group__heading { margin-block-end: var(--space-3); }
-  /* A group on its way may pass over another card's text. Its heading has no
-     ground of its own, so it goes out for the way and comes back at the end. */
-  .vx-library-group[data-gliding] > .vx-library-group__heading {
-    animation: vx-library-heading-glide calc(var(--duration-normal) + var(--duration-exit)) linear;
-  }
-  @keyframes vx-library-heading-glide { 30%, 65% { opacity: 0; } }
   .vx-instance-sheet {
     position: relative; display: grid; align-items: stretch;
     grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));

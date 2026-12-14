@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { ReactNode, Ref } from "react";
 import { cn } from "../../lib/utils";
 import "./section-heading.css";
 
@@ -14,6 +14,8 @@ export interface SectionHeadingProps {
   keepCase?: boolean;
   id?: string;
   className?: string;
+  /** The heading's box (not for a legend). */
+  ref?: Ref<HTMLDivElement>;
 }
 
 /** Section header with optional count, description, trailing actions, and bottom rule.
@@ -30,6 +32,7 @@ export function SectionHeading({
   keepCase = false,
   id,
   className,
+  ref,
 }: SectionHeadingProps) {
   const hasCount = count !== undefined && count !== null && count !== false;
   const hasDescription = description !== undefined && description !== null && description !== false;
@@ -61,6 +64,7 @@ export function SectionHeading({
   const Tag = as;
   return (
     <div
+      ref={ref}
       className={cn("vx-section-heading", className)}
       data-rule={rule}
       data-variant={variant}
