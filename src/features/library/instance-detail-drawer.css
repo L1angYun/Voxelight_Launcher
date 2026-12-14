@@ -97,7 +97,8 @@
     opacity: 1;
     transform: translateX(0);
     will-change: transform;
-    transition: transform var(--duration-slow) var(--ease-out), opacity var(--duration-normal) var(--ease-out);
+    /* Steady, where the ease-out would light the whole sheet in one frame. */
+    transition: transform var(--duration-slow) var(--ease-out), opacity var(--duration-normal) linear;
   }
   .vx-detail-drawer::before {
     content: "";
@@ -251,7 +252,7 @@
     opacity: 1;
     transform: none;
     will-change: auto;
-    transition: opacity var(--duration-normal) var(--ease-out);
+    transition: opacity var(--duration-normal) linear;
   }
   @starting-style {
     .vx-detail-drawer-layer[data-motion-tier="fade"][data-state="open"] > .vx-detail-drawer { opacity: 0; transform: none; }
