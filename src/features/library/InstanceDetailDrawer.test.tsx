@@ -536,6 +536,47 @@ describe("InstanceDetailDrawer (FX-14)", () => {
     expect([width.value, height.value]).toEqual(["", ""]);
   });
 
+  it("lets a running save finish before the settings leave, and asks about what came after it", async () => {
+    let finish!: () => void;
+    const dispatch = commandMock.getMockImplementation()!;
+    commandMock.mockImplementation(async (name, args) => {
+      if (name !== "update_instance") return dispatch(name, args);
+      await new Promise<void>((resolve) => { finish = resolve; });
+      return { ...alpha, name: (args as { name: string }).name };
+    });
+    await render();
+    await openCard("alpha");
+    const drawer = container.querySelector<HTMLElement>(".vx-detail-drawer")!;
+    const open = (tab: string) => act(async () => drawer.querySelector<HTMLButtonElement>(`[role="tab"][data-tab="${tab}"]`)!.click());
+    const name = () => drawer.querySelector<HTMLInputElement>("#instance-name");
+    const type = (value: string) => act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(name(), value);
+      name()!.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const save = () => act(async () => drawer.querySelector<HTMLFormElement>("form")!.requestSubmit());
+    const question = () => main.querySelector("dialog.vx-confirm-dialog[open]");
+
+    await open("settings");
+    await type("Alpha Saved");
+    await save();
+    await open("overview");
+    expect(question(), "what is being saved is no loss").toBeNull();
+    expect(name(), "the form waits for its save").not.toBeNull();
+    await act(async () => finish());
+    expect(name()).toBeNull();
+
+    // Back to the old value during the save: still an edit that nobody saved.
+    await open("settings");
+    await type("Alpha Later");
+    await save();
+    await type("Alpha Saved");
+    await open("overview");
+    await act(async () => finish());
+    expect(question()).not.toBeNull();
+    await act(async () => main.querySelector<HTMLButtonElement>("dialog.vx-confirm-dialog [data-confirm-accept]")!.click());
+    expect(name()).toBeNull();
+  });
+
   it("builds on a saved value although the list could not be read again", async () => {
     const dispatch = commandMock.getMockImplementation()!;
     commandMock.mockImplementation(async (name, args) =>

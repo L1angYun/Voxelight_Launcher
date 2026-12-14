@@ -154,8 +154,15 @@ export function InstanceSettings({
     else headingRef.current?.focus();
   };
   // A question can stay open while a save finishes, so what it decides about is read afterwards.
-  const latest = useRef({ base, dirty });
-  latest.current = { base, dirty };
+  const latest = useRef({ base, dirty, savePending });
+  latest.current = { base, dirty, savePending };
+  // Whoever leaves while a save is written waits for it, so that no second form
+  // opens on the old values and an edit made meanwhile is still asked about.
+  const afterSave = useRef<(() => void)[]>([]);
+  useEffect(() => {
+    if (!savePending) return;
+    return () => { for (const go of afterSave.current.splice(0)) go(); };
+  }, [savePending]);
   const discard = () => {
     if (inSaveBar()) leaveSaveBar();
     editedSince.current.clear();
@@ -164,7 +171,8 @@ export function InstanceSettings({
     setSaveError("");
   };
   const confirmDiscardEdits = async () => {
-    const allowed = !dirty || await confirm(t("common:leaveGuard.sectionDescription"), {
+    if (latest.current.savePending) await new Promise<void>((go) => { afterSave.current.push(go); });
+    const allowed = !latest.current.dirty || await confirm(t("common:leaveGuard.sectionDescription"), {
       title: t("common:leaveGuard.title"),
       confirmLabel: t("library:discardChanges"),
       cancelLabel: t("common:leaveGuard.stay"),
@@ -174,7 +182,7 @@ export function InstanceSettings({
     if (allowed && latest.current.dirty) discard();
     return allowed;
   };
-  useInstanceDiscardCheck(dirty, confirmDiscardEdits);
+  useInstanceDiscardCheck(dirty || savePending, confirmDiscardEdits);
   useLeaveGuard(dirty, { save: () => save(), discard, running: () => saving.current() });
 
   useEffect(() => {
