@@ -81,9 +81,10 @@ test("play weeks: a card shows the chart as wide as its glyph", async ({ page })
   await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
   await page.locator('.vx-floating-nav [data-page="library"]').click();
   const card = page.locator('.vx-instance-card[data-instance-id="fixture-world"]');
-  const chart = (await card.locator(".vx-play-weeks").boundingBox())!;
-  const glyph = (await card.locator(".vx-instance-card__identity").boundingBox())!;
-  const date = (await card.locator(".vx-instance-card__date").boundingBox())!;
+  await expect(card.locator(".vx-play-weeks")).toBeVisible();
+  // Measured at one moment: the page can still be gliding in.
+  const [chart, glyph, date] = await card.evaluate((element) => [".vx-play-weeks", ".vx-instance-card__identity", ".vx-instance-card__date"]
+    .map((part) => element.querySelector(part)!.getBoundingClientRect().toJSON() as DOMRect));
   expect(Math.abs(chart.x - glyph.x)).toBeLessThan(1);
   expect(Math.abs(chart.width - glyph.width)).toBeLessThan(1);
   // Level with the date beside it.
