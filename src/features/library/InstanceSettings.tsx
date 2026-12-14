@@ -55,6 +55,12 @@ const formOf = (row: Instance) => ({
 
 type InstanceForm = ReturnType<typeof formOf>;
 
+/** What a save stored, until the list is read again and brings a new object for
+    the instance. That can take a moment or fail, and a form opened meanwhile
+    must not offer the old values, or its next save writes them back. */
+const storedSince = new WeakMap<Instance, InstanceForm>();
+const currentForm = (instance: Instance) => storedSince.get(instance) ?? formOf(instance);
+
 /** Take the newly saved values for the fields nobody edited since `base`, and keep the edits. */
 function mergeForm(draft: InstanceForm, base: InstanceForm, saved: InstanceForm): InstanceForm {
   const keys = Object.keys(saved) as (keyof InstanceForm)[];
@@ -84,12 +90,18 @@ export function InstanceSettings({
   const toast = useToast();
   const { run, busy, config } = useLauncher();
   const currentLoader = normalizeLoader(instance.loader);
-  const [form, setForm] = useState(() => formOf(instance));
+  const [form, setForm] = useState(() => currentForm(instance));
   // The values the draft is compared with: what the instance held when it was
   // last read, or what a save that just succeeded stored.
   const [base, setBase] = useState(form);
   const { name, category, notes, iconPath, memoryMode, maxMemoryMb, minMemoryMb, javaPath, jvmArguments, gameProxyMode, screenWidth, screenHeight } = form;
-  const edit = (changes: Partial<InstanceForm>) => setForm((current) => ({ ...current, ...changes }));
+  // The fields edited while a save runs. When it is done they keep their edit;
+  // the others take what was stored, also the ones discarded in the meantime.
+  const editedSince = useRef(new Set<keyof InstanceForm>());
+  const edit = (changes: Partial<InstanceForm>) => {
+    for (const key of Object.keys(changes) as (keyof InstanceForm)[]) editedSince.current.add(key);
+    setForm((current) => ({ ...current, ...changes }));
+  };
   const [iconPreview, setIconPreview] = useState<{ path: string; src: string } | null>(null);
   const [saveError, setSaveError] = useState("");
   const [isolationOpen, setIsolationOpen] = useState(false);
@@ -113,7 +125,7 @@ export function InstanceSettings({
   const [loaded, setLoaded] = useState(instance);
   if (loaded !== instance) {
     setLoaded(instance);
-    const saved = formOf(instance);
+    const saved = currentForm(instance);
     const same = loaded.id === instance.id;
     setForm(same ? mergeForm(form, base, saved) : saved);
     setBase(saved);
@@ -144,12 +156,9 @@ export function InstanceSettings({
   // A question can stay open while a save finishes, so what it decides about is read afterwards.
   const latest = useRef({ base, dirty });
   latest.current = { base, dirty };
-  // The values that a running save compares the form with when it is done. What
-  // was discarded in the meantime is no edit: the form takes what was stored.
-  const savedAgainst = useRef(form);
   const discard = () => {
     if (inSaveBar()) leaveSaveBar();
-    savedAgainst.current = latest.current.base;
+    editedSince.current.clear();
     setForm(latest.current.base);
     setIconPreview(null);
     setSaveError("");
@@ -332,7 +341,7 @@ export function InstanceSettings({
 
   const save = () => saving.run(async () => {
     const submitted = form;
-    savedAgainst.current = submitted;
+    editedSince.current.clear();
     const fromBar = inSaveBar();
     setSaveError("");
     setSavePending(true);
@@ -366,10 +375,14 @@ export function InstanceSettings({
     setSavePending(false);
     if (!stored) return false;
     if (fromBar && (inSaveBar() || focusIsLost())) leaveSaveBar();
+    storedSince.set(instance, stored);
     // The saved icon has a managed path. Keep only edits made during the save.
     setBase(stored);
-    const against = savedAgainst.current;
-    setForm((current) => mergeForm(current, against, stored));
+    const edited = [...editedSince.current];
+    setForm((current) => ({
+      ...stored,
+      ...Object.fromEntries(edited.filter((key) => current[key] !== submitted[key]).map((key) => [key, current[key]])),
+    }));
     setIconPreview((current) => current?.path === submitted.iconPath ? null : current);
     toast.notify({ message: t("library:notice.settingsSaved"), kind: "success" });
     // The save stands even when the list cannot be read again right after it.

@@ -510,6 +510,65 @@ describe("InstanceDetailDrawer (FX-14)", () => {
     expect(drawer.querySelector(".vx-detail-savebar"), "nothing is left to save").toBeNull();
   });
 
+  it("keeps a reset that follows a discard during a save", async () => {
+    let finish!: () => void;
+    const dispatch = commandMock.getMockImplementation()!;
+    commandMock.mockImplementation(async (name, args) => {
+      if (name !== "update_instance") return dispatch(name, args);
+      await new Promise<void>((resolve) => { finish = resolve; });
+      return { ...alpha, screenWidth: 1280, screenHeight: 900 };
+    });
+    launcher.data.instances[0].screenWidth = 1280;
+    await render();
+    await openCard("alpha");
+    const drawer = container.querySelector<HTMLElement>(".vx-detail-drawer")!;
+    await act(async () => drawer.querySelector<HTMLButtonElement>('[role="tab"][data-tab="settings"]')!.click());
+    const width = drawer.querySelector<HTMLInputElement>("#instance-width")!, height = drawer.querySelector<HTMLInputElement>("#instance-height")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(height, "900");
+      height.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const press = (label: string) => act(async () => [...drawer.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === label)!.click());
+    await act(async () => drawer.querySelector<HTMLFormElement>("form")!.requestSubmit());
+    await press("放弃更改");
+    await press("恢复启动器默认值");
+    await act(async () => finish());
+    expect([width.value, height.value]).toEqual(["", ""]);
+  });
+
+  it("builds on a saved value although the list could not be read again", async () => {
+    const dispatch = commandMock.getMockImplementation()!;
+    commandMock.mockImplementation(async (name, args) =>
+      name === "update_instance" ? { ...alpha, name: "Alpha Saved", notes: (args as { notes: string }).notes } : dispatch(name, args));
+    await render();
+    await openCard("alpha");
+    const drawer = container.querySelector<HTMLElement>(".vx-detail-drawer")!;
+    const open = (tab: string) => act(async () => drawer.querySelector<HTMLButtonElement>(`[role="tab"][data-tab="${tab}"]`)!.click());
+    const type = (selector: string, value: string) => act(async () => {
+      const field = drawer.querySelector<HTMLInputElement | HTMLTextAreaElement>(selector)!;
+      Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), "value")!.set!.call(field, value);
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const save = () => act(async () => drawer.querySelector<HTMLFormElement>("form")!.requestSubmit());
+    await open("settings");
+    await type("#instance-name", "Alpha Saved");
+    await save();
+    await open("overview");
+    await open("settings");
+    expect(drawer.querySelector<HTMLInputElement>("#instance-name")!.value).toBe("Alpha Saved");
+    await type("#instance-notes", "Aurora's world");
+    await save();
+    const last = commandMock.mock.calls.filter(([name]) => name === "update_instance").at(-1)![1];
+    expect(last).toMatchObject({ name: "Alpha Saved", notes: "Aurora's world" });
+
+    // Read again, the list has the last word.
+    launcher.data.instances[0] = { ...alpha, name: "Alpha Elsewhere" };
+    await open("overview");
+    await render();
+    await open("settings");
+    expect(drawer.querySelector<HTMLInputElement>("#instance-name")!.value).toBe("Alpha Elsewhere");
+  });
+
   it("stops the swap of an instance when the motion is turned off", async () => {
     const cancel = vi.fn();
     Element.prototype.animate = vi.fn(() => ({ cancel, finished: new Promise(() => {}) })) as never;
