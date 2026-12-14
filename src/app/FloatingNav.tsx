@@ -523,6 +523,14 @@ function JellyNavigationIndicator({
   );
 }
 
+function releasePointer(element: Element, pointerId: number) {
+  try {
+    if (element.hasPointerCapture?.(pointerId)) element.releasePointerCapture(pointerId);
+  } catch {
+    // The capture can already be gone when the pointer is cancelled by the OS.
+  }
+}
+
 export function FloatingNav({
   page,
   destination,
@@ -605,6 +613,8 @@ export function FloatingNav({
     bottom: number;
     items: { id: NavigationPage; bounds: DOMRect }[];
   } | null>(null);
+  /** The pointer whose drag a layer page ended; its release does nothing. */
+  const cancelledPointerRef = useRef<number | null>(null);
   const suppressClickRef = useRef(false);
   const suppressClickTimer = useRef<number | null>(null);
   const prevLibraryArrivalKeyRef = useRef(0);
@@ -687,6 +697,20 @@ export function FloatingNav({
     };
   }, [page, staticMotion]);
 
+  // A shortcut can open a layer page while the slider is held. The slider hides
+  // then, so the drag ends with it: letting go must not leave the new page.
+  useLayoutEffect(() => {
+    const drag = dragRef.current;
+    const nav = navRef.current;
+    if (!layerPage || !drag || !nav) return;
+    dragRef.current = null;
+    cancelledPointerRef.current = drag.pointerId;
+    nav.dataset.dragging = "false";
+    setDragPage(undefined);
+    pressRef.current(false);
+    releasePointer(nav, drag.pointerId);
+  }, [layerPage]);
+
   useEffect(() => {
     const prevKey = prevLibraryArrivalKeyRef.current;
     prevLibraryArrivalKeyRef.current = libraryArrivalKey;
@@ -749,6 +773,7 @@ export function FloatingNav({
     const item = target.closest<HTMLButtonElement>(".vx-floating-nav__item[data-page]");
     if (!item || !event.currentTarget.contains(item)) return;
     clearSuppressedClick();
+    cancelledPointerRef.current = null;
     pressPointRef.current = { x: event.clientX, y: event.clientY };
     pressRef.current(true);
     if (event.button !== 0 || !item.classList.contains("is-active") || dragRef.current) return;
@@ -792,19 +817,17 @@ export function FloatingNav({
     const drag = dragRef.current;
     if (!drag || event.pointerId !== drag.pointerId) {
       pressRef.current(false);
+      if (cancelledPointerRef.current === event.pointerId) {
+        cancelledPointerRef.current = null;
+        suppressNextClick();
+      }
       return;
     }
     dragRef.current = null;
     event.currentTarget.dataset.dragging = "false";
     setDragPage(undefined);
     pressRef.current(false);
-    try {
-      if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
-        event.currentTarget.releasePointerCapture(event.pointerId);
-      }
-    } catch {
-      // The capture can already be gone when the pointer is cancelled by the OS.
-    }
+    releasePointer(event.currentTarget, event.pointerId);
     if (!commit) return;
     suppressNextClick();
     if (!drag.moved) {

@@ -287,18 +287,27 @@ describe("floating nav highlight", () => {
         item.dispatchEvent(event);
       });
       const slot = () => container.querySelector<HTMLElement>(".vx-floating-nav__indicator-slot")!;
-      await renderNav({ page: "home" });
+      const onNavigate = vi.fn();
+      await renderNav({ page: "home", onNavigate });
       await settle();
       await pointer("pointerdown", "home");
       await nextFrame();
       await pointer("pointermove", "library");
       for (let i = 0; i < 4; i += 1) await nextFrame();
-      await renderNav({ page: "downloads" });
+      await renderNav({ page: "downloads", onNavigate });
       const hidden = slot().style.cssText;
       expect(slot().style.getPropertyValue("--jelly-energy"), "no deformation is left on the hidden lens").toBe("");
       await pointer("pointermove", "settings");
       await nextFrame();
       expect(slot().style.cssText).toBe(hidden);
+      // The gesture ended with the page it belonged to: letting go goes nowhere.
+      await pointer("pointerup", "settings");
+      expect(onNavigate).not.toHaveBeenCalled();
+      expect(container.querySelector<HTMLElement>(".vx-floating-nav")!.dataset.dragging).not.toBe("true");
+      expect(container.querySelector(".is-drag-target")).toBeNull();
+      // The next press is a press again.
+      for (const type of ["pointerdown", "pointerup", "click"]) await pointer(type, "library");
+      expect(onNavigate.mock.calls).toEqual([["library"]]);
     });
 
     it("follows a layout change at once while it rests", async () => {
