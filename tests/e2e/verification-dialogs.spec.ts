@@ -125,8 +125,17 @@ async function tracePanelResize(page: Page, info: TestInfo, state: "profiles" | 
   await writeFile(info.outputPath(`login-${state}-selection-frames.json`), JSON.stringify(frames, null, 2));
   const affected = frames.filter(frame => frame.active);
   expect(affected.length).toBeGreaterThan(1);
-  for (const frame of affected) for (const difference of frame.edges)
-    expect.soft(Math.abs(difference), `${state} selected mark remains attached while only panel height changes at ${frame.at.toFixed(1)}ms`).toBeLessThanOrEqual(1);
+  // The mark may still be sliding to a tab that was chosen a moment ago. The panel's new
+  // height must not push it off that line, resize it or send it back.
+  let distance = Infinity;
+  for (const frame of affected) {
+    const [left, right, top, bottom] = frame.edges, at = `at ${frame.at.toFixed(1)}ms`;
+    for (const difference of [top, bottom, right - left])
+      expect.soft(Math.abs(difference), `${state} selected mark keeps its line and size while the panel height changes ${at}`).toBeLessThanOrEqual(1);
+    expect.soft(Math.abs(left), `${state} selected mark only comes closer ${at}`).toBeLessThanOrEqual(distance + .5);
+    distance = Math.abs(left);
+  }
+  expect(distance, `${state} selected mark arrives`).toBeLessThanOrEqual(1);
 }
 
 for (const theme of ["dark", "light"] as const) for (const width of [1050, 1440]) {

@@ -648,6 +648,7 @@ test("the managed create form replaces the workbench without moving the rail", a
   await page.getByRole("tab", { name: "服务端管理", exact: true }).click();
   const rail = page.locator(".vx-managed-rail");
   const add = rail.getByRole("button", { name: "添加", exact: true });
+  await expect(rail).toBeVisible();
   // Start from the top of the page: a shorter form clamps any existing scroll, which moves the
   // whole page (header included), not the rail inside the layout.
   await page.evaluate(() => {

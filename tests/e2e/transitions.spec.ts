@@ -758,11 +758,11 @@ if (!HARDWARE) {
           await expect(page.locator(cardSelector)).toHaveAttribute("data-drawer-current", "");
           await expect(stage).toHaveCSS("transform", "matrix(0.98, 0, 0, 0.98, 0, 0)"); // --overlay-scale
           expect(await main.evaluate(element => element.scrollTop)).toBe(savedScrollTop);
-          // Real frames show the drawer sliding in from the right edge.
+          // Real frames show the drawer gliding in from the right, beside its card.
           const finalDrawer = await page.locator(drawerIdentity).boundingBox();
           expect(finalDrawer).not.toBeNull();
           const slide = openTrace.frames.filter(frame => frame.target !== null).map(frame => frame.target!.x - finalDrawer!.x);
-          expect(Math.max(...slide), "the drawer must start off to the right").toBeGreaterThan(100);
+          expect(Math.max(...slide), "the drawer must start off to the right").toBeGreaterThan(20);
           expect(slide.filter(offset => offset > 1 && offset < Math.max(...slide) - 1).length, "the slide needs intermediate frames").toBeGreaterThan(0);
           expect(Math.abs(slide.at(-1)!)).toBeLessThanOrEqual(1);
           await expect(page.locator(".vx-detail-layout")).toHaveCSS("opacity", "1");

@@ -206,6 +206,7 @@ test("drag-and-drop imports mods in instance content, opens modpack import, and 
   await navigation(page).getByRole("button", { name: "游戏库", exact: true }).click();
   await page.locator(".vx-instance-card").first().click();
   await page.getByRole("tab", { name: "内容", exact: true }).click();
+  await expect(page.locator(".vx-content-toolbar")).toBeVisible();
   await emit("launcher://file-drop", { mods: ["C:\\Downloads\\sodium.jar"], zips: [], modpacks: [], skins: [], unsupported: 0 });
   await expect(page.locator(".vx-resource-row").filter({ hasText: "sodium.jar" }).first()).toBeVisible();
 

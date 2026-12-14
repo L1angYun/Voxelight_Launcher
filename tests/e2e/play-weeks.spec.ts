@@ -23,7 +23,8 @@ const inks = (page: Page) => page.evaluate(() => {
 
 test("play weeks: a played instance shows one captioned chart beside its total", async ({ page }) => {
   await openDetail(page);
-  const chart = page.locator(".vx-detail-workspace").getByRole("img", { name: "Played 13 h 0 min in the last 8 weeks", exact: true });
+  // The total stands beside it as text, so a reader hears the eight weeks instead.
+  const chart = page.locator(".vx-detail-workspace").getByRole("img", { name: /^By week, oldest first: (?:[^,]+, ){7}[^,]+$/ });
   await expect(chart).toBeVisible();
   await expect(chart).toHaveAttribute("title", "Played 13 h 0 min in the last 8 weeks\nEach column is seven days, the last one ends today; a taller column means more play.");
   await expect(chart.locator(".vx-play-weeks__week")).toHaveCount(8);

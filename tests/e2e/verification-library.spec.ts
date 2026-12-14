@@ -117,6 +117,7 @@ nativeTest("R2-17 zh dark Discover selectors expose matching surfaces and Settin
   expect(styles[0].borderWidth).toBe("1px");
   await navigate(page, "settings");
   await page.locator(".vx-settings-nav").getByRole("button", { name: "下载", exact: true }).click();
+  await expect(page.locator(".vx-settings-content input[type=number]").first()).toBeVisible();
   await expect(page.locator(".vx-settings-content")).toHaveCSS("opacity", "1");
   const fields = await page.locator(".vx-settings-content").evaluate(element => {
     const read = (node: Element) => { const css = getComputedStyle(node); return { color: css.borderTopColor,
