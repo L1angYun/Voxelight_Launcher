@@ -384,6 +384,30 @@ fn respects_each_java_environment_override() {
 }
 
 #[test]
+fn vm_options_file_in_global_options_keeps_the_original() {
+    let f = Fixture::new();
+    let launch = Launch { global_jvm: r#"-XX:VMOptionsFile="C:\My Games\jvm.txt""#, ..f.launch() };
+    assert_eq!(launch.select(&f.jvm(), &[f.build]).err(), Some("existing LWJGL override"));
+}
+
+#[test]
+fn vm_options_file_in_effective_instance_options_keeps_the_original() {
+    let f = Fixture::new();
+    let custom = custom_jvm_arguments(r"-XX:VMOptionsFile=C:\Games\jvm.txt").unwrap();
+    let mut jvm = super::super::launcher_jvm_options(vec![], vec![], &custom, || Ok("tmp".into())).unwrap();
+    jvm.extend(f.jvm());
+    assert!(jvm.contains(&custom[0]));
+    assert_eq!(f.launch().select(&jvm, &[f.build]).err(), Some("existing LWJGL override"));
+}
+
+#[test]
+fn vm_options_file_in_java_environment_keeps_the_original() {
+    for name in ["JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS"] {
+        assert!(environment_override(|key| (key == name).then(|| "-XX:VMOptionsFile=options".into())), "{name}");
+    }
+}
+
+#[test]
 fn does_not_patch_a_version_that_replaces_the_resolved_classpath() {
     let f = Fixture::new();
     let mut jvm = f.jvm();

@@ -53,7 +53,8 @@ fn java_x64(path: &Path) -> io::Result<bool> {
 fn overrides(args: &[String]) -> bool {
     args.iter().any(|arg| {
         let key = arg.split_once('=').map_or(arg.as_str(), |(key, _)| key);
-        matches!(key, "-Dorg.lwjgl.libname" | "-Dorg.lwjgl.librarypath") || arg.starts_with('@')
+        matches!(key, "-Dorg.lwjgl.libname" | "-Dorg.lwjgl.librarypath" | "-XX:VMOptionsFile")
+            || arg.starts_with('@')
     })
 }
 
