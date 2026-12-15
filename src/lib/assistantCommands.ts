@@ -7,6 +7,9 @@
  * selected profile's revision for edits and tests. Replace both lists from
  * the mutation result. Only offer status.allowed and label Auto with
  * status.defaultLabel. Pass a route and model together to test a draft.
+ * Adopt the returned revision even when cleanupPending is true. Refresh
+ * listProfiles to retry cleanup. Do not repeat the committed change.
+ * For retirementNeedsReview use clearLegacyKey only on explicit removal.
  * No reply includes a key. A duplicate always starts without one.
  *
  * openAssistantSession binds the selected profile and revision. Call

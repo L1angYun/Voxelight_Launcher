@@ -36,7 +36,13 @@ export interface ProfileStatus extends KeyInfo, ProfileReadiness {
   allowed: Effort[];
   defaultLabel: string | null;
 }
-export interface ProfileList {
+export interface ProfileCleanup {
+  /** The returned revision is committed. Refresh listProfiles to retry cleanup before another edit. */
+  cleanupPending?: boolean;
+  /** A legacy key cannot be linked to its original slot. Only an explicit clear may remove it. */
+  retirementNeedsReview?: boolean;
+}
+export interface ProfileList extends ProfileCleanup {
   config: AssistantConfigV2;
   statuses: ProfileStatus[];
   legacy: KeyInfo | null;
@@ -58,7 +64,7 @@ export interface ToolSummary {
   tier: "readOnly" | "controlled";
 }
 
-export interface AssistantStatus extends ProfileReadiness {
+export interface AssistantStatus extends ProfileReadiness, ProfileCleanup {
   profileId: string;
   revision: number;
   legacyRecovery?: boolean;

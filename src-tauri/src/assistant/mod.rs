@@ -38,6 +38,8 @@ pub(crate) const ASSISTANT_EMPTY_MESSAGE: &str = "请输入消息内容";
 pub struct AssistantStatus {
     pub profile_id: String,
     pub legacy_recovery: bool,
+    pub cleanup_pending: bool,
+    pub retirement_needs_review: bool,
     pub legacy_key_origin: Option<String>,
     pub not_ready_reason: Option<&'static str>,
     pub recovery_effort: Option<profiles::Effort>,
@@ -214,6 +216,8 @@ fn build_status(state: &LauncherState, mcp: &McpService) -> Result<AssistantStat
     Ok(AssistantStatus {
         profile_id: profile.id.clone(),
         legacy_recovery: recovery.is_some(),
+        cleanup_pending: list.cleanup_pending,
+        retirement_needs_review: list.retirement_needs_review,
         legacy_key_origin,
         not_ready_reason: status.not_ready_reason,
         recovery_effort: status.recovery_effort,

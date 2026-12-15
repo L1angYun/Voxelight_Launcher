@@ -427,6 +427,8 @@ pub struct ProfileList {
     pub config: AssistantConfigV2,
     pub statuses: Vec<ProfileStatus>,
     pub legacy: Option<KeyInfo>,
+    pub cleanup_pending: bool,
+    pub retirement_needs_review: bool,
 }
 
 #[derive(Deserialize)]
@@ -538,6 +540,26 @@ impl KeyEdit {
         data_dir.join("secrets/assistant-key-edit.json")
     }
 
+    fn read(data_dir: &Path) -> Result<Option<Self>, String> {
+        let bytes = match crate::storage::retry_transient_io(|| fs::read(Self::path(data_dir))) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(_) => return Err(RECOVERY.into()),
+        };
+        serde_json::from_slice(&bytes).map(Some).map_err(|_| RECOVERY.into())
+    }
+
+    // A scanner may still hold the old ciphertext journal after commit.
+    // Reads are safe only when the matching revision is already durable.
+    fn check_reader(data_dir: &Path, config: &AssistantConfigV2) -> Result<(), String> {
+        if let Some(edit) = Self::read(data_dir)? {
+            if config.get(&edit.id).map_err(|_| RECOVERY)?.revision != edit.revision {
+                return Err(RECOVERY.into());
+            }
+        }
+        Ok(())
+    }
+
     fn ensure_complete(data_dir: &Path) -> Result<(), String> {
         if Self::path(data_dir).try_exists().map_err(|_| RECOVERY)? {
             return Err(RECOVERY.into());
@@ -637,7 +659,7 @@ impl Store<'_> {
     }
 
     fn journal(&self) -> Result<Option<Journal>, String> {
-        let bytes = match fs::read(self.journal_path()) {
+        let bytes = match crate::storage::retry_transient_io(|| fs::read(self.journal_path())) {
             Ok(value) => value,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(_) => return Err(RECOVERY.into()),
@@ -701,12 +723,9 @@ impl Store<'_> {
     // revision, keep the new slot and finish any explicit legacy transfer.
     fn recover_edit(&self, config: &AssistantConfigV2) -> Result<(), String> {
         let path = KeyEdit::path(&self.state.data_dir);
-        let bytes = match fs::read(&path) {
-            Ok(bytes) => bytes,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-            Err(_) => return Err(RECOVERY.into()),
+        let Some(edit) = KeyEdit::read(&self.state.data_dir)? else {
+            return Ok(());
         };
-        let edit: KeyEdit = serde_json::from_slice(&bytes).map_err(|_| RECOVERY)?;
         let p = config.get(&edit.id).map_err(|_| RECOVERY)?;
         self.verify_disk(config)?;
         if p.revision + 1 == edit.revision {
@@ -719,18 +738,36 @@ impl Store<'_> {
                 .map_err(|_| RECOVERY)?;
             }
         } else if p.revision == edit.revision {
-            if let Some(source) = edit.retire {
-                self.write_journal(&Journal {
-                    version: 2,
-                    id: edit.id,
-                    phase: Phase::Verified,
-                    source: Some(source),
-                })?;
-            }
+            self.complete_committed_edit(&edit);
+            return Ok(());
         } else {
             return Err(RECOVERY.into());
         }
         fs::remove_file(path).map_err(|_| RECOVERY.to_owned())
+    }
+
+    // Once state.json commits, cleanup is retryable. Keep the canonical
+    // journal in place until retirement evidence has been handed off. Never
+    // promote a scanner's temporary copy into a live transaction.
+    fn complete_committed_edit(&self, edit: &KeyEdit) {
+        if let Some(source) = edit.retire {
+            let retirement = Journal {
+                version: 2,
+                id: edit.id.clone(),
+                phase: Phase::Verified,
+                source: Some(source),
+            };
+            if self.write_journal(&retirement).is_err() {
+                return;
+            }
+        }
+        Self::retire_file(&KeyEdit::path(&self.state.data_dir));
+    }
+
+    fn retire_file(path: &Path) {
+        // Only called on committed work. The next list/load retries if a
+        // scanner still denies deletion after the short transient retry.
+        let _ = crate::storage::retry_transient_io(|| fs::remove_file(path));
     }
 
     fn finish(&self, mut journal: Journal) -> Result<(), String> {
@@ -744,7 +781,10 @@ impl Store<'_> {
                 // clear. Only an actually absent source needs no retirement.
                 let source = match self.legacy_fingerprint() {
                     Ok(Some(source)) => source,
-                    Ok(None) => return fs::remove_file(self.journal_path()).map_err(|_| RECOVERY.to_owned()),
+                    Ok(None) => {
+                        Self::retire_file(&self.journal_path());
+                        return Ok(());
+                    }
                     Err(_) => return Ok(()),
                 };
                 // This is offline retirement of a prior remote binding. The
@@ -752,9 +792,11 @@ impl Store<'_> {
                 // read_key validates the slot ID and its original route/origin.
                 match self.legacy() {
                     Legacy::Bound(old)
-                        if self.read_key(&journal.id).ok().flatten().is_some_and(|key| {
-                            key.origin == old.endpoint && key.key == old.key.trim()
-                        }) =>
+                        if self
+                            .read_key(&journal.id)
+                            .ok()
+                            .flatten()
+                            .is_some_and(|key| key.origin == old.endpoint && key.key == old.key.trim()) =>
                     {
                         journal.source = Some(source);
                         self.write_journal(&journal)?;
@@ -776,7 +818,8 @@ impl Store<'_> {
                 }
             }
         }
-        fs::remove_file(self.journal_path()).map_err(|_| RECOVERY.to_owned())
+        Self::retire_file(&self.journal_path());
+        Ok(())
     }
 
     fn migrate(&self, config: &Config) -> Result<AssistantConfigV2, String> {
@@ -858,11 +901,16 @@ impl Store<'_> {
     }
 
     fn unresolved_source(&self) -> Result<Option<String>, String> {
-        Ok(self.journal()?.filter(|j| j.phase == Phase::Verified && j.source.is_none()).map(|j| j.id))
+        Ok(self
+            .journal()?
+            .filter(|j| j.phase == Phase::Verified && j.source.is_none())
+            .map(|j| j.id))
     }
 
     fn cleanup(&self, config: &AssistantConfigV2) {
-        let Ok(protected) = self.unresolved_source() else { return };
+        let Ok(protected) = self.unresolved_source() else {
+            return;
+        };
         let Ok(files) = fs::read_dir(self.state.data_dir.join("secrets")) else {
             return;
         };
@@ -968,7 +1016,9 @@ impl Store<'_> {
                 default_label: Some(caps.default_label.into()),
             });
         }
-        let legacy = if !any_remote || self.journal()?.is_some() {
+        let cleanup_pending = KeyEdit::path(&self.state.data_dir).try_exists().unwrap_or(true)
+            || self.journal_path().try_exists().unwrap_or(true);
+        let legacy = if !any_remote || cleanup_pending {
             None
         } else {
             match self.legacy() {
@@ -996,11 +1046,16 @@ impl Store<'_> {
             config,
             statuses,
             legacy,
+            cleanup_pending,
+            retirement_needs_review: self.unresolved_source().is_ok_and(|id| id.is_some()),
         })
     }
 
     fn edit(&self, change: Change) -> Result<ProfileList, String> {
         let mut config = self.load()?;
+        // Never replace an outstanding rollback journal or advance its
+        // revision while cleanup is blocked. Listing and chat remain usable.
+        KeyEdit::ensure_complete(&self.state.data_dir)?;
         if config.needs_default_confirmation && !matches!(change, Change::SetDefault { .. }) {
             return Err(RECOVERY.into());
         }
@@ -1145,9 +1200,7 @@ impl Store<'_> {
         // A transient failure to read either credential must not turn a
         // pending upgrade into an irreversible loss of its last witness.
         if let Some(id) = self.unresolved_source()? {
-            if key_change.as_ref().is_some_and(|(target, _)| *target == id)
-                || deleted.as_ref() == Some(&id)
-            {
+            if key_change.as_ref().is_some_and(|(target, _)| *target == id) || deleted.as_ref() == Some(&id) {
                 return Err(RECOVERY.into());
             }
         }
@@ -1170,9 +1223,13 @@ impl Store<'_> {
                 self.recover_edit(&current)?;
                 return Err(error);
             }
-            self.recover_edit(&config)?;
-            if let Some(journal) = self.journal()? {
-                self.finish(journal)?;
+            // Use the record we just committed. A post-commit lock on the
+            // journal cannot turn this successful edit into a stale response.
+            if self.verify_disk(&config).is_ok() {
+                self.complete_committed_edit(&edit);
+                if let Ok(Some(journal)) = self.journal() {
+                    let _ = self.finish(journal);
+                }
             }
         } else {
             if let Some(id) = &deleted {
@@ -1198,7 +1255,7 @@ impl Store<'_> {
         } else if !saved.route.same_destination(&profile.route)? {
             return Err(ASSISTANT_API_KEY_REQUIRED.into());
         } else {
-            KeyEdit::ensure_complete(&self.state.data_dir)?;
+            KeyEdit::check_reader(&self.state.data_dir, config.assistant.as_ref().ok_or(STALE)?)?;
             self.read_key(&profile.id)?.map(|record| record.generation)
         };
         Ok(Snapshot {
@@ -1232,7 +1289,7 @@ impl Store<'_> {
         if is_loopback_url(&route.parsed()?) {
             return Ok(None);
         }
-        KeyEdit::ensure_complete(&self.state.data_dir)?;
+        KeyEdit::check_reader(&self.state.data_dir, profiles)?;
         if !route.same_destination(&current.route)? {
             return Err(STALE.into());
         }

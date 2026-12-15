@@ -18,10 +18,21 @@ struct Vault {
     locked: Mutex<HashSet<String>>,
     reads: AtomicUsize,
     interrupt: Mutex<Option<String>>,
+    #[cfg(windows)]
+    scan_on_change: Mutex<Option<PathBuf>>,
+    #[cfg(windows)]
+    scanner: Mutex<Option<fs::File>>,
 }
 
 impl Vault {
     fn after_change(&self, key: &str) {
+        #[cfg(windows)]
+        if let Some(path) = self.scan_on_change.lock().unwrap().take() {
+            use std::os::windows::fs::OpenOptionsExt;
+            // Allow reads and writes while denying deletion, like a scanner.
+            let file = fs::OpenOptions::new().read(true).share_mode(3).open(path).unwrap();
+            *self.scanner.lock().unwrap() = Some(file);
+        }
         let mut target = self.interrupt.lock().unwrap();
         if target.as_deref() == Some(key) {
             *target = None;
@@ -972,7 +983,9 @@ fn old_verified_journal_keeps_ambiguous_evidence_until_explicit_clear() {
             assert_eq!(store.load().unwrap(), config);
             assert!(store.journal_path().exists(), "{scenario}");
             assert!(original == f.vault.stored(&legacy_slot()).unwrap());
-            assert!(store.describe(config.clone()).unwrap().legacy.is_none());
+            let list = store.describe(config.clone()).unwrap();
+            assert!(list.legacy.is_none());
+            assert!(list.cleanup_pending && list.retirement_needs_review);
         }
         store.edit(Change::ClearLegacy).unwrap();
         store.load().unwrap();
@@ -1045,4 +1058,78 @@ fn old_verified_journal_uses_the_stored_binding_after_a_route_change() {
         );
         assert!(!store.journal_path().exists());
     }
+}
+
+#[cfg(windows)]
+#[test]
+fn a_scanner_lock_after_commit_returns_the_new_revision_and_retries_cleanup() {
+    for clear in [false, true] {
+        let f = Fixture::new(BASE);
+        let store = f.store();
+        f.legacy(ORIGIN);
+        let config = store.load().unwrap();
+        let p = config.default_profile().unwrap();
+        let path = KeyEdit::path(&f.state.data_dir);
+        *f.vault.scan_on_change.lock().unwrap() = Some(path.clone());
+        let change = if clear {
+            Change::ClearKey {
+                id: p.id.clone(),
+                revision: p.revision,
+            }
+        } else {
+            Change::SaveKey {
+                id: p.id.clone(),
+                revision: p.revision,
+                expected_origin: ORIGIN.into(),
+                secret: "replacement".into(),
+                route: None,
+                model: None,
+            }
+        };
+        let result = store.edit(change).expect("committed revision must reach Settings");
+        let committed = result.config.default_profile().unwrap();
+        assert_eq!(committed.revision, p.revision + 1);
+        assert_eq!(serde_json::to_value(&result).unwrap()["cleanupPending"], true);
+        assert!(path.exists());
+        let copy = path.with_extension("scanner.tmp");
+        fs::copy(&path, &copy).unwrap();
+        for _ in 0..2 {
+            assert_eq!(store.load().unwrap(), result.config);
+            let snapshot = store.capture(committed.clone(), None).unwrap();
+            assert_eq!(store.authorize(&snapshot, None).is_ok(), !clear);
+        }
+        drop(f.vault.scanner.lock().unwrap().take());
+        let list = store.describe(store.load().unwrap()).unwrap();
+        assert!(!path.exists());
+        assert_eq!(serde_json::to_value(&list).unwrap()["cleanupPending"], false);
+        assert_eq!(list.config, result.config);
+        assert_eq!(list.statuses[0].ready, !clear);
+        assert!(copy.is_file());
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn a_scanner_lock_on_retirement_is_retryable_after_commit() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let f = Fixture::new(BASE);
+    let config = old_verified(&f);
+    let store = f.store();
+    let mut journal = store.journal().unwrap().unwrap();
+    journal.source = store.legacy_fingerprint().unwrap();
+    store.write_journal(&journal).unwrap();
+    let scanner = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(3)
+        .open(store.journal_path())
+        .unwrap();
+    let list = store.describe(store.load().unwrap()).unwrap();
+    assert_eq!(list.config, config);
+    assert!(list.cleanup_pending && !list.retirement_needs_review);
+    assert!(f.vault.stored(&legacy_slot()).unwrap().is_none());
+    assert!(store.journal_path().exists());
+    drop(scanner);
+    let list = store.describe(store.load().unwrap()).unwrap();
+    assert!(!list.cleanup_pending);
+    assert_eq!(list.config, config);
 }
