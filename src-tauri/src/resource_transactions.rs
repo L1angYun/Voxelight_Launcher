@@ -874,7 +874,7 @@ fn commit_parking_using(
         if present(&before)? {
             return Err("事务备份目录已存在，原资源未改变".into());
         }
-        journal.status = "committing".into();
+        journal.status = if journal.before_exists { "parking" } else { "committing" }.into();
         save_journal(path, journal)?;
         Ok((next, before))
     })();
@@ -907,15 +907,20 @@ fn commit_parking_using(
             }
             if let Ok(Some(files)) = parked {
                 journal.before = files;
+                journal.status = "recoveryRequired".into();
+                save_journal(path, journal)?;
             }
-            journal.status = "recoveryRequired".into();
-            save_journal(path, journal)?;
+            // An unreadable tree stays in the durable pre-publication phase.
             return Err("提交资源失败，需从事务 before 目录恢复，所有副本已保留".into());
         }
     }
     if let Err(error) = (|| {
         if present(directory)? {
             return Err("发布期间出现新的资源目录，已保留原有文件".into());
+        }
+        if journal.before_exists {
+            journal.status = "committing".into();
+            save_journal(path, journal)?;
         }
         publish(&next, directory).map_err(|error| error.to_string())
     })() {
@@ -984,7 +989,7 @@ fn present(path: &Path) -> Result<bool, String> {
 
 fn recovery_kind(journal: &Journal, transaction: &Path) -> Result<Option<Recovery>, String> {
     match journal.status.as_str() {
-        "staged" | "committing" | "recoveryRequired" => Ok(Some(Recovery::Commit)),
+        "staged" | "parking" | "committing" | "recoveryRequired" => Ok(Some(Recovery::Commit)),
         "rollingBack" => Ok(Some(Recovery::Rollback)),
         // A pre-existing launcher could save "committed" even when it failed to put
         // rolled-forward back. Its nonterminal filesystem marker survives that write.
@@ -1041,7 +1046,7 @@ fn rename_to_vacant(from: &Path, to: &Path) -> Result<(), String> {
 fn plan_commit_recovery(
     live: &Path,
     transaction: &Path,
-    journal: &Journal,
+    journal: &mut Journal,
 ) -> Result<RecoveryPlan, String> {
     let mut plan = RecoveryPlan::new();
     let before = safe_join(transaction, "before")?;
@@ -1077,6 +1082,26 @@ fn plan_commit_recovery(
             .any(|copy| copy != &journal.after)
     {
         return Err("中断事务的新资源副本校验失败，已保留所有文件".into());
+    }
+
+    if journal.status == "parking" {
+        // The new tree cannot have been published in this phase. An edit
+        // after preflight belongs to the original, wherever the rename left it.
+        if journal.before_exists && present(&next)? && saved.is_none() && legacy_saved.is_none() {
+            match (original, active) {
+                (Some(files), None) => {
+                    journal.before = files;
+                    plan.restore_before = Some(before);
+                    return Ok(plan);
+                }
+                (None, Some(files)) => {
+                    journal.before = files;
+                    return Ok(plan);
+                }
+                _ => {}
+            }
+        }
+        return Err("当前资源目录与中断提交的记录不相符，已保留所有文件".into());
     }
 
     if journal.before_exists {
@@ -1190,7 +1215,7 @@ fn recover_one_using(
         };
     };
     let plan = match kind {
-        Recovery::Commit => plan_commit_recovery(live, transaction, &journal),
+        Recovery::Commit => plan_commit_recovery(live, transaction, &mut journal),
         Recovery::Rollback => plan_rollback(live, transaction, &journal),
     }
     .map_err(recovery_conflict)?;
@@ -1240,7 +1265,7 @@ fn parked_transaction(directory: &Path, transaction: &Path) -> bool {
         }
         let journal = decode_journal(reader, &path, directory)?;
         Ok(match journal.status.as_str() {
-            "committing" | "recoveryRequired" => journal.before_exists && before,
+            "parking" | "committing" | "recoveryRequired" => journal.before_exists && before,
             "rollingBack" | "committed" => forward,
             _ => false,
         })
@@ -1681,7 +1706,7 @@ fn read_history(directory: &Path, strict: bool) -> Result<Vec<ResourceHistory>, 
         let journal = read_journal(&path, directory)?;
         let can_recover = match recovery_kind(&journal, folder)? {
             None => false,
-            Some(Recovery::Commit) if journal.status == "staged" => has_copy(folder, "next"),
+            Some(Recovery::Commit) if matches!(journal.status.as_str(), "staged" | "parking") => has_copy(folder, "next"),
             Some(Recovery::Rollback) if has_copy(folder, "rolled-forward") => true,
             Some(_) if has_copy(folder, "before") => true,
             // A first install can publish next without ever creating a backup.
@@ -2344,6 +2369,50 @@ mod tests {
         let reopened = reopened.unwrap();
         assert_eq!(reopened.before, journal.before);
         assert_eq!(reopened.after, journal.after);
+    }
+
+    #[test]
+    fn follow_c12_exit_while_verifying_parked_changes_is_recoverable() {
+        let (root, live, transaction, path, mut journal) = setup();
+        let exited = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            commit_parking_using(&live, &transaction, &path, &mut journal, |from, to| {
+                fs::write(from.join("user.jar"), b"external").unwrap();
+                rename_to_vacant(from, to)?;
+                panic!("exit after parking");
+            }, fs_rename)
+        }));
+        assert!(exited.is_err());
+        fs::create_dir(&live).unwrap();
+        assert!(recover_one(&live, &journal.id).is_err());
+        fs::remove_dir(&live).unwrap();
+        let recovered = recover_one(&live, &journal.id);
+        let added = fs::read(live.join("user.jar"));
+        cleanup(&root);
+        assert_eq!(recovered.unwrap().status, "recovered");
+        assert_eq!(added.unwrap(), b"external");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn follow_c12_unreadable_parked_tree_can_be_restored_after_unlock() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let (root, live, transaction, path, mut journal) = setup();
+        let mut held = None;
+        let error = commit_parking_using(&live, &transaction, &path, &mut journal, |from, to| {
+            fs::write(from.join("user.jar"), b"external").unwrap();
+            rename_to_vacant(from, to)?;
+            fs::create_dir(from).unwrap();
+            held = Some(fs::OpenOptions::new().read(true).share_mode(0).open(to.join("user.jar")).unwrap());
+            Ok(())
+        }, fs_rename);
+        assert!(error.is_err());
+        drop(held);
+        fs::remove_dir(&live).unwrap();
+        let recovered = recover_one(&live, &journal.id);
+        let added = fs::read(live.join("user.jar"));
+        cleanup(&root);
+        assert_eq!(recovered.unwrap().status, "recovered");
+        assert_eq!(added.unwrap(), b"external");
     }
 
     #[test]
