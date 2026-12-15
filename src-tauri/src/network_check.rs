@@ -76,6 +76,9 @@ pub struct Ipv4Report {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resolution_failures: Option<usize>,
     pub rtt_ms: Option<u64>,
+    /// Whether every STUN server saw the same public IPv4 address, measured
+    /// whatever the route (a tunnel included); `None` below two answers.
+    pub public_ip_consistent: Option<bool>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -701,6 +704,7 @@ fn assemble_report(
             probes_attempted: None,
             resolution_failures: None,
             rtt_ms: v4_rtt,
+            public_ip_consistent: (v4_obs.len() >= 2).then(|| !has_mixed_mapped_ipv4_ips(&v4_obs)),
         },
         ipv6: Ipv6Report {
             status: ipv6_status,
@@ -1287,6 +1291,29 @@ mod tests {
         assert_eq!(result.observations.len(), 2);
         assert_eq!(classify_ipv4_nat(Some(Ipv4Addr::new(192, 168, 1, 20)), Some(50000), &result.observations).0,
             NatType::EndpointIndependent);
+    }
+
+    #[test]
+    fn address_consistency_is_reported_on_its_own_even_through_a_tunnel() {
+        let consistency = |local: [u8; 4], obs: Vec<ProbeObservation>| {
+            let report = assemble_report(Some(Ipv4Addr::from(local)), Some(50000), obs, None, vec![], vec![], false, false);
+            serde_json::to_value(report).unwrap()["ipv4"]["publicIpConsistent"].clone()
+        };
+        let mixed = || vec![
+            v4_observation("stun.cloudflare.com:3478", [8, 8, 8, 8], 40000, 20),
+            v4_observation("stun.miwifi.com:3478", [1, 1, 1, 1], 40001, 25),
+        ];
+        let same = || vec![
+            v4_observation("stun.cloudflare.com:3478", [8, 8, 8, 8], 40000, 20),
+            v4_observation("stun.miwifi.com:3478", [8, 8, 8, 8], 40001, 25),
+        ];
+        for local in [[198, 18, 0, 1], [192, 168, 1, 20]] {
+            assert_eq!(consistency(local, mixed()), serde_json::json!(false), "{local:?}");
+            assert_eq!(consistency(local, same()), serde_json::json!(true), "{local:?}");
+            let one = vec![v4_observation("stun.cloudflare.com:3478", [8, 8, 8, 8], 40000, 20)];
+            assert_eq!(consistency(local, one), serde_json::Value::Null, "{local:?}");
+            assert_eq!(consistency(local, Vec::new()), serde_json::Value::Null, "{local:?}");
+        }
     }
 
     #[test]

@@ -168,6 +168,8 @@ export interface Ipv4Report {
   probesAttempted?: number;
   resolutionFailures?: number;
   rttMs: number | null;
+  /** Whether every STUN server saw one public IPv4 address, tunnel or not; null below two answers. */
+  publicIpConsistent?: boolean | null;
 }
 
 export interface Ipv6Report {

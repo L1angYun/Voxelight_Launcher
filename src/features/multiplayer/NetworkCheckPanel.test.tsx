@@ -276,6 +276,30 @@ describe("NetworkCheckPanel", () => {
     expect(container.querySelector(".vx-network-addresses")).toBeNull();
   });
 
+  it("reports differing addresses through a tunnel and leaves a single answer unmeasured", async () => {
+    const mirror = () => container.querySelectorAll(".vx-network-reach li")[1]?.textContent ?? "";
+    mockReport = {
+      ...mockReport,
+      natType: "proxied",
+      directConnectIpv4: null,
+      directConnectIpv6: null,
+      ipv4: { ...mockReport.ipv4, publicIpConsistent: false },
+      advice: [
+        { code: "ipv6Unavailable", severity: "info" },
+        { code: "ipv4TunnelDetected", severity: "warn" },
+      ],
+    };
+    await renderPage();
+    await act(async () => findButton("Network check").click());
+    await act(async () => findButton("Run network check").click());
+    expect(mirror()).toContain("Public address differs between probes");
+
+    mockReport = { ...mockReport, ipv4: { ...mockReport.ipv4, probesSucceeded: 1, publicIpConsistent: null } };
+    await act(async () => findButton("Run again").click());
+    expect(mirror()).toContain("Not measured");
+    expect(mirror()).not.toContain("unchanged");
+  });
+
   it("shows symmetric NAT and CGNAT warnings without fabricating direct IPv4", async () => {
     mockReport = {
       ...mockReport,
