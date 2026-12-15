@@ -30,7 +30,9 @@ it("keeps the outgoing content in place but inert under the placeholder while lo
 
 it("keeps a placeholder unseen at first, so a quick answer never flashes one", async () => {
   appearance.reducedMotion = false;
-  await act(async () => root.render(<LoadingSwap loading placeholder={<p id="skeleton">Loading</p>}><p>Rows</p></LoadingSwap>));
+  // Mounted and read in one synchronous step: no frame can run in between,
+  // however long a busy machine takes to get to the first one.
+  act(() => root.render(<LoadingSwap loading placeholder={<p id="skeleton">Loading</p>}><p>Rows</p></LoadingSwap>));
   const placeholder = container.querySelector<HTMLElement>(".vx-loading-swap__placeholder")!;
   expect(placeholder.style.opacity).toBe("0");
   await vi.waitFor(() => expect(placeholder.style.opacity).toBe("1"), { timeout: 3000 });
