@@ -2660,7 +2660,10 @@ pub struct ResourceUpdateCheck {
     pub updates: Vec<resource_transactions::ResourceUpdate>,
     /// No CurseForge key is configured, so CurseForge files were not checked.
     pub curseforge_skipped: bool,
-    /// CurseForge could not be checked; the Modrinth rows are still complete.
+    /// Some CurseForge projects exhausted the file page limit.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub curseforge_incomplete: bool,
+    /// CurseForge could not be checked. Any Modrinth rows are still available.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub curseforge_error: Option<String>,
     /// Modrinth could not be checked in full; CurseForge checked every file
@@ -2672,12 +2675,12 @@ pub struct ResourceUpdateCheck {
 /// A CurseForge failure keeps the Modrinth rows (reported beside them); a
 /// cancel still ends the whole check.
 fn curseforge_part(
-    result: Result<(Vec<resource_transactions::ResourceUpdate>, bool), String>,
-) -> AppResult<(Vec<resource_transactions::ResourceUpdate>, bool, Option<String>)> {
+    result: Result<(Vec<resource_transactions::ResourceUpdate>, bool, bool), String>,
+) -> AppResult<(Vec<resource_transactions::ResourceUpdate>, bool, bool, Option<String>)> {
     match result {
-        Ok((rows, skipped)) => Ok((rows, skipped, None)),
+        Ok((rows, skipped, incomplete)) => Ok((rows, skipped, incomplete, None)),
         Err(error) if error == CANCELLED => Err(expected(error)),
-        Err(error) => Ok((Vec::new(), false, Some(error))),
+        Err(error) => Ok((Vec::new(), false, false, Some(error))),
     }
 }
 
@@ -2717,9 +2720,9 @@ pub async fn check_resource_updates(
         .await;
         // A cancel is never reported as a finished check, whatever CurseForge answered.
         state.control.checkpoint().await.map_err(expected)?;
-        let (curseforge, curseforge_skipped, curseforge_error) = curseforge_part(curseforge)?;
+        let (curseforge, curseforge_skipped, curseforge_incomplete, curseforge_error) = curseforge_part(curseforge)?;
         updates.extend(curseforge);
-        Ok(ResourceUpdateCheck { updates, curseforge_skipped, curseforge_error, modrinth_error })
+        Ok(ResourceUpdateCheck { updates, curseforge_skipped, curseforge_incomplete, curseforge_error, modrinth_error })
     }
     .await;
     state.control.finish(
@@ -5144,7 +5147,7 @@ mod tests {
             json(serde_json::json!({"data": [current_page, newest]})),
         ]);
         let endpoints = Endpoints::set(&state, &api, &cdn);
-        let (rows, _) = runtime
+        let (rows, _, _) = runtime
             .block_on(crate::curseforge::curseforge_updates(
                 &state, &directory, "1.21.1", Some("fabric"), ResourceKind::Mod, "mod", &identified,
             ))
@@ -6149,7 +6152,7 @@ mod tests {
         ]);
         let endpoints = Endpoints::set(&state, &api, &cdn);
         let runtime = c8_runtime();
-        let (rows, skipped) = runtime
+        let (rows, skipped, _) = runtime
             .block_on(crate::curseforge::curseforge_updates(
                 &state,
                 &directory,
@@ -6170,7 +6173,7 @@ mod tests {
         assert_eq!(api.header(1, ":path").as_deref(), Some("/mods"), "projects are looked up in one batch");
 
         let skip: HashSet<String> = ["a.jar".to_owned()].into_iter().collect();
-        let (rows, skipped) = runtime
+        let (rows, skipped, _) = runtime
             .block_on(crate::curseforge::curseforge_updates(
                 &state,
                 &directory,
@@ -6187,7 +6190,7 @@ mod tests {
 
         if crate::curseforge_key::builtin_cf_key().is_none() {
             crate::secrets::save_service_secret(&state.data_dir, "curseforge-api-key", "").unwrap();
-            let (rows, skipped) = runtime
+            let (rows, skipped, _) = runtime
                 .block_on(crate::curseforge::curseforge_updates(
                     &state,
                     &directory,
@@ -6243,7 +6246,7 @@ mod tests {
         ] {
             let api = RangeServer::new(vec![c8_fingerprint_answer(matched)]);
             let endpoints = Endpoints::set(&state, &api, &cdn);
-            let (rows, skipped) = runtime
+            let (rows, skipped, _) = runtime
                 .block_on(crate::curseforge::curseforge_updates(
                     &state,
                     &directory,
@@ -6307,7 +6310,7 @@ mod tests {
                 json(serde_json::json!({"data": files})),
             ]);
             let endpoints = Endpoints::set(&state, &api, &cdn);
-            let (rows, skipped) = runtime
+            let (rows, skipped, _) = runtime
                 .block_on(crate::curseforge::curseforge_updates(
                     &state,
                     &directory,
@@ -6547,7 +6550,7 @@ mod tests {
         ]);
         let endpoints = Endpoints::set(&state, &api, &cdn);
         let runtime = c8_runtime();
-        let (rows, skipped) = runtime
+        let (rows, skipped, _) = runtime
             .block_on(crate::curseforge::curseforge_updates(
                 &state,
                 &directory,
@@ -6567,7 +6570,7 @@ mod tests {
             "one retried fingerprint request and the three answers"
         );
 
-        let (rows, _) = runtime
+        let (rows, _, _) = runtime
             .block_on(crate::curseforge::curseforge_updates(
                 &state,
                 &directory,
@@ -6946,7 +6949,7 @@ mod tests {
         ]);
         let _endpoints = Endpoints::set(&state, &api, &cdn);
         let runtime = c8_runtime();
-        let (rows, _) = runtime.block_on(crate::curseforge::curseforge_updates(
+        let (rows, _, _) = runtime.block_on(crate::curseforge::curseforge_updates(
             &state, &directory, "1.21.1", Some("fabric"), ResourceKind::Mod, "mod", &HashSet::new(),
         )).unwrap();
         let applied = runtime.block_on(crate::curseforge::update_one(
@@ -7019,7 +7022,7 @@ mod tests {
         ]);
         let _endpoints = Endpoints::set(&state, &api, &cdn);
         let runtime = c8_runtime();
-        let (rows, skipped) = runtime
+        let (rows, skipped, _) = runtime
             .block_on(crate::curseforge::curseforge_updates(
                 &state,
                 &directory,
@@ -7086,7 +7089,7 @@ mod tests {
             json(serde_json::json!({"data": [current_page, beta, alpha]})),
         ]);
         let _endpoints = Endpoints::set(&state, &api, &cdn);
-        let (rows, skipped) = c8_runtime()
+        let (rows, skipped, _) = c8_runtime()
             .block_on(crate::curseforge::curseforge_updates(
                 &state,
                 &directory,
@@ -7119,9 +7122,9 @@ mod tests {
             manual_only: false,
             project_url: None,
         };
-        let (rows, skipped, error) = curseforge_part(Ok((vec![row()], true))).unwrap();
+        let (rows, skipped, incomplete, error) = curseforge_part(Ok((vec![row()], true, false))).unwrap();
         assert_eq!(rows.len(), 1);
-        assert!(skipped);
+        assert!(skipped && !incomplete);
         assert!(error.is_none());
 
         let error = c8_expect_error(
@@ -7130,9 +7133,9 @@ mod tests {
         );
         assert_eq!(error.code, "download.cancelled");
 
-        let (rows, skipped, error) = curseforge_part(Err("CurseForge 请求失败（HTTP 500）".into())).unwrap();
+        let (rows, skipped, incomplete, error) = curseforge_part(Err("CurseForge 请求失败（HTTP 500）".into())).unwrap();
         assert!(rows.is_empty());
-        assert!(!skipped);
+        assert!(!skipped && !incomplete);
         assert_eq!(error.as_deref(), Some("CurseForge 请求失败（HTTP 500）"));
     }
 
@@ -7155,7 +7158,7 @@ mod tests {
             ]}
         }))]);
         let _endpoints = Endpoints::set(&state, &api, &cdn);
-        let (rows, skipped) = c8_runtime()
+        let (rows, skipped, _) = c8_runtime()
             .block_on(crate::curseforge::curseforge_updates(
                 &state,
                 &directory,
@@ -7197,7 +7200,7 @@ mod tests {
             })),
         ]);
         let _endpoints = Endpoints::set(&state, &api, &cdn);
-        let (rows, skipped) = c8_runtime()
+        let (rows, skipped, _) = c8_runtime()
             .block_on(crate::curseforge::curseforge_updates(
                 &state,
                 &directory,
@@ -7262,7 +7265,7 @@ mod tests {
                 json(serde_json::json!({"data": [current_page.clone(), newest.clone()]})),
             ]);
             let endpoints = Endpoints::set(&state, &api, &cdn);
-            let (rows, skipped) = runtime
+            let (rows, skipped, _) = runtime
                 .block_on(crate::curseforge::curseforge_updates(
                     &state,
                     &directory,
@@ -7279,6 +7282,53 @@ mod tests {
             assert_eq!(rows[0].project_url.as_deref(), Some(expected), "{label}");
             drop(endpoints);
         }
+        drop(state);
+        cleanup_fixture(root);
+    }
+
+    #[test]
+    fn a_curseforge_page_limit_keeps_other_projects_updates() {
+        let (root, state) = resource_fixture();
+        save_curseforge_key(&state);
+        let directory = mods(&state);
+        fs::create_dir_all(&directory).unwrap();
+        let cdn = RangeServer::new(Vec::new());
+        let local = |name: &str, project: u64, id: u64| {
+            let bytes = name.as_bytes();
+            fs::write(directory.join(name), bytes).unwrap();
+            let mut file = c8_fingerprint_of(curseforge_file(id, name, 1, &cdn, bytes), bytes);
+            file["modId"] = project.into();
+            serde_json::json!({"id": project, "file": file})
+        };
+        let project = |id: u64| serde_json::json!({
+            "id": id, "gameId": 432, "name": "Fixture", "slug": "fixture", "summary": "Fixture",
+            "classId": 6, "downloadCount": 0.0, "authors": [], "allowModDistribution": true
+        });
+        let mut answers = vec![
+            json(serde_json::json!({"data": {"exactMatches": [local("a.jar", 456, 1), local("b.jar", 789, 2)]}})),
+            json(serde_json::json!({"data": [project(456), project(789)]})),
+        ];
+        for page in 0..10 {
+            let files: Vec<_> = (0..50).map(|index| {
+                let mut beta = curseforge_file(100 + page * 50 + index, "beta.jar", 3, &cdn, b"beta");
+                beta["releaseType"] = 2.into();
+                beta
+            }).collect();
+            answers.push(json(serde_json::json!({"data": files, "pagination": {"totalCount": 502}})));
+        }
+        let mut release = curseforge_file(901, "release.jar", 2, &cdn, b"release");
+        release["modId"] = 789.into();
+        release["releaseType"] = 1.into();
+        answers.push(json(serde_json::json!({"data": [release]})));
+        let api = RangeServer::new(answers);
+        let _endpoints = Endpoints::set(&state, &api, &cdn);
+        let result = c8_runtime().block_on(crate::curseforge::curseforge_updates(
+            &state, &directory, "1.21.1", Some("fabric"), ResourceKind::Mod, "mod", &HashSet::new(),
+        ));
+        let (rows, skipped, incomplete, error) = curseforge_part(result).unwrap();
+        assert!(incomplete && !skipped && error.is_none(), "{error:?}");
+        assert_eq!(rows.iter().map(|row| row.new_file_id).collect::<Vec<_>>(), [Some(901)]);
+        assert_eq!(api.count(), 13);
         drop(state);
         cleanup_fixture(root);
     }
@@ -7316,7 +7366,7 @@ mod tests {
             json(serde_json::json!({"data": [release, current_page]})),
         ]);
         let _endpoints = Endpoints::set(&state, &api, &cdn);
-        let (rows, skipped) = c8_runtime()
+        let (rows, skipped, _) = c8_runtime()
             .block_on(crate::curseforge::curseforge_updates(
                 &state,
                 &directory,
@@ -7389,7 +7439,7 @@ mod tests {
         // Five seconds: without Retry-After the wait is 500 ms, and the pacer
         // shared with the other tests cannot add three and a half seconds.
         let started = std::time::Instant::now();
-        let (rows, skipped) = run_check(&api).unwrap();
+        let (rows, skipped, _) = run_check(&api).unwrap();
         assert!(rows.is_empty());
         assert!(!skipped);
         assert!(
@@ -7441,7 +7491,7 @@ mod tests {
         ]);
         let _endpoints = Endpoints::set(&state, &api, &cdn);
         let started = std::time::Instant::now();
-        let (rows, skipped) = c8_runtime()
+        let (rows, skipped, _) = c8_runtime()
             .block_on(crate::curseforge::curseforge_updates(
                 &state,
                 &directory,
@@ -7507,7 +7557,7 @@ mod tests {
 
         let curseforge = RangeServer::new(vec![Scripted::status(403)]);
         let _endpoints = Endpoints::set(&state, &curseforge, &cdn);
-        let (rows, skipped) = runtime
+        let (rows, skipped, _) = runtime
             .block_on(crate::curseforge::curseforge_updates(
                 &state,
                 &directory,
@@ -7671,7 +7721,7 @@ mod tests {
             json(serde_json::json!({"data": {"exactMatches": []}})),
         ]);
         let _endpoints = Endpoints::set(&state, &api, &cdn);
-        let (rows, skipped) = c8_runtime()
+        let (rows, skipped, _) = c8_runtime()
             .block_on(crate::curseforge::curseforge_updates(
                 &state,
                 &directory,
@@ -7730,7 +7780,7 @@ mod tests {
         ]);
         let endpoints = Endpoints::set(&state, &api, &cdn);
         let runtime = c8_runtime();
-        let (rows, skipped) = runtime
+        let (rows, skipped, _) = runtime
             .block_on(crate::curseforge::curseforge_updates(
                 &state,
                 &directory,
@@ -7785,7 +7835,7 @@ mod tests {
             Scripted::status(404),
         ]);
         let _endpoints = Endpoints::set(&state, &api, &cdn);
-        let (rows, skipped) = runtime
+        let (rows, skipped, _) = runtime
             .block_on(crate::curseforge::curseforge_updates(
                 &state,
                 &directory,
@@ -7822,7 +7872,7 @@ mod tests {
             json(serde_json::json!({"data": [current, newest]})),
         ]);
         let _endpoints = Endpoints::set(&state, &api, &cdn);
-        let (rows, _) = c8_runtime()
+        let (rows, _, _) = c8_runtime()
             .block_on(crate::curseforge::curseforge_updates(
                 &state,
                 &directory,

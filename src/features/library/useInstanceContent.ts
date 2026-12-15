@@ -726,7 +726,7 @@ export function useWorkspaceContent(versionId: string, instanceId?: string) {
       (result?.updates ?? []).map((update) => ({ ...update, kind: resourceType }))));
     setCurseforgeSkipped(results.some(({ result }) => Boolean(result?.curseforgeSkipped)));
     setCurseforgeFailed(results.some(({ result }) => Boolean(result?.curseforgeError)));
-    setUpdatesIncomplete(results.some(({ result }) => Boolean(result?.modrinthError)));
+    setUpdatesIncomplete(results.some(({ result }) => Boolean(result?.modrinthError || result?.curseforgeIncomplete)));
   }), [instanceId, run, versionId]);
 
   const readHistory = useCallback(async (current: () => boolean) => {

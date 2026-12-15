@@ -929,9 +929,12 @@ describe("library and instance details", () => {
     expect(rows[0].textContent).toContain("Modrinth 2.0 → 2.1");
   });
 
-  it("does not claim there are no updates after an incomplete Modrinth scan", async () => {
+  it.each([
+    ["Modrinth", { modrinthError: "503" }],
+    ["CurseForge", { curseforgeIncomplete: true }],
+  ] as const)("does not claim there are no updates after an incomplete %s scan", async (_platform, partial) => {
     commandMock.mockImplementation(async (name) => {
-      if (name === "check_resource_updates") return { updates: [], curseforgeSkipped: false, modrinthError: "503" };
+      if (name === "check_resource_updates") return { updates: [], curseforgeSkipped: false, ...partial };
       if (name === "list_local_resources") return [presentFile];
       return [];
     });

@@ -3215,10 +3215,7 @@ async fn newest_release(
             return Ok(best);
         }
     }
-    if current.is_none() {
-        return Err(crate::resources::VERSION_PAGE_LIMIT.into());
-    }
-    Ok(None)
+    Err(crate::resources::VERSION_PAGE_LIMIT.into())
 }
 
 fn version_label(file: &CfFile) -> String {
@@ -3227,8 +3224,8 @@ fn version_label(file: &CfFile) -> String {
 
 /// Update rows for the CurseForge files in `directory` that Modrinth did not
 /// identify (`skip`). Without a CurseForge key nothing is checked and the
-/// second value is true. Only release files are offered (no beta or alpha
-/// fallback); a file whose author forbids third-party downloads becomes a
+/// second value is true. The third flags a project that exceeded the page
+/// limit. Only releases are offered; a file whose author forbids third-party downloads becomes a
 /// manual-download row.
 pub(crate) async fn curseforge_updates(
     state: &LauncherState,
@@ -3238,13 +3235,13 @@ pub(crate) async fn curseforge_updates(
     kind: ResourceKind,
     resource_type: &str,
     skip: &HashSet<String>,
-) -> Result<(Vec<ResourceUpdate>, bool), String> {
+) -> Result<(Vec<ResourceUpdate>, bool, bool), String> {
     let Some(key) = crate::curseforge_key::effective_cf_key(&state.data_dir, None)? else {
-        return Ok((Vec::new(), true));
+        return Ok((Vec::new(), true, false));
     };
     let names = candidate_names(directory, kind, skip);
     if names.is_empty() {
-        return Ok((Vec::new(), false));
+        return Ok((Vec::new(), false, false));
     }
     let class = class_id(resource_type)?;
     let client = api_client(state)?;
@@ -3256,6 +3253,7 @@ pub(crate) async fn curseforge_updates(
     let mut names: Vec<_> = identified.keys().cloned().collect();
     names.sort();
     let mut rows = Vec::new();
+    let mut incomplete = false;
     for name in names {
         state.control.checkpoint().await?;
         let (mod_id, current) = &identified[&name];
@@ -3267,8 +3265,11 @@ pub(crate) async fn curseforge_updates(
         let newest = match newest_release(state, &client, &key, *mod_id, minecraft, loader, Some(current)).await {
             Ok(Some(newest)) => newest,
             Ok(None) => continue,
-            // Its file list is gone: skip it; any other failure ends the check.
             Err(error) if error == NOT_FOUND => continue,
+            Err(error) if error == crate::resources::VERSION_PAGE_LIMIT => {
+                incomplete = true;
+                continue;
+            }
             Err(error) => return Err(error),
         };
         // No usable download (forbidden, missing or not the official CDN): the
@@ -3288,7 +3289,7 @@ pub(crate) async fn curseforge_updates(
             project_url: manual_only.then(|| project_page(project)),
         });
     }
-    Ok((rows, false))
+    Ok((rows, false, incomplete))
 }
 
 /// Updates one identified CurseForge file to `new_file_id` through the
@@ -3670,6 +3671,21 @@ mod tests {
         )).unwrap().unwrap();
         assert_eq!(selected.id, 103);
         assert!(api.header(1, ":path").unwrap().contains("index=50"));
+    }
+
+    #[test]
+    fn update_reports_an_incomplete_scan_at_the_page_limit() {
+        let (_folder, state) = u27_state();
+        let client = api_client(&state).unwrap();
+        let mut beta = u27_file(Some(U27_CDN));
+        beta["releaseType"] = 2.into();
+        beta["id"] = 124.into();
+        let api = RangeServer::repeating(vec![api_answer(vec![beta; 50].into())]);
+        let result = run_api(&api, newest_release(
+            &state, &client, "fixture-key", 456, "1.21.1", Some("fabric"), Some(&example()),
+        ));
+        assert_eq!(api.count(), 10);
+        assert_eq!(result.err().as_deref(), Some(crate::resources::VERSION_PAGE_LIMIT));
     }
 
     #[test]
