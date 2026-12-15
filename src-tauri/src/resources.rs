@@ -3292,7 +3292,11 @@ fn delete_batch_using(
     // A file it cannot remove keeps the record for the next start.
     let mut kept = false;
     for index in 0..file_names.len() {
-        kept |= crate::storage::retry_transient_io(|| fs::remove_file(staged(index))).is_err();
+        let path = staged(index);
+        if let Err(error) = crate::storage::retry_transient_io(|| fs::remove_file(&path)) {
+            kept = true;
+            eprintln!("[voxelight/resources] kept {} for startup cleanup: {error}", path.display());
+        }
     }
     if !kept {
         drop(intent);
@@ -3321,7 +3325,11 @@ pub(crate) fn recover_interrupted_deletions(state: &LauncherState) {
     }
     for game in games {
         for kind in [ResourceKind::Mod, ResourceKind::ResourcePack, ResourceKind::Shader] {
-            let Ok(entries) = fs::read_dir(game.join(kind.folder())) else { continue };
+            let directory = game.join(kind.folder());
+            if reject_links(&directory).is_err() {
+                continue;
+            }
+            let Ok(entries) = fs::read_dir(directory) else { continue };
             for entry in entries.flatten() {
                 let stage = entry.file_name().to_str()
                     .and_then(|name| name.strip_prefix(DELETE_STAGE_PREFIX))
@@ -3338,6 +3346,7 @@ pub(crate) fn recover_interrupted_deletions(state: &LauncherState) {
 
 fn recover_deletion(stage: &Path) -> Result<(), String> {
     let intent_path = stage.join(DELETE_INTENT);
+    reject_links(&intent_path)?;
     let mut intent = match fs::OpenOptions::new().read(true).write(true).open(&intent_path) {
         Ok(intent) => intent,
         // An earlier version's stage has no record and stays as it is.
@@ -3357,24 +3366,39 @@ fn recover_deletion(stage: &Path) -> Result<(), String> {
     let record: DeleteIntent = serde_json::from_slice(&bytes)
         .map_err(|_| format!("the deletion record in {} is invalid; its files are kept", stage.display()))?;
     let game = stage.parent().and_then(Path::parent).ok_or("invalid resource folder")?;
-    let committed = fs::symlink_metadata(stage.join(DELETE_COMMITTED)).is_ok_and(|meta| meta.is_file());
+    let committed = match fs::symlink_metadata(stage.join(DELETE_COMMITTED)) {
+        Ok(meta) if meta.is_file() && !linked(&meta) => true,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+        _ => return Err(format!("cannot determine deletion phase in {}; its files are kept", stage.display())),
+    };
     let kinds = [ResourceKind::Mod, ResourceKind::ResourcePack, ResourceKind::Shader];
     let mut retained = Vec::new();
     for entry in &record.files {
-        if !kinds.iter().any(|kind| kind.folder() == entry.folder) || validate_id(&entry.name).is_err() {
+        if validate_id(&entry.name).is_err() || !kinds.iter().any(|kind| {
+            kind.folder() == entry.folder && kind.accepts(resource_file_name(&entry.name).0)
+        }) {
             return Err(format!("the deletion record in {} is invalid; its files are kept", stage.display()));
         }
         let staged = stage.join(&entry.folder).join(&entry.name);
+        reject_links(&staged)?;
+        match fs::symlink_metadata(&staged) {
+            Ok(meta) if meta.is_file() => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            _ => {
+                retained.push(staged.display().to_string());
+                continue;
+            }
+        }
         let reclaimed = if committed {
             match fs::remove_file(&staged) {
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
                 other => other,
             }
-        } else if fs::symlink_metadata(&staged).is_ok() {
-            // Never over a file that appeared at the original path since.
-            crate::instances::publish_archive_file(&staged, &game.join(&entry.folder).join(&entry.name))
         } else {
-            Ok(())
+            // Never over a file that appeared at the original path since.
+            let destination = game.join(&entry.folder).join(&entry.name);
+            reject_links(&destination)?;
+            crate::instances::publish_archive_file(&staged, &destination)
         };
         if reclaimed.is_err() {
             retained.push(staged.display().to_string());
@@ -3731,6 +3755,23 @@ mod tests {
         assert_eq!(fs::read(directory.join("A.jar")).unwrap(), b"first", "the uncommitted deletion is put back");
         assert_eq!(fs::read(directory.join("B.jar")).unwrap(), b"second");
         assert_eq!(fs::read_dir(&directory).unwrap().count(), 2, "the stage is gone");
+    }
+
+    #[test]
+    fn c10_an_unreadable_commit_phase_keeps_the_record_and_staged_file() {
+        let (_fixture, directory) = u2_delete_fixture(ResourceKind::Mod);
+        let stage = directory.join(format!("{DELETE_STAGE_PREFIX}{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(stage.join("mods")).unwrap();
+        fs::write(stage.join("mods/A.jar"), b"staged").unwrap();
+        let record = DeleteIntent {
+            files: vec![DeleteEntry { folder: "mods".into(), name: "A.jar".into() }],
+        };
+        write_delete_intent(&stage.join(DELETE_INTENT), &record).unwrap();
+        fs::create_dir(stage.join(DELETE_COMMITTED)).unwrap();
+        assert!(recover_deletion(&stage).is_err());
+        assert!(stage.join(DELETE_INTENT).is_file());
+        assert!(stage.join("mods/A.jar").is_file());
+        assert!(!directory.join("A.jar").exists());
     }
 
     #[test]
