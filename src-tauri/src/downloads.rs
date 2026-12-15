@@ -1284,31 +1284,35 @@ impl DownloadControl {
         self.finish(id, result.err().map(String::as_str));
     }
 
-    pub fn finish(&self, id: &str, error: Option<&str>) {
+    /// Returns true when cancellation took precedence over a failure.
+    pub fn finish(&self, id: &str, error: Option<&str>) -> bool {
         self.mutate(true, |state| {
             let job = state.jobs.iter_mut().find(|job| job.id == id)?;
             let task = state.live.remove(id)?;
             job.network_bytes = task.network_bytes;
-            let signal = task.signal;
+            // Session cancellation can also set this signal outside the scheduler.
+            let previous = task.signal.send_replace(RunSignal::Finished);
+            let cancelled = error.is_some() && previous == RunSignal::Cancelled;
             if let (None, Some((instance, folder))) = (error, task.result_instance) {
                 job.result_instance_id = Some(instance);
                 job.result_game_folder = (!folder.is_empty()).then_some(folder);
             }
             let (status, stage, message) = match error {
                 None => ("completed", "complete", "任务完成"),
-                Some(_) if *signal.borrow() == RunSignal::Cancelled => {
-                    ("cancelled", "cancelled", CANCELLED)
-                }
+                Some(_) if cancelled => ("cancelled", "cancelled", CANCELLED),
                 Some(error) => ("failed", "failed", error),
             };
             update_state(job, status, Some(stage), message);
-            job.error = error.map(str::to_owned);
+            job.error = if cancelled && job.kind == "launch" {
+                Some(CANCELLED.to_owned())
+            } else {
+                error.map(str::to_owned)
+            };
             if state.active.as_deref() == Some(id) {
                 state.active = None;
             }
-            signal.send_replace(RunSignal::Finished);
-            Some(())
-        });
+            Some(cancelled)
+        }).unwrap_or(false)
     }
 
     /// Stamp progress synchronously while on the source task's stack. Do not

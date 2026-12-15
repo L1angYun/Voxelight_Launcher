@@ -4693,9 +4693,9 @@ where
         prepare(snapshot).await
     }
     .await;
-    state
-        .control
-        .finish(task_id, result.as_ref().err().map(String::as_str));
+    if state.control.finish(task_id, result.as_ref().err().map(String::as_str)) {
+        return Err(crate::downloads::CANCELLED.into());
+    }
     result
 }
 
@@ -8618,6 +8618,34 @@ mod tests {
                     .is_err()
             );
             assert_eq!(state.control.list()[0].status, "completed");
+            drop(state);
+            fs::remove_dir_all(directory).unwrap();
+        });
+    }
+
+    #[test]
+    fn cancellation_after_validation_failure_matches_the_launch_task_outcome() {
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let directory = source_test_directory("launch-outcome");
+            let state = source_test_state(&directory);
+            for cancel in [false, true] {
+                let task = state.control.reserve_launch("source-test", None).unwrap();
+                let result = with_launch_preparation(&state, &task, "source-test", None, |_| async {
+                    let failure = cancellable_account_check(&state.control, |_| async {
+                        Err::<(), String>("profile timeout".into())
+                    }).await;
+                    // The user cancels during cleanup, after the last validation checkpoint.
+                    if cancel {
+                        state.control.cancel(&task);
+                    }
+                    failure
+                }).await;
+                let job = state.control.list().into_iter().find(|job| job.id == task).unwrap();
+                let error = if cancel { crate::downloads::CANCELLED } else { "profile timeout" };
+                assert_eq!(job.status, if cancel { "cancelled" } else { "failed" });
+                assert_eq!(result.unwrap_err(), error);
+                assert_eq!(job.error.as_deref(), Some(error));
+            }
             drop(state);
             fs::remove_dir_all(directory).unwrap();
         });
