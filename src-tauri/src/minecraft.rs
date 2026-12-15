@@ -5241,6 +5241,10 @@ async fn launch_prepared(
     // Whether the game said its graphics backend is up, and when both readers are done.
     let graphics_started = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let (readers, mut readers_done) = tokio::sync::mpsc::channel::<()>(1);
+    #[cfg(windows)]
+    let code_page = unsafe { windows::Win32::Globalization::GetACP() };
+    #[cfg(not(windows))]
+    let code_page = 0;
     if let Some(stdout) = child.stdout.take() {
         let app = app.clone();
         let state = state.clone();
@@ -5251,10 +5255,7 @@ async fn launch_prepared(
         tauri::async_runtime::spawn(async move {
             let _reader = reader;
             let mut lines = BufReader::new(stdout);
-            while let Ok(Some(line)) = next_process_line(&mut lines).await {
-                if let Some(patch) = &patch {
-                    patch.observe(&line);
-                }
+            while let Ok(Some(line)) = lwjgl::next_game_line(&mut lines, patch.as_deref(), code_page).await {
                 if graphics_backend_line(&line) {
                     graphics_started.store(true, std::sync::atomic::Ordering::Release);
                 }
@@ -5277,10 +5278,7 @@ async fn launch_prepared(
         tauri::async_runtime::spawn(async move {
             let _reader = reader;
             let mut lines = BufReader::new(stderr);
-            while let Ok(Some(line)) = next_process_line(&mut lines).await {
-                if let Some(patch) = &patch {
-                    patch.observe(&line);
-                }
+            while let Ok(Some(line)) = lwjgl::next_game_line(&mut lines, patch.as_deref(), code_page).await {
                 if graphics_backend_line(&line) {
                     graphics_started.store(true, std::sync::atomic::Ordering::Release);
                 }

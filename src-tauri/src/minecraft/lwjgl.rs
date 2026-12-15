@@ -352,6 +352,31 @@ pub(super) struct Applied {
     link_error: AtomicBool,
 }
 
+pub(super) async fn next_game_line<R: tokio::io::AsyncBufRead + Unpin>(
+    reader: &mut R,
+    patch: Option<&Applied>,
+    code_page: u32,
+) -> Result<Option<String>, String> {
+    crate::process_output::next_process_line_with(reader, |bytes, text| {
+        let Some(patch) = patch else { return };
+        patch.observe(text);
+        // A redirected Java stream may use the Windows ANSI code page. Keep
+        // the original log rendering and only decode candidate lines again.
+        #[cfg(windows)]
+        if !bytes.is_ascii() && bytes.windows(9).any(|part| part.eq_ignore_ascii_case(b"lwjgl.dll")) {
+            let mut wide = vec![0; bytes.len()];
+            let count = unsafe {
+                windows::Win32::Globalization::MultiByteToWideChar(code_page, Default::default(), bytes, Some(&mut wide))
+            };
+            if count > 0 {
+                patch.observe(&String::from_utf16_lossy(&wide[..count as usize]));
+            }
+        }
+        #[cfg(not(windows))]
+        let _ = (bytes, code_page);
+    }).await
+}
+
 impl Applied {
     fn new(build: &Build, path: String, instance_id: &str, generation: u64) -> Self {
         Self {

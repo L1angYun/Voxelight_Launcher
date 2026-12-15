@@ -593,3 +593,29 @@ fn a_direct_command_near_the_windows_limit_keeps_its_remaining_space() {
         Some("library path exceeds Java command line limit".into())
     );
 }
+
+#[cfg(windows)]
+#[test]
+fn windows_1252_game_output_triggers_the_fallback_for_an_accented_path() {
+    let f = Fixture::new();
+    let state = profile(&f);
+    let path = r"C:\Games\José\patched-lwjgl\3.3.3\lwjgl.dll";
+    let link_error = b"java.lang.UnsatisfiedLinkError: C:\\Games\\Jos\xe9\\patched-lwjgl\\3.3.3\\lwjgl.dll\r\n";
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        for bytes in [link_error.as_slice(), format!("java.lang.UnsatisfiedLinkError: {path}\n").as_bytes()] {
+            let attempt = Applied::new(&BUILDS[4], path.into(), "survival", 0);
+            let mut reader = tokio::io::BufReader::with_capacity(7, bytes);
+            let shown = next_game_line(&mut reader, Some(&attempt), 1252).await.unwrap().unwrap();
+            assert_eq!(shown, String::from_utf8_lossy(bytes).trim_end());
+            let notice = attempt.failure_notice(&state, false, false, true).unwrap();
+            assert_eq!(notice["code"], "patchedLwjglLoadFailed");
+            assert_eq!(notice["params"]["persisted"], true);
+        }
+        let wrong = Applied::new(&BUILDS[4], path.replace('é', "è"), "survival", 0);
+        let mut reader = link_error.as_slice();
+        next_game_line(&mut reader, Some(&wrong), 1252).await.unwrap();
+        assert!(wrong.failure_notice(&state, false, false, false).is_none());
+    });
+    assert_eq!(state.snapshot().unwrap().instances[0].failed_patched_lwjgl_sha256.as_deref(),
+        Some(BUILDS[4].patched_sha256));
+}

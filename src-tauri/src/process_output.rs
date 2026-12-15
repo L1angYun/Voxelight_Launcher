@@ -24,6 +24,13 @@ pub(crate) async fn next_process_line<R>(reader: &mut R) -> Result<Option<String
 where
     R: AsyncBufRead + Unpin,
 {
+    next_process_line_with(reader, |_, _| {}).await
+}
+
+pub(crate) async fn next_process_line_with<R: AsyncBufRead + Unpin>(
+    reader: &mut R,
+    observe: impl FnOnce(&[u8], &str),
+) -> Result<Option<String>, String> {
     let mut bytes = Vec::new();
     let mut oversized = false;
     loop {
@@ -55,7 +62,9 @@ where
         if bytes.last() == Some(&b'\r') {
             bytes.pop();
         }
-        String::from_utf8_lossy(&bytes).into_owned()
+        let text = String::from_utf8_lossy(&bytes);
+        observe(&bytes, &text);
+        text.into_owned()
     }))
 }
 
