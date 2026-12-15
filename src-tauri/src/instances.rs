@@ -1934,6 +1934,19 @@ fn scan_folders_once(
                         record.loader_version = loader_version;
                         changed = true;
                     }
+                } else if !vanilla && record.isolated {
+                    // An installer can replace an inherited parent before the
+                    // switch ever reaches the child's profile commit.
+                    if let Some(loader) = effective_loader(record).filter(|loader| {
+                        !loader.embedded && !loader.build.is_empty()
+                            && (record.loader != loader.kind || record.loader_version != loader.build)
+                    }) {
+                        if require_no_pending_restore_for(state, record).is_ok() {
+                            record.loader = loader.kind;
+                            record.loader_version = loader.build;
+                            changed = true;
+                        }
+                    }
                 }
                 if record.issue != version.reason_code {
                     record.issue = version.reason_code.clone();
@@ -8541,6 +8554,37 @@ mod backup_recovery_tests {
             assert_eq!(serde_json::from_slice::<Value>(&fs::read(&path).unwrap()).unwrap(), own, "{loader}");
             assert_eq!(backup_files(&state, &child.id), kept, "{loader}");
         }
+    }
+
+    #[test]
+    fn follow_c17_scan_repairs_the_build_inherited_from_a_replaced_parent() {
+        let (_holder, root, _, state) = conversion_fixture("managed", "1.21.1");
+        let state = Arc::new(state);
+        let parent = |build: &str| json!({
+            "id": "fabric-loader-0.16.9-1.21.1", "inheritsFrom": "1.21.1", "mainClass": "loader.Main",
+            "libraries": [{ "name": format!("net.fabricmc:fabric-loader:{build}") }]
+        });
+        write_version(&root, &parent("0.15.11"));
+        let folder = write_version(&root, &json!({ "id": "Custom", "inheritsFrom": "fabric-loader-0.16.9-1.21.1" }));
+        let original = fs::read(folder.join("Custom.json")).unwrap();
+        let child = register(&state, build_version_instance(
+            "Custom", "Custom", &folder, &root.to_string_lossy(), "fabric", "0.15.11",
+        ).unwrap()).unwrap();
+        let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            runtime().block_on(run_loader_switch(
+                &state, &child, LoaderSwitchBackup::Required, "fabric", "0.16.9", async {
+                    write_version(&root, &parent("0.16.9"));
+                    panic!("exit before the installer returns");
+                },
+            ))
+        }));
+        assert!(interrupted.is_err());
+        assert_eq!(current(&state, &child.id).loader_version, "0.15.11");
+        assert_eq!(effective_loader(&child).unwrap().build, "0.16.9");
+        sync_version_instances(&state).unwrap();
+        assert_eq!(current(&state, &child.id).loader_version, "0.16.9");
+        assert_eq!(fs::read(folder.join("Custom.json")).unwrap(), original);
+        assert_eq!(backup_files(&state, &child.id).len(), 1);
     }
 
     #[test]
