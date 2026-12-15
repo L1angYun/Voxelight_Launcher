@@ -238,7 +238,7 @@ fn cancelled_version_scans_keep_their_permits_until_blocking_work_finishes() {
             ctx.turn = Some(store.lock()[&id].signal.clone());
             let (begun, started) = std::sync::mpsc::channel();
             let (done, wait) = std::sync::mpsc::channel::<()>();
-            let mut scan = Box::pin(tools::run_version_scan(&ctx, move || {
+            let mut scan = Box::pin(tools::run_blocking_scan(&ctx, move || {
                 begun.send(()).unwrap();
                 let _ = wait.recv_timeout(Duration::from_secs(10));
                 true

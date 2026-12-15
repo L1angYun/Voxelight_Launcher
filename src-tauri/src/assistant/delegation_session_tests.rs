@@ -613,6 +613,12 @@ fn permission_downgrade_during_child_io_blocks_the_next_sibling_write() {
 
 #[test]
 fn cancelled_diagnostic_scan_holds_its_slot_until_blocking_work_exits() {
+    for name in [VERSIONS, "get_memory_overview"] {
+        check_blocking_read(name);
+    }
+}
+
+fn check_blocking_read(name: &str) {
     let (_root, mut ctx) = fixture("openai", 9, "readOnly");
     let store = Sessions::default();
     let id = open(&store, &ctx);
@@ -631,7 +637,7 @@ fn cancelled_diagnostic_scan_holds_its_slot_until_blocking_work_exits() {
             let args = json!({});
             let mut scan = crate::assistant::tools::execute_tool(
                 &ctx,
-                VERSIONS,
+                name,
                 &args,
                 PermissionTier::ReadOnly,
                 false,
@@ -641,7 +647,7 @@ fn cancelled_diagnostic_scan_holds_its_slot_until_blocking_work_exits() {
             // A cancelled child drops its future even when the blocking task
             // has not completed. Its permit must remain with the worker.
             drop(scan);
-            assert_eq!(store.capacity.available_permits(), SLOTS - 1);
+            assert_eq!(store.capacity.available_permits(), SLOTS - 1, "{name}");
             release.send(()).unwrap();
             blocker.await.unwrap().unwrap();
         });
@@ -736,4 +742,37 @@ fn context_overflow_after_a_child_reuses_the_report_in_a_single_answer_only_rebu
         sent[4]["messages"].as_array().unwrap()[4..]
     );
     assert!(!sent[5].to_string().contains("child-private"));
+}
+
+#[test]
+fn dropping_a_diagnostic_before_admission_never_starts_queued_work() {
+    let (_root, mut ctx) = fixture("openai", 9, "readOnly");
+    let store = Sessions::default();
+    let id = open(&store, &ctx);
+    ctx.turn = Some(store.lock()[&id].signal.clone());
+    let started = Arc::new(AtomicBool::new(false));
+    let observed = started.clone();
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .max_blocking_threads(1)
+        .build()
+        .unwrap()
+        .block_on(async {
+            let (release, wait) = std::sync::mpsc::channel::<()>();
+            let blocker =
+                tokio::task::spawn_blocking(move || wait.recv_timeout(Duration::from_secs(10)));
+            let mut scan = Box::pin(crate::assistant::tools::run_blocking_scan(
+                &ctx,
+                move || {
+                    observed.store(true, Ordering::Release);
+                },
+            ));
+            assert!(futures_util::poll!(&mut scan).is_pending());
+            // Also covers a child timeout while the parent stays active.
+            drop(scan);
+            release.send(()).unwrap();
+            blocker.await.unwrap().unwrap();
+            tokio::task::spawn_blocking(|| {}).await.unwrap();
+        });
+    assert!(!started.load(Ordering::Acquire));
 }

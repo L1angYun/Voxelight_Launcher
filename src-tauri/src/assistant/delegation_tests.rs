@@ -25,6 +25,9 @@ fn child_task_is_closed_and_cannot_change_origin_or_prompt() {
         json!({"task":"check","url":"hidden"}),
         json!({"task":"check hTTps://some.invalid/"}),
         json!({"task":"check file:///some"}),
+        json!({"task":"check //example.invalid/data"}),
+        json!({"task":"data:text/html,example"}),
+        json!({"task":"visit ftp:example.invalid"}),
     ] {
         assert!(Task::parse(&request(arguments)).is_none());
     }

@@ -66,13 +66,15 @@ impl Task {
         let task = plain(raw)?;
         let lower = task.to_ascii_lowercase();
         if task.chars().count() > MAX_TASK
-            || lower.contains("://")
+            || lower.contains("//")
             || lower
                 .split(|c: char| !c.is_ascii_alphanumeric() && c != ':' && c != '.')
                 .any(|word| {
-                    ["https:", "http:", "file:", "www."]
-                        .iter()
-                        .any(|&prefix| word.starts_with(prefix))
+                    [
+                        "https:", "http:", "file:", "ftp:", "ftps:", "www.", "data:", "mailto:",
+                    ]
+                    .iter()
+                    .any(|&prefix| word.starts_with(prefix))
                 })
         {
             return None;

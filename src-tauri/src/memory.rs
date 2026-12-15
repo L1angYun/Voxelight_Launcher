@@ -222,29 +222,26 @@ pub(crate) fn memory_overview(
     }
 }
 
-pub(crate) async fn memory_overview_for_state(
-    state: &std::sync::Arc<crate::storage::LauncherState>,
-    instance_id: Option<String>,
+pub(crate) fn memory_overview_from_snapshot(
+    data: &crate::models::Persisted,
+    instance_id: Option<&str>,
 ) -> Result<MemoryOverview, String> {
-    let data = state.snapshot()?;
-    tokio::task::spawn_blocking(move || {
-        let instance = instance_id.as_ref().map(|id| {
-            data.instances.iter().find(|row| &row.id == id).ok_or("实例不存在")
-        }).transpose()?;
-        let (loader, mods) = if let Some(instance) = instance {
-            let installed = crate::processes::configured_game_root(std::path::Path::new(&data.config.game_directory))
-                .ok()
-                .and_then(|root| crate::resources::version_context(&root, &instance.version_id).ok())
-                .and_then(|(_, loader)| loader);
-            let mods = crate::resources::resource_directory(&data, &instance.version_id,
-                Some(&instance.id), crate::resources::ResourceKind::Mod)
-                .and_then(|directory| crate::resources::count_enabled_mods(&directory));
-            (overview_loader(&instance.loader, installed), mods)
-        } else {
-            (None, Ok(0))
-        };
-        Ok(memory_overview(&data.config, instance, loader.as_deref(), mods, system_memory()))
-    }).await.map_err(|error| format!("读取内存信息失败：{error}"))?
+    let instance = instance_id.map(|id| {
+        data.instances.iter().find(|row| row.id == id).ok_or("实例不存在")
+    }).transpose()?;
+    let (loader, mods) = if let Some(instance) = instance {
+        let installed = crate::processes::configured_game_root(std::path::Path::new(&data.config.game_directory))
+            .ok()
+            .and_then(|root| crate::resources::version_context(&root, &instance.version_id).ok())
+            .and_then(|(_, loader)| loader);
+        let mods = crate::resources::resource_directory(data, &instance.version_id,
+            Some(&instance.id), crate::resources::ResourceKind::Mod)
+            .and_then(|directory| crate::resources::count_enabled_mods(&directory));
+        (overview_loader(&instance.loader, installed), mods)
+    } else {
+        (None, Ok(0))
+    };
+    Ok(memory_overview(&data.config, instance, loader.as_deref(), mods, system_memory()))
 }
 
 #[tauri::command]
@@ -252,7 +249,9 @@ pub(crate) async fn get_memory_overview(
     state: tauri::State<'_, std::sync::Arc<crate::storage::LauncherState>>,
     instance_id: Option<String>,
 ) -> Result<MemoryOverview, String> {
-    memory_overview_for_state(state.inner(), instance_id).await
+    let data = state.snapshot()?;
+    tokio::task::spawn_blocking(move || memory_overview_from_snapshot(&data, instance_id.as_deref()))
+        .await.map_err(|error| format!("读取内存信息失败：{error}"))?
 }
 
 pub(crate) fn effective_min(config: &Config, instance: Option<&Instance>) -> Option<u32> {
