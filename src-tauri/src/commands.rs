@@ -738,6 +738,9 @@ fn remove_game_folder_settings_inner(
         let Some(icon) = instance.icon_path.as_deref() else {
             continue;
         };
+        if !matches!(crate::instances::icon_is_referenced(state, icon), Ok(false)) {
+            continue;
+        }
         let icon = Path::new(icon);
         if icon.parent() != Some(icon_root.as_path()) {
             continue;

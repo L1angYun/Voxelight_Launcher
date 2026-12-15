@@ -2639,6 +2639,47 @@ fn custom_icon_path(state: &LauncherState, icon: &str) -> Option<PathBuf> {
     checked_absolute(path).ok()
 }
 
+// A local backup records the path to a custom icon, not its bytes. A
+// previous instance may also have shared that icon with another instance.
+pub(crate) fn icon_is_referenced(state: &LauncherState, icon: &str) -> Result<bool, String> {
+    let uses_icon = |item: &Instance| item.icon_path.as_deref()
+        .is_some_and(|other| crate::models::same_game_folder_path(icon, other));
+    if state.snapshot()?.instances.iter().any(uses_icon) {
+        return Ok(true);
+    }
+    let root = state.data_dir.join("instance-backups");
+    if !directory_present(&root)? {
+        return Ok(false);
+    }
+    for folder in fs::read_dir(root).map_err(|e| e.to_string())? {
+        let folder = folder.map_err(|e| e.to_string())?;
+        if !folder.file_type().map_err(|e| e.to_string())?.is_dir() {
+            continue;
+        }
+        let folder = checked_absolute(&folder.path())?;
+        for entry in fs::read_dir(folder).map_err(|e| e.to_string())? {
+            let path = entry.map_err(|e| e.to_string())?.path();
+            if path.extension().and_then(|s| s.to_str()) == Some("zip")
+                && path.file_stem().and_then(|s| s.to_str()).is_some_and(|id| Uuid::parse_str(id).is_ok())
+                && uses_icon(&read_backup(&path)?.instance)
+            {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
+fn release_unused_icon(state: &LauncherState, icon: Option<&str>) {
+    let Some(icon) = icon else { return };
+    if let Some(path) = custom_icon_path(state, icon) {
+        // If even one backup cannot be checked, keep the image.
+        if matches!(icon_is_referenced(state, icon), Ok(false)) {
+            drop(PendingIcon(Some(path)));
+        }
+    }
+}
+
 fn save_instance_changes(
     state: &LauncherState,
     current: &Instance,
@@ -2668,21 +2709,17 @@ fn save_instance_changes(
         std::io::copy(&mut input, &mut output).map_err(copy_error)?;
         changes.push(("iconPath".into(), json!(target.to_string_lossy())));
     }
-    let (saved, unused) = state.update(|data| {
+    let (saved, previous) = state.update(|data| {
         let value = data.instances.iter_mut().find(|i| i.id == current.id).ok_or("实例不存在")?;
         let previous = value.icon_path.clone();
         replace_metadata(value, &changes)?;
         let saved = value.clone();
-        let unused = previous.filter(|icon| {
-            saved.icon_path.as_ref() != Some(icon) && !data.instances.iter().any(|item| {
-                item.icon_path.as_deref().is_some_and(|other| crate::models::same_game_folder_path(icon, other))
-            })
-        });
-        Ok((saved, unused))
+        Ok((saved, previous))
     }).map_err(crate::errors::expected)?;
-    // The new copy belongs to the saved instance. Only a launcher-created
-    // icon with no remaining references can now be reclaimed.
-    pending.0 = unused.as_deref().and_then(|icon| custom_icon_path(state, icon));
+    pending.0 = None;
+    if saved.icon_path != previous {
+        release_unused_icon(state, previous.as_deref());
+    }
     Ok(saved)
 }
 
@@ -3738,7 +3775,7 @@ fn prune_loader_switch_backups(
         if id == keep {
             kept = true;
         } else {
-            switches.push((manifest.created_at, id.to_owned(), path.clone()));
+            switches.push((manifest.created_at, id.to_owned(), path.clone(), manifest.instance.icon_path));
         }
     }
     if !kept {
@@ -3746,11 +3783,12 @@ fn prune_loader_switch_backups(
     }
     switches.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
     let mut removed = 0;
-    for (_, _, path) in switches
+    for (_, _, path, icon) in switches
         .into_iter()
         .skip(LOADER_SWITCH_BACKUPS_KEPT.saturating_sub(1))
     {
         retry_transient_io(|| fs::remove_file(&path)).map_err(|e| e.to_string())?;
+        release_unused_icon(state, icon.as_deref());
         removed += 1;
     }
     Ok(removed)
@@ -3761,7 +3799,10 @@ fn discard_backup(state: &LauncherState, backup: &InstanceBackup) -> Result<(), 
     Uuid::parse_str(&backup.id).map_err(|_| "备份标识无效")?;
     let path = safe_join(&backup_folder(state, &backup.instance_id)?, &format!("{}.zip", backup.id))?;
     checked_absolute(&path)?;
-    retry_transient_io(|| fs::remove_file(&path)).map_err(|e| e.to_string())
+    let icon = read_backup(&path).ok().and_then(|archive| archive.instance.icon_path);
+    retry_transient_io(|| fs::remove_file(&path)).map_err(|e| e.to_string())?;
+    release_unused_icon(state, icon.as_deref());
+    Ok(())
 }
 
 #[tauri::command]
@@ -5905,6 +5946,44 @@ mod backup_recovery_tests {
             error.params["previousBackupId"],
             first.original.unwrap().id.to_string()
         );
+    }
+
+    #[test]
+    fn follow_c39_backup_keeps_its_custom_icon_through_replacement_and_restore() {
+        let root = fixture_folder("restore-custom-icon");
+        let live = root.path().join("game/instances/test");
+        fs::create_dir_all(live.parent().unwrap()).unwrap();
+        let original = backup_manifest("test", &live, place(&live, b"data")).instance;
+        let state = fixture_state(root.path(), &original);
+        let image = root.path().join("source.png");
+        fs::write(&image, b"old icon").unwrap();
+        blocking(&runtime(), move || {
+            let first = save_instance_changes(&state, &original, vec![], Some(image.clone())).unwrap();
+            let backup = backup_inner(&state, &first).unwrap();
+            fs::write(&image, b"new icon").unwrap();
+            save_instance_changes(&state, &first, vec![], Some(image)).unwrap();
+            restore_inner(&state, &first.id, &backup.id).unwrap();
+            let restored = current(&state, &first.id);
+            assert_eq!(fs::read(restored.icon_path.unwrap()).unwrap(), b"old icon");
+        });
+    }
+
+    #[test]
+    fn follow_c39_only_the_last_backup_releases_an_unused_icon() {
+        let (holder, state, instance) = loader_switch_fixture("backup-icon");
+        let image = holder.path().join("source.png");
+        fs::write(&image, b"icon").unwrap();
+        blocking(&runtime(), move || {
+            let first = save_instance_changes(&state, &instance, vec![], Some(image)).unwrap();
+            let one = backup_inner(&state, &first).unwrap();
+            let two = loader_switch_backup(&state, &first, &|_| None).unwrap();
+            save_instance_changes(&state, &first, vec![("iconPath".into(), Value::Null)], None).unwrap();
+            let icon = Path::new(first.icon_path.as_ref().unwrap());
+            discard_backup(&state, &one).unwrap();
+            assert!(icon.is_file());
+            discard_backup(&state, &two).unwrap();
+            assert!(!icon.exists());
+        });
     }
 
     #[test]
