@@ -4717,6 +4717,20 @@ pub async fn launch(
     .await
 }
 
+/// The account check before a launch can wait for another refresh and for the
+/// profile service. Cancelling stops the wait at once; the check itself runs
+/// on, so a token rotation already under way is still saved. A cancel also
+/// wins over the check's result, so the task and the command agree.
+async fn cancellable_account_check<T: Send + 'static>(
+    control: &crate::downloads::DownloadControl,
+    check: impl std::future::Future<Output = Result<T, String>> + Send + 'static,
+) -> Result<T, String> {
+    let check = tauri::async_runtime::spawn(check);
+    let result = control.during_cancellable_io(check).await?.map_err(|error| error.to_string())?;
+    control.checkpoint().await?;
+    result
+}
+
 /// The game's proxy flags: the instance's game proxy mode wins over the global
 /// one. Built from the saved settings only; credentials are never passed to Java.
 fn launch_proxy_args(config: &Config, instance: Option<&Instance>, custom: &[String]) -> Result<Vec<String>, String> {
@@ -4990,7 +5004,10 @@ async fn launch_prepared(
         let auth = app
             .try_state::<Arc<crate::auth::AuthService>>()
             .ok_or("认证服务未初始化")?;
-        Some(auth.game_credentials(&account.id, crate::auth_commands::SaveRefresh(&state, Some(&app))).await?)
+        let (auth, saved, refreshed, id) = (auth.inner().clone(), state.clone(), app.clone(), account.id.clone());
+        Some(cancellable_account_check(&state.control, async move {
+            auth.game_credentials(&id, crate::auth_commands::SaveRefresh(&saved, Some(&refreshed))).await
+        }).await?)
     } else {
         None
     };
@@ -5603,6 +5620,37 @@ mod tests {
                 drop(state);
                 fs::remove_dir_all(directory).unwrap();
             }
+        });
+    }
+
+    #[test]
+    fn cancelling_a_stalled_account_check_ends_the_launch_but_lets_the_check_finish() {
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let directory = source_test_directory("account-check");
+            let state = source_test_state(&directory);
+            let id = state.control.begin("launch", "fixture", "Fixture").unwrap();
+            let (started, stalled) = tokio::sync::oneshot::channel();
+            let (release, answer) = tokio::sync::oneshot::channel::<()>();
+            let (finished, saved) = tokio::sync::oneshot::channel();
+            let check = async move {
+                started.send(()).unwrap();
+                let _ = answer.await;
+                // Stands in for a rotated token that must still be saved.
+                finished.send(()).unwrap();
+                Err::<(), String>("无法验证账号会话，请检查网络或重新登录".into())
+            };
+            let cancel = async {
+                stalled.await.unwrap();
+                state.control.cancel(&id);
+            };
+            let launch = cancellable_account_check(&state.control, check);
+            let result = tokio::time::timeout(Duration::from_secs(2), futures_util::future::join(launch, cancel)).await;
+            assert_eq!(result.expect("cancel did not end the wait").0.unwrap_err(), crate::downloads::CANCELLED);
+            release.send(()).unwrap();
+            tokio::time::timeout(Duration::from_secs(2), saved).await.unwrap().unwrap();
+            state.control.finish(&id, Some("cancelled"));
+            drop(state);
+            fs::remove_dir_all(directory).unwrap();
         });
     }
 
