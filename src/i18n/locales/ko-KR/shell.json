@@ -678,7 +678,9 @@
       "tokens": "토큰 {{tokens}}개",
       "gone": "추론 내용을 더 이상 볼 수 없습니다."
     },
-    "profileNoModel": "모델 없음"
+    "profileNoModel": "모델 없음",
+    "useAutoHere": "이 대화에서 자동 사용",
+    "autoHere": "이 대화의 사고 강도는 자동입니다."
   },
   "storage": {
     "fallbackTitle": "대체 데이터 프로필 사용 중",

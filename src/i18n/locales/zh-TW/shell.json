@@ -678,7 +678,9 @@
       "tokens": "{{tokens}} 個 token",
       "gone": "推理內容已無法查看。"
     },
-    "profileNoModel": "未填寫模型"
+    "profileNoModel": "未填寫模型",
+    "useAutoHere": "本次對話改用自動",
+    "autoHere": "本次對話的思考強度為自動。"
   },
   "storage": {
     "fallbackTitle": "目前使用備用資料檔",

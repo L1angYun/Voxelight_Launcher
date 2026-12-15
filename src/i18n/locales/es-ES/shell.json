@@ -685,7 +685,9 @@
       "tokens_other": "{{tokens}} tokens",
       "gone": "El razonamiento ya no está disponible."
     },
-    "profileNoModel": "Sin modelo"
+    "profileNoModel": "Sin modelo",
+    "useAutoHere": "Usar Automático en este chat",
+    "autoHere": "En esta conversación el razonamiento está en Automático."
   },
   "storage": {
     "fallbackTitle": "Usando un perfil de datos alternativo",

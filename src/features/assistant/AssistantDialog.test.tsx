@@ -700,6 +700,56 @@ describe("AssistantDialog", () => {
       expect(transcript()).toContain("Fresh");
     });
 
+    it("starts over with a plain line, not a service change, after a failure it cannot retry", async () => {
+      let calls = 0;
+      commandMock.mockImplementation(async (name) => {
+        if (name === "get_assistant_status") return statusFixture();
+        if (name === "open_assistant_session") return "session";
+        if (name === "assistant_chat") {
+          calls += 1;
+          if (calls === 2) throw new LauncherError("assistant.invalidSession", {}, "");
+          return answer("Fine");
+        }
+        return null;
+      });
+      await renderDialog({ profiles: [
+        { id: "p", name: "Daily", revision: 7, model: "m", thinking: "auto", route: { kind: "custom", style: "openai", baseUrl: "https://api.example.com" } },
+      ] });
+      await askTyped("One");
+      await askTyped("Two");
+      expect(transcript()).toContain("New conversation. Lumen doesn’t see the messages above.");
+      expect(transcript()).not.toContain("New conversation with");
+    });
+
+    it("offers Auto for one conversation when the service refuses the saved thinking level", async () => {
+      let calls = 0;
+      commandMock.mockImplementation(async (name, args) => {
+        if (name === "get_assistant_status") return statusFixture();
+        if (name === "open_assistant_session") return args?.useAuto ? "auto" : "plain";
+        if (name === "assistant_chat") {
+          calls += 1;
+          if (calls === 1) throw new LauncherError("assistant.unsupportedEffort", {}, "");
+          return { ...answer(`Answer ${calls}`), sessionId: "auto" };
+        }
+        return null;
+      });
+      await renderDialog();
+      await askTyped("Why did it crash?");
+      expect(document.querySelector('[role="alert"]')?.textContent).toContain("cannot use the selected thinking setting");
+      await act(async () => { buttonByText("Use Auto in this chat").click(); await Promise.resolve(); });
+      expect(commandMock).toHaveBeenCalledWith("open_assistant_session", { profileId: "p", revision: 7, useAuto: true });
+      expect(commandMock).toHaveBeenCalledWith("cancel_assistant_session", { sessionId: "plain" });
+      expect(requests().at(-1)).toEqual({ sessionId: "auto", prompt: "Why did it crash?" });
+      expect(transcript()).toContain("Thinking is on Auto in this conversation.");
+      expect(transcript()).toContain("Answer 2");
+      expect(transcript()?.split("Why did it crash?")).toHaveLength(2);
+      expect(document.querySelector('[role="alert"]')).toBeNull();
+      await askTyped("And now?");
+      expect(requests().at(-1)).toEqual({ sessionId: "auto", prompt: "And now?" });
+      expect(commandMock.mock.calls.filter(([name]) => name === "open_assistant_session")).toHaveLength(2);
+      expect(commandMock.mock.calls.some(([name]) => name === "edit_assistant_profile")).toBe(false);
+    });
+
     describe("reasoning", () => {
       const row = () => document.querySelector<HTMLElement>(".vx-assistant-reasoning");
       const thought = (steps: AssistantTurnResponse["steps"]) => ({ ...answer("Done"), steps });

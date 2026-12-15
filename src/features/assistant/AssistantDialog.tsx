@@ -44,14 +44,20 @@ interface TranscriptEntry extends ChatMessage {
   cutOff?: LauncherError;
 }
 
-/** Why a conversation ended: another service, the dialog was closed, or
-    Lumen's own limit. The profile names the service the next one uses. */
-type BoundaryReason = "service" | "reopen" | "limit";
+/** Why a conversation ended: another service, a fresh start (the dialog
+    closed, or a failure that cannot be retried), or Lumen's own limit. The profile names the service the next one uses. */
+type BoundaryReason = "service" | "fresh" | "limit";
 type TranscriptItem =
   | TranscriptEntry
   | { id: string; role: "boundary"; reason: BoundaryReason; profileId?: string }
-  | { id: string; role: "wake" };
-type Retryable = { kind: "prompt" | "wake"; prompt: string } | { kind: "retry"; request: AssistantAnswerRetry };
+  | { id: string; role: "wake" }
+  | { id: string; role: "auto" };
+/** useAuto: the service refused the saved thinking level, so this prompt
+    opens a conversation on Auto; the saved setting is left alone. */
+type Retryable =
+  | { kind: "prompt"; prompt: string; useAuto?: boolean }
+  | { kind: "wake"; prompt: string }
+  | { kind: "retry"; request: AssistantAnswerRetry };
 type TurnAction = Retryable | { kind: "resume"; request: AssistantTurnResume };
 
 const CONTEXT_PAGES = ["home", "library", "discover", "multiplayer", "downloads", "accounts", "settings"] as const;
@@ -313,7 +319,7 @@ export function AssistantDialog({
   useEffect(() => {
     const previous = serviceRef.current;
     serviceRef.current = service;
-    if (!open) startSession(false, "reopen", status?.profileId);
+    if (!open) startSession(false, "fresh", status?.profileId);
     else if (previous && previous !== service) startSession(false, "service", status?.profileId);
     // Only a change of service or visibility starts a new conversation.
   }, [open, service, startSession]);
@@ -539,8 +545,16 @@ export function AssistantDialog({
       } else if (action.kind === "retry") {
         response = await retryAssistantAnswer(action.request);
       } else {
+        if (action.useAuto && sessionIdRef.current) {
+          void cancelAssistantSession(sessionIdRef.current).catch(() => {});
+          sessionIdRef.current = null;
+        }
         const sessionId = sessionIdRef.current
-          ?? await openAssistantSession({ id: status.profileId, revision: status.revision });
+          ?? await openAssistantSession({ id: status.profileId, revision: status.revision }, { useAuto: action.useAuto });
+        if (action.useAuto && mountedRef.current && generation === generationRef.current) {
+          entriesRef.current = [...entriesRef.current, { id: `auto-${sessionId}`, role: "auto" }];
+          setEntries(entriesRef.current);
+        }
         if (!mountedRef.current || generation !== generationRef.current) {
           void cancelAssistantSession(sessionId).catch(() => {});
           return;
@@ -566,8 +580,15 @@ export function AssistantDialog({
       const beforeTools = [
         "assistant.providerError", "assistant.apiKeyRequired", "assistant.replyTruncated", "assistant.emptyReply",
       ].includes(failure.code);
-      if (!beforeTools || action.kind === "resume" || action.kind === "retry") {
-        startSession();
+      if (failure.code === "assistant.unsupportedEffort" && action.kind === "prompt" && !action.useAuto) {
+        // Refused before anything ran: the same prompt can go to a fresh
+        // conversation on Auto once the user asks for it.
+        const refused = sessionIdRef.current;
+        sessionIdRef.current = null;
+        if (refused) void cancelAssistantSession(refused).catch(() => {});
+        lastRequestRef.current = { kind: "prompt", prompt: action.prompt, useAuto: true };
+      } else if (!beforeTools || action.kind === "resume" || action.kind === "retry") {
+        startSession(false, "fresh");
         if (managed) void refreshStatus();
         else void loadLocalStatus();
       } else {
@@ -585,7 +606,7 @@ export function AssistantDialog({
   const sendPrompt = useCallback(async (rawPrompt: string, options: { wake?: boolean } = {}) => {
     const content = rawPrompt.trim();
     if (!content || inFlightRef.current) return;
-    if (lastRequestRef.current?.kind === "retry") startSession();
+    if (lastRequestRef.current?.kind === "retry") startSession(false, "fresh");
     const currentEntries = entriesRef.current;
     const nextUser: TranscriptEntry = {
       id: `user-${Date.now()}-${currentEntries.length}`,
@@ -728,7 +749,7 @@ export function AssistantDialog({
   function boundaryText(entry: { reason: BoundaryReason; profileId?: string }): string {
     if (entry.reason === "limit") return t("shell:assistant.sessionLimit");
     const name = profiles.find((item) => item.id === entry.profileId)?.name;
-    if (entry.reason === "reopen") return t("shell:assistant.newConversation");
+    if (entry.reason === "fresh") return t("shell:assistant.newConversation");
     return name ? t("shell:assistant.newSessionWith", { name }) : t("shell:assistant.newSession");
   }
 
@@ -887,6 +908,8 @@ export function AssistantDialog({
                 <p key={entry.id} role="status" className="vx-assistant-divider">{boundaryText(entry)}</p>
               ) : entry.role === "wake" ? (
                 <p key={entry.id} className="vx-assistant-divider vx-assistant-divider--wake">{t("shell:assistant.continuedFromWake")}</p>
+              ) : entry.role === "auto" ? (
+                <p key={entry.id} className="vx-assistant-divider">{t("shell:assistant.autoHere")}</p>
               ) : (
                 <article
                   key={entry.id}
@@ -952,7 +975,8 @@ export function AssistantDialog({
                 className="vx-assistant-error"
                 actions={(lastRequestRef.current || refreshNeededRef.current || statusFailedRef.current) && (
                   <Button size="sm" variant="secondary" disabled={busy} onClick={() => void retryLastRequest()}>
-                    {t("common:actions.retry")}
+                    {lastRequestRef.current?.kind === "prompt" && lastRequestRef.current.useAuto
+                      ? t("shell:assistant.useAutoHere") : t("common:actions.retry")}
                   </Button>
                 )}
               >

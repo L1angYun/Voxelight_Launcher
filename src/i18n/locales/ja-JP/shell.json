@@ -678,7 +678,9 @@
       "tokens": "{{tokens}} トークン",
       "gone": "推論の内容はもう表示できません。"
     },
-    "profileNoModel": "モデル未設定"
+    "profileNoModel": "モデル未設定",
+    "useAutoHere": "この会話では自動にする",
+    "autoHere": "この会話では思考の強さを自動にしています。"
   },
   "storage": {
     "fallbackTitle": "フォールバックデータプロファイルを使用中",

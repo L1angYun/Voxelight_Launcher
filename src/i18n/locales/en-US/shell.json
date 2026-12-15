@@ -682,7 +682,9 @@
       "tokens_other": "{{tokens}} tokens",
       "gone": "The reasoning is no longer available."
     },
-    "profileNoModel": "No model yet"
+    "profileNoModel": "No model yet",
+    "useAutoHere": "Use Auto in this chat",
+    "autoHere": "Thinking is on Auto in this conversation."
   },
   "storage": {
     "fallbackTitle": "Using a fallback data profile",
