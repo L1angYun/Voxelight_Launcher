@@ -912,7 +912,9 @@ fn java_unescape(value: &str) -> Result<String, String> {
 }
 fn settings_from_properties(text: &str, base: &ServerSettings) -> Result<ServerSettings, String> {
     let map: BTreeMap<_, _> = text.lines().filter_map(property_pair).collect();
-    let mut result = base.clone();
+    // A key the file leaves out runs with the server's default, never with an
+    // older saved value; only the heap size is the launcher's own setting.
+    let mut result = ServerSettings { max_memory_mb: base.max_memory_mb, ..ServerSettings::default() };
     macro_rules! number {
         ($key:literal,$field:ident) => {
             if let Some(value) = map.get($key) {
@@ -2021,6 +2023,24 @@ mod tests {
         assert!(eula_file_accepted(&dir));
         assert!(load_definition(&dir).unwrap().eula_accepted);
         cleanup(&dir);
+    }
+
+    #[test]
+    fn missing_properties_use_server_defaults_and_keep_the_launcher_heap() {
+        let saved = ServerSettings {
+            port: 25580,
+            max_players: 8,
+            motd: "Saved earlier".into(),
+            max_memory_mb: 4096,
+            ..ServerSettings::default()
+        };
+        // The user removed server-port to go back to the standard port.
+        let settings = settings_from_properties("max-players=12\n", &saved).unwrap();
+        assert_eq!(settings.port, 25565);
+        assert_eq!(settings.motd, ServerSettings::default().motd);
+        assert_eq!(settings.max_players, 12);
+        assert_eq!(settings.max_memory_mb, 4096, "the heap size is not a server property");
+        assert_eq!(server_binding(&settings, settings.port).port(), 25565);
     }
 
     #[test]
