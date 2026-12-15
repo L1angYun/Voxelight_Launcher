@@ -1,7 +1,8 @@
 use crate::{
     instances,
+    models::Instance,
     path_grants::{choose_launcher_path, PathGrants, PathUse},
-    storage::LauncherState,
+    storage::{self, LauncherState},
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
 use std::{fs, io::Read, path::Path, sync::Arc};
@@ -198,8 +199,28 @@ pub(crate) fn pack_icon_relative<'a>(directory: &Path, path: &'a Path) -> Option
     .then_some(relative)
 }
 
-fn read_saved_icon(state: &LauncherState, instance_id: &str, icon_path: &str) -> Option<String> {
+fn read_shown_icon(state: &LauncherState, instance_id: &str, icon_path: Option<&str>) -> Option<String> {
     let record = instances::instance(&state.snapshot().ok()?, instance_id).ok()?;
+    icon_path
+        .and_then(|path| read_saved_icon(state, &record, path))
+        .or_else(|| folder_icon(&record))
+}
+
+/// The icon another launcher keeps in the version's own folder. Only read,
+/// never stored: the file belongs to that launcher.
+fn folder_icon(record: &Instance) -> Option<String> {
+    if !record.is_version_folder() {
+        return None;
+    }
+    let root = crate::processes::configured_game_root(Path::new(&record.game_folder)).ok()?;
+    let folder = storage::safe_join(&root, &format!("versions/{}", record.version_id)).ok()?;
+    // PCL names every format Logo.png; HMCL and most packs use icon.*.
+    ["PCL/Logo.png", "icon.png", "icon.jpg", "icon.jpeg", "icon.webp"]
+        .iter()
+        .find_map(|name| read_icon(&storage::safe_join(&folder, name).ok()?, true))
+}
+
+fn read_saved_icon(state: &LauncherState, record: &Instance, icon_path: &str) -> Option<String> {
     if record.icon_path.as_deref() != Some(icon_path) {
         return None;
     }
@@ -254,11 +275,11 @@ pub async fn choose_instance_icon(
 pub async fn read_instance_icon(
     state: State<'_, Arc<LauncherState>>,
     instance_id: String,
-    icon_path: String,
+    icon_path: Option<String>,
 ) -> crate::errors::AppResult<Option<String>> {
     let state = state.inner().clone();
     Ok(
-        tokio::task::spawn_blocking(move || read_saved_icon(&state, &instance_id, &icon_path))
+        tokio::task::spawn_blocking(move || read_shown_icon(&state, &instance_id, icon_path.as_deref()))
             .await
             .ok()
             .flatten(),
@@ -268,7 +289,7 @@ pub async fn read_instance_icon(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::{Instance, Persisted};
+    use crate::models::Persisted;
 
     #[test]
     fn icon_headers_without_image_payload_are_rejected() {
@@ -346,7 +367,7 @@ mod tests {
             },
             crate::storage::test_client(),
         );
-        let read = |id, path: &Path| read_saved_icon(&state, id, path.to_str().unwrap());
+        let read = |id, path: &Path| read_shown_icon(&state, id, Some(path.to_str().unwrap()));
         assert_eq!(
             read("pack", &pack),
             Some(format!(
@@ -364,5 +385,61 @@ mod tests {
         assert_eq!(read_icon(&outside, true), None);
         fs::remove_file(&pack).unwrap();
         assert_eq!(read("pack", &pack), None);
+    }
+
+    #[test]
+    fn a_version_without_its_own_icon_shows_the_one_another_launcher_keeps_in_its_folder() {
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/instance-icon-tests");
+        fs::create_dir_all(&fixtures).unwrap();
+        let owned =
+            instances::StagingDirectory::create(fixtures.join(uuid::Uuid::new_v4().to_string()))
+                .unwrap();
+        let game = owned.path().join("game");
+        let png = include_bytes!("../icons/32x32.png").as_slice();
+        // PCL keeps every format under this one name.
+        let webp = STANDARD.decode("UklGRlIAAABXRUJQVlA4WAoAAAAQAAAAAQAAAQAAQUxQSAUAAAAAgICAgABWUDggJgAAAJABAJ0BKgIAAgABQCYlAE6XQACM0AD+9SdfbsXbqt9fAFPEgAAA").unwrap();
+        let files = [
+            ("PCL", "PCL/Logo.png", webp.as_slice()),
+            ("PCL", "icon.png", png),
+            ("HMCL", "icon.png", png),
+            ("Damaged", "PCL/Logo.png", b"not an image".as_slice()),
+            ("Damaged", "icon.png", png),
+            ("Plain", "Plain.json", b"{}".as_slice()),
+        ];
+        for (version, name, bytes) in files {
+            let path = game.join("versions").join(version).join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, bytes).unwrap();
+        }
+        // A version that shares the game folder still has a folder of its own.
+        let record = |version: &str| Instance {
+            id: version.into(),
+            version_id: version.into(),
+            kind: "version".into(),
+            game_folder: game.to_string_lossy().into_owned(),
+            game_directory: game.to_string_lossy().into_owned(),
+            ..Instance::default()
+        };
+        let mut instances = ["PCL", "HMCL", "Damaged", "Plain"].map(record).to_vec();
+        instances.push(Instance { id: "managed".into(), kind: "managed".into(), ..record("PCL") });
+        instances.push(Instance { id: "outside".into(), version_id: "../versions/PCL".into(), ..record("PCL") });
+        let state = LauncherState::test_fixture(
+            owned.path().join("data"),
+            Persisted { instances, ..Persisted::default() },
+            crate::storage::test_client(),
+        );
+        let read = |id: &str, path: Option<&str>| read_shown_icon(&state, id, path);
+        let data = |kind: &str, bytes: &[u8]| Some(format!("data:image/{kind};base64,{}", STANDARD.encode(bytes)));
+        assert_eq!(read("PCL", None), data("webp", &webp));
+        assert_eq!(read("HMCL", None), data("png", png));
+        assert_eq!(read("Damaged", None), data("png", png));
+        assert_eq!(read("Plain", None), None);
+        assert_eq!(read("managed", None), None);
+        assert_eq!(read("outside", None), None);
+        // A chosen icon that is gone leaves the folder's icon, not an empty place.
+        assert_eq!(read("PCL", Some("missing.png")), data("webp", &webp));
+        fs::remove_file(game.join("versions/PCL/PCL/Logo.png")).unwrap();
+        assert_eq!(read("PCL", None), data("png", png));
+        assert!(state.snapshot().unwrap().instances.iter().all(|instance| instance.icon_path.is_none()));
     }
 }

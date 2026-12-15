@@ -9,6 +9,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- **Versions show the icon another launcher gave them.** When you have not picked an icon for a version here, its card shows the one PCL keeps in the version folder (`PCL/Logo.png`) or an `icon.png` next to the version, as HMCL uses. The launcher only reads these files. Small pixel icons stay sharp, and pictures with a transparent outline keep their shape.
+
 ## [0.7.0-rc.4] - 2026-12-14
 
 Versions that other launchers installed start now. This build also replaces the remaining hard cuts between contents with short transitions.

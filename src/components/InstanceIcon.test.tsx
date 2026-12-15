@@ -24,7 +24,7 @@ function family() {
 
 beforeEach(() => {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  readIcon.mockReset();
+  readIcon.mockReset().mockResolvedValue(null);
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -68,7 +68,13 @@ describe("InstanceIcon", () => {
     expect(svg?.getAttribute("viewBox")).toBe("0 0 48 48");
     expect(svg?.querySelector(".vx-instance-icon-tile__cell")).not.toBeNull();
     expect(container.firstElementChild?.getAttribute("aria-hidden")).toBe("true");
-    expect(readIcon).not.toHaveBeenCalled();
+  });
+
+  it("asks for the icon another launcher keeps when the instance has none of its own", async () => {
+    readIcon.mockResolvedValue(imageUrl);
+    await act(async () => root.render(icon("world", "fabric")));
+    expect(readIcon).toHaveBeenCalledWith("read_instance_icon", { instanceId: "world", iconPath: null });
+    expect(container.querySelector("img")?.getAttribute("src")).toBe(imageUrl);
   });
 
   it.each([
@@ -87,6 +93,13 @@ describe("InstanceIcon", () => {
     expect(readIcon).toHaveBeenCalledWith("read_instance_icon", { instanceId: "world", iconPath: "icon.png" });
     expect(container.querySelector("img")?.getAttribute("src")).toBe(imageUrl);
     expect(container.querySelector("img")?.getAttribute("alt")).toBe("");
+    // The tile gives way to the picture, then leaves the page.
+    expect(container.querySelector(".vx-instance-icon")?.hasAttribute("data-arriving")).toBe(true);
+    expect(family()).toBe("forge");
+    for (const type of ["animationend", "webkitAnimationEnd"]) {
+      act(() => { container.querySelector("img")!.dispatchEvent(new Event(type, { bubbles: true })); });
+    }
+    expect(container.querySelector(".vx-instance-icon")?.hasAttribute("data-arriving")).toBe(false);
     expect(family()).toBeUndefined();
   });
 
@@ -118,6 +131,53 @@ describe("InstanceIcon", () => {
     expect(container.querySelectorAll('[data-family="quilt"]')).toHaveLength(2);
     await render(true, "replacement.png");
     expect(container.querySelectorAll("img")).toHaveLength(2);
+  });
+
+  it("shows a known picture at once when the instance appears somewhere else", async () => {
+    readIcon.mockResolvedValue(imageUrl);
+    const render = (show: boolean) => act(async () => root.render(<InstanceIconCacheProvider>
+      {show && icon("world", "fabric")}
+    </InstanceIconCacheProvider>));
+    await render(true);
+    await render(false);
+    readIcon.mockClear();
+    await render(true);
+    expect(readIcon).not.toHaveBeenCalled();
+    expect(container.querySelector("img")?.getAttribute("src")).toBe(imageUrl);
+    expect(family()).toBeUndefined();
+  });
+
+  it("reads the icons again when the user comes back from another launcher", async () => {
+    const replacement = "data:image/png;base64,replacement";
+    readIcon.mockResolvedValueOnce(null).mockResolvedValueOnce(imageUrl).mockResolvedValueOnce(replacement).mockResolvedValue(null);
+    await act(async () => root.render(<InstanceIconCacheProvider>{icon("world", "fabric")}</InstanceIconCacheProvider>));
+    const image = () => container.querySelector("img")?.getAttribute("src");
+    const back = async () => {
+      await act(async () => { window.dispatchEvent(new Event("blur")); });
+      await act(async () => { window.dispatchEvent(new Event("focus")); });
+    };
+    expect(image()).toBeUndefined();
+    // A focus without leaving first, such as a click into the page, asks nothing.
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    expect(readIcon).toHaveBeenCalledTimes(1);
+    await back();
+    expect(image()).toBe(imageUrl);
+    await back();
+    expect(image()).toBe(replacement);
+    await back();
+    expect(image()).toBeUndefined();
+    expect(family()).toBe("fabric");
+  });
+
+  it("does not bring a damaged picture back when it is read again", async () => {
+    readIcon.mockResolvedValue(imageUrl);
+    await act(async () => root.render(<InstanceIconCacheProvider>{icon("world", "fabric")}</InstanceIconCacheProvider>));
+    act(() => container.querySelector("img")!.dispatchEvent(new Event("error")));
+    await act(async () => { window.dispatchEvent(new Event("blur")); });
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    expect(readIcon).toHaveBeenCalledTimes(2);
+    expect(container.querySelector("img")).toBeNull();
+    expect(family()).toBe("fabric");
   });
 
   it("ignores a native reply for the previous icon path", async () => {

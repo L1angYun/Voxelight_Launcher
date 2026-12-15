@@ -84,9 +84,9 @@ beforeEach(() => {
   launcher = fixture();
   fullMotion = false;
   commandMock.mockReset();
-  commandMock.mockImplementation(async (name) => {
+  commandMock.mockImplementation(async (name, args) => {
     if (name === "list_instance_backups") return { backups: [], warnings: [], recovery: null };
-    if (name === "read_instance_icon") return fixtureIcon;
+    if (name === "read_instance_icon") return args?.iconPath ? fixtureIcon : null;
     if (["list_local_resources", "list_worlds", "list_screenshots"].includes(name)) return [];
     if (name === "list_versions") return { latestRelease: "1.21.1", latestSnapshot: "", versions: [] };
     if (name === "install_version") return { versionId: "1.21.1", downloaded: 0, reused: 1 };
@@ -322,7 +322,8 @@ describe("library drill identity continuity", () => {
       identity: element.getAttribute("data-identity"),
       kind: element.getAttribute("data-identity-kind"),
       layoutId: element.getAttribute("data-layout-id"),
-      family: element.querySelector(".vx-instance-icon-tile")?.getAttribute("data-family") ?? null,
+      // A tile that a picture is replacing is on its way out.
+      family: element.querySelector(".vx-instance-icon:not([data-arriving]) > .vx-instance-icon-tile")?.getAttribute("data-family") ?? null,
       icon: element.querySelector("img")?.getAttribute("src") ?? null,
     };
   }

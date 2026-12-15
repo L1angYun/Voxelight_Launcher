@@ -269,7 +269,7 @@ describe("instance settings inheritance and save bar", () => {
     await render();
     await act(async () => buttons().find((button) => button.textContent === "Choose icon")!.click());
     expect(container.querySelector(".vx-settings-icon img")?.getAttribute("src")).toBe(src);
-    expect(commandMock.mock.calls.some(([name]) => name === "read_instance_icon")).toBe(false);
+    expect(commandMock).not.toHaveBeenCalledWith("read_instance_icon", expect.objectContaining({ iconPath: path }));
     await act(async () => buttons().find((button) => button.textContent === "Save")!.click());
     expect(commandMock).toHaveBeenCalledWith("update_instance", expect.objectContaining({ iconPath: path }));
     await change(input("instance-name"), "Renamed");

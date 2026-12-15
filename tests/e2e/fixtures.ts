@@ -18,7 +18,7 @@ export async function installLauncherFixture(
     noInstances?: boolean;
     instanceCount?: number;
     instances?: Partial<Instance>[];
-    /** Image data returned by read_instance_icon for configured instance icon paths. */
+    /** Image data returned by read_instance_icon for an icon path, or for `folder:<instance id>` without one. */
     instanceIcons?: Record<string, string>;
     /** Extra/alternate game folders; the first active entry becomes `gameDirectory`. */
     gameFolders?: { path: string; label?: string; active?: boolean }[];
@@ -934,8 +934,8 @@ export async function installLauncherFixture(
             return config.customBackground ? "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==" : null;
           if (name === "read_instance_icon") {
             const instance = instances.find(item => item.id === args?.instanceId);
-            return instance?.iconPath && instance.iconPath === args?.iconPath
-              ? options.instanceIcons?.[instance.iconPath] ?? null
+            return (instance?.iconPath || null) === (args?.iconPath ?? null)
+              ? options.instanceIcons?.[instance?.iconPath || `folder:${instance?.id}`] ?? null
               : null;
           }
           if (name === "get_resource_context")

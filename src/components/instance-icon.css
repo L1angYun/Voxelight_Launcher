@@ -18,9 +18,10 @@
 
   .vx-instance-icon-image {
     object-fit: cover;
-    image-rendering: pixelated;
     border-radius: var(--radius-sm);
   }
+
+  .vx-instance-icon[data-look~="pixels"] .vx-instance-icon-image { image-rendering: pixelated; }
 
   .vx-instance-icon[data-custom="true"]::after {
     position: absolute;
@@ -30,6 +31,23 @@
     box-shadow: inset 0 0 0 1px var(--border-subtle);
     pointer-events: none;
   }
+
+  .vx-instance-icon[data-look~="cutout"]::after { content: none; }
+
+  /* The picture fades in over the loader's tile while the tile fades out. */
+  .vx-instance-icon[data-arriving="true"] > .vx-instance-icon-tile {
+    position: absolute;
+    inset: 0;
+    animation: vx-instance-icon-leave var(--duration-slow) var(--ease-out) both;
+  }
+
+  .vx-instance-icon[data-arriving="true"] > .vx-instance-icon-image {
+    position: relative;
+    animation: vx-instance-icon-arrive var(--duration-slow) var(--ease-out) both;
+  }
+
+  @keyframes vx-instance-icon-leave { to { opacity: 0; } }
+  @keyframes vx-instance-icon-arrive { from { opacity: 0; transform: scale(.94); } }
 
   /* A window into the world's ink layer: the lattice shows through, and the
      loader's glyph is lit by the warm key light from above and shaded cold
