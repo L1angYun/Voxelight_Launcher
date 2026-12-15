@@ -401,6 +401,15 @@ mandatory = true
     }
 
     #[test]
+    fn follow_c34_disjoint_replacement_cannot_remove_a_complete_bundle() {
+        let old = BTreeSet::from(["alpha".to_owned(), "beta".to_owned()]);
+        let new = BTreeSet::from(["gamma".to_owned()]);
+        let error = check_bundle_replacement("bundle.jar", &old, &new).unwrap_err();
+        assert!(error.contains("bundle.jar") && error.contains("alpha") && error.contains("beta"));
+        assert!(check_bundle_replacement("bundle.jar", &old, &old).is_ok());
+    }
+
+    #[test]
     fn c6_jar_version_comes_from_the_main_manifest_section() {
         let manifest = "Manifest-Version: 1.0\nimplementation-version: 2.0.\n 1-long\n\nName: inner/\nImplementation-Version: 9\n";
         assert_eq!(main_manifest_attribute(manifest, "Implementation-Version").as_deref(), Some("2.0.1-long"));
@@ -464,10 +473,12 @@ pub(crate) fn declared_mod_ids(path: &Path) -> BTreeSet<String> {
 pub(crate) fn check_bundle_replacement(
     name: &str, existing: &BTreeSet<String>, replacement: &BTreeSet<String>,
 ) -> Result<(), String> {
-    if let (Some(shared), Some(unrelated)) = (
-        existing.intersection(replacement).next(), existing.difference(replacement).next(),
-    ) {
-        return Err(format!("{}{name} ({shared}, {unrelated})", crate::errors::RESOURCE_DEPENDENCY_INCOMPATIBLE_PREFIX));
+    if let Some(missing) = existing.difference(replacement).next() {
+        let other = existing.intersection(replacement).next()
+            .or_else(|| existing.iter().find(|id| *id != missing));
+        if let Some(other) = other {
+            return Err(format!("{}{name} ({other}, {missing})", crate::errors::RESOURCE_DEPENDENCY_INCOMPATIBLE_PREFIX));
+        }
     }
     Ok(())
 }
