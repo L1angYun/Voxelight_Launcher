@@ -416,6 +416,70 @@ fn c7_new_provider_client_uses_saved_endpoint_without_mutating_existing_client()
     assert!(b.join().unwrap().starts_with("CONNECT after.invalid:443 HTTP/1.1\r\n"));
 }
 
+/// A record that outlived its address (its deletion failed when a save moved
+/// to another address) is never sent again: not by a test of that address,
+/// and not after the address is saved once more.
+#[cfg(windows)]
+#[test]
+fn abandoned_proxy_credentials_are_never_reused() {
+    use crate::models::{Config, Persisted};
+    use crate::storage::LauncherState;
+    fn proxy() -> (u16, thread::JoinHandle<String>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let worker = thread::spawn(move || {
+            let mut socket = accept_or_timeout(&listener);
+            socket.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+            let mut received = Vec::new();
+            let mut byte = [0];
+            while received.len() < 8192 && !received.ends_with(b"\r\n\r\n") {
+                socket.read_exact(&mut byte).unwrap();
+                received.push(byte[0]);
+            }
+            socket.write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n").unwrap();
+            String::from_utf8(received).unwrap()
+        });
+        (port, worker)
+    }
+    let record = "{\"username\":\"fixture-user\",\"password\":\"fixture-pass\"}";
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    for saved_here in [true, false] {
+        let tmp = crate::instances::StagingDirectory::create(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("target/network-tests")
+                .join(uuid::Uuid::new_v4().to_string()),
+        ).unwrap();
+        let (port, server) = proxy();
+        let config = Config {
+            game_directory: tmp.path().join("isolated-game").to_string_lossy().into_owned(),
+            proxy_mode: "custom".into(),
+            proxy_scheme: "http".into(),
+            proxy_host: if saved_here { "127.0.0.1".into() } else { "saved.example.invalid".into() },
+            proxy_port: if saved_here { port } else { 8080 },
+            ..Config::default()
+        };
+        let state = LauncherState::test_fixture(tmp.path().to_path_buf(), Persisted {
+            config: config.clone(), ..Persisted::default()
+        }, crate::storage::test_client());
+        let old = Settings::parse("custom", "http", "127.0.0.1", port).unwrap();
+        let key = old.endpoint().unwrap().credential_key();
+        crate::secrets::save_service_secret(&state.data_dir, &key, record).unwrap();
+        let result = rt.block_on(test_proxy_connection_inner(&state, "custom", "http", "127.0.0.1", port));
+        assert!(result.is_err());
+        let request = server.join().unwrap();
+        assert!(request.starts_with("CONNECT "), "{saved_here}");
+        assert_eq!(request.to_ascii_lowercase().contains("proxy-authorization"), saved_here);
+        if !saved_here {
+            // Saving the old address again does not bring its record back.
+            let mut again = config;
+            again.proxy_host = "127.0.0.1".into();
+            again.proxy_port = port;
+            crate::commands::save_config_inner(&state, again).unwrap();
+            assert!(crate::secrets::load_service_secret(&state.data_dir, &key).unwrap().is_none());
+        }
+    }
+}
+
 /// Every file under `root`, for a byte search of secrets.
 fn files_below(root: &std::path::Path) -> Vec<std::path::PathBuf> {
     let mut found = Vec::new();
